@@ -7392,6 +7392,8 @@
 	"chat.botYou": "Sen",
 	"chat.cancelReply": "Yanıtı iptal et",
 	"chat.botReply": "Yanıtla",
+	"chat.quickReplies.label": "Önerilen yanıtlar",
+	"chat.quickReplies.recommended": "Önerilen",
 	"chat.removeReaction": "{{emoji}} tepkisini kaldır",
 	"chat.botReact": "Tepki ekle",
 	"chat.newMessages": "Yeni mesajlar",

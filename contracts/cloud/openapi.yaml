@@ -10047,6 +10047,42 @@ paths:
           $ref: "#/components/responses/WorkerScopeRequired"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/quick-replies:
+    post:
+      operationId: suggestWorkerQuickReplies
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        Offers one-click replies with the message of the turn an Orchestrator
+        V2 orchestrator is running, which is what the suggest_replies tool of
+        `ao mcp` calls in a Cloud sandbox. It returns at once: the turn is not
+        paused and nobody is notified. The control plane appends a
+        chat.activity event for the running turn whose activity is
+        {id: "quick-replies", kind: "quick_replies", status: "completed",
+        summary: "", detail: {replies: [{label, text, recommended}]}}. The
+        newest one of a turn wins. A client shows them under the
+        orchestrator's latest message until the user sends anything, and
+        sends a picked reply's text as an ordinary user message; a client
+        that does not know the kind ignores it. 400 quick_replies_invalid
+        without 2 different replies; 409 quick_replies_not_orchestrator from
+        a session that is not an orchestrator's; 409 quick_replies_no_active_turn when no turn of
+        the session is running on this worker. Requires `worker:connect`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WorkerQuickRepliesInput"
+      responses:
+        "204":
+          description: The replies are on the running turn.
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/worker/artifacts/share:
     post:
       operationId: shareWorkerArtifact
@@ -20758,6 +20794,31 @@ components:
         expiresAt:
           type: string
           format: date-time
+    WorkerQuickRepliesInput:
+      type: object
+      additionalProperties: false
+      required: [replies]
+      properties:
+        replies:
+          type: array
+          minItems: 2
+          description: The replies offered; repeats are dropped, and the first 4 are kept.
+          items:
+            type: object
+            additionalProperties: false
+            required: [label, text]
+            properties:
+              label:
+                type: string
+                minLength: 1
+                description: The button's words; cut at 60 characters.
+              text:
+                type: string
+                maxLength: 1000
+                description: The user message it sends; the label when empty.
+              recommended:
+                type: boolean
+                description: The one reply the orchestrator recommends; it is shown first.
     WorkerRenderInput:
       type: object
       additionalProperties: false

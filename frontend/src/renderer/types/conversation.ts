@@ -222,6 +222,19 @@ export interface ConversationTurn {
 	artifacts?: TurnArtifactChange[];
 	/** The agent's plan for this turn, or absent when it made none. */
 	plan?: ConversationPlan;
+	/** The replies the orchestrator offered with this turn's message; stale once the user wrote after `sequence`. */
+	quickReplies?: TurnQuickReplies;
+}
+
+export interface QuickReply {
+	label: string;
+	text: string;
+	recommended?: boolean;
+}
+
+export interface TurnQuickReplies {
+	replies: QuickReply[];
+	sequence: number;
 }
 
 /** How a file changed. The daemon's neutral names, not a provider's. */

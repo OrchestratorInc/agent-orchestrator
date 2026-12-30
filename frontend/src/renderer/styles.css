@@ -5272,6 +5272,26 @@ button.chat-question-option[data-checked]:not(:disabled):hover {
 	background: color-mix(in oklch, var(--color-logo-accent) 26%, transparent);
 }
 
+/* A quick reply under the orchestrator's message: an option's fill in a hairline,
+   with a light wash of the accent on the one it recommends. */
+.chat-quick-reply {
+	background: color-mix(in oklch, var(--foreground) 5%, transparent);
+	box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--foreground) 8%, transparent);
+}
+
+.chat-quick-reply:not(:disabled):hover {
+	background: color-mix(in oklch, var(--foreground) 9%, transparent);
+}
+
+.chat-quick-reply[data-recommended] {
+	background: color-mix(in oklch, var(--color-logo-accent) 14%, transparent);
+	box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--color-logo-accent) 24%, transparent);
+}
+
+.chat-quick-reply[data-recommended]:not(:disabled):hover {
+	background: color-mix(in oklch, var(--color-logo-accent) 22%, transparent);
+}
+
 /* Under a bot's panel, the Summary sections that follow it (Artifacts, the
    account) read like the panel's own: the same small heading, and the same
    30px from one list to the next heading. Session Summaries are unchanged. */

@@ -65,6 +65,18 @@ func TestWakeTurnReplyIsTheTextAfterTheLastToolCall(t *testing.T) {
 		t.Fatalf("reply opening with dots as code = %q %v, want them kept as code", reply, err)
 	}
 
+	start("wake-offer")
+	say("wake-offer", "offer", "D is merged; start E?")
+	if err := s.UpsertActivity(ctx, conversation, "provider-wake-offer", domain.ConversationActivity{
+		ID: "offer-replies", Kind: domain.ActivityKindMCPTool, Status: domain.ActivityStatusCompleted, Summary: "ao.suggest_replies", ProviderItemID: "offer-replies",
+	}, histClock); err != nil {
+		t.Fatal(err)
+	}
+	settle("wake-offer", domain.TurnStateCompleted)
+	if _, reply, err := s.WakeTurnReply(ctx, "wake-offer"); err != nil || reply != "D is merged; start E?" {
+		t.Fatalf("reply written before its quick replies = %q %v, want it kept", reply, err)
+	}
+
 	start("wake-silent")
 	say("wake-silent", "narration-2", "Let me message B.")
 	activity("wake-silent", "send-2", domain.ActivityKindCommand)
