@@ -44,14 +44,18 @@ package deepseekharness
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -142,7 +146,12 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	if err != nil {
 		return nil, err
 	}
-	return resolveWindowsShimArgv([]string{binary, "--profile", headlessProfile, task}, exec.LookPath), nil
+	args, err := ProfileArgs(headlessProfile, cfg.DataDir, cfg.SessionID, cfg.BrowserRunCommand)
+	if err != nil {
+		return nil, err
+	}
+	cmd = append([]string{binary}, args...)
+	return resolveWindowsShimArgv(append(cmd, task), exec.LookPath), nil
 }
 
 // GetRestoreCommand rebuilds the argv that continues a persisted DeepSeek
@@ -183,7 +192,46 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if err != nil {
 		return nil, false, err
 	}
-	return resolveWindowsShimArgv([]string{binary, "--profile", headlessProfile, "--session-id", agentSessionID, task}, exec.LookPath), true, nil
+	args, err := ProfileArgs(headlessProfile, cfg.DataDir, cfg.Session.ID, cfg.BrowserRunCommand)
+	if err != nil {
+		return nil, false, err
+	}
+	cmd = append([]string{binary}, args...)
+	return resolveWindowsShimArgv(append(cmd, "--session-id", agentSessionID, task), exec.LookPath), true, nil
+}
+
+// ProfileArgs adds only the script server. DSH's ACP mapping does not
+// expose the MCP client's toolCallTimeoutMs, which defaults to 60 seconds.
+// Its native --patch layer accepts JSON as YAML and inherits the environment.
+func ProfileArgs(profile, dataDir, sessionID, exe string) ([]string, error) {
+	args := []string{"--profile", profile}
+	if exe == "" {
+		return args, nil
+	}
+	dir := browsertool.SessionDir(dataDir, sessionID)
+	if dir == "" {
+		return nil, errors.New("deepseek: missing browser profile directory")
+	}
+	server := browsertool.Server(exe)
+	entry := map[string]any{
+		"id": "ao-browser", "name": "@deepseek-ai/dsh-mcp-client",
+		"config": map[string]any{
+			"serverName": "ao-browser", "transport": "stdio", "command": server.Command,
+			"args": server.Args, "toolCallTimeoutMs": 630_000,
+		},
+	}
+	patch, err := json.Marshal([]map[string]any{{"insert": []any{entry}}})
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return nil, errors.Errorf("deepseek: create browser profile directory: %w", err)
+	}
+	path := filepath.Join(dir, "browser.yaml")
+	if err := hookutil.AtomicWriteFile(path, patch, 0o600); err != nil {
+		return nil, errors.Errorf("deepseek: write browser profile: %w", err)
+	}
+	return append(args, "--patch", path), nil
 }
 
 // SessionInfo surfaces the standard hook-derived session metadata. DeepSeek

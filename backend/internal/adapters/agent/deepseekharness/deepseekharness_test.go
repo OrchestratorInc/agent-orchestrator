@@ -2,6 +2,7 @@ package deepseekharness
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -159,6 +160,29 @@ func TestGetLaunchCommandRejectsAPromptlessTask(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "stdin") {
 			t.Fatalf("prompt %q: err = %v, want a stdin refusal", prompt, err)
 		}
+	}
+}
+
+func TestBrowserProfileIsPrivateAndSurvivesRestore(t *testing.T) {
+	p := &Plugin{resolvedBinary: "dsh"}
+	cfg := ports.LaunchConfig{
+		DataDir: t.TempDir(), SessionID: "s1", BrowserRunCommand: filepath.Join(t.TempDir(), "ao"),
+		Prompt: "task", Env: map[string]string{"AO_BROWSER_CAPABILITY": "not-for-disk"},
+	}
+	cmd, err := p.GetLaunchCommand(context.Background(), cfg)
+	if err != nil || len(cmd) != 6 || cmd[3] != "--patch" || cmd[5] != "task" {
+		t.Fatalf("headless browser profile missing: %#v, %v", cmd, err)
+	}
+	restore := ports.RestoreConfig{DataDir: cfg.DataDir, BrowserRunCommand: cfg.BrowserRunCommand, Prompt: "resume"}
+	restore.Session.ID, restore.Session.Metadata = cfg.SessionID, map[string]string{ports.MetadataKeyAgentSessionID: "native"}
+	got, ok, err := p.GetRestoreCommand(context.Background(), restore)
+	if err != nil || !ok || len(got) != 8 || !reflect.DeepEqual(got[:5], cmd[:5]) || got[5] != "--session-id" {
+		t.Fatalf("restore lost the profile or native id: %#v, %v", got, err)
+	}
+	body, err := os.ReadFile(cmd[4])
+	if err != nil || !json.Valid(body) || strings.Contains(string(body), "not-for-disk") || !strings.Contains(string(body), "--browser-run-only") ||
+		!strings.Contains(string(body), `"toolCallTimeoutMs":630000`) {
+		t.Fatal("want a browser-only, credential-free overlay with a script-length tool timeout")
 	}
 }
 

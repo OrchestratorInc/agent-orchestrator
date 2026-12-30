@@ -1810,10 +1810,20 @@ func TestChatExtensionGetsOnlyTheDaemonExecutableForTheCurrentCapability(t *test
 			t.Fatalf("bad browser extension environment (enabled=%t): %v", enabled, err)
 		}
 	}
+	rec.Harness = domain.HarnessDeepSeek
+	store.sessions[rec.ID] = rec
+	mgr.SetBrowserScripts(func(context.Context) bool { return true }, func() bool { return true })
+	_, env, err := mgr.prepareChatControllerEnv(context.Background(), rec, project, rec.ControllerOwner())
+	if err != nil || env["AO_BROWSER_RUN_COMMAND"] != exe {
+		t.Fatalf("DeepSeek profile lacks the launch command: %v", err)
+	}
+	servers := mgr.aoMCPServers(context.Background(), rec.Harness, rec.Kind, env)
+	if len(servers) != 1 || servers[0].Env[envBrowserScripts] != "0" || servers[0].Env[EnvBrowserCapability] != "" {
+		t.Fatal("DeepSeek must keep the rest of the catalog without a duplicate script tool or a serialized capability")
+	}
 	t.Setenv("KIMI_MCP_TOOL_TIMEOUT_MS", "")
 	rec.Harness = domain.HarnessKimi
 	store.sessions[rec.ID] = rec
-	mgr.SetBrowserScripts(func(context.Context) bool { return true }, func() bool { return true })
 	for _, override := range []string{"", "8888"} {
 		want := "630000"
 		if override != "" {

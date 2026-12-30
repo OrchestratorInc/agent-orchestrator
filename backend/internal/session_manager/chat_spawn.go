@@ -531,7 +531,9 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 		serverEnv[envComputerUse] = "1"
 		serverEnv[envComputerUseTarget] = target
 	}
-	if scripts := m.browserScripts.Load(); scripts != nil && !scripts.enabled(ctx) {
+	// DSH loads the browser tool via its profile so that long calls do not
+	// inherit the ACP client's 60-second limit. Keep the rest of AO on ACP.
+	if scripts := m.browserScripts.Load(); harness == domain.HarnessDeepSeek || scripts != nil && !scripts.enabled(ctx) {
 		serverEnv[envBrowserScripts] = "0"
 	}
 	if m.backgroundCIEnabled(ctx) {

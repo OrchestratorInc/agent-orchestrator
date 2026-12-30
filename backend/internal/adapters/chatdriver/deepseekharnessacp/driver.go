@@ -10,6 +10,7 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -23,7 +24,7 @@ const acpProfile = "acp"
 
 // New launches `dsh --profile acp` from the exact binary resolved by the
 // DeepSeek Harness agent plugin. The profile supplies the model route and
-// credentials; AO adds no environment overlay of its own.
+// credentials. The optional launch overlay adds only the browser client.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
 		Harness:              domain.HarnessDeepSeek,
@@ -61,7 +62,8 @@ func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[s
 	if err := deepseekharness.ValidateImportedACP(ctx, cfg.Env["DSH_HOME"], cfg.ProviderConversationID, cfg.WorkspacePath); err != nil {
 		return nil, nil, err
 	}
-	return []string{"--profile", acpProfile}, nil, nil
+	args, err := deepseekharness.ProfileArgs(acpProfile, cfg.DataDir, string(cfg.SessionID), cfg.Env[config.EnvBrowserRunCommand])
+	return args, nil, err
 }
 
 // deepseekEfforts maps AO's provider-neutral reasoning-effort vocabulary onto

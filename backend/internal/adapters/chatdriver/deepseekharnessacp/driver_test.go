@@ -3,6 +3,7 @@ package deepseekharnessacp
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -25,6 +26,18 @@ func TestConfigureBootsTheACPProfile(t *testing.T) {
 	// The profile owns the model route and credentials, so AO adds no overlay.
 	if len(env) != 0 {
 		t.Fatalf("env = %#v, want none", env)
+	}
+}
+
+func TestBrowserUsesProfileOverlayWithoutPassingCapabilityInArgs(t *testing.T) {
+	dir := t.TempDir()
+	args, _, err := configure(context.Background(), acpdriver.LaunchConfig{
+		DataDir: dir, SessionID: "s1",
+		Env: map[string]string{"AO_BROWSER_RUN_COMMAND": filepath.Join(dir, "ao"), "AO_BROWSER_CAPABILITY": "private"},
+	})
+	want := []string{"--profile", "acp", "--patch", filepath.Join(dir, "prompts", "s1", "browser.yaml")}
+	if err != nil || !reflect.DeepEqual(args, want) {
+		t.Fatalf("unexpected ACP profile: %#v, %v", args, err)
 	}
 }
 
