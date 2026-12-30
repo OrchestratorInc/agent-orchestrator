@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect } from "react";
 import { useCloudSessionPresence } from "../hooks/useCloudSessionPresence";
 import { useHostConnection } from "../hooks/useHostConnection";
+import { useReportSessionViewed } from "../hooks/useReportSessionRead";
 import { sessionReadKey, useSessionReadStore } from "../stores/session-read-store";
 import type { WorkspaceSession } from "../types/workspace";
 import { CloudSessionChatSurface } from "./chat/CloudSessionChatSurface";
@@ -13,6 +14,7 @@ export function SessionTabChat({ session, hostId }: { session: WorkspaceSession;
 	const { baseUrl: hostBase } = useHostConnection(hostId);
 	const visible = useContext(InspectorPanelVisibleContext);
 	useCloudSessionPresence(session.cloud?.orgId, session.cloud ? session.id : undefined, Boolean(session.cloud) && visible);
+	useReportSessionViewed(visible ? session : undefined, hostId);
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
 		if (!visible) return;

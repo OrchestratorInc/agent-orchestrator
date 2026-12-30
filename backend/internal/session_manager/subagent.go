@@ -236,7 +236,7 @@ func (m *Manager) createSubagent(ctx context.Context, seed domain.SessionRecord)
 	if err != nil {
 		return domain.SessionRecord{}, false, err
 	}
-	if !found || parent.IsTerminated || m.sessionEnding(parent.ID) {
+	if !found || parent.IsTerminated || m.SessionEnding(parent.ID) {
 		return domain.SessionRecord{}, false, errors.Errorf("%w: start it from a running session", ErrSubagentInvalid)
 	}
 	if seed.ClientRequestID != "" {
@@ -246,7 +246,8 @@ func (m *Manager) createSubagent(ctx context.Context, seed domain.SessionRecord)
 	return rec, true, err
 }
 
-func (m *Manager) sessionEnding(id domain.SessionID) bool {
+// SessionEnding reports whether id is being archived right now.
+func (m *Manager) SessionEnding(id domain.SessionID) bool {
 	m.agentOpMu.Lock()
 	defer m.agentOpMu.Unlock()
 	operation := m.agentOperations[id]

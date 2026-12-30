@@ -5,6 +5,7 @@ import { AppState, StyleSheet, View } from "react-native";
 import { shouldPoll } from "../../lib/appStatePoll";
 import { ArchivedChatScreen } from "../../lib/chat/ArchivedChatScreen";
 import { ChatSessionScreen } from "../../lib/chat/ChatSessionScreen";
+import { useReportSessionViewed } from "../../lib/chat/useChatViewLease";
 import { CloudSessionScreen } from "../../lib/cloud/CloudSessionScreen";
 import { isCloudHost } from "../../lib/cloud/mapping";
 import { hostRouteMatches } from "../../lib/hostRoute";
@@ -193,6 +194,7 @@ function SessionRouteContent({ justMade }: { justMade: boolean }) {
 	const surfaceHostId = routeHostId ?? currentHostId;
 	const surfaceKey = `${surfaceHostId ?? ""}|${id}`;
 	useSessionSurface(view.kind === "screen" ? view.session.mode : null, surfaceKey, orchestrator ? "orchestrator" : "worker");
+	useReportSessionViewed(hostMatches ? config : null, view.kind === "screen" ? id : undefined);
 	useSessionLoading(view.kind !== "screen" && surfaceHostId ? surfaceKey : null);
 
 	switch (view.kind) {

@@ -43,11 +43,14 @@ func TestSessionReadStateLifecycle(t *testing.T) {
 	if _, ok := readState(t, s, id); ok {
 		t.Fatal("a session that never replied has no read state")
 	}
+	if err := s.MarkSessionViewed(ctx, id, t2); err != nil {
+		t.Fatalf("mark viewed: %v", err)
+	}
 	if err := s.RecordSessionReply(ctx, id, t1); err != nil {
 		t.Fatalf("record reply: %v", err)
 	}
-	if state, _ := readState(t, s, id); !state.Unread() {
-		t.Fatalf("a reply nobody read is unread: %+v", state)
+	if state, _ := readState(t, s, id); !state.Unread() || !state.ViewedAt.Equal(t2) {
+		t.Fatalf("a reply nobody read is unread and keeps the view time: %+v", state)
 	}
 	if err := s.MarkSessionRead(ctx, id, t1); err != nil {
 		t.Fatalf("mark read: %v", err)

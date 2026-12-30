@@ -498,7 +498,10 @@ func (f *fakeStore) CreateSession(_ context.Context, rec domain.SessionRecord) (
 	return rec, nil
 }
 
-func (f *fakeStore) GetSession(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+func (f *fakeStore) GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.SessionRecord{}, false, err
+	}
 	if f.getSessionErr != nil {
 		return domain.SessionRecord{}, false, f.getSessionErr
 	}
@@ -3055,6 +3058,8 @@ func (f *fakeCommander) RetireForReplacement(ctx context.Context, id domain.Sess
 	f.retired = append(f.retired, id)
 	return nil
 }
+func (f *fakeCommander) SessionEnding(domain.SessionID) bool { return false }
+
 func (f *fakeCommander) WaitForMessageDeliveryReady(_ context.Context, id domain.SessionID) error {
 	f.ready = append(f.ready, id)
 	return f.readyErr
@@ -7169,5 +7174,74 @@ func TestFileSendUnconfirmedPreservesHandle(t *testing.T) {
 	var api *apierr.Error
 	if !errors.As(err, &api) || api.Code != "SESSION_DELIVERY_UNCONFIRMED" || !strings.Contains(api.Message, "orbit") || strings.Contains(api.Message, "was written") {
 		t.Fatalf("delivery failure: %v", err)
+	}
+}
+
+type archivingCommander struct {
+	*fakeCommander
+	store *fakeStore
+	busy  int
+}
+
+func (c *archivingCommander) SessionEnding(domain.SessionID) bool { return c.busy > 0 }
+
+func (c *archivingCommander) RestoreWithSettings(ctx context.Context, id domain.SessionID, picks sessionmanager.RestoreSettings) (sessionmanager.RestoreResult, error) {
+	if err := ctx.Err(); err != nil {
+		return sessionmanager.RestoreResult{}, err
+	}
+	if c.busy > 0 {
+		c.busy--
+		return sessionmanager.RestoreResult{}, sessionmanager.ErrOperationInProgress
+	}
+	rec := c.store.sessions[id]
+	rec.IsTerminated = false
+	c.store.sessions[id] = rec
+	c.restoreResult.Session = rec
+	return c.fakeCommander.RestoreWithSettings(ctx, id, picks)
+}
+
+func TestSendRestoringDeliversOnceToAnArchivedWorker(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		kind         domain.SessionKind
+		archived     bool
+		archiving    int
+		unopened     bool
+		refusal      error
+		wantRestores int
+		wantSends    int
+	}{
+		{"agent stopped, not marked archived yet", domain.KindWorker, false, 1, false, chatsvc.ErrNoController, 1, 2},
+		{"terminal refused during the archive", domain.KindWorker, false, 1, false, sessionmanagerAPIError("SESSION_OPERATION_IN_PROGRESS", "busy"), 1, 2},
+		{"already archived", domain.KindWorker, true, 0, false, sessionmanagerAPIError("SESSION_TERMINATED", "Session is terminated"), 1, 2},
+		{"stopped agent outside an archive", domain.KindWorker, false, 0, false, chatsvc.ErrNoController, 0, 1},
+		{"imported chat never opened here", domain.KindWorker, true, 0, true, chatsvc.ErrNoController, 0, 1},
+		{"unclear failure is not sent again", domain.KindWorker, true, 1, false, errors.New("connection lost"), 0, 1},
+		{"orchestrator stays archived", domain.KindOrchestrator, true, 1, false, chatsvc.ErrNoController, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: tc.kind, Mode: domain.SessionModeChat, IsTerminated: tc.archived}
+			if tc.unopened {
+				rec := st.sessions["mer-1"]
+				rec.Metadata.ImportSource = &domain.SessionImportSource{}
+				st.sessions["mer-1"] = rec
+			}
+			fc := &archivingCommander{fakeCommander: &fakeCommander{}, store: st, busy: tc.archiving}
+			svc := NewWithDeps(Deps{Manager: fc, Store: st})
+			ctx, hangUp := context.WithCancel(context.Background())
+			sends := 0
+			err := svc.SendRestoring(ctx, "mer-1", func(sendCtx context.Context) error {
+				sends++
+				hangUp()
+				if len(fc.restoredIDs) == 0 {
+					return tc.refusal
+				}
+				return sendCtx.Err()
+			})
+			if (err == nil) != (tc.wantRestores == 1) || len(fc.restoredIDs) != tc.wantRestores || sends != tc.wantSends {
+				t.Fatalf("err = %v, restores = %d, sends = %d", err, len(fc.restoredIDs), sends)
+			}
+		})
 	}
 }

@@ -20894,7 +20894,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Mark a session read up to a reply, or its last reply unread
+      summary: Mark a session read up to a reply, its last reply unread, or the session
+        on screen
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/renders:
@@ -36223,6 +36224,8 @@ components:
           type:
           - "null"
           - string
+        viewed:
+          type: boolean
       type: object
     MemoryPressureResponse:
       properties:

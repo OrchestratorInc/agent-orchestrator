@@ -288,6 +288,7 @@ type SessionReadStateStore interface {
 	SessionReadStates(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.SessionReadState, error)
 	MarkSessionRead(ctx context.Context, id domain.SessionID, upTo time.Time) error
 	MarkSessionUnread(ctx context.Context, id domain.SessionID) error
+	MarkSessionViewed(ctx context.Context, id domain.SessionID, at time.Time) error
 }
 
 // SessionLatestMessageReader reads chat sessions' newest transcript text in
@@ -2733,7 +2734,7 @@ func (c *SessionsController) markRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !in.valid() {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "READ_CHANGE_REQUIRED", "set exactly one of upTo or unread", nil)
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "READ_CHANGE_REQUIRED", "set exactly one of upTo, unread or viewed", nil)
 		return
 	}
 	sess, err := c.Svc.Get(r.Context(), sessionID(r))
@@ -2741,9 +2742,12 @@ func (c *SessionsController) markRead(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	if in.Unread {
+	switch {
+	case in.Viewed:
+		err = c.ReadStates.MarkSessionViewed(r.Context(), sess.ID, time.Now())
+	case in.Unread:
 		err = c.ReadStates.MarkSessionUnread(r.Context(), sess.ID)
-	} else {
+	default:
 		err = c.ReadStates.MarkSessionRead(r.Context(), sess.ID, *in.UpTo)
 	}
 	if err != nil {
@@ -2924,6 +2928,18 @@ func (c *SessionsController) cleanup(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// sendRestoring brings an archived worker back for a message someone wrote to it.
+func (c *SessionsController) sendRestoring(ctx context.Context, id domain.SessionID, send func(context.Context) error) error {
+	if c != nil {
+		if restorer, ok := c.Svc.(interface {
+			SendRestoring(context.Context, domain.SessionID, func(context.Context) error) error
+		}); ok {
+			return restorer.SendRestoring(ctx, id, send)
+		}
+	}
+	return send(ctx)
+}
+
 func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/send")
@@ -2971,15 +2987,22 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 		options := ports.MessageDeliveryOptions{ClientMessageID: in.ClientMessageID, Content: images, AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name, SenderHost: host}
 		switch sender := c.Svc.(type) {
 		case sessionMessageDeliveryStateSender:
-			delivery, err = sender.SendWithDeliveryState(r.Context(), sessionID(r), message, attachment, options)
+			err = c.sendRestoring(r.Context(), sessionID(r), func(ctx context.Context) (sendErr error) {
+				delivery, sendErr = sender.SendWithDeliveryState(ctx, sessionID(r), message, attachment, options)
+				return sendErr
+			})
 		case sessionMessageOptionsSender:
-			err = sender.SendWithOptions(r.Context(), sessionID(r), message, attachment, options)
+			err = c.sendRestoring(r.Context(), sessionID(r), func(ctx context.Context) error {
+				return sender.SendWithOptions(ctx, sessionID(r), message, attachment, options)
+			})
 		default:
 			apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/send")
 			return
 		}
 	} else {
-		err = c.Svc.Send(r.Context(), sessionID(r), message, attachment)
+		err = c.sendRestoring(r.Context(), sessionID(r), func(ctx context.Context) error {
+			return c.Svc.Send(ctx, sessionID(r), message, attachment)
+		})
 	}
 	if errors.Is(err, chatsvc.ErrControllerHandoff) || errors.Is(err, sessionmanager.ErrInterfaceTransitionInProgress) {
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_INTERFACE_TRANSITION",

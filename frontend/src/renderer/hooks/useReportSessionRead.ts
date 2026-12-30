@@ -7,24 +7,32 @@ import { useMainViewVisible } from "../lib/main-view-visibility";
 import type { WorkspaceSession } from "../types/workspace";
 
 const RETRY_MS = 10_000;
+const VIEWED_MS = 5 * 60_000;
+
+function useOnScreen(): boolean {
+	const mainViewVisible = useMainViewVisible();
+	const [visible, setVisible] = useState(() => document.visibilityState === "visible");
+	useEffect(() => {
+		const onVisibility = () => setVisible(document.visibilityState === "visible");
+		document.addEventListener("visibilitychange", onVisibility);
+		return () => document.removeEventListener("visibilitychange", onVisibility);
+	}, []);
+	return visible && mainViewVisible;
+}
 
 function useSeen(): boolean {
-	const mainViewVisible = useMainViewVisible();
+	const onScreen = useOnScreen();
 	const [attended, setAttended] = useState(false);
-	const [visible, setVisible] = useState(() => document.visibilityState === "visible");
 	useEffect(() => {
 		let live = true;
 		const stop = aoBridge.attention.onChange((value) => { if (live) setAttended(value); });
 		void aoBridge.attention.get().then((value) => { if (live) setAttended(value); }, () => undefined);
-		const onVisibility = () => setVisible(document.visibilityState === "visible");
-		document.addEventListener("visibilitychange", onVisibility);
 		return () => {
 			live = false;
 			stop();
-			document.removeEventListener("visibilitychange", onVisibility);
 		};
 	}, []);
-	return attended && visible && mainViewVisible;
+	return attended && onScreen;
 }
 
 // Marks the shown reply read on its machine, which clears it on the phone.
@@ -56,4 +64,21 @@ export function useReportSessionRead(session: WorkspaceSession | undefined, host
 			retryLater();
 		}
 	}, [hostId, id, replyAt, retry, seen]);
+}
+
+// Tells the session's machine it is on screen, which keeps a merged worker from being archived.
+export function useReportSessionViewed(session: WorkspaceSession | undefined, hostId?: string): void {
+	const onScreen = useOnScreen();
+	const id = session?.cloud ? undefined : session?.id;
+	useEffect(() => {
+		if (!onScreen || !id) return;
+		const report = async () => {
+			const client = hostId ? clientForHost(hostId as HostId) : apiClient;
+			await client.POST("/api/v1/sessions/{sessionId}/read", { params: { path: { sessionId: id } }, body: { viewed: true } });
+		};
+		const send = () => void report().catch(() => undefined);
+		send();
+		const timer = setInterval(send, VIEWED_MS);
+		return () => clearInterval(timer);
+	}, [hostId, id, onScreen]);
 }

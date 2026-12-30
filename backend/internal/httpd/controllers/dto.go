@@ -1422,14 +1422,22 @@ type SetSessionReviewerRequest struct {
 }
 
 // MarkSessionReadRequest either reads a session up to the reply the client
-// showed, or marks its last reply unread again. Exactly one is set.
+// showed, marks its last reply unread again, or reports it on screen now, which
+// keeps a merged worker from being archived. Exactly one is set.
 type MarkSessionReadRequest struct {
 	UpTo   *time.Time `json:"upTo,omitempty"`
 	Unread bool       `json:"unread,omitempty"`
+	Viewed bool       `json:"viewed,omitempty"`
 }
 
 func (m MarkSessionReadRequest) valid() bool {
-	return (m.UpTo != nil) != m.Unread
+	set := 0
+	for _, given := range []bool{m.UpTo != nil, m.Unread, m.Viewed} {
+		if given {
+			set++
+		}
+	}
+	return set == 1
 }
 
 // SetSessionAutoReviewRequest configures daemon-side review automation.

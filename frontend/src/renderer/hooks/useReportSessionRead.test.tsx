@@ -1,9 +1,11 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, render, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { InspectorPanelVisibleContext } from "../components/InspectorPanelVisibleContext";
+import { SessionTabChat } from "../components/SessionTabChat";
 import { MainViewVisibleContext } from "../lib/main-view-visibility";
 import type { WorkspaceSession } from "../types/workspace";
-import { useReportSessionRead } from "./useReportSessionRead";
+import { useReportSessionRead, useReportSessionViewed } from "./useReportSessionRead";
 
 const settle = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
@@ -25,6 +27,10 @@ const { localPost, remotePost, bridge } = vi.hoisted(() => {
 
 vi.mock("../lib/api-client", () => ({ apiClient: { POST: localPost } }));
 vi.mock("../lib/host-clients", () => ({ clientForHost: () => ({ POST: remotePost }) }));
+vi.mock("../components/chat/SessionChatSurface", () => ({ SessionChatSurface: () => null }));
+vi.mock("../components/chat/CloudSessionChatSurface", () => ({ CloudSessionChatSurface: () => null }));
+vi.mock("./useHostConnection", () => ({ useHostConnection: () => ({}) }));
+vi.mock("./useCloudSessionPresence", () => ({ useCloudSessionPresence: () => undefined }));
 vi.mock("../lib/bridge", () => ({
 	aoBridge: {
 		attention: {
@@ -155,5 +161,45 @@ describe("useReportSessionRead", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+});
+
+describe("useReportSessionViewed", () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+		localPost.mockClear();
+		bridge.attended = false;
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+		Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+	});
+
+	it("reports a session with nothing unread while it is on screen, even with no recent input, and stops once the window is hidden", async () => {
+		renderHook(() => useReportSessionViewed(unread({ unread: false, replyAt: undefined })));
+		await settle();
+		expect(localPost).toHaveBeenCalledExactlyOnceWith(readPath, { params: { path: { sessionId: "w1" } }, body: { viewed: true } });
+		act(() => vi.advanceTimersByTime(5 * 60_000));
+		expect(localPost).toHaveBeenCalledTimes(2);
+		Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+		act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+		act(() => vi.advanceTimersByTime(30 * 60_000));
+		expect(localPost).toHaveBeenCalledTimes(2);
+	});
+
+	it("reports a worker opened in a panel tab only while that tab is on screen", async () => {
+		const tab = (visible: boolean) => (
+			<InspectorPanelVisibleContext.Provider value={visible}>
+				<SessionTabChat session={unread()} />
+			</InspectorPanelVisibleContext.Provider>
+		);
+		const { rerender } = render(tab(false));
+		await settle();
+		expect(localPost).not.toHaveBeenCalled();
+		rerender(tab(true));
+		expect(localPost).toHaveBeenCalledExactlyOnceWith(readPath, { params: { path: { sessionId: "w1" } }, body: { viewed: true } });
+		rerender(tab(false));
+		act(() => vi.advanceTimersByTime(30 * 60_000));
+		expect(localPost).toHaveBeenCalledTimes(1);
 	});
 });

@@ -1174,6 +1174,7 @@ type SessionRead struct {
 	SessionID string
 	ReplyAt   sql.NullTime
 	ReadAt    sql.NullTime
+	ViewedAt  sql.NullTime
 }
 
 type SessionSearchDeleted struct {

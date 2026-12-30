@@ -5255,7 +5255,7 @@ func sessionOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/read", id: "markSessionRead", tag: "sessions",
-			summary:    "Mark a session read up to a reply, or its last reply unread",
+			summary:    "Mark a session read up to a reply, its last reply unread, or the session on screen",
 			pathParams: []any{controllers.SessionIDParam{}},
 			reqBody:    controllers.MarkSessionReadRequest{},
 			resps: []respUnit{

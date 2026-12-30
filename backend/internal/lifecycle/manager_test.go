@@ -32,6 +32,7 @@ type fakeStore struct {
 	comments   map[string][]domain.PullRequestComment
 	prPolicies map[string]bool
 	signatures map[string]string
+	reads      map[domain.SessionID]domain.SessionReadState
 
 	listPRsErr        error
 	listChecksErr     error
@@ -144,6 +145,10 @@ func (f *fakeStore) UpdateSession(_ context.Context, rec domain.SessionRecord) e
 	rec.Revision = f.sessions[rec.ID].Revision + 1
 	f.sessions[rec.ID] = rec
 	return nil
+}
+
+func (f *fakeStore) SessionReadStates(context.Context, []domain.SessionID) (map[domain.SessionID]domain.SessionReadState, error) {
+	return f.reads, nil
 }
 
 func (f *fakeStore) UpdateSessionArtifactOutput(_ context.Context, id domain.SessionID, artifactDir string, outputType domain.SessionOutputType) (bool, error) {
@@ -4311,12 +4316,13 @@ func TestPRObservation_RetriesMergeArchiveAfterTransientHold(t *testing.T) {
 func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
 	mergedAt := time.Now().Add(-time.Hour)
 	for name, tc := range map[string]struct {
-		use   func(*domain.SessionRecord)
-		holds bool
+		use    func(*domain.SessionRecord)
+		viewed time.Time
+		holds  bool
 	}{
-		"manual desktop merge":     {use: func(r *domain.SessionRecord) { r.Metadata.EngagedAt = mergedAt }},
-		"prompted after the merge": {use: func(r *domain.SessionRecord) { r.Metadata.LatestUserPromptAt = mergedAt.Add(time.Minute) }},
-		"pinned":                   {use: func(r *domain.SessionRecord) { r.IsPinned = true }},
+		"on screen within the hour": {use: func(*domain.SessionRecord) {}, viewed: time.Now().Add(-59 * time.Minute)},
+		"prompted after the merge":  {use: func(r *domain.SessionRecord) { r.Metadata.LatestUserPromptAt = mergedAt.Add(time.Minute) }},
+		"pinned":                    {use: func(r *domain.SessionRecord) { r.IsPinned = true }},
 		"waiting for an answer": {use: func(r *domain.SessionRecord) {
 			r.Activity.State, r.Metadata.ConversationCheckpointState = domain.ActivityWaitingInput, domain.ConversationCheckpointPrompt
 		}},
@@ -4337,6 +4343,7 @@ func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
 			unused.Activity.State, unused.Metadata.ConversationCheckpointState = domain.ActivityWaitingInput, domain.ConversationCheckpointComplete
 			tc.use(&rec)
 			st.sessions["mer-1"] = rec
+			st.reads = map[domain.SessionID]domain.SessionReadState{"mer-1": {ViewedAt: tc.viewed}}
 			st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true, StateChangedAt: mergedAt}}
 
 			if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
@@ -4348,35 +4355,12 @@ func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
 			}
 
 			st.sessions["mer-1"], terminator.holds = unused, false
+			st.reads["mer-1"] = domain.SessionReadState{ViewedAt: time.Now().Add(-61 * time.Minute)}
 			m.ArchiveMergedWorkers(ctx, []domain.SessionRecord{unused})
 			if terminator.calls != 1 {
 				t.Fatalf("kills once nothing held it = %d, want 1", terminator.calls)
 			}
 		})
-	}
-}
-
-func TestMergeArchiveWaitsForOverlappingDesktopMerges(t *testing.T) {
-	m, st, _ := newManager()
-	terminator := &fakeCompletionTerminator{}
-	m.SetCompletionTerminator(terminator)
-	rec := exited("mer-1")
-	rec.Kind, rec.TerminateOnPRMerge = domain.KindWorker, true
-	rec.Activity.State = domain.ActivityIdle
-	st.sessions[rec.ID] = rec
-	st.prs[rec.ID] = []domain.PullRequest{{URL: "pr1", Merged: true, StateChangedAt: time.Now()}}
-	first, second := m.HoldMergeArchive(rec.ID), m.HoldMergeArchive(rec.ID)
-	first()
-	if err := m.ApplyPRObservation(context.Background(), rec.ID, ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
-		t.Fatal(err)
-	}
-	if terminator.calls != 0 {
-		t.Fatal("observer archived during a desktop merge")
-	}
-	second()
-	m.ArchiveMergedWorkers(context.Background(), []domain.SessionRecord{rec})
-	if terminator.calls != 1 {
-		t.Fatal("archive remained blocked after both merges returned")
 	}
 }
 

@@ -6567,7 +6567,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Mark a session read up to a reply, or its last reply unread */
+        /** Mark a session read up to a reply, its last reply unread, or the session on screen */
         post: operations["markSessionRead"];
         delete?: never;
         options?: never;
@@ -12507,6 +12507,7 @@ export interface components {
             unread?: boolean;
             /** Format: date-time */
             upTo?: null | string;
+            viewed?: boolean;
         };
         MemoryPressureResponse: {
             /** Format: double */

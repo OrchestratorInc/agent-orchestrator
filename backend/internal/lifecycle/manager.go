@@ -41,6 +41,7 @@ type sessionStore interface {
 	// when no open PR remains and at least one merged) and to suppress
 	// merge-conflict nudges on PRs stacked behind an open parent.
 	ListPRsBySession(ctx context.Context, id domain.SessionID) ([]domain.PullRequest, error)
+	SessionReadStates(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.SessionReadState, error)
 	GetPR(ctx context.Context, prURL string) (domain.PullRequest, bool, error)
 	// ListPRReviews and ListPRComments return the effective rows committed by
 	// the SCM observer, including each item's preserved injection decision.
@@ -273,7 +274,6 @@ type Manager struct {
 	deferredWG           sync.WaitGroup
 	deferredRetryDelay   time.Duration
 	teardownAdmitted     map[domain.SessionID]*domain.SessionControllerOwner
-	desktopMerges        map[domain.SessionID]int
 	// heldFeedback is the last observation of each PR whose comment-only
 	// review waits for AO's review pass; the review sweep re-runs it from
 	// stored state. Guarded by mu.
@@ -1375,27 +1375,9 @@ func (m *Manager) admitDeferredMergeTeardown(ctx context.Context, id domain.Sess
 	return true, false, nil
 }
 
-// HoldMergeArchive covers the interval when the observer can see a merge before the provider replies.
-func (m *Manager) HoldMergeArchive(id domain.SessionID) func() {
-	m.mu.Lock()
-	if m.desktopMerges == nil {
-		m.desktopMerges = make(map[domain.SessionID]int)
-	}
-	m.desktopMerges[id]++
-	m.mu.Unlock()
-	return func() {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		m.desktopMerges[id]--
-		if m.desktopMerges[id] == 0 {
-			delete(m.desktopMerges, id)
-		}
-	}
-}
-
 // mergeTeardownReady decides from stored facts alone; the caller holds m.mu.
 func (m *Manager) mergeTeardownReady(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) (ready, retry bool, err error) {
-	if m.teardownAdmitted[id] != nil || m.desktopMerges[id] > 0 {
+	if m.teardownAdmitted[id] != nil {
 		return false, false, nil
 	}
 	rec, ok, err := m.store.GetSession(ctx, id)
@@ -1422,6 +1404,13 @@ func (m *Manager) mergePRAndUsageEligible(ctx context.Context, rec domain.Sessio
 	if err != nil || !done {
 		return false, err != nil, err
 	}
+	reads, err := m.store.SessionReadStates(ctx, []domain.SessionID{rec.ID})
+	if err != nil {
+		return false, true, err
+	}
+	if m.clock().Sub(reads[rec.ID].ViewedAt) < viewedRecently {
+		return false, false, nil
+	}
 	if held, err := m.awaitingOwnerWatch(ctx, rec.ID); err != nil || held {
 		return false, true, err
 	}
@@ -1431,10 +1420,9 @@ func (m *Manager) mergePRAndUsageEligible(ctx context.Context, rec domain.Sessio
 
 func (m *Manager) mergeArchiveAllowed(ctx context.Context, rec domain.SessionRecord) (bool, error) {
 	m.mu.Lock()
-	held := m.desktopMerges[rec.ID] > 0
 	enabled := m.archiveOnMerge
 	m.mu.Unlock()
-	if held || rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) || rec.IsPinned || rec.MidTurnForMergeArchive() {
+	if rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) || rec.IsPinned || rec.MidTurnForMergeArchive() {
 		return false, nil
 	}
 	if enabled != nil && !enabled(ctx) {
@@ -1444,7 +1432,10 @@ func (m *Manager) mergeArchiveAllowed(ctx context.Context, rec domain.SessionRec
 	return eligible, err
 }
 
-const abandonedAfter = 7 * 24 * time.Hour
+const (
+	viewedRecently = time.Hour
+	abandonedAfter = 7 * 24 * time.Hour
+)
 
 func (m *Manager) inUseSinceMerge(ctx context.Context, rec domain.SessionRecord) (bool, error) {
 	used := rec.Metadata.LatestUserPromptAt
@@ -1468,7 +1459,7 @@ func (m *Manager) inUseSinceMerge(ctx context.Context, rec domain.SessionRecord)
 		if !pr.Merged {
 			continue
 		}
-		if pr.StateChangedAt.IsZero() || (!used.After(pr.StateChangedAt) && !rec.Metadata.EngagedAt.Equal(pr.StateChangedAt)) {
+		if pr.StateChangedAt.IsZero() || !used.After(pr.StateChangedAt) {
 			return false, nil
 		}
 	}

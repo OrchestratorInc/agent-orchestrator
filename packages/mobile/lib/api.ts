@@ -2073,6 +2073,11 @@ export async function markSessionRead(cfg: ServerConfig, id: string, upTo: strin
 	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/read`, { method: "POST", body: JSON.stringify({ upTo }) });
 }
 
+/** Reports the session on screen, which keeps a merged worker from being archived. */
+export async function markSessionViewed(cfg: ServerConfig, id: string): Promise<void> {
+	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/read`, { method: "POST", body: JSON.stringify({ viewed: true }) });
+}
+
 /** Marks a session's last reply unread again. */
 export async function markSessionUnread(cfg: ServerConfig, id: string): Promise<void> {
 	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/read`, { method: "POST", body: JSON.stringify({ unread: true }) });

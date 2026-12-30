@@ -265,7 +265,7 @@ import { openComposerModelPicker, toggleComposerDictation } from "../lib/compose
 import { inspectorIsOpen, isBrowserInspectorView, useResolvedTheme, useUiStore, type InspectorView } from "../stores/ui-store";
 import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
 import { useComputerUseRunsElsewhere } from "../hooks/useComputerUseRunsElsewhere";
-import { useReportSessionRead } from "../hooks/useReportSessionRead";
+import { useReportSessionRead, useReportSessionViewed } from "../hooks/useReportSessionRead";
 import { useSettings } from "../hooks/useSettings";
 import { useSideChatTab, useSideChatsAvailable } from "../lib/side-chats";
 import {
@@ -886,6 +886,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 	const session = hostId ? (!hostRefused && remoteSessionQuery.data?.workspaceId === (projectId ?? remoteSessionQuery.data?.workspaceId) ? remoteSessionQuery.data : undefined)
 		: ambiguousRoute ? undefined : listedSession ?? directCloudSession ?? scopedFallback;
 	useReportSessionRead(session, hostId);
+	useReportSessionViewed(session, hostId);
 	// The Files review offers only what the session's kind of project has.
 	const remoteSessionProject = useRemoteSessionProject(sessionId, hostId);
 	const sessionWorkspace = hostId ? undefined : workspaces.find((workspace) => workspace.id === session?.workspaceId);

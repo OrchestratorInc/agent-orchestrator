@@ -289,6 +289,7 @@ vi.mock("../lib/api-client", () => ({
 			path.endsWith("/resume-agent")
 				? resumeAgentPostMock(path, ...args)
 				: path === "/api/v1/agents/readiness/ensure" ? Promise.resolve({ data: { agents: [] }, error: undefined })
+				: path.endsWith("/read") ? Promise.resolve({ error: undefined })
 				: chatViewPostMock(path, ...args)),
 	},
 	apiErrorCode: (error: { code?: string }) => error.code,

@@ -40,6 +40,16 @@ func (s *Store) MarkSessionUnread(ctx context.Context, id domain.SessionID) erro
 	})
 }
 
+// MarkSessionViewed records that a client had the session on screen at at.
+func (s *Store) MarkSessionViewed(ctx context.Context, id domain.SessionID, at time.Time) error {
+	if _, err := s.writeDB.ExecContext(ctx, `INSERT INTO session_reads (session_id, viewed_at)
+		SELECT id, ? FROM sessions WHERE id = ?
+		ON CONFLICT(session_id) DO UPDATE SET viewed_at = excluded.viewed_at`, at.UTC(), string(id)); err != nil {
+		return errors.Errorf("session viewed: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) updateSessionRead(ctx context.Context, id domain.SessionID, apply func(*domain.SessionReadState)) error {
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
@@ -75,7 +85,7 @@ func (s *Store) SessionReadStates(ctx context.Context, ids []domain.SessionID) (
 	if err != nil {
 		return nil, errors.Errorf("session read states: %w", err)
 	}
-	rows, err := s.readDB.QueryContext(ctx, `SELECT session_id, reply_at, read_at FROM session_reads
+	rows, err := s.readDB.QueryContext(ctx, `SELECT session_id, reply_at, read_at, viewed_at FROM session_reads
 		WHERE session_id IN (SELECT value FROM json_each(?))`, string(encoded))
 	if err != nil {
 		return nil, errors.Errorf("session read states: %w", err)
@@ -83,11 +93,11 @@ func (s *Store) SessionReadStates(ctx context.Context, ids []domain.SessionID) (
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var id string
-		var replyAt, readAt sql.NullTime
-		if err := rows.Scan(&id, &replyAt, &readAt); err != nil {
+		var replyAt, readAt, viewedAt sql.NullTime
+		if err := rows.Scan(&id, &replyAt, &readAt, &viewedAt); err != nil {
 			return nil, errors.Errorf("session read states: %w", err)
 		}
-		out[domain.SessionID(id)] = domain.SessionReadState{ReplyAt: replyAt.Time, ReadAt: readAt.Time}
+		out[domain.SessionID(id)] = domain.SessionReadState{ReplyAt: replyAt.Time, ReadAt: readAt.Time, ViewedAt: viewedAt.Time}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, errors.Errorf("session read states: %w", err)

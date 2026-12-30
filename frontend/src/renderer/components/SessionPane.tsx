@@ -1,6 +1,7 @@
 import { AlertTriangle } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { useChatViewLease } from "../hooks/useChatViewLease";
+import { useReportSessionViewed } from "../hooks/useReportSessionRead";
 import { ChatPROwners, useChatPROwners } from "../hooks/usePullRequestPreview";
 import type { Theme } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
@@ -54,6 +55,7 @@ export function SessionPane({
 	const { t } = useTranslation();
 	// A pane off screen sits in a hidden Activity, which lets the lease go.
 	useChatViewLease(session.id, session.hostId, session.mode === "chat" && !session.cloud && daemonReady);
+	useReportSessionViewed(session, session.hostId);
 	const prOwners = useChatPROwners(session, projectSessions);
 	if (tabChat && session.provisionState === "failed") {
 		return (

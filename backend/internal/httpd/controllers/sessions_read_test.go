@@ -26,6 +26,10 @@ func (f *fakeReadStates) MarkSessionRead(context.Context, domain.SessionID, time
 
 func (f *fakeReadStates) MarkSessionUnread(context.Context, domain.SessionID) error { return nil }
 
+func (f *fakeReadStates) MarkSessionViewed(context.Context, domain.SessionID, time.Time) error {
+	return nil
+}
+
 func TestWithReadStatesFillsRows(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/api/v1/sessions", nil)
 	replied := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
@@ -67,6 +71,7 @@ func TestMarkSessionReadRequestNeedsExactlyOneChange(t *testing.T) {
 	}{
 		{"read up to", MarkSessionReadRequest{UpTo: &at}, true},
 		{"unread", MarkSessionReadRequest{Unread: true}, true},
+		{"viewed", MarkSessionReadRequest{Viewed: true}, true},
 		{"neither", MarkSessionReadRequest{}, false},
 		{"both", MarkSessionReadRequest{UpTo: &at, Unread: true}, false},
 	} {

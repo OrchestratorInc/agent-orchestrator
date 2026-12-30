@@ -1415,7 +1415,12 @@ func (c *ConversationsController) send(w http.ResponseWriter, r *http.Request) {
 		message.AgentNote = shared.OriginNote
 		message.MentionedProjectIDs = mentionedProjects(req.BotMentions)
 	}
-	turn, err := c.Svc.Send(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), message)
+	var turn domain.ConversationTurn
+	id := domain.SessionID(chi.URLParam(r, "sessionId"))
+	err := c.Sessions.sendRestoring(r.Context(), id, func(ctx context.Context) (sendErr error) {
+		turn, sendErr = c.Svc.Send(ctx, id, message)
+		return sendErr
+	})
 	if err != nil {
 		writeConversationErrorWithCode(w, r, err, "CHAT_DELIVERY_FAILED", "Chat delivery failed")
 		return
