@@ -319,23 +319,23 @@ func TestFirstTaskStartupRetryAfterDaemonSIGKILL(t *testing.T) {
 // that a restarted daemon accepts must leave none running: the session goes on in AO Cloud.
 func TestCancelledMoveHereLeavesNoAgentAfterDaemonSIGKILL(t *testing.T) {
 	useFakeApprovalAgent(t)
-	binDir, pidFile := t.TempDir(), filepath.Join(t.TempDir(), "agent.pid")
+	binDir, pidDir := t.TempDir(), t.TempDir()
 	shim := "#!/bin/sh\ncase \"$1\" in\n  auth) printf '0 credentials\\n'; exit ;;\n  --version) printf '1.0.0\\n'; exit ;;\nesac\n" +
-		"echo $$ > \"$AO_E2E_AGENT_PID\"\n[ \"$1\" = acp ] && exec \"$AO_E2E_TEST_BINARY\" -test.run='^TestFakeApprovalACP$'\nexec sleep 300\n"
+		"echo $$ > \"$AO_E2E_AGENT_PID_DIR/$AO_SESSION_ID.pid\"\n[ \"$1\" = acp ] && exec \"$AO_E2E_TEST_BINARY\" -test.run='^TestFakeApprovalACP$'\nexec sleep 300\n"
 	if err := os.WriteFile(filepath.Join(binDir, "opencode"), []byte(shim), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("AO_E2E_AGENT_PID", pidFile)
+	t.Setenv("AO_E2E_AGENT_PID_DIR", pidDir)
 	for _, mode := range []string{"tui", "chat"} {
 		t.Run(mode, func(t *testing.T) {
-			_ = os.Remove(pidFile)
 			dataDir := t.TempDir()
 			d := startDaemon(t, dataDir)
 			session := spawn(t, d, map[string]any{
 				"projectId": seedProject(t, d, "move-"+mode), "kind": "worker", "harness": "opencode", "mode": mode,
 				"prompt": "Wait.", "clientRequestId": "move-1",
 			}).Session.ID
+			pidFile := filepath.Join(pidDir, session+".pid")
 			var pid int
 			for deadline := time.Now().Add(30 * time.Second); pid == 0; time.Sleep(50 * time.Millisecond) {
 				data, _ := os.ReadFile(pidFile)
