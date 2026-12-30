@@ -3,7 +3,6 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { noPRDetails } from "../lib/pr-display";
-import { descriptionMedia } from "../lib/pr-description";
 import { PRDescriptionBody } from "./PRDescriptionBody";
 
 const summary = (overrides: Partial<SessionPRSummary> = {}): SessionPRSummary => ({
@@ -45,6 +44,14 @@ describe("PRDescriptionBody", () => {
     expect((window as unknown as { __pwned?: boolean }).__pwned).toBeUndefined();
   });
 
+  it("plays a GitHub video attachment on its own line and leaves one inside a sentence as a link", () => {
+    const asset = "https://github.com/user-attachments/assets/42f5a134-69e9-41f9-9166-331959f7879f";
+    const { container } = renderDescription(loaded({ description: `Before:\n\n${asset}\n\nSee [the recording](${asset}).` }));
+    expect(container.querySelector("video")?.getAttribute("src")).toBe(asset);
+    expect(container.querySelectorAll("video")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "the recording" })).toHaveAttribute("href", asset);
+  });
+
   it("drops an opening heading that only repeats the Description title, and keeps the rest", () => {
     renderDescription(loaded({ description: "## Summary\n\nAdds the docs.\n\n## Testing\n\nBuild passes." }));
     expect(screen.queryByRole("heading", { name: "Summary" })).not.toBeInTheDocument();
@@ -58,19 +65,19 @@ describe("PRDescriptionBody", () => {
     expect(screen.getByText("The old flag is gone.")).toBeInTheDocument();
   });
 
-  it("shows raw HTML as its text, keys as code, and leaves code spans alone", () => {
+  it("renders inline HTML and leaves code spans alone", () => {
     const { container } = renderDescription(loaded({
       description: "Press <kbd>⌘K</kbd> to open <b>Search</b>.<!-- template hint -->\n\nUse `<div>` here.\n\n```\n<span>kept</span>\n```",
     }));
     expect(container.textContent).toContain("Press ⌘K to open Search.");
-    expect(screen.getByText("⌘K").tagName).toBe("CODE");
+    expect(screen.getByText("⌘K").tagName).toBe("KBD");
     expect(container.textContent).not.toContain("<kbd>");
     expect(container.textContent).not.toContain("template hint");
     expect(screen.getByText("<div>").tagName).toBe("CODE");
     expect(container.textContent).toContain("<span>kept</span>");
   });
 
-  const fenceThenImage = ["~~~html", "<span>kept</span>", "~~~", "", '<img alt="after" src="https://example.com/after.png">'];
+  const fenceThenImage = ["~~~html", "<span>kept</span>", "~~~", "", '<img alt="after" src="https://github.com/user-attachments/assets/after">'];
   it.each([
     ["LF", "an opening paragraph", "\n", ["Before the example.", "", ...fenceThenImage]],
     ["LF", "the fence first", "\n", fenceThenImage],
@@ -85,16 +92,34 @@ describe("PRDescriptionBody", () => {
     expect(container.textContent).not.toContain("<img");
   });
 
-  it("says when an image cannot load, and keeps the link to the original", async () => {
-    renderDescription(loaded({ description: "![shot](https://example.com/private.png)" }));
-    await userEvent.click(screen.getByRole("button", { name: "Open image: shot" }));
-    fireEvent.error(within(screen.getByTestId("pr-image-gallery")).getByRole("img", { name: "shot" }));
-    expect(screen.getByText(/can't be shown here/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Open original/ })).toHaveAttribute("href", "https://example.com/private.png");
+  it("turns an image or video that cannot load into a link to it", () => {
+    const image = "https://github.com/user-attachments/assets/1a";
+    const video = "https://github.com/user-attachments/assets/2b";
+    const { container } = renderDescription(loaded({ description: `![shot](${image})\n\n${video}` }));
+    fireEvent.error(screen.getByRole("img", { name: "shot" }));
+    fireEvent.error(container.querySelector("video")!);
+    expect(screen.getByRole("link", { name: "shot" })).toHaveAttribute("href", image);
+    expect(screen.getByRole("link", { name: video })).toHaveAttribute("href", video);
+  });
+
+  it("does not load an image from another host until it is opened", async () => {
+    const { container } = renderDescription(loaded({ description: "![badge](https://example.com/badge.svg)" }));
+    expect(container.querySelector("img")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Open image: badge" }));
+    expect(screen.getByRole("img", { name: "badge" })).toHaveAttribute("src", "https://example.com/badge.svg");
+  });
+
+  it("keeps HTML tables and folded sections as they are on GitHub", () => {
+    const { container } = renderDescription(loaded({
+      description: "<table><tr><th>Before</th><th>After</th></tr><tr><td>one</td><td>two</td></tr></table>\n\n<details><summary>Logs</summary>\n\n- `line`\n\n</details>",
+    }));
+    expect(screen.getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["one", "two"]);
+    expect(container.querySelector("details > summary")?.textContent).toBe("Logs");
+    expect(container.querySelector("details li code")?.textContent).toBe("line");
   });
 
   it("shows images full size, each opening the gallery at itself", async () => {
-    renderDescription(loaded({ description: "Text.\n\n![one](https://example.com/1.png)\n\n![two](https://example.com/2.png)" }));
+    renderDescription(loaded({ description: "Text.\n\n![one](https://github.com/user-attachments/assets/1)\n\n![two](https://github.com/user-attachments/assets/2)" }));
     const pane = within(screen.getByTestId("pr-description"));
     await userEvent.click(pane.getByRole("button", { name: "Open image: two" }));
     expect(within(screen.getByTestId("pr-image-gallery")).getByText("2 of 2")).toBeInTheDocument();
@@ -102,28 +127,8 @@ describe("PRDescriptionBody", () => {
     expect(within(screen.getByTestId("pr-image-gallery")).getByText("1 of 2")).toBeInTheDocument();
   });
 
-  it("reads images and tables the way the renderer does, and never counts what sits in code", () => {
-    const markdown = [
-      "[![demo](https://example.com/demo.png)](https://example.com/video)",
-      "![paren](https://example.com/shot_(1).png 'a title')",
-      "![ref][shot]",
-      "![local](file:///etc/passwd)",
-      "```\n![code](https://example.com/c.png)\n| a | b |\n| --- | --- |\n```",
-      "    ![indented](https://example.com/i.png)",
-      "| a | b |\n| --- | --- |\n| 1 | 2 |",
-      "[shot]: https://example.com/ref.png",
-    ].join("\n\n");
-    const { images, tables } = descriptionMedia(markdown);
-    expect(images).toEqual([
-      { alt: "demo", src: "https://example.com/demo.png" },
-      { alt: "paren", src: "https://example.com/shot_(1).png" },
-      { alt: "ref", src: "https://example.com/ref.png" },
-    ]);
-    expect(tables).toBe(1);
-  });
-
   it("opens a linked image as the image alone, not the link too", async () => {
-    renderDescription(loaded({ description: "Demo:\n\n[![demo](https://example.com/demo.png)](https://example.com/video)" }));
+    renderDescription(loaded({ description: "Demo:\n\n[![demo](https://github.com/user-attachments/assets/demo)](https://example.com/video)" }));
     const pane = within(screen.getByTestId("pr-description"));
     expect(pane.getByRole("button", { name: "Open image: demo" }).closest("a")).toBeNull();
     await userEvent.click(pane.getByRole("button", { name: "Open image: demo" }));

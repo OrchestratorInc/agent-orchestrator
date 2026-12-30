@@ -70,22 +70,28 @@ func summary(checks []Check, fallback contract.CIState, incomplete, waitForAll b
 
 // Current returns indices of checks not superseded by a newer run or attempt.
 func Current(checks []Check) []int {
-	newest := map[[2]string]int{}
-	for i, check := range checks {
+	newestRun := map[string]float64{}
+	for _, check := range checks {
 		if check.Workflow == "" {
 			continue
 		}
+		if run, ok := newestRun[check.Workflow]; !ok || check.Run > run {
+			newestRun[check.Workflow] = check.Run
+		}
+	}
+	newestAttempt := map[[2]string]float64{}
+	for _, check := range checks {
+		if check.Workflow == "" || check.Run != newestRun[check.Workflow] {
+			continue
+		}
 		key := [2]string{check.Workflow, check.Name}
-		j, found := newest[key]
-		before := checks[j]
-		if !found || check.Run > before.Run || check.Run == before.Run && check.Attempt > before.Attempt {
-			newest[key] = i
+		if attempt, ok := newestAttempt[key]; !ok || check.Attempt > attempt {
+			newestAttempt[key] = check.Attempt
 		}
 	}
 	out := make([]int, 0, len(checks))
 	for i, check := range checks {
-		before := checks[newest[[2]string{check.Workflow, check.Name}]]
-		if check.Workflow == "" || check.Run == before.Run && check.Attempt == before.Attempt {
+		if check.Workflow == "" || (check.Run == newestRun[check.Workflow] && check.Attempt == newestAttempt[[2]string{check.Workflow, check.Name}]) {
 			out = append(out, i)
 		}
 	}

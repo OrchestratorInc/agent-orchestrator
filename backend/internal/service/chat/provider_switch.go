@@ -226,6 +226,9 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 			return ProviderSwitchSendResult{}, err
 		}
 		if !delivered {
+			if err := s.refuseQueuedResume(ctx, id, request.ResumeTurnID); err != nil {
+				return ProviderSwitchSendResult{}, err
+			}
 			resume := &switchResume{}
 			defer resume.done.Store(true)
 			ctx = context.WithValue(ctx, resumeSwitchKey{}, resume)
@@ -266,19 +269,24 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 	if err != nil {
 		return result, err
 	}
-	// Read the position before another switch can commit. A metadata read failure
-	// cannot change the outcome of a message the daemon has already accepted.
+	result.State = s.acceptedSwitchState(ctx, id)
+	return result, nil
+}
+
+// acceptedSwitchState reads the position before another switch can commit. A
+// metadata read failure cannot change the outcome of a message the daemon has
+// already accepted.
+func (s *Service) acceptedSwitchState(ctx context.Context, id domain.SessionID) *domain.ProviderSwitchState {
 	record, sessionErr := s.requireChatSession(ctx, id)
 	conversation, conversationErr := s.store.ConversationForSession(ctx, id)
 	if err := errors.Join(sessionErr, conversationErr); err != nil {
 		s.log.Warn("read accepted provider switch state", "session", id, "error", err)
-	} else {
-		result.State = &domain.ProviderSwitchState{
-			Harness: record.Harness, ConversationID: conversation.ID,
-			ActiveBranchID: conversation.ActiveBranchID, LatestSequence: conversation.LatestSequence,
-		}
+		return nil
 	}
-	return result, nil
+	return &domain.ProviderSwitchState{
+		Harness: record.Harness, ConversationID: conversation.ID,
+		ActiveBranchID: conversation.ActiveBranchID, LatestSequence: conversation.LatestSequence,
+	}
 }
 
 // queuedProviderSwitch is the switch a queued message waits for, as its turn stores it.
@@ -512,37 +520,9 @@ func (s *Service) applyPicksToActiveTarget(ctx context.Context, id domain.Sessio
 		return false, err
 	}
 	defer release()
-	if choices := liveModelChoices(ctx, controller); request.Model != "" && len(choices) > 0 {
-		i := slices.IndexFunc(choices, func(choice ports.ChatConfigOptionChoice) bool { return strings.EqualFold(choice.Value, request.Model) })
-		if i < 0 {
-			offered := make([]string, 0, len(choices))
-			for _, choice := range choices {
-				offered = append(offered, choice.Value)
-			}
-			return false, &domain.ProviderSwitchError{
-				Kind:   domain.ProviderSwitchRefusalUnsupported,
-				Detail: fmt.Sprintf("%s is not one of this chat's models: %s", request.Model, strings.Join(offered, ", ")),
-			}
-		}
-		request.Model = choices[i].Value
-	}
-	current := controller.Settings()
-	picked := current
-	picked.Model = cmp.Or(request.Model, current.Model)
-	picked.ReasoningEffort = cmp.Or(request.Effort, current.ReasoningEffort)
-	if request.PermissionMode != "" {
-		picked.ApprovalMode = ports.NormalizePermissionMode(request.PermissionMode)
-	}
-	unchanged := picked.Model == current.Model && picked.ReasoningEffort == current.ReasoningEffort &&
-		ports.NormalizePermissionMode(picked.ApprovalMode) == ports.NormalizePermissionMode(current.ApprovalMode)
-	if !unchanged {
-		if _, err := s.setTurnSettings(ctx, controller, domain.SessionConversationOwner(id), picked); err != nil {
-			return false, &domain.ProviderSwitchError{
-				Kind:   domain.ProviderSwitchRefusalUnsupported,
-				Detail: fmt.Sprintf("%s is already active and did not take the picked settings: %v", request.TargetHarness, err),
-				Cause:  err,
-			}
-		}
+	unchanged, err := s.commitPicks(ctx, controller, id, request)
+	if err != nil {
+		return false, err
 	}
 	controller.mu.Lock()
 	running := controller.pendingTurnID != ""
@@ -562,6 +542,56 @@ func (s *Service) applyPicksToActiveTarget(ctx context.Context, id domain.Sessio
 		result.Warnings = append(result.Warnings, "the running turn keeps its old settings; the next turn uses the new ones (--force stops it now)")
 	}
 	return true, nil
+}
+
+// commitPicks holds the settings from read to write, so request changes only what it names.
+func (s *Service) commitPicks(ctx context.Context, controller *Controller, id domain.SessionID, request domain.ProviderSwitchRequest) (unchanged bool, err error) {
+	if err := controller.settingsGate.lock(ctx); err != nil {
+		return false, err
+	}
+	defer controller.settingsGate.unlock()
+	picked, err := pickedSettings(ctx, controller, request)
+	if err != nil || picked == controller.Settings() {
+		return err == nil, err
+	}
+	if _, err := s.setTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(id), picked); err != nil {
+		return false, picksRefused(request, err)
+	}
+	return false, nil
+}
+
+// pickedSettings is the chat's settings with request's model, effort and
+// permission mode, or a refusal of a model the agent does not offer.
+func pickedSettings(ctx context.Context, controller *Controller, request domain.ProviderSwitchRequest) (domain.ConversationSettings, error) {
+	picked := controller.Settings()
+	if choices := liveModelChoices(ctx, controller); request.Model != "" && len(choices) > 0 {
+		i := slices.IndexFunc(choices, func(choice ports.ChatConfigOptionChoice) bool { return strings.EqualFold(choice.Value, request.Model) })
+		if i < 0 {
+			offered := make([]string, 0, len(choices))
+			for _, choice := range choices {
+				offered = append(offered, choice.Value)
+			}
+			return picked, &domain.ProviderSwitchError{
+				Kind:   domain.ProviderSwitchRefusalUnsupported,
+				Detail: fmt.Sprintf("%s is not one of this chat's models: %s", request.Model, strings.Join(offered, ", ")),
+			}
+		}
+		request.Model = choices[i].Value
+	}
+	picked.Model = cmp.Or(request.Model, picked.Model)
+	picked.ReasoningEffort = cmp.Or(request.Effort, picked.ReasoningEffort)
+	if mode := ports.NormalizePermissionMode(request.PermissionMode); request.PermissionMode != "" && mode != ports.NormalizePermissionMode(picked.ApprovalMode) {
+		picked.ApprovalMode = mode
+	}
+	return picked, nil
+}
+
+func picksRefused(request domain.ProviderSwitchRequest, err error) error {
+	return &domain.ProviderSwitchError{
+		Kind:   domain.ProviderSwitchRefusalUnsupported,
+		Detail: fmt.Sprintf("%s is already active and did not take the picked settings: %v", request.TargetHarness, err),
+		Cause:  err,
+	}
 }
 
 func liveModelChoices(ctx context.Context, controller *Controller) []ports.ChatConfigOptionChoice {
@@ -684,8 +714,8 @@ func (s *Service) switchProviderAgentWithOptions(ctx context.Context, id domain.
 		return err
 	} else if !found {
 		return errors.Errorf("switch %s: %w", id, ports.ErrSessionNotFound)
-	} else if request.TargetHarness != domain.HarnessClaudeCode && stored.CloudOrigin != nil && stored.CloudOrigin.Walled {
-		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: ports.ErrWalledUnsupported.Error()}
+	} else if ports.InRemovedCloudSandbox(stored.Metadata.WorkspacePath) {
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: ports.ErrCloudSandboxRemoved.Error()}
 	} else if request.ResetContext && domain.NormalizeSessionMode(stored.Mode) != domain.SessionModeChat {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "fresh sessions require Chat mode"}
 	} else if domain.NormalizeSessionMode(stored.Mode) == domain.SessionModeTUI && s.terminalSwitcher != nil {

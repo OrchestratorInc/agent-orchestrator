@@ -10,7 +10,7 @@ import { InlineHost } from "../native-host";
 import type { Theme } from "../theme";
 import { useThemedStyles, useThemeState } from "../ThemeProvider";
 import { radius, space, type } from "../tokens";
-import { Button } from "../ui";
+import { InlineBanner } from "../InlineBanner";
 import type { OrchestratorBackend } from "./backend";
 
 /** What went wrong with a routine's last run, in the desktop's words; a run that went well says nothing. */
@@ -37,23 +37,31 @@ export function OrchestratorRoutines({ backend, projectId, revision = 0, issue, 
 	const blocked = machineBlocks(issue);
 	const answers = !issue;
 	const latestRead = useRef(0);
-	const read = useCallback(() => {
+	const [retrying, setRetrying] = useState(false);
+	const read = useCallback((retry = false) => {
 		const id = ++latestRead.current;
 		const isLatest = () => id === latestRead.current;
-		setReadError(undefined);
+		if (!retry) setReadError(undefined);
+		setRetrying(retry);
 		backend.listRoutines(projectId)
-			.then((next) => { if (isLatest()) setRoutines(next); })
-			.catch((cause) => { if (isLatest()) setReadError(userFacingError(cause)); });
+			.then((next) => { if (isLatest()) { setReadError(undefined); setRoutines(next); } })
+			.catch((cause) => { if (isLatest()) setReadError(userFacingError(cause)); })
+			.finally(() => { if (isLatest()) setRetrying(false); });
 		return () => { latestRead.current += 1; };
 	}, [backend, projectId]);
 	useEffect(() => (answers ? read() : undefined), [answers, read, revision]);
 	if (routines.length === 0) {
 		return readError && answers ? (
-			<>
-				<Text style={styles.section}>Routines</Text>
-				<Text accessibilityRole="alert" style={styles.error}>{readError}</Text>
-				<Button title="Retry" variant="secondary" onPress={() => { read(); }} />
-			</>
+			<InlineBanner
+				tone="muted"
+				icon="history"
+				title="Couldn't load routines"
+				body={readError}
+				action="Retry"
+				progress={retrying ? "Loading routines…" : undefined}
+				onPress={retrying ? undefined : () => { read(true); }}
+				accessibilityRole="alert"
+			/>
 		) : null;
 	}
 

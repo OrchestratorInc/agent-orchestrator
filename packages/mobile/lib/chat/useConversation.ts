@@ -39,11 +39,13 @@ import {
 	conversationMessageStatus,
 	type ConversationPage,
 } from "./api";
-import type { ChatConfigOption, ChatExcerpt, ChatImage, ChatModel, ChatResource, ChatSkill, ConversationSnapshot, TurnSettings } from "./types";
+import type { ChatConfigOption, ChatExcerpt, ChatImage, ChatModel, ChatResource, ChatSkill, ConversationItem, ConversationSnapshot, TurnSettings } from "./types";
 import { cacheConversationPages, cachedConversationState, createMobileConversationPageCache, discardHistoricalPages, olderPageFits, streamingTextChanges, withLivePage } from "./snapshot";
 import { createLiveReplies, type LiveReplies } from "./liveReplies";
 import { conversationActionError, conversationErrorCode, conversationErrorIsPermanent, ignoreStaleApproval } from "./conversationErrors";
-import { subscribeConversationEvents } from "./conversationEvents";
+import { conversationRowsPushed, subscribeConversationEvents } from "./conversationEvents";
+import { applyConversationRows, type ConversationRowsEnvelope, type ConversationRowsFrame } from "./chatRows";
+import type { ConversationRowsListener } from "./sse";
 import { conversationPollIntervalFor } from "./conversationPoll";
 import { createAsyncValueCache } from "./asyncValueCache";
 import { createRefreshQueue } from "./refreshQueue";
@@ -240,6 +242,13 @@ function markResolving(key: string, id?: string) {
 	for (const listener of resolutionListeners) listener();
 }
 
+/** The pull requests an open review question lists, sent with its answer so the daemon refuses one given before another joined. */
+function offeredPullRequests(items: readonly ConversationItem[] | undefined, requestId: string): string[] | undefined {
+	const question = items?.find((item) => item.kind === "activity" && item.requestId === requestId && item.status === "pending");
+	const offer = question?.kind === "activity" ? question.detail?.schema?._meta?.["ao/review"] : undefined;
+	return (offer as { prs?: { url: string }[] } | undefined)?.prs?.map((pr) => pr.url);
+}
+
 /**
  * `verified` is the connection, used only to make requests; it is null in
  * the background and while endpoints are raced. `machine` (the store's, see
@@ -422,11 +431,21 @@ export function useMobileConversation(
 	const refreshCost = useRef(0);
 	const shownFrom = useRef<number | null>(null);
 	const refreshQueue = useRef(createRefreshQueue<boolean>()).current;
+	// The page saved on the phone is on screen: no live read has replaced it yet.
+	const savedShownNow = useRef(savedShown);
+	savedShownNow.current = savedShown;
+	// Pushed rows (see chatRows.ts) that arrived while a read ran, applied once it
+	// lands: the read may have started before them and would put older rows back.
+	const heldRows = useRef<Array<{ frame: ConversationRowsFrame; prior: ConversationRowsEnvelope | undefined }>>([]);
+	const holdingRows = useRef(false);
+	const applyRows = useRef<ConversationRowsListener>(() => {});
 
 	const snapshot = useMemo(() => mergeConversationPages(pages), [pages]);
 	// The agent the chat runs, for a retried switch's send (see deliver).
 	const harnessRef = useRef(snapshot?.harness);
 	harnessRef.current = snapshot?.harness;
+	const itemsRef = useRef(snapshot?.items);
+	itemsRef.current = snapshot?.items;
 	// Read by the event subscription, which must not resubscribe as it changes.
 	const controllerStateRef = useRef(snapshot?.controller.state);
 	controllerStateRef.current = snapshot?.controller.state;
@@ -470,12 +489,36 @@ export function useMobileConversation(
 		setReportedSkills({ skills: NO_SKILLS });
 	}, [cacheKey, snapshotHarness]);
 
+	// Puts `next` on screen in place of `old` (the newest pages): only the reply
+	// whose streaming text grew, when that is all that changed, else the pages.
+	// `rebase` makes them from the state when another update landed since.
+	const showPages = useCallback((old: ConversationPage[], next: ConversationPage[], rebase: (state: ConversationPage[]) => ConversationPage[]) => {
+		if (next === old) return;
+		// Also on the phone, for after the app is closed (see savedConversations).
+		conversationSaver.schedule(cacheKey, next[0]);
+		newestPages.current = next;
+		// Only a streaming reply's text grew: only that reply renders.
+		const grown = old[0] && next[0] && next.length === old.length && next.every((page, index) => index === 0 || page === old[index])
+			? streamingTextChanges(old[0], next[0])
+			: null;
+		if (grown) {
+			liveReplies.publish(grown);
+			// Only the reply renders, which is cheap: the reads speed back up.
+			refreshCost.current = nextRefreshCost(refreshCost.current, 0);
+		} else {
+			// The screen renders the new pages: what that costs paces the next reads.
+			shownFrom.current = monotonicNow();
+			setPages((state) => state === old ? next : rebase(state));
+		}
+	}, [cacheKey, liveReplies]);
+
 	const refresh = useCallback(async () => {
 		if (!cfg) return false;
 		// One read at a time, at most one more queued (see refreshQueue): every
 		// answer is shown, where a newer request used to discard the older one's.
 		// On a slow link that left the transcript still for the whole reply.
 		const answered = await refreshQueue.run(async (isCurrent) => {
+			holdingRows.current = true;
 			const replyAtSent = boardReplyAtRef.current ?? undefined;
 			try {
 				const live = options?.reviewId
@@ -485,29 +528,13 @@ export function useMobileConversation(
 				const old = newestPages.current;
 				const next = withLivePage(old, live);
 				cacheConversationPages(conversationPageCache, cacheKey, old, next);
-				if (next !== old) {
-					// Also on the phone, for after the app is closed (see savedConversations).
-					conversationSaver.schedule(cacheKey, next[0]);
-					newestPages.current = next;
-					// Only a streaming reply's text grew: only that reply renders.
-					const grown = old[0] && next[0] && next.length === old.length && next.every((page, index) => index === 0 || page === old[index])
-						? streamingTextChanges(old[0], next[0])
-						: null;
-					if (grown) {
-						liveReplies.publish(grown);
-						// Only the reply renders, which is cheap: the reads speed back up.
-						refreshCost.current = nextRefreshCost(refreshCost.current, 0);
-					} else {
-						// The screen renders the new pages: what that costs paces the next reads.
-						shownFrom.current = monotonicNow();
-						// From the state itself: another update (older history) may have landed since.
-						setPages((state) => state === old ? next : withLivePage(state, live));
-					}
-				}
+				// From the state itself: another update (older history) may have landed since.
+				showPages(old, next, (state) => withLivePage(state, live));
 				if (quietRetryTimer.current) clearTimeout(quietRetryTimer.current);
 				quietRetryTimer.current = null;
 				quietFailures.current = 0;
 				setSavedShown(false);
+				savedShownNow.current = false;
 				if (replyAtSent) setShownReplyAt(cacheKey, replyAtSent);
 				setUnavailable(undefined);
 				setError(undefined);
@@ -552,11 +579,16 @@ export function useMobileConversation(
 				else setError(classified.message);
 				return !unanswered;
 			} finally {
-				if (mounted.current && isCurrent()) setLoading(false);
+				if (mounted.current && isCurrent()) {
+					setLoading(false);
+					// Pushed rows that arrived while this read ran go on top of it; later ones apply at once.
+					holdingRows.current = false;
+					for (const { frame, prior } of heldRows.current.splice(0)) applyRows.current(frame, prior);
+				}
 			}
 		});
 		return answered ?? false;
-	}, [cacheKey, cfg, options?.reviewId, refreshQueue, scheduleQuietRetry, sessionId]);
+	}, [cacheKey, cfg, options?.reviewId, refreshQueue, scheduleQuietRetry, sessionId, showPages]);
 	refreshRef.current = refresh;
 
 	// The board loses the machine after unanswered reads raised the error: its
@@ -763,18 +795,48 @@ export function useMobileConversation(
 
 	// The newest syncTurnSettings, for the event stream's listener (defined below).
 	const syncTurnSettingsRef = useRef<() => void>(() => {});
+	// A pushed frame goes on the newest pages, or asks for a read where it cannot
+	// be applied safely (see applyConversationRows).
+	applyRows.current = (frame, prior) => {
+		const old = newestPages.current;
+		// The page saved on the phone is not one frames build on: the read that replaces it is.
+		const applied = applyConversationRows(savedShownNow.current ? [] : old, frame, prior);
+		const next = applied.pages;
+		if (next) {
+			cacheConversationPages(conversationPageCache, cacheKey, old, next);
+			// A state behind only by streaming text (published to liveReplies) takes
+			// the newest pages as they are; one that changed otherwise takes the frame again.
+			showPages(old, next, (state) => state === shownPages.current ? next : applyConversationRows(state, frame, prior).pages ?? state);
+			setError(undefined);
+		}
+		// With no read in flight and nothing to build on (a first read that failed), a read loads the chat.
+		if (applied.reread || old.length === 0 || savedShownNow.current) scheduleRefresh();
+	};
+
 	useEffect(() => {
 		const eventSessionId = options?.eventSessionId ?? sessionId;
 		if (!cfg || unavailable || !eventSessionId) return;
-		return subscribeConversationEvents(cfg, eventSessionId, (event) => {
+		// A review chat reads its own page, which pushed rows do not describe.
+		const onRows: ConversationRowsListener | undefined = options?.reviewId
+			? undefined
+			: (frame, prior) => {
+				if (holdingRows.current) heldRows.current.push({ frame, prior });
+				else applyRows.current(frame, prior);
+			};
+		const unsubscribe = subscribeConversationEvents(cfg, eventSessionId, (event) => {
+			const payload = event.payload;
+			// A chat whose rows the stream pushes learns every change from its frames.
+			const pushed = Boolean(onRows && conversationRowsPushed(cfg, eventSessionId));
 			// A daemon that announces a change to the chat's settings or the agent's
 			// options (turnSettings) has them read again at once, not at the next
 			// TURN_SETTINGS_POLL_MS; the transcript is read again either way.
-			const payload = event.payload;
-			if (payload?.conversationId) scheduleRefresh();
+			if (payload?.conversationId) {
+				if (!pushed) scheduleRefresh();
+			}
 			// A starting chat learns it is up only from the session's own update
 			// (sessionUpdateRefreshesChat). A reviewer's chat is not the session's.
 			else if (
+				!pushed &&
 				!options?.reviewId &&
 				event.type === "session_updated" &&
 				payload?.reviewSurface !== true &&
@@ -783,8 +845,13 @@ export function useMobileConversation(
 				sessionUpdateRefreshesChat(payload, controllerStateRef.current)
 			) scheduleRefresh();
 			if (payload?.turnSettings === true) syncTurnSettingsRef.current();
-		});
-	}, [cfg, options?.eventSessionId, options?.reviewId, sessionId, scheduleRefresh, unavailable]);
+		}, onRows);
+		return () => {
+			unsubscribe();
+			heldRows.current = [];
+			holdingRows.current = false;
+		};
+	}, [cfg, options?.eventSessionId, options?.reviewId, sessionId, scheduleRefresh, refreshQueue, unavailable]);
 
 	// Poll the conversation on paths where the event stream cannot deliver.
 	// Over a Cloudflare quick tunnel the subscription above never fires — the
@@ -1264,10 +1331,13 @@ export function useMobileConversation(
 		[withConnection, options?.reviewId, runAction, sessionId],
 	);
 	const resolveInputAction = useCallback(
-		(requestId: string, action: "accept" | "decline" | "cancel", content?: Record<string, unknown>) =>
-			runAction("input", () => withConnection((c) => options?.reviewId
+		(requestId: string, action: "accept" | "decline" | "cancel", given?: Record<string, unknown>) => {
+			const offered = offeredPullRequests(itemsRef.current, requestId);
+			const content = given && offered ? { ...given, offered } : given;
+			return runAction("input", () => withConnection((c) => options?.reviewId
 				? resolveReviewerInput(c, options.reviewId, requestId, action, content)
-				: resolveInput(c, sessionId, requestId, action, content))),
+				: resolveInput(c, sessionId, requestId, action, content)));
+		},
 		[withConnection, options?.reviewId, runAction, sessionId],
 	);
 	const compact = useCallback(

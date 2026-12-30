@@ -10,8 +10,9 @@ import (
 
 // Notification is a server->client message with no id.
 type Notification struct {
-	Method string
-	Params json.RawMessage
+	DecodeObjectErrors bool
+	Method             string
+	Params             json.RawMessage
 }
 
 // MCPNeedsSignIn is the status of a tool server that waits for a sign-in.

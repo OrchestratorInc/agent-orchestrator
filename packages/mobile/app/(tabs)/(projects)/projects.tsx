@@ -1,3 +1,4 @@
+import { LoadingState } from "../../../lib/LoadingState";
 import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 import { useCallback, useMemo, useRef } from "react";
 import { FlatList, Platform, RefreshControl, StyleSheet, View } from "react-native";
@@ -18,7 +19,6 @@ import { useTabBarFrost } from "../../../lib/frost";
 import type { OrchestratorProjectRow } from "../../../lib/orchestratorView";
 import { ProjectCard } from "../../../lib/project-card";
 import { refreshControlColors } from "../../../lib/refreshControlColors";
-import { Spinner } from "../../../lib/Spinner";
 import { ListAge } from "../../../lib/ListAge";
 import { useMachineFreshness, useMachineIssues } from "../../../lib/useMachineFreshness";
 import { useApp } from "../../../lib/store";
@@ -103,6 +103,7 @@ export default function ProjectsScreen() {
 	// it gives everywhere, and the Retry buttons that run it too buzz once.
 	// Retry never drives the pull spinner: see useRefreshActions.
 	const { refreshing, onRefresh, retrying, retry } = useRefreshActions(refreshAll);
+	const cloudRetry = useRefreshActions(refreshCloudProjects);
 	const unpaired = !configured && hostStates.length === 0 && !cloud && !cloudPending;
 	// On iOS, New project sits at the end of the page's own title line, so
 	// the bar keeps the board's items as they are. Android's large title is the
@@ -134,14 +135,15 @@ export default function ProjectsScreen() {
 	const items = useMemo((): ListItem[] => {
 		const plain = (list: readonly HostedProjectRow[]) => list.map((row): ListItem => ({ kind: "project", key: hostedProjectKey(row.project), row }));
 		if (!orchestratorsOn) return plain(rows);
-		const { orchestrators, projects } = orchestratorListSections(rows, modeOf, latestMessages, cloudReadMarks);
+		const { orchestrators, projects } = orchestratorListSections(rows, modeOf, latestMessages, cloudReadMarks, (hostId, sessionId) =>
+			(cloud?.hostId === hostId ? cloud : hostStates.find((host) => host.hostId === hostId))?.sessions.find((session) => session.id === sessionId)?.displayName || undefined);
 		if (orchestrators.length === 0) return plain(rows);
 		return [
 			{ kind: "header", key: "header:orchestrators", label: "Orchestrators", count: orchestrators.length },
 			...orchestrators.map((entry): ListItem => ({ kind: "orchestrator", key: `orchestrator:${hostedProjectKey(entry.row.project)}`, entry })),
 			...(projects.length > 0 ? [{ kind: "header", key: "header:projects", label: "Projects", count: projects.length } as ListItem, ...plain(projects)] : []),
 		];
-	}, [cloudReadMarks, latestMessages, modeOf, orchestratorsOn, rows]);
+	}, [cloud, cloudReadMarks, hostStates, latestMessages, modeOf, orchestratorsOn, rows]);
 	// Projects people in other organizations shared with this person, after
 	// the person's own, as the desktop lists them below its own projects.
 	const { entries: sharedEntries } = useSharedProjects();
@@ -235,7 +237,7 @@ export default function ProjectsScreen() {
 				<TabPageScroll>
 					{largeTitle.header}
 					<View style={styles.center}>
-						<Spinner color={t.accent} accessibilityLabel="Loading projects" />
+						<LoadingState label="Loading projects" />
 					</View>
 				</TabPageScroll>
 			) : (
@@ -262,7 +264,7 @@ export default function ProjectsScreen() {
 								icon="cloud"
 								title="Couldn't load cloud projects"
 								message={cloudProjectsError ?? undefined}
-								action={<Button title="Retry" icon="refresh-cw" variant="secondary" onPress={() => void refreshCloudProjects()} />}
+								action={<Button title="Retry" icon="refresh-cw" variant="secondary" loading={cloudRetry.retrying} onPress={cloudRetry.retry} />}
 							/>
 						) : fleetError && !cloud ? (
 							<EmptyState

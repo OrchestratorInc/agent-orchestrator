@@ -144,6 +144,7 @@ type projectConfig struct {
 	Orchestrator          roleOverride         `json:"orchestrator,omitempty"`
 	TrackerIntake         trackerIntakeConfig  `json:"trackerIntake,omitempty"`
 	AutoReview            bool                 `json:"autoReview,omitempty"`
+	ReviewQuestionOff     bool                 `json:"reviewQuestionOff,omitempty"`
 	TerminateOnPRMerge    *bool                `json:"terminateOnPrMerge,omitempty"`
 	// The auto-fix defaults for new sessions round-trip so a CLI edit keeps them.
 	AutoInjectCI     *bool `json:"autoInjectCI,omitempty"`
@@ -205,6 +206,15 @@ type orchestratorIdentity struct {
 	PRWatchLimit      int    `json:"prWatchLimit,omitempty"`
 	SetUp             bool   `json:"setUp,omitempty"`
 	V2Marked          bool   `json:"v2Marked,omitempty"`
+	FirstFocus        string `json:"firstFocus,omitempty"`
+
+	StoppedWork *stoppedOrchestratorWork `json:"stoppedWork,omitempty"`
+}
+
+// stoppedOrchestratorWork mirrors domain.StoppedOrchestratorWork.
+type stoppedOrchestratorWork struct {
+	SessionID string    `json:"sessionId"`
+	StoppedAt time.Time `json:"stoppedAt"`
 }
 
 // setConfigRequest mirrors the daemon's SetConfigInput body for

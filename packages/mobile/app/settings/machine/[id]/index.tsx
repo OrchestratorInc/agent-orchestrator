@@ -1,3 +1,4 @@
+import { LoadingState } from "../../../../lib/LoadingState";
 import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
@@ -11,7 +12,6 @@ import { activeHost, followHostId, loadHosts, type Host } from "../../../../lib/
 import { MachineDetail } from "../../../../lib/MachineDetail";
 import { useOrchestratorMode } from "../../../../lib/orchestratorMode";
 import { hostIdFromMachineRoute, machineRouteId, machineRouteParams } from "../../../../lib/machineRoute";
-import { Spinner } from "../../../../lib/Spinner";
 import { useApp } from "../../../../lib/store";
 import { useTheme } from "../../../../lib/ThemeProvider";
 import { ToastHost } from "../../../../lib/Toast";
@@ -100,7 +100,7 @@ export default function MachineDetailScreen() {
 	);
 
 	if (host === undefined) {
-		return <View style={[styles.screen, styles.center, { backgroundColor: t.bgBase }]}><Spinner size="large" accessibilityLabel="Loading machine" /></View>;
+		return <View style={[styles.screen, styles.center, { backgroundColor: t.bgBase }]}><LoadingState label="Loading machine" /></View>;
 	}
 	if (host === null) {
 		return (

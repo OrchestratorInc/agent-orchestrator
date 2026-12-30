@@ -1,7 +1,7 @@
 // A V2 orchestrator's details, as desktop's orchestrator panel: its face and
 // look, its name, its objective, its routines, the workers it started and the
 // repos they work in. Each change saves to the machine at once.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { botLookToken, parseBotLook, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
@@ -102,7 +102,9 @@ export function OrchestratorDetails({ backend, config, connect, hostId, issue, p
 		if ((await save({ name: trimmed }, () => setName(savedName))) !== null) setSavedName(trimmed);
 	};
 	// A name typed as the machine dropped is saved once it is back.
-	useEffect(() => { if (!blocked) void commitName(); }, [blocked]);
+	const commit = useRef(commitName);
+	commit.current = commitName;
+	useEffect(() => { if (!blocked) void commit.current(); }, [blocked]);
 	const objectiveText = objective.trim();
 	const objectiveChanged = objectiveText !== savedObjective.trim();
 	const rulesChanged = objectiveText !== "" && rules.trim() !== savedRules.trim();

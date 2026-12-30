@@ -8,6 +8,7 @@ import { useSessionLinkNavigation } from "./use-session-link-navigation";
 
 const mocks = vi.hoisted(() => ({ navigate: vi.fn(), restore: vi.fn(), workspace: vi.fn(), cloudProjects: vi.fn(), cloudSessions: vi.fn(), routerNavigate: vi.fn(), location: { pathname: "/" } }));
 vi.mock("./navigate-to-session", async (original) => ({ ...await original<typeof import("./navigate-to-session")>(), useNavigateToSession: () => mocks.navigate }));
+vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ baseUrl: "cp", userId: "me" }) }));
 vi.mock("../hooks/useRestoreSession", () => ({ useRestoreSession: () => mocks.restore }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => mocks.workspace(),
@@ -103,6 +104,21 @@ describe("useSessionLinkNavigation", () => {
 		expect(useUiStore.getState().globalToasts).toEqual([]);
 	});
 
+	it("restores an archived session a link names on this computer, unless another link was opened meanwhile", async () => {
+		queryClient.setQueryData(["machine-id"], "this-mac");
+		queryClient.setQueryData(["workspaces"], [{ id: "project", sessions: [{ id: "terminated", isTerminated: true }] }]);
+		const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+		await act(async () => {
+			result.current("ao://sessions/project/terminated?host=this-mac");
+			result.current("ao://sessions/other-project/other-session");
+		});
+		expect(mocks.navigate.mock.calls).toEqual([["other-project", "other-session"]]);
+		expect(mocks.restore).not.toHaveBeenCalled();
+		await act(async () => { result.current("ao://sessions/project/terminated?host=this-mac"); });
+		expect(mocks.navigate).toHaveBeenLastCalledWith("project", "terminated");
+		expect(mocks.restore).toHaveBeenCalledWith("terminated", undefined);
+	});
+
 	it("shows why a terminated session could not restore", async () => {
 		mocks.restore.mockResolvedValue({ status: "not_resumable", message: "No saved session is available." });
 		const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
@@ -162,7 +178,7 @@ describe("useSessionLinkNavigation", () => {
 		const loadEveryList = () => {
 			queryClient.setQueryData(["workspaces"], [{ id: "project", sessions: [] }]);
 			queryClient.setQueryData(["cloud-projects", "cp", "org-1"], [{ id: "cloud-project" }]);
-			queryClient.setQueryData(["cloud-shared-workspaces", "cp"], [{ id: "shared-project", kind: "cloud", sessions: [] }]);
+			queryClient.setQueryData(["cloud-shared-workspaces", "cp", "me"], [{ id: "shared-project", kind: "cloud", sessions: [] }]);
 		};
 		const notices = () => useUiStore.getState().globalToasts.map((toast) => toast.title);
 
@@ -178,6 +194,8 @@ describe("useSessionLinkNavigation", () => {
 
 		it("lands on Home and says so once every list shows the project gone; shared and Cloud projects open", () => {
 			loadEveryList();
+			queryClient.setQueryData(["cloud-shared-workspaces", "cp", "other"], [{ id: "gone" }]);
+			queryClient.setQueryData(["cloud-shared-workspaces", "elsewhere", "me"], [{ id: "gone" }]);
 			const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
 			act(() => { result.current("ao://projects/gone"); });
 			expect(mocks.routerNavigate).toHaveBeenLastCalledWith({ to: "/" });

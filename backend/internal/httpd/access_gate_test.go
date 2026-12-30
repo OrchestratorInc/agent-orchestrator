@@ -3,6 +3,7 @@ package httpd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -73,6 +74,9 @@ func newGateFixture(t *testing.T) *gateFixture {
 	r.Delete("/api/v1/share-links/{shareId}", ok)
 	r.Post("/api/v1/sessions/{sessionId}/send", ok)
 	r.Post("/api/v1/sessions/{sessionId}/conversation/fresh-session", ok)
+	r.Post("/api/v1/sessions/{sessionId}/provider-switch", ok)
+	r.Post("/api/v1/sessions/{sessionId}/conversation/usage-limit/resume", ok)
+	r.Put("/api/v1/agents/accounts/sessions/{sessionId}", ok)
 	r.Get("/api/v1/projects", ok)
 	r.Delete("/api/v1/projects/{id}", ok)
 	r.Get("/api/v1/settings", ok)
@@ -205,6 +209,47 @@ func TestGateHoldsATokenToItsGrant(t *testing.T) {
 	}
 	if !slices.Contains(f.bodies, spawn("api")) {
 		t.Errorf("the spawn handler must still read the whole body, got %q", f.bodies)
+	}
+}
+
+func TestGateHoldsAResumeToItsGrant(t *testing.T) {
+	const (
+		agent   = "/api/v1/sessions/%s/provider-switch"
+		resume  = "/api/v1/sessions/%s/conversation/usage-limit/resume"
+		account = "/api/v1/agents/accounts/sessions/%s"
+	)
+	f := newGateFixture(t)
+	for _, tc := range []struct {
+		level, session, path string
+		status               int
+		reason               string
+	}{
+		{access.LevelRead, "api-1", agent, 403, access.ReasonLevel},
+		{access.LevelRead, "api-1", resume, 403, access.ReasonLevel},
+		{access.LevelRead, "api-1", account, 403, access.ReasonLevel},
+		{access.LevelOperate, "api-1", agent, 200, ""},
+		{access.LevelOperate, "api-1", resume, 200, ""},
+		{access.LevelOperate, "api-1", account, 403, access.ReasonLevel},
+		{access.LevelManage, "api-1", account, 200, ""},
+		{access.LevelManage, "web-1", agent, 403, access.ReasonProject},
+		{access.LevelManage, "web-1", resume, 403, access.ReasonProject},
+		{access.LevelManage, "web-1", account, 403, access.ReasonProject},
+	} {
+		name := tc.level + tc.session + tc.path
+		method := http.MethodPost
+		if tc.path == account {
+			method = http.MethodPut
+		}
+		call := gateCall{method: method, path: fmt.Sprintf(tc.path, tc.session), body: "{}", token: f.token(name, tc.level, "api")}
+		if status, _, reason := f.do(call); status != tc.status || reason != tc.reason {
+			t.Errorf("%s = %d %q, want %d %q", name, status, reason, tc.status, tc.reason)
+		}
+		if _, _, err := f.registry.Revoke(name); err != nil {
+			t.Fatal(err)
+		}
+		if status, code, _ := f.do(call); status != http.StatusUnauthorized || code != "AGENT_TOKEN_INVALID" {
+			t.Errorf("%s once revoked = %d %q", name, status, code)
+		}
 	}
 }
 

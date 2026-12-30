@@ -1,5 +1,5 @@
 import { Feather } from "./icons";
-import { createContext, memo, useContext, useEffect, type ReactNode } from "react";
+import { createContext, isValidElement, memo, useContext, useEffect, type ReactNode } from "react";
 import {
 	Animated,
 	Image,
@@ -19,6 +19,7 @@ import { haptics } from "./haptics";
 import { BREATHE_MS, shouldBreathe } from "./motion";
 import { useEnterTransition } from "./motionHooks";
 import { usePressFeedback, type PressTone } from "./pressFeedback";
+import { retryDetail } from "./retryDetail";
 import { Spinner } from "./Spinner";
 import { useReducedMotion } from "./useReducedMotion";
 import { fontScaleCap, iconSize, radius, space, stateOpacity, touchTarget, type } from "./tokens";
@@ -289,6 +290,21 @@ function buttonColors(t: Theme, variant: ButtonVariant): { fill: string; ink: st
 	}
 }
 
+// Keep custom labels (including existing progress copy) as supplied.
+const progressTitles = new Map([
+	["Try again", "Trying again…"],
+	["Retry", "Retrying…"],
+	["Retry start", "Retrying start…"],
+	["Connect", "Connecting…"],
+	["Connect GitHub", "Connecting GitHub…"],
+	["Connect more repos", "Connecting more repos…"],
+	["Authorize GitHub", "Authorizing GitHub…"],
+	["Save", "Saving…"],
+	["Save objective", "Saving objective…"],
+	["Create", "Creating…"],
+	["Create project", "Creating project…"],
+]);
+
 /**
  * The app's text button: a capsule, as both platforms draw theirs. iOS dims it
  * while pressed; Android ripples inside the capsule and never scales.
@@ -302,7 +318,7 @@ export function Button({
 	title,
 	onPress,
 	variant: namedVariant,
-	loading = false,
+	loading: pending,
 	disabled = false,
 	icon,
 	style,
@@ -323,14 +339,14 @@ export function Button({
 	const variant = namedVariant ?? fallbackVariant;
 	const { fill, ink, ripple } = buttonColors(t, variant);
 	const feedback = usePressFeedback("button", { tone: ripple });
+	const loading = pending ?? false;
+	const progress = pending === undefined ? undefined : progressTitles.get(title);
+	const label = loading && progress ? progress : title;
 	const inactive = disabled || loading;
 	const button = (
 		<Pressable
 			accessibilityRole="button"
-			// The label is pinned to the visible title rather than left to the child
-			// text: while a request is in flight the text is replaced by a spinner,
-			// and the control would otherwise announce with no name at all.
-			accessibilityLabel={title}
+			accessibilityLabel={label}
 			accessibilityState={{ disabled: disabled || loading, busy: loading }}
 			android_ripple={feedback.android_ripple}
 			onPress={() => {
@@ -344,21 +360,21 @@ export function Button({
 				s.btn,
 				variant === "ghost" && s.btnGhost,
 				{ backgroundColor: fill },
-				inactive && s.btnInactive,
+				disabled && !loading && s.btnInactive,
 				pressed && feedback.pressed,
 				Platform.OS === "android" ? undefined : style,
 			]}
 		>
-			{loading ? (
-				<Spinner color={ink} />
-			) : (
-				<View style={s.btnInner}>
-					{icon ? <ChromeGlyph icon={icon} size={iconSize.md} color={ink} /> : null}
-					<Text maxFontSizeMultiplier={fontScaleCap.body} style={[s.btnText, { color: ink }]}>
-						{title}
-					</Text>
-				</View>
-			)}
+			{/* Measure the longer label at the current text scale without adding a second announcement. */}
+			{progress && !loading ? (
+				<Text accessible={false} importantForAccessibility="no" maxFontSizeMultiplier={fontScaleCap.body} style={[s.btnText, s.btnReserve]}>{progress}</Text>
+			) : null}
+			<View style={[s.btnInner, loading && !icon && !progress && s.btnBusy]}>
+				{loading ? <Spinner size={iconSize.md} color={ink} /> : icon ? <ChromeGlyph icon={icon} size={iconSize.md} color={ink} /> : null}
+				<Text maxFontSizeMultiplier={fontScaleCap.body} style={[s.btnText, { color: ink }]}>
+					{label}
+				</Text>
+			</View>
 		</Pressable>
 	);
 	if (Platform.OS !== "android") return button;
@@ -528,6 +544,7 @@ export function EmptyState({
 	const t = useTheme();
 	const s = useThemedStyles(makeStyles);
 	const breathing = useBreathing(pulse);
+	const detail = retryDetail(title, message, isValidElement<{ title?: string }>(action) && action.type === Button ? action.props.title : undefined);
 	// An empty state appears once per screen and then sits still, so it can afford
 	// a quiet entrance. Lists and rows stay unstaggered.
 	const enter = useEnterTransition(space.xxs);
@@ -543,9 +560,9 @@ export function EmptyState({
 			<Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleCap.body} style={s.emptyTitle}>
 				{title}
 			</Text>
-			{message ? (
+			{detail ? (
 				<Text maxFontSizeMultiplier={fontScaleCap.body} style={s.emptyMsg}>
-					{message}
+					{detail}
 				</Text>
 			) : null}
 			{action ? (
@@ -622,9 +639,12 @@ const makeStyles = (t: Theme) =>
 		// Text only: just enough inset for the press state to frame the title.
 		btnGhost: { paddingHorizontal: space.md },
 		btnInactive: { opacity: stateOpacity.disabled },
+		btnReserve: { height: 0, opacity: 0, marginHorizontal: (iconSize.md + space.xs) / 2 },
+		// A text-only button without a longer progress label borrows the spinner's width from its insets.
+		btnBusy: { marginHorizontal: -(iconSize.md + space.xs) / 2 },
 		btnClip: { borderRadius: radius.pill, borderCurve: "continuous", overflow: "hidden" },
 		btnInner: { flexDirection: "row", alignItems: "center", gap: space.xs },
-		btnText: { fontFamily: "DMSans_600SemiBold", fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600", textAlign: "center" },
+		btnText: { flexShrink: 1, fontFamily: "DMSans_600SemiBold", fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600", textAlign: "center" },
 
 		step: {
 			flexDirection: "row",

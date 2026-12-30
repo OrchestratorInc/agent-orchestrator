@@ -1,7 +1,8 @@
+import { LoadingState } from "../../../lib/LoadingState";
 import { useFocusEffect, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ViewInstance } from "react-native";
+import { FlatList, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ViewInstance } from "react-native";
 import { useLargeTitle } from "../../../lib/largeTitle";
 import { useTabBarFrost } from "../../../lib/frost";
 import { boardTitle } from "../../../lib/board-tabs";
@@ -284,6 +285,7 @@ export default function FleetScreen() {
 		else if (cloudSelected) await refreshHost(CLOUD_HOST_ID);
 		else await refreshAll();
 	}, { scope: boardIdentityKey });
+	const cloudRetry = useRefreshActions(refreshCloudSessions, { scope: boardIdentityKey });
 
 	// Unpaired only once the stored config has been read: until then an empty
 	// store means "still finding the machine", and the board shows its spinner.
@@ -442,6 +444,7 @@ export default function FleetScreen() {
 				identityKey={boardIdentityKey}
 				showMachine={!boardMachine}
 				listRef={listRef}
+				keepWarmOnBlur
 				// iOS insets the list by the tab bar already. Android pads it clear
 				// of the floating New button, and of the clear tab bar it runs
 				// on under.
@@ -457,14 +460,14 @@ export default function FleetScreen() {
 						<UnpairedState />
 					) : emptyView === "loading" ? (
 						<View style={styles.center}>
-							<ActivityIndicator color={t.accent} />
+							<LoadingState label="Loading workers" />
 						</View>
 					) : emptyView === "cloud" ? (
 						<EmptyState
 							icon="cloud"
 							title="Couldn't load cloud workers"
 							message={cloudSessionsError ?? undefined}
-							action={<Button title="Retry" icon="refresh-cw" variant="secondary" onPress={() => void refreshCloudSessions()} />}
+							action={<Button title="Retry" icon="refresh-cw" variant="secondary" loading={cloudRetry.retrying} onPress={cloudRetry.retry} />}
 						/>
 					) : machineHost ? (
 						<WorkerMachineState

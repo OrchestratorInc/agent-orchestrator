@@ -13,12 +13,12 @@ import { agentModelsQueryOptions, isRefreshingCatalog, type AgentModelCatalog } 
 import { useAgentManagementMenu } from "../../hooks/useAgentManagementMenu";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../../hooks/useAgentReadinessQuery";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
+import { useChatUnavailableAgents } from "../../hooks/useChatUnavailableAgents";
 import { useSettings } from "../../hooks/useSettings";
 import { agentModelDisplayLabel, mergeSameNamedModels, offeredCatalogModels, recordedModelName, splitClaudeModels } from "../../lib/agent-model-choices";
 import { agentLabel, otherOpenCode } from "../../lib/agent-options";
 import { unknownAgentReadiness, withOneOpenCode, type AgentInfo } from "../../lib/agent-select-options";
 import { chatSwitchTargets, TERMINAL_ONE_SHOT_TARGETS, TERMINAL_SWITCH_TARGETS } from "../../lib/agent-switch-targets";
-import { clientForSessionHost } from "../../lib/host-clients";
 import { normalizeModelSearch } from "../../lib/model-search";
 import { rememberLastEffort, rememberLastModel, useLastEfforts, useLastModels } from "../../lib/last-models";
 import {
@@ -150,6 +150,8 @@ export interface AgentSwitchProps {
 	agents?: Array<{ id: string; label: string; unavailable?: string }>;
 	/** A side chat's picks are its own: they are not remembered for later agent switches. */
 	sideChat?: boolean;
+	/** Names a picker outside the composer, which leaves the composer's shortcut, usage counts and remembered picks alone. */
+	label?: string;
 	/** Which agents settings "Manage agents" opens: a Cloud session's are the Cloud ones. */
 	harnessView?: "local" | "cloud";
 	account?: AccountChoice;
@@ -215,11 +217,9 @@ const TRIGGER_CLASS = cn(
 	GHOST_PILL_CLASS,
 );
 const SUB_CLASS = "min-w-48 text-label!";
+const NO_PICKS: Record<string, string> = {};
 // Model rows shown before the list scrolls, so a long catalog never stretches the menu.
 const VISIBLE_MODEL_ROWS = 7;
-const DIVIDER = "mt-1 border-t border-border pt-1";
-// Shared with the review controls' reviewer picker, which is laid out like this menu.
-export { TRIGGER_CLASS as CHAT_PICKER_TRIGGER_CLASS, SUB_CLASS as CHAT_PICKER_SUB_CLASS, DIVIDER as CHAT_PICKER_DIVIDER };
 
 /** A variant-per-setting catalog as one model per family, with effort, thinking and speed as controls. */
 function variantSource(
@@ -287,6 +287,7 @@ export function AgentModelPicker({
 	terminal = false,
 	activeTurn,
 	pendingFooter,
+	onOpenChange,
 	onCloseAutoFocus,
 }: {
 	/** Shown under the settings of the agent picked to switch to, such as its Switch and Cancel buttons. */
@@ -314,12 +315,15 @@ export function AgentModelPicker({
 	extras?: (markPick: () => void) => ReactNode;
 	/** The running agent's auto-compact setting, shown beside Fast mode; without one it shows disabled. */
 	autoCompact?: AutoCompactControl & { title: string };
+	onOpenChange?: (open: boolean) => void;
 	onCloseAutoFocus?: (event: Event) => void;
 }) {
 	const { t } = useTranslation();
+	const composer = !terminal && !agentSwitch.label;
+	const pickerLabel = agentSwitch.label ?? t("agentSwitch.pickerLabel");
 	// The chip's own shortcut, named in its hover title. A Radix tooltip here
 	// would take over the menu trigger's data-state, which its open look uses.
-	const pickerKeys = useShortcutKeys(terminal ? undefined : "model-picker");
+	const pickerKeys = useShortcutKeys(composer ? "model-picker" : undefined);
 	const pickerShortcut = pickerKeys ? (pickerKeys.every((key) => key.length === 1) ? pickerKeys.join("") : pickerKeys.join("+")) : undefined;
 	const { pending, onPendingChange, projectId, hostId } = agentSwitch;
 	const runningTurnInfo = activeTurn ?? agentSwitch.activeTurn;
@@ -338,18 +342,7 @@ export function AgentModelPicker({
 	const chatTargets = useMemo(() => chatSwitchTargets(hostSettings?.chatHarnesses), [hostSettings?.chatHarnesses]);
 	// An agent can be ready in a terminal and still miss the adapter its chat
 	// needs (Pi's pi-acp). The daemon checks that without starting anything.
-	const chatUnavailable = useQuery({
-		queryKey: ["chat-unavailable-agents", hostId ?? "", chatTargets.join(",")],
-		queryFn: async () => {
-			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/agents/chat/unavailable", {
-				params: { query: { agents: chatTargets.join(",") } },
-			});
-			if (error) throw error;
-			return new Set(data.agents.map((entry) => entry.agent));
-		},
-		enabled: !terminal,
-		staleTime: 60_000,
-	}).data;
+	const chatUnavailable = useChatUnavailableAgents(chatTargets, hostId, !terminal);
 	// Every agent with why it cannot be used, if it cannot, in one fixed order, so picking one never
 	// moves it (on /new a pick changes the running agent at once). Unknown readiness stays usable,
 	// since the daemon checks the target first. The running agent is never marked, and leads the
@@ -385,17 +378,20 @@ export function AgentModelPicker({
 	);
 	// A Cloud picker (its models are the Cloud org's) manages the Cloud agents, even
 	// where the caller, like a new chat in a Cloud project, names no view.
-	const management = useAgentManagementMenu(undefined, hostId, agentSwitch.harnessView ?? (agentSwitch.cloudOrgId ? "cloud" : undefined));
-	const [open, setOpen] = useState(false);
+	const management = useAgentManagementMenu(choices?.find((agent) => agent.id === currentHarness)?.unavailable ? currentHarness : undefined, hostId, agentSwitch.harnessView ?? (agentSwitch.cloudOrgId ? "cloud" : undefined));
+	const [open, setMenuOpen] = useState(false);
+	const setOpen = (next: boolean) => { setMenuOpen(next); onOpenChange?.(next); };
 	const uncheckedTargets = useMemo(() => !readiness || choices || terminal ? [] : chatTargets.filter((id) => {
 		const agent = readiness.find((candidate) => candidate.id === id);
 		return id !== currentHarness && (!agent || agent.installation.state === "unknown" || agent.authentication.state === "unknown");
 	}), [chatTargets, choices, currentHarness, readiness, terminal]);
 	useEnsureAgentReadiness({ agentIds: uncheckedTargets, enabled: open && uncheckedTargets.length > 0, hostId });
 	// The composer's model menu; a terminal's agent menu is not counted as one.
-	const markModelPick = useTelemetrySurface("model_picker", open && !terminal, { choice: true });
-	const lastModels = useLastModels();
-	const lastEfforts = useLastEfforts();
+	const markModelPick = useTelemetrySurface("model_picker", open && composer, { choice: true });
+	const rememberedModels = useLastModels();
+	const rememberedEfforts = useLastEfforts();
+	const lastModels = agentSwitch.label ? NO_PICKS : rememberedModels;
+	const lastEfforts = agentSwitch.label ? NO_PICKS : rememberedEfforts;
 	const keepCurrent = () => { if (pending) onPendingChange(undefined); };
 	// Cursor's command-line ids fold settings into the model; a running Cursor chat reports its own, kept as is.
 	const live = listsModelVariants(currentHarness) && current.efforts.length === 0 && current.thinking === undefined
@@ -526,12 +522,12 @@ export function AgentModelPicker({
 	const countModelPick = (harness: string, ids: Array<string | undefined>) => {
 		markModelPick();
 		const same = harness === currentHarness && ids.some((id) => id !== undefined && (id === currentSource.modelId || id === currentSource.sendId));
-		if (!terminal && !same) uiUsage.modelChanged();
+		if (composer && !same) uiUsage.modelChanged();
 	};
 	const pickModel = (harness: string, id: string) => {
 		countModelPick(harness, [id]);
 		// Remembered in every chat, so this agent's list starts with it next time.
-		if (!agentSwitch.sideChat) rememberLastModel(harness, id);
+		if (!agentSwitch.sideChat && !agentSwitch.label) rememberLastModel(harness, id);
 		if (harness !== currentHarness) {
 			// Another model for the pending agent, or one of another agent's found by search: either at
 			// the effort last picked for that agent.
@@ -665,7 +661,7 @@ export function AgentModelPicker({
 							onSelect={() => {
 								markModelPick();
 								// Remembered in every chat, so a switch to this agent starts at it next time.
-								if (source.onPickEffort && !agentSwitch.sideChat) rememberLastEffort(shownHarness, choice.value);
+								if (source.onPickEffort && !agentSwitch.sideChat && !agentSwitch.label) rememberLastEffort(shownHarness, choice.value);
 								if (choice.value !== source.effort) source.onPickEffort?.(choice.value);
 							}}
 							className="text-xs text-foreground"
@@ -805,17 +801,17 @@ export function AgentModelPicker({
 					? t("agentSwitch.terminalAgent")
 					: hasActivePendingContrast && activeSummary
 						? t("agentSwitch.activeVsPendingTitle", { active: activeSummary, pending: pendingSummary })
-						: t("agentSwitch.pickerLabel")}
+						: pickerLabel}
 				aria-description={!terminal && !hasActivePendingContrast ? [shownModel, shownEffort].filter(Boolean).join(", ") : undefined}
 				title={title ?? (terminal
 					? t("agentSwitch.switchAnother")
 					: hasActivePendingContrast && activeSummary
 						? t("agentSwitch.activeVsPendingTitle", { active: activeSummary, pending: pendingSummary })
-						: pickerShortcut ? `${t("agentSwitch.pickerLabel")} (${pickerShortcut})` : t("agentSwitch.pickerLabel"))}
+						: pickerShortcut ? `${pickerLabel} (${pickerShortcut})` : pickerLabel)}
 				className={cn(TRIGGER_CLASS, terminal ? "w-full justify-start" : undefined)}
 				showCaret={false}
-				data-shortcut-target={terminal ? undefined : "model-picker"}
-				data-telemetry-id={terminal ? undefined : "composer.model_picker"}
+				data-shortcut-target={composer ? "model-picker" : undefined}
+				data-telemetry-id={composer ? "composer.model_picker" : undefined}
 			>
 				{hasActivePendingContrast && activeSummary ? (
 					<>

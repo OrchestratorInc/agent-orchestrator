@@ -14,6 +14,7 @@ ao folder add <folder> <session...>
 ao folder remove <session...>
 ao folder rename <folder> <new-name>
 ao folder delete <folder>
+ao folder ... --host cloud --project <Cloud project id> [--org <org>]
 ```
 
 - `<folder>` is a folder's name or id (`fld_...`). `--project` (alias
@@ -31,7 +32,11 @@ ao folder delete <folder>
 - Standalone sessions have folders of their own, shown in the sidebar's
   Standalone sessions list: `--project __standalone__`, the default in a
   standalone session. Only standalone sessions go in them.
-- Folders are not available for Orchestrator Cloud projects.
+- Orchestrator Cloud projects have folders too, shared by everyone in the
+  project. An orchestrator there uses them as described here, for its own
+  project only. From this computer, `--host cloud --project <Cloud project id>`
+  lists them, and changes them when the user runs it in their own terminal; an
+  agent here can only list them. `--host` takes no other machine.
 
 ## When to use it
 
