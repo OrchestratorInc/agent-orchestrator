@@ -386,8 +386,6 @@ export type UiState = {
 	navigationGestures: boolean;
 	/** Clicking a project in the sidebar opens its orchestrator instead of the board. Default on. */
 	openOrchestratorOnProjectClick: boolean;
-	/** The one-time notice introducing default archive-on-merge for worker sessions has been resolved. */
-	archiveOnMergeNoticeSeen: boolean;
 	prSettingsHintSeen: boolean;
 	followUpLineHintSeen: boolean;
 	/** Typeset `$…$`, `$$…$$`, `\(…\)` and `\[…\]` in markdown. Default off: a lone `$` is also currency. */
@@ -406,9 +404,6 @@ export type UiState = {
 	// Full-window first-run onboarding is showing; transient shell notices wait.
 	firstRunOnboardingOpen: boolean;
 	setFirstRunOnboardingOpen: (open: boolean) => void;
-	// One-time archive-on-merge behavior change notice is showing; transient shell notices wait.
-	archiveOnMergeNoticeOpen: boolean;
-	setArchiveOnMergeNoticeOpen: (open: boolean) => void;
 	/** Bumped by Developer mode's Replay onboarding; the flow reopens on each change. */
 	onboardingReplayRequest: number;
 	requestOnboardingReplay: () => void;
@@ -503,7 +498,6 @@ export type UiState = {
 	setBotChatStyle: (botId: string, style: BotChatStyle) => void;
 	setNavigationGestures: (enabled: boolean) => void;
 	setOpenOrchestratorOnProjectClick: (enabled: boolean) => void;
-	markArchiveOnMergeNoticeSeen: () => void;
 	markPrSettingsHintSeen: () => void;
 	markFollowUpLineHintSeen: () => void;
 	setRenderMath: (enabled: boolean) => void;
@@ -650,7 +644,6 @@ const chatFollowUpModeStorageKey = "ao.chatFollowUpMode";
 const botChatStylesStorageKey = "ao.botChatStyles";
 const navigationGesturesStorageKey = "ao.navigationGestures";
 export const openOrchestratorOnProjectClickStorageKey = "ao.openOrchestratorOnProjectClick";
-export const archiveOnMergeNoticeSeenStorageKey = "ao.archiveOnMergeNoticeSeen";
 export const prSettingsHintSeenStorageKey = "ao.prSettingsHintSeen";
 export const followUpLineHintSeenStorageKey = "ao.followUpLineHintSeen";
 const renderMathStorageKey = "ao.renderMath";
@@ -892,7 +885,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 	botChatStyles: initialBotChatStyles(),
 	navigationGestures: getLocalStorage()?.getItem(navigationGesturesStorageKey) !== "false",
 	openOrchestratorOnProjectClick: getLocalStorage()?.getItem(openOrchestratorOnProjectClickStorageKey) !== "false",
-	archiveOnMergeNoticeSeen: getLocalStorage()?.getItem(archiveOnMergeNoticeSeenStorageKey) === "true",
 	prSettingsHintSeen: getLocalStorage()?.getItem(prSettingsHintSeenStorageKey) === "true",
 	followUpLineHintSeen: getLocalStorage()?.getItem(followUpLineHintSeenStorageKey) === "true",
 	renderMath: getLocalStorage()?.getItem(renderMathStorageKey) === "true",
@@ -903,8 +895,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 	endFirstRunLaunch: () => set({ firstRunLaunch: false }),
 	firstRunOnboardingOpen: false,
 	setFirstRunOnboardingOpen: (open) => set({ firstRunOnboardingOpen: open }),
-	archiveOnMergeNoticeOpen: false,
-	setArchiveOnMergeNoticeOpen: (open) => set({ archiveOnMergeNoticeOpen: open }),
 	onboardingReplayRequest: 0,
 	requestOnboardingReplay: () => set((state) => ({ onboardingReplayRequest: state.onboardingReplayRequest + 1 })),
 	projectCreationPending: false,
@@ -1106,14 +1096,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 		}
 		telemetry.setProjectClickOpensOrchestratorSnapshot?.(openOrchestratorOnProjectClick);
 		set({ openOrchestratorOnProjectClick });
-	},
-	markArchiveOnMergeNoticeSeen: () => {
-		try {
-			getLocalStorage()?.setItem(archiveOnMergeNoticeSeenStorageKey, "true");
-		} catch {
-			// Persistence is best-effort; always mark seen in memory so the modal can dismiss.
-		}
-		set({ archiveOnMergeNoticeSeen: true });
 	},
 	markPrSettingsHintSeen: () => {
 		try {

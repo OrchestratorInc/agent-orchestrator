@@ -686,8 +686,8 @@ describe("telemetry sanitizers", () => {
 
 	it("keeps only the boolean and known source of an archive-on-merge change", async () => {
 		expect(
-			await sanitizeRendererProperties("ao.sessions.archive_on_merge_changed", { enabled: false, source: "notice_modal", project_id: "secret" }),
-		).toEqual({ enabled: false, source: "notice_modal" });
+			await sanitizeRendererProperties("ao.sessions.archive_on_merge_changed", { enabled: false, source: "settings", project_id: "secret" }),
+		).toEqual({ enabled: false, source: "settings" });
 		expect(await sanitizeRendererProperties("ao.sessions.archive_on_merge_changed", { enabled: "true", source: "cmdk" })).toEqual({});
 		expect(await sanitizeRendererProperties("ao.app.active", { channel: "renderer", archive_on_merge: true })).toEqual({ channel: "renderer", archive_on_merge: true });
 		expect(await sanitizeRendererProperties("ao.app.active", { channel: "renderer", archive_on_merge: "true" })).toEqual({ channel: "renderer" });
