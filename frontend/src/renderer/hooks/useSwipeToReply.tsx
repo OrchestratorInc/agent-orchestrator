@@ -11,8 +11,9 @@ const OVERPULL_PX = 40;
 const AXIS_DECIDE_PX = 8;
 const IDLE_MS = 120;
 const MOMENTUM_GAP_MS = 120;
-const FLICK_SPEED_PX = 10;
+const FLICK_PX_PER_MS = 0.5;
 const MOMENTUM_DECAY_EVENTS = 4;
+const MOMENTUM_SLOWDOWN = 0.7;
 const STILL_MS = 50;
 const ICON_PX = 16;
 const ICON_GAP_PX = 12;
@@ -32,9 +33,9 @@ type Swipe = {
 	shown: number;
 	velocity: number;
 	at: number;
-	lastSpeed: number;
-	decay: number;
-	decayFrom: number;
+	speed: number;
+	peak: number;
+	sincePeak: number;
 	icon?: Icon;
 };
 
@@ -190,7 +191,7 @@ function attachSwipeToReply(scroller: HTMLElement, template: () => HTMLElement |
 			const sign = row?.getAttribute(SWIPE_REPLY_ATTRIBUTE) === "left" ? -1 : 1;
 			// Momentum can arrive as a new scroll right after a swipe ends; it is that swipe's.
 			const mode = !row ? "ignored" : performance.now() - lastEndAt <= MOMENTUM_GAP_MS ? "done" : "pending";
-			swipe = { mode, row, path, sign, reduced: prefersReducedMotion(), sumX: 0, sumY: 0, pull: 0, shown: 0, velocity: 0, at: event.timeStamp, lastSpeed: 0, decay: 0, decayFrom: 0 };
+			swipe = { mode, row, path, sign, reduced: prefersReducedMotion(), sumX: 0, sumY: 0, pull: 0, shown: 0, velocity: 0, at: event.timeStamp, speed: 0, peak: 0, sincePeak: 0 };
 		}
 		const s = swipe;
 		if (s.mode === "ignored") return;
@@ -218,16 +219,21 @@ function attachSwipeToReply(scroller: HTMLElement, template: () => HTMLElement |
 			return;
 		}
 		claimSwipe();
+		const elapsed = Math.max(1, event.timeStamp - s.at);
 		track(s, s.pull + along, event.timeStamp);
-		const speed = Math.abs(along);
-		if (along > 0 && speed < s.lastSpeed) s.decay += 1;
-		else {
-			s.decay = 0;
-			s.decayFrom = speed;
+		if (along < 0) {
+			s.speed = 0;
+			s.peak = 0;
+			s.sincePeak = 0;
+		} else {
+			s.speed = s.speed > 0 ? (s.speed + along / elapsed) / 2 : along / elapsed;
+			if (s.speed > s.peak) {
+				s.peak = s.speed;
+				s.sincePeak = 0;
+			} else s.sincePeak += 1;
 		}
-		s.lastSpeed = speed;
-		// Chromium holds the scroll end until momentum stops: a fast swipe decaying past the threshold has been let go.
-		if (s.mode === "tracking" && s.decay >= MOMENTUM_DECAY_EVENTS && s.decayFrom >= FLICK_SPEED_PX && s.pull >= SWIPE_REPLY_PX) {
+		// Chromium holds the scroll end until momentum stops, up to a second; momentum is a fast swipe that keeps slowing, in repeated steps.
+		if (s.mode === "tracking" && s.sincePeak >= MOMENTUM_DECAY_EVENTS && s.peak >= FLICK_PX_PER_MS && s.speed <= s.peak * MOMENTUM_SLOWDOWN && s.pull >= SWIPE_REPLY_PX) {
 			finish();
 			swipe = { ...s, mode: "done", row: undefined, icon: undefined };
 			if (!nativePhases) idleTimer = window.setTimeout(finish, IDLE_MS);

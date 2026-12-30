@@ -2481,6 +2481,20 @@ describe("ChatWorkspace timeline", () => {
 			expect(excerpts()).toEqual([expect.objectContaining({ messageId: "answer", text: "Ship today" })]);
 		});
 
+		it("replies as soon as a swipe is let go into momentum, not when the momentum ends", () => {
+			const excerpts = swipeChat("swipe-momentum");
+			const bubble = screen.getByText("Then rest");
+			const start = performance.now();
+			// 120Hz events: a fast swipe, then momentum that slows in repeated steps.
+			[-12, -12, -12, -12, -12, -12, -10, -10, -9, -9, -8, -8, -7, -7, -6, -6].forEach((deltaX, i) => {
+				const event = new WheelEvent("wheel", { deltaX, deltaMode: WheelEvent.DOM_DELTA_PIXEL, bubbles: true });
+				Object.defineProperty(event, "timeStamp", { value: start + i * 8 });
+				bubble.dispatchEvent(event);
+			});
+			expect(excerpts()).toEqual([expect.objectContaining({ messageId: "answer", text: "Then rest" })]);
+			expect(row("Then rest").style.transform).toBe("");
+		});
+
 		it("with reduced motion, replies as the swipe passes the threshold without moving the bubble", async () => {
 			const matchMedia = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
 				matches: query === "(prefers-reduced-motion: reduce)", media: query, onchange: null,
