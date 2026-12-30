@@ -5,6 +5,7 @@ import {
 	ExpoSpeechRecognitionModule,
 } from "expo-speech-recognition";
 import { Platform } from "react-native";
+import { currentDeviceLocale, resolveRecognitionLocale } from "./recognitionLocale";
 import type { VoiceCallbacks, VoiceMode, VoiceProvider } from "./types";
 
 // On-device speech recognition: iOS SFSpeechRecognizer, Android SpeechRecognizer.
@@ -60,117 +61,57 @@ export function voiceLevel(value: number): number {
 // Recognition accuracy drops sharply when the locale doesn't match the speaker's
 // accent - "en-US" applied to an en-IN or en-GB speaker mishears steadily rather
 // than failing outright, which reads as "it just transcribes the wrong words".
-// So resolve the device's own locale against what the recogniser actually
-// supports, and fall back to the same language in another region before giving up
-// on en-US.
-let resolvedLang: string | null = null;
+// So the chosen language, or the device's own locale, is matched against what the
+// recogniser actually supports (see recognitionLocale.ts).
+
+// How long the locale lookup may take. It is a native callback on Android that a
+// misbehaving recognition service may never answer, and neither a recording nor
+// the settings screen may hang on it.
+export const LOCALE_LOOKUP_TIMEOUT_MS = 1000;
+
 let sharedPreferredLang: string | null = null;
-let cachedSupportedLocales: string[] | null = null;
-let lastResolutionSource: LocaleResolutionSource = "fallback";
-
-export type LocaleResolutionSource = "shared" | "shared-region" | "device" | "device-region" | "fallback";
-
-export type LocaleResolution = {
-	locale: string;
-	source: LocaleResolutionSource;
-};
-
-const normalizeLocale = (s: string) => s.replace(/_/g, "-").toLowerCase();
-
-function matchLocale(want: string, supportedLocales: readonly string[]): { exact?: string; sameLanguage?: string } {
-	const target = normalizeLocale(want);
-	if (!target || target === "system") return {};
-	const exact = supportedLocales.find((l) => normalizeLocale(l) === target);
-	if (exact) return { exact };
-	const language = target.split("-")[0];
-	const sameLanguage = supportedLocales.find((l) => normalizeLocale(l).split("-")[0] === language);
-	return sameLanguage ? { sameLanguage } : {};
-}
-
-export function resolveRecognitionLocale(
-	preferred: string | null | undefined,
-	supportedLocales: readonly string[],
-	deviceLocale: string,
-): LocaleResolution {
-	const device = matchLocale(deviceLocale, supportedLocales);
-	if (preferred) {
-		const matched = matchLocale(preferred, supportedLocales);
-		if (matched.exact) return { locale: matched.exact, source: "shared" };
-		const target = normalizeLocale(preferred);
-		if (matched.sameLanguage && device.exact && normalizeLocale(device.exact).split("-")[0] === target) {
-			return { locale: device.exact, source: "shared-region" };
-		}
-		if (matched.sameLanguage) return { locale: matched.sameLanguage, source: "shared-region" };
-	}
-	if (device.exact) return { locale: device.exact, source: "device" };
-	if (device.sameLanguage) return { locale: device.sameLanguage, source: "device-region" };
-	return { locale: "en-US", source: "fallback" };
-}
-
-function currentDeviceLocale(): string {
-	try {
-		return Intl.DateTimeFormat().resolvedOptions().locale || "en-US";
-	} catch {
-		return "en-US";
-	}
-}
+// Null until a lookup answers. Empty when the phone does not say.
+let supportedLocales: readonly string[] | null = null;
+let localeLookup: Promise<void> | null = null;
+// A lookup failed or ran out of time: recordings stop waiting for one.
+let localeLookupFailed = false;
 
 export function getSharedDictationLanguage(): string | null {
 	return sharedPreferredLang;
 }
 
-export function getResolvedLocaleInfo(): LocaleResolution | null {
-	if (!resolvedLang) return null;
-	return { locale: resolvedLang, source: lastResolutionSource };
-}
-
-export function getCachedSupportedLocales(): readonly string[] {
-	return cachedSupportedLocales ?? [];
-}
-
 export function setSharedDictationLanguage(language: string | null): void {
 	const trimmed = language?.trim();
-	const next = !trimmed || trimmed.toLowerCase() === "system" ? null : trimmed;
-	sharedPreferredLang = next;
-	if (cachedSupportedLocales) {
-		const resolved = resolveRecognitionLocale(sharedPreferredLang, cachedSupportedLocales, currentDeviceLocale());
-		resolvedLang = resolved.locale;
-		lastResolutionSource = resolved.source;
-		return;
-	}
-	resolvedLang = null;
-	void resolveLang();
+	sharedPreferredLang = !trimmed || trimmed.toLowerCase() === "system" ? null : trimmed;
 }
 
-export async function loadSupportedRecognitionLocales(): Promise<string[]> {
-	try {
-		const { locales } = await ExpoSpeechRecognitionModule.getSupportedLocales({});
-		cachedSupportedLocales = locales;
-		const resolved = resolveRecognitionLocale(sharedPreferredLang, locales, currentDeviceLocale());
-		resolvedLang = resolved.locale;
-		lastResolutionSource = resolved.source;
-		return locales;
-	} catch {
-		return cachedSupportedLocales ?? [];
-	}
+function lookUpLocales(): Promise<void> {
+	if (localeLookup) return localeLookup;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const answered = (async () => {
+		// Kept even when it lands after the deadline: the next recording can use it.
+		supportedLocales = (await ExpoSpeechRecognitionModule.getSupportedLocales({})).locales;
+		return true;
+	})().catch(() => false);
+	const deadline = new Promise<false>((resolve) => {
+		timer = setTimeout(() => resolve(false), LOCALE_LOOKUP_TIMEOUT_MS);
+	});
+	localeLookup = Promise.race([answered, deadline]).then((ok) => {
+		clearTimeout(timer);
+		localeLookupFailed = !ok;
+		localeLookup = null;
+	});
+	return localeLookup;
 }
 
-async function resolveLang(): Promise<string> {
-	if (resolvedLang) return resolvedLang;
+/** What the recogniser supports, asked again each time. Empty when the phone does not say. */
+export async function loadSupportedRecognitionLocales(): Promise<readonly string[]> {
+	await lookUpLocales();
+	return supportedLocales ?? [];
+}
 
-	const device = currentDeviceLocale();
-	try {
-		const locales = cachedSupportedLocales ?? (await ExpoSpeechRecognitionModule.getSupportedLocales({})).locales;
-		cachedSupportedLocales = locales;
-		const resolved = resolveRecognitionLocale(sharedPreferredLang, locales, device);
-		lastResolutionSource = resolved.source;
-		return (resolvedLang = resolved.locale);
-	} catch {
-		// Locale enumeration is best-effort; en-US is the safe fallback.
-	}
-
-	lastResolutionSource = "fallback";
-	return (resolvedLang = "en-US");
+function recognitionLocale(): string {
+	return resolveRecognitionLocale(sharedPreferredLang, supportedLocales ?? [], currentDeviceLocale()).locale;
 }
 
 // LAST-RESORT segment detection, for a recognition service that emits neither a
@@ -223,10 +164,10 @@ export function getDeviceVoiceProvider(): VoiceProvider {
 }
 
 export function createDeviceVoiceProvider(): VoiceProvider {
-	// Kick locale resolution off now rather than on the first press: warm-up is
-	// already the sore point, and this must not add to it. If it hasn't finished by
-	// the time the user speaks, start() falls back to en-US for that one phrase.
-	void resolveLang();
+	// Kick the locale lookup off now rather than on the first press: warm-up is
+	// already the sore point, and this must not add to it. A press that beats it
+	// waits for what is left of the lookup, never longer than its deadline.
+	void lookUpLocales();
 
 	// Everything about one recording lives in a single object, so ending a
 	// recording is "drop the session" rather than "reset five variables". A stale
@@ -299,7 +240,7 @@ export function createDeviceVoiceProvider(): VoiceProvider {
 		id: "device",
 
 		language() {
-			return resolvedLang;
+			return supportedLocales || localeLookupFailed ? recognitionLocale() : null;
 		},
 
 		available() {
@@ -343,9 +284,8 @@ export function createDeviceVoiceProvider(): VoiceProvider {
 
 		async start(cb, opts) {
 			const generation = ++startGeneration;
-			if (!resolvedLang) {
-				await resolveLang();
-			}
+			if (!supportedLocales && !localeLookupFailed) await lookUpLocales();
+			// Aborted, or started again, during the wait.
 			if (generation !== startGeneration) return;
 			const longForm = opts?.mode === "latched";
 			// A previous recording that never settled must not leak its listeners.
@@ -463,9 +403,7 @@ export function createDeviceVoiceProvider(): VoiceProvider {
 
 			try {
 				ExpoSpeechRecognitionModule.start({
-					// Synchronous read of the pre-resolved value - awaiting here would add
-					// to the warm-up the user is already waiting through.
-					lang: resolvedLang ?? "en-US",
+					lang: recognitionLocale(),
 					interimResults: true,
 					// Push-to-talk: the user's finger decides when the phrase ends, not a
 					// silence timer. Unsupported on Android 12 and below, where it falls
