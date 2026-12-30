@@ -1263,7 +1263,7 @@ func (c *conversation) steeringState(msg ports.ChatUserMessage) SteeringState {
 		switch name {
 		case "Agent", "Task":
 			state.SubagentRunning = true
-		case "AskUserQuestion", "mcp__ao__ask_user":
+		case "AskUserQuestion", "mcp__ao__ask_user", "mcp__ao__request_secret":
 			state.QuestionOpen = true
 		default:
 			state.ToolRunning = true

@@ -9,8 +9,10 @@ import { BubbleReplies, humanBubbleClass, MessageTimestamp } from "./ChatTimelin
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
+import { AnsweredReview } from "./ReviewQuestion";
 import { SecretRequestForm, SecretRequestHistory } from "./SecretRequestForm";
 import { apiErrorMessage } from "../../lib/api-client";
+import { reviewOffer } from "../../lib/review-offer";
 import { secretRequest, type ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
@@ -123,6 +125,8 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 	const showsAnswers = answered && properties.length > 0;
 	const ending = showsAnswers ? null : <p className="text-muted-foreground">{outcome}</p>;
 
+	const offer = reviewOffer(activity);
+	if (offer) return <AnsweredReview activity={activity} offer={offer} content={content} ending={outcome} />;
 	// In a bubbles chat (a bot's) the question reads as the bot's bubble and the
 	// answer as the user's, as if both had been said in the conversation.
 	if (bubbles && cardQuestions(activity, harness, "show")) {

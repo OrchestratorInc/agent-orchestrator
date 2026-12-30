@@ -478,6 +478,7 @@ export interface UserInputDetail {
 		required?: string[];
 		properties?: Record<string, Record<string, unknown>>;
 		secretRequest?: { reason: string; url?: string };
+		_meta?: Record<string, unknown>;
 	};
 	url?: string;
 	elicitationId?: string;

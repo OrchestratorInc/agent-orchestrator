@@ -289,6 +289,7 @@ export type ActivityDetail = {
 		required?: string[];
 		properties?: Record<string, InputProperty>;
 		secretRequest?: { reason: string; url?: string };
+		_meta?: Record<string, unknown>;
 	};
 	url?: string;
 	elicitationId?: string;
