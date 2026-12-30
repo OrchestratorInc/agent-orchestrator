@@ -127,8 +127,17 @@ func solid(_ colour: String) -> String { batonMarkup(colour) + shape(colour, bod
 let silhouette = svg(solid("#000"))
 
 // Icon Composer layers; icon.json switches the baton's colour by appearance.
+// Its glass clips the round caps of a stroke, so the baton layer is the same
+// shape as a filled outline.
 let rutoLayer = svg(bodyMarkup)
-let batonLayer = svg(batonMarkup(ink))
+let batonLayer: String = {
+    let dx = baton.x2 - baton.x1, dy = baton.y2 - baton.y1, radius = baton.width / 2
+    let length = (dx * dx + dy * dy).squareRoot(), nx = -dy / length * radius, ny = dx / length * radius
+    let point = { (x: Double, y: Double) in number(x, places: 2) + " " + number(y, places: 2) }
+    let cap = "A\(number(radius)) \(number(radius)) 0 0 0 "
+    return svg("<path fill=\"\(ink)\" d=\"M" + point(baton.x1 + nx, baton.y1 + ny) + "L" + point(baton.x2 + nx, baton.y2 + ny)
+        + cap + point(baton.x2 - nx, baton.y2 - ny) + "L" + point(baton.x1 - nx, baton.y1 - ny) + cap + point(baton.x1 + nx, baton.y1 + ny) + "Z\"/>")
+}()
 
 // The marks to place by hand: Ruto as wide as the box.
 let markBox = crop(fill: 1)
