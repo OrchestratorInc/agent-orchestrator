@@ -4899,16 +4899,31 @@ func TestAPKRelativeRunnerNormalization(t *testing.T) {
 }
 
 type provisionBlockPlatform struct {
-	verifyStarted chan struct{}
-	verifyUnblock chan struct{}
-	verifyErr     error
-	ignoreCtx     bool
-	installCount  atomic.Int32
-	testCount     atomic.Int32
-	runResult     Result
+	availableStarted chan struct{}
+	availableUnblock chan struct{}
+	availableErr     error
+	verifyStarted    chan struct{}
+	verifyUnblock    chan struct{}
+	verifyErr        error
+	ignoreCtx        bool
+	installCount     atomic.Int32
+	testCount        atomic.Int32
+	runResult        Result
 }
 
-func (p *provisionBlockPlatform) Available(_ context.Context) error { return nil }
+func (p *provisionBlockPlatform) Available(ctx context.Context) error {
+	if p.availableStarted != nil {
+		close(p.availableStarted)
+	}
+	if p.availableUnblock != nil {
+		select {
+		case <-p.availableUnblock:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return p.availableErr
+}
 func (p *provisionBlockPlatform) VerifyBuild(ctx context.Context, name string) (BuildPaths, error) {
 	if p.verifyStarted != nil {
 		close(p.verifyStarted)
@@ -5442,6 +5457,187 @@ func TestProvisioningCancellationState(t *testing.T) {
 		_, err := runner.PollTest(context.Background(), "00000000-0000-0000-0000-000000000093")
 		if err == nil || !strings.Contains(err.Error(), "unknown test request") {
 			t.Fatalf("expected unknown test request error, got: %v", err)
+		}
+	})
+
+	t.Run("stop_during_available_cancel_confirmed", func(t *testing.T) {
+		t.Parallel()
+		plat := &provisionBlockPlatform{
+			availableStarted: make(chan struct{}),
+			availableUnblock: make(chan struct{}),
+			runResult:        Result{Passed: true, Summary: "should not run"},
+		}
+		runner := NewRunner(plat, nil)
+		reqID := "00000000-0000-0000-0000-000000000094"
+
+		type startResult struct {
+			status Status
+			err    error
+		}
+		aDone := make(chan startResult, 1)
+		go func() {
+			s, err := runner.StartTest(context.Background(), StartRequest{
+				RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+				BuildRef: "build-1", TestPlan: "com.test/runner",
+				ExpiresAt: time.Now().Add(10 * time.Second),
+			})
+			aDone <- startResult{s, err}
+		}()
+
+		select {
+		case <-plat.availableStarted:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for Available to start")
+		}
+
+		runner.CancelTest(reqID)
+
+		select {
+		case res := <-aDone:
+			if !res.status.Cancelled {
+				t.Fatalf("expected cancelled after Stop during Available, got status=%+v err=%v", res.status, res.err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for StartTest after cancel")
+		}
+
+		poll, err := runner.PollTest(context.Background(), reqID)
+		if err != nil {
+			t.Fatalf("poll after cancelled Available should not error: %v", err)
+		}
+		if !poll.Cancelled {
+			t.Fatalf("poll should return cancelled, got %+v", poll)
+		}
+
+		runner.CancelTest(reqID)
+		poll2, err2 := runner.PollTest(context.Background(), reqID)
+		if err2 != nil {
+			t.Fatalf("retry cancel poll should not error: %v", err2)
+		}
+		if !poll2.Cancelled {
+			t.Fatalf("retry cancel poll should still be cancelled, got %+v", poll2)
+		}
+
+		if plat.installCount.Load() != 0 {
+			t.Fatalf("expected zero installs, got %d", plat.installCount.Load())
+		}
+		if plat.testCount.Load() != 0 {
+			t.Fatalf("expected zero test runs, got %d", plat.testCount.Load())
+		}
+
+		_, unknownErr := runner.PollTest(context.Background(), "00000000-0000-0000-0000-000000000095")
+		if unknownErr == nil || !strings.Contains(unknownErr.Error(), "unknown test request") {
+			t.Fatalf("never-seen ID should stay unknown, got: %v", unknownErr)
+		}
+	})
+
+	t.Run("stop_during_available_error_still_confirmed", func(t *testing.T) {
+		t.Parallel()
+		plat := &provisionBlockPlatform{
+			availableStarted: make(chan struct{}),
+			availableUnblock: make(chan struct{}),
+			availableErr:     fmt.Errorf("device disconnected"),
+			runResult:        Result{Passed: true, Summary: "should not run"},
+		}
+		runner := NewRunner(plat, nil)
+		reqID := "00000000-0000-0000-0000-000000000096"
+
+		type startResult struct {
+			status Status
+			err    error
+		}
+		aDone := make(chan startResult, 1)
+		go func() {
+			s, err := runner.StartTest(context.Background(), StartRequest{
+				RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+				BuildRef: "build-1", TestPlan: "com.test/runner",
+				ExpiresAt: time.Now().Add(10 * time.Second),
+			})
+			aDone <- startResult{s, err}
+		}()
+
+		select {
+		case <-plat.availableStarted:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out")
+		}
+
+		runner.CancelTest(reqID)
+		close(plat.availableUnblock)
+
+		select {
+		case res := <-aDone:
+			if !res.status.Cancelled {
+				t.Fatalf("expected cancelled despite Available error, got status=%+v err=%v", res.status, res.err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out")
+		}
+
+		poll, err := runner.PollTest(context.Background(), reqID)
+		if err != nil {
+			t.Fatalf("poll should succeed: %v", err)
+		}
+		if !poll.Cancelled {
+			t.Fatalf("expected cancelled, got %+v", poll)
+		}
+		if plat.installCount.Load() != 0 {
+			t.Fatalf("expected zero installs, got %d", plat.installCount.Load())
+		}
+	})
+
+	t.Run("terminal_run_reaped_after_expiry", func(t *testing.T) {
+		t.Parallel()
+		plat := &provisionBlockPlatform{
+			verifyStarted: make(chan struct{}),
+			verifyUnblock: make(chan struct{}),
+			runResult:     Result{Passed: true, Summary: "should not run"},
+		}
+		runner := NewRunner(plat, nil)
+		reqID := "00000000-0000-0000-0000-000000000097"
+
+		aDone := make(chan Status, 1)
+		go func() {
+			s, _ := runner.StartTest(context.Background(), StartRequest{
+				RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+				BuildRef: "build-1", TestPlan: "com.test/runner",
+				ExpiresAt: time.Now().Add(10 * time.Second),
+			})
+			aDone <- s
+		}()
+
+		select {
+		case <-plat.verifyStarted:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out")
+		}
+
+		runner.CancelTestWithExpiry(reqID, time.Now().Add(100*time.Millisecond))
+
+		select {
+		case s := <-aDone:
+			if !s.Cancelled {
+				t.Fatalf("expected cancelled: %+v", s)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out")
+		}
+
+		poll, err := runner.PollTest(context.Background(), reqID)
+		if err != nil {
+			t.Fatalf("poll before expiry should succeed: %v", err)
+		}
+		if !poll.Cancelled {
+			t.Fatal("expected cancelled before expiry")
+		}
+
+		time.Sleep(150 * time.Millisecond)
+
+		runner.CancelTestWithExpiry("00000000-0000-0000-0000-000000000098", time.Now().Add(time.Hour))
+
+		_, err = runner.PollTest(context.Background(), reqID)
+		if err == nil || !strings.Contains(err.Error(), "unknown test request") {
+			t.Fatalf("expected unknown after reap, got: %v", err)
 		}
 	})
 }

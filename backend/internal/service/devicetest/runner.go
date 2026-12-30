@@ -184,28 +184,32 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	r.provisioning[req.RequestID] = runCancel
 	r.mu.Unlock()
 
-	provisionFailed := func(cancelled bool) {
+	provisionFailed := func(wasCancelled bool) {
 		runCancel()
 		r.mu.Lock()
 		delete(r.provisioning, req.RequestID)
-		if cancelled {
-			rn := &run{req: req, cancel: runCancel, done: make(chan struct{})}
-			rn.cancelled.Store(true)
-			rn.result = &Result{Passed: false, Summary: "cancelled during setup"}
-			close(rn.done)
-			r.runs[req.RequestID] = rn
+		cancelExp, revoked := r.precancelled[req.RequestID]
+		stopped := wasCancelled ||
+			(revoked && (cancelExp.IsZero() || time.Now().Before(cancelExp))) ||
+			(!req.ExpiresAt.IsZero() && time.Now().After(req.ExpiresAt))
+		if stopped {
+			r.runs[req.RequestID] = terminalCancelledRun()
 		}
 		r.mu.Unlock()
 	}
 
 	if err := validateTestPlan(req.Platform, req.TestPlan); err != nil {
-		provisionFailed(false)
+		provisionFailed(runCtx.Err() != nil)
 		return Status{}, err
 	}
 
-	p, err := r.platformFor(ctx, req.Platform)
+	p, err := r.platformFor(runCtx, req.Platform)
 	if err != nil {
-		provisionFailed(false)
+		cancelled := runCtx.Err() != nil
+		provisionFailed(cancelled)
+		if cancelled {
+			return Status{Cancelled: true, Result: &Result{Passed: false, Summary: "cancelled during setup"}}, nil
+		}
 		return Status{}, err
 	}
 
@@ -244,11 +248,15 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	if ip, ok := p.(*IOSPhysicalPlatform); ok {
 		verified, err := ip.verifyXCTestRunPackage(paths, req.TestPlan)
 		if err != nil {
-			provisionFailed(false)
+			cancelled := runCtx.Err() != nil
+			provisionFailed(cancelled)
+			if cancelled {
+				return Status{Cancelled: true, Result: &Result{Passed: false, Summary: "cancelled during setup"}}, nil
+			}
 			return Status{}, fmt.Errorf("iOS package verification failed: %w", err)
 		}
 		if len(verified.AppPaths) == 0 {
-			provisionFailed(false)
+			provisionFailed(runCtx.Err() != nil)
 			return Status{}, fmt.Errorf("iOS package verification produced no install paths for %q", req.TestPlan)
 		}
 		resolvedTestPlan = verified.Name
@@ -261,11 +269,7 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	delete(r.provisioning, req.RequestID)
 	cancelExp, revoked := r.precancelled[req.RequestID]
 	if (revoked && (cancelExp.IsZero() || time.Now().Before(cancelExp))) || (!req.ExpiresAt.IsZero() && time.Now().After(req.ExpiresAt)) {
-		rn := &run{req: req, cancel: runCancel, done: make(chan struct{})}
-		rn.cancelled.Store(true)
-		rn.result = &Result{Passed: false, Summary: "cancelled during setup"}
-		close(rn.done)
-		r.runs[req.RequestID] = rn
+		r.runs[req.RequestID] = terminalCancelledRun()
 		r.mu.Unlock()
 		runCancel()
 		return Status{Cancelled: true, Result: &Result{Passed: false, Summary: "cancelled during setup"}}, nil
@@ -322,10 +326,12 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	return Status{Running: true}, nil
 }
 
-func (r *Runner) removeRun(requestID string) {
-	r.mu.Lock()
-	delete(r.runs, requestID)
-	r.mu.Unlock()
+func terminalCancelledRun() *run {
+	rn := &run{done: make(chan struct{})}
+	rn.cancelled.Store(true)
+	rn.result = &Result{Passed: false, Summary: "cancelled during setup"}
+	close(rn.done)
+	return rn
 }
 
 func (r *Runner) CancelTest(requestID string) {
@@ -353,14 +359,20 @@ func (r *Runner) CancelTestWithExpiry(requestID string, expiresAt time.Time) {
 	}
 }
 
-// sweepExpiredPrecancelled removes expired entries. Caller must hold r.mu.
-// Active (unexpired) revocations are never evicted — the capacity bound is
-// soft so that fail-closed semantics are preserved at saturation.
+// sweepExpiredPrecancelled removes expired precancelled entries and their
+// terminal run records. Caller must hold r.mu.
 func (r *Runner) sweepExpiredPrecancelled() {
 	now := time.Now()
 	for id, exp := range r.precancelled {
 		if !exp.IsZero() && now.After(exp) {
 			delete(r.precancelled, id)
+			if rn, ok := r.runs[id]; ok {
+				select {
+				case <-rn.done:
+					delete(r.runs, id)
+				default:
+				}
+			}
 		}
 	}
 }
