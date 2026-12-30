@@ -2038,6 +2038,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Records how far the caller has read the session's chat, for every device they use. Send the time of the newest reply they were shown. The mark is one person's and only moves forward: an earlier time changes nothing, and a time ahead of the server's clock counts as now. */
+        post: operations["markSessionRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/paused-auto-resume": {
         parameters: {
             query?: never;
@@ -9776,6 +9796,11 @@ export interface components {
              * @description When the caller pinned the session; present only while pinned.
              */
             pinnedAt?: string;
+            /**
+             * Format: date-time
+             * @description How far the caller has read the session's chat on any of their devices, on the session read, list and rename routes: replies after it are unread. Absent when they never read it, and from older control planes.
+             */
+            readAt?: string;
             agentUsageLimit?: components["schemas"]["SessionAgentUsageLimit"];
             sideChats?: components["schemas"]["SideChatAvailability"];
             /** Format: date-time */
@@ -10735,6 +10760,16 @@ export interface components {
             pinned: boolean;
             /** Format: date-time */
             pinnedAt?: string;
+        };
+        MarkSessionReadInput: {
+            /** Format: date-time */
+            upTo: string;
+        };
+        SessionReadResponse: {
+            /** Format: uuid */
+            sessionId: string;
+            /** Format: date-time */
+            readAt: string;
         };
         UpdateSessionPreferencesInput: {
             reviewerHarness?: components["schemas"]["CloudReviewerHarness"] | string;
@@ -17181,6 +17216,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionPinResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    markSessionRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkSessionReadInput"];
+            };
+        };
+        responses: {
+            /** @description How far the caller has now read. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionReadResponse"];
                 };
             };
             default: components["responses"]["Error"];
