@@ -122,3 +122,10 @@
 	border: none;
 	margin: 0;
 }
+
+/* Not in the file as it shows. */
+.doc-editor__unsaved {
+	outline: 1px dashed var(--color-warning);
+	outline-offset: var(--space-1);
+	border-radius: var(--radius-xs);
+}

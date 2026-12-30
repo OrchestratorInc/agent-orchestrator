@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { childrenOf, placeOf, readDoc, type DocFile } from "./doc-file";
 import { mergeDoc } from "./doc-merge";
 import { docSchema } from "./doc-schema";
-import { writeDoc } from "./doc-write";
+import { writeDoc, writeWhatFits } from "./doc-write";
 
 const page = `---
 title: Plan
@@ -109,6 +109,38 @@ describe("writeDoc", () => {
 			expect(source.startsWith(page.slice(0, page.indexOf("End")))).toBe(true);
 		}
 		expect(edited("End", "snake_case * 2")).toBe(page.replace("End", "snake_case * 2"));
+	});
+
+	it("writes bold, italic and struck words that touch a letter outside in a way that is read back", () => {
+		const { code, em, strike, strong } = docSchema.marks;
+		const marked = (source: string, text: string, ...types: (typeof code)[]) => {
+			const { file, state } = open(`${source}\n`);
+			let { tr } = state;
+			const at = state.doc.textContent.indexOf(text) + 1;
+			for (const type of types) tr = tr.addMark(at, at + text.length, type!.create());
+			const saved = writeDoc(file, childrenOf(tr.doc), file, known(file));
+			expect(readDoc(saved!.source)!.nodes[0]!.textContent).toBe(state.doc.textContent);
+			expect(writeDoc(saved!, childrenOf(state.doc), file, known(file))!.source).toBe(file.source);
+			return saved!.source.trimEnd();
+		};
+		expect(marked("file(s) are", "(s)", strong)).toBe("file(**s**) are");
+		expect(marked("注意：文本", "注意：", strong)).toBe("**注意**：文本");
+		expect(marked("file(s) are", "(s)", em)).toBe("file(*s*) are");
+		expect(marked("file(s) are", "(s)", strike)).toBe("file(~~s~~) are");
+		expect(marked("a (b) c", "(b)", strong)).toBe("a **(b)** c");
+		expect(marked("runs `one two` now", "two", strong)).toBe("runs `one `**`two`** now");
+		expect(marked("runs xcodey now", "code", strong, code)).toMatch(/&#\d+;/);
+	});
+
+	it("saves the rest when a block cannot be written", () => {
+		const { file, state } = open(page);
+		const typed = state.apply(replaceText(replaceText(state.tr, "draft", "final"), "End", "The end"));
+		const link = docSchema.marks.link!.create({ href: "a\nb" });
+		const broken = docSchema.nodes.paragraph!.create(null, docSchema.text("kept words", [link]));
+		const written = writeWhatFits(file, [...childrenOf(typed.doc), broken], file, known(file))!;
+		expect(written.file.source).toBe(page.replace("draft", "final").replace("End\n", "The end\n\nkept words\n"));
+		expect(written.stands.size).toBe(1);
+		expect(written.left.size).toBe(0);
 	});
 
 	it("adds and takes out items and blocks with the rest as it was", () => {

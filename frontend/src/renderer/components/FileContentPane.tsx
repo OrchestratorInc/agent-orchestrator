@@ -108,8 +108,8 @@ function wholeLines(content: string): string {
 	return content.slice(0, content.lastIndexOf("\n") + 1) || content;
 }
 
-/** `show` draws the document editor, given the rendered view and how to draw a part of the file in it; `settle` saves what is typed there. */
-export type DocumentView = { show: (rendered: React.ReactNode, drawPart: (markdown: string) => React.ReactNode) => React.ReactNode; settle: () => Promise<void> };
+/** `show` draws the document editor, given the rendered view and how to draw a part of the file in it; `settle` saves what is typed there, and says whether all of it is in the file. */
+export type DocumentView = { show: (rendered: React.ReactNode, drawPart: (markdown: string) => React.ReactNode) => React.ReactNode; settle: () => Promise<boolean> };
 
 export function FileContentPane({
 	onOpenInCenter,
@@ -649,7 +649,7 @@ export function FileContentPane({
 		let current = detail;
 		if (writesDocument) {
 			// The source opens with what was just typed in the document.
-			await documentView.settle();
+			if (!(await documentView.settle())) return;
 			current = (await query.refetch()).data ?? detail;
 		}
 		setMode("file");

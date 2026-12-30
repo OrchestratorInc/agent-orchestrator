@@ -117,7 +117,12 @@ function contentOf(chars: readonly Char[]): Node[] {
 export function readDoc(source: string): DocFile | null {
 	let head = source.length - stripMarkdownFrontmatter(source).length;
 	if (source[head] === "\uFEFF") head += 1;
-	const tree = parser.parse(source.slice(head));
+	let tree: ReturnType<typeof parser.parse>;
+	try {
+		tree = parser.parse(source.slice(head));
+	} catch {
+		return null;
+	}
 	const spanOf = (node: Nodes): Span => {
 		const start = node.position?.start.offset;
 		const end = node.position?.end.offset;
@@ -360,23 +365,71 @@ export function joins(a: Node, b: Node): boolean {
 const DELIMITED = [marks.strong!, marks.em!, marks.strike!];
 const has = (char: Char | undefined, type: Mark["type"]) => Boolean(char?.marks.some((mark) => mark.type === type));
 
-/** A line's content as a file can hold it: spaces as a page shows them, and none at the edge of bold, italic or struck words. */
-function cleanContent(node: Node, breaks: boolean): Fragment {
+const PUNCTUATION = /[\p{P}\p{S}]/u;
+const isBlank = (char: Char) => isBreak(char) || (!char.node && /\s/.test(char.text));
+/** A character that is no space and no punctuation, which a marker beside it is read by. */
+export const isWordChar = (text: string) => !/\s/.test(text) && !PUNCTUATION.test(text);
+
+/**
+ * Where bold, italic or struck words start or end with punctuation and touch a
+ * letter outside, no marker is read as one. The marks to take off the
+ * punctuation there, as a person writes `file(**s**)`; not when nothing else has it.
+ */
+function strayMarks(chars: readonly Char[]): { at: number; type: Mark["type"] }[] {
+	const found: { at: number; type: Mark["type"] }[] = [];
+	const loose = (char: Char) => isBlank(char) || (!char.node && PUNCTUATION.test(char.text) && !char.marks.some((mark) => mark.type === marks.link || mark.type === marks.code));
+	// Where a mark of the letter ends in between, its own marker is what stands there.
+	const touches = (outer: Char | undefined, inner: Char) => Boolean(outer && !outer.node && isWordChar(outer.text) && !isBlank(inner) && loose(inner)
+		&& outer.marks.every((mark) => inner.marks.some((each) => each.type === mark.type && each.attrs.href === mark.attrs.href)));
+	for (const type of DELIMITED) {
+		for (let start = 0; start < chars.length; start += 1) {
+			if (!has(chars[start], type)) continue;
+			let end = start;
+			while (has(chars[end], type)) end += 1;
+			if (touches(chars[start - 1], chars[start]!) || touches(chars[end], chars[end - 1]!)) {
+				let from = start;
+				let to = end;
+				while (from < to && loose(chars[from]!)) from += 1;
+				while (to > from && loose(chars[to - 1]!)) to -= 1;
+				if (from < to) for (let at = start; at < end; at += 1) if (at < from || at >= to) found.push({ at, type });
+			}
+			start = end;
+		}
+	}
+	return found;
+}
+
+function charsOf(node: Node): Char[] {
 	const chars: Char[] = [];
 	node.forEach((child) => {
 		if (child.isText) for (const text of child.text!.split("")) chars.push({ text, from: 0, to: 0, marks: child.marks });
-		else if (child.type === nodes.hard_break && !breaks) chars.push({ text: " ", from: 0, to: 0, marks: child.marks });
 		else chars.push({ text: "", node: child, from: 0, to: 0, marks: child.marks });
 	});
-	let clean = collapse(chars);
+	return chars;
+}
+
+/** The marks in a document that its file has beside the character they are on, from the start of the document. */
+export function misplacedMarks(doc: Node): { at: number; type: Mark["type"]; line: Node }[] {
+	const found: { at: number; type: Mark["type"]; line: Node }[] = [];
+	doc.descendants((line, pos) => {
+		if (!line.inlineContent) return true;
+		if (!line.type.spec.code) for (const { at, type } of strayMarks(charsOf(line))) found.push({ at: pos + 1 + at, type, line });
+		return false;
+	});
+	return found;
+}
+
+/** A line's content as a file can hold it: spaces as a page shows them, and none at the edge of bold, italic or struck words. */
+function cleanContent(node: Node, breaks: boolean): Fragment {
+	let clean = collapse(charsOf(node).map((char) => (isBreak(char) && !breaks ? { ...char, text: " ", node: undefined } : char)));
 	while (isBreak(clean[0])) clean = collapse(clean.slice(1));
 	while (isBreak(clean.at(-1))) clean = collapse(clean.slice(0, -1));
-	const blank = (char: Char) => isBreak(char) || (!char.node && /\s/.test(char.text));
+	const drop = (at: number, type: Mark["type"]) => { clean[at] = { ...clean[at]!, marks: clean[at]!.marks.filter((mark) => mark.type !== type) }; };
 	for (const type of DELIMITED) {
-		const drop = (at: number) => { clean[at] = { ...clean[at]!, marks: clean[at]!.marks.filter((mark) => mark.type !== type) }; };
-		for (let i = 0; i < clean.length; i += 1) if (has(clean[i], type) && !has(clean[i - 1], type) && blank(clean[i]!)) drop(i);
-		for (let i = clean.length - 1; i >= 0; i -= 1) if (has(clean[i], type) && !has(clean[i + 1], type) && blank(clean[i]!)) drop(i);
+		for (let i = 0; i < clean.length; i += 1) if (has(clean[i], type) && !has(clean[i - 1], type) && isBlank(clean[i]!)) drop(i, type);
+		for (let i = clean.length - 1; i >= 0; i -= 1) if (has(clean[i], type) && !has(clean[i + 1], type) && isBlank(clean[i]!)) drop(i, type);
 	}
+	for (const { at, type } of strayMarks(clean)) drop(at, type);
 	const content = Fragment.from(contentOf(clean));
 	return content.eq(node.content) ? node.content : content;
 }

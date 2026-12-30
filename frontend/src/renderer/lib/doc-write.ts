@@ -1,5 +1,5 @@
-import { type Fragment, type Mark, type Node } from "prosemirror-model";
-import { canonicalBlocks, childrenOf, pairedHunks, placeOf, rawKey, readDoc, type DocFile, type Span } from "./doc-file";
+import { Fragment, type Mark, type Node } from "prosemirror-model";
+import { canonicalBlocks, childrenOf, isWordChar, pairedHunks, placeOf, rawKey, readDoc, type DocFile, type Span } from "./doc-file";
 import { docSchema, isListNode } from "./doc-schema";
 
 /** One change to the source. `exact`: text the file had before, with its own line ends. */
@@ -9,9 +9,10 @@ type Edit = Span & { text: string; exact?: boolean };
  * How a change is written. `whole`: a changed line anew rather than only its
  * changed words. `plain`: without the file's own way of marking bold or links.
  * `reuse`: the file whose words a line split, joined or moved keeps as written.
+ * `references`: a letter that keeps a marker beside it from being one as `&#101;`.
  * `escape`: the characters taken as they are, `^` for what a line starts with.
  */
-type Style = { whole: boolean; plain: boolean; reuse: DocFile | null; escape: string; bullet: string };
+type Style = { whole: boolean; plain: boolean; reuse: DocFile | null; references?: boolean; escape: string; bullet: string };
 
 const { marks, nodes } = docSchema;
 
@@ -33,10 +34,27 @@ function* stylesFor(node: Node, bullet: string, file: DocFile, old?: Node): Gene
 	const present = SPECIAL.filter((char) => text.includes(char));
 	const added = present.filter((char) => text.split(char).length > before.split(char).length);
 	const escapes = [...new Set(["", "^", ...added, `^${present.join("")}`])];
-	for (const [reuse, whole, plain] of [[file, false, false], [null, false, false], [null, true, false], [null, true, true]] as const) for (const escape of escapes) yield { whole, plain, reuse, escape, bullet };
+	for (const references of [false, true]) {
+		for (const [reuse, whole, plain] of [[file, false, false], [null, false, false], [null, true, false], [null, true, true]] as const) {
+			if (!references || !reuse) for (const escape of escapes) yield { whole, plain, reuse, references, escape, bullet };
+		}
+	}
 }
 
 const sameMark = (a: Mark, b: Mark) => a.type === b.type && (a.type !== marks.link || (a.attrs.href === b.attrs.href && a.attrs.title === b.attrs.title));
+
+const DELIMITED = [marks.strong!, marks.em!, marks.strike!];
+
+/** Whether the marker between a letter and what is marked beside it is read as one only when the letter is a reference. `marked` is that text from the marker on. */
+function blocksMarker(letter: Node | undefined, inner: Node | undefined, marked: string): boolean {
+	if (!letter?.isText || !inner || letter.marks.some((mark) => mark.type === marks.code)) return false;
+	const opened = inner.marks.filter((mark) => !letter.marks.some((each) => sameMark(each, mark)));
+	const closes = letter.marks.some((mark) => !inner.marks.some((each) => sameMark(each, mark)));
+	const delimiters = opened.filter((mark) => DELIMITED.includes(mark.type)).length;
+	return delimiters > 0 && !closes && (opened.length > 1 || !inner.isText || !isWordChar(marked));
+}
+
+const asReference = (char: string) => (char.length > 1 || isWordChar(char) ? `&#${char.codePointAt(0)};` : char);
 
 /** How much two lines say the same from their start, or from their end, however bold and links are written there. */
 function shared(a: Fragment, b: Fragment, fromEnd = false): number {
@@ -111,6 +129,9 @@ function inlineText(content: Fragment, before: readonly Mark[], after: readonly 
 	const goInto = (marksNow: readonly Mark[], at: number) => {
 		let shared = active.findIndex(({ mark }) => !marksNow.some((each) => sameMark(each, mark)));
 		if (shared < 0) shared = active.length;
+		// No other marker can stand inside code.
+		const code = active.findIndex(({ mark }) => mark.type === marks.code);
+		if (code >= 0 && marksNow.length > active.length) shared = Math.min(shared, code);
 		for (const { close } of active.slice(shared).reverse()) out += close;
 		active = active.slice(0, shared);
 		const added = marksNow.filter((mark) => !active.some((each) => sameMark(each.mark, mark)))
@@ -129,7 +150,14 @@ function inlineText(content: Fragment, before: readonly Mark[], after: readonly 
 			const text = child.text!;
 			const first = Boolean(lineStart) && !out.replace(/[*_~]/g, "");
 			if (child.marks.some((mark) => mark.type === marks.code)) out += cell ? text.replaceAll("|", "\\|") : text;
-			else out += escapeText(text, cell ? `${style.escape}|` : style.escape, first || children[at - 1]?.type === nodes.hard_break);
+			else {
+				const letters = Array.from(text);
+				const before = children[at - 1];
+				const next = children[at + 1];
+				const lead = style.references && blocksMarker(child, before, before?.text?.at(-1) ?? "") ? asReference(letters.shift()!) : "";
+				const tail = style.references && letters.length && blocksMarker(child, next, next?.text?.[0] ?? "") ? asReference(letters.pop()!) : "";
+				out += lead + escapeText(letters.join(""), cell ? `${style.escape}|` : style.escape, !lead && (first || before?.type === nodes.hard_break)) + tail;
+			}
 		} else if (type === nodes.hard_break) out += `\\\n${prefix}`;
 		else if (attrs.markdown !== null) out += onOwnLine(attrs.markdown);
 		else out += imageMarkdown(child);
@@ -359,6 +387,57 @@ export function writeDoc(file: DocFile, current: readonly Node[], origin: DocFil
 	return null;
 }
 
+/** A block with its words and without the formatting on them, and as plain text when that cannot be written either. */
+function wordsOf(node: Node, plain: boolean): Node {
+	if (plain) return nodes.paragraph!.create(null, docSchema.text(node.textBetween(0, node.content.size, " ", " ").replace(/[\p{Cc}\s]+/gu, " ").trim() || " "));
+	if (node.isText) return node.mark([]);
+	return node.isLeaf || node.type.spec.code ? node : node.copy(Fragment.from(childrenOf(node).map((child) => wordsOf(child, false))));
+}
+
+/**
+ * What could be written of a document. `stands`: what the file has in place of
+ * a block it cannot hold as it is, by that block's key. `left`: the keys of
+ * blocks that are not in it.
+ */
+export type WrittenDoc = { file: DocFile; stands: Map<string, Node>; left: Set<string> };
+
+/** As `writeDoc`, with the rest written when some block cannot be. Null when nothing could. */
+export function writeWhatFits(file: DocFile, current: readonly Node[], origin: DocFile, known: ReadonlyMap<string, string>): WrittenDoc | null {
+	const stands = new Map<string, Node>();
+	const left = new Set<string>();
+	const all = writeDoc(file, current, origin, known);
+	if (all) return { file: all, stands, left };
+	const blank = readDoc(file.notes.trimStart());
+	const fits = (node: Node) => Boolean(blank && writeDoc(blank, [node], blank, new Map()));
+	const blocks = canonicalBlocks(current).map((node) => {
+		const key = rawKey(node);
+		if (file.keys.includes(key) || known.has(key) || fits(node)) return node;
+		const stand = canonicalBlocks([wordsOf(node, false)]).find(fits) ?? canonicalBlocks([wordsOf(node, true)]).find(fits);
+		if (!stand) return node;
+		stands.set(key, stand);
+		return stand;
+	});
+	const words = stands.size ? writeDoc(file, blocks, origin, known) : null;
+	if (words) return { file: words, stands, left };
+	const hunks = pairedHunks(file.keys, blocks.map(rawKey));
+	const taken = new Set<number>();
+	let best: DocFile | null = null;
+	hunks.forEach((_hunk, turn) => {
+		taken.add(turn);
+		let at = 0;
+		const some = hunks.flatMap((hunk, i) => {
+			const same = file.nodes.slice(at, hunk.from);
+			at = hunk.to;
+			return [...same, ...(taken.has(i) ? blocks.slice(hunk.start, hunk.end) : file.nodes.slice(hunk.from, hunk.to))];
+		});
+		const next = writeDoc(file, [...some, ...file.nodes.slice(at)], origin, known);
+		if (next) best = next;
+		else taken.delete(turn);
+	});
+	hunks.forEach((hunk, turn) => { if (!taken.has(turn)) for (const node of blocks.slice(hunk.start, hunk.end)) left.add(rawKey(node)); });
+	return best && { file: best, stands, left };
+}
+
 /** Takes out blocks one after another with the lines after them, or before them when nothing follows. */
 function removal(gone: readonly Span[], things: readonly Span[]): Edit[] {
 	const last = gone.at(-1)!;
@@ -383,7 +462,7 @@ function change(source: string, old: Node, now: Node, edits: Edit[], style: Styl
 				if (!hashes) throw new Cannot();
 				found.push({ start: place.start, end: place.start + hashes.length, text: "#".repeat(now.attrs.level) });
 			}
-			changeLine(old, now, found, { style, prefix: place.prefix, lineStart: old.type === nodes.paragraph });
+			changeLine(source, old, now, found, { style, prefix: place.prefix, lineStart: old.type === nodes.paragraph });
 		} else if (old.type === nodes.code_block) changeCode(source, old, now, found);
 		else if (old.type === nodes.blockquote) changeChildren(source, childrenOf(old), childrenOf(now), found, style, place.inner!, true);
 		else if (isListNode(old)) changeList(source, old, now, found, style);
@@ -397,7 +476,7 @@ function change(source: string, old: Node, now: Node, edits: Edit[], style: Styl
 	edits.push(...found);
 }
 
-function changeLine(old: Node, now: Node, edits: Edit[], context: LineContext): void {
+function changeLine(source: string, old: Node, now: Node, edits: Edit[], context: LineContext): void {
 	const at = placeOf(old)?.inline;
 	if (!at) throw new Cannot();
 	const { content: before } = old;
@@ -408,6 +487,12 @@ function changeLine(old: Node, now: Node, edits: Edit[], context: LineContext): 
 		from = shared(before, after);
 		const tail = Math.min(shared(before, after, true), Math.min(before.size, after.size) - from);
 		end = { a: before.size - tail, b: after.size - tail };
+		// A letter written as a reference for the marker beside it is one again once it can be, and one more is taken for a new marker.
+		const isReference = (index: number) => isWordChar(before.textBetween(index, index + 1)) && /^&#\d+;$/.test(source.slice(at.from[index], at.to[index]));
+		const inPair = (index: number) => index < before.size && /^[\uDC00-\uDFFF]$/.test(before.textBetween(index, index + 1));
+		const wider = context.style.references ? 1 : 0;
+		for (let taken = 0; from > 0 && (taken < wider || isReference(from - 1) || inPair(from)); taken += 1) from -= 1;
+		for (let taken = 0; end.a < before.size && (taken < wider || isReference(end.a) || inPair(end.a)); taken += 1) end = { a: end.a + 1, b: end.b + 1 };
 	}
 	edits.push({
 		start: from ? at.to[from - 1]! : at.start,
@@ -572,7 +657,7 @@ function changeCell(source: string, old: Node, now: Node, edits: Edit[], style: 
 		return;
 	}
 	const found: Edit[] = [];
-	changeLine(line, now.child(0), found, { cell: true, prefix: "", style });
+	changeLine(source, line, now.child(0), found, { cell: true, prefix: "", style });
 	edits.push(...found);
 	if (!padded) return;
 	// The bars stay in line while there is room.

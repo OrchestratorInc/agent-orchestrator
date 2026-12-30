@@ -3,16 +3,16 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { undo, undoDepth } from "prosemirror-history";
 import { Slice, type Node } from "prosemirror-model";
-import { EditorState, Selection, type Command, type Transaction } from "prosemirror-state";
+import { EditorState, Selection, type Command } from "prosemirror-state";
 import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, deleteColumn, deleteRow, deleteTable, isInTable } from "prosemirror-tables";
-import { EditorView } from "prosemirror-view";
+import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
 import "github-markdown-css/github-markdown.css";
 import "./markdown/markdown-file.css";
 import "./doc-editor.css";
 import { Bold, Italic, Link, List, ListChecks, ListOrdered, Table2, Undo2 } from "@/components/app-icons";
 import { useMarkdownFontsReady } from "../hooks/useMarkdownFontsReady";
 import { useArtifactPageEdits, type ArtifactPageEdits } from "../hooks/useArtifactPageEdits";
-import { MAX_ARTIFACT_TEXT_BYTES } from "../lib/artifacts";
+import { aoBridge } from "../lib/bridge";
 import {
 	currentLink,
 	currentList,
@@ -29,11 +29,11 @@ import {
 	type DocList,
 	type DocStyle,
 } from "../lib/doc-commands";
-import { canonicalBlocks, childrenOf, placeOf, rawKey, readDoc, type DocFile } from "../lib/doc-file";
-import { mergeDoc } from "../lib/doc-merge";
+import { readDoc, type DocFile } from "../lib/doc-file";
 import { docNodeViews, type DocPart } from "../lib/doc-node-views";
 import { docSchema } from "../lib/doc-schema";
-import { imageMarkdown, writeDoc } from "../lib/doc-write";
+import { docEngine, docOf, isMarked, openDocSession, type DocSession } from "../lib/doc-session";
+import { imageMarkdown } from "../lib/doc-write";
 import { isSystemBrowserLink, isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { useUiStore } from "../stores/ui-store";
 import { AppBrowserLinkContext } from "./AppLink";
@@ -45,9 +45,6 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioG
 import { Input } from "./ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 
-/** Typing is saved once it pauses, and at least this often while it does not. */
-const SAVE_PAUSE_MS = 800;
-const SAVE_AT_LEAST_MS = 5000;
 /** What is typed stays clear of the bottom bar, which lies over the page. */
 const CLEAR_OF_BAR = { top: 16, right: 0, bottom: 80, left: 0 };
 
@@ -64,8 +61,8 @@ type DocViewProps = {
 	rawUrl?: string;
 	revision: string;
 	sessionId: string;
-	/** Set to a function that saves what was typed so far. */
-	settle: RefObject<(() => Promise<void>) | null>;
+	/** Set to a function that saves what was typed so far. False when some of it is not in the file. */
+	settle: RefObject<(() => Promise<boolean>) | null>;
 };
 
 /**
@@ -85,41 +82,6 @@ export function DocView({ children, draw, onWriting, path, rawUrl, revision, ses
 	return <DocEditor content={content} draw={draw} edits={edits} onUnsaved={setUnsaved} onWriting={onWriting} settle={settle} />;
 }
 
-type DocSession = {
-	view: EditorView;
-	state: EditorState;
-	/** The file the open document was last the same as. */
-	base: DocFile;
-	/** The file as someone else last wrote it, and what it has had for each block, so an undone change brings back exactly that. */
-	origin: DocFile;
-	known: Map<string, string>;
-	saving: boolean;
-	closed: boolean;
-	timer: number | undefined;
-	unsavedSince: number;
-};
-
-const emptyDoc = () => docSchema.nodes.doc!.create(null, [docSchema.nodes.paragraph!.create()]);
-const docOf = (file: DocFile) => (file.nodes.length ? docSchema.nodes.doc!.create(null, file.nodes) : emptyDoc());
-
-const blocksOf = ({ state: { doc } }: DocSession): Node[] => childrenOf(doc);
-
-function isUnsaved(session: DocSession): boolean {
-	const blocks = canonicalBlocks(blocksOf(session));
-	const { keys } = session.base;
-	return blocks.length !== keys.length || blocks.some((node, i) => rawKey(node) !== keys[i]);
-}
-
-function remember(known: Map<string, string>, file: DocFile): void {
-	file.nodes.forEach((node, i) => {
-		const { end, start } = placeOf(node)!;
-		if (!known.has(file.keys[i]!)) known.set(file.keys[i]!, file.source.slice(start, end));
-	});
-}
-
-/** A file over this size could be written, but never edited again. */
-const isTooBig = (source: string) => source.length > MAX_ARTIFACT_TEXT_BYTES || new TextEncoder().encode(source).length > MAX_ARTIFACT_TEXT_BYTES;
-
 const Drawn = memo(({ draw, markdown }: { draw: DrawMarkdown; markdown: string }) => <>{draw(markdown)}</>);
 
 /** The labels of the footnotes a document points at, in the order it does. */
@@ -137,7 +99,7 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 	edits: ArtifactPageEdits;
 	onUnsaved: (unsaved: boolean) => void;
 	onWriting: (writing: boolean) => void;
-	settle: RefObject<(() => Promise<void>) | null>;
+	settle: RefObject<(() => Promise<boolean>) | null>;
 }) {
 	const { t } = useTranslation();
 	const hostRef = useRef<HTMLDivElement>(null);
@@ -153,88 +115,27 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 	// Drawn anew only for someone else's version, which may have come with new pictures: each save here would make them blink.
 	const [drawn, setDrawn] = useState({ draw, footnotes: [] as DocFile["footnotes"], addresses: "" });
 
-	const engine = useMemo(() => {
-		const dispatch = (session: DocSession, tr: Transaction) => {
-			session.state = session.state.apply(tr);
-			if (session.closed) return;
-			session.view.updateState(session.state);
-			setState(session.state);
-			if (tr.docChanged) check(session);
-		};
-		const check = (session: DocSession) => {
-			const unsaved = isUnsaved(session);
-			if (!session.closed) latest.current.onUnsaved(unsaved);
-			window.clearTimeout(session.timer);
-			if (!unsaved) {
-				session.unsavedSince = 0;
-				return;
-			}
-			session.unsavedSince ||= performance.now();
-			const wait = Math.min(SAVE_PAUSE_MS, session.unsavedSince + SAVE_AT_LEAST_MS - performance.now());
-			session.timer = window.setTimeout(() => save(session), session.closed ? 0 : Math.max(0, wait));
-		};
-		/** Brings a newer version of the file into the open document. False when it is none, or does not fit what was typed. */
-		const takeIn = (session: DocSession, source: string): boolean => {
-			const theirs = readDoc(source);
-			if (!theirs) return false;
-			let both = false;
-			const taken = () => {
-				session.base = theirs;
-				session.origin = theirs;
-				remember(session.known, theirs);
-				if (!session.closed) setDrawn({ draw: latest.current.draw, footnotes: theirs.footnotes, addresses: theirs.addresses });
-			};
-			if (!isUnsaved(session) && (!theirs.nodes.length || !session.base.nodes.length)) {
-				const { doc } = session.state;
-				taken();
-				dispatch(session, session.state.tr.replaceWith(0, doc.content.size, docOf(theirs).content).setMeta("addToHistory", false));
-			} else if (!theirs.nodes.length) taken();
-			else {
-				const merged = mergeDoc(() => session.state.tr, session.base.nodes, theirs.nodes);
-				if (!merged) return false;
-				both = merged.both;
-				taken();
-				dispatch(session, merged.tr.setMeta("addToHistory", false));
-			}
-			check(session);
-			if (both) useUiStore.getState().showGlobalToast(latest.current.t("artifacts.docs.bothKept"), latest.current.t("artifacts.docs.bothKeptDetail"));
-			return true;
-		};
-		const save = (session: DocSession) => {
-			if (session.saving) return;
-			if (!session.closed && session.view.composing) {
-				window.clearTimeout(session.timer);
-				session.timer = window.setTimeout(() => save(session), SAVE_PAUSE_MS);
-				return;
-			}
-			if (!isUnsaved(session)) return;
-			session.saving = true;
-			session.unsavedSince = 0;
-			let written: DocFile | null = null;
-			let tooBig = false;
-			latest.current.change({
-				apply: (source) => {
-					if (source !== session.base.source && !takeIn(session, source)) return null;
-					written = writeDoc(session.base, blocksOf(session), session.origin, session.known);
-					tooBig = written !== null && isTooBig(written.source);
-					return tooBig ? null : written?.source ?? null;
-				},
-				rebase: true,
-				shown: () => true,
-				onSaved: () => {
-					session.saving = false;
-					if (written) session.base = written;
-					check(session);
-				},
-				onRefused: () => {
-					session.saving = false;
-					latest.current.toast(latest.current.t("artifacts.editText.failed"), latest.current.t(tooBig ? "artifacts.docs.tooBigDetail" : "artifacts.docs.notSavedDetail"));
-				},
-				onFailed: () => { session.saving = false; },
+	const engine = useMemo(() => docEngine({
+		change: (change) => latest.current.change(change),
+		onLost: (text) => {
+			const { t: say } = latest.current;
+			useUiStore.getState().showGlobalToast(say("artifacts.editText.failed"), say("artifacts.docs.lostDetail"), {
+				action: { label: say("artifacts.docs.copyText"), run: () => void aoBridge.clipboard.writeText(text) },
+				durationMs: 0,
+				tone: "error",
 			});
-		};
-		return { dispatch, save, takeIn };
-	}, []);
+		},
+		onState: setState,
+		onBothKept: () => useUiStore.getState().showGlobalToast(latest.current.t("artifacts.docs.bothKept"), latest.current.t("artifacts.docs.bothKeptDetail")),
+		onTaken: (theirs) => setDrawn({ draw: latest.current.draw, footnotes: theirs.footnotes, addresses: theirs.addresses }),
+		onTrouble: (trouble) => {
+			const { t: say, toast: tell } = latest.current;
+			if (trouble === "formatting") tell(say("artifacts.docs.formattingNotSaved"), say("artifacts.docs.formattingNotSavedDetail"));
+			else if (trouble === "part") tell(say("artifacts.docs.partNotSaved"), say("artifacts.docs.partNotSavedDetail"));
+			else tell(say("artifacts.editText.failed"), say(trouble === "tooBig" ? "artifacts.docs.tooBigDetail" : "artifacts.docs.notSavedDetail"));
+		},
+		onUnsaved: (unsaved) => latest.current.onUnsaved(unsaved),
+	}), []);
 
 	const first = useRef(content);
 	useLayoutEffect(() => {
@@ -244,8 +145,6 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 		if (!host || !base) return;
 		const label = latest.current.t;
 		const initial = EditorState.create({ doc: docOf(base), plugins: docPlugins() });
-		const known = new Map<string, string>();
-		remember(known, base);
 		setDrawn({ draw: latest.current.draw, footnotes: base.footnotes, addresses: base.addresses });
 		// A link opens while the document is read; while it is written in, a click there puts the caret in its words.
 		let writing = false;
@@ -273,6 +172,12 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 				if (doc.childCount === 1 && doc.child(0).type === docSchema.nodes.paragraph && !doc.child(0).content.size) attributes["data-empty-doc"] = "true";
 				return attributes;
 			},
+			decorations: ({ doc }) => {
+				const session = sessionRef.current;
+				const marked: Decoration[] = [];
+				if (session) doc.forEach((block, at) => { if (isMarked(session, block)) marked.push(Decoration.node(at, at + block.nodeSize, { class: "doc-editor__unsaved", title: label("artifacts.docs.unsavedPart") })); });
+				return DecorationSet.create(doc, marked);
+			},
 			dispatchTransaction: (tr) => { if (sessionRef.current) engine.dispatch(sessionRef.current, tr); },
 			clipboardTextParser: (text, _context, plain) => {
 				const pasted = plain ? null : readDoc(text);
@@ -282,7 +187,7 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 			handleDOMEvents: {
 				auxclick: (_view, event) => openLink(event),
 				blur: () => {
-					if (sessionRef.current) engine.save(sessionRef.current);
+					if (sessionRef.current) engine.save(sessionRef.current, true);
 					return false;
 				},
 				click: (_view, event) => openLink(event),
@@ -303,7 +208,7 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 			scrollThreshold: CLEAR_OF_BAR,
 			state: initial,
 		});
-		const session: DocSession = { base, origin: base, known, closed: false, saving: false, state: initial, timer: undefined, unsavedSince: 0, view };
+		const session = openDocSession(base, initial, view);
 		sessionRef.current = session;
 		setState(initial);
 		// A click below the last block goes on writing there.
@@ -312,16 +217,13 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 			const target = event.target as HTMLElement;
 			if (!scroller || target.closest("[data-artifact-comment-ui], .doc-footnotes") || host.contains(target) || event.clientY < host.getBoundingClientRect().bottom || event.clientX > scroller.getBoundingClientRect().left + scroller.clientWidth) return;
 			event.preventDefault();
-			writeOn(session);
+			writeOn(view);
 		};
 		scroller?.addEventListener("mousedown", writeBelow);
 		return () => {
 			scroller?.removeEventListener("mousedown", writeBelow);
-			window.clearTimeout(session.timer);
 			sessionRef.current = null;
-			session.closed = true;
-			// Saved from the state it leaves, or by the save under way once that is done.
-			engine.save(session);
+			engine.close(session);
 			view.destroy();
 		};
 	}, [engine]);
@@ -334,9 +236,9 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 	useEffect(() => {
 		const saveNow = async () => {
 			const session = sessionRef.current;
-			await settled();
-			if (session && isUnsaved(session)) engine.save(session);
-			await settled();
+			const saved = !session || await engine.settle(session, settled);
+			if (!saved) latest.current.toast(latest.current.t("artifacts.editText.failed"), latest.current.t("artifacts.docs.stillOpenDetail"));
+			return saved;
 		};
 		settle.current = saveNow;
 		return () => { if (settle.current === saveNow) settle.current = null; };
@@ -421,7 +323,7 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 	);
 }
 
-function writeOn({ view }: DocSession): void {
+function writeOn(view: EditorView): void {
 	const { doc, tr } = view.state;
 	const last = doc.lastChild;
 	if (last?.type !== docSchema.nodes.paragraph) tr.insert(doc.content.size, docSchema.nodes.paragraph!.create());
