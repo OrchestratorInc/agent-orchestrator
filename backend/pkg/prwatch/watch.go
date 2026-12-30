@@ -42,6 +42,16 @@ func Judge(event string, before Seen, pr WatchedPR, threads WatchedThreads, thre
 			return Verdict{Seen: seen, Outcome: "No CI checks ran on the latest commit, so there is no CI to wait for."}
 		}
 	}
+	if event == PRWatchNeedsUser {
+		if pr.CI == WatchedCINone && now.Sub(seen.NoChecksAt) < NoChecksGrace {
+			pr.CI = ""
+		}
+		var outcome string
+		outcome, seen.Needs = attend(before.Needs, pr, now)
+		if outcome != "" {
+			return Verdict{Seen: seen, Outcome: outcome}
+		}
+	}
 	if outcome := happened(event, before, pr, threads, threadsRead); outcome != "" {
 		if event == PRWatchCIFinished {
 			seen.ReportedCI = ciResult(pr)

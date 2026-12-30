@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { BASE_PAGE_CSS, currentVersionOf, formatVersionTime, parseVersion, parseVersionHistory, parseVersionSummaries, publishedVersionOf, restoredNote, shareVersionList, versionAuthor, versionCompareChoices, versionPageHtml, type ArtifactVersionSummary } from "./artifactVersions";
+import { BASE_PAGE_CSS, THEME_CANVAS_CSS, currentVersionOf, formatVersionTime, parseVersion, parseVersionHistory, parseVersionSummaries, publishedVersionOf, restoredNote, shareVersionList, versionAuthor, versionCompareChoices, versionPageHtml, type ArtifactVersionSummary } from "./artifactVersions";
 
 describe("parseVersionSummaries", () => {
 	it("keeps well-formed versions in the daemon's order", () => {
@@ -85,6 +85,24 @@ describe("versionPageHtml", () => {
 	it("gives a fragment a doctype", () => {
 		expect(versionPageHtml("<p>b</p>", theme)).toMatch(/^<!doctype html><style id="ao-theme">.*<p>b<\/p>$/);
 	});
+
+	it("leaves the canvas to a page with its own background, as the daemon does", () => {
+		for (const page of [
+			"<!doctype html><style>body { background: #f7f1e8 }</style><main>hi</main>",
+			"<!doctype html><style>html{background-color:#fff}</style><p>hi</p>",
+			'<!doctype html><body class="bg-stone-50"><p>hi</p></body>',
+			'<!doctype html><style>body.a.b#c[data-x="a:b"]{background:white}</style><p>hi</p>',
+		]) expect(versionPageHtml(page, theme)).not.toContain(THEME_CANVAS_CSS);
+		for (const page of [
+			'<!doctype html><p style="color:#333">hi</p>',
+			'<!doctype html><style>body .card { background: #fff }</style><div class="card">hi</div>',
+			"<!doctype html><!-- body { background: red } --><p>hi</p>",
+			'<!doctype html><script>const css = "body{background:red}"</script bar><p>hi</p>',
+			"<!doctype html><style>html{--background-color:red}</style><p>hi</p>",
+			"<!doctype html><style>body::before{background:red}</style><p>hi</p>",
+			`<!doctype html><style>body${".a".repeat(5000)} p{}</style><p>hi</p>`,
+		]) expect(versionPageHtml(page, theme)).toContain(THEME_CANVAS_CSS);
+	});
 });
 
 describe("BASE_PAGE_CSS", () => {
@@ -95,6 +113,7 @@ describe("BASE_PAGE_CSS", () => {
 		const daemonCss = [...literals.matchAll(/`([^`]*)`/g)].map((match) => match[1]).join("");
 		expect(daemonCss.length).toBeGreaterThan(0);
 		expect(BASE_PAGE_CSS).toBe(daemonCss);
+		expect(go).toContain(`const themeCanvasCSS = \`${THEME_CANVAS_CSS}\``);
 	});
 });
 

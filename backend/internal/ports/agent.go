@@ -689,6 +689,12 @@ type AgentInterruptInputProvider interface {
 	InterruptInput() string
 }
 
+// AgentQuestionCancelInputProvider selects the key that cancels a waiting question or approval in TUIs where the
+// interrupt key does not. The input is sent without Enter.
+type AgentQuestionCancelInputProvider interface {
+	QuestionCancelInput() string
+}
+
 // AgentExitDetector is an optional adapter capability. Adapters that omit it
 // keep their existing launch behavior.
 type AgentExitDetector interface {
@@ -770,6 +776,18 @@ type TranscriptTurnFailureDetector interface {
 	// has started. ok is false for a successful or still-running turn, and
 	// for a transcript that is missing or not the harness's own.
 	LastTurnFailure(ctx context.Context, transcriptPath string) (failure TurnFailure, ok bool, err error)
+}
+
+// QueuedTerminalMessage is a message sent while a turn ran, which the agent has not taken up yet.
+type QueuedTerminalMessage struct {
+	// ID is the same each time the message is read.
+	ID   string
+	Text string
+}
+
+// TerminalMessageQueueReader is implemented by adapters whose transcript records the messages waiting behind a turn.
+type TerminalMessageQueueReader interface {
+	QueuedTerminalMessages(ctx context.Context, transcriptPath string) ([]QueuedTerminalMessage, error)
 }
 
 // NativeMessage is one message a harness recorded: a user prompt, or an

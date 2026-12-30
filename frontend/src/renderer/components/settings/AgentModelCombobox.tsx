@@ -82,6 +82,7 @@ function ScopedModelCombobox({
 	onChange,
 	onCustom,
 	onUseDefault,
+	namesModel = isConcreteModelID,
 	useDefaultLabel,
 	preserveDefaultSelection = false,
 	emptyLabel,
@@ -116,6 +117,8 @@ function ScopedModelCombobox({
 	onCustom?: (value: string) => void;
 	/** Offers the agent's native default as a choice, above the listed models. */
 	onUseDefault?: () => void;
+	/** Which ids name a model rather than the agent's default. Must be stable. */
+	namesModel?: (id: string) => boolean;
 	/** Names the onUseDefault choice where "project or agent default" does not fit. */
 	useDefaultLabel?: string;
 	/**
@@ -159,10 +162,10 @@ function ScopedModelCombobox({
 	const { t } = useTranslation();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const concreteModels = useMemo(
-		() => models.filter((model) => isConcreteModelID(model.id)),
-		[models],
+		() => models.filter((model) => namesModel(model.id)),
+		[models, namesModel],
 	);
-	const explicitModel = isConcreteModelID(value) ? value : "";
+	const explicitModel = namesModel(value) ? value : "";
 	// Cursor lists one id per model setting: each model shows once, but the variant's id is saved.
 	const families = useMemo(
 		() => (listsModelVariants(agentId) ? collapseModelVariants(concreteModels.map((model) => ({ id: model.id, label: model.label }))) : undefined),

@@ -931,7 +931,8 @@ func (s *Store) SetSessionMoveConversationPlaced(ctx context.Context, id domain.
 }
 
 // SetSessionMoveStarted records, or with an empty moveID clears, a move to AO
-// Cloud in progress. It returns ok=false when the session id does not exist.
+// Cloud in progress. It returns ok=false when the session id does not exist,
+// or the move was cancelled.
 func (s *Store) SetSessionMoveStarted(ctx context.Context, id domain.SessionID, moveID string, updatedAt time.Time) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -1449,7 +1450,7 @@ func (s *Store) ListChatHibernationCandidates(ctx context.Context) ([]domain.Ses
 	return ids, nil
 }
 
-// ListLiveSubagents returns every unarchived subagent.
+// ListLiveSubagents returns every unarchived subagent, without the chats a user opened in a tab.
 func (s *Store) ListLiveSubagents(ctx context.Context) ([]domain.LiveSubagent, error) {
 	rows, err := s.qr.ListLiveSubagents(ctx)
 	if err != nil {

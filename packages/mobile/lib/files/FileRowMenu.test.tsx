@@ -9,6 +9,8 @@ vi.mock("react-native", async () => {
 		Platform: { OS: "ios" },
 		Pressable: ({ children, style, ...props }: { children?: React.ReactNode; style?: unknown }) =>
 			React.createElement("Pressable", { ...props, style: typeof style === "function" ? style({ pressed: false }) : style }, children),
+		StyleSheet: { create: (styles: unknown) => styles },
+		View: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("View", props, children),
 		useWindowDimensions: () => ({ width: 390, height: 844 }),
 	};
 });
@@ -78,10 +80,30 @@ describe("FileRowMenu", () => {
 		expect(onPress).toHaveBeenCalledOnce();
 	});
 
-	it("opens Android's menu from the row's own long press", async () => {
-		await act(async () => { renderer = create(<AndroidFileRowMenu {...props()} />); });
-		act(() => renderer!.root.findByType("Pressable" as never).props.onLongPress());
+	it("mounts Android's menu under the finger on a long press, and removes it once it closes", async () => {
+		vi.useFakeTimers();
+		vi.stubGlobal("requestAnimationFrame", (callback: () => void) => { callback(); return 0; });
+		vi.stubGlobal("cancelAnimationFrame", () => undefined);
+		const onAction = vi.fn();
+		const createNodeMock = ({ type }: React.ReactElement) => type === "View"
+			? { measure: (done: (...frame: number[]) => void) => done(0, 0, 390, 60, 20, 300) }
+			: null;
+		await act(async () => { renderer = create(<AndroidFileRowMenu {...props(onAction)} />, { createNodeMock }); });
+		const menus = () => renderer!.root.findAllByType("MenuView" as never);
+		// None under a resting row: each one mounted slows the whole list's scrolling.
+		expect(menus()).toHaveLength(0);
+		const row = renderer!.root.findByType("Pressable" as never);
+		act(() => row.props.onPressIn({ nativeEvent: { pageX: 140, pageY: 330, locationX: 5, locationY: 7 } }));
+		act(() => row.props.onLongPress());
 		expect(fixtures.show).toHaveBeenCalledOnce();
 		expect(fixtures.press).toHaveBeenCalledOnce();
+		expect(menus()[0].props.style).toEqual(expect.arrayContaining([{ left: 120, top: 30 }]));
+		act(() => menus()[0].props.onPressAction({ nativeEvent: { event: "share" } }));
+		expect(onAction).toHaveBeenCalledWith("share");
+		act(() => menus()[0].props.onCloseMenu());
+		expect(menus()).toHaveLength(1);
+		act(() => { vi.advanceTimersByTime(400); });
+		expect(menus()).toHaveLength(0);
+		vi.useRealTimers();
 	});
 });

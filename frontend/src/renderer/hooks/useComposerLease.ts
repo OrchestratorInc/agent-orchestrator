@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CloudCpClient, CloudCpComposerAnswer, CloudCpComposerParticipant, CloudCpSessionLive } from "../lib/cloud-cp";
+import { hasLiveShare } from "../lib/person-color";
 
 /** How often a holder renews while the composer is in use. */
 export const COMPOSER_RENEW_MS = 3_000;
@@ -30,7 +31,8 @@ export interface ComposerLeaseState {
 	 * Report a draft edit or caret move: takes the lease on the first keystroke,
 	 * shares the draft live while holding it, releases when cleared.
 	 */
-	noteDraft: (text: string, caret?: number) => void;
+	noteDraft: (text: string, caret?: number, hadText?: boolean) => void;
+	clearDraft: () => void;
 	requestTurn: () => void;
 	leaveLine: () => void;
 	takeOver: () => void;
@@ -55,55 +57,63 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 	/** False for a read-only participant, who never takes the lease. */
 	canWrite: boolean;
 }): ComposerLeaseState {
-	const [grant, setGrant] = useState<number>();
-	const [error, setError] = useState<string>();
-	const draftRef = useRef("");
+	const [granted, setGrant] = useState<{ sessionId: string; epoch: number }>();
+	const grant = granted?.sessionId === sessionId ? granted.epoch : undefined;
+	const [failure, setFailure] = useState<{ sessionId: string; message: string }>();
+	const draftRef = useRef<string | undefined>(undefined);
+	const privateDrafts = useRef(new Set<string>());
+	const shownSession = useRef(sessionId);
 	const caretRef = useRef<number | undefined>(undefined);
 	const typedRef = useRef(false);
-	const pendingRef = useRef(false);
+	const pendingSessions = useRef(new Set<string>());
 	const publishTimerRef = useRef<number | undefined>(undefined);
 	const publishingRef = useRef(false);
-	const publishAgainRef = useRef(false);
+	const publishAgainRef = useRef<(() => void) | undefined>(undefined);
 	const epochRef = useRef<number | undefined>(undefined);
 
 	const composer = live?.composer;
 	const liveHolder = composer?.holder ?? undefined;
 	const holdingLive = Boolean(liveHolder && liveHolder.userId === userId);
-	// Anyone else here, a viewer too, watches the holder's draft, so the lease
-	// (which carries the draft) applies as soon as someone else has it open.
-	const othersHere = (live?.viewers ?? []).some((viewer) => viewer.userId !== userId);
-	const shared = canWrite && Boolean(live) && (othersHere || Boolean(liveHolder && !holdingLive) || (composer?.waitlist.length ?? 0) > 0);
+	const shared = canWrite && Boolean(live && hasLiveShare(live));
 	const holding = holdingLive || (grant !== undefined && !(liveHolder && !holdingLive));
-	const epoch = holdingLive ? composer!.epoch : grant;
+	const liveEpoch = holdingLive ? composer!.epoch : undefined;
+	const epoch = liveEpoch ?? grant;
 	const position = composer ? composer.waitlist.findIndex((waiter) => waiter.userId === userId) + 1 : 0;
 	const aheadInLine = Boolean(composer?.waitlist.length) && position !== 1;
-	const locked = shared && !holding && (Boolean(liveHolder) || aheadInLine);
+	const locked = canWrite && !holding && (Boolean(liveHolder) || aheadInLine);
 	epochRef.current = shared && holding ? epoch : undefined;
+	if (shownSession.current !== sessionId) {
+		shownSession.current = sessionId;
+		draftRef.current = undefined;
+		typedRef.current = false;
+		window.clearTimeout(publishTimerRef.current);
+		publishTimerRef.current = undefined;
+	}
 
 	// The live state is the authority: a grant it no longer shows (taken over,
 	// lapsed) is gone, and one it shows passed to this person (from the line)
 	// is theirs.
 	useEffect(() => {
-		if (!composer) return;
-		if (holdingLive) setGrant(composer.epoch);
-		else if (liveHolder) setGrant(undefined);
-	}, [composer, holdingLive, liveHolder]);
+		if (liveEpoch !== undefined) setGrant({ sessionId, epoch: liveEpoch });
+		else if (liveHolder?.userId) setGrant(undefined);
+	}, [liveEpoch, liveHolder?.userId, sessionId]);
 
 	// Automatic calls (taking the lease on a keystroke, renewing) skip while
 	// another is in flight; a person's own click always goes through.
 	const run = useCallback(async (call: () => Promise<CloudCpComposerAnswer>, automatic = false) => {
-		if (!orgId || (automatic && pendingRef.current)) return;
-		if (automatic) pendingRef.current = true;
+		if (!orgId || (automatic && pendingSessions.current.has(sessionId))) return;
+		if (automatic) pendingSessions.current.add(sessionId);
 		try {
 			const answer = await call();
-			setGrant(answer.granted ? answer.composer.epoch : undefined);
-			setError(undefined);
+			if (shownSession.current !== sessionId) return;
+			setGrant(answer.granted ? { sessionId, epoch: answer.composer.epoch } : undefined);
+			setFailure(undefined);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			if (shownSession.current === sessionId) setFailure({ sessionId, message: cause instanceof Error ? cause.message : String(cause) });
 		} finally {
-			if (automatic) pendingRef.current = false;
+			if (automatic) pendingSessions.current.delete(sessionId);
 		}
-	}, [orgId]);
+	}, [orgId, sessionId]);
 
 	const acquire = useCallback(() => {
 		if (!orgId) return;
@@ -114,9 +124,10 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 	// one was on its way goes next, so the others always end on the latest.
 	const publishDraft = useCallback(async () => {
 		const grantEpoch = epochRef.current;
-		if (!orgId || grantEpoch === undefined || draftRef.current.trim() === "") return;
+		if (shownSession.current !== sessionId || privateDrafts.current.has(sessionId)) return;
+		if (!orgId || grantEpoch === undefined || !draftRef.current?.trim()) return;
 		if (publishingRef.current) {
-			publishAgainRef.current = true;
+			publishAgainRef.current = () => void publishDraft();
 			return;
 		}
 		publishingRef.current = true;
@@ -124,16 +135,16 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 			const text = draftRef.current;
 			const cursor = Math.min(Math.max(caretRef.current ?? text.length, 0), text.length);
 			const answer = await client.publishComposerDraft(orgId, sessionId, grantEpoch, text, cursor);
+			if (shownSession.current !== sessionId) return;
 			typedRef.current = false;
 			if (!answer.granted) setGrant(undefined);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			if (shownSession.current === sessionId) setFailure({ sessionId, message: cause instanceof Error ? cause.message : String(cause) });
 		} finally {
 			publishingRef.current = false;
-			if (publishAgainRef.current) {
-				publishAgainRef.current = false;
-				void publishDraft();
-			}
+			const next = publishAgainRef.current;
+			publishAgainRef.current = undefined;
+			next?.();
 		}
 	}, [client, orgId, sessionId]);
 	// Throttled, not debounced: steady typing still reaches the others every
@@ -147,33 +158,42 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 	}, [publishDraft]);
 	useEffect(() => () => {
 		if (publishTimerRef.current !== undefined) window.clearTimeout(publishTimerRef.current);
+		publishAgainRef.current = undefined;
 	}, []);
 
-	const noteDraft = useCallback((text: string, caret?: number) => {
+	const clearDraft = useCallback(() => {
+		privateDrafts.current.delete(sessionId);
+		if (shownSession.current === sessionId) draftRef.current = "";
+	}, [sessionId]);
+
+	const noteDraft = useCallback((text: string, caret?: number, hadText = false) => {
+		if (shownSession.current !== sessionId) return;
+		if (text === "") clearDraft();
+		else if (!shared || (hadText && !draftRef.current) || (draftRef.current === undefined && text.length > 1)) privateDrafts.current.add(sessionId);
 		const edited = text !== draftRef.current;
 		draftRef.current = text;
 		caretRef.current = caret;
 		// Let go even once everyone else has left: the lease keeps its draft
 		// until released, and whoever opens the session next would see it.
 		if (text.trim() === "") {
-			if (holding && epoch !== undefined && orgId) void run(() => client.releaseComposer(orgId, sessionId, epoch));
+			if (canWrite && holding && epoch !== undefined && orgId) void run(() => client.releaseComposer(orgId, sessionId, epoch));
 			return;
 		}
 		if (!shared) return;
 		if (edited) typedRef.current = true;
 		if (holding) scheduleDraft();
 		else if (!locked && edited) acquire();
-	}, [acquire, client, epoch, holding, locked, orgId, run, scheduleDraft, sessionId, shared]);
+	}, [acquire, canWrite, clearDraft, client, epoch, holding, locked, orgId, run, scheduleDraft, sessionId, shared]);
 
 	// A grant just arrived (taken on the first keystroke, or handed over from
 	// the line) for a draft already written: share it.
 	useEffect(() => {
-		if (shared && holding && epoch !== undefined && draftRef.current.trim() !== "") scheduleDraft();
+		if (shared && holding && epoch !== undefined && draftRef.current?.trim()) scheduleDraft();
 	}, [epoch, holding, scheduleDraft, shared]);
 
 	// Someone joined while this person had a draft: take the lease for it.
 	useEffect(() => {
-		if (shared && !holding && !locked && draftRef.current.trim() !== "") acquire();
+		if (shared && !holding && !locked && draftRef.current?.trim()) acquire();
 	}, [acquire, holding, locked, shared]);
 
 	// Renew while holding; report whether there was a keystroke since the last
@@ -199,8 +219,8 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 		position: position > 0 ? position : undefined,
 		canTakeOver: Boolean(live?.canTakeOver),
 		epoch: holding ? epoch : undefined,
-		error,
-		noteDraft,
+		error: failure?.sessionId === sessionId ? failure.message : undefined,
+		noteDraft, clearDraft,
 		requestTurn: () => { if (orgId) void run(() => client.requestComposerTurn(orgId, sessionId)); },
 		leaveLine: () => { if (orgId) void run(() => client.leaveComposerQueue(orgId, sessionId)); },
 		takeOver: () => { if (orgId) void run(() => client.takeOverComposer(orgId, sessionId)); },

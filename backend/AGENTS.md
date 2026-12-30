@@ -44,7 +44,7 @@ go test -race ./...              # CI runs with -race
 - Create a migration with `npm run migration:create -- <snake_case_name>` from the repo root, then append its ID and filename to `shippedMigrations` in `internal/storage/sqlite/migrate_burned_versions_test.go`. Never edit a merged one.
 - Never hand-edit `internal/storage/sqlite/gen/`. Change `queries/` or add a migration, then run `npm run sqlc`.
 - Change events come from DB triggers into `change_log`. Do not emit CDC events from store methods.
-- Status is derived at read time from `activity_state`, `is_terminated` and PR facts. Never store it.
+- Status is derived at read time from `activity_state`, `is_terminated`, open approvals and questions, and PR facts. Never store it.
 
 ## Network listeners
 
@@ -55,6 +55,7 @@ go test -race ./...              # CI runs with -race
   - `POST /hooks/{key}` starts a "when called" automation and is checked by that automation's own random key and optional signature. One path segment, `POST` only ([ADR 0007](../docs/adr/0007-unauthenticated-automation-hook.md)).
 - Authenticated `GET /api/v1/telemetry/identity` is available to a paired phone. It returns the Cloud user ID and GitHub login when present, never an email.
 - Computer use reaches the LAN listener only through the authenticated `/api/v1/remote-computer-use` routes. They accept only a paired device's token and refuse every call until that device's row is on in Settings > Computer use agents > Other computers. The settings themselves stay loopback-only.
+- The authenticated `/api/v1/received-skills` routes let the user's other computers keep their skills here, under `<dataDir>/received-skills/<device>` only. They are not catalog actions, so an agent token is refused, and view only access can only read them. The receiver validates every bundle itself.
 - The authenticated `/api/v1/lend` WebSocket lets another computer's desktop serve this computer's browser and computer-use steps. It refuses agent tokens ([ADR 0009](../docs/adr/0009-lend-browser-and-screen.md)).
 - Managed cloudflared and Tailscale HTTPS endpoints wrap the authenticated mobile path. They do not authorize exposing the primary listener or adding an unauthenticated route.
 - Do not add any other network-facing bind. Background: [ADR 0001](../docs/adr/0001-lan-listener-for-mobile.md), [../CONTEXT.md](../CONTEXT.md).

@@ -135,7 +135,7 @@ func (c *commandContext) pendingRequests(cmd *cobra.Command, id string) ([]pendi
 		return pending, nil //nolint:nilerr // Its own requests are the answer.
 	}
 	for _, subagent := range subagents.Sessions {
-		if subagentState(subagent) != "needs_input" {
+		if subagent.StartedByUser || subagentState(subagent) != "needs_input" {
 			continue
 		}
 		asked, err := c.pendingRequests(cmd, subagent.ID)
@@ -174,7 +174,12 @@ func (c *commandContext) answerPending(cmd *cobra.Command, request pendingReques
 			body["content"] = content
 		}
 	}
-	return c.postJSON(cmd.Context(), path+"inputs/"+requestID+"/resolve", body, nil)
+	err := c.postJSON(cmd.Context(), path+"inputs/"+requestID+"/resolve", body, nil)
+	var refused apiResponseError
+	if errors.As(err, &refused) && refused.ErrorBody.Code == "CHAT_REVIEW_USER_ONLY" {
+		return exitError{code: exitNeedsInput, err: err}
+	}
+	return err
 }
 
 // questions returns the fields a question asks for, in order, and for each the

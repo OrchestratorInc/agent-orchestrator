@@ -3,11 +3,16 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
 )
 
 // CreateOrchestratorFollowUp stores a validated open follow-up.
@@ -18,44 +23,16 @@ func (s *Store) CreateOrchestratorFollowUp(ctx context.Context, f domain.Orchest
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	// Serialize admission and insertion with all other writes to the watch list. Count every open watch, including one
-	// that matched but is not delivered yet and one in an archived orchestrator, so no limit can be passed later.
-	if f.TargetKind == domain.FollowUpTargetPR {
-		open, err := s.qw.ListAllOpenOrchestratorPRWatches(ctx)
-		if err != nil {
+	return createFollowUp(ctx, s.qw, f)
+}
+
+func createFollowUp(ctx context.Context, q *gen.Queries, f domain.OrchestratorFollowUp) (domain.OrchestratorFollowUp, error) {
+	if f.ForPR() {
+		if err := admitPRWatch(ctx, q, f); err != nil {
 			return domain.OrchestratorFollowUp{}, err
 		}
-		ref, _ := domain.ParsePRWatchRef(f.RelatedRef)
-		watched, mine := map[string]bool{}, map[string]bool{}
-		for _, other := range open {
-			otherRef, _ := domain.ParsePRWatchRef(other.RelatedRef)
-			watched[otherRef.Key()] = true
-			if other.ProjectID != string(f.ProjectID) {
-				continue
-			}
-			mine[otherRef.Key()] = true
-			if otherRef.Key() == ref.Key() && other.MatchEvent == string(f.MatchEvent) {
-				return domain.OrchestratorFollowUp{}, domain.ErrDuplicatePRWatch
-			}
-		}
-		if !watched[ref.Key()] && len(watched) >= domain.MaxWatchedPRs {
-			return domain.OrchestratorFollowUp{}, domain.ErrPRWatchLimit
-		}
-		if !mine[ref.Key()] {
-			limit := domain.DefaultPRWatchLimit
-			if project, err := s.qw.GetProject(ctx, f.ProjectID); err == nil {
-				if identity := projectRowFromGen(project).Config.Identity; identity != nil {
-					limit = identity.PRWatchMax()
-				}
-			} else if !errors.Is(err, sql.ErrNoRows) {
-				return domain.OrchestratorFollowUp{}, errors.Errorf("read PR watch limit of %s: %w", f.ProjectID, err)
-			}
-			if len(mine) >= limit {
-				return domain.OrchestratorFollowUp{}, domain.ErrOrchestratorPRWatchLimit
-			}
-		}
 	}
-	row, err := s.qw.CreateOrchestratorFollowUp(ctx, gen.CreateOrchestratorFollowUpParams{
+	row, err := q.CreateOrchestratorFollowUp(ctx, gen.CreateOrchestratorFollowUpParams{
 		ID: f.ID, ProjectID: string(f.ProjectID), Kind: string(f.Kind), TargetSessionID: string(f.TargetSessionID),
 		DueAt: nullTime(f.DueAt.UTC()), MatchState: f.MatchState, Instruction: f.Instruction,
 		CreatedBySessionID: string(f.CreatedBySessionID), CreatedAt: f.CreatedAt.UTC(),
@@ -67,6 +44,60 @@ func (s *Store) CreateOrchestratorFollowUp(ctx context.Context, f domain.Orchest
 		return domain.OrchestratorFollowUp{}, errors.Errorf("create follow-up %s: %w", f.ID, err)
 	}
 	return followUpFromGen(row), nil
+}
+
+// admitPRWatch checks a new PR watch. The writer lock serializes admission with all other writes to the watch
+// list. Every open watch counts, including one that matched but is not delivered yet and one in an archived
+// orchestrator, so no limit can be passed later. A PR a live worker tracks costs no request, so it uses up no limit.
+// Orchestrator's own watch on a worker's PR is always admitted, so a full list never hides that the PR needs the user.
+func admitPRWatch(ctx context.Context, q *gen.Queries, f domain.OrchestratorFollowUp) error {
+	open, err := q.ListAllOpenOrchestratorPRWatches(ctx)
+	if err != nil {
+		return err
+	}
+	tracked, err := trackedPRKeys(ctx, q)
+	if err != nil {
+		return err
+	}
+	ref, _ := domain.ParsePRWatchRef(f.RelatedRef)
+	watched, mine := map[string]bool{}, map[string]bool{}
+	for _, other := range open {
+		otherRef, _ := domain.ParsePRWatchRef(other.RelatedRef)
+		key := otherRef.Key()
+		if other.ProjectID == string(f.ProjectID) && key == ref.Key() && other.MatchEvent == string(f.MatchEvent) &&
+			(f.MatchEvent != domain.PRWatchNeedsUser || ownPRWatch(domain.FollowUpRequester(other.RequestedBy)) == ownPRWatch(f.RequestedBy)) {
+			return domain.ErrDuplicatePRWatch
+		}
+		if tracked[key] {
+			continue
+		}
+		watched[key] = true
+		if other.ProjectID == string(f.ProjectID) &&
+			!followsWorkerPR(domain.FollowUpEvent(other.MatchEvent), domain.FollowUpRequester(other.RequestedBy), other.PRSeen) {
+			mine[key] = true
+		}
+	}
+	if tracked[ref.Key()] || followsWorkerPR(f.MatchEvent, f.RequestedBy, f.PRSeen) {
+		return nil
+	}
+	if !watched[ref.Key()] && len(watched) >= domain.MaxWatchedPRs {
+		return domain.ErrPRWatchLimit
+	}
+	if mine[ref.Key()] {
+		return nil
+	}
+	limit := domain.DefaultPRWatchLimit
+	if project, err := q.GetProject(ctx, f.ProjectID); err == nil {
+		if identity := projectRowFromGen(project).Config.Identity; identity != nil {
+			limit = identity.PRWatchMax()
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return errors.Errorf("read PR watch limit of %s: %w", f.ProjectID, err)
+	}
+	if len(mine) >= limit {
+		return domain.ErrOrchestratorPRWatchLimit
+	}
+	return nil
 }
 
 // SetOrchestratorFollowUpFiredTurn records the orchestrator chat turn a follow-up's firing was delivered into.
@@ -286,4 +317,235 @@ func (s *Store) MatchPRWatch(ctx context.Context, id, outcome, seen string, at t
 		return false, errors.Errorf("match PR watch %s: %w", id, err)
 	}
 	return n > 0, nil
+}
+
+// AttachNeedsUserWatch adds f to the project's open needs_user watch on its PR and creates that watch when there is none.
+// The user's watch and the orchestrator's own stay apart, so each keeps its instruction; both fire in one wake. The
+// standard instruction needs no watch next to another. A new watch starts from what the last one saw, so a moment
+// already told is not told again.
+func (s *Store) AttachNeedsUserWatch(ctx context.Context, f domain.OrchestratorFollowUp) (domain.OrchestratorFollowUp, error) {
+	f = f.WithDefaults()
+	if err := f.Validate(); err != nil {
+		return domain.OrchestratorFollowUp{}, err
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.ListNeedsUserPRWatches(ctx, gen.ListNeedsUserPRWatchesParams{ProjectID: string(f.ProjectID), RelatedRef: f.RelatedRef})
+	if err != nil {
+		return domain.OrchestratorFollowUp{}, errors.Errorf("list needs_user watches on %s: %w", f.RelatedRef, err)
+	}
+	watches := make([]prwatch.NeedsUserWatch, len(rows))
+	for i, row := range rows {
+		old := followUpFromGen(row)
+		var seen prwatch.Seen
+		if old.PRSeen != "" {
+			_ = json.Unmarshal([]byte(old.PRSeen), &seen)
+		}
+		watches[i] = prwatch.NeedsUserWatch{ID: old.ID, Own: ownPRWatch(old.RequestedBy), Open: old.Status == domain.FollowUpOpen, Due: !old.DueAt.IsZero(), Instruction: old.Instruction, Seen: seen}
+	}
+	plan := prwatch.AttachNeedsUser(watches, ownPRWatch(f.RequestedBy), f.Instruction, domain.MaxReportTextCharacters)
+	if !plan.Fits {
+		return domain.OrchestratorFollowUp{}, domain.ErrPRWatchInstructionLimit
+	}
+	if plan.ExistingID != "" {
+		for _, row := range rows {
+			if row.ID == plan.ExistingID {
+				return s.setNeedsUserInstruction(ctx, followUpFromGen(row), plan.Instruction)
+			}
+		}
+	}
+	if len(rows) > 0 {
+		f.PRSeen = rows[len(rows)-1].PRSeen
+	}
+	if plan.ReplaceID == "" {
+		return createFollowUp(ctx, s.qw, f)
+	}
+	var created domain.OrchestratorFollowUp
+	err = s.inTx(ctx, "replace needs_user watch", func(q *gen.Queries) error {
+		if _, err := q.CloseOrchestratorFollowUp(ctx, gen.CloseOrchestratorFollowUpParams{
+			Status: string(domain.FollowUpSatisfied), ClosedAt: nullTime(f.CreatedAt.UTC()), ID: plan.ReplaceID,
+		}); err != nil {
+			return err
+		}
+		var err error
+		created, err = createFollowUp(ctx, q, f)
+		return err
+	})
+	return created, err
+}
+
+func (s *Store) setNeedsUserInstruction(ctx context.Context, f domain.OrchestratorFollowUp, instruction string) (domain.OrchestratorFollowUp, error) {
+	if instruction == f.Instruction {
+		return f, nil
+	}
+	row, err := s.qw.SetOrchestratorFollowUpInstruction(ctx, gen.SetOrchestratorFollowUpInstructionParams{Instruction: instruction, ID: f.ID})
+	if err != nil {
+		return domain.OrchestratorFollowUp{}, errors.Errorf("update needs_user watch %s: %w", f.ID, err)
+	}
+	return followUpFromGen(row), nil
+}
+
+// ownPRWatch reports a watch the orchestrator set for itself. One without a recorded requester counts as the user's.
+func ownPRWatch(by domain.FollowUpRequester) bool {
+	return by == domain.FollowUpRequestedByOrchestrator
+}
+
+// followsWorkerPR reports the needs_user watch Orchestrator keeps on a PR one of its workers fixed, which uses up none
+// of the orchestrator's limit, also after the worker ended.
+func followsWorkerPR(event domain.FollowUpEvent, by domain.FollowUpRequester, prSeen string) bool {
+	var seen prwatch.Seen
+	return json.Unmarshal([]byte(prSeen), &seen) == nil && prwatch.FollowsWorkerPR(string(event), ownPRWatch(by), seen)
+}
+
+// SetWorkerPRWatches gives every open PR an orchestrator's worker is fixing its needs_user watch, and sets it again after
+// it fired until the PR is merged or closed, also without its worker.
+func (s *Store) SetWorkerPRWatches(ctx context.Context, now time.Time) error {
+	rows, err := s.qr.ListWorkerPRsWithoutWatch(ctx)
+	if err != nil {
+		return errors.Errorf("list workers' PRs without a watch: %w", err)
+	}
+	var errs []error
+	for _, row := range rows {
+		var last prwatch.Seen
+		if row.LastSeen != "" {
+			_ = json.Unmarshal([]byte(row.LastSeen), &last)
+		}
+		if !prwatch.NeedsUserWatchRequired(row.Fixing, row.LastStatus, last) {
+			continue
+		}
+		ref, ok := domain.ParsePRWatchRef(row.URL)
+		if !ok {
+			continue
+		}
+		_, err := s.AttachNeedsUserWatch(ctx, domain.OrchestratorFollowUp{
+			ID: domain.NewFollowUpID(), ProjectID: row.ProjectID, Kind: domain.FollowUpEventWatch,
+			TargetKind: domain.FollowUpTargetPR, MatchEvent: domain.PRWatchNeedsUser, RelatedRef: ref.String(),
+			Instruction: prwatch.NeedsUserInstruction, Status: domain.FollowUpOpen, CreatedAt: now,
+			CreatedBySessionID: domain.SessionID(row.OrchestratorID), RequestedBy: domain.FollowUpRequestedByOrchestrator,
+		})
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+func trackedPRKeys(ctx context.Context, q *gen.Queries) (map[string]bool, error) {
+	rows, err := q.ListWorkerTrackedPRs(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list tracked PRs: %w", err)
+	}
+	keys := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		if ref, ok := domain.ParsePRWatchRef(row.PR.URL); ok {
+			keys[ref.Key()] = true
+		}
+	}
+	return keys, nil
+}
+
+// ListTrackedPRs returns the GitHub PRs live workers track, by domain.PRWatchRef.Key, as last observed.
+func (s *Store) ListTrackedPRs(ctx context.Context) (map[string]ports.TrackedPR, error) {
+	rows, err := s.qr.ListWorkerTrackedPRs(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list tracked PRs: %w", err)
+	}
+	out := make(map[string]ports.TrackedPR, len(rows))
+	for _, row := range rows {
+		ref, ok := domain.ParsePRWatchRef(row.PR.URL)
+		if !ok {
+			continue
+		}
+		watched, err := s.watchedByWorker(ctx, row)
+		if err != nil {
+			return nil, err
+		}
+		out[ref.Key()] = ports.TrackedPR{Ref: ref, Handled: row.Handled, PR: watched}
+	}
+	return out, nil
+}
+
+// ListWorkerPRs returns the PRs the live workers of one project track on any provider, as last observed.
+func (s *Store) ListWorkerPRs(ctx context.Context, projectID domain.ProjectID) ([]ports.WorkerPR, error) {
+	rows, err := s.qr.ListWorkerTrackedPRs(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list tracked PRs: %w", err)
+	}
+	var out []ports.WorkerPR
+	for _, row := range rows {
+		if row.ProjectID == nil || *row.ProjectID != projectID {
+			continue
+		}
+		watched, err := s.watchedByWorker(ctx, row)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ports.WorkerPR{Stored: prRowFromGen(row.PR), Watched: watched})
+	}
+	return out, nil
+}
+
+func (s *Store) watchedByWorker(ctx context.Context, row gen.ListWorkerTrackedPRsRow) (ports.WatchedPR, error) {
+	comments, err := s.ListPRComments(ctx, row.PR.URL)
+	if err != nil {
+		return ports.WatchedPR{}, err
+	}
+	reviews, err := s.ListPRReviews(ctx, row.PR.URL)
+	if err != nil {
+		return ports.WatchedPR{}, err
+	}
+	checks, err := s.ListChecks(ctx, row.PR.URL)
+	if err != nil {
+		return ports.WatchedPR{}, err
+	}
+	watched := watchedFromStored(prRowFromGen(row.PR), len(checks) > 0, comments, reviews)
+	worker := prwatch.Worker{
+		Fixing: row.Handled && row.ActivityState != domain.ActivityExited,
+		Busy:   row.ActivityState == domain.ActivityActive,
+	}
+	report, found, err := s.GetLatestReportBySession(ctx, row.WorkerID)
+	if err != nil {
+		return ports.WatchedPR{}, err
+	}
+	if found {
+		if report.State.Blocking() {
+			worker.BlockedAt = report.CreatedAt
+		}
+		worker.WaitingUntil = report.WaitingUntil()
+	}
+	watched.Needs.Worker = worker
+	return watched, nil
+}
+
+func watchedFromStored(pr domain.PullRequest, hasChecks bool, comments []domain.PullRequestComment, reviews []domain.PullRequestReview) ports.WatchedPR {
+	out := ports.WatchedPR{
+		Read: ports.WatchedPRFound, Merged: pr.Merged, Closed: pr.Closed, HeadSHA: pr.HeadSHA,
+		Needs: prwatch.Facts{Draft: pr.Draft, Review: string(pr.Review), Merge: string(pr.Mergeability), Queued: pr.MergeQueue != nil, CommentsPartial: pr.ReviewPartial},
+	}
+	switch pr.CI {
+	case domain.CIPassing:
+		out.CI = ports.WatchedCIPassed
+	case domain.CIFailing:
+		out.CI = ports.WatchedCIFailed
+	case domain.CIPending:
+		out.CI = ports.WatchedCIPending
+	default:
+		// GitHub calls a head mergeable without a result only when nothing is expected to run on it. Checks that start
+		// late are waited for by the watch.
+		if pr.Mergeability == domain.MergeMergeable || !hasChecks {
+			out.CI = ports.WatchedCINone
+		}
+	}
+	if pr.Mergeability == domain.MergeUnknown && strings.EqualFold(pr.ProviderMergeStateStatus, "BEHIND") {
+		out.Needs.Merge = prwatch.MergeBehind
+	}
+	for _, c := range comments {
+		if contract.IsActionableReviewComment(c.Resolved, c.IsBot, c.File, c.Line) {
+			out.Needs.OpenComments = true
+		}
+	}
+	verdicts := make([]prwatch.Review, len(reviews))
+	for i, r := range reviews {
+		verdicts[i] = prwatch.Review{Author: r.Author, State: string(r.State), TargetSHA: r.TargetSHA}
+	}
+	out.Needs.Rereview = prwatch.Rereview(pr.HeadSHA, verdicts)
+	return out
 }

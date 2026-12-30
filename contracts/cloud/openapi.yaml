@@ -172,347 +172,6 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
-  /api/cloud/v1/me/profile:
-    get:
-      operationId: getProfile
-      tags: [Account]
-      description: >-
-        The caller's profile: the name and picture other people see next to
-        what they do in Cloud, the email they sign in with (read-only), and
-        what a picture upload may be. displayName is the name the caller
-        chose, or the sign-in provider's (providerDisplayName) until they
-        choose one. avatarUrl is the picture the caller uploaded, the sign-in
-        provider's while they have uploaded none, or null once they removed
-        their picture or when there is none.
-      responses:
-        "200":
-          description: The caller's profile.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Profile"
-        "401":
-          description: unauthorized. The caller is not signed in.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-        default:
-          $ref: "#/components/responses/Error"
-    patch:
-      operationId: updateProfile
-      tags: [Account]
-      description: >-
-        Changes the caller's display name. null goes back to the sign-in
-        provider's name, and keeps following it. A name is trimmed and must
-        be 1 to 120 characters with no control characters. A service key
-        cannot change a profile (403).
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/UpdateProfileInput"
-      responses:
-        "200":
-          description: The caller's profile as stored.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Profile"
-        "401":
-          description: unauthorized. The caller is not signed in.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-        "422":
-          description: validation_error. displayName is empty, too long or holds control characters.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/cloud/v1/me/profile/avatar:
-    put:
-      operationId: putProfileAvatar
-      tags: [Account]
-      description: >-
-        Uploads or replaces the caller's profile picture: a PNG, JPEG or WebP
-        image of at most avatarUpload.maxBytes bytes and
-        avatarUpload.maxDimension pixels on each side, sent as the body with
-        its Content-Type. The image's own bytes decide its type, not the
-        header. Only the image data is stored: every metadata block (EXIF,
-        XMP, IPTC, comments, text and vendor chunks) and anything after the
-        image's end is removed, keeping only a JPEG's orientation, its color
-        profile and its color transform. avatarUrl is on the control plane's
-        configured avatar origin, never a host the request names. The previous
-        picture is deleted. Unavailable when the deployment stores no pictures
-        or has no avatar origin configured (avatarUpload.enabled false).
-      requestBody:
-        required: true
-        content:
-          image/png:
-            schema:
-              type: string
-              format: binary
-          image/jpeg:
-            schema:
-              type: string
-              format: binary
-          image/webp:
-            schema:
-              type: string
-              format: binary
-      responses:
-        "200":
-          description: The caller's profile with the new picture.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Profile"
-        "401":
-          description: unauthorized. The caller is not signed in.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-        "413":
-          description: avatar_too_large. The body is over avatarUpload.maxBytes (details.maxBytes).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-        "415":
-          description: unsupported_avatar_type. The body is not a PNG, JPEG or WebP image (details.contentTypes).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-        "422":
-          description: >-
-            invalid_avatar. The image does not decode, or is larger than
-            avatarUpload.maxDimension pixels on a side (details.maxDimension).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-        "501":
-          description: avatar_upload_unavailable. The deployment stores no profile pictures.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-        default:
-          $ref: "#/components/responses/Error"
-    delete:
-      operationId: deleteProfileAvatar
-      tags: [Account]
-      description: >-
-        Removes the caller's profile picture: an uploaded picture is deleted,
-        and the sign-in provider's is no longer shown, so avatarUrl is null
-        until the caller uploads one again. Removing when there is none
-        changes nothing.
-      responses:
-        "200":
-          description: The caller's profile without a picture.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Profile"
-        "401":
-          description: unauthorized. The caller is not signed in.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/cloud/v1/avatars/{userId}/{avatarId}:
-    get:
-      operationId: getProfileAvatar
-      tags: [Account]
-      security: []
-      description: >-
-        An uploaded profile picture, by the address a profile's avatarUrl
-        gives. It needs no sign-in so an image element can show it; the
-        address names the picture's content, so it is not guessable and never
-        changes, and it is not found once the picture is replaced or removed,
-        or its account deleted. Only the viewer's own cache may keep it, and a
-        cached copy is stale after an hour.
-      parameters:
-        - name: userId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: avatarId
-          in: path
-          required: true
-          schema:
-            type: string
-            pattern: "^[0-9a-f]{64}$"
-      responses:
-        "200":
-          description: The picture.
-          headers:
-            Cache-Control:
-              description: private, max-age=3600
-              schema:
-                type: string
-          content:
-            image/png:
-              schema:
-                type: string
-                format: binary
-            image/jpeg:
-              schema:
-                type: string
-                format: binary
-            image/webp:
-              schema:
-                type: string
-                format: binary
-        "404":
-          description: not_found. No such picture.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/cloud/v1/me/deletion:
-    get:
-      operationId: getAccountDeletion
-      tags: [Account]
-      description: >-
-        What deleting the caller's account would do, changing nothing: the
-        organizations deleted with it (those only the caller belongs to,
-        their subscription canceled), the ones the caller leaves (the
-        organization keeps its projects and sessions, and the caller's seat
-        is released), how many of the caller's sessions lose their content,
-        what blocks the deletion, and whether the caller must sign in again
-        first. A service key cannot read it (403).
-      responses:
-        "200":
-          description: The deletion's effect.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AccountDeletionPreview"
-        "401":
-          description: unauthorized. The caller is not signed in.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-        default:
-          $ref: "#/components/responses/Error"
-    post:
-      operationId: deleteAccount
-      tags: [Account]
-      description: >-
-        Deletes the caller's account for good, once confirmation is the
-        account's email (getAccountDeletion's confirmation, compared without
-        case) and the caller signed in, entering their credentials, within
-        the last 10 minutes: a token alone, however it was refreshed, is not
-        enough (403 reauthentication_required). When an organization it
-        deletes has a paid subscription and the deployment has no billing to
-        cancel it, nothing is deleted (409 account_deletion_incomplete).
-        Otherwise, at once and together: every session the caller started
-        (a child session an orchestrator started counts as the
-        orchestrator's creator's) is ended and its artifacts and attachments
-        deleted, and no one can restore or fork it again; in each
-        organization only the caller belongs to, every project is deleted
-        and the organization is renamed and disabled, its subscription
-        marked canceled; the caller leaves every other organization and
-        team, where the automations that run as the caller are disabled and
-        the caller's issue intake, custom models and their keys, and
-        repository capabilities are deleted or revoked; the caller's
-        personal skills, agent and provider connections, service keys and
-        push devices are deleted, the invitations to them are revoked and no
-        longer name their email; and the account is anonymized, so no token
-        of it is accepted again. The rest finishes in the background and is
-        retried until done: canceling those subscriptions at Stripe, the
-        content of those sessions (as at the end of a data retention period),
-        the caller's artifact shares and remote hosts (revoked) and stored
-        pictures and skills (every object under the account's own prefix),
-        the caller's GitHub authorization (revoked at GitHub, then the
-        connection deleted), the organizations deleted with it (their stored
-        files, their Stripe customer, their WorkOS organization, then their
-        content keys, so nothing they sealed opens again), and the account
-        at the sign-in provider.
-        Every deletion is
-        written to the audit log of each organization it touches. A caller
-        that already deleted their account is signed out (401), so a retry
-        after a lost answer does not delete twice. A service key cannot
-        delete an account (403). Rate limited per account (429
-        rate_limited, Retry-After).
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/DeleteAccountInput"
-      responses:
-        "200":
-          description: The account is deleted.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AccountDeletion"
-        "400":
-          description: confirmation_mismatch. confirmation is not the account's email.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-        "401":
-          description: unauthorized. The caller is not signed in, or their account is deleted (account_deleted).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-        "403":
-          description: >-
-            reauthentication_required. The caller has not signed in within
-            the last details.maxAgeSeconds seconds; they sign in again, then
-            send the request again. forbidden for a service key.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-        "409":
-          description: >-
-            account_deletion_blocked. The caller is the only owner of an
-            organization other people belong to; details.organizations names
-            them. Make someone else an owner, or remove the other members,
-            first. account_deletion_incomplete. An organization it would delete has
-            a paid subscription and billing is off here, so it could not be
-            canceled; nothing was deleted.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-        "429":
-          description: rate_limited. Too many deletion attempts; try again after Retry-After.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-        "503":
-          description: >-
-            account_deletion_incomplete. The deletion could not be saved;
-            nothing was deleted, and the request can be sent again. provider_unavailable. When the caller signed in could not
-            be checked; nothing was deleted.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-        default:
-          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/skills:
     get:
       operationId: listPersonalSkills
@@ -752,7 +411,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode, agy]
+          enum: [claude-code, codex, cursor, opencode, agy, grok]
     put:
       operationId: putUserAgentConnection
       tags: [Providers]
@@ -839,7 +498,7 @@ paths:
       tags: [Providers]
       description: >-
         The authenticated user's coding-agent accounts: every login or key
-        they saved for Claude Code, Codex, Cursor, opencode and agy. Present only
+        they saved for Claude Code, Codex, Cursor, opencode, agy and Grok. Present only
         on a control plane whose CurrentAccount reports agentAccounts.
       responses:
         "200":
@@ -893,7 +552,7 @@ paths:
         each model response reports as it forwards it, so an account appears
         once a session has used it, and an account removed since is still
         listed. Counting is by the hour: since is rounded down and until up
-        to the hour. Cursor accounts never appear: Cursor's model traffic
+        to the hour. Cursor and Grok accounts never appear: their model traffic
         does not pass through the control plane. Present only on a control
         plane whose CurrentAccount reports agentAccounts. The window is
         validated, not clamped: since must be before until (after rounding),
@@ -950,7 +609,7 @@ paths:
         usage by period and session. The window is read as
         listAgentAccountTokenUsage reads it: since is rounded down and until
         up to the hour, 30 days by default, at most 400, and an invalid
-        window is refused with 400 invalid_request. Cursor sessions never
+        window is refused with 400 invalid_request. Cursor and Grok sessions never
         appear. Unlike listAgentAccountTokenUsage, it needs no agentAccounts.
       parameters:
         - name: since
@@ -1997,7 +1656,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode, agy]
+          enum: [claude-code, codex, cursor, opencode, agy, grok]
     get:
       operationId: listUserAgentModels
       x-ao-key-level: read
@@ -3525,6 +3184,28 @@ paths:
                 $ref: "#/components/schemas/ProjectRoutineList"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/needs-you:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listNeedsYou
+      tags: [Projects]
+      description: >-
+        What an orchestrator's workers wait on the user for: permission
+        requests first, then the longest wait first. It holds only what is in
+        sessions the caller can open, and leaves out a question the
+        orchestrator still has.
+        Only on a control plane whose offering lists orchestrator.needs-you.
+      responses:
+        "200":
+          description: What waits for the user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NeedsYouList"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/follow-ups:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -4141,6 +3822,120 @@ paths:
                 $ref: "#/components/schemas/ChatSearchResults"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/session-folders:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listSessionFolders
+      x-ao-key-level: read
+      tags: [Sessions]
+      description: >-
+        The folders of every project the caller sees in the organization, or of
+        one project, with the sessions in each. A project's folders are shared
+        by everyone in it.
+      parameters:
+        - name: projectId
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The folders, oldest first in each project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionFolderList"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/session-folders:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      operationId: createSessionFolder
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: >-
+        Make a folder, optionally with sessions in it. A name the project
+        already has, ignoring case, returns that folder with created false and
+        adds the sessions to it. Either every session moves or none does.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSessionFolderInput"
+      responses:
+        "200":
+          description: The folder.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionFolderCreated"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/session-folders/assign:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      operationId: assignSessionFolder
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: >-
+        Move sessions into a folder, out of the one each was in, or out of
+        their folders when folderId is omitted. Only the project's workers can
+        be in a folder. Either every session moves or none does.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssignSessionFolderInput"
+      responses:
+        "204":
+          description: The sessions were moved.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/session-folders/{folderId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+      - name: folderId
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      operationId: renameSessionFolder
+      x-ao-key-level: operate
+      tags: [Sessions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RenameSessionFolderInput"
+      responses:
+        "200":
+          description: The renamed folder.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionFolderResult"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteSessionFolder
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: Delete a folder. Its sessions stay in the project.
+      responses:
+        "204":
+          description: The folder was deleted.
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -4256,9 +4051,12 @@ paths:
           in: query
           required: false
           description: >-
-            Deletes the session only as the copy a move to an AO daemon left:
-            the move/export with this moveId. Refused (409 MOVE_COPY_IN_USE)
-            when the session was restarted or has activity after that export.
+            Deletes the session only while nobody used it since a move: the
+            copy a move to an AO daemon left, named by its move/export's
+            moveId, or the session a cancelled move to AO Cloud created, named
+            by the createSession Idempotency-Key. Refused (409
+            MOVE_COPY_IN_USE) when that copy was restarted, or when either has
+            activity since, and for any other session.
           schema: { type: string, format: uuid }
       responses:
         "202":
@@ -4269,8 +4067,8 @@ paths:
                 $ref: "#/components/schemas/DeleteSessionResponse"
         "409":
           description: >-
-            MOVE_COPY_IN_USE: the session was used again after the move's
-            export (moveId), so it is kept. Retrying will not delete it.
+            MOVE_COPY_IN_USE: the session was used after the move (moveId), so
+            it is kept. Retrying will not delete it.
           content:
             application/json:
               schema:
@@ -4509,6 +4307,33 @@ paths:
                 $ref: "#/components/schemas/SessionPinResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/read:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: markSessionRead
+      tags: [Sessions]
+      description: >-
+        Records how far the caller has read the session's chat, for every
+        device they use. Send the time of the newest reply they were shown.
+        The mark is one person's and only moves forward: an earlier time
+        changes nothing, and a time ahead of the server's clock counts as now.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MarkSessionReadInput"
+      responses:
+        "200":
+          description: How far the caller has now read.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionReadResponse"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/paused-auto-resume:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -4589,6 +4414,28 @@ paths:
                 properties:
                   transition:
                     $ref: "#/components/schemas/SessionInterfaceTransition"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/saved-terminal:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: getSavedTerminal
+      tags: [Sessions]
+      parameters:
+        - name: output
+          in: query
+          description: Include the terminal's output.
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: The terminal chat the session had before it moved to Chat, if any.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedTerminal"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/interface-transition:
@@ -5011,6 +4858,18 @@ paths:
             An export already started (from a 202): wait on it and answer with
             its result instead of starting another.
           schema: { type: string, format: uuid }
+        - name: newMoveId
+          in: query
+          required: false
+          description: >-
+            The id for the export this call starts, chosen by the caller, so that
+            it can cancel the move (move/cancel) before this answers. Repeated
+            while that export holds the session, the call answers with it; once
+            cancelled under this id, with 409 MOVE_CANCELLED. While another move
+            holds the session, or when this id's export ended, the answer has
+            another moveId. Ignored with a moveId, and by a control plane from
+            before session.moveCancel.
+          schema: { type: string, format: uuid }
         - name: copyArtifacts
           in: query
           required: false
@@ -5096,10 +4955,13 @@ paths:
             asked, so nothing stopped, committed or pushed.
             MOVE_MULTI_REPOSITORY: the session has several repositories and
             the request did not say it carries them.
-            MOVE_REPOSITORY_NOT_PUSHABLE: one of several repositories has
-            work that cannot be pushed to its origin; the message names it.
-            Every repository is checked before any is committed or pushed.
-            Other refusals of the move
+            MOVE_REPOSITORY_NOT_PUSHABLE: a repository has work that cannot be
+            pushed to its origin, such as a branch with commits on GitHub that
+            the session does not have; the message says which and why. Of
+            several, every one is checked before any is committed or pushed.
+            MOVE_CANCELLED: the move was cancelled (move/cancel).
+            details.branchMayBePushed says whether its branch may already be
+            pushed. Other refusals of the move
             (such as MOVE_WRONG_BRANCH or MOVE_DEFAULT_BRANCH) answer 409 too,
             with their code.
           content:
@@ -5197,7 +5059,9 @@ paths:
             asked, so nothing stopped, committed or pushed.
             MOVE_AGENT_STILL_RUNNING: some of the agent's processes could not
             be confirmed stopped, so nothing was committed or pushed; trying
-            again is safe (it ends them first). Other refusals of the move
+            again is safe (it ends them first). MOVE_CANCELLED: the move was
+            cancelled (move/cancel). details.branchMayBePushed says whether its
+            branch may already be pushed. Other refusals of the move
             (such as MOVE_WRONG_BRANCH or MOVE_DEFAULT_BRANCH) answer 409 too,
             with their code.
           content:
@@ -5211,6 +5075,46 @@ paths:
             move stopped; ask again. details.branch names the branch and
             details.pushedTip the commit origin now has. Another refusal of the
             worker's answers here too, with its code.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/move/cancel:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: cancelSessionMove
+      tags: [Sessions]
+      description: >-
+        Cancels a move off AO Cloud: an export still running is stopped, the
+        session takes messages again, and the terminal agent the move stopped
+        starts again. The session's checkout stays as it was before the move; a
+        branch already pushed stays pushed. Safe to repeat, and to call when
+        the move already failed. Only the session's creator may cancel. Offered
+        when /me offering.features lists session.moveCancel.
+      parameters:
+        - name: moveId
+          in: query
+          required: true
+          description: >-
+            The move to cancel: its export's moveId, or the newMoveId the export
+            was asked for with. One that has not started yet never starts.
+            Another move that holds the session is left alone.
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The move is cancelled, and the session stays in AO Cloud.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionMoveCancelled"
+        "409":
+          description: >-
+            MOVE_TOO_LATE: the move finished, and the session's copy in AO
+            Cloud was deleted.
           content:
             application/json:
               schema:
@@ -5447,7 +5351,7 @@ paths:
         The model tokens the session's coding agent used, in total and by
         model, its reviews included. The control plane counts the usage each
         model response reports as it forwards it; metered is false for a
-        coding agent whose model traffic does not pass through it (Cursor),
+        coding agent whose model traffic does not pass through it (Cursor, Grok),
         whose usage is then not counted. Available to anyone who can see the
         session. An older control plane answers 404.
       responses:
@@ -5905,6 +5809,18 @@ paths:
       operationId: triggerSessionReviews
       x-ao-key-level: operate
       tags: [Reviews]
+      description: |
+        Starts AO reviews of the session's open pull requests with its saved
+        reviewer. The optional body narrows or changes one pass; a choice that
+        cannot be honored is refused before any review starts. Send a body only
+        when SessionReviewState.scopedReviews is true: an older control plane
+        ignores it and reviews every open pull request.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TriggerSessionReviewsRequest"
       responses:
         "200":
           description: The current commit was already reviewed or is ineligible.
@@ -6562,8 +6478,13 @@ paths:
             open the session), `outside_session` (a guest named someone who
             isn't in the session, or a team), `too_many` (more than 20), or
             `team_too_large` (the teams named, with the people named, reach
-            more than 100 people, counted before access is checked). Nothing
-            is appended.
+            more than 100 people, counted before access is checked). For an
+            orchestrator: `orchestrator_unavailable` (no such orchestrator, or
+            the caller can't write in its chat), `orchestrator_paused`,
+            `orchestrator_self` (this chat's own), `too_many_orchestrators`
+            (more than 5) or `orchestrator_not_here` (a steer, a comment, a
+            message with attachments or a continuation, or a service key).
+            Nothing is appended.
           $ref: "#/components/responses/ValidationError"
         "429":
           description: >-
@@ -9028,7 +8949,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode, agy]
+          enum: [claude-code, codex, cursor, opencode, agy, grok]
     put:
       operationId: putAgentProviderConnection
       tags: [Providers]
@@ -10690,6 +10611,30 @@ paths:
         "415":
           description: The body's Content-Encoding is not gzip or identity (code UNSUPPORTED_CONTENT_ENCODING).
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/transport/{requestId}/cancellation:
+    parameters:
+      - $ref: "#/components/parameters/WorkerRequestId"
+    get:
+      operationId: getWorkerTransportCancellation
+      tags: [Worker Transport]
+      security:
+        - workerAuth: []
+      description: |
+        Whether a claimed command was called off, so the worker can stop it
+        early. A worker asks while a move/export runs.
+      responses:
+        "200":
+          description: Current cancellation state of the command.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerCancellationResponse"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        "404":
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/worker/transport/{requestId}/fail:
     parameters:
       - $ref: "#/components/parameters/WorkerRequestId"
@@ -11635,8 +11580,8 @@ paths:
       description: |
         Sets what the account's own Cloud sessions may do on this machine
         (`ao spawn --host`). `off`, the default, refuses them. `start` lets
-        them start sessions that the machine keeps in a sandbox. `full` lets
-        them start normal sessions, with no sandbox. Send exactly one of
+        each one work there once the machine's owner allows it. `full` lets
+        them work there without asking. Send exactly one of
         `level` and the older `on`, where true means `start` and false means
         `off`. Only the account that lists the machine changes it; service
         keys cannot.
@@ -12442,6 +12387,19 @@ components:
         wip:
           type: boolean
           description: The tip is the commit of its uncommitted work.
+    SessionMoveCancelled:
+      type: object
+      additionalProperties: false
+      required: [branchMayBePushed, agentStopped]
+      properties:
+        branchMayBePushed:
+          type: boolean
+          description: The export may have pushed the session's branch before it stopped.
+        agentStopped:
+          type: boolean
+          description: >-
+            The terminal agent the move stopped could not be started again;
+            agent/restart starts it.
     SessionMoveExportRunning:
       type: object
       description: >-
@@ -12484,8 +12442,9 @@ components:
       enum: ["off", start, full]
       description: >-
         What the account's own Cloud sessions may do on a machine
-        (`ao spawn --host`): `off` nothing, `start` start sessions that the
-        machine keeps in a sandbox, `full` start normal sessions.
+        (`ao spawn --host`): `off` nothing, `start` work there once the
+        machine's owner allows that Cloud session, `full` work there without
+        asking.
     RemoteHostList:
       type: object
       additionalProperties: false
@@ -13440,12 +13399,6 @@ components:
           type: string
         authProvider:
           $ref: "#/components/schemas/AuthProvider"
-        avatarUrl:
-          type: string
-          format: uri
-          description: >-
-            The caller's profile picture (Profile.avatarUrl); absent when there
-            is none, and from a control plane without profiles.
     OrganizationMembership:
       type: object
       additionalProperties: false
@@ -13522,171 +13475,6 @@ components:
             - type: string
               format: date-time
             - type: "null"
-        enforced:
-          type: boolean
-          description: >-
-            False while this deployment only records what retention would
-            remove and removes nothing yet; content is then kept past the
-            period. Absent from control planes that do not say, which
-            enforce it.
-    Profile:
-      type: object
-      additionalProperties: false
-      description: The caller's profile.
-      required: [id, email, displayName, providerDisplayName, displayNameCustom, avatarUrl, avatarSource, avatarUpload]
-      properties:
-        id:
-          type: string
-          format: uuid
-        email:
-          type: string
-          format: email
-          description: The email the caller signs in with. Read-only; it changes at the sign-in provider.
-        displayName:
-          type: string
-          description: The name shown for the caller.
-        providerDisplayName:
-          type: string
-          description: The sign-in provider's name for the caller, which displayName follows until they choose one.
-        displayNameCustom:
-          type: boolean
-          description: True once the caller chose their own display name.
-        avatarUrl:
-          description: >-
-            The picture shown for the caller, an absolute URL: their uploaded
-            picture (getProfileAvatar), or the sign-in provider's; null when
-            they removed their picture or have none.
-          oneOf:
-            - type: string
-              format: uri
-            - type: "null"
-        avatarSource:
-          type: string
-          enum: [uploaded, provider, none]
-          description: Where avatarUrl comes from; none when it is null.
-        avatarUpload:
-          $ref: "#/components/schemas/ProfileAvatarUpload"
-    ProfileAvatarUpload:
-      type: object
-      additionalProperties: false
-      description: What putProfileAvatar takes.
-      required: [enabled, maxBytes, maxDimension, contentTypes]
-      properties:
-        enabled:
-          type: boolean
-          description: False when the deployment stores no pictures or has no avatar origin configured (putProfileAvatar answers 501).
-        maxBytes:
-          type: integer
-          minimum: 1
-        maxDimension:
-          type: integer
-          minimum: 1
-          description: The largest width and height, in pixels.
-        contentTypes:
-          type: array
-          items:
-            type: string
-            enum: [image/png, image/jpeg, image/webp]
-    UpdateProfileInput:
-      type: object
-      additionalProperties: false
-      required: [displayName]
-      properties:
-        displayName:
-          description: The new display name, or null for the sign-in provider's.
-          oneOf:
-            - type: string
-              minLength: 1
-              maxLength: 120
-            - type: "null"
-    AccountDeletionOrganization:
-      type: object
-      additionalProperties: false
-      required: [id, displayName, kind, role]
-      properties:
-        id:
-          type: string
-          format: uuid
-        displayName:
-          type: string
-        kind:
-          type: string
-          enum: [personal, team, enterprise]
-        role:
-          $ref: "#/components/schemas/OrganizationRole"
-        subscriptionCanceled:
-          type: boolean
-          description: Only in organizationsDeleted; true when the deletion cancels the organization's paid subscription (at Stripe, once the deletion is done).
-        otherMembers:
-          type: integer
-          minimum: 0
-          description: Only in blockers; how many other people belong to the organization.
-    AccountDeletionPreview:
-      type: object
-      additionalProperties: false
-      description: What deleting the caller's account would do.
-      required: [confirmation, organizationsDeleted, organizationsLeft, blockers, sessions, personalSkills]
-      properties:
-        confirmation:
-          type: string
-          description: What deleteAccount's confirmation must be, the account's email.
-        organizationsDeleted:
-          type: array
-          description: Organizations only the caller belongs to, deleted with the account.
-          items:
-            $ref: "#/components/schemas/AccountDeletionOrganization"
-        organizationsLeft:
-          type: array
-          description: Organizations the caller leaves; each keeps its projects and sessions.
-          items:
-            $ref: "#/components/schemas/AccountDeletionOrganization"
-        blockers:
-          type: array
-          description: >-
-            Organizations the caller is the only owner of while other people
-            belong to them; while any is listed, deleteAccount answers 409.
-          items:
-            $ref: "#/components/schemas/AccountDeletionOrganization"
-        sessions:
-          type: integer
-          minimum: 0
-          description: The caller's sessions whose content is deleted.
-        personalSkills:
-          type: integer
-          minimum: 0
-          description: The caller's personal skills, deleted.
-        reauthenticationRequired:
-          type: boolean
-          description: >-
-            True until the caller has signed in, entering their credentials,
-            within the last 10 minutes, which deleteAccount requires (403
-            reauthentication_required). Absent from control planes that do
-            not require it.
-    DeleteAccountInput:
-      type: object
-      additionalProperties: false
-      required: [confirmation]
-      properties:
-        confirmation:
-          type: string
-          description: The account's email, as getAccountDeletion's confirmation gives it.
-    AccountDeletion:
-      type: object
-      additionalProperties: false
-      description: A deleted account.
-      required: [status, deletedAt]
-      properties:
-        status:
-          type: string
-          enum: [deleted, finishing]
-          description: >-
-            deleted when everything is gone; finishing while the session
-            content, stored files or sign-in provider account are still being
-            deleted in the background. Either way the account is gone and
-            signs in no more.
-        deletedAt:
-          type: string
-          format: date-time
     PutDataRetentionInput:
       type: object
       additionalProperties: false
@@ -14171,6 +13959,8 @@ components:
             repositories can move both ways
             (CreateSessionInput.repositories, getSessionStart, and
             repositories=true on move/preview and move/export),
+            session.moveCancel when a move to or off AO Cloud can be cancelled
+            (deleteSession with moveId, and cancelSessionMove),
             session.nameFromPrompt
             when createSession takes nameFromPrompt and titles such a session
             from its prompt, turn-continue when a message can continue the
@@ -14194,7 +13984,11 @@ components:
             Without mentions, those operations answer 501 not_implemented and
             a message's or steer's mentions are ignored (it goes to the agent
             as plain text and notifies nobody); a client shows none of the
-            feature. byo_compute when the organization may run sessions on
+            feature. mentions.orchestrators, sent only with mentions, when a
+            message may also name Orchestrator V2 orchestrators of the
+            organization (OrchestratorMentionToken,
+            MentionCandidates.orchestrators); without it a client sends no such
+            token. byo_compute when the organization may run sessions on
             its own compute accounts (the Compute operations, a session's
             computeConnectionId and a project's defaultComputeConnectionId):
             the deployment has bring-your-own compute on, the organization
@@ -14218,7 +14012,9 @@ components:
             setOrchestratorIdentity also takes objectiveTemplate; without it a
             client sends none. orchestrator.follow-ups when
             listProjectFollowUps and cancelProjectFollowUp answer; without it a
-            client lists no reminders or watches.
+            client lists no reminders or watches. orchestrator.needs-you when
+            listNeedsYou answers; without it a client shows what the session
+            list says.
             shared-composers when everyone who can write in a shared Chat
             session writes at the same time (SessionLiveState.collaboration,
             sessionPublishDraft, sessionReadDraft, sessionPublishSelection,
@@ -14962,7 +14758,14 @@ components:
         cacheCreationInputTokens:
           type: integer
           minimum: 0
-          description: Input tokens written to the prompt cache (Anthropic models).
+          description: Input tokens written to the prompt cache, by vendors that report them.
+        cacheCreation1hInputTokens:
+          type: integer
+          minimum: 0
+          description: >-
+            The part of cacheCreationInputTokens written with a one-hour
+            lifetime, which costs more than the five-minute one. A control
+            plane that does not count it leaves it out.
         cacheReadInputTokens:
           type: integer
           minimum: 0
@@ -15003,6 +14806,9 @@ components:
         cacheCreationInputTokens:
           type: integer
           minimum: 0
+        cacheCreation1hInputTokens:
+          type: integer
+          minimum: 0
         cacheReadInputTokens:
           type: integer
           minimum: 0
@@ -15024,7 +14830,7 @@ components:
           type: boolean
           description: >-
             False when the session's coding agent sends its model traffic
-            straight to its vendor (Cursor), so its usage is not counted.
+            straight to its vendor (Cursor, Grok), so its usage is not counted.
         total:
           $ref: "#/components/schemas/CloudTokenCounts"
         byModel:
@@ -15057,7 +14863,9 @@ components:
         its session. sessionTitle, harness, projectId and projectName are
         empty strings when the caller can no longer see the session (they
         left its organization, say), and the project fields are empty for a
-        session without a project.
+        session without a project. An hour whose requests are priced
+        differently comes as several items, one per serviceTier and
+        requestInputAboveTokens; their counts do not overlap.
       properties:
         hour:
           type: string
@@ -15106,6 +14914,9 @@ components:
         cacheCreationInputTokens:
           type: integer
           minimum: 0
+        cacheCreation1hInputTokens:
+          type: integer
+          minimum: 0
         cacheReadInputTokens:
           type: integer
           minimum: 0
@@ -15115,9 +14926,28 @@ components:
         totalTokens:
           type: integer
           minimum: 0
+        serviceTier:
+          type: string
+          maxLength: 64
+          description: >-
+            The speed tier these requests ran at, as the vendor names it
+            (such as fast, priority, flex or ultrafast). Left out for the
+            standard tier, and by a control plane that does not count tiers.
+        requestInputAboveTokens:
+          type: integer
+          minimum: 0
+          description: >-
+            Each of these requests had more input tokens than this, cached
+            and cache-written input included: vendors charge more for a
+            request whose input is over a model's threshold, which an hour's
+            total cannot show. Left out when no such size was passed, and by
+            a control plane that does not count it.
     CloudAgentHarness:
       type: string
-      enum: [claude-code, codex, cursor, opencode, agy]
+      description: >-
+        grok is Grok Unified (v2). A control plane that runs it lists grok in
+        CurrentAccount chatHarnesses; a client offers Grok only then.
+      enum: [claude-code, codex, cursor, opencode, agy, grok]
     ProjectAgentConfig:
       type: object
       additionalProperties: false
@@ -15131,8 +14961,8 @@ components:
           description: Cursor CLI mode. Omit or use an empty string for the agent default.
         effort:
           type: string
-          enum: ["", low, medium, high, xhigh, max]
-          description: Reasoning effort for Codex or Claude Code. Claude Code does not accept xhigh.
+          enum: ["", none, minimal, low, medium, high, xhigh, max, ultra]
+          description: Reasoning effort for Codex, Claude Code, agy or Grok. Only Codex and agy accept ultra; only Grok accepts none and minimal. The model must offer the level.
         permissions:
           type: string
           enum: ["", default, auto, accept-edits, bypass-permissions]
@@ -15160,7 +14990,9 @@ components:
       required: [harness]
       properties:
         harness:
-          $ref: "#/components/schemas/CloudAgentHarness"
+          type: string
+          description: Grok does not run as a Cloud reviewer.
+          enum: [claude-code, codex, cursor, opencode, agy]
         agentConfig:
           $ref: "#/components/schemas/ProjectAgentConfig"
     ProjectConfig:
@@ -15182,7 +15014,7 @@ components:
           maxItems: 1
           items:
             $ref: "#/components/schemas/ProjectReviewer"
-          description: Empty or absent uses the session agent for reviews.
+          description: Empty or absent uses the session agent when it is Claude Code or Codex, and Claude Code for any other agent.
         autoReview:
           type: boolean
           description: Defaults to enabled when absent. Independent of session autoInjectReview feedback delivery.
@@ -16993,7 +16825,7 @@ components:
           description: >-
             The event a watch waits for: a worker report state, a user event
             (user_replied, question_answered, user_returned) or a PR event
-            (addressed, review_requested, new_commits, ci_finished, closed).
+            (addressed, review_requested, new_commits, ci_finished, closed, needs_user).
             For a timer on the user, the event that makes it not fire.
         pr:
           type: string
@@ -17030,6 +16862,46 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ProjectFollowUp"
+    NeedsYouItem:
+      type: object
+      required: [id, kind, sessionId, sessionName]
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum: [permission, question, review, merge, failed, stuck]
+        title:
+          type: string
+          description: One short line. Absent when nothing says more than the kind.
+        more:
+          type: integer
+          description: How many further questions the question card has.
+        text:
+          type: string
+          description: The whole text the title is taken from.
+        sessionId:
+          type: string
+          format: uuid
+        sessionName:
+          type: string
+        requestId:
+          type: string
+          description: The question or permission request in the session's chat.
+        prUrl:
+          type: string
+        since:
+          type: string
+          format: date-time
+          description: When it began to wait for the user. Absent when that is not known.
+    NeedsYouList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/NeedsYouItem"
     PauseProjectRoutineInput:
       type: object
       additionalProperties: false
@@ -17552,6 +17424,9 @@ components:
           type: string
         sharedByName:
           type: string
+        sharedByAvatarUrl:
+          type: string
+          description: Profile photo from the sign-in provider. Omitted when unavailable.
         viaTeamId:
           type: string
           format: uuid
@@ -18473,6 +18348,23 @@ components:
         agentSessionId:
           type: string
           description: Provider-native conversation identity to resume when present.
+        projectRepositories:
+          type: object
+          additionalProperties: false
+          required: [urls]
+          description: >-
+            The project's current repositories, on an Orchestrator V2
+            orchestrator's turn that carries the note that its identity
+            changed, sent only to a worker that reports the
+            workspace.project-repositories capability. That worker checks
+            out each one its workspace lacks beside its main checkout. Absent
+            on any other turn.
+          properties:
+            urls:
+              type: array
+              description: Repository URLs, the main repository first; empty when the project has none.
+              items:
+                type: string
     WorkerClaimTurnResponse:
       type: object
       additionalProperties: false
@@ -19020,6 +18912,72 @@ components:
       oneOf:
         - $ref: "#/components/schemas/PersonMentionToken"
         - $ref: "#/components/schemas/TeamMentionToken"
+        - $ref: "#/components/schemas/OrchestratorMentionToken"
+    OrchestratorMentionToken:
+      type: object
+      additionalProperties: false
+      required: [kind, projectId]
+      description: >-
+        The Orchestrator V2 orchestrator of another project in the session's
+        organization, named in a message (sendMessage only; steers, comments
+        and reruns refuse it). The control plane passes the message's text to
+        that orchestrator as an automated message, never as the sender's own
+        instruction, so it can't authorize anything that needs a person's
+        direct request, such as approving a pull request. That copy is a
+        chat.user_message without authorUserId, whose origin is `automation`
+        and whose clientMessageId starts with `orchestrator-mention:`; a client
+        shows it, and its reply, under its senderLabel. The sender must be
+        able to write in that orchestrator's chat, both now and when the
+        message is delivered and run. The session it was sent from gets the
+        outcome as a chat.activity whose detail.event is `bot_reply`
+        (BotReply). The other chat is told which chat asked only when everyone
+        who can open it can open this session too, and an answer's text comes
+        back only when everyone who can open this session can open the other
+        chat. It opens no aside and notifies nobody. At most 5 in one message,
+        and not together with attachments or a continuation.
+      properties:
+        kind:
+          type: string
+          const: orchestrator
+        projectId:
+          type: string
+          format: uuid
+    BotReply:
+      type: object
+      required: [name, projectId, sessionId, status, text, mention]
+      description: >-
+        What became of an orchestrator mention: detail.botReply of a
+        chat.activity (kind system, detail.event `bot_reply`) in the session
+        the message was sent from. The newest one of a mention replaces its
+        earlier ones.
+      properties:
+        name:
+          type: string
+          description: The orchestrator's name.
+        projectId:
+          type: string
+          format: uuid
+        sessionId:
+          type: string
+          description: The orchestrator's chat, by id. Empty when the message never reached one.
+        status:
+          type: string
+          enum: [answered, needs_input, failed]
+        text:
+          type: string
+          description: The answer; empty when it failed or is private.
+        private:
+          type: boolean
+          description: >-
+            The orchestrator answered, but someone who can open this session
+            can't open its chat, so the answer stays there and text is empty.
+        mention:
+          type: string
+          description: Ties the notices of one mention together.
+        reason:
+          type: string
+          enum: [not_delivered]
+          description: With failed, that the orchestrator never got the message.
     PersonMentionToken:
       type: object
       additionalProperties: false
@@ -19047,17 +19005,17 @@ components:
       additionalProperties: false
       required: [kind, id, name]
       description: >-
-        A person or team a message or steer named, as recorded on its event,
+        A person, team or orchestrator a message or steer named, as recorded on its event,
         so a transcript can draw it as a chip. name is the name it had when
         the message was sent and never an email address.
       properties:
         kind:
           type: string
-          enum: [person, team]
+          enum: [person, team, orchestrator]
         id:
           type: string
           format: uuid
-          description: The person's userId or the team's teamId.
+          description: The person's userId, the team's teamId or the orchestrator's projectId.
         name:
           type: string
     MentionCandidates:
@@ -19099,6 +19057,26 @@ components:
                 format: uuid
               name:
                 type: string
+        orchestrators:
+          type: array
+          description: >-
+            Orchestrator V2 orchestrators of the organization's other projects
+            whose chat the caller can write in, by name. Only members of the
+            organization get any, and only while the offering lists
+            mentions.orchestrators.
+          items:
+            type: object
+            additionalProperties: false
+            required: [projectId, name, look]
+            properties:
+              projectId:
+                type: string
+                format: uuid
+              name:
+                type: string
+              look:
+                type: string
+                description: The orchestrator's look (its identity's color); may be empty.
     Aside:
       type: object
       additionalProperties: false
@@ -20168,6 +20146,26 @@ components:
         completedAt:
           type: string
           format: date-time
+    SavedTerminal:
+      type: object
+      additionalProperties: false
+      required: [kept]
+      properties:
+        movedAt:
+          type: string
+          format: date-time
+          description: When the session left its terminal for Chat. Absent for one that never ran in a terminal.
+        kept:
+          type: boolean
+          description: The terminal's output was kept.
+        cols:
+          type: integer
+          description: The width the output was drawn for, when known.
+        rows:
+          type: integer
+        data:
+          type: string
+          description: The terminal's output, base64. Only with output=true.
     SessionInterfaceTransitionStatus:
       type: object
       additionalProperties: false
@@ -20486,6 +20484,14 @@ components:
           type: string
           format: date-time
           description: When the caller pinned the session; present only while pinned.
+        readAt:
+          type: string
+          format: date-time
+          description: >-
+            How far the caller has read the session's chat on any of their
+            devices, on the session read, list and rename routes: replies
+            after it are unread. Absent when they never read it, and from
+            older control planes.
         agentUsageLimit:
           $ref: "#/components/schemas/SessionAgentUsageLimit"
         sideChats:
@@ -22337,6 +22343,13 @@ components:
             first. Send it only when /me offering.features lists
             session.nameFromPrompt: an older control plane rejects the whole
             create.
+        folder:
+          type: string
+          maxLength: 80
+          description: >-
+            The session folder a worker starts in, by id or name. A name the
+            project does not have makes the folder. An older control plane
+            rejects the whole create.
         prompt:
           type: string
           maxLength: 65536
@@ -22735,6 +22748,25 @@ components:
         pinnedAt:
           type: string
           format: date-time
+    MarkSessionReadInput:
+      type: object
+      additionalProperties: false
+      required: [upTo]
+      properties:
+        upTo:
+          type: string
+          format: date-time
+    SessionReadResponse:
+      type: object
+      additionalProperties: false
+      required: [sessionId, readAt]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        readAt:
+          type: string
+          format: date-time
     UpdateSessionPreferencesInput:
       type: object
       additionalProperties: false
@@ -22786,11 +22818,112 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/HarnessStatus"
+    SessionFolder:
+      type: object
+      required: [id, projectId, name, sessionIds, createdBy, createdAt]
+      properties:
+        id:
+          type: string
+        projectId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        sessionIds:
+          type: array
+          description: The project's workers in the folder, archived ones included.
+          items:
+            type: string
+            format: uuid
+        createdBy:
+          type: string
+          enum: [user, agent]
+        createdBySessionId:
+          type: string
+          format: uuid
+          description: The session that made the folder, when an agent did.
+        createdByUserId:
+          type: string
+          format: uuid
+          description: The person who made the folder, when a person did.
+        createdAt:
+          type: string
+          format: date-time
+    SessionFolderList:
+      type: object
+      required: [folders]
+      properties:
+        folders:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionFolder"
+    SessionFolderResult:
+      type: object
+      required: [folder]
+      properties:
+        folder:
+          $ref: "#/components/schemas/SessionFolder"
+    SessionFolderCreated:
+      type: object
+      required: [folder, created]
+      properties:
+        folder:
+          $ref: "#/components/schemas/SessionFolder"
+        created:
+          type: boolean
+          description: False when the project already had a folder with this name.
+    CreateSessionFolderInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        sessionIds:
+          type: array
+          maxItems: 1000
+          items:
+            type: string
+            format: uuid
+    AssignSessionFolderInput:
+      type: object
+      additionalProperties: false
+      required: [sessionIds]
+      properties:
+        folderId:
+          type: string
+          description: The folder to move the sessions into. Omitted, they leave their folders.
+        sessionIds:
+          type: array
+          maxItems: 1000
+          items:
+            type: string
+            format: uuid
+    RenameSessionFolderInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
     SessionPage:
       type: object
       additionalProperties: false
       required: [items, page]
       properties:
+        folders:
+          type: array
+          description: >-
+            The session folders of the listed projects, on the first page only.
+            Absent on later pages and from an older control plane.
+          items:
+            $ref: "#/components/schemas/SessionFolder"
         items:
           type: array
           items:
@@ -23206,6 +23339,14 @@ components:
           type: string
           enum: [chat]
           description: chat for a review that runs as a Chat conversation; absent for one in a reviewer terminal.
+        reviewerModel:
+          type: string
+          description: The model the review was started on; empty is the agent's default.
+        reviewerEffort:
+          type: string
+        instructions:
+          type: string
+          description: What this pass was asked to focus on.
     AOPullRequestReviewState:
       type: object
       additionalProperties: false
@@ -23229,6 +23370,29 @@ components:
           $ref: "#/components/schemas/AOReviewRun"
         previousRun:
           $ref: "#/components/schemas/AOReviewRun"
+    TriggerSessionReviewsRequest:
+      type: object
+      additionalProperties: false
+      description: Choices for one review pass. They are not saved, and an absent one keeps the session's reviewer.
+      properties:
+        pullRequestUrl:
+          type: string
+          description: Review only this open pull request of the session.
+        harness:
+          $ref: "#/components/schemas/CloudReviewerHarness"
+        model:
+          type: string
+          maxLength: 500
+        effort:
+          type: string
+          maxLength: 64
+        instructions:
+          type: string
+          maxLength: 4000
+          description: What this pass should focus on. It is added to the review task and cannot change the reviewer's rules, verdict or limits.
+        rerun:
+          type: boolean
+          description: Review a commit that was already reviewed again.
     SessionReviewState:
       type: object
       additionalProperties: false
@@ -23266,6 +23430,9 @@ components:
             $ref: "#/components/schemas/AOReviewRun"
         reviewerSurface:
           $ref: "#/components/schemas/ReviewerSurface"
+        scopedReviews:
+          type: boolean
+          description: Whether triggerSessionReviews honors a request body.
     ReviewerSurface:
       type: object
       additionalProperties: false
@@ -25978,7 +26145,7 @@ components:
               type: boolean
     ProviderName:
       type: string
-      enum: [daytona, claude-code, codex, cursor, opencode, agy, github, coder, nodeops]
+      enum: [daytona, claude-code, codex, cursor, opencode, agy, grok, github, coder, nodeops]
     ProviderPublicConfig:
       type: object
       additionalProperties: false

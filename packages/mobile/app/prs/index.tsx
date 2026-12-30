@@ -1,3 +1,4 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, RefreshControl, SectionList, StyleSheet, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
@@ -171,7 +172,8 @@ function PRList() {
 			const index = item?.pr && item.session ? rowIndex.current.get(prRowKey(item as PRRow)) : undefined;
 			if (index !== undefined && index > last) last = index;
 		}
-		if (last >= 0) setSummaryReach((reach) => Math.max(reach, last + 1 + SUMMARY_LOOKAHEAD));
+		// Grows a block at a time: once per row would render the page all through a scroll.
+		if (last >= 0) setSummaryReach((reach) => (last + 1 + SUMMARY_LOOKAHEAD > reach ? last + 1 + 2 * SUMMARY_LOOKAHEAD : reach));
 	}).current;
 	const summaryTargets = useMemo(() => shownRows.flatMap(({ session }, index) => {
 		if (index >= summaryReach && archivedKeys.has(hostedRowKey(session.hostId, session.id))) return [];
@@ -261,7 +263,7 @@ function PRList() {
 			{singleMachine && !routeHostId ? <ProjectSwitcher /> : null}
 			<PRFilterControl filter={filter} counts={counts} onChange={setFilter} />
 			{/* Speaks for one machine only when every PR here is on it. */}
-			<FreshnessLine hostId={singleMachine ? hostStates[0].hostId : routeHostId ?? undefined} onRetry={retry} />
+			<FreshnessLine hostId={singleMachine ? hostStates[0].hostId : routeHostId ?? undefined} retrying={retrying} onRetry={retry} />
 		</>
 	);
 
@@ -293,7 +295,7 @@ function PRList() {
 				ListEmptyComponent={
 					(loading && prs.length === 0) || (archivedLoading && filtered.length === 0) ? (
 						<View style={styles.center}>
-							<Spinner color={t.accent} accessibilityLabel="Loading pull requests" />
+							<LoadingState label="Loading pull requests" />
 						</View>
 					) : filtered.length === 0 ? (
 						error ? (

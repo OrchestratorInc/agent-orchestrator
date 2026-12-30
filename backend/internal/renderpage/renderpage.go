@@ -19,12 +19,15 @@ var bootstrapJS string
 //go:embed artifact_find.js
 var artifactFindJS string
 
+//go:embed text_edit.js
+var textEditJS string
+
 // bootstrapScript runs the shared find engine, comment mode
-// (pagecomments.Core) and the bootstrap as one classic script. The engine is
+// (pagecomments.Core), text editing and the bootstrap as one classic script. The engine is
 // an ES module for the renderer, so its single export keyword is dropped, and
 // all run inside a function so neither adds a global name that an agent page
 // could collide with or replace.
-var bootstrapScript = "(function () {\n" + strings.Replace(artifactFindJS, "export function createArtifactSearchEngine(", "function createArtifactSearchEngine(", 1) + "\n" + pagecomments.Core + "\n" + bootstrapJS + "\n})();"
+var bootstrapScript = "(function () {\n" + strings.Replace(artifactFindJS, "export function createArtifactSearchEngine(", "function createArtifactSearchEngine(", 1) + "\n" + pagecomments.Core + "\n" + textEditJS + "\n" + bootstrapJS + "\n})();"
 
 // The variables agent pages style against (documented in commands/render.md).
 // The host replaces this rule before first paint with the reader's live theme.
@@ -34,10 +37,13 @@ const defaultThemeCSS = `:root{color-scheme:dark;--background:oklch(0.210 0.002 
 // The inline frame grows to fit the page, so a scrollbar inside the reply would
 // read as a box within the thread; it stays hidden. Fullscreen shows it again
 // (render_bootstrap.js). The page's own CSS overrides all of this.
-const baseCSS = `html{font:14px/1.5 var(--font-sans);color:var(--foreground);background:var(--background);-webkit-font-smoothing:antialiased}body{margin:0}pre,code,kbd,samp{font-family:var(--font-mono)}html{scrollbar-width:none}html::-webkit-scrollbar{display:none}` +
+const baseCSS = `html{font:14px/1.5 var(--font-sans);color:var(--foreground);-webkit-font-smoothing:antialiased}body{margin:0}pre,code,kbd,samp{font-family:var(--font-mono)}html{scrollbar-width:none}html::-webkit-scrollbar{display:none}` +
 	// Pages written for Codex's visualize skill use these token names; they map onto the AO theme.
 	// This rule follows #ao-theme, so each alias resolves to the live host theme.
 	`:root{--viz-series-1:var(--chart-1);--viz-series-2:var(--chart-2);--viz-series-3:var(--chart-3);--viz-series-4:var(--chart-4);--viz-series-5:var(--chart-5);--viz-series-6:var(--chart-6);--viz-text:var(--foreground);--viz-muted:var(--muted-foreground);--viz-bg:var(--background);--viz-panel:var(--card);--viz-border:var(--border);--viz-accent:var(--accent);--viz-accent-text:var(--accent-foreground);--viz-accent-bg:var(--muted);--viz-warning:var(--warning);--blue:var(--chart-1);--green:var(--success);--orange:var(--warning);--yellow:var(--chart-3);--purple:var(--chart-4);--red:var(--destructive)}`
+
+// Left off a page with its own background: one on <html> stops a <body> background filling the frame.
+const themeCanvasCSS = `html{background:var(--background)}`
 
 // recolorMarker marks a page written for a browser's white canvas (see
 // writtenForWhiteCanvas). In dark theme the bootstrap checks the contrast the
@@ -69,10 +75,14 @@ var (
 	// The page handles dark itself, or says which scheme it is drawn for.
 	pageColorScheme = regexp.MustCompile(`(?i)color-scheme|light-dark\(`)
 	// A background on the root or body itself, alone or compounded as in
-	// body.dark (not on something inside it, as in body .card),
-	// from a rule, an attribute, or a utility class.
-	pageCanvas = regexp.MustCompile(`(?is)(?:(?:^|[\s,;}>])(?:html|body)|:root)(?:[.#:\[][^\s,{}<>+~]*)?\s*(?:,[^{}<>]*)?\{[^{}]*\bbackground(?:-color)?\s*:|<(?:html|body)\b[^>]*\b(?:bgcolor\s*=|style\s*=\s*["'][^"']*background|class\s*=\s*["'][^"']*\bbg-)`)
+	// body.dark (not on something inside it, as in body .card, on a pseudo-element,
+	// or in a custom property), from a rule, an attribute, or a utility class.
+	pageCanvas = regexp.MustCompile(`(?is)(?:(?:^|[\s,;}>])(?:html|body)|:root)(?:[.#][^\s,{}<>+~:\[]*|\[[^\]]*\]|:[\w-]+(?:\([^)]*\))?)*\s*(?:,[^{}<>]*)?\{(?:[^{}]*[;\s])?background(?:-color)?\s*:|<(?:html|body)\b[^>]*\b(?:bgcolor\s*=|style\s*=\s*["'](?:[^"']*[;\s])?background|class\s*=\s*["'][^"']*\bbg-)`)
 )
+
+func paintsOwnCanvas(page string) bool {
+	return pageCanvas.MatchString(pageNotStyle.ReplaceAllString(page, " "))
+}
 
 // writtenForWhiteCanvas reports whether page was written for a browser's
 // default white canvas rather than for the theme: it fixes text colors of its
@@ -84,10 +94,10 @@ func writtenForWhiteCanvas(page string) bool {
 	if pageColorScheme.MatchString(page) {
 		return false
 	}
-	page = pageNotStyle.ReplaceAllString(page, " ")
-	if pageCanvas.MatchString(page) {
+	if paintsOwnCanvas(page) {
 		return false
 	}
+	page = pageNotStyle.ReplaceAllString(page, " ")
 	// A name the page declares itself is its own variable, not the theme's.
 	// Collected once: a page can use a variable many thousands of times.
 	var declared map[string]bool
@@ -201,7 +211,11 @@ func Document(stored []byte) []byte {
 func inject(page string) string {
 	var b strings.Builder
 	b.WriteString(themeStyleOpen + defaultThemeCSS + `</style>`)
-	b.WriteString(`<style>` + baseCSS + `</style>`)
+	css := baseCSS
+	if !paintsOwnCanvas(page) {
+		css += themeCanvasCSS
+	}
+	b.WriteString(`<style>` + css + `</style>`)
 	if writtenForWhiteCanvas(page) {
 		b.WriteString(recolorMarker)
 	}
