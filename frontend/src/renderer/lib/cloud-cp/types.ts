@@ -90,6 +90,7 @@ export interface CloudCpMeResponse {
 	 * cannot switch a session's agent.
 	 */
 	agentSwitchHarnesses?: string[];
+	claudePlanLogin?: import("../../../../../packages/shared/cloud/agents").ClaudePlanLogin;
 	/**
 	 * True when each coding agent can hold several accounts (/me/agent-accounts)
 	 * and a session can move to another of them. Absent on an older control

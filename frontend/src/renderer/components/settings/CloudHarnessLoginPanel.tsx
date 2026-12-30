@@ -93,9 +93,10 @@ function loginMethodsFor(agent: CloudHarness, credentialType: string | undefined
 // credential is personal: it runs the caller's cloud sessions in every org they
 // belong to. Without `account` the login replaces the harness's one login
 // (PUT /me/providers/{agent}); with it, it adds or signs in one of its accounts.
-export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPendingChange }: {
+export function CloudHarnessLoginPanel({ agent, account, keyOnly, endpoint, onClose, onPendingChange }: {
 	agent: CloudHarness;
 	account?: CloudHarnessLoginAccount;
+	keyOnly?: boolean;
 	/** Ends the API keys with the harness's custom base URL, as the local panel
 	 * does; initiallyOpen opens it at once (its Edit button). */
 	endpoint?: { initiallyOpen?: boolean };
@@ -108,7 +109,7 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 	const queryClient = useQueryClient();
 	const titleId = useId();
 	const panelRef = useRef<HTMLElement>(null);
-	const methods = loginMethodsFor(agent, account?.id === "new" ? undefined : account?.credentialType);
+	const methods = loginMethodsFor(agent, keyOnly ? "api_key" : account?.id === "new" ? undefined : account?.credentialType);
 	const { org } = useCloudOrg(Boolean(endpoint));
 	// The custom base URL row is open, so no key form is.
 	const [endpointOpen, setEndpointOpen] = useState(Boolean(endpoint?.initiallyOpen));
@@ -283,6 +284,7 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 			</p>
 			<p className={cn(hintClass, "pl-5.5")}>{browserHint}</p>
 		</div> : <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+			{keyOnly ? <p className={hintClass}>{t("cloudCredential.planUnavailable")}</p> : null}
 			{agent === "agy" && agyLoginAvailable === false ? <p className={hintClass}>{t("cloudCredential.googleLoginUnavailable")}</p> : null}
 			{/* Antigravity offers its sign-in only once this build says it has one. */}
 			{agent === "agy" && agyLoginAvailable === null ? <p role="status" className={cn(hintClass, "flex items-center gap-2")}>

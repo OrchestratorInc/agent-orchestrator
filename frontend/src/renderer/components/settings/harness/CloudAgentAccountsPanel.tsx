@@ -1,3 +1,4 @@
+import { claudeKeyOnly, type ClaudePlanLogin } from "../../../../../../packages/shared/cloud/agents";
 import { Plus, RefreshCw, Trash2 } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,8 +23,9 @@ import { HarnessDetailGroup } from "./harness-ui";
 /** One harness's Cloud accounts, as the local Account tab lists a CLI's: each
  * login or key, the default one new tasks run on, signing one in again, and
  * adding or removing one. A session moves between them in its Summary. */
-export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = false, endpoint = false, onLoginPendingChange }: {
+export function CloudAgentAccountsPanel({ agent, claudePlanLogin, addFirst = false, withdrawn = false, endpoint = false, onLoginPendingChange }: {
 	agent: CloudHarness;
+	claudePlanLogin?: ClaudePlanLogin;
 	addFirst?: boolean;
 	/** Cloud stopped offering the agent: its accounts can be removed, not signed in or added. */
 	withdrawn?: boolean;
@@ -37,7 +39,6 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = f
 	const actions = useCloudAgentAccountActions();
 	// "new" adds an account; an account id signs that account in again.
 	const [openLogin, setLogin] = useState<string | null>(null);
-	const login = withdrawn ? null : openLogin;
 	// Adding opens on the custom base URL when its row's Edit asked for it.
 	const [editEndpoint, setEditEndpoint] = useState(false);
 	const { org } = useCloudOrg(endpoint);
@@ -46,6 +47,9 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = f
 	const [removing, setRemoving] = useState<CloudCpAgentAccount | null>(null);
 	const [editing, setEditing] = useState<CloudCpAgentAccount | null>(null);
 	const rows = (accounts.data ?? []).filter((account) => account.agent === agent);
+	const savedType = rows.find((row) => row.id === openLogin)?.credentialType;
+	const keyOnly = claudeKeyOnly(agent, claudePlanLogin, savedType);
+	const login = withdrawn ? null : keyOnly && savedType === "oauth_token" ? "new" : openLogin;
 	const letters = accountLetters(rows.map((account) => ({ ...account, provider: account.agent })));
 	const takenBy = (self: CloudCpAgentAccount) => takenAccountColors(
 		rows.map((account) => ({ ...account, provider: account.agent, color: accountColor(account) })),
@@ -78,7 +82,7 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = f
 		}
 	};
 	const loginPanel = (id: string) => login === id
-		? <CloudHarnessLoginPanel agent={agent} account={{ id, credentialType: rows.find((row) => row.id === id)?.credentialType }}
+		? <CloudHarnessLoginPanel key={keyOnly ? "api_key" : agent} keyOnly={keyOnly} agent={agent} account={{ id, credentialType: id === "new" ? undefined : savedType }}
 			// Only a new sign-in offers it: signing an account in again keeps to that account.
 			endpoint={endpoint && id === "new" ? { initiallyOpen: editEndpoint } : undefined}
 			onClose={() => setLogin(null)} onPendingChange={onLoginPendingChange} />
@@ -107,7 +111,8 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = f
 					busy={busy !== null || login !== null}
 					letters={rows.length > 1 ? letters.get(account.id) : undefined}
 					onMakeDefault={() => void run(`default:${account.id}`, () => actions.makeDefault(account.id))}
-					onSignInAgain={withdrawn ? undefined : () => { setError(""); setLogin(account.id); }}
+					needsKey={agent === "claude-code" && claudePlanLogin === "off" && account.credentialType === "oauth_token"}
+					onSignInAgain={withdrawn ? undefined : () => { setError(""); setEditEndpoint(false); setLogin(account.id); }}
 					onEdit={() => { setError(""); setEditing(account); }}
 					onRemove={() => { setError(""); setRemoving(account); }}
 				/>
@@ -141,7 +146,7 @@ const meterWindows = (reading: CloudCpAgentAccountLimits, now: Date) => reading.
 
 const accountColor = (account: CloudCpAgentAccount): AccountColor | undefined => account.color || undefined;
 
-function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, onSignInAgain, onEdit, onRemove }: {
+function CloudAccountRow({ account, reading, now, busy, letters, needsKey, onMakeDefault, onSignInAgain, onEdit, onRemove }: {
 	account: CloudCpAgentAccount;
 	reading?: CloudCpAgentAccountLimits;
 	now: Date;
@@ -149,6 +154,7 @@ function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, 
 	/** The badge's letters, when the harness has 2 or more accounts. */
 	letters?: string;
 	onMakeDefault: () => void;
+	needsKey: boolean;
 	onSignInAgain?: () => void;
 	onEdit: () => void;
 	onRemove: () => void;
@@ -173,7 +179,7 @@ function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, 
 			</div>
 			<div className="flex shrink-0 items-center gap-2">
 				{/* A signed-out login, or a subscription login that can be redone in the browser; a working key has nothing to sign in again. */}
-				{onSignInAgain && (invalid || isCloudSubscriptionAccount(account)) ? <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignInAgain}>{t("settings.agentAccounts.signInAgain")}</Button> : null}
+				{onSignInAgain && (invalid || isCloudSubscriptionAccount(account)) ? <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignInAgain}>{needsKey ? t("cloudCredential.addKey") : t("settings.agentAccounts.signInAgain")}</Button> : null}
 				{account.isDefault
 					? <span className="text-xs text-muted-foreground">{t("settings.agentAccounts.default")}</span>
 					: invalid ? null : <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onMakeDefault}>{t("settings.agentAccounts.makeDefault")}</Button>}

@@ -218,6 +218,13 @@ describe("cloud client", () => {
 		expect(planResetCopy("2026-01-01T00:00:00Z", Date.parse("2026-02-01T00:00:00Z"))).toBe("It should reset any moment now.");
 	});
 
+	it("directs a refused Claude chat message to API key setup", async () => {
+		const { client } = harness(() => ok({ code: "CLAUDE_PLAN_LOGIN_UNSUPPORTED", message: "refused" }, 403));
+		await expect(client.sendMessage("o", "s", { text: "hello" })).rejects.toMatchObject({
+			code: "CLAUDE_PLAN_LOGIN_UNSUPPORTED", message: expect.stringContaining("Anthropic API key"),
+		});
+	});
+
 	it("says a used free hour without Cloud's ask to start a trial, which the phone may not make", async () => {
 		const { client } = harness(() => ok({ error: "Payment Required", code: "FREE_CLOUD_USED", message: "Your free hour in Orchestrator Cloud is used. Start a 7-day trial to keep going.", requestId: "r" }, 402));
 		const error = await client.resumeSession("o", "s").catch((cause: unknown) => cause);

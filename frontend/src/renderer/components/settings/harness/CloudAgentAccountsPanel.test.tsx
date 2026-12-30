@@ -40,6 +40,23 @@ function renderPanel(addFirst = false) {
 const row = (id: string) => document.querySelector(`[data-agent-account="${id}"]`) as HTMLElement;
 
 describe("CloudAgentAccountsPanel", () => {
+	it.each(["existing_only", "off"] as const)("distinguishes adding a Claude account from renewing one under %s", async (policy) => {
+		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [account({ agent: "claude-code", credentialType: "oauth_token", validationState: "invalid" })] });
+		render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
+			<CloudAgentAccountsPanel agent="claude-code" claudePlanLogin={policy} />
+		</TooltipProvider></QueryClientProvider>);
+		const action = policy === "off" ? "Add API key" : "Sign in again";
+		await userEvent.click(await screen.findByRole("button", { name: action }));
+		if (policy === "existing_only") {
+			expect(screen.getByText("Log in with Anthropic")).toBeInTheDocument();
+			await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+			await userEvent.click(screen.getByRole("button", { name: "Add account" }));
+		}
+		expect(screen.getByLabelText("API key")).toBeInTheDocument();
+		expect(screen.queryByText("Log in with Anthropic")).toBeNull();
+		expect(screen.queryByText("Setup token")).toBeNull();
+	});
+
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
 		for (const mock of Object.values(cloud)) mock.mockReset();

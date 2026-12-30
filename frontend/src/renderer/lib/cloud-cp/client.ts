@@ -7,6 +7,7 @@
 // `CloudCpError` carrying the status and the control plane's envelope fields.
 // No retries in v0: callers own retry policy.
 
+import { appI18n } from "../../i18n";
 import { CloudCpAuthError, CloudCpError, statusOnlyCloudCpMessage } from "./errors";
 import { CLOUD_AGENT_PROVIDERS } from "../cloud-agents";
 import type {
@@ -1136,6 +1137,7 @@ export async function errorFromResponse(response: Response): Promise<CloudCpErro
 	} catch {
 		// Non-JSON or empty body: keep the status-derived message.
 	}
+	if (code === "CLAUDE_PLAN_LOGIN_UNSUPPORTED") message = appI18n.t("cloudError.claudeApiKey");
 	const options = { status: response.status, code, requestId, details, retryAfterMs: retryAfterMs(response.headers.get("retry-after")) };
 	return response.status === 401 ? new CloudCpAuthError(message, options) : new CloudCpError(message, options);
 }

@@ -212,6 +212,7 @@ async function errorFromResponse(response: Response): Promise<CloudError> {
 	// Cloud's words for a used free hour ask to start a trial, which the phone
 	// may not do (see plan.ts): it says the same thing without the ask.
 	if (code === FREE_HOUR_USED_CODE) message = FREE_HOUR_USED_MESSAGE;
+	if (code === "CLAUDE_PLAN_LOGIN_UNSUPPORTED") message = "Add an Anthropic API key for Claude Code in Settings → Orchestrator Cloud → Coding agents.";
 	if (response.status === 401) return new CloudAuthError(message, { status: 401, code, requestId });
 	return new CloudError(message, { status: response.status, code, requestId, details, resetsAt, retryAfterMs: retryAfterMs(response.headers.get("retry-after")) });
 }

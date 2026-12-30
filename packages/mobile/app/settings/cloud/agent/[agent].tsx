@@ -1,3 +1,4 @@
+import { claudeKeyOnly } from "../../../../../shared/cloud/agents";
 import { LoadingState } from "../../../../lib/LoadingState";
 import * as Clipboard from "expo-clipboard";
 import * as Crypto from "expo-crypto";
@@ -122,14 +123,21 @@ function describeState(state: AgentConnectionState | null): { value: string; ton
  * code-based sign-in (Claude's paste-back code, ChatGPT's device code).
  */
 export default function CloudAgentScreen() {
+	const { agent: raw } = useLocalSearchParams<{ agent: string }>();
+	const agent = String(raw ?? "");
+	const { me, savedConnections } = useCloud();
+	const saved = agentConnection(savedConnections, agent)?.config?.credentialType;
+	const keyOnly = claudeKeyOnly(agent, me?.claudePlanLogin, saved);
+	return <CloudAgentForm key={keyOnly ? "api_key" : "all"} agent={agent} keyOnly={keyOnly} />;
+}
+
+function CloudAgentForm({ agent, keyOnly }: { agent: string; keyOnly: boolean }) {
 	const t = useTheme();
 	const router = useRouter();
 	const navigation = useNavigation();
 	const glassInset = useGlassBarInset();
 	const toast = useToast();
-	const { agent: raw } = useLocalSearchParams<{ agent: string }>();
-	const agent = String(raw ?? "");
-	const { status, error: cloudError, client, account, chatHarnesses, savedConnections, connectionsLoaded, refresh, refreshConnections } = useCloud();
+	const { status, me, error: cloudError, client, account, chatHarnesses, savedConnections, connectionsLoaded, connectionsError, refresh, refreshConnections } = useCloud();
 	// Cloud stopped offering the agent: its saved login can only be removed.
 	const withdrawn = !cloudAgentOffered(agent, chatHarnesses);
 	const [startedFlow, setFlow] = useState<Flow>(CHOOSE);
@@ -217,16 +225,17 @@ export default function CloudAgentScreen() {
 	);
 
 	if (status === "signed-out") return page(<CloudSignIn />);
-	if (status === "loading" || status === "connecting") {
+	const waiting = agent === "claude-code" && status === "ready" && (!me || !connectionsLoaded);
+	if (status === "loading" || status === "connecting" || (waiting && !connectionsError)) {
 		return page(<View style={[styles.fill, styles.center]}><LoadingState label="Loading Orchestrator Cloud" /></View>);
 	}
-	if (status === "error") {
+	if (status === "error" || waiting) {
 		return page(
 			<View style={[styles.fill, styles.center, { paddingTop: glassInset }]}>
 				<EmptyState
 					icon="error"
 					title="Can't reach Orchestrator Cloud"
-					message={cloudError ?? "Try again in a moment."}
+					message={(waiting ? connectionsError : cloudError) ?? "Try again in a moment."}
 					action={<Button title="Retry" icon="refresh" loading={retrying} onPress={() => { setRetrying(true); void refresh().finally(() => setRetrying(false)); }} />}
 				/>
 			</View>,
@@ -240,8 +249,10 @@ export default function CloudAgentScreen() {
 	if (withdrawn && state === "none") {
 		return page(<View style={[styles.fill, styles.center, { paddingTop: glassInset }]}><EmptyState icon="error" title={`Orchestrator Cloud doesn't run ${label}`} /></View>);
 	}
-	const how = credentialTypeLabel(agentConnection(savedConnections, agent));
-	const methods = withdrawn ? [] : cloudCredentialMethods(agent);
+	const connection = agentConnection(savedConnections, agent);
+	const how = credentialTypeLabel(connection);
+	const needsKey = keyOnly && connection?.config?.credentialType === "oauth_token";
+	const methods = withdrawn ? [] : cloudCredentialMethods(agent).filter((method) => !keyOnly || method.credentialType === "api_key");
 	const signInPage = SIGN_IN_PAGE[agent] ?? { account: label, site: label };
 	const provider = signInPage.account;
 
@@ -628,8 +639,8 @@ export default function CloudAgentScreen() {
 		const connected = state !== null && state !== "none";
 		form = (
 			<SettingsForm testID="cloud-agent-form">
-				<SettingsSection footer={error ?? described.note}>
-					<SettingsValueRow icon="status" label="Status" value={described.value} tone={described.tone} testID="cloud-agent-status" />
+				<SettingsSection footer={error ?? (keyOnly ? "You can’t connect a Claude plan in Cloud right now. Use an Anthropic API key." : described.note)}>
+					<SettingsValueRow icon="status" label="Status" value={needsKey ? "Add API key" : described.value} tone={described.tone} testID="cloud-agent-status" />
 					{connected && how ? <SettingsValueRow icon="credential" label="Credential" value={how} testID="cloud-agent-credential" /> : null}
 				</SettingsSection>
 				{/* One section per way to connect, each explained under its row. */}

@@ -6,6 +6,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const fixtures = vi.hoisted(() => ({
 	platform: { OS: "android", Version: 36 },
 	agent: "codex",
+	me: {} as Record<string, unknown> | null,
 	connections: [] as unknown[],
 	chatHarnesses: ["claude-code", "codex", "cursor", "agy"],
 	client: { exchangeAgyGoogleSignIn: vi.fn(), putProviderConnection: vi.fn(), deleteProviderConnection: vi.fn() },
@@ -39,6 +40,7 @@ vi.mock("react-native", () => ({
 	Platform: fixtures.platform,
 	StyleSheet: { create: (styles: object) => styles },
 	View: "View",
+	Text: "Text",
 }));
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardAvoidingView: "KeyboardAvoidingView" }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
@@ -53,6 +55,7 @@ vi.mock("./SettingsForm", () => ({
 vi.mock("./cloud/CloudProvider", () => ({
 	useCloud: () => ({
 		status: "ready",
+		me: fixtures.me,
 		error: null,
 		client: fixtures.client,
 		account: { id: "account-1" },
@@ -133,7 +136,30 @@ describe("Cloud coding agent: browser sign-in", () => {
 		fixtures.prepare.mockImplementation(async () => browserSession());
 		fixtures.cancelled.mockReset();
 	});
-	afterEach(() => { act(() => tree?.unmount()); });
+	afterEach(() => {
+		act(() => tree?.unmount());
+		fixtures.me = {};
+		fixtures.agent = "codex";
+		fixtures.connections = [];
+	});
+
+	it("waits for Cloud and offers plan sign-in only for an eligible Claude connection", async () => {
+		fixtures.agent = "claude-code";
+		fixtures.me = null;
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		const methods = () => tree.root.findAll((node) => typeof node.type === "string" && node.props.testID?.startsWith("cloud-agent-method-")).map((node) => node.props.label);
+		expect(methods()).toEqual([]);
+		const refresh = async (me: Record<string, unknown>) => {
+			fixtures.me = me;
+			await act(async () => tree.update(<CloudAgentScreen />));
+			return methods();
+		};
+		expect(await refresh({})).toContain("Sign in with Claude");
+		expect(await refresh({ claudePlanLogin: "existing_only" })).toEqual(["Anthropic API key"]);
+		fixtures.connections = [{ provider: "claude-code", label: "default", validationState: "invalid", config: { credentialType: "oauth_token" } }];
+		expect(await refresh({ claudePlanLogin: "existing_only" })).toContain("Sign in with Claude");
+		expect(await refresh({ claudePlanLogin: "off" })).toEqual(["Anthropic API key"]);
+	});
 
 	it("offers every way to connect again after a cancelled sign-in", async () => {
 		await act(async () => { tree = create(<CloudAgentScreen />); });
