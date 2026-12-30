@@ -5333,6 +5333,7 @@
 	"sideChat.closeNamed": "Close {{name}}",
 	"sideChat.addToChat": "Add to chat",
 	"chat.workedFor": "工作用时",
+	"chat.endedWithoutReply": "已结束，未回复",
 	"chat.rollBackToHere": "回滚到此处",
 	"chat.taskNamed": "新任务已命名为 <task>{{title}}</task>",
 	"chat.sender.externalBot": "外部机器人",

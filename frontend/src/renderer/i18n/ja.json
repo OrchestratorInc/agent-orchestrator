@@ -5351,6 +5351,7 @@
 	"sideChat.closeNamed": "Close {{name}}",
 	"sideChat.addToChat": "Add to chat",
 	"chat.workedFor": "作業時間",
+	"chat.endedWithoutReply": "返信なしで終了しました",
 	"chat.rollBackToHere": "ここまで巻き戻す",
 	"chat.taskNamed": "新しいタスク名: <task>{{title}}</task>",
 	"chat.sender.externalBot": "外部ボット",

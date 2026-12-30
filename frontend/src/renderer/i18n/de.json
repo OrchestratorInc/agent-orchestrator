@@ -5351,6 +5351,7 @@
 	"sideChat.closeNamed": "Close {{name}}",
 	"sideChat.addToChat": "Add to chat",
 	"chat.workedFor": "Arbeitszeit",
+	"chat.endedWithoutReply": "Ohne Antwort beendet",
 	"chat.rollBackToHere": "Bis hierher zurücksetzen",
 	"chat.taskNamed": "Neue Aufgabe benannt: <task>{{title}}</task>",
 	"chat.sender.externalBot": "Externer Bot",

@@ -69,7 +69,7 @@ export function TurnEndAnnouncement({ quiet, turns, viewportRef }: {
 				const stopped = row?.querySelector<HTMLElement>("[data-turn-outcome]") ?? row?.querySelector<HTMLElement>("[data-compaction-failed], [data-login-status]");
 				const text = turn.outcome.state !== "completed"
 					? stopped ? outcomeText(stopped) : quiet ? undefined : turnOutcomeLabel(turn.outcome)
-					: shown && reply.kind === "message" ? spokenText(reply.text) : undefined;
+					: shown && reply.kind === "message" ? spokenText(reply.text) : row?.querySelector("[data-turn-without-reply]")?.textContent;
 				if (text?.trim()) texts.add(text.trim());
 			}
 		}

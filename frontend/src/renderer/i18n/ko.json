@@ -5351,6 +5351,7 @@
 	"sideChat.closeNamed": "Close {{name}}",
 	"sideChat.addToChat": "Add to chat",
 	"chat.workedFor": "작업 시간",
+	"chat.endedWithoutReply": "답변 없이 종료됨",
 	"chat.rollBackToHere": "여기까지 되돌리기",
 	"chat.taskNamed": "새 작업 이름: <task>{{title}}</task>",
 	"chat.sender.externalBot": "외부 봇",

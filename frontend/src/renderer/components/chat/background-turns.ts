@@ -1,7 +1,7 @@
 import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, orchestratorMessageText, orchestratorModeMarker, orchestratorTellText, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot, type ConversationTurn } from "../../types/conversation";
 import { digestLines, isEmptyTell, isPlaceholderText, openQuestionAt, opensWithHiddenTag } from "../../../../../packages/shared/chat/wake-tags";
 import { botEras, withoutTag } from "../../lib/bot-chat";
-import { automationOf } from "./AutomationMessage";
+import { automationOf, steeredAutomationOf } from "./AutomationMessage";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 import { isRelayedMention } from "./relayedMention";
 import { finalReply, isTaskTitleUpdate, isWorkerLead, needsYouNow, relayedVia, renamedTitle, workerUpdatesOf, type WorkerUpdate, type WorkerUpdateIndex } from "./WorkerUpdates";
@@ -152,6 +152,30 @@ export function isDaemonLead(lead: ConversationItem | undefined): boolean {
 	// event it reports (CI passing): it shows as it is, as the event does.
 	if (lead.origin === "automation" && lead.senderLabel === CLOUD_PULL_REQUEST_SENDER) return false;
 	return isWorkerLead(lead) || (lead.origin === "automation" && !lead.authoredByUser && !lead.continuation && automationOf(lead) === null);
+}
+
+/** What AO reports about a pull request, sent between turns or steered into one. */
+function isPullRequestReport(item: ConversationItem): boolean {
+	if (item.kind === "message" && item.role === "user" && item.origin === "automation" && !item.senderSessionId && item.senderLabel === CLOUD_PULL_REQUEST_SENDER) return true;
+	const automation = item.kind === "message" ? automationOf(item) : steeredAutomationOf(item);
+	return automation !== null && (automation.kind === "reviewDone" || "pr" in automation);
+}
+
+export type UnansweredReport = "ended" | "unloaded";
+
+/**
+ * A completed turn whose whole loaded record is what AO reported about a pull request.
+ * `unloaded`: its reply can be in history not loaded between the rows Find opened and the newest ones.
+ */
+export function unansweredReport(turn: ConversationTurn, items: readonly ConversationItem[], loaded: readonly ConversationItem[], gapBeforeSequence?: number): UnansweredReport | undefined {
+	const reportOnly = turn.state === "completed" && !turn.notRun && !turn.errorMessage &&
+		!turn.diff?.files.length && !turn.artifacts?.length && !turn.plan?.steps.length &&
+		items.some(isPullRequestReport) &&
+		items.every((item) => isPullRequestReport(item) || (item.kind === "message" && item.role === "assistant" && item.text.trim() === ""));
+	if (!reportOnly) return undefined;
+	if (gapBeforeSequence === undefined || items.at(-1)!.sequence >= gapBeforeSequence) return "ended";
+	const endedAt = Date.parse(turn.completedAt ?? "");
+	return loaded.some((item) => item.sequence < gapBeforeSequence && Date.parse(item.createdAt) > endedAt) ? "ended" : "unloaded";
 }
 
 const SUBAGENT_NOTE = "The user doesn't see this message or your subagents.";

@@ -73,3 +73,9 @@ export function TurnWorkSummary({
 		</Accordion>
 	);
 }
+
+/** Heads a turn that ended with nothing but the feedback that opened it: how long it ran would read as work done. */
+export function TurnWithoutReply() {
+	const { t } = useTranslation();
+	return <div className="flex h-7 select-none items-center text-sm text-muted-foreground">{t("chat.endedWithoutReply")}</div>;
+}

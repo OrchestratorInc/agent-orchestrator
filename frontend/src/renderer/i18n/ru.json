@@ -5470,6 +5470,7 @@
 	"settings.harness.models.configuredProviderHint": "«Настроен» означает, что при последнем обновлении каталога найдены учётные данные. Доступ не проверен; другие провайдеры тоже могут быть доступны.",
 	"settings.harness.models.context": "Контекст (токены)",
 	"chat.workedFor": "Время работы",
+	"chat.endedWithoutReply": "Завершено без ответа",
 	"chat.rollBackToHere": "Откатить до этого места",
 	"chat.taskNamed": "Новая задача с названием <task>{{title}}</task>",
 	"chat.sender.externalBot": "Внешний бот",

@@ -17,7 +17,7 @@ import "./chat-find.css";
 import { ForkableTurnContext, ForkTextCopyNotice, LatestForkTurnContext } from "../SessionForkControls";
 import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
 import { TurnEndAnnouncement } from "./TurnEndAnnouncement";
-import { TurnWorkSummary } from "./TurnWorkSummary";
+import { TurnWithoutReply, TurnWorkSummary } from "./TurnWorkSummary";
 import { HistoryAnchorSnapshot } from "./HistoryAnchorSnapshot";
 import { TurnSettleSnapshot } from "./TurnSettleSnapshot";
 import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
@@ -272,7 +272,7 @@ import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motio
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredAutomation, steeredAutomationOf, SteeredBrowserFeedback, steeredBrowserFeedback, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
 import { indexSplitReplies } from "../../../../../packages/shared/chat/split-replies";
-import { accountFailure, daemonTurnIds, drawnText, isHumanSteer, joiningAnswer, replacedBotNotices, saidAfter, shownWakeItems, turnFacts, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
+import { accountFailure, daemonTurnIds, drawnText, isHumanSteer, joiningAnswer, replacedBotNotices, saidAfter, shownWakeItems, turnFacts, turnOwnPlan, turnStanding, turnUpdates, unansweredReport, userAwaits, type UnansweredReport } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { ChatLinkProvider, ChatSubagentLinks, ComposerLinkProvider } from "./ChatMarkdown";
 import { admitArrivals, ChatEntrance, createChatEntranceGate, isChatQuiet } from "./chat-entrance";
@@ -5956,7 +5956,7 @@ export function Timeline({
 		const reports = workerUpdateIndex?.latest;
 		const items = withLaunchHarness(reports ? withSpawnedSessions(carried, reports, subagentSessions) : carried, find.gapBeforeSequence);
 		const pendingTurns = new Set(snapshot.turns.filter((turn) => turn.agentPending).map((turn) => turn.id));
-		const visible = withResponseSwitches(withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped, movedReports: batchedReports.moved, undrawnTurns: new Set([...hiddenTurns, ...(daemonTurns ?? wakeTurnIds ?? [])]) })
+		const visible = withResponseSwitches(withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped, movedReports: batchedReports.moved, undrawnTurns: new Set([...hiddenTurns, ...(daemonTurns ?? wakeTurnIds ?? [])]), gapBeforeSequence: find.gapBeforeSequence })
 			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId))), snapshot);
 		// The user's own queued prompts sit in the dock, so feedback queued around one still merges.
 		// After the live labels are set, since a label takes the live row a compaction would show on.
@@ -7135,7 +7135,7 @@ export function Timeline({
 			const kept = anchor.isConnected && !anchor.hasAttribute("data-turn-live-row");
 			const target = kept
 				? anchor
-				: Array.from(turn.children).find((child) => child.hasAttribute("data-turn-worked"))
+				: Array.from(turn.children).find((child) => child.matches("[data-turn-worked], [data-turn-without-reply]"))
 					?? rows.slice(index + 1).find((row) => row.isConnected);
 			if (target) {
 				held = target;
@@ -8931,7 +8931,8 @@ const TurnGroup = memo(function TurnGroup({
 	const workingAboveReply = group.responseSwitch && !bubbleReplies && !liveRowOnly;
 	if (workingAboveReply && workingRow) body.push(<div key="response-working">{workingRow}</div>);
 	const outcome = group.outcome;
-	// "Worked for" heads every settled turn with how long it ran. With work to fold it
+	// "Worked for" heads a settled turn with how long it ran, unless all it holds is
+	// pull request feedback the agent ended without a reply to. With work to fold it
 	// is the fold, opening onto the steps; a turn that went straight to its answer has
 	// nothing to open, so it is the same words without the chevron. No blank row is
 	// reserved for it while the turn runs: as the turn settles it fades in and
@@ -8982,10 +8983,11 @@ const TurnGroup = memo(function TurnGroup({
 	const hasFoldedWork = foldedRuns.length > 0;
 	const foldedWork = (): ReactNode[] => renderWorkerRuns(foldedRuns);
 	const emptyEarlierSegment = Boolean(group.earlierSegment && !hasFoldedWork && noticeRuns.length === 0 && !finalRun);
+	const withoutReply = outcome?.unansweredReport === "ended";
 	const showsWorked = Boolean(
 		// A message refused for its login did no work, so it gets no "Worked for".
 		// A bubbles chat never has one: it shows what the bot says, never its steps.
-		outcome && !emptyEarlierSegment && !onlyRead && !loginNoteMessageId && !bubbleReplies && (hasFoldedWork || workedDurationMs !== undefined),
+		outcome && outcome.unansweredReport !== "unloaded" && !emptyEarlierSegment && !onlyRead && !loginNoteMessageId && !bubbleReplies && (withoutReply || hasFoldedWork || workedDurationMs !== undefined),
 	);
 	body.push(
 		<AnimatePresence key="turn-worked" initial={false}>
@@ -8997,15 +8999,17 @@ const TurnGroup = memo(function TurnGroup({
 					initial={pageHidden() || group.splitBySteer ? false : { opacity: 0 }}
 					animate={{ opacity: 1 }}
 					transition={{ duration: reducedMotion || group.splitBySteer ? 0 : MOTION_S.slow, ease: EASE_OUT }}
-					data-turn-worked=""
+					{...(withoutReply ? { "data-turn-without-reply": "" } : { "data-turn-worked": "" })}
 				>
-					<TurnWorkSummary
-						durationMs={workedDurationMs}
-						open={Boolean(activityDisclosureOverrides[disclosureKey])}
-						onOpenChange={(open) => onActivityDisclosureChange(disclosureKey, open)}
-					>
-						{hasFoldedWork ? foldedWork() : undefined}
-					</TurnWorkSummary>
+					{withoutReply ? <TurnWithoutReply /> : (
+						<TurnWorkSummary
+							durationMs={workedDurationMs}
+							open={Boolean(activityDisclosureOverrides[disclosureKey])}
+							onOpenChange={(open) => onActivityDisclosureChange(disclosureKey, open)}
+						>
+							{hasFoldedWork ? foldedWork() : undefined}
+						</TurnWorkSummary>
+					)}
 				</motion.div>
 			) : null}
 		</AnimatePresence>,
@@ -9975,6 +9979,7 @@ type TimelineGroup = {
 		/** An interrupted Cloud turn a person stopped, when known (ConversationTurn.stoppedBy). */
 		stoppedBy?: ConversationTurn["stoppedBy"];
 		durationMs?: number;
+		unansweredReport?: UnansweredReport;
 		error?: string;
 		usageLimit?: ConversationUsageLimit;
 		failureCode?: ConversationTurn["failureCode"];
@@ -10610,7 +10615,7 @@ const sentEcho = (item: ConversationItem) =>
  * daemon refuses to roll back a turn it still holds open; the stopped banner's
  * Resume and Open shell are the way on.
  */
-function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false, movedReports, undrawnTurns }: { controllerStopped?: boolean; movedReports?: ReadonlySet<string>; undrawnTurns?: ReadonlySet<string> } = {}): TimelineGroup[] {
+function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false, movedReports, undrawnTurns, gapBeforeSequence }: { controllerStopped?: boolean; movedReports?: ReadonlySet<string>; undrawnTurns?: ReadonlySet<string>; gapBeforeSequence?: number } = {}): TimelineGroup[] {
 	const byTurn = new Map(snapshot.turns.map((turn) => [turn.id, turn]));
 	const groups: TimelineGroup[] = [];
 	const groupForTurn = new Map<string, TimelineGroup>();
@@ -10773,6 +10778,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 			// A turn that never started did no work to time: one refused, or a
 			// queued one a Stop or a switch ended before it was sent.
 			durationMs: turn.notRun || stoppedBeforeStart ? undefined : settledTurnDuration(turn),
+			unansweredReport: unansweredReport(turn, group.items, snapshot.items, gapBeforeSequence),
 			error: turn.errorMessage || (turn.state === "failed"
 				? [...group.items].reverse().find(
 					(item): item is ConversationActivity => item.kind === "activity" && item.activityKind === "error",

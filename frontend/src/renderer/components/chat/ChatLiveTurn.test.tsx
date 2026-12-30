@@ -1,9 +1,11 @@
-import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { chatFixture } from "../../lib/chat-fixture";
-import type { ConversationItem, ConversationSnapshot, TurnState } from "../../types/conversation";
+import type { ConversationItem, ConversationSnapshot, ConversationTurn, TurnState } from "../../types/conversation";
+import { cloudConversationSnapshot } from "../../../../../packages/shared/cloud/conversation";
+import type { CloudClientEvent } from "../../../../../packages/shared/cloud/conversation-types";
 import { renderChat as render } from "../../test/render-chat";
 
 // A live turn's work sits in the conversation itself, not in a scroll box of its
@@ -204,5 +206,100 @@ describe("settling under a reader who scrolled up", () => {
 
 		// "Worked for" opens where the first step was, 500px down the view.
 		expect(log.scrollTop).toBe(700);
+	});
+});
+
+describe("pull request feedback the agent ended without a reply", () => {
+	const session = { id: "s1", orgId: "o", harness: "codex", runtimeConnected: true };
+	const begun = Date.parse("2026-12-30T10:00:00Z");
+	const feedbackTurn = (n: number): CloudClientEvent[] => {
+		const event = (offset: number, seconds: number, type: string, payload: Record<string, unknown>): CloudClientEvent => ({
+			sessionId: "s1", sequence: (n - 1) * 3 + offset, type, payload: { turnId: `t${n}`, ...payload },
+			createdAt: new Date(begun + n * 60_000 + seconds * 1000).toISOString(),
+		});
+		return [
+			event(1, 0, "chat.user_message", {
+				origin: "automation", senderLabel: "GitHub", text: `Synthetic review comment ${n}`,
+				automation: {
+					kind: "review_comment",
+					pullRequest: { number: 42, repository: "example/demo", url: "https://github.com/example/demo/pull/42" },
+					comment: { author: "sample-reviewer", path: "src/sample.ts", line: n, body: `Synthetic finding ${n}` },
+				},
+			}),
+			event(2, 0, "chat.turn_started", { attempt: 1 }),
+			event(3, 6, "chat.turn_completed", {}),
+		];
+	};
+	const events = [1, 2, 3, 4, 5, 6].flatMap(feedbackTurn);
+	const project = (loaded: readonly CloudClientEvent[]): ConversationSnapshot => {
+		const projected = cloudConversationSnapshot(session, loaded);
+		return { ...chatFixture, ...projected, controller: { state: projected.turns.some((entry) => entry.state === "running") ? "busy" : "ready" } } as ConversationSnapshot;
+	};
+	const drawn = () => ({
+		feedback: document.querySelectorAll("[data-chat-focus-id]").length,
+		withoutReply: [...document.querySelectorAll("[data-turn-without-reply]")].map((row) => row.textContent),
+		worked: document.querySelectorAll("[data-turn-worked]").length,
+		controls: document.querySelectorAll("[data-turn-without-reply] button").length,
+		live: document.querySelectorAll("[data-turn-live-row]").length,
+	});
+	const six = { feedback: 6, withoutReply: Array(6).fill("Ended without a reply"), worked: 0, controls: 0, live: 0 };
+
+	it("says so the same way as events stream in, after a reconnect and from history", async () => {
+		const { rerender, unmount } = render(<ChatWorkspace snapshot={project(events.slice(0, 2))} />);
+		expect(drawn()).toEqual({ feedback: 1, withoutReply: [], worked: 0, controls: 0, live: 1 });
+		for (let count = 3; count <= events.length; count += 1) {
+			rerender(<ChatWorkspace snapshot={project(events.slice(0, count))} />);
+			expect(drawn().worked).toBe(0);
+			expect(drawn().withoutReply).toHaveLength(Math.floor(count / 3));
+		}
+		await waitFor(() => expect(drawn()).toEqual(six));
+		expect(screen.getAllByRole("status").some((status) => status.textContent === "Ended without a reply")).toBe(true);
+		unmount();
+
+		const dropped = render(<ChatWorkspace snapshot={project(events.slice(0, 5))} />);
+		expect(drawn()).toMatchObject({ feedback: 2, withoutReply: ["Ended without a reply"], live: 1 });
+		dropped.rerender(<ChatWorkspace snapshot={project(events)} />);
+		await waitFor(() => expect(drawn()).toEqual(six));
+		dropped.unmount();
+
+		render(<ChatWorkspace snapshot={project(events)} />);
+		expect(drawn()).toEqual(six);
+	});
+
+	const [feedback] = project(events.slice(0, 3)).items;
+	const turn: ConversationTurn = { id: "t1", state: "completed", requestedAt: at, startedAt: at, completedAt: "2026-10-17T10:00:06Z" };
+	const settled = (items: ConversationItem[], change: Partial<ConversationTurn> = {}): ConversationSnapshot =>
+		({ ...snapshot("completed", items), turns: [{ ...turn, ...change }] });
+	const own = (item: ConversationItem, sequence: number): ConversationItem => ({ ...item, turnId: "t1", sequence });
+	const reply: ConversationItem = { kind: "message", id: "reply", turnId: "t1", sequence: 3, revision: 0, role: "assistant", origin: "provider", text: "Fixed the null check.", streaming: false, createdAt: at };
+
+	it("keeps Worked for over a real reply, real steps and recorded changes", () => {
+		const { rerender } = render(<ChatWorkspace snapshot={settled([feedback!, own(command, 2), reply])} />);
+		expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
+		expect(screen.getByText("Fixed the null check.")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: /Worked for/ }));
+		expect(document.querySelector("[data-turn-worked]")).toHaveTextContent(/ls -la|Listed/);
+
+		rerender(<ChatWorkspace snapshot={settled([feedback!, own(command, 2)])} />);
+		expect(screen.getByRole("button", { name: /Worked for/ })).toBeInTheDocument();
+
+		rerender(<ChatWorkspace snapshot={settled([feedback!, reply])} />);
+		expect(drawn()).toMatchObject({ withoutReply: [], worked: 1 });
+
+		rerender(<ChatWorkspace snapshot={settled([feedback!], { diff: { files: [{ path: "src/sample.ts", status: "modified", additions: 1, deletions: 1 }] } })} />);
+		expect(drawn()).toMatchObject({ withoutReply: [], worked: 1 });
+	});
+
+	it("keeps how a failed or stopped turn ended, and a user's own turn", () => {
+		const { rerender } = render(<ChatWorkspace snapshot={settled([feedback!], { state: "failed", errorMessage: "Synthetic failure" })} />);
+		expect(screen.getByText(/Synthetic failure/)).toBeInTheDocument();
+		expect(drawn().withoutReply).toEqual([]);
+
+		rerender(<ChatWorkspace snapshot={settled([feedback!], { state: "interrupted" })} />);
+		expect(screen.getByText("The agent was interrupted by you")).toBeInTheDocument();
+		expect(drawn().withoutReply).toEqual([]);
+
+		rerender(<ChatWorkspace snapshot={settled([own(user, 1)])} />);
+		expect(drawn()).toMatchObject({ withoutReply: [], worked: 1 });
 	});
 });

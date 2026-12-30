@@ -1,11 +1,24 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity, ConversationMessage, ConversationTurn } from "../../types/conversation";
 import { isPlaceholderText, openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../../../packages/shared/chat/wake-tags";
-import { daemonTurnIds, drawnText, shownWakeItems, turnFacts, userAwaits } from "./background-turns";
+import { daemonTurnIds, drawnText, shownWakeItems, turnFacts, unansweredReport, userAwaits } from "./background-turns";
 
 const lead = (turnId: string, extra: Partial<ConversationMessage> = {}): ConversationMessage => ({
 	kind: "message", id: `${turnId}-lead`, turnId, sequence: 1, revision: 0, role: "user", origin: "automation",
 	streaming: false, createdAt: "2026-12-20T00:00:00Z", text: "Check in on the workers.", ...extra,
+});
+
+describe("unansweredReport", () => {
+	it("claims no missing reply while Find has unloaded history after the turn", () => {
+		const report = lead("pr", { senderLabel: "GitHub", text: "CI passed on example/demo#42" });
+		const turn: ConversationTurn = { id: "pr", state: "completed", requestedAt: report.createdAt, startedAt: report.createdAt, completedAt: "2026-12-20T00:00:06Z" };
+		const newest = lead("later", { sequence: 90, createdAt: "2026-12-20T09:00:00Z" });
+		const next = lead("next", { sequence: 5, createdAt: "2026-12-20T00:01:00Z" });
+		const queued = lead("queued", { sequence: 2, createdAt: "2026-12-20T00:00:03Z" });
+		expect(unansweredReport(turn, [report], [report, newest])).toBe("ended");
+		expect(unansweredReport(turn, [report], [report, queued, newest], 90)).toBe("unloaded");
+		expect(unansweredReport(turn, [report], [report, next, newest], 90)).toBe("ended");
+	});
 });
 
 describe("daemonTurnIds", () => {

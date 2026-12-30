@@ -5503,6 +5503,7 @@
 	"sideChat.closeNamed": "Close {{name}}",
 	"sideChat.addToChat": "Add to chat",
 	"chat.workedFor": "Tempo de trabalho",
+	"chat.endedWithoutReply": "Encerrado sem resposta",
 	"chat.rollBackToHere": "Reverter até aqui",
 	"chat.taskNamed": "Nova tarefa chamada <task>{{title}}</task>",
 	"chat.sender.externalBot": "Bot externo",

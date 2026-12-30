@@ -5242,6 +5242,7 @@
 	"settings.harness.models.configuredProviderHint": "Yapılandırıldı, son katalog yenilemesinde kimlik bilgileri bulunduğu anlamına gelir. Erişim doğrulanmadı. Diğer sağlayıcılar da kullanılabilir olabilir.",
 	"settings.harness.models.context": "Bağlam (token)",
 	"chat.workedFor": "Çalışma süresi",
+	"chat.endedWithoutReply": "Yanıt verilmeden sona erdi",
 	"chat.rollBackToHere": "Buraya geri dön",
 	"chat.taskNamed": "Yeni görevin adı: <task>{{title}}</task>",
 	"chat.sender.externalBot": "Harici bot",
