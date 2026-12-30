@@ -580,7 +580,7 @@ export interface ChatWorkspaceProps {
 	/** The handoff is an account move: the chat stays as it is, with no arrival chrome. */
 	accountMoving?: boolean;
 	accountMoveQueues?: boolean;
-	/** The conversation is still being read on a plain open or navigation; hold the composer without the startup shimmer. */
+	/** The conversation is still being read on a plain open or navigation: no startup shimmer. */
 	loadingQuietly?: boolean;
 	/** The history hasn't been read yet and may hold messages: arrive as in a chat that has some, never greet it as a new one. */
 	historyPending?: boolean;
@@ -2909,7 +2909,6 @@ function ChatWorkspaceContent({
 	const composerDisabled = !queueEdit?.clientMessageId && (
 		orchestratorBlocksComposer ||
 		(openingStarting && !session && !followUpWhileOpening) ||
-		loadingQuietly ||
 		stoppedLocksComposer ||
 		Boolean(movedToLabel) ||
 		(controllerTransitioning && !accountMoveQueues) ||
@@ -3005,7 +3004,7 @@ function ChatWorkspaceContent({
 
 	const controllerInput: ControllerNoticeInput = {
 		controller: snapshot.controller,
-		quietConnect: Boolean(openingStartedAt) && !firstTurnSettled(snapshot),
+		quietConnect: loadingQuietly || (Boolean(openingStartedAt) && !firstTurnSettled(snapshot)),
 		provisionState: orchestratorStarting ? "provisioning" : session?.provisionState,
 		needsResume: session?.needsResume,
 		transitioning: controllerTransitioning || agentResuming,

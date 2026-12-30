@@ -660,6 +660,26 @@ describe("Chat message timestamps", () => {
 });
 
 describe("ChatWorkspace timeline", () => {
+	it("keeps what is typed while the conversation loads, and sends it only once it has", async () => {
+		const onSend = vi.fn();
+		const loaded = chatFixtureLongHistory(2);
+		const loading: ConversationSnapshot = { ...loaded, conversationId: loaded.sessionId, controller: { state: "connecting" }, turns: [], items: [] };
+		const view = render(<ChatWorkspace snapshot={loading} loadingQuietly historyUnread sendBlockedReason="Still loading" onSend={onSend} />);
+		const editor = screen.getByRole("combobox", { name: "Message the agent" });
+		expect(screen.queryByText(/Connecting to the agent/)).not.toBeInTheDocument();
+		await typeInLexicalEditor(editor, "Typed during the load");
+		fireEvent.keyDown(editor, { key: "Enter" });
+		expect(await screen.findByText("Still loading")).toBeVisible();
+
+		view.rerender(<ChatWorkspace snapshot={loaded} onSend={onSend} />);
+		expect(screen.getByRole("combobox", { name: "Message the agent" })).toBe(editor);
+		expect(editor).toHaveTextContent("Typed during the load");
+		expect(onSend).not.toHaveBeenCalled();
+		fireEvent.keyDown(editor, { key: "Enter" });
+		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		expect(onSend.mock.calls[0]![0]).toBe("Typed during the load");
+	});
+
 	it("lands on the sent prompt without gliding after scrolling away", () => {
 		vi.stubEnv("MODE", "production");
 		try {

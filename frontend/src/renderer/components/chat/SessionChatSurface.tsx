@@ -893,7 +893,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// A task started from the new chat page already shows its brief, so its first
 	// read keeps that frame instead of flashing a loading state.
 	const openingSend = localEchos.some((echo) => echo.opening);
-	const optimisticChat = ((session.kind === "orchestrator" || openingSend) && isLoading && !savedSnapshot && !renderShellFallback) || optimisticArrival;
+	const optimisticChat = (isLoading && !savedSnapshot && !renderShellFallback) || optimisticArrival;
 	const continueIntent = useRef<{ turnId: string; clientMessageId: string; sequence: number } | null>(null);
 	const renderSnapshot =
 		(optimisticArrival
@@ -1059,6 +1059,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const conversationShown = Boolean(snapshot) && renderSnapshot === snapshot;
 	const showingSavedPage = Boolean(savedSnapshot) && renderSnapshot === savedSnapshot;
 	const savedCopy = hostUnreachable || showingSavedPage;
+	const loadingQuietly = optimisticChat && !optimisticArrival && session.provisionState !== "provisioning";
 	const appliedReveal = useRef<SessionSearchReveal | undefined>(undefined);
 	useEffect(() => {
 		if (!heldReveal || !conversationShown) return;
@@ -1376,15 +1377,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		return () => window.clearTimeout(timer);
 	}, [reportSetUp, noChat]);
 
-	if (isLoading && !renderShellFallback && !optimisticChat && !savedSnapshot) {
-		return (
-			<Centered>
-				<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-muted-foreground" />
-				<span className="text-xs text-muted-foreground">Loading conversation</span>
-			</Centered>
-		);
-	}
-
 	// These screens mount no connectors menu, so Quick Details must stop waiting for its row.
 	const noConnectorsRow = connectorsContainer ? createPortal(<span hidden />, connectorsContainer) : null;
 
@@ -1427,7 +1419,13 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	return (
 		<>
 		{showingSavedPage ? <span role="status" className="sr-only">Loading conversation</span> : null}
-		<div ref={surfaceRef} className="relative h-full min-h-0" inert={showingSavedPage ? true : undefined}>
+		<div ref={surfaceRef} className="relative h-full min-h-0">
+			{loadingQuietly && session.kind !== "orchestrator" && !openingSend ? (
+				<div role="status" className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2">
+					<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-muted-foreground" />
+					<span className="text-xs text-muted-foreground">Loading conversation</span>
+				</div>
+			) : null}
 			{refreshError && !hostUnreachable && !hostMissedCheck ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{refreshError}</p> : null}
 			<ChatImageSourceProvider sessionId={session.id} artifacts={session.artifactFiles} artifactsLoaded>{sideChatPanel}</ChatImageSourceProvider>
 			{accountSwitch.dialog}
@@ -1453,8 +1451,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				promptSuggestion={promptSuggestion}
 				timelineEnd={hostId ? null : <CloudSuggestionChatCard sessionId={session.id} />}
 				newWorkDisabled={newWorkDisabled || savedCopy}
-				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation" : restoreInFlight ? t("shell.restoringSession") : undefined}
-				sendBlockedReason={hostSilent && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
+				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : restoreInFlight ? t("shell.restoringSession") : undefined}
+				sendBlockedReason={newWorkDisabled ? undefined : hostSilent ? t("remote.sendWhenConnected") : showingSavedPage || loadingQuietly ? "You can send once the conversation loads" : undefined}
 				savedCopy={savedCopy}
 				hostAway={hostMissedCheck !== undefined}
 				importBlock={importBlock}
@@ -1501,7 +1499,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				controllerTransitioning={controllerTransitioning || Boolean(arrival)}
 				accountMoving={accountMoving}
 				accountMoveQueues={accountMoveQueues || Boolean(arrival)}
-				loadingQuietly={optimisticChat && !optimisticArrival && session.provisionState !== "provisioning"}
+				loadingQuietly={loadingQuietly}
 				// A stand-in is on screen until the conversation is read; an existing
 				// session may hold messages, so its composer opens docked. One still
 				// being created has none and opens centered, like the start before it.
