@@ -73,6 +73,7 @@ describe("session links", () => {
 
 	it.each([
 		["ao://sessions/p/s/artifacts/plan.md", { projectId: "p", sessionId: "s", path: "plan.md" }],
+		["ao://sessions/p/s/artifacts/plan.md?host=h_1", { projectId: "p", sessionId: "s", path: "plan.md", hostId: "h_1" }],
 		["ao://sessions/p/s/artifacts/plans/my%20plan.md", { projectId: "p", sessionId: "s", path: "plans/my plan.md" }],
 	])("parses artifact link %s", (url, expected) => {
 		expect(parseArtifactLink(url)).toEqual(expected);
