@@ -3,6 +3,7 @@ package ports
 import (
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
 )
 
@@ -25,6 +26,20 @@ type WatchedPR = prwatch.WatchedPR
 
 // WatchedThreads counts review threads started by the account.
 type WatchedThreads = prwatch.WatchedThreads
+
+// TrackedPR is a PR a live worker tracks, as the SCM observer last stored it: watches on it need no request of their own.
+type TrackedPR struct {
+	Ref domain.PRWatchRef
+	PR  WatchedPR
+	// Handled is set when the worker is told of the PR's CI failures, review comments and conflicts.
+	Handled bool
+}
+
+// WorkerPR is a PR a live worker tracks, with its stored row.
+type WorkerPR struct {
+	Stored  domain.PullRequest
+	Watched WatchedPR
+}
 
 // WatchAllowance is what GitHub said of the account's hourly GraphQL allowance in the same response.
 type WatchAllowance struct {

@@ -13,6 +13,7 @@ import { useQuietReveal } from "../../lib/quiet-reveal";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { sideMainSettings } from "./sideConversation";
 import { useSideChatSurface } from "./sideChatSelection";
+import { ChatImageSourceProvider } from "./chat-image-source";
 import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
 /**
  * The central surface for a chat-mode session.
@@ -25,6 +26,7 @@ import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from ".
 
 import { AlertTriangle, Loader2 } from "@/components/app-icons";
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
 import { daemonTurnIds, isHumanSteer } from "./background-turns";
@@ -36,6 +38,7 @@ import { cachedRemoteOrchestrator, workspaceQueryKeyForHost } from "../../hooks/
 import { relayToRemoteBots, remoteRelay, type RemoteBotTarget } from "../../lib/remote-bot-mentions";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
 import { useChatMessageFocus, useChatNavigationRequest } from "../../hooks/useChatMessageFocus";
+import { clearChatItemFocus, useChatItemFocus } from "../../lib/chat-item-focus";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
 import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
 import { forgetLaunchSettings, forgetOpeningStart, LaunchSettingsBar, launchSettingsFor, openingStartFor } from "./LaunchSettingsBar";
@@ -97,6 +100,7 @@ import { HiddenWorkerReportsContext, useWorkerUpdateIndex } from "./WorkerUpdate
 import { ChatGoalBar } from "./ChatGoalBar";
 import { stagedAttachmentParts } from "./messageAttachments";
 import { useConversationGoal } from "../../hooks/useConversationGoal";
+import { chatSinceMove } from "../../lib/bot-chat";
 import { startingConversationSnapshot } from "./OrchestratorStartingChat";
 import { hasProviderPermissionMode, withUltracode } from "./TurnSettingsBar";
 import { useComposerReferences } from "./useComposerReferences";
@@ -166,6 +170,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	onOpenArtifact,
 	onOpenFileAnnotation,
 	onOpenLinkInBrowser,
+	browserHandoff,
 	pullRequestPanelSessions,
 	headerActions,
 	sessionTabAction,
@@ -184,6 +189,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	controllerResumeOpenElsewhere,
 	newWorkDisabled,
 	arriving,
+	arrival,
+	movedAt,
 	onConversationWorkChange,
 	interfaceSwitch,
 	itemFilter,
@@ -273,6 +280,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	onOpenFileAnnotation?: OpenFileAnnotation;
 	/** Opens a chat link in the active blank tab or a new tab in this session's AO Browser. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
+	/** The browser handoff tab, shown at the composer's top-right beside background work. */
+	browserHandoff?: ReactNode;
 	/** A bot's chat: the sessions whose PRs open in this chat's own right sidebar. */
 	pullRequestPanelSessions?: readonly WorkspaceSession[];
 	headerActions?: ReactNode;
@@ -300,6 +309,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	newWorkDisabled?: boolean;
 	/** A switch from the terminal is under way and the conversation is not readable yet. */
 	arriving?: boolean;
+	/** The chat is still moving out of its terminal: what is sent waits for this and goes once it is here. */
+	arrival?: () => Promise<void>;
+	/** When this chat left its terminal: it shows only what came after. */
+	movedAt?: string;
 	/** Reports accepted Chat work that must inform an interface-switch policy choice. */
 	onConversationWorkChange?: (state: ConversationWorkState) => void;
 }) {
@@ -308,7 +321,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// The host is connecting or unreachable: the chat is its last saved copy, to read only.
 	const hostUnreachable = Boolean(hostId) && !daemonReady;
 	// Still connected but not answering its checks: a failed read waits out the grace calmly.
-	const hostMissedCheck = useSyncExternalStore(subscribeSavedRemoteHosts, () => Boolean(hostId) && savedRemoteHosts().some((host) => host.hostId === hostId && host.missedCheck === true));
+	const hostMissedCheck = useSyncExternalStore(subscribeSavedRemoteHosts, () => hostId ? savedRemoteHosts().find((host) => host.hostId === hostId)?.missedCheck : undefined);
+	const hostSilent = hostUnreachable || hostMissedCheck === "silent";
 	const restoreRunning = useSessionRestoreInFlight(session, hostId);
 	const restoreInFlight = restoreRunning && !sessionIsActive(session);
 	const {
@@ -738,6 +752,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const annotationNavigation = useChatNavigationRequest<{ id: string; text: string; snapshot?: import("../../../shared/chat-excerpt").ChatExcerptSnapshot; messageId?: string; revision?: number; activitySequence?: number }>(uiSessionId);
 	const navigateToAnnotation = annotationNavigation.navigate;
 	useChatMessageFocus(uiSessionId, undefined, Boolean(snapshot), navigateToAnnotation);
+	const itemFocus = useChatItemFocus(uiSessionId);
+	const focusMessage = useMemo(() => (itemFocus ? { messageId: itemFocus.itemId, key: itemFocus.nonce } : undefined), [itemFocus]);
+	const onFocusMessageDone = useCallback((key: string | number) => clearChatItemFocus(uiSessionId, Number(key)), [uiSessionId]);
 	// A search result hands its matched message over out-of-band (see
 	// session-search-reveal): the search view navigates, and this surface takes
 	// the target and holds it until the chat shows the conversation the daemon
@@ -757,7 +774,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			if (!reveal) return;
 			// The chat comes forward at once; the match waits for its conversation.
 			onSelectChat?.();
-			setHeldReveal({ owner: uiSessionId, reveal });
+			if (!reveal.docked) setHeldReveal({ owner: uiSessionId, reveal });
 		};
 		// The target that opened the session, then every later one: picking another
 		// result in this session keeps the surface mounted, so this effect does not
@@ -833,6 +850,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		true,
 		onSideChatTabsChange,
 		Boolean(sideChatContainer && !sideChatContainer.closest('[data-tab-dock-body="sidebar"]')),
+		onOpenArtifact,
 	);
 	const { attachToSide, openSideInspector, panel: sideChatPanel, working: sideWork } = useSideChatSurface(
 		uiSessionId, snapshot?.conversationId, sideChats, {
@@ -863,7 +881,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		!commands.rollbackPending && !commands.editMessagePending && !commands.activateBranchPending && !commands.compacting &&
 		!session.isTerminated && session.provisionState !== "failed" && session.provisionState !== "provisioning" &&
 		!isLoading && !error && !refreshError && !unavailable &&
-		!controllerTransitioning && !agentResuming && !newWorkDisabled && !arriving &&
+		!controllerTransitioning && !agentResuming && !newWorkDisabled && !arriving && !arrival &&
 		chatInFront,
 	), hostId);
 	const renderShellFallback = Boolean(shellTarget && session);
@@ -871,11 +889,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// conversation to read. The starting snapshot stands in for the whole
 	// arrival, even over a cached transcript, so history appears once and fades
 	// in instead of flashing, hiding, and reappearing as the controller restarts.
-	const optimisticArrival = Boolean(arriving) && !renderShellFallback;
+	const optimisticArrival = Boolean(arriving || arrival) && !renderShellFallback;
 	// A task started from the new chat page already shows its brief, so its first
 	// read keeps that frame instead of flashing a loading state.
 	const openingSend = localEchos.some((echo) => echo.opening);
-	const optimisticChat = ((session.kind === "orchestrator" || openingSend) && isLoading && !renderShellFallback) || optimisticArrival;
+	const optimisticChat = ((session.kind === "orchestrator" || openingSend) && isLoading && !savedSnapshot && !renderShellFallback) || optimisticArrival;
 	const continueIntent = useRef<{ turnId: string; clientMessageId: string; sequence: number } | null>(null);
 	const renderSnapshot =
 		(optimisticArrival
@@ -886,20 +904,24 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		(renderShellFallback
 			? unavailableConversationSnapshot(session)
 			: undefined);
+	const renderItems = renderSnapshot?.items;
+	const sinceMove = useMemo(() => (movedAt && renderItems ? chatSinceMove(renderItems, movedAt) : undefined), [movedAt, renderItems]);
 	const shownSnapshot = useMemo(() => {
 		if (!renderSnapshot) return renderSnapshot;
-		const visible = withoutRemoteControlNotices(renderSnapshot.items);
+		const visible = withoutRemoteControlNotices(sinceMove ?? renderSnapshot.items);
 		const items = itemFilter ? itemFilter(visible) : visible;
 		const switchingTurnId = commands.switchingTurnId;
 		return items === renderSnapshot.items && !switchingTurnId ? renderSnapshot : { ...renderSnapshot, items, switchingTurnId };
-	}, [commands.switchingTurnId, itemFilter, renderSnapshot]);
+	}, [commands.switchingTurnId, itemFilter, renderSnapshot, sinceMove]);
 	// A filtered view can drop the messages that open AO's turns, so they are read before it.
-	const wakeTurnIds = useMemo(() => (itemFilter && renderSnapshot ? daemonTurnIds(renderSnapshot) : undefined), [itemFilter, renderSnapshot]);
+	const wakeTurnIds = useMemo(() => (itemFilter && renderSnapshot ? daemonTurnIds(renderSnapshot, orchestratorMode === "v2") : undefined), [itemFilter, orchestratorMode, renderSnapshot]);
 	const hiddenWorkerReports = useWorkerUpdateIndex(itemFilter ? renderSnapshot?.items : undefined);
 	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";
 	const sendWhenReady = async (input: Parameters<typeof commands.send>[0]) => {
 		const selection = queueSelection.current;
-		const sent = await (startupHold
+		const sent = await (arrival
+			? commands.send(input, arrival())
+			: startupHold
 			? commands.send(input, whenSessionRecovered(queryClient, session, hostId))
 			: commands.send(input));
 		if (sent?.state === "queued" && selection !== queueSelection.current) queueSelection.current?.();
@@ -1139,6 +1161,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	);
 	const handleSwitchAndContinue = useLatestCallback(() => {
 		if (!runningTurn || pendingInteractionBlocked) return;
+		configOptions.clearError();
 		if (pendingSwitch) {
 			const submittedSwitch = pendingSwitch;
 			const submittedReconciledSeq = reconciledSeqRef.current;
@@ -1278,7 +1301,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const composerNotice = useMemo(
 		() => (
 			<>
-				<SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} />
+				<div className="chat-composer-top-row">
+					<SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} />
+					{browserHandoff}
+				</div>
 				<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} hostId={hostId} readOnly={newWorkDisabled || savedCopy} />
 				{showPendingModelSwitchBar ? (
 					<PendingModelSwitchNotice
@@ -1316,6 +1342,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			session,
 			hostId,
 			openBackgroundTask,
+			browserHandoff,
 			newWorkDisabled,
 			savedCopy,
 			showPendingModelSwitchBar,
@@ -1345,7 +1372,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		Boolean(unavailable || error || !renderSnapshot);
 	useEffect(() => {
 		if (!reportSetUp || !noChat) return;
-		const timer = window.setTimeout(reportSetUp, STALLED_SETUP_MS);
+		const timer = window.setTimeout(() => reportSetUp(), STALLED_SETUP_MS);
 		return () => window.clearTimeout(timer);
 	}, [reportSetUp, noChat]);
 
@@ -1353,10 +1380,13 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		return (
 			<Centered>
 				<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-muted-foreground" />
-				<span className="text-xs text-muted-foreground">Loading conversation…</span>
+				<span className="text-xs text-muted-foreground">Loading conversation</span>
 			</Centered>
 		);
 	}
+
+	// These screens mount no connectors menu, so Quick Details must stop waiting for its row.
+	const noConnectorsRow = connectorsContainer ? createPortal(<span hidden />, connectorsContainer) : null;
 
 	// A chat session whose controller has not started yet, or whose agent cannot
 	// run Chat is a state to explain rather than an error to spin on. A compatible
@@ -1365,6 +1395,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	if (unavailable && !renderShellFallback && !optimisticArrival) {
 		return (
 			<Centered>
+				{noConnectorsRow}
 				<AlertTriangle aria-hidden="true" className="size-icon-md text-warning" />
 				<strong className="text-xs text-foreground">Conversation unavailable</strong>
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
@@ -1379,9 +1410,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}
 
 	if ((error && !optimisticArrival) || !renderSnapshot) {
-		if ((hostUnreachable || hostMissedCheck) && hostId) return <HostReconnectingEmpty hostId={hostId} description={t("remote.chatOpensOnReconnect")} />;
+		if ((hostUnreachable || hostMissedCheck) && hostId) return <>{noConnectorsRow}<HostReconnectingEmpty hostId={hostId} description={t("remote.chatOpensOnReconnect")} /></>;
 		return (
 			<Centered>
+				{noConnectorsRow}
 				<AlertTriangle aria-hidden="true" className="size-icon-md text-destructive" />
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
 					{error ?? "Could not load this conversation."}
@@ -1394,10 +1426,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 
 	return (
 		<>
-		{showingSavedPage ? <span role="status" className="sr-only">Loading conversation…</span> : null}
+		{showingSavedPage ? <span role="status" className="sr-only">Loading conversation</span> : null}
 		<div ref={surfaceRef} className="relative h-full min-h-0" inert={showingSavedPage ? true : undefined}>
 			{refreshError && !hostUnreachable && !hostMissedCheck ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{refreshError}</p> : null}
-			{sideChatPanel}
+			<ChatImageSourceProvider sessionId={session.id} artifacts={session.artifactFiles} artifactsLoaded>{sideChatPanel}</ChatImageSourceProvider>
 			{accountSwitch.dialog}
 			<ForkSessionContext.Provider value={session}>
 			<HiddenWorkerReportsContext.Provider value={hiddenWorkerReports}>
@@ -1408,6 +1440,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				checkingSideChatAvailability={sideEnabled && !sideChats.activeId && (!snapshot || snapshot.capabilities === undefined)}
 				annotationNavigationRequest={annotationNavigation.request}
 				onAnnotationNavigationHandled={annotationNavigation.handled}
+				focusMessage={conversationShown ? focusMessage : undefined}
+				onFocusMessageDone={onFocusMessageDone}
 				findRequest={findNavigation.request}
 				onFindRequestHandled={findNavigation.handled}
 				key={uiSessionId}
@@ -1419,10 +1453,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				promptSuggestion={promptSuggestion}
 				timelineEnd={hostId ? null : <CloudSuggestionChatCard sessionId={session.id} />}
 				newWorkDisabled={newWorkDisabled || savedCopy}
-				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation…" : restoreInFlight ? t("shell.restoringSession") : undefined}
-				sendBlockedReason={hostUnreachable && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
+				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation" : restoreInFlight ? t("shell.restoringSession") : undefined}
+				sendBlockedReason={hostSilent && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
 				savedCopy={savedCopy}
-				hostAway={Boolean(refreshError) && hostMissedCheck}
+				hostAway={hostMissedCheck !== undefined}
 				importBlock={importBlock}
 				onLinkOpen={openLinkInBrowser}
 				hostLocalLinks={loopbackReach && sessionIsActive(session)}
@@ -1464,16 +1498,16 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				workspaceActiveTabKey={workspaceActiveTabKey}
 				auxiliaryTabOrder={auxiliaryTabOrder}
 				onAuxiliaryTabOrderChange={onAuxiliaryTabOrderChange}
-				controllerTransitioning={controllerTransitioning}
+				controllerTransitioning={controllerTransitioning || Boolean(arrival)}
 				accountMoving={accountMoving}
-				accountMoveQueues={accountMoveQueues}
+				accountMoveQueues={accountMoveQueues || Boolean(arrival)}
 				loadingQuietly={optimisticChat && !optimisticArrival && session.provisionState !== "provisioning"}
 				// A stand-in is on screen until the conversation is read; an existing
 				// session may hold messages, so its composer opens docked. One still
 				// being created has none and opens centered, like the start before it.
 				historyUnread={openDocked || (!conversationShown && !renderShellFallback && session.provisionState !== "provisioning")}
 				agentResuming={agentResuming}
-				hasOlder={hasOlder}
+				hasOlder={hasOlder && !sinceMove}
 				loadingOlder={isLoadingOlder}
 				onLoadOlder={loadOlder}
 				busy={commands.busy}
@@ -1553,7 +1587,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onResolveInput={commands.resolveInput}
 				onInterrupt={commands.interrupt}
 				stoppingTurn={commands.stoppingTurn}
-				onContinueTurn={() => {
+				onContinueTurn={hostSilent ? undefined : () => {
 					const turnId = `${renderSnapshot.conversationId}:${renderSnapshot.activeBranchId ?? ""}:${stoppedTurnId}`;
 					if (continueIntent.current?.turnId !== turnId) {
 						continueIntent.current = { turnId, clientMessageId: crypto.randomUUID(), sequence: renderSnapshot.latestSequence };

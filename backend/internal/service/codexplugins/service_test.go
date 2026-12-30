@@ -2,31 +2,24 @@ package codexplugins
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// fakeCodex stands in for Codex's app-server: it serves one catalog and
-// records what it was asked to do.
 type fakeCodex struct {
 	mu        sync.Mutex
-	catalog   ports.CodexPluginCatalog
-	lists     int
-	refetched bool
 	opens     int
 	closes    int
+	searches  []string
 	installed []ports.CodexPluginRef
 	removed   []string
 	added     []string
 	openErr   error
-	// listing, when set, is told a List has started, which then waits for
-	// release.
-	listing chan struct{}
-	release chan struct{}
 }
 
 func (f *fakeCodex) OpenPlugins(context.Context) (ports.CodexPluginClient, error) {
@@ -41,20 +34,35 @@ func (f *fakeCodex) OpenPlugins(context.Context) (ports.CodexPluginClient, error
 
 type fakeClient struct{ codex *fakeCodex }
 
-func (c *fakeClient) List(_ context.Context, refetch bool) (ports.CodexPluginCatalog, error) {
-	c.codex.mu.Lock()
-	listing, release := c.codex.listing, c.codex.release
-	c.codex.listing = nil
-	c.codex.mu.Unlock()
-	if listing != nil {
-		close(listing)
-		<-release
-	}
+func (c *fakeClient) Installed(context.Context) (ports.CodexPluginCatalog, error) {
+	return ports.CodexPluginCatalog{Marketplaces: []ports.CodexMarketplace{
+		{Name: "remote", Plugins: []ports.CodexPlugin{
+			{ID: "linear@remote", RemoteID: "plugin_linear", Name: "linear", DisplayName: "Linear", Installed: true},
+			{ID: "slack@remote", Name: "slack", DisplayName: "Slack"},
+		}},
+		{Name: "bundled", Path: "/codex/bundled.json", Plugins: []ports.CodexPlugin{
+			{ID: "browser@bundled", Name: "browser", DisplayName: "Browser", Installed: true},
+		}},
+	}, LoadErrors: []string{"/codex/broken.json: bad JSON", "/codex/a.json: repaired since"}}, nil
+}
+
+func (c *fakeClient) LocalMarketplaces(context.Context) (ports.CodexPluginCatalog, error) {
+	return ports.CodexPluginCatalog{
+		Marketplaces: []ports.CodexMarketplace{
+			{Name: "openai-curated", Path: "/codex/curated.json", Plugins: []ports.CodexPlugin{{ID: "old@openai-curated"}}},
+			{Name: "bundled", DisplayName: "Bundled", Path: "/codex/bundled.json", Plugins: []ports.CodexPlugin{
+				{ID: "browser@bundled", Installed: true}, {ID: "docs@bundled"},
+			}},
+		},
+		LoadErrors: []string{"/codex/broken.json: bad JSON"},
+	}, nil
+}
+
+func (c *fakeClient) Search(_ context.Context, query, cursor string, limit int) (ports.CodexPluginPage, error) {
 	c.codex.mu.Lock()
 	defer c.codex.mu.Unlock()
-	c.codex.lists++
-	c.codex.refetched = c.codex.refetched || refetch
-	return c.codex.catalog, nil
+	c.codex.searches = append(c.codex.searches, fmt.Sprintf("%s|%s|%d", query, cursor, limit))
+	return ports.CodexPluginPage{Plugins: []ports.CodexPlugin{{ID: "github@remote"}}, NextCursor: "next"}, nil
 }
 
 func (c *fakeClient) Read(_ context.Context, ref ports.CodexPluginRef) (ports.CodexPluginDetail, error) {
@@ -95,208 +103,97 @@ func (c *fakeClient) Close() error {
 	return nil
 }
 
-func testCatalog() ports.CodexPluginCatalog {
-	return ports.CodexPluginCatalog{
-		Featured: []string{"slack@remote", "github@remote"},
-		Marketplaces: []ports.CodexMarketplace{
-			{Name: "bundled", DisplayName: "Bundled", Path: "/codex/bundled.json", Plugins: []ports.CodexPlugin{
-				{ID: "browser@bundled", Name: "browser", DisplayName: "Browser", ShortDescription: "Drive a web page", Installed: true},
-				{ID: "docs@bundled", Name: "docs", DisplayName: "Docs", Keywords: []string{"markdown", "writing"}},
-			}},
-			{Name: "remote", DisplayName: "OpenAI", Plugins: []ports.CodexPlugin{
-				{ID: "github@remote", Name: "github", DisplayName: "GitHub", Developer: "GitHub", Category: "Coding"},
-				{ID: "linear@remote", RemoteID: "plugin_linear", Name: "linear", DisplayName: "Linear", ShortDescription: "Issue tracking", Installed: true},
-				{ID: "slack@remote", Name: "slack", DisplayName: "Slack", ShortDescription: "Team chat"},
-				{ID: "atlas@remote", RemoteID: "plugin_atlas", Name: "atlas", DisplayName: "Atlas", ShortDescription: "Maps of code"},
-			}},
-		},
-	}
-}
-
 func newTestService() (*Service, *fakeCodex) {
-	codex := &fakeCodex{catalog: testCatalog()}
+	codex := &fakeCodex{}
 	return New(codex), codex
 }
 
-func TestOverviewSummarizesMarketplacesAndInstalledPlugins(t *testing.T) {
+func TestOverviewListsInstalledPluginsAndLocalMarketplaces(t *testing.T) {
 	svc, codex := newTestService()
 
-	overview, err := svc.Overview(context.Background(), false)
+	overview, err := svc.Overview(context.Background())
 	if err != nil {
 		t.Fatalf("Overview: %v", err)
 	}
 	if len(overview.Installed) != 2 || overview.Installed[0].Name != "browser" || overview.Installed[1].Name != "linear" {
 		t.Fatalf("installed = %+v, want browser then linear", overview.Installed)
 	}
-	if len(overview.Marketplaces) != 2 {
-		t.Fatalf("marketplaces = %+v", overview.Marketplaces)
+	want := Marketplace{Name: "bundled", DisplayName: "Bundled", Path: "/codex/bundled.json", PluginCount: 2, Installed: 1}
+	if len(overview.Marketplaces) != 1 || overview.Marketplaces[0] != want {
+		t.Fatalf("marketplaces = %+v, want only %+v", overview.Marketplaces, want)
 	}
-	bundled, remote := overview.Marketplaces[0], overview.Marketplaces[1]
-	if bundled.Remote || bundled.PluginCount != 2 || bundled.Installed != 1 {
-		t.Errorf("bundled = %+v", bundled)
+	if want := []string{"/codex/a.json: repaired since", "/codex/broken.json: bad JSON"}; !slices.Equal(overview.LoadErrors, want) {
+		t.Errorf("load errors = %v, want %v", overview.LoadErrors, want)
 	}
-	if !remote.Remote || remote.PluginCount != 4 || remote.Installed != 1 {
-		t.Errorf("remote = %+v", remote)
-	}
-	if codex.opens != codex.closes {
-		t.Errorf("opened %d app-servers, closed %d", codex.opens, codex.closes)
+	if codex.opens != 1 || codex.closes != 1 {
+		t.Errorf("opened %d app-servers, closed %d, want 1 each", codex.opens, codex.closes)
 	}
 }
 
-// The remote catalog is huge, so it is read once and searched from memory
-// until it goes stale or the user asks for a fresh copy.
-func TestCatalogIsCachedUntilStaleOrRefreshed(t *testing.T) {
-	svc, codex := newTestService()
-	now := time.Unix(1700000000, 0)
-	svc.now = func() time.Time { return now }
-
-	for range 3 {
-		if _, err := svc.Search(context.Background(), "", "", 0); err != nil {
-			t.Fatalf("Search: %v", err)
-		}
-	}
-	if codex.lists != 1 {
-		t.Fatalf("catalog read %d times, want 1", codex.lists)
-	}
-
-	now = now.Add(catalogTTL + time.Second)
-	if _, err := svc.Search(context.Background(), "", "", 0); err != nil {
-		t.Fatalf("Search: %v", err)
-	}
-	if codex.lists != 2 {
-		t.Fatalf("stale catalog not reread: %d reads", codex.lists)
-	}
-
-	if _, err := svc.Overview(context.Background(), true); err != nil {
-		t.Fatalf("Overview: %v", err)
-	}
-	if codex.lists != 3 || !codex.refetched {
-		t.Fatalf("refresh did not refetch: %d reads, refetched %v", codex.lists, codex.refetched)
-	}
-}
-
-// A read that overlapped a change lists what Codex had before it, so it must
-// not be cached.
-func TestReadOverlappingAChangeIsNotCached(t *testing.T) {
-	svc, codex := newTestService()
-	codex.listing, codex.release = make(chan struct{}), make(chan struct{})
-	listing, release := codex.listing, codex.release
-
-	done := make(chan error, 1)
-	go func() {
-		_, err := svc.Overview(context.Background(), false)
-		done <- err
-	}()
-	<-listing
-	if err := svc.RemoveMarketplace(context.Background(), "team"); err != nil {
-		t.Fatalf("RemoveMarketplace: %v", err)
-	}
-	close(release)
-	if err := <-done; err != nil {
-		t.Fatalf("Overview: %v", err)
-	}
-
-	if _, err := svc.Overview(context.Background(), false); err != nil {
-		t.Fatalf("Overview: %v", err)
-	}
-	if codex.lists != 2 {
-		t.Fatalf("catalog read %d times, want the overlapping read left uncached", codex.lists)
-	}
-}
-
-func TestSearchMatchesEveryWordAndRanksFeaturedFirst(t *testing.T) {
-	svc, _ := newTestService()
-
-	all, err := svc.Search(context.Background(), "", "", 0)
-	if err != nil {
-		t.Fatalf("Search: %v", err)
-	}
-	var order []string
-	for _, plugin := range all.Plugins {
-		order = append(order, plugin.Name)
-	}
-	want := []string{"slack", "github", "browser", "linear", "atlas", "docs"}
-	if all.Total != 6 || len(order) != len(want) {
-		t.Fatalf("got %v (total %d), want %v", order, all.Total, want)
-	}
-	for i := range want {
-		if order[i] != want[i] {
-			t.Fatalf("order = %v, want featured, then installed, then by name: %v", order, want)
-		}
-	}
-
-	hits, err := svc.Search(context.Background(), "MARKDOWN writ", "", 0)
-	if err != nil || hits.Total != 1 || hits.Plugins[0].Name != "docs" {
-		t.Fatalf("keyword search = %+v, %v", hits, err)
-	}
-	none, err := svc.Search(context.Background(), "markdown chat", "", 0)
-	if err != nil || none.Total != 0 {
-		t.Fatalf("every word must match: %+v, %v", none, err)
-	}
-	scoped, err := svc.Search(context.Background(), "", "bundled", 1)
-	if err != nil || scoped.Total != 2 || len(scoped.Plugins) != 1 {
-		t.Fatalf("scoped, limited search = %+v, %v", scoped, err)
-	}
-}
-
-// Codex installs by plugin name and marketplace, so the service finds both
-// from the ID the app sends.
-func TestInstallResolvesTheMarketplaceAndDropsTheCache(t *testing.T) {
+func TestSearchAsksCodexForOnePage(t *testing.T) {
 	svc, codex := newTestService()
 
-	apps, err := svc.Install(context.Background(), "docs@bundled")
+	page, err := svc.Search(context.Background(), " git ", "", 0)
+	if err != nil || len(page.Plugins) != 1 || page.NextCursor != "next" {
+		t.Fatalf("Search = %+v, %v", page, err)
+	}
+	if _, err := svc.Search(context.Background(), "git", page.NextCursor, 5000); err != nil {
+		t.Fatalf("Search next page: %v", err)
+	}
+	if blank, err := svc.Search(context.Background(), "  ", "", 0); err != nil || len(blank.Plugins) != 0 {
+		t.Fatalf("blank search = %+v, %v", blank, err)
+	}
+	if want := []string{"git||10", "git|next|50"}; !slices.Equal(codex.searches, want) {
+		t.Fatalf("searches = %v, want %v", codex.searches, want)
+	}
+}
+
+func TestInstallNamesThePluginAndItsMarketplace(t *testing.T) {
+	svc, codex := newTestService()
+
+	apps, err := svc.Install(context.Background(), PluginRef{ID: "docs@bundled", MarketplacePath: "/codex/bundled.json"})
 	if err != nil {
 		t.Fatalf("Install: %v", err)
 	}
 	if len(apps) != 1 || apps[0].Name != "Linear" {
 		t.Errorf("apps = %+v", apps)
 	}
-	if len(codex.installed) != 1 || codex.installed[0] != (ports.CodexPluginRef{
-		Name: "docs", MarketplaceName: "bundled", MarketplacePath: "/codex/bundled.json",
-	}) {
-		t.Fatalf("installed = %+v", codex.installed)
-	}
-
-	if _, err := svc.Install(context.Background(), "atlas@remote"); err != nil {
+	if _, err := svc.Install(context.Background(), PluginRef{ID: "atlas@remote", RemoteID: "plugin_atlas"}); err != nil {
 		t.Fatalf("Install remote: %v", err)
 	}
-	// OpenAI's catalog knows plugins by their remote ID, not their name.
-	if got := codex.installed[1]; got.MarketplacePath != "" || got.MarketplaceName != "remote" || got.RemoteID != "plugin_atlas" {
-		t.Errorf("remote ref = %+v", got)
+	want := []ports.CodexPluginRef{
+		{Name: "docs", MarketplaceName: "bundled", MarketplacePath: "/codex/bundled.json"},
+		{Name: "atlas", MarketplaceName: "remote", RemoteID: "plugin_atlas"},
 	}
-	// Each install dropped the cached catalog, so the second install reread it.
-	if codex.lists != 2 {
-		t.Errorf("catalog read %d times, want 2", codex.lists)
+	if !slices.Equal(codex.installed, want) {
+		t.Fatalf("installed = %+v, want %+v", codex.installed, want)
 	}
 }
 
-// Codex uninstalls a remote plugin by its remote ID; given name@marketplace it
-// answers success and leaves the plugin installed.
 func TestUninstallUsesTheRemoteIDForOpenAIsCatalog(t *testing.T) {
 	svc, codex := newTestService()
 
-	if err := svc.Uninstall(context.Background(), "linear@remote"); err != nil {
+	if err := svc.Uninstall(context.Background(), PluginRef{ID: "linear@remote", RemoteID: "plugin_linear"}); err != nil {
 		t.Fatalf("Uninstall remote: %v", err)
 	}
-	if err := svc.Uninstall(context.Background(), "browser@bundled"); err != nil {
+	if err := svc.Uninstall(context.Background(), PluginRef{ID: "browser@bundled", MarketplacePath: "/codex/bundled.json"}); err != nil {
 		t.Fatalf("Uninstall local: %v", err)
 	}
-	if len(codex.removed) != 2 || codex.removed[0] != "plugin_linear" || codex.removed[1] != "browser@bundled" {
-		t.Fatalf("removed = %v, want the remote ID then the local ID", codex.removed)
+	if want := []string{"plugin_linear", "browser@bundled"}; !slices.Equal(codex.removed, want) {
+		t.Fatalf("removed = %v, want %v", codex.removed, want)
 	}
 }
 
 func TestRequestsMissingWhatTheyNeedAreRefused(t *testing.T) {
 	svc, codex := newTestService()
 
-	if _, err := svc.Install(context.Background(), "nope@nowhere"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("unknown plugin: err = %v, want ErrNotFound", err)
-	}
-	if _, err := svc.Install(context.Background(), " "); !errors.Is(err, ErrInvalid) {
-		t.Errorf("blank id: err = %v, want ErrInvalid", err)
-	}
-	if err := svc.Uninstall(context.Background(), ""); !errors.Is(err, ErrInvalid) {
-		t.Errorf("blank uninstall: err = %v, want ErrInvalid", err)
+	for _, id := range []string{" ", "linear", "@remote", "linear@"} {
+		if _, err := svc.Install(context.Background(), PluginRef{ID: id}); !errors.Is(err, ErrInvalid) {
+			t.Errorf("install %q: err = %v, want ErrInvalid", id, err)
+		}
+		if err := svc.Uninstall(context.Background(), PluginRef{ID: id}); !errors.Is(err, ErrInvalid) {
+			t.Errorf("uninstall %q: err = %v, want ErrInvalid", id, err)
+		}
 	}
 	if _, err := svc.AddMarketplace(context.Background(), "  ", ""); !errors.Is(err, ErrInvalid) {
 		t.Errorf("blank source: err = %v, want ErrInvalid", err)
@@ -325,7 +222,7 @@ func TestCodexThatCannotStartIsReported(t *testing.T) {
 	svc, codex := newTestService()
 	codex.openErr = errors.New("codex not installed")
 
-	if _, err := svc.Overview(context.Background(), false); err == nil {
+	if _, err := svc.Overview(context.Background()); err == nil {
 		t.Fatal("Overview succeeded without Codex")
 	}
 }

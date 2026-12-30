@@ -183,6 +183,8 @@ func (p *Provider) Observe(ctx context.Context, prURL string) (ports.PRObservati
 	out.CI = ciSummaryFromGraphQL(gq)
 	out.Review = reviewDecisionFromGraphQL(gq)
 	out.Mergeability = mergeabilityFromGraphQL(gq, rest, out.CI, out.Review)
+	out.ProviderMergeable = str(gq["mergeable"])
+	out.ProviderMergeStateStatus = firstNonEmpty(str(gq["mergeStateStatus"]), rest.MergeableState)
 	out.Checks = checksFromGraphQL(gq, rest.Head.SHA)
 	out.Comments = commentsFromGraphQL(gq)
 
@@ -637,14 +639,13 @@ func jobIDForCheck(pr map[string]any, name string) int64 {
 	return 0
 }
 
-// latestCheckRuns drops check runs that a newer run of the same check
-// superseded on this commit. statusCheckRollup keeps every workflow run on the
-// SHA (one cancelled when the workflow re-ran, a failed attempt before a green
-// rerun) and GitHub's rollup state counts them, while GitHub's checks list and
-// `gh pr checks` show only the newest run per workflow, event, and job. The
-// workflow run number and attempt select the newest occurrence. A run without
-// complete workflow metadata (another app, or a token without Actions access)
-// is always kept: it can't be safely matched to its reruns.
+// latestCheckRuns drops check runs that a newer run of the same workflow and
+// event, or a newer attempt of the same job within that run, superseded on
+// this commit. statusCheckRollup keeps every workflow run on the SHA (one
+// cancelled when the workflow re-ran, a failed attempt before a green rerun)
+// and GitHub's rollup state counts them. A run without complete workflow
+// metadata (another app, or a token without Actions access) is always kept:
+// it can't be safely matched to its reruns.
 func latestCheckRuns(in []map[string]any) []map[string]any {
 	out := make([]map[string]any, 0, len(in))
 	for _, i := range githubci.Current(ciChecks(in)) {

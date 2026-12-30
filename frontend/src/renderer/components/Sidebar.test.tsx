@@ -47,6 +47,7 @@ import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { sessionUiKey } from "../lib/hosts";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { useLeaveShareSupportStore } from "../lib/leave-share";
+import { publishSavedRows } from "../lib/sidebar-snapshot";
 
 type DragOverTestEvent = {
 	active: {
@@ -133,6 +134,11 @@ vi.mock("../lib/rename-session", () => ({ renameSession: renameSessionMock }));
 vi.mock("../lib/spawn-orchestrator", () => ({
 	spawnOrchestrator: spawnMock,
 	resumeOrchestrator: resumeOrchestratorMock,
+}));
+const spawnCloudOrchestratorMock = vi.hoisted(() => vi.fn());
+vi.mock("../lib/cloud-orchestrator", async (importOriginal) => ({
+	...await importOriginal<typeof import("../lib/cloud-orchestrator")>(),
+	spawnCloudOrchestrator: spawnCloudOrchestratorMock,
 }));
 // Counts session-row renders by id; every SessionRow calls this hook once.
 const sessionRowRenders = vi.hoisted(() => new Map<string, number>());
@@ -795,7 +801,7 @@ describe("Sidebar", () => {
 		expect(screen.getAllByLabelText("Signed in as user@example.com")).toHaveLength(2);
 	});
 
-	it("shows only the avatar in the footer row, and the first name in the account menu, which opens the profile", async () => {
+	it("shows only the avatar in the footer row and the name and email in the account menu", async () => {
 		const user = userEvent.setup();
 		cloudSessionState.configured = true;
 		cloudSessionState.status = "authenticated";
@@ -809,14 +815,9 @@ describe("Sidebar", () => {
 
 		await user.click(account);
 		const menu = await screen.findByRole("menu");
-		expect(within(menu).getByText("Ada")).toBeVisible();
-		expect(menu).not.toHaveTextContent("Ada Park");
-		expect(menu).not.toHaveTextContent("ada@example.com");
-		await user.click(within(menu).getByRole("menuitem", { name: "Open profile" }));
-		expect(navigateMock).toHaveBeenCalledWith({ to: "/profile" });
-
-		await user.click(account);
-		await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Sign out" }));
+		expect(within(menu).getByText("Ada Park")).toBeVisible();
+		expect(within(menu).getByText("ada@example.com")).toBeVisible();
+		await user.click(within(menu).getByRole("menuitem", { name: "Sign out" }));
 		// Signing out asks first, like logging out of an agent.
 		expect(await screen.findByRole("dialog", { name: "Sign out of Orchestrator Cloud?" })).toBeVisible();
 		expect(cloudSessionState.signOut).not.toHaveBeenCalled();
@@ -1121,6 +1122,27 @@ describe("Sidebar", () => {
 
 		await waitFor(() => expect(resumeOrchestratorMock).toHaveBeenCalledWith("proj-1-orch"));
 		expect(spawnMock).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ name: "a local project", saved: workspace, opens: { to: "/projects/$projectId", params: { projectId: "proj-1" } } },
+		{ name: "a Cloud project", saved: { ...workspace, kind: "cloud" as const }, opens: { to: "/projects/$projectId", params: { projectId: "proj-1" } } },
+		{ name: "an exited orchestrator", saved: { ...workspace, sessions: [exitedOrchestrator] }, opens: { to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "proj-1", sessionId: "proj-1-orch" } } },
+	])("only opens the page of $name while its row is a saved one", async ({ saved, opens }) => {
+		const user = userEvent.setup();
+		useUiStore.setState({ openOrchestratorOnProjectClick: false });
+		const none = { workspaces: [], remoteWorkspaces: [] };
+		publishSavedRows("account", { workspaces: [saved], remoteWorkspaces: [], hosts: [] }, none, () => "pending");
+		try {
+			renderSidebar({ workspaces: [saved] });
+			await user.click(screen.getByRole("button", { name: /Project One orchestrator$/ }));
+			expect(navigateMock).toHaveBeenCalledWith(opens);
+			expect(spawnMock).not.toHaveBeenCalled();
+			expect(spawnCloudOrchestratorMock).not.toHaveBeenCalled();
+			expect(resumeOrchestratorMock).not.toHaveBeenCalled();
+		} finally {
+			publishSavedRows(undefined, undefined, none, () => "ready");
+		}
 	});
 
 	it("opens an exited orchestrator at once and reports a failed resume", async () => {

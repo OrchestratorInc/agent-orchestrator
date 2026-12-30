@@ -45,7 +45,8 @@ import { AgentAvatar } from "../AgentAvatar";
 import { SessionActivityGlyph, SessionMarkerIcon } from "../SessionMarkerGlyph";
 import { AGENT_LABELS, agentLabel, type AgentId } from "../../lib/agent-options";
 import { Pressable } from "../ui/pressable";
-import { isSubagentSpawn } from "./subagent-team";
+import { isRelayedMention } from "./relayedMention";
+import { isSubagentSpawn, type SubagentSession } from "./subagent-team";
 import { WorkingSweep } from "./WorkingSweep";
 
 export interface WorkerUpdate {
@@ -172,7 +173,7 @@ export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
 			createdAt: item.createdAt,
 		}];
 	}
-	if (item.role !== "user" || item.origin === "human" || item.clientMessageId?.startsWith(AUTOMATION_RUN_PREFIX)) return [];
+	if (item.role !== "user" || item.origin === "human" || isRelayedMention(item) || item.clientMessageId?.startsWith(AUTOMATION_RUN_PREFIX)) return [];
 	const prefix = SENDER_PREFIX.exec(item.text);
 	const sender = item.senderSessionId?.trim() || prefix?.[1];
 	if (sender) {
@@ -202,7 +203,8 @@ export const relayedVia = cachedBy((item): { name: string; body: string; automat
 	const via = VIA_PREFIX.exec(text);
 	const name = stored?.trim() || via?.[1]?.trim();
 	const clientMessageId = item.kind === "message" ? item.clientMessageId : item.detail?.clientMessageId;
-	if (clientMessageId?.startsWith(AUTOMATION_RUN_PREFIX)) return { name: stored?.trim() ?? "", body: text, automation: true };
+	const label = item.kind === "message" ? item.senderLabel : item.detail?.senderLabel;
+	if (clientMessageId?.startsWith(AUTOMATION_RUN_PREFIX)) return { name: (stored ?? label)?.trim() ?? "", body: text, automation: true };
 	return name ? { name, body: via ? text.slice(via[0].length) : text } : null;
 });
 
@@ -226,7 +228,7 @@ export function usePreloadSenderHosts(items: readonly ConversationItem[] | undef
 }
 
 export function isTaskTitleUpdate(item: ConversationItem): boolean {
-	return item.kind === "message" && item.role === "user" && item.origin !== "human" && item.text.startsWith(TITLE_UPDATE);
+	return item.kind === "message" && item.role === "user" && item.origin !== "human" && !isRelayedMention(item) && item.text.startsWith(TITLE_UPDATE);
 }
 
 /** The title the orchestrator gave a new task, read from its `ao session rename`. */
@@ -340,6 +342,9 @@ export interface WorkerUpdateIndex {
 }
 
 export const WorkerUpdateIndexContext = createContext<WorkerUpdateIndex | null>(null);
+
+/** The subagents this chat started, which the workspace session list leaves out. */
+export const SubagentSessionsContext = createContext<ReadonlyMap<string, SubagentSession> | null>(null);
 
 /** The reports a bot's chat leaves out of its view, indexed before it does, so its worker cards still know them. */
 export const HiddenWorkerReportsContext = createContext<WorkerUpdateIndex | null>(null);
@@ -463,6 +468,8 @@ export function AgentProse({ text, muted, className }: { text: string; muted?: b
 function WorkerUpdateRow({ update, initiallyOpen = false, threaded = false, timeOnly = false }: { update: WorkerUpdate; initiallyOpen?: boolean; threaded?: boolean; timeOnly?: boolean }) {
 	const [open, setOpen] = useState(initiallyOpen);
 	const session = useWorkerSession(update.sessionId, update.projectId);
+	const subagent = useContext(SubagentSessionsContext)?.get(update.sessionId ?? "");
+	const provider = session?.provider ?? subagent?.harness;
 	const index = useContext(WorkerUpdateIndexContext);
 	const { text, artifacts } = splitArtifacts(update.body);
 	const { headline, detail } = splitHeadline(text);
@@ -476,10 +483,14 @@ function WorkerUpdateRow({ update, initiallyOpen = false, threaded = false, time
 			<AgentFiles files={update} />
 			{artifacts.map((path) => (
 				<p key={path} className="ml-6 flex h-6 min-w-0 items-center gap-1.5 text-muted-foreground">
-					<ChatFileIcon path={path} className="shrink-0" />
-					{/* A listed artifact links to its preview; one the session no longer lists stays a name. */}
+					{/* A listed artifact is a chip onto its preview; one the session no longer lists stays a name. */}
 					<span className="min-w-0 truncate" title={path}>
-						<ArtifactPathCode text={artifactReference(path, update.sessionId)}>{path.split("/").at(-1)}</ArtifactPathCode>
+						<ArtifactPathCode
+							text={artifactReference(path, update.sessionId)}
+							unlisted={<span className="flex min-w-0 items-center gap-1.5"><ChatFileIcon path={path} className="shrink-0" /><span className="min-w-0 truncate">{path.split("/").at(-1)}</span></span>}
+						>
+							{path.split("/").at(-1)}
+						</ArtifactPathCode>
 					</span>
 				</p>
 			))}
@@ -498,8 +509,8 @@ function WorkerUpdateRow({ update, initiallyOpen = false, threaded = false, time
 			<div className="min-w-0 text-xs" data-testid="worker-update">
 				<div data-thread-anchor="" className="group relative flex min-w-0 items-center gap-2 py-1.5 text-muted-foreground">
 					<span aria-hidden="true" className="flex shrink-0">
-						{session?.provider
-							? <AgentAvatar provider={session.provider} decorative className="size-icon-md" />
+						{provider
+							? <AgentAvatar provider={provider} decorative className="size-icon-md" />
 							: <Bot className="size-icon-sm" />}
 					</span>
 					<span className="flex min-w-0 flex-1 flex-col">
@@ -622,7 +633,7 @@ export function ReportsLine({ updates, open, onOpenChange }: {
 				// As tall as the hover actions that float under a message, so opened rows start below them.
 				className="group/run inline-flex h-7 max-w-full select-none items-center gap-2 self-start focus-visible:rounded-md focus-visible:bg-interactive-hover [--thread-drop:12px] [--thread-x:9px]"
 			>
-				<span aria-hidden="true" className="flex shrink-0 items-center -space-x-1.5">
+				<span aria-hidden="true" className="flex shrink-0 items-center -space-x-1">
 					{stacked.map((update, position) => (
 						<ReportLogo key={update.key} update={update} covered={position < stacked.length - 1} />
 					))}
@@ -800,18 +811,19 @@ export function BackgroundTurnRow({ items, open, onOpenChange, children }: {
 }
 
 /**
- * One sender's agent on a reports line: its mark, cut back short of the one over it
- * (as a subagent team's are), so two senders read as two marks.
+ * One sender's agent on a reports line: its bare mark, bitten where the
+ * next sits (as a subagent team's are), so two senders read as two marks.
  */
 function ReportLogo({ update, covered }: { update: WorkerUpdate; covered: boolean }) {
-	const provider = useWorkerSession(update.sessionId, update.projectId)?.provider;
+	const subagent = useContext(SubagentSessionsContext)?.get(update.sessionId ?? "");
+	const provider = useWorkerSession(update.sessionId, update.projectId)?.provider ?? subagent?.harness;
 	return (
 		<span
 			data-report-logo=""
-			// The next mark covers the last 6px (-space-x-1.5); 2px more is the gap.
-			className={cn("flex shrink-0", covered && "[mask-image:linear-gradient(to_right,#000_calc(100%-8px),transparent_calc(100%-8px))]")}
+			// The next mark's centre is 23px in (18px less the 4px overlap, plus 9px); 1px more is the gap.
+			className={cn("grid size-icon-lg shrink-0 place-items-center", covered && "[mask-image:radial-gradient(circle_at_23px_50%,transparent_10px,#000_10.5px)]")}
 		>
-			{provider ? <AgentAvatar provider={provider} decorative /> : <Bot className="size-icon-lg text-muted-foreground" />}
+			{provider ? <AgentAvatar provider={provider} decorative /> : <Bot className="size-icon-md text-muted-foreground" />}
 		</span>
 	);
 }
@@ -959,27 +971,21 @@ export function isOpeningBrief(message: ConversationMessage): boolean {
  * drawn as that agent's message, as {@link FromAgent} draws what it sends later:
  * its bot's mascot and name, or its avatar and name. Under it, the task's title
  * and the brief's first line, the whole brief one click away. A sender the
- * session list cannot find keeps `children`, the user's bubble.
+ * session list cannot find (still loading, or not this viewer's to open) draws
+ * as an unlinked orchestrator row, never as the person whose task it is.
  */
-export function OpeningBrief({ message, queued, status, open, onOpenChange, children }: {
+export function OpeningBrief({ message, queued, status, open, onOpenChange }: {
 	message: ConversationMessage;
 	queued?: boolean;
 	/** Where the brief's turn stands (a login refusal), under the card as under the bubble. */
 	status?: ReactNode;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	children: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const title = useContext(OpeningBriefTitle);
 	const projectId = useContext(ChatProject);
 	const source = useWorkerSource(message.senderSessionId?.trim(), message.senderProjectId);
-	if (!source) return <>{children}</>;
-	const { session, workspace } = source;
-	const orchestrator = session.kind === "orchestrator";
-	const name = orchestrator ? t("shell.orchestrator") : session.title || message.senderDisplayName || session.id;
-	const href = sessionHref({ sessionId: session.id, projectId: message.senderProjectId ?? session.workspaceId });
-	const kind = senderKind(t, source, projectId);
 	const files = agentParts(humanVisibleText(message.text), message.cloudAttachments);
 	const summary = (
 		<>
@@ -987,6 +993,21 @@ export function OpeningBrief({ message, queued, status, open, onOpenChange, chil
 			<BriefSummary messageId={message.id} title={title} body={files.body} open={open} onOpenChange={onOpenChange} />
 		</>
 	);
+	if (!source) {
+		return (
+			<div className="min-w-0" data-chat-focus-id={message.id}>
+				<SenderBubble avatar={<SenderAvatar />} name={t("shell.orchestrator")} createdAt={message.createdAt} queued={queued}>
+					{summary}
+				</SenderBubble>
+				{status ? <div className="mt-1 flex items-center">{status}</div> : null}
+			</div>
+		);
+	}
+	const { session, workspace } = source;
+	const orchestrator = session.kind === "orchestrator";
+	const name = orchestrator ? t("shell.orchestrator") : session.title || message.senderDisplayName || session.id;
+	const href = sessionHref({ sessionId: session.id, projectId: message.senderProjectId ?? session.workspaceId });
+	const kind = senderKind(t, source, projectId);
 	const row = (
 		<SenderBubble avatar={<SenderAvatar provider={session.provider} />} name={name} href={href} kind={kind} createdAt={message.createdAt} queued={queued}>
 			{summary}
@@ -1551,6 +1572,30 @@ function SpawnStateGlyph({ glyph }: { glyph: SpawnGlyph }) {
 
 /** The part of a spawned worker's row that opens its session: logo, name and state. */
 const SPAWN_LINK_CLASS = "group flex min-w-0 items-center gap-1.5 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+
+/** The worker an action names, under that action's row: a link to it, or plain text in its own chat. */
+export function ActionWorkerRow({ sessionId, name: recordedName, harness, href }: { sessionId?: string; name?: string; harness?: string; href?: string }) {
+	const session = useWorkerSession(sessionId);
+	const provider = session?.provider ?? harness;
+	const name = recordedName || session?.title || sessionId;
+	const avatar = provider ? <AgentAvatar provider={provider} decorative className="size-icon-sm shrink-0" /> : null;
+	if (!name) return null;
+	return (
+		<div className="flex min-h-7 min-w-0 max-w-full items-center text-control font-medium text-foreground">
+			{href ? (
+				<SessionLabelLink href={href} preview={{ side: "top", align: "start" }} className={SPAWN_LINK_CLASS}>
+					{avatar}
+					<span className="min-w-0 truncate decoration-foreground/40 underline-offset-2 group-hover:underline group-focus-visible:underline">{name}</span>
+				</SessionLabelLink>
+			) : (
+				<span className="flex min-w-0 items-center gap-1.5">
+					{avatar}
+					<span className="min-w-0 truncate">{name}</span>
+				</span>
+			)}
+		</div>
+	);
+}
 
 /**
  * A spawned worker as a reply arrow: its harness, its name, and a glyph for where

@@ -69,15 +69,27 @@ export function BotSettingUp({ bot }: { bot: Pick<BotView, "name" | "color"> }) 
  * One just made in the New orchestrator pop-up keeps its mascot over all of
  * that until its chat has something to read, or its start fails.
  */
-export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed, panelOpen, onPanelOpenChange }: {
+export function BotChatSurface({ bot, hostId, headerBadge, headerAction, cover, arrival, movedAt, held, noHome, noHomeFailed, noHomeSettingUp, panelOpen, onPanelOpenChange }: {
 	bot: BotView;
 	hostId?: string;
 	/** Beside the name in the header, such as a remote host's label. */
 	headerBadge?: ReactNode;
+	/** At the end of the header, before the panel's controls. */
+	headerAction?: ReactNode;
+	/** A page over the chat, which stays as it is under it. */
+	cover?: { title: string; content: ReactNode };
+	/** The home session is still moving out of its terminal (see SessionChatSurface). */
+	arrival?: () => Promise<void>;
+	/** When the home session left its terminal: its chat shows only what came after. */
+	movedAt?: string;
+	/** Where the chat starts is still being read. */
+	held?: boolean;
 	/** What shows while the bot has no home session yet (it is starting). */
 	noHome?: ReactNode;
 	/** `noHome` says why the start failed, so no loader covers it. */
 	noHomeFailed?: boolean;
+	/** `noHome` is the "Setting up…" loader. */
+	noHomeSettingUp?: boolean;
 	panelOpen: boolean;
 	onPanelOpenChange: (open: boolean) => void;
 }) {
@@ -102,7 +114,10 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	// was away (a reply that landed meanwhile) is caught up before it mounts, instead
 	// of drawing the old copy and filling in under the reader. A host's or Cloud
 	// bot's chat reads through its own path.
-	const historyHold = useHistoryReadHold(home && !hostId && readsSessionChatHistory(home) ? home.id : undefined, SESSION_HOLD_LIMIT_MS);
+	// One that arrives here from its terminal is on screen already, and keeps what is typed in it.
+	const [arrivedId, setArrivedId] = useState("");
+	if (arrival && arrivedId !== homeSessionId) setArrivedId(homeSessionId);
+	const historyHold = useHistoryReadHold(home && !hostId && arrivedId !== home.id && readsSessionChatHistory(home) ? home.id : undefined, SESSION_HOLD_LIMIT_MS);
 	// A bot with no messages and no repos is new: it is set up on its page. One
 	// with a setup record follows that record until its setup is done.
 	// Someone else's orchestrator is theirs to set up.
@@ -119,7 +134,9 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	// A chat someone wrote to is not new, whatever its last-message read finds.
 	const writtenTo = Boolean(home?.lastUserMessageAt);
 	const isNew = !readOnly && !writtenTo && bot.repos.length === 0 && lastMessage.isSuccess && !lastMessage.data;
-	const setupActive = setupRecord && !readOnly ? !setupRecord.done : isNew;
+	// A project that came with its own repos has nothing to answer.
+	const asksRepos = !bot.reposPending && !bot.repos.some((repo) => repo.fixed);
+	const setupActive = asksRepos && (setupRecord && !readOnly ? !setupRecord.done : isNew);
 	const setupUnknown = !setupRecord && !writtenTo && lastMessage.isPending && Boolean(homeSessionId);
 	useEffect(() => {
 		if (setupActive && !setupRecord) setSetupRecord({});
@@ -131,8 +148,8 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	// still out or failed says nothing, so a restarting bot still shows its start.
 	// One made in the New orchestrator pop-up writes its own hello, so nothing stands
 	// in for the row: it shows the start until that hello arrives. In Orchestrator Cloud
-	// only one in Orchestrator V2 does.
-	const greetsItself = Boolean(setupRecord?.done && setupRecord.page && (!home?.cloud || home.cloud.orchestratorV2));
+	// only one in Orchestrator V2 does, and none on a host whose daemon predates that hello.
+	const greetsItself = Boolean(setupRecord?.done && setupRecord.page && !setupRecord.quiet && (!home?.cloud || home.cloud.orchestratorV2));
 	const timelineStart = useMemo(() => {
 		if (setupActive && setupRecord) return <BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />;
 		if (greetsItself || !setupRecord?.done) return undefined;
@@ -148,9 +165,12 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	const startFailed = noHomeFailed || homeMissing || home?.provisionState === "failed" || home?.isTerminated === true ||
 		Boolean(home?.cloud && ((home.cloud.desiredState ?? "running") !== "running" || ["failed", "unavailable"].includes(cloudStartupProblem(home)?.phase ?? "")));
 	const settingUp = Boolean(setupRecord?.starting) && greetsItself && !readOnly && !startFailed;
-	const finishSettingUp = useCallback(() => {
-		if (setupRecord?.starting) setSetupRecord({ ...setupRecord, starting: false });
+	const finishSettingUp = useCallback((quiet = Boolean(setupRecord?.quiet)) => {
+		if (!setupRecord || (!setupRecord.starting && Boolean(setupRecord.quiet) === quiet)) return;
+		setSetupRecord({ ...setupRecord, starting: false, quiet });
 	}, [setupRecord, setSetupRecord]);
+	// Until someone writes, a hello that comes late takes the stand-in's place.
+	const awaitsHello = settingUp || Boolean(setupRecord?.page && !readOnly && !writtenTo);
 	// The chat is not drawn while its history is read, and that read may never answer.
 	const [historyWaitedOut, setHistoryWaitedOut] = useState<string>();
 	const awaitingHistory = settingUp && historyHold !== "none";
@@ -160,6 +180,9 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 		return () => window.clearTimeout(timer);
 	}, [awaitingHistory, homeSessionId]);
 	const covered = settingUp && historyWaitedOut !== homeSessionId;
+	const starting = covered || (!homeSessionId && noHomeSettingUp === true);
+	// A panel that is already open keeps its toggle, so it can still be closed.
+	const panelToggleHidden = setupActive || (starting && !panelOpen);
 	// Reading its chat counts as using it, so it is not idle-paused under the reader.
 	useCloudSessionPresence(home?.cloud?.orgId, home?.cloud ? home.id : undefined, Boolean(home?.cloud));
 	const splitRef = useRef<HTMLDivElement | null>(null);
@@ -168,8 +191,8 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 		if (panelOpen) setSettledClosed(false);
 	}, [panelOpen]);
 	const mainViewVisible = useMainViewVisible();
-	const inspector = useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChange, setupActive, settledClosed, splitRef });
-	useBotChatShortcuts({ home, covered, hostId, panelOpen, onPanelOpenChange, setupActive, splitRef, toggleFiles: inspector.enabled ? inspector.toggleFiles : undefined });
+	const inspector = useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChange, setupActive: setupActive || starting, settledClosed, splitRef });
+	useBotChatShortcuts({ home, covered: covered || Boolean(cover), hostId, panelOpen, onPanelOpenChange, setupActive, panelToggleHidden, splitRef, toggleFiles: inspector.enabled ? inspector.toggleFiles : undefined });
 
 	return (
 		<MainViewVisibleContext.Provider value={mainViewVisible && !(inspector.enabled && inspector.fullscreenArtifact)}>
@@ -190,18 +213,19 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 						lead={
 							<div className="flex min-w-0 items-center gap-2" style={noDragStyle}>
 								<BotMascot color={bot.color} size="sm" />
-								<h1 className="min-w-0 truncate text-sm font-semibold text-foreground">{bot.name}</h1>
+								<h1 className="min-w-0 truncate text-sm font-semibold text-foreground">{cover?.title ?? bot.name}</h1>
 								{headerBadge}
 							</div>
 						}
+						actions={homeSessionId && !covered ? headerAction : null}
 					/>
 					<div className="relative min-h-0 min-w-0 flex-1" data-setup-open={setupActive || undefined}>
-						<div className="h-full min-h-0" inert={covered}>
+						<div className="h-full min-h-0" inert={covered || Boolean(cover)}>
 							{!homeSessionId ? (
 								covered ? null : noHome ?? <BotNotice alert>{t("bots.noHome")}</BotNotice>
 							) : (setupActive && !setupRecord) || setupUnknown ? (
 								<BotNotice>{t("orchestratorView.loading")}</BotNotice>
-							) : home && historyHold !== "none" ? (
+							) : home && held ? null : home && historyHold !== "none" ? (
 								historyHold === "loading" ? <BotNotice>{t("orchestratorView.loading")}</BotNotice> : null
 							) : home ? (
 								// Every setup stack opens on the greeting, stamped with when the bot was made.
@@ -212,9 +236,11 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 										bot={bot}
 										hostId={hostId}
 										home={home}
+										arrival={arrival}
+										movedAt={movedAt}
 										assistantMessageTimes={lastMessage.data?.assistantMessageTimes}
-										hideStartup={hideStartup}
-										onSetUp={settingUp ? finishSettingUp : undefined}
+										hideStartup={covered ? "all" : hideStartup}
+										onSetUp={awaitsHello ? finishSettingUp : undefined}
 										setupActive={setupActive}
 										{...(inspector.enabled ? inspector.chat : {})}
 										timelineStart={timelineStart}
@@ -239,6 +265,8 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 							<div className="absolute inset-0 z-chrome bg-background">
 								<BotSettingUp bot={bot} />
 							</div>
+						) : cover ? (
+							<div className="absolute inset-0 z-chrome bg-background">{cover.content}</div>
 						) : null}
 					</div>
 				</div>
@@ -261,8 +289,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 			</div>
 			<PageTopbarTrailingAction>
 				{inspector.enabled ? inspector.trigger : null}
-				{/* Hidden, with the composer, while the setup questions are open. */}
-				{setupActive ? null : (
+				{panelToggleHidden ? null : (
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<Button
@@ -285,13 +312,14 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	);
 }
 
-function useBotChatShortcuts({ home, covered, hostId, panelOpen, onPanelOpenChange, setupActive, splitRef, toggleFiles }: {
+function useBotChatShortcuts({ home, covered, hostId, panelOpen, onPanelOpenChange, setupActive, panelToggleHidden, splitRef, toggleFiles }: {
 	home?: WorkspaceSession;
 	covered: boolean;
 	hostId?: string;
 	panelOpen: boolean;
 	onPanelOpenChange: (open: boolean) => void;
 	setupActive: boolean;
+	panelToggleHidden: boolean;
 	splitRef: RefObject<HTMLDivElement | null>;
 	toggleFiles?: () => void;
 }) {
@@ -303,9 +331,9 @@ function useBotChatShortcuts({ home, covered, hostId, panelOpen, onPanelOpenChan
 		const form = document.activeElement?.closest("form");
 		if (!form || !openComposerModelPicker(form)) openComposerModelPicker(splitRef.current ?? document);
 	}, composerShown);
-	useSessionShortcut("toggle-inspector", () => onPanelOpenChange(!panelOpen), !setupActive);
-	useSessionMenuAvailable("toggle-inspector", !setupActive);
-	useSessionShortcut("toggle-diff", () => toggleFiles?.(), Boolean(toggleFiles) && !setupActive);
+	useSessionShortcut("toggle-inspector", () => onPanelOpenChange(!panelOpen), !panelToggleHidden);
+	useSessionMenuAvailable("toggle-inspector", !panelToggleHidden);
+	useSessionShortcut("toggle-diff", () => toggleFiles?.(), Boolean(toggleFiles) && !panelToggleHidden);
 	useSessionShortcut("copy-session-path", () => {
 		if (!home) return;
 		const showGlobalToast = useUiStore.getState().showGlobalToast;

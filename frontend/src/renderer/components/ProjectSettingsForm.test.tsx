@@ -2946,6 +2946,77 @@ describe("ProjectSettingsForm", () => {
 	});
 
 
+	it("keeps what a review card saved while settings were open", async () => {
+		mockProject(projectForSync());
+		const queryClient = renderSettings("proj-1", [], "pullRequests", true);
+		const question = await screen.findByRole("switch", { name: "Ask about reviewing PRs" });
+		expect(question).toBeChecked();
+		const project = projectForSync();
+		const reviewers = [{ harness: "codex", agentConfig: { model: "gpt-6.3-astra" } }];
+		mockProject({ ...project, config: { ...(project.config as object), reviewQuestionOff: true, autoReview: true, reviewers } });
+		await queryClient.invalidateQueries();
+		await waitFor(() => expect(question).not.toBeChecked());
+		await userEvent.click(screen.getByRole("switch", { name: "Workers request a built-in review" }));
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalled());
+		expect(putMock.mock.calls[0][1].body.config).toMatchObject({ reviewQuestionOff: true, autoReview: true, reviewers, workersRequestReview: true });
+	});
+
+	it("keeps a reviewer picked in settings apart from one a review card saves meanwhile", async () => {
+		mockProject(projectForSync());
+		const queryClient = renderSettings("proj-1", [], "agents");
+		const reviewer = await screen.findByRole("button", { name: "Reviewer agent" });
+		await chooseOption(reviewer, "OpenCode");
+		const project = projectForSync();
+		mockProject({ ...project, config: { ...project.config, reviewers: [{ harness: "codex", agentConfig: { model: "gpt-6.3-astra" } }] } });
+		await queryClient.invalidateQueries();
+		await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalled());
+		expect(putMock.mock.lastCall![1].body.config.reviewers).toEqual([{ harness: "opencode", agentConfig: undefined }]);
+	});
+
+	it("takes a review card's reviewer whole after settings saved another agent and model", async () => {
+		mockProject(projectForSync());
+		const queryClient = renderSettings("proj-1", [], "agents", true);
+		await chooseOption(await screen.findByRole("button", { name: "Reviewer agent" }), "OpenCode");
+		await chooseCustomModel("Reviewer model", "opencode-model");
+		submitSettings();
+		await waitFor(() => expect(putMock.mock.lastCall?.[1].body.config.reviewers).toEqual([{ harness: "opencode", agentConfig: { model: "opencode-model" } }]));
+		await screen.findByText("Saved");
+		const project = projectForSync();
+		mockProject({ ...project, config: { ...project.config, reviewers: [{ harness: "codex" }] } });
+		await queryClient.invalidateQueries();
+		await waitFor(() => expect(screen.getByRole("button", { name: "Reviewer agent" })).toHaveTextContent("Codex"));
+		await chooseCustomModel("Worker model", "other-worker-model");
+		submitSettings();
+		await waitFor(() => expect(putMock.mock.lastCall![1].body.config.worker.agentConfig.model).toBe("other-worker-model"));
+		expect(putMock.mock.lastCall![1].body.config.reviewers).toEqual([{ harness: "codex", agentConfig: undefined }]);
+	});
+
+	it("keeps a reviewer a review card saves while an older settings save is finishing", async () => {
+		mockProject(projectForSync());
+		const queryClient = renderSettings("proj-1", [], "pullRequests", true);
+		const workers = await screen.findByRole("switch", { name: "Workers request a built-in review" });
+		let finish = () => {};
+		putMock.mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve({ data: {} }); }));
+		await userEvent.click(workers);
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		const project = projectForSync();
+		const reviewers = [{ harness: "codex", agentConfig: { model: "gpt-6.3-astra" } }];
+		mockProject({ ...project, config: { ...(project.config as object), workersRequestReview: true, reviewQuestionOff: true, autoReview: true, reviewers } });
+		await queryClient.invalidateQueries();
+		await waitFor(() => expect(screen.getByRole("switch", { name: "Ask about reviewing PRs" })).not.toBeChecked());
+		await act(async () => finish());
+		await act(() => new Promise((resolve) => setTimeout(resolve, 1000)));
+		expect(putMock).toHaveBeenCalledTimes(1);
+		await userEvent.click(workers);
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(2));
+		expect(putMock.mock.lastCall![1].body.config).toMatchObject({ reviewQuestionOff: true, autoReview: true, reviewers });
+	});
+
 	it("does not repeat a completed switch while project and workspace queries remain stale", async () => {
 		mockProject(projectForSync());
 		applySelectionMock.mockResolvedValue("target-model");

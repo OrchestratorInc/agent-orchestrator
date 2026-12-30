@@ -99,6 +99,11 @@ export function isCloudSubscriptionAccount(account: Pick<CloudCpAgentAccount, "c
 		account.credentialType === "google_oauth";
 }
 
+/** A login whose plan limits Cloud can show: a subscription, or one made inside a session (vm_login), which Settings cannot sign in again. */
+export function hasCloudPlanLimits(account: Pick<CloudCpAgentAccount, "credentialType">): boolean {
+	return isCloudSubscriptionAccount(account) || (account.credentialType as string) === "vm_login";
+}
+
 /** How long Refresh waits for fresh readings before giving up. */
 const CLOUD_LIMITS_REFRESH_TIMEOUT_MS = 30_000;
 

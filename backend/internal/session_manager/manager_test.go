@@ -1879,24 +1879,40 @@ func TestSpawn_RefusesAnAccountWithoutAccountService(t *testing.T) {
 	}
 }
 
-// A moved session's artifact files must be in place before its agent can look.
+// A moved session's artifact files must be in place before its agent can look,
+// and a move cancelled by then must not leave a session here.
 func TestSpawn_RunsBeforeStartAheadOfTheAgent(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
 	rt := &fakeRuntime{}
-	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: t.TempDir(), LookPath: func(string) (string, error) { return "/bin/true", nil }})
+	ws := &fakeWorkspace{}
+	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: t.TempDir(), LookPath: func(string) (string, error) { return "/bin/true", nil }})
 	var before domain.SessionRecord
-	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, BeforeStart: func(_ context.Context, rec domain.SessionRecord) {
+	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, BeforeStart: func(_ context.Context, rec domain.SessionRecord) error {
 		if rt.created != 0 {
 			t.Error("the agent started first")
 		}
 		before = rec
+		return nil
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if before.ID != rec.ID || before.Metadata.ArtifactDir == "" {
 		t.Fatalf("called with %q and artifact directory %q; want %q with one", before.ID, before.Metadata.ArtifactDir, rec.ID)
+	}
+
+	cancelled := errors.New("cancelled")
+	_, _, _, err = m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, BeforeStart: func(_ context.Context, rec domain.SessionRecord) error {
+		before = rec
+		return cancelled
+	}})
+	if !errors.Is(err, cancelled) || rt.created != 1 || ws.destroyed != 1 {
+		t.Fatalf("refused: %v, with %d agents started and %d worktrees removed; want the refusal, only the first agent and the second worktree", err, rt.created, ws.destroyed)
+	}
+	_, statErr := os.Stat(before.Metadata.ArtifactDir)
+	if _, kept := st.sessions[before.ID]; kept || !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("the refused session %s stayed (its artifact directory: %v)", before.ID, statErr)
 	}
 }
 
@@ -5640,7 +5656,7 @@ func TestKill_WorkspaceProjectAlreadyAbsentStaysFreed(t *testing.T) {
 	}
 }
 
-func TestKill_WorkspaceProjectFailsClosedOnUnregisteredChildRows(t *testing.T) {
+func TestKill_WorkspaceProjectPreservesWorktreesOnUnregisteredChildRows(t *testing.T) {
 	m, st, _, ws := newManager()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
 	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api"}}
@@ -5657,17 +5673,17 @@ func TestKill_WorkspaceProjectFailsClosedOnUnregisteredChildRows(t *testing.T) {
 	}
 
 	freed, err := m.Kill(ctx, "mer-1")
-	if err == nil || !strings.Contains(err.Error(), "old-api") {
-		t.Fatalf("freed=%v err=%v, want unresolved historical row error", freed, err)
-	}
-	if freed {
-		t.Fatal("workspace must not be reported freed when historical rows are unresolved")
+	if err != nil || freed {
+		t.Fatalf("freed=%v err=%v, want the session archived with its workspace preserved", freed, err)
 	}
 	if len(ws.calls) != 0 {
 		t.Fatalf("destroy calls = %v, want none", ws.calls)
 	}
-	if st.sessions["mer-1"].IsTerminated {
-		t.Fatal("session must remain active when workspace rows cannot be resolved")
+	if !st.sessions["mer-1"].IsTerminated {
+		t.Fatal("session must be terminated when a repo was removed from its project")
+	}
+	if rows := st.worktrees["mer-1"]; len(rows) != 3 {
+		t.Fatalf("worktree rows = %+v, want all three kept for a later cleanup", rows)
 	}
 }
 
@@ -8091,7 +8107,7 @@ func TestSpawnOrchestrator_UsesCoordinatorPrompt(t *testing.T) {
 	if strings.Contains(systemPrompt, "## Showing pages in chat") {
 		t.Fatalf("terminal session prompt names the chat-only html tools:\n%s", systemPrompt)
 	}
-	chatPointer := m.aoSkillPointer(true)
+	chatPointer := m.aoSkillPointer(true, true)
 	for _, want := range []string{
 		"For charts, tables, diagrams, mockups, or UI/styling options, render directly in chat instead of asking text questions: " +
 			"call `html_preview` then `html_render` (search tools if hidden; else read `",
@@ -8454,7 +8470,7 @@ func TestSystemPrompt_OrchestratorGetsArtifactGuidance(t *testing.T) {
 			"Do not copy a worker's file into your own artifact directory",
 			"Only link a local artifact if a worker attached it to a report or `ao artifact ls <session> --json`",
 			"Link the worker's original deliverable when it exists locally",
-			"name the cloud session and file",
+			"link the cloud session and name the file",
 		} {
 			if !strings.Contains(sp, want) {
 				t.Fatalf("orchestrator prompt (chat=%v) missing %q:\n%s", chat, want, sp)
@@ -11990,7 +12006,7 @@ func TestRestoreAll_ConflictLogsAndContinues(t *testing.T) {
 func TestRestoreAll_WorkspaceProjectRestoresAndAppliesEachRepo(t *testing.T) {
 	m, st, rt, ws := newLifecycleManager()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
-	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api"}}
+	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api"}, {Name: "empty", RelativePath: "empty"}}
 	st.sessions["mer-1"] = domain.SessionRecord{
 		ID:           "mer-1",
 		ProjectID:    "mer",
@@ -12003,6 +12019,7 @@ func TestRestoreAll_WorkspaceProjectRestoresAndAppliesEachRepo(t *testing.T) {
 	st.worktrees["mer-1"] = []domain.SessionWorktreeRecord{
 		{SessionID: "mer-1", RepoName: domain.RootWorkspaceRepoName, Branch: "ao/mer-1", BaseRef: "refs/remotes/origin/main", WorktreePath: "/ws/mer-1", PreservedRef: "refs/ao/preserved/mer-1", State: "removed"},
 		{SessionID: "mer-1", RepoName: "api", Branch: "ao/mer-1", BaseRef: "refs/remotes/origin/dev", WorktreePath: "/ws/mer-1/api", PreservedRef: "refs/ao/preserved/mer-1", State: "removed"},
+		{SessionID: "mer-1", RepoName: "empty", Branch: "ao/mer-1", CreationSHA: ports.UnbornCreationSHA, RepoPath: "/repo/empty", WorktreePath: "/ws/mer-1/empty", State: "removed"},
 	}
 
 	if err := m.RestoreAll(ctx); err != nil {
@@ -12012,8 +12029,11 @@ func TestRestoreAll_WorkspaceProjectRestoresAndAppliesEachRepo(t *testing.T) {
 	if got := ws.calls[:2]; strings.Join(got, ",") != strings.Join(wantPrefix, ",") {
 		t.Fatalf("restore prefix = %v, want %v; all calls %v", got, wantPrefix, ws.calls)
 	}
-	if len(ws.restoreConfigs) != 2 || ws.restoreConfigs[0].BaseRef != "refs/remotes/origin/main" || ws.restoreConfigs[1].BaseRef != "refs/remotes/origin/dev" {
+	if len(ws.restoreConfigs) != 3 || ws.restoreConfigs[0].BaseRef != "refs/remotes/origin/main" || ws.restoreConfigs[1].BaseRef != "refs/remotes/origin/dev" {
 		t.Fatalf("restore base refs = %#v, want root main and api dev", ws.restoreConfigs)
+	}
+	if !ws.restoreConfigs[2].RestoreUnborn || ws.restoreConfigs[1].RestoreUnborn {
+		t.Fatalf("restore picked the wrong unborn checkout: %#v", ws.restoreConfigs)
 	}
 	applied := strings.Join(ws.calls, ",")
 	if !strings.Contains(applied, "ApplyPreserved:__root__:refs/ao/preserved/mer-1") ||
@@ -12027,8 +12047,8 @@ func TestRestoreAll_WorkspaceProjectRestoresAndAppliesEachRepo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 2 {
-		t.Fatalf("workspace project rows after RestoreAll = %v, want root and child inventory", rows)
+	if len(rows) != 3 {
+		t.Fatalf("workspace project rows after RestoreAll = %v, want root and two children", rows)
 	}
 	states := map[string]string{}
 	for _, row := range rows {
@@ -12071,6 +12091,9 @@ func TestRestoreAll_WorkspaceProjectRootOnlyMarkerRestoresRegisteredChildren(t *
 	if got := ws.calls[:2]; strings.Join(got, ",") != strings.Join(wantPrefix, ",") {
 		t.Fatalf("restore prefix = %v, want %v; all calls %v", got, wantPrefix, ws.calls)
 	}
+	if ws.restoreConfigs[1].RestoreUnborn {
+		t.Fatal("a missing child record is not proof of an unborn branch")
+	}
 	applied := strings.Join(ws.calls, ",")
 	if !strings.Contains(applied, "ApplyPreserved:__root__:refs/ao/preserved/root") {
 		t.Fatalf("root preserved ref was not applied; calls=%v", ws.calls)
@@ -12084,6 +12107,13 @@ func TestRestoreAll_WorkspaceProjectRootOnlyMarkerRestoresRegisteredChildren(t *
 	}
 	if len(rows) != 2 {
 		t.Fatalf("workspace project rows after RestoreAll = %v, want root and registered child", rows)
+	}
+	reloaded, err := m.workspaceProjectRestoreRows(ctx, st.projects["mer"], st.sessions["mer-1"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.restoreWorkspaceProjectRows(ctx, reloaded); err != nil || ws.restoreConfigs[len(ws.restoreConfigs)-1].RestoreUnborn {
+		t.Fatalf("backfilled child lost its unknown base: %v", err)
 	}
 	states := map[string]string{}
 	for _, row := range rows {
@@ -14617,7 +14647,7 @@ func TestPromptOutputContainsMatchesAStyledPrompt(t *testing.T) {
 func TestAOSkillPointerRemoteHostNamesRemoteBrowserGuide(t *testing.T) {
 	dir := t.TempDir()
 	m := &Manager{dataDir: dir, agentBrowserURL: "http://127.0.0.1:8080"}
-	pointer := m.aoSkillPointer(false)
+	pointer := m.aoSkillPointer(false, false)
 	for _, want := range []string{
 		"Remote Browser panel",
 		"`commands/browser-remote.md`",
@@ -14638,7 +14668,7 @@ func TestAOSkillPointerNamesBugTriageSkill(t *testing.T) {
 	m := &Manager{dataDir: dir}
 	skill := filepath.ToSlash(filepath.Join(dir, "skills", "bug-triage", "SKILL.md"))
 	for _, chat := range []bool{false, true} {
-		pointer := m.aoSkillPointer(chat)
+		pointer := m.aoSkillPointer(chat, chat)
 		if !strings.Contains(pointer, "To report Orchestrator bugs, read `"+skill+"`.") {
 			t.Fatalf("chat=%v pointer does not lead to the skill:\n%s", chat, pointer)
 		}
@@ -14646,13 +14676,44 @@ func TestAOSkillPointerNamesBugTriageSkill(t *testing.T) {
 }
 
 func TestAOSkillPointerDesktopHostKeepsDesktopGuide(t *testing.T) {
-	m := &Manager{dataDir: t.TempDir()}
-	pointer := m.aoSkillPointer(false)
+	dir := t.TempDir()
+	m := &Manager{dataDir: dir}
+	pointer := m.aoSkillPointer(false, false)
 	if !strings.Contains(pointer, "Orchestrator desktop Browser panel") {
 		t.Fatalf("desktop pointer lost its browser panel section:\n%s", pointer)
 	}
+	if !strings.Contains(pointer, "Use `ao browser` directly") {
+		t.Fatalf("terminal desktop pointer should still direct to ao browser:\n%s", pointer)
+	}
 	if strings.Contains(pointer, "browser-remote.md") {
 		t.Fatalf("desktop pointer names the remote guide:\n%s", pointer)
+	}
+	if strings.Contains(pointer, "browser_run") {
+		t.Fatalf("terminal desktop pointer unexpectedly names chat-only browser_run:\n%s", pointer)
+	}
+
+	chatPointer := m.aoSkillPointer(true, true)
+	for _, want := range []string{
+		"call Orchestrator's `ao` tool `browser_run` directly",
+		"`display()` for screenshots",
+		"Read `commands/browser-run.md` first",
+		"Scope reads to the requested records",
+		"Never automatically repeat a write",
+		"if `browser_run` returns `BROWSER_ENGINE_UNAVAILABLE`",
+		"Do not use a Codex/host in-app browser connector",
+		"Network capture is off by default",
+	} {
+		if !strings.Contains(chatPointer, want) {
+			t.Fatalf("chat desktop pointer missing %q:\n%s", want, chatPointer)
+		}
+	}
+	if strings.Contains(chatPointer, "Use `ao browser` directly") {
+		t.Fatalf("chat desktop pointer should send chat agents to browser_run first:\n%s", chatPointer)
+	}
+
+	remoteChatPointer := (&Manager{dataDir: t.TempDir(), agentBrowserURL: "http://127.0.0.1:8080"}).aoSkillPointer(true, true)
+	if strings.Contains(remoteChatPointer, "browser_run") {
+		t.Fatalf("remote chat pointer unexpectedly names browser_run:\n%s", remoteChatPointer)
 	}
 }
 
@@ -14950,16 +15011,16 @@ func TestLaunchBinaryUnwrapsProviderEnvWrapper(t *testing.T) {
 func TestAOSkillPointerNamesDeviceGuideOnlyWhenOffered(t *testing.T) {
 	dir := t.TempDir()
 	m := &Manager{dataDir: dir}
-	if pointer := m.aoSkillPointer(false); strings.Contains(pointer, "AO Device panel") {
+	if pointer := m.aoSkillPointer(false, false); strings.Contains(pointer, "AO Device panel") {
 		t.Fatalf("device section present with no devices gate:\n%s", pointer)
 	}
 	offered := false
 	m.SetDevicesOffered(func() bool { return offered })
-	if pointer := m.aoSkillPointer(false); strings.Contains(pointer, "AO Device panel") {
+	if pointer := m.aoSkillPointer(false, false); strings.Contains(pointer, "AO Device panel") {
 		t.Fatalf("device section present while devices are not offered:\n%s", pointer)
 	}
 	offered = true
-	pointer := m.aoSkillPointer(false)
+	pointer := m.aoSkillPointer(false, false)
 	for _, want := range []string{"## AO Device panel", "`commands/device.md`", "ao device open", "ao device open --own"} {
 		if !strings.Contains(pointer, want) {
 			t.Fatalf("device section missing %q:\n%s", want, pointer)

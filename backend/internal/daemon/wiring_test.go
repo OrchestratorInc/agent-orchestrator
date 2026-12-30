@@ -937,33 +937,48 @@ func TestWiring_MergeConflictNudgeReArmsAfterConflictClears(t *testing.T) {
 	t.Cleanup(stack.Stop)
 	t.Cleanup(cancel)
 
-	observe := func(state domain.Mergeability) {
+	observe := func(state domain.Mergeability, providerMergeable, providerMergeState string) {
 		t.Helper()
 		if err := stack.LCM.ApplySCMObservation(ctx, rec.ID, ports.SCMObservation{
-			Fetched:      true,
-			PR:           ports.SCMPRObservation{URL: prURL, Number: 1},
+			Fetched: true,
+			PR: ports.SCMPRObservation{
+				URL:                      prURL,
+				Number:                   1,
+				ProviderMergeable:        providerMergeable,
+				ProviderMergeStateStatus: providerMergeState,
+			},
 			Mergeability: ports.SCMMergeabilityObservation{State: string(state), Conflict: state == domain.MergeConflicting},
 		}); err != nil {
 			t.Fatalf("ApplySCMObservation(%s): %v", state, err)
 		}
 	}
 
-	observe(domain.MergeMergeable)
-	observe(domain.MergeConflicting)
+	observe(domain.MergeMergeable, "", "")
+	observe(domain.MergeConflicting, "CONFLICTING", "DIRTY")
 	if len(messenger.msgs) != 1 {
 		t.Fatalf("first conflict should nudge once, got %d: %v", len(messenger.msgs), messenger.msgs)
 	}
-	observe(domain.MergeConflicting)
+	observe(domain.MergeConflicting, "CONFLICTING", "DIRTY")
 	if len(messenger.msgs) != 1 {
 		t.Fatalf("an unchanged conflict must stay deduplicated, got %d: %v", len(messenger.msgs), messenger.msgs)
 	}
-	observe(domain.MergeMergeable)
-	observe(domain.MergeConflicting)
+	observe(domain.MergeMergeable, "", "")
+	observe(domain.MergeConflicting, "CONFLICTING", "DIRTY")
 	if len(messenger.msgs) != 2 {
 		t.Fatalf("a conflict returning after the PR went mergeable should nudge again, got %d: %v", len(messenger.msgs), messenger.msgs)
 	}
 	if messenger.msgs[1].id != rec.ID || !strings.Contains(messenger.msgs[1].msg, "merge conflicts") {
 		t.Fatalf("second nudge is not the merge-conflict nudge for this session: %+v", messenger.msgs[1])
+	}
+	observe(domain.MergeBlocked, "UNKNOWN", "BLOCKED")
+	observe(domain.MergeConflicting, "CONFLICTING", "DIRTY")
+	if len(messenger.msgs) != 2 {
+		t.Fatalf("blocked with UNKNOWN mergeability must not re-arm, got %d: %v", len(messenger.msgs), messenger.msgs)
+	}
+	observe(domain.MergeBlocked, "MERGEABLE", "BLOCKED")
+	observe(domain.MergeConflicting, "CONFLICTING", "DIRTY")
+	if len(messenger.msgs) != 3 {
+		t.Fatalf("a conflict returning after blocked+MERGEABLE should nudge again, got %d: %v", len(messenger.msgs), messenger.msgs)
 	}
 
 	// A daemon restart rebuilds the lifecycle manager with empty in-memory dedup
@@ -1139,10 +1154,13 @@ func (*fakeSessionLifecycle) SetAOMCP(func(string, string) (ports.ChatMCPServerC
 func (*fakeSessionLifecycle) SetDevicesOffered(func() bool)                          {}
 func (*fakeSessionLifecycle) SetCommitAttributionEnabled(func(context.Context) bool) {}
 func (*fakeSessionLifecycle) SetSkillSharingEnabled(func(context.Context) bool)      {}
-func (*fakeSessionLifecycle) SetCanvasEnabled(func(context.Context) bool)            {}
+func (*fakeSessionLifecycle) SetBackgroundCIEnabled(func(context.Context) bool)      {}
 func (*fakeSessionLifecycle) SetClaudeInChrome(func(context.Context) domain.ClaudeInChromeMode, func(domain.ClaudeInChromeMode, map[string]string, string) bool) {
 }
 func (*fakeSessionLifecycle) RefreshClaudeInChrome(context.Context) {}
+
+func (*fakeSessionLifecycle) SetBrowserScripts(func(context.Context) bool, func() bool) {}
+
 func (*fakeSessionLifecycle) ClaudeInChromeProgress() domain.ClaudeInChromeProgress {
 	return domain.ClaudeInChromeProgress{}
 }
@@ -1162,9 +1180,16 @@ func (f *fakeSessionLifecycle) RestoreAll(_ context.Context) error {
 	return f.restoreErr
 }
 
-func (*fakeSessionLifecycle) WaitAgentSwitchWorkers(context.Context) error { return nil }
-func (*fakeSessionLifecycle) WaitBackgroundWorkers(context.Context) error  { return nil }
-func (*fakeSessionLifecycle) StopAgentsForQuit(context.Context) error      { return nil }
+func (*fakeSessionLifecycle) WaitAgentSwitchWorkers(context.Context) error   { return nil }
+func (*fakeSessionLifecycle) WaitBackgroundWorkers(context.Context) error    { return nil }
+func (*fakeSessionLifecycle) StopAgentsForQuit(context.Context) error        { return nil }
+func (*fakeSessionLifecycle) StopOrchestratorsForQuit(context.Context) error { return nil }
+func (*fakeSessionLifecycle) ActiveWorkerIDs(context.Context) ([]domain.SessionID, error) {
+	return nil, nil
+}
+func (*fakeSessionLifecycle) ForceStopWorkersForShutdown(context.Context, string, func(domain.SessionID) (ports.ProcessRoot, bool)) ([]sessionmanager.TerminationReceipt, error) {
+	return nil, nil
+}
 
 func (f *fakeSessionLifecycle) SetShellTerminalCloser(sessionmanager.ShellTerminalCloser) {}
 func (f *fakeSessionLifecycle) SetTerminalInputGate(sessionmanager.TerminalInputGate)     {}
@@ -1283,8 +1308,7 @@ func (r *selectableRuntime) SendMessage(context.Context, ports.RuntimeHandle, st
 // interface wrapping a nil pointer), which would bypass the session service's
 // `tracker == nil` guard and panic on first call.
 func TestWiring_NewMultiTracker_NeverTypedNilWhenNoGitHubToken(t *testing.T) {
-	t.Setenv("AO_GITHUB_TOKEN", "")
-	t.Setenv("GITHUB_TOKEN", "")
+	isolateForgeCLIs(t)
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	tracker := newMultiTracker(config.GitLabConfig{}, log)

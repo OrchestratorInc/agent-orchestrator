@@ -36,6 +36,7 @@ ao spawn [flags]
 | `--permission string` | Permission mode for this session only: `default`, `accept-edits`, `auto`, or `bypass-permissions`; a spawn from a session in the same project cannot exceed the project's role setting, and an orchestrator cannot exceed its own mode when the project sets none | The project's role setting; when the project sets none, a worker spawned from an orchestrator takes the orchestrator's mode |
 | `--account string` | Claude Code, Codex, Antigravity (agy) or OpenCode account id to start on (from `ao account ls`); the account must be signed in | The agent's default account |
 | `--name string` | Display name shown in the sidebar (max 100 characters) | Required |
+| `--folder string` | Sidebar folder to file the worker in as it starts, by name or id from `ao folder list`. As an orchestrator, a folder of your own list, even for a worker in another project. A new name makes the folder. See [folder.md](folder.md) | No folder |
 | `--mode chat\|tui` | Initial session interface; Chat requires harness support (including Grok Build via native ACP) | Daemon default, otherwise Terminal UI |
 | `--output artifact` | Request finished user-facing files in the worker’s artifact directory instead of a PR or MR. Omit this flag for mixed requests. | Ordinary task |
 | `--review` | Claim the PR to review it, not work on it: turn off automatic CI and review-comment fixing and native auto-review before the claim. Implies `--no-takeover` | Requires `--claim-pr` |
@@ -50,7 +51,7 @@ ao spawn [flags]
 
 `--agent` is an alias for `--harness`.
 
-It prints `spawned session <id> "<name>" (<status>)`; with `--json`,
+It prints `spawned session <id> "<name>" (<status>)`, with `in folder "<folder>"` after it for `--folder` (`, folder "<folder>" requested` with `--host`, whose daemon may be older); with `--json`,
 `{session: {id, status, displayName, url?, provisionState?, harness?, model?, modelPending?, effort?}, ...}`, where
 fields marked `?` are left out when empty. The session reports the settings
 returned by the daemon. A true `modelPending` means the model is still being

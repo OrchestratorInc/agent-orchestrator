@@ -35,13 +35,15 @@ type Reader struct {
 
 // NewReader reads the thread with this id.
 func NewReader(threadID string) *Reader {
-	return &Reader{root: threadID, router: codexreader.NewRouter(func(id string) string { return id })}
+	router := codexreader.NewRouter(func(id string) string { return id })
+	router.LinkAllEvents = true
+	return &Reader{root: threadID, router: router}
 }
 
 // Read returns the events of one message. A subagent's events wait inside the
 // reader until its launch is known.
 func (r *Reader) Read(method string, params json.RawMessage) []Event {
-	n := codexreader.Notification{Method: method, Params: params}
+	n := codexreader.Notification{DecodeObjectErrors: true, Method: method, Params: params}
 	var scope struct {
 		ThreadID string `json:"threadId"`
 	}

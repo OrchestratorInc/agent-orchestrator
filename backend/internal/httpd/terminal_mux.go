@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
 )
@@ -21,6 +22,8 @@ import (
 // still bounding memory per message.
 const terminalMuxReadLimit = 1 << 20
 
+const terminalMuxPath = "/mux"
+
 // mountTerminalMux registers the long-lived terminal-multiplexing WebSocket at /mux. It
 // is intentionally outside the per-request Timeout middleware (the connection is
 // long-lived). When mgr is nil the route is not mounted — the daemon simply has
@@ -29,7 +32,7 @@ func mountTerminalMux(r chi.Router, mgr *terminal.Manager, log *slog.Logger, all
 	if mgr == nil {
 		return
 	}
-	r.Get("/mux", terminalMuxHandler(mgr, log, allowedOrigins))
+	r.Get(terminalMuxPath, terminalMuxHandler(mgr, log, allowedOrigins))
 }
 
 // terminalMuxHandler upgrades the request to a WebSocket and hands the connection to the
@@ -54,7 +57,7 @@ func terminalMuxHandler(mgr *terminal.Manager, log *slog.Logger, allowedOrigins 
 		c.SetReadLimit(terminalMuxReadLimit)
 		// A browser page always sends an Origin (already checked above); a local
 		// program may not. Only the former may drive split panes.
-		mgr.Serve(r.Context(), &terminalMuxConn{c: c, fromPage: r.Header.Get("Origin") != ""})
+		mgr.Serve(r.Context(), &terminalMuxConn{c: c, fromPage: r.Header.Get("Origin") != "", viewOnly: requestscope.CredentialFrom(r.Context()).ViewOnly})
 	}
 }
 
@@ -64,11 +67,15 @@ func terminalMuxHandler(mgr *terminal.Manager, log *slog.Logger, allowedOrigins 
 type terminalMuxConn struct {
 	c        *websocket.Conn
 	fromPage bool
+	viewOnly bool
 }
 
 // AllowsPanes tells the terminal manager this connection came from an allowed
 // page, not a bare local client.
-func (a *terminalMuxConn) AllowsPanes() bool { return a.fromPage }
+func (a *terminalMuxConn) AllowsPanes() bool { return a.fromPage && !a.viewOnly }
+
+// ViewOnly tells the terminal manager this connection may watch but not type.
+func (a *terminalMuxConn) ViewOnly() bool { return a.viewOnly }
 
 func (a *terminalMuxConn) ReadJSON(ctx context.Context, v any) error { return wsjson.Read(ctx, a.c, v) }
 func (a *terminalMuxConn) WriteJSON(ctx context.Context, v any) error {
