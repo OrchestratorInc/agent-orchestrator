@@ -26,6 +26,11 @@ type ClaudeState struct {
 	ReplayBytes        int64
 }
 
+type pendingClaudeRequest struct {
+	frame     []byte
+	inJournal bool
+}
+
 type claudeRelay struct {
 	journal            *acpPromptJournal
 	session, inventory []byte
@@ -35,11 +40,65 @@ type claudeRelay struct {
 	inCycle            bool
 	skipped            bool
 	result             string
-	pending            map[string]bool
+	pending            map[string]*pendingClaudeRequest
+	pendingOrder       []string
+}
+
+func (r *claudeRelay) addPending(id string, frame []byte, inJournal bool) {
+	if id == "" {
+		return
+	}
+	if r.pending == nil {
+		r.pending = make(map[string]*pendingClaudeRequest)
+	}
+	if existing := r.pending[id]; existing != nil {
+		existing.frame = append([]byte(nil), frame...)
+		existing.inJournal = inJournal
+		return
+	}
+	r.pending[id] = &pendingClaudeRequest{frame: append([]byte(nil), frame...), inJournal: inJournal}
+	r.pendingOrder = append(r.pendingOrder, id)
+}
+
+func (r *claudeRelay) deletePending(id string) {
+	if id == "" || r.pending[id] == nil {
+		return
+	}
+	delete(r.pending, id)
+	for i, item := range r.pendingOrder {
+		if item == id {
+			r.pendingOrder = append(r.pendingOrder[:i], r.pendingOrder[i+1:]...)
+			break
+		}
+	}
+}
+
+func (r *claudeRelay) replayPending(p *pendingClaudeRequest) bool {
+	return p != nil && (!p.inJournal || r.result != "")
+}
+
+func (r *claudeRelay) replayBytes() int64 {
+	total := r.journal.size
+	for _, id := range r.pendingOrder {
+		if p := r.pending[id]; r.replayPending(p) {
+			total += int64(len(p.frame))
+		}
+	}
+	return total
 }
 
 func (r *claudeRelay) replay(ctx context.Context, dst io.Writer) error {
-	return r.journal.replayTo(ctx, dst, acpJournalSpan{length: r.journal.size})
+	if err := r.journal.replayTo(ctx, dst, acpJournalSpan{length: r.journal.size}); err != nil {
+		return err
+	}
+	for _, id := range r.pendingOrder {
+		if p := r.pending[id]; r.replayPending(p) {
+			if _, err := dst.Write(p.frame); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (r *claudeRelay) clientFrame(ctx context.Context, frame []byte) ([]byte, []byte, error) {
@@ -61,7 +120,13 @@ func (r *claudeRelay) clientFrame(ctx context.Context, frame []byte) ([]byte, []
 		if msg.ID != "" && msg.ID == r.result {
 			r.turn, r.latest, r.result = "", "", ""
 			clear(r.turnUUIDs)
-			return nil, nil, r.journal.reset(ctx)
+			if err := r.journal.reset(ctx); err != nil {
+				return nil, nil, err
+			}
+			for _, p := range r.pending {
+				p.inJournal = false
+			}
+			return nil, nil, nil
 		}
 		return nil, nil, nil
 	case "ao_prompt":
@@ -86,10 +151,10 @@ func (r *claudeRelay) clientFrame(ctx context.Context, frame []byte) ([]byte, []
 		r.turnUUIDs[msg.ID] = true
 		return append(msg.Data, '\n'), nil, nil
 	case "ao_answer":
-		if !r.pending[msg.ID] {
+		if r.pending[msg.ID] == nil {
 			return nil, nil, nil
 		}
-		delete(r.pending, msg.ID)
+		r.deletePending(msg.ID)
 		receipt, _ := json.Marshal(map[string]any{"type": "ao_resolved", "request_id": msg.ID, "detail": msg.Detail})
 		receipt = append(receipt, '\n')
 		if r.turn != "" {
@@ -127,18 +192,14 @@ func (r *claudeRelay) providerFrame(ctx context.Context, frame []byte) (bool, er
 	if msg.Type == "system" && msg.Subtype == "background_tasks_changed" {
 		r.inventory = frame
 	}
-	switch msg.Type {
-	case "control_request":
-		if msg.RequestID != "" {
-			if r.pending == nil {
-				r.pending = make(map[string]bool)
-			}
-			r.pending[msg.RequestID] = true
-		}
-	case "control_cancel_request":
-		delete(r.pending, msg.RequestID)
+	if msg.Type == "control_cancel_request" {
+		r.deletePending(msg.RequestID)
 	}
 	if r.turn == "" {
+		if msg.Type == "control_request" && msg.RequestID != "" {
+			r.addPending(msg.RequestID, frame, false)
+			return true, nil
+		}
 		switch {
 		case msg.Type == "stream_event" || msg.Type == "assistant":
 			r.inCycle = true
@@ -189,6 +250,11 @@ func (r *claudeRelay) providerFrame(ctx context.Context, frame []byte) (bool, er
 		r.inCycle = false
 		r.result = msg.UUID
 	}
-	_, err := r.journal.append(ctx, frame)
-	return true, err
+	if _, err := r.journal.append(ctx, frame); err != nil {
+		return true, err
+	}
+	if msg.Type == "control_request" && msg.RequestID != "" {
+		r.addPending(msg.RequestID, frame, true)
+	}
+	return true, nil
 }

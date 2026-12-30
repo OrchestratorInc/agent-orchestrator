@@ -26,6 +26,7 @@ type request struct {
 	Tool        string `json:"tool_name"`
 	Input       object
 	Suggestions []object `json:"permission_suggestions"`
+	AgentID     string   `json:"agent_id"`
 	form        *ports.ChatInputRequest
 	answering   bool
 	turn        string
@@ -35,9 +36,15 @@ func deny(reason string) object { return object{"behavior": "deny", "message": r
 func allow(input object) object { return object{"behavior": "allow", "updatedInput": input} }
 
 func (c *conversation) permission(m frame) ([]ports.ChatEvent, object) {
+	if _, exists := c.requests[m.RequestID]; exists {
+		return nil, nil
+	}
 	r := m.Request
 	if r.Subtype != "can_use_tool" || r.Tool == "" {
 		return nil, deny("Unsupported Claude Code request.")
+	}
+	if c.interrupted && !c.inCycle && m.Parent == "" && r.AgentID == "" {
+		return nil, deny("The user stopped this turn.")
 	}
 	if c.cfg.DisableTools {
 		return nil, deny("Tools are disabled for this session.")
@@ -112,7 +119,7 @@ func (c *conversation) permission(m frame) ([]ports.ChatEvent, object) {
 		}
 		e.Decisions = append(e.Decisions, ports.ChatDecisionOption{ID: "reject_once", Label: "Deny", Kind: ports.ChatDecisionRejectOnce})
 	}
-	if !c.inCycle && m.Parent == "" {
+	if !c.inCycle && m.Parent == "" && r.AgentID == "" {
 		r.turn = c.turn
 	}
 	c.requests[m.RequestID] = r
@@ -335,20 +342,29 @@ func formatAutoModeRefusal(err error, returned string) string {
 	return "Auto mode is unavailable"
 }
 
-func (c *conversation) requestAutoMode(ctx context.Context) (string, string, error) {
+func (c *conversation) requestAutoMode(ctx context.Context, currentMode string) (string, string, error) {
 	raw, err := c.control(ctx, object{"subtype": "set_permission_mode", "mode": "auto"})
 	if err != nil {
 		if ctx.Err() != nil || errors.Is(err, io.ErrClosedPipe) || errors.Is(err, context.DeadlineExceeded) {
 			return "", "", err
 		}
-		return "default", formatAutoModeRefusal(err, ""), nil
+		applied := "default"
+		if currentMode != "" && currentMode != "default" {
+			if _, resetErr := c.control(ctx, object{"subtype": "set_permission_mode", "mode": "default"}); resetErr != nil {
+				applied = currentMode
+			}
+		}
+		return applied, formatAutoModeRefusal(err, ""), nil
 	}
 	var result struct{ Mode string }
 	if json.Unmarshal(raw, &result) == nil && result.Mode != "" && result.Mode != "auto" {
+		applied := "default"
 		if result.Mode != "default" {
-			_, _ = c.control(ctx, object{"subtype": "set_permission_mode", "mode": "default"})
+			if _, resetErr := c.control(ctx, object{"subtype": "set_permission_mode", "mode": "default"}); resetErr != nil {
+				applied = result.Mode
+			}
 		}
-		return "default", formatAutoModeRefusal(nil, result.Mode), nil
+		return applied, formatAutoModeRefusal(nil, result.Mode), nil
 	}
 	return "auto", "", nil
 }
@@ -374,27 +390,25 @@ func (c *conversation) setModeWithFallbackForRevision(ctx context.Context, value
 	if info.Mode == "auto" && prevRefusal == "" {
 		return nil
 	}
-	applied, refusal, err := c.requestAutoMode(ctx)
+	applied, refusal, err := c.requestAutoMode(ctx, info.Mode)
 	if err != nil {
 		return err
 	}
 	c.mu.Lock()
-	if revision > 0 && revision < c.revision {
-		c.mu.Unlock()
-		return nil
+	stale := revision > 0 && revision < c.revision
+	modeChanged := c.info.Mode != applied
+	changed := modeChanged || (!stale && c.autoModeRefusal != refusal)
+	c.info.Mode = applied
+	if !stale {
+		if applied == "auto" {
+			c.info.Permissions = ports.PermissionModeAuto
+		} else {
+			c.info.Permissions = permissionFromClaudeMode(applied, ports.PermissionModeDefault)
+		}
+		c.permissions = c.info.Permissions
+		c.autoModeRefusal = refusal
 	}
-	changed := c.info.Mode != applied || c.autoModeRefusal != refusal
 	info = c.info
-	info.Mode = applied
-	if applied == "auto" {
-		info.Permissions = ports.PermissionModeAuto
-	} else {
-		info.Permissions = ports.PermissionModeDefault
-	}
-	c.info.Mode = info.Mode
-	c.info.Permissions = info.Permissions
-	c.permissions = info.Permissions
-	c.autoModeRefusal = refusal
 	c.mu.Unlock()
 	if !changed {
 		return nil
@@ -402,7 +416,9 @@ func (c *conversation) setModeWithFallbackForRevision(ctx context.Context, value
 	if err := c.write(object{"type": "ao_session", "data": info}); err != nil {
 		return err
 	}
-	c.emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
+	if !stale {
+		c.emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
+	}
 	return nil
 }
 
@@ -456,31 +472,44 @@ func (c *conversation) setForRevision(ctx context.Context, id, value string, rev
 	if id == "mode" {
 		var result struct{ Mode string }
 		if json.Unmarshal(raw, &result) == nil && result.Mode != "" && result.Mode != value {
+			actual := result.Mode
 			if value == "auto" && result.Mode != "default" {
-				_, _ = c.control(ctx, object{"subtype": "set_permission_mode", "mode": "default"})
+				if _, resetErr := c.control(ctx, object{"subtype": "set_permission_mode", "mode": "default"}); resetErr == nil {
+					actual = "default"
+				}
+			}
+			c.mu.Lock()
+			if c.info.Mode != actual {
+				c.info.Mode = actual
+				updated := c.info
+				c.mu.Unlock()
+				_ = c.write(object{"type": "ao_session", "data": updated})
+			} else {
+				c.mu.Unlock()
 			}
 			return errors.Errorf("Claude Code selected %s instead of %s", result.Mode, value)
 		}
 	}
 	c.mu.Lock()
-	if revision > 0 && revision < c.revision {
-		c.mu.Unlock()
-		return nil
-	}
+	stale := revision > 0 && revision < c.revision
 	c.info.Mode, c.info.Model, c.info.Effort = info.Mode, info.Model, info.Effort
-	if id == "model" || (id == "mode" && value == "auto") {
-		c.autoModeRefusal = ""
-	}
-	if id == "mode" {
-		c.permissions = permissionFromClaudeMode(value, c.permissions)
-		c.info.Permissions = c.permissions
+	if !stale {
+		if id == "model" || (id == "mode" && value == "auto") {
+			c.autoModeRefusal = ""
+		}
+		if id == "mode" {
+			c.permissions = permissionFromClaudeMode(value, c.permissions)
+			c.info.Permissions = c.permissions
+		}
 	}
 	info = c.info
 	c.mu.Unlock()
 	if err := c.write(object{"type": "ao_session", "data": info}); err != nil {
 		return err
 	}
-	c.emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
+	if !stale {
+		c.emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
+	}
 	return nil
 }
 

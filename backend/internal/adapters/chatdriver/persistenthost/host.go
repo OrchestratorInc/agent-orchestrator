@@ -1089,7 +1089,7 @@ func (h *host) handle(conn net.Conn) {
 	} else if h.claude != nil {
 		response.Claude = &ClaudeState{
 			Session: h.claude.session, Inventory: h.claude.inventory, Turn: h.claude.turn, Result: h.claude.result,
-			ReplayBytes: h.claude.journal.size + int64(h.detachedBytes),
+			ReplayBytes: h.claude.replayBytes() + int64(h.detachedBytes),
 		}
 	}
 	writeErr := json.NewEncoder(conn).Encode(response)

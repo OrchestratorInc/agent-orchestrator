@@ -140,7 +140,7 @@ func (c *conversation) handle(m frame) {
 		eventTurn = ""
 	}
 	var events []ports.ChatEvent
-	if c.accepted != nil && !c.inCycle && m.Parent == "" && (m.Type == "user" && m.UUID == turn || m.Type == "stream_event" || m.Type == "control_request" || m.Type == "system" && m.Subtype == "session_state_changed" && m.State != "" && m.State != "idle") {
+	if c.accepted != nil && !c.inCycle && m.Parent == "" && (m.Type == "user" && m.UUID == turn || m.Type == "stream_event" || m.Type == "control_request" && m.Request.AgentID == "" || m.Type == "system" && m.Subtype == "session_state_changed" && m.State != "" && m.State != "idle") {
 		close(c.accepted)
 		c.accepted = nil
 		if c.compact == nil {
@@ -153,12 +153,16 @@ func (c *conversation) handle(m frame) {
 	var refreshMCP bool
 	switch m.Type {
 	case "control_request":
+		if m.Parent != "" || m.Request.AgentID != "" {
+			eventTurn = ""
+		}
 		var perms []ports.ChatEvent
 		perms, answer = c.permission(m)
 		events = append(events, perms...)
 	case "control_cancel_request", "ao_resolved":
 		if req, ok := c.requests[m.RequestID]; ok {
 			delete(c.requests, m.RequestID)
+			eventTurn = req.turn
 			kind := ports.ChatEventApprovalResolved
 			if req.Tool == "AskUserQuestion" {
 				kind = ports.ChatEventInputResolved

@@ -25,12 +25,13 @@ import (
 )
 
 type driver struct {
-	plugin   *claudecode.Plugin
-	fallback ports.ChatDriver
-	native   bool
-	log      *slog.Logger
-	rejected func()
-	aliases  *claudeacp.AliasCatalog
+	plugin      *claudecode.Plugin
+	fallback    ports.ChatDriver
+	native      bool
+	log         *slog.Logger
+	rejected    func()
+	aliases     *claudeacp.AliasCatalog
+	connectHost func(context.Context, persistenthost.Config) (*persistenthost.Transport, error)
 }
 
 // New selects the Claude transport and preserves live host bindings.
@@ -141,6 +142,10 @@ func permissionArgs(cfg ports.ChatStartConfig, allowBypass bool) ([]string, erro
 }
 
 func (d *driver) open(ctx context.Context, cfg ports.ChatStartConfig, id string, reconnect, fresh bool) (ports.ChatConversation, error) {
+	return d.openOnce(ctx, cfg, id, reconnect, fresh, false)
+}
+
+func (d *driver) openOnce(ctx context.Context, cfg ports.ChatStartConfig, id string, reconnect, fresh, retried bool) (ports.ChatConversation, error) {
 	if ports.InRemovedCloudSandbox(cfg.WorkspacePath) {
 		return nil, ports.ErrCloudSandboxRemoved
 	}
@@ -171,7 +176,11 @@ func (d *driver) open(ctx context.Context, cfg ports.ChatStartConfig, id string,
 	init := object{"subtype": "initialize", "forwardSubagentText": true, "perTaskStopAffordance": true, "settings": object{"remoteControlAtStartup": false}}
 	prepared := false
 	bypassBlocked := !allowBypassPermissions(cfg.Env)
-	transport, err := persistenthost.ConnectOrStart(ctx, persistenthost.Config{
+	connect := d.connectHost
+	if connect == nil {
+		connect = persistenthost.ConnectOrStart
+	}
+	transport, err := connect(ctx, persistenthost.Config{
 		SessionID: string(cfg.SessionID), DataDir: cfg.DataDir, Workdir: cfg.WorkspacePath, Protocol: persistenthost.ProtocolClaude,
 		OwnershipFingerprint: fmt.Sprintf("%x", sha256.Sum256(owner)), ReconnectOnly: reconnect,
 		Prepare: func(ctx context.Context) (persistenthost.PreparedProvider, error) {
@@ -291,7 +300,15 @@ func (d *driver) open(ctx context.Context, cfg ports.ChatStartConfig, id string,
 		})
 	}
 	if transport.Reconnected {
-		if transport.Claude == nil || json.Unmarshal(transport.Claude.Session, &c.info) != nil || c.info.ID == "" || id != "" && c.info.ID != id {
+		if transport.Claude == nil || (len(transport.Claude.Session) == 0 && transport.Claude.Turn == "" && transport.Claude.Result == "") {
+			if !reconnect && !retried {
+				_ = c.Terminate()
+				return d.openOnce(ctx, cfg, id, false, fresh, true)
+			}
+			_ = c.Close()
+			return nil, ports.ErrChatRecoveryInconclusive
+		}
+		if json.Unmarshal(transport.Claude.Session, &c.info) != nil || c.info.ID == "" || id != "" && c.info.ID != id {
 			_ = c.Close()
 			return nil, ports.ErrChatRecoveryInconclusive
 		}

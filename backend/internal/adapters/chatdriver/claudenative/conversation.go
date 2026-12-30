@@ -46,6 +46,12 @@ type reply struct {
 	Error    string
 }
 
+type interruptAttempt struct {
+	turn string
+	done chan struct{}
+	err  error
+}
+
 type conversation struct {
 	driver          *driver
 	cfg             ports.ChatStartConfig
@@ -81,6 +87,7 @@ type conversation struct {
 	accepted        chan struct{}
 	committed       string
 	interrupted     bool
+	interrupt       *interruptAttempt
 	busy            bool
 	compacting      bool
 	permissions     ports.PermissionMode
@@ -165,7 +172,7 @@ func (c *conversation) initialize(ctx context.Context, request object) error {
 	var autoRefusal string
 	perms := ports.NormalizePermissionMode(c.cfg.Permissions)
 	if info.Mode == "auto" {
-		applied, refusal, err := c.requestAutoMode(ctx)
+		applied, refusal, err := c.requestAutoMode(ctx, "default")
 		if err != nil {
 			return err
 		}
@@ -503,7 +510,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	}
 	c.idle = make(chan struct{})
 	c.accepted = make(chan struct{})
-	c.turn, c.latestSteer, c.turnModel, c.prepared, c.interrupted = id, id, c.info.Model, body, false
+	c.turn, c.latestSteer, c.turnModel, c.prepared, c.interrupted, c.interrupt = id, id, c.info.Model, body, false, nil
 	c.turnUUIDs = map[string]bool{id: true}
 	return ports.ChatTurnRef{ProviderTurnID: id}, nil
 }
@@ -533,6 +540,7 @@ func (c *conversation) clearTurn() {
 	}
 	turn := c.turn
 	c.turn, c.latestSteer, c.turnModel, c.prepared, c.accepted = "", "", "", nil, nil
+	c.interrupted, c.interrupt = false, nil
 	clear(c.turnUUIDs)
 	c.withdrawing = 0
 	for id, req := range c.requests {
@@ -639,8 +647,20 @@ func (c *conversation) Interrupt(ctx context.Context, id string) error {
 		c.mu.Unlock()
 		return ports.ErrChatNoActiveTurn
 	}
-	turn, accepted, idle := c.turn, c.accepted, c.idle
+	turn, accepted, idle, prior := c.turn, c.accepted, c.idle, c.interrupt
 	c.mu.Unlock()
+	if prior != nil && prior.turn == turn {
+		select {
+		case <-prior.done:
+			return prior.err
+		case <-idle:
+			return nil
+		case <-c.done:
+			return io.ErrClosedPipe
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, turnControlLimit)
 	defer cancel()
 	if accepted != nil {
@@ -659,18 +679,50 @@ func (c *conversation) Interrupt(ctx context.Context, id string) error {
 		c.mu.Unlock()
 		return ports.ErrChatNoActiveTurn
 	}
+	if prior = c.interrupt; prior != nil && prior.turn == turn {
+		c.mu.Unlock()
+		select {
+		case <-prior.done:
+			return prior.err
+		case <-idle:
+			return nil
+		case <-c.done:
+			return io.ErrClosedPipe
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	attempt := &interruptAttempt{turn: turn, done: make(chan struct{})}
+	c.interrupt = attempt
 	c.interrupted = true
 	c.endSteers()
 	c.mu.Unlock()
 	requestID := uuid.NewString()
 	data := object{"type": "control_request", "request_id": requestID, "request": object{"subtype": "interrupt"}}
 	_, err := c.call(ctx, requestID, object{"type": "ao_interrupt", "turn": turn, "id": requestID, "data": data}, "interrupt")
+	var pendingIDs []string
+	c.mu.Lock()
+	attempt.err = err
+	close(attempt.done)
 	if err != nil {
-		c.mu.Lock()
+		if c.interrupt == attempt {
+			c.interrupt = nil
+		}
 		if c.turn == turn {
 			c.interrupted = false
 		}
-		c.mu.Unlock()
+	} else if c.turn == turn {
+		for reqID, req := range c.requests {
+			if req.turn == turn && !req.answering {
+				req.answering = true
+				c.requests[reqID] = req
+				pendingIDs = append(pendingIDs, reqID)
+			}
+		}
+	}
+	c.mu.Unlock()
+	for _, reqID := range pendingIDs {
+		_ = c.answer(reqID, deny("The user stopped this turn."), object{"resolvedBy": "stop"})
 	}
 	return err
 }
