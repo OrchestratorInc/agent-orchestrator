@@ -63,7 +63,7 @@ before=$(git hash-object -w --no-filters "$dir/before.png") &&
 after=$(git hash-object -w --no-filters "$dir/after.png") &&
 tree=$(printf '100644 blob %s\t%s\n' "$before" before.png "$after" after.png | git mktree) &&
 commit=$(git commit-tree "$tree" -m "PR media") &&
-git push origin "$commit:refs/heads/<pr-branch>-assets" &&
+git push origin "${commit}:refs/heads/<pr-branch>-assets" &&
 echo "![Before](https://raw.githubusercontent.com/<owner>/<repo>/$commit/before.png)"
 ```
 
