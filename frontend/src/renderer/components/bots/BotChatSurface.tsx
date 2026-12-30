@@ -241,6 +241,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, headerAction, cover, 
 										home={home}
 										arrival={arrival}
 										movedAt={movedAt}
+										covered={covered || Boolean(cover)}
 										assistantMessageTimes={lastMessage.data?.assistantMessageTimes}
 										hideStartup={covered ? "all" : hideStartup}
 										onSetUp={awaitsHello ? finishSettingUp : undefined}

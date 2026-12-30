@@ -544,6 +544,9 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<CloudSessionPin>("POST", `${session(orgId, sessionId)}/pin`),
 		unpinSession: (orgId: string, sessionId: string) =>
 			json<CloudSessionPin>("DELETE", `${session(orgId, sessionId)}/pin`),
+		/** How far the signed-in person read its chat, for all their devices. */
+		markSessionRead: (orgId: string, sessionId: string, upTo: string) =>
+			json<{ sessionId: string; readAt: string }>("POST", `${session(orgId, sessionId)}/read`, { body: { upTo } }),
 		deleteSession: (orgId: string, sessionId: string) =>
 			json<{ session: { id: string; desiredState?: string } }>("DELETE", session(orgId, sessionId)),
 		restoreSession: (orgId: string, sessionId: string) =>
