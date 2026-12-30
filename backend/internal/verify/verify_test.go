@@ -577,7 +577,7 @@ func TestCombineTestsBranchesTogetherAndLeavesTheCheckoutAlone(t *testing.T) {
 	branch(t, root, "cart", "cart.txt", "cart")
 	branch(t, root, "search", "search.txt", "search")
 	before := mustGit(t, root, "for-each-ref")
-	dir, remove, err := Combine(t.Context(), root, []string{"cart", "search"})
+	dir, remove, err := Combine(t.Context(), root, []With{{Ref: "cart", Name: "cart"}, {Ref: "search", Name: "search"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -597,14 +597,14 @@ func TestCombineNamesTheBranchAndFilesThatConflict(t *testing.T) {
 	root := repository(t)
 	branch(t, root, "cart", "app.txt", "two\n")
 	branch(t, root, "search", "app.txt", "three\n")
-	_, _, err := Combine(t.Context(), root, []string{"cart", "search"})
-	if err == nil || !strings.Contains(err.Error(), "search does not merge with the branches before it: both change app.txt") {
+	_, _, err := Combine(t.Context(), root, []With{{Ref: "cart", Name: "cart"}, {Ref: "search", Name: "search"}})
+	if err == nil || !strings.Contains(err.Error(), "search does not merge with the changes before it: both change app.txt") {
 		t.Fatalf("err = %v", err)
 	}
 	if strings.Count(mustGit(t, root, "worktree", "list"), "\n") != 0 {
 		t.Fatal("the throwaway checkout was left behind")
 	}
-	if _, _, err := Combine(t.Context(), root, []string{"nothing"}); err == nil || !strings.Contains(err.Error(), "no branch nothing") {
+	if _, _, err := Combine(t.Context(), root, []With{{Ref: "nothing", Name: "nothing"}}); err == nil || !strings.Contains(err.Error(), "no branch nothing") {
 		t.Fatalf("err = %v", err)
 	}
 }

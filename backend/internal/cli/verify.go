@@ -29,7 +29,7 @@ import (
 const envSessionArtifactsDir = "AO_SESSION_ARTIFACTS_DIR"
 
 func newVerifyCommand(ctx *commandContext) *cobra.Command {
-	var with []string
+	var with, repos []string
 	var outDir, runningURL, size string
 	cmd := &cobra.Command{
 		Use:   "verify [-- <test command>]",
@@ -44,9 +44,12 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 			"Several sessions can test on one machine at once. A recipe whose url has\n" +
 			"${AO_VERIFY_PORT} gets a free port for each run; runs on a fixed port take turns.\n" +
 			"Each checkout has its own Docker Compose project.\n\n" +
-			"--with merges other branches into a throwaway checkout of the current commit and tests\n" +
-			"them together. It changes no branch and no file of this checkout. Changes that are not\n" +
-			"committed are left out.\n\n" +
+			"--with merges other branches or pull requests into a throwaway checkout of the current\n" +
+			"commit and tests them together. It changes no branch and no file of this checkout. Changes\n" +
+			"that are not committed are left out.\n\n" +
+			"A recipe can name other repositories the app needs, such as a server's client, in repos.\n" +
+			"The run checks out their newest default branch, with the changes of --with that are\n" +
+			"theirs (owner/name#12) merged in. --repo uses a folder instead, as it is.\n\n" +
 			"--url tests an app that already runs at that address, such as a preview of the branch\n" +
 			"on another machine. Nothing is started or stopped.\n\n" +
 			"In a Cloud session the report and the video are added to the session's artifacts.\n" +
@@ -55,7 +58,9 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 		Example: `  ao verify
   ao verify -- ./e2e/checkout-flow.sh
   ao verify --size 390x844 -- ./e2e/phone-menu.sh
-  ao verify --with feature/cart --with feature/search
+  ao verify --with feature/cart --with '#12'
+  ao verify --with '#12' --with acme/shop-app#34
+  ao verify --repo app=../shop-app
   ao verify --url http://127.0.0.1:41234/`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 && cmd.ArgsLenAtDash() != 0 {
@@ -65,6 +70,9 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 				return usageError{errors.New("--url must be an http address")}
 			}
 			if _, err := pageSize(size); err != nil {
+				return usageError{err}
+			}
+			if _, _, err := verifyChanges(with, repos); err != nil {
 				return usageError{err}
 			}
 			return nil
@@ -77,14 +85,16 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 			if err != nil {
 				return usageError{err}
 			}
-			return ctx.verify(runCtx, cmd, with, outDir, runningURL, page, args)
+			return ctx.verify(runCtx, cmd, with, repos, outDir, runningURL, page, args)
 		},
 	}
-	cmd.Flags().StringArrayVar(&with, "with", nil, "also merge this branch before testing (repeatable)")
+	cmd.Flags().StringArrayVar(&with, "with", nil, "also merge this branch or pull request before testing: a branch, #12 or owner/name#12 (repeatable)")
+	cmd.Flags().StringArrayVar(&repos, "repo", nil, "use this folder for a repository of the recipe, as name=folder (repeatable)")
 	cmd.Flags().StringVar(&outDir, "out", "", "folder for the report, video and logs (default: the session's artifacts, or a temporary folder)")
 	cmd.Flags().StringVar(&runningURL, "url", "", "test the app that already runs at this address")
 	cmd.Flags().StringVar(&size, "size", "", "the browser page's size, such as 390x844 for a phone (default: 1280x720 in a browser of the run's own)")
 	cmd.MarkFlagsMutuallyExclusive("url", "with")
+	cmd.MarkFlagsMutuallyExclusive("url", "repo")
 	cmd.AddCommand(newVerifySayCommand(), newVerifyCutCommand())
 	return markJSON(cmd)
 }
@@ -149,17 +159,45 @@ func pageSize(value string) (image.Point, error) {
 	return size, nil
 }
 
-func (c *commandContext) verify(ctx context.Context, cmd *cobra.Command, with []string, outDir, runningURL string, size image.Point, test []string) error {
+// verifyChanges reads the values of --with and --repo.
+func verifyChanges(with, repos []string) ([]verify.With, map[string]string, error) {
+	changes := make([]verify.With, len(with))
+	for i, value := range with {
+		var err error
+		if changes[i], err = verify.ParseWith(value); err != nil {
+			return nil, nil, err
+		}
+	}
+	folders := map[string]string{}
+	for _, value := range repos {
+		name, folder, _ := strings.Cut(value, "=")
+		if name == "" || folder == "" {
+			return nil, nil, fmt.Errorf("--repo takes a name of the recipe's repos and a folder, such as app=../shop-app, not %q", value)
+		}
+		folders[name] = folder
+	}
+	return changes, folders, nil
+}
+
+func (c *commandContext) verify(ctx context.Context, cmd *cobra.Command, with, repos []string, outDir, runningURL string, size image.Point, test []string) error {
 	root, err := verify.Git(ctx, ".", "rev-parse", "--show-toplevel")
 	if err != nil {
 		return errors.New("ao verify runs in a Git checkout")
 	}
-	result := &verify.Result{With: with}
+	changes, folders, err := verifyChanges(with, repos)
+	if err != nil {
+		return usageError{err}
+	}
+	own, others := verify.SplitWith(ctx, root, changes)
+	result := &verify.Result{}
+	for _, change := range own {
+		result.With = append(result.With, change.Name)
+	}
 	if result.Commit, err = verify.Git(ctx, root, "rev-parse", "HEAD"); err != nil {
 		return err
 	}
 	result.Branch, _ = verify.Git(ctx, root, "branch", "--show-current")
-	changes, err := verify.Git(ctx, root, "status", "--porcelain")
+	uncommitted, err := verify.Git(ctx, root, "status", "--porcelain")
 	if err != nil {
 		return err
 	}
@@ -175,13 +213,13 @@ func (c *commandContext) verify(ctx context.Context, cmd *cobra.Command, with []
 	}
 	artifacts, name := verifyArtifactsDir(dataDir), "verify"
 	checkout := root
-	if len(with) > 0 {
+	if len(changes) > 0 {
 		title, name = "Combined test of "+filepath.Base(root), "verify-together"
-		if changes != "" {
-			_, _ = fmt.Fprintln(log, "Changes that are not committed are left out of a combined test.")
-		}
-	} else {
-		result.Dirty = changes != ""
+	}
+	if len(own) == 0 {
+		result.Dirty = uncommitted != ""
+	} else if uncommitted != "" {
+		_, _ = fmt.Fprintln(log, "Changes that are not committed are left out of a combined test.")
 	}
 	switch {
 	case outDir != "":
@@ -199,22 +237,32 @@ func (c *commandContext) verify(ctx context.Context, cmd *cobra.Command, with []
 		return err
 	}
 	var recipe verify.Recipe
-	if len(with) > 0 {
-		combined, remove, err := verify.Combine(ctx, root, with)
-		if err != nil {
-			result.Steps = append(result.Steps, verify.Step{Name: "Merge " + strings.Join(with, ", "), Detail: err.Error()})
+	if len(own) > 0 {
+		remove := func() {}
+		if !result.Step(log, "Merge "+strings.Join(result.With, ", "), func() (_ string, err error) {
+			checkout, remove, err = verify.Combine(ctx, root, own)
+			return "", err
+		}) {
 			return c.finishVerify(ctx, cmd, log, outDir, title, recipe, result, register)
 		}
 		defer remove()
-		checkout = combined
-		result.Steps = append(result.Steps, verify.Step{Name: "Merge " + strings.Join(with, ", "), OK: true})
 	}
 	// A running app and a test of its own need no recipe.
 	if recipe, err = verify.LoadRecipe(checkout); err != nil && (runningURL == "" || len(test) == 0) {
 		return usageError{err}
 	}
 	if runningURL != "" {
-		recipe.Start, recipe.Stop, recipe.URL = "", "", runningURL
+		recipe.Start, recipe.Stop, recipe.URL, recipe.Repos = "", "", runningURL, nil
+	}
+	if len(recipe.Repos)+len(others)+len(folders) > 0 {
+		remove := func() {}
+		if !result.Step(log, "Check out the other repositories", func() (_ string, err error) {
+			result.Repos, remove, err = verify.CheckOutRepos(ctx, root, verify.LockDir(dataDir), recipe.Repos, folders, others)
+			return "", err
+		}) {
+			return c.finishVerify(ctx, cmd, log, outDir, title, recipe, result, register)
+		}
+		defer remove()
 	}
 	if len(test) > 0 {
 		recipe.Test = shellCommandLine(test)
@@ -224,7 +272,7 @@ func (c *commandContext) verify(ctx context.Context, cmd *cobra.Command, with []
 		browserProgram = ""
 	}
 	opts := verify.Options{Root: checkout, Checkout: root, OutDir: outDir, LockDir: verify.LockDir(dataDir),
-		Recipe: recipe, Size: size, Browser: c.verifyBrowser(), BrowserProgram: browserProgram, Log: log}
+		Recipe: recipe, Repos: result.Repos, Size: size, Browser: c.verifyBrowser(), BrowserProgram: browserProgram, Log: log}
 	if err := verify.Run(ctx, opts, result); err != nil {
 		return err
 	}

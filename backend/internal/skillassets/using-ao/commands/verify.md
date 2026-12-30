@@ -7,7 +7,8 @@ start or the test fails.
 ```bash
 ao verify                                              # the recipe's own test
 ao verify -- ./flow.sh                                 # your own steps for this change
-ao verify --with feature/cart --with feature/search    # several branches together
+ao verify --with feature/cart --with '#12'             # several branches or pull requests together
+ao verify --with '#12' --with acme/shop-app#34         # with a change of another repository
 ao verify --url http://127.0.0.1:41234/                # an app that already runs elsewhere
 ```
 
@@ -129,8 +130,25 @@ the steps and the test's output, and says why there is no video.
 
 ## Several branches together
 
-`--with` merges other branches into a throwaway checkout of this commit and
-tests the result. Use it when parallel work is about to be merged. It changes
-no branch. When two branches change the same lines it names the branch and the
+`--with` merges other branches or pull requests (`'#12'`, quoted, or its
+address) into a throwaway checkout of this commit and tests the result. Use it
+when parallel work is about to be merged. It changes no branch. When two branches change the same lines it names the branch and the
 files. The app must start from a fresh checkout, so `start` has to install what
 it needs.
+
+## An app in more than one repository
+
+A server and its client can live apart and still be tested as one. Name the
+other repositories in the recipe, on the same host as this one:
+
+```json
+"repos": { "app": "acme/shop-app" }
+```
+
+Every run then has a throwaway checkout of each, its newest default branch, and
+`start`, `test` and `stop` get the path in `AO_VERIFY_REPO_APP`. `--with
+acme/shop-app#34` merges that repository's pull request into it, and
+`acme/shop-app@feature/cart` a branch. This checkout stays as it is when no
+`--with` is its own. To test a folder as it is, also what is not committed, use
+`--repo app=../shop-app`. The report names every repository's commit and what was
+merged. The first run clones the repository; the next ones only fetch what is new.

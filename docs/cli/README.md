@@ -754,7 +754,7 @@ the report. Re-running skips rows that already exist.
 | `ao preview clear`                  | `DELETE /api/v1/sessions/{id}/preview`         |
 | `ao preview start/status/stop`      | `POST/GET/DELETE /api/v1/sessions/{id}/preview/server` |
 | `ao preview forward <session> [--host <name>]` | `GET /api/v1/sessions/{id}`; with `--host` then one `GET /api/v1/loopback-tunnel?port=` WebSocket on that machine for each connection to the printed address, until interrupted |
-| `ao verify [--with <branch>] [--url <address>] [--size <width>x<height>] [-- <test>]` | runs locally; adds its report to the session's artifacts |
+| `ao verify [--with <branch or pull request>] [--repo <name>=<folder>] [--url <address>] [--size <width>x<height>] [-- <test>]` | runs locally; adds its report to the session's artifacts |
 | `ao verify say <subtitle>` | runs locally, in the test of `ao verify`: starts a scene of its video |
 | `ao verify cut` | runs locally, in the test of `ao verify`: leaves out what follows |
 | `ao artifact add <path>...`         | `POST /api/v1/sessions/{id}/artifact-registrations` |

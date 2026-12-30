@@ -31,11 +31,17 @@ func Git(ctx context.Context, dir string, args ...string) (string, error) {
 	return text, nil
 }
 
-// Combine makes a throwaway checkout of root's current commit with branches
+// Combine makes a throwaway checkout of root's current commit with changes
 // merged into it, so changes made apart are tested together before any of them
 // is merged. Nothing in root changes: no branch, no file. remove deletes the
 // checkout.
-func Combine(ctx context.Context, root string, branches []string) (dir string, remove func(), err error) {
+func Combine(ctx context.Context, root string, changes []With) (dir string, remove func(), err error) {
+	return checkOut(ctx, root, "", changes)
+}
+
+// checkOut is Combine from the newest commit of base on origin, or from root's
+// current commit when base is empty.
+func checkOut(ctx context.Context, root, base string, changes []With) (dir string, remove func(), err error) {
 	parent, err := os.MkdirTemp("", "ao-verify-")
 	if err != nil {
 		return "", nil, err
@@ -53,21 +59,29 @@ func Combine(ctx context.Context, root string, branches []string) (dir string, r
 			discard()
 		}
 	}()
-	if _, err = Git(ctx, root, "worktree", "add", "--detach", dir, "HEAD"); err != nil {
+	if _, err = Git(ctx, root, "worktree", "add", "--no-checkout", "--detach", dir, "HEAD"); err != nil {
 		return "", nil, err
 	}
-	for _, branch := range branches {
-		var commit string
-		if commit, err = resolve(ctx, root, branch); err != nil {
+	commit := "HEAD"
+	if base != "" {
+		if commit, err = fetch(ctx, dir, base); err != nil {
 			return "", nil, err
 		}
-		if _, mergeErr := Git(ctx, dir, "merge", "--no-ff", "--no-edit", "--no-verify", "--no-gpg-sign", "-m", "Merge "+branch, commit); mergeErr != nil {
+	}
+	if _, err = Git(ctx, dir, "reset", "--quiet", "--hard", commit); err != nil {
+		return "", nil, err
+	}
+	for _, change := range changes {
+		if commit, err = resolve(ctx, dir, change); err != nil {
+			return "", nil, err
+		}
+		if _, mergeErr := Git(ctx, dir, "merge", "--no-ff", "--no-edit", "--no-verify", "--no-gpg-sign", "-m", "Merge "+change.Name, commit); mergeErr != nil {
 			files, _ := Git(ctx, dir, "diff", "--name-only", "--diff-filter=U")
 			if files == "" {
-				err = fmt.Errorf("%s does not merge: %w", branch, mergeErr)
+				err = fmt.Errorf("%s does not merge: %w", change.Name, mergeErr)
 			} else {
-				err = fmt.Errorf("%s does not merge with the branches before it: both change %s",
-					branch, strings.ReplaceAll(files, "\n", ", "))
+				err = fmt.Errorf("%s does not merge with the changes before it: both change %s",
+					change.Name, strings.ReplaceAll(files, "\n", ", "))
 			}
 			return "", nil, err
 		}
@@ -75,18 +89,28 @@ func Combine(ctx context.Context, root string, branches []string) (dir string, r
 	return dir, discard, nil
 }
 
-// resolve is branch's newest commit: the remote's when it has the branch,
-// since other sessions push there, else this clone's.
-func resolve(ctx context.Context, root, branch string) (string, error) {
-	if strings.HasPrefix(branch, "-") {
-		return "", fmt.Errorf("%q is not a branch", branch)
+// fetch is the newest commit of ref on origin. FETCH_HEAD is dir's own, so runs
+// that share a clone do not see each other's.
+func fetch(ctx context.Context, dir, ref string) (string, error) {
+	if _, err := Git(ctx, dir, "fetch", "--quiet", "--no-tags", "origin", ref); err != nil {
+		return "", err
 	}
-	if _, err := Git(ctx, root, "fetch", "--quiet", "origin", branch); err == nil {
-		return Git(ctx, root, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+	return Git(ctx, dir, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+}
+
+// resolve is the change's newest commit: the remote's when it has it, since
+// other sessions push there, else this clone's.
+func resolve(ctx context.Context, dir string, change With) (string, error) {
+	commit, fetchErr := fetch(ctx, dir, change.Ref)
+	if fetchErr == nil {
+		return commit, nil
 	}
-	commit, err := Git(ctx, root, "rev-parse", "--verify", "--quiet", branch+"^{commit}")
+	if strings.HasPrefix(change.Ref, "refs/pull/") {
+		return "", fmt.Errorf("pull request %s: %w", change.Name, fetchErr)
+	}
+	commit, err := Git(ctx, dir, "rev-parse", "--verify", "--quiet", change.Ref+"^{commit}")
 	if err != nil {
-		return "", errors.New("no branch " + branch + " here or on origin")
+		return "", errors.New("no branch " + change.Name + " here or on origin")
 	}
 	return commit, nil
 }

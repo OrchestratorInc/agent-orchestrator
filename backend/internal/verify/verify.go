@@ -51,6 +51,10 @@ type Recipe struct {
 	Stop                string `json:"stop,omitempty"`
 	ReadyTimeoutSeconds int    `json:"readyTimeoutSeconds,omitempty"`
 	TestTimeoutSeconds  int    `json:"testTimeoutSeconds,omitempty"`
+	// Repos are other repositories the app needs to run, as "owner/name" by a
+	// short name. Each command gets the path of a checkout in
+	// AO_VERIFY_REPO_<NAME>. Optional.
+	Repos map[string]string `json:"repos,omitempty"`
 }
 
 // LoadRecipe reads the recipe of the checkout at root.
@@ -80,6 +84,9 @@ func LoadRecipe(root string) (Recipe, error) {
 	}
 	if recipe.ReadyTimeoutSeconds < 0 || recipe.TestTimeoutSeconds < 0 {
 		return Recipe{}, fmt.Errorf("%s: a time limit cannot be negative", RecipePath)
+	}
+	if err := checkRepos(recipe.Repos); err != nil {
+		return Recipe{}, fmt.Errorf("%s: %w", RecipePath, err)
 	}
 	return recipe, nil
 }
@@ -112,6 +119,8 @@ type Options struct {
 	// LockDir keeps this machine's runs out of each other's way.
 	LockDir string
 	Recipe  Recipe
+	// Repos are the checkouts of the recipe's other repositories.
+	Repos []Repo
 	// Browser records the run. The machine's runs share it, so they take turns.
 	Browser Browser
 	// Size is the size of the browser's page. Zero leaves a browser that is not
@@ -147,6 +156,7 @@ type Result struct {
 	Branch string   `json:"branch,omitempty"`
 	With   []string `json:"with,omitempty"`
 	Dirty  bool     `json:"dirty,omitempty"`
+	Repos  []Repo   `json:"repos,omitempty"`
 	Steps  []Step   `json:"steps"`
 	Video  string   `json:"video,omitempty"`
 	// Recording is the whole recording when Video is a demo made from it.
@@ -161,7 +171,8 @@ type Result struct {
 	Finished  string   `json:"finished"`
 }
 
-func (r *Result) step(log io.Writer, name string, run func() (string, error)) bool {
+// Step runs one part of a run, and tells and keeps how it went.
+func (r *Result) Step(log io.Writer, name string, run func() (string, error)) bool {
 	_, _ = fmt.Fprintf(log, "%s...\n", name)
 	began := time.Now()
 	detail, err := run()
@@ -191,7 +202,7 @@ func Run(ctx context.Context, opts Options, result *Result) error {
 		opts.Checkout = opts.Root
 	}
 	if opts.Recipe.Start == "" {
-		if !result.step(opts.Log, "Reach the app", func() (string, error) {
+		if !result.Step(opts.Log, "Reach the app", func() (string, error) {
 			return opts.Recipe.URL, waitReady(ctx, opts.Recipe, nil)
 		}) {
 			return nil
@@ -259,7 +270,7 @@ func (o *Options) launch(ctx context.Context, appLog io.Writer, logName string, 
 		nextOnPort()
 		nextInCheckout()
 	}
-	app.ready = result.step(o.Log, "Start the app", func() (string, error) {
+	app.ready = result.Step(o.Log, "Start the app", func() (string, error) {
 		// Else an app left running earlier would be the one that is tested.
 		if answers(ctx, &http.Client{Timeout: 5 * time.Second}, o.Recipe.URL) {
 			return "", fmt.Errorf("something already answers at %s; stop it first", o.Recipe.URL)
@@ -292,7 +303,7 @@ func (o *Options) check(ctx context.Context, result *Result) error {
 	}
 	defer release()
 	stopRecording := o.record(ctx, result)
-	result.OK = result.step(o.Log, "Test it", func() (string, error) { return o.test(ctx, result) })
+	result.OK = result.Step(o.Log, "Test it", func() (string, error) { return o.test(ctx, result) })
 	stopRecording()
 	return ctx.Err()
 }
@@ -310,6 +321,9 @@ func (o *Options) command(ctx context.Context, line string) *exec.Cmd {
 		env = os.Environ()
 	}
 	cmd.Env = append(slices.Clone(env), "AO_VERIFY_URL="+o.Recipe.URL)
+	for _, repo := range o.Repos {
+		cmd.Env = append(cmd.Env, repo.Env()+"="+repo.Dir)
+	}
 	if o.OutDir != "" {
 		cmd.Env = append(cmd.Env, "AO_VERIFY_DIR="+o.OutDir)
 	}
@@ -500,7 +514,7 @@ func (o *Options) test(ctx context.Context, result *Result) (string, error) {
 
 // stop runs the recipe's Stop and ends the Start command.
 func (o *Options) stop(ctx context.Context, app *exec.Cmd, stopApp func(), exited <-chan error, appLog io.Writer, logName string, result *Result) bool {
-	return result.step(o.Log, "Stop the app", func() (string, error) {
+	return result.Step(o.Log, "Stop the app", func() (string, error) {
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
 		defer cancel()
 		var err error

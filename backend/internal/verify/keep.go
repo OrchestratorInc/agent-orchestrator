@@ -49,8 +49,15 @@ func Host(ctx context.Context, root, lockDir string, stdin io.Reader, stdout, lo
 	}()
 	reports := json.NewEncoder(stdout)
 	recipe, err := LoadRecipe(root)
+	var repos []Repo
+	if err == nil && len(recipe.Repos) > 0 {
+		var remove func()
+		if repos, remove, err = CheckOutRepos(ctx, root, lockDir, recipe.Repos, nil, nil); err == nil {
+			defer remove()
+		}
+	}
 	if err == nil {
-		err = keep(ctx, Options{Root: root, LockDir: lockDir, Recipe: recipe, Log: output}, func(address string) {
+		err = keep(ctx, Options{Root: root, LockDir: lockDir, Recipe: recipe, Repos: repos, Log: output}, func(address string) {
 			_ = reports.Encode(KeepReport{URL: address})
 		})
 	}

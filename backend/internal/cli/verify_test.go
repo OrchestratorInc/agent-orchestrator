@@ -57,6 +57,49 @@ func TestVerifyReportsAFailure(t *testing.T) {
 	}
 }
 
+// A server's run gets its app's repository, with the app's pull request in it.
+func TestVerifyWithAPullRequestOfAnotherRepository(t *testing.T) {
+	verifyTestRepo(t, `{"version":1,"start":"cat \"$AO_VERIFY_REPO_APP/new.txt\"; exit 3","url":"http://127.0.0.1:9/","repos":{"app":"acme/app"}}`)
+	host := t.TempDir()
+	app := filepath.Join(host, "acme", "app")
+	if err := os.MkdirAll(app, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(app, "new.txt"), []byte("the app's change"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"remote", "add", "origin", "file://" + host + "/acme/server"},
+		{"-C", app, "init", "-q"},
+		{"-C", app, "commit", "-q", "--allow-empty", "-m", "main"},
+		{"-C", app, "switch", "-q", "-c", "change"},
+		{"-C", app, "add", "."},
+		{"-C", app, "commit", "-q", "-m", "change"},
+		{"-C", app, "update-ref", "refs/pull/7/head", "HEAD"},
+		{"-C", app, "switch", "-q", "-"},
+	} {
+		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	dir := t.TempDir()
+	out, _, _ := executeCLI(t, noBrowserProgram, "verify", "--out", dir, "--with", "acme/app#7")
+	if started, _ := os.ReadFile(filepath.Join(dir, "app.log")); string(started) != "the app's change" {
+		t.Fatalf("the start command read %q, output %q", started, out)
+	}
+	if page, _ := os.ReadFile(filepath.Join(dir, "report.html")); !strings.Contains(string(page), "acme/app#7") {
+		t.Error("the report does not name the pull request")
+	}
+	if out, _, err := executeCLI(t, noBrowserProgram, "verify", "--out", dir, "--with", "acme/app#8"); err == nil || !strings.Contains(out, "pull request acme/app#8") {
+		t.Errorf("a pull request that is not there: err = %v, output %q", err, out)
+	}
+	for _, args := range [][]string{{"--with", "acme/app@"}, {"--repo", "app"}} {
+		if _, _, err := executeCLI(t, noBrowserProgram, append([]string{"verify", "--out", dir}, args...)...); err == nil || !strings.Contains(err.Error(), args[1]) {
+			t.Errorf("%v: err = %v", args, err)
+		}
+	}
+}
+
 // An app that already runs needs no recipe when the test is given.
 func TestVerifyARunningApp(t *testing.T) {
 	app := httptest.NewServer(http.NotFoundHandler())

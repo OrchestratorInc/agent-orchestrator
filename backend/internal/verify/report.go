@@ -83,7 +83,8 @@ pre{background:var(--soft);border:1px solid var(--line);border-radius:8px;paddin
 <h1>{{.Title}}</h1>
 <div class="state {{if .OK}}ok{{else}}bad{{end}}">{{if .OK}}Passed{{else}}Failed{{end}}</div>
 <div class="dim">{{if .Branch}}{{.Branch}} at {{end}}{{.ShortCommit}}{{range .With}} + {{.}}{{end}}{{if .Dirty}}, with changes that are not committed{{end}}. {{.Finished}}</div>
-<h2>Steps</h2>
+{{range .Repos}}<div class="dim">With {{or .Repository .Name}} at {{printf "%.10s" .Commit}}{{range .With}} + {{.}}{{end}}{{if .Dirty}}, with changes that are not committed{{end}}</div>
+{{end}}<h2>Steps</h2>
 <table>{{range .Steps}}<tr><td><span class="{{if .OK}}ok{{else}}bad{{end}}">{{if .OK}}&#10003;{{else}}&#10007;{{end}}</span> {{.Name}}{{if .Detail}}<br><span class="dim">{{.Detail}}</span>{{end}}</td><td class="dim">{{printf "%.1f" .Seconds}} s</td></tr>{{end}}</table>
 {{if .OpenPorts}}<p class="bad">Other computers could reach port {{range $i, $port := .OpenPorts}}{{if $i}}, {{end}}{{$port}}{{end}} of the app while it ran.</p>
 {{end}}<h2>{{if and .Video (not .Recording)}}Recording of the test{{else}}Video{{end}}</h2>
