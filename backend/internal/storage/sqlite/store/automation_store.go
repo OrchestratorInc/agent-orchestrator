@@ -647,6 +647,7 @@ func (s *Store) LatestAutomationRunSessionID(ctx context.Context, id domain.Auto
 	return *sessionID, true, nil
 }
 
+// WaitForAutomationLogin returns a claim to pending and pins its account in one transaction.
 func (s *Store) WaitForAutomationLogin(ctx context.Context, id domain.AutomationRunID, accountID string, now time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -662,12 +663,14 @@ func (s *Store) WaitForAutomationLogin(ctx context.Context, id domain.Automation
 	})
 }
 
+// ConfirmAutomationLogin releases runs waiting before this account was checked.
 func (s *Store) ConfirmAutomationLogin(ctx context.Context, accountID string, at time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.qw.ConfirmAutomationLogin(ctx, gen.ConfirmAutomationLoginParams{AccountID: accountID, WaitingSince: timePtrToNullTime(&at)})
 }
 
+// WaitingAutomationAccounts lists accounts with a pending run awaiting sign-in.
 func (s *Store) WaitingAutomationAccounts(ctx context.Context) ([]string, error) {
 	return s.qr.WaitingAutomationAccounts(ctx)
 }

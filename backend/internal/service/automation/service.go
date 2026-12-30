@@ -36,9 +36,10 @@ type Store interface {
 	ListActiveAutomationRuns(context.Context) ([]domain.AutomationRun, error)
 }
 
-// Deps are the automation service's injectable dependencies.
+// LaunchLogin checks the account for a new or continued run.
 type LaunchLogin func(context.Context, domain.SessionID, domain.AgentHarness, string) (string, bool)
 
+// Deps are the automation service's injectable dependencies.
 type Deps struct {
 	Login     LaunchLogin
 	Store     Store

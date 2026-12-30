@@ -2261,6 +2261,7 @@ func (s *Service) Usage(ctx context.Context, days int) ([]AccountUsage, error) {
 	return out, nil
 }
 
+// LaunchLogin returns the selected account and whether it is known to need sign-in.
 func (s *Service) LaunchLogin(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, pinned string) (string, bool) {
 	if harness != domain.HarnessClaudeCode {
 		return "", false
@@ -2289,6 +2290,7 @@ func (s *Service) LaunchLogin(ctx context.Context, id domain.SessionID, harness 
 	return pinned, s.cachedReading(pinned).knownUnusable()
 }
 
+// CheckWaitingLogin checks the waiting account and dates success from the start of the check.
 func (s *Service) CheckWaitingLogin(ctx context.Context, id string) (time.Time, bool) {
 	account, err := s.find(ctx, id)
 	if err != nil {

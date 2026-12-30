@@ -178,6 +178,7 @@ type AgentAccountFolder struct {
 	SignedIn func(context.Context) bool
 }
 
+// NeedsAgentLogin identifies a refused login that can be retried after sign-in.
 func NeedsAgentLogin(err error) bool {
 	return errors.Is(err, ErrAgentAccountSignedOut) || errors.Is(err, ErrAgentAccountDefaultUnusable) || errors.Is(err, ErrAgentAccountSignInExpired) || errors.Is(err, ErrChatAuthRequired) || errors.Is(err, ErrAgentAuthRequired)
 }

@@ -252,6 +252,7 @@ func (s *Service) drainAll(ctx context.Context, id domain.SessionID) error {
 	return controller.drain(ctx)
 }
 
+// ReleaseAfterLogin reconnects a chat after a restart before draining its queue.
 func (s *Service) ReleaseAfterLogin(ctx context.Context, id domain.SessionID) error {
 	record, err := s.requireChatSession(ctx, id)
 	if err != nil || record.IsTerminated {
