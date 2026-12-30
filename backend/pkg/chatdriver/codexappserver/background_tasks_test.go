@@ -1021,3 +1021,117 @@ func TestBackgroundTasksReconnectBoundedHistory(t *testing.T) {
 		}
 	}
 }
+
+func TestBackgroundTasksLegacyReconnect(t *testing.T) {
+	const recent = `{"data":[{"id":"latest","status":"completed"}],"nextCursor":"older"}`
+	const older = `{"data":[{"id":"old","status":"completed"}]}`
+	for _, tc := range []struct {
+		name, last string
+		want       int
+	}{
+		{"stable", older, 1},
+		{"repeated cursor", recent, 0},
+		{"changed outside recent page", `{"data":[{"id":"different","status":"completed"}]}`, 0},
+		{"older turn active", `{"data":[{"id":"old","status":"inProgress"}]}`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			opened, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer opened.Close()
+			c := opened.(*conversation)
+			c.backgroundHistoryPending = true
+			srv.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"idle"}}}`)
+			srv.respondSequence("thread/turns/list", recent, older, recent, tc.last)
+			srv.reply("thread/items/list", `{"data":[]}`)
+			srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"p","itemId":"old-shell","command":"serve"}]}`)
+			tasks, err := c.BackgroundTasks(t.Context())
+			if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != tc.want || (len(tasks) > 0 && !tasks[0].Stoppable) {
+				t.Fatalf("tasks=%+v err=%v", tasks, err)
+			}
+		})
+	}
+}
+
+func TestBackgroundTasksOptionalLaunchHistory(t *testing.T) {
+	d, srv := newTestDriver(t)
+	opened, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	c := opened.(*conversation)
+	c.backgroundHistoryPending = true
+	completeCodexBackgroundLaunch(c, "known")
+	srv.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"active"}}}`)
+	srv.reply("thread/turns/list", `{"data":[{"id":"current","status":"inProgress"}]}`)
+	srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"p","itemId":"known"},{"processId":"q","itemId":"unknown"}]}`)
+	srv.replyErrorOnce("thread/items/list", -32000, "temporary error")
+	if _, err := c.BackgroundTasks(t.Context()); err == nil || errors.Is(err, ports.ErrBackgroundTasksPartial) || srv.sentMethod("thread/backgroundTerminals/list") {
+		t.Fatalf("unexpected inventory after provider failure: %v", err)
+	}
+	srv.reply("thread/items/list", `{"data":[]}`)
+	srv.replyErrorOnce("thread/items/list", -32601, "method not found")
+	for range 2 {
+		tasks, err := c.BackgroundTasks(t.Context())
+		if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 1 || tasks[0].ID != "p" || !tasks[0].Stoppable {
+			t.Fatalf("tasks=%+v err=%v", tasks, err)
+		}
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	reads := 0
+	for _, req := range srv.seen {
+		if req.Method == "thread/items/list" {
+			reads++
+		}
+	}
+	if reads != 2 {
+		t.Fatalf("launch reads=%d, want one transient failure and one unsupported method", reads)
+	}
+}
+
+func TestBackgroundTasksIncompleteLegacyHeaders(t *testing.T) {
+	for _, scenario := range []string{"unsupported", "slow page", "page cap", "missing status"} {
+		t.Run(scenario, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			opened, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer opened.Close()
+			c := opened.(*conversation)
+			c.backgroundHistoryPending = true
+			if scenario == "unsupported" || scenario == "missing status" {
+				completeCodexBackgroundLaunch(c, "known")
+			}
+			srv.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"idle"}}}`)
+			srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"p","itemId":"known"},{"processId":"q","itemId":"unknown"}]}`)
+			switch scenario {
+			case "unsupported":
+				srv.replyError("thread/turns/list", -32601, "method not found")
+			case "missing status":
+				srv.reply("thread/read", `{"thread":{"id":"thread-1"}}`)
+				srv.reply("thread/turns/list", `{"data":[{"id":"latest","status":"completed"}]}`)
+				srv.reply("thread/items/list", `{"data":[]}`)
+			default:
+				srv.reply("thread/items/list", `{"data":[{"turnId":"t0","item":{"id":"known","type":"commandExecution","exitCode":null}}]}`)
+				count := 1
+				if scenario == "page cap" {
+					count = 128
+				}
+				pages := make([]string, count)
+				for i := range pages {
+					pages[i] = fmt.Sprintf(`{"data":[{"id":"t%d","status":"completed"}],"nextCursor":"page%d"}`, i, i+1)
+				}
+				srv.respondSequence("thread/turns/list", pages...)
+			}
+			tasks, err := c.BackgroundTasks(t.Context())
+			if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 1 || tasks[0].ID != "p" {
+				t.Fatalf("unverified launch or unavailable inventory: %+v %v", tasks, err)
+			}
+		})
+	}
+}

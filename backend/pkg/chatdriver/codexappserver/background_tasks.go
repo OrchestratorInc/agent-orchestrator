@@ -124,7 +124,7 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 				if err != nil {
 					return nil, err
 				}
-				recoverUnmatched = after.idle && before.revision == after.revision && slices.EqualFunc(before.turns, after.turns, func(a, b codexproto.Turn) bool { return a.ID == b.ID })
+				recoverUnmatched = after.idle && before.revision == after.revision && slices.Equal(before.ids, after.ids)
 			}
 			c.mu.Lock()
 			if recoverUnmatched {
@@ -567,6 +567,7 @@ func (c *conversation) rememberBackgroundLaunchHistory(turns []codexproto.Turn) 
 }
 
 type backgroundBoundary struct {
+	ids      []string
 	turns    []codexproto.Turn
 	revision string
 	idle     bool
@@ -581,24 +582,56 @@ func (c *conversation) readBackgroundBoundary(ctx context.Context) (backgroundBo
 	if thread.ID != c.threadID {
 		return backgroundBoundary{}, errors.Errorf("background history returned %q, requested %q", thread.ID, c.threadID)
 	}
-	var page struct {
-		Data          []codexproto.Turn `json:"data"`
-		ItemsRevision string            `json:"itemsRevision"`
-		NextCursor    *string           `json:"nextCursor"`
-	}
+	headers, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
+	defer cancel()
+	boundary := backgroundBoundary{}
 	params := map[string]any{"threadId": c.threadID, "limit": 8, "itemsView": "notLoaded", "sortDirection": "desc"}
-	if err := c.conn.request(ctx, "thread/turns/list", params, &page); err != nil {
-		return backgroundBoundary{}, errors.Errorf("background turn headers: %w", err)
+	seen := make(map[string]bool)
+	// Legacy servers lack revisions. Compare all settled IDs within a fixed header budget.
+	for range 128 {
+		var page struct {
+			Data          []codexproto.Turn `json:"data"`
+			ItemsRevision string            `json:"itemsRevision"`
+			NextCursor    string            `json:"nextCursor"`
+		}
+		if err := c.conn.request(headers, "thread/turns/list", params, &page); err != nil {
+			var rpcErr *rpcError
+			if errors.As(err, &rpcErr) && rpcErr.Code == -32601 {
+				c.mu.Lock()
+				c.backgroundHistoryPending = false
+				c.mu.Unlock()
+				return backgroundBoundary{}, nil
+			}
+			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+				return boundary, nil
+			}
+			return backgroundBoundary{}, errors.Errorf("background turn headers: %w", err)
+		}
+		if page.Data == nil {
+			return backgroundBoundary{}, errors.New("background history is missing turns")
+		}
+		if boundary.turns == nil {
+			boundary.turns = page.Data
+			boundary.revision = page.ItemsRevision
+		}
+		if thread.Status.Type != codexproto.ThreadStatusTypeIdle || !settledBackgroundTurns(page.Data) || boundary.revision != page.ItemsRevision {
+			return boundary, nil
+		}
+		for _, turn := range page.Data {
+			boundary.ids = append(boundary.ids, turn.ID)
+		}
+		if page.NextCursor == "" || boundary.revision != "" {
+			boundary.idle = true
+			return boundary, nil
+		}
+		if seen[page.NextCursor] || len(page.Data) == 0 {
+			return boundary, nil
+		}
+		seen[page.NextCursor] = true
+		params["cursor"] = page.NextCursor
+		params["limit"] = 100
 	}
-	if page.Data == nil {
-		return backgroundBoundary{}, errors.New("background history is missing turns")
-	}
-	// A truncated page needs a revision to cover changes outside the window.
-	complete := page.NextCursor == nil || *page.NextCursor == ""
-	return backgroundBoundary{
-		turns: page.Data, revision: page.ItemsRevision,
-		idle: (complete || page.ItemsRevision != "") && thread.Status.Type == codexproto.ThreadStatusTypeIdle && settledBackgroundTurns(page.Data),
-	}, nil
+	return boundary, nil
 }
 
 func (c *conversation) recoverRecentLaunches(ctx context.Context, turns []codexproto.Turn) error {
@@ -616,9 +649,11 @@ func (c *conversation) recoverRecentLaunches(ctx context.Context, turns []codexp
 	}
 	params := map[string]any{"threadId": c.threadID, "limit": 32, "sortDirection": "desc", "deferImages": true}
 	if err := c.conn.request(ctx, "thread/items/list", params, &page); err != nil {
-		return errors.Errorf("background launch items: %w", err)
-	}
-	if page.Data == nil {
+		var rpcErr *rpcError
+		if !errors.As(err, &rpcErr) || rpcErr.Code != -32601 {
+			return errors.Errorf("background launch items: %w", err)
+		}
+	} else if page.Data == nil {
 		return errors.New("background launch items missing")
 	}
 	for _, entry := range page.Data {
