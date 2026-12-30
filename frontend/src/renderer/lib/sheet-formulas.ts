@@ -13,7 +13,7 @@ const COLUMN = "\\$?[A-Za-z]{1,3}";
 const ROW = "\\$?[1-9]\\d{0,6}";
 /** A quoted text, a reference (its sheet, then its cells), a name or a number: whatever is not a reference is skipped whole. */
 const TOKEN = new RegExp(
-	`"(?:[^"]|"")*"|(?:('(?:[^']|'')+'|[\\p{L}_][\\p{L}\\d_.]*)!)?(${CELL}(?::${CELL})?|${COLUMN}:${COLUMN}|${ROW}:${ROW})(?![\\p{L}\\d_.(!])|[\\p{L}_\\\\][\\p{L}\\d_.]*|\\d+(?:\\.\\d+)?`,
+	`"(?:[^"]|"")*"|(?:('(?:[^']|'')+'|[\\p{L}_][\\p{L}\\d_.]*)!)?(${CELL}(?::${CELL})?|${COLUMN}:${COLUMN}|${ROW}:${ROW})(?![\\p{L}\\d_.(!])|[\\p{L}_\\\\][\\p{L}\\d_.]*|\\d+(?:\\.\\d*)?(?:[eE][+-]?\\d+)?`,
 	"gu",
 );
 const CORNER = /^(\$?)([A-Za-z]{1,3})?(\$?)([1-9]\d*)?$/;

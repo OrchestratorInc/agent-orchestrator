@@ -89,6 +89,7 @@ describe("sheet files", () => {
 describe("sheet formulas", () => {
 	it("moves only the relative parts of references", () => {
 		expect(shiftFormula('=A1+$B$2+SUM(A:A,C$3:D4)&"A1"&LOG10(E5)+Data!B1', 1, 1)).toBe('=B2+$B$2+SUM(B:B,D$3:E5)&"A1"&LOG10(F6)+Data!C2');
+		expect(shiftFormula("=A1*1E5+2.5e3-1.E5/3E-2", 1, 1)).toBe("=B2*1E5+2.5e3-1.E5/3E-2");
 		expect(shiftFormula("=A1", -1, 0)).toBe("=#REF!");
 	});
 
