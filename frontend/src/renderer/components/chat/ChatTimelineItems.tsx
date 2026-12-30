@@ -4689,7 +4689,7 @@ function McpToolPayloads({ activity, args }: { activity: ConversationActivity; a
 				<JsonPayload
 					label="Arguments"
 					value={args}
-					extra={unshown.length ? <span className="min-w-0 truncate text-xs text-muted-foreground">{unshown.join(", ")}</span> : undefined}
+					aside={unshown.length ? unshown.join(", ") : undefined}
 				/>
 			) : null}
 			{present(detail?.result) ? <ToolContent result split={result} namedAbove={present(args)} /> : null}
@@ -5084,7 +5084,7 @@ function toolContentText(value: unknown): string {
  * An object past the cap may keep its short fields: those are shown, under a
  * note that its long text was left out.
  */
-function JsonPayload({ label, value, extra }: { label: string; value: unknown; extra?: ReactNode }) {
+function JsonPayload({ label, value, aside }: { label: string; value: unknown; aside?: string }) {
 	const { note, kept } = useMemo(() => payloadCap(value), [value]);
 	const text = useMemo(() => (kept === undefined ? "" : formatJson(kept)), [kept]);
 
@@ -5092,8 +5092,12 @@ function JsonPayload({ label, value, extra }: { label: string; value: unknown; e
 		<StepBox data-tool-box="json">
 			<ChatBoxHeader
 				icon={<ToolBoxJson aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
-				label={label}
-				extra={extra}
+				label={aside ? (
+					<>
+						<span className="shrink-0">{label}</span>
+						<span className="ml-auto min-w-0 self-center truncate pl-2.5 text-xs">{aside}</span>
+					</>
+				) : label}
 				copyText={kept === undefined ? undefined : text}
 				copyLabel={`Copy ${label.toLowerCase()}`}
 			/>
