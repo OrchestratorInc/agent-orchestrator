@@ -87,7 +87,8 @@ type SpawnConfig struct {
 	AgentConfigResolved bool
 	// AgentAccountID is the provider account the agent runs under. Empty uses
 	// the provider's default account.
-	AgentAccountID string
+	AgentAccountID     string
+	ModelLoginRevision string
 	// TerminateOnPRMerge explicitly sets whether this session auto-terminates
 	// when its PR is merged. Nil falls back to project/global defaults.
 	TerminateOnPRMerge *bool

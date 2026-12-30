@@ -98,6 +98,12 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 		}
 	}
 	if in.prompt != "" {
+		if in.earlyAgent {
+			if err := m.checkOpeningLogin(ctx, rec, in.project, in.preparation.workspace.Path); err != nil {
+				rollback()
+				return domain.SessionRecord{}, 0, 0, err
+			}
+		}
 		if _, err := m.chat.QueueChatPrompt(ctx, id, in.prompt, queuedOpeningPromptSender(in.cfg)); err != nil {
 			rollback()
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err)
@@ -387,6 +393,10 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	releaseWorkspaceGate()
 	m.logAsyncChatSpawnStage(id, "controller_start", stageStarted)
 	stageStarted = time.Now()
+	if err := m.checkOpeningLogin(ctx, record, in.project, ws.Path); err != nil {
+		fail(err)
+		return
+	}
 	if err := m.chat.DrainChatQueue(ctx, id); err != nil {
 		fail(wrapSpawnStage(id, ErrSpawnDeliverPrompt, err))
 		return
@@ -586,6 +596,19 @@ func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, c
 	}
 }
 
+func (m *Manager) drainRetriedOpening(ctx context.Context, rec domain.SessionRecord) error {
+	if rec.Metadata.ModelLoginRevision != "" {
+		project, err := m.loadSessionProject(ctx, rec)
+		if err != nil {
+			return err
+		}
+		if err := m.checkOpeningLogin(ctx, rec, project, rec.Metadata.WorkspacePath); err != nil {
+			return err
+		}
+	}
+	return m.chat.DrainChatQueue(ctx, rec.ID)
+}
+
 // retryFailedChatSpawn reuses the published session and durable turn queue.
 // Queueing the opening brief again would send the user's task twice.
 func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRecord, releaseHarness func()) (RestoreResult, bool, error) {
@@ -597,7 +620,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 			return RestoreResult{}, false, err
 		}
 		progress := m.startProvisionProgress(ctx, rec.ID, []domain.SessionProvisionStepID{domain.SessionProvisionStepAgent}, false)
-		if err := m.chat.DrainChatQueue(ctx, rec.ID); err != nil {
+		if err := m.drainRetriedOpening(ctx, rec); err != nil {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
 			if _, writeErr := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, err.Error(), err); writeErr != nil {
@@ -636,7 +659,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		if err != nil {
 			return fail(err)
 		}
-		if err := m.chat.DrainChatQueue(ctx, rec.ID); err != nil {
+		if err := m.drainRetriedOpening(ctx, rec); err != nil {
 			return fail(err)
 		}
 		resumed.Session, err = m.setProvisionState(ctx, rec.ID, domain.SessionProvisionReady, "")
@@ -670,7 +693,8 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 	}
 	config := restoredAgentConfig(rec, project.Config)
 	cfg := ports.SpawnConfig{
-		ProjectID: rec.ProjectID, IssueID: rec.IssueID, Kind: rec.Kind,
+		ModelLoginRevision: rec.Metadata.ModelLoginRevision,
+		ProjectID:          rec.ProjectID, IssueID: rec.IssueID, Kind: rec.Kind,
 		Harness: rec.Harness, RequestedMode: domain.SessionModeChat,
 		AgentConfig: config, AgentConfigResolved: true, Async: true,
 	}

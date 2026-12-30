@@ -28,6 +28,7 @@ const (
 
 // ChatControllerStart is the resolved launch contract shared by the coordinator and Chat service.
 type ChatControllerStart struct {
+	ModelLoginRevision string
 	// ReconnectOnly restricts startup recovery to an existing provider process.
 	ReconnectOnly bool
 	SessionID     domain.SessionID

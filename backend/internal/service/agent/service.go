@@ -24,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 )
 
 var (
@@ -589,10 +590,12 @@ func (s *Service) RefreshModels(ctx context.Context, agentID, scope string, cata
 }
 
 func (s *Service) gateModels(ctx context.Context, agentID string, catalog ports.AgentModelCatalog) ports.AgentModelCatalog {
-	if agentID == string(domain.HarnessClaudeCode) && catalog.RefreshState == "queued" {
+	if agentID == string(domain.HarnessClaudeCode) && (catalog.RefreshState == "queued" || catalog.WarningCode == ports.ModelCatalogWarningAuthRequired) {
 		// Keep the raw list for a matching expired login, never offer it across a pending switch.
 		catalog.Models = []ports.AgentModelInfo{}
 		catalog.RunnableModels = nil
+		catalog.ModelLoginRevision = ""
+		catalog.ModelAccountScope = ""
 	}
 	if s.modelGate == nil {
 		return catalog
@@ -627,6 +630,21 @@ func (s *Service) modelCatalog(ctx context.Context, agentID, scope string, refre
 					go func() { _, _ = s.coalesceModelLoad(s.ctx, agentID, projectID, modelLoadInvalidated) }()
 				}
 				return visible, nil
+			}
+			if agentID == string(domain.HarnessClaudeCode) && projectID == "" && visible.RefreshState != "queued" {
+				revision, readErr := s.claudeModelRevision(ctx)
+				if readErr != nil && !errors.Is(readErr, ports.ErrAgentAccountDefaultUnusable) {
+					return ports.AgentModelCatalog{}, readErr
+				}
+				if (readErr == nil && revision != visible.ModelLoginRevision) || (readErr != nil && visible.WarningCode != ports.ModelCatalogWarningAuthRequired) {
+					if call == nil {
+						go func() { _, _ = s.revalidateModels(s.ctx, agentID, projectID) }()
+					}
+					return queuedCatalog(visible), nil
+				}
+				if visible.RefreshState == "idle" && visible.WarningCode == ports.ModelCatalogWarningAuthRequired && revision == "" {
+					return visible, nil
+				}
 			}
 			cached.Catalog = visible
 			// Claude provider model IDs are credential-scoped. The cache is served
@@ -847,6 +865,14 @@ func credentialTypeFromScope(scope string) (string, bool) {
 		return "", false
 	}
 	return rest, true
+}
+
+func (s *Service) claudeModelRevision(ctx context.Context) (string, error) {
+	request, err := s.modelDiscoveryRequest(ctx, string(domain.HarnessClaudeCode), "", "")
+	if err != nil {
+		return "", err
+	}
+	return agentcreds.ClaudeLoginRevision(ctx, request.WorkingDir, request.Env), nil
 }
 
 // modelCatalogScope maps a caller's scope to the cache scope. A credential scope
@@ -1100,6 +1126,7 @@ func (s *Service) coalesceModelLoad(
 			return
 		}
 		s.modelCallMu.Lock()
+		retriedLogin := false
 		for {
 			invalidatedAt := s.modelInvalidatedAt[agentID]
 			call.generation = s.nextModelGeneration()
@@ -1114,6 +1141,11 @@ func (s *Service) coalesceModelLoad(
 			call.catalog, call.err = s.loadModels(loadCtx, agentID, projectID, mode, call, invalidatedAt)
 			cancel()
 			s.modelCallMu.Lock()
+			if errors.Is(call.err, ports.ErrModelLoginChanged) && !retriedLogin {
+				retriedLogin = true
+				mode = modelLoadRevalidate
+				continue
+			}
 			// Serve a joined refresh this pass skipped here, independent of its waiter.
 			refreshSkipped := mode != modelLoadRefresh && channelClosed(call.refresh) && (!call.discovered || call.quieted)
 			if invalidatedAt != s.modelInvalidatedAt[agentID] || refreshSkipped {
@@ -1207,13 +1239,17 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	// Fingerprints the same inputs the discovery run would read, so a change to
 	// either the executable or the configuration behind it invalidates the cache.
 	// Read before version and Discover so stored models never pair with newer config.
+	claude := agentID == string(domain.HarnessClaudeCode) && projectID == ""
+	if claude {
+		request.ModelLoginRevision = agentcreds.ClaudeLoginRevision(ctx, request.WorkingDir, request.Env)
+	}
 	configVersion, hasConfigVersion := s.catalogConfigFingerprint(ctx, request)
 	version := s.discoverer.CatalogFingerprint(ctx, request)
-	inputsChanged := hasCached && cached.BinaryVersion != version
+	inputsChanged := hasCached && (cached.BinaryVersion != version || cached.Catalog.ModelLoginRevision != request.ModelLoginRevision)
 	// Read before a refresh clears RetryAt below: an early or interrupted refresh confirms nothing.
 	retryDue := cached.RefreshState != "refreshing" && !s.now().Before(cached.RetryAt)
 	explicitlyInvalidated := hasCached && (cached.RefreshState == "queued" || cached.RefreshState == "refreshing")
-	if hasCached && mode == modelLoadCached && !explicitlyInvalidated && cached.BinaryVersion == version {
+	if hasCached && mode == modelLoadCached && !explicitlyInvalidated && !inputsChanged {
 		// A command-backed catalog can drift without the binary or its config
 		// changing (a provider adds a model), which no fingerprint can see. Ask
 		// cache-first clients to revalidate in the background once the catalog is
@@ -1266,6 +1302,14 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return ports.AgentModelCatalog{}, ctx.Err()
 	}
+	if claude {
+		revision, readErr := s.claudeModelRevision(ctx)
+		if readErr != nil || revision != request.ModelLoginRevision || errors.Is(discoverErr, ports.ErrModelLoginChanged) {
+			return ports.AgentModelCatalog{}, ports.ErrModelLoginChanged
+		}
+		discovered.ModelLoginRevision = revision
+		policy.ModelLoginRevision = revision
+	}
 	// A sign-in or account change clears the last success, so its first listing is taken as is.
 	if discoverErr == nil && confirmsShortListings(agentID) && hasCached && !inputsChanged && !catalogLastSuccess(cached.Catalog).IsZero() {
 		omitted := omittedModelIDs(discovered.Models, cached.Catalog.Models)
@@ -1288,6 +1332,9 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	discovered = applyCustomModelEntryPolicy(discovered, policy)
 	discovered.BinaryVersion = version
 	if errors.Is(discoverErr, ports.ErrAgentModelDiscoverySignInRequired) {
+		if claude && cached.Catalog.ModelLoginRevision != request.ModelLoginRevision {
+			hasCached = false
+		}
 		return s.keepCatalogUntilSignIn(persistCtx, item.Manifest.Name, cached, hasCached, policy, version, generation), nil
 	}
 	if discoverErr != nil {
@@ -1299,8 +1346,8 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 		// when it was produced from the same discovery inputs; otherwise a revoked
 		// key or provider switch could leave invalid IDs in the picker.
 		// A CLI self-update alone leaves the credential-scoped models valid.
-		binaryOnlyChange := inputsChanged && onlyBinaryChanged(cached.Catalog, configVersion, hasConfigVersion)
-		cacheMatchesInputs := hasCached && (cached.BinaryVersion == version || binaryOnlyChange)
+		binaryOnlyChange := inputsChanged && cached.Catalog.ModelLoginRevision == request.ModelLoginRevision && onlyBinaryChanged(cached.Catalog, configVersion, hasConfigVersion)
+		cacheMatchesInputs := hasCached && (!inputsChanged || binaryOnlyChange)
 		call.failure = &modelLoadFailure{harness: item.Harness, warningCode: warningCode, err: discoverErr, staleFallback: cacheMatchesInputs && len(cached.Catalog.Models) > 0}
 		if cacheMatchesInputs && len(cached.Catalog.Models) > 0 {
 			// Build the stale catalog on a copy: saveFailedCatalog reads the

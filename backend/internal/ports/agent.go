@@ -18,6 +18,8 @@ var (
 	ErrUnsupportedEffort = errors.New("unsupported model effort")
 	// ErrModelCapabilitiesUnavailable reports tuning that cannot be validated safely.
 	ErrModelCapabilitiesUnavailable = errors.New("model capabilities unavailable")
+	// ErrModelLoginChanged asks the picker to verify a new selection before dispatch.
+	ErrModelLoginChanged = errors.New("the Claude login or model list changed. Refresh models and select a model again")
 	// ErrAgentAuthRequired means a launch-fresh provider check rejected the
 	// credential selected by the session's cwd and environment.
 	ErrAgentAuthRequired = errors.New("agent requires authentication")
@@ -565,7 +567,9 @@ type AgentModelCatalog struct {
 	Metadata map[string]string `json:"metadata,omitempty"`
 	// InputFingerprint changes whenever an upgrade, auth/config input, or
 	// project scope could produce a different catalog.
-	InputFingerprint string `json:"inputFingerprint,omitempty"`
+	InputFingerprint   string `json:"inputFingerprint,omitempty"`
+	ModelLoginRevision string `json:"modelLoginRevision,omitempty"`
+	ModelAccountScope  string `json:"modelAccountScope,omitempty"`
 	// BinaryVersion is the legacy wire name for AO's non-sensitive executable
 	// and configuration metadata fingerprint.
 	BinaryVersion string     `json:"binaryVersion,omitempty"`
@@ -645,10 +649,11 @@ type AgentModelEffortProber interface {
 // AgentModelDiscoveryRequest describes one bounded, adapter-defined model
 // discovery attempt. Args remain owned by the concrete discovery adapter.
 type AgentModelDiscoveryRequest struct {
-	AgentID    string
-	Binary     string
-	WorkingDir string
-	Env        map[string]string
+	ModelLoginRevision string
+	AgentID            string
+	Binary             string
+	WorkingDir         string
+	Env                map[string]string
 	// Model names one advertised model for an effort probe; ordinary catalog
 	// discovery leaves it empty.
 	Model string

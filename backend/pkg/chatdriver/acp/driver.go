@@ -51,6 +51,7 @@ type Launch struct {
 // construct its process. It intentionally contains no install mechanism: binary
 // ownership stays with the existing agent plugin.
 type LaunchConfig struct {
+	ModelLoginRevision string
 	// ResolvedBinary is the executable selected by the native binding. Its
 	// setup commands must use the same installation as the ACP process.
 	ResolvedBinary string
@@ -178,6 +179,9 @@ type Config struct {
 	// model it may offer instead, plus the option that selects the variant. Set
 	// it for agents that moved a suffix of their model ids into its own option.
 	SplitModelVariant func(model string) (base string, variant SessionOption, ok bool)
+	// CheckOpening rechecks a picker selection after session setup, immediately before its first prompt.
+	CheckOpening func(context.Context, LaunchConfig) error
+
 	// LaunchSessionOptions returns config options whose value is fixed for the
 	// whole session and known only from the launch, such as a persona the agent
 	// lets AO select by id but not by launch flag. They are set once after
@@ -897,7 +901,8 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		}
 	}
 	launchCfg := LaunchConfig{
-		SessionID: cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath,
+		ModelLoginRevision: cfg.ModelLoginRevision,
+		SessionID:          cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath,
 		Env:   cfg.Env,
 		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
 		Ephemeral:         cfg.Ephemeral,
@@ -1079,7 +1084,8 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		}
 	}
 	launchCfg := LaunchConfig{
-		SessionID: cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath,
+		ModelLoginRevision: cfg.ModelLoginRevision,
+		SessionID:          cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath,
 		Env:   cfg.Env,
 		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
 		ReadOnly:        cfg.ReadOnly,
@@ -1488,6 +1494,9 @@ func (d *Driver) initialize(
 	conv.sessionCloseWait = d.cfg.SessionCloseWait
 	conv.hibernationCheck = d.cfg.CanHibernate
 	conv.storedSubagents, conv.storedLaunch = d.cfg.StoredSubagents, cfg
+	if d.cfg.CheckOpening != nil {
+		conv.checkOpening = func(ctx context.Context) error { return d.cfg.CheckOpening(ctx, cfg) }
+	}
 	conv.rollback, conv.rollbackLaunch = d.cfg.Rollback, cfg
 	conv.subagentJournal, conv.journalLaunch = d.cfg.SubagentJournal, cfg
 	if d.cfg.RewriteUpdates != nil {

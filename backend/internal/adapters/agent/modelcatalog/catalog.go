@@ -323,6 +323,7 @@ type Discoverer struct {
 	ACPOptions           map[string]ACPOptionListFunc
 	ACPModelEffortProbes map[string]ACPModelEffortProbeFunc
 	ClaudeModels         ClaudeModelListFunc
+	ClaudeAccount        func(context.Context, ports.AgentModelDiscoveryRequest) string
 	ClaudeFingerprint    ClaudeFingerprintFunc
 	ClaudeCurrentLogin   ClaudeLoginFunc
 }
@@ -399,7 +400,11 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 		})
 	}
 	if request.AgentID == "claude-code" {
-		return discoverClaudeCatalog(ctx, request, d.ClaudeModels)
+		catalog, err := discoverClaudeCatalog(ctx, request, d.ClaudeModels)
+		if err == nil && d.ClaudeAccount != nil {
+			catalog.ModelAccountScope = d.ClaudeAccount(ctx, request)
+		}
+		return catalog, err
 	}
 	if request.AgentID == "memcode" || request.AgentID == "freebuff" {
 		return Base(request.AgentID), nil

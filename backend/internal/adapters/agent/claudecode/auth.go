@@ -3,6 +3,7 @@ package claudecode
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -396,6 +397,7 @@ type claudeAuthReport struct {
 	APIProvider      string `json:"apiProvider"`
 	AuthMethod       string `json:"authMethod"`
 	Email            string `json:"email"`
+	OrgID            string `json:"orgId"`
 	OrgName          string `json:"orgName"`
 	SubscriptionType string `json:"subscriptionType"`
 }
@@ -441,7 +443,8 @@ func (p *Plugin) claudeCLIAuthReport(ctx context.Context, binary, workingDir str
 
 func (p *Plugin) claudeCLIAuthReportDiagnostic(ctx context.Context, binary, workingDir string, env map[string]string) (claudeAuthReport, bool, domain.AgentAuthDiagnostic) {
 	started := time.Now()
-	key := authReportCacheKey(binary, workingDir, env)
+	revision := agentcreds.ClaudeLoginRevision(ctx, workingDir, env)
+	key := authReportCacheKey(binary, workingDir, env, revision)
 	if report, hit := claudeAuthReports.get(key); hit {
 		step := authprobe.CommandStep(binary, []string{"auth", "status"}, report.status(), nil, nil, started)
 		step.Cached = true
@@ -451,7 +454,7 @@ func (p *Plugin) claudeCLIAuthReportDiagnostic(ctx context.Context, binary, work
 	defer cancel()
 	out, err := claudeAuthCommand(probeCtx, binary, workingDir, env)
 	report, ok := claudeAuthReportFromOutput(out.Stdout)
-	if probeCtx.Err() != nil {
+	if probeCtx.Err() != nil || revision != agentcreds.ClaudeLoginRevision(ctx, workingDir, env) {
 		report, ok = claudeAuthReport{}, false
 	}
 	if ok {
@@ -464,7 +467,7 @@ func (p *Plugin) claudeCLIAuthReportDiagnostic(ctx context.Context, binary, work
 // the binary, the credential-bearing environment, and the Claude settings files
 // of the working directory. Per-session variables such as AO's own identifiers
 // are left out so every worktree of a project shares one report.
-func authReportCacheKey(binary, workingDir string, env map[string]string) string {
+func authReportCacheKey(binary, workingDir string, env map[string]string, revision string) string {
 	keys := make([]string, 0, len(env))
 	for key := range env {
 		for _, prefix := range []string{"ANTHROPIC_", "CLAUDE_", "AWS_", "GOOGLE_", "GCLOUD_", "CLOUD_ML_", "HOME"} {
@@ -477,6 +480,7 @@ func authReportCacheKey(binary, workingDir string, env map[string]string) string
 	sort.Strings(keys)
 	h := sha256.New()
 	h.Write([]byte(binary))
+	h.Write([]byte("\x00" + revision))
 	for _, key := range keys {
 		h.Write([]byte{0})
 		h.Write([]byte(key))
@@ -656,6 +660,30 @@ func CurrentStoredLogin(ctx context.Context, workingDir string, env map[string]s
 	return credential.Fingerprint(), false
 }
 
+var accountSalt = rand.Text()
+
+// VerifiedModelAccount links successful listings without exposing account details.
+func VerifiedModelAccount(ctx context.Context, req ports.AgentModelDiscoveryRequest) string {
+	if req.ModelLoginRevision == "" {
+		return ""
+	}
+	opts := claudeResolveOptions(ctx, req.WorkingDir, req.Env)
+	report, ok := claudeAuthReports.get(authReportCacheKey(req.Binary, req.WorkingDir, opts.CommandEnv, req.ModelLoginRevision))
+	if !ok || report.status() != ports.AgentAuthStatusConfigured || report.AuthMethod != "claude.ai" || report.Email == "" || report.OrgID == "" {
+		return ""
+	}
+	credential, found := agentcreds.ResolveLocal(ctx, agentcreds.ProviderFirstParty, opts)
+	if !found || !credential.Renewable || credential.LoginRevision() != req.ModelLoginRevision {
+		return ""
+	}
+	result, ok := claudeAuthCache.get(credential.Fingerprint(), credential.Provider)
+	if !ok || result.State != agentcreds.StateValid {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(accountSalt + "\x00" + strings.ToLower(report.Email) + "\x00" + report.OrgID))
+	return hex.EncodeToString(sum[:16])
+}
+
 // ProviderModels returns the Claude model IDs the configured provider actually
 // serves, in that provider's own ID format.
 //
@@ -675,7 +703,15 @@ func CurrentStoredLogin(ctx context.Context, workingDir string, env map[string]s
 // budget, so the keychain read failed and a signed-in user saw "no credential
 // could be resolved" (#7672).
 func ProviderModels(ctx context.Context, binary, workingDir string, env map[string]string) ([]ports.AgentModelInfo, error) {
+	return ProviderModelsForLogin(ctx, binary, workingDir, env, "")
+}
+
+// ProviderModelsForLogin rejects a changed credential before querying its provider.
+func ProviderModelsForLogin(ctx context.Context, binary, workingDir string, env map[string]string, revision string) ([]ports.AgentModelInfo, error) {
 	resolved := (&Plugin{}).resolveProviderContext(ctx, binary, workingDir, env, claudeModelAuthReport)
+	if revision != "" && resolved.credential.LoginRevision() != revision {
+		return nil, ports.ErrModelLoginChanged
+	}
 	probeCtx, cancel := context.WithTimeout(ctx, claudeModelProbeTimeout)
 	defer cancel()
 	return providerModelsFor(probeCtx, resolved)
@@ -702,6 +738,9 @@ func providerModelsFor(probeCtx context.Context, resolved claudeProviderContext)
 			kind:    ports.ErrAgentModelDiscoveryCredentialExpired,
 			message: "the saved Claude Code login token expired; Claude Code renews it the next time it runs",
 		}
+	}
+	if !resolved.found && resolved.provider == agentcreds.ProviderFirstParty && resolved.report.status() == ports.AgentAuthStatusUnauthorized {
+		return nil, ports.ErrAgentModelDiscoverySignInRequired
 	}
 	result := agentcreds.Result{}
 	if resolved.found {

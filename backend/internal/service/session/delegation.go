@@ -29,20 +29,21 @@ const (
 // may be empty to open an idle worker that the user can instruct later. Empty
 // RequestedAgent means the spawn uses the project's worker-agent default.
 type DelegateTaskInput struct {
-	ProjectID         domain.ProjectID
-	Brief             string
-	BaseBranch        string
-	RequestedAgent    domain.AgentHarness
-	Branch            string
-	Model             string
-	Effort            *string
-	ApprovalMode      domain.PermissionMode
-	RequestedMode     domain.SessionMode
-	AccountID         string
-	Attachments       []ports.SpawnAttachment
-	TaskPreparation   domain.TaskPreparationToken
-	ClientRequestID   string
-	ClientRequestHash string
+	ModelLoginRevision string
+	ProjectID          domain.ProjectID
+	Brief              string
+	BaseBranch         string
+	RequestedAgent     domain.AgentHarness
+	Branch             string
+	Model              string
+	Effort             *string
+	ApprovalMode       domain.PermissionMode
+	RequestedMode      domain.SessionMode
+	AccountID          string
+	Attachments        []ports.SpawnAttachment
+	TaskPreparation    domain.TaskPreparationToken
+	ClientRequestID    string
+	ClientRequestHash  string
 	// FastMode and AutoCompactWindow are a Chat worker's starting choices.
 	FastMode          bool
 	AutoCompactWindow string
@@ -105,11 +106,12 @@ func taskSpawnConfig(in DelegateTaskInput) ports.SpawnConfig {
 			Effort:      effort,
 			Permissions: in.ApprovalMode,
 		},
-		EffortOverride:    effortOverride,
-		RequestedMode:     in.RequestedMode,
-		AgentAccountID:    in.AccountID,
-		FastMode:          in.FastMode,
-		AutoCompactWindow: in.AutoCompactWindow,
+		EffortOverride:     effortOverride,
+		RequestedMode:      in.RequestedMode,
+		AgentAccountID:     in.AccountID,
+		ModelLoginRevision: in.ModelLoginRevision,
+		FastMode:           in.FastMode,
+		AutoCompactWindow:  in.AutoCompactWindow,
 	}
 }
 

@@ -3441,6 +3441,128 @@ describe("TaskComposer", () => {
 			await waitForTaskReady();
 		});
 
+		it.each(["renew", "replace", "logout", "removed", "missing"])("checks an external Claude change on focus and bounds reads: %s", async (change) => {
+			vi.useFakeTimers();
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+			const picker = () => screen.getByRole("button", { name: "Model" });
+			const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+			let catalog = change === "missing"
+				? claudeCatalog({ refreshState: "error", warning: "no credential could be resolved for this provider", models: [] })
+				: claudeCatalog({ stale: false, inputFingerprint: "token-a", modelLoginRevision: "rev-a", modelAccountScope: "account-a" });
+			serveClaude(() => catalog);
+			h.post.mockResolvedValue({ data: { workerId: "worker" } });
+			try {
+				render(<Wrap queryClient={client}><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+				await advance(20);
+				fireEvent.change(task(), { target: { value: "test" } });
+				if (change !== "missing") {
+					fireEvent.pointerDown(picker(), { button: 0 });
+					if (!screen.queryByRole("menu")) fireEvent.click(picker());
+					await advance(20);
+					fireEvent.click(screen.getByText("Sonnet 5.5"));
+					await advance(20);
+					expect(startTask()).toBeEnabled();
+				} else expect(startTask()).toBeDisabled();
+				expect(localModelReads()).toHaveLength(2);
+				catalog = change === "logout" ? claudeCatalog({ models: [], warningCode: "auth_required", warning: "signed out" })
+					: claudeCatalog({
+						stale: false, inputFingerprint: "token-b", modelLoginRevision: "rev-b",
+						modelAccountScope: change === "renew" || change === "removed" ? "account-a" : "account-b",
+						...(change === "renew" ? {} : { models: [{ id: "opus", label: "Opus 5.6", isDefault: true }] }),
+					});
+				for (let i = 0; i < 3; i++) fireEvent.focus(window);
+				await advance(20);
+				expect(localModelReads()).toHaveLength(4);
+				if (change === "logout" || change === "removed") {
+					expect(startTask()).toBeDisabled();
+					fireEvent.click(startTask());
+					expect(delegated()).toHaveLength(0);
+				} else {
+					expect(picker()).toHaveTextContent(change === "renew" ? "Sonnet 5.5" : "Opus 5.6");
+					fireEvent.click(startTask());
+					await advance(20);
+					expect(delegated()).toEqual([expect.objectContaining({ modelLoginRevision: "rev-b", model: change === "renew" ? "sonnet" : "opus" })]);
+				}
+				await advance(600_000);
+				expect(localModelReads()).toHaveLength(4);
+			} finally {
+				vi.useRealTimers();
+				client.clear();
+			}
+		});
+
+		it("retains a Claude selection's revision at submission and refreshes once on a pre-focus rejection", async () => {
+			h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+			let catalog = claudeCatalog({ stale: false, modelLoginRevision: "rev-a" });
+			serveClaude(() => catalog);
+			h.post.mockResolvedValue({ error: { code: "MODEL_LOGIN_CHANGED", message: "Claude login changed. Refresh models and select a model again." } });
+			render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+			await userEvent.click(await screen.findByRole("button", { name: "Model" }));
+			await userEvent.click(await screen.findByText("Sonnet 5.5"));
+			await waitForTaskReady();
+			catalog = claudeCatalog({ stale: false, modelLoginRevision: "rev-b", models: [{ id: "opus", label: "Opus 5.6" }] });
+			fireEvent.click(startTask());
+			await screen.findByText(/Claude login changed/);
+			await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Opus 5.6"));
+			expect(delegated()).toEqual([expect.objectContaining({ model: "sonnet", modelLoginRevision: "rev-a" })]);
+			expect(localModelReads()).toHaveLength(4);
+		});
+
+		it.each(["proj-1", "__standalone__"])("pins the Local Claude revision through preparation, send and replay for %s", async (projectId) => {
+			h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+			h.get.mockImplementation(async (path: string) => path.includes("/models")
+				? { data: claudeCatalog({ stale: false, modelLoginRevision: "selected" }) }
+				: { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "claude-code" } } } } });
+			h.put.mockResolvedValue({});
+			h.delete.mockResolvedValue({});
+			h.post.mockImplementation(async (path: string) => path.endsWith("/prepare")
+				? { data: { taskPreparation: "proj-1-7" } }
+				: { data: { session: { id: "standalone-1" }, workerId: "proj-1-1" } });
+			let task!: ReturnType<typeof useTaskLaunch>;
+			function Launcher() { task = useTaskLaunch({ projectId }); return null; }
+			render(<Wrap><Launcher /></Wrap>);
+			await waitFor(() => expect(task.launchSnapshot().modelLoginRevision).toBe("selected"));
+			if (projectId === "proj-1") {
+				await waitFor(() => expect(h.put).toHaveBeenCalledWith("/api/v1/task-preparations/{token}/agent", expect.objectContaining({
+					body: expect.objectContaining({ agent: "claude-code", modelLoginRevision: "selected" }),
+				})));
+			}
+			const replay = task.launchSnapshot();
+			await act(async () => { await task.launch("first"); });
+			await act(async () => { await task.launch("retry", { replay }); });
+			const path = projectId === "__standalone__" ? "/api/v1/sessions" : "/api/v1/orchestrators/delegate";
+			const launches = h.post.mock.calls.filter(([route]) => route === path);
+			expect(launches.map(([, request]) => request.body.modelLoginRevision)).toEqual(["selected", "selected"]);
+		});
+
+		it("ignores a late B catalog when readiness changes from A to B and back", async () => {
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const login = (email: string) => {
+				const agent = agentReadiness("claude-code", "Claude Code");
+				h.agentCatalog = { agents: [{ ...agent, authentication: { ...agent.authentication, account: { email } } }] };
+			};
+			const a = claudeCatalog({ stale: false, modelLoginRevision: "rev-a" });
+			const page = () => <Wrap queryClient={client}><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>;
+			login("a@example.invalid");
+			serveClaude(() => a);
+			const view = render(page());
+			await waitFor(() => expect(localModelReads()).toHaveLength(2));
+			const late = Promise.withResolvers<unknown>();
+			h.get.mockImplementationOnce(() => late.promise);
+			login("b@example.invalid");
+			view.rerender(page());
+			await waitFor(() => expect(localModelReads()).toHaveLength(3));
+			await waitFor(() => expect(startTask()).toBeDisabled());
+			login("a@example.invalid");
+			view.rerender(page());
+			await waitFor(() => expect(localModelReads()).toHaveLength(5));
+			await act(async () => late.resolve({ data: claudeCatalog({ modelLoginRevision: "rev-b", models: [{ id: "b", label: "Only B" }] }) }));
+			await waitForTaskReady();
+			expect(client.getQueryData(["agent-models", "claude-code", ""])).toMatchObject({ modelLoginRevision: "rev-a" });
+			expect(localModelReads()).toHaveLength(5);
+		});
+
 		it("keeps a verified Claude choice on expiry and resumes the open picker after a login switch", async () => {
 			vi.useFakeTimers();
 			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -3937,6 +4059,20 @@ describe("TaskComposer Cloud model catalog", () => {
 		expect(screen.queryByRole("menuitem", { name: "GPT-6 Luna" })).not.toBeInTheDocument();
 		expect(screen.getByText("Models for Codex 0.130.0")).toBeInTheDocument();
 		expect(localModelReads()).toEqual([]);
+	});
+
+	it("never sends a Local Claude login revision or refreshes Local on Cloud focus", async () => {
+		const client = cloudFixture("claude-code");
+		client.setQueryData(["agent-models", "claude-code", ""], { modelLoginRevision: "local", models: [] });
+		h.cloudListUserAgentModels.mockResolvedValue(accountCatalog([{ id: "sonnet", displayName: "Connected Sonnet" }]));
+		render(<Wrap queryClient={client}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		await chooseCloudModel("Connected Sonnet");
+		fireEvent.focus(window);
+		fireEvent.change(task(), { target: { value: "test" } });
+		fireEvent.click(startTask());
+		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalledOnce());
+		expect(h.cloudCreateSession.mock.calls[0][1]).not.toHaveProperty("modelLoginRevision");
+		expect(localModelReads()).toHaveLength(0);
 	});
 
 	it("keeps OpenCode's credential-scoped discovery when Cloud has no catalog for it", async () => {

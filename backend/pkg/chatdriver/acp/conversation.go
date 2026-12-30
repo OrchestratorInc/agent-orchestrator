@@ -103,7 +103,8 @@ type nestedMessageState struct {
 }
 
 type conversation struct {
-	host *HostOptions
+	checkOpening func(context.Context) error
+	host         *HostOptions
 	// rejectedEffort is a saved effort the agent refused; turns leave it out until another is picked.
 	rejectedEffort string
 	// restoredEffort is the saved effort a live reattach sends again with its first turn.
@@ -1486,6 +1487,15 @@ func (c *conversation) runTurn(ctx context.Context, sessionID string, turn prepa
 	if messageID == "" {
 		messageID = uuid.NewString()
 	}
+	c.mu.Lock()
+	check := c.checkOpening
+	c.mu.Unlock()
+	if check != nil {
+		if err := check(ctx); err != nil {
+			c.finishTurnPrompt(turn.id, 0, acpsdk.PromptResponse{}, err)
+			return
+		}
+	}
 	if c.promptErrorTracker != nil {
 		c.promptErrorTracker.PromptStarted()
 	}
@@ -1495,6 +1505,11 @@ func (c *conversation) runTurn(ctx context.Context, sessionID string, turn prepa
 		Prompt:    turn.prompt,
 	})
 
+	if err == nil && check != nil {
+		c.mu.Lock()
+		c.checkOpening = nil
+		c.mu.Unlock()
+	}
 	if c.promptReturned != nil {
 		c.promptReturned(0)
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 )
 
 // The chat-mode controller launch.
@@ -218,6 +219,42 @@ func interfaceTransitionProviderBoundaryID(transitionID string) string {
 	return transitionID + ":provider"
 }
 
+func (m *Manager) bindSpawnLogin(ctx context.Context, rec domain.SessionRecord, cfg ports.SpawnConfig, project domain.ProjectRecord, prepared bool) error {
+	if !prepared {
+		if m.agentAccounts != nil {
+			if err := m.agentAccounts.BindSession(ctx, rec.ID, cfg.Harness, cfg.AgentAccountID); err != nil {
+				return err
+			}
+		} else if cfg.AgentAccountID != "" {
+			return ports.ErrAgentAccountUnknown
+		}
+	}
+	rec.Harness, rec.IssueID = cfg.Harness, cfg.IssueID
+	rec.Metadata.ModelLoginRevision = cfg.ModelLoginRevision
+	return m.checkOpeningLogin(ctx, rec, project, project.Path)
+}
+
+func (m *Manager) checkOpeningLogin(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord, dir string) error {
+	if rec.Harness != domain.HarnessClaudeCode || rec.Metadata.ModelLoginRevision == "" {
+		return nil
+	}
+	env, err := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness)
+	if err != nil {
+		return err
+	}
+	if agent, ok := m.agents.Agent(rec.Harness); ok {
+		m.augmentAgentRuntimeEnv(agent, env)
+	}
+	return checkModelLogin(ctx, rec.Harness, rec.Metadata.ModelLoginRevision, dir, env)
+}
+
+func checkModelLogin(ctx context.Context, harness domain.AgentHarness, revision, dir string, env map[string]string) error {
+	if harness == domain.HarnessClaudeCode && revision != "" && agentcreds.ClaudeLoginRevision(ctx, dir, env) != revision {
+		return ports.ErrModelLoginChanged
+	}
+	return nil
+}
+
 // chatSpawn bundles the shared state the chat launch needs from Spawn, so the
 // signature does not grow to a dozen positional arguments.
 type chatSpawn struct {
@@ -313,8 +350,13 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		controllerCommitted bool
 		completionErr       error
 	)
+	if err := checkModelLogin(ctx, in.cfg.Harness, in.cfg.ModelLoginRevision, in.workspace.Path, env); err != nil {
+		rollbackWorkspace()
+		return domain.SessionRecord{}, err
+	}
 	routeTracker := newChatRouteEnvTracker(ctx, in.cfg.Harness, in.workspace.Path, env)
 	_, err = m.chat.StartChat(ctx, ChatStart{
+		ModelLoginRevision:      in.cfg.ModelLoginRevision,
 		SessionID:               id,
 		ProviderConversationID:  providerConversationID,
 		ProjectID:               in.cfg.ProjectID,
@@ -345,20 +387,24 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
 				m.augmentAgentRuntimeEnv(agent, launchEnv)
 			}
+			if err := checkModelLogin(launchCtx, in.cfg.Harness, in.cfg.ModelLoginRevision, in.workspace.Path, launchEnv); err != nil {
+				return nil, err
+			}
 			routeTracker.update(launchCtx, in.cfg.Harness, launchEnv)
 			in.record = prepared
 			return launchEnv, nil
 		},
 		ControllerReady: func(started ChatStarted) (ChatControllerCommit, error) {
 			metadata := domain.SessionMetadata{
-				Permissions:       in.record.Metadata.Permissions,
-				Branch:            in.workspace.Branch,
-				WorkspacePath:     in.workspace.Path,
-				WorkspaceRepoPath: in.workspace.RepoPath,
-				Prompt:            in.prompt,
-				DiffBaseSHA:       diffBaseSHA,
-				DiffBaseRef:       diffBaseRef,
-				ArtifactDir:       in.record.Metadata.ArtifactDir,
+				ModelLoginRevision: in.cfg.ModelLoginRevision,
+				Permissions:        in.record.Metadata.Permissions,
+				Branch:             in.workspace.Branch,
+				WorkspacePath:      in.workspace.Path,
+				WorkspaceRepoPath:  in.workspace.RepoPath,
+				Prompt:             in.prompt,
+				DiffBaseSHA:        diffBaseSHA,
+				DiffBaseRef:        diffBaseRef,
+				ArtifactDir:        in.record.Metadata.ArtifactDir,
 				// No RuntimeHandleID or RuntimeLaunchID: a chat session has no
 				// agent pane. Leaving them empty keeps the reaper from probing for
 				// a terminal that was never created.
@@ -429,7 +475,11 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	// paste-and-Enter equivalent here, and no "deliver after start" variant: the
 	// provider either accepts the turn or reports why.
 	if in.prompt != "" && !in.promptQueued {
-		if _, err := m.chat.StartChatTurn(ctx, id, in.prompt, openingPromptSender(in.cfg, in.record)); err != nil {
+		err := m.checkOpeningLogin(ctx, in.record, in.project, in.workspace.Path)
+		if err == nil {
+			_, err = m.chat.StartChatTurn(ctx, id, in.prompt, openingPromptSender(in.cfg, in.record))
+		}
+		if err != nil {
 			m.stopChatAfterSpawnFailure(ctx, id)
 			m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, in.record, in.workspace, in.workspaceProject, true)
 			m.markSpawnFailedTerminatedAfterFailure(ctx, id, false)
@@ -866,7 +916,12 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 	if !reconnectOnly {
 		routeTracker.update(ctx, rec.Harness, env)
 	}
+	var revision string
+	if rec.ProvisionState.IsProvisioning() {
+		revision = rec.Metadata.ModelLoginRevision
+	}
 	_, err = m.chat.StartChat(ctx, ChatStart{
+		ModelLoginRevision:      revision,
 		ReconnectOnly:           reconnectOnly,
 		SessionID:               rec.ID,
 		ProjectID:               rec.ProjectID,

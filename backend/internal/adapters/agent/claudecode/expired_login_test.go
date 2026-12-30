@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -336,5 +337,73 @@ func writeStoredLogin(t *testing.T, dir, config, token string, expiresAt time.Ti
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestClaudeRevisionScopesWarmStatusAndRenewal(t *testing.T) {
+	dir := storedLoginDir(t)
+	ctx := t.Context()
+	previous, validator := claudeAuthCommand, claudeValidator
+	t.Cleanup(func() { claudeAuthCommand, claudeValidator = previous, validator; InvalidateAuthCache() })
+	InvalidateAuthCache()
+	binary := filepath.Join(dir, "claude")
+	cli, requests := 0, 0
+	org := "org-a"
+	claudeAuthCommand = func(context.Context, string, string, map[string]string) (claudeCommandOutput, error) {
+		cli++
+		return claudeCommandOutput{Stdout: []byte(fmt.Sprintf(`{"loggedIn":%t,"apiProvider":"firstParty","authMethod":"claude.ai","email":"example@example.invalid","orgId":%q}`, org != "", org))}, nil
+	}
+	claudeValidator = func() *agentcreds.Validator {
+		return agentcreds.New(&http.Client{Transport: claudeTestTransport(func(req *http.Request) (*http.Response, error) {
+			requests++
+			if !strings.HasPrefix(req.Header.Get("Authorization"), "Bearer synthetic-") {
+				return nil, errors.New("unexpected test credential")
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"data":[{"id":"claude-sonnet-4-6"}]}`))}, nil
+		})})
+	}
+	list := func(token string) (string, string) {
+		t.Helper()
+		writeStoredLogin(t, dir, `{}`, token, time.Now().Add(time.Hour))
+		revision := agentcreds.ClaudeLoginRevision(ctx, "", nil)
+		if revision == "" || strings.Contains(revision, token) {
+			t.Fatal("missing or non-opaque revision")
+		}
+		models, err := ProviderModelsForLogin(ctx, binary, "", nil, revision)
+		if err != nil || len(models) != 1 {
+			t.Fatalf("models = %v, err = %v", models, err)
+		}
+		return revision, VerifiedModelAccount(ctx, ports.AgentModelDiscoveryRequest{Binary: binary, ModelLoginRevision: revision})
+	}
+	a, scope := list("synthetic-original")
+	renewed, renewedScope := list("synthetic-renewal")
+	if a == renewed || scope == "" || scope != renewedScope {
+		t.Fatal("renewal lost verified identity or reused the old revision")
+	}
+	org = "org-b"
+	b, other := list("synthetic-other")
+	if other == "" || scope == other || renewed == b {
+		t.Fatal("replaced account retained previous selection")
+	}
+	if _, err := ProviderModelsForLogin(ctx, binary, "", nil, a); !errors.Is(err, ports.ErrModelLoginChanged) {
+		t.Fatalf("stale revision: %v", err)
+	}
+	org = "org-a"
+	again, againScope := list("synthetic-original")
+	if again != a || againScope != scope || cli != 3 || requests != 4 {
+		t.Fatalf("A-B-A: same scope %v, cli=%d provider=%d", againScope == scope, cli, requests)
+	}
+	org = ""
+	if err := os.Remove(filepath.Join(dir, ".credentials.json")); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"warm", "repeat"} {
+		got, err := (&Plugin{resolvedBinary: binary}).ValidateLaunchAuth(ctx, "", nil)
+		if err != nil || got != ports.AgentAuthStatusUnauthorized {
+			t.Fatalf("%s logout: status=%v err=%v", state, got, err)
+		}
+	}
+	if cli != 4 || requests != 4 {
+		t.Fatalf("logout calls cli=%d provider=%d", cli, requests)
 	}
 }

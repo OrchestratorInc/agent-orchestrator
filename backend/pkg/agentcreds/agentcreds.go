@@ -121,18 +121,25 @@ func (c Credential) ExpiredButRenewable(now time.Time) bool {
 // validation result. The scope fields prevent a verdict from one endpoint or
 // cloud account being reused for another that happens to share the secret.
 func (c Credential) Fingerprint() string {
+	identity := c.credentialIdentity()
+	if identity == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(identity))
+	return hex.EncodeToString(sum[:])[:12]
+}
+
+func (c Credential) credentialIdentity() string {
 	secret := strings.TrimSpace(c.Secret)
 	if secret == "" {
 		return ""
 	}
-	identity := strings.Join([]string{
+	return strings.Join([]string{
 		secret,
 		string(c.Kind),
 		string(c.Provider),
 		strings.TrimSpace(c.BaseURL),
 	}, "\x00")
-	sum := sha256.Sum256([]byte(identity))
-	return hex.EncodeToString(sum[:])[:12]
 }
 
 // Model is one model a provider reported, with the capabilities that differ
@@ -400,4 +407,14 @@ func IsResolverBug(detail string) bool {
 		}
 	}
 	return false
+}
+
+// LoginRevision is an opaque equality tag for a model selection, independent of expiry.
+func (c Credential) LoginRevision() string {
+	identity := c.credentialIdentity()
+	if identity == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("model-login\x00" + identity))
+	return hex.EncodeToString(sum[:16])
 }

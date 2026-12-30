@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -18,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
@@ -973,5 +978,69 @@ func TestHostedCompactionDoesNotChangeDesktopMessages(t *testing.T) {
 		if !ok || report.Status != status {
 			t.Fatalf("report=%+v recognized=%v", report, ok)
 		}
+	}
+}
+
+func TestClaudeLaunchChecksPickerRevisionWithoutRejectingCustomModels(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell CLI fixture")
+	}
+	isolateClaudeSettings(t)
+	claudecode.InvalidateAuthCache()
+	t.Cleanup(claudecode.InvalidateAuthCache)
+	ctx := t.Context()
+	binary := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(binary, []byte(`#!/bin/sh
+if [ "$1" = "--version" ]; then echo "3.1.1 (Claude Code)"; exit; fi
+echo '{"loggedIn":true,"apiProvider":"gateway"}'
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AO_CLAUDE_ACP_COMMAND", binary)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get("x-api-key") != "synthetic-B" {
+			t.Error("wrong credential")
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"only-b"}]}`))
+	}))
+	defer server.Close()
+	env := map[string]string{"ANTHROPIC_BASE_URL": server.URL, "ANTHROPIC_API_KEY": "synthetic-A", "CLAUDE_CODE_OAUTH_TOKEN": "", "ANTHROPIC_AUTH_TOKEN": ""}
+	dir := t.TempDir()
+	input := acpdriver.LaunchConfig{WorkspacePath: dir, Env: env, Model: "only-a", ModelLoginRevision: agentcreds.ClaudeLoginRevision(ctx, dir, env)}
+	if input.ModelLoginRevision == "" {
+		t.Fatal("missing revision")
+	}
+	driver := config(rejectedClaudePlugin{binary: binary}, nil, nil)
+	env["ANTHROPIC_API_KEY"] = "synthetic-B"
+	if _, err := driver.Launch(ctx, input); !errors.Is(err, ports.ErrModelLoginChanged) || calls.Load() != 0 {
+		t.Fatalf("stale launch: %v requests=%d", err, calls.Load())
+	}
+	input.ModelLoginRevision = agentcreds.ClaudeLoginRevision(ctx, dir, env)
+	if _, err := driver.Launch(ctx, input); !errors.Is(err, ports.ErrModelLoginChanged) {
+		t.Fatalf("unlisted pick became custom: %v", err)
+	}
+	input.Model = "only-b"
+	if _, err := driver.Launch(ctx, input); err != nil {
+		t.Fatalf("valid pick: %v", err)
+	}
+	env["ANTHROPIC_API_KEY"] = "synthetic-A"
+	if err := driver.CheckOpening(ctx, input); !errors.Is(err, ports.ErrModelLoginChanged) {
+		t.Fatalf("switch before first prompt: %v", err)
+	}
+	env["ANTHROPIC_API_KEY"] = "synthetic-B"
+	input.ModelLoginRevision = ""
+	input.Model = "my-custom-model"
+	launch, err := driver.Launch(ctx, input)
+	if err != nil || launch.Env["ANTHROPIC_CUSTOM_MODEL_OPTION"] != input.Model || calls.Load() != 1 {
+		t.Fatalf("custom: %v option=%q requests=%d", err, launch.Env["ANTHROPIC_CUSTOM_MODEL_OPTION"], calls.Load())
+	}
+	signedOut := config(&rejectedClaudePlugin{binary: binary}, nil, nil)
+	if _, err := signedOut.Launch(ctx, input); !errors.Is(err, ports.ErrAgentAuthRequired) {
+		t.Fatalf("legacy signed out: %v", err)
+	}
+	if err := signedOut.CheckOpening(ctx, input); !errors.Is(err, ports.ErrAgentAuthRequired) {
+		t.Fatalf("logout before first prompt: %v", err)
 	}
 }

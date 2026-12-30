@@ -1035,6 +1035,7 @@ type Session struct {
 	StartedByUser                    int64
 	CloudOrigin                      string
 	BrowserTemporary                 int64
+	ModelLoginRevision               string
 }
 
 type SessionAgentAccount struct {

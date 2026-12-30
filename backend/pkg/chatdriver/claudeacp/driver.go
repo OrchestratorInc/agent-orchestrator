@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -175,6 +176,9 @@ func config(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) acpdri
 			if err := requireClaudeChatVersion(ctx, claudeBinary); err != nil {
 				return acpdriver.Launch{}, err
 			}
+			if err := checkClaudeOpening(ctx, cfg); err != nil {
+				return acpdriver.Launch{}, err
+			}
 			authStarted := time.Now()
 			if err := validateClaudeLaunchAuth(ctx, plugin, cfg.WorkspacePath, cfg.Env, log); err != nil {
 				return acpdriver.Launch{}, err
@@ -186,11 +190,23 @@ func config(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) acpdri
 			if _, preserve := claudeACPModelConfig(cfg.Env); !preserve {
 				var modelErr error
 				modelCtx, cancel := context.WithTimeout(ctx, agentcreds.DefaultTimeout)
-				models, modelErr = claudecode.ProviderModels(modelCtx, claudeBinary, cfg.WorkspacePath, cfg.Env)
+				models, modelErr = claudecode.ProviderModelsForLogin(modelCtx, claudeBinary, cfg.WorkspacePath, cfg.Env, cfg.ModelLoginRevision)
 				cancel()
 				if errors.Is(modelErr, ports.ErrAgentModelDiscoveryNoListing) {
 					models = claudeConfiguredModels(ctx, cfg.WorkspacePath, cfg.Env)
 					configuredOnly = len(models) > 0
+				}
+				if errors.Is(modelErr, ports.ErrAgentModelDiscoveryCredentialRejected) || errors.Is(modelErr, ports.ErrAgentModelDiscoverySignInRequired) {
+					return acpdriver.Launch{}, ports.ErrAgentAuthRequired
+				}
+				if errors.Is(modelErr, ports.ErrModelLoginChanged) {
+					return acpdriver.Launch{}, modelErr
+				}
+				if cfg.ModelLoginRevision != "" && cfg.Model != "" &&
+					!errors.Is(modelErr, ports.ErrAgentModelDiscoveryCredentialExpired) &&
+					!slices.ContainsFunc(models, func(m ports.AgentModelInfo) bool { return m.ID == cfg.Model }) &&
+					agentcreds.ResolveClaudeSettings(ctx, cfg.WorkspacePath, cfg.Env, agentcreds.ResolveOptions{}).Model != cfg.Model {
+					return acpdriver.Launch{}, ports.ErrModelLoginChanged
 				}
 				if modelErr != nil && len(models) == 0 && log != nil {
 					log.Debug("Claude provider model discovery unavailable; using ACP defaults", "error", modelErr)
@@ -199,6 +215,9 @@ func config(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) acpdri
 			if log != nil {
 				log.Debug("Claude launch prepared", "sessionID", cfg.SessionID,
 					"authDuration", authDuration, "modelsDuration", time.Since(modelsStarted))
+			}
+			if err := checkClaudeOpening(ctx, cfg); err != nil {
+				return acpdriver.Launch{}, err
 			}
 			aliases.record(cfg.SessionID, models)
 			selected := cfg.Model
@@ -222,6 +241,12 @@ func config(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) acpdri
 		},
 		OptionalDirectories: func(cfg acpdriver.LaunchConfig) []string {
 			return claudecode.SkillDirectories(cfg.DataDir, string(ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID)))
+		},
+		CheckOpening: func(ctx context.Context, cfg acpdriver.LaunchConfig) error {
+			if err := validateClaudeLaunchAuth(ctx, plugin, cfg.WorkspacePath, cfg.Env, log); err != nil {
+				return err
+			}
+			return checkClaudeOpening(ctx, cfg)
 		},
 		ServedModel:    aliases.servedModel,
 		SessionMeta:    claudeSessionMeta,
@@ -321,6 +346,13 @@ func claudeCanHibernate(ctx context.Context, conn *acpsdk.ClientSideConnection, 
 		return false, errors.New("claude background-task check is missing canHibernate")
 	}
 	return *result.CanHibernate, nil
+}
+
+func checkClaudeOpening(ctx context.Context, cfg acpdriver.LaunchConfig) error {
+	if cfg.ModelLoginRevision != "" && agentcreds.ClaudeLoginRevision(ctx, cfg.WorkspacePath, cfg.Env) != cfg.ModelLoginRevision {
+		return ports.ErrModelLoginChanged
+	}
+	return nil
 }
 
 func validateClaudeLaunchAuth(ctx context.Context, plugin claudePlugin, workingDir string, env map[string]string, log *slog.Logger) error {

@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,6 +47,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 	"github.com/aoagents/agent-orchestrator/backend/internal/termtheme"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
@@ -1870,21 +1872,15 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	id := rec.ID
 	earlyAccountMatched := m.hasMatchingEarlyAccount(prep, id, cfg.Harness, cfg.AgentAccountID, project.Config.Env)
-	if (m.agentAccounts != nil || cfg.AgentAccountID != "") && !earlyAccountMatched {
-		err := ports.ErrAgentAccountUnknown
-		if m.agentAccounts != nil {
-			err = m.agentAccounts.BindSession(ctx, id, cfg.Harness, cfg.AgentAccountID)
+	if err := m.bindSpawnLogin(ctx, rec, cfg, project, earlyAccountMatched); err != nil {
+		if prep != nil {
+			cleanupCtx, cancel := spawnRollbackContext(ctx)
+			m.discardClaimedTaskPreparation(cleanupCtx, prep)
+			cancel()
+		} else {
+			m.rollbackSpawnSeedRow(ctx, id)
 		}
-		if err != nil {
-			if prep != nil {
-				cleanupCtx, cancel := spawnRollbackContext(ctx)
-				m.discardClaimedTaskPreparation(cleanupCtx, prep)
-				cancel()
-			} else {
-				m.rollbackSpawnSeedRow(ctx, id)
-			}
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAgentAccount, err)
-		}
+		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAgentAccount, err)
 	}
 	// The system prompt embeds the artifact directory path, so the directory
 	// must exist and be known before buildSpawnTexts runs. For a prep-derived
@@ -2262,6 +2258,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	m.augmentAgentRuntimeEnv(agent, env)
 	pinRuntimePermissionEnv(env, adapterConfig.Permissions)
+	launchRevision := cfg.ModelLoginRevision
+	if cfg.Harness == domain.HarnessClaudeCode && launchRevision == "" {
+		launchRevision = agentcreds.ClaudeLoginRevision(ctx, ws.Path, env)
+	}
 	if validator, ok := agent.(ports.AgentLaunchAuthValidator); ok {
 		status, authErr := validator.ValidateLaunchAuth(ctx, ws.Path, env)
 		if authErr != nil {
@@ -2387,6 +2387,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	defer releaseCodexAdmission()
 	started := BeginSpawnStep(ctx, SpawnStepAgentStart)
+	if err := checkModelLogin(ctx, cfg.Harness, launchRevision, ws.Path, env); err != nil {
+		started(err)
+		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
+		return domain.SessionRecord{}, 0, 0, err
+	}
 	handle, err := m.runtime.Create(ctx, ports.RuntimeConfig{
 		SessionID:     id,
 		WorkspacePath: ws.Path,
@@ -2705,6 +2710,10 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	// catalog proves is refused here: a model that needs a newer Claude Code,
 	// and an effort the listed model does not support.
 	catalog, err := m.modelCatalog.Models(ctx, string(cfg.Harness), string(cfg.ProjectID), false)
+	if validateClaudeModel && cfg.ModelLoginRevision != "" && cfg.AgentAccountID == "" &&
+		(err != nil || catalog.ModelLoginRevision != cfg.ModelLoginRevision || !slices.ContainsFunc(catalog.Models, func(item ports.AgentModelInfo) bool { return item.ID == modelID })) {
+		return ports.AgentConfig{}, ports.ErrModelLoginChanged
+	}
 	if err != nil || !savedCatalogCovers(catalog, modelID, resolved.Effort) {
 		m.refreshModelCatalogInBackground(cfg.Harness, cfg.ProjectID)
 	}
@@ -8501,8 +8510,9 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 		// statement that can change it afterwards.
 		Mode: domain.NormalizeSessionMode(cfg.RequestedMode),
 		Metadata: domain.SessionMetadata{
-			Permissions: applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, projectConfig), cfg.AgentConfig).Permissions,
-			RoleAgent:   roleOverride(cfg.Kind, projectConfig).Harness,
+			ModelLoginRevision: cfg.ModelLoginRevision,
+			Permissions:        applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, projectConfig), cfg.AgentConfig).Permissions,
+			RoleAgent:          roleOverride(cfg.Kind, projectConfig).Harness,
 		},
 		RequestedOutput:    cfg.RequestedOutput,
 		OutputType:         domain.SessionOutputNone,

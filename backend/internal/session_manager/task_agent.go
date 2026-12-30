@@ -21,12 +21,13 @@ const taskAgentSendWait = time.Second
 // earlyAgent is the chat agent started for a prepared task before its first
 // send, with everything a send has to match to use it.
 type earlyAgent struct {
-	harness           domain.AgentHarness
-	agentConfig       ports.AgentConfig
-	accountID         string
-	fastMode          bool
-	autoCompactWindow string
-	systemPrompt      string
+	modelLoginRevision string
+	harness            domain.AgentHarness
+	agentConfig        ports.AgentConfig
+	accountID          string
+	fastMode           bool
+	autoCompactWindow  string
+	systemPrompt       string
 	// projectEnv is the project's environment the agent was launched with.
 	projectEnv  map[string]string
 	endpointEnv map[string]string
@@ -276,7 +277,8 @@ func (m *Manager) earlyAgentFor(ctx context.Context, id domain.SessionID, cfg po
 		return nil, err
 	}
 	agent := &earlyAgent{
-		harness: cfg.Harness, agentConfig: cfg.AgentConfig, fastMode: cfg.FastMode,
+		modelLoginRevision: cfg.ModelLoginRevision,
+		harness:            cfg.Harness, agentConfig: cfg.AgentConfig, fastMode: cfg.FastMode,
 		autoCompactWindow: cfg.AutoCompactWindow, systemPrompt: systemPrompt,
 	}
 	if len(projectEnv) > 0 {
