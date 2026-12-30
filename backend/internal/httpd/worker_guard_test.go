@@ -103,6 +103,19 @@ func guardedCall(t *testing.T, h http.Handler, method, path, from, body string) 
 	return rec
 }
 
+func TestWorkerGuardSaysWhereAHiddenSettingIs(t *testing.T) {
+	h := guardedRouter(domain.OrchestratorModeV2, false)
+	for path, want := range map[string]string{
+		"/api/v1/settings/background-ci":     "Ask the user to do it in the app: Settings \\u003e General \\u003e Background CI, shown when Developer mode is on.",
+		"/api/v1/settings/orchestrator-mode": "Ask the user to do it in the app: Settings \\u003e General \\u003e Orchestrator V2, shown when Developer mode is on.",
+		"/api/v1/settings/computer-use":      "Ask the user to do it in the app.",
+	} {
+		if rec := guardedCall(t, h, http.MethodPatch, path, "ao-1", `{}`); !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("PATCH %s refusal = %s, want %q", path, rec.Body.String(), want)
+		}
+	}
+}
+
 func TestWorkerGuardRefusesOrchestratorOnlyCommandsFromV2Workers(t *testing.T) {
 	h := guardedRouter(domain.OrchestratorModeV2, true)
 	for _, path := range []string{

@@ -74,6 +74,12 @@ var userSettingRoutes = map[string]string{
 	"DELETE /api/v1/access/tokens/{tokenId}":              "ao token revoke",
 }
 
+// developerSettings are the userSettingRoutes the app shows only in Developer mode, with their label there.
+var developerSettings = map[string]string{
+	"PATCH /api/v1/settings/background-ci":     "Background CI",
+	"PATCH /api/v1/settings/orchestrator-mode": "Orchestrator V2",
+}
+
 // switchRoutes move a session to another agent or account, or resume it there. In Orchestrator V2 an
 // orchestrator or its worker switches only itself and the sessions it started.
 var switchRoutes = map[string]bool{
@@ -180,7 +186,11 @@ func userOnly(r *http.Request, route string) (code, message string) {
 		return "PROJECT_ADMIN_USER_ONLY", command + " is not available to agents in Orchestrator V2. Ask the user to change projects and repos in the app."
 	}
 	if command, ok := userSettingRoutes[route]; ok {
-		return "SETTINGS_USER_ONLY", command + " is not available to agents in Orchestrator V2. Ask the user to do it in the app."
+		where := "in the app."
+		if label, ok := developerSettings[route]; ok {
+			where = "in the app: Settings > General > " + label + ", shown when Developer mode is on."
+		}
+		return "SETTINGS_USER_ONLY", command + " is not available to agents in Orchestrator V2. Ask the user to do it " + where
 	}
 	switch route {
 	case "POST /api/v1/sessions/{sessionId}/provider-switch", "POST /api/v1/sessions/{sessionId}/conversation/fresh-session",
