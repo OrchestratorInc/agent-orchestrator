@@ -294,7 +294,7 @@ import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentsBubble, SubagentTeam } from "./SubagentTeam";
 import { isSubagentLaunch, isSubagentSpawn, isUnfinished, launchedSession, partitionSubagentSteps, readSubagent, subagentEntries, subagentEntryId, unloadedSubagents, withLaunchHarness, withSpawnedSessions, type SessionReport, type SubagentRef, type SubagentSession } from "./subagent-team";
-import { aoActionName, claimShownBy, dropRepeatedClaims, dropRepeatedTerminations, isClaimRecord, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns } from "./activity-action";
+import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns, repeatedClaims } from "./activity-action";
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
@@ -3888,12 +3888,10 @@ function withoutRepeatedRecords(groups: TimelineGroup[]): TimelineGroup[] {
 	for (const group of groups) {
 		if (group.turnId) turns.set(group.turnId, [...(turns.get(group.turnId) ?? []), ...group.items]);
 	}
-	const claims = groups.some((group) => group.items.some(isClaimRecord))
-		? new Set(groups.flatMap((group) => group.items.flatMap((item) => claimShownBy(item) ?? [])))
-		: undefined;
+	const claims = repeatedClaims(groups.flatMap((group) => group.items));
 	return groups.flatMap((group) => {
 		const unkilled = dropRepeatedTerminations(group.items, group.turnId ? turns.get(group.turnId) : group.items);
-		const items = claims?.size ? dropRepeatedClaims(unkilled, claims) : unkilled;
+		const items = claims.size > 0 && unkilled.some((item) => claims.has(item)) ? unkilled.filter((item) => !claims.has(item)) : unkilled;
 		if (items === group.items) return [group];
 		return items.length > 0 || group.turnId ? [{ ...group, items }] : [];
 	});

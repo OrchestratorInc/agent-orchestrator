@@ -300,7 +300,7 @@ export function dropRepeatedTerminations<T extends ConversationItem>(items: T[],
  * The claim an `ao session claim-pr` call's row shows: its outcome, its pull request number
  * and, when the call gave a URL, that pull request's repository.
  */
-export function claimShownBy(item: ConversationItem): string | undefined {
+function claimShownBy(item: ConversationItem): string | undefined {
 	if (item.kind !== "activity" || item.activityKind !== "command") return undefined;
 	const outcome = claimOutcome(item.status);
 	const claim = outcome && aoClaimShownBy(item);
@@ -321,19 +321,29 @@ function claimOutcome(status: ActivityStatus): "claimed" | "failed" | undefined 
 	return status === "completed" ? "claimed" : status === "failed" ? "failed" : undefined;
 }
 
-export const isClaimRecord = (item: ConversationItem) => claimRecorded(item) !== undefined;
-
 /**
+ * The daemon's claim records that only repeat a call in `items`, a chat's items in order.
  * An `ao session claim-pr` call already reads "Claimed PR #12", and a failed one opens onto
- * the daemon's reason, so the daemon's record of the same claim would only repeat it.
- * `shown` holds every claim a call's row in the chat shows, from {@link claimShownBy}.
+ * the daemon's reason. A pull request has one completed record, so any completed call for
+ * it repeats that record. Each failed claim has its own, so a failed call repeats only the
+ * first failed record after it that no earlier call took: a later failure with no call of
+ * its own keeps its row and its reason.
  */
-export function dropRepeatedClaims<T extends ConversationItem>(items: T[], shown: ReadonlySet<string>): T[] {
-	const kept = items.filter((item) => {
-		const claim = claimRecorded(item);
-		return !claim || !claim.some((key) => shown.has(key));
-	});
-	return kept.length === items.length ? items : kept;
+export function repeatedClaims(items: readonly ConversationItem[]): ReadonlySet<ConversationItem> {
+	const repeated = new Set<ConversationItem>();
+	const records = items.filter((item) => claimRecorded(item) !== undefined);
+	if (records.length === 0) return repeated;
+	for (const call of items) {
+		const claim = claimShownBy(call);
+		if (!claim) continue;
+		const repeats = (record: ConversationItem) => !repeated.has(record) && claimRecorded(record)!.includes(claim);
+		if (!claim.startsWith("failed:")) for (const record of records.filter(repeats)) repeated.add(record);
+		else {
+			const record = records.find((each) => each.sequence > call.sequence && repeats(each));
+			if (record) repeated.add(record);
+		}
+	}
+	return repeated;
 }
 
 function terminatedTarget(item: ConversationItem): string | undefined {
