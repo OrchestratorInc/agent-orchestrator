@@ -452,6 +452,7 @@ type conversation struct {
 	claudeRejectedLimits map[string]time.Time
 
 	eventMu      sync.RWMutex
+	inputCloseMu sync.Mutex
 	events       chan ports.ChatEvent
 	eventsClosed bool
 	closeOnce    sync.Once
@@ -1579,6 +1580,9 @@ func (c *conversation) finishPrompt(
 		// cannot look interrupted and an accepted one cannot look failed.
 		<-interrupt.done
 		interruptedLocally = interrupt.err == nil
+		if interruptedLocally {
+			c.cancelTurnInputs(turnID)
+		}
 	}
 	var state domain.TurnState
 	var turnErr error
@@ -2905,6 +2909,8 @@ func (c *conversation) failPendingPermissions() {
 
 // cancelTurnInputs answers the turn's open questions with Cancel.
 func (c *conversation) cancelTurnInputs(turnID string) {
+	c.inputCloseMu.Lock()
+	defer c.inputCloseMu.Unlock()
 	c.mu.Lock()
 	var cancelled map[string]*parkedInput
 	for id, input := range c.pendingInputs {
