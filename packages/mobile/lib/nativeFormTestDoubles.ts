@@ -55,7 +55,7 @@ export function swiftUIDouble() {
 export const swiftUIModifierNames = [
 	"accessibilityLabel", "accessibilityValue", "autocorrectionDisabled", "background", "buttonStyle", "disabled",
 	"font", "foregroundStyle", "frame", "keyboardType", "labelStyle", "lineLimit", "listRowBackground",
-	"multilineTextAlignment", "onSubmit", "pickerStyle", "refreshable", "scrollContentBackground",
+	"multilineTextAlignment", "onSubmit", "pickerStyle", "refreshable", "scrollContentBackground", "scrollIndicators",
 	"scrollDismissesKeyboard", "submitLabel", "tag", "textContentType", "textInputAutocapitalization",
 	"textSelection", "tint", "truncationMode",
 ] as const;

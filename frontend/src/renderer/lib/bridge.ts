@@ -162,6 +162,7 @@ export const aoBridge: AoBridge =
 				return true;
 			},
 		},
+		artifactMedia: { save: async () => null },
 		// Outside the desktop app a made link is remembered for this page only.
 		sessionShareUrls: (() => {
 			const urls = new Map<string, string>();
@@ -316,6 +317,8 @@ export const aoBridge: AoBridge =
 		browser: {
 			nativeCompositionEnabled: false,
 			reconnectRuntime: async () => undefined,
+			giveBack: async () => undefined,
+			setAgentTurns: async () => undefined,
 			getRuntimeState: async () => ({ connected: false, connecting: false, rejected: false }),
 			ensure: async (sessionId: string) => ({
 				viewId: `preview:${sessionId}`,

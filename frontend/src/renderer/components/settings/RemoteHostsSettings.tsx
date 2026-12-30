@@ -2,38 +2,102 @@ import { listRemoteHosts } from "../../lib/remote-host-list";
 import { LoaderCircle, Pencil, Server, Trash2 } from "@/components/app-icons";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { aoBridge } from "../../lib/bridge";
 import { disconnectHost } from "../../lib/host-clients";
+import { parsePairingLink } from "../../lib/pairing-payload";
+import { hostConnectionState, hostStatusText } from "../../lib/remote-host-offline";
+import { useShellMaybe } from "../../lib/shell-context";
+import { STANDALONE_WORKSPACE_ID } from "../../types/workspace";
 import { requestRemoteHostsRefresh } from "../../hooks/useRemoteHosts";
 import { compareVersions, hostUpdateAction, hostUpdateError, startHostUpdate, useHostUpdateStore } from "../../hooks/useHostUpdates";
 import { useCloudLocalAuth } from "../../hooks/useCloudLocalAuth";
 import { useUpdateStatus } from "../../hooks/useUpdateStatus";
 import { useCloudSession } from "../../lib/cloud-session";
 import { removeRemoteHost } from "../../lib/remote-host-removal";
+import type { HostSkillSkip } from "../../lib/shared-host-skills";
 import { useSettings } from "../../hooks/useSettings";
+import { useShareSkillsWithHosts, type HostSkillSharing } from "../../hooks/useShareSkillsWithHosts";
 import { useLocalSignInDialogStore } from "../../stores/local-signin-dialog-store";
 import { useUiStore } from "../../stores/ui-store";
+import { fitHostLabel } from "../../../../../packages/shared/hosts/host-label";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
+import { fetchMobileStatus } from "./ConnectMobileContent";
+import { MobileDevicesSection } from "./MobileDevicesSection";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { ThisComputerAccess } from "./ThisComputerAccess";
+import { ThisComputerPairing } from "./ThisComputerPairing";
 
 type SavedHost = { hostId: string; label: string; url: string };
+type Replacement = { label: string; url: string; lent: boolean; nextUrl: string };
+
+function withScheme(address: string): string {
+	if (!address || address.includes("://")) return address;
+	return `${/:(?!443$)\d+$/.test(address) ? "http" : "https"}://${address}`;
+}
+
+async function tailscaleIsOff(url: string): Promise<boolean> {
+	if (!URL.canParse(url) || !new URL(url).hostname.endsWith(".ts.net")) return false;
+	return fetchMobileStatus().then((status) => !status.tailscaleHost, () => false);
+}
+
+function SkillSharingNote({ sharing }: { sharing: HostSkillSharing | undefined }) {
+	const { t } = useTranslation();
+	if (sharing?.failed) return <span className="mt-0.5 block text-error">{t("remote.shareSkills.failed")}</span>;
+	if (sharing?.sync?.state === "outdated") return <span className="mt-0.5 block text-warning">{t("remote.shareSkills.outdated")}</span>;
+	if (sharing?.sync?.state === "viewOnly") return <span className="mt-0.5 block text-warning">{t("remote.shareSkills.viewOnly")}</span>;
+	return null;
+}
+
+function skillSkipReason(t: TFunction, skip: HostSkillSkip, host: string): string {
+	switch (skip.reason) {
+		case "folder": return t("settings.cloudSkills.skipReason.folder");
+		case "unreadable": return skip.message ? t("remote.shareSkills.skip.unreadableBecause", { reason: skip.message }) : t("remote.shareSkills.skip.unreadable");
+		case "refused": return t("remote.shareSkills.skip.refused", { host, reason: skip.message ?? "" });
+		default: return t(`remote.shareSkills.skip.${skip.reason}`, { host });
+	}
+}
+
+/** What each host was not sent or does not use. A skill that cannot leave this computer is listed once, not for every host. */
+function leftOutSkills(sharing: HostSkillSharing[]): Array<{ key: string; hostId: string; skip: HostSkillSkip }> {
+	const rows = new Map<string, { key: string; hostId: string; skip: HostSkillSkip }>();
+	for (const { hostId, sync } of sharing) {
+		for (const skip of sync?.skipped ?? []) {
+			const key = skip.reason === "folder" || skip.reason === "unreadable" ? skip.folder : `${hostId}/${skip.folder}`;
+			if (!rows.has(key)) rows.set(key, { key, hostId, skip });
+		}
+	}
+	return [...rows.values()];
+}
 
 export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) {
+	const { status, session } = useCloudSession();
+	return <RemoteHostsPage key={`${status}:${session?.user.id ?? ""}`} titleHidden={titleHidden} />;
+}
+
+function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 	const { t } = useTranslation();
 	const enabled = useUiStore((state) => state.remoteHosts);
 	const setEnabled = useUiStore((state) => state.setRemoteHosts);
+	const closeSettings = useUiStore((state) => state.closeSettings);
+	const requestNewTask = useUiStore((state) => state.requestNewTask);
+	const shell = useShellMaybe();
 	const autoUpdate = useUiStore((state) => state.autoUpdateRemoteHosts);
 	const setAutoUpdate = useUiStore((state) => state.setAutoUpdateRemoteHosts);
 	const syncHarnessUpdates = useUiStore((state) => state.syncHarnessUpdates);
 	const setSyncHarnessUpdates = useUiStore((state) => state.setSyncHarnessUpdates);
+	const shareSkills = useUiStore((state) => state.shareSkillsWithRemoteHosts);
+	const setShareSkills = useUiStore((state) => state.setShareSkillsWithRemoteHosts);
+	const skillSharing = useShareSkillsWithHosts();
+	const leftOut = shareSkills ? leftOutSkills(skillSharing) : [];
 	const { status, signIn } = useCloudSession();
 	const { settings } = useSettings();
-	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
+	const signedIn = status === "authenticated";
+	const cloudBaseUrl = signedIn ? settings?.cloudControlPlaneUrl ?? "" : "";
 	const { available: localAuthAvailable } = useCloudLocalAuth();
 	const openLocalSignIn = useLocalSignInDialogStore((state) => state.openDialog);
 	const [saved, setSaved] = useState<SavedHost[]>([]);
@@ -42,12 +106,15 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	const [label, setLabel] = useState("");
 	const [url, setUrl] = useState("");
 	const [password, setPassword] = useState("");
+	const [link, setLink] = useState("");
+	const [byAddress, setByAddress] = useState(false);
 	const [editing, setEditing] = useState<SavedHost | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [formError, setFormError] = useState("");
 	const [confirmingRemoval, setConfirmingRemoval] = useState<SavedHost | null>(null);
 	const [confirmingUpdate, setConfirmingUpdate] = useState<(SavedHost & { version: string }) | null>(null);
 	const [askingUpdate, setAskingUpdate] = useState("");
+	const [replacing, setReplacing] = useState<Replacement | null>(null);
 	const [removeBusy, setRemoveBusy] = useState(false);
 	const [removeError, setRemoveError] = useState("");
 	const formRef = useRef<HTMLFormElement>(null);
@@ -69,8 +136,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	};
 
 	useEffect(() => {
-		if (status === "authenticated") void load();
-		else setSaved([]);
+		if (status !== "loading") void load();
 		// The bridge is fixed for the lifetime of this Settings page.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [status]);
@@ -94,18 +160,27 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		setLabel("");
 		setUrl("");
 		setPassword("");
+		setLink("");
 		setFormError("");
 	};
+	const pasting = !editing && !byAddress;
+	const incomplete = pasting ? !link.trim() : !label.trim() || !url.trim() || (!editing?.hostId && !password);
 
-	const save = async (event: FormEvent<HTMLFormElement>) => {
-		event.preventDefault();
-		const nextLabel = label.trim();
-		const nextUrl = url.trim();
-		if (!nextLabel || !nextUrl || (!editing?.hostId && !password)) return;
+	const save = async (replaceUrl?: string) => {
+		if (incomplete) return;
+		const pasted = pasting ? parsePairingLink(link) : null;
+		if (pasting && !pasted) {
+			setFormError(t("remote.pairingLinkInvalid"));
+			return;
+		}
+		const known = pasted?.hostId ? saved.find((host) => host.hostId === pasted.hostId) : undefined;
+		const nextLabel = pasted ? known?.label ?? fitHostLabel(pasted.name) : label.trim();
+		const nextUrl = pasted?.url ?? withScheme(url.trim());
+		const secret = pasted?.code ?? password;
 		setBusy(true);
 		setFormError("");
 		try {
-			const onlyRenamed = editing?.hostId && cloudBaseUrl && !password && nextUrl === editing.url && nextLabel !== editing.label;
+			const onlyRenamed = editing?.hostId && cloudBaseUrl && !secret && nextUrl === editing.url && nextLabel !== editing.label;
 			if (onlyRenamed && await aoBridge.remotes.rename(editing.url, nextLabel)) {
 				await load();
 				resetForm();
@@ -117,19 +192,29 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 				? await aoBridge.remotes.update(editing.url, {
 					label: nextLabel,
 					url: nextUrl,
-					...(password ? { password } : {}),
+					...(secret ? { password: secret } : {}),
 				})
-				: await aoBridge.remotes.add({ label: nextLabel, url: nextUrl, password });
-			if (health === "offline") throw new Error(t("remote.hostOffline"));
+				: await aoBridge.remotes.add({ label: nextLabel, url: nextUrl, password: secret }, ...(replaceUrl ? [replaceUrl] : []));
+			if (typeof health === "object") {
+				setReplacing({ ...health.savedElsewhere, nextUrl });
+				return;
+			}
+			if (health === "offline") throw new Error(t(await tailscaleIsOff(nextUrl) ? "remote.tailscaleOffHere" : "remote.hostOffline"));
 			if (health === "unauthorized") throw new Error(t("remote.hostUnauthorized"));
 			if (health === "not-a-daemon") throw new Error(t("remote.hostNotDaemon"));
 			if (health === "incompatible") throw new Error(t("remote.hostIncompatible"));
 			if (editing?.hostId) await disconnectHost(editing.hostId);
 			if (editing && !editing.hostId && editing.url !== nextUrl) await aoBridge.remotes.remove(editing.url);
 			const current = (await listRemoteHosts()).find((item) => item.url === nextUrl);
-			if (current?.hostId && cloudBaseUrl) await aoBridge.remotes.linkAccountHost(current.url);
+			let linkFailure = "";
+			if (current?.hostId && cloudBaseUrl) {
+				await aoBridge.remotes.linkAccountHost(current.url).catch((cause: unknown) => {
+					linkFailure = cause instanceof Error ? cause.message : t("remote.addHostFailed");
+				});
+			}
 			await load();
 			resetForm();
+			setFormError(linkFailure);
 			if (!enabled) setEnabled(true);
 			requestRemoteHostsRefresh();
 		} catch (cause) {
@@ -154,24 +239,23 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		}
 	};
 
-	if (status !== "authenticated") return (
-		<SettingsSection title={t("settings.remoteHosts")} sectionId="remoteHosts" titleHidden={titleHidden} grouped>
-			<SettingsRow label={t("remote.aoCloud")} description={t("remote.signInDescription")}>{status === "unauthenticated" ? (
-				<Button onClick={() => localAuthAvailable ? openLocalSignIn() : signIn()} size="sm" type="button" variant="quiet">
-					{t("shell.signIn")}
-				</Button>
-			) : null}</SettingsRow>
-		</SettingsSection>
-	);
-
 	return <>
 		<SettingsSection title={t("settings.remoteHosts")} sectionId="remoteHosts" titleHidden={titleHidden} grouped>
 			<SettingsRow label={t("remote.enable")} description={t("remote.enableDescription")}>
 				<Switch aria-label={t("remote.enable")} checked={enabled} onCheckedChange={setEnabled} />
 			</SettingsRow>
+			{status === "unauthenticated" ? (
+				<SettingsRow label={t("remote.aoCloud")} description={t("remote.signInDescription")}>
+					<Button onClick={() => localAuthAvailable ? openLocalSignIn() : signIn()} size="sm" type="button" variant="quiet">
+						{t("shell.signIn")}
+					</Button>
+				</SettingsRow>
+			) : null}
 		</SettingsSection>
 
-		<ThisComputerAccess />
+		{signedIn ? <ThisComputerAccess /> : null}
+		{status === "unauthenticated" ? <ThisComputerPairing /> : null}
+		<MobileDevicesSection />
 
 		<SettingsSection title={t("remote.savedHosts")} grouped>
 			{loading && saved.length === 0 ? <div className="settings-row-bar text-sm text-settings-muted" role="status">{t("remote.loadingHosts")}</div> : null}
@@ -186,7 +270,14 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 					<Switch aria-label={t("remote.syncHarnessUpdates")} checked={syncHarnessUpdates} onCheckedChange={setSyncHarnessUpdates} />
 				</SettingsRow>
 			) : null}
+			{saved.length > 0 ? (
+				<SettingsRow label={t("remote.shareSkills.label")} description={t("remote.shareSkills.description")}>
+					<Switch aria-label={t("remote.shareSkills.label")} checked={shareSkills} onCheckedChange={setShareSkills} />
+				</SettingsRow>
+			) : null}
 			{saved.map((host) => {
+				const live = shell?.remoteHosts?.find((candidate) => candidate.url === host.url);
+				const state = live && hostConnectionState(live, true);
 				const version = hostUpdates[host.url]?.view?.version;
 				const update = hostUpdateAction(hostUpdates[host.url], localVersion);
 				const appHost = hostUpdates[host.url]?.view?.method === "app";
@@ -199,9 +290,11 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 					description={host.hostId ? (
 						<>
 							{host.url}
+							{state ? <span role="status">{` · ${state === "connected" ? t("devices.connected") : hostStatusText(state, "", t)}`}</span> : null}
 							{version ? <span className="tabular-nums">{` · v${version.replace(/^v/i, "")}`}{target && appHost ? ` · ${t("remote.thisComputerVersion", { version: localVersion?.replace(/^v/i, "") })}` : null}{target && !appHost ? <>{" → "}<span className="text-foreground">{`v${target}`}</span></> : null}</span> : null}
 							{update?.kind === "manual" ? <span className="mt-0.5 block text-warning">{t("shell.updateOnThatComputer")}</span> : null}
 							{update?.kind === "failed" ? <span className="mt-0.5 block text-error" role="alert">{update.error || (update.unconfirmed ? t("remote.updateUnconfirmed") : t("shell.updateFailed"))}</span> : null}
+							{shareSkills ? <SkillSharingNote sharing={skillSharing.find((entry) => entry.hostId === host.hostId)} /> : null}
 						</>
 					) : (
 						<>
@@ -216,6 +309,11 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 						{askingUpdate !== host.url && (update?.kind === "update" || update?.kind === "failed") ? (
 							<Button aria-label={t("shell.updateMachine", { name: host.label })} disabled={appHost && askingUpdate !== ""} onClick={() => { if (appHost) void askAppHost(host); else void startHostUpdate(host.url); }} size="sm" type="button" variant="quiet">
 								{update.kind === "failed" ? t("notify.retry") : t("shell.update")}
+							</Button>
+						) : null}
+						{state === "connected" ? (
+							<Button aria-label={t("remote.newTaskOn", { label: host.label })} onClick={() => { closeSettings(); requestNewTask(STANDALONE_WORKSPACE_ID, host.hostId); }} size="sm" type="button" variant="quiet">
+								{t("shell.newTask")}
 							</Button>
 						) : null}
 						<Button aria-label={t("remote.editHost", { label: host.label })} disabled={busy || removeBusy} onClick={() => {
@@ -241,18 +339,33 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 			) : null}
 		</SettingsSection>
 
+		{leftOut.length > 0 ? (
+			<SettingsSection title={t("remote.shareSkills.leftOut")} description={t("settings.cloudSkills.skippedDescription")} grouped>
+				{leftOut.map(({ key, hostId, skip }) => (
+					<SettingsRow key={key} className="wrap-anywhere" label={skip.folder} description={skillSkipReason(t, skip, saved.find((host) => host.hostId === hostId)?.label ?? "")} />
+				))}
+			</SettingsSection>
+		) : null}
+
 		{/* The form wraps the whole section so its rows stay direct children of
 		    the grouped card and pick up the card's dividers. */}
-		<form className="flex w-full flex-col" onSubmit={(event) => void save(event)} ref={formRef}>
+		<form className="flex w-full flex-col" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); void save(); }} ref={formRef}>
 			<SettingsSection title={editing ? t("remote.editHost", { label: editing.label }) : t("remote.addHost")} grouped>
-				<p className="settings-content-row text-pretty text-control leading-4 text-settings-muted">{t("remote.setupHint")}</p>
-				<SettingsRow label={t("remote.name")}><Input aria-label={t("remote.name")} className="w-80 max-w-full" disabled={busy} maxLength={64} onChange={(event) => setLabel(event.target.value)} required value={label} /></SettingsRow>
-				<SettingsRow label={t("mobile.address")}><Input aria-label={t("mobile.address")} className="w-80 max-w-full" disabled={busy} inputMode="url" onChange={(event) => setUrl(event.target.value)} placeholder={t("remote.addressPlaceholder")} required value={url} /></SettingsRow>
-				<SettingsRow label={t("remote.connectionPassword")}><Input aria-label={t("remote.connectionPassword")} autoComplete="off" className="w-80 max-w-full" disabled={busy} onChange={(event) => setPassword(event.target.value)} placeholder={editing?.hostId ? t("remote.keepPassword") : undefined} required={!editing?.hostId} type="password" value={password} /></SettingsRow>
+				<p className="settings-content-row text-pretty text-control leading-4 text-settings-muted">{t(pasting ? "remote.setupHintLink" : "remote.setupHint")}{signedIn && !editing ? ` ${t("remote.addJoinsAccount")}` : ""}</p>
+				{pasting ? (
+					<SettingsRow label={t("remote.pairingLink")}><Input aria-label={t("remote.pairingLink")} autoComplete="off" className="w-80 max-w-full" disabled={busy} onChange={(event) => setLink(event.target.value)} required value={link} /></SettingsRow>
+				) : (
+					<>
+						<SettingsRow label={t("remote.name")}><Input aria-label={t("remote.name")} className="w-80 max-w-full" disabled={busy} maxLength={64} onChange={(event) => setLabel(event.target.value)} required value={label} /></SettingsRow>
+						<SettingsRow label={t("mobile.address")}><Input aria-label={t("mobile.address")} className="w-80 max-w-full" disabled={busy} inputMode="url" onChange={(event) => setUrl(event.target.value)} placeholder={t("remote.addressPlaceholder")} required value={url} /></SettingsRow>
+						<SettingsRow label={t("remote.connectionPassword")}><Input aria-label={t("remote.connectionPassword")} autoComplete="off" className="w-80 max-w-full" disabled={busy} onChange={(event) => setPassword(event.target.value)} placeholder={editing?.hostId ? t("remote.keepPassword") : undefined} required={!editing?.hostId} type="password" value={password} /></SettingsRow>
+					</>
+				)}
 				<div className="settings-content-row flex items-center justify-end gap-2">
 					{formError ? <p className="mr-auto min-w-0 text-xs text-error" role="alert">{formError}</p> : null}
+					{editing ? null : <Button disabled={busy} onClick={() => { setByAddress(!byAddress); setFormError(""); }} size="sm" type="button" variant="quiet">{t(byAddress ? "remote.usePairingLink" : "remote.useAddressAndCode")}</Button>}
 					{editing ? <Button disabled={busy} onClick={resetForm} size="sm" type="button" variant="quiet">{t("confirm.cancel")}</Button> : null}
-					<Button loading={busy} loadingLabel={t("remote.saving")} disabled={!label.trim() || !url.trim() || (!editing?.hostId && !password)} size="sm" type="submit" variant="quiet">{editing ? t("remote.saveHost") : t("remote.addHost")}</Button>
+					<Button loading={busy} loadingLabel={t("remote.saving")} disabled={incomplete} size="sm" type="submit" variant="quiet">{editing ? t("remote.saveHost") : t("remote.addHost")}</Button>
 				</div>
 			</SettingsSection>
 		</form>
@@ -267,6 +380,24 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 			onOpenChange={(open) => { if (!open) setConfirmingUpdate(null); }}
 			open={confirmingUpdate !== null}
 			title={t("remote.updateAppTitle", { label: confirmingUpdate?.label, version: confirmingUpdate?.version })}
+		/>
+		<ConfirmDialog
+			confirmLabel={t("remote.replace")}
+			description={
+				<>
+					<span className="block break-all">{t("remote.replaceSaved", { url: replacing?.url })}</span>
+					<span className="block break-all">{t("remote.replaceNew", { url: replacing?.nextUrl })}</span>
+					<span className="mt-2 block">{t("remote.replaceHint", { label: replacing?.label })}{replacing?.lent ? ` ${t("remote.replaceStopsLend")}` : ""}</span>
+				</>
+			}
+			initialFocus="cancel"
+			onConfirm={() => {
+				setReplacing(null);
+				void save(replacing?.url);
+			}}
+			onOpenChange={(open) => { if (!open) setReplacing(null); }}
+			open={replacing !== null}
+			title={t("remote.replaceTitle", { label: replacing?.label })}
 		/>
 		<ConfirmDialog
 			busy={removeBusy}

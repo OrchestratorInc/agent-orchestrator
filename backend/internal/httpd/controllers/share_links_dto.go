@@ -14,8 +14,10 @@ type ShareLinkRecord struct {
 
 // ShareLinksResponse is every record, by key, and the write generation to pass to sync.
 type ShareLinksResponse struct {
-	Records    map[string]ShareLinkRecord `json:"records" description:"Keyed by the JSON array [control plane URL, session, path] or [control plane URL, session, \"\", artifact ID]."`
-	Generation uint64                     `json:"generation"`
+	Records map[string]ShareLinkRecord `json:"records" description:"Keyed by the JSON array [control plane URL, session, path] or [control plane URL, session, \"\", artifact ID]."`
+	// MissingFiles is set when one session's records are listed.
+	MissingFiles []string `json:"missingFiles,omitempty" description:"When listing one session, the keys whose file is confirmed gone from its artifact folder."`
+	Generation   uint64   `json:"generation"`
 }
 
 // SetShareLinkRequest records one file's link.

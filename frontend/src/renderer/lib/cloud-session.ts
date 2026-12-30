@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { aoBridge } from "./bridge";
 import { noteCloudSession } from "./cloud-telemetry";
+import { forgetSidebarSnapshots, keepOnlySidebarSnapshot, resumeSidebarSnapshots } from "./sidebar-snapshot";
 import type { CloudAccount } from "../../shared/cloud-account";
 
 export type { CloudAccount };
@@ -137,6 +138,8 @@ function subscribe(listener: () => void): () => void {
       // A change that brings a new signed-in user is a completed sign-in;
       // token refreshes re-send the same user and are not counted.
       noteCloudSession(s, false);
+      // Main signed the account out by itself, such as after a revoked sign-in.
+      if (!s && snapshot.session) keepOnlySidebarSnapshot(undefined);
       publishChange(s);
     });
   }
@@ -153,16 +156,24 @@ const getSnapshot = () => snapshot;
 /** Aborts once `accountId` is no longer the signed-in account, also after the caller unmounts. */
 export function watchSignedInAccount(accountId: string): { signal: AbortSignal; stop: () => void } {
   const controller = new AbortController();
-  const stop = subscribe(() => {
+  const check = () => {
     if (snapshot.session?.user.id !== accountId) controller.abort();
-  });
+  };
+  const stop = subscribe(check);
+  check();
   return { signal: controller.signal, stop };
 }
 
 async function signOut(): Promise<void> {
   const startedAt = changes;
-  await aoBridge.cloud.signOut();
-  if (startedAt === changes) publishChange(null);
+  // A close right after main signed out would otherwise leave the account's sidebar on disk.
+  forgetSidebarSnapshots();
+  try {
+    await aoBridge.cloud.signOut();
+    if (startedAt === changes) publishChange(null);
+  } finally {
+    resumeSidebarSnapshots();
+  }
 }
 
 export function useCloudSession(): UseCloudSessionResult {

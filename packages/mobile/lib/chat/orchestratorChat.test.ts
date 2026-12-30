@@ -128,6 +128,45 @@ describe("orchestratorV2Items", () => {
 		const items = [ask, marked, review, passed, bare, streaming, ask2, merged];
 		expect(ids(orchestratorV2Items(items, [turn("t1"), turn("t2"), turn("t3", { state: "running" }), turn("t4")]))).toEqual(ids([ask, ask2, merged]));
 	});
+	it("hides a reply or tell of only an ellipsis, except where the user wrote the turn", () => {
+		const wake = message("user", "daemon", "Why you woke", "t1");
+		const told = tell("t1", "…");
+		const feedback = message("user", "automation", "CI passed on o/r#7", "t2", { senderLabel: "GitHub" });
+		const dots = message("assistant", "provider", "...", "t2");
+		const ask = message("user", "human", "Reply with only an ellipsis.", "t3");
+		const answer = message("assistant", "provider", "…", "t3");
+		const shown = ids(orchestratorV2Items([wake, told, feedback, dots, ask, answer], [turn("t1"), turn("t2"), turn("t3")]));
+		expect(shown).not.toContain(told.id);
+		expect(shown).not.toContain(dots.id);
+		expect(shown.slice(-2)).toEqual(ids([ask, answer]));
+		const steered = message("user", "daemon", "Why you woke", "t4");
+		const before = message("assistant", "provider", "Two PRs are up.", "t4");
+		const asked = activity("system", { event: "steer", text: "How is it going?" }, "t4");
+		expect(ids(orchestratorV2Items([steered, before, asked, message("assistant", "provider", "…", "t4")], [turn("t4")]))).toEqual(ids([before, asked]));
+	});
+	it("leaves out an ellipsis written before the reply", () => {
+		const ask = message("user", "human", "Which database?", "t1");
+		const dots = message("assistant", "provider", "…", "t1");
+		const reply = message("assistant", "provider", "...\n\nUse Postgres.", "t1");
+		const shown = orchestratorV2Items([ask, dots, reply], [turn("t1")]);
+		expect(ids(shown)).toEqual(ids([ask, reply]));
+		expect(shown.at(-1)).toMatchObject({ text: "Use Postgres." });
+		for (const streaming of [true, false]) expect(ids(orchestratorV2Items([ask, { ...dots, streaming }], [turn("t1", { state: "running" })]))).toEqual(ids([ask]));
+		const told = (text: string, detail: string) => activity("system", { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text, detail } }, "t2");
+		const wake = message("user", "daemon", "Why you woke", "t2");
+		const recorded = told("…", "Nightly is green.");
+		expect(ids(orchestratorV2Items([wake, recorded, told("…", "[silent] Nothing new.")], [turn("t2")]))).toEqual(ids([recorded]));
+		expect(orchestratorMessageOf(recorded)).toEqual({ kind: "tell", text: "Nightly is green.", items: [] });
+		const digest = (...items: string[]) => activity("system", { event: "orchestrator_message", orchestratorMessage: { kind: "digest", text: "While you were away", items } }, "t2");
+		const lines = digest("…", "Audit is clean.");
+		expect(ids(orchestratorV2Items([wake, digest("…", "..."), lines], [turn("t2")]))).toEqual(ids([lines]));
+		expect(orchestratorMessageOf(lines)?.items).toEqual(["Audit is clean."]);
+		const steered = message("user", "daemon", "Why you woke", "t5");
+		const before = message("assistant", "provider", "Two PRs are up.", "t5");
+		const asked = activity("system", { event: "steer", text: "How is it going?" }, "t5");
+		const empty = activity("system", { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "…" } }, "t5");
+		expect(ids(orchestratorV2Items([steered, before, asked, empty], [turn("t5")]))).toEqual(ids([before, asked]));
+	});
 	it("hides a running wake entirely until it tells", () => {
 		const wake = message("user", "daemon", "Why you woke", "t1");
 		const work = activity("command", { command: "ao status" }, "t1");
@@ -146,6 +185,9 @@ describe("orchestratorV2Items", () => {
 		const reply = message("assistant", "provider", "Noted.", "t1");
 		const told = tell("t1", "Done.");
 		expect(ids(orchestratorV2Items([work, reply, told], [turn("t1", { hasEventPrompt: true })]))).toEqual(ids([told]));
+		const dots = message("assistant", "provider", "…", "t1");
+		expect(ids(orchestratorV2Items([work, dots], [turn("t1", { hasEventPrompt: true })]))).toEqual([]);
+		expect(ids(orchestratorV2Items([work, dots], [turn("t1", { hasEventPrompt: true, userPrompted: true })]))).toEqual(ids([work, dots]));
 		const report = message("user", "automation", "Reports since your previous turn", "t2");
 		const answer = message("assistant", "provider", "On it.", "t2");
 		expect(ids(orchestratorV2Items([report, answer], [turn("t2", { hasEventPrompt: true, hasHumanPrompt: true })]))).toEqual(ids([answer]));

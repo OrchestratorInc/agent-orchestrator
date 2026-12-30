@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -301,13 +302,19 @@ func TestKillDoesNotWaitForProviderSend(t *testing.T) {
 		sent <- err
 	}()
 	<-started
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	err := h.svc.Stop(ctx, testSession)
-	close(release)
-	<-sent
-	if err != nil {
-		t.Fatalf("Kill waited for the provider call: %v", err)
+	stopped := make(chan error, 1)
+	go func() { stopped <- h.svc.Stop(context.Background(), testSession) }()
+	select {
+	case err := <-stopped:
+		close(release)
+		<-sent
+		if err != nil {
+			t.Fatalf("Kill during a provider call: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		close(release)
+		<-sent
+		t.Fatal("Kill waited for the provider call")
 	}
 }
 
@@ -2529,6 +2536,250 @@ func TestStaleEndpointRefreshPreservesQueueHoldAfterFailure(t *testing.T) {
 		}
 		if got := staleConv.sentTexts(); len(got) != 1 || got[0] != "queued follow-up" {
 			t.Fatalf("staleConv sentTexts after timed-out refresh = %v, want [queued follow-up]", got)
+		}
+	})
+}
+
+type blockingMergeSendConv struct {
+	*hibernationConversation
+	sendEntered chan struct{}
+	sendRelease chan struct{}
+	sendOnce    sync.Once
+}
+
+func (c *blockingMergeSendConv) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	if c.sendEntered != nil {
+		c.sendOnce.Do(func() { close(c.sendEntered) })
+	}
+	if c.sendRelease != nil {
+		select {
+		case <-c.sendRelease:
+		case <-ctx.Done():
+			return ports.ChatTurnRef{}, ctx.Err()
+		}
+	}
+	return c.hibernationConversation.SendTurn(ctx, msg)
+}
+
+func TestBeginMergeArchiveFencesAndRefusesInFlightSends(t *testing.T) {
+	t.Run("refuses_while_send_in_flight_before_turn_started", func(t *testing.T) {
+		base := &hibernationConversation{fakeConversation: newFakeConversation()}
+		conv := &blockingMergeSendConv{
+			hibernationConversation: base,
+			sendEntered:             make(chan struct{}),
+			sendRelease:             make(chan struct{}),
+		}
+		st := openStore(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		h := &harness{st: st, conv: conv.fakeConversation, activity: &recordingActivity{}, clock: time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC)}
+		var nextID atomic.Int32
+		svc := chatsvc.New(chatsvc.Options{
+			Store: st, Reader: fullSnapshotReader(st), Sessions: st,
+			Drivers:  fakeRegistry{driver: fakeDriver{conv: conv}},
+			Activity: h.activity, Log: slog.New(slog.DiscardHandler), Now: h.now,
+			NewID: func() string { return fmt.Sprintf("merge-fence-%d", nextID.Add(1)) },
+		})
+		var releaseOnce sync.Once
+		releaseSend := func() { releaseOnce.Do(func() { close(conv.sendRelease) }) }
+		t.Cleanup(func() {
+			releaseSend()
+			svc.StopAll(context.Background())
+		})
+		if _, err := svc.Start(ctx, chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex, WorkspacePath: t.TempDir()}); err != nil {
+			t.Fatal(err)
+		}
+
+		sendDone := make(chan error, 1)
+		go func() {
+			_, err := svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "keep working", ClientMessageID: "c-inflight", Origin: domain.MessageOriginHuman})
+			sendDone <- err
+		}()
+		select {
+		case <-conv.sendEntered:
+		case <-ctx.Done():
+			t.Fatal("send never entered provider")
+		}
+		if settled, err := svc.ChatSettled(ctx, testSession); err != nil || settled {
+			t.Fatalf("ChatSettled during in-flight send = %v, %v; want false, nil", settled, err)
+		}
+		release, ok, err := svc.BeginMergeArchive(ctx, testSession, nil)
+		release()
+		if err != nil || ok {
+			t.Fatalf("BeginMergeArchive during in-flight send = %v, %v; want false, nil", ok, err)
+		}
+		releaseSend()
+		if err := <-sendDone; err != nil {
+			t.Fatalf("in-flight Send failed: %v", err)
+		}
+	})
+
+	t.Run("waits_then_returns_err_no_controller_after_stop", func(t *testing.T) {
+		h, _ := settledHibernationHarness(t, domain.TurnStateCompleted)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		release, ok, err := h.svc.BeginMergeArchive(ctx, testSession, nil)
+		if err != nil || !ok {
+			t.Fatalf("BeginMergeArchive = %v, %v; want true, nil", ok, err)
+		}
+		sendErr := make(chan error, 1)
+		go func() {
+			_, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "too late", ClientMessageID: "c-late", Origin: domain.MessageOriginHuman})
+			sendErr <- err
+		}()
+		select {
+		case err := <-sendErr:
+			t.Fatalf("Send finished while merge fence was held: %v", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+		if err := h.svc.StopChat(ctx, testSession); err != nil {
+			t.Fatalf("StopChat: %v", err)
+		}
+		release()
+		if err := <-sendErr; !errors.Is(err, chatsvc.ErrNoController) {
+			t.Fatalf("Send after stop = %v, want ErrNoController", err)
+		}
+		if _, found, err := h.st.ConversationMessageByClientID(ctx, h.ctrl.ConversationID(), "c-late"); err != nil || found {
+			t.Fatalf("refused message recorded: found=%v err=%v", found, err)
+		}
+	})
+
+	t.Run("waits_then_succeeds_after_abort", func(t *testing.T) {
+		h, _ := settledHibernationHarness(t, domain.TurnStateCompleted)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		release, ok, err := h.svc.BeginMergeArchive(ctx, testSession, nil)
+		if err != nil || !ok {
+			t.Fatalf("BeginMergeArchive = %v, %v; want true, nil", ok, err)
+		}
+		sendDone := make(chan error, 1)
+		go func() {
+			_, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "carry on", ClientMessageID: "c-abort", Origin: domain.MessageOriginHuman})
+			sendDone <- err
+		}()
+		select {
+		case err := <-sendDone:
+			t.Fatalf("Send finished while merge fence was held: %v", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+		release()
+		if err := <-sendDone; err != nil {
+			t.Fatalf("Send after aborted fence failed: %v", err)
+		}
+		if _, found, err := h.st.ConversationMessageByClientID(ctx, h.ctrl.ConversationID(), "c-abort"); err != nil || !found {
+			t.Fatalf("message after aborted fence missing: found=%v err=%v", found, err)
+		}
+	})
+
+	t.Run("hibernated_session_holds_send_until_release", func(t *testing.T) {
+		h, _ := settledHibernationHarness(t, domain.TurnStateCompleted)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := h.svc.StopChat(ctx, testSession); err != nil {
+			t.Fatalf("StopChat: %v", err)
+		}
+		rec, _, err := h.st.GetSession(ctx, testSession)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := h.now()
+		if ok, err := h.st.SetSessionHibernated(ctx, testSession, rec.Revision, &at); err != nil || !ok {
+			t.Fatalf("SetSessionHibernated = %v, %v", ok, err)
+		}
+		release, ok, err := h.svc.BeginMergeArchive(ctx, testSession, nil)
+		if err != nil || !ok {
+			t.Fatalf("BeginMergeArchive hibernated = %v, %v; want true, nil", ok, err)
+		}
+		sendErr := make(chan error, 1)
+		go func() {
+			_, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "wake me", ClientMessageID: "c-hib", Origin: domain.MessageOriginHuman})
+			sendErr <- err
+		}()
+		select {
+		case err := <-sendErr:
+			t.Fatalf("hibernated Send bypassed merge fence: %v", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+		rec, _, err = h.st.GetSession(ctx, testSession)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.IsTerminated = true
+		if err := h.st.UpdateSession(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+		release()
+		if err := <-sendErr; !errors.Is(err, chatsvc.ErrNoController) {
+			t.Fatalf("hibernated Send after terminate = %v, want ErrNoController", err)
+		}
+		if _, found, err := h.st.ConversationMessageByClientID(ctx, h.ctrl.ConversationID(), "c-hib"); err != nil || found {
+			t.Fatalf("hibernated refused message recorded: found=%v err=%v", found, err)
+		}
+	})
+
+	t.Run("excerpt_retry_waits_for_stop_then_returns_err_no_controller", func(t *testing.T) {
+		h, _ := settledHibernationHarness(t, domain.TurnStateCompleted)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		seed, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: "seed", ClientMessageID: "c-excerpt-seed", Origin: domain.MessageOriginHuman,
+		})
+		if err != nil {
+			t.Fatalf("send seed: %v", err)
+		}
+		h.conv.emit(
+			ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: seed.ProviderTurnID},
+			ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: seed.ProviderTurnID,
+				ProviderItemID: "excerpt-source", Text: "Keep this exact sentence."},
+			ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: seed.ProviderTurnID,
+				TurnState: domain.TurnStateCompleted},
+		)
+		snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Turns) == 2 && s.Turns[1].State == domain.TurnStateCompleted
+		})
+		source := snapshot.Messages[len(snapshot.Messages)-1]
+		retryMsg := ports.ChatUserMessage{
+			Text: "Use it", ClientMessageID: "c-excerpt-retry", Origin: domain.MessageOriginHuman,
+			Excerpts: []ports.ChatExcerptReference{{
+				ConversationID: h.ctrl.ConversationID(), MessageID: source.ID,
+				Revision: source.Revision, Text: "exact sentence",
+			}},
+		}
+		retryTurn, err := h.svc.Send(ctx, testSession, retryMsg)
+		if err != nil {
+			t.Fatalf("initial excerpt send: %v", err)
+		}
+		h.conv.emit(
+			ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: retryTurn.ProviderTurnID},
+			ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: retryTurn.ProviderTurnID,
+				TurnState: domain.TurnStateCompleted},
+		)
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Turns) == 3 && s.Turns[2].State == domain.TurnStateCompleted
+		})
+		if err := h.svc.DrainQueued(ctx, testSession); err != nil {
+			t.Fatalf("wait for turn release: %v", err)
+		}
+		release, ok, err := h.svc.BeginMergeArchive(ctx, testSession, nil)
+		if err != nil || !ok {
+			t.Fatalf("BeginMergeArchive = %v, %v; want true, nil", ok, err)
+		}
+		retryErr := make(chan error, 1)
+		go func() {
+			_, err := h.svc.Send(ctx, testSession, retryMsg)
+			retryErr <- err
+		}()
+		select {
+		case err := <-retryErr:
+			t.Fatalf("excerpt retry bypassed merge fence: %v", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+		if err := h.svc.StopChat(ctx, testSession); err != nil {
+			t.Fatalf("StopChat: %v", err)
+		}
+		release()
+		if err := <-retryErr; !errors.Is(err, chatsvc.ErrNoController) {
+			t.Fatalf("excerpt retry after stop = %v, want ErrNoController", err)
 		}
 	})
 }

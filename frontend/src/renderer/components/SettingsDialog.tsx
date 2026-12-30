@@ -1,7 +1,7 @@
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { settingsSurface, type UiSurface } from "../lib/ui-surfaces";
 import type { AppIcon } from "./icons";
-import { Bot, Box, FolderGit2, GitPullRequest, KeyRound, Loader2, Lock, MonitorCog, ScrollText, Share2, TriangleAlert, Wrench } from "@/components/app-icons";
+import { Bot, Box, Check, FolderGit2, GitPullRequest, KeyRound, Loader2, Lock, MonitorCog, ScrollText, Share2, TriangleAlert, Wrench } from "@/components/app-icons";
 import { createPortal, flushSync } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { aoBridge } from "../lib/bridge";
@@ -248,6 +248,7 @@ function useSettingsLayer(
 		}
 	}, [pendingProjectSection, projectSaveState]);
 	const closeWhenSavedRef = useRef<(() => void) | null>(null);
+	const submitAfterRequestRef = useRef(false);
 	const globalSettingsWasOpen = useRef(false);
 
 	const activeLabel = !settingsModal ? "" : isProjectSettings
@@ -265,6 +266,7 @@ function useSettingsLayer(
 			if (closeWhenSavedRef.current) return;
 			if (projectSaveState.requestPending) {
 				closeWhenSavedRef.current = finish;
+				submitAfterRequestRef.current = true;
 				return;
 			}
 			// A draft that cannot be saved is dropped; waiting for a save would hang the close.
@@ -293,9 +295,17 @@ function useSettingsLayer(
 		if (!finish) return;
 		if (projectSaveState.phase === "failed" || projectSaveState.replacementError) {
 			closeWhenSavedRef.current = null;
+			submitAfterRequestRef.current = false;
 			return;
 		}
 		if (projectSaveState.requestPending) return;
+		if (submitAfterRequestRef.current) {
+			submitAfterRequestRef.current = false;
+			if (projectSaveState.dirty && !projectSaveState.unsaveable) {
+				(document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
+				return;
+			}
+		}
 		if (projectSaveState.unsaveable || (!projectSaveState.dirty &&
 			(projectSaveState.phase === "saved" || projectSaveState.phase === "idle"))) {
 			closeWhenSavedRef.current = null;
@@ -421,6 +431,7 @@ function useSettingsLayer(
 		(projectSaveState.phase === "failed" ||
 			(projectSaveState.phase === "pending" && !projectSaveState.unsaveable) ||
 			projectSaveState.phase === "saving" ||
+			projectSaveState.phase === "saved" ||
 			Boolean(remoteHostId && projectSaveState.replacementError));
 
 	return {
@@ -800,7 +811,9 @@ export function SettingsSaveStatus({ layer: layerProp }: { layer?: SettingsLayer
 				</div>
 			) : (
 				<p className="flex items-center gap-2 text-settings-muted">
-					<><Loader2 className="size-icon-md shrink-0 animate-spin" aria-hidden="true" />{t("settings.project.saving")}</>
+					{projectSaveState.phase === "saved"
+						? <><Check className="size-icon-md shrink-0" aria-hidden="true" />{t("settings.project.saved")}</>
+						: <><Loader2 className="size-icon-md shrink-0 animate-spin" aria-hidden="true" />{t("settings.project.saving")}</>}
 				</p>
 			)}
 		</div>
@@ -817,7 +830,7 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 	// The body renders into a detached host so it stays mounted (and keeps its draft)
 	// while recovery settings cover the dialog, then is re-attached when it returns.
 	const [bodyHost] = useState(() => document.createElement("div"));
-	useEffect(() => { bodyHost.className = "flex min-h-0 flex-1 flex-col"; }, [bodyHost]);
+	useEffect(() => { bodyHost.className = "flex shrink-0 grow flex-col"; }, [bodyHost]);
 	// That portal puts the body outside the Dialog's React tree, so Radix cannot
 	// tell that a popover, menu, or picker a page opens (portalled to <body>)
 	// belongs to the dialog: a press in one reads as outside and would dismiss
@@ -915,7 +928,7 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 							data-project-settings=""
 							data-settings-section={layer.activeSection}
 						>
-							<div className="flex min-h-0 flex-1 flex-col" ref={(node) => { if (node && bodyHost.parentElement !== node) node.appendChild(bodyHost); }} />
+							<div className="flex shrink-0 grow flex-col" ref={(node) => { if (node && bodyHost.parentElement !== node) node.appendChild(bodyHost); }} />
 						</div>
 					</div>
 				</div>

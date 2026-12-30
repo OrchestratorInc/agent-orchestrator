@@ -1,3 +1,4 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { Stack, useFocusEffect, type Href } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
 import { useOpenPage } from "../../lib/pageNavigation";
@@ -662,14 +663,14 @@ function NotificationsContent() {
 				ListFooterComponent={
 					loadingMore ? (
 						<View style={styles.footer}>
-							<ActivityIndicator color={t.accent} />
+							<ActivityIndicator accessibilityLabel="Loading more notifications" color={t.accent} />
 						</View>
 					) : undefined
 				}
 				ListEmptyComponent={
 					loading ? (
 						<View style={styles.center}>
-							<ActivityIndicator color={t.accent} />
+							<LoadingState label="Loading notifications" />
 						</View>
 					) : hostStates.length > 0 && unavailableFeeds.length === hostStates.length && !cloud ? (
 						<EmptyState

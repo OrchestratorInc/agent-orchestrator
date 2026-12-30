@@ -46,7 +46,7 @@ export function useOrchestratorAgentChoices({ cloud, hostId }: { cloud: boolean;
 	const choices = useMemo((): ComposerAgentChoice[] => {
 		const reasons = { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup") };
 		if (cloud) {
-			const agents = cloudAgentInfos(connections.data).filter((agent) => !cloudChat.length || cloudChat.includes(agent.id));
+			const agents = cloudAgentInfos(connections.data, undefined, cloudChat).filter((agent) => !cloudChat.length || cloudChat.includes(agent.id));
 			const ready = composerAgentChoices({ agents, cloud: true, chatAgents: [], fallbackAgents: [], reasons });
 			const toConnect = agents.filter((agent) => !ready.some((choice) => choice.id === agent.id)).map((agent) => ({ id: agent.id, label: agent.label, unavailable: t("agentSwitch.notConnected") }));
 			return [...ready, ...toConnect];
