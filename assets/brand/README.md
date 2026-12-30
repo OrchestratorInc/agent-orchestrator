@@ -64,10 +64,11 @@ Ruto is the logo. The files are in this folder:
 - **Name:** "Orchestrator" in Geist SemiBold, tracking -0.02em: Ink on light,
   white on dark. The lockups carry it as outlines, so they need no font.
 - **App icon:** the same flat Ruto with the white baton, 78% of the width of a
-  Graphite tile shaded top to bottom from `#2b2a29` to `#161514`. Here, and
-  only here, he has depth: the system's glass gives him a lit edge and a soft
-  shadow. In the light appearance the tile is near white (Paper to `#f0efed`)
-  and the baton is Ink.
+  near-black tile shaded from `#1a1919` at the top to `#030303` at the bottom.
+  The tile is darker than Graphite on purpose, and is the icon's own colour.
+  Here, and only here, Ruto has depth: the system's glass gives him a lit edge
+  and a soft shadow. In the light appearance the tile is near white (Paper to
+  `#f0efed`) and the baton is Ink.
 - **Clear space:** two eye-widths on every side (an eye is 48 units wide on the
   1024 grid). The lockup files include it.
 - **Smallest size:** 16 px wide.
@@ -81,7 +82,7 @@ Ruto is the logo. The files are in this folder:
 | Ink | `#121111` | Eyes; baton and name on light |
 | White | `#f6f5f4` | Baton and name on dark |
 | Paper | `#fbfaf9` | Light background |
-| Graphite | `#1c1b1a` | Dark background, app icon |
+| Graphite | `#1c1b1a` | Dark background |
 
 ## Outputs
 
