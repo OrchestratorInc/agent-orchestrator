@@ -13,7 +13,7 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
   var PROPS = ["color", "background-color", "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align", "text-decoration-line", "border-radius", "translate", "width", "height", "border-color", "border-width", "border-style", "opacity", "object-fit"];
   var HOVER = "data-ao-deck-hover";
   var ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-  var state = null, style = null, canvas = "", observer = null, picked = null, hovered = null, scale = 1, press = null, sizing = null, wanted = null, queued = false, previewed = null, nudged = null;
+  var state = null, style = null, canvas = "", observer = null, picked = null, hovered = null, scale = 1, press = null, sizing = null, wanted = null, queued = false, previewed = null, nudged = null, drawn = false;
 
   function slides() {
     return document.body ? Array.prototype.filter.call(document.body.children, function (el) { return el.matches("section[data-slide]"); }) : [];
@@ -212,6 +212,12 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
     observer.observe(document.body, { childList: true });
     notify("ao/deckReady", {});
   }
+  // Two frames after everything has loaded, the slides are painted. The query tells one load of the page from the next.
+  function reportDrawn() {
+    window.requestAnimationFrame(function () {
+      window.requestAnimationFrame(function () { notify("ao/deckDrawn", { search: location.search }); });
+    });
+  }
   function step(key) {
     return key === "ArrowRight" || key === "ArrowDown" || key === "PageDown" ? "next" :
       key === "ArrowLeft" || key === "ArrowUp" || key === "PageUp" ? "previous" : "";
@@ -384,6 +390,11 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
       }
       // What measures itself, such as a chart or a comment's pin, had no size on a hidden slide.
       if (turned) window.dispatchEvent(new Event("resize"));
+      if (!drawn && (state.mode === "rail" || state.index >= 0)) {
+        drawn = true;
+        if (document.readyState === "complete") reportDrawn();
+        else window.addEventListener("load", reportDrawn, { once: true });
+      }
     },
   };
 }

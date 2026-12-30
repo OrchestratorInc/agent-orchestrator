@@ -68,6 +68,7 @@ const TOOLBAR_GAP = 8;
 // Below this the rail hides at the edge, opened on hover over the slide; above it, it stays beside the slide.
 const DOCK_MIN_WIDTH = 760;
 const RAIL_CLOSE_DELAY_MS = 60;
+const STAGE_SWAP_TIMEOUT_MS = 3000;
 /** How far apart the grip's marks move as the rail opens, against their spacing in the grip. */
 const RAIL_SPREAD = 2.5;
 /** The rail's size against its own as it starts to open from the grip, and as it finishes closing into it. */
@@ -254,7 +255,7 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 					fonts={fonts}
 				>
 					<ArtifactPageTextEditing edits={edits} enabled={!readOnly && !presenting} managed>
-						<ArtifactPageFrame owner={owner} revision={edits.shown} src={deckPage(page, { mode: "stage" })} title={name} />
+						<StageFrames name={name} owner={owner} page={page} revision={edits.shown} />
 					</ArtifactPageTextEditing>
 				</SlideStage>
 				<SlideRail
@@ -680,6 +681,43 @@ function SlideStage({ children, count, editable, fonts, index, inset, onHistory,
 					swatches={swatches}
 				/>
 			) : null}
+		</div>
+	);
+}
+
+/** The slide's page. A new revision loads under the one shown, which stays until the new one has drawn its slide. */
+function StageFrames({ name, owner, page, revision }: { name: string; owner?: ArtifactFrameOwner; page: string; revision: string }) {
+	const [revisions, setRevisions] = useState([revision]);
+	if (revisions.at(-1) !== revision) setRevisions([revisions[0]!, revision]);
+	const slotsRef = useRef<HTMLDivElement>(null);
+	const loading = revisions.length > 1;
+	useEffect(() => {
+		if (!loading) return;
+		const settle = () => {
+			const newest = slotsRef.current?.querySelector("iframe");
+			const focused = document.activeElement;
+			if (newest && focused !== newest && focused instanceof HTMLIFrameElement && slotsRef.current?.contains(focused)) newest.contentWindow?.focus();
+			setRevisions((shown) => shown.slice(-1));
+		};
+		const onMessage = (event: MessageEvent) => {
+			const newest = slotsRef.current?.querySelector("iframe");
+			if (newest && event.source === newest.contentWindow && (event.data as { method?: unknown } | null)?.method === "ao/deckDrawn") settle();
+		};
+		window.addEventListener("message", onMessage);
+		const timeout = window.setTimeout(settle, STAGE_SWAP_TIMEOUT_MS);
+		return () => {
+			window.removeEventListener("message", onMessage);
+			window.clearTimeout(timeout);
+		};
+	}, [loading, revisions]);
+	const src = deckPage(page, { mode: "stage" });
+	return (
+		<div className="absolute inset-0 isolate" ref={slotsRef}>
+			{[...revisions].reverse().map((each, i) => (
+				<div className={cn("absolute inset-0", i > 0 && "pointer-events-none z-10")} key={each}>
+					<ArtifactPageFrame owner={owner} revision={each} src={src} title={name} />
+				</div>
+			))}
 		</div>
 	);
 }
