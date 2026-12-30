@@ -22,7 +22,7 @@ import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAcc
 import { cloudMessageReference } from "./messageReference";
 import { legacySettingsKey, settingsKey } from "./turnSettings";
 import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
-import { ALREADY_DELIVERED, DELETE_UNCONFIRMED, nextQueuedSteerDeadline, QUEUED_STEER_STALE_MS, queuedDeleteOutcome, queuedDeleteRefusal, queuedSteerOutcome, queuedSteerRefusal, STEER_UNCONFIRMED } from "./queuedMessages";
+import { ALREADY_DELIVERED, DELETE_UNCONFIRMED, nextQueuedSteerDeadline, QUEUED_STEER_STALE_MS, queuedDeleteOutcome, queuedDeleteRefusal, queuedSteerOutcome, queuedSteerRefusal, sentTurnId, STEER_UNCONFIRMED } from "./queuedMessages";
 import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
 import { cloudTurnSettings, withSessionEffort } from "./turnEffort";
 import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEvent, CloudSession, CloudSessionChatSettings, CloudSessionLive } from "./types";
@@ -105,6 +105,8 @@ export type CloudSendOptions = {
 	afterSwitch?: boolean;
 	/** The other Cloud orchestrators the text names. */
 	mentions?: readonly BotMention[];
+	/** Goes into the running turn from the queue, as a Cloud steer carries no quote. One the agent does not take stays queued. */
+	joinsTurn?: boolean;
 	/** Carries on with the turn the person stopped, under the one key its Continue sends with. */
 	continuation?: { idempotencyKey: string };
 };
@@ -869,7 +871,7 @@ export function useCloudConversation(input: {
 		setSending(true);
 		try {
 			const { models, session: current, settings } = sendOptions.afterSwitch ? latest.current : await settingsToSend();
-			await client.sendMessage(orgId, sessionId, {
+			const sent = await client.sendMessage(orgId, sessionId, {
 				...(sendOptions.excerpt ? cloudMessageReference(body, sendOptions.excerpt) : { text: body }),
 				...(attachmentIds.length ? { attachmentIds: [...attachmentIds] } : {}),
 				// The model and effort the composer shows, so a woken worker does not run its own.
@@ -881,6 +883,8 @@ export function useCloudConversation(input: {
 				...(sendOptions.continuation ? { continuation: true } : {}),
 				...(sendOptions.mentions?.length ? { mentions: sendOptions.mentions.map(({ projectId }) => ({ kind: "orchestrator" as const, projectId })) } : {}),
 			}, ...(sendOptions.continuation ? [sendOptions.continuation.idempotencyKey] : []));
+			const queued = sendOptions.joinsTurn ? sentTurnId(sent.event) : undefined;
+			if (queued) await client.steerQueuedMessage(orgId, sessionId, queued, sendOptions.composerEpoch).catch(() => {});
 			await loadEvents();
 		} catch (cause) {
 			// A message to a paused session wakes it, so it meets the same plan

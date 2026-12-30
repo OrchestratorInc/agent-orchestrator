@@ -105,6 +105,14 @@ export function machineNameSheetRoute(opts: {
 	};
 }
 
+/** The name and look offered before a project first opens as an orchestrator; `onDone` hears once the sheet has gone, and whether it saved. */
+export function orchestratorSetupSheetRoute(opts: { projectId: string; hostId: string; name: string; color: string; onDone: (saved: boolean) => void }) {
+	return {
+		pathname: "/sheets/orchestrator-setup" as const,
+		params: { resultKey: parkSheetResult(opts.onDone), projectId: opts.projectId, hostId: opts.hostId, name: opts.name, color: opts.color },
+	};
+}
+
 /** The Files screen's branch picker for one session. */
 export function filesBranchSheetRoute(opts: { sessionId: string; hostId?: string; selected: FilesBranch; onSelect: (branch: FilesBranch) => void }) {
 	return {

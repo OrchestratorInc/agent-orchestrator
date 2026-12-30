@@ -103,6 +103,8 @@ import { createNativeFollow, watchedRef } from "./nativeFollow";
 import { ChatScroll } from "../../modules/chat-scroll";
 import { ReaderOpens, useDisclosure } from "./disclosure";
 import { OrchestratorQuestionCard, OrchestratorQuestionContext, OrchestratorQuestionRecord } from "./OrchestratorQuestionCard";
+import { reviewOffer } from "./reviewQuestion";
+import { ReviewQuestionCard } from "./ReviewQuestionCard";
 import { askedAndAnswered, givenAnswers, questionEnding, questionInChat } from "./orchestratorQuestion";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
 import { ReplyPacingContext, usePacedReply, type ReplyPacing } from "./usePacedReply";
@@ -279,6 +281,7 @@ function Timeline({
 	onEditingChange,
 	jumpToSequence,
 	onJumpHandled,
+	openAtQuestion,
 	answeredBelow,
 	startup,
 	nextTurnId,
@@ -318,6 +321,8 @@ function Timeline({
 	onEditingChange?(editing: boolean): void;
 	jumpToSequence?: number;
 	onJumpHandled?(): void;
+	/** An open question to show first, wherever it is in the conversation. */
+	openAtQuestion?: string;
 	/**
 	 * The request the composer is currently answering. Its card here collapses to
 	 * a record of what was asked, so the same decision never has two live sets of
@@ -1163,7 +1168,7 @@ function Timeline({
 	}, [bottomInset, fieldReveals, setFollowsTail, topInset, underHeader]);
 
 	const finder = useContext(MessageActionsContext)?.finder;
-	const sought = useRef<{ source: MessageSource; pages: number; until?: number; jumpAt?: number; jumped?: boolean; restsAt?: number } | undefined>(undefined);
+	const sought = useRef<{ source: MessageSource; pages: number; quiet?: boolean; until?: number; jumpAt?: number; jumped?: boolean; restsAt?: number } | undefined>(undefined);
 	const seekTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	useEffect(() => () => clearTimeout(seekTimer.current), []);
 	const leavesEndUntil = useRef(0);
@@ -1215,7 +1220,7 @@ function Timeline({
 			if (loadingOlder) return;
 			if (!snapshot.hasMoreBefore || olderFailed || now.pages >= SEEK_PAGES) {
 				sought.current = undefined;
-				haptics.warning();
+				if (!now.quiet) haptics.warning();
 				// Once the last page's rows have settled, unless the person has scrolled since.
 				setTimeout(() => { if (!sought.current) resumeFollow(); }, LEAVE_END_MS);
 				return;
@@ -1290,6 +1295,15 @@ function Timeline({
 		};
 		return () => { finder.show = undefined; };
 	}, [finder]);
+
+	const shownQuestion = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		if (!opened || !openAtQuestion || shownQuestion.current === openAtQuestion) return;
+		shownQuestion.current = openAtQuestion;
+		if (!followsTail.current) return;
+		sought.current = { source: { messageId: openAtQuestion, revision: 0 }, pages: 0, quiet: true };
+		latestSeek.current();
+	}, [openAtQuestion, opened]);
 
 	const settingUp = Boolean(orchestrator.face && orchestrator.settingUp);
 	if (plan.kind === "empty" || settingUp) openedAt.current = undefined;
@@ -1809,6 +1823,14 @@ function AssistantReply({ message, conversationId, completed, above, below }: { 
 	return <ChatMarkdown text={text} streaming={message.streaming || revealing} continuousSelection selectionSource={selectionSource} />;
 }
 
+/** An open question's place, which the chat can scroll to. */
+function QuestionPlace({ id, style, children }: { id: string; style: StyleProp<ViewStyle>; children: ReactNode }) {
+	const finder = useContext(MessageActionsContext)?.finder;
+	const box = useRef<ViewInstance>(null);
+	useEffect(() => finder?.add({ source: { messageId: id, revision: 0 }, view: () => box.current, flash: () => {} }), [finder, id]);
+	return <View ref={box} collapsable={false} style={style}>{children}</View>;
+}
+
 const TimelineItem = memo(function TimelineItem({
 	item,
 	sessionId,
@@ -1929,7 +1951,9 @@ const TimelineItem = memo(function TimelineItem({
 		return <ApprovalCard activity={item} busy={approvalPending} onDecide={onDecide} handledBelow={item.sequence === answeredBelow} />;
 	}
 	if (item.activityKind === "user_input") {
-		if (question?.id === item.id) return <View style={[styles.assistantRow, joined]}><OrchestratorQuestionCard key={item.id} activity={item} harness={question.harness} onResolve={question.onResolve} /></View>;
+		const offer = question?.id === item.id ? reviewOffer(item) : undefined;
+		if (question && offer) return <QuestionPlace id={item.id} style={[styles.assistantRow, joined]}><ReviewQuestionCard key={item.id} activity={item} offer={offer} onResolve={question.onResolve} /></QuestionPlace>;
+		if (question?.id === item.id) return <QuestionPlace id={item.id} style={[styles.assistantRow, joined]}><OrchestratorQuestionCard key={item.id} activity={item} harness={question.harness} onResolve={question.onResolve} /></QuestionPlace>;
 		if (question && item.status === "pending") return null;
 		if (inOrchestratorTurn && item.status !== "pending") return <View style={[styles.assistantRow, joined]}><OrchestratorQuestionRecord activity={item} harness={harness} /></View>;
 		if (item.status !== "pending") return <AnsweredRequest activity={item} harness={harness} />;

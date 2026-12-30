@@ -26,7 +26,7 @@ import type { ConversationMenuAction, ConversationMenuGroup } from "../chat/conv
 import { ConversationTitle } from "../chat/ConversationTitle";
 import { FloatingComposerLayout } from "../chat/FloatingComposerLayout";
 import { MessageFileSourceContext } from "../chat/messageFiles";
-import { questionInChat } from "../chat/orchestratorQuestion";
+import { questionInChat, useOpeningQuestion } from "../chat/orchestratorQuestion";
 import { requestDockModel } from "../chat/requestDockModel";
 import { SessionStartupStatus } from "../chat/SessionStartup";
 import { sendWaitsInQueue, type ChatConfigOption, type ChatExcerpt, type ChatImage, type ChatResource, type InputResponse, type MessageFile, type TurnSettings } from "../chat/types";
@@ -74,6 +74,7 @@ import { composerUploadSources, sessionAttachmentLimit, MAX_CLOUD_ATTACHMENTS, u
 import { useCloud } from "./CloudProvider";
 import { rememberSessionOrg, useCloudSessionOrg } from "./sessionOrg";
 import { sharedAccessLabel } from "./shared";
+import { runningCloudTurnId } from "./conversation";
 import { CloudSignIn } from "./components";
 import { CloudTerminalView } from "./CloudTerminalView";
 import { CloudError, cloudErrorMessage } from "./errors";
@@ -578,6 +579,8 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 		? (file: MessageFile) => cloudAttachmentUri(client, orgId, sessionId, file)
 		: null, [client, orgId, sessionId]);
 	const { send: sendMessage, steer: steerTurn } = conversation;
+	const queuedActions = queuedMessageActions({ shared: isShared, orgId, activeOrg: org, organizations: cloud.me?.organizations, canWrite: !readOnly && !terminated });
+	const quotesJoinTurn = Boolean(orchestratorFace && queuedActions.steer && snapshot?.capabilities?.includes("steer") && runningCloudTurnId(snapshot));
 	const sendUntracked = useCallback(async (text: string, images?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]) => {
 		const sources = composerUploadSources(images, resources, cloudUploadDeps.readBytes);
 		if (sources.length && (!attachmentLimit || !orgId)) throw new AoError("CLOUD_ATTACHMENTS_UNAVAILABLE", "This organization's plan doesn't take attachments.");
@@ -595,10 +598,10 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 		// before the switched session is read, is the new agent's too.
 		const afterSwitch = Boolean(pendingSwitch) || Boolean(agentSwitchRunning) || Boolean(switchedTo);
 		if (pendingSwitch) await startAgentSwitch(pendingSwitch);
-		await sendMessage(text, attachmentIds, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}), ...(excerpts?.[0] ? { excerpt: excerpts[0] } : {}), ...(mentions.length ? { mentions } : {}) });
+		await sendMessage(text, attachmentIds, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}), ...(excerpts?.[0] ? { excerpt: excerpts[0] } : {}), ...(excerpts?.length && quotesJoinTurn && !afterSwitch && !attachmentIds.length ? { joinsTurn: true } : {}), ...(mentions.length ? { mentions } : {}) });
 		leaseRef.current.sent();
 		return `${Date.now()}`;
-	}, [agentSwitchRunning, attachmentLimit, bots, client, orgId, pendingSwitch, sendMessage, sessionId, startAgentSwitch, switchedTo]);
+	}, [agentSwitchRunning, attachmentLimit, bots, client, orgId, pendingSwitch, quotesJoinTurn, sendMessage, sessionId, startAgentSwitch, switchedTo]);
 	// Each message from the composer counts once, delivered or not (messagesSent.ts).
 	const send = useCallback(
 		(...args: Parameters<typeof sendUntracked>) => trackMessageSent("chat", () => sendUntracked(...args)),
@@ -650,7 +653,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	const messageActions = useMessageActions({ on: hasFace, items: snapshot?.items, storageKey: `cloud.${sessionId}`, newId: Crypto.randomUUID, onReact: canAnswer ? reactTo : undefined, onReply: canAnswer ? replyTo : undefined });
 	useSwipeToReply(canAnswer);
 	const showMessage = useCallback((source: MessageSource) => messageActions?.finder.show?.(source), [messageActions?.finder]);
-	const queuedActions = queuedMessageActions({ shared: isShared, orgId, activeOrg: org, organizations: cloud.me?.organizations, canWrite: !readOnly && !terminated });
+	const composerSnapshot = useMemo(() => shownSnapshot && queuedActions.steer ? { ...shownSnapshot, supportsSteerExcerpts: true } : shownSnapshot, [queuedActions.steer, shownSnapshot]);
 	// A picked agent takes the next message, so a Continue to the running one would be left waiting.
 	const again = useTurnsAgain(snapshot, queuedActions.retry || queuedActions.continue);
 	const turnsAgain = useMemo<TurnsAgain>(() => ({
@@ -751,6 +754,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 
 	// The blocking request takes the composer's place until it is answered.
 	const chatQuestion = questionInChat(snapshot ?? undefined, Boolean(orchestratorFace));
+	const openAtQuestion = useOpeningQuestion(sessionId, orchestratorFace && snapshot ? snapshot : undefined, Boolean(snapshot?.items.length));
 	const request = requestDockModel(snapshot ?? undefined, { approval: deciding, input: false, inputInChat: Boolean(chatQuestion) });
 	requestSequence.current = request?.sequence;
 	const requestDismissed = request ? dismissedRequest === request.sequence : false;
@@ -1210,6 +1214,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 								onResolveInput={resolveInput}
 								jumpToSequence={jumpToSequence}
 								onJumpHandled={clearJumpToSequence}
+								openAtQuestion={openAtQuestion}
 								answeredBelow={answeredBelow}
 								startup={timelineStartup}
 								emptyHeading={orchestratorFace?.objective}
@@ -1255,7 +1260,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 					cloud
 					bots={bots}
 					config={null}
-					snapshot={shownSnapshot ?? snapshot}
+					snapshot={composerSnapshot ?? snapshot}
 					// The starting session's brief, else the message the worker takes
 					// next, reads as sent in the timeline; told the same here, the queue
 					// beside the composer leaves it out.

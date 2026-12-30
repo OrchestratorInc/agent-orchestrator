@@ -11,7 +11,7 @@ import { useOrchestratorModes } from "../../lib/orchestratorMode";
 import { canManageCloudOrchestrator, machineOrchestrators, useCloudOrchestrators } from "../../lib/orchestrator/backend";
 import { waitForOrchestratorChat } from "../../lib/orchestrator/ensureChat";
 import { orchestratorPresentation } from "../../lib/orchestrator/identity";
-import { alertOpenFailure } from "../../lib/orchestrator/openFailure";
+import { alertHeldInTerminal, alertOpenFailure } from "../../lib/orchestrator/openFailure";
 import { OrchestratorDetails } from "../../lib/orchestrator/OrchestratorDetails";
 import { ORCHESTRATOR_V2_EXPERIMENT } from "../../lib/orchestrator/useOrchestratorPresentation";
 import { useApp } from "../../lib/store";
@@ -48,6 +48,8 @@ export default function OrchestratorDetailsScreen() {
 
 	const openChat = useCallback(async () => {
 		if (!host || !backend || !projectId || opening) return;
+		// Its name and look are on this page, so it needs no asking for them.
+		if (project?.identity?.setUp === false) void backend.saveIdentity(projectId, { setUp: true }).then(() => inCloud ? refreshProjects() : refreshHost(host.hostId)).catch(() => {});
 		if (link && link.mode === "chat") {
 			router.push({ pathname: "/session/[id]", params: { id: link.id, projectId, hostId: host.hostId } });
 			return;
@@ -55,16 +57,22 @@ export default function OrchestratorDetailsScreen() {
 		setOpening(true);
 		try {
 			const chat = await waitForOrchestratorChat(() => backend.ensureChat(projectId));
+			const openSession = (id: string) => router.push({ pathname: "/session/[id]", params: { id, projectId, hostId: host.hostId } });
+			if (chat.kind === "held") {
+				const heldId = chat.sessionId;
+				if (navigation.isFocused()) alertHeldInTerminal(chat.reason, heldId ? () => openSession(heldId) : undefined);
+				return;
+			}
 			// Its agent can't chat: it opens as the project's orchestrator always has.
 			const sessionId = chat.kind === "open" ? chat.sessionId : (await launchConductor(projectId, false, undefined, host.hostId))?.id;
 			// Left while it opened: whatever is showing now stays.
-			if (sessionId && navigation.isFocused()) router.push({ pathname: "/session/[id]", params: { id: sessionId, projectId, hostId: host.hostId } });
+			if (sessionId && navigation.isFocused()) openSession(sessionId);
 		} catch (cause) {
 			if (navigation.isFocused()) alertOpenFailure(userFacingError(cause), cause instanceof AoError ? cause.code : undefined, () => router.push("/settings/cloud"));
 		} finally {
 			setOpening(false);
 		}
-	}, [backend, host, launchConductor, link, navigation, opening, projectId, router]);
+	}, [backend, host, inCloud, launchConductor, link, navigation, opening, project, projectId, refreshHost, refreshProjects, router]);
 	const openWorker = useCallback((session: DashboardSession) => {
 		if (!host) return;
 		router.push({ pathname: "/session/[id]", params: { id: session.id, projectId: session.projectId, hostId: host.hostId } });

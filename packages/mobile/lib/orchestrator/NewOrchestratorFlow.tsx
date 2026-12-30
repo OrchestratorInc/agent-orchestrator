@@ -229,6 +229,7 @@ export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, init
 			const chat = await waitForOrchestratorChat(() => place.backend.ensureChat(id));
 			haptics.success();
 			if (chat.kind === "open") await onCreated(place.id, id, chat.sessionId);
+			else if (chat.kind === "held") onSetUpFailed(place.id, id, chat.reason);
 			else onSetUpFailed(place.id, id, "Its agent can't chat, so it opens as a project.");
 		} catch (cause) {
 			onSetUpFailed(place.id, id, userFacingError(cause));

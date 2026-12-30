@@ -43,6 +43,12 @@ export function nextQueuedSteerDeadline(events: readonly CloudClientEvent[], aft
 	return deadlines.length ? Math.min(...deadlines) : undefined;
 }
 
+/** The queued turn a sent message became. */
+export function sentTurnId(event: unknown): string | undefined {
+	const turnId = event && typeof event === "object" ? payloadOf(event as CloudClientEvent).turnId : undefined;
+	return typeof turnId === "string" && turnId ? turnId : undefined;
+}
+
 export type QueuedSteerOutcome = { kind: "steered" } | { kind: "failed"; message: string };
 
 export function queuedSteerOutcome(event: CloudClientEvent, queuedTurnId: string): QueuedSteerOutcome | undefined {

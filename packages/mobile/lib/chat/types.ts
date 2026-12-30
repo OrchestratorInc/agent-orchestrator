@@ -344,6 +344,10 @@ export type ConversationHiddenRow = { id: string; sequence: number; revision: nu
 export type ConversationSnapshot = {
 	/** Daemon-owned source verification; absent on older hosts. */
 	supportsExcerpts?: boolean;
+	/** Questions still open that are older than the first page. */
+	openQuestions?: ConversationActivity[];
+	/** A quoted message joins an orchestrator's running turn; absent on older hosts. */
+	supportsSteerExcerpts?: boolean;
 	conversationId: string;
 	sessionId: string;
 	harness: string;

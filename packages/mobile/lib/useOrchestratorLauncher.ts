@@ -7,11 +7,14 @@ import { classifyConnectionFailure, describeConnectionFailure, userFacingError }
 import { haptics } from "./haptics";
 import { orchestratorLaunchRefusal, type OrchestratorProjectRow } from "./orchestratorView";
 import { hostedRowKey } from "./hostedRows";
+import { orchestratorSetupSheetRoute } from "./sheetResult";
 import { useApp } from "./store";
+import { useCloud } from "./cloud/CloudProvider";
 import { isCloudHost } from "./cloud/mapping";
 import { machineOrchestrators, useCloudOrchestrators } from "./orchestrator/backend";
-import { ENSURE_CHAT_GIVE_UP_MS, ENSURE_CHAT_POLL_MS, ensureChatStep } from "./orchestrator/ensureChat";
-import { alertOpenFailure } from "./orchestrator/openFailure";
+import { ENSURE_CHAT_GIVE_UP_MS, ENSURE_CHAT_POLL_MS, ENSURE_CHAT_SLOW_TEXT, ensureChatStep } from "./orchestrator/ensureChat";
+import { needsFirstOpenSetup } from "./orchestrator/firstOpenSetup";
+import { alertHeldInTerminal, alertOpenFailure } from "./orchestrator/openFailure";
 import { useShownOrchestratorModes } from "./orchestrator/useOrchestratorPresentation";
 
 function rowHostId(row: OrchestratorProjectRow, fallback?: string): string {
@@ -35,6 +38,7 @@ export function useOrchestratorLauncher() {
 	const launching = useRef(new Set<string>());
 	const modeOf = useShownOrchestratorModes();
 	const cloudBackend = useCloudOrchestrators();
+	const { me, projects: cloudProjects } = useCloud();
 
 	const setBusy = useCallback((projectId: string, busy: boolean) => {
 		setBusyProjects((current) => {
@@ -129,8 +133,13 @@ export function useOrchestratorLauncher() {
 					alertOpenFailure(step.message, step.code, () => router.push("/settings/cloud"));
 					return;
 				}
+				if (step.kind === "held") {
+					const { sessionId } = step;
+					alertHeldInTerminal(step.reason, sessionId ? () => openSession(row, sessionId) : undefined);
+					return;
+				}
 				if (Date.now() > giveUpAt) {
-					Alert.alert("Still getting ready", "The orchestrator is taking a while to open in Chat. Try again in a moment.");
+					Alert.alert("Still getting ready", step.reason ?? ENSURE_CHAT_SLOW_TEXT);
 					return;
 				}
 				await new Promise((resolve) => setTimeout(resolve, ENSURE_CHAT_POLL_MS));
@@ -152,8 +161,7 @@ export function useOrchestratorLauncher() {
 		}
 	}, [cloudBackend, configForHost, openSession, refreshHost, router, runLaunch, setBusy]);
 
-	/** Opens a running orchestrator, or starts or resumes one that is not. */
-	const openOrchestrator = useCallback((row: OrchestratorProjectRow) => {
+	const openNow = useCallback((row: OrchestratorProjectRow) => {
 		const hostId = rowHostId(row, currentHostId);
 		const shownV2 = modeOf(hostId) === "v2";
 		if (shownV2 && row.project.opensInV2) {
@@ -172,6 +180,28 @@ export function useOrchestratorLauncher() {
 		haptics.tap();
 		void (v2 ? runEnsureChat(row, hostId) : runLaunch(row));
 	}, [currentHostId, modeOf, openSession, runEnsureChat, runLaunch]);
+
+	/** Opens a running orchestrator, or starts or resumes one that is not. */
+	const openOrchestrator = useCallback((row: OrchestratorProjectRow) => {
+		const hostId = rowHostId(row, currentHostId);
+		const { identity, id: projectId } = row.project;
+		const inCloud = isCloudHost(hostId);
+		if (!identity || modeOf(hostId) !== "v2" || !needsFirstOpenSetup(identity, inCloud ? cloudProjects.find((project) => project.id === projectId) : undefined, me?.user.id)) {
+			openNow(row);
+			return;
+		}
+		haptics.tap();
+		const target = configForHost(hostId);
+		const backend = inCloud ? cloudBackend : target ? machineOrchestrators(target) : undefined;
+		router.push(orchestratorSetupSheetRoute({
+			projectId, hostId, name: identity.name, color: identity.color,
+			onDone: async (saved) => {
+				if (!saved) await backend?.saveIdentity(projectId, { setUp: true }).catch(() => {});
+				void refreshHost(hostId);
+				openNow(row);
+			},
+		}));
+	}, [cloudBackend, cloudProjects, configForHost, currentHostId, me, modeOf, openNow, refreshHost, router]);
 
 	return { busyProjects, openOrchestrator, openSession };
 }

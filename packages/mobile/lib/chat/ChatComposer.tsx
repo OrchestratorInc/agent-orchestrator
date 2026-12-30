@@ -568,8 +568,10 @@ function Composer({
 	const references = useMemo(() => shownReferences(text, pickedReferences.current), [text]);
 	const mentionsBot = useMemo(() => mentionedBots(withReferenceLinks(text, pickedReferences.current), bots).length > 0, [bots, text]);
 	const steerEligible = Boolean(canSteer && hasDraft && attachments.length === 0 && quotes.length === 0 && !mentionsBot);
-	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), canSteerQueued: Boolean(onPromoteQueuedTurn), hasDraft, hasAttachments: attachments.length > 0, idlePlaceholder, direct: directSteer });
-	const sendLabel = (active || starting) && !(directSteer && steerEligible) ? "Queue message" : "Send message";
+	// An orchestrator's host puts a quoted message into the running turn itself.
+	const quoteGoesIn = Boolean(directSteer && canSteer && quotes.length > 0 && attachments.length === 0 && snapshot.supportsSteerExcerpts);
+	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && (quotes.length === 0 || quoteGoesIn)), canSteerQueued: Boolean(onPromoteQueuedTurn), hasDraft, hasAttachments: attachments.length > 0, idlePlaceholder, direct: directSteer });
+	const sendLabel = (active || starting) && !(directSteer && (steerEligible || quoteGoesIn)) ? "Queue message" : "Send message";
 	const agentStopped = snapshot.controller.state === "stopped";
 	const stopped = agentStopped && !wakesOnSend;
 	const draftKey = machine ? `ao.chat.draft.${machine}.${sessionId}` : null;

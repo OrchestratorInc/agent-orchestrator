@@ -1337,7 +1337,7 @@ export function useMobileConversation(
 	const resolveInputAction = useCallback(
 		(requestId: string, action: "accept" | "decline" | "cancel", given?: Record<string, unknown>) => {
 			const offered = offeredPullRequests(itemsRef.current, requestId);
-			const content = given && offered ? { ...given, offered } : given;
+			const content = given && offered ? { offered, ...given } : given;
 			return runAction("input", () => withConnection((c) => options?.reviewId
 				? resolveReviewerInput(c, options.reviewId, requestId, action, content)
 				: resolveInput(c, sessionId, requestId, action, content)));

@@ -22,6 +22,7 @@ vi.mock("../ThemeProvider", () => {
 
 import { OrchestratorQuestionCard, OrchestratorQuestionRecord } from "./OrchestratorQuestionCard";
 import { cardQuestions, forgetQuestionDraft, questionInChat } from "./orchestratorQuestion";
+import { forgetStartedReviews, reviewAnswer, startOfferedReviews, type ReviewOffer } from "./reviewQuestion";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot, InputProperty } from "./types";
 
 const choice = (...labels: string[]) => labels.map((label) => ({ const: label.toLowerCase(), title: label }));
@@ -106,6 +107,21 @@ describe("which questions the chat asks itself", () => {
 		const snapshot = { harness: "claude-code", items: [ask(two)] } as unknown as ConversationSnapshot;
 		expect(questionInChat(snapshot, true)?.id).toBe("q");
 		expect(questionInChat(snapshot, false)).toBeUndefined();
+	});
+
+	it("starts each offered review once, and never answers no to one that started", async () => {
+		const offer: ReviewOffer = { projectId: "app", harness: "codex", prs: [{ sessionId: "s1", url: "u1", number: 1 }, { sessionId: "s2", url: "u2", number: 2 }] };
+		const reviewer = { harness: "claude-code", agentConfig: {} };
+		const start = vi.fn(async (_pr: { number: number }) => {});
+		const review = () => startOfferedReviews("r9", offer, reviewer, start, (cause) => (cause as Error).message);
+		start.mockImplementation(async (pr) => { if (pr.number === 2) throw new Error("Offline"); });
+		await expect(review()).rejects.toThrow("#2: Offline");
+		expect(reviewAnswer("r9", offer, "Claude")).toMatchObject({ prs: ["u1"], offered: ["u1", "u2"], reviewer });
+		start.mockImplementation(async () => {});
+		await review();
+		expect(start.mock.calls.map(([pr]) => pr.number)).toEqual([1, 2, 2]);
+		expect(reviewAnswer("r9", offer, "Claude")).toMatchObject({ prs: ["u1", "u2"] });
+		forgetStartedReviews("r9");
 	});
 
 	it("asks the newest of several open questions, and a turn's before one asked between turns", () => {

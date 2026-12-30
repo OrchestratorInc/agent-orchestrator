@@ -1,4 +1,4 @@
-import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot } from "../chat/types";
+import type { ConversationActivity, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationSnapshot } from "../chat/types";
 import { assistantDeltaText, cloudConversationSnapshot as projectCloudConversation, eventPayload } from "../../../shared/cloud/conversation";
 import type { ScriptRun } from "../../../shared/cloud/script-runs";
 import { namesCloudModel } from "../../../shared/models/agent-model-choices";
@@ -11,6 +11,12 @@ import type { CloudClientEvent, CloudSession } from "./types";
 export { cloudPlan, cloudTurnDiff, cloudUsage, promptAuthorName, showsConversation, CHAT_BRANCH_ACTIVATED_EVENT } from "../../../shared/cloud/conversation";
 
 type Payload = Record<string, unknown>;
+
+/** A steered message's quotes as steeredReferences reads them. */
+function steerContent(content: ConversationContentSummary[]) {
+	return content.map((part) => ({ type: part.type, excerpt: { reference: { id: part.annotationId, messageId: part.sourceMessageId, revision: part.sourceRevision, text: part.text, snapshot: part.snapshot } } }));
+}
+
 function str(value: unknown): string | undefined {
 	return typeof value === "string" && value !== "" ? value : undefined;
 }
@@ -133,6 +139,7 @@ function mobileItem(item: ConversationItem, session: CloudSession, events: reado
 			delete detail.queuedTurnId;
 			delete detail.mentions;
 			delete detail.asideId;
+			if (Array.isArray(detail.content)) detail.content = steerContent(detail.content as ConversationContentSummary[]);
 		}
 		if (detail.event === "workspace.script.run" && detail.scriptRun) return scriptActivity(item, detail.scriptRun as ScriptRun, events);
 		if (detail.event === "render") {
