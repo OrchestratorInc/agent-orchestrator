@@ -1,6 +1,6 @@
 import type { TFunction } from "i18next";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
-import type { CloudCpSlackAuthorization } from "./cloud-cp";
+import type { CloudCpSlackAuthorization, CloudCpSlackBotPlace } from "./cloud-cp";
 import { CloudCpError } from "./cloud-cp";
 import { describeCloudError } from "./cloud-error-copy";
 
@@ -60,4 +60,26 @@ export function slackErrorMessage(error: unknown, t: TFunction, fallback: string
 /** Slack itself would not delete the bot's app, so forgetting the bot is all that is left. */
 export function slackKeepsApp(error: unknown): boolean {
 	return error instanceof CloudCpError && (error.code === "SLACK_REFUSED" || error.code === "SLACK_RECONNECT");
+}
+
+const DISMISSED_KEY = "ao-slack-invite-dismissed";
+const MAX_DISMISSED = 200;
+
+const inviteKey = ({ baseUrl, userId }: SlackAttempt, { hostId, projectId }: CloudCpSlackBotPlace) => JSON.stringify([baseUrl, userId, hostId ?? "", projectId]);
+
+function dismissedInvites(): string[] {
+	try {
+		const stored: unknown = JSON.parse(window.localStorage.getItem(DISMISSED_KEY) ?? "[]");
+		return Array.isArray(stored) ? stored.filter((key): key is string => typeof key === "string") : [];
+	} catch {
+		return [];
+	}
+}
+
+/** Whether the person said "Not now" to Slack in this orchestrator's chat. */
+export const slackInviteDismissed = (scope: SlackAttempt, place: CloudCpSlackBotPlace) => dismissedInvites().includes(inviteKey(scope, place));
+
+export function dismissSlackInvite(scope: SlackAttempt, place: CloudCpSlackBotPlace) {
+	const key = inviteKey(scope, place);
+	window.localStorage.setItem(DISMISSED_KEY, JSON.stringify([...dismissedInvites().filter((one) => one !== key), key].slice(-MAX_DISMISSED)));
 }

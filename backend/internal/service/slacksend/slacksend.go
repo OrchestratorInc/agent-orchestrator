@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
@@ -23,6 +24,8 @@ type Deps struct {
 	Post func(context.Context, domain.ProjectID, domain.SlackSent) (string, error)
 	// Record shows the sent message in the orchestrator's chat.
 	Record func(context.Context, domain.SessionID, domain.SlackSent) error
+	// Needed has the orchestrator's chat offer to add it to Slack.
+	Needed func(context.Context, domain.SessionID) error
 	Logger *slog.Logger
 }
 
@@ -54,14 +57,26 @@ func (s *Service) Send(ctx context.Context, id domain.SessionID, to, text string
 	}
 	message := domain.SlackSent{ID: uuid.NewString(), To: to, Text: text}
 	message.To, err = s.deps.Post(ctx, rec.ProjectID, message)
-	if err != nil {
-		return "", err
-	}
-	// It is in Slack now, so the chat says so even if the caller has gone.
+	// The chat says what came of it even if the caller has gone.
 	recording, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
+	if err != nil {
+		if notInSlack(err) {
+			if err := s.deps.Needed(recording, id); err != nil {
+				s.deps.Logger.Error("offer Slack in the chat", "session", id, "error", err)
+			}
+		}
+		return "", err
+	}
 	if err := s.deps.Record(recording, id, message); err != nil {
 		s.deps.Logger.Error("show a sent Slack message in the chat", "session", id, "error", err)
 	}
 	return message.To, nil
+}
+
+// notInSlack reports that a send failed because the user has not added the
+// orchestrator to Slack, or not linked its computer, which that needs.
+func notInSlack(err error) bool {
+	var refused *apierr.Error
+	return errors.As(err, &refused) && (refused.Code == "SLACK_NO_BOT" || refused.Code == "SLACK_COMPUTER_NOT_LINKED")
 }

@@ -54,6 +54,12 @@ export function SlackSentMarker({ sent }: { sent: SlackSent }) {
 	);
 }
 
+/** The user asked for Slack before the orchestrator was there. Only the desktop app adds it. */
+export function SlackNeededMarker() {
+	const styles = useThemedStyles(makeStyles);
+	return <View style={styles.sent} testID="slack-needed"><Text style={styles.markerText}>This orchestrator wasn't in Slack. Its owner can add it in the desktop app.</Text></View>;
+}
+
 /** Where the chat became an orchestrator's, or went back to its project's. */
 export function OrchestratorEraMarker({ era }: { era: "v1" | "v2" }) {
 	const styles = useThemedStyles(makeStyles);

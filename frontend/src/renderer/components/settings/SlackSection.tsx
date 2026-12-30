@@ -1,14 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudMeUserId } from "../../hooks/useCloudMeUserId";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { retryCloudRead } from "../../hooks/useTeams";
+import { samePlace, slackLinkFirst, useAddSlackBot, useConnectSlack, useSlack, useSlackBotWrites } from "../../hooks/useSlack";
 import { useSlackOrchestrators, type SlackOrchestrator } from "../../hooks/useSlackOrchestrators";
 import { aoBridge } from "../../lib/bridge";
-import type { CloudCpSlackBot, CloudCpSlackBotList, CloudCpSlackBotPlace, CloudCpSlackConnectionResponse, CloudCpUpdateSlackBotRequest } from "../../lib/cloud-cp";
-import { slackBotsQueryKey, slackConnectionQueryKey, slackBotPage, slackErrorMessage, slackKeepsApp, startSlackAttempt } from "../../lib/slack-connect";
+import type { CloudCpSlackBot, CloudCpSlackBotPlace, CloudCpSlackConnectionResponse, CloudCpUpdateSlackBotRequest } from "../../lib/cloud-cp";
+import { slackBotsQueryKey, slackBotPage, slackErrorMessage, slackKeepsApp } from "../../lib/slack-connect";
 import { useUiStore } from "../../stores/ui-store";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
@@ -18,34 +18,6 @@ import { SettingsMenuTrigger } from "./SettingsMenuTrigger";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 
-/** How often a bot Slack is still making or deleting is read again. */
-const BOT_POLL_MS = 3_000;
-
-function useSlack(orgId: string) {
-	const { t } = useTranslation();
-	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
-	const scope = { baseUrl, userId, orgId };
-	const connectionKey = slackConnectionQueryKey(scope);
-	const connectionQuery = useQuery({
-		queryKey: connectionKey,
-		enabled: ready && orgId !== "",
-		retry: false,
-		refetchOnWindowFocus: true,
-		queryFn: ({ signal }) => client.getSlackConnection(orgId, { signal }),
-	});
-	const botsKey = slackBotsQueryKey(scope);
-	const botsQuery = useQuery<CloudCpSlackBotList>({
-		queryKey: botsKey,
-		enabled: ready && orgId !== "",
-		retry: false,
-		refetchOnWindowFocus: true,
-		refetchInterval: (query) => query.state.data?.bots.some((bot) => bot.state !== "active") ? BOT_POLL_MS : false,
-		queryFn: ({ signal }) => client.listSlackBots(orgId, { signal }),
-	});
-	const errorOf = (error: unknown) => (error ? slackErrorMessage(error, t, t("settings.slack.tryAgain")) : undefined);
-	return { client, ready, scope, connectionKey, connectionQuery, botsKey, botsQuery, errorOf };
-}
-
 function LoadState({ ready, error }: { ready: boolean; error: string | undefined }) {
 	const { t } = useTranslation();
 	if (error) return <div className="settings-row-bar text-xs text-destructive" role="alert">{error}</div>;
@@ -54,18 +26,13 @@ function LoadState({ ready, error }: { ready: boolean; error: string | undefined
 
 function SlackWorkspaceSection({ orgId, title, titleHidden }: { orgId: string; title: string; titleHidden?: boolean }) {
 	const { t } = useTranslation();
-	const { client, ready, scope, connectionKey, connectionQuery, errorOf } = useSlack(orgId);
+	const { client, ready, connectionKey, connectionQuery, errorOf } = useSlack(orgId);
 	const queryClient = useQueryClient();
 	const [confirming, setConfirming] = useState(false);
 	const connection = connectionQuery.data?.connection;
 	const team = connection?.teamName ?? "";
 
-	const connect = useMutation({
-		mutationFn: async () => {
-			const page = startSlackAttempt(await client.authorizeSlack(orgId), scope);
-			await aoBridge.app.openExternal(page);
-		},
-	});
+	const connect = useConnectSlack(orgId);
 	const disconnect = useMutation({
 		mutationFn: () => client.disconnectSlack(orgId),
 		onMutate: () => connectionKey,
@@ -114,10 +81,6 @@ function SlackWorkspaceSection({ orgId, title, titleHidden }: { orgId: string; t
 			/>
 		</SettingsSection>
 	);
-}
-
-function samePlace(a: CloudCpSlackBotPlace, b: CloudCpSlackBotPlace) {
-	return a.projectId === b.projectId && a.hostId === b.hostId;
 }
 
 type Option = { id: string; label: string };
@@ -230,31 +193,15 @@ function SlackBotRow({ orgId, orchestrator, bot, showWhere, showRules }: {
 	showRules?: boolean;
 }) {
 	const { t } = useTranslation();
-	const { client, scope, connectionKey, connectionQuery, botsKey, errorOf } = useSlack(orgId);
+	const { client, scope, connectionQuery, errorOf } = useSlack(orgId);
 	const queryClient = useQueryClient();
 	const [removing, setRemoving] = useState(false);
 	const { computer, place } = orchestrator;
 	const connection = connectionQuery.data?.connection;
 	const team = connection?.teamName ?? "Slack";
 	const name = bot?.name ?? orchestrator.name;
-	// The organization or account may change while a request runs: its result belongs to the one it started in.
-	const onMutate = () => ({ botsKey, connectionKey });
-	type StartedIn = ReturnType<typeof onMutate>;
-	const setBot = async (started: StartedIn, at: CloudCpSlackBotPlace, next: CloudCpSlackBot | null) => {
-		await queryClient.cancelQueries({ queryKey: started.botsKey });
-		queryClient.setQueryData<CloudCpSlackBotList>(started.botsKey, (list) => ({ bots: [...(list?.bots ?? []).filter((one) => !samePlace(one, at)), ...(next ? [next] : [])] }));
-		void queryClient.invalidateQueries({ queryKey: started.botsKey });
-	};
-	// A failed change may have reached Slack, and a refused connection shows as one to renew.
-	const reread = (_error: unknown, _change: unknown, started: StartedIn = onMutate()) =>
-		Promise.all([started.botsKey, started.connectionKey].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
-
-	const add = useMutation({
-		mutationFn: (at: CloudCpSlackBotPlace) => client.createSlackBot(orgId, at),
-		onMutate,
-		onSuccess: ({ bot: made }, at, started) => setBot(started, at, made),
-		onError: reread,
-	});
+	const { onMutate, setBot, reread } = useSlackBotWrites(orgId);
+	const add = useAddSlackBot(orgId);
 	const change = useMutation({
 		mutationFn: ({ at, rules }: { at: CloudCpSlackBotPlace; rules: CloudCpUpdateSlackBotRequest }) => client.updateSlackBot(orgId, at, rules),
 		onMutate,
@@ -291,9 +238,7 @@ function SlackBotRow({ orgId, orchestrator, bot, showWhere, showRules }: {
 	const removeButton = bot && bot.state !== "creating" ? (
 		<Button aria-label={nameFor(t("settings.slack.remove"))} disabled={change.isPending || reinstall.isPending} onClick={() => { remove.reset(); setRemoving(true); }} size="sm" type="button" variant="destructive-ghost">{t("settings.slack.remove")}</Button>
 	) : null;
-	const linkFirst = computer && !computer.linked
-		? t(computer.here ? "settings.slack.linkThisComputer" : "settings.slack.linkOtherComputer", { computer: computer.label, page: t("settings.remoteHosts"), setting: t("remote.shareThisComputer") })
-		: undefined;
+	const linkFirst = computer && slackLinkFirst(t, computer);
 
 	const note = (): ReactNode => {
 		if (bot?.state === "creating" || (!bot && add.isPending)) return <span role="status">{t("settings.slack.creating")}</span>;

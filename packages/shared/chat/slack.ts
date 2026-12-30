@@ -6,6 +6,9 @@ export function slackSentOf(raw: unknown): SlackSent | undefined {
 	return typeof to === "string" && to && typeof text === "string" ? { to, text } : undefined;
 }
 
+/** The record of a message the user asked for in Slack while the orchestrator was not there yet. */
+export const SLACK_NEEDED_EVENT = "slack_needed";
+
 /** Whether a message with this id was written to an orchestrator's bot in Slack. */
 export const isSlackMessageId = (clientMessageId: unknown): clientMessageId is string =>
 	typeof clientMessageId === "string" && clientMessageId.startsWith("slack-message:");

@@ -1838,6 +1838,9 @@ func TestSlackIsMarkedForTheAgentAndShownInTheChat(t *testing.T) {
 		if err := h.svc.RecordSlackSent(ctx, testSession, domain.SlackSent{ID: "m1", To: "#dev", Text: "It works"}); err != nil {
 			t.Fatal(err)
 		}
+		if err := h.svc.RecordSlackNeeded(ctx, testSession); err != nil {
+			t.Fatal(err)
+		}
 	}
 	snapshot, err := h.svc.Snapshot(ctx, testSession)
 	if err != nil {
@@ -1845,11 +1848,11 @@ func TestSlackIsMarkedForTheAgentAndShownInTheChat(t *testing.T) {
 	}
 	var shown []string
 	for _, a := range snapshot.Activities {
-		if strings.Contains(string(a.Detail), chatsvc.SlackSentEvent) {
+		if strings.Contains(string(a.Detail), `"slack_`) {
 			shown = append(shown, a.Summary+" "+string(a.Detail))
 		}
 	}
-	if len(shown) != 1 || shown[0] != `Sent to #dev {"event":"slack_sent","slackSent":{"to":"#dev","text":"It works"}}` {
+	if !slices.Equal(shown, []string{`Sent to #dev {"event":"slack_sent","slackSent":{"to":"#dev","text":"It works"}}`, `Not in Slack yet {"event":"slack_needed"}`}) {
 		t.Fatalf("the chat shows %q", shown)
 	}
 

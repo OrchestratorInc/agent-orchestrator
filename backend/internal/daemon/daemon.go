@@ -1167,7 +1167,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	}, nil)
 	followUpSvc.SetSerialize(reportCoordinator.Exclusive)
 	slackSendClient := newSlackSendClient()
-	slackSendSvc := slacksend.New(slacksend.Deps{Session: store.GetSession, Mode: settingsSvc.OrchestratorMode, Record: chatSvc.RecordSlackSent, Logger: log,
+	slackSendSvc := slacksend.New(slacksend.Deps{Session: store.GetSession, Mode: settingsSvc.OrchestratorMode, Record: chatSvc.RecordSlackSent, Needed: chatSvc.RecordSlackNeeded, Logger: log,
 		Post: func(ctx context.Context, projectID domain.ProjectID, message domain.SlackSent) (string, error) {
 			return sendSlackMessage(ctx, slackSendClient, cfg.CloudControlPlaneURL, hostIdentity.HostID, mobilebridge.Path(cfg.DataDir), projectID, message)
 		}})

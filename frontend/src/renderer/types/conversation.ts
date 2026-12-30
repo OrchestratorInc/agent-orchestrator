@@ -727,7 +727,9 @@ export interface SystemEventDetail {
 		/** The answer of another orchestrator the user mentioned in this chat. */
 		| "bot_reply"
 		/** A message the orchestrator sent in Slack because the user asked. */
-		| "slack_sent";
+		| "slack_sent"
+		/** The user asked for a message in Slack before the orchestrator was there. */
+		| "slack_needed";
 	botReply?: BotReplyDetail;
 	slackSent?: SlackSent;
 	/** orchestrator_message: what the user sees; never the wake prompt behind it. */

@@ -8,6 +8,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
 func TestSend(t *testing.T) {
@@ -18,6 +19,7 @@ func TestSend(t *testing.T) {
 	mode := domain.OrchestratorModeV2
 	var posted, recorded []domain.SlackSent
 	var postErr, recordErr error
+	needed := 0
 	svc := New(Deps{
 		Session: func(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
 			rec, ok := sessions[id]
@@ -38,6 +40,10 @@ func TestSend(t *testing.T) {
 			recorded = append(recorded, message)
 			return recordErr
 		},
+		Needed: func(context.Context, domain.SessionID) error {
+			needed++
+			return recordErr
+		},
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	send := func(id domain.SessionID, to, text string) error {
@@ -56,6 +62,15 @@ func TestSend(t *testing.T) {
 	postErr = errors.New("not in that channel")
 	if err := send("orch", "dev", "hi"); !errors.Is(err, postErr) || len(recorded) != 0 {
 		t.Fatalf("err = %v, recorded %+v", err, recorded)
+	}
+	for _, code := range []string{"SLACK_NOT_IN_CHANNEL", "SLACK_NO_BOT", "SLACK_COMPUTER_NOT_LINKED"} {
+		postErr = apierr.Conflict(code, "Not sent", nil)
+		if err := send("orch", "dev", "hi"); !errors.Is(err, postErr) {
+			t.Fatalf("%s: %v", code, err)
+		}
+	}
+	if needed != 2 || len(recorded) != 0 {
+		t.Fatalf("offered Slack %d times, recorded %+v", needed, recorded)
 	}
 	// Once it is in Slack the chat says so, whoever has gone, and a chat that cannot does not undo it.
 	postErr, recordErr = nil, errors.New("database is locked")

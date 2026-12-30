@@ -43,29 +43,47 @@ func (s *Service) RecordOrchestratorMessage(ctx context.Context, id domain.Sessi
 	}, s.now())
 }
 
-// SlackSentEvent is the system activity discriminator of a message an orchestrator sent in Slack.
-const SlackSentEvent = "slack_sent"
+const (
+	// SlackSentEvent is the system activity discriminator of a message an orchestrator sent in Slack.
+	SlackSentEvent = "slack_sent"
+	// SlackNeededEvent is the one of a message it was asked to send there before it was in Slack.
+	SlackNeededEvent = "slack_needed"
+)
 
 // RecordSlackSent shows a message an orchestrator sent in Slack in its chat, where noticePlace puts it.
 func (s *Service) RecordSlackSent(ctx context.Context, id domain.SessionID, sent domain.SlackSent) error {
+	return s.recordSlack(ctx, id, SlackSentEvent, sent.Summary(), &sent)
+}
+
+// RecordSlackNeeded notes in an orchestrator's chat, once a turn, that the user asked for Slack before it
+// was there, so that the app offers to add it.
+func (s *Service) RecordSlackNeeded(ctx context.Context, id domain.SessionID) error {
+	return s.recordSlack(ctx, id, SlackNeededEvent, "Not in Slack yet", nil)
+}
+
+func (s *Service) recordSlack(ctx context.Context, id domain.SessionID, event, summary string, sent *domain.SlackSent) error {
 	conversationID, providerTurnID, err := s.noticePlace(ctx, id, "")
 	if err != nil {
 		return err
 	}
+	key := "slack-needed:" + providerTurnID
+	if sent != nil {
+		key = "slack-sent:" + sent.ID
+	}
 	detail, err := json.Marshal(struct {
-		Event     string           `json:"event"`
-		SlackSent domain.SlackSent `json:"slackSent"`
-	}{SlackSentEvent, sent})
+		Event     string            `json:"event"`
+		SlackSent *domain.SlackSent `json:"slackSent,omitempty"`
+	}{event, sent})
 	if err != nil {
-		return errors.Errorf("encode sent Slack message: %w", err)
+		return errors.Errorf("encode a Slack notice: %w", err)
 	}
 	return s.store.UpsertActivity(ctx, conversationID, providerTurnID, domain.ConversationActivity{
 		ID:             s.newID(),
 		Kind:           domain.ActivityKindSystem,
 		Status:         domain.ActivityStatusCompleted,
-		Summary:        sent.Summary(),
+		Summary:        summary,
 		Detail:         detail,
-		ProviderItemID: "slack-sent:" + sent.ID,
+		ProviderItemID: key,
 	}, s.now())
 }
 

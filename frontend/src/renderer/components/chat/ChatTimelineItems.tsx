@@ -18,7 +18,7 @@ import { ToolImageThumbsRow } from "./ToolImageThumbs";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
+import { createContext, Fragment, lazy, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, Suspense, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getI18n, useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -197,7 +197,7 @@ import {
 } from "./activity-command";
 import { activityCommandStep, activityToolStep, describeCommandStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, summaryShellCommand, type CommandStep, type StepIcon } from "./activity-step";
 import { actionDetails, describeConversationActivity, isSpawnFailure } from "./activity-action";
-import { ActionWorkerRow, SpawnedAgentRow, spawnedWorker } from "./WorkerUpdates";
+import { ActionWorkerRow, ChatProject, SpawnedAgentRow, spawnedWorker } from "./WorkerUpdates";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
 import { formatTimeCompact } from "../../lib/format-time";
@@ -231,7 +231,7 @@ import {
 	type TurnDiff,
 } from "../../types/conversation";
 import { slackPlaceLabel } from "./slack-labels";
-import { slackPlaceOf, type SlackSent } from "../../../../../packages/shared/chat/slack";
+import { SLACK_NEEDED_EVENT, slackPlaceOf, type SlackSent } from "../../../../../packages/shared/chat/slack";
 import { resolveTurnFilePath, turnFileOpenPath, turnPathHints } from "../../lib/turn-file-open-path";
 import { WorkspacePathSegments } from "../ChangedFilesList";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
@@ -3132,6 +3132,7 @@ export const ActivityRow = memo(function ActivityRow({
 		<BotReplyRow reply={activity.detail.botReply} createdAt={activity.createdAt} />
 	);
 	else if (activity.detail?.event === "slack_sent" && activity.detail.slackSent) content = <SlackSentRow sent={activity.detail.slackSent} />;
+	else if (activity.detail?.event === SLACK_NEEDED_EVENT) content = <SlackNeededRow />;
 	else if (activity.detail?.event === "orchestrator_message" && activity.detail.orchestratorMessage) content = <OrchestratorMessageRow activity={activity} message={activity.detail.orchestratorMessage} />;
 	else if (renderRef || mediaRef || artifactRef) content = (
 		<div className="min-w-0" data-chat-activity-id={activity.id}>
@@ -5586,6 +5587,14 @@ function OrchestratorMessageRow({ activity, message }: { activity: ConversationA
 		role: "assistant", origin: "provider", streaming: false, createdAt: activity.createdAt, text,
 	};
 	return <div data-orchestrator-message={message.kind}><AssistantMessage message={reply} showCopy /></div>;
+}
+
+const SlackNeeded = lazy(() => import("./SlackOffer").then((module) => ({ default: module.SlackNeeded })));
+
+function SlackNeededRow() {
+	const projectId = useContext(ChatProject);
+	const hostId = useContext(ChatHostId);
+	return projectId ? <Suspense fallback={null}><SlackNeeded projectId={projectId} hostId={hostId} /></Suspense> : null;
 }
 
 function SlackSentRow({ sent }: { sent: SlackSent }) {

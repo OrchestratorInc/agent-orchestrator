@@ -22,7 +22,7 @@ import type {
 import { cloudSessionScriptsEnded, groupScriptRuns, parseScriptStepPayload, SCRIPT_STEP_EVENT, type ScriptRun } from "./script-runs";
 import { CLOUD_AGENT_NAMES } from "./agents";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../chat/pull-request-automation";
-import { isSlackMessageId, slackSentOf } from "../chat/slack";
+import { isSlackMessageId, SLACK_NEEDED_EVENT, slackSentOf } from "../chat/slack";
 import { sameSentence, usageLimitSentence } from "../chat/usage-limit";
 import { cloudTurnFailureMessage } from "../chat/cloud-turn-failure";
 type Payload = Record<string, unknown>;
@@ -1069,7 +1069,7 @@ export function cloudConversationSnapshot(
 			}
 			continue;
 		}
-		// What a V2 orchestrator told the user, what an orchestrator mentioned here answered, where the chat changed between V1 and V2, and a subagent's start: none needs a turn.
+		// What a V2 orchestrator told the user, what an orchestrator mentioned here answered, what it sent or could not send in Slack, where the chat changed between V1 and V2, and a subagent's start: none needs a turn.
 		if (event.type === "chat.activity") {
 			const value = (payload.activity ?? {}) as {
 				id?: unknown;
@@ -1089,7 +1089,8 @@ export function cloudConversationSnapshot(
 			const switched = value.kind === "system" && (value.detail?.event === "orchestrator.v1" || value.detail?.event === "orchestrator.v2") ? value.detail.event : undefined;
 			const answered = value.kind === "system" && value.detail?.event === "bot_reply" ? cloudBotReply(value.detail.botReply) : undefined;
 			const slackSent = value.kind === "system" && value.detail?.event === "slack_sent" ? slackSentOf(value.detail.slackSent) : undefined;
-			if ((told || answered || switched || started || slackSent) && typeof value.id === "string") {
+			const slackNeeded = value.kind === "system" && value.detail?.event === SLACK_NEEDED_EVENT ? value.detail.event : undefined;
+			if ((told || answered || switched || started || slackSent || slackNeeded) && typeof value.id === "string") {
 				const key = `${turnID ?? "session"}:${value.id}`;
 				if (activities.has(key)) continue;
 				const activity: ConversationActivity = {
@@ -1101,7 +1102,7 @@ export function cloudConversationSnapshot(
 					activityKind: started ? "ao_action" : "system",
 					status: "completed",
 					summary: told?.text ?? (typeof value.summary === "string" ? value.summary : ""),
-					detail: told ? { event: "orchestrator_message", orchestratorMessage: told } : answered ? { event: "bot_reply", botReply: answered } : slackSent ? { event: "slack_sent", slackSent } : started ? (value.detail as ConversationActivity["detail"]) : { event: switched },
+					detail: told ? { event: "orchestrator_message", orchestratorMessage: told } : answered ? { event: "bot_reply", botReply: answered } : slackSent ? { event: "slack_sent", slackSent } : started ? (value.detail as ConversationActivity["detail"]) : { event: switched ?? slackNeeded },
 					createdAt: event.createdAt,
 				};
 				activities.set(key, activity);

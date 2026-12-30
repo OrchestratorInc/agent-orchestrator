@@ -3588,9 +3588,13 @@ describe("CloudSessionChatSurface", () => {
 			event(5, "chat.activity", { activity: { id: "slack-sent:2", kind: "system", status: "completed", summary: "Sent", detail: { event: "slack_sent", slackSent: { to: "me", text: "Report" } } } }),
 			event(6, "chat.input_requested", { turnId: first, requestId: "r1", mode: "form", message: "Which?", schema: { type: "object", properties: { a: { type: "string" } } } }),
 			event(7, "chat.input_resolved", { turnId: first, requestId: "r1", action: "accept", content: { a: "b" }, slackPlace: "#dev" }),
+			event(8, "chat.activity", { turnId: first, activity: { id: "slack-needed", kind: "system", status: "completed", summary: "Not in Slack yet", detail: { event: "slack_needed" } } }),
+			event(9, "chat.activity", { turnId: first, activity: { id: "slack-needed", kind: "system", status: "completed", summary: "Not in Slack yet", detail: { event: "slack_needed" } } }),
 		]);
 		expect(items.find((item) => item.kind === "message")).toMatchObject({ text: "is it out?", clientMessageId: slack("1") });
 		expect(items.flatMap((item) => (item.kind === "activity" && item.detail?.event === "slack_sent" ? [item.detail.slackSent] : []))).toEqual([{ to: "#dev", text: "It works" }, { to: "me", text: "Report" }]);
+		// Asked twice in one turn, it is offered once.
+		expect(items.filter((item) => item.kind === "activity" && item.detail?.event === "slack_needed")).toHaveLength(1);
 		expect(items.find((item) => item.kind === "activity" && item.detail?.event === "steer")).toMatchObject({ detail: { text: "and now?", clientMessageId: slack("2"), slackPlace: "#dev" } });
 		expect(items.find((item) => item.kind === "activity" && item.inputResponse)).toMatchObject({ inputResponse: { action: "accept", content: { a: "b" }, slackPlace: "#dev" } });
 	});

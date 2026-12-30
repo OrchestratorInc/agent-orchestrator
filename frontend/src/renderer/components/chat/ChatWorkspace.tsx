@@ -264,6 +264,7 @@ import {
 	isOpeningBrief,
 	OpeningBrief,
 	ChatProject,
+	NewChatOffer,
 	OpeningBriefTitle,
 	openingBriefTitle,
 } from "./WorkerUpdates";
@@ -271,7 +272,7 @@ import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motio
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredAutomation, steeredAutomationOf, SteeredBrowserFeedback, steeredBrowserFeedback, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
 import { indexSplitReplies } from "../../../../../packages/shared/chat/split-replies";
-import { slackPlaceOf } from "../../../../../packages/shared/chat/slack";
+import { SLACK_NEEDED_EVENT, slackPlaceOf } from "../../../../../packages/shared/chat/slack";
 import { accountFailure, daemonTurnIds, drawnText, isHumanSteer, isSlackSent, joiningAnswer, replacedBotNotices, saidAfter, shownWakeItems, turnFacts, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { ChatLinkProvider, ChatSubagentLinks, ComposerLinkProvider } from "./ChatMarkdown";
@@ -584,6 +585,8 @@ export interface ChatWorkspaceProps {
 	loadingQuietly?: boolean;
 	/** The history hasn't been read yet and may hold messages: arrive as in a chat that has some, never greet it as a new one. */
 	historyPending?: boolean;
+	/** The chat's history has not been read, or that failed, so an empty chat is not known to be new. */
+	historyUnknown?: boolean;
 	/**
 	 * The chat opens on a stand-in while an existing session's conversation is
 	 * read. Read at mount: the composer starts docked at its final size and stays
@@ -1119,6 +1122,7 @@ function ChatWorkspaceContent({
 	accountMoveQueues = false,
 	loadingQuietly,
 	historyPending = false,
+	historyUnknown = false,
 	historyUnread = false,
 	agentResuming = false,
 	startingSteps,
@@ -2940,6 +2944,8 @@ function ChatWorkspaceContent({
 		: welcomeKind === "orchestrator" ? pickWelcomeHeading(ORCHESTRATOR_WELCOME_HEADINGS, welcomeHeadingSeed)
 		: pickWelcomeHeading(CHAT_WELCOME_HEADINGS, welcomeHeadingSeed),
 	);
+	const newChatOffer = useContext(NewChatOffer);
+	const offersInNewChat = Boolean(newChatOffer) && primarySessionSurface && !historyPending && !historyUnknown && !hasOlder && !localEchos?.length && !snapshot.items.some((item) => isUserQueuePrompt(item) || isHumanSteer(item));
 	const composerBoxRef = useRef<HTMLDivElement>(null);
 
 	// Mirror whether an in-flow notice sits above the composer stack onto the
@@ -3320,6 +3326,7 @@ function ChatWorkspaceContent({
 									timelineStart={timelineStart}
 									timelineStartWithOlder={timelineStartWithOlder}
 									timelineEnd={timelineEnd}
+									newChatOffer={offersInNewChat ? newChatOffer : undefined}
 							onAddToSideChat={onAddToSideChat}
 									subagentPanel={subagentPanel}
 									checkingSideChatAvailability={checkingSideChatAvailability}
@@ -4605,6 +4612,7 @@ export function Timeline({
 	timelineStart,
 	timelineStartWithOlder,
 	timelineEnd,
+	newChatOffer,
 	onAddToSideChat,
 	subagentPanel,
 	checkingSideChatAvailability,
@@ -4674,6 +4682,8 @@ export function Timeline({
 	/** Shows `timelineStart` before the oldest messages are loaded too, such as a bot's open setup question. */
 	timelineStartWithOlder?: boolean;
 	timelineEnd?: ReactNode;
+	/** What a chat nobody has written in ends on (see NewChatOffer). */
+	newChatOffer?: ReactNode;
 	/** The agent controller is really gone; a turn still marked running settles with an unknown outcome. */
 	controllerStopped?: boolean;
 	/** When the panel holding this transcript was last shown again after being covered (epoch ms). */
@@ -7814,7 +7824,7 @@ export function Timeline({
 	// With older pages to read, the list stays: its "Load earlier messages" and
 	// the fill that reads them live here, even before a row has loaded. So does
 	// what is shown before the first message (a bot's setup answers).
-	if (timelineItems.length === 0 && groups.length === 0 && !messageEdit && !turn && !showStartup && !hasOlder && !timelineStart) {
+	if (timelineItems.length === 0 && groups.length === 0 && !messageEdit && !turn && !showStartup && !hasOlder && !timelineStart && !newChatOffer) {
 		return null;
 	}
 
@@ -8101,6 +8111,7 @@ export function Timeline({
 						</div>
 					) : null}
 					{timelineEnd}
+					{newChatOffer}
 					{/* Pushes the latest prompt toward the top of the viewport when following,
 					    then shrinks as the reply fills the space below it. */}
 					<div
@@ -8582,10 +8593,10 @@ const TurnGroup = memo(function TurnGroup({
 	const firstWorkIndex = runs.findIndex((run) => !isHumanRun(run.items[0]));
 	const leadingHumanCount = firstWorkIndex < 0 ? runs.length : firstWorkIndex;
 	const humanRuns = runs.slice(0, leadingHumanCount);
-	// Mentioned bots read below the turn's reply, whenever their notices landed.
-	const botRuns = runs.filter(isBotReplyRun);
+	// Mentioned bots and an offer to add Slack read below the turn's reply, whenever their notices landed.
+	const belowReplyRuns = runs.filter(readsBelowReply);
 	const workedRuns = runs.filter(
-		(run, index) => index >= leadingHumanCount && index !== finalAssistantRunIndex && !isBotReplyRun(run),
+		(run, index) => index >= leadingHumanCount && index !== finalAssistantRunIndex && !readsBelowReply(run),
 	);
 	const finalRun = finalAssistantRunIndex >= 0 ? runs[finalAssistantRunIndex] : undefined;
 	// Questions, errors, and system warnings stay readable after the turn settles, and
@@ -8867,7 +8878,7 @@ const TurnGroup = memo(function TurnGroup({
 		return out;
 	};
 	const leadingRuns = group.responseSwitch ? humanRuns.slice(1) : humanRuns;
-	const humanEndsTurn = joinedBelowTurn && !group.outcome && workedRuns.length === 0 && !finalRun && botRuns.length === 0;
+	const humanEndsTurn = joinedBelowTurn && !group.outcome && workedRuns.length === 0 && !finalRun && belowReplyRuns.length === 0;
 	const body: ReactNode[] = renderWorkerRuns(leadingRuns, {
 		joinedAboveFirst: joinedAboveTurn && !group.responseSwitch,
 		joinedBelowLast: humanEndsTurn,
@@ -9005,7 +9016,7 @@ const TurnGroup = memo(function TurnGroup({
 	// and only what is said (replies, steers, questions and errors) and the subagents it starts show while it works.
 	if (!outcome) body.push(...renderRunsWithCards(
 		bubbleReplies ? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || isReplyRun(run) || isPendingQuestionRun(run, true) || run.kind === "subagents") : workedRuns,
-		{ joinedBelowLast: joinedBelowTurn && !finalRun && botRuns.length === 0 },
+		{ joinedBelowLast: joinedBelowTurn && !finalRun && belowReplyRuns.length === 0 },
 	));
 	// Settled steers still carry the reports they delivered.
 	if (outcome) body.push(...renderRunsWithCards(noticeRuns));
@@ -9013,7 +9024,7 @@ const TurnGroup = memo(function TurnGroup({
 	// copy and undo row, which belongs to the whole turn.
 	if (finalRun) body.push(...cardsBefore(finalRun), finalReply && spawnTree ? renderSingleRun(finalRun, spawnTree) : renderRun(finalRun));
 	if (spawnTree && !finalReply) body.push(spawnTree);
-	body.push(...renderWorkerRuns(botRuns));
+	body.push(...renderWorkerRuns(belowReplyRuns));
 	const endsTurn = Boolean(outcome) && !group.earlierSegment;
 	if (endsTurn) for (const kind of turnFollowUps.fired) body.push(<FollowUpFiredLabel key={`turn-${kind}-fired`} kind={kind} />);
 	if (endsTurn && turnFollowUps.set.length > 0) body.push(<TurnFollowUpLines key="turn-follow-ups" followUps={turnFollowUps.set} hinted={turnFollowUps.hinted} />);
@@ -11209,9 +11220,9 @@ function isHumanRun(item: ConversationItem | undefined): boolean {
 }
 
 /** Conversation records that stay readable outside a settled turn's folded work. */
-function isBotReplyRun(run: TimelineRun): boolean {
+function readsBelowReply(run: TimelineRun): boolean {
 	const item = run.items[0];
-	return item?.kind === "activity" && item.detail?.event === "bot_reply";
+	return item?.kind === "activity" && (item.detail?.event === "bot_reply" || item.detail?.event === SLACK_NEEDED_EVENT);
 }
 
 /** A run of the agent's own words: what a bubbles chat keeps of a turn's work. */
