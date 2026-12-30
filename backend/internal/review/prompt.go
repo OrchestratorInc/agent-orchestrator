@@ -114,6 +114,11 @@ var reviewMarkerTemplate = domain.ReviewRunMarker("<run-id>")
 // its policy denies everything else, so the reviewer does not spend its turn on
 // denied variants. It must match that harness's permission rules.
 func reviewShellText(spec LaunchSpec) string {
+	if spec.Harness == domain.ReviewerAgy {
+		return `
+Start every ` + "`git diff`, `git log`, and `git show`" + ` with ` + "`--no-ext-diff --no-textconv`" + `, in that order, for example ` + "`git diff --no-ext-diff --no-textconv <base-sha>...<head-commit-from-queue>`" + `. Without both flags the command is denied.
+`
+	}
 	if spec.Harness != domain.ReviewerOpenCodeV2 {
 		return ""
 	}

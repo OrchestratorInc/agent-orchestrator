@@ -229,6 +229,7 @@ func TestCodexReviewChecksRunBeforePosting(t *testing.T) {
 				for _, want := range []string{
 					"Run each submission command alone as shown",
 					"temporarily unavailable, proceed to step 2 without --review-id",
+					"conclusions.\n\nStart every `git diff`, `git log`, and `git show` with `--no-ext-diff --no-textconv`",
 				} {
 					if !strings.Contains(prompt, want) {
 						t.Errorf("agy review prompt missing %q", want)

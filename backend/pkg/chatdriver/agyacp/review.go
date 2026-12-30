@@ -17,15 +17,20 @@ import (
 
 // readOnlyReviewCommandPrefix matches single, unchained read-only git/gh
 // inspection commands a headless PR reviewer runs to inspect the diff and PR
-// metadata. Commands with shell chaining, redirection, expansions, or diff
-// flags that write files (--output/-o) or run configured programs
+// metadata. diff, log, and show must first turn off the diff helpers Git
+// config can name. Commands with shell chaining, redirection, expansions, or
+// diff flags that write files (--output/-o) or run configured programs
 // (--ext-diff/--textconv) are rejected by reviewerReadOnlyCommandAllowed.
 var readOnlyReviewCommandPrefix = regexp.MustCompile(
-	`^(?:gh\s+pr\s+(?:view|diff|checks)|git\s+(?:status|diff|log|show|rev-parse|merge-base))(?:\s|$)`,
+	`^(?:gh\s+pr\s+(?:view|diff|checks)|git\s+(?:(?:diff|log|show)\s+--no-ext-diff\s+--no-textconv|status|rev-parse|merge-base))(?:\s|$)`,
 )
 
 var shellMetaPattern = regexp.MustCompile(`[;&|()` + "`" + `<>\r\n]`)
 var unsafeDiffFlagPattern = regexp.MustCompile(`^(?:--output(?:=|$)|-o|--ext-diff$|--textconv$)`)
+
+// verboseStatusFlagPattern matches -v, which prints a diff through configured
+// textconv helpers and has no flag to turn them off.
+var verboseStatusFlagPattern = regexp.MustCompile(`^(?:--v|-[A-Za-z]*v)`)
 
 // shellQuoteStripper covers shells that quote differently from the POSIX parser.
 var shellQuoteStripper = strings.NewReplacer(`'`, "", `"`, "", `\`, "", "^", "", "‘", "", "’", "", "“", "", "”", "")
@@ -219,7 +224,13 @@ func reviewerReadOnlyCommandAllowed(command string) bool {
 		return false
 	}
 	words, ok := literalCommandWords(command)
-	return ok && !slices.ContainsFunc(append(words, strings.Fields(shellQuoteStripper.Replace(command))...), unsafeDiffFlagPattern.MatchString)
+	if !ok {
+		return false
+	}
+	isStatus := words[1] == "status"
+	return !slices.ContainsFunc(append(words, strings.Fields(shellQuoteStripper.Replace(command))...), func(word string) bool {
+		return unsafeDiffFlagPattern.MatchString(word) || isStatus && verboseStatusFlagPattern.MatchString(word)
+	})
 }
 
 func permissionOption(options []acpsdk.PermissionOption, kind acpsdk.PermissionOptionKind) (acpsdk.PermissionOptionId, bool) {

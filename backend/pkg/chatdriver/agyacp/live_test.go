@@ -13,6 +13,7 @@ import (
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -591,7 +592,7 @@ func TestLiveAntigravityACPReadOnlyReview(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "hello.txt"), []byte("hello reviewer\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "test@example.com"}, {"config", "user.name", "Test"}, {"add", "hello.txt"}, {"commit", "-q", "-m", "init"}} {
+	for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "test@example.com"}, {"config", "user.name", "Test"}, {"add", "hello.txt"}, {"-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"}} {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = workspace
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -602,7 +603,11 @@ func TestLiveAntigravityACPReadOnlyReview(t *testing.T) {
 	fakeBin := t.TempDir()
 	recordPath := filepath.Join(t.TempDir(), "submit.log")
 	fakeAO := filepath.Join(fakeBin, "ao")
-	script := "#!/bin/sh\nprintf '%s\\n---\\n' \"$*\" > " + recordPath + "\ncat >> " + recordPath + "\n"
+	quotedRecordPath, err := syntax.Quote(recordPath, syntax.LangPOSIX)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nprintf '%s\\n---\\n' \"$*\" > " + quotedRecordPath + "\ncat >> " + quotedRecordPath + "\n"
 	if err := os.WriteFile(fakeAO, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -702,7 +707,7 @@ func TestLiveAntigravityACPReadOnlyReview(t *testing.T) {
 		// If the user's login shell re-prepends a real `ao` ahead of fakeBin,
 		// its own refusal in the command's output proves the command ran.
 		if !slices.ContainsFunc(turn.commands, func(detail string) bool {
-			return strings.Contains(detail, "ao review submit") && strings.Contains(detail, "REVIEW_NOT_FOUND")
+			return strings.Contains(detail, "ao "+submitArgs) && strings.Contains(detail, "REVIEW_NOT_FOUND")
 		}) {
 			t.Fatalf("ao review submit did not execute: commands=%q answer=%q", turn.commands, turn.answer)
 		}
