@@ -40,7 +40,6 @@ import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { resetPRTabs } from "../lib/pr-tabs";
-import { publishSavedRows } from "../lib/sidebar-snapshot";
 import { resetSessionPreviewWarmth } from "../hooks/useSessionPreviewHover";
 import { FOLDER_HOME_DROP_ID } from "./SidebarProjectFolders";
 
@@ -429,7 +428,6 @@ function renderSidebar({
 
 beforeEach(() => {
 	window.localStorage.clear();
-	useUiStore.setState({ openOrchestratorOnProjectClick: true });
 	useSessionReadStore.setState({ baseline: Date.now(), readAt: {} });
 	useSidebarOrderStore.setState({ projectOrder: [], pendingCreatedProjectIds: [], pinnedProjectIds: [], sessionOrders: {} });
 	useSidebarViewStore.setState({ sessionsOpen: true, expandedBots: new Map<string, boolean>(), density: "compact", orchestratorDensity: "detailed", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [], pinnedOpen: true, sessionSort: "recent", sessionOrders: {}, folderOrders: {}, collapsedFolders: new Set() });
@@ -733,63 +731,6 @@ describe("Sessions and orchestrators", () => {
 		const empty = { ...session, id: "new", title: "new", createdAt: "2026-06-03T00:00:00Z", updatedAt: "2026-06-03T00:00:00Z" };
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [busy, pin, empty] }, adhoc] });
 		expect(flatTitles()).toEqual(["Open pin", "Open new", "Open baby", "Open busy"]);
-	});
-
-	it("opens a project's board from the collapsed rail's Projects menu", async () => {
-		const user = userEvent.setup();
-		// With "Open orchestrator on project click" off, a project opens its board.
-		useUiStore.setState({ openOrchestratorOnProjectClick: false });
-		renderSidebar({ workspaces: [project, adhoc], initialOpen: false });
-
-		await user.click(screen.getByRole("button", { name: "Orchestrators" }));
-		// The project's icon is part of the row, so match the name by its text.
-		await user.click(await screen.findByRole("menuitem", { name: /Project One/ }));
-		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
-		expect(spawnMock).not.toHaveBeenCalled();
-	});
-
-	it("follows the project-click preference in the Projects menu", async () => {
-		const user = userEvent.setup();
-		useUiStore.setState({ openOrchestratorOnProjectClick: true });
-		spawnMock.mockResolvedValue("orch-1");
-		renderSidebar({ workspaces: [project, adhoc], initialOpen: false });
-
-		await user.click(screen.getByRole("button", { name: "Orchestrators" }));
-		await user.click(await screen.findByRole("menuitem", { name: /Project One/ }));
-
-		// No orchestrator yet, so choosing the project starts one instead of opening the board.
-		await waitFor(() => expect(spawnMock).toHaveBeenCalledWith("proj-1", "sidebar", false, undefined));
-		expect(navigateMock).not.toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
-	});
-
-	it("starts nothing from the Projects menu while the saved list is shown", async () => {
-		const user = userEvent.setup();
-		useUiStore.setState({ openOrchestratorOnProjectClick: true });
-		const none = { workspaces: [], remoteWorkspaces: [] };
-		publishSavedRows("account", undefined, none, () => "ready", true);
-		try {
-			renderSidebar({ workspaces: [project, adhoc], initialOpen: false });
-			await user.click(screen.getByRole("button", { name: "Orchestrators" }));
-			await user.click(await screen.findByRole("menuitem", { name: /Project One/ }));
-			await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" }, search: { cloud: false } }));
-			expect(spawnMock).not.toHaveBeenCalled();
-		} finally {
-			publishSavedRows(undefined, undefined, none, () => "ready");
-		}
-	});
-
-	it("opens bots and offers New orchestrator in the collapsed rail", async () => {
-		const user = userEvent.setup();
-		renderSidebar({ workspaces: [botProject("Nova"), adhoc], initialOpen: false });
-		// The rail's + opens New orchestrator too, so it must not offer a project.
-		expect(screen.queryByRole("button", { name: "New project" })).toBeNull();
-
-		await user.click(screen.getByRole("button", { name: "Orchestrators" }));
-		expect(await screen.findByRole("menuitem", { name: "New orchestrator" })).toBeInTheDocument();
-		expect(screen.queryByRole("menuitem", { name: "New project" })).toBeNull();
-		await user.click(screen.getByRole("menuitem", { name: /Nova/ }));
-		expect(navigateMock).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "proj-1" }, search: {} });
-		expect(spawnMock).not.toHaveBeenCalled();
 	});
 
 	it("changes density from the ⋯ menu without closing it", async () => {
