@@ -2500,7 +2500,7 @@ describe("SessionInspector PR section", () => {
     // The thread keeps its context: file, first comment and replies.
     expect(within(cards[0]).getByText("Debounce this.")).toBeInTheDocument();
     expect(within(cards[0]).getByText("Will do.")).toBeInTheDocument();
-    expect(comments.queryByTestId("pr-comments-resolved")).not.toBeInTheDocument();
+    expect(comments.getByTestId("pr-comments-resolved")).not.toBeVisible();
     expect(comments.getByTestId("pr-comment-composer")).not.toBeVisible();
 
     await userEvent.click(filter.getByRole("button", { name: "All" }));
@@ -2520,11 +2520,31 @@ describe("SessionInspector PR section", () => {
     const empty = within(await comments.findByTestId("pr-comments-none-unresolved"));
     expect(empty.getByText("No unresolved threads.")).toBeInTheDocument();
     expect(comments.getByRole("button", { name: "Unresolved 0" })).toHaveAttribute("aria-pressed", "true");
-    expect(comments.queryByTestId("pr-comments-main")).not.toBeInTheDocument();
+    expect(comments.getByTestId("pr-comments-main")).not.toBeVisible();
 
     await userEvent.click(empty.getByRole("button", { name: "Show all comments" }));
     expect(comments.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
     expect(within(comments.getByTestId("pr-comments-resolved")).getByRole("button", { name: "Resolved · 2" })).toBeInTheDocument();
+  });
+
+  it("keeps an open reply's text and files when the filter goes to Unresolved and back", async () => {
+    servePRTabWithAccess({ allowed: true, location: "acme/repo" });
+    const comments = within(await screen.findByTestId("pr-comments"));
+    const grace = () => comments.getByRole("article", { name: "grace" });
+    await userEvent.click(within(grace()).getByRole("button", { name: "Reply" }));
+    const box = within(grace()).getByRole("textbox", { name: "Write a reply…" });
+    await userEvent.type(box, "Half a reply");
+    await userEvent.upload(within(grace()).getByTestId("pr-comment-file"), new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" }));
+    await waitFor(() => expect((box as HTMLTextAreaElement).value).toContain("![shot.png](attachment:0)"));
+    const draft = (box as HTMLTextAreaElement).value;
+    expect(draft).toContain("Half a reply");
+
+    const filter = within(comments.getByRole("group", { name: "Filter comments" }));
+    await userEvent.click(filter.getByRole("button", { name: "Unresolved 1" }));
+    expect(comments.queryByRole("article", { name: "grace" })).not.toBeInTheDocument();
+    await userEvent.click(filter.getByRole("button", { name: "All" }));
+    expect(within(grace()).getByRole("textbox", { name: "Write a reply…" })).toBe(box);
+    expect(box).toHaveValue(draft);
   });
 
   it("opens another PR shown in the same pane on all its comments", async () => {

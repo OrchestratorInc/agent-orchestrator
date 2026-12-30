@@ -550,7 +550,6 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 	const main = items.filter((item) => !nested.has(item.key) && !(item.kind === "thread" && item.thread.resolved));
 	const unresolvedThreads = main.filter((item) => item.kind === "thread");
 	const unresolvedOnly = filter === "unresolved";
-	const shown = unresolvedOnly ? unresolvedThreads : main;
 	const hasThreads = items.some((item) => item.kind === "thread");
 
 	const myAvatar = login ? <PRAvatar name={login} size="lg" /> : undefined;
@@ -645,7 +644,7 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 			const { review } = item;
 			const verdict = review.verdict === "approved" || review.verdict === "changes_requested" ? review.verdict : "commented";
 			return (
-				<div data-kind="review" key={item.key}>
+				<div data-kind="review" hidden={unresolvedOnly} key={item.key}>
 					<PRCommentCard
 						at={review.submittedAt}
 						author={review.reviewerId}
@@ -676,7 +675,7 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 		}
 		const { comment } = item;
 		return (
-			<div data-kind="comment" key={item.key}>
+			<div data-kind="comment" hidden={unresolvedOnly} key={item.key}>
 				<PRCommentCard
 					at={comment.createdAt}
 					author={comment.author}
@@ -736,8 +735,12 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 					<Button onClick={() => setFilter("all")} size="xs" type="button" variant="quiet">{t("pr.comments.filter.showAll")}</Button>
 				</div>
 			) : null}
-			{shown.length > 0 ? <div className="flex min-w-0 flex-col gap-3" data-testid="pr-comments-main">{[...shown].reverse().map(card)}</div> : null}
-			{unresolvedOnly ? null : <Fold count={resolved.length} defaultOpen={false} label={t("pr.comments.resolvedThreads")} testId="pr-comments-resolved">{resolved.map(card)}</Fold>}
+			{main.length > 0 ? <div className="flex min-w-0 flex-col gap-3" data-testid="pr-comments-main" hidden={unresolvedOnly && unresolvedThreads.length === 0}>{[...main].reverse().map(card)}</div> : null}
+			{resolved.length > 0 ? (
+				<div className="min-w-0" hidden={unresolvedOnly}>
+					<Fold count={resolved.length} defaultOpen={false} label={t("pr.comments.resolvedThreads")} testId="pr-comments-resolved">{resolved.map(card)}</Fold>
+				</div>
+			) : null}
 			{canWrite ? <div className="min-w-0" hidden={unresolvedOnly}>{newComment}</div> : null}
 		</div>
 	);
