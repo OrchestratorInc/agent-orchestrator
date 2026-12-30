@@ -431,22 +431,21 @@ describe("native WorkOS authentication", () => {
     ).rejects.toThrow("Sign in to Orchestrator Cloud before connecting a provider.");
   });
 
-  describe("Claude browser login local fallback token", () => {
-    const tokenFile = () => path.join(dataDir, "harnesses", "claude-code", "oauth-token");
+  describe("Provider browser login cancellation", () => {
     const connect = async () => {
       const handler = mocks.ipcHandle.mock.calls.find(
         ([channel]) => channel === "cloud:connectProviderAuth",
       )?.[1] as (event: unknown, input: unknown) => Promise<void>;
-      return handler({}, { baseUrl: "https://cloud.example", provider: "claude-code", persistLocalClaudeToken: true });
+      return handler({}, { baseUrl: "https://cloud.example", provider: "codex" });
     };
 
     beforeEach(async () => {
       await beginCloudSignIn(dataDir);
       await handleCloudDeepLink("ao-app://callback?code=code_123&state=state_123", dataDir);
       mocks.providerAuthenticate.mockResolvedValue({
-        provider: "claude-code",
-        credentialType: "oauth_token",
-        secret: "sk-ant-oat01-test-token",
+        provider: "codex",
+        credentialType: "auth_json",
+        secret: "test-auth-json",
       });
     });
 
@@ -472,7 +471,7 @@ describe("native WorkOS authentication", () => {
         const ready = new Promise<AbortSignal>((resolve) => { started = resolve; });
         mocks.providerAuthenticate.mockImplementationOnce((_dir: string, signal: AbortSignal) => new Promise((resolve) => {
           started(signal);
-          finish = () => resolve({ provider: "claude-code", credentialType: "oauth_token", secret: "old-test-token" });
+          finish = () => resolve({ provider: "codex", credentialType: "auth_json", secret: "old-test-token" });
         }));
         const result = connect().catch((err: unknown) => err);
         return { result, signal: await ready, finish };
@@ -491,19 +490,17 @@ describe("native WorkOS authentication", () => {
       expect(save).not.toHaveBeenCalled();
       await connect();
       expect(save).toHaveBeenCalledTimes(1);
-      await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
     });
 
-    it("finishes a confirmed Claude save if Cancel races the successful response", async () => {
+    it("finishes a confirmed provider save if Cancel races the successful response", async () => {
       vi.spyOn(globalThis, "fetch").mockImplementationOnce(async () => {
         await cancelLogin();
         return new Response("{}");
       });
       await connect();
-      await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
     });
 
-    it("ignores a late Cloud save after a cancelled Claude login and a successful retry", async () => {
+    it("ignores a late Cloud save after a cancelled provider login and a successful retry", async () => {
       let sent!: (signal: AbortSignal) => void;
       const saving = new Promise<AbortSignal>((resolve) => { sent = resolve; });
       let answer!: (response: Response) => void;
@@ -512,7 +509,7 @@ describe("native WorkOS authentication", () => {
         sent(init?.signal as AbortSignal);
         return pending;
       }).mockResolvedValueOnce(new Response("{}"));
-      mocks.providerAuthenticate.mockResolvedValueOnce({ provider: "claude-code", credentialType: "oauth_token", secret: "old-test-token" });
+      mocks.providerAuthenticate.mockResolvedValueOnce({ provider: "codex", credentialType: "auth_json", secret: "old-test-token" });
       const first = connect();
       const signal = await saving;
       await cancelLogin();
@@ -520,68 +517,8 @@ describe("native WorkOS authentication", () => {
       answer(new Response("{}"));
       await expect(first).rejects.toThrow("cancelled");
       expect(signal.aborted).toBe(true);
-      await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
     });
 
-    it("keeps the local token once the cloud credential is saved", async () => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
-      await connect();
-      await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
-    });
-
-    it("does not leave a local token behind when the cloud save fails", async () => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 500 }));
-      await expect(connect()).rejects.toThrow("Orchestrator Cloud could not save the provider credential.");
-      await expect(readFile(tokenFile(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
-    });
-
-    it("does not leave a local token behind when the cloud is unreachable", async () => {
-      vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("fetch failed"));
-      await expect(connect()).rejects.toThrow("fetch failed");
-      await expect(readFile(tokenFile(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
-    });
-
-    // Local sessions use the default account's login: an account login is
-    // kept locally only when the control plane saved it as the default.
-    const connectAccount = async (account: string) => {
-      const handler = mocks.ipcHandle.mock.calls.find(
-        ([channel]) => channel === "cloud:connectProviderAuth",
-      )?.[1] as (event: unknown, input: unknown) => Promise<{ accountId: string } | undefined>;
-      return handler({}, { baseUrl: "https://cloud.example", provider: "claude-code", persistLocalClaudeToken: true, account });
-    };
-
-    it("keeps an added account's token only when the control plane made it the default", async () => {
-      const answer = (isDefault: boolean) => new Response(JSON.stringify({ agentAccount: { id: "a", isDefault } }), { status: 201 });
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(answer(false));
-      await connectAccount("new");
-      await expect(readFile(tokenFile(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
-
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(answer(true));
-      await connectAccount("new");
-      await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
-    });
-
-    it("returns only the saved ID and keeps the default fallback through a late Cancel", async () => {
-      const accountId = "33333333-3333-4333-8333-333333333333";
-      vi.spyOn(globalThis, "fetch").mockImplementationOnce(async (_url, init) => {
-        const response = new Response("{}");
-        vi.spyOn(response, "json").mockImplementationOnce(async () => {
-          await cancelLogin();
-          init?.signal?.throwIfAborted();
-          return { agentAccount: { id: accountId, isDefault: true, email: "private@example.test" } };
-        });
-        return response;
-      });
-      await expect(connectAccount("new")).resolves.toStrictEqual({ accountId });
-      await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
-    });
-
-    it("keeps a signed-in-again account's token only when it is the default", async () => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        new Response(JSON.stringify({ agentAccount: { id: "a", isDefault: false } }), { status: 200 }));
-      await connectAccount("33333333-3333-4333-8333-333333333333");
-      await expect(readFile(tokenFile(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
-    });
   });
 
   describe("Cloud agent accounts", () => {

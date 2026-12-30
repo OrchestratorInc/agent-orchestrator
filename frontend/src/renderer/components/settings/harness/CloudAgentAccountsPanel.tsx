@@ -155,7 +155,9 @@ function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, 
 }) {
 	const { t } = useTranslation();
 	const plan = formatPlanName(account.plan);
+	const oldClaudeLogin = account.agent === "claude-code" && account.credentialType === "oauth_token";
 	const invalid = account.validationState === "invalid";
+	const invalidReason = oldClaudeLogin ? t("cloudCredential.claudeApiKey") : account.invalidReason;
 	const meta = [
 		plan ? t("settings.codexAccounts.planLabel", { name: plan }) : null,
 		// A name the user gave hides the login's email; keep it findable.
@@ -173,7 +175,7 @@ function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, 
 			</div>
 			<div className="flex shrink-0 items-center gap-2">
 				{/* A signed-out login, or a subscription login that can be redone in the browser; a working key has nothing to sign in again. */}
-				{onSignInAgain && (invalid || isCloudSubscriptionAccount(account)) ? <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignInAgain}>{t("settings.agentAccounts.signInAgain")}</Button> : null}
+				{onSignInAgain && (invalid || (!oldClaudeLogin && isCloudSubscriptionAccount(account))) ? <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignInAgain}>{oldClaudeLogin ? t("settings.codexAccounts.add") : t("settings.agentAccounts.signInAgain")}</Button> : null}
 				{account.isDefault
 					? <span className="text-xs text-muted-foreground">{t("settings.agentAccounts.default")}</span>
 					: invalid ? null : <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onMakeDefault}>{t("settings.agentAccounts.makeDefault")}</Button>}
@@ -181,7 +183,7 @@ function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, 
 				<Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="destructive-ghost" aria-label={t("settings.agentAccounts.remove")} disabled={busy} onClick={onRemove}><Trash2 aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("settings.agentAccounts.remove")}</TooltipContent></Tooltip>
 			</div>
 		</div>
-		{invalid && account.invalidReason ? <p className="mt-2 text-xs text-warning">{account.invalidReason}</p> : null}
+		{invalid && invalidReason ? <p className="mt-2 text-xs text-warning">{invalidReason}</p> : null}
 		{!invalid && reading ? <>
 			<CloudReadingStatusLine reading={reading} now={now} className="mt-2" />
 			<LimitMeters windows={meterWindows(reading, now)} />

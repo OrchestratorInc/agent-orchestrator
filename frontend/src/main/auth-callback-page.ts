@@ -7,12 +7,12 @@
 // its own.
 //
 // It confirms only what has happened by the time it is sent: the provider
-// authorized the sign-in. Claude and GitHub credentials are saved afterwards
+// authorized the sign-in. Antigravity and GitHub credentials are saved afterwards
 // (the cloud:connectProviderAuth handler in cloud-auth.ts, and the renderer
 // for GitHub), and that save can still fail, so the desktop app reports it,
 // not this page.
 //
-// Used by Claude Code and GitHub sign-in in every build, and by Orchestrator Cloud
+// Used by Antigravity and GitHub sign-in in every build, and by Orchestrator Cloud
 // sign-in only when it uses a loopback redirect (development builds, or an
 // AO_CLOUD_AUTH_REDIRECT override). Packaged Cloud sign-in returns through a
 // hosted HTTPS page instead (resolveCloudAuthRedirect).
@@ -24,7 +24,7 @@
 
 import logoSvg from "../../assets/ao-logo.svg?raw";
 
-export type AuthCallbackProvider = "cloud" | "claude-code" | "github" | "agy";
+export type AuthCallbackProvider = "cloud" | "github" | "agy";
 
 /**
  * Brings Orchestrator to the front. No ao-app:// handler acts on this host, so
@@ -60,7 +60,6 @@ const RETURN_DELAY_MS = 1500;
 
 const PROVIDER_NAME: Record<AuthCallbackProvider, string> = {
 	cloud: "Orchestrator",
-	"claude-code": "Claude Code",
 	github: "GitHub",
 	agy: "Antigravity",
 };

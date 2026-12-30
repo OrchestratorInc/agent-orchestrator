@@ -5,12 +5,12 @@ import { APP_RETURN_URL, authCallbackReturnUrl, renderAuthCallbackPage } from ".
 describe("renderAuthCallbackPage", () => {
 	it("names the service on success and failure", () => {
 		expect(renderAuthCallbackPage({ provider: "cloud", ok: true })).toContain("<title>Signed in to Orchestrator</title>");
-		expect(renderAuthCallbackPage({ provider: "claude-code", ok: true })).toContain("<h1>Signed in to Claude Code</h1>");
+		expect(renderAuthCallbackPage({ provider: "agy", ok: true })).toContain("<h1>Signed in to Antigravity</h1>");
 		expect(renderAuthCallbackPage({ provider: "github", ok: false })).toContain("<h1>Couldn’t sign in to GitHub</h1>");
 	});
 
 	it("confirms the sign-in only, not the save that follows it", () => {
-		for (const provider of ["cloud", "claude-code", "github"] as const) {
+		for (const provider of ["cloud", "agy", "github"] as const) {
 			const page = renderAuthCallbackPage({ provider, ok: true, returnUrl: APP_RETURN_URL });
 			expect(page).not.toMatch(/saved|connected/i);
 		}
@@ -30,11 +30,11 @@ describe("renderAuthCallbackPage", () => {
 	});
 
 	it("returns to the app on its own only after a successful sign-in", () => {
-		const success = renderAuthCallbackPage({ provider: "claude-code", ok: true, returnUrl: APP_RETURN_URL });
+		const success = renderAuthCallbackPage({ provider: "agy", ok: true, returnUrl: APP_RETURN_URL });
 		expect(success).toContain(`location.href=${JSON.stringify(APP_RETURN_URL)}`);
 		expect(success).toContain(`href="${APP_RETURN_URL}"`);
 
-		const failure = renderAuthCallbackPage({ provider: "claude-code", ok: false, returnUrl: APP_RETURN_URL });
+		const failure = renderAuthCallbackPage({ provider: "agy", ok: false, returnUrl: APP_RETURN_URL });
 		expect(failure).not.toContain("<script");
 		expect(failure).toContain(`href="${APP_RETURN_URL}"`);
 		expect(failure).toContain("Try signing in again from Orchestrator.");

@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn, type SpawnOptions } from "node:child_process";
 import { constants as fsConstants } from "node:fs";
-import { access, chmod, lstat, mkdtemp, mkdir, readdir, readFile, rm } from "node:fs/promises";
+import { access, chmod, mkdtemp, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -18,41 +18,6 @@ import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { createLoginShellRunner, type LoginShellRunnerOptions } from "./login-shell-runner";
 
 const MAX_AUTH_DOCUMENT_BYTES = 64 << 10;
-
-// A Claude Code setup token. `claude setup-token` emits one of these for use in
-// headless/cloud contexts; matching on the token shape (rather than a specific
-// storage file) keeps extraction stable across claude versions, which have moved
-// the credential between settings.json, .credentials.json, and the OS keychain.
-const CLAUDE_OAUTH_TOKEN_PATTERN = /sk-ant-oat[0-9A-Za-z_-]{10,}/;
-
-export function extractClaudeOAuthToken(text: string): string | null {
-	const match = text.match(CLAUDE_OAUTH_TOKEN_PATTERN);
-	return match ? match[0] : null;
-}
-
-// Fallback for claude builds that write the setup token to a file instead of (or
-// in addition to) stdout. Scans only the per-login isolated config dir, never the
-// user's real ~/.claude, for a token in any file it created.
-export async function readClaudeOAuthTokenFromDir(dir: string): Promise<string | null> {
-	let entries: string[];
-	try {
-		entries = await readdir(dir);
-	} catch {
-		return null;
-	}
-	for (const entry of entries) {
-		const full = path.join(dir, entry);
-		try {
-			const stat = await lstat(full);
-			if (!stat.isFile() || stat.size === 0 || stat.size > MAX_AUTH_DOCUMENT_BYTES) continue;
-			const token = extractClaudeOAuthToken(await readFile(full, "utf8"));
-			if (token) return token;
-		} catch {
-			// unreadable entry; keep scanning
-		}
-	}
-	return null;
-}
 
 // Codex writes auth.json to CODEX_HOME (forced via cli_auth_credentials_store).
 // Locate it defensively: the direct path first, then a shallow scan, so a codex
@@ -87,7 +52,7 @@ export async function findCodexAuthFile(codexHome: string): Promise<string | nul
 // A macOS app launched from Finder/Dock inherits a minimal PATH
 // (/usr/bin:/bin:/usr/sbin:/sbin), not the user's shell PATH, so an agent CLI
 // installed by Homebrew, npm, or an install script is invisible to a bare
-// spawn("claude"). Search these common install locations in addition to the
+// spawn("codex"). Search these common install locations in addition to the
 // inherited PATH before giving up. (A dev app started from a terminal already
 // inherits the full PATH, which is why the login flow works there.)
 function knownBinDirs(): string[] {
@@ -240,8 +205,7 @@ const codexAuthFlow: ProviderAuthFlow = {
 				return secret;
 			};
 
-			// Resolve as soon as codex writes auth.json, not when the CLI exits: like
-			// `claude setup-token`, `codex login` can leave the process idling after
+			// Resolve as soon as codex writes auth.json, not when the CLI exits: `codex login` can leave the process idling after
 			// the browser round-trip, which would otherwise time out at 5 minutes even
 			// though a valid credential is already on disk.
 			secret = await new Promise<string>((resolve, reject) => {
@@ -322,56 +286,25 @@ function base64Url(buf: Buffer): string {
 	return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-// Claude Code's public OAuth client id and endpoints, mirrored from the claude
-// binary (verified against 2.1.284: CLIENT_ID / CLAUDE_AI_AUTHORIZE_URL /
-// TOKEN_URL). `claude setup-token` performs exactly this PKCE authorization-code
-// flow over a localhost loopback redirect and, for the long-lived token, requests
-// a one-year lifetime.
-const CLAUDE_OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
-const CLAUDE_OAUTH_AUTHORIZE_URL = "https://claude.com/cai/oauth/authorize";
-const CLAUDE_OAUTH_TOKEN_URL = "https://platform.claude.com/v1/oauth/token";
-const CLAUDE_OAUTH_SCOPE = "user:inference";
-const CLAUDE_OAUTH_TOKEN_TTL_SECONDS = 31_536_000; // one year, matching `setup-token`
-
-// Build the Claude OAuth authorize URL for a PKCE loopback login. Kept pure and
-// exported so the parameter set the CLI depends on (client id, loopback redirect,
-// user:inference scope, S256 challenge) is guarded by a unit test.
-export function buildClaudeAuthorizeUrl(redirectUri: string, codeChallenge: string, state: string): string {
-	const params = new URLSearchParams({
-		code: "true",
-		client_id: CLAUDE_OAUTH_CLIENT_ID,
-		response_type: "code",
-		redirect_uri: redirectUri,
-		scope: CLAUDE_OAUTH_SCOPE,
-		code_challenge: codeChallenge,
-		code_challenge_method: "S256",
-		state,
-	});
-	return `${CLAUDE_OAUTH_AUTHORIZE_URL}?${params.toString()}`;
-}
-
 type AuthorizationCode = {
 	code: string;
 	codeVerifier: string;
 	redirectUri: string;
-	state: string;
 	signal: AbortSignal;
 };
 
 function browserLogin(
-	provider: "claude-code" | "agy",
 	signal: AbortSignal | undefined,
 	exchange: (input: AuthorizationCode) => Promise<ProviderAuthCredential>,
 ): Promise<ProviderAuthCredential> {
-	const google = provider === "agy";
-	const label = google ? "Google" : "Claude";
+	const provider = "agy";
+	const label = "Google";
 	const error = (reason: string, message: string, cause?: unknown) =>
-		new AoError(`${google ? "AGY" : "CLAUDE"}_SIGNIN_${reason}`, message, { cause });
+		new AoError(`AGY_SIGNIN_${reason}`, message, { cause });
 	const codeVerifier = base64Url(crypto.randomBytes(32));
 	const codeChallenge = base64Url(crypto.createHash("sha256").update(codeVerifier).digest());
 	const state = crypto.randomBytes(32).toString("hex");
-	const callbackPath = google ? AGY_LOOPBACK_PATH : "/callback";
-	const buildUrl = google ? buildAgyAuthorizeUrl : buildClaudeAuthorizeUrl;
+	const callbackPath = AGY_LOOPBACK_PATH;
 
 	return new Promise((resolve, reject) => {
 		let phase: "waiting" | "exchanging" | "finished" = "waiting";
@@ -431,7 +364,7 @@ function browserLogin(
 				return;
 			}
 			phase = "exchanging";
-			void exchange({ code, codeVerifier, redirectUri, state, signal: request.signal }).then((credential) => {
+			void exchange({ code, codeVerifier, redirectUri, signal: request.signal }).then((credential) => {
 				if (phase === "finished") return;
 				finish(true);
 				resolve(credential);
@@ -450,43 +383,13 @@ function browserLogin(
 				fail(error("CALLBACK_SERVER_FAILED", "Failed to start local callback server."));
 				return;
 			}
-			redirectUri = google ? agyLoopbackRedirect(addr.port) : `http://localhost:${addr.port}/callback`;
-			void shell.openExternal(buildUrl(redirectUri, codeChallenge, state)).catch((cause: unknown) => {
+			redirectUri = agyLoopbackRedirect(addr.port);
+			void shell.openExternal(buildAgyAuthorizeUrl(redirectUri, codeChallenge, state)).catch((cause: unknown) => {
 				fail(error("BROWSER_FAILED", `Could not open the browser for ${label} sign-in.`, cause));
 			});
 		});
 	});
 }
-
-const claudeAuthFlow: ProviderAuthFlow = {
-	provider: "claude-code",
-	authenticate(_dataDir, signal) {
-		return browserLogin("claude-code", signal, async ({ code, codeVerifier, redirectUri, state, signal }) => {
-			const tokenRes = await fetch(CLAUDE_OAUTH_TOKEN_URL, {
-				method: "POST",
-				redirect: "error",
-				signal,
-				headers: { "Content-Type": "application/json", Accept: "application/json" },
-				body: JSON.stringify({
-					grant_type: "authorization_code",
-					code,
-					redirect_uri: redirectUri,
-					client_id: CLAUDE_OAUTH_CLIENT_ID,
-					code_verifier: codeVerifier,
-					state,
-					expires_in: CLAUDE_OAUTH_TOKEN_TTL_SECONDS,
-				}),
-			});
-			if (!tokenRes.ok) throw new Error(`Claude token exchange failed (HTTP ${tokenRes.status}).`);
-			const tokenBody = (await tokenRes.json()) as Record<string, unknown>;
-			const accessToken = tokenBody.access_token;
-			if (typeof accessToken !== "string" || extractClaudeOAuthToken(accessToken) !== accessToken) {
-				throw new Error("Claude did not return a valid setup token.");
-			}
-			return { provider: "claude-code", credentialType: "oauth_token", secret: accessToken };
-		});
-	},
-};
 
 // GitHub OAuth scopes requested by Agent Orchestrator:
 //   repo        – full control of public and private repos (clone, push, pull, PRs, issues, hooks)
@@ -644,7 +547,7 @@ const agyAuthFlow: ProviderAuthFlow = {
 	provider: "agy",
 	async authenticate(_dataDir, signal, cloud) {
 		if (!cloud) throw new AoError("AGY_SIGNIN_NEEDS_CLOUD", "Sign in to Orchestrator Cloud before connecting Antigravity.");
-		return browserLogin("agy", signal, async ({ code, codeVerifier, redirectUri, signal }) => {
+		return browserLogin(signal, async ({ code, codeVerifier, redirectUri, signal }) => {
 			const response = await fetch(`${cloud.apiBase}/me/providers/agy/google-sign-in`, {
 				method: "POST",
 				redirect: "error",
@@ -667,7 +570,6 @@ const agyAuthFlow: ProviderAuthFlow = {
 // entered via the credential dialog (like cursor) -- not a ProviderAuthFlow.
 const flows = new Map<string, ProviderAuthFlow>([
 	[codexAuthFlow.provider, codexAuthFlow],
-	[claudeAuthFlow.provider, claudeAuthFlow],
 	[githubAuthFlow.provider, githubAuthFlow],
 	[agyAuthFlow.provider, agyAuthFlow],
 ]);

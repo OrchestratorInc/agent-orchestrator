@@ -69,21 +69,21 @@ describe("Cloud browser authentication lifecycle", () => {
 		return response;
 	}
 
-	it.each(["claude-code", "agy"])("does not launch a browser after cancelling %s during bind", async (provider) => {
-		const login = providerAuthFlow(provider).authenticate("unused", cancellation.signal, cloud);
+	it("does not launch a browser after cancelling AGY during bind", async () => {
+		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal, cloud);
 		cancellation.abort();
 		await expect(login).rejects.toThrow("cancelled");
 		expect(shell.openExternal).not.toHaveBeenCalled();
 		expect(server.close).toHaveBeenCalledTimes(1);
 	});
 
-	it.each(["claude-code", "agy"])("claims one %s callback and discards a late exchange on cancellation", async (provider) => {
-		const login = providerAuthFlow(provider).authenticate("unused", cancellation.signal, cloud);
+	it("claims one AGY callback and discards a late exchange on cancellation", async () => {
+		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal, cloud);
 		const first = await callback();
 		const duplicate = await callback();
 		cancellation.abort();
 		await expect(login).rejects.toThrow("cancelled");
-		finishExchange(Response.json({ access_token: "sk-ant-oat01-fake-example", secret: signIn }));
+		finishExchange(Response.json({ secret: signIn }));
 		await first.ended;
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 		expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
@@ -92,56 +92,27 @@ describe("Cloud browser authentication lifecycle", () => {
 		expect(server.close).toHaveBeenCalledTimes(1);
 	});
 
-	it("keeps a new Claude exchange separate from two earlier abandoned attempts", async () => {
-		const first = providerAuthFlow("claude-code").authenticate("unused", cancellation.signal);
-		const previousState = new URL(await browserUrl).searchParams.get("state")!;
-		const pending = await callback();
-		cancellation.abort();
-		await expect(first).rejects.toThrow("cancelled");
-		const other = new AbortController();
-		const agy = providerAuthFlow("agy").authenticate("unused", other.signal, cloud);
-		other.abort();
-		await expect(agy).rejects.toThrow("cancelled");
-		vi.mocked(createServer).mockClear();
-		browserUrl = new Promise((resolve) => {
-			vi.mocked(shell.openExternal).mockImplementationOnce(async (url) => resolve(url));
-		});
-		const retry = providerAuthFlow("claude-code").authenticate("unused");
-		const token = "sk-ant-oat01-new-example";
-		fetchMock.mockResolvedValueOnce(Response.json({ access_token: token }));
-		const stale = await callback(previousState);
-		expect(stale.writeHead).toHaveBeenCalledExactlyOnceWith(400, expect.any(Object));
-		expect(fetchMock).toHaveBeenCalledTimes(1);
-		const current = await callback();
-		await expect(retry).resolves.toEqual({ provider: "claude-code", credentialType: "oauth_token", secret: token });
-		finishExchange(Response.json({ access_token: "sk-ant-oat01-old-example" }));
-		await pending.ended;
-		expect(pending.writeHead).toHaveBeenCalledExactlyOnceWith(400, expect.any(Object));
-		expect(current.writeHead).toHaveBeenCalledExactlyOnceWith(200, expect.any(Object));
-		expect(fetchMock).toHaveBeenCalledTimes(2);
-	});
-
-	it.each(["claude-code", "agy"])("times out one pending %s exchange and ignores its late response", async (provider) => {
-		const login = providerAuthFlow(provider).authenticate("unused", cancellation.signal, cloud);
+	it("times out one pending AGY exchange and ignores its late response", async () => {
+		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal, cloud);
 		const pending = await callback();
 		const result = expect(login).rejects.toThrow("timed out");
 		await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
 		await result;
 		expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
-		finishExchange(Response.json({ access_token: "sk-ant-oat01-old-example", secret: signIn }));
+		finishExchange(Response.json({ secret: signIn }));
 		await vi.advanceTimersByTimeAsync(0);
 		expect(pending.writeHead).toHaveBeenCalledExactlyOnceWith(400, expect.any(Object));
 		expect(server.close).toHaveBeenCalledTimes(1);
 	});
 
-	it.each([["agy", "AGY"], ["claude-code", "CLAUDE"]])("closes the %s callback server when the browser cannot launch", async (provider, prefix) => {
+	it("closes the AGY callback server when the browser cannot launch", async () => {
 		let failLaunch!: (error: Error) => void;
 		browserLaunch = new Promise<void>((_resolve, reject) => { failLaunch = reject; });
-		const login = providerAuthFlow(provider).authenticate("unused", cancellation.signal, cloud).catch((error: unknown) => error);
+		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal, cloud).catch((error: unknown) => error);
 		await browserUrl;
 		const failure = new Error("No application can open the authorize URL");
 		failLaunch(failure);
-		expect(await login).toMatchObject({ code: `${prefix}_SIGNIN_BROWSER_FAILED`, cause: failure });
+		expect(await login).toMatchObject({ code: "AGY_SIGNIN_BROWSER_FAILED", cause: failure });
 		expect(server.close).toHaveBeenCalledTimes(1);
 		expect(fetchMock).not.toHaveBeenCalled();
 		cancellation.abort();
@@ -239,7 +210,7 @@ describe("Antigravity browser login availability", () => {
 	});
 
 	it("keeps other browser flows available", () => {
-		expect(providerAuthAvailable("claude-code")).toBe(true);
+		expect(providerAuthAvailable("claude-code")).toBe(false);
 		expect(providerAuthAvailable("codex")).toBe(true);
 		expect(providerAuthAvailable("github")).toBe(true);
 		expect(providerAuthAvailable("unknown")).toBe(false);

@@ -103,45 +103,35 @@ describe("CloudHarnessLoginPanel", () => {
 		await user.click(await screen.findByRole("button", { name: "Log in with Google" }));
 		expect(screen.queryByText("Checking…")).toBeNull();
 		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledWith({
-			baseUrl: "https://cloud.example.test", provider: "agy", persistLocalClaudeToken: false,
+			baseUrl: "https://cloud.example.test", provider: "agy",
 		});
 		await waitFor(() => expect(onClose).toHaveBeenCalled());
 	});
 
-	it("defaults Claude Code to logging in with Anthropic and offers the fallbacks", () => {
-		renderPanel();
-		expect(screen.getByRole("button", { name: "Log in with Anthropic" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Setup token" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Anthropic API key" })).toBeInTheDocument();
-		expect(screen.queryByRole("textbox")).toBeNull();
-	});
-
-	it("logs in through the browser as a personal credential that also covers local sessions", async () => {
-		bridgeMocks.connectProviderAuth.mockResolvedValue(undefined);
+	it("offers only a key for Claude and keeps a pasted plan token out of the key field", async () => {
 		const user = userEvent.setup();
-		const { onClose } = renderPanel();
-		await user.click(screen.getByRole("button", { name: "Log in with Anthropic" }));
-
-		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledWith({
-			baseUrl: "https://cloud.example.test",
-			provider: "claude-code",
-			persistLocalClaudeToken: true,
-		});
-		await waitFor(() => expect(onClose).toHaveBeenCalled());
+		renderPanel();
+		expect(screen.queryByRole("button", { name: "Log in with Anthropic" })).toBeNull();
+		expect(screen.queryByText("Setup token")).toBeNull();
+		const field = screen.getByLabelText("API key");
+		await user.click(field);
+		await user.paste("sk-ant-oat-fixture");
+		expect(field).toHaveValue("");
+		expect(screen.getByRole("button", { name: "Save and verify" })).toBeDisabled();
 	});
 
 	it("cancels a pending browser login without showing an error", async () => {
 		pendingLogin();
 		const user = userEvent.setup();
-		const { onClose } = renderPanel();
-		await user.click(screen.getByRole("button", { name: "Log in with Anthropic" }));
+		const { onClose } = renderPanel("codex");
+		await user.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
 		expect(screen.getByRole("status")).toHaveTextContent("Waiting for browser…");
-		expect(screen.queryByRole("button", { name: "Log in with Anthropic" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Log in with ChatGPT" })).toBeNull();
 
 		await user.click(screen.getByRole("button", { name: "Cancel" }));
 
 		expect(bridgeMocks.cancelProviderAuth).toHaveBeenCalledTimes(1);
-		expect(await screen.findByRole("button", { name: "Log in with Anthropic" })).toBeEnabled();
+		expect(await screen.findByRole("button", { name: "Log in with ChatGPT" })).toBeEnabled();
 		expect(screen.queryByRole("alert")).toBeNull();
 		expect(onClose).not.toHaveBeenCalled();
 	});
@@ -150,8 +140,8 @@ describe("CloudHarnessLoginPanel", () => {
 		let resolve: () => void = () => {};
 		bridgeMocks.connectProviderAuth.mockImplementation(() => new Promise<void>((res) => { resolve = res; }));
 		const user = userEvent.setup();
-		const { onClose, unmount } = renderPanel();
-		await user.click(screen.getByRole("button", { name: "Log in with Anthropic" }));
+		const { onClose, unmount } = renderPanel("codex");
+		await user.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
 
 		unmount();
 		expect(bridgeMocks.cancelProviderAuth).toHaveBeenCalledTimes(1);
@@ -167,11 +157,11 @@ describe("CloudHarnessLoginPanel", () => {
 		const user = userEvent.setup();
 		render(
 			<QueryClientProvider client={new QueryClient()}>
-				<CloudHarnessLoginPanel agent="claude-code" onClose={vi.fn()} onPendingChange={onPendingChange} />
+				<CloudHarnessLoginPanel agent="codex" onClose={vi.fn()} onPendingChange={onPendingChange} />
 			</QueryClientProvider>,
 		);
 		expect(onPendingChange).not.toHaveBeenCalled();
-		await user.click(screen.getByRole("button", { name: "Log in with Anthropic" }));
+		await user.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
 		expect(onPendingChange).toHaveBeenLastCalledWith(true);
 
 		await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -180,28 +170,18 @@ describe("CloudHarnessLoginPanel", () => {
 	});
 
 	it("leaves nothing to cancel when the panel leaves before any browser login", () => {
-		const { unmount } = renderPanel();
+		const { unmount } = renderPanel("codex");
 		unmount();
 		expect(bridgeMocks.cancelProviderAuth).not.toHaveBeenCalled();
 	});
 
 	it("still shows a real login failure", async () => {
-		bridgeMocks.connectProviderAuth.mockRejectedValue(new Error("Claude sign-in did not complete."));
+		bridgeMocks.connectProviderAuth.mockRejectedValue(new Error("Codex sign-in did not complete."));
 		const user = userEvent.setup();
-		renderPanel();
-		await user.click(screen.getByRole("button", { name: "Log in with Anthropic" }));
+		renderPanel("codex");
+		await user.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
 
-		expect(await screen.findByRole("alert")).toHaveTextContent("Claude sign-in did not complete.");
-	});
-
-	it("takes a setup token as the local key form does, with the local hint for getting one", async () => {
-		const user = userEvent.setup();
-		renderPanel();
-		await user.click(screen.getByRole("button", { name: "Setup token" }));
-
-		expect(screen.getByLabelText("Setup token")).toHaveAttribute("placeholder", "sk-ant-oat01-…");
-		expect(screen.getByText("Paste a token from claude setup-token.")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Log in with Anthropic" })).toBeInTheDocument();
+		expect(await screen.findByRole("alert")).toHaveTextContent("Codex sign-in did not complete.");
 	});
 
 	it("takes an API key as the local key form does, linking the page where the key is made", async () => {
@@ -216,9 +196,7 @@ describe("CloudHarnessLoginPanel", () => {
 	});
 
 	it("warns that a Claude API key bills the API account", async () => {
-		const user = userEvent.setup();
 		renderPanel();
-		await user.click(screen.getByRole("button", { name: "Anthropic API key" }));
 		expect(screen.getByLabelText("API key")).toHaveAttribute("placeholder", "sk-ant-…");
 		expect(screen.getByText(/billed per token to your API account/)).toBeInTheDocument();
 	});
@@ -238,7 +216,6 @@ describe("CloudHarnessLoginPanel", () => {
 	it("translates method names and placeholders whole, inserting only the provider brand", async () => {
 		await appI18n.changeLanguage("de");
 		renderPanel();
-		expect(screen.getByRole("button", { name: "Setup-Token" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Anthropic-API-Schlüssel" })).toBeInTheDocument();
 		// A key with no shape of its own keeps the translated, brand-only placeholder.
 		cleanup();
@@ -258,18 +235,15 @@ describe("CloudHarnessLoginPanel", () => {
 		await waitFor(() => expect(onClose).toHaveBeenCalled());
 	});
 
-	it("saves a login as another account, leaving the local login to the main process", async () => {
+	it("saves a login as another account", async () => {
 		bridgeMocks.connectProviderAuth.mockResolvedValue(undefined);
 		const user = userEvent.setup();
-		const { onClose } = renderPanel("claude-code", { id: "new" });
-		await user.click(screen.getByRole("button", { name: "Log in with Anthropic" }));
+		const { onClose } = renderPanel("codex", { id: "new" });
+		await user.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
 
-		// The main process keeps it for local sessions only if the control plane
-		// saved it as the default account.
 		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledWith({
 			baseUrl: "https://cloud.example.test",
-			provider: "claude-code",
-			persistLocalClaudeToken: true,
+			provider: "codex",
 			account: "new",
 		});
 		await waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -291,18 +265,12 @@ describe("CloudHarnessLoginPanel", () => {
 		expect(cloudMocks.putUserAgentConnection).not.toHaveBeenCalled();
 	});
 
-	it("signs an account in again only with its own kind of login", async () => {
-		renderPanel("claude-code", { id: "account-2", credentialType: "api_key" });
-		// An API key account: no browser login or setup token, which the
-		// control plane would refuse as another kind of login.
-		expect(screen.getByPlaceholderText("sk-ant-…")).toBeTruthy();
-		expect(screen.queryByRole("button", { name: "Log in with Anthropic" })).toBeNull();
-		expect(screen.queryByText("Or use")).toBeNull();
-	});
-
-	it("signs a subscription account in again with the browser login or its setup token", async () => {
+	it("adds a key separately when a Claude plan login stops working", async () => {
+		cloudMocks.addAgentAccount.mockResolvedValue({ agentAccount: { validationState: "valid" } });
+		const user = userEvent.setup();
 		renderPanel("claude-code", { id: "account-3", credentialType: "oauth_token" });
-		expect(screen.getByRole("button", { name: "Log in with Anthropic" })).toBeTruthy();
-		expect(screen.queryByRole("button", { name: "Anthropic API key" })).toBeNull();
+		await user.type(screen.getByLabelText("API key"), "fixture{Enter}");
+		expect(cloudMocks.addAgentAccount).toHaveBeenCalledWith({ agent: "claude-code", credentialType: "api_key", secret: "fixture" });
+		expect(cloudMocks.replaceAgentAccountCredential).not.toHaveBeenCalled();
 	});
 });

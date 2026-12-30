@@ -37,11 +37,19 @@ export const CLOUD_AGENT_NAMES: Readonly<Record<CloudAgent, string>> = {
 };
 
 /** The account a browser sign-in uses, and the credential type it is saved as. */
-export type CloudBrowserSignIn = { account: "Anthropic" | "ChatGPT" | "Google"; credentialType: string };
+export type CloudBrowserSignIn = { account: "ChatGPT" | "Google"; credentialType: string };
 
 /** The agents that sign in in the browser. The others take a pasted key. */
 export const CLOUD_BROWSER_SIGN_IN: Readonly<Partial<Record<CloudAgent, CloudBrowserSignIn>>> = {
-	"claude-code": { account: "Anthropic", credentialType: "oauth_token" },
 	codex: { account: "ChatGPT", credentialType: "auth_json" },
 	agy: { account: "Google", credentialType: "google_oauth" },
 };
+
+export const CLAUDE_PLAN_LOGIN_UNSUPPORTED = "CLAUDE_PLAN_LOGIN_UNSUPPORTED";
+export const CLAUDE_CLOUD_GUIDANCE = "Connect an Anthropic API key for Cloud. To use your Claude plan, sign in to Claude Code itself.";
+
+export function isClaudePlanCredential(body: unknown): boolean {
+	if (!body || typeof body !== "object") return false;
+	const { credentialType, secret, apiKey, value } = body as Record<string, unknown>;
+	return credentialType === "oauth_token" || [secret, apiKey, value].some((field) => typeof field === "string" && field.includes("sk-ant-oat"));
+}

@@ -172,7 +172,7 @@ export async function prepareBrowserSignIn<Login extends { state: string; author
 }
 
 /**
- * Open a provider page (Claude's code page, ChatGPT's device page, GitHub's
+ * Open a provider page (ChatGPT's device page, GitHub's
  * App install page) in the browser that holds the person's sessions, rather
  * than a private one, so they arrive signed in.
  *

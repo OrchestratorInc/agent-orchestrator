@@ -145,7 +145,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 					label={selectedConnected ? <span className="inline-flex items-center gap-2"><HarnessStatusDot tone="ok" />{t("settings.harness.loggedIn")}</span>
 						: selectedOnEndpoint ? <span className="inline-flex items-center gap-2"><HarnessStatusDot tone="ok" />{t("settings.harness.cloudEndpointReady")}</span>
 						: t("settings.harness.cloudNotConnected")}
-					description={selectedConnected ? loginDescription(agentId) : undefined}
+					description={selectedConnected ? loginDescription(agentId) : agentId === "claude-code" && !selectedOnEndpoint ? t("cloudCredential.claudeApiKey") : undefined}
 				>
 					{/* On its endpoint a login is optional, so it is not the primary action. */}
 					<Button type="button" data-harness-primary-action="" size="default" variant={selectedConnected || selectedOnEndpoint ? "secondary" : undefined} className="min-w-20" onClick={() => { setEditEndpoint(false); setLoginAgent(agentId); }}>

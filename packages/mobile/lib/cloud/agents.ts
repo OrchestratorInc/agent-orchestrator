@@ -1,4 +1,4 @@
-import { CLOUD_AGENT_NAMES, CLOUD_AGENTS, cloudAgentOffered, isCloudAgent, offeredCloudAgents, type CloudAgent } from "../../../shared/cloud/agents";
+import { CLAUDE_CLOUD_GUIDANCE, CLOUD_AGENT_NAMES, CLOUD_AGENTS, cloudAgentOffered, isCloudAgent, offeredCloudAgents, type CloudAgent } from "../../../shared/cloud/agents";
 import type { CloudProviderConnection } from "./types";
 
 // The agents Orchestrator Cloud runs are the desktop's list (packages/shared),
@@ -37,9 +37,7 @@ export type CloudCredentialMethod = {
  */
 export const CLOUD_CREDENTIAL_METHODS: Readonly<Partial<Record<CloudAgent, readonly CloudCredentialMethod[]>>> = {
 	"claude-code": [
-		{ id: "claude-login", credentialType: "oauth_token", kind: "login", title: "Sign in with Claude", description: "Use your Claude Pro or Max plan. Opens claude.com in the browser you're already signed in to; approve and you're back." },
-		{ id: "claude-setup-token", credentialType: "oauth_token", kind: "paste", title: "Paste a setup token", description: "Run `claude setup-token` on any computer and paste the token (sk-ant-oat01-…).", placeholder: "sk-ant-oat01-…" },
-		{ id: "anthropic-api-key", credentialType: "api_key", kind: "paste", title: "Anthropic API key", description: "Bill usage to an Anthropic Console API key.", placeholder: "sk-ant-api03-…" },
+		{ id: "anthropic-api-key", credentialType: "api_key", kind: "paste", title: "Anthropic API key", description: CLAUDE_CLOUD_GUIDANCE, placeholder: "sk-ant-api03-…" },
 	],
 	codex: [
 		{ id: "codex-login", credentialType: "auth_json", kind: "login", title: "Sign in with ChatGPT", description: "Use your ChatGPT plan. Opens ChatGPT in the browser you're already signed in to; approve and you're back." },

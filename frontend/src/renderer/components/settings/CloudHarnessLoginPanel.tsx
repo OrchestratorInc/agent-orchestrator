@@ -6,7 +6,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { agentLabel } from "../../lib/agent-options";
 import type { CLOUD_AGENT_PROVIDERS } from "../../lib/cloud-agents";
-import { CLOUD_BROWSER_SIGN_IN } from "../../../../../packages/shared/cloud/agents";
+import { CLOUD_BROWSER_SIGN_IN, isClaudePlanCredential } from "../../../../../packages/shared/cloud/agents";
 import { cn } from "../../lib/utils";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { refreshCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
@@ -20,20 +20,13 @@ import { closeLoginMethodOnEscape, LoginMethodRow } from "./harness/harness-ui";
 
 const BROWSER_LOGIN = "browser_login";
 
-// The cloud harnesses and the ways each can log in. Browser login is the
-// default where the harness has one: the desktop app runs the agent CLI's own
-// login locally and securely sends the resulting credential to the control
-// plane, so no token is pasted or displayed. Antigravity (agy) has only a
-// Google sign-in. Pasting a Claude setup token or a provider API key remains
-// available as a fallback, entered as the local key form takes one.
 // OpenCode is multi-provider, so its credential type
 // doubles as the provider the worker injects the key for. Method names and
 // placeholders are translated whole; only the provider brand is inserted.
 export type CloudHarness = (typeof CLOUD_AGENT_PROVIDERS)[number];
 
 type LoginMethod =
-	| { value: string; kind: "browser"; provider: "Anthropic" | "ChatGPT" | "Google" }
-	| { value: string; kind: "setupToken" }
+	| { value: string; kind: "browser"; provider: "ChatGPT" | "Google" }
 	| { value: string; kind: "apiKey"; provider: string; help: { site: string; url: string } };
 
 // Where each provider's API key is made, linked under its key field.
@@ -42,8 +35,6 @@ const OPENAI_KEY_HELP = { site: "platform.openai.com", url: "https://platform.op
 
 const CLOUD_LOGIN_METHODS: Record<CloudHarness, readonly LoginMethod[]> = {
 	"claude-code": [
-		{ value: BROWSER_LOGIN, kind: "browser", provider: "Anthropic" },
-		{ value: "oauth_token", kind: "setupToken" },
 		{ value: "api_key", kind: "apiKey", provider: "Anthropic", help: ANTHROPIC_KEY_HELP },
 	],
 	codex: [
@@ -112,7 +103,7 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 	const { org } = useCloudOrg(Boolean(endpoint));
 	// The custom base URL row is open, so no key form is.
 	const [endpointOpen, setEndpointOpen] = useState(Boolean(endpoint?.initiallyOpen));
-	// Like the local panel: a sign-in starts on click, a key or token opens its
+	// Like the local panel: a sign-in starts on click, a key opens its
 	// field under its row. With no sign-in to offer, the first key opens at once.
 	const [openMethod, setOpenMethod] = useState<string | null>(endpoint?.initiallyOpen || methods.some((method) => method.kind === "browser") ? null : methods[0].value);
 	const [secret, setSecret] = useState("");
@@ -124,22 +115,17 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 	// treated as a cancellation rather than shown as an error.
 	const loginCancelledRef = useRef(false);
 
-	const browserLoginLabel = (provider: "Anthropic" | "ChatGPT" | "Google") =>
-		provider === "Anthropic"
-			? t("cloudCredential.loginWithAnthropic")
-			: provider === "Google"
-				? t("cloudCredential.loginWithGoogle")
-				: t("cloudCredential.loginWithChatGPT");
+	const browserLoginLabel = (provider: "ChatGPT" | "Google") =>
+		provider === "Google" ? t("cloudCredential.loginWithGoogle") : t("cloudCredential.loginWithChatGPT");
 	const methodLabel = (method: LoginMethod) =>
 		method.kind === "browser"
 			? browserLoginLabel(method.provider)
-			: method.kind === "setupToken" ? t("cloudCredential.method.setupToken") : t("cloudCredential.method.apiKey", { provider: method.provider });
+			: t("cloudCredential.method.apiKey", { provider: method.provider });
 	// The local key form's placeholders: the key's own shape where it has one.
-	const placeholder = (method: LoginMethod) => method.kind === "setupToken" ? t("settings.harness.loginUi.setupTokenPlaceholder")
-		: method.kind === "apiKey" && method.provider === "Anthropic" ? t("settings.harness.loginUi.claudeKeyPlaceholder")
+	const placeholder = (method: LoginMethod) => method.kind === "apiKey" && method.provider === "Anthropic" ? t("settings.harness.loginUi.claudeKeyPlaceholder")
 		: method.kind === "apiKey" && method.provider === "OpenAI" ? t("settings.harness.loginUi.openaiKeyPlaceholder")
 		: t("cloudCredential.pasteApiKey", { provider: method.kind === "apiKey" ? method.provider : "" });
-	const browserHint = agent === "claude-code" ? t("cloudCredential.anthropicLoginDescription") : agent === "agy" ? t("cloudCredential.googleLoginDescription") : t("cloudCredential.chatgptLoginDescription");
+	const browserHint = agent === "agy" ? t("cloudCredential.googleLoginDescription") : t("cloudCredential.chatgptLoginDescription");
 	const canSubmit = !busy && openMethod !== null && secret.trim() !== "";
 
 	useEffect(() => {
@@ -205,7 +191,7 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 			const input = { credentialType: openMethod, secret: secret.trim() };
 			const { validationState } = !account
 				? (await client.putUserAgentConnection(agent, input)).providerConnection
-				: account.id === "new"
+				: account.id === "new" || (agent === "claude-code" && account.credentialType === "oauth_token")
 					? (await client.addAgentAccount({ agent, ...input, credentialType: openMethod as CloudCpAddAgentAccountRequest["credentialType"] })).agentAccount
 					: (await client.replaceAgentAccountCredential(account.id, input)).agentAccount;
 			if (validationState !== "valid") {
@@ -230,15 +216,9 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 		setError(null);
 		loginCancelledRef.current = false;
 		try {
-			// One login for local and cloud: the credential becomes the caller's
-			// personal cloud connection and, for Claude Code, is also persisted
-			// locally so local sessions use the same login. Only the default
-			// account's (the main process reads which account the control plane
-			// saved it as): another account must not change what local sessions use.
 			await aoBridge.cloud.connectProviderAuth({
 				baseUrl,
 				provider: agent,
-				persistLocalClaudeToken: agent === "claude-code",
 				...(account ? { account: account.id } : {}),
 			});
 			await finish();
@@ -300,15 +280,17 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 							return <div key={method.value}>
 								<LoginMethodRow icon={method.kind === "browser" ? UserRound : KeyRound} label={methodLabel(method)} open={method.kind === "browser" ? undefined : open} hint={method.kind === "browser" ? browserHint : undefined} onClick={() => choose(method)} />
 								{open && method.kind !== "browser" ? <div className={LOGIN_METHOD_FORM_CLASS} onKeyDown={(event) => closeLoginMethodOnEscape(event, () => choose(method))}>
-									<label htmlFor={titleId + "-secret"} className={fieldLabelClass}>{t(method.kind === "setupToken" ? "settings.harness.loginUi.setupToken" : "settings.harness.loginUi.apiKey")}</label>
+									<label htmlFor={titleId + "-secret"} className={fieldLabelClass}>{t("settings.harness.loginUi.apiKey")}</label>
 									<div className="flex min-w-0 items-center gap-2">
-										<Input id={titleId + "-secret"} className={cn(KEY_FIELD_CLASS, "min-w-0 flex-1")} type="password" autoComplete="off" spellCheck={false} autoFocus aria-invalid={error ? true : undefined} placeholder={placeholder(method)} value={secret} onChange={(event) => { setSecret(event.target.value); setError(null); }} />
+										<Input id={titleId + "-secret"} className={cn(KEY_FIELD_CLASS, "min-w-0 flex-1")} type="password" autoComplete="off" spellCheck={false} autoFocus aria-invalid={error ? true : undefined} placeholder={placeholder(method)} value={secret} onChange={(event) => {
+											const rejected = isClaudePlanCredential({ secret: event.target.value });
+											setSecret(rejected ? "" : event.target.value);
+											setError(rejected ? t("cloudCredential.claudeApiKey") : null);
+										}} />
 										<Button loading={busy} loadingLabel={t("settings.agentAccounts.saving")} type="submit" disabled={!canSubmit}>
 											{t("settings.harness.loginUi.save")}
 										</Button>
 									</div>
-									{/* How to get one: the local panel's setup-token hint, or the page where the key is made. */}
-									{method.kind === "setupToken" ? <p className={cn(hintClass, "col-start-2")}>{t("settings.harness.loginUi.hints.setup_token")}</p> : null}
 									{method.kind === "apiKey" ? <p className={cn(hintClass, "col-start-2")}>
 										<Trans
 											i18nKey="cloudCredential.apiKeyHelp"
@@ -328,6 +310,7 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 					</div>
 				</div>)}
 			</fieldset>
+			{agent === "claude-code" && error !== t("cloudCredential.claudeApiKey") ? <p className={hintClass}>{t("cloudCredential.claudeApiKey")}</p> : null}
 		</form>}
 		{error && !errorInForm ? <p role="alert" className="text-control leading-5 text-error">{error}</p> : null}
 		{/* The panel's own actions sit together at the trailing edge, as on the local panel. */}

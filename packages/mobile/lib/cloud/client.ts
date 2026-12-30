@@ -1,3 +1,4 @@
+import { CLAUDE_CLOUD_GUIDANCE, CLAUDE_PLAN_LOGIN_UNSUPPORTED, isClaudePlanCredential } from "../../../shared/cloud/agents";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import type { InputResponse } from "../chat/types";
 import { noteRequestAnswered } from "../answeredRequests";
@@ -212,6 +213,7 @@ async function errorFromResponse(response: Response): Promise<CloudError> {
 	// Cloud's words for a used free hour ask to start a trial, which the phone
 	// may not do (see plan.ts): it says the same thing without the ask.
 	if (code === FREE_HOUR_USED_CODE) message = FREE_HOUR_USED_MESSAGE;
+	if (code === CLAUDE_PLAN_LOGIN_UNSUPPORTED) return new CloudError(CLAUDE_CLOUD_GUIDANCE, { status: response.status, code, requestId, details });
 	if (response.status === 401) return new CloudAuthError(message, { status: 401, code, requestId });
 	return new CloudError(message, { status: response.status, code, requestId, details, resetsAt, retryAfterMs: retryAfterMs(response.headers.get("retry-after")) });
 }
@@ -746,8 +748,10 @@ export function createCloudClient(options: CloudClientOptions) {
 		// ---- Personal coding-agent credentials
 		listProviderConnections: () =>
 			json<{ providerConnections: CloudProviderConnection[] }>("GET", "/me/providers"),
-		putProviderConnection: (agent: string, credentialType: string, secret: string) =>
-			json<{ providerConnection: CloudProviderConnection }>("PUT", `/me/providers/${seg(agent)}`, { body: { credentialType, secret }, timeoutMs: 30_000 }),
+		putProviderConnection: async (agent: string, credentialType: string, secret: string) => {
+			if (isClaudePlanCredential({ credentialType, secret })) throw new Error(CLAUDE_CLOUD_GUIDANCE);
+			return json<{ providerConnection: CloudProviderConnection }>("PUT", `/me/providers/${seg(agent)}`, { body: { credentialType, secret }, timeoutMs: 30_000 });
+		},
 		deleteProviderConnection: (agent: string) => send("DELETE", `/me/providers/${seg(agent)}`).then(() => undefined),
 		/**
 		 * Finishes agy's Google sign-in, as the desktop does: the control plane

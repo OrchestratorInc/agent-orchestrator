@@ -1,3 +1,4 @@
+import { CLAUDE_CLOUD_GUIDANCE, CLAUDE_PLAN_LOGIN_UNSUPPORTED } from "../../../shared/cloud/agents";
 import { useRef } from "react";
 import type { SessionProvisionStep } from "../api";
 import type { ConversationSnapshot } from "../chat/types";
@@ -79,6 +80,10 @@ export function cloudStartupView(session: CloudSession, snapshot: Turns | null |
 	const turns = snapshot?.turns ?? [];
 	const opening = turns[0]?.state === "queued" || turns[0]?.state === "running" ? turns[0] : undefined;
 	const base = { agentName, labels: CLOUD_STARTUP_LABELS, namingBranch: false, openingTurnId: opening?.id };
+
+	if (session.startupError?.code === CLAUDE_PLAN_LOGIN_UNSUPPORTED) {
+		return { ...base, failed: true, steps: steps(2), error: CLAUDE_CLOUD_GUIDANCE };
+	}
 
 	// A workspace failure stays until the worker reports the workspace ready,
 	// whatever the sandbox does meanwhile: a paused or waking session shows it
