@@ -63,24 +63,15 @@ func logPath(r *http.Request) string {
 	return r.URL.Path
 }
 
-type loggedCallerKey struct{}
-
-// noteCaller hands the caller the access gate resolved to the request logger,
-// which runs outside the gate. Only its kind and ID are logged, never a secret;
-// a request the gate could not resolve has no caller on its line.
-func noteCaller(r *http.Request, who access.Caller) {
-	if slot, ok := r.Context().Value(loggedCallerKey{}).(*access.Caller); ok {
-		*slot = who
-	}
-}
-
 func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTTPError captureHTTPErrorFunc) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 			r, capturedErr := envelope.WithErrorCapture(r)
-			var who access.Caller
-			r = r.WithContext(context.WithValue(r.Context(), loggedCallerKey{}, &who))
+			// Only the kind and ID of the caller are logged, never a secret; a request
+			// that the access gate refused to resolve has no caller on its line.
+			ctx, who := access.WithLoggedCaller(r.Context())
+			r = r.WithContext(ctx)
 			start := time.Now()
 			defer func() {
 				attrs := []any{

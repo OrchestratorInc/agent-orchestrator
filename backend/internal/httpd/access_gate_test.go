@@ -720,13 +720,28 @@ func TestAOMCPHTTPEndpointAuthAndAgentTokenRefusal(t *testing.T) {
 			}
 		},
 	})
-	router := NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, APIDeps{
+	var logged bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: LevelTrace}))
+	router := NewRouterWithControl(config.Config{}, log, nil, APIDeps{
 		Access: registry,
 		AOMCP:  aoMCP,
 	}, ControlDeps{})
 	srv := httptest.NewServer(router)
-	defer srv.Close()
 	aoMCP.SetBaseURL(srv.URL)
+	defer func() {
+		srv.Close() // waits for the handlers, which write the lines
+		// The endpoint authenticates the session itself, after the gate took the request for the user's.
+		for _, want := range []string{"caller=session caller_id=ao-1\n", "caller=session caller_id=btw-run1-side-1\n"} {
+			if !strings.Contains(logged.String(), want) {
+				t.Errorf("no log line ends with %q in\n%s", want, logged.String())
+			}
+		}
+		for _, line := range strings.Split(logged.String(), "\n") {
+			if strings.Contains(line, "status=401") && strings.Contains(line, "caller=session") {
+				t.Errorf("a refused request is logged as a session's: %s", line)
+			}
+		}
+	}()
 
 	endpoint, headers, ok := aoMCP.ForSession("ao-1")
 	if !ok {

@@ -240,6 +240,7 @@ func (s *HTTPService) ServeSession(w http.ResponseWriter, r *http.Request, sessi
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	access.NoteCaller(r.Context(), access.Caller{Kind: access.CallerSession, ID: id})
 	ctx := context.WithValue(r.Context(), httpSessionConfigKey{}, cfg)
 	s.handler.ServeHTTP(w, r.WithContext(ctx))
 }
@@ -258,6 +259,7 @@ func (s *HTTPService) ServeSide(w http.ResponseWriter, r *http.Request, hostID s
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	access.NoteCaller(r.Context(), access.Caller{Kind: access.CallerSession, ID: id})
 	ctx := context.WithValue(r.Context(), httpSessionConfigKey{}, cfg)
 	s.handler.ServeHTTP(w, r.WithContext(ctx))
 }
