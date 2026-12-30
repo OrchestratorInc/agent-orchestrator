@@ -2,7 +2,9 @@
 import aoMascotOnDark from "../../../assets/ao-mascot-on-dark.svg";
 import aoMascot from "../../../assets/ao-mascot.svg";
 
-export function AOMascot({ className }: { className: string }) {
+/** `onDark` is for a surface that is dark in every theme; otherwise the baton follows the theme. */
+export function AOMascot({ className, onDark = false }: { className: string; onDark?: boolean }) {
+	if (onDark) return <img className={`inline-block object-contain ${className}`} src={aoMascotOnDark} alt="" aria-hidden="true" draggable={false} />;
 	return (
 		<>
 			<img className={`inline-block object-contain dark:hidden ${className}`} src={aoMascot} alt="" aria-hidden="true" draggable={false} />
