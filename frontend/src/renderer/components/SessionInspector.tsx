@@ -1311,7 +1311,7 @@ export const SessionInspector = memo(function SessionInspector({
 			setView(realActiveBrowserTabId ? browserTabView(realActiveBrowserTabId) : "browser");
 			return;
 		}
-		setView(next === "pr" && launcherPRView ? launcherPRView : next);
+		setView(next === "pr" && launcherPRView ? launcherPRView : next, openTabIds.includes(next));
 	};
 	const filesPanelView = view === "files" || view === "changes";
 	const toolbar = isBrowserInspectorView(view) && !browserPoppedOut ? (
