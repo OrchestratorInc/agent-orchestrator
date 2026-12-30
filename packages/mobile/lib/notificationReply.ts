@@ -8,7 +8,7 @@ import { cardQuestions, plainOption, withAnswer, type InputAnswers } from "./cha
 import type { ConversationActivity } from "./chat/types";
 import type { ServerConfig } from "./config";
 import { connectToHost } from "./connectRuntime";
-import { userFacingError } from "./connectionError";
+import { UnreachableError, userFacingError } from "./connectionError";
 import { contentHash } from "./contentHash";
 import { notificationResponseKey, REPLY_ACTION } from "./launchNotification";
 
@@ -18,6 +18,9 @@ export const REPLY_CATEGORY = "reply";
 const REPLIED_KEY = "ao.notification.replied.v1";
 const REPLIES_REMEMBERED = 20;
 const OPEN_THE_CHAT = "Open the chat to answer.";
+/** iOS lets a closed app run for about 30 s. A reply not on its way by then must not go out when the app next opens. */
+const SEND_WITHIN_MS = 25_000;
+const UNCONFIRMED = "REPLY_UNCONFIRMED";
 
 type ReplyData = { type?: string; hostId?: string; sessionId?: string; notificationId?: string; questionId?: string };
 
@@ -47,7 +50,13 @@ export function writtenAnswer(activity: ConversationActivity, harness: string | 
 	return withAnswer({}, question, question.other.name, text);
 }
 
-async function deliver(config: ServerConfig, data: ReplyData & { sessionId: string }, text: string, clientMessageId: string): Promise<void> {
+async function deliver(config: ServerConfig, data: ReplyData & { sessionId: string }, text: string, clientMessageId: string, sendBy: number): Promise<void> {
+	const send = async (request: () => Promise<unknown>) => {
+		if (Date.now() > sendBy) throw new AoError("REPLY_TOO_LATE", "Your machine took too long to answer.");
+		await request().catch((cause: unknown) => {
+			throw cause instanceof UnreachableError ? new AoError(UNCONFIRMED, "Check the chat.", { cause }) : cause;
+		});
+	};
 	const page = await getConversationPage(config, data.sessionId);
 	const open = page.items.flatMap((item) => item.kind === "activity" && item.status === "pending" && (item.activityKind === "approval" || item.activityKind === "user_input") ? [item] : []);
 	const wake = async () => { if (page.controller.state === "stopped") await resumeSessionAgent(config, data.sessionId); };
@@ -57,12 +66,13 @@ async function deliver(config: ServerConfig, data: ReplyData & { sessionId: stri
 		const answers = writtenAnswer(question, page.harness, text);
 		if (!answers) throw new AoError("REPLY_NEEDS_CHAT", OPEN_THE_CHAT);
 		await wake();
-		await resolveInput(config, data.sessionId, question.requestId, "accept", answers);
+		const { requestId } = question;
+		await send(() => resolveInput(config, data.sessionId, requestId, "accept", answers));
 		return;
 	}
 	if (open.length) throw new AoError("REPLY_NEEDS_CHAT", OPEN_THE_CHAT);
 	await wake();
-	await sendConversationMessage(config, data.sessionId, { text, clientMessageId });
+	await send(() => sendConversationMessage(config, data.sessionId, { text, clientMessageId }));
 }
 
 const running = new Map<string, Promise<void>>();
@@ -81,32 +91,39 @@ export function replyFromNotification(response: Notifications.NotificationRespon
 }
 
 async function settledReplies(): Promise<string[]> {
-	const saved = await AsyncStorage.getItem(REPLIED_KEY).catch(() => null);
-	return saved ? JSON.parse(saved) as string[] : [];
+	try {
+		return JSON.parse(await AsyncStorage.getItem(REPLIED_KEY) ?? "[]") as string[];
+	} catch {
+		return [];
+	}
 }
 
 async function reply(response: Notifications.NotificationResponse, key: string): Promise<void> {
+	const sendBy = Date.now() + SEND_WITHIN_MS;
 	const settled = await settledReplies();
 	if (settled.includes(key)) return;
 	const { identifier, content } = response.notification.request;
-	const raw = replyData(content);
-	const data = raw as ReplyData;
 	const text = response.userText?.trim();
 	if (!text) return;
+	let raw: Record<string, unknown> = {};
 	try {
+		raw = replyData(content);
+		const data = raw as ReplyData;
 		if (!data.hostId || !data.sessionId) throw new AoError("REPLY_NEEDS_CHAT", OPEN_THE_CHAT);
 		const connected = await connectToHost(data.hostId, { refreshEndpoints: false });
 		if (!connected.ok) throw new AoError("MACHINE_UNREACHABLE", connected.reason === "unknown-host" ? "This phone is no longer paired with that machine." : "Your machine didn't answer.");
-		await deliver(connected.config, { ...data, sessionId: data.sessionId }, text, `notification-${data.notificationId ?? identifier}-${contentHash(text)}`);
+		await deliver(connected.config, { ...data, sessionId: data.sessionId }, text, `notification-${data.notificationId ?? identifier}-${contentHash(text)}`, sendBy);
 		await Notifications.dismissNotificationAsync(identifier).catch(() => {});
 	} catch (cause) {
+		// It speaks for the app, so it drops the name an orchestrator's own notification is shown under.
+		const { orchestratorName: _, ...rest } = raw;
 		// In the same notification's place: Android keeps showing one that was replied to, as if the reply had gone.
 		await Notifications.scheduleNotificationAsync({
 			identifier,
 			content: {
-				title: "Reply not sent",
+				title: cause instanceof AoError && cause.code === UNCONFIRMED ? "Reply may not have been sent" : "Reply not sent",
 				body: `${userFacingError(cause)}\n“${text}”`,
-				data: { ...raw, replyNotSent: true },
+				data: { ...rest, replyNotSent: true },
 			},
 			trigger: Platform.OS === "android" ? { channelId: "default" } : null,
 		}).catch(() => {});

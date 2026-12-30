@@ -23,7 +23,7 @@ vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 vi.mock("./api", () => ({ resumeSessionAgent: mocks.resume }));
 vi.mock("./chat/api", () => ({ getConversationPage: mocks.page, resolveInput: mocks.resolve, sendConversationMessage: mocks.send }));
 vi.mock("./connectRuntime", () => ({ connectToHost: mocks.connect }));
-vi.mock("./connectionError", () => ({ userFacingError: (error: Error) => error.message }));
+vi.mock("./connectionError", () => ({ userFacingError: (error: Error) => error.message, UnreachableError: class extends Error {} }));
 
 const config = { host: "h", httpPort: "1", muxPort: "", password: "p" };
 const question = (requestId: string, written = true): ConversationActivity => ({
@@ -104,6 +104,28 @@ describe("a reply typed in a notification", () => {
 		expect(mocks.resolve).not.toHaveBeenCalled();
 		expect(mocks.send).not.toHaveBeenCalled();
 		expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ content: expect.objectContaining({ title: "Reply not sent", body: expect.stringContaining("“yes do it”") }) }));
+	});
+
+	it("sends nothing once its time is up, so an app iOS paused cannot send it later", async () => {
+		mocks.page.mockImplementation(async () => {
+			vi.setSystemTime(Date.now() + 60_000);
+			return page([]);
+		});
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			await (await load()).replyFromNotification(typed("ship it", "turn_finished"));
+		} finally {
+			vi.useRealTimers();
+		}
+		expect(mocks.send).not.toHaveBeenCalled();
+		expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ content: expect.objectContaining({ title: "Reply not sent" }) }));
+	});
+
+	it("does not say a reply failed when the machine went quiet after it was sent", async () => {
+		const { UnreachableError } = await import("./connectionError");
+		mocks.send.mockRejectedValueOnce(new UnreachableError("timeout"));
+		await (await load()).replyFromNotification(typed("ship it", "turn_finished"));
+		expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ content: expect.objectContaining({ title: "Reply may not have been sent", body: "Check the chat.\n“ship it”" }) }));
 	});
 
 	it("says so when the machine doesn't answer", async () => {
