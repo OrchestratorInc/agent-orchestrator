@@ -26,7 +26,7 @@ type questionChoice struct {
 }
 
 func (f questionField) header() string {
-	if f.Title == f.Description || f.Title == "Answer" {
+	if f.Title == f.Description || f.Title == "Answer" || strings.HasPrefix(f.Description, f.Title+"\n\n") {
 		return ""
 	}
 	return f.Title
@@ -125,6 +125,26 @@ func oneLine(text string) string {
 		return strings.TrimSpace(string(line[:maxQuestionTitle])) + "…"
 	}
 	return string(line)
+}
+
+// NameQuestion is a question card's schema and summary with name applied to each question's text, for QuestionTitle,
+// QuestionText and QuestionLine. The first question is chosen before that, since two questions can read the same after it.
+func NameQuestion(schema json.RawMessage, summary string, name func(string) string) (json.RawMessage, string) {
+	fields := questionFields(schema, summary)
+	summary = name(summary)
+	if len(fields) == 0 {
+		return nil, summary
+	}
+	named := make(map[string]questionField, len(fields))
+	for i, field := range fields {
+		field.Title, field.Description = name(field.Title), name(field.Description)
+		named[fmt.Sprintf("question_%d", i)] = field
+	}
+	encoded, err := json.Marshal(map[string]any{"properties": named})
+	if err != nil {
+		return nil, summary
+	}
+	return encoded, summary
 }
 
 // QuestionLine is a question card as a notification shows it: its title and how many more questions it has.

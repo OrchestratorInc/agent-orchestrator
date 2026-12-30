@@ -163,6 +163,8 @@ import { ProviderMark } from "./ProviderMark";
 import { BotMessageAction, BotMessageActions, BotReactionMarker, BotReplyPreview, ChatBotIdentity, REPLY_PREFIX } from "./BotMessageActions";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
+import { BubbleReplies } from "./BubbleReplies";
+import { LINK_CHIP_CLASS, LinkSiteChipContent } from "./LinkSiteChip";
 import { FileDiffCard, FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
 import { ChatFileIcon } from "./ChatFileIcon";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
@@ -1637,11 +1639,7 @@ export const LiveWorkingMarkOverride = createContext<ReactNode>(undefined);
 /** On in a chat whose turns offer Copy only, with no Roll back or Fork (a bot's chat). */
 export const TurnActionsCopyOnly = createContext(false);
 
-/**
- * On in a chat drawn as bubbles (a bot's Bubbles style): the agent's replies sit
- * in bubbles and a settled turn shows no "Worked for". Everything else is the same chat.
- */
-export const BubbleReplies = createContext(false);
+export { BubbleReplies };
 
 /** AO Cloud: how a queued message is deleted while it is being steered. */
 export const PendingSteerDelete = createContext<{
@@ -2203,7 +2201,7 @@ export function HumanMessage({
 							</div>
 						</div>
 					) : showBubble ? (
-						<div className={actionsBesideBubble ? "flex w-full min-w-0 items-center justify-end gap-1" : "contents"}>
+						<div className={actionsBesideBubble ? "flex w-full min-w-0 items-center justify-end gap-1 data-swiping:relative" : "contents"} data-swipe-reply={besideBubble ? "left" : undefined}>
 						{actionsBesideBubble ? (
 							<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none" data-bubble-actions="">
 								{messageActions}
@@ -2560,7 +2558,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 						// Each part reads as a message of its own, so each carries its own Copy, shown on hover.
 						// Keyed by where it starts: text streaming into the last part never moves an earlier one.
 						// A part that appears while the reply is being written grows in; one read from history is just there.
-						<div key={part.start} className={cn("group/part flex min-w-0 items-center gap-1", bubble && bubblesEnter && "chat-reply-enter")} data-bubble-row="">
+						<div key={part.start} className={cn("group/part flex min-w-0 items-center gap-1 data-swiping:relative", bubble && bubblesEnter && "chat-reply-enter")} data-bubble-row="" data-swipe-reply="right">
 							{cards ? (
 								// The cards are not the markdown's own nodes, so a comment on one quotes the whole block.
 								<div data-bubble-part={part.kind} data-excerpt-start={part.start} data-excerpt-end={part.start + part.text.length} className="flex w-[min(78%,560px)] min-w-0 flex-col gap-1.5">
@@ -4657,7 +4655,6 @@ function StoredToolOutput({ activity }: { activity: ConversationActivity }) {
 
 /** What a tool call opens onto: its error, arguments, result, content and progress. */
 function McpToolBody({ activity }: { activity: ConversationActivity }) {
-	const detail = activity.detail;
 	const args = mcpToolArguments(activity);
 	const read = toolFileRead(activity);
 	if (read) {
@@ -4667,6 +4664,16 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 			</StepBranch>
 		);
 	}
+	return <McpToolPayloads activity={activity} args={args} />;
+}
+
+/** A tool call's error, arguments, result, content and progress. An image it returned without its data is named in the arguments' header. */
+function McpToolPayloads({ activity, args }: { activity: ConversationActivity; args: unknown }) {
+	const { t } = useTranslation();
+	const detail = activity.detail;
+	const result = useMemo(() => splitToolImages(detail?.result), [detail?.result]);
+	const content = useMemo(() => splitToolImages(detail?.content), [detail?.content]);
+	const unshown = [...result.images, ...content.images].filter((image) => !image.src).map((image) => toolImageLabel(image, t));
 	return (
 		<div className="flex flex-col gap-2 pb-2.5">
 			{detail?.error ? (
@@ -4676,12 +4683,16 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 					</p>
 				</StepBranch>
 			) : null}
-			{present(args) ? <JsonPayload label="Arguments" value={args} /> : null}
-			{present(detail?.result) ? (
-				<ToolContent result value={detail?.result} />
+			{present(args) ? (
+				<JsonPayload
+					label="Arguments"
+					value={args}
+					aside={unshown.length ? unshown.join(", ") : undefined}
+				/>
 			) : null}
+			{present(detail?.result) ? <ToolContent result split={result} namedAbove={present(args)} /> : null}
 			{detail?.outputSource === "tool" ? <StoredToolOutput activity={activity} /> : null}
-			{present(detail?.content) ? <ToolContent value={detail?.content} /> : null}
+			{present(detail?.content) ? <ToolContent split={content} namedAbove={present(args)} /> : null}
 			{detail?.progress ? (
 				<StepBox data-tool-box="progress">
 					<ChatBoxHeader
@@ -4836,7 +4847,7 @@ function sameToolJson(left: unknown, right: unknown): boolean {
 }
 
 function splitToolImages(value: unknown) {
-	const images: { src?: string; mime?: string; bytes?: number }[] = [];
+	const images: ToolImage[] = [];
 
 	const sanitized = new WeakMap<object, unknown>();
 	const retained = (block: unknown) => block && typeof block === "object" && sanitized.has(block) ? sanitized.get(block) : block;
@@ -4937,16 +4948,23 @@ function splitToolImages(value: unknown) {
 	return { images, kept: retained(value) };
 }
 
-function ToolContent({ value, result = false }: { value: unknown; result?: boolean }) {
+type ToolImage = { src?: string; mime?: string; bytes?: number };
+
+function toolImageLabel({ mime, bytes }: ToolImage, t: TFunction): string {
+	return `${mime ?? t("chat.image.untitled")}${bytes === undefined ? "" : ` (${formatBytes(bytes)})`}`;
+}
+
+/** `namedAbove`: the arguments' header already names the images that have no picture to draw. */
+function ToolContent({ split, result = false, namedAbove = false }: { split: ReturnType<typeof splitToolImages>; result?: boolean; namedAbove?: boolean }) {
 	const { t } = useTranslation();
-	const { images, kept } = useMemo(() => splitToolImages(value), [value]);
+	const { images, kept } = split;
 	return (
 		<>
-			{images.map(({ src, mime, bytes }, index) => (
+			{images.map((image, index) => (namedAbove && !image.src ? null : (
 				<div key={index} className="min-w-0 text-xs text-muted-foreground">
-					<ChatImage src={src} alt={`${mime ?? t("chat.image.untitled")}${bytes === undefined ? "" : ` (${formatBytes(bytes)})`}`} />
+					<ChatImage src={image.src} alt={toolImageLabel(image, t)} />
 				</div>
-			))}
+			)))}
 			{!present(kept) ? null : result ? <JsonPayload label="Result" value={kept} /> : <ToolOutput value={kept} />}
 		</>
 	);
@@ -5064,7 +5082,7 @@ function toolContentText(value: unknown): string {
  * An object past the cap may keep its short fields: those are shown, under a
  * note that its long text was left out.
  */
-function JsonPayload({ label, value }: { label: string; value: unknown }) {
+function JsonPayload({ label, value, aside }: { label: string; value: unknown; aside?: string }) {
 	const { note, kept } = useMemo(() => payloadCap(value), [value]);
 	const text = useMemo(() => (kept === undefined ? "" : formatJson(kept)), [kept]);
 
@@ -5072,7 +5090,12 @@ function JsonPayload({ label, value }: { label: string; value: unknown }) {
 		<StepBox data-tool-box="json">
 			<ChatBoxHeader
 				icon={<ToolBoxJson aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
-				label={label}
+				label={aside ? (
+					<>
+						<span className="shrink-0">{label}</span>
+						<span className="ml-auto min-w-0 self-center truncate pl-2.5 text-xs">{aside}</span>
+					</>
+				) : label}
 				copyText={kept === undefined ? undefined : text}
 				copyLabel={`Copy ${label.toLowerCase()}`}
 			/>
@@ -5362,6 +5385,7 @@ const providerErrorWebUrlPattern = /\bhttps?:\/\/[^\s<>"'`]+/giu;
 const trailingProviderUrlPunctuation = /[),.;!?}\]]+$/u;
 
 function ProviderErrorLink({ href }: { href: string }) {
+	const bubbles = useContext(BubbleReplies);
 	return (
 		<AppLink
 			href={href}
@@ -5371,9 +5395,13 @@ function ProviderErrorLink({ href }: { href: string }) {
 				event.preventDefault();
 				void openLinkInSystemBrowser(href);
 			}}
-			className="text-markdown-link underline decoration-markdown-link/45 underline-offset-2 transition-colors hover:text-markdown-link-hover hover:decoration-markdown-link-hover/75"
+			// In a bot's chat a bare address reads as its site's chip, as it does in a reply; the whole
+			// address is its tooltip and name, so two pages on one site tell apart.
+			{...(bubbles
+				? { "data-link-chip": "", className: LINK_CHIP_CLASS, title: href, "aria-label": href }
+				: { className: "text-markdown-link underline decoration-markdown-link/45 underline-offset-2 transition-colors hover:text-markdown-link-hover hover:decoration-markdown-link-hover/75" })}
 		>
-			{href}
+			{bubbles ? <LinkSiteChipContent url={href} untrusted /> : href}
 		</AppLink>
 	);
 }
@@ -5852,7 +5880,7 @@ export function stripSteerSenderPrefix(text: string, senderSessionId: string): s
 	// AO Cloud names a worker in the prefix by the first 8 hex digits of its session id.
 	const short = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(senderSessionId) ? senderSessionId.replaceAll("-", "").slice(0, 8) : undefined;
 	const ids = short ? `(?:${escape(senderSessionId)}|${escape(short)})` : escape(senderSessionId);
-	const prefix = new RegExp(`^\\[from (?:worker\\s+)?${ids}(?:\\s+"[^"]*")?\\]\\s*`);
+	const prefix = new RegExp(`^(?:\\[(?:from|via) (?:worker\\s+)?${ids}(?:\\s+"[^"]*")?\\]\\s*)+`);
 	return text.replace(prefix, "");
 }
 

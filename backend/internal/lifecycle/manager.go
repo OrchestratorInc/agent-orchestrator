@@ -144,6 +144,10 @@ type sessionTerminator interface {
 	HoldsArchive(ctx context.Context, id domain.SessionID) bool
 }
 
+type mergedKillGuard interface {
+	KillMergedIf(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner, allow func(context.Context, domain.SessionRecord) (bool, error)) (bool, error)
+}
+
 // reviewThreadReader re-reads an observed PR's review threads from its
 // provider. The SCM observer implements it.
 type reviewThreadReader interface {
@@ -1410,15 +1414,34 @@ func (m *Manager) mergeTeardownReady(ctx context.Context, id domain.SessionID, o
 	if m.sessionMutationInProgress(id) {
 		return false, true, nil
 	}
-	done, err := m.sessionComplete(ctx, id)
+	return m.mergePRAndUsageEligible(ctx, rec)
+}
+
+func (m *Manager) mergePRAndUsageEligible(ctx context.Context, rec domain.SessionRecord) (eligible, retry bool, err error) {
+	done, err := m.sessionComplete(ctx, rec.ID)
 	if err != nil || !done {
 		return false, err != nil, err
 	}
-	if held, err := m.awaitingOwnerWatch(ctx, id); err != nil || held {
+	if held, err := m.awaitingOwnerWatch(ctx, rec.ID); err != nil || held {
 		return false, true, err
 	}
 	inUse, err := m.inUseSinceMerge(ctx, rec)
 	return err == nil && !inUse, err != nil, err
+}
+
+func (m *Manager) mergeArchiveAllowed(ctx context.Context, rec domain.SessionRecord) (bool, error) {
+	m.mu.Lock()
+	held := m.desktopMerges[rec.ID] > 0
+	enabled := m.archiveOnMerge
+	m.mu.Unlock()
+	if held || rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) || rec.IsPinned || rec.MidTurnForMergeArchive() {
+		return false, nil
+	}
+	if enabled != nil && !enabled(ctx) {
+		return false, nil
+	}
+	eligible, _, err := m.mergePRAndUsageEligible(ctx, rec)
+	return eligible, err
 }
 
 const abandonedAfter = 7 * 24 * time.Hour

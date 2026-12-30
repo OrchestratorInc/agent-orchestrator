@@ -9,6 +9,7 @@ import { useStableArray } from "./useStable";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { startsInPlace } from "../lib/cloud-offering";
+import { cloudFoldersRead } from "../lib/cloud-session-folders";
 import { CLOUD_WORKSPACE_LAYOUT, isCloudWorkspaceProject, projectRepositoryUrls, repoDirName } from "../lib/cloud-project-repos";
 import { CloudCpError, type CloudCpClient, type CloudCpProject, type CloudCpSession, type CloudCpSharedProject, type CloudCpSessionArtifact } from "../lib/cloud-cp";
 import { useCloudCp } from "./useCloudCp";
@@ -843,6 +844,7 @@ export function toCloudWorkspaceSession(
 		// The caller's own pin; older control planes send none.
 		isPinned: session.pinned ?? false,
 		pinnedAt: session.pinnedAt,
+		readAt: session.readAt,
 		provider: toAgentProvider(session.harness),
 		reviewerHarness: toReviewerHarnessId(session.reviewerHarness),
 		autoReviewEnabled: session.autoReviewEnabled ?? false,
@@ -1082,6 +1084,7 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 	const { client, ready, baseUrl } = useCloudCp();
 	const { org } = useCloudOrg();
 	const orgId = org?.id;
+	const queryClient = useQueryClient();
 	const list = useQuery({
 		queryKey: [...cloudSessionsQueryKey, baseUrl, orgId ?? ""],
 		enabled: options.enabled !== false && ready && orgId !== undefined,
@@ -1093,7 +1096,9 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 		queryFn: async (): Promise<CloudCpSession[]> => {
 			if (orgId === undefined) return [];
 			const readStartedAt = renameReadStarted();
+			const keepFolders = cloudFoldersRead(queryClient, orgId);
 			const response = await client.listSessions(orgId, { limit: 100 });
+			keepFolders(response.folders);
 			// Sessions an earlier build started ahead of a brief and never used.
 			void cleanUpLegacyPreparedCloudSessions(client, orgId);
 			return applyOptimisticCloudSessionTitles(response.items, readStartedAt);
@@ -1565,7 +1570,7 @@ export function useCloudWorkspacesLoading(enabled = true): boolean {
 	return enabled && (loading || org.isLoading || own.isLoading || shared.isLoading);
 }
 
-export type CloudSources = { own: SourceState; shared: SourceState; error?: unknown };
+export type CloudSources = { own: SourceState; shared: SourceState };
 
 export function useWorkspaceQuery(options: WorkspaceSubscriptionOptions = {}) {
 	const local = useQuery({ ...workspaceQueryOptions, subscribed: options.subscribed, enabled: options.enabled });
@@ -1655,7 +1660,7 @@ export function useWorkspaceQuery(options: WorkspaceSubscriptionOptions = {}) {
 	};
 	const own = sourceState(cloudData !== undefined && cloudSessionData !== undefined, ownError);
 	const shared = sourceState(sharedData !== undefined, orgId === undefined ? orgError : sharedError);
-	const cloudSources: CloudSources = { own, shared, error: ownError ?? sharedError ?? undefined };
+	const cloudSources: CloudSources = { own, shared };
 	return withQueryFields(local, { data, cloudError, cloudSources });
 }
 
