@@ -314,18 +314,20 @@ export function remarkSessionLinks() {
 
 // CJK and Arabic sentence marks always separate clauses; paired CJK brackets stay inside rooted paths when balanced.
 const CJK_ARABIC_SENTENCE_MARKS = "\u060C\u061B\u061F\u06D4\u3001\u3002\uFF01\uFF0C\uFF0E\uFF1A\uFF1B\uFF1F\uFF61\uFF64";
-const CJK_BRACKET_OPEN_FOR_CLOSE: Readonly<Record<string, string>> = {
-	"\u3009": "\u3008",
-	"\u300B": "\u300A",
-	"\u300D": "\u300C",
-	"\u300F": "\u300E",
-	"\u3011": "\u3010",
-	"\u3015": "\u3014",
-	"\uFF09": "\uFF08",
-	"\uFF3D": "\uFF3B",
-	"\uFF5D": "\uFF5B",
-	"\uFF63": "\uFF62",
-};
+const CJK_BRACKET_PAIRS = [
+	["\u3008", "\u3009"],
+	["\u300A", "\u300B"],
+	["\u300C", "\u300D"],
+	["\u300E", "\u300F"],
+	["\u3010", "\u3011"],
+	["\u3014", "\u3015"],
+	["\uFF08", "\uFF09"],
+	["\uFF3B", "\uFF3D"],
+	["\uFF5B", "\uFF5D"],
+	["\uFF62", "\uFF63"],
+] as const;
+const CJK_BRACKET_OPEN_FOR_CLOSE = new Map<string, string>(CJK_BRACKET_PAIRS.map(([open, close]) => [close, open]));
+const CJK_BRACKET_CLOSE_FOR_OPEN = new Map<string, string>(CJK_BRACKET_PAIRS);
 const CJK_ARABIC_MARKS = `${CJK_ARABIC_SENTENCE_MARKS}\u3008-\u3011\u3014\u3015\uFF08\uFF09\uFF3B\uFF3D\uFF5B\uFF5D\uFF62\uFF63`;
 const LEADING_CJK_ARABIC = new RegExp(`^[${CJK_ARABIC_MARKS}]+`);
 const NEXT_CJK_ARABIC = new RegExp(`[${CJK_ARABIC_MARKS}]`, "g");
@@ -337,6 +339,23 @@ const ROOTED_PATH = /^(?:~|\.{1,2})\/\S|^\/[^\s/]+\//;
 const ROOTED_FILE_END = /(?:\.[\p{L}\p{N}_@+-]+(?::\d+){0,2}|:\d+(?::\d+)?)$/u;
 // `a/b/c`, or `a/b.ext` (`a/b.test.tsx`, `a/.env.local`), optionally with `:line[:col]`. A single `and/or` is prose.
 const RELATIVE_PATH = /^[\w.-]+(?:\/[\w.@+-]+){2,}(?::\d+){0,2}$|^[\w.-]+\/[\w@+-]*(?:\.[\w@+-]+)+(?::\d+){0,2}$/;
+
+function hasBracketedPathContinuation(raw: string, openIndex: number, open: string, close: string): boolean {
+	let depth = 0;
+	for (let index = openIndex; index < raw.length; index += 1) {
+		const ch = raw[index]!;
+		if (CJK_ARABIC_SENTENCE_MARKS.includes(ch)) return false;
+		if (ch === open) depth += 1;
+		else if (ch === close) {
+			depth -= 1;
+			if (depth === 0) {
+				const next = raw[index + 1];
+				return next === "/" || (next === "." && index + 2 < raw.length && !CJK_ARABIC_SENTENCE_MARKS.includes(raw[index + 2]!));
+			}
+		}
+	}
+	return false;
+}
 
 /**
  * Plain-text references in prose nobody formatted: file paths become inline code,
@@ -362,9 +381,13 @@ export function findPlainReferences(text: string, sessionProjects: ReadonlyMap<s
 				}
 				const ch = mark[0];
 				const prefix = raw.slice(tokenStart, mark.index);
-				const opening = CJK_BRACKET_OPEN_FOR_CLOSE[ch];
+				const opening = CJK_BRACKET_OPEN_FOR_CLOSE.get(ch);
+				const closing = CJK_BRACKET_CLOSE_FOR_OPEN.get(ch);
 				const stopsRooted = CJK_ARABIC_SENTENCE_MARKS.includes(ch)
-					|| (opening !== undefined ? count(prefix, opening) <= count(prefix, ch) : ROOTED_FILE_END.test(prefix.replace(TRAILING_WRAP, "")));
+					|| (opening !== undefined
+						? count(prefix, opening) <= count(prefix, ch)
+						: ROOTED_FILE_END.test(prefix.replace(TRAILING_WRAP, ""))
+							&& !(closing !== undefined && hasBracketedPathContinuation(raw, mark.index, ch, closing)));
 				if (stopsRooted) {
 					end = mark.index;
 					break;

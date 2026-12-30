@@ -222,6 +222,10 @@ describe("session links", () => {
 			["./Dockerfile", "inlineCode"],
 		]);
 		expect(found("確認（/workspace/資料（最終）/report.漢字）")).toEqual([["/workspace/資料（最終）/report.漢字", "inlineCode"]]);
+		expect(found("/workspace/v1.0（最終）/report.md と /workspace/src/app.ts（確認済み）")).toEqual([
+			["/workspace/v1.0（最終）/report.md", "inlineCode"],
+			["/workspace/src/app.ts", "inlineCode"],
+		]);
 
 		const tree = {
 			type: "paragraph",
