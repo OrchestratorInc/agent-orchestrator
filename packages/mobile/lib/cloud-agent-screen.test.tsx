@@ -84,7 +84,7 @@ vi.mock("./cloud/agentLogin", () => ({
 	finishClaudeLogin: vi.fn(),
 	finishCodexBrowserLogin: vi.fn(),
 	finishCodexLogin: vi.fn(),
-	startClaudeLogin: vi.fn(),
+	startClaudeLogin: vi.fn(async () => ({ state: "state", authorizeUrl: "https://example.com/authorize" })),
 	startCodexBrowserLogin: vi.fn(async () => ({ state: "state", authorizeUrl: "https://auth.openai.com/authorize" })),
 	startCodexLogin: vi.fn(async () => ({ deviceAuthId: "device-1", userCode: "ABCD-1234", intervalMs: 5000, verificationUrl: "https://auth.openai.com/codex/device" })),
 	// Approval never arrives in these tests: the page keeps waiting.
@@ -159,6 +159,30 @@ describe("Cloud coding agent: browser sign-in", () => {
 		fixtures.connections = [{ provider: "claude-code", label: "default", validationState: "invalid", config: { credentialType: "oauth_token" } }];
 		expect(await refresh({ claudePlanLogin: "existing_only" })).toContain("Sign in with Claude");
 		expect(await refresh({ claudePlanLogin: "off" })).toEqual(["Anthropic API key"]);
+	});
+
+	it("keeps an open API key field across Claude policy changes", async () => {
+		fixtures.agent = "claude-code";
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		await act(async () => { row(tree, "cloud-agent-method-anthropic-api-key").props.onPress(); });
+		await act(async () => { row(tree, "cloud-agent-secret").props.onChangeText("example"); });
+		for (const claudePlanLogin of ["off", "allowed"]) {
+			fixtures.me = { claudePlanLogin };
+			await act(async () => tree.update(<CloudAgentScreen />));
+			expect(row(tree, "cloud-agent-secret").props.value).toBe("example");
+		}
+	});
+
+	it("cancels a waiting Claude sign-in when Cloud stops offering it", async () => {
+		fixtures.agent = "claude-code";
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		await act(async () => { row(tree, "cloud-agent-method-claude-login").props.onPress(); });
+		await settle();
+		expect(row(tree, "cloud-agent-waiting").props.label).toBe("Waiting for the browser");
+		fixtures.me = { claudePlanLogin: "off" };
+		await act(async () => tree.update(<CloudAgentScreen />));
+		expect(fixtures.cancelled).toHaveBeenCalled();
+		expect(row(tree, "cloud-agent-method-anthropic-api-key").props.disabled).toBe(false);
 	});
 
 	it("offers every way to connect again after a cancelled sign-in", async () => {

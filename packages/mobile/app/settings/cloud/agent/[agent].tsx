@@ -128,7 +128,7 @@ export default function CloudAgentScreen() {
 	const { me, savedConnections } = useCloud();
 	const saved = agentConnection(savedConnections, agent)?.config?.credentialType;
 	const keyOnly = claudeKeyOnly(agent, me?.claudePlanLogin, saved);
-	return <CloudAgentForm key={keyOnly ? "api_key" : "all"} agent={agent} keyOnly={keyOnly} />;
+	return <CloudAgentForm key={agent} agent={agent} keyOnly={keyOnly} />;
 }
 
 function CloudAgentForm({ agent, keyOnly }: { agent: string; keyOnly: boolean }) {
@@ -141,11 +141,14 @@ function CloudAgentForm({ agent, keyOnly }: { agent: string; keyOnly: boolean })
 	// Cloud stopped offering the agent: its saved login can only be removed.
 	const withdrawn = !cloudAgentOffered(agent, chatHarnesses);
 	const [startedFlow, setFlow] = useState<Flow>(CHOOSE);
-	const flow = withdrawn ? CHOOSE : startedFlow;
 	const [secret, setSecret] = useState("");
 	const [busy, setBusy] = useState(false);
 	// Which row's action is running, so that row alone shows the spinner.
 	const [pending, setPending] = useState<string | null>(null);
+	const planBlocked = keyOnly && (busy || startedFlow.kind !== "choose") && cloudCredentialMethods("claude-code").some(
+		(method) => method.id === pending && method.credentialType === "oauth_token",
+	);
+	const flow = withdrawn || planBlocked ? CHOOSE : startedFlow;
 	const [error, setError] = useState<string | null>(null);
 	const [retrying, setRetrying] = useState(false);
 	const codexAbort = useRef<AbortController | null>(null);
@@ -173,14 +176,17 @@ function CloudAgentForm({ agent, keyOnly }: { agent: string; keyOnly: boolean })
 	const accountId = account?.id;
 	const signedInAs = useRef(accountId);
 	useEffect(() => {
-		if (signedInAs.current === accountId) return;
+		if (signedInAs.current === accountId && !planBlocked) return;
 		signedInAs.current = accountId;
 		attempt.current++;
 		codexAbort.current?.abort();
 		browserCancel.current?.();
 		setBusy(false);
 		setFlow(CHOOSE);
-	}, [accountId]);
+		setPending(null);
+		setSecret("");
+		setError(null);
+	}, [accountId, planBlocked]);
 
 	const titleScreen = useMemo(() => <Stack.Screen options={{ title: label }} />, [label]);
 
