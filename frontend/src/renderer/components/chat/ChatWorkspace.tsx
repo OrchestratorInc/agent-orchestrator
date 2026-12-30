@@ -294,8 +294,7 @@ import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentsBubble, SubagentTeam } from "./SubagentTeam";
 import { isSubagentLaunch, isSubagentSpawn, isUnfinished, launchedSession, partitionSubagentSteps, readSubagent, subagentEntries, subagentEntryId, unloadedSubagents, withLaunchHarness, withSpawnedSessions, type SessionReport, type SubagentRef, type SubagentSession } from "./subagent-team";
-import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns } from "./activity-action";
-import { isFailedCall } from "./activity-command";
+import { aoActionName, dropRepeatedTerminations, isOrdinaryActivity, isStandaloneSessionRename } from "./activity-action";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
 import { ElicitationDock, ElicitationHistory, questionAnnouncement, QueuedAnswers } from "./ElicitationDock";
@@ -10578,8 +10577,11 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 	const groups: TimelineGroup[] = [];
 	const groupForTurn = new Map<string, TimelineGroup>();
 
+	let previousTurnId: string | undefined;
 	for (const item of snapshot.items) {
-		const turnId = carriedInto.get(item) ?? item.turnId;
+		const ownTurnId = carriedInto.get(item) ?? item.turnId;
+		const turnId = ownTurnId ?? (previousTurnId && landedInTurn(item, byTurn.get(previousTurnId)) ? previousTurnId : undefined);
+		previousTurnId = turnId;
 		if (turnId === undefined) {
 			// Consecutive turn-less items share one group rather than getting one each.
 			// A provider can run a turn AO never dispatched — a compaction, or a turn
@@ -11177,6 +11179,12 @@ function splitTurn(
 	});
 }
 
+/** A claim the daemon recorded itself names no turn: it is a step of the turn it landed in. */
+function landedInTurn(item: ConversationItem, turn: Pick<ConversationTurn, "state" | "completedAt"> | undefined): boolean {
+	if (!turn || item.kind !== "activity" || item.activityKind !== "ao_action" || aoActionName(item) !== "pull_request.claimed" || outlived.has(item)) return false;
+	return turn.state === "running" || (turn.completedAt !== undefined && Date.parse(item.createdAt) <= Date.parse(turn.completedAt));
+}
+
 function isHumanRun(item: ConversationItem | undefined): boolean {
 	return (item?.kind === "message" && item.role === "user") || (item?.kind === "activity" && isSteer(item));
 }
@@ -11193,22 +11201,17 @@ function isReplyRun(run: TimelineRun): boolean {
 	return run.kind === "single" && item?.kind === "message" && item.role === "assistant";
 }
 
-function isNoticeRun(run: TimelineRun, quietFailedCalls = false): boolean {
-	// Read as the run draws them: a failed spawn's call carries the daemon's reason once merged.
-	const items: readonly ConversationItem[] = run.items;
-	return mergeFailedSpawns(items.filter((item) => item.kind === "activity")).some((item) => isNoticeItem(item, quietFailedCalls));
+function isNoticeRun(run: TimelineRun, noFold = false): boolean {
+	return run.items.some((item) => isNoticeItem(item, noFold));
 }
 
-/** `quietFailedCalls`: a bubbles chat shows no steps, so a failed call is no notice there; the reply says what went wrong. */
-function isNoticeItem(item: ConversationItem | undefined, quietFailedCalls = false): boolean {
+/** `noFold`: a bubbles chat has no "Worked for" to hold an artifact's line, so the line stays in the conversation there. */
+function isNoticeItem(item: ConversationItem | undefined, noFold = false): boolean {
 	if (item?.kind !== "activity") return false;
 	if (item.activityKind === "error") return true;
-	// A run holding a failed call stays out of the fold, so the failure shows under it.
-	// A spawn that failed folds into Worked for with the rest of the work: its step
-	// says why there, and the reply above the fold already tells the reader. One the
-	// daemon gave no reason for stays out like any failed call.
-	if (isOrdinaryActivity(item) && isFailedCall(item) && !isFailedSpawn(item)) return !quietFailedCalls;
 	if (item.activityKind === "user_input") return item.status !== "pending";
+	// The card under the reply already shows the artifact, so its line folds with the work.
+	if (item.detail?.event === "artifact") return noFold;
 	// A compaction stays too: it is where the agent's earlier history was summarized.
 	return item.detail?.event !== undefined && !isSteer(item) && item.activityKind !== "plan";
 }
