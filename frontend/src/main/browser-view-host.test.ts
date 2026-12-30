@@ -3566,6 +3566,38 @@ describe("browser profile partitions and replacement", () => {
 		await expect(switching).resolves.toMatchObject({ profileId: null, temporary: true });
 	});
 
+	it("keeps the old profile's page out of reach while the new profile's page loads", async () => {
+		const store = fakeBrowserProfileStore(profile, { "worker-1": profile.id });
+		let releaseReload!: () => void;
+		const reloadHeld = new Promise<void>((resolve) => {
+			releaseReload = resolve;
+		});
+		const { emit, host, invoke, views } = setupTabHost(store, false, async (viewIndex) => {
+			if (viewIndex > 0) await reloadHeld;
+		});
+		const nav = (await invoke("browser:ensure", "worker-1")) as BrowserNavState;
+		const place = (revision: number, width: number) =>
+			emit("browser:setBounds", { viewId: nav.viewId, revision, rect: { x: 24, y: 32, width, height: 420 }, visible: true });
+		place(1, 640);
+		await invoke("browser:navigate", { viewId: nav.viewId, url: "https://example.com/" });
+		const oldPage = views[0]!;
+
+		const switching = host.switchProfile(nav.viewId, null);
+		await vi.waitFor(() => expect(views).toHaveLength(2));
+		expect(oldPage.webContents.close).not.toHaveBeenCalled();
+		for (const name of ["before-mouse-event", "before-input-event"]) {
+			const event = { preventDefault: vi.fn() };
+			oldPage.listeners.get(name)?.(event as never, { type: "keyDown", key: "a" } as never);
+			expect(event.preventDefault).toHaveBeenCalled();
+		}
+		place(2, 500);
+		expect(oldPage.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ width: 500 }));
+
+		releaseReload();
+		await switching;
+		expect(oldPage.webContents.close).toHaveBeenCalled();
+	});
+
 	it("does not recreate tabs after a worker is destroyed during profile replacement", async () => {
 		const bindings = { "worker-1": profile.id };
 		const store = fakeBrowserProfileStore(profile, bindings);

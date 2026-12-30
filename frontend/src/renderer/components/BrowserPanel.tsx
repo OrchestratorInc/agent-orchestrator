@@ -502,7 +502,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	// the launcher, so leaving this set would clear the session panel surface
 	// behind Quick Details.
 	// A tab that is still opening leaves the old page up: covering it now would show through the closing menu's layer.
-	const pageLive = (active || pendingNewTab) && Boolean(navState.url) && !awaitingPage;
+	const pageLive = (active || pendingNewTab) && Boolean(navState.url) && !navState.error && !awaitingPage;
 	useDocumentFlag("data-browser-native-live", pageLive && !poppedOut);
 	const [urlCopied, setUrlCopied] = useState(false);
 	const [historySuggestions, setHistorySuggestions] = useState<Array<{ url: string; title?: string }>>([]);

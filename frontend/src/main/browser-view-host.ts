@@ -480,6 +480,7 @@ export function createBrowserViewHost(
       const pixel = (await shellWebContents.capturePage(spot)).toBitmap();
       // A translucent window's own surface is about 70% solid; over a page it is fully clear.
       if (pixel.length === 0 || pixel[3]! >= 128) return;
+      await new Promise((done) => setTimeout(done, 10));
     }
   };
   const pageDraws = async (entry: BrowserEntry): Promise<void> => {
@@ -494,7 +495,7 @@ export function createBrowserViewHost(
     const placing = session?.drawing ?? session?.leaving;
     if (!session || !placing) return reply();
     void placing.then(() => {
-      if (session.visible === visible && !session.drawing && !session.leaving) reply();
+      if (entries.get(viewId) === session && session.visible === visible && !session.drawing && !session.leaving) reply();
     });
   };
   const isPanelEmpty = (session: BrowserSessionEntry): boolean => {
@@ -3319,6 +3320,7 @@ export function createBrowserViewHost(
     const returning = !session.visible && !neverLeft;
     session.leaving = undefined;
     session.visible = true;
+    if (session.heldPage) applyBrowserViewBounds(session.heldPage.view, session.bounds);
     syncBackgroundThrottling(session);
     if (session.bounds.width > 0 && session.bounds.height > 0) {
       session.lastVisibleSize = {
@@ -3656,11 +3658,15 @@ export function createBrowserViewHost(
     else destroyTabView(entry);
   };
 
-  // A closed page stays drawn, silent, until something else covers its spot.
+  // A closed page stays drawn, silent and out of reach, until something else covers its spot.
   const holdClosedPage = (session: BrowserSessionEntry, entry: BrowserEntry): void => {
     destroyHeldPage(session);
     session.heldPage = entry;
-    entry.view.webContents.setAudioMuted?.(true);
+    const contents = entry.view.webContents;
+    contents.setAudioMuted?.(true);
+    contents.on("before-mouse-event", (event) => event.preventDefault());
+    contents.on("before-input-event", (event) => event.preventDefault());
+    if (contents.isFocused?.()) shellWebContents.focus();
   };
 
   // agentTab and viewer: an agent tab's binding and, until it is first shown,
