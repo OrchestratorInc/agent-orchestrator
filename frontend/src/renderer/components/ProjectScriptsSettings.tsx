@@ -1,7 +1,7 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronRight, Copy, Plus, Trash2 } from "@/components/app-icons";
-import { Fragment, useEffect, useState } from "react";
+import { Check, Copy, Plus, Trash2 } from "@/components/app-icons";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ProjectSettingsSection } from "@aoagents/product-ui";
 import type { components } from "../../api/schema";
@@ -21,7 +21,7 @@ import {
 import { formatRelativeTime } from "../lib/usage-format";
 import { cn } from "../lib/utils";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
-import { SettingsSaveFooter } from "./settings/SettingsSaveFooter";
+import { SettingsRow } from "./settings/SettingsRow";
 import { cloudProjectSettingsQueryKey } from "./CloudProjectSettingsForm";
 import type { ProjectSettingsSaveState } from "./ProjectSettingsForm";
 import { Button } from "./ui/button";
@@ -289,41 +289,43 @@ function StepTimeoutField({ id, number, value, disabled, invalid, defaultMinutes
 	const hint = noDefault
 		? t("settings.project.stepTimeoutNoLimitHint", { min: MIN_SCRIPT_STEP_TIMEOUT_MINUTES, max: MAX_SCRIPT_STEP_TIMEOUT_MINUTES })
 		: t("settings.project.stepTimeoutHint", { min: MIN_SCRIPT_STEP_TIMEOUT_MINUTES, max: MAX_SCRIPT_STEP_TIMEOUT_MINUTES, default: defaultMinutes });
-	// "none" in the field stands for no limit, not a number of minutes; the unit
-	// keeps its room so the row does not shift once a number is typed.
+	// "none" in the field stands for no limit, not a number of minutes; the field
+	// keeps its width so the row does not shift once a number is typed.
 	const showsNoLimit = noDefault && value === "";
-	return <label className="flex shrink-0 items-center gap-1 text-xs text-settings-muted" htmlFor={id}>
-		<Tooltip>
-			<TooltipTrigger asChild>
-				<Input
-					aria-describedby={hintId}
-					aria-invalid={invalid || undefined}
-					aria-label={t("settings.project.stepTimeout", { number })}
-					autoComplete="off"
-					// A no-limit field is wider: its placeholder is a word ("none").
-					className={cn("h-7 px-2 text-right text-xs tabular-nums", noDefault ? "w-16" : "w-12")}
-					disabled={disabled}
-					id={id}
-					inputMode="numeric"
-					maxLength={3}
-					onChange={(event) => onChange(event.target.value.replace(/[^0-9]/g, ""))}
-					onKeyDown={(event) => {
-						if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-						event.preventDefault();
-						const current = scriptStepTimeoutMinutes(value) ?? (defaultMinutes ?? 0);
-						const step = event.shiftKey ? 10 : 1;
-						const next = event.key === "ArrowUp" ? current + step : current - step;
-						onChange(String(Math.min(MAX_SCRIPT_STEP_TIMEOUT_MINUTES, Math.max(MIN_SCRIPT_STEP_TIMEOUT_MINUTES, next))));
-					}}
-					placeholder={noDefault ? t("settings.project.stepTimeoutNoLimitPlaceholder") : String(defaultMinutes)}
-					value={value}
-				/>
-			</TooltipTrigger>
-			{/* Beside the field: above it, it covered the end of the Scripts
-			    description, and below it, the step's command. */}
-			<TooltipContent side="left" className="max-w-64">{hint}</TooltipContent>
-		</Tooltip>
-		<span aria-hidden="true" className={cn(showsNoLimit && "invisible")}>{t("settings.project.stepTimeoutUnit")}</span>
+	return <label className="flex shrink-0 items-center gap-2 text-xs text-settings-muted" htmlFor={id}>
+		<span>{t("settings.project.stepTimeoutLabel")}</span>
+		<span data-field="compact" className={cn("flex h-7 w-18 items-center gap-1 rounded-(--radius-control) border border-transparent bg-input/50 px-2", invalid && "border-destructive!")}>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<input
+						aria-describedby={hintId}
+						aria-invalid={invalid || undefined}
+						aria-label={t("settings.project.stepTimeout", { number })}
+						autoComplete="off"
+						className={cn("min-w-0 flex-1 bg-transparent text-xs text-foreground tabular-nums outline-none placeholder:text-muted-foreground disabled:opacity-50", showsNoLimit ? "text-center" : "text-right")}
+						disabled={disabled}
+						id={id}
+						inputMode="numeric"
+						maxLength={3}
+						onChange={(event) => onChange(event.target.value.replace(/[^0-9]/g, ""))}
+						onKeyDown={(event) => {
+							if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+							event.preventDefault();
+							const current = scriptStepTimeoutMinutes(value) ?? (defaultMinutes ?? 0);
+							const step = event.shiftKey ? 10 : 1;
+							const next = event.key === "ArrowUp" ? current + step : current - step;
+							onChange(String(Math.min(MAX_SCRIPT_STEP_TIMEOUT_MINUTES, Math.max(MIN_SCRIPT_STEP_TIMEOUT_MINUTES, next))));
+						}}
+						placeholder={noDefault ? t("settings.project.stepTimeoutNoLimitPlaceholder") : String(defaultMinutes)}
+						value={value}
+					/>
+				</TooltipTrigger>
+				{/* Beside the field: above it, it covered the end of the Scripts
+				    description, and below it, the step's command. */}
+				<TooltipContent side="left" className="max-w-64">{hint}</TooltipContent>
+			</Tooltip>
+			<span aria-hidden="true" className={cn(showsNoLimit && "hidden")}>{t("settings.project.stepTimeoutUnit")}</span>
+		</span>
 		<span className="sr-only" id={hintId}>{hint}</span>
 	</label>;
 }
@@ -392,7 +394,11 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 	const commands: ScriptSteps = {
 		postCreate: kept(drafts.setup),
 		...(!scratch && { preRemove: kept(drafts.cleanup) }),
-		...(snapshot && { setupSnapshot: { ...snapshot, refresh: kept(drafts.refresh) } }),
+		...(snapshot && { setupSnapshot: {
+			...snapshot, refresh: kept(drafts.refresh),
+			services: snapshot.services.filter((row) => row.command.trim()),
+			commands: snapshot.commands.filter((row) => row.command.trim()),
+		} }),
 	};
 	// The first step whose time limit is not a whole number of minutes in range.
 	const invalidTimeout = (["setup", "cleanup", "refresh"] as const).flatMap((kind) => (kind === "cleanup" && scratch) || (kind === "refresh" && !snapshot) ? [] : drafts[kind]
@@ -428,6 +434,8 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 		setSaved((current) => JSON.stringify({ ...JSON.parse(current) as ScriptSteps, setupSnapshot: { ...added, refresh: kept(refresh) } }));
 	}
 	const [savedAt, setSavedAt] = useState(false);
+	const saveQueued = useRef(false);
+	const saving = useRef(false);
 	const baseline = JSON.parse(saved) as ScriptSteps;
 	const dirty = JSON.stringify(commands) !== JSON.stringify(snapshot ? baseline : { ...baseline, setupSnapshot: undefined });
 	const mutation = useMutation({
@@ -459,15 +467,26 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 	});
 	useEffect(() => {
 		onSaveState?.({
-			// This form saves only on "Save changes", so unsaved edits are reported as
-			// dirty but never as the autosave "pending" phase, which the settings
+			// This form saves when focus leaves a field, so unsaved edits are reported
+			// as dirty but never as the autosave "pending" phase, which the settings
 			// sidebar shows as an endless "Saving" spinner.
 			phase: mutation.isError ? "failed" : mutation.isPending ? "saving" : savedAt && !dirty ? "saved" : "idle",
 			dirty,
+			unsaveable: dirty && formError !== undefined,
 			requestPending: mutation.isPending,
 			error: mutation.error instanceof Error ? mutation.error.message : undefined,
 		});
-	}, [dirty, mutation.error, mutation.isError, mutation.isPending, onSaveState, savedAt]);
+	}, [dirty, mutation.error, mutation.isError, mutation.isPending, onSaveState, savedAt, formError]);
+	useEffect(() => {
+		if (!savedAt) return;
+		const timeout = window.setTimeout(() => setSavedAt(false), 1800);
+		return () => window.clearTimeout(timeout);
+	}, [savedAt]);
+	const resetSave = mutation.reset;
+	useEffect(() => {
+		if (!dirty && mutation.isError) resetSave();
+	}, [dirty, mutation.isError, resetSave]);
+	const locked = retry.isPending || cloud?.readOnly === true;
 	// Snapshot settings are sent only when they were edited here, so saving
 	// Setup or Cleanup never writes back snapshot settings another admin
 	// changed since this form opened.
@@ -477,20 +496,37 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 			? { postCreate: commands.postCreate, ...(commands.preRemove && { preRemove: commands.preRemove }) }
 			: commands;
 	};
-	const locked = mutation.isPending || retry.isPending || cloud?.readOnly === true;
-	const updateSteps = (kind: ScriptKind, steps: ScriptStepDraft[]) => {
+	const submit = () => {
+		if (cloud?.readOnly || formError) return;
+		if (saving.current) {
+			saveQueued.current = true;
+			return;
+		}
+		if (!dirty) return;
+		saving.current = true;
+		mutation.mutate(submitted(), { onSettled: () => { saving.current = false; } });
+	};
+	useEffect(() => {
+		if (saving.current || !saveQueued.current) return;
+		saveQueued.current = false;
+		submit();
+	});
+	// Typing saves when focus leaves the field; removing a step or picking its repository saves at once.
+	const updateSteps = (kind: ScriptKind, steps: ScriptStepDraft[], saveNow = false) => {
 		setDrafts((current) => ({ ...current, [kind]: steps }));
 		setSavedAt(false);
+		if (saveNow) saveQueued.current = true;
 	};
-	const updateSnapshot = (change: Partial<Omit<SetupSnapshotDraft, "refresh">>) => {
+	const updateSnapshot = (change: Partial<Omit<SetupSnapshotDraft, "refresh">>, saveNow = false) => {
 		setSnapshot((current) => current && { ...current, ...change });
 		setSavedAt(false);
+		if (saveNow) saveQueued.current = true;
 	};
 	const stepList = (kind: ScriptKind) => <TooltipProvider>
-		{drafts[kind].map((step, index) => <div key={index} className="settings-content-row flex flex-col gap-2">
+		{drafts[kind].map((step, index) => <div key={index} className="settings-content-row flex flex-col gap-1.5">
 			<div className="flex items-center justify-between gap-2">
 				<label className="text-sm font-medium text-settings-label" htmlFor={`${kind}-step-${index}`}>{t(`settings.project.${kind}Step`, { number: index + 1 })}</label>
-				<div className="flex min-w-0 items-center gap-1">
+				<div className="flex min-w-0 items-center gap-2">
 					<StepTimeoutField
 						disabled={locked}
 						id={`${kind}-step-${index}-timeout`}
@@ -506,12 +542,12 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 						value={step.folder}
 						options={folderOptions(step.folder)}
 						triggerClassName="w-fit max-w-64"
-						onChange={(folder) => updateSteps(kind, drafts[kind].map((item, i) => i === index ? { ...item, folder } : item))}
+						onChange={(folder) => updateSteps(kind, drafts[kind].map((item, i) => i === index ? { ...item, folder } : item), true)}
 					/> : null}
-					<Button aria-label={t(`settings.project.remove${kindKey[kind]}Step`, { number: index + 1 })} disabled={locked} size="icon-xs" variant="destructive-ghost" onClick={() => updateSteps(kind, drafts[kind].length === 1 ? [emptyStep()] : drafts[kind].filter((_, i) => i !== index))} type="button"><Trash2 aria-hidden="true" /></Button>
+					<Button aria-label={t(`settings.project.remove${kindKey[kind]}Step`, { number: index + 1 })} disabled={locked} size="icon-xs" variant="destructive-ghost" onClick={() => updateSteps(kind, drafts[kind].length === 1 ? [emptyStep()] : drafts[kind].filter((_, i) => i !== index), true)} type="button"><Trash2 aria-hidden="true" /></Button>
 				</div>
 			</div>
-			<textarea className="settings-field-control min-h-24 w-full px-4 py-3 font-mono text-xs" disabled={locked} id={`${kind}-step-${index}`} spellCheck={false} value={step.command} onChange={(event) => updateSteps(kind, drafts[kind].map((item, i) => i === index ? { ...item, command: event.target.value } : item))} />
+			<textarea data-field="inline" className="-mx-1 resize-none rounded-sm bg-transparent px-1 py-0.5 font-mono text-xs leading-5 text-foreground outline-none field-sizing-content placeholder:text-muted-foreground focus-visible:ring-1 disabled:opacity-50" disabled={locked} id={`${kind}-step-${index}`} placeholder={t("settings.project.stepCommand")} rows={1} spellCheck={false} value={step.command} onChange={(event) => updateSteps(kind, drafts[kind].map((item, i) => i === index ? { ...item, command: event.target.value } : item))} />
 		</div>)}
 		{cloud && showRepositoryMenu ? <p className="px-(--settings-row-inset) py-2.5 text-xs text-settings-muted">{snapshot?.backgroundRepositories && kind === "setup" ? t("settings.project.stepRepositoryBackgroundHint") : t("settings.project.stepRepositoryHint", { defaultValue: "Each step runs in the repository chosen for it, after every repository is checked out." })}</p> : null}
 		<Button className="w-full justify-start gap-3 px-(--settings-row-inset)" disabled={locked} onClick={() => updateSteps(kind, [...drafts[kind], emptyStep()])} type="button" variant="quiet"><Plus aria-hidden="true" className="size-icon-sm shrink-0" />{t(`settings.project.add${kindKey[kind]}Step`)}</Button>
@@ -526,62 +562,64 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 				placeholder={t(list === "services" ? "settings.project.snapshotServiceCommandPlaceholder" : "settings.project.snapshotCommandCommandPlaceholder")} spellCheck={false} value={row.command}
 				onChange={(event) => updateSnapshot({ [list]: snapshot[list].map((item, i) => i === index ? { ...item, command: event.target.value } : item) })} />
 			<Button aria-label={t("settings.project.snapshotNamedRemove", { number: index + 1 })} className="mt-1.5" disabled={locked} size="icon-xs" variant="destructive-ghost" type="button"
-				onClick={() => updateSnapshot({ [list]: snapshot[list].filter((_, i) => i !== index) })}><Trash2 aria-hidden="true" /></Button>
+				onClick={() => updateSnapshot({ [list]: snapshot[list].filter((_, i) => i !== index) }, true)}><Trash2 aria-hidden="true" /></Button>
 		</div>)}
 		<Button className="self-start" disabled={locked || snapshot[list].length >= (list === "services" ? 10 : 20)} onClick={() => updateSnapshot({ [list]: [...snapshot[list], { name: "", command: "" }] })} size="sm" type="button" variant="quiet">
 			<Plus aria-hidden="true" />{t(list === "services" ? "settings.project.snapshotAddService" : "settings.project.snapshotAddCommand")}
 		</Button>
 	</div>;
-	return <form id="project-settings-form" className="flex min-h-full shrink-0 flex-col gap-3" onSubmit={(event) => { event.preventDefault(); if (!formError) mutation.mutate(submitted()); }}>
-		<Tabs className="flex flex-1 flex-col gap-3" value={activeTab === "refresh" && !snapshot ? "setup" : activeTab} onValueChange={(value) => setActiveTab(value as ScriptKind)}>
-			<TabsList aria-label={t("settings.project.scripts")} className="shrink-0 self-start">
+	const hint = "space-y-1 text-pretty px-(--settings-row-inset) text-xs leading-4 text-settings-muted";
+	const variables = (kind: "setup" | "cleanup") => cloud ? [
+		...cloudScriptVariables.map(([name, key]) => ({ name: "$" + name, description: t(key) })),
+		// Each additional repository is checked out in its own folder beside the main one.
+		...(repositories.length > 0 ? [{ name: "$AO_REPOS_ROOT", description: t("settings.project.cloudVarReposRoot", { defaultValue: "the folder that holds every repository's folder" }) }] : []),
+	] : [
+		{ name: "AO_SOURCE_TREE_PATH", description: t(`settings.project.${kind}SourcePath`) },
+		{ name: "AO_WORKTREE_PATH", description: t(`settings.project.${kind}WorktreePath`) },
+	];
+	return <form id="project-settings-form" className="flex shrink-0 flex-col gap-3"
+		onBlur={(event) => { if ((event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) && document.activeElement !== event.target) submit(); }}
+		onSubmit={(event) => { event.preventDefault(); submit(); }}>
+		<Tabs className="flex flex-col gap-3" value={activeTab === "refresh" && !snapshot ? "setup" : activeTab} onValueChange={(value) => setActiveTab(value as ScriptKind)}>
+			<TabsList aria-label={t("settings.project.scripts")} variant="segmented" className="shrink-0 self-start">
 				<TabsTrigger value="setup">{t("settings.project.scriptSetup")}</TabsTrigger>
 				<TabsTrigger value="cleanup">{t("settings.project.scriptCleanup")}</TabsTrigger>
 				{snapshot && <TabsTrigger value="refresh">{t("settings.project.snapshotTab")}</TabsTrigger>}
 			</TabsList>
 			{(["setup", "cleanup"] as const).map((kind) => <TabsContent key={kind} value={kind}>
 				{kind === "cleanup" && scratch ? <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.project.cleanupScratchUnavailable")}</p> : <div className="flex flex-col gap-(--size-settings-section-inner-gap)">
-						{cloud ? <div className="space-y-1 text-pretty px-(--settings-row-inset) text-xs leading-4 text-settings-muted">
-							{cloud.readOnly && <p role="note" className="text-settings-label">{t("settings.project.cloudScriptsAdminOnly")}</p>}
-							<p>{t(kind === "setup" ? "settings.project.cloudSetupHint" : "settings.project.cloudCleanupHint")}</p>
-							<p>{t(kind === "setup" ? "settings.project.cloudSetupShellHint" : "settings.project.cloudCleanupShellHint")}</p>
-							{kind === "cleanup" && !cloud.cleanupRuns && <p role="note" className="text-settings-label">{t("settings.project.cloudCleanupUnsupported")}</p>}
-						</div> : <div className="space-y-1 text-pretty px-(--settings-row-inset) text-xs leading-4 text-settings-muted">
-							<p>{t(kind === "setup" ? scratch ? "settings.project.setupHintScratch" : "settings.project.setupHintGit" : "settings.project.cleanupHint")}</p>
-							<p>{t(`settings.project.${kind}ShellHint`)}</p>
-							<p>{t("settings.project.setupPlatformHint")}</p>
-						</div>}
+					<div className={hint}>
+						{cloud?.readOnly && <p role="note" className="text-settings-label">{t("settings.project.cloudScriptsAdminOnly")}</p>}
+						<p>{t(cloud ? kind === "setup" ? "settings.project.cloudSetupHint" : "settings.project.cloudCleanupHint" : kind === "setup" ? scratch ? "settings.project.setupHintScratch" : "settings.project.setupHintGit" : "settings.project.cleanupHint")}</p>
+					</div>
 					<ProjectSettingsSection title={t(kind === "setup" ? "settings.project.scriptSetup" : "settings.project.scriptCleanup")} titleHidden grouped>
-						{!scratch && <details className="group/details text-xs text-settings-muted">
-							<summary className="flex list-none items-center gap-2 px-(--settings-row-inset) py-2.5 text-sm leading-5 text-settings-label [&::-webkit-details-marker]:hidden"><ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-open/details:rotate-90" />{t(cloud ? "settings.project.cloudVariables" : `settings.project.${kind}Paths`)}</summary>
-							{/* The page is unselectable by default; these names are meant to be copied into a step. */}
-							{cloud ? <dl className="grid select-text px-(--settings-row-inset) pb-3 grid-cols-[max-content_1fr] items-center gap-x-3 gap-y-1">
-								{[
-									...cloudScriptVariables.map(([name, key]) => ({ name, description: t(key) })),
-									// Each additional repository is checked out in its own folder beside the main one.
-									...(repositories.length > 0 ? [{ name: "AO_REPOS_ROOT", description: t("settings.project.cloudVarReposRoot", { defaultValue: "the folder that holds every repository's folder" }) }] : []),
-								].map(({ name, description }) => <Fragment key={name}>
-									<dt className="flex items-center gap-1"><code>{"$" + name}</code><CopyVariableButton label={t("settings.project.copyVariable", { defaultValue: "Copy {{name}}", name: "$" + name })} text={"$" + name} /></dt>
-									<dd>{description}</dd>
-								</Fragment>)}
-							</dl> : <div className="select-text space-y-1 px-(--settings-row-inset) pb-3">
-								<p><code>{"AO_SOURCE_TREE_PATH"}</code>: {t(`settings.project.${kind}SourcePath`)}</p>
-								<p><code>{"AO_WORKTREE_PATH"}</code>: {t(`settings.project.${kind}WorktreePath`)}</p>
-							</div>}
-						</details>}
 						{/* One provider for the list's time limit tooltips, so moving from one
 						    field to the next shows its tooltip at once. */}
 						{stepList(kind)}
-					{kind === "cleanup" && !cloud && <div className="settings-content-row space-y-2">
-						<p className="text-xs text-settings-muted">{t("settings.project.cleanupRetryHint")}</p>
-						<Button disabled={dirty || mutation.isPending || retry.isPending} onClick={() => retry.mutate()} type="button" variant="quiet" size="sm">{t("settings.project.retryCleanup")}</Button>
-						{retry.isError && <p role="alert" className="text-sm text-error">{retry.error instanceof Error ? retry.error.message : t("settings.project.cleanupRetryFailed")}</p>}
-						{retry.data && <div role="status" className="space-y-1 text-sm text-settings-muted">
-							<p>{t("settings.project.cleanupRetryResult", { cleaned: retry.data.cleaned.length, skipped: retry.data.skipped.length })}</p>
-							{retry.data.skipped.map((item) => <p key={item.sessionId}>{item.sessionId}: {item.reason}</p>)}
+					</ProjectSettingsSection>
+					<div className={hint}>
+						<p>{t(cloud ? kind === "setup" ? "settings.project.cloudSetupShellHint" : "settings.project.cloudCleanupShellHint" : `settings.project.${kind}ShellHint`)}</p>
+						{/* The page is unselectable by default; these names are meant to be copied into a step. */}
+						{!scratch && <ul aria-label={t(cloud ? "settings.project.cloudVariables" : `settings.project.${kind}Paths`)} className="flex select-text flex-wrap items-center gap-x-4 gap-y-1 pt-0.5">
+							{variables(kind).map(({ name, description }) => <li key={name} className="flex items-center gap-1.5">
+								<code className="rounded-xs bg-secondary px-1 py-px font-mono text-caption text-foreground">{name}</code>
+								{cloud ? <CopyVariableButton label={t("settings.project.copyVariable", { defaultValue: "Copy {{name}}", name })} text={name} /> : null}
+								<span>{description}</span>
+							</li>)}
+						</ul>}
+						{cloud && kind === "cleanup" && !cloud.cleanupRuns && <p role="note" className="text-settings-label">{t("settings.project.cloudCleanupUnsupported")}</p>}
+					</div>
+					{kind === "cleanup" && !cloud && <div className="settings-grouped-rows flex w-full flex-col">
+						<SettingsRow label={t("settings.project.retryCleanup")} description={t("settings.project.cleanupRetryHint")}>
+							<Button aria-label={t("settings.project.retryCleanup")} disabled={dirty || mutation.isPending || retry.isPending} onClick={() => retry.mutate()} type="button" variant="secondary" size="sm">{t("settings.project.retry")}</Button>
+						</SettingsRow>
+						{retry.isError && <p role="alert" className="settings-content-row text-sm text-error">{retry.error instanceof Error ? retry.error.message : t("settings.project.cleanupRetryFailed")}</p>}
+						{retry.data && <div role="status" className="settings-content-row space-y-1.5">
+							<p className="text-sm text-settings-label">{t("settings.project.cleanupRetryResult", { cleaned: retry.data.cleaned.length, skipped: retry.data.skipped.length })}</p>
+							{retry.data.skipped.map((item) => <p key={item.sessionId} className="text-xs text-settings-muted"><span className="text-sm text-settings-label">{item.sessionId}</span>: {item.reason}</p>)}
 						</div>}
 					</div>}
-					</ProjectSettingsSection>
+					{!cloud && <p className={hint}>{t("settings.project.setupPlatformHint")}</p>}
 				</div>}
 			</TabsContent>)}
 			{snapshot && <TabsContent value="refresh">
@@ -592,7 +630,7 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 							<label className="text-sm font-medium text-settings-label" htmlFor="setup-snapshot-enabled">{t("settings.project.snapshotEnabled")}</label>
 							<p className="text-pretty text-xs leading-4 text-settings-muted">{t("settings.project.snapshotEnabledHint")}</p>
 						</div>
-						<Switch checked={snapshot.enabled} disabled={locked} id="setup-snapshot-enabled" onCheckedChange={(enabled) => updateSnapshot({ enabled })} />
+						<Switch checked={snapshot.enabled} disabled={locked} id="setup-snapshot-enabled" onCheckedChange={(enabled) => updateSnapshot({ enabled }, true)} />
 					</div>
 					{/* Additional repositories only: with none, there is nothing to prepare later. */}
 					{(repositories.length > 0 || snapshot.backgroundRepositories) && <div className="settings-content-row flex items-center justify-between gap-4">
@@ -600,7 +638,7 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 							<label className="text-sm font-medium text-settings-label" htmlFor="setup-snapshot-background-repositories">{t("settings.project.snapshotBackgroundRepositories")}</label>
 							<p className="text-pretty text-xs leading-4 text-settings-muted">{t("settings.project.snapshotBackgroundRepositoriesHint")}</p>
 						</div>
-						<Switch checked={snapshot.backgroundRepositories} disabled={locked} id="setup-snapshot-background-repositories" onCheckedChange={(backgroundRepositories) => updateSnapshot({ backgroundRepositories })} />
+						<Switch checked={snapshot.backgroundRepositories} disabled={locked} id="setup-snapshot-background-repositories" onCheckedChange={(backgroundRepositories) => updateSnapshot({ backgroundRepositories }, true)} />
 					</div>}
 					<div className="settings-content-row flex items-center justify-between gap-4">
 						<div className="min-w-0 space-y-1">
@@ -617,7 +655,7 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 										: t("settings.project.snapshotIntervalMinutes", { count: Number(value) }),
 								}))}
 							triggerClassName="w-fit"
-							onChange={(refreshIntervalMinutes) => updateSnapshot({ refreshIntervalMinutes })}
+							onChange={(refreshIntervalMinutes) => updateSnapshot({ refreshIntervalMinutes }, true)}
 						/>
 					</div>
 					<div className="settings-content-row flex flex-col gap-3">
@@ -644,7 +682,7 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 				</ProjectSettingsSection>
 			</TabsContent>}
 		</Tabs>
-		<SettingsSaveFooter dirty={dirty} disabled={locked || formError !== undefined}
-			error={formError ?? (mutation.isError ? mutation.error instanceof Error ? mutation.error.message : t("settings.project.saveFailed") : undefined)} />
+		{formError ? <p role="alert" className="px-(--settings-row-inset) text-xs text-error">{formError}</p> : null}
+		{mutation.isError && !onSaveState ? <p role="alert" className="px-(--settings-row-inset) text-xs text-error">{mutation.error instanceof Error ? mutation.error.message : t("settings.project.saveFailed")}</p> : null}
 	</form>;
 }

@@ -2928,6 +2928,33 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByRole("radio", { name: /web/ })).toBeNull();
 	});
 
+	it.each([["bubbles", true], ["plain", false]])("keeps a review offer in the conversation after the turn that asked it ended (%s)", (_name, bubbles) => {
+		const at = "2026-08-11T10:01:00Z";
+		const pr = { sessionId: "ao-7", url: "https://github.com/acme/app/pull/7", number: 7, title: "Add a date filter", draft: false, additions: 1, deletions: 0 };
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<BubbleReplies.Provider value={bubbles}>
+					<ChatWorkspace
+						snapshot={{
+							...chatFixtureEmpty, latestSequence: 3,
+							turns: [{ id: "asked", state: "completed", requestedAt: at, startedAt: at, completedAt: at }],
+							items: [
+								{ kind: "message", id: "prompt", turnId: "asked", sequence: 1, revision: 0, role: "user", origin: "human", text: "Add a date filter", streaming: false, createdAt: at },
+								{
+									kind: "activity", id: "offer", turnId: "asked", sequence: 2, revision: 0, activityKind: "user_input", status: "pending", summary: "Want it reviewed?", requestId: "ao-ask-1", createdAt: at,
+									detail: { inputMode: "form", message: "Want it reviewed?", schema: { type: "object", properties: {}, _meta: { "ao/review": { projectId: "app", remember: false, harness: "codex", prs: [pr] } } } },
+								},
+								{ kind: "message", id: "reply", turnId: "asked", sequence: 3, revision: 0, role: "assistant", origin: "daemon", text: "The PR is ready.", streaming: false, createdAt: at },
+							],
+						}}
+						onResolveInput={vi.fn()}
+					/>
+				</BubbleReplies.Provider>
+			</QueryClientProvider>,
+		);
+		expect(screen.getByTestId("review-question-card")).toBeVisible();
+	});
+
 	it("cancels a bubbles chat's open question by its request id when the reader types a message instead", async () => {
 		const turnId = "asking";
 		const at = "2026-08-11T10:01:00Z";
@@ -5110,6 +5137,7 @@ describe("ChatWorkspace timeline", () => {
 	it("asks a plan exit with the plan and the agent's own options, not as a command", async () => {
 		const user = userEvent.setup();
 		const onDecide = vi.fn();
+		const onSessionLinkOpen = vi.fn();
 		const snapshot = structuredClone(chatFixture);
 		snapshot.items.push({
 			kind: "activity",
@@ -5126,11 +5154,11 @@ describe("ChatWorkspace timeline", () => {
 				{ id: "default", label: "Yes, and manually approve edits", kind: "allow_once" },
 				{ id: "plan", label: "No, keep planning", kind: "reject_once" },
 			],
-			detail: { toolKind: "switch_mode", input: { plan: "## Plan\n\n1. Update the approval card" } },
+			detail: { toolKind: "switch_mode", input: { plan: "## Plan\n\n1. Update the approval card\n2. Set up ao://settings/connectors" } },
 			createdAt: "2026-08-08T00:00:00Z",
 		});
 
-		render(<ChatWorkspace snapshot={snapshot} onDecide={onDecide} onInterrupt={vi.fn()} />);
+		render(<ChatWorkspace snapshot={snapshot} onDecide={onDecide} onSessionLinkOpen={onSessionLinkOpen} onInterrupt={vi.fn()} />);
 
 		const approval = screen.getByRole("group", { name: "Ready to code?" });
 		expect(within(approval).getByText("Ready to code?")).toBeInTheDocument();
@@ -5138,6 +5166,8 @@ describe("ChatWorkspace timeline", () => {
 		expect(within(approval).queryByText("Do you want to run this command?")).not.toBeInTheDocument();
 		expect(within(approval).getByRole("button", { name: "Copy plan" })).toBeInTheDocument();
 		expect(within(approval).getByRole("button", { name: /No, keep planning/ })).toBeInTheDocument();
+		await user.click(within(approval).getByRole("link", { name: /settings/i }));
+		expect(onSessionLinkOpen).toHaveBeenCalledWith("ao://settings/connectors");
 		await user.click(within(approval).getByRole("button", { name: /Yes, and manually approve edits/ }));
 		expect(onDecide).toHaveBeenCalledWith("plan-request", "default");
 	});
@@ -10807,6 +10837,17 @@ describe("durable queued edits", () => {
 		// A reviewer's chat beside the session is not the session's own.
 		render(<ChatWorkspace snapshot={queuedSnapshot()} onSend={vi.fn()} primarySessionSurface={false} />);
 		expect(hasChatSurface("queued-draft-session")).toBe(false);
+	});
+
+	it("moves a message waiting in the chat out of the timeline while the composer edits it", async () => {
+		render(<ChatWorkspace snapshot={queuedSnapshot()} onSend={vi.fn()} onEditQueuedTurn={vi.fn()} queuedInChat />);
+		const inChat = () => screen.queryByText("queued text", { selector: ":not([contenteditable] *)" });
+		expect(inChat()).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Edit queued message" }));
+		await waitFor(() => expect(inChat()).not.toBeInTheDocument());
+		expect(screen.getByLabelText("Message the agent")).toHaveTextContent("queued text");
+		await userEvent.click(screen.getByRole("button", { name: "Cancel edit" }));
+		await waitFor(() => expect(inChat()).toBeInTheDocument());
 	});
 
 	it("hides unrelated Cloud detail when an edited queue entry disappears", async () => {

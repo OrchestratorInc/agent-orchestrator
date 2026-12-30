@@ -67,7 +67,7 @@ it("saves Setup without writing back unchanged Cleanup", async () => {
 			postCreate: ["npm ci", "docker compose -p \"ao-$AO_SESSION_ID\" up -d"],
 		},
 	});
-	await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled());
+	expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
 });
 
 it("clears a list by saving it empty", async () => {
@@ -110,17 +110,15 @@ it("reports unsaved edits as dirty without the autosave Saving state, and lists 
 	await waitFor(() => expect(states.at(-1)).toMatchObject({ phase: "idle", dirty: true }));
 	expect(states.some((state) => state.phase === "pending")).toBe(false);
 	expect(screen.queryByText("Unsaved changes")).toBeNull();
-	await userEvent.click(screen.getByText("Variables you can use"));
 	expect(screen.getByText("$AO_SESSION_ID")).toBeInTheDocument();
 	expect(screen.getByText(/a unique ID for the worker/)).toBeInTheDocument();
 	expect(screen.queryByText(/AO_SOURCE_TREE_PATH/)).toBeNull();
 	// The app is unselectable by default; the names are meant to be copied.
-	expect(screen.getByText("$AO_SESSION_ID").closest("dl")).toHaveClass("select-text");
+	expect(screen.getByText("$AO_SESSION_ID").closest("ul")).toHaveClass("select-text");
+	expect(screen.getByRole("list", { name: "Variables you can use" })).toBeInTheDocument();
 	expect(screen.getByRole("button", { name: "Copy $AO_SESSION_ID" })).toBeInTheDocument();
 	// A single-repository project has no folder of repositories to name.
 	expect(screen.queryByText("$AO_REPOS_ROOT")).toBeNull();
-	// Save stays pinned in view however many steps the page lists.
-	expect(screen.getByRole("button", { name: "Save changes" }).closest("[data-settings-save-footer]")).toHaveClass("sticky");
 });
 
 it("copies a variable and names the folder of every repository for a multi-repository project", async () => {
@@ -128,7 +126,6 @@ it("copies a variable and names the folder of every repository for a multi-repos
 	mocks.get.mockResolvedValue({ project: project({ ...stored, repos: [{ url: "https://github.com/acme/11x" }] }) });
 	renderScripts();
 	await screen.findByLabelText("Step 1");
-	await userEvent.click(screen.getByText("Variables you can use"));
 	expect(screen.getByText("$AO_REPOS_ROOT")).toBeInTheDocument();
 	expect(screen.getByText(/the folder that holds every repository's folder/)).toBeInTheDocument();
 	await userEvent.click(screen.getByRole("button", { name: "Copy $AO_REPOS_ROOT" }));
@@ -144,7 +141,6 @@ it("shows a member the scripts read-only", async () => {
 	expect(await screen.findByLabelText("Step 1")).toHaveValue("npm ci");
 	expect(screen.getByLabelText("Step 1")).toBeDisabled();
 	expect(screen.getByRole("button", { name: "Add step" })).toBeDisabled();
-	expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
 	expect(screen.getByText("Only organization owners and admins can change these scripts.")).toBeInTheDocument();
 });
 
@@ -245,11 +241,10 @@ it("does not mark the time limit of an empty step, which saving drops", async ()
 	// Saving keeps no empty step, so its limit cannot block it, and is not marked either.
 	expect(field).not.toHaveAttribute("aria-invalid");
 	expect(screen.queryByRole("alert")).toBeNull();
-	expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
 	// Once it has a command, the same limit is marked and keeps the form from saving.
 	fireEvent.change(screen.getByLabelText("Step 1"), { target: { value: "npm ci" } });
 	expect(field).toHaveAttribute("aria-invalid", "true");
-	expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+	expect(screen.getByRole("alert")).toHaveTextContent("Setup step 1: the time limit must be a whole number of minutes from 1 to 120.");
 });
 
 it("marks an out-of-range time limit at once and keeps the form from saving", async () => {
@@ -258,10 +253,6 @@ it("marks an out-of-range time limit at once and keeps the form from saving", as
 	fireEvent.change(field, { target: { value: "121" } });
 	expect(field).toHaveAttribute("aria-invalid", "true");
 	expect(screen.getByRole("alert")).toHaveTextContent("Setup step 1: the time limit must be a whole number of minutes from 1 to 120.");
-	expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
-	// The message sits beside Save, clamped to its height, so the footer does not grow.
-	expect(screen.getByRole("alert").parentElement).toContainElement(screen.getByRole("button", { name: "Save changes" }));
-	expect(screen.getByRole("alert")).toHaveClass("line-clamp-2", "leading-4");
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 	expect(mocks.patch).not.toHaveBeenCalled();
 	// Clearing it goes back to the default, which saves the plain command.
@@ -315,9 +306,11 @@ it("saves only edited snapshot fields where the control plane offers setup snaps
 	await userEvent.click(screen.getByRole("button", { name: "Add command" }));
 	fireEvent.change(screen.getAllByLabelText("Name 1")[1], { target: { value: "Bad Name" } });
 	fireEvent.change(screen.getAllByLabelText("Command 1")[1], { target: { value: "pnpm test" } });
-	expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+	expect(screen.getByRole("alert")).toHaveTextContent(/Use lowercase letters/);
+	fireEvent.blur(screen.getAllByLabelText("Command 1")[1]);
+	expect(mocks.patch).not.toHaveBeenCalled();
 	fireEvent.change(screen.getAllByLabelText("Name 1")[1], { target: { value: "test" } });
-	fireEvent.submit(document.getElementById("project-settings-form")!);
+	fireEvent.blur(screen.getAllByLabelText("Name 1")[1]);
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
 	expect(mocks.patch.mock.calls[0][2]).toEqual({
 		config: {
@@ -345,7 +338,6 @@ it("keeps a stored rebuild interval that is not one of the offered ones until it
 	expect(rebuild).toHaveTextContent("Every 45 minutes");
 	await userEvent.click(rebuild);
 	await userEvent.click(await screen.findByRole("menuitem", { name: "Every 2 hours" }));
-	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(2));
 	expect(mocks.patch.mock.calls[1][2].config).toEqual({ setupSnapshot: { refreshIntervalMinutes: 120 } });
 });
@@ -407,22 +399,27 @@ it("stays saved when the offering adds snapshots while a save is on its way", as
 	await waitFor(() => expect(states.at(-1)).toMatchObject({ phase: "saved", dirty: false }));
 });
 
-it("leaves snapshot settings out of a save that did not change them", async () => {
+it("queues a snapshot change behind a script save and sends only the edited fields each time", async () => {
 	const { coder: _coder, ...withoutCoder } = stored;
 	mocks.features = ["setup-snapshots"];
 	const config = { ...withoutCoder, sandboxProvider: "freestyle", setupSnapshot: { enabled: true, services: [{ name: "db", command: "docker compose up db" }] } };
 	mocks.get.mockResolvedValue({ project: project(config) });
 	mocks.patch.mockImplementation((_org, _id, body) => Promise.resolve({ project: project({ ...config, ...body.config }) }));
+	let finishSetup!: () => void;
+	mocks.patch.mockImplementationOnce((_org, _id, body) => new Promise((resolve) => {
+		finishSetup = () => resolve({ project: project({ ...config, ...body.config }) });
+	}));
 	renderScripts();
 	fireEvent.change(await screen.findByLabelText("Step 1"), { target: { value: "pnpm install" } });
-	fireEvent.submit(document.getElementById("project-settings-form")!);
+	fireEvent.blur(screen.getByLabelText("Step 1"));
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
-	expect(mocks.patch.mock.calls[0][2].config).not.toHaveProperty("setupSnapshot");
+	expect(mocks.patch.mock.calls[0][2].config).toEqual({ postCreate: ["pnpm install"] });
 	await userEvent.click(screen.getByRole("tab", { name: "Snapshot" }));
 	await userEvent.click(screen.getByRole("switch", { name: "Start sessions from a setup snapshot" }));
-	fireEvent.submit(document.getElementById("project-settings-form")!);
+	expect(mocks.patch).toHaveBeenCalledOnce();
+	await act(async () => finishSetup());
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(2));
-	expect(mocks.patch.mock.calls[1][2].config.setupSnapshot).toMatchObject({ enabled: false });
+	expect(mocks.patch.mock.calls[1][2].config).toEqual({ setupSnapshot: { enabled: false } });
 });
 
 it("shows why the last setup snapshot build failed and when it is tried again, to an admin", async () => {
@@ -502,7 +499,9 @@ it("offers background preparation only to a multi-repository project, and sends 
 	expect(await screen.findByText("Not built yet. It is built when a session starts or Setup is saved.")).toBeInTheDocument();
 	expect(screen.queryByRole("switch", { name: "Prepare other repositories in the background" })).toBeNull();
 	unmount();
-	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle", repos: [{ url: "https://github.com/acme/api" }] }) });
+	const config = { ...withoutCoder, sandboxProvider: "freestyle", repos: [{ url: "https://github.com/acme/api" }] };
+	mocks.get.mockResolvedValue({ project: project(config) });
+	mocks.patch.mockImplementation((_org, _id, body) => Promise.resolve({ project: project({ ...config, ...body.config }) }));
 	renderScripts();
 	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
 	const background = screen.getByRole("switch", { name: "Prepare other repositories in the background" });
@@ -510,7 +509,6 @@ it("offers background preparation only to a multi-repository project, and sends 
 	await userEvent.click(background);
 	await userEvent.click(screen.getByRole("tab", { name: "Setup" }));
 	expect(screen.getByText(/Main repository steps run before the agent starts/)).toBeInTheDocument();
-	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
 	expect(mocks.patch.mock.calls[0][2].config).toEqual({ setupSnapshot: { backgroundRepositories: true } });
 });

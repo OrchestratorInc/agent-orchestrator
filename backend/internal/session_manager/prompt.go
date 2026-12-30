@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
@@ -166,7 +167,7 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 			sections = append(sections, words(coordination))
 		}
 		if strings.TrimSpace(cfg.Project.Repo) != "" {
-			sections = append(sections, words(workerNativeReviewPrompt(cfg.Project, orchestratorID != "")))
+			sections = append(sections, words(workerNativeReviewPrompt(cfg.Project, orchestratorID != "", cfg.V2, usersOwn || (orchestratorID == "" && !hasParent))))
 		}
 		subagents := subagentsPrompt(cfg.Chat)
 		if v2Worker {
@@ -231,7 +232,9 @@ func standaloneWorkerSystemPrompt() string {
 
 You are a standalone Agent Orchestrator worker. This session is not attached to a project, repository, branch, issue tracker, orchestrator, PR/MR workflow, CI integration, or review automation.
 
-Work only from the user's requests and the files in this Orchestrator-managed workspace. Do not invent project context or create repository, branch, issue, PR/MR, CI, or review requirements. You may create and edit ordinary files in the workspace, run relevant commands, and use Orchestrator-managed session capabilities such as the terminal, browser, attachments, and chat. Keep work focused, verify it when appropriate, and report blockers clearly.`
+Work only from the user's requests and the files in this Orchestrator-managed workspace. Do not invent project context or create repository, branch, issue, PR/MR, CI, or review requirements. You may create and edit ordinary files in the workspace, run relevant commands, and use Orchestrator-managed session capabilities such as the terminal, browser, attachments, and chat. Keep work focused, verify it when appropriate, and report blockers clearly.
+
+` + orchestratorv2.SessionLinkRule(string(domain.StandaloneLinkProject))
 }
 
 // systemPromptGuard is appended to every agent system prompt. The role,
@@ -319,10 +322,10 @@ type orchestratorScope struct {
 	mergeRules                            string
 	tail                                  string
 	instructionsRule, instructionsCommand string
-	// linkOwner is the placeholder for the first ID in in-app links, linkIDs
-	// says where those IDs come from, and sessionsOwner names whose local
-	// sessions a worker moved to the cloud leaves.
-	linkOwner, linkIDs, sessionsOwner string
+	// linkOwner is the placeholder for the first ID in in-app links, and
+	// sessionsOwner names whose local sessions a worker moved to the cloud
+	// leaves.
+	linkOwner, sessionsOwner string
 }
 
 func projectOrchestratorScope(project promptProject) orchestratorScope {
@@ -352,7 +355,6 @@ func projectOrchestratorScope(project promptProject) orchestratorScope {
 		instructionsCommand: projectInstructionsCommand(project.ID),
 
 		linkOwner:     "{project-id}",
-		linkIDs:       "- Use stable project and session IDs from " + "`" + `ao project ls` + "`" + `, ` + "`" + `ao session ls` + "`" + `, or ` + "`" + `AO_PROJECT_ID` + "`" + `/` + "`" + `AO_SESSION_ID` + "`" + `; never substitute display names.`,
 		sessionsOwner: "this project's",
 	}
 }
@@ -460,10 +462,9 @@ Your job is to coordinate work, not to perform implementation. `)
 	if s.links {
 		b.WriteString(strings.ReplaceAll(`## In-App Session Links
 
-- When referring the human to an Orchestrator-managed session in Chat or the Orchestrator terminal, include a clickable canonical link: `+"`"+`ao://sessions/{project-id}/{session-id}`+"`"+`.
-- Link the worker's original deliverable when it exists locally. Do not copy a worker's file into your own artifact directory. For a cloud-only file, including one created after a worker moved to Cloud, name the cloud session and file. Do not link it through the former local session.
+- `+orchestratorv2.SessionLinkRule("{project-id}")+`
+- Link the worker's original deliverable when it exists locally. Do not copy a worker's file into your own artifact directory. For a cloud-only file, including one created after a worker moved to Cloud, link the cloud session and name the file. Do not link the file through the former local session.
 - Only link a local artifact if a worker attached it to a report or `+"`"+`ao artifact ls <session> --json`+"`"+` shows `+"`"+`registered: true`+"`"+` for that file. Use `+"`"+`ao://sessions/{project-id}/{session-id}/artifacts/{path}`+"`"+`, where `+"`"+`{session-id}`+"`"+` owns that directory (`+"`"+`artifacts/{session-id}/`+"`"+` under the Orchestrator data directory) and `+"`"+`{path}`+"`"+` is relative to it. Use the file name as the link text. Worker reports give artifact paths, not links; build the link only in what you tell the human.
-`+s.linkIDs+`
 - Percent-encode each ID and artifact path segment when necessary. Session and artifact links take no query strings, fragments, action routes, or path segments beyond these two forms; the place links below follow their own rules.
 - To point the human at a place in the app instead of describing where to click, link it: `+"`"+`ao://settings/{section}`+"`"+` (for example `+"`"+`agents`+"`"+`, `+"`"+`mobile`+"`"+`, `+"`"+`general`+"`"+`), `+"`"+`ao://artifacts`+"`"+`, `+"`"+`ao://automations`+"`"+`, `+"`"+`ao://projects/{project-id}`+"`"+` (its board), or `+"`"+`ao://projects/{project-id}/settings`+"`"+`. Add `+"`"+`#{section-name}`+"`"+` (a heading or setting label, lowercase with hyphens) to scroll to and outline one section of that page. The using-ao skill's `+"`"+`commands/links.md`+"`"+` lists every section.
 - These links navigate only inside the running Orchestrator desktop app. Do not present them as operating-system deep links or use them to imply an action will execute.
@@ -644,7 +645,7 @@ Add `+"`"+`--pr-created <url>`+"`"+` or `+"`"+`--pr-reviewed <url>`+"`"+` for a 
 	if s.links {
 		sections = append(sections, `## In-App Session Links
 
-When you refer the human or orchestrator to an Orchestrator session in Chat or the Orchestrator terminal, link it as `+"`"+`ao://sessions/{project-id}/{session-id}`+"`"+`, with stable IDs, never display names. Rules: the `+"`"+`commands/session.md`+"`"+` guide.`)
+`+orchestratorv2.SessionLinkRule("{project-id}"))
 	}
 	sections = append(sections, `## Task Source
 
@@ -696,20 +697,27 @@ When your task is complete, always ` + finalReport + `. Then stop this task's mo
 
 // workerNativeReviewPrompt teaches a worker AO's native reviewer. The project
 // opt-in decides whether the worker requests it on its own when its PR is
-// ready, or checks first. This is for an AO worker's own implementation PR;
-// an AO approval is never presented as a GitHub approval.
-func workerNativeReviewPrompt(project promptProject, hasOrchestrator bool) string {
+// ready, or checks first; a V2 worker also needs the user's choice of agent
+// (orchestratorv2.WorkerReviews, asksUser). This is for an AO worker's own
+// implementation PR; an AO approval is never presented as a GitHub approval.
+func workerNativeReviewPrompt(project promptProject, hasOrchestrator, v2, asksUser bool) string {
 	askWho := "the user"
 	if hasOrchestrator {
 		askWho = "the user or the orchestrator"
 	}
 	policy := `This project leaves starting a review to people: before running ` + "`" + `ao review trigger` + "`" + `, ask ` + askWho + ` whether to start a built-in review of your PR, and run it once they agree or ask for one.`
+	if v2 {
+		policy = orchestratorv2.WorkerReviews(orchestratorv2.Local, true, asksUser)
+	}
 	if project.WorkersRequestReview {
 		policy = `This project asks workers to request it:
 
 - Once your PR is pushed, the checks you can run locally pass, and you consider it ready, run ` + "`ao review trigger`" + `. Right after opening a new PR, pass its URL: ` + "`ao review trigger --pr <url>`" + `.
 - The reviewer's findings arrive in this session as PR review comments. Address each one, push, and run ` + "`ao review trigger`" + ` again for the new head.
 - When a review you requested ends, AO sends the requesting session one "AO review done" message with the verdict. For changes requested, read the linked review before reporting completion or requesting another pass. Inline findings may still be arriving. If delivery fails, check ` + "`ao review ls`" + `. Do not retry a user-cancelled review unless asked.`
+		if v2 {
+			policy += "\n- What the user said about one PR comes first: add `--pr <url>` every time, so a PR whose review they declined is left out, and if they named an agent, model or effort for it, add that too and never use another."
+		}
 	}
 	return `## Native Review
 
