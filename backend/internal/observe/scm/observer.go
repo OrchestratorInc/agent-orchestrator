@@ -2312,7 +2312,7 @@ func (o *Observer) readPRMarks(ctx context.Context, subjects map[string]*subject
 	byProvider := map[string][]*subject{}
 	for _, s := range subjects {
 		provider := s.repo.Provider
-		if s.hasPR && s.known.Number > 0 && !s.known.Merged && !s.known.Closed && !o.inRateLimitCooldown(now, provider) {
+		if s.hasPR && s.known.Number > 0 && !s.known.Merged && !s.known.Closed {
 			byProvider[provider] = append(byProvider[provider], s)
 		}
 	}
@@ -2323,6 +2323,9 @@ func (o *Observer) readPRMarks(ctx context.Context, subjects map[string]*subject
 	for provider, tracked := range byProvider {
 		for batch := range slices.Chunk(tracked, BatchSize) {
 			group.Go(func() error {
+				if o.inRateLimitCooldown(now, provider) {
+					return nil
+				}
 				refs := make([]ports.SCMPRRef, len(batch))
 				for i, s := range batch {
 					refs[i] = ports.SCMPRRef{Repo: s.repo, Number: s.known.Number, URL: s.known.URL}
@@ -2538,8 +2541,9 @@ func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subj
 			continue
 		}
 		// A rate-limited provider gets no calls until its cooldown ends, a forced
-		// refresh included; the regular poll fetches the threads afterwards.
+		// refresh included; the first poll afterwards fetches the threads.
 		if o.inRateLimitCooldown(now, s.repo.Provider) {
+			o.markReviewRefreshFailed(pkey)
 			continue
 		}
 		started := time.Now()
