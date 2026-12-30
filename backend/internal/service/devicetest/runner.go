@@ -119,9 +119,10 @@ type run struct {
 	cancelled atomic.Bool
 	done      chan struct{}
 
-	mu     sync.Mutex
-	result *Result
-	err    error
+	mu        sync.Mutex
+	result    *Result
+	err       error
+	reapAfter time.Time
 }
 
 func NewRunner(android, ios Platform) *Runner {
@@ -143,6 +144,7 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	}
 
 	r.mu.Lock()
+	r.sweepExpired()
 	if existing, ok := r.runs[req.RequestID]; ok {
 		r.mu.Unlock()
 		select {
@@ -279,7 +281,14 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	r.mu.Unlock()
 
 	go func() {
-		defer close(rn.done)
+		defer func() {
+			rn.mu.Lock()
+			rn.reapAfter = time.Now().Add(terminalRetention)
+			rn.req = StartRequest{}
+			rn.cancel = nil
+			rn.mu.Unlock()
+			close(rn.done)
+		}()
 		defer runCancel()
 		if len(iosInstallApps) > 0 {
 			for _, app := range iosInstallApps {
@@ -326,8 +335,10 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	return Status{Running: true}, nil
 }
 
+const terminalRetention = time.Hour
+
 func terminalCancelledRun() *run {
-	rn := &run{done: make(chan struct{})}
+	rn := &run{done: make(chan struct{}), reapAfter: time.Now().Add(terminalRetention)}
 	rn.cancelled.Store(true)
 	rn.result = &Result{Passed: false, Summary: "cancelled during setup"}
 	close(rn.done)
@@ -342,7 +353,7 @@ func (r *Runner) CancelTestWithExpiry(requestID string, expiresAt time.Time) {
 	r.mu.Lock()
 	rn, ok := r.runs[requestID]
 	provCancel, provisioning := r.provisioning[requestID]
-	r.sweepExpiredPrecancelled()
+	r.sweepExpired()
 	if expiresAt.IsZero() {
 		expiresAt = time.Now().Add(24 * time.Hour)
 	}
@@ -359,20 +370,25 @@ func (r *Runner) CancelTestWithExpiry(requestID string, expiresAt time.Time) {
 	}
 }
 
-// sweepExpiredPrecancelled removes expired precancelled entries and their
-// terminal run records. Caller must hold r.mu.
-func (r *Runner) sweepExpiredPrecancelled() {
+// sweepExpired removes expired precancelled entries and completed runs past
+// their retention window. Caller must hold r.mu.
+func (r *Runner) sweepExpired() {
 	now := time.Now()
 	for id, exp := range r.precancelled {
 		if !exp.IsZero() && now.After(exp) {
 			delete(r.precancelled, id)
-			if rn, ok := r.runs[id]; ok {
-				select {
-				case <-rn.done:
-					delete(r.runs, id)
-				default:
-				}
+		}
+	}
+	for id, rn := range r.runs {
+		select {
+		case <-rn.done:
+			rn.mu.Lock()
+			reap := !rn.reapAfter.IsZero() && now.After(rn.reapAfter)
+			rn.mu.Unlock()
+			if reap {
+				delete(r.runs, id)
 			}
+		default:
 		}
 	}
 }

@@ -4899,16 +4899,17 @@ func TestAPKRelativeRunnerNormalization(t *testing.T) {
 }
 
 type provisionBlockPlatform struct {
-	availableStarted chan struct{}
-	availableUnblock chan struct{}
-	availableErr     error
-	verifyStarted    chan struct{}
-	verifyUnblock    chan struct{}
-	verifyErr        error
-	ignoreCtx        bool
-	installCount     atomic.Int32
-	testCount        atomic.Int32
-	runResult        Result
+	availableStarted   chan struct{}
+	availableUnblock   chan struct{}
+	availableErr       error
+	availableIgnoreCtx bool
+	verifyStarted      chan struct{}
+	verifyUnblock      chan struct{}
+	verifyErr          error
+	ignoreCtx          bool
+	installCount       atomic.Int32
+	testCount          atomic.Int32
+	runResult          Result
 }
 
 func (p *provisionBlockPlatform) Available(ctx context.Context) error {
@@ -4916,10 +4917,14 @@ func (p *provisionBlockPlatform) Available(ctx context.Context) error {
 		close(p.availableStarted)
 	}
 	if p.availableUnblock != nil {
-		select {
-		case <-p.availableUnblock:
-		case <-ctx.Done():
-			return ctx.Err()
+		if p.availableIgnoreCtx {
+			<-p.availableUnblock
+		} else {
+			select {
+			case <-p.availableUnblock:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}
 	}
 	return p.availableErr
@@ -5531,13 +5536,14 @@ func TestProvisioningCancellationState(t *testing.T) {
 		}
 	})
 
-	t.Run("stop_during_available_error_still_confirmed", func(t *testing.T) {
+	t.Run("stop_during_available_error_observed", func(t *testing.T) {
 		t.Parallel()
 		plat := &provisionBlockPlatform{
-			availableStarted: make(chan struct{}),
-			availableUnblock: make(chan struct{}),
-			availableErr:     fmt.Errorf("device disconnected"),
-			runResult:        Result{Passed: true, Summary: "should not run"},
+			availableStarted:   make(chan struct{}),
+			availableUnblock:   make(chan struct{}),
+			availableIgnoreCtx: true,
+			availableErr:       fmt.Errorf("device disconnected"),
+			runResult:          Result{Passed: true, Summary: "should not run"},
 		}
 		runner := NewRunner(plat, nil)
 		reqID := "00000000-0000-0000-0000-000000000096"
@@ -5559,10 +5565,19 @@ func TestProvisioningCancellationState(t *testing.T) {
 		select {
 		case <-plat.availableStarted:
 		case <-time.After(5 * time.Second):
-			t.Fatal("timed out")
+			t.Fatal("timed out waiting for Available")
 		}
 
 		runner.CancelTest(reqID)
+
+		stopping, pollErr := runner.PollTest(context.Background(), reqID)
+		if pollErr != nil {
+			t.Fatalf("poll during Available should not error: %v", pollErr)
+		}
+		if !stopping.Running {
+			t.Fatal("expected Running while blocked in Available")
+		}
+
 		close(plat.availableUnblock)
 
 		select {
@@ -5576,17 +5591,28 @@ func TestProvisioningCancellationState(t *testing.T) {
 
 		poll, err := runner.PollTest(context.Background(), reqID)
 		if err != nil {
-			t.Fatalf("poll should succeed: %v", err)
+			t.Fatalf("poll after unwind should succeed: %v", err)
+		}
+		if poll.Running {
+			t.Fatal("expected Running=false after unwind")
 		}
 		if !poll.Cancelled {
 			t.Fatalf("expected cancelled, got %+v", poll)
 		}
+		if poll.Result == nil {
+			t.Fatal("expected result after unwind")
+		}
 		if plat.installCount.Load() != 0 {
 			t.Fatalf("expected zero installs, got %d", plat.installCount.Load())
 		}
+
+		_, unknownErr := runner.PollTest(context.Background(), "00000000-0000-0000-0000-000000000099")
+		if unknownErr == nil {
+			t.Fatal("never-seen ID should return error")
+		}
 	})
 
-	t.Run("terminal_run_reaped_after_expiry", func(t *testing.T) {
+	t.Run("deadline_only_setup_creates_terminal_run", func(t *testing.T) {
 		t.Parallel()
 		plat := &provisionBlockPlatform{
 			verifyStarted: make(chan struct{}),
@@ -5594,14 +5620,14 @@ func TestProvisioningCancellationState(t *testing.T) {
 			runResult:     Result{Passed: true, Summary: "should not run"},
 		}
 		runner := NewRunner(plat, nil)
-		reqID := "00000000-0000-0000-0000-000000000097"
+		reqID := "00000000-0000-0000-0000-0000000000a0"
 
 		aDone := make(chan Status, 1)
 		go func() {
 			s, _ := runner.StartTest(context.Background(), StartRequest{
 				RequestID: reqID, Platform: "android", DeviceID: "serial-X",
 				BuildRef: "build-1", TestPlan: "com.test/runner",
-				ExpiresAt: time.Now().Add(10 * time.Second),
+				ExpiresAt: time.Now().Add(100 * time.Millisecond),
 			})
 			aDone <- s
 		}()
@@ -5612,12 +5638,10 @@ func TestProvisioningCancellationState(t *testing.T) {
 			t.Fatal("timed out")
 		}
 
-		runner.CancelTestWithExpiry(reqID, time.Now().Add(100*time.Millisecond))
-
 		select {
 		case s := <-aDone:
 			if !s.Cancelled {
-				t.Fatalf("expected cancelled: %+v", s)
+				t.Fatalf("expected cancelled on deadline, got %+v", s)
 			}
 		case <-time.After(5 * time.Second):
 			t.Fatal("timed out")
@@ -5625,19 +5649,92 @@ func TestProvisioningCancellationState(t *testing.T) {
 
 		poll, err := runner.PollTest(context.Background(), reqID)
 		if err != nil {
-			t.Fatalf("poll before expiry should succeed: %v", err)
+			t.Fatalf("poll after deadline should succeed: %v", err)
 		}
-		if !poll.Cancelled {
-			t.Fatal("expected cancelled before expiry")
+		if !poll.Cancelled || poll.Result == nil {
+			t.Fatalf("expected cancelled with result, got %+v", poll)
+		}
+		if plat.installCount.Load() != 0 {
+			t.Fatalf("expected zero installs, got %d", plat.installCount.Load())
+		}
+	})
+
+	t.Run("normal_completion_reaped_by_start_traffic", func(t *testing.T) {
+		t.Parallel()
+		plat := &provisionBlockPlatform{
+			runResult: Result{Passed: true, Summary: "ok"},
+		}
+		runner := NewRunner(plat, nil)
+		reqID := "00000000-0000-0000-0000-0000000000a1"
+
+		status, err := runner.StartTest(context.Background(), StartRequest{
+			RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+			BuildRef: "build-1", TestPlan: "com.test/runner",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !status.Running {
+			t.Fatal("expected running")
 		}
 
-		time.Sleep(150 * time.Millisecond)
+		result := waitForResult(t, runner, reqID)
+		if !result.Result.Passed {
+			t.Fatalf("expected passed: %+v", result.Result)
+		}
 
-		runner.CancelTestWithExpiry("00000000-0000-0000-0000-000000000098", time.Now().Add(time.Hour))
+		runner.mu.Lock()
+		rn := runner.runs[reqID]
+		rn.mu.Lock()
+		rn.reapAfter = time.Now().Add(-time.Second)
+		rn.mu.Unlock()
+		runner.mu.Unlock()
+
+		otherID := "00000000-0000-0000-0000-0000000000a2"
+		runner.StartTest(context.Background(), StartRequest{
+			RequestID: otherID, Platform: "android", DeviceID: "serial-X",
+			BuildRef: "build-1", TestPlan: "com.test/runner",
+		})
 
 		_, err = runner.PollTest(context.Background(), reqID)
 		if err == nil || !strings.Contains(err.Error(), "unknown test request") {
-			t.Fatalf("expected unknown after reap, got: %v", err)
+			t.Fatalf("expected reaped after sweep, got: %v", err)
+		}
+	})
+
+	t.Run("completion_survives_sweep_within_window", func(t *testing.T) {
+		t.Parallel()
+		plat := &provisionBlockPlatform{
+			runResult: Result{Passed: true, Summary: "ok"},
+		}
+		runner := NewRunner(plat, nil)
+		reqID := "00000000-0000-0000-0000-0000000000a3"
+
+		_, err := runner.StartTest(context.Background(), StartRequest{
+			RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+			BuildRef: "build-1", TestPlan: "com.test/runner",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		result := waitForResult(t, runner, reqID)
+		if !result.Result.Passed {
+			t.Fatalf("expected passed: %+v", result.Result)
+		}
+
+		otherID := "00000000-0000-0000-0000-0000000000a4"
+		runner.StartTest(context.Background(), StartRequest{
+			RequestID: otherID, Platform: "android", DeviceID: "serial-X",
+			BuildRef: "build-1", TestPlan: "com.test/runner",
+		})
+
+		poll, err := runner.PollTest(context.Background(), reqID)
+		if err != nil {
+			t.Fatalf("poll within retention should succeed: %v", err)
+		}
+		if poll.Result == nil || !poll.Result.Passed {
+			t.Fatalf("expected passed result: %+v", poll)
 		}
 	})
 }
