@@ -178,7 +178,7 @@ export function BotMessageActions(target: BotMessageTarget) {
 			) : null}
 			<Tooltip>
 				<TooltipTrigger asChild>
-					<Button type="button" variant="quiet" size="icon-sm" aria-label={t("chat.botReply")} onClick={() => action(target)}>
+					<Button type="button" variant="quiet" size="icon-sm" aria-label={t("chat.botReply")} onClick={() => action(target)} data-swipe-reply-action="">
 						<Undo2 aria-hidden="true" className="size-icon-md" />
 					</Button>
 				</TooltipTrigger>

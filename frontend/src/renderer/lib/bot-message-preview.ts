@@ -16,6 +16,9 @@ import { stagedAttachmentParts } from "../components/chat/messageAttachments";
 import { orchestratorMessageText, orchestratorModeMarker, type ConversationItem, type ConversationSnapshot } from "../types/conversation";
 import { botEras, withoutTag } from "./bot-chat";
 import { findBlocks } from "./chat-find";
+import { markSessionLinks, type SessionLinkTarget } from "./session-links";
+
+export type SessionTitleOf = (target: SessionLinkTarget) => string | undefined;
 
 export type PreviewableMessage = {
 	role: "user" | "assistant";
@@ -133,12 +136,14 @@ function firstSentence(text: string): string {
  * A message's preview line: its displayed text (the chat's own Markdown
  * reading, so a link shows its label and images, emphasis and list marks are
  * gone) without the digest marker, HTML or addresses, cut to the first
- * sentence. A lead-in ending in ":" runs on into what follows it.
+ * sentence. A lead-in ending in ":" runs on into what follows it. A bare
+ * session link reads as the title `titleOf` gives it.
  */
-export function messagePreviewText(text: string): string {
+export function messagePreviewText(text: string, titleOf: SessionTitleOf = () => undefined): string {
 	const blocks: string[] = [];
-	for (const block of findBlocks(withoutWakeTag(text).slice(0, PREVIEW_SOURCE_LIMIT), true)) {
-		const plain = plainBlock(block);
+	const marked = markSessionLinks(withoutWakeTag(text), titleOf);
+	for (const block of findBlocks(marked.text.slice(0, PREVIEW_SOURCE_LIMIT), true)) {
+		const plain = marked.restore(plainBlock(block));
 		if (!HAS_WORDS.test(plain)) continue;
 		blocks.push(plain);
 		if (blocks.length === 2) break;
@@ -156,7 +161,7 @@ function authoredText(message: PreviewableMessage): { text: string; attachments:
 	return { text, attachments: hasContent || attachments.length > 0 };
 }
 
-export function latestBotMessagePreview(messages: readonly PreviewableMessage[]): BotMessagePreview | undefined {
+export function latestBotMessagePreview(messages: readonly PreviewableMessage[], titleOf?: SessionTitleOf): BotMessagePreview | undefined {
 	let latest: PreviewableMessage | undefined;
 	for (const message of messages) {
 		if (!shownInBotChat(message) || (oneLine(message.text) === "" && !message.content?.length)) continue;
@@ -164,7 +169,7 @@ export function latestBotMessagePreview(messages: readonly PreviewableMessage[])
 	}
 	if (!latest) return undefined;
 	const authored = authoredText(latest);
-	const text = messagePreviewText(authored.text);
+	const text = messagePreviewText(authored.text, titleOf);
 	return {
 		text,
 		at: latest.createdAt,

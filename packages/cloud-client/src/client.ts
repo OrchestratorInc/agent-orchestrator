@@ -41,6 +41,7 @@ import type {
   DictationTicket,
   DictationTicketInput,
   SessionPinResponse,
+  SessionReadResponse,
   SessionAgentUsageLimitResponse,
   UpdateSessionInput,
   ErrorEnvelope,
@@ -91,6 +92,11 @@ import type {
   SessionInterfaceTransitionStatus,
   StartSessionInterfaceTransitionInput,
   SessionPage,
+  SessionFolderList,
+  SessionFolderResult,
+  SessionFolderCreated,
+  CreateSessionFolderInput,
+  AssignSessionFolderInput,
   SessionPullRequests,
   SessionReviewState,
   SendMessageInput,
@@ -914,6 +920,37 @@ export class CloudClient {
     );
   }
 
+  /** The folders of a project, or of every project the caller sees. */
+  listSessionFolders(orgId: string, projectId?: string, options: RequestOptions = {}): Promise<SessionFolderList> {
+    const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+    return this.request(this.orgPath(orgId, `/session-folders${query}`), options);
+  }
+
+  createSessionFolder(orgId: string, projectId: string, input: CreateSessionFolderInput, options: RequestOptions = {}): Promise<SessionFolderCreated> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/session-folders`), {
+      method: "POST", body: input, signal: options.signal,
+    });
+  }
+
+  /** Moves sessions into a folder, or out of their folders without a folderId. */
+  assignSessionFolder(orgId: string, projectId: string, input: AssignSessionFolderInput, options: RequestOptions = {}): Promise<void> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/session-folders/assign`), {
+      method: "POST", body: input, signal: options.signal,
+    });
+  }
+
+  renameSessionFolder(orgId: string, projectId: string, folderId: string, name: string, options: RequestOptions = {}): Promise<SessionFolderResult> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/session-folders/${encodeURIComponent(folderId)}`), {
+      method: "PATCH", body: { name }, signal: options.signal,
+    });
+  }
+
+  deleteSessionFolder(orgId: string, projectId: string, folderId: string, options: RequestOptions = {}): Promise<void> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/session-folders/${encodeURIComponent(folderId)}`), {
+      method: "DELETE", signal: options.signal,
+    });
+  }
+
   createSession(
     orgId: string,
     input: CreateSessionInput,
@@ -961,6 +998,19 @@ export class CloudClient {
     return this.request(
       this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/pin`),
       { method: pinned ? "POST" : "DELETE", signal: options.signal },
+    );
+  }
+
+  /** Records how far the caller has read a session's chat, for all their devices. */
+  markSessionRead(
+    orgId: string,
+    sessionId: string,
+    upTo: string,
+    options: RequestOptions = {},
+  ): Promise<SessionReadResponse> {
+    return this.request(
+      this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/read`),
+      { method: "POST", body: { upTo }, signal: options.signal },
     );
   }
 

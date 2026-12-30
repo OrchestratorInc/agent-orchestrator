@@ -129,6 +129,7 @@ import { useSwitchHistoryRead } from "../hooks/useSwitchHistoryRead";
 import { useLinkThisComputerOnSignIn } from "../hooks/useLinkThisComputerOnSignIn";
 import { useSyncPersonalSkillsToCloud } from "../hooks/useSyncPersonalSkillsToCloud";
 import { useOrchestratorModeHostSync } from "../hooks/useOrchestratorModeHostSync";
+import { useShareSkillsWithHosts } from "../hooks/useShareSkillsWithHosts";
 import { remoteWorkspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { clientForHost } from "../lib/host-clients";
 import { useCloudSession } from "../lib/cloud-session";
@@ -514,6 +515,7 @@ function ShellLayout() {
 	const { hosts: remoteHosts, listed: remoteHostsListed, settled: remoteHostsSettled, retryNow: retryRemoteHostsNow } = useRemoteHosts();
 	useHostUpdatePolling(remoteHosts);
 	useOrchestratorModeHostSync();
+	useShareSkillsWithHosts();
 	const remoteHostIdsKey = remoteHosts.map((host) => host.hostId).join("\0");
 	const remoteHostIds = useMemo(() => remoteHostIdsKey ? remoteHostIdsKey.split("\0") : [], [remoteHostIdsKey]);
 	// What each host showed last stays only for the hosts still saved, and shows
@@ -2213,10 +2215,9 @@ function ShellLayout() {
 				)}
 				inert={onboardingCoversShell}
 			>
-				{/* Windows-only custom title bar (sidebar toggle + File/Edit/View/…
-            menu); paints the chrome the frameless window drops. Renders null on
-            macOS/Linux. */}
-				<WindowTitlebar onBack={settingsPage?.close} sidebarV2={sidebarV2} />
+				{/* App menu, sidebar toggle and history. Windows merges it with the native
+            caption buttons; Linux shows it under the system title bar. Null on macOS. */}
+				<WindowTitlebar onBack={settingsPage?.close} />
 				{/* Controlled by the ui-store inside ShellSidebarFrame so toggling the
 			    sidebar does not re-render AppShell, Outlet, or dialogs. */}
 				<ShellSidebarFrame
@@ -2230,7 +2231,7 @@ function ShellLayout() {
 						<LeftSidebar
 							inlineSidebarToggle={inlineSidebarToggle}
 							underTopbar={isMac || isWindows || isLinux}
-							topbarOffset={isWindows ? "titlebar" : trafficLightBand ? "trafficLights" : "toolbar"}
+							topbarOffset={isWindows || isLinux ? "titlebar" : trafficLightBand ? "trafficLights" : "toolbar"}
 							onCloneProject={cloneProject}
 							onCreateProject={createProject}
 							onInitializeProject={initializeProjectRepository}
@@ -2238,7 +2239,6 @@ function ShellLayout() {
 							resizeAuxiliaryTargetRef={sidebarDragStripRef}
 							workspaceError={shellReady && workspaceQuery.isError ? errorMessage(workspaceQuery.error) : undefined}
 							loading={sidebarLists.loading}
-							sourceNotices={sidebarLists.notices}
 							workspaces={sidebarLists.workspaces}
 							remoteHosts={sidebarLists.remoteHosts}
 							onCreateRemoteProject={createRemoteProject}

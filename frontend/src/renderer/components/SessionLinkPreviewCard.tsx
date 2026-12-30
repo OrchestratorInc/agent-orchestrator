@@ -3,8 +3,8 @@ import { BrowserIcon } from "./icons";
 import { artifactTitle } from "../lib/artifacts";
 import { artifactTypeLabel } from "./artifact-file-icon";
 import { mediaCrossOrigin } from "../lib/file-media";
-import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useContext, useMemo, useState, type ReactElement } from "react";
+import { QueryClientContext, useQuery } from "@tanstack/react-query";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useTranslation } from "react-i18next";
@@ -17,15 +17,18 @@ import { clampPreviewText, parseMarkdownFrontmatter, stripMarkdownFrontmatter } 
 import { IMAGE_CHECKERBOARD, isRasterImagePath, isSvgPath } from "../lib/image-files";
 import { cn } from "../lib/utils";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
-import { parseArtifactLink, parseSessionLink } from "../lib/session-links";
+import { linkReachesElsewhere, useListedSession, workspacePlace, type LinkedSessionLookup, type MissingSession } from "../lib/listed-session";
+import { parseArtifactLink, parseSessionLink, type SessionLinkTarget } from "../lib/session-links";
 import { getSessionStatusDotView, getSessionStatusView } from "../lib/session-presentation";
 import { prCanMerge, prCardPresentation, prMergeRoute, sessionPRDisplaySummaries, type PRDisplayTone } from "../lib/pr-display";
 import { useSessionLinkSource } from "../lib/use-session-link-navigation";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { LOCAL_HOST } from "../lib/hosts";
-import { isOrchestratorSession, worksOutOfSight, type SessionArtifact, type WorkspaceSession } from "../types/workspace";
+import { isOrchestratorSession, isProjectBotWorkspace, worksOutOfSight, type SessionArtifact, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { AgentAvatar } from "./AgentAvatar";
+import { BotMascot } from "./bots/BotMascot";
+import { showsInV2 } from "./projectbots/ProjectBotsSidebar";
 import { HoverCardContent, useHoverCardDismiss } from "./ui/hover-card";
 import { Skeleton } from "./ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
@@ -71,11 +74,22 @@ function LoadingCard({ side, align }: CardPlacement) {
 	);
 }
 
-function UnavailableCard({ side, align }: CardPlacement) {
+const MISSING_SESSION_REASONS = {
+	unreachable: "deepLink.sessionHostUnavailable",
+	ambiguous: "sessionLink.ambiguous",
+	notThere: "sessionLink.notThere",
+	notListed: "sessionLink.notListed",
+} as const satisfies Record<MissingSession, string>;
+
+function MissingSessionCard({ sessionId, missing, side, align }: { sessionId?: string; missing?: MissingSession } & CardPlacement) {
 	const { t } = useTranslation();
 	return (
 		<HoverCardContent collisionPadding={8} sideOffset={6} side={side} align={align} className={SESSION_CARD_CLASS}>
-			<p role="status" className="text-xs font-medium text-foreground">{t("session.statusUnavailable")}</p>
+			<div role="status" className="space-y-0.5">
+				<p className="text-xs font-medium text-foreground">{t(missing === "unreachable" ? "remote.notConnected" : "deepLink.sessionNotFound")}</p>
+				{missing ? <p className="text-caption leading-4 text-muted-foreground">{t(MISSING_SESSION_REASONS[missing])}</p> : null}
+				{sessionId ? <p className="break-all font-mono text-caption leading-4 text-muted-foreground">{sessionId}</p> : null}
+			</div>
 		</HoverCardContent>
 	);
 }
@@ -90,6 +104,12 @@ function ErrorCard({ side, align }: CardPlacement) {
 			</div>
 		</HoverCardContent>
 	);
+}
+
+function NoSessionCard({ lookup, sessionId, side, align }: { lookup: CardLookup; sessionId?: string } & CardPlacement) {
+	if (lookup.isLoading) return <LoadingCard side={side} align={align} />;
+	if (lookup.isError) return <ErrorCard side={side} align={align} />;
+	return <MissingSessionCard sessionId={sessionId} missing={lookup.missing} side={side} align={align} />;
 }
 
 function statusDot(session: WorkspaceSession, orchestratorV2: boolean) {
@@ -121,9 +141,11 @@ function compactPRStatus(
 		: { label: t("pr.card.open"), tone: "neutral" };
 }
 
-function SessionCardBody({ session, detail }: { session: WorkspaceSession; detail?: string }) {
+function SessionCardBody({ session, workspace, detail }: { session: WorkspaceSession; workspace?: WorkspaceSummary; detail?: string }) {
 	const { t } = useTranslation();
-	const orchestratorV2 = useOrchestratorMode(isOrchestratorSession(session)) === "v2";
+	const mode = useOrchestratorMode(isOrchestratorSession(session));
+	const orchestratorV2 = mode === "v2";
+	const bot = workspace && isOrchestratorSession(session) && showsInV2(workspace, mode) && isProjectBotWorkspace(workspace) ? workspace.identity : undefined;
 	const prs = useMemo(() => sessionPRDisplaySummaries(session), [session]);
 	const { visible: visiblePRs, hiddenCount: hiddenPRCount } = useMemo(() => limitBoardPullRequests(prs), [prs]);
 	const status = session.statusReadiness === "unavailable"
@@ -134,7 +156,9 @@ function SessionCardBody({ session, detail }: { session: WorkspaceSession; detai
 	return (
 		<div className="space-y-1.5" role="status" aria-label={`${session.title}, ${status}`}>
 			<div className="flex min-w-0 items-start gap-2">
-				<AgentAvatar provider={session.provider} className="size-6 shrink-0" />
+				{bot
+					? <BotMascot color={bot.color} className="size-6 shrink-0" />
+					: <AgentAvatar provider={session.provider} className="size-6 shrink-0" />}
 				<div className="min-w-0 flex-1">
 					<div className="flex min-w-0 items-baseline gap-1.5">
 						<p className="min-w-0 truncate text-xs font-semibold text-foreground">{session.title}</p>
@@ -176,27 +200,43 @@ function SessionCardBody({ session, detail }: { session: WorkspaceSession; detai
 	);
 }
 
-export function SessionLinkPreviewCard({
-	href,
-	sourceHostId,
-	sourceKind,
-	onOpen,
-	side,
-	align,
-	detail,
-}: {
-	href: string;
-	sourceHostId?: string;
-	sourceKind?: "cloud";
+type SessionCardProps = {
 	/** Opens the session through the same path as clicking the link itself. */
 	onOpen?: (event: { metaKey: boolean; ctrlKey: boolean }) => void;
-} & SessionLinkPreview) {
-	const target = parseSessionLink(href);
-	const source = useSessionLinkSource(sourceHostId, sourceKind);
-	const workspace = target ? source.workspaces.find((candidate) => candidate.id === target.projectId) : undefined;
+} & SessionLinkPreview;
+
+type LinkOrigin = { sourceHostId?: string; sourceKind?: "cloud" };
+/** `own` is set when the session comes from the chat's own list. */
+type CardLookup = Pick<LinkedSessionLookup, "found" | "isLoading" | "isError"> & { missing?: MissingSession; own?: boolean };
+
+/** Finds a link's session in its chat's own list, then in every other list the sidebar keeps. */
+function LinkedSessionCard({ target, sourceHostId, sourceKind, children }: { target?: SessionLinkTarget; children: (lookup: CardLookup) => ReactElement } & LinkOrigin) {
+	const canRead = useContext(QueryClientContext) !== undefined;
+	const { workspaces, ready, isLoading, isError } = useSessionLinkSource(sourceHostId, sourceKind);
+	const workspace = target && !target.hostId ? workspaces.find((candidate) => candidate.id === target.projectId) : undefined;
 	const session = workspace?.sessions.find((candidate) => candidate.id === target?.sessionId);
+	if (workspace && session) return children({ found: { workspace, session }, own: true, isLoading: false, isError: false });
+	if (target && canRead && linkReachesElsewhere(target, ready)) return <SessionElsewhereCard target={target}>{children}</SessionElsewhereCard>;
+	return children({ missing: target && !ready ? "unreachable" : undefined, isLoading, isError });
+}
+
+function SessionElsewhereCard({ target, children }: { target: SessionLinkTarget; children: (lookup: CardLookup) => ReactElement }) {
+	return children(useListedSession(target));
+}
+
+export function SessionLinkPreviewCard({ href, sourceHostId, sourceKind, ...card }: { href: string } & LinkOrigin & SessionCardProps) {
+	const target = parseSessionLink(href);
+	return (
+		<LinkedSessionCard target={target} sourceHostId={sourceHostId} sourceKind={sourceKind}>
+			{(lookup) => <SessionCard lookup={lookup} sessionId={target?.sessionId} {...card} />}
+		</LinkedSessionCard>
+	);
+}
+
+function SessionCard({ lookup, sessionId, onOpen, side, align, detail }: { lookup: CardLookup; sessionId?: string } & SessionCardProps) {
+	const { found } = lookup;
 	const dismiss = useHoverCardDismiss();
-	if (session) {
+	if (found) {
 		// Pointer only: the card is portaled and closes when the link blurs, so the link is the keyboard path.
 		return (
 			<HoverCardContent
@@ -211,13 +251,11 @@ export function SessionLinkPreviewCard({
 					onOpen(event);
 				} : undefined}
 			>
-				<SessionCardBody session={session} detail={detail} />
+				<SessionCardBody session={found.session} workspace={found.workspace} detail={detail} />
 			</HoverCardContent>
 		);
 	}
-	if (source.isLoading) return <LoadingCard side={side} align={align} />;
-	if (source.isError) return <ErrorCard side={side} align={align} />;
-	return <UnavailableCard side={side} align={align} />;
+	return <NoSessionCard lookup={lookup} sessionId={sessionId} side={side} align={align} />;
 }
 
 const ARTIFACT_EXCERPT_CHARS = 480;
@@ -415,32 +453,28 @@ export function ArtifactPreviewCard({ artifact, session }: { artifact: SessionAr
 	);
 }
 
-export function ArtifactLinkPreviewCard({
-	href,
-	sourceHostId,
-	sourceKind,
-}: {
-	href: string;
-	sourceHostId?: string;
-	sourceKind?: "cloud";
-}) {
+export function ArtifactLinkPreviewCard({ href, sourceHostId, sourceKind }: { href: string } & LinkOrigin) {
 	const { t } = useTranslation();
 	const target = parseArtifactLink(href);
-	const source = useSessionLinkSource(sourceHostId, sourceKind);
-	const workspace = target ? source.workspaces.find((candidate) => candidate.id === target.projectId) : undefined;
-	const session = workspace?.sessions.find((candidate) => candidate.id === target?.sessionId);
-	const artifact = target ? artifactAtPath(session?.artifactFiles, target.path) : undefined;
-	if (session && artifact) return (
-		<HoverCardContent collisionPadding={8} sideOffset={6} className="w-80 p-3">
-			<ArtifactCardBody artifact={artifact} session={session} remote={sourceKind === "cloud" || Boolean(sourceHostId && sourceHostId !== LOCAL_HOST)} />
-		</HoverCardContent>
+	return (
+		<LinkedSessionCard target={target} sourceHostId={sourceHostId} sourceKind={sourceKind}>
+			{(lookup) => {
+				const { found, own } = lookup;
+				if (!found || !target) return <NoSessionCard lookup={lookup} sessionId={target?.sessionId} />;
+				const artifact = artifactAtPath(found.session.artifactFiles, target.path);
+				if (!artifact) return (
+					<HoverCardContent collisionPadding={8} sideOffset={6} className="p-3">
+						<p role="status" className="text-sm font-medium text-foreground">{t("artifactLink.unavailable")}</p>
+					</HoverCardContent>
+				);
+				const remote = workspacePlace(found.workspace) !== LOCAL_HOST
+					|| Boolean(own && (sourceKind === "cloud" || (sourceHostId && sourceHostId !== LOCAL_HOST)));
+				return (
+					<HoverCardContent collisionPadding={8} sideOffset={6} className="w-80 p-3">
+						<ArtifactCardBody artifact={artifact} session={found.session} remote={remote} />
+					</HoverCardContent>
+				);
+			}}
+		</LinkedSessionCard>
 	);
-	if (session) return (
-		<HoverCardContent collisionPadding={8} sideOffset={6} className="p-3">
-			<p role="status" className="text-sm font-medium text-foreground">{t("artifactLink.unavailable")}</p>
-		</HoverCardContent>
-	);
-	if (source.isLoading) return <LoadingCard />;
-	if (source.isError) return <ErrorCard />;
-	return <UnavailableCard />;
 }
