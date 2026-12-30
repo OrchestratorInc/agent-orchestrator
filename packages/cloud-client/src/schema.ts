@@ -19094,6 +19094,8 @@ export interface operations {
             query?: {
                 /** @description The message forwards text its sender did not write, such as a pull request's comment. The control plane does not take it as only the sender's own words. Not for a continuation (422). A control plane that does not know it ignores it. */
                 quotesOthers?: boolean;
+                /** @description Questions the agent asked without waiting stay open and can still be answered after this message. Without it, a person's message closes the ones its sender may answer. A control plane that does not know it ignores it. */
+                keepQuestionsOpen?: boolean;
             };
             header: {
                 /** @description Reusing a key with the same command returns the original result.

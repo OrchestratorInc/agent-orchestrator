@@ -174,9 +174,6 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 		return err
 	}
 	if before.Session.Activity.State == "active" && !opts.steer {
-		if err := c.refuseOverOpenQuestion(cmd.Context(), session, strings.TrimSpace(opts.clientMessageID)); err != nil {
-			return err
-		}
 		return errors.New(c.onHost(fmt.Sprintf("%[1]s is in the middle of a turn, so --wait would return when that turn ends, before this message is answered; "+
 			"run `ao session wait %[1]s` first, or add --steer. The message was not sent", session)))
 	}
@@ -331,11 +328,6 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 	toCloud := c.onCloud() && !c.daemonHosted()
 	if toCloud && handle == "" {
 		handle = uuid.NewString()
-	}
-	if !opts.recoverOnly {
-		if err := c.refuseOverOpenQuestion(ctx, session, strings.TrimSpace(opts.clientMessageID)); err != nil {
-			return "", err
-		}
 	}
 	name, sender, host := c.sender(ctx)
 	message := domain.WithoutSenderHeader(opts.message, name, c.fromSession)

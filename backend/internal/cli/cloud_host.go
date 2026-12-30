@@ -899,23 +899,7 @@ func (c *commandContext) cloudOpenQuestions(ctx context.Context, id string) ([]*
 	return slices.DeleteFunc(entries, func(entry *cloudEntry) bool { return entry.Status != "pending" }), nil
 }
 
-func (c *commandContext) refuseOverOpenQuestion(ctx context.Context, id, retried string) error {
-	if !c.onCloud() || c.daemonHosted() {
-		return nil
-	}
-	if open, err := c.cloudOpenQuestions(ctx, id); err != nil || len(open) == 0 {
-		return err
-	}
-	if session, err := c.cloudSession(ctx, id); err != nil || session.Session.IsTerminated {
-		return err
-	}
-	sent := "The message was not sent"
-	if retried != "" {
-		sent = "This attempt was not sent, but an earlier one may have arrived: keep --client-message-id " + retried + " if you send it again"
-	}
-	return exitError{code: exitNeedsInput, err: errors.New(c.onHost(fmt.Sprintf(
-		"%[1]s has an open question for its user, and a message can close it. %[2]s; `ao session answer %[1]s` shows the question and takes the answer", id, sent)))}
-}
+const cloudMessagesPath = "/messages?keepQuestionsOpen=true"
 
 func (c *commandContext) cloudMessage(ctx context.Context, id string, payload []byte, steer bool) (any, error) {
 	var req struct {
@@ -936,7 +920,7 @@ func (c *commandContext) cloudMessage(ctx context.Context, id string, payload []
 		} `json:"event"`
 	}
 	body := map[string]string{"text": cmp.Or(req.Text, req.Message)}
-	if err := c.cloudSessionRequest(ctx, http.MethodPost, id, "/messages", body, cmp.Or(req.ClientMessageID, uuid.NewString()), &res); err != nil {
+	if err := c.cloudSessionRequest(ctx, http.MethodPost, id, cloudMessagesPath, body, cmp.Or(req.ClientMessageID, uuid.NewString()), &res); err != nil {
 		return nil, err
 	}
 	turn, outcome := res.Event.Payload.TurnID, "accepted"

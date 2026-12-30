@@ -6362,6 +6362,16 @@ paths:
             request's comment. The control plane does not take it as only the
             sender's own words. Not for a continuation (422). A control plane
             that does not know it ignores it.
+        - name: keepQuestionsOpen
+          in: query
+          required: false
+          schema:
+            type: boolean
+          description: >-
+            Questions the agent asked without waiting stay open and can still
+            be answered after this message. Without it, a person's message
+            closes the ones its sender may answer. A control plane that does
+            not know it ignores it.
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/UserTimezone"
       requestBody:
