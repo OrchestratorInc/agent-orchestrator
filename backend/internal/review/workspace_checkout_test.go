@@ -261,10 +261,15 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 
 		// A session from before has api at its root.
 		session.Metadata.WorkspacePath = api
-		session.Metadata.WorkspaceRepoPath = filepath.Join(t.TempDir(), "api")
-		got, err := reviewCheckout(t.Context(), project, session, catalog.repos, nil, pr, pr.HeadSHA)
-		if err != nil || got != api {
-			t.Fatalf("earlier session: checkout=%q err=%v", got, err)
+		// The oldest ones did not record their source, and api may since have been removed.
+		for _, source := range []string{filepath.Join(t.TempDir(), "api"), ""} {
+			session.Metadata.WorkspaceRepoPath = source
+			for _, repos := range [][]domain.WorkspaceRepoRecord{catalog.repos, nil} {
+				got, err := reviewCheckout(t.Context(), project, session, repos, nil, pr, pr.HeadSHA)
+				if err != nil || got != api {
+					t.Fatalf("earlier session, source %q, %d repos: checkout=%q err=%v", source, len(repos), got, err)
+				}
+			}
 		}
 	})
 

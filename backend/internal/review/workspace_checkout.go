@@ -298,9 +298,10 @@ func workspaceCheckoutPath(ctx context.Context, p domain.ProjectRecord, w domain
 // own repository. A root Orchestrator owns holds only its files: the project keeps
 // its repository URL, but the checkout is one of the children. A session made
 // before its project moved onto such a root still has the repository at its root.
+// So does one with no recorded source: it predates that record and owned roots.
 func rootHoldsRepo(p domain.ProjectRecord, w domain.SessionRecord) bool {
 	source := w.Metadata.WorkspaceRepoPath
-	return !p.RootManaged || source != "" && filepath.Clean(source) != filepath.Clean(p.Path)
+	return !p.RootManaged || source == "" || filepath.Clean(source) != filepath.Clean(p.Path)
 }
 
 func sameWorkspacePath(a, b string) bool {
