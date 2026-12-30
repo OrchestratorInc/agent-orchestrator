@@ -2876,10 +2876,11 @@ func TestQueuedDrainWaitsForLogin(t *testing.T) {
 	t.Fatal("queue did not wait")
 }
 
-func TestReleaseAfterLoginPreservesQueueOnRestart(t *testing.T) {
-	h, svc, resumed, calls := backgroundWakeHarness(t, func(context.Context, int32) error { return nil })
+func queueBeforeLoginRestart(t *testing.T, h *harness, svc *chatsvc.Service) domain.ConversationTurn {
+	t.Helper()
 	ctx := t.Context()
-	if _, err := svc.QueueUserMessage(ctx, testSession, ports.ChatUserMessage{Text: "keep me", ClientMessageID: "restart"}); err != nil {
+	turn, err := svc.QueueUserMessage(ctx, testSession, ports.ChatUserMessage{Text: "keep me", ClientMessageID: "restart"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	rec, _, err := h.st.GetSession(ctx, testSession)
@@ -2889,6 +2890,26 @@ func TestReleaseAfterLoginPreservesQueueOnRestart(t *testing.T) {
 	if ok, err := h.st.SetSessionHibernated(ctx, testSession, rec.Revision, nil); err != nil || !ok {
 		t.Fatal("clear sleep", err)
 	}
+	return turn
+}
+
+func TestReleaseAfterLoginReportsRestartFailure(t *testing.T) {
+	failure := errors.New("provider unavailable")
+	h, svc, _, _ := backgroundWakeHarness(t, func(context.Context, int32) error { return failure })
+	turn := queueBeforeLoginRestart(t, h, svc)
+	if err := svc.ReleaseAfterLogin(t.Context(), testSession); !errors.Is(err, failure) {
+		t.Fatal(err)
+	}
+	got, err := h.st.TurnByID(t.Context(), turn.ID)
+	if err != nil || got.State != domain.TurnStateFailed || !strings.Contains(got.ErrorMessage, failure.Error()) {
+		t.Fatalf("restart failure: %v %q %v", got.State, got.ErrorMessage, err)
+	}
+}
+
+func TestReleaseAfterLoginPreservesQueueOnRestart(t *testing.T) {
+	h, svc, resumed, calls := backgroundWakeHarness(t, func(context.Context, int32) error { return nil })
+	queueBeforeLoginRestart(t, h, svc)
+	ctx := t.Context()
 	for range 2 {
 		if err := svc.ReleaseAfterLogin(ctx, testSession); err != nil {
 			t.Fatal(err)

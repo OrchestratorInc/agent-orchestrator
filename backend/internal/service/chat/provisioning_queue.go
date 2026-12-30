@@ -271,9 +271,15 @@ func (s *Service) ReleaseAfterLogin(ctx context.Context, id domain.SessionID) er
 			}
 			s.wakeMu.Unlock()
 		}()
-		if err := s.resumeAgent(ctx, id); err != nil {
-			return err
-		}
+		err = s.resumeAgent(ctx, id)
 	}
-	return s.ReleaseQueued(ctx, id)
+	if err == nil {
+		err = s.ReleaseQueued(ctx, id)
+	}
+	if err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) && !ports.NeedsAgentLogin(err) {
+		// The login wait is over. As on a failed wake, show the error on
+		// any messages still queued so the user can retry them.
+		s.failQueuedTurns(ctx, id, "Could not continue the chat after sign-in: "+err.Error())
+	}
+	return err
 }
