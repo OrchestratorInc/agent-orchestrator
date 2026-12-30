@@ -5932,7 +5932,7 @@ export function Timeline({
 		const reports = workerUpdateIndex?.latest;
 		const items = withLaunchHarness(reports ? withSpawnedSessions(carried, reports, subagentSessions) : carried, find.gapBeforeSequence);
 		const pendingTurns = new Set(snapshot.turns.filter((turn) => turn.agentPending).map((turn) => turn.id));
-		const visible = withResponseSwitches(withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped, movedReports: batchedReports.moved })
+		const visible = withResponseSwitches(withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped, movedReports: batchedReports.moved, undrawnTurns: daemonTurns ? new Set([...hiddenTurns, ...daemonTurns]) : hiddenTurns })
 			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId))), snapshot);
 		// The user's own queued prompts sit in the dock, so feedback queued around one still merges.
 		// After the live labels are set, since a label takes the live row a compaction would show on.
@@ -8571,7 +8571,7 @@ const TurnGroup = memo(function TurnGroup({
 		(bubbleReplies || group.splitBySteer || (replyStart !== undefined && run.items[0]!.sequence >= replyStart));
 	const noticeRuns = group.outcome
 		// A bubbles chat has no "Worked for" to unfold, so what the agent said mid-turn stays out of the fold too.
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || keepReply(run) || isPendingQuestionRun(run, bubbleReplies))
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies || Boolean(loginNoteMessageId)) || run.kind === "subagents" || keepReply(run) || isPendingQuestionRun(run, bubbleReplies))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
@@ -10572,7 +10572,7 @@ const sentEcho = (item: ConversationItem) =>
  * daemon refuses to roll back a turn it still holds open; the stopped banner's
  * Resume and Open shell are the way on.
  */
-function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false, movedReports }: { controllerStopped?: boolean; movedReports?: ReadonlySet<string> } = {}): TimelineGroup[] {
+function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false, movedReports, undrawnTurns }: { controllerStopped?: boolean; movedReports?: ReadonlySet<string>; undrawnTurns?: ReadonlySet<string> } = {}): TimelineGroup[] {
 	const byTurn = new Map(snapshot.turns.map((turn) => [turn.id, turn]));
 	const groups: TimelineGroup[] = [];
 	const groupForTurn = new Map<string, TimelineGroup>();
@@ -10580,7 +10580,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 	let previousTurnId: string | undefined;
 	for (const item of snapshot.items) {
 		const ownTurnId = carriedInto.get(item) ?? item.turnId;
-		const turnId = ownTurnId ?? (previousTurnId && landedInTurn(item, byTurn.get(previousTurnId)) ? previousTurnId : undefined);
+		const turnId = ownTurnId ?? (previousTurnId && !undrawnTurns?.has(previousTurnId) && landedInTurn(item, byTurn.get(previousTurnId)) ? previousTurnId : undefined);
 		previousTurnId = turnId;
 		if (turnId === undefined) {
 			// Consecutive turn-less items share one group rather than getting one each.
@@ -11207,7 +11207,7 @@ function isNoticeRun(run: TimelineRun, noFold = false): boolean {
 	return run.items.some((item) => isNoticeItem(item, noFold));
 }
 
-/** `noFold`: a bubbles chat has no "Worked for" to hold an artifact's line, so the line stays in the conversation there. */
+/** `noFold`: a bubbles chat or a login-refused turn has no "Worked for" to hold an artifact's line, so the line stays in the conversation. */
 function isNoticeItem(item: ConversationItem | undefined, noFold = false): boolean {
 	if (item?.kind !== "activity") return false;
 	if (item.activityKind === "error") return true;
