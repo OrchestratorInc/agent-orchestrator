@@ -38,6 +38,7 @@ vi.mock("@expo/ui/swift-ui/modifiers", () => ({
 	foregroundStyle: (style: unknown) => ({ foregroundStyle: style }),
 	refreshable: (handler: () => Promise<void>) => ({ refreshable: handler }),
 	scrollContentBackground: (visible: string) => ({ scrollContentBackground: visible }),
+	scrollIndicators: (visible: string) => ({ scrollIndicators: visible }),
 }));
 vi.mock("react-native", async () => {
 	const { createElement } = await import("react");

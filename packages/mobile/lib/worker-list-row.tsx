@@ -1,5 +1,5 @@
 import { useRouter } from "expo-router";
-import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, BackHandler, Keyboard, Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import type { DashboardSession } from "./api";
 import { canRestore } from "./sessionStatus";
@@ -36,6 +36,7 @@ import { isCloudHost } from "./cloud/mapping";
 import { MachineAvatar } from "./MachineIdentity";
 import { AppSymbol } from "./AppSymbol";
 import { sharedAccessLabel } from "./cloud/shared";
+import { previewLine } from "./orchestrator/orchestratorList";
 import type { MachineAppearance } from "./machineAppearance";
 
 export const WorkerListRow = memo(
@@ -49,7 +50,7 @@ export const WorkerListRow = memo(
 	unreachable = false,
 	isRenaming,
 	activeSwipeId,
-	nowBucket,
+	updated,
 	onSwipeOpen,
 	onSwipeClose,
 	onRenameStart,
@@ -76,12 +77,7 @@ export const WorkerListRow = memo(
 	unreachable?: boolean;
 	isRenaming: boolean;
 	activeSwipeId?: string;
-	/**
-	 * The current minute, passed in only so a row re-renders when its relative
-	 * timestamp would read differently — the memo below compares session *values*,
-	 * so nothing else would wake a row whose data has not changed.
-	 */
-	nowBucket: number;
+	updated: string;
 	onSwipeOpen(id: string, close: () => void): void;
 	onSwipeClose(id: string): void;
 	onRenameStart(): void;
@@ -110,6 +106,7 @@ export const WorkerListRow = memo(
 	// Starts at the title the effect below keeps it at, so a new row does not
 	// render twice: choosing a machine on the board builds every row again.
 	const [renameTitle, setRenameTitle] = useState(row.title);
+	const preview = useMemo(() => session.latestMessage ? previewLine(session.latestMessage) : "", [session.latestMessage]);
 	const visual = statusVisual(t, session.status);
 	const indicator = workerRowIndicator(session);
 	// The subtitle is project and machine alone (no branch: a long worktree path
@@ -120,9 +117,6 @@ export const WorkerListRow = memo(
 	const merges = usePRMerges();
 	const mergeHost = sessionHostId(session) ?? hostId;
 	const pr = workerRowPullRequest(session, (item) => item.url ? merges.get(prMergeKey(mergeHost, item.url))?.status : undefined);
-	// When the worker last changed, the time the board orders it by; `nowBucket`
-	// re-renders the row as the minute turns.
-	const updated = relativeTime(boardOrderAt(session));
 	useEffect(() => {
 		if (isRenaming) renameSettled.current = false;
 	}, [isRenaming]);
@@ -268,6 +262,7 @@ export const WorkerListRow = memo(
 				updated,
 				unreachable,
 				unread: workerUnread(session),
+				preview,
 			})}
 			onPress={openSession}
 			actions={contextActions}
@@ -279,6 +274,7 @@ export const WorkerListRow = memo(
 			{isRenaming ? (
 				<WorkerRowContents
 					row={row}
+					preview={preview}
 					indicator={indicator}
 					rowKey={rowKey}
 					readState={session.unread}
@@ -300,6 +296,7 @@ export const WorkerListRow = memo(
 			) : (
 				<WorkerRowContents
 					row={row}
+					preview={preview}
 					indicator={indicator}
 					rowKey={rowKey}
 					readState={session.unread}
@@ -321,7 +318,7 @@ export const WorkerListRow = memo(
 	// Polls retain unchanged session objects. Bound handlers are stable too, but
 	// must be compared so a changed connection never leaves stale actions behind.
 	(prev, next) =>
-		prev.nowBucket === next.nowBucket &&
+		prev.updated === next.updated &&
 		prev.rowKey === next.rowKey &&
 		prev.projectName === next.projectName &&
 		prev.ownerLook === next.ownerLook &&
@@ -391,6 +388,7 @@ export function WorkerRowBody({ session, projectName, machine, unreachable, trai
 function WorkerRowContents({
 	rowKey,
 	row,
+	preview = "",
 	indicator,
 	readState,
 	pr,
@@ -413,6 +411,8 @@ function WorkerRowContents({
 }: {
 	rowKey?: string;
 	row: ReturnType<typeof workerRowPresentation>;
+	/** The chat's latest message on one line; it takes the place of "Standalone", which says less. */
+	preview?: string;
 	indicator: WorkerRowIndicator;
 	/** The machine's read state: true while a reply waits, false once read, absent where none is kept (Cloud, older machines). */
 	readState?: boolean;
@@ -512,16 +512,17 @@ function WorkerRowContents({
 				<AgentLogo harness={harness} size={12} />
 				{ownerLook ? <OrchestratorFace look={ownerLook} size={14} /> : null}
 				{/* Shrinks after the machine, before the pill. */}
-				<Text style={[styles.meta, styles.project]} numberOfLines={1}>{row.project}</Text>
+				{preview && row.standalone ? null : <Text style={[styles.meta, styles.project]} numberOfLines={1}>{row.project}</Text>}
 				{/* The pull request right after its project: number, glyph and colour. */}
 				{pr ? <PullRequestPill pr={pr} t={t} styles={styles} /> : null}
+				{preview ? <Text testID="worker-preview" style={[styles.meta, styles.preview]} numberOfLines={1}>{row.standalone || pr ? preview : `· ${preview}`}</Text> : null}
 				{access ? <SharedAccessTag access={access} t={t} styles={styles} /> : null}
 				{peopleSessionId ? <RowPeople sessionId={peopleSessionId} styles={styles} /> : null}
 				{/* The machine, its glyph leading, at the line's far end, as the age
 				    ends the title's line. */}
 				{machine ? (
 					// On a shared row it is always Cloud, a word: the access tag gives way instead.
-					<View testID="worker-machine-identity" accessibilityLabel={`Machine ${machine.name}`} style={[styles.machineChip, access && styles.machineChipWhole]}>
+					<View testID="worker-machine-identity" accessibilityLabel={`Machine ${machine.name}`} style={[styles.machineChip, preview ? styles.machineChipBesidePreview : null, access && styles.machineChipWhole]}>
 						<MachineAvatar testID="machine-identity-symbol" appearance={machine.appearance} size={14} color={t.textTertiary} />
 						<Text testID="machine-identity-name" style={[styles.meta, styles.shrink]} numberOfLines={1}>{machine.name}</Text>
 					</View>
@@ -669,7 +670,10 @@ const makeStyles = (t: Theme) =>
 		meta: { fontFamily: "DMSans_400Regular", flexShrink: 0, color: t.textTertiary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontVariant: ["tabular-nums"] },
 		machineChip: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 4, flexShrink: 1000, minWidth: 72, marginLeft: "auto", paddingLeft: space.sm },
 		machineChipWhole: { flexShrink: 0 },
+		machineChipBesidePreview: { flexShrink: 0, minWidth: 0, maxWidth: "35%" },
 		project: { flexShrink: 1, minWidth: 0 },
+		// Gives way before the project and the machine: it is the longest and the least exact.
+		preview: { flexShrink: 1000, minWidth: 0 },
 		shrink: { flexShrink: 1 },
 		pill: { flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0, height: 20, paddingHorizontal: 7, borderRadius: 10 },
 		// Quiet, as the desktop's muted pill; a square of its height around the symbol.

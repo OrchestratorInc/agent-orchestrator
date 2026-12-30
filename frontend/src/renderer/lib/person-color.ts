@@ -19,11 +19,18 @@ export interface SharedPerson {
 	selection?: CloudCpArtifactSelection;
 }
 
+export function hasLiveShare(live: CloudCpSessionLive): boolean {
+	return Boolean(live.you && live.viewers.some((viewer) => viewer.userId === live.you)
+		&& live.viewers.some((viewer) => viewer.userId && viewer.userId !== live.you)
+		&& live.viewers.some((viewer) => viewer.userId && (viewer.role === "editor" || viewer.role === "viewer")));
+}
+
 /** Everyone else in a session people write in together, whoever is typing first. */
-export function sharedPeople(live: CloudCpSessionLive | undefined, me: string, someone: string): SharedPerson[] {
-	const people = new Map(live?.collaboration?.people.map((person) => [person.userId, person]));
-	return (live?.viewers ?? [])
-		.filter((viewer) => viewer.userId !== me)
+export function sharedPeople(live: CloudCpSessionLive | undefined, someone: string): SharedPerson[] {
+	if (!live || !hasLiveShare(live)) return [];
+	const people = new Map(live.collaboration?.people.map((person) => [person.userId, person]));
+	return live.viewers
+		.filter((viewer) => viewer.userId && viewer.userId !== live.you)
 		.map((viewer) => {
 			const person = people.get(viewer.userId);
 			return {

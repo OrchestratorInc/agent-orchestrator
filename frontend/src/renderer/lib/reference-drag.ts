@@ -28,7 +28,8 @@ import { artifactLink, parseSessionLink, sessionLink } from "./session-links";
 export const REFERENCE_DRAG_TYPE = "application/x-ao-reference";
 
 export type DraggedReference =
-	| { kind: "session"; href: string; title: string; provider: string }
+	/** `local`: known to run on this computer, whichever machine the chat it lands in is on. */
+	| { kind: "session"; href: string; title: string; provider: string; local?: true }
 	| { kind: "link"; href: string }
 	| { kind: "artifact"; row: ArtifactRow }
 	| { kind: "bot"; projectId: string; hostId?: string };
@@ -64,7 +65,8 @@ type DropTarget = { composer?: ComposerDropTarget; split?: PaneDropResolution };
 function dropTargetAt(node: EventTarget | null, x: number, y: number, reference: DraggedReference): DropTarget {
 	const composer = composerReferenceTargetFor(node, reference);
 	if (composer && node instanceof Node && composer.element()?.contains(node)) return { composer };
-	const sessionId = reference.kind === "session" ? parseSessionLink(reference.href)?.sessionId : undefined;
+	const target = reference.kind === "session" ? parseSessionLink(reference.href) : undefined;
+	const sessionId = target?.hostId ? undefined : target?.sessionId;
 	const split = sessionId ? sessionPaneTargetFor(sessionId)?.dropAt(sessionId, x, y) ?? undefined : undefined;
 	return split ? { split } : { composer };
 }
@@ -170,7 +172,7 @@ export function pullRequestDragProps(url: string): { draggable: true; onDragStar
 
 /** A local session as the chip a drop onto a chat puts in its message. */
 export function sessionReference(projectId: string, session: { id: string; title?: string; provider?: string }): DraggedReference {
-	return { kind: "session", href: sessionLink(projectId, session.id), title: session.title?.trim() || session.id, provider: session.provider ?? "" };
+	return { kind: "session", href: sessionLink(projectId, session.id), title: session.title?.trim() || session.id, provider: session.provider ?? "", local: true };
 }
 
 // A dragged link carries what it names: a pull request, or a session by its

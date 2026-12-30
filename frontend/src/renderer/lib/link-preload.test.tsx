@@ -13,7 +13,10 @@ vi.mock("./api-client", () => ({
 	apiClient: { GET: getMock },
 	apiErrorMessage: () => "request failed",
 }));
-vi.mock("../hooks/useWorkspaceQuery", () => ({ workspaceQueryKey: ["workspaces"] }));
+vi.mock("../hooks/useWorkspaceQuery", () => ({
+	workspaceQueryKey: ["workspaces"],
+	workspaceQueryKeyForHost: (hostId?: string) => hostId ? ["remote-workspaces", hostId] : ["workspaces"],
+}));
 vi.mock("../hooks/useSessionWorkspaceFiles", () => ({
 	sessionArtifactFileQueryOptions: (sessionId: string, path: string, rawUrl: string) => ({
 		queryKey: ["session-artifact-file", rawUrl, sessionId, path],
@@ -97,6 +100,15 @@ describe("observeLinkForPreload", () => {
 		expect(observed.has(element)).toBe(false);
 		await vi.advanceTimersByTimeAsync(1_000);
 		expect(getMock).not.toHaveBeenCalled();
+	});
+
+	it("reads the PR for a page under it, never the page's own address", async () => {
+		vi.useFakeTimers();
+		getMock.mockResolvedValue({ data: { url: pullRequest(7) }, error: undefined });
+		visibleLink(`${pullRequest(7)}/files?token=secret`);
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(linkPreviewCalls()).toHaveLength(0);
+		expect(prPreviewCalls()).toEqual([["/api/v1/pr-preview", { params: { query: { url: pullRequest(7) } }, signal: expect.any(AbortSignal) }]]);
 	});
 
 	it("loads only the PR, leaving the page fallback until a failed hover", async () => {
@@ -196,7 +208,7 @@ describe("observeLinkForPreload", () => {
 			readArtifact.mockResolvedValue({ content: "# Notes", binary: false });
 			await settleVisibleLink(artifactLink("notes.md"));
 			expect(readArtifact).toHaveBeenCalledExactlyOnceWith("notes.md");
-			expect(queryClient.getQueryData(["session-artifact-file", "http://127.0.0.1/raw/notes.md", "session", "notes.md"])).toMatchObject({ content: "# Notes" });
+			expect(queryClient.getQueryData(["session-artifact-file", "http://127.0.0.1/raw/notes.md", "session", "notes.md", artifactFile("notes.md").updatedAt])).toMatchObject({ content: "# Notes" });
 		});
 
 		it.each([

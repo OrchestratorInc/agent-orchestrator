@@ -477,6 +477,7 @@ export interface UserInputDetail {
 		type?: "object";
 		required?: string[];
 		properties?: Record<string, Record<string, unknown>>;
+		_meta?: Record<string, unknown>;
 	};
 	url?: string;
 	elicitationId?: string;

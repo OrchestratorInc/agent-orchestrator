@@ -833,6 +833,47 @@ func TestSendNamesWhoSentIt(t *testing.T) {
 	}
 }
 
+func TestSendDropsATypedHeaderOnlyWhenItNamesTheSender(t *testing.T) {
+	for _, tc := range []struct {
+		name, session, message, want string
+		flags                        []string
+	}{
+		{name: "own id", session: "project-1", message: "[from project-1] continue", want: "[from project-1] continue"},
+		{name: "own id repeated, steered", session: "project-1", message: "[from project-1 \"Docs\"]\n[via project-1] continue", want: "[from project-1] continue", flags: []string{"--steer"}},
+		{name: "another session", session: "project-1", message: "[from project-12] continue", want: "[from project-1] [from project-12] continue"},
+		{name: "own id over another", session: "project-1", message: "[from project-1] [from project-2] continue", want: "[from project-1] [from project-2] continue"},
+		{name: "same id on another machine", session: "project-1", message: "[via project-1 on box] continue", want: "[from project-1] [via project-1 on box] continue"},
+		{name: "outside caller naming a session", message: "[from project-1] continue", want: "[via ao send] [from project-1] continue"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearCallerEnv(t)
+			t.Setenv("AO_SESSION_ID", tc.session)
+			cfg := setConfigEnv(t)
+			var body []byte
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/send") || strings.HasSuffix(r.URL.Path, "/steer-or-send") {
+					body, _ = io.ReadAll(r.Body)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"ok":true}`)
+			}))
+			t.Cleanup(srv.Close)
+			writeRunFileFor(t, cfg, srv)
+			args := append([]string{"send", "--session", "demo-1", "--message", tc.message}, tc.flags...)
+			if _, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...); err != nil {
+				t.Fatalf("err=%v stderr=%s", err, stderr)
+			}
+			var req struct{ Message, Text string }
+			if err := json.Unmarshal(body, &req); err != nil {
+				t.Fatal(err)
+			}
+			if got := req.Message + req.Text; got != tc.want {
+				t.Fatalf("sent %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSendLeavesAnOutsideSlashCommandBare(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "")
 	clearCallerEnv(t)

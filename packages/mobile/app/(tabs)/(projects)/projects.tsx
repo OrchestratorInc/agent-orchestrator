@@ -33,13 +33,14 @@ import { TabPageScroll } from "../../../lib/TabPageScroll";
 import { space } from "../../../lib/tokens";
 import { Button, EmptyState, ListSectionHeader } from "../../../lib/ui";
 import { reachIsLoading } from "../../../lib/machineConnection";
+import { useExperiment } from "../../../lib/experiments/store";
 import { useOrchestratorModes } from "../../../lib/orchestratorMode";
+import { ORCHESTRATOR_V2_EXPERIMENT } from "../../../lib/orchestrator/useOrchestratorPresentation";
 import { orchestratorListSections, orchestratorRows, type OrchestratorListRow as OrchestratorEntry } from "../../../lib/orchestrator/orchestratorList";
 import { OrchestratorListRow } from "../../../lib/orchestrator/OrchestratorListRow";
 import { useCloudReadMarks } from "../../../lib/orchestrator/unreadReplies";
 import { useLatestMessages } from "../../../lib/orchestrator/useLatestMessages";
 import { useCloudOrchestratorOffer } from "../../../lib/orchestrator/useOrchestratorPlaces";
-import { useOrchestratorV2 } from "../../../lib/orchestrator/v2Setting";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
 
@@ -88,7 +89,7 @@ export default function ProjectsScreen() {
 	// clone, or in Orchestrator Cloud; the sheet offers whichever can be made.
 	const canCreateLocalProject = useMemo(() => connectedSpawnHosts(hostStates).length > 0, [hostStates]);
 	// On an Orchestrator V2 machine a new project is a new orchestrator.
-	const orchestratorsOn = useOrchestratorV2();
+	const orchestratorsOn = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
 	const modeOf = useOrchestratorModes();
 	const cloudOrchestrators = useCloudOrchestratorOffer();
 	const newOrchestrator = orchestratorsOn && (cloudOrchestrators || hostStates.some((host) => host.connection === "open" && modeOf(host.hostId) === "v2"));
@@ -137,14 +138,15 @@ export default function ProjectsScreen() {
 	const items = useMemo((): ListItem[] => {
 		const plain = (list: readonly HostedProjectRow[]) => list.map((row): ListItem => ({ kind: "project", key: hostedProjectKey(row.project), row }));
 		if (!orchestratorsOn) return plain(rows);
-		const { orchestrators, projects } = orchestratorListSections(rows, modeOf, latestMessages, cloudReadMarks);
+		const { orchestrators, projects } = orchestratorListSections(rows, modeOf, latestMessages, cloudReadMarks, (hostId, sessionId) =>
+			(cloud?.hostId === hostId ? cloud : hostStates.find((host) => host.hostId === hostId))?.sessions.find((session) => session.id === sessionId)?.displayName || undefined);
 		if (orchestrators.length === 0) return plain(rows);
 		return [
 			{ kind: "header", key: "header:orchestrators", label: "Orchestrators", count: orchestrators.length },
 			...orchestrators.map((entry): ListItem => ({ kind: "orchestrator", key: `orchestrator:${hostedProjectKey(entry.row.project)}`, entry })),
 			...(projects.length > 0 ? [{ kind: "header", key: "header:projects", label: "Projects", count: projects.length } as ListItem, ...plain(projects)] : []),
 		];
-	}, [cloudReadMarks, latestMessages, modeOf, orchestratorsOn, rows]);
+	}, [cloud, cloudReadMarks, hostStates, latestMessages, modeOf, orchestratorsOn, rows]);
 	// Projects people in other organizations shared with this person, after
 	// the person's own, as the desktop lists them below its own projects.
 	const { entries: sharedEntries } = useSharedProjects();

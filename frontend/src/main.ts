@@ -1753,6 +1753,7 @@ async function createWindowInternal(): Promise<void> {
 		isAgentBrowserUrl: (url) => remoteRegistry.isAgentBrowserUrl(url) || cloudAgentProxy.isAgentBrowserUrl(url),
 		mainWindow,
 		shellWebContents,
+		emptyPageColor: () => (nativeTheme.shouldUseDarkColors ? NATIVE_WINDOW_BACKGROUND_DARK : NATIVE_WINDOW_BACKGROUND_LIGHT),
 		ipcMain,
 		shell,
 		WebContentsView,
@@ -4114,15 +4115,8 @@ ipcMain.handle("browser:runtime:state", (event): BrowserRuntimeState => {
 
 ipcMain.on("browser:overlay", (event, open: unknown) => {
 	if (event.sender !== getShellWebContents() || typeof open !== "boolean") return;
+	// Only the shell moves. Hiding the live page here, even for a tick, flashes it.
 	windowComposition?.setOverlayOpen(open);
-	// Refresh the live page's surface only on macOS: refreshLastFocusedPanelSurface
-	// is a macOS-specific compositor workaround (its own docstring says so). On
-	// Windows, hiding/restoring the native view under the raised shell causes a
-	// brief black flash, and window-composition.ts gates its equivalent nudge to
-	// darwin for the same reason.
-	if (open && process.platform === "darwin") {
-		browserViewHost?.refreshLastFocusedPanelSurface();
-	}
 });
 
 ipcMain.on(SET_CLOSE_SHELL_TERMINAL_SHORTCUT_ENABLED_CHANNEL, (_event, enabled: unknown) => {
@@ -4222,7 +4216,7 @@ ipcMain.handle("menu:action", (event, action: string) => {
 		case "window.close":
 			return win.close();
 		case "app.quit":
-			return app.quit();
+			return menuQuitWithTelemetry(false);
 		case "help.shortcuts":
 			shell?.focus();
 			return shell?.send(KEYBOARD_SHORTCUTS_HELP_CHANNEL);
@@ -4567,7 +4561,11 @@ const remotesIpc = registerRemotesIpc(ipcMain, {
 	requireAccount: async () => {
 		if (!await getCloudSession(cloudDataDir())) throw new ExpectedIpcError("Sign in to Orchestrator Cloud to use remote hosts.");
 	},
-	getAccountId: async () => (await getCloudSession(cloudDataDir()))?.user.id ?? "",
+	getAccountId: async () => {
+		const id = (await getCloudSession(cloudDataDir()))?.user.id ?? "";
+		if (!id && isSavedSignInHidden(cloudDataDir())) throw new ExpectedIpcError("Your saved sign-in can't be read right now.");
+		return id;
+	},
 	cloudRequest: async (method, path, { body, signal, account } = {}) => {
 		const baseUrl = await cloudControlPlaneUrl();
 		if (!baseUrl) throw new ExpectedIpcError("No Orchestrator Cloud control plane is configured.");
@@ -5372,6 +5370,7 @@ function bindArtifactSnapshotsToCloudAccount(userId: string | null): void {
 	});
 }
 
+let signedOutNotified = false;
 function notifyRenderersOfCloudSession(
 	account: import("./shared/cloud-account").CloudAccount | null,
 	signIn?: import("./shared/cloud-account").CloudSignInContext,
@@ -5395,10 +5394,11 @@ function notifyRenderersOfCloudSession(
 	// being lost (a sign-out, or a refresh that failed for good), clears them.
 	bindArtifactSnapshotsToCloudAccount(account?.user.id ?? null);
 	if (!account) {
-		void remoteRegistry.disconnectAll();
+		if (!signedOutNotified) void remoteRegistry.disconnectAll();
 		void cloudAgentProxy.close();
 		void cloudDesktopProxy.close();
 	}
+	signedOutNotified = !account;
 	const contents = getShellWebContents();
 	if (!contents || contents.isDestroyed()) return;
 	contents.send("cloud:sessionChanged", account);
@@ -6185,7 +6185,7 @@ void app.whenReady().then(async () => {
 	}
 
 	app.on("activate", () => {
-		if (BaseWindow.getAllWindows().length === 0) {
+		if (!mainWindow) {
 			void createWindow().catch((error) => console.error("failed to recreate main window:", error));
 		}
 	});

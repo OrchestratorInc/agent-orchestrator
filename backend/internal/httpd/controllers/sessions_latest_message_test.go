@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -21,7 +22,7 @@ func TestLatestMessageLineReadsFirstPlainLine(t *testing.T) {
 		{"\x1b[31mred\x1b[0m", "[31mred[0m"},
 		{strings.Repeat("a", 400), strings.Repeat("a", latestMessageMaxRunes-1) + "…"},
 	} {
-		if got := latestMessageLine(tc.in); got != tc.want {
+		if got := latestMessageLine(tc.in, nil); got != tc.want {
 			t.Errorf("latestMessageLine(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
@@ -63,5 +64,32 @@ func TestWithLatestMessagesFillsChatRows(t *testing.T) {
 	got = (&SessionsController{LatestMessages: failing}).withLatestMessages(r, views())
 	if got[0].LatestMessage != "from hooks" {
 		t.Fatalf("failed read line = %q, want the metadata line", got[0].LatestMessage)
+	}
+}
+
+type fakeSessionRecords struct{ SessionService }
+
+func (fakeSessionRecords) GetRecord(_ context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	return domain.SessionRecord{ID: id, ProjectID: "other", DisplayName: "Secret __init__"}, nil
+}
+
+func TestWithLatestMessagesNamesOnlySessionsTheGrantReaches(t *testing.T) {
+	reader := &fakeLatestMessages{texts: map[domain.SessionID]string{"chat-1": "**ao://sessions/other/other-1** is done"}}
+	for _, tc := range []struct {
+		projects []string
+		want     string
+	}{
+		{nil, "Secret __init__ is done"},
+		{[]string{"mine"}, "a session is done"},
+		{[]string{"mine", "other"}, "Secret __init__ is done"},
+	} {
+		chat := SessionView{}
+		chat.ID, chat.Mode = "chat-1", domain.SessionModeChat
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/sessions", nil)
+		r = r.WithContext(access.WithCaller(r.Context(), access.Caller{Kind: access.CallerToken, Grant: &access.Grant{Level: access.LevelRead, Projects: tc.projects}}))
+		got := (&SessionsController{Svc: fakeSessionRecords{}, LatestMessages: reader}).withLatestMessages(r, []SessionView{chat})
+		if got[0].LatestMessage != tc.want {
+			t.Errorf("grant for %v: latest message = %q, want %q", tc.projects, got[0].LatestMessage, tc.want)
+		}
 	}
 }

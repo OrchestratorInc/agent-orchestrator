@@ -75,6 +75,7 @@ vi.mock("../bots/BotCharacterPicker", () => ({ BotCharacterPicker: () => <span>c
 vi.mock("../bots/BotColorPicker", () => ({ BotColorPicker: () => <span>colours</span> }));
 
 import { useUiStore } from "../../stores/ui-store";
+import { publishSavedRows, type SidebarSnapshot } from "../../lib/sidebar-snapshot";
 import { ProjectBotView, useProjectWorkspace } from "./ProjectBotView";
 
 const bot = { name: "Ops", color: "blue", objective: "", setUp: true, nameSet: false };
@@ -101,6 +102,21 @@ describe("ProjectBotView", () => {
 		expect(lookup()).toBe(true);
 		state.cloudLoading = false;
 		expect(lookup()).toBe(false);
+	});
+
+	it("stays on a saved machine project whose list cannot be read, and leaves once it is gone", () => {
+		state.workspace = undefined;
+		state.hosts = [{ hostId: "h1", label: "Studio", status: "connected" }];
+		state.hostsSettled = true;
+		const saved = { workspaces: [], remoteWorkspaces: [{ id: "ao", name: "ao", path: "/code/ao", hostId: "h1", sessions: [] }], hosts: [] } as unknown as SidebarSnapshot;
+		const none = { workspaces: [], remoteWorkspaces: [] };
+		publishSavedRows("account", saved, none, () => "failed");
+		show("h1");
+		expect(screen.getByRole("alert")).toHaveTextContent("Could not load orchestrators.");
+		expect(navigate).not.toHaveBeenCalled();
+		act(() => publishSavedRows("account", saved, none, () => "ready"));
+		expect(navigate).toHaveBeenCalledWith({ to: "/" });
+		publishSavedRows(undefined, undefined, none, () => "ready");
 	});
 
 	it("shows the bots' page, setting the orchestrator up until it is ready", () => {

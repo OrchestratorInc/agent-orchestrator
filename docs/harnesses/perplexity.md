@@ -9,6 +9,7 @@ inside the session worktree. Qualified against 2026.12.23 on Linux x86_64.
 
 AO's installer runs Perplexity's own script: `https://releases.perplexity.ai/install.sh`
 on macOS and Linux, `install.ps1` on Windows. Update uses `perplexity update`.
+The latest version is read from the download URL in `install.sh`.
 AO resolves `perplexity` from `PATH` first, then `/usr/local/bin/perplexity` and
 `/opt/homebrew/bin/perplexity` on macOS and Linux, then the installer's home
 locations — `~/.local/bin` and `~/.local/share/perplexity/cli/current/perplexity`
@@ -23,7 +24,9 @@ trusted. It leaves PATH unchanged under `CI`, which AO sets, so the versioned
 
 Settings → Agents → Log in runs `perplexity login`. AO reads the result from
 `perplexity account status --json`, which asks Perplexity's service, and shows
-the account's email and plan. Computer has to be available on the account.
+the account's email and plan. The same check runs `perplexity computer usage` and
+shows its credit lines as the CLI words them; a failed read only hides them.
+Computer has to be available on the account.
 
 The computer AO runs on must also be connected with `perplexity connect`. It is
 separate from signing in, keeps running in the background, and also lets the
