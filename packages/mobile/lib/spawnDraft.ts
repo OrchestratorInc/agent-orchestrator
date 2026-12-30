@@ -387,8 +387,10 @@ type SpawnDraftSaverHandle = { forget(owner: ForgetOwner): Promise<void> };
 export type SpawnDraftSaveOutcome = boolean | "dropped";
 /** The savers of the pages open now, so forgetting reaches the saves they hold. */
 const draftSavers = new Set<SpawnDraftSaverHandle>();
-// A retry must yield to a newer write from any page, even after it finished.
-let latestWrite = 0;
+// A retry keeps its place in edit order. Only a committed save on another
+// page supersedes it: a queued save can still fail or be forgotten.
+let writeOrder = 0;
+let latestCommit = 0;
 
 /**
  * Saves after the draft stops changing for a moment, writes at once when asked
@@ -410,9 +412,8 @@ export function createSpawnDraftSaver(save: (draft: SpawnDraft) => Promise<void>
 	const flush = (reason?: "start"): Promise<SpawnDraftSaveOutcome> => {
 		clearTimeout(timer);
 		timer = undefined;
-		if (retryOf !== undefined && retryOf !== latestWrite) pending = null;
 		if (!pending) return last;
-		const item = { draft: pending, dropped: false, order: ++latestWrite };
+		const item = { draft: pending, dropped: false, order: retryOf ?? ++writeOrder };
 		pending = null;
 		queued.add(item);
 		const result = inDraftQueue(async (): Promise<SpawnDraftSaveOutcome> => {
@@ -420,8 +421,11 @@ export function createSpawnDraftSaver(save: (draft: SpawnDraft) => Promise<void>
 			// could overwrite a later edit or delete another page's files.
 			for (let attempt = 0; attempt < 2; attempt++) {
 				if (item.dropped) return "dropped";
+				// A newer save may have committed while this retry waited.
+				if (item.order < latestCommit) return false;
 				try {
 					await save(item.draft);
+					latestCommit = item.order;
 					return true;
 				} catch {
 					if (reason !== "start") break;
@@ -430,7 +434,7 @@ export function createSpawnDraftSaver(save: (draft: SpawnDraft) => Promise<void>
 			if (reason === "start" && !item.dropped) await removeDraft().catch(() => {});
 			// If submission also fails, leaving the page can still recover the
 			// unchanged draft and its request id once storage is available.
-			if (!item.dropped && !pending && item.order === latestWrite) {
+			if (!item.dropped && !pending && last === result) {
 				pending = item.draft;
 				retryOf = item.order;
 			}

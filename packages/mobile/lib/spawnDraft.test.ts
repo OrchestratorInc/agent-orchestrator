@@ -491,6 +491,40 @@ describe("the New task draft", () => {
 		expect(saved).toEqual(["latest edits", "newer"]);
 	});
 
+	it.each([false, true])("retries behind another page only if that page never committed (commits: %s)", async (commits) => {
+		const previous = { prompt: "Keep", attachments: [log], owner: { hostId: "machine-a", accountId: null } };
+		const next = { prompt: "Newer", attachments: [image], owner: { hostId: "machine-b", accountId: null } };
+		store.hosts.push(next.owner.hostId);
+		const first = createSpawnDraftSaver();
+		first.schedule(previous);
+		store.failWrite = log.data;
+		expect(await first.flush()).toBe(false);
+		store.failWrite = null;
+
+		const writing = Promise.withResolvers<void>();
+		const finish = Promise.withResolvers<void>();
+		const second = createSpawnDraftSaver(async (draft) => {
+			writing.resolve();
+			await finish.promise;
+			if (!commits) throw new Error("storage busy");
+			await saveSpawnDraft(draft);
+		});
+		second.schedule(next);
+		const saving = second.flush();
+		await writing.promise;
+		const forgetting = commits ? undefined : forgetSpawnDraftFor({ hostId: next.owner.hostId });
+		const retry = first.flush();
+		finish.resolve();
+		await Promise.all([saving, forgetting]);
+		expect(await retry).toBe(!commits);
+		first.release();
+		second.release();
+		const restored = await loadSpawnDraft();
+		if (commits) expect(restored).toMatchObject({ prompt: next.prompt, attachments: [{ data: image.data }] });
+		else expect(restored).toMatchObject(previous);
+		expect(draftFiles()).toHaveLength(1);
+	});
+
 	it("does not retry an older failed save once a newer one is queued", async () => {
 		const saved: string[] = [];
 		let failOlder!: () => void;
