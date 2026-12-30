@@ -4,7 +4,7 @@ import { failedSendBanner } from "./pendingSend";
 import type { MobileConversation } from "./useConversation";
 
 export function DeliveryNotice({ conversation, reviewer }: {
-	conversation: Pick<MobileConversation, "pendingSends" | "completedRetry" | "resolvingSendId" | "retrySend" | "discardSend">;
+	conversation: Pick<MobileConversation, "pendingSends" | "completedRetry" | "resolvingSendId" | "retrySend" | "discardSend" | "cancelReviewerSend">;
 	reviewer?: Pick<ReturnType<typeof useRefreshActions>, "retry" | "retrying">;
 }) {
 	const { resolvingSendId, pendingSends } = conversation;
@@ -21,7 +21,8 @@ export function DeliveryNotice({ conversation, reviewer }: {
 				: pending.state === "waiting" ? "Reconnecting…"
 				: pending.state === "sending" ? "Retrying message…"
 				: "Checking message delivery…";
-			return <InlineBanner key={pending.id} tone="muted" icon="busy" title={title} accessibilityRole="alert" />;
+			const uploading = reviewer && pending.state === "sending" && pending.attachments?.length;
+			return <InlineBanner key={pending.id} tone="muted" icon="busy" title={title} accessibilityRole="alert" {...(uploading ? { action: "Cancel", actionLabel: "Cancel sending the photo", onPress: conversation.cancelReviewerSend } : {})} />;
 		}
 		if (reviewer ? pending.state !== "failed" : !failedSendBanner(pending)) return null;
 		return <InlineBanner

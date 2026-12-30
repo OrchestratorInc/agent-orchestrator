@@ -895,3 +895,38 @@ it("continues a stopped turn under one id until the chat no longer offers it, an
 	expect(posts("/messages")).toHaveLength(sent);
 	expect(refused).toBeInstanceOf(Error);
 });
+
+/** Photo uploads that never finish, ending only when the app aborts them, as on a stalled uplink. */
+function stallUploads(suffix: string) {
+	const answer = request.getMockImplementation()!;
+	request.mockImplementation((cfg, path: string, init?: RequestInit) => init?.method === "POST" && path.endsWith(suffix)
+		? new Promise((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(Object.assign(new Error("Request cancelled"), { name: "AbortError" }))))
+		: answer(cfg, path, init));
+}
+
+it.each(["/attachments", "/messages"])("lets a reviewer photo reply stalled in its %s upload be cancelled", async (suffix) => {
+	stallUploads(suffix);
+	await act(async () => { renderer = create(<ReviewerHarness />); });
+	const outcome = vi.fn();
+	await act(async () => { void conversation.send("Look at this", images).catch(outcome); });
+	expect(posts(suffix)).toHaveLength(1);
+	expect(outcome).not.toHaveBeenCalled();
+	await act(async () => { conversation.cancelReviewerSend(); });
+	expect(outcome).toHaveBeenCalledOnce();
+	expect(posts(suffix)[0][2].signal.aborted).toBe(true);
+	// Nothing went to the reviewer from the first upload; the second may have, so it keeps Retry and Discard.
+	expect(conversation.pendingSends).toMatchObject(suffix === "/messages" ? [{ state: "failed" }] : []);
+});
+
+it("stops the stalled upload when the reopened reviewer chat discards the reply", async () => {
+	stallUploads("/messages");
+	await act(async () => { renderer = create(<ReviewerHarness />); });
+	await act(async () => { void conversation.send("Look at this", images).catch(() => {}); });
+	await act(async () => renderer!.unmount());
+	await act(async () => { renderer = create(<ReviewerHarness />); });
+	expect(conversation.pendingSends).toMatchObject([{ state: "failed", restored: true }]);
+	expect(posts("/messages")[0][2].signal.aborted).toBe(false);
+	await act(async () => { await conversation.discardSend(conversation.pendingSends[0].id); });
+	expect(posts("/messages")[0][2].signal.aborted).toBe(true);
+	expect(conversation.pendingSends).toEqual([]);
+});

@@ -5,6 +5,7 @@ import Animated from "react-native-reanimated";
 import { AppSymbol } from "../AppSymbol";
 import { InlineBanner } from "../InlineBanner";
 import { haptics } from "../haptics";
+import { isAbortError } from "../request";
 import { usePressFeedback } from "../pressFeedback";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { textSelectionColors } from "../textSelection";
@@ -31,7 +32,7 @@ import { useImagePaste } from "./useImagePaste";
 const MAX_FILE_BYTES = 500_000;
 
 /** Reviewer-only composer: send/attachments/interrupt, deliberately no session actions. */
-export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnabled = true, onSend, onAcknowledgeSend, completedRetry, resolvingSend, onInterrupt, restingInset, dockRiseOverride }: {
+export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnabled = true, onSend, onAcknowledgeSend, onCancelSend, completedRetry, resolvingSend, onInterrupt, restingInset, dockRiseOverride }: {
 	/** Where unsent attachments live, so a pick that outlives this composer still lands (see composerAttachments.ts). */
 	attachmentKey: string;
 	busy: boolean;
@@ -39,6 +40,8 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 	attachmentsEnabled?: boolean;
 	onSend(text: string, images?: ChatImage[], resources?: ChatResource[]): Promise<string>;
 	onAcknowledgeSend(id: string): Promise<void>;
+	/** Stops a photo reply that is still uploading. */
+	onCancelSend?(): void;
 	resolvingSend?: boolean;
 	completedRetry?: { id: string; draftText: string };
 	onInterrupt(): Promise<void>;
@@ -142,7 +145,7 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 			await onAcknowledgeSend(id);
 			haptics.success();
 		} catch (cause) {
-			if (!deliveryUncertain(cause)) setError(cause instanceof Error ? cause.message : "Could not send this reply.");
+			if (!deliveryUncertain(cause) && !isAbortError(cause)) setError(cause instanceof Error ? cause.message : "Could not send this reply.");
 		}
 		finally { setSubmitting(false); }
 	};
@@ -162,6 +165,8 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 				body="Couldn’t clear the saved reply. Retrying won’t resend it."
 				action="Retry" actionLabel="Retry clearing the saved reply" onPress={() => acknowledgeRetry(completedRetry.id)}
 			/> : <InlineBanner inComposer tone="muted" icon="busy" title="Clearing saved reply…" />
+		) : submitting && onCancelSend && attachments.some((item) => item.kind === "image") ? (
+			<InlineBanner inComposer tone="muted" icon="busy" title="Sending photo…" action="Cancel" actionLabel="Cancel sending the photo" onPress={onCancelSend} />
 		) : composerError ? <InlineBanner inComposer tone="danger" icon="error" title={composerError} /> : null}
 		<View style={[styles.composer, stopped && inactive]}>
 			<ComposerGlass radius={COMPOSER_RADIUS} />

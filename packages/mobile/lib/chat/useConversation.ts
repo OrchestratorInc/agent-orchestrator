@@ -203,6 +203,8 @@ export type MobileConversation = {
 	send(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, id?: string, typed?: string, botMentions?: BotMention[]): Promise<string>;
 	retrySend(id: string): Promise<void>;
 	discardSend(id: string): Promise<void>;
+	/** Stop a reviewer send that is still uploading. */
+	cancelReviewerSend(): void;
 	acknowledgeSend(id: string): Promise<void>;
 	/** A message that only reacts to another. It keeps no retry record: one that fails is taken back. */
 	react(emoji: string, excerpt: ChatExcerpt): Promise<void>;
@@ -229,6 +231,12 @@ export type MobileConversation = {
 };
 
 const resolvingFailedSends = new Map<string, string>();
+/**
+ * The reviewer send under way in each conversation. Its photos may upload for
+ * minutes, so Cancel can stop it. Held outside the hook: Discard in a reopened
+ * chat must stop the upload the closed one started, or it could still arrive.
+ */
+const reviewerSends = new Map<string, AbortController>();
 const resolutionListeners = new Set<() => void>();
 
 function subscribeToResolutions(listener: () => void) {
@@ -945,7 +953,8 @@ export function useMobileConversation(
 						? pending.providerSwitch
 						: undefined;
 					if (providerSwitch) await switchProviderAndSend(route, sessionId, providerSwitch, message);
-					else await (options?.reviewId ? sendReviewerConversationMessage : sendConversationMessage)(route, options?.reviewId ?? sessionId, message);
+					else if (options?.reviewId) await sendReviewerConversationMessage(route, options.reviewId, message, reviewerSends.get(pendingKey)?.signal);
+					else await sendConversationMessage(route, sessionId, message);
 				}
 			};
 			try {
@@ -1166,7 +1175,7 @@ export function useMobileConversation(
 				if (attachments?.length) {
 					if (options?.reviewId && !sessionId.trim()) throw new Error("Attachments are unavailable until the worker session is linked.");
 					if (excerpts?.length && !options?.reviewId) await requireConversationExcerptSupport(cfg, sessionId);
-					const paths = await stageConversationAttachments(cfg, sessionId, attachments);
+					const paths = await stageConversationAttachments(cfg, sessionId, attachments, options?.reviewId ? reviewerSends.get(pendingKey)?.signal : undefined);
 					message = withAttachmentReferences(message, paths);
 					if (!snapshot?.capabilities?.includes("images")) nativeAttachments = undefined;
 					stillHere();
@@ -1201,13 +1210,23 @@ export function useMobileConversation(
 		},
 		[connectionForSend, settleFailedSend, reserveReplacement, sameVisit, keepReserved, options?.reviewId, machine, sessionId, snapshot?.capabilities, deliver, pendingKey],
 	);
+	const cancellable = useCallback(async <T,>(action: () => Promise<T>): Promise<T> => {
+		const controller = new AbortController();
+		reviewerSends.set(pendingKey, controller);
+		try {
+			return await action();
+		} finally {
+			if (reviewerSends.get(pendingKey) === controller) reviewerSends.delete(pendingKey);
+		}
+	}, [pendingKey]);
+	const cancelReviewerSend = useCallback(() => reviewerSends.get(pendingKey)?.abort(), [pendingKey]);
 	// Each message from the chat composer counts once, delivered or not
 	// (messagesSent.ts). A Retry and an edit count where they happen below. A
 	// message to a reviewer is not one into a session, here or in Cloud.
 	const send = useCallback(
 		(...args: Parameters<typeof sendUntracked>) => withFailedSendClaim(() =>
-			options?.reviewId ? sendUntracked(...args) : trackMessageSent("chat", () => sendUntracked(...args))),
-		[options?.reviewId, sendUntracked, withFailedSendClaim],
+			options?.reviewId ? cancellable(() => sendUntracked(...args)) : trackMessageSent("chat", () => sendUntracked(...args))),
+		[cancellable, options?.reviewId, sendUntracked, withFailedSendClaim],
 	);
 
 	const retrySend = useCallback(
@@ -1231,7 +1250,7 @@ export function useMobileConversation(
 					stillHere();
 				}
 				const retry = pastedIds?.length ? { ...pending, pastedIds } : pending;
-				await (options?.reviewId ? deliver(retry) : trackMessageSent("chat", () => deliver(retry)));
+				await (options?.reviewId ? cancellable(() => deliver(retry)) : trackMessageSent("chat", () => deliver(retry)));
 				try {
 					stillHere();
 				} catch {
@@ -1247,11 +1266,12 @@ export function useMobileConversation(
 				setCompletedRetry({ id, draftText: retriedDraft(pending), pastedIds, ...(pending.providerSwitch ? { switchUltracode: Boolean(pending.providerSwitch.ultracode) } : {}) });
 			}
 		}, id),
-		[deliver, keepReserved, machine, sessionId, options?.reviewId, pendingKey, sameVisit, setPendingSendsFor, withFailedSendClaim],
+		[cancellable, deliver, keepReserved, machine, sessionId, options?.reviewId, pendingKey, sameVisit, setPendingSendsFor, withFailedSendClaim],
 	);
 
 	const discardSend = useCallback((id: string) => withFailedSendClaim(async () => {
 		const discarded = pendingSendsRef.current.find((item) => item.id === id);
+		reviewerSends.get(pendingKey)?.abort();
 		if (pendingKey) await clearPendingSend(pendingKey, id);
 		setPendingSends((old) => old.filter((item) => item.id !== id));
 		// Plain text only: one with files or quotes cannot come back whole.
@@ -1469,6 +1489,7 @@ export function useMobileConversation(
 		send,
 		retrySend,
 		discardSend,
+		cancelReviewerSend,
 		acknowledgeSend,
 		react,
 		steer,
