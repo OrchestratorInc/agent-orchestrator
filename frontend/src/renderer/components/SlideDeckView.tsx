@@ -241,7 +241,6 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 				{/* First in the document: comments and find take the first page they meet. */}
 				<SlideStage
 					count={count}
-					docked={docked}
 					editable={!readOnly && !presenting}
 					index={index}
 					onHistory={readOnly ? undefined : stepHistory}
@@ -249,6 +248,7 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 					onSave={save}
 					onSelected={selected}
 					selecting={selecting}
+					inset={presenting ? 0 : docked ? RAIL_SPACE : GRIP_SPACE}
 					stageRef={stageRef}
 					swatches={swatches}
 					fonts={fonts}
@@ -564,13 +564,14 @@ function PickedOverlay({ fonts, frame, onPicture, onResize, onRevert, onStyle, p
 }
 
 /** The page showing one slide, told which, and what is picked on it; what is done to it there is saved. */
-function SlideStage({ children, count, docked, editable, fonts, index, onHistory, onPick, onSave, onSelected, selecting, stageRef, swatches }: {
+function SlideStage({ children, count, editable, fonts, index, inset, onHistory, onPick, onSave, onSelected, selecting, stageRef, swatches }: {
 	children: ReactNode;
 	fonts: readonly string[];
 	count: number;
-	docked: boolean;
 	editable: boolean;
 	index: number;
+	/** How far from the left the slide fits, beside the rail floating over the stage. */
+	inset: number;
 	onHistory?: (redo: boolean) => void;
 	onPick: (index: number) => void;
 	onSave: (edit: PageEdit) => void;
@@ -620,7 +621,7 @@ function SlideStage({ children, count, docked, editable, fonts, index, onHistory
 
 	useEffect(() => {
 		if (!frame) return;
-		const send = () => post({ index, edit, accent: noteBridgeTheme().accent, ...(selecting ? { select: selecting.path, typeIn: selecting.typeIn } : {}) });
+		const send = () => post({ index, edit, inset, accent: noteBridgeTheme().accent, ...(selecting ? { select: selecting.path, typeIn: selecting.typeIn } : {}) });
 		const onMessage = (event: MessageEvent) => {
 			if (event.source !== frame.contentWindow || !event.data || typeof event.data !== "object") return;
 			const { jsonrpc, method, params } = event.data as Record<string, unknown>;
@@ -656,7 +657,7 @@ function SlideStage({ children, count, docked, editable, fonts, index, onHistory
 			frame.removeEventListener("load", send);
 			window.removeEventListener("message", onMessage);
 		};
-	}, [count, edit, flush, frame, index, onHistory, onPick, onSave, onSelected, post, selecting]);
+	}, [count, edit, flush, frame, index, inset, onHistory, onPick, onSave, onSelected, post, selecting]);
 
 	const styleBox = useCallback<StyleChange>((style, change) => restyle({ style }, change?.commit ?? true), [restyle]);
 	const replacePicture = useCallback((src: string) => restyle({ src }, true), [restyle]);
@@ -664,7 +665,8 @@ function SlideStage({ children, count, docked, editable, fonts, index, onHistory
 	const shown = edit ? picked : null;
 	return (
 		<div className="absolute inset-0" ref={stageRef}>
-			<div className="absolute inset-y-0 right-0" style={{ left: docked ? RAIL_SPACE : GRIP_SPACE }}>{children}</div>
+			{/* The slide's page spans the stage under the rail, and fits the slide beside it. */}
+			<div className="absolute inset-0">{children}</div>
 			{shown && frame && stageRef.current ? (
 				<PickedOverlay
 					fonts={fonts}

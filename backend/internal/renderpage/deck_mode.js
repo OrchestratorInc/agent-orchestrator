@@ -180,8 +180,10 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
     if (document.body && !canvas) canvas = pageCanvas();
     if (rail) scale = state.width / WIDTH;
     else {
-      scale = Math.max(0.01, Math.min((window.innerWidth - 2 * MARGIN) / WIDTH, (window.innerHeight - 2 * MARGIN) / HEIGHT));
-      x = (window.innerWidth - WIDTH * scale) / 2;
+      // The slide fits beside what floats over the page's left edge, and may run under it.
+      var inset = Math.max(0, Math.min(state.inset, window.innerWidth / 2));
+      scale = Math.max(0.01, Math.min((window.innerWidth - inset - 2 * MARGIN) / WIDTH, (window.innerHeight - 2 * MARGIN) / HEIGHT));
+      x = inset + (window.innerWidth - inset - WIDTH * scale) / 2;
       y = (window.innerHeight - HEIGHT * scale) / 2;
     }
     slides().forEach(function (slide, i) {
@@ -344,7 +346,7 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
     apply: function (next) {
       if (!state) {
         if (next.mode !== "stage" && next.mode !== "rail") return;
-        state = { mode: next.mode, index: -1, width: 112, gap: 12, radius: 0, edit: false, accent: "" };
+        state = { mode: next.mode, index: -1, width: 112, gap: 12, radius: 0, inset: 0, edit: false, accent: "" };
         style = document.createElement("style");
         style.id = "ao-deck";
         (document.head || document.documentElement).appendChild(style);
@@ -352,7 +354,7 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
         else ready();
       }
       var turned = typeof next.index === "number" && next.index !== state.index;
-      ["index", "width", "gap", "radius"].forEach(function (key) { if (typeof next[key] === "number" && isFinite(next[key])) state[key] = next[key]; });
+      ["index", "width", "gap", "radius", "inset"].forEach(function (key) { if (typeof next[key] === "number" && isFinite(next[key])) state[key] = next[key]; });
       if (typeof next.edit === "boolean") state.edit = next.edit;
       if (typeof next.accent === "string" && /^#[0-9a-f]{3,8}$/i.test(next.accent)) state.accent = next.accent;
       draw();
