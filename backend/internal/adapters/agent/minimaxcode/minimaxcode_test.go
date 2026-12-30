@@ -153,6 +153,7 @@ func TestPrivateProfileSnapshot(t *testing.T) {
 	}
 	t.Setenv("MINIMAX_DATA_DIR", source)
 	cfg := ports.WorkspaceHookConfig{DataDir: t.TempDir(), SessionID: "session-1", WorkspacePath: t.TempDir(), Config: ports.AgentConfig{Permissions: ports.PermissionModeDefault}}
+	cfg.BrowserRunCommand = filepath.Join(t.TempDir(), "Test App", "ao")
 	p := New()
 	if err := p.GetAgentHooks(context.Background(), cfg); err != nil {
 		t.Fatal(err)
@@ -164,6 +165,14 @@ func TestPrivateProfileSnapshot(t *testing.T) {
 	profile, err := profilePath(cfg.DataDir, cfg.SessionID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	registry := filepath.Join(profile, "mcp.json")
+	spec, err := os.ReadFile(registry)
+	if err != nil || !strings.Contains(string(spec), "--browser-run-only") || strings.Contains(string(spec), "fixture-secret") {
+		t.Fatalf("missing or unsafe private browser server (%v)", err)
+	}
+	if _, err := os.Stat(filepath.Join(source, "mcp.json")); !os.IsNotExist(err) {
+		t.Fatal("browser registration must leave the source profile untouched")
 	}
 	b, err := os.ReadFile(filepath.Join(profile, "config.yaml"))
 	if err != nil {
@@ -178,9 +187,13 @@ func TestPrivateProfileSnapshot(t *testing.T) {
 	} else if runtime.GOOS != "windows" && st.Mode().Perm() != 0600 {
 		t.Fatalf("config mode %o", st.Mode().Perm())
 	}
+	cfg.BrowserRunCommand = ""
 	cfg.Config.Permissions = ports.PermissionModeBypassPermissions
 	if err := p.GetAgentHooks(context.Background(), cfg); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(registry); !os.IsNotExist(err) {
+		t.Fatal("disabling browser scripts must remove the launch-owned registration")
 	}
 	b, err = os.ReadFile(filepath.Join(profile, "config.yaml"))
 	if err != nil {

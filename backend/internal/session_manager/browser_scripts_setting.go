@@ -61,7 +61,7 @@ func (m *Manager) browserRoute(ctx context.Context, chat bool) browserRoute {
 		return browserToolOnly
 	// Project trust, an existing registry or a user-owned tool can prevent
 	// these clients from loading the optional entry.
-	case domain.HarnessMiMoCode, domain.HarnessCrush, domain.HarnessGemini, domain.HarnessKimi,
+	case domain.HarnessMiMoCode, domain.HarnessMiniMaxCode, domain.HarnessCrush, domain.HarnessGemini, domain.HarnessKimi,
 		domain.HarnessMastraCode, domain.HarnessCodewhale, domain.HarnessVibe, domain.HarnessKiro, domain.HarnessGrok:
 		return browserOptional
 	}

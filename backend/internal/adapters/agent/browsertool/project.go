@@ -58,6 +58,15 @@ func (s ProjectServer) Install(dir string, managed ...string) error {
 // InstallAt installs a registry in a harness-specific settings directory.
 // Never use it at the project root, where .gitignore belongs to the user.
 func (s ProjectServer) InstallAt(path string, managed ...string) error {
+	return s.install(path, true, managed)
+}
+
+// InstallPrivate manages an isolated session profile outside the workspace.
+func (s ProjectServer) InstallPrivate(path string) error {
+	return s.install(path, false, nil)
+}
+
+func (s ProjectServer) install(path string, workspace bool, managed []string) error {
 	dir, name := filepath.Dir(path), filepath.Base(path)
 	if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
 		return nil
@@ -65,13 +74,15 @@ func (s ProjectServer) InstallAt(path string, managed ...string) error {
 		return err
 	}
 	// Don't leave an untracked server file if we cannot manage its ignore.
-	ignore := filepath.Join(dir, ".gitignore")
-	if _, err := os.Lstat(ignore); err == nil {
-		if raw, ok := hookutil.ReadMarkerFile(ignore); !ok || !strings.Contains(raw, hookutil.GitignoreSentinel) {
-			return nil
+	if workspace {
+		ignore := filepath.Join(dir, ".gitignore")
+		if _, err := os.Lstat(ignore); err == nil {
+			if raw, ok := hookutil.ReadMarkerFile(ignore); !ok || !strings.Contains(raw, hookutil.GitignoreSentinel) {
+				return nil
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
 	}
 	var prev string
 	if _, err := os.Lstat(path); err == nil {
@@ -98,10 +109,15 @@ func (s ProjectServer) InstallAt(path string, managed ...string) error {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		return hookutil.EnsureWorkspaceGitignore(dir, managed...)
+		if workspace {
+			return hookutil.EnsureWorkspaceGitignore(dir, managed...)
+		}
+		return nil
 	}
-	if err := hookutil.EnsureWorkspaceGitignore(dir, append(managed, name)...); err != nil {
-		return err
+	if workspace {
+		if err := hookutil.EnsureWorkspaceGitignore(dir, append(managed, name)...); err != nil {
+			return err
+		}
 	}
 	if prev == s.Command {
 		return nil

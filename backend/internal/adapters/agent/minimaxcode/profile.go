@@ -19,6 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -195,6 +196,14 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		return err
 	}
 	if err := hookutil.AtomicWriteFile(filepath.Join(plugin, "hook.cjs"), hookSource, 0o600); err != nil {
+		return err
+	}
+	exe := cfg.BrowserRunCommand
+	if cfg.ChatMode {
+		exe = "" // ACP supplies the managed server separately.
+	}
+	server := browsertool.ProjectServer{Stdio: browsertool.Server(exe)}
+	if err := server.InstallPrivate(filepath.Join(target, "mcp.json")); err != nil {
 		return err
 	}
 	if first {
