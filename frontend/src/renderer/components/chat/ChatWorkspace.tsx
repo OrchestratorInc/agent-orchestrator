@@ -11180,10 +11180,10 @@ function splitTurn(
 }
 
 /** A claim the daemon recorded itself names no turn: it is a step of the turn it landed in. */
-function landedInTurn(item: ConversationItem, turn: Pick<ConversationTurn, "state" | "requestedAt" | "startedAt" | "completedAt"> | undefined): boolean {
+function landedInTurn(item: ConversationItem, turn: Pick<ConversationTurn, "state" | "startedAt" | "completedAt"> | undefined): boolean {
 	if (!turn || item.kind !== "activity" || item.activityKind !== "ao_action" || aoActionName(item) !== "pull_request.claimed" || outlived.has(item)) return false;
 	const at = Date.parse(item.createdAt);
-	if (!(at >= Date.parse(turn.startedAt ?? turn.requestedAt))) return false;
+	if (!turn.startedAt || !(at >= Date.parse(turn.startedAt))) return false;
 	return turn.state === "running" || (turn.completedAt !== undefined && at <= Date.parse(turn.completedAt));
 }
 
