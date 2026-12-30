@@ -8,7 +8,8 @@ import { cn } from "../../lib/utils";
 import type { ChatSkill } from "../../types/conversation";
 import { AOMascot } from "../AOMascot";
 import { SessionLinkPreviewCard } from "../SessionLinkPreviewCard";
-import { HoverCard, HoverCardContent, HoverCardTrigger } from "../ui/hover-card";
+import { PreviewCard, PreviewCardContent, PreviewCardDescription } from "../PreviewCard";
+import { HoverCard, HoverCardTrigger } from "../ui/hover-card";
 import { MarkdownFrontmatterPreview } from "./MarkdownFrontmatterPreview";
 import { LinkedSession } from "./LinkedSession";
 import { composerFileIcon } from "./composerFileIcon";
@@ -125,14 +126,20 @@ export function LinkedSessionChipFace({ href, label, sourceHostId, sourceKind }:
 }
 
 /** A skill's or feature's name over what it does, as the `/` menu describes it. */
-function SkillPreviewCard({ name, description }: { name: string; description: string }) {
+function SkillPreviewCard({ name, description, feature }: { name: string; description: string; feature?: ComponentProps<typeof ComposerFeatureIcon>["id"] }) {
+	const { t } = useTranslation();
 	return (
-		<HoverCardContent collisionPadding={8} sideOffset={6} className="max-h-48 w-auto max-w-72 overflow-y-auto p-3">
-			<div className="space-y-1" role="status" aria-label={`${name}. ${description}`}>
-				<p className="truncate text-sm font-semibold text-foreground">{name}</p>
-				<p className="line-clamp-4 break-words text-xs leading-4 text-muted-foreground">{description}</p>
-			</div>
-		</HoverCardContent>
+		<PreviewCardContent>
+			<PreviewCard
+				role="status"
+				aria-label={`${name}. ${description}`}
+				icon={feature ? <ComposerFeatureIcon id={feature} className="text-logo-accent-text" /> : <Box aria-hidden="true" className="text-logo-accent-text" />}
+				title={name}
+				meta={feature ? t("shell.orchestrator") : t("composerMenu.skill")}
+			>
+				<PreviewCardDescription>{description}</PreviewCardDescription>
+			</PreviewCard>
+		</PreviewCardContent>
 	);
 }
 
@@ -158,7 +165,7 @@ function useChipPreview(kind: ComposerChipKind, value: string, label: string, hr
 			? featureDescription(feature, t)
 			: sources.skills?.find((skill) => skill.name === value)?.description?.trim();
 		if (!description) return undefined;
-		return () => <SkillPreviewCard name={label} description={description} />;
+		return () => <SkillPreviewCard name={label} description={description} feature={feature} />;
 	}
 	const source = sources.markdownFileSource;
 	if (!source || value.endsWith("/") || !isMarkdownFilePath(value)) return undefined;
