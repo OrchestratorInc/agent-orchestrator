@@ -260,7 +260,8 @@ function build(node: Node, prefix: string, style: Style): string {
 		}
 		case nodes.blockquote: {
 			const inner = `${prefix}> `;
-			return `> ${join(childrenOf(node), inner, true, style)}`.trimEnd();
+			const text = join(childrenOf(node), inner, true, style);
+			return (attrs.alert === null ? `> ${text}` : `> ${attrs.alert}${text ? `\n${inner}${text}` : ""}`).trimEnd();
 		}
 		case nodes.bullet_list:
 		case nodes.ordered_list:
@@ -355,7 +356,14 @@ export function writeDoc(file: DocFile, current: readonly Node[], origin: DocFil
 		return [{ start: place.start, end: place.end, ...blockText(now) }];
 	};
 
-	for (const rough of [false, true]) {
+	/** An empty line for blocks on neighbouring lines, which run into each other once one of them changes. */
+	const apart = (index: number, at: number): Edit[] => {
+		if (!index || index >= file.nodes.length) return [];
+		const gap = source.slice(placeOf(file.nodes[index - 1]!)!.end, placeOf(file.nodes[index]!)!.start);
+		return /(?:\r\n|\r|\n)[ \t]*(?:\r|\n)/.test(gap) ? [] : [{ start: at, end: at, text: "\n" }];
+	};
+
+	for (const [rough, spaced] of [[false, false], [false, true], [true, false], [true, true]]) {
 		const edits: Edit[] = [];
 		const whole = (node: Node) => {
 			const style = { whole: true, plain: true, reuse: null, escape: `^${SPECIAL.join("")}`, bullet };
@@ -368,16 +376,22 @@ export function writeDoc(file: DocFile, current: readonly Node[], origin: DocFil
 			for (const hunk of pairedHunks(file.keys, keys)) {
 				if (hunk.to - hunk.from === 1 && hunk.end - hunk.start === 1) {
 					const place = placeOf(file.nodes[hunk.from]!)!;
+					if (spaced) edits.push(...apart(hunk.from, place.start));
 					if (rough) edits.push({ start: place.start, end: place.end, ...whole(wanted[hunk.start]!) });
 					else edits.push(...blockEdits(file.nodes[hunk.from]!, wanted[hunk.start]!));
-				} else if (hunk.to > hunk.from) edits.push(...removal(file.nodes.slice(hunk.from, hunk.to).map((node) => placeOf(node)!), things));
-				else {
+					if (spaced) edits.push(...apart(hunk.to, place.end));
+				} else if (hunk.to > hunk.from) {
+					edits.push(...removal(file.nodes.slice(hunk.from, hunk.to).map((node) => placeOf(node)!), things));
+					const next = file.nodes[hunk.to];
+					if (spaced && next) edits.push(...apart(hunk.from, placeOf(next)!.start));
+				} else {
 					const added = wanted.slice(hunk.start, hunk.end).map(whole);
 					const at = hunk.from ? placeOf(file.nodes[hunk.from - 1]!)!.end : placeOf(file.nodes[0]!)!.start;
 					for (const each of added) {
 						if (hunk.from) edits.push({ start: at, end: at, text: "\n\n" }, { start: at, end: at, ...each });
 						else edits.push({ start: at, end: at, ...each }, { start: at, end: at, text: "\n\n" });
 					}
+					if (spaced) edits.push(...apart(hunk.from, at));
 				}
 			}
 		}
@@ -464,6 +478,7 @@ function change(source: string, old: Node, now: Node, edits: Edit[], style: Styl
 			}
 			changeLine(source, old, now, found, { style, prefix: place.prefix, lineStart: old.type === nodes.paragraph });
 		} else if (old.type === nodes.code_block) changeCode(source, old, now, found);
+		else if (old.type === nodes.blockquote && old.attrs.alert !== now.attrs.alert) throw new Cannot();
 		else if (old.type === nodes.blockquote) changeChildren(source, childrenOf(old), childrenOf(now), found, style, place.inner!, true);
 		else if (isListNode(old)) changeList(source, old, now, found, style);
 		else if (old.type === nodes.table) changeTable(source, old, now, found, style);

@@ -14,7 +14,8 @@ function openFile(source: string) {
 	const onTrouble = vi.fn();
 	const engine = docEngine({ change: (change) => asked.push(change), onBothKept: vi.fn(), onLost, onState: vi.fn(), onTaken: vi.fn(), onTrouble, onUnsaved: vi.fn() });
 	const base = readDoc(source)!;
-	const session = openDocSession(base, EditorState.create({ doc: docOf(base) }), { composing: false, updateState: vi.fn() });
+	const view = { composing: false, state: EditorState.create({ doc: docOf(base) }), updateState: (state: EditorState) => { view.state = state; } };
+	const session = openDocSession(base, view.state, view);
 	const type = (text: string) => engine.dispatch(session, session.state.tr.insertText(text, session.state.doc.content.size - 1));
 	const finish = (fails = false) => {
 		const change = asked.shift()!;

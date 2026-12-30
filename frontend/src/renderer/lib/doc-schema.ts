@@ -1,4 +1,5 @@
-import { Schema, type MarkSpec, type Node, type NodeSpec } from "prosemirror-model";
+import { defineMarkSpec, defineNodeSpec, union } from "@prosekit/core";
+import type { MarkSpec, Node, NodeSpec, Schema } from "prosemirror-model";
 import { tableNodes } from "prosemirror-tables";
 import { isSystemBrowserLink } from "./external-link-policy";
 
@@ -18,12 +19,17 @@ const nodes: Record<string, NodeSpec> = {
 		parseDOM: [1, 2, 3, 4, 5, 6].map((level) => ({ tag: `h${level}`, attrs: { level } })),
 		toDOM: (node) => [`h${node.attrs.level}`, 0],
 	},
+	/** `alert`: the first line of a callout as the file has it, such as `[!NOTE]`, null for a quote. */
 	blockquote: {
+		attrs: { alert: { default: null } },
 		content: "block+",
 		defining: true,
 		group: "block",
-		parseDOM: [{ tag: "blockquote" }],
-		toDOM: () => ["blockquote", 0],
+		parseDOM: [
+			{ tag: "div[data-doc-alert]", contentElement: "[data-doc-alert-content]", getAttrs: (dom) => ({ alert: dom.getAttribute("data-doc-alert") }) },
+			{ tag: "blockquote" },
+		],
+		toDOM: (node) => (node.attrs.alert === null ? ["blockquote", 0] : ["div", { "data-doc-alert": node.attrs.alert }, ["div", { "data-doc-alert-content": "" }, 0]]),
 	},
 	/** `info`: what the file has after the opening fence, starting with the language. */
 	code_block: {
@@ -169,7 +175,21 @@ const marks: Record<string, MarkSpec> = {
 	},
 };
 
-export const docSchema = new Schema({ marks, nodes });
+/** The document's nodes and marks for an editor, which then has `docSchema` as its schema. What comes last here is first there. */
+export const docSpecs = union(
+	...Object.entries(nodes).reverse().map(([name, spec]) => defineNodeSpec({ ...spec, name, topNode: name === "doc" })),
+	...Object.entries(marks).reverse().map(([name, spec]) => defineMarkSpec({ ...spec, name })),
+);
+
+export const docSchema: Schema<string, string> = docSpecs.schema!;
+
+export const CALLOUTS = ["note", "tip", "important", "warning", "caution"] as const;
+export type Callout = (typeof CALLOUTS)[number];
+
+export function calloutOf(node: Node): Callout | null {
+	const found = /\w+/.exec((node.attrs.alert as string | null | undefined) ?? "")?.[0].toLowerCase();
+	return CALLOUTS.find((each) => each === found) ?? null;
+}
 
 export function isListNode(node: Node): boolean {
 	return node.type === docSchema.nodes.bullet_list || node.type === docSchema.nodes.ordered_list;

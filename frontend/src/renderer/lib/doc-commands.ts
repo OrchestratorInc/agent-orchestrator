@@ -1,23 +1,24 @@
-import type { RootContent } from "hast";
-import { baseKeymap, chainCommands, exitCode, lift, setBlockType, toggleMark, wrapIn } from "prosemirror-commands";
+import { triggerAutocomplete } from "@prosekit/extensions/autocomplete";
+import { baseKeymap, chainCommands, createParagraphNear, exitCode, lift, setBlockType, toggleMark, wrapIn } from "prosemirror-commands";
 import { history, redo, undo } from "prosemirror-history";
-import { InputRule, inputRules, textblockTypeInputRule, undoInputRule, wrappingInputRule } from "prosemirror-inputrules";
+import { createHighlightPlugin } from "prosemirror-highlight";
+import { createParser } from "prosemirror-highlight/lowlight";
 import { keymap } from "prosemirror-keymap";
-import { Fragment, type MarkType, type Node, type NodeType, type ResolvedPos } from "prosemirror-model";
+import { Fragment, Node, type MarkType, type NodeType, type ResolvedPos } from "prosemirror-model";
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
-import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Command, type EditorState, type Transaction } from "prosemirror-state";
-import { addRowAfter, goToNextCell, isInTable, tableEditing } from "prosemirror-tables";
-import { Decoration, DecorationSet } from "prosemirror-view";
-import { canonicalLanguage, highlightSync } from "./code-highlight";
-import { childrenOf, joins } from "./doc-file";
-import { docSchema, isListNode } from "./doc-schema";
+import { EditorState, NodeSelection, Plugin, Selection, TextSelection, type Command, type Transaction } from "prosemirror-state";
+import { addRowAfter, goToNextCell, isInTable, selectedRect, tableEditing } from "prosemirror-tables";
+import { canonicalLanguage, highlightSync, type GrammarName } from "./code-highlight";
+import { childrenOf, joins, readDoc } from "./doc-file";
+import { docSchema, isListNode, type Callout } from "./doc-schema";
+import { addressLinks, enterTyped, markdownTyping, undoTyped } from "./doc-typing";
 
 const { marks, nodes } = docSchema;
 const type = (name: string): NodeType => nodes[name]!;
 
 export type DocMark = "strong" | "em" | "strike" | "code";
 export type DocList = "bullet_list" | "ordered_list" | "check_list";
-export type DocStyle = "text" | "heading1" | "heading2" | "heading3" | "quote" | "code";
+export type DocStyle = "text" | "heading1" | "heading2" | "heading3" | "quote" | "callout" | "code";
 
 const ITEM = type("list_item");
 
@@ -39,7 +40,9 @@ export function currentList(state: EditorState): DocList | null {
 	const { $from } = state.selection;
 	const depth = depthOf($from, isListNode);
 	if (depth < 0) return null;
-	return $from.node(depth + 1).attrs.checked === null ? $from.node(depth).type.name as DocList : "check_list";
+	// A picked up item is not around the selection but in it.
+	const item = depth < $from.depth ? $from.node(depth + 1) : $from.nodeAfter;
+	return (item?.attrs.checked ?? null) === null ? $from.node(depth).type.name as DocList : "check_list";
 }
 
 export function currentStyle(state: EditorState): DocStyle | null {
@@ -48,8 +51,36 @@ export function currentStyle(state: EditorState): DocStyle | null {
 	if (parent.type === nodes.heading) return parent.attrs.level <= 3 ? `heading${parent.attrs.level as 1 | 2 | 3}` : null;
 	if (parent.type === nodes.code_block) return "code";
 	if (parent.type !== nodes.paragraph) return null;
-	return depthOf($from, (node) => node.type === nodes.blockquote) > 0 ? "quote" : "text";
+	const quote = depthOf($from, (node) => node.type === nodes.blockquote);
+	if (quote < 0) return "text";
+	return $from.node(quote).attrs.alert === null ? "quote" : "callout";
 }
+
+/** Commands run one after the other as one change. */
+export function inOrder(...commands: Command[]): Command {
+	return (state, dispatch) => {
+		const { tr } = state;
+		let ran = false;
+		for (const command of commands) {
+			// Without the plugins, so nothing but the command itself changes the document.
+			const now: EditorState = EditorState.create({ doc: tr.doc, selection: tr.selection });
+			command(now, (next: Transaction) => {
+				ran = true;
+				for (const step of next.steps) tr.step(step);
+				tr.setSelection(Selection.fromJSON(tr.doc, next.selection.toJSON()));
+			});
+		}
+		if (ran) dispatch?.(tr.scrollIntoView());
+		return ran;
+	};
+}
+
+/** Takes the lines out of every list around them. */
+const outOfLists: Command = (state, dispatch) => {
+	let depth = 0;
+	for (let i = state.selection.$from.depth; i > 0; i -= 1) if (state.selection.$from.node(i).type === ITEM) depth += 1;
+	return depth ? inOrder(...Array.from({ length: depth }, () => liftListItem(ITEM)))(state, dispatch) : false;
+};
 
 /** A list turned on, off, or into another kind in place. */
 export function listCommand(name: DocList): Command {
@@ -81,25 +112,123 @@ export function listCommand(name: DocList): Command {
 
 const unquote: Command = (state, dispatch) => (depthOf(state.selection.$from, (node) => node.type === nodes.blockquote) > 0 ? lift(state, dispatch) : false);
 
-export function styleCommand(style: DocStyle): Command {
-	if (style === "quote") return chainCommands(unquote, wrapIn(type("blockquote")));
-	if (style === "code") return setBlockType(type("code_block"));
-	if (style === "text") return (state, dispatch) => (currentStyle(state) === "quote" ? unquote(state, dispatch) : setBlockType(type("paragraph"))(state, dispatch));
-	return setBlockType(type("heading"), { level: Number(style.at(-1)) });
+/** Makes a quote a callout of this kind, or a plain one again. */
+export function calloutCommand(kind: Callout | null): Command {
+	return (state, dispatch) => {
+		const depth = depthOf(state.selection.$from, (node) => node.type === nodes.blockquote);
+		if (depth < 0) return false;
+		dispatch?.(state.tr.setNodeAttribute(state.selection.$from.before(depth), "alert", kind && `[!${kind.toUpperCase()}]`));
+		return true;
+	};
 }
 
-/** Puts a block after the one the selection is in, or in its place when that is an empty line. */
+export function styleCommand(style: DocStyle): Command {
+	const quote = wrapIn(type("blockquote"));
+	const block = (command: Command): Command => inOrder(outOfLists, command);
+	if (style === "code") return setBlockType(type("code_block"));
+	return (state, dispatch) => {
+		const now = currentStyle(state);
+		if (style === "callout") return (now === "callout" ? unquote : now === "quote" ? calloutCommand("note") : block(inOrder(quote, calloutCommand("note"))))(state, dispatch);
+		if (style === "quote") return (now === "quote" ? unquote : now === "callout" ? calloutCommand(null) : quote)(state, dispatch);
+		if (style === "text") return (now === "quote" || now === "callout" ? unquote : block(setBlockType(type("paragraph"))))(state, dispatch);
+		return block(setBlockType(type("heading"), { level: Number(style.at(-1)) }))(state, dispatch);
+	};
+}
+
+/** Selects what is written in the block at `at`, so a command on it takes all of it. */
+export const selectBlock = (at: number): Command => ({ doc, tr }, dispatch) => {
+	const node = doc.nodeAt(at);
+	if (!node) return false;
+	dispatch?.(tr.setSelection(node.isAtom ? NodeSelection.create(doc, at) : TextSelection.between(doc.resolve(at + 1), doc.resolve(at + node.nodeSize - 1))));
+	return true;
+};
+
+export const deleteBlock = (at: number): Command => ({ doc, tr }, dispatch) => {
+	const node = doc.nodeAt(at);
+	if (!node) return false;
+	if (doc.childCount === 1 && at === 0) tr.replaceWith(0, node.nodeSize, type("paragraph").create());
+	else tr.deleteRange(at, at + node.nodeSize);
+	dispatch?.(tr.setSelection(Selection.near(tr.doc.resolve(Math.min(at, tr.doc.content.size)))).scrollIntoView());
+	return true;
+};
+
+export const duplicateBlock = (at: number): Command => ({ doc, tr }, dispatch) => {
+	const node = doc.nodeAt(at);
+	if (!node) return false;
+	const after = at + node.nodeSize;
+	// Made anew: the file tells blocks apart by the nodes themselves.
+	tr.insert(after, Node.fromJSON(docSchema, node.toJSON()));
+	dispatch?.(tr.setSelection(Selection.near(tr.doc.resolve(after + 1))).scrollIntoView());
+	return true;
+};
+
+/** Starts a new line below the block at `at`, with the menu of blocks open; the block itself when that is an empty line. */
+export const addBelow = (at: number): Command => ({ doc, tr }, dispatch) => {
+	const node = doc.nodeAt(at);
+	if (!node) return false;
+	const empty = node.type === nodes.paragraph && !node.content.size;
+	const item = node.type === ITEM;
+	const start = empty ? at : at + node.nodeSize;
+	if (!empty) tr.insert(start, item ? ITEM.create({ checked: node.attrs.checked === null ? null : false }, type("paragraph").create()) : type("paragraph").create());
+	const line = start + (item ? 2 : 1);
+	tr.setSelection(TextSelection.create(tr.doc, line)).insertText("/", line);
+	dispatch?.(triggerAutocomplete(tr).scrollIntoView());
+	return true;
+};
+
+/** Puts a block after the one the selection is in, or in its place when that is an empty line. A rule gets a line to go on in. */
 export function insertBlock(node: Node): Command {
 	return (state, dispatch) => {
 		const { $from, $to } = state.selection;
 		const line = $from.depth === 1 && $from.parent.type === nodes.paragraph && !$from.parent.childCount;
 		const from = line ? $from.before(1) : $to.depth ? $to.after(1) : $to.pos;
+		const rule = node.type === nodes.horizontal_rule;
 		if (dispatch) {
-			const tr = state.tr.replaceWith(from, line ? $from.after(1) : from, node);
+			const tr = state.tr.replaceWith(from, line ? $from.after(1) : from, rule ? [node, type("paragraph").create()] : node);
 			const inside = Selection.findFrom(tr.doc.resolve(from + 1), 1, true);
-			const found = node.isAtom || !inside || inside.from > from + node.nodeSize ? NodeSelection.create(tr.doc, from) : inside;
+			const end = from + node.nodeSize + (rule ? 2 : 0);
+			const found = (node.isAtom && !rule) || !inside || inside.from > end ? NodeSelection.create(tr.doc, from) : inside;
 			dispatch(tr.setSelection(found).scrollIntoView());
 		}
+		return true;
+	};
+}
+
+/** Puts what `markdown` says in place of the part at `at`, or in a new block when there is none. */
+export function writePart(part: Node | null, markdown: string): Command {
+	return (state, dispatch) => {
+		const read = readDoc(markdown);
+		if (!read?.nodes.length) return false;
+		const inline = part?.isInline && read.nodes.length === 1 && read.nodes[0]!.inlineContent ? read.nodes[0]!.content : null;
+		if (part?.isInline && !inline) return false;
+		const made = (inline ?? Fragment.from(read.nodes)).toJSON() as object[];
+		const content = made.map((each) => Node.fromJSON(docSchema, each));
+		let at = -1;
+		if (part) state.doc.descendants((node, pos) => { if (at < 0 && node.eq(part)) at = pos; });
+		if (at < 0) return insertBlock(content[0]!)(state, dispatch);
+		dispatch?.(state.tr.replaceWith(at, at + part!.nodeSize, content).scrollIntoView());
+		return true;
+	};
+}
+
+export function insertImage(image: { src: string; alt: string; title?: string | null }, part: Node | null): Command {
+	return (state, dispatch) => {
+		const node = type("image").create(image);
+		let at = -1;
+		if (part) state.doc.descendants((each, pos) => { if (at < 0 && each.eq(part)) at = pos; });
+		if (at < 0 && !state.selection.$from.parent.inlineContent) return insertBlock(type("paragraph").create(null, node))(state, dispatch);
+		dispatch?.((at < 0 ? state.tr.replaceSelectionWith(node) : state.tr.replaceWith(at, at + part!.nodeSize, node)).scrollIntoView());
+		return true;
+	};
+}
+
+export const newRule = () => type("horizontal_rule").create();
+
+export function alignColumn(align: "left" | "center" | "right"): Command {
+	return (state, dispatch) => {
+		if (!isInTable(state)) return false;
+		const { left, map, tableStart } = selectedRect(state);
+		dispatch?.(state.tr.setNodeAttribute(tableStart + map.map[left]!, "align", align));
 		return true;
 	};
 }
@@ -170,15 +299,11 @@ const plainFirst: Command = (state, dispatch) => {
 	return setBlockType(type("paragraph"))(state, dispatch);
 };
 
-/** Backspace at the start of an item goes on in the item above, with no empty line between. */
-const joinItemAbove: Command = (state, dispatch) => {
+/** Backspace at the start of an item takes it out of its list, a level at a time. */
+const outOfList: Command = (state, dispatch) => {
 	const { $cursor } = state.selection as TextSelection;
-	const depth = $cursor ? $cursor.depth - 1 : 0;
-	if (!$cursor || $cursor.parentOffset || depth < 1 || $cursor.node(depth).type !== ITEM || $cursor.index(depth) || !$cursor.index(depth - 1)) return false;
-	const above = $cursor.node(depth - 1).child($cursor.index(depth - 1) - 1);
-	if (above.lastChild?.type !== $cursor.parent.type) return false;
-	dispatch?.(state.tr.join($cursor.before(depth), 2).scrollIntoView());
-	return true;
+	if (!$cursor || $cursor.parentOffset || $cursor.depth < 2 || $cursor.node(-1).type !== ITEM || $cursor.index(-1)) return false;
+	return liftListItem(ITEM)(state, dispatch);
 };
 
 const nextCellOrRow: Command = (state, dispatch, view) => {
@@ -197,17 +322,91 @@ const nextItem: Command = (state, dispatch, view) => {
 	return splitListItem(ITEM, { checked: item?.type === ITEM && item.attrs.checked !== null ? false : null })(state, dispatch, view);
 };
 
-/** Marks written out by hand, such as `**bold**`, become the mark. */
-function markRule(pattern: RegExp, mark: DocMark): InputRule {
-	return new InputRule(pattern, (state, match, start, end) => {
-		const [all, written, words] = match as unknown as [string, string, string];
-		const edge = (written.length - words.length) / 2;
-		const from = start + all.length - written.length;
-		if (!state.doc.resolve(from).parent.type.allowsMarkType(marks[mark]!)) return null;
-		// The last character typed is not in the document yet.
-		const tr = state.tr.delete(end - edge + 1, end).delete(from, from + edge);
-		return tr.addMark(from, from + words.length, marks[mark]!.create()).removeStoredMark(marks[mark]!);
-	});
+/** Enter ends a heading: what comes after it is text, and an empty line comes before it at its start. */
+const afterHeading: Command = (state, dispatch, view) => {
+	const { $cursor } = state.selection as TextSelection;
+	if (!$cursor || $cursor.parent.type !== nodes.heading) return false;
+	const above = !$cursor.parentOffset && $cursor.parent.content.size > 0;
+	const tr = state.tr.split($cursor.pos, 1, above ? undefined : [{ type: type("paragraph") }]);
+	if (above) tr.setNodeMarkup($cursor.before(), type("paragraph"), null);
+	dispatch?.(tr.scrollIntoView());
+	// Chrome types above a first heading its caret did not leave, so the caret is put there anew.
+	if (above && dispatch && view) {
+		const { node, offset } = view.domAtPos(view.state.selection.from);
+		const caret = view.dom.ownerDocument.getSelection();
+		caret?.removeAllRanges();
+		caret?.collapse(node, offset);
+	}
+	return true;
+};
+
+/** Enter on the second empty line at the end of code goes on below it. */
+const outOfCode: Command = (state, dispatch) => {
+	const { $cursor } = state.selection as TextSelection;
+	if ($cursor?.parent.type !== nodes.code_block || $cursor.parentOffset !== $cursor.parent.content.size || !$cursor.parent.textContent.endsWith("\n\n")) return false;
+	const tr = state.tr.delete($cursor.pos - 2, $cursor.pos);
+	const after = tr.selection.$from.after();
+	tr.insert(after, type("paragraph").create());
+	dispatch?.(tr.setSelection(TextSelection.create(tr.doc, after + 1)).scrollIntoView());
+	return true;
+};
+
+/** Down on the last line of a document that ends in something else than text goes on in a new line. */
+const belowLast: Command = (state, dispatch, view) => {
+	const { selection } = state;
+	const { $head } = selection;
+	const last = state.doc.lastChild!;
+	if (last.type === nodes.paragraph || $head.depth && $head.after(1) !== state.doc.content.size) return false;
+	if (selection instanceof NodeSelection ? selection.to !== state.doc.content.size : !selection.empty || !view?.endOfTextblock("down")) return false;
+	if (isInTable(state) && $head.index(1) !== last.childCount - 1) return false;
+	if (selection instanceof TextSelection && last.type !== nodes.table && $head.pos + $head.depth !== state.doc.content.size) return false;
+	const tr = state.tr.insert(state.doc.content.size, type("paragraph").create());
+	dispatch?.(tr.setSelection(Selection.atEnd(tr.doc)).scrollIntoView());
+	return true;
+};
+
+/** Ticks or unticks the task the caret is in. */
+const tickTask: Command = (state, dispatch) => {
+	const { $from } = state.selection;
+	const depth = depthOf($from, (node) => node.type === ITEM && node.attrs.checked !== null);
+	if (depth < 0) return false;
+	dispatch?.(state.tr.setNodeAttribute($from.before(depth), "checked", !$from.node(depth).attrs.checked));
+	return true;
+};
+
+/** Tab writes a tab in code, and never leaves a list for the controls after it. */
+const tabInside: Command = (state, dispatch) => {
+	if (state.selection.$from.parent.type !== nodes.code_block) return depthOf(state.selection.$from, isListNode) > 0;
+	dispatch?.(state.tr.insertText("\t").scrollIntoView());
+	return true;
+};
+
+/** Where the block the selection is in stands among the ones it could trade places with: an item in its list, or a block of the document. */
+function movable({ doc, selection }: EditorState): { from: number; to: number; parent: Node; index: number } {
+	const { $from } = selection;
+	if (selection instanceof NodeSelection && selection.node.isBlock) return { from: selection.from, to: selection.to, parent: $from.parent, index: $from.index() };
+	const item = depthOf($from, (node) => node.type === ITEM);
+	const depth = item > 0 ? item : Math.min(1, $from.depth);
+	const from = depth ? $from.before(depth) : selection.from;
+	const node = doc.nodeAt(from)!;
+	return { from, to: from + node.nodeSize, parent: depth ? $from.node(depth - 1) : doc, index: $from.index(Math.max(0, depth - 1)) };
+}
+
+/** Trades places with the block above or below. */
+export function moveCommand(by: -1 | 1): Command {
+	return (state, dispatch) => {
+		const { from, index, parent, to } = movable(state);
+		const other = parent.maybeChild(index + by);
+		if (!other) return false;
+		const { anchor, head } = state.selection;
+		const node = state.doc.nodeAt(from)!;
+		const start = by < 0 ? from - other.nodeSize : from;
+		const tr = state.tr.replaceWith(start, start + node.nodeSize + other.nodeSize, by < 0 ? [node, other] : [other, node]);
+		const moved = by * other.nodeSize;
+		const selection = state.selection instanceof NodeSelection ? NodeSelection.create(tr.doc, from + moved) : TextSelection.between(tr.doc.resolve(anchor + moved), tr.doc.resolve(head + moved));
+		if (to > from) dispatch?.(tr.setSelection(selection).scrollIntoView());
+		return true;
+	};
 }
 
 /** Keeps a document one Markdown can hold: a table's first row its head, each column in line, and lists that meet one list. */
@@ -237,44 +436,14 @@ const markdownShape = new Plugin({
 	},
 });
 
-const colours = new WeakMap<Node, { from: number; to: number; className: string }[]>();
-
-function coloursOf(code: Node): { from: number; to: number; className: string }[] {
-	const known = colours.get(code);
-	if (known) return known;
-	const found: { from: number; to: number; className: string }[] = [];
-	const language = canonicalLanguage((code.attrs.info as string).split(/\s/)[0]);
-	let at = 0;
-	const visit = (each: RootContent) => {
-		if (each.type === "text") at += each.value.length;
-		if (each.type !== "element") return;
-		const from = at;
-		each.children.forEach(visit);
-		const { className } = each.properties;
-		if (Array.isArray(className)) found.push({ from, to: at, className: className.join(" ") });
-	};
-	if (language) highlightSync(code.textContent, language)?.children.forEach(visit);
-	colours.set(code, found);
-	return found;
-}
-
-function codeColours(doc: Node): DecorationSet {
-	const found: Decoration[] = [];
-	doc.descendants((node, at) => {
-		if (node.type === nodes.code_block) for (const { className, from, to } of coloursOf(node)) found.push(Decoration.inline(at + 1 + from, at + 1 + to, { class: className }));
-		return !node.inlineContent;
-	});
-	return DecorationSet.create(doc, found);
-}
-
-const codeKey = new PluginKey<DecorationSet>("doc-code");
-const codeHighlight = new Plugin<DecorationSet>({
-	key: codeKey,
-	state: {
-		init: (_config, { doc }) => codeColours(doc),
-		apply: (tr: Transaction, shown) => (tr.docChanged ? codeColours(tr.doc) : shown),
-	},
-	props: { decorations: (state) => codeKey.getState(state) },
+const plainCode = (value: string) => ({ type: "root" as const, children: [{ type: "text" as const, value }] });
+const codeHighlight = createHighlightPlugin({
+	languageExtractor: (node) => canonicalLanguage((node.attrs.info as string).split(/\s/)[0]),
+	nodeTypes: ["code_block"],
+	parser: createParser({
+		highlight: (language, text) => highlightSync(text, language as GrammarName) ?? plainCode(text),
+		highlightAuto: (text) => plainCode(text),
+	}),
 });
 
 /** Chrome loses what is typed on an empty last line of code, so it is put in here. */
@@ -294,42 +463,10 @@ const codeTyping = new Plugin({
 });
 
 /** What typing and keys do in a document. */
-export function docPlugins(): Plugin[] {
+export function docPlugins(math: () => boolean): Plugin[] {
 	return [
-		inputRules({
-			rules: [
-				textblockTypeInputRule(/^(#{1,6})\s$/, type("heading"), (match) => ({ level: match[1]!.length })),
-				textblockTypeInputRule(/^```$/, type("code_block")),
-				wrappingInputRule(/^\s*>\s$/, type("blockquote")),
-				wrappingInputRule(/^\s*[-+*]\s$/, type("bullet_list")),
-				wrappingInputRule(/^(\d{1,4})\.\s$/, type("ordered_list"), (match) => ({ start: Number(match[1]) }), (match, node) => node.childCount + (node.attrs.start as number) === Number(match[1])),
-				new InputRule(/^\s*\[([ x]?)\]\s$/i, (state, match, from, to) => {
-					const $from = state.doc.resolve(from);
-					const checked = match[1]!.toLowerCase() === "x";
-					const item = $from.depth > 1 ? $from.node(-1) : null;
-					if (item?.type === ITEM) return $from.index(-1) || item.attrs.checked !== null ? null : state.tr.delete(from, to).setNodeAttribute($from.before(-1), "checked", checked);
-					const tr = state.tr.delete(from, to);
-					const line = tr.doc.resolve(from);
-					if (line.parent.type !== nodes.paragraph || isInTable(state)) return null;
-					const at = line.before();
-					tr.replaceWith(at, line.after(), type("bullet_list").create(null, ITEM.create({ checked }, line.parent)));
-					return tr.setSelection(TextSelection.create(tr.doc, at + 3));
-				}),
-				markRule(/(?:^|[^*])(\*\*([^\s*](?:[^*]*[^\s*])?)\*\*)$/, "strong"),
-				markRule(/(?:^|[^*\w])(\*([^\s*](?:[^*]*[^\s*])?)\*)$/, "em"),
-				markRule(/(?:^|[^_\w])(_([^\s_](?:[^_]*[^\s_])?)_)$/, "em"),
-				markRule(/(?:^|[^~])(~~([^\s~](?:[^~]*[^\s~])?)~~)$/, "strike"),
-				markRule(/(?:^|[^`])(`([^`]+)`)$/, "code"),
-				new InputRule(/!\[([^\]]*)\]\(([^()\s]+)\)$/, (state, match, from, to) => state.tr.replaceWith(from, to, type("image").create({ src: match[2], alt: match[1] }))),
-				new InputRule(/^---$/, (state, _match, from) => {
-					const $from = state.doc.resolve(from);
-					if ($from.depth !== 1 || $from.parent.type !== nodes.paragraph || $from.parent.content.size > 2) return null;
-					const at = $from.before();
-					const tr = state.tr.replaceWith(at, $from.after(), Fragment.from([type("horizontal_rule").create(), type("paragraph").create()]));
-					return tr.setSelection(TextSelection.create(tr.doc, at + 2));
-				}),
-			],
-		}),
+		markdownTyping(math),
+		addressLinks,
 		keymap({
 			"Mod-z": undo,
 			"Shift-Mod-z": redo,
@@ -338,12 +475,22 @@ export function docPlugins(): Plugin[] {
 			"Mod-i": markCommand("em"),
 			"Mod-e": markCommand("code"),
 			"Shift-Mod-x": markCommand("strike"),
-			Backspace: chainCommands(undoInputRule, plainFirst, joinItemAbove),
-			Enter: chainCommands(nextCellOrRow, nextItem),
-			"Mod-Enter": exitCode,
+			"Shift-Mod-7": listCommand("ordered_list"),
+			"Shift-Mod-8": listCommand("bullet_list"),
+			"Shift-Mod-9": listCommand("check_list"),
+			"Mod-Alt-0": styleCommand("text"),
+			"Mod-Alt-1": styleCommand("heading1"),
+			"Mod-Alt-2": styleCommand("heading2"),
+			"Mod-Alt-3": styleCommand("heading3"),
+			"Alt-ArrowUp": moveCommand(-1),
+			"Alt-ArrowDown": moveCommand(1),
+			ArrowDown: belowLast,
+			Backspace: chainCommands(undoTyped, plainFirst, outOfList),
+			Enter: chainCommands(enterTyped, nextCellOrRow, afterHeading, outOfCode, nextItem),
+			"Mod-Enter": chainCommands(tickTask, exitCode, createParagraphNear),
 			"Shift-Enter": lineBreak,
-			Tab: chainCommands(nextCellOrRow, sinkListItem(ITEM)),
-			"Shift-Tab": chainCommands(goToNextCell(-1), liftListItem(ITEM)),
+			Tab: chainCommands(nextCellOrRow, sinkListItem(ITEM), tabInside),
+			"Shift-Tab": chainCommands(goToNextCell(-1), liftListItem(ITEM), tabInside),
 		}),
 		keymap(baseKeymap),
 		markdownShape,

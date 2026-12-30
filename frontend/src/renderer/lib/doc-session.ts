@@ -20,7 +20,7 @@ const CLOSED_TRIES = 6;
 export type DocTrouble = "conflict" | "tooBig" | "formatting" | "part";
 
 export type DocSession = {
-	view: { composing: boolean; updateState: (state: EditorState) => void };
+	view: { composing: boolean; readonly state: EditorState; updateState: (state: EditorState) => void };
 	state: EditorState;
 	/** The file the open document was last the same as. */
 	base: DocFile;
@@ -89,7 +89,8 @@ const isTooBig = (source: string) => source.length > MAX_ARTIFACT_TEXT_BYTES || 
 /** Saves a document and brings in what others write to its file. */
 export function docEngine(host: DocHost) {
 	const dispatch = (session: DocSession, tr: Transaction) => {
-		session.state = session.state.apply(tr);
+		// The view's own state has the plugins that came with its menus since.
+		session.state = (session.closed ? session : session.view).state.apply(tr);
 		if (session.closed) return;
 		session.view.updateState(session.state);
 		host.onState(session.state);
@@ -192,7 +193,7 @@ export function docEngine(host: DocHost) {
 				if (!written) {
 					const saved = new Set(session.base.keys);
 					session.left = new Set(blocks.map(rawKey).filter((key) => !saved.has(key)));
-					if (!session.closed) session.view.updateState(session.state);
+					if (!session.closed) session.view.updateState(session.view.state);
 					return null;
 				}
 				if (!isTooBig(written.file.source)) return written.file.source;
@@ -212,7 +213,7 @@ export function docEngine(host: DocHost) {
 					session.left = written.left;
 					session.leftOf = written.left.size ? keyOf(session, stoodIn(session, blocks)) : null;
 					if (!session.closed) {
-						session.view.updateState(session.state);
+						session.view.updateState(session.view.state);
 						if (!already && written.left.size) host.onTrouble("part");
 						else if (!already && written.stands.size) host.onTrouble("formatting");
 					}

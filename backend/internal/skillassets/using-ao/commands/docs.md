@@ -10,10 +10,12 @@ have a Docs section have this preview; otherwise the file shows as before.
 Write the Markdown you would write by hand. There is no special name or format.
 
 - The user can edit headings, paragraphs, lists, checklists (`- [ ]`), quotes,
-  fenced code, tables, and bold, italic, struck-through, code and linked text.
-- Other parts show as usual but are changed only in the source: Mermaid
-  diagrams, formulas, footnotes, GitHub alerts (`> [!NOTE]`) and raw HTML, which
-  shows as text.
+  GitHub alerts (`> [!NOTE]`), fenced code, tables, and bold, italic,
+  struck-through, code and linked text.
+- Mermaid diagrams, formulas and images show drawn, and the user edits their
+  source in a box beside them.
+- Footnotes are changed only in the source, and so is raw HTML, which shows as
+  text.
 - Keep images beside the file and link them with relative paths:
   `![Queue depth over one week](queue-depth.png)`. Do not embed `data:` URLs.
 - Files over 256 KB cannot be edited by hand.

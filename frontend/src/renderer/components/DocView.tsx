@@ -1,49 +1,38 @@
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { undo, undoDepth } from "prosemirror-history";
-import { Slice, type Node } from "prosemirror-model";
-import { EditorState, Selection, type Command } from "prosemirror-state";
-import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, deleteColumn, deleteRow, deleteTable, isInTable } from "prosemirror-tables";
-import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
+import { createEditor, definePlugin, union, type Editor } from "@prosekit/core";
+import { defineGapCursor } from "@prosekit/extensions/gap-cursor";
+import { definePlaceholder } from "@prosekit/extensions/placeholder";
+import { defineVirtualSelection } from "@prosekit/extensions/virtual-selection";
+import type { Node, Slice } from "prosemirror-model";
+import { EditorState, NodeSelection, Selection, type Command } from "prosemirror-state";
+import { isInTable } from "prosemirror-tables";
+import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
 import "github-markdown-css/github-markdown.css";
 import "./markdown/markdown-file.css";
 import "./doc-editor.css";
-import { Bold, Italic, Link, List, ListChecks, ListOrdered, Table2, Undo2 } from "@/components/app-icons";
+import { Pencil } from "@/components/app-icons";
 import { useMarkdownFontsReady } from "../hooks/useMarkdownFontsReady";
 import { useArtifactPageEdits, type ArtifactPageEdits } from "../hooks/useArtifactPageEdits";
 import { aoBridge } from "../lib/bridge";
-import {
-	currentLink,
-	currentList,
-	currentStyle,
-	docPlugins,
-	hasMark,
-	insertBlock,
-	linkAddress,
-	linkCommand,
-	listCommand,
-	markCommand,
-	newTable,
-	styleCommand,
-	type DocList,
-	type DocStyle,
-} from "../lib/doc-commands";
+import { docPlugins } from "../lib/doc-commands";
 import { readDoc, type DocFile } from "../lib/doc-file";
 import { docNodeViews, type DocPart } from "../lib/doc-node-views";
-import { docSchema } from "../lib/doc-schema";
+import { pastedMarkdown, pastedText } from "../lib/doc-paste";
+import { docSchema, docSpecs } from "../lib/doc-schema";
 import { docEngine, docOf, isMarked, openDocSession, type DocSession } from "../lib/doc-session";
+import { askedSource } from "../lib/doc-typing";
 import { imageMarkdown } from "../lib/doc-write";
 import { isSystemBrowserLink, isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { useUiStore } from "../stores/ui-store";
 import { AppBrowserLinkContext } from "./AppLink";
-import { useArtifactBar } from "./artifact-comments/artifact-bar";
-import { EditorTool, EditorToolDivider } from "./editor/EditorTool";
+import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
+import { CalloutTitle, CodeTools, DocMenus, SourceEditor, type SourceEdit } from "./DocMenus";
+import { MathFormula } from "./chat/MathFormula";
+import { DocTools } from "./DocTools";
 import { MediaGalleryProvider } from "./MediaViewer";
 import { Button } from "./ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
-import { Input } from "./ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 
 /** What is typed stays clear of the bottom bar, which lies over the page. */
 const CLEAR_OF_BAR = { top: 16, right: 0, bottom: 80, left: 0 };
@@ -82,7 +71,11 @@ export function DocView({ children, draw, onWriting, path, rawUrl, revision, ses
 	return <DocEditor content={content} draw={draw} edits={edits} onUnsaved={setUnsaved} onWriting={onWriting} settle={settle} />;
 }
 
-const Drawn = memo(({ draw, markdown }: { draw: DrawMarkdown; markdown: string }) => <>{draw(markdown)}</>);
+/** A formula in a block of its own is drawn also when `$` in a line is only a dollar sign. */
+const Drawn = memo(({ draw, markdown }: { draw: DrawMarkdown; markdown: string }) => {
+	const formula = /^\$\$\r?\n([\s\S]*?)\r?\n\$\$\s*$/.exec(markdown)?.[1];
+	return formula === undefined ? <>{draw(markdown)}</> : <MathFormula display tex={formula} />;
+});
 
 /** The labels of the footnotes a document points at, in the order it does. */
 function footnotesIn(doc: Node): string[] {
@@ -104,7 +97,10 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 	const { t } = useTranslation();
 	const hostRef = useRef<HTMLDivElement>(null);
 	const sessionRef = useRef<DocSession | null>(null);
+	const [editor, setEditor] = useState<Editor | null>(null);
 	const [state, setState] = useState<EditorState | null>(null);
+	const [sourceEdit, setSourceEdit] = useState<SourceEdit | null>(null);
+	const asking = useArtifactCommentsStore((comments) => comments.pickingFor !== null);
 	const openInAppBrowser = useContext(AppBrowserLinkContext);
 	const toast = useCallback((title: string, body?: string) => useUiStore.getState().showGlobalToast(title, body, "error"), []);
 	// The editor outlives each render: what it calls is read when it is called.
@@ -144,7 +140,17 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 		latest.current.onUnsaved(false);
 		if (!host || !base) return;
 		const label = latest.current.t;
-		const initial = EditorState.create({ doc: docOf(base), plugins: docPlugins() });
+		const made = createEditor({
+			extension: union(docSpecs, defineGapCursor(), defineVirtualSelection(), definePlaceholder({
+				placeholder: ({ doc, selection: { $anchor: { parent } } }) => {
+					if (parent.type === docSchema.nodes.heading) return label("artifacts.docs.heading", { level: parent.attrs.level });
+					return label(doc.childCount === 1 ? "artifacts.docs.placeholder" : "artifacts.docs.linePlaceholder");
+				},
+				strategy: (now) => !isInTable(now) && !now.selection.$anchor.parent.type.spec.code,
+				// The library's plugins stand in reverse.
+			}), definePlugin(docPlugins(() => useUiStore.getState().renderMath).reverse())),
+		});
+		const initial = EditorState.create({ doc: docOf(base), plugins: made.state.plugins });
 		setDrawn({ draw: latest.current.draw, footnotes: base.footnotes, addresses: base.addresses });
 		// A link opens while the document is read; while it is written in, a click there puts the caret in its words.
 		let writing = false;
@@ -160,7 +166,15 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 			else if (isSystemBrowserLink(href)) void openLinkInSystemBrowser(href);
 			return true;
 		};
-		const view = new EditorView({ mount: host }, {
+		const editPart = (node: Node, at: number): boolean => {
+			const { kept, kept_inline: inline, image } = docSchema.nodes;
+			if (node.type !== kept && node.type !== image && !(node.type === inline && node.attrs.kind === "inlineMath")) return false;
+			setSourceEdit({ kind: "part", node, anchor: anchorAt(made.view, at) });
+			return true;
+		};
+		made.mount(host);
+		const { view } = made;
+		view.setProps({
 			attributes: ({ doc }) => {
 				const attributes: Record<string, string> = {
 					"aria-label": label("artifacts.docs.label"),
@@ -169,7 +183,7 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 					"data-artifact-find-include": "true",
 					role: "textbox",
 				};
-				if (doc.childCount === 1 && doc.child(0).type === docSchema.nodes.paragraph && !doc.child(0).content.size) attributes["data-empty-doc"] = "true";
+				if (doc.childCount === 1 && !doc.child(0).content.size) attributes["data-empty-doc"] = "true";
 				return attributes;
 			},
 			decorations: ({ doc }) => {
@@ -178,12 +192,16 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 				if (session) doc.forEach((block, at) => { if (isMarked(session, block)) marked.push(Decoration.node(at, at + block.nodeSize, { class: "doc-editor__unsaved", title: label("artifacts.docs.unsavedPart") })); });
 				return DecorationSet.create(doc, marked);
 			},
-			dispatchTransaction: (tr) => { if (sessionRef.current) engine.dispatch(sessionRef.current, tr); },
-			clipboardTextParser: (text, _context, plain) => {
-				const pasted = plain ? null : readDoc(text);
-				// Addresses and footnotes have no place in the document, so what has them comes in as it is.
-				return pasted?.nodes.length && !pasted.notes ? Slice.maxOpen(docOf(pasted).content) : null as unknown as Slice;
+			dispatchTransaction: (tr) => {
+				if (sessionRef.current) engine.dispatch(sessionRef.current, tr);
+				const asked = askedSource(tr);
+				if (asked) setSourceEdit({ kind: asked, node: null, anchor: anchorAt(view, view.state.selection.from) });
 			},
+			// With none, the library reads the text as plain lines.
+			clipboardTextParser: (text, around, plain) => pastedText(text, around, plain) as Slice,
+			handleDoubleClickOn: (_view, _pos, node, at) => editPart(node, at),
+			handleKeyDown: ({ state: { selection } }, event) => event.key === "Enter" && selection instanceof NodeSelection && editPart(selection.node, selection.from),
+			handlePaste: pastedMarkdown,
 			handleDOMEvents: {
 				auxclick: (_view, event) => openLink(event),
 				blur: () => {
@@ -203,14 +221,15 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 					left.delete(part);
 					return left;
 				}),
-			}, (image) => imageMarkdown(image, true), { kept: label("artifacts.docs.kept"), task: label("artifacts.docs.task") }),
+			}, (image) => imageMarkdown(image, true), label("artifacts.docs.task")),
 			scrollMargin: CLEAR_OF_BAR,
 			scrollThreshold: CLEAR_OF_BAR,
 			state: initial,
 		});
 		const session = openDocSession(base, initial, view);
 		sessionRef.current = session;
-		setState(initial);
+		setState(view.state);
+		setEditor(made);
 		// A click below the last block goes on writing there.
 		const scroller = host.closest<HTMLElement>("[data-artifact-scroll]");
 		const writeBelow = (event: MouseEvent) => {
@@ -223,8 +242,10 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 		return () => {
 			scroller?.removeEventListener("mousedown", writeBelow);
 			sessionRef.current = null;
+			setEditor(null);
+			setSourceEdit(null);
 			engine.close(session);
-			view.destroy();
+			made.unmount();
 		};
 	}, [engine]);
 
@@ -263,7 +284,7 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 	const run = useCallback((command: Command) => {
 		const session = sessionRef.current;
 		if (!session) return;
-		command(session.state, session.view.dispatch, session.view);
+		command(session.view.state, session.view.dispatch, session.view);
 		session.view.focus();
 	}, []);
 
@@ -273,7 +294,10 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 		const shown = labels.flatMap((label) => drawn.footnotes.filter((note) => note.label.toLowerCase() === label));
 		return shown.length ? `${shown.map(({ label }) => `[^${label}]`).join(" ")}\n\n${shown.map(({ markdown }) => markdown).join("\n\n")}${drawn.addresses}` : "";
 	}, [drawn, labels]);
-	const drawPart = ({ kind, markdown }: DocPart): ReactNode => {
+	const drawPart = (part: DocPart, host: HTMLElement): ReactNode => {
+		const { at, kind, markdown, node } = part;
+		if (kind === "code") return <CodeTools onRun={run} part={part} />;
+		if (kind === "callout") return <CalloutTitle onRun={run} part={part} />;
 		if (kind === "html") return markdown;
 		if (kind === "footnoteReference") {
 			const label = footnoteLabel(markdown);
@@ -294,13 +318,30 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 				</sup>
 			);
 		}
-		return <Drawn draw={drawn.draw} markdown={markdown.includes("[") && kind === "block" ? markdown + drawn.addresses : markdown} />;
+		const shown = <Drawn draw={drawn.draw} markdown={markdown.includes("[") && kind === "block" ? markdown + drawn.addresses : markdown} />;
+		if (kind !== "block") return shown;
+		return (
+			<>
+				{shown}
+				<Button
+					aria-label={t("artifacts.docs.edit")}
+					className="absolute right-1.5 bottom-1.5 z-1 bg-background opacity-0 transition-opacity group-hover/kept:opacity-100 focus-visible:opacity-100"
+					onClick={() => { if (at() !== undefined) setSourceEdit({ kind: "part", node, anchor: host }); }}
+					size="icon-sm"
+					title={t("artifacts.docs.edit")}
+					type="button"
+					variant="quiet"
+				>
+					<Pencil aria-hidden="true" className="size-icon-sm" />
+				</Button>
+			</>
+		);
 	};
 
 	return (
 		<MediaGalleryProvider>
-			<div className="pb-24">
-				<div data-placeholder={t("artifacts.docs.placeholder")} ref={hostRef} />
+			<div className="relative pb-24">
+				<div ref={hostRef} />
 				{notes ? (
 					<div
 						className="markdown-body ao-markdown doc-footnotes"
@@ -316,11 +357,26 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 						<Drawn draw={drawn.draw} markdown={notes} />
 					</div>
 				) : null}
-				{Array.from(parts, ([host, part]) => createPortal(drawPart(part), host, host.dataset.part))}
-				{state ? <DocTools onRun={run} state={state} /> : null}
+				{Array.from(parts, ([host, part]) => createPortal(drawPart(part, host), host, host.dataset.part))}
+				{editor && state ? (
+					<>
+						<DocMenus asking={asking} editor={editor} onEdit={(node, anchor) => setSourceEdit({ kind: "part", node, anchor: anchor ?? anchorAt(editor.view, editor.view.state.selection.from) })} onRun={run} state={state} />
+						<DocTools onRun={run} state={state} />
+						{sourceEdit ? <SourceEditor draw={(markdown) => <Drawn draw={drawn.draw} markdown={markdown} />} edit={sourceEdit} onClose={() => setSourceEdit(null)} onRun={run} /> : null}
+					</>
+				) : null}
 			</div>
 		</MediaGalleryProvider>
 	);
+}
+
+/** Where a place in the document shows, for what opens beside it. */
+function anchorAt(view: EditorView, at: number): SourceEdit["anchor"] {
+	const dom = view.nodeDOM(at);
+	if (dom instanceof HTMLElement) return dom;
+	const { bottom, left, top } = view.coordsAtPos(at);
+	const rect = new DOMRect(left, top, 0, bottom - top);
+	return { getBoundingClientRect: () => rect };
 }
 
 function writeOn(view: EditorView): void {
@@ -341,148 +397,4 @@ function scrollToPart(host: HTMLElement, fragment: string): void {
 		return (count ? `${slug}-${count}` : slug) === decodeURIComponent(fragment);
 	});
 	(heading ?? host.parentElement?.querySelector(`[id="${CSS.escape(fragment)}"]`))?.scrollIntoView({ behavior: "smooth", block: "start" });
-}
-
-const STYLES: readonly DocStyle[] = ["text", "heading1", "heading2", "heading3", "quote", "code"];
-const LISTS = [
-	{ value: "bullet_list", icon: List, label: "artifacts.docs.bulletList" },
-	{ value: "ordered_list", icon: ListOrdered, label: "artifacts.docs.numberedList" },
-	{ value: "check_list", icon: ListChecks, label: "artifacts.docs.checkList" },
-] as const;
-
-/** The document's tools, at the start of the viewer's bottom bar. */
-function DocTools({ onRun, state }: { onRun: (command: Command) => void; state: EditorState }) {
-	const { t } = useTranslation();
-	const bar = useArtifactBar();
-	if (!bar?.start) return null;
-	const icon = "size-icon-sm";
-	const style = currentStyle(state);
-	const styleName = (each: DocStyle) => {
-		if (each === "text") return t("artifacts.docs.text");
-		if (each === "quote") return t("artifacts.docs.quote");
-		if (each === "code") return t("artifacts.docs.code");
-		return t("artifacts.docs.heading", { level: each.slice(-1) });
-	};
-	const list = currentList(state);
-	const ListIcon = LISTS.find(({ value }) => value === list)?.icon ?? List;
-	const inTable = isInTable(state);
-	const backToText = (event: Event) => {
-		event.preventDefault();
-		onRun(() => true);
-	};
-	const tableChanges: readonly (readonly [string, Command])[] = [
-		[t("artifacts.docs.rowAbove"), addRowBefore],
-		[t("artifacts.docs.rowBelow"), addRowAfter],
-		[t("artifacts.docs.columnBefore"), addColumnBefore],
-		[t("artifacts.docs.columnAfter"), addColumnAfter],
-	];
-	const tableRemovals: readonly (readonly [string, Command])[] = [
-		[t("artifacts.docs.deleteRow"), deleteRow],
-		[t("artifacts.docs.deleteColumn"), deleteColumn],
-		[t("artifacts.docs.deleteTable"), deleteTable],
-	];
-	return createPortal(
-		<div
-			aria-label={t("artifacts.docs.tools")}
-			className="contents"
-			// The words stay selected while a tool is used on them.
-			onMouseDown={(event) => { if (!(event.target instanceof HTMLInputElement)) event.preventDefault(); }}
-			role="toolbar"
-		>
-			<EditorTool disabled={!undoDepth(state)} label={t("shortcut.undo")} onClick={() => onRun(undo)}><Undo2 aria-hidden="true" className={icon} /></EditorTool>
-			<EditorToolDivider />
-			<DropdownMenu>
-				<DropdownMenuTrigger asChild>
-					<EditorTool label={t("artifacts.docs.style")} menu text={styleName(style ?? "text")} />
-				</DropdownMenuTrigger>
-				<DropdownMenuContent align="start" onCloseAutoFocus={backToText} side="top">
-					<DropdownMenuRadioGroup onValueChange={(value) => onRun(styleCommand(value as DocStyle))} value={style ?? ""}>
-						{STYLES.map((each) => <DropdownMenuRadioItem key={each} value={each}>{styleName(each)}</DropdownMenuRadioItem>)}
-					</DropdownMenuRadioGroup>
-				</DropdownMenuContent>
-			</DropdownMenu>
-			<EditorTool label={t("artifacts.slides.tools.bold")} onClick={() => onRun(markCommand("strong"))} pressed={hasMark(state, docSchema.marks.strong!)}><Bold aria-hidden="true" className={icon} /></EditorTool>
-			<EditorTool label={t("artifacts.slides.tools.italic")} onClick={() => onRun(markCommand("em"))} pressed={hasMark(state, docSchema.marks.em!)}><Italic aria-hidden="true" className={icon} /></EditorTool>
-			<LinkTool onRun={onRun} state={state} />
-			<EditorToolDivider />
-			<DropdownMenu>
-				<DropdownMenuTrigger asChild>
-					<EditorTool label={t("artifacts.docs.lists")} menu><ListIcon aria-hidden="true" className={icon} /></EditorTool>
-				</DropdownMenuTrigger>
-				<DropdownMenuContent align="start" onCloseAutoFocus={backToText} side="top">
-					<DropdownMenuRadioGroup value={list ?? ""}>
-						{LISTS.map(({ icon: Icon, label, value }) => (
-							// Picking the list it is in takes the list off.
-							<DropdownMenuRadioItem key={value} onSelect={() => onRun(listCommand(value satisfies DocList))} value={value}>
-								<Icon aria-hidden="true" className={icon} />
-								{t(label)}
-							</DropdownMenuRadioItem>
-						))}
-					</DropdownMenuRadioGroup>
-				</DropdownMenuContent>
-			</DropdownMenu>
-			{inTable ? (
-				<DropdownMenu>
-					<DropdownMenuTrigger asChild>
-						<EditorTool label={t("artifacts.slides.tools.table")} menu><Table2 aria-hidden="true" className={icon} /></EditorTool>
-					</DropdownMenuTrigger>
-					<DropdownMenuContent align="start" onCloseAutoFocus={backToText} side="top">
-						{tableChanges.map(([label, command]) => <DropdownMenuItem key={label} onSelect={() => onRun(command)}>{label}</DropdownMenuItem>)}
-						<DropdownMenuSeparator />
-						{tableRemovals.map(([label, command]) => <DropdownMenuItem key={label} onSelect={() => onRun(command)}>{label}</DropdownMenuItem>)}
-					</DropdownMenuContent>
-				</DropdownMenu>
-			) : (
-				<EditorTool label={t("artifacts.slides.tools.table")} onClick={() => onRun(insertBlock(newTable()))}><Table2 aria-hidden="true" className={icon} /></EditorTool>
-			)}
-		</div>,
-		bar.start,
-	);
-}
-
-/** The link on the selected words: where it goes, to set or take off. */
-function LinkTool({ onRun, state }: { onRun: (command: Command) => void; state: EditorState }) {
-	const { t } = useTranslation();
-	const [open, setOpen] = useState(false);
-	const [typed, setTyped] = useState("");
-	const link = currentLink(state);
-	const address = linkAddress(typed);
-	const finish = (command: Command) => {
-		setOpen(false);
-		onRun(command);
-	};
-	const submit = (event: FormEvent) => {
-		event.preventDefault();
-		if (address) finish(linkCommand(address));
-	};
-	return (
-		<Popover
-			onOpenChange={(next) => {
-				if (next) setTyped(link?.href ?? "");
-				setOpen(next);
-			}}
-			open={open}
-		>
-			<PopoverTrigger asChild>
-				<EditorTool label={t("artifacts.docs.link")} pressed={Boolean(link)}><Link aria-hidden="true" className="size-icon-sm" /></EditorTool>
-			</PopoverTrigger>
-			<PopoverContent
-				align="start"
-				aria-label={t("artifacts.docs.link")}
-				className="w-80 p-2"
-				data-browser-native-overlay="true"
-				onCloseAutoFocus={(event) => {
-					event.preventDefault();
-					onRun(() => true);
-				}}
-				side="top"
-			>
-				<form className="flex items-center gap-2" onSubmit={submit}>
-					<Input aria-label={t("artifacts.docs.linkAddress")} onChange={(event) => setTyped(event.target.value)} placeholder={t("artifacts.docs.linkAddress")} value={typed} />
-					{link ? <Button onClick={() => finish(linkCommand(null))} size="sm" type="button" variant="secondary">{t("artifacts.docs.linkRemove")}</Button> : null}
-					<Button disabled={!address} size="sm" type="submit">{t("artifacts.docs.linkApply")}</Button>
-				</form>
-			</PopoverContent>
-		</Popover>
-	);
 }

@@ -3,7 +3,7 @@ import { Fragment, Mark, type Attrs, type Node } from "prosemirror-model";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import { docSchema, isListNode } from "./doc-schema";
+import { calloutOf, docSchema, isListNode } from "./doc-schema";
 import { stripMarkdownFrontmatter } from "./markdown-frontmatter";
 import { remarkMath } from "./remark-math";
 
@@ -40,7 +40,7 @@ class Unknown extends Error {}
 const ESCAPED = /[!"#$%&'()*+,\-./:;<=>?@[\]\\^_`{|}~]/;
 const ENTITY = /&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z][\da-z]*);/iy;
 const LINE_END = /[ \t]*(?:\r\n|\r|\n)/y;
-const ALERT = /^>[ \t]*\[!(?:note|tip|important|warning|caution)\]/i;
+const ALERT = /^>[ \t]*(\[!(?:note|tip|important|warning|caution)\])[ \t]*(\r\n|\r|\n|$)/i;
 /** Drawn as pictures, not as code. */
 const DRAWN_CODE = /^(?:mermaid|math)$/i;
 
@@ -53,6 +53,36 @@ function decoded(entity: string): string {
 	const holder = document.createElement("textarea");
 	holder.innerHTML = entity;
 	return holder.value;
+}
+
+/** The parser finds some addresses only afterwards and leaves out where they are. */
+function placeAll(line: readonly PhrasingContent[], source: string, from: number): void {
+	let at = from;
+	for (const node of line) {
+		if (!node.position) {
+			const text = "value" in node ? node.value : toText(node);
+			const start = Math.max(at, source.indexOf(text, at));
+			const place = (offset: number) => ({ line: 1, column: offset + 1, offset });
+			node.position = { start: place(start), end: place(start + text.length) };
+		}
+		if ("children" in node) placeAll(node.children, source, node.position.start.offset!);
+		at = node.position.end.offset!;
+	}
+}
+
+const toText = (node: Nodes): string => ("value" in node ? node.value : "children" in node ? node.children.map(toText).join("") : "");
+
+/** What a line of text means as Markdown, its first character at offset 2. None when it cannot be told. */
+export function readLine(text: string): readonly PhrasingContent[] {
+	try {
+		// After a word it is no list or heading, whatever it starts with.
+		const [line] = parser.parse(`x ${text}`).children;
+		if (line?.type !== "paragraph") return [];
+		placeAll(line.children, `x ${text}`, 0);
+		return line.children;
+	} catch {
+		return [];
+	}
 }
 
 /** A block's lines without what its list or quote puts before each, or null when some line has less. */
@@ -249,6 +279,20 @@ export function readDoc(source: string): DocFile | null {
 		};
 	};
 
+	/** What a callout has after its first line. */
+	const withoutAlert = ([first, ...rest]: readonly RootContent[], alert: string): RootContent[] => {
+		const [lead, ...others] = first?.type === "paragraph" ? first.children : [];
+		if (first?.type !== "paragraph" || lead?.type !== "text" || !lead.value.startsWith(alert)) throw new Unknown();
+		const value = lead.value.slice(alert.length).replace(/^(?:\r\n|\r|\n)/, "");
+		if (!value && !others.length) return rest;
+		const { end, start } = spanOf(lead);
+		const at = start + alert.length + matchAt(LINE_END, source, start + alert.length)!.length;
+		const from = at + matchAt(/[ \t>]*/y, source, at)!.length - head;
+		const place = { start: { ...lead.position!.start, offset: from }, end: { ...lead.position!.end, offset: end - head } };
+		const text = value ? [{ ...lead, value, position: place }] : [];
+		return [{ ...first, children: [...text, ...others], position: { start: place.start, end: first.position!.end } }, ...rest];
+	};
+
 	const make = (type: string, attrs: Attrs | null, content?: readonly Node[]) => nodes[type]!.createChecked(attrs, content);
 	const put = (node: Node, { end, start }: Span, prefix: string, more: Partial<Place> = {}): Node => {
 		places.set(node, { start, end, prefix, text: dedent(source.slice(start, end), prefix), ...more });
@@ -300,10 +344,12 @@ export function readDoc(source: string): DocFile | null {
 		if (from.type === "thematicBreak") return put(make("horizontal_rule", null), span, prefix);
 		if (from.type === "blockquote") {
 			const raw = rawOf(from);
-			if (ALERT.test(raw)) throw new Unknown();
+			const alert = ALERT.exec(raw);
+			// Only a quote by itself is drawn as a callout.
+			if (alert && prefix) throw new Unknown();
 			const inner = `${prefix}${raw[1] === " " ? "> " : ">"}`;
-			const content = from.children.map((child) => part(child, inner));
-			return put(make("blockquote", null, content.length ? content : [make("paragraph", null)]), span, prefix, { inner });
+			const content = (alert ? withoutAlert(from.children, alert[1]!) : from.children).map((child) => part(child, inner));
+			return put(make("blockquote", { alert: alert?.[1] ?? null }, content.length ? content : [make("paragraph", null)]), span, prefix, { inner });
 		}
 		if (from.type === "code") {
 			if (DRAWN_CODE.test(from.lang ?? "")) throw new Unknown();
@@ -483,7 +529,7 @@ export function rawKey(node: Node): string {
 	if (known !== undefined) return known;
 	const { attrs, type } = node;
 	const said = type === nodes.heading ? attrs.level : type === nodes.code_block ? attrs.info : type === nodes.ordered_list ? attrs.start
-		: type === nodes.list_item ? attrs.checked : type === nodes.kept ? attrs.markdown : attrs.align ?? null;
+		: type === nodes.list_item ? attrs.checked : type === nodes.kept ? attrs.markdown : type === nodes.blockquote ? calloutOf(node) : attrs.align ?? null;
 	const inside = node.inlineContent && !type.spec.code ? inlineKeys(node) : node.isTextblock ? [node.textContent] : childrenOf(node).map(rawKey);
 	const key = JSON.stringify([type.name, said, inside]);
 	keys.set(node, key);

@@ -28,7 +28,8 @@
 	white-space: pre-wrap;
 }
 
-.doc-editor[data-empty-doc]::before {
+/* Only on the line being written in, but on an empty document always. */
+.doc-editor:is(.ProseMirror-focused, [data-empty-doc]) .prosekit-placeholder::before {
 	float: left;
 	height: 0;
 	color: var(--color-text-muted);
@@ -39,7 +40,8 @@
 .doc-editor__check {
 	display: flex;
 	align-items: baseline;
-	gap: var(--space-1);
+	gap: var(--space-2);
+	margin-left: -1.4em;
 }
 
 .doc-editor .doc-editor__check + .doc-editor__check {
@@ -76,6 +78,7 @@
 
 .doc-editor :is(td, th) {
 	position: relative;
+	min-width: 7em;
 }
 
 .doc-editor :is(td, th) > p {
@@ -99,6 +102,44 @@
 	white-space: normal;
 }
 
+.doc-editor__code {
+	position: relative;
+}
+
+.doc-source-preview.markdown-body {
+	padding: var(--space-2);
+}
+
+.doc-source-preview > :last-child {
+	margin-bottom: 0;
+}
+
+/* Where typing would go in between two blocks that hold no text. */
+.doc-editor .ProseMirror-gapcursor {
+	position: absolute;
+	display: none;
+	pointer-events: none;
+}
+
+.doc-editor.ProseMirror-focused .ProseMirror-gapcursor {
+	display: block;
+}
+
+.doc-editor .ProseMirror-gapcursor::after {
+	position: absolute;
+	top: -2px;
+	display: block;
+	width: var(--space-5);
+	border-top: 1px solid var(--color-text-primary);
+	content: "";
+}
+
+/* What is typed for the menu of blocks. */
+.doc-editor .prosekit-autocomplete-match {
+	border-radius: var(--radius-xs);
+	background-color: var(--bgColor-neutral-muted);
+}
+
 /* A part of a line is drawn as a line of its own, which is not one here. */
 .doc-editor__inline p {
 	display: contents;
@@ -109,6 +150,8 @@
 	outline-offset: 2px;
 }
 
+.doc-editor .ProseMirror-selectednode::selection,
+.doc-editor .ProseMirror-selectednode *::selection,
 .doc-editor .ProseMirror-hideselection *::selection {
 	background: transparent;
 }
@@ -128,4 +171,9 @@
 	outline: 1px dashed var(--color-warning);
 	outline-offset: var(--space-1);
 	border-radius: var(--radius-xs);
+}
+
+/* The selected words, while a menu for them has the focus. */
+.doc-editor .prosekit-virtual-selection {
+	background-color: color-mix(in oklch, var(--color-text-markdown-link) 28%, transparent);
 }

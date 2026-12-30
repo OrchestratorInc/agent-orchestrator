@@ -1,10 +1,12 @@
 import type { Node } from "prosemirror-model";
 import { history, undo } from "prosemirror-history";
-import { EditorState, type Transaction } from "prosemirror-state";
+import { EditorState, type Plugin, type Transaction } from "prosemirror-state";
+import type { EditorView } from "prosemirror-view";
 import { describe, expect, it } from "vitest";
 import { childrenOf, placeOf, readDoc, type DocFile } from "./doc-file";
 import { mergeDoc } from "./doc-merge";
 import { docSchema } from "./doc-schema";
+import { addressLinks, enterTyped, markdownTyping } from "./doc-typing";
 import { writeDoc, writeWhatFits } from "./doc-write";
 
 const page = `---
@@ -156,6 +158,22 @@ describe("writeDoc", () => {
 		expect(swap(8, null)).toContain('[notes]: https://example.com/a_b "Notes"');
 	});
 
+	it("keeps blocks on neighbouring lines apart when one goes in, goes out or becomes text", () => {
+		const file = readDoc("# Plan\nFirst\n## Next\nSecond\n")!;
+		const line = docSchema.node("paragraph", null, docSchema.text("New"));
+		const [plan, first, next, second] = file.nodes as [Node, Node, Node, Node];
+		const written = (nodes: Node[]) => writeDoc(file, nodes, file, new Map())?.source;
+		expect(written([plan, line, first, next, second])).toBe("# Plan\n\nNew\n\nFirst\n## Next\nSecond\n");
+		expect(written([plan, first, second])).toBe("# Plan\nFirst\n\nSecond\n");
+		expect(written([plan, first, docSchema.node("paragraph", null, next.content), second])).toBe("# Plan\nFirst\n\nNext\n\nSecond\n");
+	});
+
+	it("writes a callout's kind and words, and leaves the others as they are", () => {
+		const file = readDoc("> [!note]\n> One\n\n>[!TIP]\n>Two\n")!;
+		const [one, two] = file.nodes as [Node, Node];
+		expect(writeDoc(file, [one.type.create({ alert: "[!WARNING]" }, one.content), two], file, new Map())?.source).toBe("> [!WARNING]\n> One\n\n>[!TIP]\n>Two\n");
+	});
+
 	it("brings the file back to the character when a saved change is undone", () => {
 		const { file, state } = open(page);
 		const typed = state.apply(replaceText(state.tr, "one for jobs_old", "x"));
@@ -193,5 +211,40 @@ describe("mergeDoc", () => {
 		let undone = next;
 		undo(next, (tr) => { undone = next.apply(tr); });
 		expect(write(theirs, undone.doc)).toBe(page.replace("draft", "final"));
+	});
+});
+
+describe("typed Markdown", () => {
+	const handles = (plugin: Plugin, view: unknown, from: number, to: number, key: string, insert: () => Transaction): boolean =>
+		Boolean(plugin.props.handleTextInput?.call(plugin, view as EditorView, from, to, key, insert));
+	/** What the file has after `keys` are typed into an empty document. */
+	const typed = (keys: string): string => {
+		const plugins = [markdownTyping(() => true), addressLinks, history()];
+		let state = EditorState.create({ doc: docSchema.node("doc", null, [docSchema.node("paragraph")]), plugins });
+		const view = { composing: false, isDestroyed: false, get state() { return state; }, dispatch: (tr: Transaction) => { state = state.apply(tr); } };
+		for (const key of keys) {
+			const { from, to } = state.selection;
+			if (key === "\n") enterTyped(state, view.dispatch);
+			else if (!handles(plugins[0]!, view, from, to, key, () => state.tr.insertText(key, from, to))) view.dispatch(state.tr.insertText(key, from, to));
+		}
+		const blank = readDoc("")!;
+		return writeDoc(blank, childrenOf(state.doc), blank, new Map())!.source.trimEnd();
+	};
+
+	it.each([
+		["## Title", "## Title"],
+		["1) one", "1) one"],
+		["[x] done", "- [x] done"],
+		["```js\na **b**", "```js\na **b**\n```"],
+		["a ***both*** b", "a ***both*** b"],
+		["a **bo *it* ld** b", "a **bo *it* ld** b"],
+		["a `**x**` b", "a `**x**` b"],
+		["see [text](https://a.example/x_(y) \"T\") now", "see [text](https://a.example/x_(y) \"T\") now"],
+		["see https://a.example/x_y_z ok", "see https://a.example/x_y_z ok"],
+		["2*3*4 and my_var_name", "2\\*3\\*4 and my_var_name"],
+		["costs $5 and $6", "costs $5 and $6"],
+		["\\*not\\* it", "\\*not\\* it"],
+	])("reads %j as the file's parser does", (keys, markdown) => {
+		expect(typed(keys)).toBe(markdown);
 	});
 });

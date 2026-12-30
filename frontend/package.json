@@ -110,6 +110,9 @@
 		"@pierre/highlights": "0.5.1",
 		"@pierre/trees": "1.0.0",
 		"@pierre/words": "0.3.0",
+		"@prosekit/core": "^0.13.8",
+		"@prosekit/extensions": "^0.18.14",
+		"@prosekit/react": "^0.9.9",
 		"@radix-ui/react-accordion": "^1.2.13",
 		"@radix-ui/react-dialog": "^1.1.16",
 		"@radix-ui/react-focus-scope": "^1.1.9",
@@ -152,8 +155,9 @@
 		"pdfjs-dist": "^6.4.299",
 		"posthog-js": "^1.413.0",
 		"prosemirror-commands": "^1.7.3",
+		"prosemirror-enter-rules": "^0.1.6",
+		"prosemirror-highlight": "^0.18.2",
 		"prosemirror-history": "^1.5.3",
-		"prosemirror-inputrules": "^1.7.0",
 		"prosemirror-keymap": "^1.2.3",
 		"prosemirror-model": "^1.26.0",
 		"prosemirror-schema-list": "^1.6.1",
@@ -190,6 +194,9 @@
 		"exceljs": {
 			"unzipper": "0.12.5",
 			"uuid": "11.1.1"
+		},
+		"prosemirror-highlight": {
+			"@pierre/highlights": "$@pierre/highlights"
 		}
 	}
 }
