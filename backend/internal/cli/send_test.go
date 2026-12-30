@@ -849,14 +849,22 @@ func TestSendDropsATypedHeaderOnlyWhenItNamesTheSender(t *testing.T) {
 			clearCallerEnv(t)
 			t.Setenv("AO_SESSION_ID", tc.session)
 			cfg := setConfigEnv(t)
-			srv, capture := sendServer(t, http.StatusOK, `{"ok":true}`)
+			var body []byte
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/send") || strings.HasSuffix(r.URL.Path, "/steer-or-send") {
+					body, _ = io.ReadAll(r.Body)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"ok":true}`)
+			}))
+			t.Cleanup(srv.Close)
 			writeRunFileFor(t, cfg, srv)
 			args := append([]string{"send", "--session", "demo-1", "--message", tc.message}, tc.flags...)
 			if _, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...); err != nil {
 				t.Fatalf("err=%v stderr=%s", err, stderr)
 			}
 			var req struct{ Message, Text string }
-			if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+			if err := json.Unmarshal(body, &req); err != nil {
 				t.Fatal(err)
 			}
 			if got := req.Message + req.Text; got != tc.want {
