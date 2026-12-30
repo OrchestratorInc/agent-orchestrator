@@ -100,9 +100,15 @@ async function takenReplies(): Promise<TakenReply[]> {
 	}
 }
 
-async function remember(reply: TakenReply): Promise<void> {
-	const others = (await takenReplies()).filter(({ key }) => key !== reply.key);
-	await AsyncStorage.setItem(REPLIED_KEY, JSON.stringify([...others, reply].slice(-REPLIES_REMEMBERED))).catch(() => {});
+let remembering = Promise.resolve();
+
+/** One at a time, so two replies at once keep both records. */
+function remember(reply: TakenReply): Promise<void> {
+	remembering = remembering.then(async () => {
+		const others = (await takenReplies()).filter(({ key }) => key !== reply.key);
+		await AsyncStorage.setItem(REPLIED_KEY, JSON.stringify([...others, reply].slice(-REPLIES_REMEMBERED))).catch(() => {});
+	});
+	return remembering;
 }
 
 async function reply(response: Notifications.NotificationResponse, key: string): Promise<void> {
