@@ -196,6 +196,10 @@ func (m *Manager) QueuedNudgeStale(ctx context.Context, id domain.SessionID, cli
 	if !ok {
 		return false, "", nil
 	}
+	return m.nudgeKeyStale(ctx, id, key, clientMessageID)
+}
+
+func (m *Manager) nudgeKeyStale(ctx context.Context, id domain.SessionID, key, clientMessageID string) (bool, string, error) {
 	target, ok := parseNudgeKey(key)
 	if !ok {
 		return false, "", nil
