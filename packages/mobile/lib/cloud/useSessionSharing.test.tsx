@@ -529,3 +529,72 @@ it("withholds the local URL on return until the new visit checks access and live
 	expect(sharing.linkBusy).toBe(false);
 	expect(sharing.url).toBeUndefined();
 });
+
+it.each(["before", "after"])("keeps a grant when the refocus snapshot resolves %s creation", async (order) => {
+	const client = sharingClient();
+	await mount(client);
+	const grant = entry({ grantId: "new", subject: { kind: "team", teamId: "t" } });
+	let create!: (value: { entries: CloudShareEntry[] }) => void;
+	client.createShareGrants.mockImplementationOnce(() => new Promise((resolve) => { create = resolve; }));
+	let saved!: Promise<void>;
+	act(() => { saved = sharing.share([{ kind: "team", teamId: "t", name: "Team", memberCount: 1 }], "viewer", "read-only"); });
+	act(() => renderer!.update(<Probe client={client} active={false} />));
+	let snapshot!: (value: CloudShareAccess) => void;
+	client.getShareAccess.mockImplementationOnce(() => new Promise((resolve) => { snapshot = resolve; }));
+	await act(async () => renderer!.update(<Probe client={client} />));
+	if (order === "before") await act(async () => snapshot({ entries: [] }));
+	client.state.access = { entries: [grant] };
+	await act(async () => { create({ entries: [grant] }); await saved; });
+	if (order === "after") await act(async () => snapshot({ entries: [] }));
+	expect(sharing.entries).toEqual([grant]);
+	expect(client.createShareGrants).toHaveBeenCalledTimes(1);
+	expect(client.getShareAccess).toHaveBeenCalledTimes(3);
+	expect(client.listShareLinks).toHaveBeenCalledTimes(2);
+});
+
+it.each(["before", "after"])("keeps a newly made URL when a refocus keychain read finishes %s creation", async (order) => {
+	const client = sharingClient();
+	await mount(client);
+	const made = link({ id: "made" });
+	let create!: (value: { link: CloudShareLink }) => void;
+	client.createShareLink.mockImplementationOnce(() => new Promise((resolve) => { create = resolve; }));
+	let saved!: Promise<string>;
+	act(() => { saved = sharing.turnOn("24"); });
+	act(() => renderer!.update(<Probe client={client} active={false} />));
+	let recall!: (value: null) => void;
+	vi.mocked(secureStore.getItemAsync).mockImplementationOnce(() => new Promise((resolve) => { recall = resolve; }));
+	client.listShareLinks.mockResolvedValue({ links: [made] });
+	await act(async () => renderer!.update(<Probe client={client} />));
+	if (order === "before") await act(async () => recall(null));
+	await act(async () => { create({ link: { ...made, code: CODE } }); await saved; });
+	if (order === "after") await act(async () => recall(null));
+	expect(sharing.url).toBe(await saved);
+	expect(sharing.copyMode).toBe("ready");
+	expect(client.createShareLink).toHaveBeenCalledTimes(1);
+	expect(client.listShareLinks).toHaveBeenCalledTimes(3);
+});
+
+it("refreshes joined grants and links after a revoke completes on the next visit", async () => {
+	const joined = entry({ grantId: "joined", subject: { kind: "team", teamId: "t" } });
+	const client = sharingClient({ links: [link({ joinedCount: 1 })], access: { entries: [joined] } });
+	await mount(client);
+	let revoke!: () => void;
+	client.revokeShareLink.mockImplementationOnce(() => new Promise((resolve) => { revoke = () => resolve({ removedGrants: 1 }); }));
+	let pending!: Promise<number | undefined>;
+	await act(async () => { pending = sharing.turnOff(true); });
+	act(() => renderer!.update(<Probe client={client} active={false} />));
+	let access!: (value: CloudShareAccess) => void;
+	let list!: (value: { links: CloudShareLink[] }) => void;
+	client.getShareAccess.mockImplementationOnce(() => new Promise((resolve) => { access = resolve; }));
+	client.listShareLinks.mockImplementationOnce(() => new Promise((resolve) => { list = resolve; }));
+	await act(async () => renderer!.update(<Probe client={client} />));
+	client.state.access = { entries: [] };
+	client.listShareLinks.mockResolvedValue({ links: [] });
+	await act(async () => { revoke(); await pending; });
+	await act(async () => { access({ entries: [joined] }); list({ links: [link()] }); });
+	expect(sharing.entries).toEqual([]);
+	expect(sharing.links).toEqual([]);
+	expect(client.revokeShareLink).toHaveBeenCalledTimes(1);
+	expect(client.getShareAccess).toHaveBeenCalledTimes(3);
+	expect(client.listShareLinks).toHaveBeenCalledTimes(4);
+});

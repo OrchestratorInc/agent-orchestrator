@@ -125,10 +125,12 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	const scope = JSON.stringify([accountId, orgId, projectId, sessionId]);
 	const denied = useRef(false);
 	const version = accountVersion;
-	const owner = useMemo(() => ({
-		active, client, scope, userId, version,
-		visit: createRef<AbortController>(),
-	}), [active, client, scope, userId, version]);
+	// A write can outlive a visit. Only the same owner can refresh after it completes.
+	const identity = useMemo(() => ({
+		client, scope, userId, version,
+		refresh: createRef<(what: "access" | "links" | "both") => void>(),
+	}), [client, scope, userId, version]);
+	const owner = useMemo(() => ({ ...identity, active, visit: createRef<AbortController>() }), [active, identity]);
 	const { visit } = owner;
 	useLayoutEffect(() => {
 		if (!owner.active) return;
@@ -196,6 +198,16 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		}
 	}, [isCurrent, lostAccess, orgId, owner.client, projectId, visit]);
 
+	useLayoutEffect(() => {
+		if (!owner.active) return;
+		const { refresh } = owner;
+		refresh.current = (what) => {
+			if (what !== "links") void readAccess();
+			if (what !== "access") void readLinks();
+		};
+		return () => { refresh.current = null; };
+	}, [owner, readAccess, readLinks]);
+
 	useEffect(() => {
 		if (!active) return;
 		void readAccess();
@@ -204,17 +216,26 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 
 	const now = Date.now();
 	const links = useMemo(() => scopeLinks(allLinks.data ?? [], "session", sessionId, now), [allLinks.data, now, sessionId]);
+	// A refocus can list a newly made link before its creation response arrives.
+	const pendingRecall = useRef<Map<string, string | null> | null>(null);
 	const linkIds = links.map((link) => link.id).sort().join(",");
 	useEffect(() => {
 		if (!linkIds) {
 			setUrls((known) => Object.keys(known).length ? {} : known);
 			return;
 		}
-		let current = true;
+		const changes = new Map<string, string | null>();
+		pendingRecall.current = changes;
 		void recallShareLinkUrls(baseUrl, owner.userId, linkIds.split(","), owner.scope).then((found) => {
-			if (current) setUrls(found);
+			if (pendingRecall.current !== changes) return;
+			pendingRecall.current = null;
+			for (const [id, value] of changes) {
+				if (value === null) delete found[id];
+				else found[id] = value;
+			}
+			setUrls(found);
 		});
-		return () => { current = false; };
+		return () => { pendingRecall.current = null; };
 	}, [baseUrl, linkIds, owner.scope, owner.userId]);
 
 	// Only successful reads confirm that a saved URL can be shared on this visit.
@@ -248,9 +269,9 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 			throw error;
 		} finally {
 			setSharing(false);
-			void readAccess();
+			owner.refresh.current?.("access");
 		}
-	}, [client, lostAccess, orgId, projectId, readAccess, sessionId]);
+	}, [client, lostAccess, orgId, owner.refresh, projectId, sessionId]);
 
 	/**
 	 * Changes what a person or team can do. Each change sets the whole role and
@@ -292,13 +313,13 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 			if (state.latest === change && !lostAccess(error)) {
 				state.latestRefused = true;
 				if (state.confirmed) show(state.confirmed);
-				void readAccess();
+				owner.refresh.current?.("access");
 			}
 			throw error;
 		} finally {
 			state.pending -= 1;
 		}
-	}, [client, lostAccess, orgId, projectId, readAccess]);
+	}, [client, lostAccess, orgId, owner.refresh, projectId]);
 
 	/** Stops a person's or team's access; the row comes back where it was if Cloud refuses. */
 	const stop = useCallback(async (entry: CloudShareEntry) => {
@@ -330,6 +351,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		const made = createdShareLinkUrl(baseUrl, orgId, link);
 		if (!made) throw linkError(MISSING_URL);
 		await rememberShareLinkUrl(baseUrl, userId, link.id, made, scope);
+		pendingRecall.current?.set(link.id, made);
 		setUrls((known) => ({ ...known, [link.id]: made }));
 		// Listed at once, without its secrets, so a list read that fails afterwards doesn't offer to make it again.
 		const { token: _token, url: _url, code: _code, shortUrl: _shortUrl, ...listed } = link;
@@ -353,7 +375,10 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		if (ended.length > 0) {
 			// Gone at once, so a list read that fails afterwards never offers to share a link that no longer works.
 			const gone = new Set(ended.map((link) => link.id));
-			for (const id of gone) removedSinceRead.current.links.add(id);
+			for (const id of gone) {
+				removedSinceRead.current.links.add(id);
+				pendingRecall.current?.set(id, null);
+			}
 			setAllLinks((current) => (current.data ? { ...current, data: current.data.filter((link) => !gone.has(link.id)) } : current));
 			setUrls((known) => Object.fromEntries(Object.entries(known).filter(([id]) => !gone.has(id))));
 			await forgetShareLinkUrls(baseUrl, userId, [...gone], scope);
@@ -403,8 +428,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 			throw error;
 		} finally {
 			setLinkBusy(false);
-			void readLinks();
-			if (accessToo) void readAccess();
+			owner.refresh.current?.(accessToo ? "both" : "links");
 		}
 	};
 
