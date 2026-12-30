@@ -653,7 +653,9 @@ login` signed in to, in the organization the desktop app opens, or with the
 API key in `AO_API_KEY` (see [Orchestrator Cloud API keys](#orchestrator-cloud-api-keys)). It covers
 `ao session ls|get|history|wait|interrupt|answer|kill` (and `get --transcript`), `ao send` (not
 `--steer`), `ao subagent start|ls|wait` (`start` needs `--session`), `ao task
-start|status|wait`, `ao project ls|get`, and `ao artifact
+start|status|wait`, `ao spawn` for a worker (`--project` required; no `--base`,
+`--account`, `--issue`, `--claim-pr`, `--attach` or `--standalone`), `ao project
+ls|get`, `ao folder` (an agent session can only `list`), and `ao artifact
 ls|get|share|unshare|shares`; any other command says it is not available on Orchestrator Cloud yet.
 `share`, `unshare` and `shares` need `ao login` (an API key is refused) and
 Orchestrator running on this machine, which keeps the record of each link.
@@ -701,7 +703,7 @@ the report. Re-running skips rows that already exist.
 | `ao account ls`                     | `GET /api/v1/agents/accounts`                  |
 | `ao account default <account-id>`   | `POST /api/v1/agents/accounts/{id}/default`    |
 | `ao account show [<session-id>]`    | `GET /api/v1/agents/accounts/sessions/{id}`    |
-| `ao account switch <session-id> <account-id>` | `PUT /api/v1/agents/accounts/sessions/{id}`; `--wait` polls `GET /api/v1/sessions/{id}/interface-transition` |
+| `ao account switch <session-id> <account-id>` | `PUT /api/v1/agents/accounts/sessions/{id}`; `--wait` polls `GET /api/v1/sessions/{id}/interface-transition`; `--resume` sends `resumeUsageLimit`, so queued messages wait for the stopped request on the new account, waits too, then calls `POST /api/v1/sessions/{id}/conversation/usage-limit/resume` with the `resumeTurnId` and `resumeHarness` the move returned and the account. A later switch refuses it (`CHAT_RESUME_MOVED`), and a move with no request to resume is refused before it starts (`CHAT_USAGE_LIMIT_NOT_HELD`). If the caller gives up, the daemon tries to resume that request on that account and agent from 15 seconds after the move completes. It stops trying after about a minute, and the queue then stays behind the request, so check the chat. A restart does not lose this: the daemon resumes the request once the agent runs again, unless the session was ended or its agent stopped on purpose |
 | `ao automation create/list/get/update/delete/run/runs` | `POST/GET/PATCH/DELETE /api/v1/automations`, `POST /api/v1/automations/{id}/run` |
 | `ao project repo ls/add/rm <project>` | `GET/POST /api/v1/projects/{id}/repos`, `DELETE /api/v1/projects/{id}/repos/{name}`; adding to a project whose folder is the user's repo first moves it onto a root Orchestrator owns |
 | `ao connector add/list/remove/enable/disable` | `POST/GET/PATCH/DELETE /api/v1/connectors` |
@@ -728,7 +730,7 @@ the report. Re-running skips rows that already exist.
 | `ao session top`                    | `GET /api/v1/sessions` and `GET /api/v1/usage/sessions/memory`; memory per live session. |
 | `ao session claim-pr [<id>] <pr-ref>` | `POST /api/v1/sessions/{id}/pr/claim`        |
 | `ao session fork <id> [--check]` | `POST /api/v1/sessions/{id}/fork`             |
-| `ao session switch <id> [agent]` / `--from <agent> [agent]` `[--model <m>] [--effort <e>] [--permission <p>] [--force] [-m <text>]` | `--from` lists via `GET /api/v1/sessions?active=true`; each switch is `POST /api/v1/sessions/{id}/provider-switch`, then `POST /api/v1/sessions/{id}/send` for `-m` |
+| `ao session switch <id> [agent]` / `--from <agent> [agent]` `[--model <m>] [--effort <e>] [--permission <p>] [--force] [--resume] [-m <text>]` | `--from` lists via `GET /api/v1/sessions?active=true`; each switch is `POST /api/v1/sessions/{id}/provider-switch`, then `POST /api/v1/sessions/{id}/send` for `-m`. `--resume` sends `resumeUsageLimit` with the switch; the message always follows in a call of its own. On another agent the daemon switches, then sends the stopped request's one retry ahead of the queue; `X-AO-Provider-Switched: 1` on a failure means only the resume failed, and it is known unsent only with `CHAT_RESUME_QUEUED` or `CHAT_RETRY_BUSY`. On the same agent the daemon applies the settings and resumes in one step (`resumed`), or changes nothing; with no setting named it calls `POST .../conversation/usage-limit/resume`. In Orchestrator V2 an agent may switch only itself and its own workers (`NOT_YOUR_WORKER`) |
 | `ao session answer <id> [<answer>...]` | `GET /api/v1/sessions/{id}/conversation`, then `POST .../conversation/approvals/{requestId}/resolve` or `.../inputs/{requestId}/resolve` |
 | `ao subagent start "<brief>"`       | `POST /api/v1/sessions` with `kind: subagent` and the calling session, or `--session`, as parent; `--wait` then polls `GET /api/v1/sessions/{id}/subagent-result` |
 | `ao subagent ls [<session-id>]`     | `GET /api/v1/sessions?kind=subagent` |
@@ -737,7 +739,7 @@ the report. Re-running skips rows that already exist.
 | `ao folder create <name> [session...]` | `POST /api/v1/projects/{id}/session-folders`; a folder that already has the name is used |
 | `ao folder add <folder> <session...>`, `ao folder remove <session...>` | `POST /api/v1/projects/{id}/session-folders/assign`; all the sessions move, or none |
 | `ao folder rename <folder> <new-name>` | `PATCH /api/v1/projects/{id}/session-folders/{folderId}` |
-| `ao folder delete <folder>` | `DELETE /api/v1/projects/{id}/session-folders/{folderId}`; deleting keeps the sessions. An agent changes only its own project's folders (403, exit 1) |
+| `ao folder delete <folder>` | `DELETE /api/v1/projects/{id}/session-folders/{folderId}`; deleting keeps the sessions. An agent changes only its own project's folders (403, exit 1). `ao folder` takes `--host` only with `cloud` |
 | `ao orchestrator ls`                | `GET /api/v1/orchestrators`                    |
 | `ao orchestrator get/set-config/pause/unpause <id>`, `ao orchestrator routine ...` | Orchestrator V2 names for `ao project get/set-config` and `ao routine`: same `GET /api/v1/projects/{id}` and `PUT /api/v1/projects/{id}/config`. `pause`/`unpause` set `paused`. `ao routine pause/resume <id>` (and `ao orchestrator routine pause/resume`) use `POST /api/v1/projects/{id}/routines/{routineId}/pause`. `--orchestrator` is an alias of `--project` on `ao spawn` and `ao session` commands. |
 | `ao send`                           | `POST /api/v1/sessions/{id}/send`; `--wait` then polls `GET /api/v1/sessions/{id}`. `--json` prints one object; with `--wait` it also holds the wait outcome and the agent's reply from `GET /api/v1/sessions/{id}/history?limit=1`. |

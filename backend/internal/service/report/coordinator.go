@@ -1123,7 +1123,7 @@ func (b PreparedBatch) Render() string {
 	var out strings.Builder
 	var own, users []domain.ReportRecord
 	for _, report := range coalesceReports(b.Reports) {
-		if report.FilterReason == domain.ReportReasonUserStarted {
+		if report.UserKnows() {
 			users = append(users, report)
 		} else {
 			own = append(own, report)
@@ -1199,7 +1199,7 @@ func (c *Coordinator) sessionArtifactDir(session domain.SessionRecord) string {
 func (b PreparedBatch) RenderByWorker() string {
 	var own, users []domain.ReportRecord
 	for _, report := range coalesceReports(b.Reports) {
-		if report.FilterReason == domain.ReportReasonUserStarted {
+		if report.UserKnows() {
 			users = append(users, report)
 		} else {
 			own = append(own, report)

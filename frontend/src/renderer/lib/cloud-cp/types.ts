@@ -323,11 +323,13 @@ export interface CloudCpAsideReplyNotificationMetadata {
 /** A person or team named in a message or steer, as the composer sends it. */
 export type CloudCpMentionToken =
 	| { kind: "person"; userId: string }
-	| { kind: "team"; teamId: string };
+	| { kind: "team"; teamId: string }
+	| { kind: "orchestrator"; projectId: string };
 
 /** A mention as a message's or steer's event records it, with the name it had then. */
 export interface CloudCpEventMention {
-	kind: "person" | "team";
+	/** An orchestrator's id is its project's. */
+	kind: "person" | "team" | "orchestrator";
 	id: string;
 	name: string;
 }
@@ -350,6 +352,14 @@ export interface CloudCpMentionTeam {
 export interface CloudCpMentionCandidates {
 	people: CloudCpMentionPerson[];
 	teams: CloudCpMentionTeam[];
+	/** Other Orchestrator V2 orchestrators of the organization the caller can write to (feature mentions.orchestrators). */
+	orchestrators?: CloudCpMentionOrchestrator[];
+}
+
+export interface CloudCpMentionOrchestrator {
+	projectId: string;
+	name: string;
+	look: string;
 }
 
 export interface CloudCpMentionCandidatesQuery {
@@ -628,8 +638,8 @@ export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput
 export type CloudCpSessionCompute = SessionCompute;
 /** Whose failure a session's startup error was. */
 export type CloudCpSessionFailureOwner = SessionFailureOwner;
-import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, ProjectFollowUpList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, BrowserSignins, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput, RepositoryRequest, SessionCommandRun, SessionCommandRunList, RunSessionCommandInput } from "../../../../../packages/cloud-client/src/types";
-export type { ProjectRoutineList as CloudCpProjectRoutineList, ProjectFollowUpList as CloudCpProjectFollowUpList };
+import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, ProjectFollowUpList, NeedsYouList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, BrowserSignins, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput, RepositoryRequest, SessionCommandRun, SessionCommandRunList, RunSessionCommandInput } from "../../../../../packages/cloud-client/src/types";
+export type { ProjectRoutineList as CloudCpProjectRoutineList, ProjectFollowUpList as CloudCpProjectFollowUpList, NeedsYouList as CloudCpNeedsYouList };
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
 /** A project's environment variables; `value` only for an owner or admin (`editable`). */
@@ -952,6 +962,8 @@ export interface CloudCpCreateSessionRequest {
 	 * control plane rejects the whole create.
 	 */
 	branch?: string;
+	/** Sidebar folder to file a worker in: its id, or a name (made when new). Sent only when the session list carries folders. */
+	folder?: string;
 	/**
 	 * A conversation uploaded to transcript-imports/{id}, which the session
 	 * resumes instead of starting from prompt. Only sent when
@@ -1603,6 +1615,14 @@ export interface CloudCpInterfaceTransition {
 	completedAt?: string;
 }
 
+export interface CloudCpSavedTerminal {
+	movedAt?: string;
+	kept: boolean;
+	cols?: number;
+	rows?: number;
+	data?: string;
+}
+
 export interface CloudCpInterfaceTransitionStatusResponse {
 	supported: boolean;
 	targetMode: CloudCpInterfaceMode;
@@ -1650,8 +1670,22 @@ export interface CloudCpUpdateSessionPreferencesRequest {
 	terminateOnPrMerge?: boolean;
 }
 
+/** A folder grouping a project's worker sessions in the sidebar, the same for everyone in the project. */
+export interface CloudCpSessionFolder {
+	id: string;
+	projectId: string;
+	name: string;
+	sessionIds: string[];
+	createdBy: "user" | "agent";
+	createdBySessionId?: string;
+	createdByUserId?: string;
+	createdAt: string;
+}
+
 export interface CloudCpSessionListResponse {
 	items: CloudCpSession[];
+	/** Absent after the first page, and from a control plane without folders. */
+	folders?: CloudCpSessionFolder[];
 	page: CloudCpPageInfo;
 }
 
@@ -2455,7 +2489,7 @@ export interface CloudCpTerminalTicketResponse {
 // ---------------------------------------------------------------------------
 
 /** Coding-agent providers the control plane accepts (`validAgentProvider`). */
-export type CloudCpAgentProvider = "claude-code" | "codex" | "cursor" | "opencode" | "agy";
+export type CloudCpAgentProvider = "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok";
 
 /**
  * Credential types by provider (`validAgentCredentialType`):

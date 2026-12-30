@@ -69,11 +69,11 @@ describe("ArtifactMenuPanel", () => {
 		recordArtifactOpened(artifactKey(deck));
 		renderMenu();
 		const items = (await screen.findAllByRole("menuitem")).map((item) => item.textContent ?? "");
-		const names = items.filter((text) => /\.(html|csv|pdf)/.test(text));
+		const names = items.filter((text) => /Board deck|Pricing analysis|Churn q3/.test(text));
 		// Just opened leads; then by newest change.
-		expect(names[0]).toContain("board-deck.pdf");
-		expect(names[1]).toContain("pricing-analysis.html");
-		expect(names[2]).toContain("churn-q3.csv");
+		expect(names[0]).toContain("Board deck");
+		expect(names[1]).toContain("Pricing analysis");
+		expect(names[2]).toContain("Churn q3");
 		expect(screen.getByText("Recent")).toBeInTheDocument();
 	});
 
@@ -81,7 +81,7 @@ describe("ArtifactMenuPanel", () => {
 		const { onAdd } = renderMenu();
 		const search = await screen.findByRole("searchbox", { name: "Search artifacts" });
 		fireEvent.change(search, { target: { value: "roadmap" } });
-		const match = await screen.findByRole("menuitem", { name: /q4-roadmap\.html/ });
+		const match = await screen.findByRole("menuitem", { name: /Q4 roadmap/ });
 		await userEvent.click(match);
 		expect(onAdd).toHaveBeenCalledWith([roadmap], expect.any(Function));
 	});
@@ -97,7 +97,7 @@ describe("ArtifactMenuPanel", () => {
 	it("keeps the rows already in while other sources still load", async () => {
 		mocks.pending = true;
 		renderMenu();
-		expect(await screen.findByRole("menuitem", { name: /churn-q3\.csv/ })).toBeInTheDocument();
+		expect(await screen.findByRole("menuitem", { name: /Churn q3/ })).toBeInTheDocument();
 		expect(screen.getByRole("menuitem", { name: "Loading…" })).toHaveAttribute("data-disabled");
 		fireEvent.change(screen.getByRole("searchbox", { name: "Search artifacts" }), { target: { value: "zzz-nothing" } });
 		// No match yet, but more may come: still loading, not "no matches".
@@ -147,8 +147,8 @@ describe("ArtifactBrowseDialog", () => {
 		const list = await screen.findByRole("listbox");
 		expect(within(list).getByText("Today")).toBeInTheDocument();
 		expect(within(list).getByText("Earlier")).toBeInTheDocument();
-		await userEvent.click(within(list).getByText("pricing-analysis.html"));
-		await userEvent.click(within(list).getByText("q4-roadmap.html"));
+		await userEvent.click(within(list).getByText("Pricing analysis"));
+		await userEvent.click(within(list).getByText("Q4 roadmap"));
 		await userEvent.click(screen.getByRole("button", { name: "Add 2" }));
 		expect(onAdd).toHaveBeenCalledWith([pricing, roadmap], expect.any(Function));
 		expect(onOpenChange).toHaveBeenCalledWith(false);
@@ -161,7 +161,7 @@ describe("ArtifactBrowseDialog", () => {
 		expect(within(list).getAllByRole("option")).toHaveLength(1);
 		await userEvent.click(screen.getByRole("radio", { name: "All" }));
 		fireEvent.change(screen.getByRole("searchbox"), { target: { value: "deck" } });
-		expect(within(list).getAllByRole("option").map((option) => option.textContent)).toEqual([expect.stringContaining("board-deck.pdf")]);
+		expect(within(list).getAllByRole("option").map((option) => option.textContent)).toEqual([expect.stringContaining("Board deck")]);
 		expect(within(list).queryByText("Today")).not.toBeInTheDocument();
 	});
 
@@ -169,8 +169,8 @@ describe("ArtifactBrowseDialog", () => {
 		const onAdd = vi.fn();
 		render(<ArtifactBrowseDialog open onOpenChange={vi.fn()} sessionId="s1" room={8} onAdd={onAdd} />);
 		const list = await screen.findByRole("listbox");
-		await userEvent.click(within(list).getByText("pricing-analysis.html"));
-		await userEvent.dblClick(within(list).getByText("churn-q3.csv"));
+		await userEvent.click(within(list).getByText("Pricing analysis"));
+		await userEvent.dblClick(within(list).getByText("Churn q3"));
 		expect(onAdd).toHaveBeenCalledTimes(1);
 		expect(onAdd.mock.calls[0]?.[0]).toEqual([pricing, churn]);
 	});
@@ -179,7 +179,7 @@ describe("ArtifactBrowseDialog", () => {
 		mocks.pending = true;
 		render(<ArtifactBrowseDialog open onOpenChange={vi.fn()} sessionId="s1" room={8} onAdd={vi.fn()} />);
 		const list = await screen.findByRole("listbox");
-		expect(within(list).getByText("pricing-analysis.html")).toBeInTheDocument();
+		expect(within(list).getByText("Pricing analysis")).toBeInTheDocument();
 		expect(within(list).getByRole("status")).toHaveTextContent("Loading…");
 		mocks.pending = false;
 	});
@@ -188,8 +188,8 @@ describe("ArtifactBrowseDialog", () => {
 		const onAdd = vi.fn();
 		render(<ArtifactBrowseDialog open onOpenChange={vi.fn()} sessionId="s1" room={1} onAdd={onAdd} />);
 		const list = await screen.findByRole("listbox");
-		await userEvent.click(within(list).getByText("pricing-analysis.html"));
-		await userEvent.dblClick(within(list).getByText("churn-q3.csv"));
+		await userEvent.click(within(list).getByText("Pricing analysis"));
+		await userEvent.dblClick(within(list).getByText("Churn q3"));
 		expect(onAdd).not.toHaveBeenCalled();
 		expect(screen.getByRole("alert")).toHaveTextContent("1");
 		expect(screen.getByRole("button", { name: "Add 2" })).toBeDisabled();
@@ -210,14 +210,14 @@ describe("ArtifactBrowseDialog", () => {
 	it("offers This project from the session's project even when the session has no artifacts", async () => {
 		render(<ArtifactBrowseDialog open onOpenChange={vi.fn()} sessionId="no-artifacts" projectId="p2" room={8} onAdd={vi.fn()} />);
 		await userEvent.click(await screen.findByRole("radio", { name: "This project" }));
-		expect(within(screen.getByRole("listbox")).getAllByRole("option").map((option) => option.textContent)).toEqual([expect.stringContaining("board-deck.pdf")]);
+		expect(within(screen.getByRole("listbox")).getAllByRole("option").map((option) => option.textContent)).toEqual([expect.stringContaining("Board deck")]);
 	});
 
 	it("refuses more artifacts than the message has room for", async () => {
 		render(<ArtifactBrowseDialog open onOpenChange={vi.fn()} sessionId="s1" room={1} onAdd={vi.fn()} />);
 		const list = await screen.findByRole("listbox");
-		await userEvent.click(within(list).getByText("pricing-analysis.html"));
-		await userEvent.click(within(list).getByText("churn-q3.csv"));
+		await userEvent.click(within(list).getByText("Pricing analysis"));
+		await userEvent.click(within(list).getByText("Churn q3"));
 		expect(screen.getByRole("button", { name: "Add 2" })).toBeDisabled();
 		expect(screen.getByRole("alert")).toHaveTextContent("1");
 	});

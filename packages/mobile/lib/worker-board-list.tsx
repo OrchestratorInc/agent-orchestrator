@@ -1,11 +1,13 @@
-import { useFocusEffect, useRouter } from "expo-router";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type RefObject } from "react";
-import { Alert, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps, type ListViewToken } from "react-native";
+import { totalMemory } from "expo-device";
+import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentProps, type ReactElement, type RefObject } from "react";
+import { Alert, FlatList, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps, type ListViewToken } from "react-native";
+import { useWorkerScrollbar } from "./worker-scrollbar";
 import { BoardRowScope, createVisibleRows, VisibleRowsContext } from "./boardRowVisibility";
 import { KeyboardControllerNative, KeyboardEvents, useKeyboardState, useWindowDimensions as useKeyboardWindowDimensions, type KeyboardEventData } from "react-native-keyboard-controller";
 import { LayoutAnimationConfig } from "react-native-reanimated";
 import { SafeAreaListener } from "react-native-safe-area-context";
-import { groupSessions, isArchived, type BoardSection } from "./agentsView";
+import { boardOrderAt, groupSessions, isArchived, type BoardSection } from "./agentsView";
 import type { DashboardSession } from "./api";
 import { AppSymbol } from "./AppSymbol";
 import { foldedSections, setSectionFolded, useFoldedSections } from "./boardSectionsStore";
@@ -14,11 +16,13 @@ import { ArchivedWorkerRow } from "./archived-worker-row";
 import { useArchivedSessions, type ArchiveSource } from "./archive/useArchivedSessions";
 import { haptics } from "./haptics";
 import { hostedProjectKey, hostedRowKey, hostedSessionKey, sessionHostId, sessionMachineIdentity } from "./hostedRows";
+import { relativeTime } from "./notificationView";
 import { usePressFeedback } from "./pressFeedback";
 import { refreshControlColors } from "./refreshControlColors";
 import { Spinner } from "./Spinner";
 import { useApp } from "./store";
 import type { MachineFreshness } from "./machineFreshness";
+import { useForeground } from "./useForeground";
 import { useMachineFreshness } from "./useMachineFreshness";
 import type { Theme } from "./theme";
 import { statusVisual } from "./theme";
@@ -57,6 +61,7 @@ type ListSection =
  */
 const ALWAYS_OPEN = new Set<ListSection["zone"]>(["search", "needs_you", "recent"]);
 const boardRowKey = (item: BoardRow) => item.key;
+const BOARD_HEADER = "header:board";
 
 /**
  * One flat list, not a SectionList, and that is load-bearing.
@@ -80,15 +85,33 @@ const sessionRow = (session: DashboardSession): BoardRow =>
 		? { kind: "archived", key: hostedSessionKey(session), session }
 		: { kind: "session", key: hostedSessionKey(session), session };
 
-/**
- * A screenful of rows either side of the viewport, rather than FlatList's ten.
- *
- * The default (21 viewports in total) kept roughly 200 rows mounted, which on a
- * board with a long archive meant building and laying out every one of them the
- * moment Archive opened. Seven still leaves three screens of runway each way for
- * a fling, and the rows are cheap enough to fill it as the list moves.
- */
+function keepsRowOrder(previous: BoardRow[], next: BoardRow[]) {
+	if (previous === next || previous.every((row, index) => row.key === next[index]?.key)) return true;
+	const positions = new Map(previous.map((row, index) => [row.key, index]));
+	let last = -1;
+	for (const row of next) {
+		const position = positions.get(row.key);
+		if (position === undefined) continue;
+		if (position < last) return false;
+		last = position;
+	}
+	return true;
+}
+
+function AndroidBoardCell({ children, onFocusCapture, onLayout, style }: ComponentProps<typeof View>) {
+	return <View collapsable={false} onFocusCapture={onFocusCapture} onLayout={onLayout} style={style}>{children}</View>;
+}
+
 export const BOARD_LIST_WINDOW = { initialNumToRender: 12, maxToRenderPerBatch: 8, windowSize: 7 } as const;
+const ANDROID_BOARD_LIST_WINDOW = { ...BOARD_LIST_WINDOW, CellRendererComponent: AndroidBoardCell, maxToRenderPerBatch: 4, updateCellsBatchingPeriod: 10 } as const;
+const FLING_SPEED_DP_PER_MS = 4;
+const MIN_FLING_STEP_DP = 16;
+const ramGiB = (totalMemory ?? 0) / 1024 ** 3;
+const FLING_WINDOW = ramGiB > 12 ? 45 : ramGiB > 6 ? 25 : 13;
+const WARM_WINDOW = 15;
+const WARM_INITIAL_ROWS = 22;
+const ANDROID_SCROLL_BATCH = { maxToRenderPerBatch: 1, updateCellsBatchingPeriod: 128 } as const;
+const ANDROID_FLING_BATCH = ramGiB > 12 ? { maxToRenderPerBatch: 2, updateCellsBatchingPeriod: 1 } : { maxToRenderPerBatch: 6 };
 
 /** A row any part of which shows counts as on screen, so its lattice is never seen still. */
 // How far a worker row runs on below its rename field (its subtitle line and
@@ -119,6 +142,7 @@ function WorkerBoard({
 	sessions,
 	query = "",
 	listRef,
+	keepWarmOnBlur = false,
 	contentBottomInset,
 	contentInsetAdjustmentBehavior,
 	overlayTopInset = 0,
@@ -146,6 +170,7 @@ function WorkerBoard({
 	/** Non-empty switches the board to "Search results", with archived matches under Archive. */
 	query?: string;
 	listRef?: RefObject<FlatList<BoardRow> | null>;
+	keepWarmOnBlur?: boolean;
 	contentBottomInset: number;
 	/** "automatic" under a translucent header, which the board tab's large title is. */
 	contentInsetAdjustmentBehavior?: ScrollViewProps["contentInsetAdjustmentBehavior"];
@@ -293,9 +318,25 @@ function WorkerBoard({
 	// A search's matches once its Archive is open; folded, it has none to count
 	// (the archive's total is not a match count).
 	const archiveHeaderCount = !searching ? archiveCount : searchArchiveOpen ? searchedArchive.length : undefined;
+	const [flingWindow, setFlingWindow] = useState<number | null>(null);
+	const [scrolling, setScrolling] = useState(false);
 	const [shownIdentity, setShownIdentity] = useState(identityKey);
 	const boardMoved = shownIdentity !== identityKey;
+	const recent = fresh.sections.find((section) => section.zone === "recent")?.data;
+	const [readingOrder, setReadingOrder] = useState<Set<string> | null>(null);
+	if (readingOrder) {
+		const tail = recent?.at(-1);
+		if (boardMoved || searching || !recent || !tail) {
+			setReadingOrder(null);
+		} else if (!readingOrder.has(hostedSessionKey(tail))) {
+			const lastKnown = recent.findLastIndex((session) => readingOrder.has(hostedSessionKey(session)));
+			const appended = recent.slice(lastKnown + 1).map(hostedSessionKey);
+			setReadingOrder(new Set(lastKnown < 0 ? appended : [...readingOrder, ...appended]));
+		}
+	}
 	if (boardMoved) {
+		setFlingWindow(null);
+		setScrolling(false);
 		setShownIdentity(identityKey);
 		setArchiveOpen(initialArchiveOpen);
 		setRenamingWorkerId(undefined);
@@ -309,26 +350,62 @@ function WorkerBoard({
 	// seen (see boardRowVisibility). Both stable, as FlatList requires.
 	const [visibleRows] = useState(createVisibleRows);
 	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ListViewToken[] }) => {
-		visibleRows.set(new Set(viewableItems.map((token) => token.key)));
+		const keys = new Set(viewableItems.map((token) => token.key));
+		if (!viewableItems.length || viewableItems[0].index === 0) keys.add(BOARD_HEADER);
+		visibleRows.set(keys);
 	}).current;
 	// Tabs keep the board mounted while another screen shows, so its lattices
 	// also rest while the board is out of focus, and resume on its return.
-	useFocusEffect(useCallback(() => {
-		visibleRows.focus(true);
-		return () => visibleRows.focus(false);
-	}, [visibleRows]));
+	const focused = useIsFocused();
+	const foreground = useForeground();
+	const active = focused && foreground;
+	useLayoutEffect(() => {
+		visibleRows.focus(active);
+	}, [active, visibleRows]);
+	const canExpand = Platform.OS === "android" && active;
+	const warmBoard = ramGiB > 12 && !searching && (recent?.length ?? 0) > 48;
+	const keepWarm = keepWarmOnBlur && warmBoard;
+	const paceScroll = canExpand && keepWarm && flingWindow !== FLING_WINDOW;
+	useEffect(() => {
+		if (Platform.OS !== "android") return;
+		if (!active) {
+			setScrolling(false);
+			if (!keepWarm) setFlingWindow(null);
+			return;
+		}
+		if (!warmBoard || flingWindow !== null) return;
+		const timer = setTimeout(() => setFlingWindow((current) => current ?? WARM_WINDOW), 750);
+		return () => clearTimeout(timer);
+	}, [active, flingWindow, identityKey, keepWarm, warmBoard]);
 	// Where the list's top rests: iOS insets a list under a clear header by the
 	// bars' share of its safe area (`contentInsetAdjustmentBehavior`), so the top
 	// is at minus that, and offset 0 leaves the first rows under the bar. Measured
 	// with the empty board's height below; zero where nothing covers the list.
 	const restingTop = useRef(0);
-	// The list's scroll, kept off React state so scrolling never re-renders the
-	// board. Null until the list first scrolls, which is its resting top.
 	const scrollY = useRef<number | null>(null);
+	const dragging = useRef(false);
+	const trackPosition = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+		const offset = event.nativeEvent.contentOffset.y;
+		scrollY.current = offset;
+		if (Platform.OS !== "android" || searching) return;
+		if (offset <= 0) {
+			if (readingOrder) setReadingOrder(null);
+		} else if (!readingOrder && recent?.length) {
+			setReadingOrder(new Set(recent.map(hostedSessionKey)));
+		}
+	}, [readingOrder, recent, searching]);
 	const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-		scrollY.current = event.nativeEvent.contentOffset.y;
+		if (canExpand) {
+			const delta = event.nativeEvent.contentOffset.y - (scrollY.current ?? 0);
+			if (delta && !scrolling && keepWarmOnBlur && (paceScroll || visibleRows.visible(BOARD_HEADER))) setScrolling(true);
+			const velocity = event.nativeEvent.velocity?.y ?? 0;
+			if (flingWindow !== FLING_WINDOW && Math.abs(velocity) > FLING_SPEED_DP_PER_MS && delta * Math.sign(velocity) > MIN_FLING_STEP_DP) {
+				setFlingWindow(FLING_WINDOW);
+			}
+		}
+		trackPosition(event);
 		onScroll?.(event);
-	}, [onScroll]);
+	}, [canExpand, flingWindow, keepWarmOnBlur, onScroll, paceScroll, scrolling, trackPosition, visibleRows]);
 	// A row renamed low on the board would sit under the keyboard: neither the
 	// list nor the page moves for it. While a rename has the keyboard up, the
 	// list ends in the keyboard's height of space, so even the last row can rise,
@@ -357,12 +434,20 @@ function WorkerBoard({
 			shown.remove();
 		};
 	}, [renameRoom, windowHeight, list]);
-	const { pinned, sections } = fresh;
+	const { pinned } = fresh;
+	const sections = useMemo(() => {
+		if (!readingOrder || !recent) return fresh.sections;
+		const current = new Map(recent.map((session) => [hostedSessionKey(session), session]));
+		const retained = Array.from(readingOrder, (key) => current.get(key)).filter((session) => session !== undefined);
+		if (retained.length === recent.length && retained.every((session, index) => session === recent[index])) return fresh.sections;
+		return fresh.sections.map((section) => section.zone === "recent" ? { ...section, data: retained } : section);
+	}, [fresh.sections, readingOrder, recent]);
 	// A new board opens at its top with no rail left open on a row it kept.
 	const shownBoard = useRef(identityKey);
 	useLayoutEffect(() => {
 		if (shownBoard.current === identityKey) return;
 		shownBoard.current = identityKey;
+		scrollY.current = null;
 		activeSwipeRef.current?.close();
 		activeSwipeRef.current = undefined;
 		const top = restingTop.current;
@@ -603,12 +688,12 @@ function WorkerBoard({
 			offline={machineOffline(item.session)} restoreError={restoreErrors[item.key]} onRestore={restoreArchived} onOpen={openArchived} showMachine={showMachine} />;
 		// A worker a V2 orchestrator started names it, with its face.
 		const owner = ownerOf(item.session);
-		return <BoardRowScope rowKey={item.key}><BoundWorkerRow session={item.session} hostId={currentHostId} nowBucket={nowBucket}
+		return <BoundWorkerRow session={item.session} hostId={currentHostId} updated={relativeTime(boardOrderAt(item.session))}
 			projectName={owner ? `by ${owner.name}` : showProject ? projectNameFor(item.session) : item.session.harness || "Agent"}
 			ownerLook={owner?.look}
 			isRenaming={renamingWorkerId === item.key}
 			onSwipeOpen={openExclusiveSwipe} onSwipeClose={closeExclusiveSwipe} actions={actions} showMachine={showMachine}
-			freshness={freshness.get(sessionHostId(item.session) ?? currentHostId ?? "")} /></BoardRowScope>;
+			freshness={freshness.get(sessionHostId(item.session) ?? currentHostId ?? "")} />;
 	}, [archiveHeaderCount, archiveShown, pagedArchive.loading, pagedArchive.error, pagedArchive.hasMore, pagedArchive.retry, pagedArchive.loadMore, toggleArchive, toggleSection, currentHostId, nowBucket, showProject, showMachine, projectNameFor,
 		renamingWorkerId, openExclusiveSwipe, closeExclusiveSwipe, actions, restoringKey, restoreInFlight, restoreErrors, restoreArchived, openArchived, machineOffline, freshness, ownerOf]);
 
@@ -624,7 +709,47 @@ function WorkerBoard({
 		// insets the list by: the top is where "Show latest" scrolls back to.
 		restingTop.current = insets.top;
 	}, []);
+	const androidWindow = flingWindow === null && !keepWarm
+		? ANDROID_BOARD_LIST_WINDOW
+		: {
+			...ANDROID_BOARD_LIST_WINDOW,
+			initialNumToRender: keepWarm ? WARM_INITIAL_ROWS : BOARD_LIST_WINDOW.initialNumToRender,
+			...(paceScroll && scrolling ? ANDROID_SCROLL_BATCH : ANDROID_FLING_BATCH),
+			windowSize: flingWindow ?? BOARD_LIST_WINDOW.windowSize,
+		};
 	const insetsForBars = Platform.OS === "ios" && contentInsetAdjustmentBehavior === "automatic";
+	const { indicator, props: scrollbarProps, show: showScrollbar, hide: hideScrollbar } = useWorkerScrollbar(list, listData.length, fontScale, overlayTopInset, contentBottomInset);
+	useLayoutEffect(() => {
+		dragging.current = false;
+	}, [active, identityKey]);
+	const handleDragStart = useCallback(() => {
+		dragging.current = true;
+		showScrollbar?.();
+	}, [showScrollbar]);
+	useEffect(() => {
+		if (!scrolling) return;
+		// Android can cancel a fling without sending momentum end.
+		let previous = scrollY.current;
+		const timer = setInterval(() => {
+			if (!dragging.current && scrollY.current === previous) {
+				setScrolling(false);
+				hideScrollbar?.();
+			}
+			previous = scrollY.current;
+		}, 200);
+		return () => clearInterval(timer);
+	}, [scrolling, hideScrollbar]);
+	const handleScrollEnd = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+		dragging.current = false;
+		trackPosition(event);
+		hideScrollbar?.();
+		onScrollEnd?.(event);
+	}, [onScrollEnd, trackPosition, hideScrollbar]);
+	const handleMomentumEnd = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+		if (dragging.current) return;
+		setScrolling(false);
+		handleScrollEnd(event);
+	}, [handleScrollEnd]);
 	// Android's spinner alone. UIKit already sets iOS's under the large-title
 	// bar; an offset there moved it a whole header lower, onto the rows, and
 	// jumped it as the bar's height changed during the pull.
@@ -645,11 +770,25 @@ function WorkerBoard({
 	// chips, the orchestrator strip), which blanked and redrew them.
 	const header = ListHeaderComponent || archiveOnly ? (
 		<View style={archiveOnly ? styles.archiveOnly : undefined}>
-			{ListHeaderComponent}
+			{Platform.OS === "android" && ListHeaderComponent
+				? <BoardRowScope rowKey={BOARD_HEADER} paused={scrolling}>{ListHeaderComponent}</BoardRowScope>
+				: ListHeaderComponent}
 			{archiveOnly ? ListEmptyComponent : null}
 			{archiveOnly ? <ArchiveHeader count={archiveHeaderCount} open={archiveShown} onToggle={toggleArchive} /> : null}
 		</View>
 	) : ListHeaderComponent;
+	const firstWorkerIndex = header ? 2 : 1;
+	const committedRows = useRef(listData);
+	const [, reanchor] = useReducer((n: number) => n + 1, 0);
+	const reading = readingOrder && !boardMoved && !searching;
+	const reordering = reading && !keepsRowOrder(committedRows.current, listData);
+	useLayoutEffect(() => {
+		committedRows.current = listData;
+		if (reordering) reanchor();
+	}, [listData, reordering]);
+	const renderAnchoredScroll = useCallback((props: ScrollViewProps) => (
+		<ScrollView {...props} maintainVisibleContentPosition={{ minIndexForVisible: firstWorkerIndex }} />
+	), [firstWorkerIndex]);
 
 	return (
 		<View style={styles.listWrap}>
@@ -659,13 +798,15 @@ function WorkerBoard({
 			<LayoutAnimationConfig key={fontScale} skipEntering skipExiting>
 				<FlatList
 					ref={list}
+					{...scrollbarProps}
 					data={listData}
+					renderScrollComponent={reading && !reordering ? renderAnchoredScroll : undefined}
 					// The native scrollTo clamps to the list's own inset, which leaves out
 					// the one iOS adds for the bars, so "Show latest" could not reach the top.
 					scrollToOverflowEnabled={insetsForBars}
 					keyExtractor={boardRowKey}
-					{...BOARD_LIST_WINDOW}
-					removeClippedSubviews={false}
+					{...(Platform.OS === "android" ? androidWindow : BOARD_LIST_WINDOW)}
+					removeClippedSubviews={Platform.OS === "android"}
 					contentContainerStyle={contentContainerStyle}
 					contentInsetAdjustmentBehavior={contentInsetAdjustmentBehavior}
 					keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
@@ -681,14 +822,16 @@ function WorkerBoard({
 					onEndReachedThreshold={1.5}
 					onScroll={handleScroll}
 					scrollEventThrottle={16}
-					onScrollEndDrag={onScrollEnd}
-					onMomentumScrollEnd={onScrollEnd}
+					onScrollBeginDrag={Platform.OS === "android" ? handleDragStart : undefined}
+					onScrollEndDrag={Platform.OS === "android" ? handleScrollEnd : onScrollEnd}
+					onMomentumScrollEnd={Platform.OS === "android" ? handleMomentumEnd : onScrollEnd}
 					onScrollToTop={onScrollEnd}
 					viewabilityConfig={BOARD_ROW_VIEWABILITY}
 					onViewableItemsChanged={onViewableItemsChanged}
 				/>
 			</LayoutAnimationConfig>
 			</VisibleRowsContext.Provider>
+			{indicator}
 			{/* After the list, never before it: iOS's large title follows the page's
 			    first subviews down to a scroll view, and a view ahead of the list
 			    left the title expanded over the rows as they scrolled. */}
@@ -706,7 +849,7 @@ const SECTION_ICONS: Record<string, AppSymbolProps["name"]> = {
 };
 
 type BoundWorkerRowProps = Pick<ComponentProps<typeof WorkerListRow>,
-	"session" | "hostId" | "projectName" | "ownerLook" | "nowBucket" | "isRenaming" | "activeSwipeId" | "onSwipeOpen" | "onSwipeClose"> & {
+	"session" | "hostId" | "projectName" | "ownerLook" | "updated" | "isRenaming" | "activeSwipeId" | "onSwipeOpen" | "onSwipeClose"> & {
 	showMachine: boolean;
 	/** The row's machine's freshness: dims the row once it can't be reached. */
 	freshness?: MachineFreshness;

@@ -637,9 +637,11 @@ type ConversationTurn struct {
 	// relation, including attempts outside the active provider branch.
 	HasRetryAttempt bool `json:"hasRetryAttempt,omitempty"`
 	// HasHumanPrompt is a snapshot-only fact independent of timeline pagination.
-	HasHumanPrompt bool      `json:"hasHumanPrompt,omitempty"`
-	HasEventPrompt bool      `json:"hasEventPrompt,omitempty"`
-	State          TurnState `json:"state"`
+	HasHumanPrompt bool `json:"hasHumanPrompt,omitempty"`
+	HasEventPrompt bool `json:"hasEventPrompt,omitempty"`
+	// UserPrompted is a snapshot-only fact: the user wrote every prompt of the turn, automations they sent included.
+	UserPrompted bool      `json:"userPrompted,omitempty"`
+	State        TurnState `json:"state"`
 	// ErrorMessage is set for failed turns. Interrupted turns are not errors.
 	ErrorMessage string                  `json:"errorMessage,omitempty"`
 	FailureCode  ConversationFailureCode `json:"failureCode,omitempty"`
@@ -792,6 +794,26 @@ var RelayHeader = regexp.MustCompile(`^\[via [^\]#\n]{1,60}?( #[^\]\n]*)?\]\s*`)
 // WithoutRelayHeader returns text without its RelayHeader.
 func WithoutRelayHeader(text string) string {
 	return text[len(RelayHeader.FindString(text)):]
+}
+
+// WithoutSenderHeader returns text without the "[from <sender>]" and
+// "[via <sender>]" headers it starts with, when they name one of senders. A
+// header that names anyone else stays, and so does a text that is only headers.
+func WithoutSenderHeader(text string, senders ...string) string {
+	var names []string
+	for _, sender := range senders {
+		if sender != "" {
+			names = append(names, regexp.QuoteMeta(sender))
+		}
+	}
+	if len(names) == 0 {
+		return text
+	}
+	header := regexp.MustCompile(`^(?:\s*\[(?:from|via) (?:worker )?(?:` + strings.Join(names, "|") + `)(?: "[^"\]\n]*")?\])+\s*`)
+	if rest := text[len(header.FindString(text)):]; rest != "" {
+		return rest
+	}
+	return text
 }
 
 // TurnStart is who started a turn, from the message that led it, and the last
