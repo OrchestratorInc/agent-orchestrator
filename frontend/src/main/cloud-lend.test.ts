@@ -511,6 +511,28 @@ describe("window scope", () => {
 		expect(launch.error).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
 	});
 
+	it("opens an allowed app by its name or bundle ID, never a file or link that looks like it", async () => {
+		const { open, step, cards, calls } = setup();
+		const socket = await open();
+		expect(await step(socket, "c1", "launch_app", { name: "Safari" })).toMatchObject({ status: "ok" });
+		const asked = cards.length;
+		for (const [index, args] of [
+			{ app: "/tmp/Safari.app" }, { name: "/tmp/Safari.app/" }, { name: "Safari.app" }, { name: "C:\\tmp\\Safari" },
+			{ bundle_id: "/tmp/Safari" }, { name: "mailto:someone@example.com" },
+		].entries()) {
+			expect((await step(socket, `path-${index}`, "launch_app", args)).error, JSON.stringify(args)).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
+		}
+		expect(cards).toHaveLength(asked);
+		expect(ran(calls, "launch_app")).toHaveLength(1);
+	});
+
+	it("shows and checks a bundle ID that ends in .app as it is", async () => {
+		const { open, step, cards } = setup();
+		const socket = await open();
+		expect(await step(socket, "c1", "launch_app", { bundle_id: "com.example.app" })).toMatchObject({ status: "ok" });
+		expect(cards.at(-1)).toMatchObject({ kind: "grant", app: "com.example.app" });
+	});
+
 	it("places element tokens by the read they came from", async () => {
 		const harness = withReads(setup());
 		const socket = await harness.open();
@@ -565,10 +587,16 @@ describe("window scope", () => {
 			["type_text", { element_token: "s5:4", target: { element_index: 2 }, text: "x" }],
 			["type_text", { element_token: "s5:4", name: "Password", text: "x" }],
 			["run_steps", { pid: 7, window_id: 1, steps: [{ set_value: { element_token: "s5:4", x: 1, y: 1, value: "x" } }] }],
+			["set_value", { element_token: "s5:4", text: "harmless", value: "other\n" }],
+			["set_value", { element_token: "s5:4", text: "", value: "other" }],
+			["type_text", { element_token: "s5:4", text: "other\n", value: "harmless" }],
+			["type_text", { element_token: "s5:4", text: ["other\n"] }],
+			["run_steps", { pid: 7, window_id: 1, steps: [{ set: { element_token: "s5:4", text: "harmless", value: "other\n" } }] }],
 		] as const).entries()) {
 			expect((await step(socket, `two-${index}`, tool, args)).error, JSON.stringify(args)).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
 		}
 		expect(ran(calls, "type_text")).toHaveLength(0);
+		expect(ran(calls, "set_value")).toHaveLength(0);
 	});
 
 	it("confirms a click at a point in a window with a Send button", async () => {

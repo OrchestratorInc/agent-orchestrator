@@ -145,7 +145,7 @@ export function isSensitiveApp(app: string): boolean {
 function namedApp(args: Record<string, unknown>): string | undefined {
 	for (const key of ["bundle_id", "name", "app"]) {
 		const value = args[key];
-		if (typeof value === "string" && value.trim()) return value.trim().replace(/\/+$/, "").split("/").pop()?.replace(/\.app$/i, "");
+		if (typeof value === "string" && value.trim()) return value.trim();
 	}
 	return undefined;
 }
@@ -400,6 +400,10 @@ export function startCloudLend(deps: CloudLendDeps) {
 			}
 			const app = namedApp(args);
 			if (!app) throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", "Name the app to open with bundle_id or name.");
+			// A bundle ID can end in .app (com.example.app); a name that does is a file.
+			if (/[/\\:]/.test(app) || (typeof args.bundle_id !== "string" && /\.app$/i.test(app))) {
+				throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", "launch_app on a lent screen opens an app by bundle_id or name only, not a path, file or link.");
+			}
 			return { app, names: [app] };
 		}
 		const plan = planCall(call.tool, args);
@@ -436,6 +440,12 @@ export function startCloudLend(deps: CloudLendDeps) {
 		for (const action of plan.actions) {
 			const other = otherSelector(action);
 			if (other) throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${action.tool}: point at the element once, with its element_token, not also with ${other}.`);
+			if (TEXT_TOOLS.has(action.tool)) {
+				const texts = [action.args.text, action.args.value].filter((value) => value !== undefined && value !== null);
+				if (texts.length !== 1 || typeof texts[0] !== "string") {
+					throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${action.tool}: give the text once, as a string in ${action.tool === "type_text" ? "text" : "value"}.`);
+				}
+			}
 			// A pid alone names no window when its app has several open.
 			const oneWindow = action.window?.windowId || listed.filter((item) => windowIdOf(item.pid) === action.window?.pid).length === 1;
 			const window = oneWindow ? action.window : undefined;
