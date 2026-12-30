@@ -73,7 +73,7 @@ const FOLLOW_AGENT = {
  * `approvalSettings`), so it is not the agent's own permissions there.
  */
 export function approvalLabel(mode: ApprovalMode, harness: string): string {
-	return approvalChoiceCopy(harness, mode)?.label ?? mode;
+	return approvalChoiceCopy(harness, mode).label;
 }
 
 /** A mode by AO's generic name, for a provider's own choice that maps to it. */
