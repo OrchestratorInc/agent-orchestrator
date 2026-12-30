@@ -66,6 +66,7 @@ import { Button, EmptyState } from "../ui";
 import { pendingSwitchFor, type PendingAgentSwitch } from "../agentSwitch";
 import { cloudAgentLabel } from "./agents";
 import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, switchModelLabel, withRunningAgentSwitch } from "./agentSwitch";
+import { useAgentSwitchOutcome } from "./useAgentSwitchOutcome";
 import { useCloudAgentSwitchMenu } from "./useCloudAgentSwitchMenu";
 import { useCloudSwitchSettings } from "./useCloudSwitchSettings";
 import { rememberAgentSwitch } from "./turnSettings";
@@ -387,7 +388,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	const { refresh: refreshConversation } = conversation;
 	const { refreshSessions } = cloud;
 	const readSwitchedSession = useCallback(async () => {
-		await Promise.all([refreshConversation(), refreshSessions()]);
+		const [read] = await Promise.all([refreshConversation(), refreshSessions()]);
+		return read;
 	}, [refreshConversation, refreshSessions]);
 	const interfaceSwitch = useInterfaceTransitionWith(interfaceBackend, sessionId, readSwitchedSession);
 	// The turn its agent's own usage limit holds: Resume runs it now, auto-resume at the reset.
@@ -541,14 +543,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		}
 	}, [client, interfaceSwitch, orgId, sessionId, atSend]);
 	// A finished switch reads the session again: its agent, and that agent's models.
-	const runningSwitchId = agentSwitchRunning?.id;
-	const watchedSwitch = useRef<string | undefined>(undefined);
-	useEffect(() => {
-		if (runningSwitchId) { watchedSwitch.current = runningSwitchId; return; }
-		if (!watchedSwitch.current) return;
-		watchedSwitch.current = undefined;
-		void readSwitchedSession().catch(() => {});
-	}, [readSwitchedSession, runningSwitchId]);
+	const clearStartedSwitch = useCallback(() => setStartedSwitch(undefined), []);
+	useAgentSwitchOutcome({ runningId: agentSwitchRunning?.id, started: Boolean(startedSwitch), session, read: readSwitchedSession, onRead: clearStartedSwitch });
 	const agentNotice = agentSwitchNotice(anyTransition);
 	// A Switched line names each side's model from Cloud's catalog for that agent, not the paired machine's.
 	const switchModels = useMemo<SwitchModelSource | null>(() => orgId

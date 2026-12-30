@@ -249,7 +249,8 @@ export type CloudConversation = {
 	decide(requestId: string, decisionId: string): Promise<void>;
 	resolveInput(requestId: string, action: InputResponse["action"], content?: Record<string, unknown>): Promise<void>;
 	chooseSettings(settings: CloudTurnSettings): Promise<void>;
-	refresh(): Promise<void>;
+	/** Resolves to whether the session itself was read; a failed read shows as `error`. */
+	refresh(): Promise<boolean>;
 	retryStartup(): Promise<void>;
 	/** An older page of the history is being read. */
 	loadingOlder: boolean;
@@ -470,21 +471,26 @@ export function useCloudConversation(input: {
 	const sessionRead = useRef(0);
 	const sessionApplied = useRef(0);
 	const loadSession = useCallback(async () => {
-		if (!orgId) return;
+		if (!orgId) return false;
 		const requested = `${orgId}/${sessionId}`;
 		// A read for a session this view has left (its wake settling late) takes
 		// no ticket, so it can't drop the read for the one shown now.
-		if (sessionKeyRef.current !== requested) return;
+		if (sessionKeyRef.current !== requested) return false;
 		const ticket = ++sessionRead.current;
 		try {
 			const { session: next } = await client.getSession(orgId, sessionId);
-			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
+			if (sessionKeyRef.current !== requested) return false;
+			// A read started after this one already landed.
+			if (ticket < sessionApplied.current) return true;
 			sessionApplied.current = ticket;
 			setSession(next);
 			setError(null);
+			return true;
 		} catch (cause) {
-			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
+			if (sessionKeyRef.current !== requested) return false;
+			if (ticket < sessionApplied.current) return true;
 			setError(cloudErrorMessage(cause));
+			return false;
 		}
 	}, [client, orgId, sessionId]);
 
@@ -1161,7 +1167,8 @@ export function useCloudConversation(input: {
 	const loadOlderPage = useCallback(() => loadOlder(), [loadOlder]);
 
 	const refresh = useCallback(async () => {
-		await Promise.all([loadSession(), loadEvents()]);
+		const [read] = await Promise.all([loadSession(), loadEvents()]);
+		return read;
 	}, [loadEvents, loadSession]);
 
 	// Retry recovers with the request the failure calls for (lib/cloud/recovery).
