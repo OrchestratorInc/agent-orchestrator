@@ -2,7 +2,6 @@ import { MenuView, type MenuAction, type NativeActionEvent } from "@expo/ui/comm
 import * as Clipboard from "expo-clipboard";
 import { useRouter } from "expo-router";
 import { memo } from "react";
-import { AndroidRowMenu, useAndroidRowMenu } from "./AndroidRowMenu";
 import { AppSymbol } from "./AppSymbol";
 import { Feather } from "./icons";
 import { useOpenPage } from "./pageNavigation";
@@ -19,6 +18,7 @@ import type { Theme } from "./theme";
 import { prRowLifecycle, prRowStatus, prRowTitle, prTitle, stateVisualOf, toneColor } from "./prView";
 import { reviewRouteForPR, workerRouteForSession } from "./reviewView";
 import { useTheme, useThemeState, useThemedStyles } from "./ThemeProvider";
+import { useMenuAtFinger } from "./useMenuAtFinger";
 import { useMenuRowWidth } from "./useMenuRowWidth";
 import { fontScaleCap, groupedCorner, gutter, iconSize, space, type } from "./tokens";
 
@@ -78,8 +78,8 @@ export const PRCard = memo(function PRCard({
 	const feedback = usePressFeedback("row");
 	const openPage = useOpenPage();
 	const router = useRouter();
-	const menu = useAndroidRowMenu();
 	const menuWidth = useMenuRowWidth();
+	const fingerMenu = useMenuAtFinger();
 	// From the board, as the row's section is: see prRowLifecycle.
 	const state = stateVisualOf(t, prRowLifecycle(pr, summary));
 	const { title, scope } = prRowTitle(summary?.title?.trim() || prTitle(pr, sessionTitle(session)));
@@ -104,7 +104,7 @@ export const PRCard = memo(function PRCard({
 		}
 	};
 	const actions: readonly PRCardAction[] = link ? ["openWorker", "openInGitHub", "copyLink"] : ["openWorker"];
-	const menuActions = (): MenuAction[] => actions.map((id) => ({ id, title: ACTION_TITLES[id], image: prCardMenuIcons[id], imageColor: t.textSecondary }));
+	const menuActions: MenuAction[] = actions.map((id) => ({ id, title: ACTION_TITLES[id], image: prCardMenuIcons[id], imageColor: t.textSecondary }));
 
 	const row = (
 		<Pressable
@@ -124,8 +124,8 @@ export const PRCard = memo(function PRCard({
 			}}
 			// The row claims the touch, so on Android its long press opens the
 			// menu itself, at the finger; iOS's context menu takes the gesture natively.
-			onPressIn={Platform.OS === "android" ? menu.onPressIn : undefined}
-			onLongPress={Platform.OS === "android" ? menu.open : undefined}
+			onPressIn={Platform.OS === "android" ? fingerMenu.onPressIn : undefined}
+			onLongPress={Platform.OS === "android" ? fingerMenu.open : undefined}
 			style={({ pressed }) => [styles.row, groupedRowCorners(position), menuWidth.style, pressed && feedback.pressed]}
 		>
 			<View style={styles.glyph}>
@@ -151,19 +151,25 @@ export const PRCard = memo(function PRCard({
 
 	// On Android the menu sits beside the row, anchored where the finger is, as
 	// a worker row's does: wrapped around the row, its Compose host laid the
-	// eyebrow out past the row's right padding and clipped the status.
+	// eyebrow out past the row's right padding and clipped the status. It exists
+	// only while open (see useMenuAtFinger).
 	if (Platform.OS === "android") {
 		return (
-			<View style={[styles.slot, !ends && styles.joined]}>
+			<View ref={fingerMenu.row} style={[styles.slot, !ends && styles.joined]}>
 				{row}
-				{menu.anchor ? <AndroidRowMenu
-					anchor={menu.anchor}
-					close={menu.close}
-					colorScheme={scheme}
-					actions={menuActions()}
-					onPressAction={(event: NativeActionEvent) => run(event.nativeEvent.event)}
-					testID="pr-card-menu"
-				/> : null}
+				{fingerMenu.anchor ? (
+					<MenuView
+						ref={fingerMenu.menu}
+						colorScheme={scheme}
+						actions={menuActions}
+						onPressAction={(event: NativeActionEvent) => run(event.nativeEvent.event)}
+						onCloseMenu={fingerMenu.onCloseMenu}
+						style={[styles.menuAnchor, { left: fingerMenu.anchor.x, top: fingerMenu.anchor.y }]}
+						testID="pr-card-menu"
+					>
+						<View pointerEvents="none" style={styles.menuPoint} />
+					</MenuView>
+				) : null}
 			</View>
 		);
 	}
@@ -172,7 +178,7 @@ export const PRCard = memo(function PRCard({
 		<View ref={menuWidth.ref} style={styles.slot} onLayout={menuWidth.onLayout}>
 			<MenuView
 				colorScheme={scheme}
-				actions={menuActions()}
+				actions={menuActions}
 				shouldOpenOnLongPress
 				onPressAction={(event: NativeActionEvent) => run(event.nativeEvent.event)}
 				testID="pr-card-menu"
@@ -226,4 +232,7 @@ const makeStyles = (t: Theme) =>
 		sectionHeader: { flexDirection: "row", alignItems: "baseline", gap: space.xs, paddingHorizontal: gutter * 2, paddingTop: space.xl, paddingBottom: space.sm },
 		sectionLabel: { ...type.subheadline, fontFamily: type.headline.fontFamily, fontWeight: type.headline.fontWeight, color: t.textPrimary },
 		sectionCount: { ...type.subheadline, color: t.textTertiary, fontVariant: ["tabular-nums"] },
+		// Takes no touches: the row under it has them all.
+		menuAnchor: { position: "absolute", pointerEvents: "none" },
+		menuPoint: { width: 1, height: 1 },
 	});

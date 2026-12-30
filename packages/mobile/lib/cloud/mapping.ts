@@ -117,6 +117,7 @@ export function cloudOrchestratorLink(session: CloudSession, projectName: string
 		harness: session.harness,
 		mode: session.interfaceMode === "tui" ? "tui" : "chat",
 		updatedAt: session.updatedAt,
+		readAt: session.readAt ?? null,
 		runtimeState: session.runtimeState ?? session.observedState ?? null,
 		hasRuntime: session.runtimeConnected,
 		isTerminal: session.isTerminated,
