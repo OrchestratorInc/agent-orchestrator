@@ -279,6 +279,7 @@ export function useInterfaceTransitionWith(
 					targetMode,
 					transition,
 				}));
+				return transition;
 			} catch (cause) {
 				setError(cfg.describe(cause).message);
 				throw cause;

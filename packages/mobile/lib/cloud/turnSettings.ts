@@ -27,16 +27,40 @@ export async function savedAgentEffort(orgId: string, sessionId: string, harness
  * What a switch started its agent on becomes the chat's choice for that agent,
  * as the desktop's rememberAgentSwitchPick. Only an effort picked here, or one
  * that replaces an older choice: a level nobody picked stays Cloud's to report,
- * so it can't outrank a later switch from another device.
+ * so it can't outrank a later switch from another device. Saved as Cloud accepts
+ * the switch, since the chat reads it the moment the agent lands; what it
+ * replaced is kept by the switch's id for undoAgentSwitch.
  */
-export async function rememberAgentSwitch(orgId: string, sessionId: string, pick: PendingAgentSwitch, { model, reasoningEffort }: { model?: string; reasoningEffort?: string }): Promise<void> {
+export async function rememberAgentSwitch(orgId: string, sessionId: string, switchId: string, pick: PendingAgentSwitch, { model, reasoningEffort }: { model?: string; reasoningEffort?: string }): Promise<void> {
 	const key = settingsKey(orgId, sessionId, pick.harness);
 	try {
-		const saved = JSON.parse(await AsyncStorage.getItem(key) ?? "null") as { model?: string; reasoningEffort?: string } | null;
+		const before = await AsyncStorage.getItem(key);
+		const saved = JSON.parse(before ?? "null") as { model?: string; reasoningEffort?: string } | null;
 		if (!pick.effort && !saved?.model && !saved?.reasoningEffort) return;
-		await AsyncStorage.setItem(key, JSON.stringify({ ...saved, model, reasoningEffort }));
+		const after = JSON.stringify({ ...saved, model, reasoningEffort });
+		await AsyncStorage.setItem(replacedKey(key), JSON.stringify({ switchId, before, after } satisfies ReplacedSettings));
+		await AsyncStorage.setItem(key, after);
 	} catch {
 		// The chat then shows the agent's own model and effort.
+	}
+}
+
+type ReplacedSettings = { switchId: string; before: string | null; after: string };
+const replacedKey = (key: string) => `${key}.replaced`;
+
+/** A switch that failed or was cancelled never ran its agent: that agent's choice goes back to what it was, unless changed since. */
+export async function undoAgentSwitch(orgId: string, sessionId: string, switchId: string, harness: string): Promise<void> {
+	const key = settingsKey(orgId, sessionId, harness);
+	try {
+		const replaced = JSON.parse(await AsyncStorage.getItem(replacedKey(key)) ?? "null") as ReplacedSettings | null;
+		if (replaced?.switchId !== switchId) return;
+		if (await AsyncStorage.getItem(key) === replaced.after) {
+			if (replaced.before === null) await AsyncStorage.removeItem(key);
+			else await AsyncStorage.setItem(key, replaced.before);
+		}
+		await AsyncStorage.removeItem(replacedKey(key));
+	} catch {
+		// The level picked for the switch stays remembered.
 	}
 }
 

@@ -65,11 +65,11 @@ import { toolbarIcon } from "../toolbarIcon";
 import { Button, EmptyState } from "../ui";
 import { pendingSwitchFor, type PendingAgentSwitch } from "../agentSwitch";
 import { cloudAgentLabel } from "./agents";
-import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, switchModelLabel, withRunningAgentSwitch } from "./agentSwitch";
+import { agentSwitchDropped, agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, switchModelLabel, withRunningAgentSwitch } from "./agentSwitch";
 import { useAgentSwitchOutcome } from "./useAgentSwitchOutcome";
 import { useCloudAgentSwitchMenu } from "./useCloudAgentSwitchMenu";
 import { useCloudSwitchSettings } from "./useCloudSwitchSettings";
-import { rememberAgentSwitch } from "./turnSettings";
+import { rememberAgentSwitch, undoAgentSwitch } from "./turnSettings";
 import { agentModelCatalog, cloudCatalogModels } from "./modelCatalog";
 import { cloudModelCatalog } from "./spawnSource";
 import { cloudAttachmentUri, cloudUploadDeps } from "./attachmentFiles";
@@ -531,8 +531,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 			requestingSwitch.current = true;
 			const unavailable = catalog && cloudCatalogModels(catalog).find((item) => item.id === settings.model)?.unavailableReason;
 			if (unavailable) throw new Error(unavailable);
-			await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, ...settings });
-			if (orgId) await rememberAgentSwitch(orgId, sessionId, pick, settings);
+			const accepted = await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, ...settings });
+			if (orgId) await rememberAgentSwitch(orgId, sessionId, accepted.id, pick, settings);
 			setStartedSwitch({ ...pick, model: settings.model, effort: settings.reasoningEffort });
 		} catch (error) {
 			// Nothing was sent: the composer keeps the draft and says why.
@@ -543,6 +543,12 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		}
 	}, [client, interfaceSwitch, orgId, sessionId, atSend]);
 	// A finished switch reads the session again: its agent, and that agent's models.
+	const dropped = agentSwitchDropped(anyTransition);
+	const droppedId = dropped?.id;
+	const droppedHarness = dropped?.harness;
+	useEffect(() => {
+		if (orgId && droppedId && droppedHarness) void undoAgentSwitch(orgId, sessionId, droppedId, droppedHarness);
+	}, [droppedHarness, droppedId, orgId, sessionId]);
 	const clearStartedSwitch = useCallback(() => setStartedSwitch(undefined), []);
 	useAgentSwitchOutcome({ runningId: agentSwitchRunning?.id, started: Boolean(startedSwitch), session, read: readSwitchedSession, onRead: clearStartedSwitch });
 	const agentNotice = agentSwitchNotice(anyTransition);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionInterfaceTransition } from "../chat/api";
 import type { ConversationSnapshot } from "../chat/types";
-import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, cloudSwitchSettings, runningAgentSwitch, switchModelLabel, withRunningAgentSwitch, withSwitchEffort } from "./agentSwitch";
+import { agentSwitchDropped, agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, cloudSwitchSettings, runningAgentSwitch, switchModelLabel, withRunningAgentSwitch, withSwitchEffort } from "./agentSwitch";
 import { cloudConversationSnapshot } from "./conversation";
 import { cloudTransitionInput } from "./interfaceTransition";
 import type { CloudClientEvent, CloudProviderConnection, CloudSession } from "./types";
@@ -80,6 +80,13 @@ describe("a running cloud agent switch", () => {
 		expect(agentSwitchSettled("codex", "codex", undefined)).toBe(true);
 		expect(agentSwitchSettled("codex", "claude-code", transition({ phase: "failed" }))).toBe(true);
 		expect(agentSwitchSettled("codex", "claude-code", transition({ phase: "failed", targetHarness: "opencode" }))).toBe(false);
+	});
+
+	it("counts a switch as dropped only once it failed or was cancelled", () => {
+		expect(agentSwitchDropped(transition({ phase: "failed" }))).toEqual({ id: "tr1", harness: "codex" });
+		expect(agentSwitchDropped(transition({ phase: "cancelled" }))).toEqual({ id: "tr1", harness: "codex" });
+		for (const phase of ["draining", "completed", "recovery_required"] as const) expect(agentSwitchDropped(transition({ phase }))).toBeUndefined();
+		expect(agentSwitchDropped(transition({ phase: "failed", targetHarness: undefined }))).toBeUndefined();
 	});
 
 	it("words a failed switch by its agents until it is dismissed", () => {

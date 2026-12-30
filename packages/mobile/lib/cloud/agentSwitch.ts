@@ -181,6 +181,12 @@ export function agentSwitchedActivity(payload: Record<string, unknown>, sequence
 	};
 }
 
+/** An agent switch that ended without its agent ever running here. */
+export function agentSwitchDropped(transition: SessionInterfaceTransition | undefined): { id: string; harness: string } | undefined {
+	const harness = agentSwitchTargetOf(transition);
+	return transition && harness && (transition.phase === "failed" || transition.phase === "cancelled") ? { id: transition.id, harness } : undefined;
+}
+
 /** A failed agent switch's notice, in the agents' words, until it is dismissed. */
 export function agentSwitchNotice(transition: SessionInterfaceTransition | undefined): string | undefined {
 	const target = agentSwitchTargetOf(transition);
