@@ -24,6 +24,13 @@ export default defineConfig({
       ...preset,
     ],
     rehypePlugins: (preset) => [rehypeCodeTitles, ...preset, rehypePromptWrap],
+    rehypeCodeOptions: {
+      themes: { light: "github-light", dark: "github-dark" },
+      colorReplacements: {
+        "github-light": { "#6a737d": "#616a74", "#d73a49": "#c43140" },
+        "github-dark": { "#6a737d": "#8a929d" },
+      },
+    },
     remarkStructureOptions: {
       stringify: {
         stringify(node) {

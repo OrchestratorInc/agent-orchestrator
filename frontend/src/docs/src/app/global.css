@@ -1447,8 +1447,8 @@ a.docs-card:hover {
   }
 }
 
-.docs-stage-panel > figure.shiki :is(div, pre, code) {
-  --shiki-light: var(--shiki-dark);
+.docs-stage-panel > figure.shiki code span {
+  color: var(--shiki-dark);
 }
 
 /* The four ways in, as separate cards with an icon tile. */
