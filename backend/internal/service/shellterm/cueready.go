@@ -168,7 +168,7 @@ func prepareCueShell(dataDir string, argv []string, env map[string]string, comma
 		file := powershellSingleQuote(result.file)
 		script := "$global:aoCueOriginalPrompt = (Get-Command prompt -CommandType Function).ScriptBlock; " +
 			"function global:prompt { if (-not $global:aoCueReadySent) { " +
-			"Set-Content -LiteralPath " + file + " -Value ready -NoNewline; $global:aoCueReadySent = $true }; " +
+			"[IO.File]::WriteAllText(" + file + ", 'ready'); $global:aoCueReadySent = $true }; " +
 			"& $global:aoCueOriginalPrompt }"
 		result.argv = append(result.argv, "-NoExit", "-Command", script)
 	case "cmd.exe":
