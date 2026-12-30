@@ -48,7 +48,8 @@ long notes with `<details>`.
   where to look, zoom subtle differences and add video for motion. Label
   simulations. Attach sanitized media to the PR, never commit it or register
   it as an artifact: `gh pr create` and `gh pr edit` take `--attach <file>`
-  (`gh` 2.99 or newer).
+  (`gh` 2.99 or newer). With an older `gh`, link it from a separate
+  `<pr-branch>-assets` branch.
 - Keep permanent tests only for a realistic gap in existing checks where a
   regression would warrant a hotfix or have serious consequences. Say what
   they protect and why, or “Tests kept: none”.

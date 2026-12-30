@@ -52,7 +52,21 @@ PR and printed its URL: add the missing files with `gh pr edit`, and do not
 create it again.
 
 When `gh pr create --help` does not list `--attach`, follow the repository's own
-way to attach media if it documents one. On GitLab, upload each file with the
+way to attach media if it documents one. Otherwise, on a public repository,
+push the files to a separate branch, which leaves your checkout and the PR's
+branch alone, and link them from the PR body:
+
+```sh
+before=$(git hash-object -w "$TMPDIR/before.png")
+after=$(git hash-object -w "$TMPDIR/after.png")
+tree=$(printf '100644 blob %s\t%s\n' "$before" before.png "$after" after.png | git mktree)
+commit=$(git commit-tree "$tree" -m "PR media")
+git push origin "$commit:refs/heads/<pr-branch>-assets"
+echo "![Before](https://raw.githubusercontent.com/<owner>/<repo>/$commit/before.png)"
+```
+
+Keep that branch: the links stop working without it. On a private repository
+such links do not show for reviewers, so do not use this there. On GitLab, upload each file with the
 project uploads API and put the Markdown it returns in the MR. If you cannot
 upload, show the media in the chat, and say in the PR and in your report that it
 is missing and why, such as a `gh` that needs an update. Do not register it
