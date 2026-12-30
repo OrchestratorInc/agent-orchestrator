@@ -58,7 +58,7 @@ function writtenAnswerLabel(property: InputProperty): string {
 }
 
 /** The daemon reads the same mark: only a field that carries it takes a written answer. */
-function isWrittenAnswerTo(property: InputProperty, question: string): boolean {
+export function isWrittenAnswerTo(property: InputProperty, question: string): boolean {
 	const mark = writtenAnswerMark(property);
 	return mark?.isCustomAnswer === true && mark.questionId === question;
 }

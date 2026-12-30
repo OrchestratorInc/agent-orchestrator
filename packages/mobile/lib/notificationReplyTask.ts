@@ -5,7 +5,7 @@ import { Platform } from "react-native";
 import { isNotificationReply } from "./launchNotification";
 
 const REPLY_TASK = "ao-notification-reply";
-/** Holds iOS from suspending the app until it hears the reply is settled. */
+/** Holds iOS from suspending the app until it hears the answer is settled. */
 const answers = requireOptionalNativeModule<{ settled(identifier: string): Promise<void> }>("AONotificationAnswers");
 
 async function take(response: Notifications.NotificationResponse | null): Promise<void> {
@@ -24,7 +24,7 @@ TaskManager.defineTask<Notifications.NotificationTaskPayload>(REPLY_TASK, async 
 });
 
 export function startNotificationReplies(): void {
-	void import("./notificationReply").then(({ registerReplyCategory }) => registerReplyCategory()).catch(() => {});
+	void import("./notificationReply").then(({ registerAnswerCategories }) => registerAnswerCategories()).catch(() => {});
 	if (Platform.OS === "android") void Notifications.registerTaskAsync(REPLY_TASK).catch(() => {});
 	Notifications.addNotificationResponseReceivedListener((response) => void take(response));
 	void Notifications.getLastNotificationResponseAsync().then(take).catch(() => {});

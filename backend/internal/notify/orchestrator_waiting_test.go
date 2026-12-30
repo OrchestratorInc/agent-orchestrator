@@ -21,8 +21,8 @@ func TestOrchestratorNeedsInputShowsItsNameAndQuestion(t *testing.T) {
 			m := New(Deps{Store: st})
 			var bots []domain.NotificationRecord
 			m.OnRepeatedQuestion(func(rec domain.NotificationRecord) { bots = append(bots, rec) })
-			m.SetOrchestratorWaiting(func(context.Context, domain.SessionID, domain.SessionID) (string, domain.PendingInteraction, bool, bool) {
-				return "Storefront", domain.PendingInteraction{Summary: "Both work. **Use Postgres?**"}, tc.muted, tc.ok
+			m.SetOrchestratorWaiting(func(context.Context, domain.SessionID, domain.SessionID) (string, string, domain.NotificationAsk, bool, bool) {
+				return "Storefront", "Both work. **Use Postgres?**", domain.NotificationAsk{}, tc.muted, tc.ok
 			})
 			err := m.Notify(t.Context(), Intent{Type: domain.NotificationNeedsInput, SessionID: "s-1", ProjectID: "p-1", SessionDisplayName: "checkout"})
 			if err != nil {

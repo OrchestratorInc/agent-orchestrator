@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
 	page: vi.fn(),
 	send: vi.fn(async () => {}),
 	resolve: vi.fn(async () => {}),
+	approve: vi.fn(async () => {}),
 	resume: vi.fn(async () => {}),
 	connect: vi.fn(),
 	notify: vi.fn(async () => ""),
@@ -21,7 +22,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
 vi.mock("expo-notifications", () => ({ scheduleNotificationAsync: mocks.notify, dismissNotificationAsync: mocks.dismiss }));
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 vi.mock("./api", () => ({ resumeSessionAgent: mocks.resume, ApiError: class extends Error { constructor(readonly status: number, message: string, readonly code?: string) { super(message); } } }));
-vi.mock("./chat/api", () => ({ getConversationPage: mocks.page, resolveInput: mocks.resolve, sendConversationMessage: mocks.send }));
+vi.mock("./chat/api", () => ({ getConversationPage: mocks.page, resolveApproval: mocks.approve, resolveInput: mocks.resolve, sendConversationMessage: mocks.send }));
 vi.mock("./connectRuntime", () => ({ connectToHost: mocks.connect }));
 vi.mock("./connectionError", () => ({ userFacingError: (error: Error) => error.message, UnreachableError: class extends Error {} }));
 
@@ -34,9 +35,9 @@ const question = (requestId: string, written = true): ConversationActivity => ({
 	} } },
 }) as unknown as ConversationActivity;
 let id = 0;
-const typed = (userText: string, type: string, questionId = type === "needs_input" ? "q1" : "") => ({
-	actionIdentifier: "reply", userText,
-	notification: { date: 1, request: { identifier: `n${++id}`, content: { data: { type, hostId: "mac", sessionId: "s1", notificationId: `r${id}`, questionId } } } },
+const typed = (userText: string, type: string, questionId = type === "needs_input" ? "q1" : "", actionIdentifier = "reply") => ({
+	actionIdentifier, userText,
+	notification: { date: 1, request: { identifier: `n${++id}`, content: { data: { type, hostId: "mac", sessionId: "s1", notificationId: `r${id}`, questionId, askSessionId: questionId && "s1" } } } },
 }) as unknown as Notifications.NotificationResponse;
 const page = (items: unknown[], state = "ready") => ({ items, harness: "claude-code", controller: { state } });
 
@@ -85,12 +86,63 @@ describe("a reply typed in a notification", () => {
 
 	it.each([
 		["amber", { question_0: "Amber (Recommended)" }],
+		["2.", { question_0: "Amber (Recommended)" }],
 		["dark green", { question_0_custom: "dark green" }],
 	])("answers the question it shows with %s, not a newer one", async (text, answers) => {
 		mocks.page.mockResolvedValue(page([question("q1"), { ...question("q2"), sequence: 9 }]));
 		await (await load()).replyFromNotification(typed(text, "needs_input"));
 		expect(mocks.resolve).toHaveBeenCalledWith(config, "s1", "q1", "accept", answers, expect.any(Number));
 		expect(mocks.send).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["1, 2", ["a", "b"]],
+		["flat and rounded", ["b", "a"]],
+	])("takes several choices from %s", async (text, picked) => {
+		const several = question("q1");
+		several.detail!.schema!.properties!.question_0 = { type: "array", items: { anyOf: [{ const: "a", title: "Rounded" }, { const: "b", title: "Flat" }] } };
+		mocks.page.mockResolvedValue(page([several]));
+		await (await load()).replyFromNotification(typed(text, "needs_input"));
+		expect(mocks.resolve).toHaveBeenCalledWith(config, "s1", "q1", "accept", { question_0: picked }, expect.any(Number));
+	});
+
+	it("reads a number as itself where the choices are numbers", async () => {
+		const retries = question("q1");
+		retries.detail!.schema!.properties!.question_0 = { type: "string", oneOf: [{ const: "3", title: "3" }, { const: "1", title: "1" }] };
+		mocks.page.mockResolvedValue(page([retries]));
+		await (await load()).replyFromNotification(typed("1", "needs_input"));
+		expect(mocks.resolve).toHaveBeenCalledWith(config, "s1", "q1", "accept", { question_0: "1" }, expect.any(Number));
+	});
+
+	it("sends a number no choice has back, not as the user's own words", async () => {
+		mocks.page.mockResolvedValue(page([question("q1")]));
+		await (await load()).replyFromNotification(typed("7", "needs_input"));
+		expect(mocks.resolve).not.toHaveBeenCalled();
+		expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ content: expect.objectContaining({ body: "Choose one, from 1 to 2.\n“7”" }) }));
+	});
+
+	const approval = (requestId: string, kinds = ["allow_always", "allow_once", "reject_once"]) => ({
+		kind: "activity", id: requestId, activityKind: "approval", status: "pending", requestId, decisions: kinds.map((kind) => ({ id: `do-${kind}`, label: kind, kind })),
+	});
+	it.each([["approve", "do-allow_once"], ["deny", "do-reject_once"]])("answers %s for that request only, in the chat that asked, within 25 seconds of the tap", async (action, decision) => {
+		const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+		mocks.page.mockResolvedValue(page([approval("a0"), approval("a1")]));
+		const response = typed("", "needs_input", "a1", action);
+		response.notification.request.content.data!.askSessionId = "subagent";
+		await (await load()).replyFromNotification(response);
+		now.mockRestore();
+		expect(mocks.approve).toHaveBeenCalledTimes(1);
+		expect(mocks.approve).toHaveBeenCalledWith(config, "subagent", "a1", decision, 26_000);
+	});
+
+	it.each([
+		["the request is closed", [approval("a2")]],
+		["it can only be allowed for good", [approval("a1", ["allow_always", "reject_once"])]],
+	])("approves nothing when %s", async (_why, items) => {
+		mocks.page.mockResolvedValue(page(items));
+		await (await load()).replyFromNotification(typed("", "needs_input", "a1", "approve"));
+		expect(mocks.approve).not.toHaveBeenCalled();
+		expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ content: expect.objectContaining({ title: "Not approved" }) }));
 	});
 
 	it.each([
