@@ -27,22 +27,37 @@ func withPromptHarness(ctx context.Context, harness domain.AgentHarness) context
 	return context.WithValue(ctx, promptHarnessKey{}, harness)
 }
 
-// offersBrowserRun reports whether the chat a prompt is for can call
-// browser_run, so the prompt may name it.
-func (m *Manager) offersBrowserRun(ctx context.Context) bool {
-	harness, _ := ctx.Value(promptHarnessKey{}).(domain.AgentHarness)
+// browserRoute is how a harness reaches the panel script tool. It also
+// determines which tool names are safe to put in its standing instructions.
+type browserRoute uint8
+
+const (
+	browserCommands browserRoute = iota
+	browserManagedMCP
+	browserStdin
+)
+
+func (m *Manager) browserScriptsAvailable(ctx context.Context) bool {
 	scripts := m.browserScripts.Load()
-	return chatConnectsAOTools(harness) && (scripts == nil || scripts.enabled(ctx) && scripts.available())
+	return m.agentBrowserURL == "" && scripts != nil && scripts.enabled(ctx) && scripts.available()
 }
 
-// chatConnectsAOTools is false for chats that never reach AO's tool server:
-// bridged ones drop it, Pi does not connect it and Unreal has no MCP client.
-func chatConnectsAOTools(harness domain.AgentHarness) bool {
+func (m *Manager) browserRoute(ctx context.Context, chat bool) browserRoute {
+	if !m.browserScriptsAvailable(ctx) {
+		return browserCommands
+	}
+	harness, _ := ctx.Value(promptHarnessKey{}).(domain.AgentHarness)
+	if !chat {
+		return browserStdin
+	}
 	switch harness {
+	// Bridges don't forward ACP servers. These native clients either ignore
+	// session servers or don't pass the browser capability to stdio children.
 	case domain.HarnessAider, domain.HarnessAmp, domain.HarnessCrush, domain.HarnessContinue, domain.HarnessMemcode,
 		domain.HarnessCodewhale, domain.HarnessMastraCode, domain.HarnessTau, domain.HarnessPerplexity,
-		domain.HarnessPi, domain.HarnessUnreal:
-		return false
+		domain.HarnessPi, domain.HarnessUnreal, domain.HarnessStakpak, domain.HarnessOpenInterpreter,
+		domain.HarnessVibe, domain.HarnessOpenHands:
+		return browserStdin
 	}
-	return true
+	return browserManagedMCP
 }

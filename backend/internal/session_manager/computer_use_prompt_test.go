@@ -360,7 +360,7 @@ func TestRestoredChatKeepsItsComputer(t *testing.T) {
 	}
 }
 
-func TestPromptNamesBrowserRunOnlyWhenTheChatCanCallIt(t *testing.T) {
+func TestPromptNamesBrowserRunOnlyWhenAvailable(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
 	enabled, available := true, true
@@ -370,26 +370,35 @@ func TestPromptNamesBrowserRunOnlyWhenTheChatCanCallIt(t *testing.T) {
 		LookPath: func(string) (string, error) { return "/bin/true", nil },
 	})
 	m.SetBrowserScripts(func(context.Context) bool { return enabled }, func() bool { return available })
-	names := func(harness domain.AgentHarness) bool {
+	promptFor := func(harness domain.AgentHarness, chat bool) string {
 		t.Helper()
-		prompt, err := m.buildSystemPrompt(withPromptHarness(ctx, harness), domain.KindWorker, "mer", "mer-1", "", true)
+		prompt, err := m.buildSystemPrompt(withPromptHarness(ctx, harness), domain.KindWorker, "mer", "mer-1", "", chat)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(prompt, "ao browser") {
 			t.Fatalf("%s prompt names no browser at all", harness)
 		}
-		return strings.Contains(prompt, "browser_run")
+		return prompt
 	}
-	if !names(domain.HarnessClaudeCode) || names(domain.HarnessPi) || names(domain.HarnessAider) {
-		t.Fatal("only chats that connect AO's tools may be told to call browser_run")
+	if !strings.Contains(promptFor(domain.HarnessClaudeCode, true), "tool `browser_run` directly") {
+		t.Fatal("missing managed MCP tool")
+	}
+	for _, chat := range []bool{true, false} {
+		prompt := promptFor(domain.HarnessAider, chat)
+		if !strings.Contains(prompt, "ao browser run") || strings.Contains(prompt, "tool `browser_run` directly") {
+			t.Fatalf("wrong browser route for Aider (chat=%t)", chat)
+		}
+	}
+	if !strings.Contains(promptFor(domain.HarnessOpenHands, true), "ao browser run") {
+		t.Fatal("OpenHands filters the session capability out of its MCP child")
 	}
 	available = false
-	if names(domain.HarnessClaudeCode) {
+	if strings.Contains(promptFor(domain.HarnessClaudeCode, true), "browser_run") || strings.Contains(promptFor(domain.HarnessAider, false), "ao browser run") {
 		t.Fatal("prompt names browser_run without the engine")
 	}
 	available, enabled = true, false
-	if names(domain.HarnessClaudeCode) {
+	if strings.Contains(promptFor(domain.HarnessClaudeCode, true), "browser_run") || strings.Contains(promptFor(domain.HarnessAider, true), "ao browser run") {
 		t.Fatal("prompt names browser_run while Browser scripts are off")
 	}
 }

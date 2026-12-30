@@ -8852,7 +8852,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	// panel) and computer use, but none of the other hands-on guidance (devices, privacy prompts,
 	// PR footer, bug reports, the user's skill list) that workers and chats need.
 	v2Orchestrator := kind == domain.KindOrchestrator && cfg.V2
-	browserRun := chat && m.offersBrowserRun(ctx)
+	browserRun := m.browserRoute(ctx, chat)
 	pointer := m.aoSkillPointer(chat, browserRun)
 	if v2Orchestrator {
 		pointer = m.orchestratorV2SkillPointer(chat, browserRun)
@@ -8913,7 +8913,7 @@ func (m *Manager) devicesAreOffered() bool {
 // so the standing prompt stays a short pointer rather than a command dump.
 // aoSkillPointer is the always-on AO guide pointer. The html tools and ao
 // render work only in chat sessions, so only a chat prompt names them.
-func (m *Manager) aoSkillPointer(chat, browserRun bool) string {
+func (m *Manager) aoSkillPointer(chat bool, browserRun browserRoute) string {
 	dir := filepath.ToSlash(skillassets.Dir(m.dataDir))
 	bugTriageFile := filepath.ToSlash(filepath.Join(skillassets.BugTriageDir(m.dataDir), "SKILL.md"))
 	pointer := "## Using the ao CLI\n\n" +
@@ -8936,17 +8936,23 @@ func (m *Manager) aoSkillPointer(chat, browserRun bool) string {
 }
 
 // browserSection is the Browser panel guidance: the desktop panel, or the host's remote browser.
-func (m *Manager) browserSection(browserRun bool) string {
+func (m *Manager) browserSection(browserRun browserRoute) string {
 	const sameActions = "The `browser` tool on Orchestrator's `ao` MCP server runs the same actions. "
 	const ownBrowser = "Do not use a Codex/host in-app browser connector, `agent.browsers.get(\"iab\")`, or a third-party browser MCP instead: those are separate browsers and cannot see or control it. "
 	browserSection := "## Orchestrator desktop Browser panel\n\n" +
 		"Use `ao browser` directly on the same live page the user sees in this panel—skip `commands/browser.md` for routine actions (`open <url>`, `tabs`, `tab new [url] [--show]`, `tab select <id> [--show]`, `tab close [id]`, `snapshot --interactive --delta`, `act`, `click`/`fill`/`screenshot`, `batch`). " +
 		"Pass `--show` when the user asks to open or switch to a tab in front; read `commands/browser.md` only for Chrome mode, saved credentials, network capture, waits, or errors. " + sameActions + ownBrowser
-	if browserRun {
+	if browserRun != browserCommands {
+		invoke := "call Orchestrator's `ao` tool `browser_run` directly"
+		actions := "The `ao` tool `browser` runs single `ao browser` actions: use it"
+		if browserRun == browserStdin {
+			invoke = "run `ao browser run` in the shell with the `browser_run` arguments from `ao browser run --schema` as JSON on stdin"
+			actions = "Use `ao browser` in the shell"
+		}
 		browserSection = "## Orchestrator desktop Browser panel\n\n" +
-			"To inspect or control the live page the user sees, call Orchestrator's `ao` tool `browser_run` directly (use `display()` for screenshots). Read `commands/browser-run.md` first. " +
+			"To inspect or control the live page the user sees, " + invoke + " (use `display()` for screenshots). Read `commands/browser-run.md` first. " +
 			"Scope reads to the requested records. For authorized writes, check state first, act once and verify a fresh change on the target. Never automatically repeat a write. " +
-			"The `ao` tool `browser` runs single `ao browser` actions: use it for `tab select <id> --show` when the user asks to see a tab, saved credentials, the user's own Chrome (first run `ao browser target chrome` in the shell; `browser_run` is panel-only), or if `browser_run` returns `BROWSER_ENGINE_UNAVAILABLE` or `LEND_ACTION_REFUSED`; for these, read `commands/browser.md`. " +
+			actions + " for `tab select <id> --show` when the user asks to see a tab, saved credentials, the user's own Chrome (first run `ao browser target chrome` in the shell; `browser_run` is panel-only), or if `browser_run` returns `BROWSER_ENGINE_UNAVAILABLE` or `LEND_ACTION_REFUSED`; for these, read `commands/browser.md`. " +
 			"Network capture is off by default; never enable it for routine actions. " + ownBrowser
 	}
 	if m.agentBrowserURL != "" {
@@ -8968,7 +8974,7 @@ const chatPagesSection = "## Showing pages in chat\n\n" +
 
 // orchestratorV2SkillPointer is aoSkillPointer for a V2 orchestrator: it points at the short
 // list of coordination commands instead of the full catalog.
-func (m *Manager) orchestratorV2SkillPointer(chat, browserRun bool) string {
+func (m *Manager) orchestratorV2SkillPointer(chat bool, browserRun browserRoute) string {
 	dir := filepath.ToSlash(skillassets.Dir(m.dataDir))
 	pointer := "## Using the ao CLI\n\n" +
 		"Guides named `commands/<name>.md` are in `" + dir + "`, never in your workspace. " +
