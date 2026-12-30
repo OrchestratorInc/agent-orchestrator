@@ -494,6 +494,7 @@ describe("mobile Chat API boundaries", () => {
 		["spawn", () => spawnSession(cfg, { projectId: "p-1", attachments: [{ mimeType: "text/plain", data: "aGVsbG8=" }] }), { session: { id: "w-1", projectId: "p-1" } }],
 		["delegate", () => delegateTask(cfg, { projectId: "p-1", brief: "Review", mode: "chat", attachments: [{ mimeType: "text/plain", data: "aGVsbG8=" }] }), { workerId: "w-1" }],
 		["chat message", () => chatApi.sendConversationMessage(cfg, "w-1", { text: "Review", clientMessageId: "m-1", attachments: [{ mimeType: "image/png", data: "aGVsbG8=" }] }), { turnId: "t-1" }],
+		["reviewer message", () => sendReviewerConversationMessage(cfg, "review-1", { text: "Review", clientMessageId: "m-1", attachments: [{ mimeType: "image/png", data: "aGVsbG8=" }] }), { turnId: "t-1" }],
 		["chat staging", () => chatApi.stageConversationAttachments(cfg, "w-1", [{ mimeType: "image/png", data: "aGVsbG8=" }]), { paths: ["image.png"] }],
 	])("keeps %s attachment uploads alive past the ordinary timeout", async (_name, request, body) => {
 		vi.useFakeTimers();
@@ -858,6 +859,7 @@ describe("mobile Chat API boundaries", () => {
 		await interruptReviewerConversation(cfg, "review/1");
 
 		expect(page.capabilities).toEqual([]);
+		expect(vi.mocked(fetch).mock.calls[1][1]?.headers).not.toHaveProperty("X-AO-Attachment-Upload");
 		expect(vi.mocked(fetch).mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
 			["http://ao.test:3011/api/v1/reviews/review%2F1/conversation?limit=50", undefined],
 			["http://ao.test:3011/api/v1/reviews/review%2F1/conversation/messages", "POST"],
