@@ -194,6 +194,7 @@ var relaunchSteps = map[string]struct{}{
 // error code stays out of Sentry until it is deliberately added to this list.
 // Each is a fixed string in AO's source, never text from a request or an error.
 var safeErrorCodes = map[string]struct{}{
+	"ACTIVE_WORKERS_CHECK_FAILED":               {},
 	"AGENT_RESUME_FAILED":                       {},
 	"AGENT_AUTH_DATA_HOME_UNAVAILABLE":          {},
 	"AGENT_AUTH_TERMINAL_UNAVAILABLE":           {},
@@ -223,7 +224,9 @@ var safeErrorCodes = map[string]struct{}{
 	"MODEL_DISCOVERY_UNAVAILABLE":               {},
 	"MODEL_EFFORT_PROBE_FAILED":                 {},
 	"MODEL_EFFORT_PROBE_UNAVAILABLE":            {},
+	"NEEDS_YOU_LIST_FAILED":                     {},
 	"NOT_IMPLEMENTED":                           {},
+	"OBJECTIVE_SUGGESTION_UNAVAILABLE":          {},
 	"PROJECTS_LIST_FAILED":                      {},
 	"PROJECT_ADD_FAILED":                        {},
 	"PROJECT_REPO_ADD_FAILED":                   {},

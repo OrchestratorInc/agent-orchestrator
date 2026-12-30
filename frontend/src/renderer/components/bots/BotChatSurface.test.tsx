@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readBotSetup, resetBotSetupCache } from "../../lib/bot-setup";
@@ -57,9 +57,9 @@ import { BotChatSurface } from "./BotChatSurface";
 
 const orchestrator: BotView = { id: "p1", name: "Web", color: "teal", homeSessionId: "home-1", repos: [], orchestrator: true };
 
-function show(record?: object) {
+function show(record?: object, bot = orchestrator) {
 	if (record) window.localStorage.setItem("ao.bots.setup.p1", JSON.stringify(record));
-	render(<BotChatSurface bot={orchestrator} panelOpen={false} onPanelOpenChange={vi.fn()} />);
+	render(<BotChatSurface bot={bot} panelOpen={false} onPanelOpenChange={vi.fn()} />);
 	return screen.getByTestId("chat");
 }
 
@@ -77,6 +77,15 @@ describe("BotChatSurface", () => {
 
 	it("asks a new orchestrator's setup inside its chat", () => {
 		expect(show()).toContainElement(screen.getByTestId("setup"));
+	});
+
+	it("asks a project that came with its own repo nothing, even where an earlier load left the question open", () => {
+		show(undefined, { ...orchestrator, reposPending: true });
+		expect(window.localStorage.getItem("ao.bots.setup.p1")).toBeNull();
+		cleanup();
+		resetBotSetupCache();
+		show({}, { ...orchestrator, repos: [{ id: "web", name: "web", path: "/src/web", fixed: true }] });
+		expect(screen.queryByTestId("setup")).toBeNull();
 	});
 
 	it("leaves the opening of a chat made in the onboarding on this computer to the orchestrator itself", () => {

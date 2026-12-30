@@ -44,6 +44,8 @@ export type ProjectRoutine = Schemas["ProjectRoutine"];
 export type ProjectRoutineList = Schemas["ProjectRoutineList"];
 export type ProjectFollowUp = Schemas["ProjectFollowUp"];
 export type ProjectFollowUpList = Schemas["ProjectFollowUpList"];
+export type NeedsYouItem = Schemas["NeedsYouItem"];
+export type NeedsYouList = Schemas["NeedsYouList"];
 export type SetOrchestratorIdentityInput = Schemas["SetOrchestratorIdentityInput"];
 export type ProjectRepositoryEntry = Schemas["ProjectRepositoryEntry"];
 export type ProjectRepositoryList = Schemas["ProjectRepositoryList"];
@@ -182,6 +184,7 @@ export type SessionInterfaceTransitionPhase =
   Schemas["SessionInterfaceTransitionPhase"];
 export type SessionInterfaceTransition =
   Schemas["SessionInterfaceTransition"];
+export type SavedTerminal = Schemas["SavedTerminal"];
 export type SessionInterfaceTransitionStatus =
   Schemas["SessionInterfaceTransitionStatus"];
 export type StartSessionInterfaceTransitionInput =
