@@ -82,6 +82,7 @@ import type { CloudSignInLinkResult, CloudSignInState } from "./shared/cloud-sig
 import {
 	CLOUD_SHARE_PROGRESS_CHANNEL,
 	type CloudShareAccess,
+	type PRScreenshotApproval,
 	type CloudShareFile,
 	type CloudShareGrants,
 	type CloudShareInvite,
@@ -683,6 +684,7 @@ const api = {
 		list: (baseUrl: string) => ipcRenderer.invoke("cloudShare:list", { baseUrl }) as Promise<CloudShareLinks>,
 		/** The links this computer published remote hosts' files to; their daemons list none. */
 		hostLinks: (baseUrl: string) => ipcRenderer.invoke("cloudShare:hostLinks", { baseUrl }) as Promise<HostShareLink[]>,
+		publishPRScreenshots: (input: PRScreenshotApproval) => ipcRenderer.invoke("cloudShare:publishPRScreenshots", input) as Promise<void>,
 		publish: (file: CloudShareFile) => ipcRenderer.invoke("cloudShare:publish", file) as Promise<CloudSharePublishResult>,
 		cancel: () => ipcRenderer.invoke("cloudShare:cancel") as Promise<void>,
 		unpublish: (baseUrl: string, shareId: string) => ipcRenderer.invoke("cloudShare:unpublish", { baseUrl, shareId }) as Promise<void>,

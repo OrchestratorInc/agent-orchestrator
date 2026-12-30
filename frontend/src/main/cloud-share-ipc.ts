@@ -17,6 +17,7 @@ import {
 	MAX_LISTED_PAGE_FILE_SKIPS,
 	sameShareFingerprint,
 	type CloudShareAccess,
+	type PRScreenshotApproval,
 	type CloudShareFile,
 	type CloudShareGrants,
 	type CloudShareInvite,
@@ -71,6 +72,7 @@ import {
 	snapshotHostShareFile,
 	snapshotShareFile,
 	statShareFile,
+	publishPRScreenshots,
 	unpublishShareLink,
 	uploadShare,
 } from "./cloud-share";
@@ -335,6 +337,7 @@ function pageFilesOutcome(page: PageFilesTaken<unknown>, uploaded: PageFilesOutc
 const UNSCANNED_PAGE_FILES: CloudSharePageFiles = { included: 0, skipped: 0, videos: 0, unsupported: false, left: [], unscanned: true };
 
 export interface CloudShareIpcDeps extends CloudShareApi {
+	controlPlaneUrl?: () => Promise<string | null>;
 	ipcMain: Pick<IpcMain, "handle">;
 	/** The daemon's data directory, which holds artifacts/<session>. */
 	daemonDataDir: () => string;
@@ -1112,6 +1115,13 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 	// have no copy of the records, so the renderer marks their files from these.
 	deps.ipcMain.handle("cloudShare:hostLinks", async (_event, value: unknown): Promise<HostShareLink[]> =>
 		hostShareLinks(await deps.records.list(), baseUrlArgument(value)));
+
+	deps.ipcMain.handle("cloudShare:publishPRScreenshots", async (event, input: PRScreenshotApproval): Promise<void> => {
+		requireMainFrame(event);
+		const baseUrl = await deps.controlPlaneUrl?.();
+		if (!baseUrl) throw new CloudShareError("invalid_request", "Cloud is unavailable.");
+		await publishPRScreenshots(deps, baseUrl, input);
+	});
 
 	deps.ipcMain.handle("cloudShare:unpublish", async (event, value: unknown): Promise<void> => {
 		requireMainFrame(event);

@@ -426,3 +426,20 @@ export interface CloudShareProgress {
 }
 
 export const CLOUD_SHARE_PROGRESS_CHANNEL = "cloudShare:progress";
+
+export interface PRScreenshotSelection {
+	path: string;
+	sha256: string;
+	preview: string;
+	expires: number;
+	position: "Before" | "After" | "Screenshot";
+}
+
+export interface PRScreenshotApproval {
+	orgId: string;
+	sessionId: string;
+	number: number;
+	prUrl: string;
+	public: true;
+	images: PRScreenshotSelection[];
+}

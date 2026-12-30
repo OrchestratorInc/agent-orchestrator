@@ -4910,6 +4910,7 @@ async function requestDaemonJson(method: string, apiPath: string, body?: unknown
 const shareSnapshotDir = path.join(desktopDataDir, "tmp", "share-uploads");
 void clearShareSnapshots(shareSnapshotDir).catch(() => undefined);
 registerCloudShareIpc({
+	controlPlaneUrl: () => cloudControlPlaneUrl(),
 	ipcMain,
 	daemonDataDir: resolvedDaemonDataDir,
 	snapshotDir: () => shareSnapshotDir,

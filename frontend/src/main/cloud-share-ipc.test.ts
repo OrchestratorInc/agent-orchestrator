@@ -1376,6 +1376,7 @@ describe("cloudShare IPC", () => {
 		const { handlers } = setup();
 		const subframe = { sender: { id: 7 }, senderFrame: { parent: {} } };
 		for (const [channel, value] of [
+			["cloudShare:publishPRScreenshots", { public: true }],
 			["cloudShare:setAccess", { baseUrl: "https://cp.test", shareId: SHARE_ID, access: "anyone" }],
 			["cloudShare:invite", { baseUrl: "https://cp.test", shareId: SHARE_ID, emails: ["a@b.co"] }],
 			["cloudShare:removeGrant", { baseUrl: "https://cp.test", shareId: SHARE_ID, grantId: GRANT_ID }],

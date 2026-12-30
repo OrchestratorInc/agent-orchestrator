@@ -678,6 +678,8 @@ export interface CloudCpClient {
 	/** Posts a comment, or a reply in a review thread, as the person. */
 	postPullRequestComment(orgId: string, sessionId: string, number: number, input: { prUrl: string; body: string; threadId?: string }, options?: CloudCpRequestOptions): Promise<unknown>;
 	resolvePullRequestThread(orgId: string, sessionId: string, number: number, threadId: string, prUrl: string, options?: CloudCpRequestOptions): Promise<{ ok: boolean }>;
+	listPRScreenshots(orgId: string, sessionId: string, number: number, prUrl: string, options?: CloudCpRequestOptions): Promise<{ links: { id: string; name: string }[] }>;
+	previewPRScreenshot(orgId: string, sessionId: string, number: number, input: { prUrl: string; path: string; sha256: string }, options?: CloudCpRequestOptions): Promise<{ png: string; preview: string; expires: number }>;
 	/** Marks ready, converts to draft, closes or reopens a pull request as the person. */
 	changePullRequestState(orgId: string, sessionId: string, number: number, input: { prUrl: string; action: "ready" | "draft" | "close" | "reopen" }, options?: CloudCpRequestOptions): Promise<{ ok: boolean }>;
 	mergeSessionPullRequest(orgId: string, sessionId: string, number: number, input: { prUrl: string; expectedHeadSha: string; method?: "merge" | "squash" | "rebase" }, options?: CloudCpRequestOptions): Promise<{ status: string }>;
@@ -1700,6 +1702,10 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/comments`, { body: input, resourceForbidden: true, signal: o?.signal }),
 		resolvePullRequestThread: (orgId, sessionId, number, threadId, prUrl, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/threads/${seg(threadId)}/resolve`, { body: { prUrl }, resourceForbidden: true, signal: o?.signal }),
+		listPRScreenshots: (orgId, sessionId, number, prUrl, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/screenshots`, { query: { prUrl }, resourceForbidden: true, signal: o?.signal }),
+		previewPRScreenshot: (orgId, sessionId, number, input, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/screenshots/preview`, { body: input, resourceForbidden: true, signal: o?.signal }),
 		changePullRequestState: (orgId, sessionId, number, input, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/state`, { body: input, resourceForbidden: true, signal: o?.signal }),
 		mergeSessionPullRequest: (orgId, sessionId, number, input, o) =>

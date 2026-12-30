@@ -12,7 +12,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants as fsConstants, promises as fs } from "node:fs";
 import path from "node:path";
-import type { CloudShareAccess, CloudShareGrant, CloudShareGrants, CloudShareInvite, CloudShareLink, CloudShareLinks, CloudShareSubjectGrant } from "../shared/cloud-share";
+import type { PRScreenshotApproval, CloudShareAccess, CloudShareGrant, CloudShareGrants, CloudShareInvite, CloudShareLink, CloudShareLinks, CloudShareSubjectGrant } from "../shared/cloud-share";
 import { parseCloudBaseUrl } from "./cloud-cp-proxy";
 import { withAppOrigin } from "./fetch-origin";
 
@@ -827,6 +827,15 @@ export async function pageEntriesServed(api: CloudShareApi, baseUrl: string, sig
 function shareLinkPath(shareId: string): string {
 	if (!UUID_PATTERN.test(shareId)) throw new CloudShareError("invalid_request", "Not a share link.");
 	return `/me/artifact-shares/${shareId}`;
+}
+
+export async function publishPRScreenshots(api: CloudShareApi, baseUrl: string, input: PRScreenshotApproval): Promise<void> {
+	const { orgId, sessionId, number, prUrl, images } = input;
+	if (!UUID_PATTERN.test(orgId) || !UUID_PATTERN.test(sessionId) || !Number.isSafeInteger(number) || number < 1 ||
+		input.public !== true || !Array.isArray(images) || !images.length || images.length > 4) {
+		throw new CloudShareError("invalid_request", "Select screenshots for a pull request.");
+	}
+	await callApi(api, baseUrl, "POST", `/me/artifact-shares/pr-screenshots/${orgId}/${sessionId}/${number}`, { prUrl, images, public: true });
 }
 
 export async function unpublishShareLink(api: CloudShareApi, baseUrl: string, shareId: string): Promise<void> {

@@ -3,6 +3,8 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { noPRDetails } from "../lib/pr-display";
+import { aoBridge } from "../lib/bridge";
+import { ScreenshotReview } from "./PRScreenshots";
 import { PRActionButton } from "./PRActions";
 
 const cloudCp = vi.hoisted(() => ({ mergeSessionPullRequest: vi.fn(), changePullRequestState: vi.fn() }));
@@ -68,4 +70,34 @@ describe("PRActionButton in AO Cloud", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Ready for review" }));
 		await waitFor(() => expect(cloudCp.changePullRequestState).toHaveBeenCalledWith("org-1", "s-1", 7, { prUrl: "https://github.com/o/r/pull/7", action: "ready" }));
 	});
+});
+
+it("publishes only the reviewed PR preview after explicit selection, never on cancel", async () => {
+	const publish = vi.spyOn(aoBridge.cloudShare, "publishPRScreenshots").mockResolvedValue(undefined);
+	const client = {
+		listPRScreenshots: async () => ({ links: [] }),
+		listSessionArtifacts: async () => ({ artifacts: ["before.png", "after.png"].map((name) => ({ registered: true, name, path: name, sha256: name, size: 10 })) }),
+		previewPRScreenshot: async (_org: string, _session: string, _number: number, { path }: { path: string }) => ({ preview: "reviewed-" + path, expires: 100, png: "AA==" }),
+	};
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<ScreenshotReview userId="person" baseUrl="https://cloud.test" client={client as never} orgId="org" sessionId="session" pr={pr("open")} />
+		</QueryClientProvider>,
+	);
+	const open = () => fireEvent.click(screen.getByRole("button", { name: "Screenshots" }));
+	open();
+	fireEvent.load(await screen.findByAltText("before.png"));
+	fireEvent.click(screen.getByRole("checkbox", { name: "before.png" }));
+	fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+	expect(publish).not.toHaveBeenCalled();
+	open();
+	fireEvent.load(await screen.findByAltText("after.png"));
+	expect(screen.getByRole("button", { name: "Publish publicly (0)" })).toBeDisabled();
+	fireEvent.click(screen.getByRole("checkbox", { name: "after.png" }));
+	fireEvent.click(screen.getByRole("button", { name: "Publish publicly (1)" }));
+	await waitFor(() => expect(publish).toHaveBeenCalledWith({
+		orgId: "org", sessionId: "session", prUrl: pr("open").url, number: 7, public: true,
+		images: [{ path: "after.png", sha256: "after.png", preview: "reviewed-after.png", expires: 100, position: "After" }],
+	}));
+	publish.mockRestore();
 });
