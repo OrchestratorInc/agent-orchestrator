@@ -3031,14 +3031,14 @@ WHERE conversation_id = sqlc.arg(conversation_id)
   AND promotion_started_at IS NULL;
 
 -- How often the work a turn carries was stopped and queued again. Stopped work keeps its count when it runs again
--- batched into a turn with newer input.
+-- batched into a turn with newer input. A retry after a failure or a usage limit is not a stop.
 -- name: CountConversationTurnStops :one
 WITH RECURSIVE stopped(turn_id, stops) AS (
     SELECT turn.id, 0
     FROM conversation_turns AS turn
     WHERE turn.conversation_id = sqlc.arg(conversation_id) AND turn.id = sqlc.arg(turn_id)
     UNION
-    SELECT source.id, stopped.stops + 1
+    SELECT source.id, stopped.stops + (source.state = 'interrupted')
     FROM stopped
     JOIN conversation_turns AS turn ON turn.id = stopped.turn_id OR (turn.promoted_to_turn_id = stopped.turn_id AND turn.batched_input = 1)
     JOIN conversation_turns AS source ON source.id = turn.retry_of_turn_id

@@ -9,9 +9,10 @@ export function runtimeSourceFiles() {
 	return ["package.json", "package-lock.json", "claude-host.mjs"];
 }
 
-// Claude Code can move only these running tools to the background. A "now" message cancels any other.
+// Claude Code can move only these running tools to the background. A "now" message cancels any other. An open
+// ask_user question is left alone, since the message can be its answer.
 function aoAllMovable(session, ids) {
-	return ids.every(id => /^(?:Bash|Agent|Task|mcp__.+)$/.test(session.toolUseCache?.[id]?.name ?? ""));
+	return ids.every(id => /^(?:Bash|PowerShell|Agent|Task|mcp__(?!ao__ask_user$).+)$/.test(session.toolUseCache?.[id]?.name ?? ""));
 }
 
 // Moves a command once the tool that kept the message from interrupting has ended.

@@ -41,8 +41,9 @@ const ReactionIDPrefix = "bot-reaction:"
 // ReactionNote goes with the user's emoji reaction. Cloud's apps send the same text from packages/shared/chat/reaction.ts.
 const ReactionNote = "The emoji in this message is a reaction the user tapped on the quoted message, not something they typed. Do what it calls for, then write back only if they need to know or do something: it answered or decided something and they must know the outcome, something failed, its meaning is unclear and matters (such as a 👎 on a proposal), or the quoted message waits for their approval in words, which a reaction does not give, so tell them to type it. Otherwise, as for thanks, agreement or a joke, reply with only " + SilentTag + ": no emoji, no thanks, no reason. This covers only the reaction: anything they typed that is still unanswered gets its answer as usual, without a tag, and work already under way goes on and ends as it would have."
 
-// MovedWorkNote goes with a message that may move the agent's running work to the background.
-const MovedWorkNote = "If a command or subagent of yours was running, it was moved to the background and goes on there. Do not start it again, wait for it or check on it: its result comes to you when it ends. Do whatever depends on it only then."
+// MovedWorkNote goes with a message that may move the agent's running work to the background. The result arrives
+// outside any wake, where nothing reads a tag, and the chat would hide a reply that has one.
+const MovedWorkNote = "If a command or subagent of yours was running, it was moved to the background and goes on there. Do not start it again, wait for it or check on it: its result comes to you when it ends. Do whatever depends on it only then. Your reply to that result goes straight to the user's chat, whatever an earlier message said about tags: write what they should know as plain text without a tag, or only " + SilentTag + " if nothing in it needs them."
 
 // RedeliveredNote ends a wake sent again because the user's message stopped it.
 const RedeliveredNote = "This is being sent again: a message from the user stopped you while you were working on it, and that message has been answered. Check what you already did, do not repeat it, and finish the rest."

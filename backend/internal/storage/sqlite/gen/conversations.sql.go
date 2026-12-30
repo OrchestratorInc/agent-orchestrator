@@ -745,7 +745,7 @@ WITH RECURSIVE stopped(turn_id, stops) AS (
     FROM conversation_turns AS turn
     WHERE turn.conversation_id = ?1 AND turn.id = ?2
     UNION
-    SELECT source.id, stopped.stops + 1
+    SELECT source.id, stopped.stops + (source.state = 'interrupted')
     FROM stopped
     JOIN conversation_turns AS turn ON turn.id = stopped.turn_id OR (turn.promoted_to_turn_id = stopped.turn_id AND turn.batched_input = 1)
     JOIN conversation_turns AS source ON source.id = turn.retry_of_turn_id
@@ -761,7 +761,7 @@ type CountConversationTurnStopsParams struct {
 }
 
 // How often the work a turn carries was stopped and queued again. Stopped work keeps its count when it runs again
-// batched into a turn with newer input.
+// batched into a turn with newer input. A retry after a failure or a usage limit is not a stop.
 func (q *Queries) CountConversationTurnStops(ctx context.Context, arg CountConversationTurnStopsParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countConversationTurnStops, arg.ConversationID, arg.TurnID)
 	var stops int64

@@ -27,8 +27,8 @@ var errStopNotWanted = errors.New("the running turn no longer keeps the user's m
 // userHoldLimit is long enough for most commands to end, and short enough that the user is not left waiting.
 const userHoldLimit = 10 * time.Second
 
-// maxHoldGrowth stops the hold from growing past about two hours.
-const maxHoldGrowth = 6
+// maxHoldGrowth ends the growth at nine times the first hold, 90 seconds.
+const maxHoldGrowth = 2
 
 // userFirstCheck reads the session once, since its kind never changes and the check runs whenever a turn settles.
 func (s *Service) userFirstCheck(ctx context.Context, cfg StartConfig) func(context.Context) bool {

@@ -1275,7 +1275,7 @@ func (c *conversation) steeringState(msg ports.ChatUserMessage) SteeringState {
 			state.QuestionOpen = true
 		default:
 			state.ToolRunning = true
-			state.MovableRunning = state.MovableRunning || name == "Bash" || strings.HasPrefix(name, "mcp__")
+			state.MovableRunning = state.MovableRunning || name == "Bash" || name == "PowerShell" || strings.HasPrefix(name, "mcp__")
 			state.ApprovalOpen = state.ApprovalOpen || tool.status == acpsdk.ToolCallStatusPending
 		}
 	}

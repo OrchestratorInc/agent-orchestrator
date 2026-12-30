@@ -799,7 +799,7 @@ message waits for a tool Claude can only cancel, such as a web search. For other
 agents, when one tool call has kept the message from the agent for 10 seconds,
 the daemon queues the turn's input again, stops the turn, and runs the message on
 its own; the stopped work runs after it. Each stop of the same work triples the
-next wait (30, then 90 seconds), so the work can finish. A background turn (a
+next wait, to 30 and then at most 90 seconds, so the work can finish. A background turn (a
 wake, report or automation) whose agent cannot take the message is stopped at
 once the first time. The daemon also stops no turn while the agent has work in
 the background, because stopping would end that work. Work the user

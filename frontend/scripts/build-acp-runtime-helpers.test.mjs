@@ -843,16 +843,19 @@ describe("patchClaudeSteering", () => {
 		const turn = { foregroundToolCallIds: new Set() };
 		const session = {
 			turnQueue: [turn], openUserInputs: new Set(), emittedToolCalls: new Set(), liveBackgroundTasks: new Map(),
-			toolUseCache: { bash: { name: "Bash" }, agent: { name: "Agent" }, mcp: { name: "mcp__slow__job" }, search: { name: "WebSearch" } },
+			toolUseCache: { bash: { name: "Bash" }, pwsh: { name: "PowerShell" }, ask: { name: "mcp__ao__ask_user" }, agent: { name: "Agent" }, mcp: { name: "mcp__slow__job" }, search: { name: "WebSearch" } },
 			query: { backgroundTasks: async () => { moves += 1; return true; } },
 		};
 		expect(prompt(user, session, "p")).toBeUndefined();
-		for (const id of ["bash", "agent", "mcp"]) {
+		for (const id of ["bash", "pwsh", "agent", "mcp"]) {
 			session.emittedToolCalls = new Set([id]);
 			expect(steer(user, session)).toBe("now");
 			expect(prompt(user, session, "p")).toBe("now");
 			expect(prompt({}, session, "p")).toBeUndefined();
 		}
+
+		session.emittedToolCalls = new Set(["ask"]);
+		expect(prompt(user, session, "p")).toBeUndefined();
 
 		session.emittedToolCalls = new Set(["search"]);
 		session.liveBackgroundTasks.set("shell", { backgrounded: false });
