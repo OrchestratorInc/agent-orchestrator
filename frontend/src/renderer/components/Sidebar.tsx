@@ -414,20 +414,17 @@ function measureSidebarMinWidth(
 	const brand = Array.from(document.querySelectorAll<HTMLElement>("[data-sidebar-brand]")).find(
 		(el) => el.getBoundingClientRect().width > 0,
 	);
-	if (!brand) {
+	const label = brand?.querySelector<HTMLElement>("[data-brand-label]");
+	if (!brand || !label) {
 		cacheRef.current = null;
 		return SIDEBAR_MIN_WIDTH;
 	}
 	// Measure the label's natural width (its scrollWidth), not its painted width:
 	// the titlebar clips the label to the sidebar, so the painted width would
-	// shrink the floor to whatever the sidebar already is. Without a separate
-	// label (the Windows header), the whole brand element is the label.
-	const label = brand.querySelector<HTMLElement>("[data-brand-label]");
+	// shrink the floor to whatever the sidebar already is.
 	// +1px of slack: scrollWidth is rounded, and a fractional label width would
 	// otherwise clip the last letter at exactly the floor.
-	const fit = label
-		? Math.ceil(label.getBoundingClientRect().left + label.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP + 1)
-		: Math.ceil(brand.getBoundingClientRect().left + brand.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP);
+	const fit = Math.ceil(label.getBoundingClientRect().left + label.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP + 1);
 	const value = Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, fit));
 	cacheRef.current = { key: sidebarMinWidthKey(brand), brand, value, viewportWidth, viewportHeight };
 	return value;
@@ -1316,7 +1313,8 @@ export const Sidebar = memo(function Sidebar({
 					type="button"
 				>
 					<span
-						className="sidebar-expanded-chrome min-w-0 flex-1 truncate text-base font-semibold leading-tight tracking-tight-lg text-foreground group-data-[collapsible=icon]:hidden"
+						data-brand-label=""
+						className="sidebar-expanded-chrome min-w-0 truncate text-base font-semibold leading-tight tracking-tight-lg text-foreground group-data-[collapsible=icon]:hidden"
 					>
 						<BuildInfoTooltip>Orchestrator</BuildInfoTooltip>
 					</span>
