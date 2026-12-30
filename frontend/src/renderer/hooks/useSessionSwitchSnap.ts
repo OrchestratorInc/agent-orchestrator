@@ -18,7 +18,7 @@ export function blurSessionWorkspace(workspace = document.getElementById(SESSION
 	if (workspace && active instanceof HTMLElement && workspace.contains(active)) active.blur();
 }
 
-let early: { sessionId: string; text: string } | undefined;
+let early: { sessionId: string; text: string; rendered: boolean } | undefined;
 
 /** What was typed since the switch to this session began, handed over once. */
 export function takeEarlyTyping(sessionId: string): string {
@@ -31,11 +31,13 @@ export function takeEarlyTyping(sessionId: string): string {
 /**
  * Keeps keys typed before the destination's composer takes over. They would go
  * to the clicked sidebar row, or to a chat still opening from an earlier click.
+ * Once the destination is on screen, its own focused field (a terminal, a
+ * question card) gets them.
  */
 function keepEarlyKey(event: KeyboardEvent) {
 	if (!early || event.metaKey || event.ctrlKey || isDialogOrMenuOpen()) return;
 	const field = document.activeElement?.closest("input, textarea, [contenteditable]");
-	if (field && !document.getElementById(SESSION_WORKSPACE_ID)?.contains(field)) return;
+	if (field && ((early.rendered && !switchHeld) || !document.getElementById(SESSION_WORKSPACE_ID)?.contains(field))) return;
 	if (event.key === "Backspace") early.text = early.text.slice(0, -1);
 	else if (event.key.length === 1) early.text += event.key;
 	else return;
@@ -101,12 +103,13 @@ export function useSessionSwitchSnap() {
 			// keystrokes typed in between would still reach the old composer.
 			blurSessionWorkspace();
 			target = event.toLocation.href;
-			early = { sessionId: decodeURIComponent(event.toLocation.pathname.replace(/\/$/, "").split("/").pop()!), text: "" };
+			early = { sessionId: decodeURIComponent(event.toLocation.pathname.replace(/\/$/, "").split("/").pop()!), text: "", rendered: false };
 			root.setAttribute(SESSION_SWITCHING_ATTR, "");
 			timer = window.setTimeout(clear, SNAP_TIMEOUT_MS);
 		});
 		const offRendered = router.subscribe("onRendered", (event) => {
 			if (target === undefined || event.toLocation.href !== target) return;
+			if (early) early.rendered = true;
 			clearAfterTwoFrames();
 		});
 		window.addEventListener("keydown", keepEarlyKey, true);

@@ -141,6 +141,11 @@ describe("useSessionSwitchSnap", () => {
 		expect(type("q")).toBe(true);
 		workspace.querySelector("textarea")!.focus();
 		expect(type("a")).toBe(false);
+		setSessionSwitchHeld(true);
+		rendered("/projects/p1/sessions/s1");
+		expect(type("b")).toBe(false);
+		setSessionSwitchHeld(false);
+		expect(type("c")).toBe(true);
 		search.remove();
 		workspace.remove();
 		navigate("/projects/p1/sessions/s3");
