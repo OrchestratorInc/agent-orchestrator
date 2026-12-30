@@ -296,53 +296,56 @@ export function dropRepeatedTerminations<T extends ConversationItem>(items: T[],
 	return kept.length === items.length ? items : kept;
 }
 
-/**
- * The claim an `ao session claim-pr` call's row shows: its outcome, its pull request number
- * and, when the call gave a URL, that pull request's repository.
- */
-function claimShownBy(item: ConversationItem): string | undefined {
-	if (item.kind !== "activity" || item.activityKind !== "command") return undefined;
-	const outcome = claimOutcome(item.status);
-	const claim = outcome && aoClaimShownBy(item);
-	return claim ? `${outcome}:${claim.repo ?? ""}#${Number(claim.number)}` : undefined;
+type Claim = { failed: boolean; number: number; repo?: string; session?: string };
+
+/** The claim an `ao session claim-pr` call's row shows, once the call has ended. */
+function claimShownBy(item: ConversationItem): Claim | undefined {
+	if (item.kind !== "activity" || item.activityKind !== "command" || (item.status !== "completed" && item.status !== "failed")) return undefined;
+	const claim = aoClaimShownBy(item);
+	return claim && { failed: item.status === "failed", number: Number(claim.number), repo: claim.repo, session: claim.session };
 }
 
-/** What a call's row must show to repeat this record: its repository's claim, or one by bare number. */
-function claimRecorded(item: ConversationItem): string[] | undefined {
+function claimRecorded(item: ConversationItem): Claim | undefined {
 	if (item.kind !== "activity" || item.activityKind !== "ao_action" || item.detail?.action !== "pull_request.claimed") return undefined;
-	const outcome = claimOutcome(item.status);
+	if (item.status !== "completed" && item.status !== "failed") return undefined;
 	const number = item.detail.prNumber;
-	if (!outcome || typeof number !== "number" || number <= 0) return undefined;
-	const repo = pullRequestRepo(text(item.detail.href));
-	return [`${outcome}:#${number}`, ...(repo ? [`${outcome}:${repo}#${number}`] : [])];
+	if (typeof number !== "number" || number <= 0) return undefined;
+	return { failed: item.status === "failed", number, repo: pullRequestRepo(text(item.detail.href)), session: text(item.detail.targetSessionId) || undefined };
 }
 
-function claimOutcome(status: ActivityStatus): "claimed" | "failed" | undefined {
-	return status === "completed" ? "claimed" : status === "failed" ? "failed" : undefined;
+/** The request a failed claim's record is named for, which the call that made it prints. */
+function failedClaimRequest(record: ConversationActivity): string | undefined {
+	return /^failed:claim:(.+)$/.exec(text(record.detail?.operationId))?.[1];
 }
 
 /**
- * The daemon's claim records that only repeat a call in `items`, a chat's items in order.
- * An `ao session claim-pr` call already reads "Claimed PR #12", and a failed one opens onto
- * the daemon's reason. A pull request has one completed record, so any completed call for
- * it repeats that record. Each failed claim has its own, so a failed call repeats only the
- * first failed record after it that no earlier call took: a later failure with no call of
- * its own keeps its row and its reason.
+ * Whether `record` only repeats what `call`'s row shows: the same pull request, with the
+ * same outcome, for the same session when the call names one. A call that gives a bare
+ * number names no repository to compare. A failed record repeats only the call that printed
+ * its request, so a failure the call did not make keeps its row and its reason.
  */
-export function repeatedClaims(items: readonly ConversationItem[]): ReadonlySet<ConversationItem> {
+function repeatsCall(record: ConversationActivity, call: ConversationActivity): boolean {
+	const made = claimShownBy(call);
+	const kept = claimRecorded(record);
+	if (!made || !kept || made.failed !== kept.failed || made.number !== kept.number) return false;
+	if (made.repo && made.repo !== kept.repo) return false;
+	if (made.session && kept.session && made.session !== kept.session) return false;
+	if (!kept.failed) return true;
+	const request = failedClaimRequest(record);
+	return Boolean(request) && text(call.detail?.output).includes(request!);
+}
+
+/**
+ * The daemon's claim records in `items` that only repeat a call in `calls`. An `ao session
+ * claim-pr` call already reads "Claimed PR #12", and a failed one opens onto the daemon's
+ * reason. `calls` holds the calls the chat draws: a record with no call drawn keeps its row.
+ */
+export function repeatedClaims(items: readonly ConversationItem[], calls: readonly ConversationItem[]): ReadonlySet<ConversationItem> {
 	const repeated = new Set<ConversationItem>();
-	const records = items.filter((item) => claimRecorded(item) !== undefined);
+	const records = items.filter((item): item is ConversationActivity => claimRecorded(item) !== undefined);
 	if (records.length === 0) return repeated;
-	for (const call of items) {
-		const claim = claimShownBy(call);
-		if (!claim) continue;
-		const repeats = (record: ConversationItem) => !repeated.has(record) && claimRecorded(record)!.includes(claim);
-		if (!claim.startsWith("failed:")) for (const record of records.filter(repeats)) repeated.add(record);
-		else {
-			const record = records.find((each) => each.sequence > call.sequence && repeats(each));
-			if (record) repeated.add(record);
-		}
-	}
+	const made = calls.filter((call): call is ConversationActivity => claimShownBy(call) !== undefined);
+	for (const record of records) if (made.some((call) => repeatsCall(record, call))) repeated.add(record);
 	return repeated;
 }
 
