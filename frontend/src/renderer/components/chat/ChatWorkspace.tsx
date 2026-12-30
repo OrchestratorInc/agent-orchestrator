@@ -3112,7 +3112,7 @@ function ChatWorkspaceContent({
 	const offerShown = offer && !hideComposer && !pendingUserInput && !replying && !pendingReaction && pendingSteerEchoes.length === 0 &&
 		!(repliedTo?.turnId === offer.turnId && repliedTo.sent) ? offer : undefined;
 	const offerDisabled = repliedTo?.turnId === offer?.turnId || Boolean(composerDisabled || newWorkDisabled || chatLogin.locked || sendBlockedReason);
-	// A pick that may have arrived goes again under its own id, which the host takes once.
+	// Every try of a pick goes under its own id, which the host takes once: a refusal says nothing of an earlier try.
 	const quickReplySends = useRef<{ messageId: string; ids: Map<number, string>; pending: boolean }>(undefined);
 	const pickQuickReply = useStableCallback(async (index: number) => {
 		const reply = offerShown?.replies[index];
@@ -3126,8 +3126,7 @@ function ChatWorkspaceContent({
 		setBotActionError(undefined);
 		try {
 			await sendWithRoute(undefined, reply.text, undefined, id, undefined, undefined, undefined, undefined, undefined, undefined, true);
-		} catch (error) {
-			if (SEND_REJECTIONS.has(apiErrorCode(error) ?? "")) sends.ids.delete(index);
+		} catch {
 			setBotActionError(t("chat.login.sendFailed"));
 		} finally {
 			sends.pending = false;

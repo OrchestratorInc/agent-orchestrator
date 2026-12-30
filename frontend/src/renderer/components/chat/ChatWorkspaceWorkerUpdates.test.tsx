@@ -2059,7 +2059,8 @@ describe("Orchestrator V2 chat", () => {
 		});
 
 		it("offers the replies again under the same message id when a send fails", async () => {
-			const onSend = vi.fn().mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(undefined);
+			const onSend = vi.fn().mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"))
+				.mockRejectedValueOnce(Object.assign(new Error("switching"), { code: "CHAT_INTERFACE_TRANSITION" })).mockResolvedValueOnce(undefined);
 			show(localChat(), { onSend });
 			const pick = async (name: RegExp, sends: number) => {
 				await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
@@ -2070,12 +2071,13 @@ describe("Orchestrator V2 chat", () => {
 			expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t send your message");
 			await pick(/Not yet/, 2);
 			await pick(/Merge it/, 3);
+			await pick(/Merge it/, 4);
 			await waitFor(() => expect(strip()).not.toBeInTheDocument());
-			const [merge, notYet, mergeAgain] = onSend.mock.calls.map((call) => call[2] as string);
+			const [merge, notYet, ...mergeAgain] = onSend.mock.calls.map((call) => call[2] as string);
 			expect(merge).toMatch(/\S/);
 			expect(notYet).toMatch(/\S/);
 			expect(notYet).not.toBe(merge);
-			expect(mergeAgain).toBe(merge);
+			expect(mergeAgain).toEqual([merge, merge]);
 		});
 
 		it("shows them only under the orchestrator's latest message, until the user writes", () => {
