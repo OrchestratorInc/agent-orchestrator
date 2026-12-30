@@ -1258,7 +1258,7 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	// Only an explicit user refresh surfaces a loading state. Automatic daily,
 	// wake, and input-change revalidation keeps the last-known-good catalog
 	// visible without causing cache subscribers to show a loader.
-	if mode == modelLoadRefresh && !(agentID == string(domain.HarnessClaudeCode) && cached.RefreshState == "queued") {
+	if mode == modelLoadRefresh && (agentID != string(domain.HarnessClaudeCode) || cached.RefreshState != "queued") {
 		_ = s.persistCatalogState(ctx, cached, hasCached, "refreshing", "", time.Time{}, generation)
 	}
 	call.discovered = true
