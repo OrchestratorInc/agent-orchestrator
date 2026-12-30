@@ -271,7 +271,7 @@ import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motio
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredAutomation, steeredAutomationOf, SteeredBrowserFeedback, steeredBrowserFeedback, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
 import { indexSplitReplies } from "../../../../../packages/shared/chat/split-replies";
-import { isSlackMessageId } from "../../../../../packages/shared/chat/slack";
+import { slackPlaceOf } from "../../../../../packages/shared/chat/slack";
 import { accountFailure, daemonTurnIds, drawnText, isHumanSteer, isSlackSent, joiningAnswer, replacedBotNotices, saidAfter, shownWakeItems, turnFacts, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
@@ -11045,11 +11045,11 @@ function userClusterAuthor(item: ConversationItem): string | undefined {
 	return undefined;
 }
 
-const sentFromSlack = (item: ConversationItem) => isSlackMessageId(item.kind === "message" ? item.clientMessageId : item.detail?.clientMessageId);
+const placeInSlack = (item: ConversationItem) => slackPlaceOf(item.kind === "message" ? item : item.detail ?? {});
 
 function canClubUserPair(upper: ConversationItem, lower: ConversationItem): boolean {
 	if (userClusterAuthor(upper) !== userClusterAuthor(lower)) return false;
-	if (sentFromSlack(upper) !== sentFromSlack(lower)) return false;
+	if (placeInSlack(upper) !== placeInSlack(lower)) return false;
 	if (isSteer(upper) && (lower.kind !== "activity" || !isSteer(lower) || Boolean(lower.detail?.pending))) return false;
 	return true;
 }

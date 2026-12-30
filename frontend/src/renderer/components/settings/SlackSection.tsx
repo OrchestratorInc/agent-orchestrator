@@ -8,11 +8,13 @@ import { retryCloudRead } from "../../hooks/useTeams";
 import { useSlackOrchestrators, type SlackOrchestrator } from "../../hooks/useSlackOrchestrators";
 import { aoBridge } from "../../lib/bridge";
 import type { CloudCpSlackBot, CloudCpSlackBotList, CloudCpSlackBotPlace, CloudCpSlackConnectionResponse, CloudCpUpdateSlackBotRequest } from "../../lib/cloud-cp";
-import { slackBotsQueryKey, slackConnectionQueryKey, slackErrorMessage, slackKeepsApp, startSlackAttempt } from "../../lib/slack-connect";
+import { slackBotsQueryKey, slackConnectionQueryKey, slackBotPage, slackErrorMessage, slackKeepsApp, startSlackAttempt } from "../../lib/slack-connect";
+import { useUiStore } from "../../stores/ui-store";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Switch } from "../ui/switch";
+import { SettingsMenuTrigger } from "./SettingsMenuTrigger";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 
@@ -158,7 +160,7 @@ function ChoiceMenu({ label, all, empty, missing, options, value, disabled, onOp
 			}}
 		>
 			<DropdownMenuTrigger asChild>
-				<Button aria-label={`${label}: ${summary}`} className="max-w-full" disabled={disabled} size="sm" type="button" variant="secondary"><span className="truncate">{summary}</span></Button>
+				<SettingsMenuTrigger aria-label={`${label}: ${summary}`} disabled={disabled} type="button"><span className="truncate">{summary}</span></SettingsMenuTrigger>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="end" className="max-h-80 overflow-y-auto">
 				<DropdownMenuCheckboxItem checked={draft === null} onCheckedChange={(checked) => pick(checked ? null : [])} onSelect={(event) => event.preventDefault()}>{all}</DropdownMenuCheckboxItem>
@@ -220,7 +222,8 @@ function ChannelsRow({ orgId, bot, disabled, onChange }: ChoiceProps) {
 
 function SlackBotRow({ orgId, orchestrator, bot, showWhere, showRules }: {
 	orgId: string;
-	orchestrator: SlackOrchestrator;
+	/** With its project when it has a page of its own. */
+	orchestrator: SlackOrchestrator & { projectId?: string; remoteHostId?: string };
 	bot: CloudCpSlackBot | undefined;
 	/** Names the computer or Cloud, for a list of orchestrators in several places. */
 	showWhere?: boolean;
@@ -281,6 +284,13 @@ function SlackBotRow({ orgId, orchestrator, bot, showWhere, showRules }: {
 	const busy = change.isPending || remove.isPending || reinstall.isPending;
 	const forget = remove.variables?.forget === true || slackKeepsApp(remove.error);
 	const rules = { teammates: bot?.teammates ?? false, channels: bot?.channels ?? true, ...(change.isPending ? change.variables.rules : {}) };
+	const openSettings = () => {
+		if (orchestrator.projectId) useUiStore.getState().openProjectSettings(orchestrator.projectId, { section: "slack", ...(computer ? { hostId: orchestrator.remoteHostId } : { cloudOrgId: orgId }) });
+	};
+	const nameFor = (action: string) => (showWhere ? `${action}: ${name}` : undefined);
+	const removeButton = bot && bot.state !== "creating" ? (
+		<Button aria-label={nameFor(t("settings.slack.remove"))} disabled={change.isPending || reinstall.isPending} onClick={() => { remove.reset(); setRemoving(true); }} size="sm" type="button" variant="destructive-ghost">{t("settings.slack.remove")}</Button>
+	) : null;
 	const linkFirst = computer && !computer.linked
 		? t(computer.here ? "settings.slack.linkThisComputer" : "settings.slack.linkOtherComputer", { computer: computer.label, page: t("settings.remoteHosts"), setting: t("remote.shareThisComputer") })
 		: undefined;
@@ -300,11 +310,18 @@ function SlackBotRow({ orgId, orchestrator, bot, showWhere, showRules }: {
 			<SettingsRow activatesControl={!bot} label={name} description={showWhere ? <>{computer?.label ?? t("settings.cloud")}{" · "}{note()}</> : note()}>
 				{!bot ? (
 					linkFirst || !place ? null : (
-						<Button aria-label={showWhere ? `${t("settings.slack.add")}: ${name}` : undefined} disabled={!connection || connection.reconnect} loading={add.isPending} onClick={() => add.mutate(place)} size="sm" type="button" variant="secondary">{t("settings.slack.add")}</Button>
+						<Button aria-label={nameFor(t("settings.slack.add"))} disabled={!connection || connection.reconnect} loading={add.isPending} onClick={() => add.mutate(place)} size="sm" type="button" variant="secondary">{t("settings.slack.add")}</Button>
 					)
-				) : bot.state !== "creating" ? (
-					<Button aria-label={showWhere ? `${t("settings.slack.remove")}: ${name}` : undefined} disabled={change.isPending || reinstall.isPending} onClick={() => { remove.reset(); setRemoving(true); }} size="sm" type="button" variant="destructive-ghost">{t("settings.slack.remove")}</Button>
-				) : null}
+				) : (
+					<div className="flex items-center gap-1">
+						{bot.state === "active" && bot.appId && connection ? (
+							<Button aria-label={nameFor(t("settings.slack.openInSlack"))} onClick={() => void aoBridge.app.openExternal(slackBotPage(bot.appId!, connection.teamId))} size="sm" type="button" variant="quiet">{t("settings.slack.openInSlack")}</Button>
+						) : null}
+						{showRules ? null : orchestrator.projectId ? (
+							<Button aria-label={nameFor(t("settings.title"))} onClick={openSettings} size="sm" type="button" variant="secondary">{t("settings.title")}</Button>
+						) : removeButton}
+					</div>
+				)}
 			</SettingsRow>
 			{showRules && bot?.state === "active" ? (
 				<>
@@ -324,6 +341,7 @@ function SlackBotRow({ orgId, orchestrator, bot, showWhere, showRules }: {
 					{change.error ? <div className="settings-row-bar text-xs text-destructive" role="alert">{errorOf(change.error)}</div> : null}
 				</>
 			) : null}
+			{showRules && removeButton ? <SettingsRow label={t("settings.slack.removeRow")} description={t("settings.slack.removeDescription")}>{removeButton}</SettingsRow> : null}
 			{bot ? (
 				<ConfirmDialog
 					open={removing}
@@ -348,14 +366,14 @@ export function SlackSection({ orgId, orchestrator }: { orgId: string; orchestra
 	const { ready, botsQuery, errorOf } = useSlack(orgId);
 	const { place, computer } = orchestrator;
 	return (
-		<>
+		<div className="flex flex-col gap-(--size-settings-section-gap,24px)">
 			<SlackWorkspaceSection orgId={orgId} title={t("settings.slack.workspace")} />
 			<SettingsSection title={t("settings.slack.bot")} description={computer ? t("settings.slack.computerOff") : undefined} sectionId="slack-bot" grouped>
 				{botsQuery.data
 					? <SlackBotRow orgId={orgId} orchestrator={orchestrator} bot={place && botsQuery.data.bots.find((bot) => samePlace(bot, place))} showRules />
 					: <LoadState ready={ready} error={errorOf(botsQuery.error)} />}
 			</SettingsSection>
-		</>
+		</div>
 	);
 }
 
@@ -380,7 +398,7 @@ export function SlackSettings({ titleHidden }: { titleHidden?: boolean }) {
 	const { orchestrators, computer, loading, discovering, error } = useSlackOrchestrators(orgId);
 	const bots = botsQuery.data?.bots;
 	const rows = [
-		...orchestrators.map((orchestrator) => ({ orchestrator: orchestrator as SlackOrchestrator, bot: bots?.find((bot) => orchestrator.place && samePlace(bot, orchestrator.place)) })),
+		...orchestrators.map((orchestrator) => ({ orchestrator: orchestrator as typeof orchestrator | (SlackOrchestrator & { projectId?: undefined }), bot: bots?.find((bot) => orchestrator.place && samePlace(bot, orchestrator.place)) })),
 		...(bots ?? [])
 			.filter((bot) => !orchestrators.some(({ place }) => place && samePlace(bot, place)))
 			.map((bot) => ({ orchestrator: { name: bot.name, place: bot, computer: bot.hostId === undefined ? undefined : computer(bot.hostId) }, bot })),

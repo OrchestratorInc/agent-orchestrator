@@ -174,14 +174,14 @@ describe("SlackSection", () => {
 			computer: () => ({ label: "Unlinked computer", here: false, linked: false }),
 			orchestrators: [
 				{ name: "Here", projectId: "a", place: { projectId: "a", hostId: "h1" }, computer: { label: "This computer", here: true, linked: false } },
-				{ name: "Mini", projectId: "b", place: { projectId: "b", hostId: "h2" }, computer: { label: "Mac mini", here: false, linked: true } },
+				{ name: "Mini", projectId: "b", remoteHostId: "mini", place: { projectId: "b", hostId: "h2" }, computer: { label: "Mac mini", here: false, linked: true } },
 			],
 		};
 		const gone = { ...aria, name: "Gone", hostId: "h9" };
 		cloud.client.getSlackConnection.mockResolvedValue({ connection });
 		let bots = [gone];
 		cloud.client.listSlackBots.mockImplementation(async () => ({ bots }));
-		const mini = { ...aria, projectId: "b", hostId: "h2", name: "Mini" };
+		const mini = { ...aria, projectId: "b", hostId: "h2", name: "Mini", appId: "A1" };
 		cloud.client.createSlackBot.mockImplementation(async () => {
 			bots = [gone, mini];
 			return { bot: mini };
@@ -192,7 +192,12 @@ describe("SlackSection", () => {
 		expect(await screen.findByText(/Turn on "Allow access from your devices" in Settings › Remote hosts first/)).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Add to Slack: Here" })).toBeNull();
 		await user.click(screen.getByRole("button", { name: "Add to Slack: Mini" }));
-		expect(await screen.findByRole("button", { name: "Remove: Mini" })).toBeInTheDocument();
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		await user.click(await screen.findByRole("button", { name: "Open in Slack: Mini" }));
+		expect(openExternal).toHaveBeenCalledWith("https://slack.com/app_redirect?app=A1&team=T1");
+		expect(screen.queryByRole("button", { name: "Remove: Mini" })).toBeNull();
+		await user.click(screen.getByRole("button", { name: "Settings: Mini" }));
+		expect(useUiStore.getState().settingsModal).toEqual({ scope: "project", projectId: "b", hostId: "mini", section: "slack" });
 		expect(cloud.client.createSlackBot).toHaveBeenCalledWith("org-1", { projectId: "b", hostId: "h2" });
 
 		expect(screen.getByText(/It can't answer until its computer is linked again/)).toBeInTheDocument();

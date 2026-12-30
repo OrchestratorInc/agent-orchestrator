@@ -91,6 +91,7 @@ import {
 	ShieldCheck,
 	ShieldQuestion,
 	ShieldX,
+	Slack,
 	SquareTerminal,
 	Tag,
 	ToolQuestion,
@@ -225,7 +226,8 @@ import {
 	type TurnArtifactChange,
 	type TurnDiff,
 } from "../../types/conversation";
-import { isSlackMessageId, type SlackSent } from "../../../../../packages/shared/chat/slack";
+import { slackPlaceLabel } from "./slack-labels";
+import { slackPlaceOf, type SlackSent } from "../../../../../packages/shared/chat/slack";
 import { resolveTurnFilePath, turnFileOpenPath, turnPathHints } from "../../lib/turn-file-open-path";
 import { WorkspacePathSegments } from "../ChangedFilesList";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
@@ -2044,7 +2046,8 @@ export function HumanMessage({
 	compactGapAbove?: boolean;
 	joinedBelow?: boolean;
 }) {
-	const fromSlack = isSlackMessageId(message.clientMessageId);
+	const slackPlace = slackPlaceOf(message);
+	const fromSlack = slackPlace !== undefined;
 	const showAuthors = useContext(ShowMessageAuthors);
 	const authorName = showAuthors || fromSlack ? message.authorName : undefined;
 	const { t } = useTranslation();
@@ -2132,7 +2135,7 @@ export function HumanMessage({
 			{waits || ((fromSlack || (authorName && !aside)) && (!joinedAbove || bubbleChat)) ? (
 				<span className="flex max-w-full min-w-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
 					{authorName && (!joinedAbove || bubbleChat) ? <span className="min-w-0 truncate" data-chat-message-author>{authorName}</span> : null}
-					{fromSlack && (!joinedAbove || bubbleChat) ? <span className="shrink-0">{t("chat.slack.from")}</span> : null}
+					{fromSlack && (!joinedAbove || bubbleChat) ? <span className="min-w-0 truncate">{slackPlaceLabel(t, slackPlace)}</span> : null}
 					{waits ? <span className="shrink-0 rounded-full bg-muted px-2 text-caption leading-4.5" data-after-this-turn>{t("chat.automation.afterThisTurn")}</span> : null}
 				</span>
 			) : null}
@@ -5590,7 +5593,35 @@ function OrchestratorMessageRow({ activity, message }: { activity: ConversationA
 
 function SlackSentRow({ sent }: { sent: SlackSent }) {
 	const { t } = useTranslation();
-	return <TwoRowTimelineMarker message={sent.to === "me" ? t("chat.slack.sentToYou") : t("chat.slack.sentTo", { to: sent.to })} detail={sent.text} />;
+	const [expanded, setExpanded] = useState(false);
+	const [clipped, setClipped] = useState(false);
+	const box = useRef<HTMLDivElement>(null);
+	const textId = useId();
+	useLayoutEffect(() => {
+		const element = box.current;
+		if (!element || expanded) return;
+		const measure = () => setClipped(element.scrollHeight > element.clientHeight);
+		measure();
+		const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+		observer?.observe(element);
+		return () => observer?.disconnect();
+	}, [sent.text, expanded]);
+	return (
+		<div className="flex min-w-0 flex-col gap-1.5 py-1" data-slack-sent="">
+			<p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+				<Slack aria-hidden="true" className="size-icon-sm shrink-0" />
+				<span className="min-w-0 truncate">{sent.to === "me" ? t("chat.slack.sentToYou") : t("chat.slack.sentTo", { to: sent.to })}</span>
+			</p>
+			{sent.text ? (
+				<div className="flex min-w-0 flex-col items-start gap-1 border-l-2 border-border pl-3">
+					<div className={cn("w-full min-w-0", !expanded && "max-h-40 overflow-hidden")} id={textId} ref={box}>
+						<ChatMarkdown inertImages safeOrigin text={sent.text} />
+					</div>
+					{clipped ? <div className="text-xs text-muted-foreground"><Button aria-controls={textId} aria-expanded={expanded} onClick={() => setExpanded(!expanded)} type="button" variant="link">{t(expanded ? "chat.fileAnnotationShowLess" : "chat.fileAnnotationShowMore")}</Button></div> : null}
+				</div>
+			) : null}
+		</div>
+	);
 }
 
 function AccountHandoffRow({ accountId, retry }: { accountId?: string; retry?: "sent" | "skipped" }) {
@@ -5688,7 +5719,8 @@ export function SteerMessage({
 	hideFooter?: boolean;
 }) {
 	const { t } = useTranslation();
-	const fromSlack = isSlackMessageId(activity.detail?.clientMessageId);
+	const slackPlace = slackPlaceOf(activity.detail ?? {});
+	const fromSlack = slackPlace !== undefined;
 	const showAuthors = useContext(ShowMessageAuthors);
 	const authorName = showAuthors || fromSlack ? activity.detail?.authorName : undefined;
 	const steerDelete = useContext(PendingSteerDelete);
@@ -5783,7 +5815,7 @@ export function SteerMessage({
 					{(authorName || fromSlack) && (!joinedAbove || bubbleChat) ? (
 						<span className="flex max-w-full min-w-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
 							{authorName ? <span className="min-w-0 truncate" data-chat-message-author>{authorName}</span> : null}
-							{fromSlack ? <span className="shrink-0">{t("chat.slack.from")}</span> : null}
+							{fromSlack ? <span className="min-w-0 truncate">{slackPlaceLabel(t, slackPlace)}</span> : null}
 						</span>
 					) : null}
 					{/* As on a sent message: attachments above the text, outside its bubble. */}

@@ -9,6 +9,7 @@ import { BubbleReplies, humanBubbleClass, MessageTimestamp } from "./ChatTimelin
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
+import { slackAnswerLabel } from "./slack-labels";
 import type { ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
@@ -115,11 +116,13 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 	// there is no answer to show. An answer needs no "Answered" label above it.
 	const showsAnswers = answered && properties.length > 0;
 	const ending = showsAnswers ? null : <p className="text-muted-foreground">{outcome}</p>;
+	const slackPlace = answered ? response.slackPlace : undefined;
+	const answeredFrom = slackPlace === undefined ? undefined : slackAnswerLabel(t, slackPlace);
 
 	// In a bubbles chat (a bot's) the question reads as the bot's bubble and the
 	// answer as the user's, as if both had been said in the conversation.
 	if (bubbles && cardQuestions(activity, harness, "show")) {
-		return <AnsweredQuestions activity={activity} harness={harness} content={content} ending={outcome === "Question closed" ? t("bots.question.unanswered") : outcome} />;
+		return <AnsweredQuestions activity={activity} harness={harness} content={content} ending={outcome === "Question closed" ? t("bots.question.unanswered") : outcome} answeredFrom={answeredFrom} />;
 	}
 	if (bubbles) {
 		const asked: { key: string; prompt: string; fields: PropertyEntry[]; labelled: boolean }[] = form && groups
@@ -168,6 +171,7 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 						</Fragment>
 					);
 				})}
+				{answeredFrom ? <p className="self-end px-1 text-xs text-muted-foreground">{answeredFrom}</p> : null}
 			</section>
 		);
 	}
@@ -193,6 +197,7 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 					{showsAnswers ? <HistoryAnswers properties={properties} content={content} labelled /> : ending}
 				</div>
 			)}
+			{answeredFrom ? <p className="text-muted-foreground">{answeredFrom}</p> : null}
 		</section>
 	);
 }

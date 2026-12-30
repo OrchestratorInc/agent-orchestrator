@@ -344,6 +344,8 @@ export interface ConversationMessage {
 	pullRequestEvent?: PullRequestAutomation;
 	/** The sender's idempotency key. Lets the local echo and this row share one identity. */
 	clientMessageId?: string;
+	/** Where in Slack it was written, when AO Cloud says. Read it with slackPlaceOf. */
+	slackPlace?: string;
 	/** Files a cloud message carries, read back from the control plane. */
 	cloudAttachments?: CloudAttachment[];
 	createdAt: string;
@@ -785,6 +787,8 @@ export interface SystemEventDetail {
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
 	clientMessageId?: string;
+	/** steer: where in Slack it was written, when AO Cloud says. Read it with slackPlaceOf. */
+	slackPlace?: string;
 	/** steer: who wrote it, when that is someone else in a shared AO Cloud session. */
 	authorName?: string;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
@@ -983,6 +987,8 @@ export interface ConversationActivity {
 	inputResponse?: {
 		action: "accept" | "decline" | "cancel";
 		content?: Record<string, unknown>;
+		/** Set when it was answered in Slack: "#dev", "me" for a direct message, "" when the channel is not known. */
+		slackPlace?: string;
 	};
 	/** Provider correlation key used to attach nested agent activity to its parent. */
 	providerItemId?: string;

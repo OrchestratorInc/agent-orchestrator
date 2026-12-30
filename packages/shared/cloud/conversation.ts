@@ -1064,6 +1064,7 @@ export function cloudConversationSnapshot(
 				activity.status = "resolved";
 				activity.inputResponse =
 					action === "accept" && content && typeof content === "object" && !Array.isArray(content) ? { action, content: content as Record<string, unknown> } : { action };
+				if (typeof payload.slackPlace === "string") activity.inputResponse.slackPlace = payload.slackPlace;
 				activity.revision += 1;
 			}
 			continue;
@@ -1352,6 +1353,7 @@ export function cloudConversationSnapshot(
 				senderDisplayName,
 				// The note that asks a new orchestrator to open its chat, and a message from Slack, are known by this.
 				...((automation || isSlackMessageId(payload.clientMessageId)) && typeof payload.clientMessageId === "string" ? { clientMessageId: payload.clientMessageId } : {}),
+				...(typeof payload.slackPlace === "string" ? { slackPlace: payload.slackPlace } : {}),
 				...(automation ? {} : mentionsOf(payload)),
 				...(automation ? {} : fromAsideItem(payload)),
 				...(pullRequestEvent ? { pullRequestEvent } : {}),
@@ -1397,6 +1399,7 @@ export function cloudConversationSnapshot(
 					...steerOrigin(payload),
 					authorName: promptAuthorName(payload, viewerUserId),
 					clientMessageId: isSlackMessageId(quoted?.clientMessageId) ? quoted?.clientMessageId : typeof clientMessageID === "string" ? clientMessageID : undefined,
+					...(quoted?.slackPlace ? { slackPlace: quoted.slackPlace } : {}),
 					// Deleted while the agent was taking it: it got the message anyway.
 					...(payload.deleteRequested === true ? { deliveredBeforeDelete: true } : {}),
 					...steerMentions,

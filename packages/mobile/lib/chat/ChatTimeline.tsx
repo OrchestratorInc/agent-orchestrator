@@ -56,7 +56,7 @@ import { type Join, type Joins, joinsBetween, joinsWithin } from "./bubbleRuns";
 import { NewMessagesLine } from "./NewMessagesLine";
 import { firstNewReplyId, type ReadingVisit } from "./newMessages";
 import { ReplyBubble, ReplyBubbles } from "./ReplyBubbles";
-import { accountFailure, isBareOrchestratorTurn, isFromSlack, orchestratorEraMarker, orchestratorEraSeams, orchestratorEras, type OrchestratorMessage, orchestratorMessageOf, orchestratorMessageText, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat, slackSentIn, startedWorkerOf } from "./orchestratorChat";
+import { accountFailure, fromSlackLabel, isBareOrchestratorTurn, orchestratorEraMarker, orchestratorEraSeams, orchestratorEras, type OrchestratorMessage, orchestratorMessageOf, orchestratorMessageText, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat, slackSentIn, startedWorkerOf } from "./orchestratorChat";
 import { StartedWorkers } from "./StartedWorkers";
 import { RenderFrame } from "./RenderFrame";
 import { useCloudChat } from "./cloudRenderSource";
@@ -1851,6 +1851,7 @@ const TimelineItem = memo(function TimelineItem({
 					{delivery ? <Text style={styles.delivery}>{delivery}</Text> : null}
 				</>
 			);
+			const slackLabel = fromSlackLabel(item);
 			const quotes = item.content?.some((content) => content.type === "excerpt" && content.text) && !replyOf(item.content);
 			// Long-press opens Edit and Copy, so the text is not selectable: a
 			// selection would take the same gesture.
@@ -1860,7 +1861,7 @@ const TimelineItem = memo(function TimelineItem({
 				<View ref={userRow.ref} style={[styles.userRow, joined]} onLayout={userRow.onLayout}>
 					{/* Someone else's prompt in a shared Cloud session names them, as the desktop's does. */}
 					{item.authorName ? <Text numberOfLines={1} style={styles.author} testID="chat-message-author">{item.authorName}</Text> : null}
-					{isFromSlack(item) ? <Text style={styles.author} testID="chat-message-slack">From Slack</Text> : null}
+					{slackLabel ? <Text style={styles.author} testID="chat-message-slack">{slackLabel}</Text> : null}
 					{inOrchestratorTurn ? <MessageBubble
 						own
 						target={body.trim() && !delivery ? { conversationId, messageId: item.id, revision: item.revision, role: "user", turnId: item.turnId, text: body, start: item.text.indexOf(body) } : undefined}
@@ -1940,13 +1941,14 @@ const TimelineItem = memo(function TimelineItem({
 			const card = <OriginMessage label={detail.senderDisplayName?.trim() || sender || "Automation"} text={sender ? stripSenderPrefix(text, sender).trim() : text} />;
 			return <View style={styles.steerRow}>{sender ? <OriginMessageView message={item} fallback={card} /> : card}{files(true)}<SteerNote detail={detail} /></View>;
 		}
+		const slackLabel = fromSlackLabel(item);
 		const { body, attachments } = stagedAttachmentParts(text);
 		// This row never measures, so it sizes from the current estimate rather
 		// than a width inherited on mount, and follows the window when it turns.
 		const steerWidth = { maxWidth: Math.floor(rowEstimate * 0.88) };
 		const steered = <>{body ? <SentText selectable={!inOrchestratorTurn} style={[styles.userText, tintedText]} text={body} /> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}{files(Boolean(body) || attachments.length > 0)}</>;
 		return <View style={[styles.userRow, joined]}>
-			{isFromSlack(item) ? <Text style={styles.author} testID="chat-message-slack">From Slack</Text> : null}
+			{slackLabel ? <Text style={styles.author} testID="chat-message-slack">{slackLabel}</Text> : null}
 			{inOrchestratorTurn
 				? <MessageBubble own target={body.trim() ? { conversationId, messageId: item.id, revision: item.revision, role: "user", turnId: item.turnId, text: body, start: text.indexOf(body) } : undefined} copyText={body} size={steerWidth} bubble={[styles.userBubble, styles.wholeBubble, tintedBubble, joinedOwn]}><SentResponseQuotes content={steeredReferences(detail)} onTint={Boolean(tint)} />{steered}</MessageBubble>
 				: <View style={[styles.userBubble, tintedBubble, steerWidth]}>{steered}</View>}

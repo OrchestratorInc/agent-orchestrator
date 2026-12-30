@@ -433,12 +433,14 @@ function AnsweredRow({ label, picked, ticked }: { label: string; picked: boolean
 }
 
 /** A bot chat's question history: one card that steps through the form's questions. */
-export function AnsweredQuestions({ activity, harness, content, ending }: {
+export function AnsweredQuestions({ activity, harness, content, ending, answeredFrom }: {
 	activity: ConversationActivity;
 	harness?: string;
 	/** What was sent; absent when the form ended without an answer. */
 	content?: Record<string, unknown>;
 	ending: string;
+	/** Says where in Slack it was answered. */
+	answeredFrom?: string;
 }) {
 	const { t } = useTranslation();
 	const [at, setAt] = useState(0);
@@ -473,6 +475,7 @@ export function AnsweredQuestions({ activity, harness, content, ending }: {
 					</div>
 				) : undefined}
 			/>
+			{answeredFrom ? <p className="px-1 text-xs text-muted-foreground">{answeredFrom}</p> : null}
 		</section>
 	);
 }

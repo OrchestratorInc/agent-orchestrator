@@ -48,6 +48,9 @@ export const slackConnectionQueryKey = ({ baseUrl, userId, orgId }: SlackAttempt
 
 export const slackBotsQueryKey = ({ baseUrl, userId, orgId }: SlackAttempt) => ["cloud-slack-bots", baseUrl, userId, orgId] as const;
 
+/** Slack's page for a bot, which opens the person's direct messages with it. */
+export const slackBotPage = (appId: string, teamId: string) => `https://slack.com/app_redirect?${new URLSearchParams({ app: appId, team: teamId })}`;
+
 /** What went wrong, in the control plane's own words where it explains Slack's refusal. */
 export function slackErrorMessage(error: unknown, t: TFunction, fallback: string): string {
 	if (error instanceof CloudCpError && (error.code?.startsWith("SLACK_") || error.code === "COMPUTER_OFFLINE") && error.message) return error.message;

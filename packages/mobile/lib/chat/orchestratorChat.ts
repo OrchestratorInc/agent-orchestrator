@@ -11,7 +11,7 @@
 import { automationOf, isRelayedMention } from "./automationMessages";
 import { digestLines, isEmptyTell, isPlaceholderText, openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../shared/chat/wake-tags";
 import { botReplyOf } from "./botMentions";
-import { isSlackMessageId, type SlackSent, slackSentOf } from "../../../shared/chat/slack";
+import { slackPlaceOf, type SlackSent, slackSentOf } from "../../../shared/chat/slack";
 import { activityStepLabel } from "../../../shared/chat/activity-summary";
 import { workingPhrase, type WorkingPhrase } from "../../../shared/orchestrator/working-phrase";
 import { answeredQuestionRequestId, isHumanSteer } from "./timelineModel";
@@ -80,9 +80,26 @@ export function slackSentIn(item: ConversationItem): SlackSent | undefined {
 	return item.kind === "activity" && item.detail?.event === "slack_sent" ? slackSentOf(item.detail.slackSent) : undefined;
 }
 
-/** Whether the user wrote this message or steer to the orchestrator's bot in Slack. */
+/** Where in Slack the user wrote this message or steer to the orchestrator's bot, if they did. */
+function slackPlaceIn(item: ConversationItem): string | undefined {
+	return slackPlaceOf(item.kind === "message" ? item : item.detail?.event === "steer" ? item.detail : {});
+}
+
 export function isFromSlack(item: ConversationItem): boolean {
-	return isSlackMessageId(item.kind === "message" ? item.clientMessageId : item.detail?.event === "steer" ? item.detail.clientMessageId : undefined);
+	return slackPlaceIn(item) !== undefined;
+}
+
+const slackPlaceName = (place: string) => (place === "me" ? "a Slack direct message" : place ? `${place} in Slack` : "a Slack channel");
+
+/** The line over a message or steer from Slack. */
+export function fromSlackLabel(item: ConversationItem): string | undefined {
+	const place = slackPlaceIn(item);
+	return place === undefined ? undefined : `From ${slackPlaceName(place)} · answers go there too`;
+}
+
+/** The line under a question that was answered in Slack. */
+export function answeredInSlackLabel({ inputResponse }: ConversationActivity): string | undefined {
+	return inputResponse?.action === "accept" && inputResponse.slackPlace !== undefined ? `Answered from ${slackPlaceName(inputResponse.slackPlace)}` : undefined;
 }
 
 /** Where a chat became an orchestrator's ("v2") or went back to a project's ("v1"). */
