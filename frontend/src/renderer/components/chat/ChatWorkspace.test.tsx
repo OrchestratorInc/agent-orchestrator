@@ -3944,7 +3944,7 @@ describe("ChatWorkspace timeline", () => {
 			render(<QueryClientProvider client={client}><ChatWorkspace snapshot={snapshot} session={chatSession} sessionRole="worker" /></QueryClientProvider>);
 
 			const row = screen.getByTestId("reported-artifact-row");
-			expect(row).toHaveTextContent("report.html");
+			expect(row).toHaveTextContent("Report");
 			expect(row).toHaveTextContent("This page is no longer in the session's artifacts.");
 		} finally {
 			vi.unstubAllGlobals();

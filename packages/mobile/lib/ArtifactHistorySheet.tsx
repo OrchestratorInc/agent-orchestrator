@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { LoadingState } from "./LoadingState";
 import { AgentLogo } from "./AgentLogo";
+import { artifactTitle } from "./artifacts";
 import { formatVersionTime, restoredNote, versionAuthor, type ArtifactVersionSummary } from "./artifactVersions";
 import { userFacingError } from "./connectionError";
 import { retryDetail } from "./retryDetail";
@@ -63,7 +64,8 @@ export function ArtifactHistorySheet({ sessionId, path, name, published, onSelec
 	const problem = backend ? error : unavailable || error;
 	const detail = retryDetail("Couldn't load version history", problem, "Try again");
 	const current = versions?.[0]?.version;
-	const subtitle = versions?.length ? `${name} · ${versions.length} ${versions.length === 1 ? "version" : "versions"}` : name;
+	const shownName = name ? artifactTitle(name) : name;
+	const subtitle = versions?.length ? `${shownName} · ${versions.length} ${versions.length === 1 ? "version" : "versions"}` : shownName;
 
 	const renderVersionItem = useCallback(({ item, index }: { item: ArtifactVersionSummary; index: number }) => (
 		<ArtifactVersionRow

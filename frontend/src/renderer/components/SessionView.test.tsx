@@ -6938,7 +6938,7 @@ describe("SessionView", () => {
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.artifactsUnseen).toBe(true);
 			// The toast reaches a maximized Browser and screen readers; Open shows the file.
 			const toast = useUiStore.getState().globalToasts.find((entry) => entry.dedupeKey === "artifact-registered:sess-1");
-			expect(toast?.title).toContain("shot.png");
+			expect(toast?.title).toContain("Shot");
 			expect(toast?.action).toBeDefined();
 			act(() => toast?.action?.run());
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("artifacts");
