@@ -52,6 +52,7 @@ type Launch struct {
 // ownership stays with the existing agent plugin.
 type LaunchConfig struct {
 	ModelLoginRevision string
+	CheckModelLogin    func(context.Context) error
 	// ResolvedBinary is the executable selected by the native binding. Its
 	// setup commands must use the same installation as the ACP process.
 	ResolvedBinary string
@@ -902,6 +903,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	}
 	launchCfg := LaunchConfig{
 		ModelLoginRevision: cfg.ModelLoginRevision,
+		CheckModelLogin:    cfg.CheckModelLogin,
 		SessionID:          cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath,
 		Env:   cfg.Env,
 		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
@@ -1085,6 +1087,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	}
 	launchCfg := LaunchConfig{
 		ModelLoginRevision: cfg.ModelLoginRevision,
+		CheckModelLogin:    cfg.CheckModelLogin,
 		SessionID:          cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath,
 		Env:   cfg.Env,
 		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
@@ -1495,7 +1498,14 @@ func (d *Driver) initialize(
 	conv.hibernationCheck = d.cfg.CanHibernate
 	conv.storedSubagents, conv.storedLaunch = d.cfg.StoredSubagents, cfg
 	if d.cfg.CheckOpening != nil {
-		conv.checkOpening = func(ctx context.Context) error { return d.cfg.CheckOpening(ctx, cfg) }
+		conv.checkOpening = func(ctx context.Context) error {
+			if cfg.CheckModelLogin != nil {
+				if err := cfg.CheckModelLogin(ctx); err != nil {
+					return err
+				}
+			}
+			return d.cfg.CheckOpening(ctx, cfg)
+		}
 	}
 	conv.rollback, conv.rollbackLaunch = d.cfg.Rollback, cfg
 	conv.subagentJournal, conv.journalLaunch = d.cfg.SubagentJournal, cfg

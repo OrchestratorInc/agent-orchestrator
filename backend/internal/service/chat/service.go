@@ -20,6 +20,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 )
 
 // ErrNoController reports a command for a session with no live Chat controller.
@@ -776,6 +777,42 @@ func (s *Service) Start(ctx context.Context, cfg StartConfig) (*Controller, erro
 	return s.startLocked(ctx, cfg)
 }
 
+// A live host skips PrepareControllerEnv. Resolve the target without launch
+// side effects and keep the opening check through deferred prompt dispatch.
+func openingLogin(ctx context.Context, cfg *StartConfig) (string, func(context.Context) error, error) {
+	if cfg.Harness != domain.HarnessClaudeCode {
+		return "", nil, nil
+	}
+	if cfg.CurrentClaudeEnv == nil {
+		if cfg.ModelLoginRevision != "" {
+			return "", nil, ports.ErrModelLoginChanged
+		}
+		return "", nil, nil
+	}
+	envFor, dir := cfg.CurrentClaudeEnv, cfg.WorkspacePath
+	env, err := envFor(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	revision := agentcreds.ClaudeLoginRevision(ctx, dir, env)
+	if cfg.ModelLoginRevision != "" && cfg.ModelLoginRevision != revision {
+		return "", nil, ports.ErrModelLoginChanged
+	}
+	if cfg.ProviderSwitch != nil {
+		cfg.Env = env
+	}
+	return revision, func(ctx context.Context) error {
+		current, err := envFor(ctx)
+		if err != nil {
+			return err
+		}
+		if agentcreds.ClaudeLoginRevision(ctx, dir, current) != revision {
+			return ports.ErrModelLoginChanged
+		}
+		return nil
+	}, nil
+}
+
 // startLocked is the launch implementation shared by ordinary starts and the
 // provider-switch saga. Callers must hold the typed controller gate.
 func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller, error) {
@@ -886,11 +923,18 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		}
 	}
 
+	loginRevision, checkLogin, err := openingLogin(ctx, &cfg)
+	if err != nil {
+		return nil, err
+	}
 	s.mu.RLock()
 	existing := s.ownerControllers[owner]
 	s.mu.RUnlock()
 	if existing != nil && cfg.ProviderSwitch == nil {
 		if existing.State() != ports.ChatControllerStopped {
+			if checkLogin != nil && existing.loginRevision != loginRevision {
+				return nil, ports.ErrModelLoginChanged
+			}
 			return existing, nil
 		}
 		// A stopped event can reach the UI before the projector finishes its final
@@ -1285,6 +1329,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			if prepareErr != nil {
 				return nil, errors.Errorf("prepare chat controller environment: %w", prepareErr)
 			}
+			if checkLogin != nil && agentcreds.ClaudeLoginRevision(prepareCtx, cfg.WorkspacePath, env) != loginRevision {
+				return nil, ports.ErrModelLoginChanged
+			}
 			if target := cfg.Env[aoconfig.EnvComputerUseTarget]; target != "" {
 				launch := make(map[string]string, len(env)+1)
 				maps.Copy(launch, env)
@@ -1316,6 +1363,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		unanswered := s.branchUnanswered(ctx, cfg.SessionID, conversation.ID, activeBranch)
 		freshIfMissing = freshIfMissing || unanswered
 		conv, err = resume(ctx, ports.ChatResumeConfig{
+			CheckModelLogin:        checkLogin,
 			ModelLoginRevision:     cfg.ModelLoginRevision,
 			SessionID:              hostID,
 			ProviderConversationID: cfg.ProviderConversationID,
@@ -1340,6 +1388,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		})
 	} else {
 		conv, err = driver.Start(ctx, ports.ChatStartConfig{
+			CheckModelLogin:       checkLogin,
 			ModelLoginRevision:    cfg.ModelLoginRevision,
 			ProviderIDsScoped:     providerBoundaryID != "" || activeBranch.ProviderIDsScoped,
 			SessionID:             hostID,
@@ -1548,6 +1597,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if switchKeepsQueue {
 		controller.pendingResume, _ = ctx.Value(resumeSwitchKey{}).(*switchResume)
 	}
+	controller.loginRevision, controller.checkOpeningLogin = loginRevision, checkLogin
 	controller.turnsDispatched = s.turnsDispatched
 	controller.telemetry = &s.telemetry
 	controller.onUsageLimitResetMissing = s.backfillUsageLimitReset
@@ -1735,6 +1785,12 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	}
 	if pauseDrainOnStart(ctx) {
 		controller.beginSwitchContinuePause()
+	}
+	if checkLogin != nil {
+		if err := checkLogin(ctx); err != nil {
+			_ = cleanupUnpublishedConversation(conv, cfg.ProviderConversationID == "")
+			return nil, err
+		}
 	}
 	commit, err := notifyControllerReady(
 		cfg, controller, providerBoundary, commitProviderHistory,

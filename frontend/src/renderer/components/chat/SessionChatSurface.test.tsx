@@ -2994,6 +2994,24 @@ describe("selection side-chat operation ownership", () => {
 });
 
 describe("SessionChatSurface switch and continue", () => {
+	it("keeps the Local Claude pick's revision for queued edits and a switch during a running turn", async () => {
+		conversationState.snapshot = {
+			...snapshotFor(session.id), harness: "codex", controller: { state: "busy" },
+			settings: { model: "gpt-5.3", approvalMode: "auto" },
+			turns: [
+				{ id: "running", state: "running", model: "gpt-5.3", requestedAt: "2026-08-02T10:00:00Z" },
+				{ id: "waiting", state: "queued", requestedAt: "2026-08-02T10:00:01Z" },
+			],
+		};
+		const user = userEvent.setup();
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		const pick = { harness: "claude-code", model: "opus", modelLoginRevision: "login-a" };
+		await act(async () => sideMocks.agentSwitch?.onPendingChange(pick));
+		expect(providerSwitchMock).toHaveBeenCalledWith(expect.objectContaining({ modelLoginRevision: "login-a", queueWhenBusy: true }));
+		await user.click(screen.getByRole("button", { name: "Switch & continue" }));
+		expect(conversationCommandState.switchAndContinue).toHaveBeenCalledWith(expect.objectContaining({ targetHarness: "claude-code", model: "opus", modelLoginRevision: "login-a" }));
+	});
+
 	it("renders switch & continue notice when model changes mid-turn, reuses idempotency key, blocks on pending approval, and cancels cleanly", async () => {
 		conversationState.models = [
 			{ id: "gpt-5.3", displayName: "GPT-5.3", default: true, efforts: ["medium"] },

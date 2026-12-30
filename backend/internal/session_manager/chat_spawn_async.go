@@ -98,11 +98,10 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 		}
 	}
 	if in.prompt != "" {
-		if in.earlyAgent {
-			if err := m.checkOpeningLogin(ctx, rec, in.project, in.preparation.workspace.Path); err != nil {
-				rollback()
-				return domain.SessionRecord{}, 0, 0, err
-			}
+		dir := openingWorkspace(in.project, in.preparation)
+		if err := m.checkOpeningLogin(ctx, rec, in.project, dir); err != nil {
+			rollback()
+			return domain.SessionRecord{}, 0, 0, err
 		}
 		if _, err := m.chat.QueueChatPrompt(ctx, id, in.prompt, queuedOpeningPromptSender(in.cfg)); err != nil {
 			rollback()

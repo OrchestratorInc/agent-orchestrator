@@ -407,3 +407,27 @@ func TestClaudeRevisionScopesWarmStatusAndRenewal(t *testing.T) {
 		t.Fatalf("logout calls cli=%d provider=%d", cli, requests)
 	}
 }
+
+func TestLaunchDoesNotReuseUnverifiedCLIOnlyLogin(t *testing.T) {
+	dir := storedLoginDir(t)
+	ctx := t.Context()
+	previous := claudeAuthCommand
+	t.Cleanup(func() { claudeAuthCommand = previous; InvalidateAuthCache() })
+	InvalidateAuthCache()
+	calls := 0
+	claudeAuthCommand = func(context.Context, string, string, map[string]string) (claudeCommandOutput, error) {
+		calls++
+		return claudeCommandOutput{Stdout: []byte(fmt.Sprintf(`{"loggedIn":%t,"apiProvider":"firstParty","authMethod":"claude.ai"}`, calls != 2))}, nil
+	}
+	p := &Plugin{resolvedBinary: filepath.Join(dir, "claude")}
+	if status, err := p.AuthStatus(ctx); err != nil || status != ports.AgentAuthStatusConfigured {
+		t.Fatalf("warm %s %v", status, err)
+	}
+	if status, err := p.ValidateLaunchAuth(ctx, "", nil); err != nil || status != ports.AgentAuthStatusUnauthorized || calls != 2 {
+		t.Fatalf("after logout %s %v, CLI calls %d", status, err, calls)
+	}
+	InvalidateAuthCache()
+	if status, err := p.ValidateLaunchAuth(ctx, "", nil); err != nil || status != ports.AgentAuthStatusConfigured || calls != 3 {
+		t.Fatalf("after sign-in %s %v, CLI calls %d", status, err, calls)
+	}
+}

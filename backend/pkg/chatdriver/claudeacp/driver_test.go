@@ -1021,6 +1021,22 @@ echo '{"loggedIn":true,"apiProvider":"gateway"}'
 	if _, err := driver.Launch(ctx, input); !errors.Is(err, ports.ErrModelLoginChanged) {
 		t.Fatalf("unlisted pick became custom: %v", err)
 	}
+	env["CLAUDE_MODEL_CONFIG"] = `{"availableModels":["team-opus"]}`
+	if _, err := driver.Launch(ctx, input); !errors.Is(err, ports.ErrModelLoginChanged) {
+		t.Fatalf("restricted selection became custom: %v", err)
+	}
+	input.Model = "team-opus"
+	if _, err := driver.Launch(ctx, input); err != nil {
+		t.Fatalf("configured selection: %v", err)
+	}
+	delete(env, "CLAUDE_MODEL_CONFIG")
+	for _, selected := range []string{"sonnet", "gateway-model"} {
+		input.Model = selected
+		env[harnessendpoint.ClaudeModelListEnv] = "gateway-model"
+		if _, err := driver.Launch(ctx, input); err != nil {
+			t.Fatalf("intentional model %s: %v", selected, err)
+		}
+	}
 	input.Model = "only-b"
 	if _, err := driver.Launch(ctx, input); err != nil {
 		t.Fatalf("valid pick: %v", err)

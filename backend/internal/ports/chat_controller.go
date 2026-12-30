@@ -29,6 +29,9 @@ const (
 // ChatControllerStart is the resolved launch contract shared by the coordinator and Chat service.
 type ChatControllerStart struct {
 	ModelLoginRevision string
+	// CurrentClaudeEnv resolves the current bound or pending login without
+	// performing launch-only preparation, including on controller adoption.
+	CurrentClaudeEnv func(context.Context) (map[string]string, error)
 	// ReconnectOnly restricts startup recovery to an existing provider process.
 	ReconnectOnly bool
 	SessionID     domain.SessionID

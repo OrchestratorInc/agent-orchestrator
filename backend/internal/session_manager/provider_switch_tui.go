@@ -79,6 +79,16 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 		return err
 	}
 
+	if target == domain.HarnessClaudeCode && request.ModelLoginRevision != "" {
+		env, err := m.claudeLoginEnv(ctx, rec, project)
+		if err != nil {
+			return err
+		}
+		if err := checkModelLogin(ctx, target, request.ModelLoginRevision, ws.Path, env); err != nil {
+			return err
+		}
+	}
+
 	lastInputAt, releaseInput := m.beginTerminalInputDrain(rec)
 	if releaseInput == nil {
 		releaseInput = func() {}
@@ -166,6 +176,7 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 
 	targetRecord := source
 	md := &targetRecord.Metadata
+	md.ModelLoginRevision = request.ModelLoginRevision
 	if sameAgent {
 		md.Model, md.Effort = cmp.Or(request.Model, md.Model), cmp.Or(request.Effort, md.Effort)
 		targetLaunch = sourceLaunch

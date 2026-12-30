@@ -2666,6 +2666,8 @@ func mapSessionError(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, ports.ErrModelLoginChanged):
+		return apierr.Conflict("MODEL_LOGIN_CHANGED", ports.ErrModelLoginChanged.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrNotFound):
 		return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	case errors.Is(err, ErrPRNotOpen):
@@ -2884,8 +2886,6 @@ func mapSessionError(err error) error {
 	case errors.Is(err, ports.ErrStandingInstructionsUnsupported):
 		return apierr.Invalid("STANDING_INSTRUCTIONS_UNSUPPORTED",
 			"This agent has no private channel for Orchestrator's standing instructions, so Orchestrator will not start it.", nil)
-	case errors.Is(err, ports.ErrModelLoginChanged):
-		return apierr.Conflict("MODEL_LOGIN_CHANGED", ports.ErrModelLoginChanged.Error(), nil)
 	case errors.Is(err, ports.ErrModelCapabilitiesUnavailable):
 		return apierr.Invalid("MODEL_CAPABILITIES_UNAVAILABLE", err.Error(), nil)
 	case errors.Is(err, ports.ErrWorkspaceLocked):

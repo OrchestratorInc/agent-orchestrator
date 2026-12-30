@@ -1962,6 +1962,31 @@ func TestSwitchAndSendWhileTheAgentWorksSwitchesWhenTheMessagesTurnComes(t *test
 	}
 }
 
+func TestQueuedProviderSwitchKeepsClaudeLoginThroughDequeue(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := t.Context()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "busy", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["busy"] == domain.TurnStateRunning
+	})
+	request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, Model: "opus", ModelLoginRevision: "unverifiable", QueueWhenBusy: true}
+	msg := ports.ChatUserMessage{Text: "withheld", Origin: domain.MessageOriginHuman, ClientMessageID: "for-claude"}
+	turn, switched, err := switchAndSend(ctx, h, testSession, request, msg)
+	if err != nil || switched || turn.State != domain.TurnStateQueued {
+		t.Fatalf("queued switch = %+v, switched %v, err %v", turn, switched, err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["withheld"] == domain.TurnStateFailed
+	})
+	if len(driver.fresh.sentTexts()) != 0 || len(h.conv.sentTexts()) != 1 {
+		t.Fatal("sent a queued message under an unverified login")
+	}
+}
+
 func TestInterruptReleasesQueuedAgentSwitch(t *testing.T) {
 	h, _, driver := newEditHarness(t, false)
 	ctx := context.Background()

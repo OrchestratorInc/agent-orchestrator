@@ -18,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentruntime"
 )
 
@@ -1006,5 +1007,38 @@ func TestCommitTransferRetriesTheNoteForAnotherAgent(t *testing.T) {
 	}
 	if _, err := m.readMovedQueue("../../secrets"); !errors.Is(err, ErrTransferUnsupported) {
 		t.Fatalf("a session id that is a path = %v", err)
+	}
+}
+
+func TestReceiveTransferRequiresCurrentClaudeModel(t *testing.T) {
+	for _, model := range []string{"claude-only-a", "claude-only-b", "sonnet", "gateway-choice"} {
+		t.Run(model, func(t *testing.T) {
+			m, store, ws, _ := newMoveManager(t)
+			overrideClaudeManagedSettingsDir(t, t.TempDir())
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+			t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-B")
+			ws.head = strings.Repeat("a", 40)
+			agent := &recordingAgent{}
+			m.agents = singleAgent{agent: agent}
+			origin := "https://github.com/o/r"
+			project := domain.ProjectRecord{ID: "web", Path: "/repo/web", RepoOriginURL: origin}
+			if model == "gateway-choice" {
+				project.Config.Env = map[string]string{"ANTHROPIC_MODEL": model, "ANTHROPIC_BASE_URL": "https://gateway.invalid", "ANTHROPIC_API_KEY": "synthetic-key"}
+			}
+			store.projects["web"] = project
+			m.SetModelCatalog(tuningCatalog{catalog: ports.AgentModelCatalog{ModelLoginRevision: agentcreds.ClaudeLoginRevision(ctx, "", nil), Models: []ports.AgentModelInfo{{ID: "claude-only-b"}}}})
+			_, err := m.ReceiveTransfer(ctx, "web", domain.SessionTransfer{
+				TransferID: "trrecv001", RepoKey: domain.RepositoryKey(origin), Branch: "feat/x", HeadSHA: ws.head,
+				Harness: domain.HarnessClaudeCode, Model: model, HandoffNote: "NOTE",
+			}, "resume")
+			if model == "claude-only-a" {
+				if !errors.Is(err, ports.ErrModelLoginChanged) || agent.lastLaunch.Prompt != "" {
+					t.Fatalf("stale transfer err=%v prompt=%q", err, agent.lastLaunch.Prompt)
+				}
+			} else if err != nil || agent.lastLaunch.Config.Model != model {
+				t.Fatalf("transfer err=%v model=%q", err, agent.lastLaunch.Config.Model)
+			}
+		})
 	}
 }

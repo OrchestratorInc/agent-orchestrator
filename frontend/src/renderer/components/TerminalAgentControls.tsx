@@ -46,7 +46,7 @@ export function TerminalAgentPickerRow({
 		const { harness: targetHarness, model, fastMode, ultracode, autoCompactWindow } = pending;
 		const switched = cloud
 			? cloudSwitch.start(pending)
-			: providerSwitch.mutateAsync({ targetHarness, model, effort: switchEffort(pending), fastMode, ultracode, autoCompactWindow });
+			: providerSwitch.mutateAsync({ targetHarness, model, modelLoginRevision: pending.modelLoginRevision, effort: switchEffort(pending), fastMode, ultracode, autoCompactWindow });
 		void switched
 			.then(() => { setPending(undefined); closeMenu(); })
 			.catch((error) => showGlobalToast(t("agentSwitch.switchFailed"), apiErrorMessage(error), "error"));

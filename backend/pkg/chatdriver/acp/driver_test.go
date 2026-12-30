@@ -10286,7 +10286,7 @@ func TestACPCancelWorkRetriesOnlyTheUnsettledTurn(t *testing.T) {
 
 func TestACPDriverChecksOpeningLoginAtDeferredPromptAndRetry(t *testing.T) {
 	agent := &fakeAgent{promptNoPermission: true}
-	var checks atomic.Int32
+	var checks, boundChecks atomic.Int32
 	driver := New(Config{
 		Harness:      domain.HarnessClaudeCode,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
@@ -10296,14 +10296,21 @@ func TestACPDriverChecksOpeningLoginAtDeferredPromptAndRetry(t *testing.T) {
 			if cfg.ModelLoginRevision != "A" {
 				return errors.New("opening revision lost")
 			}
-			if checks.Add(1) <= 2 {
+			if checks.Add(1) == 1 {
 				return ports.ErrModelLoginChanged
 			}
 			return nil
 		},
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	driver.useTestProcess(fakeSpawn(agent))
-	opened, err := driver.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir(), ModelLoginRevision: "A"})
+	opened, err := driver.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir(), ModelLoginRevision: "A",
+		CheckModelLogin: func(context.Context) error {
+			if boundChecks.Add(1) == 1 {
+				return ports.ErrModelLoginChanged
+			}
+			return nil
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -10334,7 +10341,7 @@ func TestACPDriverChecksOpeningLoginAtDeferredPromptAndRetry(t *testing.T) {
 			if sent || completed.TurnState != domain.TurnStateFailed || !errors.Is(completed.Err, ports.ErrModelLoginChanged) {
 				t.Fatalf("attempt %d sent=%t state=%s error=%v", attempt, sent, completed.TurnState, completed.Err)
 			}
-		} else if !sent || completed.TurnState != domain.TurnStateCompleted || checks.Load() != 3 {
+		} else if !sent || completed.TurnState != domain.TurnStateCompleted || checks.Load() != 2 || boundChecks.Load() != 3 {
 			t.Fatalf("attempt %d sent=%t state=%s checks=%d", attempt, sent, completed.TurnState, checks.Load())
 		}
 	}

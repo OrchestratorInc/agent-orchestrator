@@ -1027,7 +1027,7 @@ func (s *Service) tryWake(ctx context.Context, id domain.SessionID) (timedOut bo
 func wakeTimedOut(wakeCtx context.Context, err error) bool {
 	switch {
 	// An agent's answer keeps its meaning even if a deadline also ended the attempt.
-	case err == nil, errors.Is(err, ports.ErrChatAuthRequired), agentAnswered(err):
+	case err == nil, errors.Is(err, ports.ErrModelLoginChanged), errors.Is(err, ports.ErrChatAuthRequired), agentAnswered(err):
 		return false
 	case errors.Is(err, context.Canceled), wakeCtx.Err() == context.Canceled:
 		return false

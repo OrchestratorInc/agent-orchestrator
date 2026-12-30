@@ -136,6 +136,12 @@ var (
 	ErrChatPromptStalled = errors.New("chat provider stopped responding")
 )
 
+// ChatLoginRefused reports a login failure that must also block terminal fallback.
+func ChatLoginRefused(harness domain.AgentHarness, err error) bool {
+	return errors.Is(err, ErrModelLoginChanged) || harness == domain.HarnessClaudeCode &&
+		(errors.Is(err, ErrAgentAuthRequired) || errors.Is(err, ErrChatAuthRequired))
+}
+
 // ErrOnlyOpenCode2 means OpenCode 1 was asked for and only OpenCode 2 is installed.
 var ErrOnlyOpenCode2 = errors.New("only OpenCode 2 is installed")
 
@@ -381,6 +387,7 @@ func SkillsOf(sessionID, skillSessionID domain.SessionID) domain.SessionID {
 // ChatStartConfig is what a driver needs to open a new provider conversation.
 type ChatStartConfig struct {
 	ModelLoginRevision string
+	CheckModelLogin    func(context.Context) error
 	SessionID          domain.SessionID
 	// DataDir is AO's state root. Provider bindings may write process-scoped
 	// configuration beneath it, but must never use the worktree or an OS-default
@@ -455,6 +462,7 @@ type ChatStartConfig struct {
 // ChatResumeConfig reattaches to a provider conversation after a restart.
 type ChatResumeConfig struct {
 	ModelLoginRevision string
+	CheckModelLogin    func(context.Context) error
 	// ReconnectOnly forbids launching a replacement provider during a health check.
 	ReconnectOnly bool
 	// See ChatStartConfig.ProviderIDsScoped.

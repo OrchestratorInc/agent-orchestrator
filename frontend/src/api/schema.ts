@@ -11069,6 +11069,8 @@ export interface components {
             fastMode?: null | boolean;
             idempotencyKey: string;
             model?: string;
+            /** @description Opaque revision of the local Claude model selection. Omit for a manually entered model. */
+            modelLoginRevision?: string;
             /** @enum {string} */
             permissionMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             planMode?: null | boolean;
@@ -13302,6 +13304,8 @@ export interface components {
             idempotencyKey?: string;
             message?: components["schemas"]["SendConversationMessageRequest"];
             model?: string;
+            /** @description Opaque revision of the local Claude model selection. Omit for a manually entered model. */
+            modelLoginRevision?: string;
             /** @enum {string} */
             permissionMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             queueWhenBusy?: boolean;

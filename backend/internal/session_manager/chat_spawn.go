@@ -6,12 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 )
@@ -219,8 +221,8 @@ func interfaceTransitionProviderBoundaryID(transitionID string) string {
 	return transitionID + ":provider"
 }
 
-func (m *Manager) bindSpawnLogin(ctx context.Context, rec domain.SessionRecord, cfg ports.SpawnConfig, project domain.ProjectRecord, prepared bool) error {
-	if !prepared {
+func (m *Manager) bindSpawnLogin(ctx context.Context, rec domain.SessionRecord, cfg ports.SpawnConfig, project domain.ProjectRecord, accountMatched bool, prep *taskPreparation) error {
+	if !accountMatched {
 		if m.agentAccounts != nil {
 			if err := m.agentAccounts.BindSession(ctx, rec.ID, cfg.Harness, cfg.AgentAccountID); err != nil {
 				return err
@@ -231,21 +233,95 @@ func (m *Manager) bindSpawnLogin(ctx context.Context, rec domain.SessionRecord, 
 	}
 	rec.Harness, rec.IssueID = cfg.Harness, cfg.IssueID
 	rec.Metadata.ModelLoginRevision = cfg.ModelLoginRevision
-	return m.checkOpeningLogin(ctx, rec, project, project.Path)
+	return m.checkOpeningLogin(ctx, rec, project, openingWorkspace(project, prep))
+}
+
+func openingWorkspace(project domain.ProjectRecord, prep *taskPreparation) string {
+	if prep != nil {
+		select {
+		case <-prep.done:
+			if prep.workspace.Path != "" {
+				return prep.workspace.Path
+			}
+		default:
+		}
+	}
+	return project.Path
 }
 
 func (m *Manager) checkOpeningLogin(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord, dir string) error {
 	if rec.Harness != domain.HarnessClaudeCode || rec.Metadata.ModelLoginRevision == "" {
 		return nil
 	}
-	env, err := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness)
+	env, err := m.claudeLoginEnv(ctx, rec, project)
 	if err != nil {
 		return err
+	}
+	return checkModelLogin(ctx, rec.Harness, rec.Metadata.ModelLoginRevision, dir, env)
+}
+
+// Resolve the effective login without rotating the controller's launch credentials.
+// A partial account lookup must never be treated as the computer's login.
+func (m *Manager) claudeLoginEnv(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) (map[string]string, error) {
+	rec.Harness = domain.HarnessClaudeCode
+	env, err := m.runtimeEnvOnAccount(rec, project.Config.Env, m.accountOverride(rec.ID))
+	if err != nil {
+		return nil, errors.Join(ports.ErrModelLoginChanged, err)
 	}
 	if agent, ok := m.agents.Agent(rec.Harness); ok {
 		m.augmentAgentRuntimeEnv(agent, env)
 	}
-	return checkModelLogin(ctx, rec.Harness, rec.Metadata.ModelLoginRevision, dir, env)
+	m.applyImportedConfigEnv(ctx, rec, env)
+	return env, nil
+}
+
+func (m *Manager) currentClaudeEnv(rec domain.SessionRecord) func(context.Context) (map[string]string, error) {
+	return func(ctx context.Context) (map[string]string, error) {
+		project, err := m.loadSessionProject(ctx, rec)
+		if err != nil {
+			return nil, err
+		}
+		return m.claudeLoginEnv(ctx, rec, project)
+	}
+}
+
+func (m *Manager) checkTerminalLogin(ctx context.Context, rec domain.SessionRecord, expected, dir string, launch map[string]string) error {
+	if rec.Harness != domain.HarnessClaudeCode {
+		return nil
+	}
+	current, err := m.currentClaudeEnv(rec)(ctx)
+	if err != nil {
+		return err
+	}
+	if agentcreds.ClaudeLoginRevision(ctx, dir, launch) != expected || agentcreds.ClaudeLoginRevision(ctx, dir, current) != expected {
+		return ports.ErrModelLoginChanged
+	}
+	return nil
+}
+
+// A transfer carries a model name, never the source computer's login.
+// Resolve a concrete pick against the destination before creating the session.
+func (m *Manager) movedClaudeLogin(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectRecord) (string, error) {
+	model := strings.TrimSpace(cfg.AgentConfig.Model)
+	spec, _ := harnessendpoint.Lookup(string(cfg.Harness))
+	if slices.Contains(spec.ReservedModelIDs, strings.ToLower(model)) {
+		return "", nil
+	}
+	env, err := m.chatPreflightEnv(cfg, project.Config.Env)
+	if err != nil {
+		return "", err
+	}
+	if slices.Contains(spec.ModelList(env), model) || env["ANTHROPIC_CUSTOM_MODEL_OPTION"] == model {
+		return "", nil
+	}
+	if m.modelCatalog == nil {
+		return "", ports.ErrModelLoginChanged
+	}
+	catalog, err := m.modelCatalog.Models(ctx, string(cfg.Harness), string(cfg.ProjectID), false)
+	if err != nil || catalog.ModelLoginRevision == "" || !slices.ContainsFunc(catalog.Models, func(item ports.AgentModelInfo) bool { return item.ID == model }) {
+		return "", ports.ErrModelLoginChanged
+	}
+	return catalog.ModelLoginRevision, nil
 }
 
 func checkModelLogin(ctx context.Context, harness domain.AgentHarness, revision, dir string, env map[string]string) error {
@@ -356,6 +432,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	}
 	routeTracker := newChatRouteEnvTracker(ctx, in.cfg.Harness, in.workspace.Path, env)
 	_, err = m.chat.StartChat(ctx, ChatStart{
+		CurrentClaudeEnv:        m.currentClaudeEnv(in.record),
 		ModelLoginRevision:      in.cfg.ModelLoginRevision,
 		SessionID:               id,
 		ProviderConversationID:  providerConversationID,
@@ -922,6 +999,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 	}
 	_, err = m.chat.StartChat(ctx, ChatStart{
 		ModelLoginRevision:      revision,
+		CurrentClaudeEnv:        m.currentClaudeEnv(rec),
 		ReconnectOnly:           reconnectOnly,
 		SessionID:               rec.ID,
 		ProjectID:               rec.ProjectID,

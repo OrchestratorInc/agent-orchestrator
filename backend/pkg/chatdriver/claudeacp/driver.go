@@ -187,7 +187,13 @@ func config(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) acpdri
 			var models []ports.AgentModelInfo
 			configuredOnly := false
 			modelsStarted := time.Now()
-			if _, preserve := claudeACPModelConfig(cfg.Env); !preserve {
+			listedPick := cfg.ModelLoginRevision != "" && cfg.Model != "" && !isClaudeNativeModelAlias(cfg.Model)
+			if config, preserve := claudeACPModelConfig(cfg.Env); preserve {
+				var available []string
+				if listedPick && (json.Unmarshal(config["availableModels"], &available) != nil || !slices.Contains(available, cfg.Model)) {
+					return acpdriver.Launch{}, ports.ErrModelLoginChanged
+				}
+			} else {
 				var modelErr error
 				modelCtx, cancel := context.WithTimeout(ctx, agentcreds.DefaultTimeout)
 				models, modelErr = claudecode.ProviderModelsForLogin(modelCtx, claudeBinary, cfg.WorkspacePath, cfg.Env, cfg.ModelLoginRevision)
@@ -202,10 +208,10 @@ func config(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) acpdri
 				if errors.Is(modelErr, ports.ErrModelLoginChanged) {
 					return acpdriver.Launch{}, modelErr
 				}
-				if cfg.ModelLoginRevision != "" && cfg.Model != "" &&
+				if listedPick && cfg.Env["ANTHROPIC_CUSTOM_MODEL_OPTION"] != cfg.Model &&
 					!errors.Is(modelErr, ports.ErrAgentModelDiscoveryCredentialExpired) &&
 					!slices.ContainsFunc(models, func(m ports.AgentModelInfo) bool { return m.ID == cfg.Model }) &&
-					agentcreds.ResolveClaudeSettings(ctx, cfg.WorkspacePath, cfg.Env, agentcreds.ResolveOptions{}).Model != cfg.Model {
+					!slices.ContainsFunc(claudeConfiguredModels(ctx, cfg.WorkspacePath, cfg.Env), func(m ports.AgentModelInfo) bool { return m.ID == cfg.Model }) {
 					return acpdriver.Launch{}, ports.ErrModelLoginChanged
 				}
 				if modelErr != nil && len(models) == 0 && log != nil {

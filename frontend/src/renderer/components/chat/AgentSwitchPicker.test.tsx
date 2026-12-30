@@ -231,6 +231,18 @@ describe("AgentModelPicker", () => {
 		expect(screen.getByRole("menuitemradio", { name: /^Model 109/ })).toHaveAttribute("aria-checked", "true");
 	});
 
+	it("carries the selected Local Claude catalog revision into a terminal switch", async () => {
+		catalogOverrides.set("claude-code", () => ({
+			modelLoginRevision: "login-a",
+			models: [{ id: "opus", label: "Opus" }, { id: "sonnet", label: "Sonnet" }],
+		}));
+		const user = userEvent.setup();
+		const { onPendingChange } = open({ harness: "claude-code" }, true, "codex");
+		await user.click(screen.getByRole("button", { name: "Agent running in this terminal" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: /^Sonnet/ }));
+		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "claude-code", model: "sonnet", modelLoginRevision: "login-a" }));
+	});
+
 	it("keeps a terminal's menu open after a model is picked for the switch, for its Switch button", async () => {
 		const user = userEvent.setup();
 		const { onPendingChange } = open({ harness: "codex" }, true);

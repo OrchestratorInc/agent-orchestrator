@@ -60,6 +60,7 @@ import type { CloudModelCatalog } from "../../lib/cloud-model-catalog";
 
 export interface PendingAgentSwitch {
 	harness: string;
+	modelLoginRevision?: string;
 	/** Empty starts the agent on its own default model. */
 	model?: string;
 	modelLabel?: string;
@@ -430,15 +431,15 @@ export function AgentModelPicker({
 		queries: others.map((agent) => ({ ...catalogOptions(agent.id), enabled: open })),
 	});
 	// A pending agent offers the models its own session will, so the catalog is narrowed to match.
-	const otherSource = (harness: string, held?: PendingAgentSwitch, onPick: (next: PendingAgentSwitch) => void = onPendingChange) => otherAgentSource(
-		harness,
-		offeredCatalogModels(
-			catalogs[others.findIndex((agent) => agent.id === harness)]?.data,
-			hostSettings?.harnessDefaults?.[harness]?.disabledModels,
-			[held?.model],
-		),
-		held, onPick, t,
-	);
+	const otherSource = (harness: string, held?: PendingAgentSwitch, onPick: (next: PendingAgentSwitch) => void = onPendingChange) => {
+		const catalog = catalogs[others.findIndex((agent) => agent.id === harness)]?.data;
+		return otherAgentSource(
+			harness,
+			offeredCatalogModels(catalog, hostSettings?.harnessDefaults?.[harness]?.disabledModels, [held?.model]),
+			held, onPick, t,
+			!agentSwitch.cloudOrgId && harness === "claude-code" ? catalog?.modelLoginRevision : undefined,
+		);
+	};
 	// The effort last picked for the agent, where the switch's model offers it. Its other settings stay.
 	const withRememberedEffort = (held: PendingAgentSwitch): PendingAgentSwitch => {
 		const picked = { next: held };
@@ -1280,6 +1281,7 @@ function otherAgentSource(
 	pending: PendingAgentSwitch | undefined,
 	onPick: (next: PendingAgentSwitch) => void,
 	t: TFunction,
+	modelLoginRevision?: string,
 ): PickerSource {
 	const listed = nameSharedLabels((catalog ?? [])
 		.filter((model) => !/^\[|\s/.test(model.id))
@@ -1308,6 +1310,7 @@ function otherAgentSource(
 	const ultracodeOn = offersUltracode && Boolean(pending?.ultracode);
 	const keep = {
 		harness, model: pending?.model, modelLabel: pending?.modelLabel, shownEffort: defaultEffort,
+		modelLoginRevision: pending?.modelLoginRevision,
 		fastMode: fastOn || undefined, ultracode: ultracodeOn || undefined, autoCompactWindow: pending?.autoCompactWindow,
 		// The permission mode picked for the switch stays through every other pick.
 		approvalMode: pending?.approvalMode,
@@ -1323,6 +1326,7 @@ function otherAgentSource(
 			onPick({
 				...keep,
 				model: id || undefined,
+				modelLoginRevision: next && id ? modelLoginRevision : undefined,
 				modelLabel: listed.find((model) => model.id === id)?.label,
 				shownEffort: next?.defaultEffort,
 				fastMode: Boolean(next?.supportsFast && pending?.fastMode) || undefined,

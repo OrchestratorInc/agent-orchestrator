@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 )
 
 // An asynchronous spawn puts the session on screen before its controller
@@ -1138,5 +1140,60 @@ func TestQueueUserMessageWithLiveControllerDispatchesAsynchronously(t *testing.T
 	waitForTurnState(t, svc, provisioningSession, domain.TurnStateRunning)
 	if got := conv.sentTexts(); len(got) != 1 || got[0] != "opening prompt" {
 		t.Fatalf("provider received %v, want [opening prompt]", got)
+	}
+}
+
+func TestClaudeOpeningLoginChecksLiveAdoptionAndQueuedDispatch(t *testing.T) {
+	st, id := openProvisioningStore(t, domain.SessionProvisionProvisioning)
+	ctx := t.Context()
+	conv := newFakeConversation()
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Sessions: st, Reader: fullSnapshotReader(st),
+		Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+		Log:     slog.New(slog.DiscardHandler), NewID: sequentialIDs("opening-login"),
+	})
+	defer svc.Stop(context.Background(), id)
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	var current atomic.Value
+	current.Store("synthetic-A")
+	resolve := func(context.Context) (map[string]string, error) {
+		return map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": current.Load().(string), "ANTHROPIC_API_KEY": "", "ANTHROPIC_BASE_URL": "", "ANTHROPIC_AUTH_TOKEN": ""}, nil
+	}
+	env, _ := resolve(ctx)
+	cfg := chatsvc.StartConfig{SessionID: id, ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, WorkspacePath: dir, Env: env, CurrentClaudeEnv: resolve,
+		ModelLoginRevision: agentcreds.ClaudeLoginRevision(ctx, dir, env),
+		ControllerReady:    func(chatsvc.StartResult) (chatsvc.ControllerCommit, error) { return chatsvc.ControllerCommit{}, nil },
+	}
+	if cfg.ModelLoginRevision == "" {
+		t.Fatal("missing test login")
+	}
+	if _, err := svc.Send(ctx, id, ports.ChatUserMessage{Text: "opening", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Start(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	current.Store("synthetic-B")
+	env, _ = resolve(ctx)
+	cfg.ModelLoginRevision = agentcreds.ClaudeLoginRevision(ctx, dir, env)
+	if _, err := svc.Start(ctx, cfg); !errors.Is(err, ports.ErrModelLoginChanged) {
+		t.Fatalf("adopted stale controller: %v", err)
+	}
+	request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, Model: "sonnet", ModelLoginRevision: cfg.ModelLoginRevision}
+	if _, err := svc.SwitchProviderReport(ctx, id, request); !errors.Is(err, ports.ErrModelLoginChanged) {
+		t.Fatalf("applied a new login's pick to the old controller: %v", err)
+	}
+	if err := svc.DrainQueued(ctx, id); !errors.Is(err, ports.ErrModelLoginChanged) {
+		t.Fatalf("drain: %v", err)
+	}
+	snapshot, err := svc.Snapshot(ctx, id)
+	if err != nil || conv.sendCallCount() != 0 || len(snapshot.Turns) != 1 || snapshot.Turns[0].State != domain.TurnStateQueued {
+		t.Fatalf("lost or dispatched opening: %v %v", snapshot.Turns, err)
+	}
+	current.Store("synthetic-A")
+	if err := svc.DrainQueued(ctx, id); err != nil || conv.sendCallCount() != 1 {
+		t.Fatalf("recovered drain: calls=%d err=%v", conv.sendCallCount(), err)
 	}
 }

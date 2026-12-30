@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 )
 
 // taskAgentSendWait is how long a send waits for an early agent that is still
@@ -22,6 +23,7 @@ const taskAgentSendWait = time.Second
 // send, with everything a send has to match to use it.
 type earlyAgent struct {
 	modelLoginRevision string
+	effectiveLogin     string
 	harness            domain.AgentHarness
 	agentConfig        ports.AgentConfig
 	accountID          string
@@ -216,6 +218,9 @@ func (m *Manager) startTaskAgent(ctx context.Context, prep *taskPreparation, cfg
 		return errors.Join(err, m.stopTaskAgent(ctx, prep))
 	}
 	want, err := m.earlyAgentFor(ctx, id, spawn, systemPrompt, prep.project.Config.Env, "", false)
+	if err == nil {
+		err = m.checkTaskLogin(ctx, prep, spawn, prep.project, want)
+	}
 	if err != nil {
 		return errors.Join(err, m.stopTaskAgent(ctx, prep))
 	}
@@ -299,6 +304,21 @@ func (m *Manager) earlyAgentFor(ctx context.Context, id domain.SessionID, cfg po
 		}
 	}
 	return agent, nil
+}
+
+func (m *Manager) checkTaskLogin(ctx context.Context, prep *taskPreparation, cfg ports.SpawnConfig, project domain.ProjectRecord, want *earlyAgent) error {
+	if cfg.Harness != domain.HarnessClaudeCode {
+		return nil
+	}
+	env, err := m.claudeLoginEnv(ctx, prep.record, project)
+	if err != nil {
+		return err
+	}
+	want.effectiveLogin = agentcreds.ClaudeLoginRevision(ctx, prep.workspace.Path, env)
+	if cfg.ModelLoginRevision != "" && cfg.ModelLoginRevision != want.effectiveLogin {
+		return ports.ErrModelLoginChanged
+	}
+	return nil
 }
 
 // canStartTaskAgentEarly is false for a project whose Setup puts files in the
@@ -387,6 +407,19 @@ func (m *Manager) takeTaskAgent(ctx context.Context, prep *taskPreparation, cfg 
 	}
 	useKnownAccount := accountMatched && prep.agent.harness == cfg.Harness
 	want, err := m.earlyAgentFor(ctx, prep.record.ID, cfg, systemPrompt, project.Config.Env, prep.agent.accountID, useKnownAccount)
+	if err == nil {
+		if err := m.checkTaskLogin(ctx, prep, cfg, project, want); err != nil {
+			return false, errors.Join(err, m.stopTaskAgent(ctx, prep))
+		}
+		// An older picker may omit the revision. Rebuilding the same selection
+		// under a replacement login would silently treat it as a custom model.
+		if cfg.Harness == domain.HarnessClaudeCode && cfg.ModelLoginRevision == "" && cfg.AgentConfig.Model != "" &&
+			prep.agent.harness == cfg.Harness && prep.agent.agentConfig.Model == cfg.AgentConfig.Model &&
+			prep.agent.accountID == want.accountID && reflect.DeepEqual(prep.agent.endpointEnv, want.endpointEnv) &&
+			prep.agent.effectiveLogin != want.effectiveLogin {
+			return false, errors.Join(ports.ErrModelLoginChanged, m.stopTaskAgent(ctx, prep))
+		}
+	}
 	// The project as Send reads it: Setup added since the page opened rules the agent out.
 	if err == nil && usable && cfg.Fork == nil && m.canStartTaskAgentEarly(ctx, project, &cfg) &&
 		prep.agent.matches(want) && m.chat.HasLiveChatController(prep.record.ID) {

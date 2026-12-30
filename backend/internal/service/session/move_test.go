@@ -1156,6 +1156,8 @@ func TestImportMoveKeepsChat(t *testing.T) {
 		wantWarning  bool
 	}{
 		{name: "chat without a conversation", mode: domain.SessionModeChat, wantModes: []domain.SessionMode{domain.SessionModeChat}},
+		{name: "stale login is not a missing Chat driver", mode: domain.SessionModeChat, spawnErrs: []error{errors.Join(ports.ErrChatDriverUnavailable, ports.ErrModelLoginChanged)}, wantModes: []domain.SessionMode{domain.SessionModeChat}},
+		{name: "signed out Claude stays refused", mode: domain.SessionModeChat, spawnErrs: []error{ports.ErrChatAuthRequired}, wantModes: []domain.SessionMode{domain.SessionModeChat}},
 		{name: "chat this computer cannot run", mode: domain.SessionModeChat, spawnErrs: []error{refused},
 			wantModes: []domain.SessionMode{domain.SessionModeChat, domain.SessionModeTUI}, wantWarning: true},
 		{name: "chat with a conversation", mode: domain.SessionModeChat, conversation: true,
@@ -1186,6 +1188,12 @@ func TestImportMoveKeepsChat(t *testing.T) {
 				in.Transcript = &MoveImportTranscript{AgentSessionID: id, ProjectDir: "/home/agent/.claude/projects/-workspace-repository", Gzip: gz.Bytes()}
 			}
 			out, err := NewWithDeps(Deps{Manager: fc, Store: moveStore{fakeStore: st}}).ImportMove(context.Background(), in)
+			if len(tc.spawnErrs) > 0 && len(tc.wantModes) == 1 {
+				if err == nil || !slices.Equal(fc.modes, tc.wantModes) {
+					t.Fatalf("login refusal err=%v attempts=%v", err, fc.modes)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}

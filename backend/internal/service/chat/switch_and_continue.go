@@ -19,18 +19,19 @@ const switchContinueClientPrefix = "switch-continue:"
 // SwitchAndContinueRequest specifies the target model/settings (and optional
 // target harness) for an explicit mid-turn switch-and-continue operation.
 type SwitchAndContinueRequest struct {
-	SenderSessionID   string
-	ExpectedTurnID    string
-	IdempotencyKey    string
-	TargetHarness     domain.AgentHarness
-	Model             string
-	ReasoningEffort   string
-	FastMode          *bool
-	PlanMode          *bool
-	PermissionMode    domain.PermissionMode
-	Ultracode         bool
-	AutoCompactWindow string
-	ConfigOptions     map[string]ports.ChatConfigOptionValue
+	ModelLoginRevision string
+	SenderSessionID    string
+	ExpectedTurnID     string
+	IdempotencyKey     string
+	TargetHarness      domain.AgentHarness
+	Model              string
+	ReasoningEffort    string
+	FastMode           *bool
+	PlanMode           *bool
+	PermissionMode     domain.PermissionMode
+	Ultracode          bool
+	AutoCompactWindow  string
+	ConfigOptions      map[string]ports.ChatConfigOptionValue
 }
 
 // SwitchAndContinueResult describes the applied switch and any continuation turn.
@@ -254,16 +255,17 @@ func (s *Service) switchAgentAndContinue(
 		}
 	}
 	switchReq := domain.ProviderSwitchRequest{
-		TargetHarness:     targetHarness,
-		IdempotencyKey:    strings.TrimSpace(req.IdempotencyKey),
-		Model:             req.Model,
-		Effort:            req.ReasoningEffort,
-		FastMode:          req.FastMode != nil && *req.FastMode,
-		PermissionMode:    req.PermissionMode,
-		Ultracode:         req.Ultracode,
-		AutoCompactWindow: req.AutoCompactWindow,
-		Force:             true,
-		KeepQueue:         true,
+		ModelLoginRevision: req.ModelLoginRevision,
+		TargetHarness:      targetHarness,
+		IdempotencyKey:     strings.TrimSpace(req.IdempotencyKey),
+		Model:              req.Model,
+		Effort:             req.ReasoningEffort,
+		FastMode:           req.FastMode != nil && *req.FastMode,
+		PermissionMode:     req.PermissionMode,
+		Ultracode:          req.Ultracode,
+		AutoCompactWindow:  req.AutoCompactWindow,
+		Force:              true,
+		KeepQueue:          true,
 	}
 	var switchResult domain.ProviderSwitchResult
 	var target *Controller
@@ -382,6 +384,9 @@ func (s *Service) switchModelAndContinueSameAgent(
 		}
 	}
 
+	if err := s.guardSwitchLogin(ctx, controller, req.ModelLoginRevision); err != nil {
+		return SwitchAndContinueResult{}, err
+	}
 	nextSettings, err := s.validateSameAgentSwitch(ctx, record, controller, req)
 	if err != nil {
 		return SwitchAndContinueResult{}, err

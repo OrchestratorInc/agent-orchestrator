@@ -4445,13 +4445,14 @@ type ConversationExcerptReferenceRequest struct {
 // ProviderSwitchRequest switches an idle session to another provider. See
 // domain.ProviderSwitchRequest for what each field starts the target with.
 type ProviderSwitchRequest struct {
-	TargetHarness     string `json:"targetHarness"`
-	IdempotencyKey    string `json:"idempotencyKey,omitempty"`
-	Model             string `json:"model,omitempty" maxLength:"200"`
-	Effort            string `json:"effort,omitempty" maxLength:"64"`
-	FastMode          bool   `json:"fastMode,omitempty"`
-	Ultracode         bool   `json:"ultracode,omitempty"`
-	AutoCompactWindow string `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
+	ModelLoginRevision string `json:"modelLoginRevision,omitempty" maxLength:"128" description:"Opaque revision of the local Claude model selection. Omit for a manually entered model."`
+	TargetHarness      string `json:"targetHarness"`
+	IdempotencyKey     string `json:"idempotencyKey,omitempty"`
+	Model              string `json:"model,omitempty" maxLength:"200"`
+	Effort             string `json:"effort,omitempty" maxLength:"64"`
+	FastMode           bool   `json:"fastMode,omitempty"`
+	Ultracode          bool   `json:"ultracode,omitempty"`
+	AutoCompactWindow  string `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
 	// PermissionMode is the mode picked for the new agent; empty keeps the chat's.
 	PermissionMode string `json:"permissionMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
 	Force          bool   `json:"force,omitempty"`
@@ -4503,17 +4504,18 @@ type SwitchAndContinueConfigOptionRequest struct {
 // SwitchAndContinueConversationRequest switches the active model, settings, or
 // agent mid-turn and continues the interrupted task without discarding queued messages.
 type SwitchAndContinueConversationRequest struct {
-	ExpectedTurnID    string                                          `json:"expectedTurnId" minLength:"1"`
-	IdempotencyKey    string                                          `json:"idempotencyKey" minLength:"1" maxLength:"200"`
-	TargetHarness     string                                          `json:"targetHarness,omitempty" maxLength:"64"`
-	Model             string                                          `json:"model,omitempty" maxLength:"200"`
-	ReasoningEffort   string                                          `json:"reasoningEffort,omitempty" maxLength:"64"`
-	FastMode          *bool                                           `json:"fastMode,omitempty"`
-	PlanMode          *bool                                           `json:"planMode,omitempty"`
-	PermissionMode    string                                          `json:"permissionMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
-	Ultracode         bool                                            `json:"ultracode,omitempty"`
-	AutoCompactWindow string                                          `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
-	ConfigOptions     map[string]SwitchAndContinueConfigOptionRequest `json:"configOptions,omitempty"`
+	ModelLoginRevision string                                          `json:"modelLoginRevision,omitempty" maxLength:"128" description:"Opaque revision of the local Claude model selection. Omit for a manually entered model."`
+	ExpectedTurnID     string                                          `json:"expectedTurnId" minLength:"1"`
+	IdempotencyKey     string                                          `json:"idempotencyKey" minLength:"1" maxLength:"200"`
+	TargetHarness      string                                          `json:"targetHarness,omitempty" maxLength:"64"`
+	Model              string                                          `json:"model,omitempty" maxLength:"200"`
+	ReasoningEffort    string                                          `json:"reasoningEffort,omitempty" maxLength:"64"`
+	FastMode           *bool                                           `json:"fastMode,omitempty"`
+	PlanMode           *bool                                           `json:"planMode,omitempty"`
+	PermissionMode     string                                          `json:"permissionMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
+	Ultracode          bool                                            `json:"ultracode,omitempty"`
+	AutoCompactWindow  string                                          `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
+	ConfigOptions      map[string]SwitchAndContinueConfigOptionRequest `json:"configOptions,omitempty"`
 }
 
 // SwitchAndContinueConversationResponse describes the applied settings and any
