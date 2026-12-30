@@ -50,7 +50,11 @@ function state(): State {
 	for (const image of root.querySelectorAll("img")) if (!image.complete) return "loading";
 	for (const video of root.querySelectorAll("video")) if (video.readyState < 2) return "loading";
 	// An HTML page can take longer than the quiet period to load; a frame still loading is a blank or half-drawn card.
-	for (const frame of root.querySelectorAll("iframe")) if (!loadedFrames.has(frame)) return "loading";
+	for (const frame of root.querySelectorAll("iframe")) {
+		if (!loadedFrames.has(frame)) return "loading";
+		// A deck says which load of its page it has painted, which can be long after the load itself.
+		if (frame.dataset.drawn !== undefined && frame.dataset.drawn !== new URL(frame.src).search) return "loading";
+	}
 	return "ready";
 }
 

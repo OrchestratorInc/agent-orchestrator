@@ -14,6 +14,8 @@ const MARGIN = 0.016;
 export function SlideDeckThumbnail({ row, onState }: { row: ArtifactRow; onState: (state: "ready" | "page" | "failed") => void }) {
 	const { t } = useTranslation();
 	const container = useRef<HTMLSpanElement>(null);
+	const frame = useRef<HTMLIFrameElement>(null);
+	const [drawn, setDrawn] = useState<string>();
 	const [size, setSize] = useState({ width: 0, height: 0 });
 	const deck = useQuery({
 		queryKey: ["artifact-slides", row.rawUrl ?? "", row.sessionId, row.path, row.updatedAt],
@@ -31,17 +33,27 @@ export function SlideDeckThumbnail({ row, onState }: { row: ArtifactRow; onState
 		observer.observe(element);
 		return () => observer.disconnect();
 	}, []);
+	useEffect(() => {
+		const onMessage = (event: MessageEvent) => {
+			if (!frame.current || event.source !== frame.current.contentWindow || event.data?.jsonrpc !== "2.0" || event.data.method !== "ao/deckDrawn") return;
+			setDrawn(String(event.data.params?.search ?? ""));
+		};
+		window.addEventListener("message", onMessage);
+		return () => window.removeEventListener("message", onMessage);
+	}, []);
 	const space = 2 * MARGIN * size.width;
 	const scale = Math.min((size.width - space) / SLIDE_WIDTH, (size.height - space) / SLIDE_HEIGHT);
-	const drawn = deck.data === true && scale > 0;
-	const state = deck.isError ? "failed" : deck.data === false ? "page" : drawn ? "ready" : undefined;
+	const shown = deck.data === true && scale > 0;
+	const state = deck.isError ? "failed" : deck.data === false ? "page" : shown && drawn !== undefined ? "ready" : undefined;
 	useEffect(() => {
 		if (state) onState(state);
 	}, [onState, state]);
 	return (
 		<span ref={container} className="absolute inset-0 block bg-background">
-			{drawn ? (
+			{shown ? (
 				<iframe
+					ref={frame}
+					data-drawn={drawn}
 					className="absolute left-1/2 top-1/2 border-0"
 					loading="eager"
 					sandbox="allow-scripts allow-same-origin"
