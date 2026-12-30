@@ -9,12 +9,14 @@ export function useBoardPresentation({
 	isError,
 	hasProjects,
 	hasWorkerSessions,
+	ignorePendingLocalQuery = false,
 }: {
 	projectId?: string;
 	isSuccess: boolean;
 	isError: boolean;
 	hasProjects: boolean;
 	hasWorkerSessions: boolean;
+	ignorePendingLocalQuery?: boolean;
 }) {
 	const shell = useShellMaybe();
 	const { blocked: requirementsBlocked } = useSystemRequirementsGate();
@@ -22,7 +24,7 @@ export function useBoardPresentation({
 	const workspaceStartupState = shell?.workspaceStartupState ?? "ready";
 	const isLoaded = isDaemonReady && workspaceStartupState === "ready" && isSuccess && !requirementsBlocked;
 	const showStartup = shell !== null && !shell.daemonStatus.code && (
-		!isDaemonReady || workspaceStartupState === "loading" || (!isSuccess && !isError) || requirementsBlocked
+		!isDaemonReady || workspaceStartupState === "loading" || (!isSuccess && !isError && !ignorePendingLocalQuery) || requirementsBlocked
 	);
 	// Browser previews fill an otherwise empty project with demo worker cards, except read-only daemon snapshots.
 	const isDaemonSnapshot = typeof window !== "undefined" && Boolean((window as { __aoDaemonSnapshot?: boolean }).__aoDaemonSnapshot);

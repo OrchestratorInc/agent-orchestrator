@@ -144,6 +144,7 @@ export type SessionsBoardGridViewProps<
 	TSession extends BoardSessionPresentation = BoardSessionPresentation,
 > = {
 	columns: KanbanColumnView[];
+	getSessionKey?: (session: TSession) => string;
 	labels: BoardColumnLabels;
 	renderSessionCard: (session: TSession) => ReactNode;
 	sessions: TSession[];
@@ -151,6 +152,7 @@ export type SessionsBoardGridViewProps<
 
 export function SessionsBoardGridView<TSession extends BoardSessionPresentation>({
 	columns,
+	getSessionKey = (session) => session.id,
 	labels,
 	renderSessionCard,
 	sessions,
@@ -176,6 +178,7 @@ export function SessionsBoardGridView<TSession extends BoardSessionPresentation>
 				{columns.map((column) => (
 					<BoardColumnView
 						column={column}
+						getSessionKey={getSessionKey}
 						key={column.column}
 						labels={labels}
 						renderSessionCard={renderSessionCard}
@@ -189,11 +192,13 @@ export function SessionsBoardGridView<TSession extends BoardSessionPresentation>
 
 function BoardColumnView<TSession extends BoardSessionPresentation>({
 	column,
+	getSessionKey,
 	labels,
 	renderSessionCard,
 	sessions,
 }: {
 	column: KanbanColumnView;
+	getSessionKey: (session: TSession) => string;
 	labels: BoardColumnLabels;
 	renderSessionCard: (session: TSession) => ReactNode;
 	sessions: TSession[];
@@ -224,7 +229,7 @@ function BoardColumnView<TSession extends BoardSessionPresentation>({
 			<div className="scrollbar-none min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-3" data-telemetry-zone="board.column_body">
 				<div className="flex min-h-full flex-col gap-2.5">
 					{ordered.map((session) => (
-						<Fragment key={session.id}>{renderSessionCard(session)}</Fragment>
+						<Fragment key={getSessionKey(session)}>{renderSessionCard(session)}</Fragment>
 					))}
 				</div>
 			</div>
@@ -262,6 +267,7 @@ export type SessionCardViewProps = {
 	 * token usage. Grey unless this card is part of the fix for a tight machine. */
 	resource?: BoardUsagePresentation & { tone?: "neutral" | "warning" | "critical" };
 	session: BoardSessionPresentation;
+	sessionKey?: string;
 	/** A short label above the title, such as whose session this is. */
 	tag?: ReactNode;
 	translate?: ProductUITranslator;
@@ -286,6 +292,7 @@ export function SessionCardView({
 	renderUsage = (usage) => <SessionUsageMetricView usage={usage} />,
 	resource,
 	session,
+	sessionKey,
 	tag,
 	still = false,
 	translate,
@@ -457,7 +464,7 @@ export function SessionCardView({
 						: "animate-attention-card-pulse border-status-needs-you bg-[color-mix(in_srgb,var(--color-status-needs-you)_8%,var(--color-surface))]"),
 			)}
 			data-testid="board-session-card"
-			data-session-id={session.id}
+			data-session-id={sessionKey ?? session.id}
 		>
 			{interactive && onOpen ? (
 				<button

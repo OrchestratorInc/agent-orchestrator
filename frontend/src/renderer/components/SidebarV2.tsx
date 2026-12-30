@@ -503,6 +503,7 @@ function useSelection() {
 		select: (state) => state.location.pathname,
 	});
 	const goHome = useCallback(() => void navigate({ to: "/" }), [navigate]);
+	const goBoard = useCallback(() => void navigate({ to: "/board" }), [navigate]);
 	const goAutomations = useCallback(() => void navigate({ to: "/automations" }), [navigate]);
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
 	const goWrapped = useCallback(() => void navigate({ to: "/wrapped" }), [navigate]);
@@ -531,6 +532,7 @@ function useSelection() {
 	);
 	return useMemo(() => ({
 		isHome: pathname === "/",
+		isBoard: pathname === "/board",
 		isAutomations: pathname === "/automations",
 		isArtifacts: pathname === "/artifacts",
 		isWrapped: pathname === "/wrapped",
@@ -542,6 +544,7 @@ function useSelection() {
 		activeProjectId: params.hostId ? undefined : params.projectId,
 		activeSessionId: params.hostId ? undefined : params.sessionId,
 		goHome,
+		goBoard,
 		goAutomations,
 		goArtifacts,
 		goWrapped,
@@ -554,7 +557,7 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goWrapped, goAutomations, goThreads, goUsage, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goWrapped, goAutomations, goBoard, goThreads, goUsage, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -1131,6 +1134,9 @@ export const SidebarV2 = memo(function SidebarV2({
 					<div className="flex w-full shrink-0 items-center gap-0.5 pb-2" data-sidebar-nav-strip="">
 						{!settingsPage ? (
 							<>
+								<SidebarStripButton active={selection.isBoard} label={t("shell.board")} onClick={selection.goBoard}>
+									<LayoutGrid aria-hidden="true" />
+								</SidebarStripButton>
 								<SidebarStripButton active={selection.isAutomations} label={t("automations.title")} onClick={selection.goAutomations}>
 									<CalendarClock aria-hidden="true" />
 								</SidebarStripButton>
@@ -1214,6 +1220,15 @@ export const SidebarV2 = memo(function SidebarV2({
 					</SidebarGroupContent>
 				</SidebarGroup>
 				<SidebarMenu className="mb-4 gap-1 group-data-[collapsible=icon]:gap-1">
+					<SidebarMenuItem>
+						<SidebarTopNavRow
+							active={selection.isBoard}
+							icon={<LayoutGrid aria-hidden="true" />}
+							label={t("shell.board")}
+							onClick={selection.goBoard}
+							tooltip={isCollapsed ? t("shell.board") : undefined}
+						/>
+					</SidebarMenuItem>
 					<SidebarMenuItem>
 						<SidebarTopNavRow
 							active={selection.isAutomations}

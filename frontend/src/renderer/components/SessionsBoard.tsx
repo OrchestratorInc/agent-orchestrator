@@ -35,7 +35,7 @@ import { isSettingsPageOpen, useAppShortcut, useSessionShortcut } from "../hooks
 import { useTerminateSession } from "../hooks/useTerminateSession";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useSessionParticipants } from "../hooks/useSessionParticipants";
-import { useCloudProjectsQuery, useRemoteProjectQuery, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { useCloudProjectsQuery, useRemoteProjectQuery, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { projectSandboxProvider, SHARE_FEATURE, startsInPlace as providerStartsInPlace } from "../lib/cloud-offering";
 import { useTeamsEnabled } from "../hooks/useTeamsEnabled";
@@ -59,7 +59,7 @@ import { useRemoteHostAnsweredAt } from "../lib/remote-chat-cache";
 import { offlineReason } from "../lib/remote-host-offline";
 import { cn } from "../lib/utils";
 import { useConnectedHosts } from "../hooks/useHostConnection";
-import { LOCAL_HOST, refKey, sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, isLocal, refKey, sessionUiKey } from "../lib/hosts";
 import { useShellMaybe } from "../lib/shell-context";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { ProjectTerminationFeedback } from "./SessionTopbarActions";
@@ -85,30 +85,49 @@ type SessionsBoardProps = {
 	projectId?: string;
 	hostId?: string;
 	cloudScope?: boolean;
+	/** When true on an unscoped board, aggregate connected and cached remote hosts with local and cloud workspaces. */
+	includeRemoteHosts?: boolean;
 };
 
-export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardProps) {
+export function SessionsBoard({ projectId, hostId, cloudScope, includeRemoteHosts = false }: SessionsBoardProps) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const shell = useShellMaybe();
-	const connected = useConnectedHosts().includes(hostId ?? "");
+	const globalBoard = includeRemoteHosts && !projectId && !hostId;
+	const connectedHostIds = useConnectedHosts();
+	const connected = connectedHostIds.includes(hostId ?? "");
 	const hostOffline = Boolean(hostId) && !connected;
 	const savedHost = hostId ? shell?.remoteHosts?.find((host) => host.hostId === hostId) : undefined;
-	const hostLabel = hostId ? labelForHost(hostId) ?? savedHost?.label ?? hostId : undefined;
-	const scopeKey = refKey({ host: hostId ?? LOCAL_HOST, id: projectId ?? "all" });
+	const hostLabelOf = useCallback((targetHostId?: string) => {
+		if (!targetHostId || isLocal(targetHostId)) return undefined;
+		const saved = shell?.remoteHosts?.find((host) => host.hostId === targetHostId);
+		return labelForHost(targetHostId) ?? saved?.label ?? targetHostId;
+	}, [shell?.remoteHosts]);
+	const hostLabel = hostLabelOf(hostId);
+	const scopeKey = refKey({ host: hostId ?? (globalBoard ? "global" : LOCAL_HOST), id: projectId ?? "all" });
 	// Lanes follow the daemon's delivery order: building -> validating ->
 	// in review -> ready. The middle two are one review-feedback loop, split by
 	// whose turn it is.
 	const columns: KanbanColumnView[] = boardKanbanColumnOrder.map((column) => getKanbanColumnView(column, t));
 	const localWorkspaceQuery = useWorkspaceQuery();
 	const remoteProjectQuery = useRemoteProjectQuery(hostId ?? "", projectId ?? "");
+	const remoteHostIds = useMemo(
+		() => globalBoard ? shell?.remoteHosts?.map((host) => host.hostId) : undefined,
+		[globalBoard, shell?.remoteHosts],
+	);
+	const remoteWorkspacesQuery = useRemoteWorkspaces({
+		cachedHostIds: remoteHostIds,
+		enabled: globalBoard,
+		subscribed: globalBoard,
+	});
 	const hostAnsweredAt = useRemoteHostAnsweredAt(hostId ?? "");
 	const all = localWorkspaceQuery.data ?? [];
 	const workspaces = hostId
 		? remoteProjectQuery.data ? [remoteProjectQuery.data] : []
 		: projectId ? all.filter((candidate) => candidate.id === projectId
-			&& (cloudScope === undefined || (candidate.kind === CLOUD_PROJECT_KIND) === cloudScope)) : all;
+			&& (cloudScope === undefined || (candidate.kind === CLOUD_PROJECT_KIND) === cloudScope))
+			: globalBoard ? [...all, ...remoteWorkspacesQuery.data] : all;
 	const workspace = projectId ? workspaces[0] : undefined;
 	const workerLabels = Boolean(workspace && isProjectBotWorkspace(workspace));
 	// A Freestyle or boat cloud project's orchestrator starts in place (see
@@ -195,11 +214,15 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 		</Button>
 	) : null;
 	// The archive itself is the shell's modal; the board only shows its count.
-	const archivedCount = sessions.filter(isArchivedSession).length;
+	// On the global board, ArchiveModalHost opens this machine's archive.
+	const archivedCount = sessions.filter((session) => isArchivedSession(session) && (!globalBoard || !session.hostId)).length;
 	const activeSessions = sessions.filter((candidate) => !isArchivedSession(candidate));
 	// Who is in each shared cloud session, read without joining any of them.
-	const participantsBySession = useSessionParticipants(activeSessions, !hostId);
-	const cloudBoard = !hostId && activeSessions.some((session) => Boolean(session.cloud));
+	const participantsBySession = useSessionParticipants(
+		globalBoard ? activeSessions.filter((session) => !session.hostId) : activeSessions,
+		!hostId,
+	);
+	const cloudBoard = !hostId && activeSessions.some((session) => !session.hostId && Boolean(session.cloud));
 	const { userId: cloudUserId } = useCloudCp(cloudBoard);
 	// Share on a card, as the session header has it: only the session's own
 	// organization shares it, once WorkOS enables sharing for that organization,
@@ -208,9 +231,9 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	const teams = useTeamsEnabled();
 	const sharingEnabled = cloudBoard && shareOffering.features?.includes(SHARE_FEATURE) === true;
 	const canShareSession = (session: WorkspaceSession): boolean => {
-		if (!sharingEnabled || !session.cloud || session.isTerminated === true || isOrchestratorSession(session)) return false;
+		if (!sharingEnabled || session.hostId || !session.cloud || session.isTerminated === true || isOrchestratorSession(session)) return false;
 		if (session.cloud.orgId !== shareOffering.org?.id) return false;
-		const owner = workspaces.find((candidate) => candidate.id === session.workspaceId);
+		const owner = workspaces.find((candidate) => !candidate.hostId && candidate.id === session.workspaceId);
 		return !(owner?.standaloneAgent && owner.shared);
 	};
 	// The card the share dialog is for, kept while it closes so its content stays put.
@@ -238,19 +261,23 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	const deferredSearchQuery = searchQuery === "" ? "" : deferredQuery;
 	const boardRef = useRef<HTMLDivElement>(null);
 	useEffect(() => {
-		const sessionId = openedSessions.get(historyEntryKey());
-		if (sessionId === undefined) return;
+		const sessionKey = openedSessions.get(historyEntryKey());
+		if (sessionKey === undefined) return;
 		const frame = requestAnimationFrame(() => {
 			if (document.activeElement !== document.body) return;
 			const board = boardRef.current;
-			const card = sessionId === null ? null : board?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(sessionId)}"] > button`);
+			const card = sessionKey === null ? null : board?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(sessionKey)}"] > button`);
 			(card ?? board?.querySelector("h1"))?.focus();
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [scopeKey]);
 	const searchInputRef = useRef<HTMLInputElement>(null);
 	const searching = boardSearchTokens(deferredSearchQuery).length > 0;
-	const visibleBoardSessions = filterBoardSessions(boardSessions, deferredSearchQuery);
+	const visibleBoardSessions = filterBoardSessions(
+		boardSessions,
+		deferredSearchQuery,
+		(session) => hostLabelOf(session.hostId ?? hostId),
+	);
 	const searchMissed = searching && boardSessions.length > 0 && visibleBoardSessions.length === 0;
 	const clearSearch = () => {
 		setSearchQuery("");
@@ -276,15 +303,27 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 		searchInputRef.current?.select();
 	}, true, canFocusSearch);
 	const boardLabels = sessionsBoardLabels(t, workerLabels);
+	const hasLoadedRemoteWorkspaces = globalBoard && remoteWorkspacesQuery.data.length > 0;
 	const presentation = useBoardPresentation({
 		projectId,
 		isSuccess: localWorkspaceQuery.isSuccess,
 		isError: localWorkspaceQuery.isError,
 		hasProjects: workspaces.length > 0,
 		hasWorkerSessions: liveSessions.length > 0,
+		ignorePendingLocalQuery: hasLoadedRemoteWorkspaces,
 	});
+	const loadedRemoteHostIds = useMemo(
+		() => new Set(remoteWorkspacesQuery.data.map((candidate) => candidate.hostId).filter((id): id is string => Boolean(id))),
+		[remoteWorkspacesQuery.data],
+	);
+	const offlineHostsWithoutData = globalBoard
+		? (shell?.remoteHosts ?? []).filter((host) => !connectedHostIds.includes(host.hostId) && !loadedRemoteHostIds.has(host.hostId))
+		: [];
+	const showGlobalOfflineHostsEmpty = globalBoard && workspaces.length === 0 && offlineHostsWithoutData.length > 0;
+	const localLoadError = !hostId && (presentation.workspaceStartupState === "error" || localWorkspaceQuery.isError);
+	const showLocalErrorOnly = localLoadError && !hasLoadedRemoteWorkspaces;
 	const showStartup = !hostId && presentation.showStartup;
-	const showWelcome = !hostId && presentation.showWelcome;
+	const showWelcome = !hostId && !showGlobalOfflineHostsEmpty && presentation.showWelcome;
 	const showProjectEmpty = hostId
 		? connected && remoteProjectQuery.isSuccess && Boolean(workspace) && liveSessions.length === 0
 		: presentation.showProjectEmpty;
@@ -314,17 +353,19 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	const activeScopeRef = useRef(scopeKey);
 	activeScopeRef.current = scopeKey;
 	const openSession = useCallback((session: WorkspaceSession) => {
+		const sessionHostId = session.hostId ?? hostId;
+		const cardSessionKey = sessionUiKey(session.id, sessionHostId);
 		const card = document.activeElement?.closest<HTMLElement>("[data-session-id]");
-		openedSessions.set(historyEntryKey(), card?.dataset.sessionId === session.id ? session.id : null);
-		if (session.kind === "worker") recordManualWorkerOpen(session.id, hostId);
-		void navigate(sessionNavigateTarget(session.workspaceId, session.id, hostId));
+		openedSessions.set(historyEntryKey(), card?.dataset.sessionId === cardSessionKey ? cardSessionKey : null);
+		if (session.kind === "worker") recordManualWorkerOpen(session.id, sessionHostId);
+		void navigate(sessionNavigateTarget(session.workspaceId, session.id, sessionHostId));
 	}, [navigate, hostId]);
 	const openSessionArtifact = useCallback((session: WorkspaceSession, path: string) => {
-		useUiStore.getState().requestWorkspaceFileOpen(session.id, path, hostId, "artifact");
+		useUiStore.getState().requestWorkspaceFileOpen(session.id, path, session.hostId ?? hostId, "artifact");
 		openSession(session);
 	}, [openSession, hostId]);
 	const openSessionArtifacts = useCallback((session: WorkspaceSession) => {
-		const uiKey = sessionUiKey(session.id, hostId);
+		const uiKey = sessionUiKey(session.id, session.hostId ?? hostId);
 		useUiStore.getState().initializeInspectorSession(uiKey, Boolean(session.previewUrl), true);
 		useUiStore.getState().setInspectorView(uiKey, "artifacts");
 		useUiStore.getState().setInspectorOpen(uiKey, true);
@@ -407,6 +448,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 			/>
 			{connected && remoteProjectQuery.isError ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("shell.couldNotLoadProjects")}</p> : null}
 			{hostId && remoteProjectQuery.isSuccess && !workspace ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("session.notFound")}</p> : null}
+			{localLoadError && !showLocalErrorOnly ? <p role="alert" className="px-4 py-3 text-sm text-destructive" data-telemetry-zone="board.notice">{t("shell.couldNotLoadSessions")}</p> : null}
 
 			<div className={cn("min-h-0 flex-1 overflow-hidden", hostOffline && workspace && "opacity-75")} data-host-offline={hostOffline && workspace ? "" : undefined}>
 				{projectId && !guest && health.state !== "ok" && (!hostId || connected) ? (
@@ -444,13 +486,26 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 					</span>
 				</div>
 			) : null}
-				{!hostId && (presentation.workspaceStartupState === "error" || localWorkspaceQuery.isError) ? (
+				{showLocalErrorOnly ? (
 					<p className="py-10 text-center text-xs text-passive" data-telemetry-zone="board.empty">{t(workerLabels ? "bots.sessions.loadFailed" : "shell.couldNotLoadSessions")}</p>
 				) : hostOffline && !workspace ? (
 					<div className="flex h-full min-h-0 items-center justify-center overflow-y-auto" data-testid="board-host-offline-empty" data-telemetry-zone="board.empty">
 						<div className="flex w-full max-w-xl flex-col items-center px-4 pb-empty-offset-y text-center">
 							<h2 className="text-subtitle font-semibold tracking-tight text-foreground">{hostLabel}</h2>
 							<p className="mt-2 text-control leading-relaxed text-muted-foreground">{offlineReason(savedHost, t)}</p>
+						</div>
+					</div>
+				) : showGlobalOfflineHostsEmpty ? (
+					<div className="flex h-full min-h-0 items-center justify-center overflow-y-auto" data-testid="board-host-offline-empty" data-telemetry-zone="board.empty">
+						<div className="flex w-full max-w-xl flex-col items-center px-4 pb-empty-offset-y text-center">
+							<h2 className="text-subtitle font-semibold tracking-tight text-foreground">
+								{offlineHostsWithoutData.map((host) => host.label || host.hostId).join(", ")}
+							</h2>
+							<p className="mt-2 text-control leading-relaxed text-muted-foreground">
+								{offlineHostsWithoutData.length === 1
+									? offlineReason(offlineHostsWithoutData[0], t)
+									: t("remote.hostOffline")}
+							</p>
 						</div>
 					</div>
 				) : hostId && !workspace ? null : showWelcome ? (
@@ -472,25 +527,37 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 				) : (
 					<SessionsBoardGridView
 						columns={columns}
+						getSessionKey={(session) => refKey({ host: session.hostId ?? hostId ?? LOCAL_HOST, id: session.id })}
 						key={scopeKey}
 						labels={boardLabels}
-						renderSessionCard={(session) => (
-							<BoardSessionCardAdapter
-								participants={participantsBySession.get(session.id)}
-								me={cloudUserId}
-								memory={memoryBySession?.get(session.id)}
-								memoryTone={chipToneOf(session)}
-								onOpen={() => openSession(session)}
-								onOpenArtifact={(path) => openSessionArtifact(session, path)}
-								onOpenArtifacts={() => openSessionArtifacts(session)}
-								onTerminate={!hostId || connected ? ({ deleteArtifacts }) => terminateSession.mutate({ ...session, deleteArtifacts }) : undefined}
-								onShare={canShareSession(session) ? () => {
-									setShareTarget(session);
-									setShareOpen(true);
-								} : undefined}
-								session={session}
-							/>
-						)}
+						renderSessionCard={(session) => {
+							const sessionHostId = session.hostId ?? hostId;
+							const isRemoteSession = Boolean(sessionHostId && !isLocal(sessionHostId));
+							const canTerminate = !isRemoteSession || connectedHostIds.includes(sessionHostId!);
+							const sessionHostLabel = hostLabelOf(sessionHostId);
+							const scopeLabel = globalBoard
+								? (sessionHostLabel ? `${session.workspaceName} · ${sessionHostLabel}` : session.workspaceName)
+								: undefined;
+							return (
+								<BoardSessionCardAdapter
+									participants={isRemoteSession ? undefined : participantsBySession.get(session.id)}
+									me={cloudUserId}
+									memory={isRemoteSession ? undefined : memoryBySession?.get(session.id)}
+									memoryTone={isRemoteSession ? undefined : chipToneOf(session)}
+									onOpen={() => openSession(session)}
+									onOpenArtifact={(path) => openSessionArtifact(session, path)}
+									onOpenArtifacts={() => openSessionArtifacts(session)}
+									onTerminate={canTerminate ? ({ deleteArtifacts }) => terminateSession.mutate({ ...session, hostId: sessionHostId, deleteArtifacts }) : undefined}
+									onShare={canShareSession(session) ? () => {
+										setShareTarget(session);
+										setShareOpen(true);
+									} : undefined}
+									scopeLabel={scopeLabel}
+									session={session}
+									sessionKey={sessionUiKey(session.id, sessionHostId)}
+								/>
+							);
+						}}
 						sessions={visibleBoardSessions}
 					/>
 				)}

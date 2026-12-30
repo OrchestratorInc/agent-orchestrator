@@ -6,10 +6,12 @@ import { sessionBranchPresentation } from "./session-branch";
  * the branch the card shows (a provisional branch stays hidden, as on the
  * card) and its PR numbers as "#123".
  */
-export function boardSearchText(session: WorkspaceSession): string {
+export function boardSearchText(session: WorkspaceSession, hostLabel?: string): string {
 	return [
 		session.title,
 		session.id,
+		session.workspaceName,
+		hostLabel,
 		sessionBranchPresentation(session).branch,
 		...session.prs.map((pr) => `#${pr.number}`),
 	]
@@ -24,11 +26,15 @@ export function boardSearchTokens(query: string): string[] {
 }
 
 /** Sessions whose search text holds every token, in their original order. */
-export function filterBoardSessions<T extends WorkspaceSession>(sessions: T[], query: string): T[] {
+export function filterBoardSessions<T extends WorkspaceSession>(
+	sessions: T[],
+	query: string,
+	hostLabelOf?: (session: T) => string | undefined,
+): T[] {
 	const tokens = boardSearchTokens(query);
 	if (tokens.length === 0) return sessions;
 	return sessions.filter((session) => {
-		const text = boardSearchText(session);
+		const text = boardSearchText(session, hostLabelOf?.(session));
 		return tokens.every((token) => text.includes(token));
 	});
 }

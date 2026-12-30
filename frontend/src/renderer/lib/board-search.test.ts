@@ -47,4 +47,9 @@ describe("board search", () => {
 		const naming = session({ id: "ao-15", title: "New task", branch: "ao/provisional-name", branchNaming: true });
 		expect(boardSearchText(naming)).not.toContain("provisional");
 	});
+
+	it("matches project name and optional host label", () => {
+		expect(filterBoardSessions(sessions, "radic").map((candidate) => candidate.id)).toEqual(["ao-12", "ao-13", "ao-14"]);
+		expect(filterBoardSessions(sessions, "studio", (candidate) => candidate.id === "ao-13" ? "Mac Studio" : undefined).map((candidate) => candidate.id)).toEqual(["ao-13"]);
+	});
 });
