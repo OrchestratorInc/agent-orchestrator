@@ -40,7 +40,7 @@ import { orchestratorListSections, orchestratorRows, type OrchestratorListRow as
 import { OrchestratorListRow } from "../../../lib/orchestrator/OrchestratorListRow";
 import { useCloudReadMarks } from "../../../lib/orchestrator/unreadReplies";
 import { useLatestMessages } from "../../../lib/orchestrator/useLatestMessages";
-import { useFleetProjectWords } from "../../../lib/orchestrator/useProjectWords";
+import { useFleetProjectWords, useProjectWords } from "../../../lib/orchestrator/useProjectWords";
 import { useCloudOrchestratorOffer } from "../../../lib/orchestrator/useOrchestratorPlaces";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
@@ -93,6 +93,7 @@ export default function ProjectsScreen() {
 	const orchestratorsOn = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
 	const modeOf = useOrchestratorModes();
 	const words = useFleetProjectWords();
+	const cloudWords = useProjectWords(CLOUD_HOST_ID);
 	const cloudOrchestrators = useCloudOrchestratorOffer();
 	const newOrchestrator = orchestratorsOn && (cloudOrchestrators || hostStates.some((host) => host.connection === "open" && modeOf(host.hostId) === "v2"));
 	const newProject = useCallback(() => router.push(newOrchestrator ? "/orchestrator/new" : "/cloud/new-project"), [newOrchestrator, router]);
@@ -259,7 +260,7 @@ export default function ProjectsScreen() {
 						sharedSection ? undefined : cloudFailed ? (
 							<EmptyState
 								icon="cloud"
-								title={words.kind === "orchestrator" ? "Couldn't load Cloud orchestrators" : "Couldn't load cloud projects"}
+								title={cloudWords.kind === "orchestrator" ? "Couldn't load Cloud orchestrators" : "Couldn't load cloud projects"}
 								message={cloudProjectsError ?? undefined}
 								action={<Button title="Retry" icon="refresh-cw" variant="secondary" loading={cloudRetry.retrying} onPress={cloudRetry.retry} />}
 							/>
