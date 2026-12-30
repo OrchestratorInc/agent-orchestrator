@@ -22,7 +22,7 @@ func (r *recordedSink) ToolStarted(id, title string, _ any) {
 func (r *recordedSink) ToolRetitled(id, title string) {
 	r.events = append(r.events, "title:"+id+":"+title)
 }
-func (r *recordedSink) ToolFinished(id, output string, failed bool) {
+func (r *recordedSink) ToolFinished(id, output string, failed bool, _ ...toolImage) {
 	status := "ok"
 	if failed {
 		status = "failed"

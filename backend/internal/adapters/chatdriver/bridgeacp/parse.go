@@ -21,7 +21,7 @@ type Sink interface {
 	// ToolRetitled renames a tool call opened by ToolStarted.
 	ToolRetitled(id, title string)
 	// ToolFinished settles a tool call opened by ToolStarted.
-	ToolFinished(id string, output string, failed bool)
+	ToolFinished(id string, output string, failed bool, images ...toolImage)
 	// NativeSession reports the provider's own session or thread id, which the next turn continues.
 	NativeSession(id string)
 	// DeviceReached reports that the provider ran a command on, or switched to, a working device.
@@ -29,6 +29,8 @@ type Sink interface {
 	// Failed reports a provider-declared turn failure.
 	Failed(message string)
 }
+
+type toolImage struct{ data, mimeType string }
 
 // Format names how a headless CLI writes a turn to stdout.
 type Format int
@@ -492,7 +494,18 @@ func (p *piParser) event(event map[string]any) {
 		}
 		delete(p.open, id)
 		result, _ := event["result"].(map[string]any)
-		p.sink.ToolFinished(id, flattenText(result["content"]), isTrue(event["isError"]))
+		var images []toolImage
+		if stringField(event, "toolName") == "browser_run" {
+			parts, _ := result["content"].([]any)
+			for _, item := range parts {
+				part, _ := item.(map[string]any)
+				mime, data := stringField(part, "mimeType"), stringField(part, "data")
+				if stringField(part, "type") == "image" && data != "" && strings.HasPrefix(mime, "image/") {
+					images = append(images, toolImage{data, mime})
+				}
+			}
+		}
+		p.sink.ToolFinished(id, flattenText(result["content"]), isTrue(event["isError"]), images...)
 	}
 }
 

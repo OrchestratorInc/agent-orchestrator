@@ -64,6 +64,16 @@ func TestCommandOutputReachesTheFieldChatShows(t *testing.T) {
 	if read.RawOutput != nil || len(read.Content) != 1 {
 		t.Fatalf("read update = %+v, want its output in content", read)
 	}
+	stream := `{"type":"tool_execution_start","toolCallId":"b","toolName":"browser_run"}
+{"type":"tool_execution_end","toolCallId":"b","toolName":"browser_run","result":{"content":[{"type":"text","text":"clicked"},{"type":"image","data":"iVBORw0KGgo=","mimeType":"image/png"}]}}`
+	if err := Parse(strings.NewReader(stream), FormatPiEvents, sink); err != nil {
+		t.Fatal(err)
+	}
+	content := updates.updates[5].ToolCallUpdate.Content
+	if len(content) != 2 || content[0].Content.Content.Text.Text != "clicked" ||
+		content[1].Content.Content.Image.Data != "iVBORw0KGgo=" || content[1].Content.Content.Image.MimeType != "image/png" {
+		t.Fatalf("missing browser tool text or image in ACP update: %+v", content)
+	}
 }
 
 // fakeProvider writes a shell script that records its argv and stdin, then runs body.

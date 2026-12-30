@@ -897,17 +897,24 @@ func (n *notifySink) ToolRetitled(id, title string) {
 	n.send(acpsdk.UpdateToolCall(acpsdk.ToolCallId(id), acpsdk.WithUpdateTitle(title)))
 }
 
-func (n *notifySink) ToolFinished(id, output string, failed bool) {
+func (n *notifySink) ToolFinished(id, output string, failed bool, images ...toolImage) {
 	status := acpsdk.ToolCallStatusCompleted
 	if failed {
 		status = acpsdk.ToolCallStatusFailed
 	}
 	opts := []acpsdk.ToolCallUpdateOpt{acpsdk.WithUpdateStatus(status)}
+	var content []acpsdk.ToolCallContent
 	if output != "" && n.commands[id] {
 		// Chat shows a command's output only from rawOutput.
 		opts = append(opts, acpsdk.WithUpdateRawOutput(output))
 	} else if output != "" {
-		opts = append(opts, acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock(output))}))
+		content = append(content, acpsdk.ToolContent(acpsdk.TextBlock(output)))
+	}
+	for _, img := range images {
+		content = append(content, acpsdk.ToolContent(acpsdk.ImageBlock(img.data, img.mimeType)))
+	}
+	if len(content) > 0 {
+		opts = append(opts, acpsdk.WithUpdateContent(content))
 	}
 	n.send(acpsdk.UpdateToolCall(acpsdk.ToolCallId(id), opts...))
 }
