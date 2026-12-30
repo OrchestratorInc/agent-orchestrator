@@ -216,7 +216,7 @@ func workspaceGitSections(ctx context.Context, root, base string) (WorkspaceFile
 		return err
 	})
 	g.Go(func() error {
-		statuses, previous, counts, err := workspaceDiffStats(gctx, root, "--cached")
+		statuses, previous, counts, err := workspaceDiffStats(gctx, root, "--cached", "--ignore-submodules=none")
 		if err != nil {
 			return err
 		}

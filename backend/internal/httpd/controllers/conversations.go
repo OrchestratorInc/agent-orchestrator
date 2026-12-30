@@ -176,6 +176,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/conversation/approvals/{requestId}/resolve", c.resolve)
 	r.Post("/sessions/{sessionId}/conversation/inputs/{requestId}/resolve", c.resolveInput)
 	r.Post("/sessions/{sessionId}/conversation/questions", c.askQuestions)
+	r.Post("/sessions/{sessionId}/conversation/objective-suggestion", c.suggestObjective)
 	r.Post("/sessions/{sessionId}/conversation/interrupt", c.interrupt)
 	r.Post("/sessions/{sessionId}/stop-turn", c.stopTurn)
 	r.Get("/sessions/{sessionId}/subagent-result", c.subagentResult)
@@ -1622,10 +1623,12 @@ func (c *ConversationsController) askQuestions(w http.ResponseWriter, r *http.Re
 			options = append(options, askuser.Option{Label: option.Label, Description: option.Description})
 		}
 		questions = append(questions, askuser.Question{
-			Question: question.Question, Header: question.Header, Options: options, MultiSelect: question.MultiSelect,
+			Question: question.Question, Header: question.Header, Context: question.Context, Options: options, MultiSelect: question.MultiSelect,
+			ReviewPR: question.ReviewPR, ReviewAsked: question.ReviewAsked,
 		})
 	}
-	if _, err := askuser.Validate(questions); err != nil {
+	questions, err := askuser.Validate(questions)
+	if err != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_QUESTIONS_INVALID", err.Error(), nil)
 		return
 	}
@@ -1641,6 +1644,30 @@ func (c *ConversationsController) askQuestions(w http.ResponseWriter, r *http.Re
 	envelope.WriteJSON(w, http.StatusOK, AskConversationQuestionsResponse{
 		Status: answer.Status, RequestID: answer.RequestID, Answers: answers,
 	})
+}
+
+func (c *ConversationsController) suggestObjective(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(interface {
+		SuggestObjective(ctx context.Context, id domain.SessionID, objective string, prWatch bool) error
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/objective-suggestion")
+		return
+	}
+	var req SuggestObjectiveRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	err := svc.SuggestObjective(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), strings.TrimSpace(req.Objective), req.PRWatch)
+	if errors.Is(err, chatsvc.ErrNotOrchestrator) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "NOT_ORCHESTRATOR", err.Error(), nil)
+		return
+	}
+	if err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (c *ConversationsController) stopTurn(w http.ResponseWriter, r *http.Request) {
@@ -1751,6 +1778,12 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	switch {
 	case errors.Is(err, chatsvc.ErrFileReferenceInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_FILE_REFERENCE_INVALID", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrReviewQuestionInvalid):
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_QUESTIONS_INVALID", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrReviewQuestionUserOnly):
+		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "CHAT_REVIEW_USER_ONLY", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrReviewQuestionChanged):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_QUESTION_CHANGED", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrOrchestratorPermissionsFixed):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_ORCHESTRATOR_PERMISSIONS_FIXED", err.Error(), nil)
 	case errors.Is(err, ports.ErrSessionNotFound):
@@ -2093,6 +2126,7 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 			HasRetryAttempt: turn.HasRetryAttempt,
 			HasHumanPrompt:  turn.HasHumanPrompt,
 			HasEventPrompt:  turn.HasEventPrompt,
+			UserPrompted:    turn.UserPrompted,
 			ErrorMessage:    turn.ErrorMessage,
 			FailureCode:     string(turn.FailureCode),
 			UsageLimit:      usageLimitPayload(turn.UsageLimit),

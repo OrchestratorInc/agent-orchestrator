@@ -138,14 +138,15 @@ export default function ProjectsScreen() {
 	const items = useMemo((): ListItem[] => {
 		const plain = (list: readonly HostedProjectRow[]) => list.map((row): ListItem => ({ kind: "project", key: hostedProjectKey(row.project), row }));
 		if (!orchestratorsOn) return plain(rows);
-		const { orchestrators, projects } = orchestratorListSections(rows, modeOf, latestMessages, cloudReadMarks);
+		const { orchestrators, projects } = orchestratorListSections(rows, modeOf, latestMessages, cloudReadMarks, (hostId, sessionId) =>
+			(cloud?.hostId === hostId ? cloud : hostStates.find((host) => host.hostId === hostId))?.sessions.find((session) => session.id === sessionId)?.displayName || undefined);
 		if (orchestrators.length === 0) return plain(rows);
 		return [
 			{ kind: "header", key: "header:orchestrators", label: "Orchestrators", count: orchestrators.length },
 			...orchestrators.map((entry): ListItem => ({ kind: "orchestrator", key: `orchestrator:${hostedProjectKey(entry.row.project)}`, entry })),
 			...(projects.length > 0 ? [{ kind: "header", key: "header:projects", label: "Projects", count: projects.length } as ListItem, ...plain(projects)] : []),
 		];
-	}, [cloudReadMarks, latestMessages, modeOf, orchestratorsOn, rows]);
+	}, [cloud, cloudReadMarks, hostStates, latestMessages, modeOf, orchestratorsOn, rows]);
 	// Projects people in other organizations shared with this person, after
 	// the person's own, as the desktop lists them below its own projects.
 	const { entries: sharedEntries } = useSharedProjects();

@@ -3260,6 +3260,25 @@ func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
 	if got.Config.Identity == nil || got.Config.Identity.V2Marked || got.Config.Identity.Name != "Ops" || got.Config.Identity.Color != "green" {
 		t.Fatalf("config = %+v, want only the bot's V2 mark cleared", got.Config)
 	}
+	stopped := domain.StoppedOrchestratorWork{SessionID: "ao-1", StoppedAt: time.Now().UTC()}
+	if err := s.SetProjectStoppedWork(ctx, "ao", stopped); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetProjectIdentity(ctx, "ao", domain.OrchestratorIdentity{Name: "Ops", Color: "red"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearProjectStoppedWork(ctx, "ao", "ao-2"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ = s.GetProject(ctx, "ao"); got.Config.Identity.StoppedWork == nil || *got.Config.Identity.StoppedWork != stopped {
+		t.Fatalf("a save of the identity lost the stopped work: %+v", got.Config.Identity)
+	}
+	if err := s.ClearProjectStoppedWork(ctx, "ao", "ao-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ = s.GetProject(ctx, "ao"); got.Config.Identity.StoppedWork != nil {
+		t.Fatalf("stopped work = %+v, want none", got.Config.Identity.StoppedWork)
+	}
 }
 
 // A worktree row keeps the source repo it recorded when a later write (a

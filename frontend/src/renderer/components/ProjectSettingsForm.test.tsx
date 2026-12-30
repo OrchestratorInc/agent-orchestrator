@@ -525,6 +525,37 @@ describe("ProjectSettingsForm", () => {
 		expect(screen.queryByRole("switch", { name: "Auto review PRs" })).not.toBeInTheDocument();
 	});
 
+	it("in Orchestrator V2 settles a look save after leaving General, and stops waiting when the page unmounts during one", async () => {
+		mockProject({
+			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+			identity: { name: "Release Bot", nameSet: true, color: "violet.drummer", setUp: true },
+		} as unknown as Parameters<typeof mockProject>[0]);
+		let finish = () => {};
+		patchMock.mockReturnValueOnce(new Promise((resolve) => {
+			finish = () => resolve({ data: { project: { identity: { name: "Release Bot", color: "teal.drummer", setUp: true, nameSet: true } } }, error: undefined });
+		}));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		const onSaveState = vi.fn();
+		const page = (section: ProjectSettingsSection) => <QueryClientProvider client={queryClient}>
+			<ProjectSettingsForm projectId="shop" section={section} onSaveState={onSaveState} asOrchestrator />
+		</QueryClientProvider>;
+		const view = render(page("general"));
+		await userEvent.click(await screen.findByRole("radio", { name: "Teal" }));
+		view.rerender(<TooltipProvider>{page("pullRequests")}</TooltipProvider>);
+		await waitFor(() => expect(screen.queryByRole("radio", { name: "Teal" })).not.toBeInTheDocument());
+		await act(async () => finish());
+		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "saved", requestPending: false })));
+
+		patchMock.mockReturnValueOnce(new Promise(() => {}));
+		view.rerender(<TooltipProvider>{page("general")}</TooltipProvider>);
+		await userEvent.click(await screen.findByRole("radio", { name: "Pink" }));
+		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ requestPending: true })));
+		view.unmount();
+		expect(onSaveState).toHaveBeenLastCalledWith({ phase: "idle" });
+	});
+
 	it("in Orchestrator V2 changes the orchestrator's look at once, and puts it back when the save fails", async () => {
 		mockProject({
 			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
@@ -536,8 +567,7 @@ describe("ProjectSettingsForm", () => {
 
 		renderSettings("shop", undefined, "general", true);
 
-		await userEvent.click(await screen.findByRole("button", { name: "Change Release Bot's look" }));
-		await userEvent.click(screen.getByRole("radio", { name: "Teal" }));
+		await userEvent.click(await screen.findByRole("radio", { name: "Teal" }));
 		await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/api/v1/projects/{id}/identity", { params: { path: { id: "shop" } }, body: { color: "teal.drummer" } }));
 		await waitFor(() => expect(screen.getByRole("radio", { name: "Teal" })).toBeChecked());
 		await userEvent.click(screen.getByRole("radio", { name: "Pink" }));
@@ -2945,6 +2975,77 @@ describe("ProjectSettingsForm", () => {
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
+
+	it("keeps what a review card saved while settings were open", async () => {
+		mockProject(projectForSync());
+		const queryClient = renderSettings("proj-1", [], "pullRequests", true);
+		const question = await screen.findByRole("switch", { name: "Ask about reviewing PRs" });
+		expect(question).toBeChecked();
+		const project = projectForSync();
+		const reviewers = [{ harness: "codex", agentConfig: { model: "gpt-6.3-astra" } }];
+		mockProject({ ...project, config: { ...(project.config as object), reviewQuestionOff: true, autoReview: true, reviewers } });
+		await queryClient.invalidateQueries();
+		await waitFor(() => expect(question).not.toBeChecked());
+		await userEvent.click(screen.getByRole("switch", { name: "Workers request a built-in review" }));
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalled());
+		expect(putMock.mock.calls[0][1].body.config).toMatchObject({ reviewQuestionOff: true, autoReview: true, reviewers, workersRequestReview: true });
+	});
+
+	it("keeps a reviewer picked in settings apart from one a review card saves meanwhile", async () => {
+		mockProject(projectForSync());
+		const queryClient = renderSettings("proj-1", [], "agents");
+		const reviewer = await screen.findByRole("button", { name: "Reviewer agent" });
+		await chooseOption(reviewer, "OpenCode");
+		const project = projectForSync();
+		mockProject({ ...project, config: { ...project.config, reviewers: [{ harness: "codex", agentConfig: { model: "gpt-6.3-astra" } }] } });
+		await queryClient.invalidateQueries();
+		await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalled());
+		expect(putMock.mock.lastCall![1].body.config.reviewers).toEqual([{ harness: "opencode", agentConfig: undefined }]);
+	});
+
+	it("takes a review card's reviewer whole after settings saved another agent and model", async () => {
+		mockProject(projectForSync());
+		const queryClient = renderSettings("proj-1", [], "agents", true);
+		await chooseOption(await screen.findByRole("button", { name: "Reviewer agent" }), "OpenCode");
+		await chooseCustomModel("Reviewer model", "opencode-model");
+		submitSettings();
+		await waitFor(() => expect(putMock.mock.lastCall?.[1].body.config.reviewers).toEqual([{ harness: "opencode", agentConfig: { model: "opencode-model" } }]));
+		await screen.findByText("Saved");
+		const project = projectForSync();
+		mockProject({ ...project, config: { ...project.config, reviewers: [{ harness: "codex" }] } });
+		await queryClient.invalidateQueries();
+		await waitFor(() => expect(screen.getByRole("button", { name: "Reviewer agent" })).toHaveTextContent("Codex"));
+		await chooseCustomModel("Worker model", "other-worker-model");
+		submitSettings();
+		await waitFor(() => expect(putMock.mock.lastCall![1].body.config.worker.agentConfig.model).toBe("other-worker-model"));
+		expect(putMock.mock.lastCall![1].body.config.reviewers).toEqual([{ harness: "codex", agentConfig: undefined }]);
+	});
+
+	it("keeps a reviewer a review card saves while an older settings save is finishing", async () => {
+		mockProject(projectForSync());
+		const queryClient = renderSettings("proj-1", [], "pullRequests", true);
+		const workers = await screen.findByRole("switch", { name: "Workers request a built-in review" });
+		let finish = () => {};
+		putMock.mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve({ data: {} }); }));
+		await userEvent.click(workers);
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		const project = projectForSync();
+		const reviewers = [{ harness: "codex", agentConfig: { model: "gpt-6.3-astra" } }];
+		mockProject({ ...project, config: { ...(project.config as object), workersRequestReview: true, reviewQuestionOff: true, autoReview: true, reviewers } });
+		await queryClient.invalidateQueries();
+		await waitFor(() => expect(screen.getByRole("switch", { name: "Ask about reviewing PRs" })).not.toBeChecked());
+		await act(async () => finish());
+		await act(() => new Promise((resolve) => setTimeout(resolve, 1000)));
+		expect(putMock).toHaveBeenCalledTimes(1);
+		await userEvent.click(workers);
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(2));
+		expect(putMock.mock.lastCall![1].body.config).toMatchObject({ reviewQuestionOff: true, autoReview: true, reviewers });
+	});
 
 	it("does not repeat a completed switch while project and workspace queries remain stale", async () => {
 		mockProject(projectForSync());

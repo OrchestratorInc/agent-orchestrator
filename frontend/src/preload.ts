@@ -1,6 +1,7 @@
 import type { WrappedStats } from "./shared/wrapped";
 import type { GitHubIssueArtifact, GitHubIssueArtifactResult, GitHubIssueChoice } from "./shared/github-issue-artifact";
 import type { TriageResult } from "./main/triage-launch";
+import type { BrowserAgentTurn } from "./main/browser-host/types";
 import type { VaultListResult } from "./main/browser-vault-ipc";
 import type { VaultAuditEntry, VaultItemInput, VaultItemSummary } from "./main/browser-vault-store";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
@@ -42,7 +43,7 @@ import { dictationIpc } from "./shared/dictation-ipc";
 import { OPEN_SESSION_DEEP_LINK_CHANNEL } from "./shared/deep-links";
 import type { RemoteHostView } from "./main/remotes-ipc";
 import type { ConnectedHostView } from "./main/remote-registry";
-import type { HostUpdateView, RemoteHealth } from "./main/remote-request";
+import type { HostUpdateView, RemoteHealth, SavedElsewhere } from "./main/remote-request";
 import type {
 	EditorHandoffState,
 	EditorHandoffStateOptions,
@@ -829,6 +830,9 @@ const api = {
 	},
 	browser: {
 		reconnectRuntime: () => ipcRenderer.invoke("browser:runtime:reconnect") as Promise<void>,
+		giveBack: (input: { viewId: string; holdId?: string }) => ipcRenderer.invoke("browser:giveBack", input) as Promise<void>,
+		setAgentTurns: (turns: BrowserAgentTurn[]) =>
+			ipcRenderer.invoke("browser:agentTurns", turns) as Promise<void>,
 		getRuntimeState: () => ipcRenderer.invoke("browser:runtime:state") as Promise<BrowserRuntimeState>,
 		nativeCompositionEnabled: true,
 		ensure: (sessionId: string, createInitialTab = true) => ipcRenderer.invoke("browser:ensure", sessionId, createInitialTab) as Promise<BrowserNavState>,
@@ -1246,8 +1250,8 @@ const api = {
 		/** Renames a machine on the account without contacting it; false when the account does not list it. */
 		rename: (url: string, name: string) => ipcRenderer.invoke("remotes:rename", url, name) as Promise<boolean>,
 		linkAccountHost: (url: string) => ipcRenderer.invoke("remotes:linkAccountHost", url) as Promise<void>,
-		add: (input: { label: string; url: string; password: string }) =>
-			ipcRenderer.invoke("remotes:add", input) as Promise<RemoteHealth>,
+		add: (input: { label: string; url: string; password: string }, replaceUrl?: string) =>
+			ipcRenderer.invoke("remotes:add", input, replaceUrl) as Promise<RemoteHealth | SavedElsewhere>,
 		// An edit carries only what changed: an omitted password keeps the saved
 		// one, so a rotated credential is fixed without the renderer ever holding
 		// the old one.
