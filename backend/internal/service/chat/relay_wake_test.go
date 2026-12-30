@@ -214,3 +214,46 @@ func TestBackgroundWakeWaitsForStartupToEnd(t *testing.T) {
 		t.Fatalf("delivered = %v, want the queued message once startup ended", got)
 	}
 }
+
+func TestRelayDuringAMergeArchiveIsNotAcceptedOnceItsAgentStopped(t *testing.T) {
+	h, _ := settledHibernationHarness(t, domain.TurnStateCompleted)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	wakes := &atomic.Int32{}
+	h.svc.SetWakeCallback(func(context.Context, domain.SessionID) error {
+		wakes.Add(1)
+		return errors.New("archived")
+	})
+	release, ok, err := h.svc.BeginMergeArchive(ctx, testSession, nil)
+	if err != nil || !ok {
+		t.Fatalf("BeginMergeArchive = %v, %v; want true, nil", ok, err)
+	}
+	if err := h.svc.StopChat(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	relayed := make(chan error, 1)
+	go func() {
+		_, err := h.svc.RelaySessionChatTurn(ctx, testSession, "one more thing", "c-late", ports.MessageDeliveryOptions{WakeIfExited: true})
+		relayed <- err
+	}()
+	select {
+	case err := <-relayed:
+		t.Fatalf("relay answered %v while its session was being archived, want it to wait", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	rec, _, err := h.st.GetSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.IsTerminated = true
+	if err := h.st.UpdateSession(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if err := <-relayed; !errors.Is(err, chatsvc.ErrNoController) {
+		t.Fatalf("relay to the archived session = %v, want ErrNoController", err)
+	}
+	if _, found, err := h.st.ConversationMessageByClientID(ctx, h.ctrl.ConversationID(), "c-late"); err != nil || found || wakes.Load() != 0 {
+		t.Fatalf("message recorded = %v (%v), wakes = %d; want neither", found, err, wakes.Load())
+	}
+}

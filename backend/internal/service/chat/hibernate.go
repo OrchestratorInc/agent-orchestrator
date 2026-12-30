@@ -1463,8 +1463,15 @@ func (s *Service) BeginMergeArchive(
 	controller.handoff = controllerHandoffMergeArchive
 	controller.mergeArchiveDone = done
 	controller.mu.Unlock()
+	// Stopping the agent drops its controller and that fence before the session is archived.
+	releaseSends := s.HoldSends(id)
 	controller.sendMu.Unlock()
 	gate.unlock()
 	var once sync.Once
-	return func() { once.Do(controller.releaseMergeArchive) }, true, nil
+	return func() {
+		once.Do(func() {
+			controller.releaseMergeArchive()
+			releaseSends()
+		})
+	}, true, nil
 }
