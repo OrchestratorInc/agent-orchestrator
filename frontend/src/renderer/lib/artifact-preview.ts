@@ -5,14 +5,16 @@ import {
 	artifactSnapshotUrl,
 	isAccountBoundSnapshot,
 } from "../../shared/artifact-snapshot";
-import { sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
+import { cloudArtifactFileUrl, heldCloudArtifactRoot } from "../hooks/useCloudArtifacts";
+import { CLOUD_TEXT_ARTIFACT, sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { sessionDeliverables, sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { artifactContentUrl } from "./artifact-content-url";
 import type { ArtifactRow } from "./artifacts";
 import { isDelimitedTextPath } from "./delimited-text";
 import { downscaledImage, requestDownscaledImage } from "./downscaled-image";
+import { fileMediaKind } from "./file-media";
 import { LOCAL_HOST } from "./hosts";
-import { isMermaidPath, isRasterImagePath } from "./image-files";
+import { isMermaidPath, isRasterImagePath, isSvgPath } from "./image-files";
 import { isMarkdownPreviewPath } from "./markdown-frontmatter";
 
 const ARTIFACT_PREVIEW_HOST_LABEL = "ao-preview-artifact";
@@ -46,6 +48,17 @@ export function isArtifactPlainTextPath(path: string): boolean {
 
 export function isArtifactTextPreview(path: string, kind: string): boolean {
 	return kind === "markdown" || isMarkdownPreviewPath(path) || PLAIN_TEXT.test(path) || isDelimitedTextPath(path) || isMermaidPath(path);
+}
+
+/** Files a hover card shows as their cached snapshot: drawing one again costs a page, a parse or a stream. */
+export function isSnapshotPreview({ kind, path }: Pick<ArtifactRow, "kind" | "path">): boolean {
+	const media = fileMediaKind(path);
+	return kind === "html" || media === "pdf" || media === "video";
+}
+
+/** Whether a file has a picture at all, by its type alone, so its card has the same shape wherever the file is. */
+export function hasArtifactPicture(row: Pick<ArtifactRow, "kind" | "path">): boolean {
+	return isSnapshotPreview(row) || isRasterImagePath(row.path) || isSvgPath(row.path) || isArtifactTextPreview(row.path, row.kind);
 }
 
 export function keyedSignal() {
@@ -206,6 +219,30 @@ export function warmArtifactSnapshot(row: ArtifactRow, size?: ArtifactSnapshotSi
 		markSnapshotMissing(url);
 	};
 	image.src = src;
+}
+
+/** Reads what a file's hover card draws, into the caches the card reads. A Cloud file is read only through access already held. */
+export function warmArtifactHoverPreview(row: ArtifactRow, queryClient: QueryClient): void {
+	if (isSnapshotPreview(row)) {
+		warmArtifactSnapshot(row, "16:10");
+		return;
+	}
+	const root = row.cloud ? heldCloudArtifactRoot(queryClient, row.cloud.orgId, row.sessionId) : undefined;
+	const rawUrl = row.cloud ? root && cloudArtifactFileUrl(root, row.path, row.updatedAt) : row.rawUrl;
+	const contentUrl = artifactContentUrl(row.sessionId, row.path, rawUrl);
+	if (!contentUrl) return;
+	if (isRasterImagePath(row.path)) {
+		if (!row.cloud) void requestDownscaledImage(contentUrl, row.updatedAt);
+		return;
+	}
+	if (!isArtifactTextPreview(row.path, row.kind) || (row.cloud && !CLOUD_TEXT_ARTIFACT.test(row.path))) return;
+	const fileOptions = sessionArtifactFileQueryOptions(row.sessionId, row.path, rawUrl, undefined, Boolean(row.cloud));
+	void queryClient.prefetchQuery({
+		...fileOptions,
+		queryKey: [...fileOptions.queryKey, row.updatedAt],
+		staleTime: Infinity,
+		gcTime: 10 * 60_000,
+	});
 }
 
 export function warmSessionArtifactPreviews(
