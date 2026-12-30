@@ -198,7 +198,7 @@ export async function fetchSessionAgentAccounts(sessionId: string, hostId?: Host
 }
 
 export function useSessionAgentAccounts(sessionId: string | undefined, hostId?: HostId) {
-	return useQuery({
+	return useQuery<components["schemas"]["SessionAgentAccountsResponse"]>({
 		queryKey: sessionAccountsKey(sessionId ?? "", hostId),
 		enabled: Boolean(sessionId),
 		refetchInterval: (query) => query.state.data?.claudeSignInRequired ? 15_000 : false,
