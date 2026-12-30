@@ -49,15 +49,18 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 	if c.terminalsUnsupported.Load() {
 		return c.backgroundObserved.Snapshot(time.Now()), ports.ErrBackgroundTasksPartial
 	}
-	var recoveryTurns []string
-	recoveryIdle := false
+	var before backgroundBoundary
 	if needHistory {
-		history, err := c.readBackgroundLaunchHistory(ctx)
+		var err error
+		before, err = c.readBackgroundBoundary(ctx)
 		if err != nil {
 			return nil, err
 		}
-		c.rememberBackgroundLaunchHistory(history.Turns)
-		recoveryTurns, recoveryIdle = idleBackgroundTurns(history)
+		if !before.idle {
+			if err := c.recoverRecentLaunches(ctx, before.turns); err != nil {
+				return nil, err
+			}
+		}
 	}
 	c.mu.Lock()
 	closed = c.closed
@@ -116,13 +119,12 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 		}
 		if response.NextCursor == nil || *response.NextCursor == "" {
 			recoverUnmatched := false
-			if recoveryIdle {
-				after, err := c.readBackgroundLaunchHistory(ctx)
+			if before.idle {
+				after, err := c.readBackgroundBoundary(ctx)
 				if err != nil {
 					return nil, err
 				}
-				afterTurns, idle := idleBackgroundTurns(after)
-				recoverUnmatched = idle && slices.Equal(recoveryTurns, afterTurns)
+				recoverUnmatched = after.idle && before.revision == after.revision && slices.EqualFunc(before.turns, after.turns, func(a, b codexproto.Turn) bool { return a.ID == b.ID })
 			}
 			c.mu.Lock()
 			if recoverUnmatched {
@@ -564,43 +566,89 @@ func (c *conversation) rememberBackgroundLaunchHistory(turns []codexproto.Turn) 
 	c.mu.Unlock()
 }
 
-// readBackgroundLaunchHistory never replays messages or changes provider state.
-func (c *conversation) readBackgroundLaunchHistory(ctx context.Context) (codexproto.Thread, error) {
-	var response codexproto.ThreadReadResponse
-	includeTurns := true
-	if err := c.conn.request(ctx, codexproto.MethodThreadRead, codexproto.ThreadReadParams{ThreadID: c.threadID, IncludeTurns: &includeTurns}, &response); err != nil {
-		return response.Thread, errors.Errorf("background launch history: %w", err)
-	}
-	if response.Thread.ID != c.threadID {
-		return response.Thread, errors.Errorf("background history returned %q, requested %q", response.Thread.ID, c.threadID)
-	}
-	if response.Thread.Turns == nil {
-		return response.Thread, errors.New("background history is missing turns")
-	}
-	return response.Thread, nil
+type backgroundBoundary struct {
+	turns    []codexproto.Turn
+	revision string
+	idle     bool
 }
 
-// A reconnect can enumerate surviving terminals without matching replayed item
-// IDs or exit codes. Require two idle snapshots with the same turn identities,
-// bracketing the inventory, so a new foreground turn cannot qualify its shells.
-func idleBackgroundTurns(thread codexproto.Thread) ([]string, bool) {
-	if thread.Status.Type != "" && thread.Status.Type != codexproto.ThreadStatusTypeIdle {
-		return nil, false
+func (c *conversation) readBackgroundBoundary(ctx context.Context) (backgroundBoundary, error) {
+	var response codexproto.ThreadReadResponse
+	if err := c.conn.request(ctx, codexproto.MethodThreadRead, codexproto.ThreadReadParams{ThreadID: c.threadID}, &response); err != nil {
+		return backgroundBoundary{}, errors.Errorf("background thread metadata: %w", err)
 	}
-	if thread.Status.Type == "" && len(thread.Turns) == 0 {
-		return nil, false
+	thread := response.Thread
+	if thread.ID != c.threadID {
+		return backgroundBoundary{}, errors.Errorf("background history returned %q, requested %q", thread.ID, c.threadID)
 	}
-	ids := make([]string, 0, len(thread.Turns))
-	for _, turn := range thread.Turns {
+	var page struct {
+		Data          []codexproto.Turn `json:"data"`
+		ItemsRevision string            `json:"itemsRevision"`
+		NextCursor    *string           `json:"nextCursor"`
+	}
+	params := map[string]any{"threadId": c.threadID, "limit": 8, "itemsView": "notLoaded", "sortDirection": "desc"}
+	if err := c.conn.request(ctx, "thread/turns/list", params, &page); err != nil {
+		return backgroundBoundary{}, errors.Errorf("background turn headers: %w", err)
+	}
+	if page.Data == nil {
+		return backgroundBoundary{}, errors.New("background history is missing turns")
+	}
+	// A truncated page needs a revision to cover changes outside the window.
+	complete := page.NextCursor == nil || *page.NextCursor == ""
+	return backgroundBoundary{
+		turns: page.Data, revision: page.ItemsRevision,
+		idle: (complete || page.ItemsRevision != "") && thread.Status.Type == codexproto.ThreadStatusTypeIdle && settledBackgroundTurns(page.Data),
+	}, nil
+}
+
+func (c *conversation) recoverRecentLaunches(ctx context.Context, turns []codexproto.Turn) error {
+	c.mu.Lock()
+	read := c.backgroundLaunchesRead
+	c.mu.Unlock()
+	if read || len(turns) == 0 {
+		return nil
+	}
+	var page struct {
+		Data []struct {
+			TurnID string                `json:"turnId"`
+			Item   codexproto.ThreadItem `json:"item"`
+		} `json:"data"`
+	}
+	params := map[string]any{"threadId": c.threadID, "limit": 32, "sortDirection": "desc", "deferImages": true}
+	if err := c.conn.request(ctx, "thread/items/list", params, &page); err != nil {
+		return errors.Errorf("background launch items: %w", err)
+	}
+	if page.Data == nil {
+		return errors.New("background launch items missing")
+	}
+	for _, entry := range page.Data {
+		if entry.TurnID == "" || entry.Item.Type != codexproto.ThreadItemTypeCommandExecution {
+			continue
+		}
+		for i := range turns {
+			if turns[i].ID == entry.TurnID {
+				turns[i].Items = append(turns[i].Items, entry.Item)
+				break
+			}
+		}
+	}
+	c.rememberBackgroundLaunchHistory(turns)
+	c.mu.Lock()
+	c.backgroundLaunchesRead = true
+	c.mu.Unlock()
+	return nil
+}
+
+func settledBackgroundTurns(turns []codexproto.Turn) bool {
+	for _, turn := range turns {
 		if turn.ID == "" {
-			return nil, false
+			return false
 		}
 		switch turn.Status {
 		case codexproto.TurnStatusCompleted, codexproto.TurnStatusFailed, codexproto.TurnStatusInterrupted:
 		default:
-			return nil, false
+			return false
 		}
-		ids = append(ids, turn.ID)
 	}
-	return ids, true
+	return true
 }

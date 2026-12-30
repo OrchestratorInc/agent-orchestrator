@@ -132,7 +132,20 @@ func (p *providerPool) dispatchCodex(data []byte) {
 		}
 		f.ID = call.id
 		msg, _ := json.Marshal(f)
-		call.session.send(append(msg, '\n'))
+		msg = append(msg, '\n')
+		switch call.method {
+		case "thread/read", "thread/turns/list", "thread/items/list":
+			// A single history reply can exceed the entire notification budget.
+			if len(msg) > maxDetachedBytes {
+				if !call.session.largeReadPending {
+					call.session.enqueue(msg, true)
+					return
+				}
+				msg, _ = json.Marshal(codexFrame{ID: call.id, Error: json.RawMessage(`{"code":-32000,"message":"another large history response is still queued"}`)})
+				msg = append(msg, '\n')
+			}
+		}
+		call.session.send(msg)
 		return
 	}
 	var params struct {

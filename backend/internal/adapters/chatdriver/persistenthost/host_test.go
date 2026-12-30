@@ -1587,3 +1587,32 @@ func TestSharedClaudeIsolatesApprovalsAndReconnect(t *testing.T) {
 		t.Fatal("different accounts shared a host")
 	}
 }
+
+func TestCodexHistoryReplyDoesNotCloseBusySession(t *testing.T) {
+	h := &host{shutdown: make(chan struct{})}
+	s := &pooledSession{host: h, ready: make(chan struct{}, 1)}
+	p := &providerPool{calls: map[int64]codexCall{1: {session: s, method: "thread/read", id: json.RawMessage("42")}}}
+	event := []byte("{\"method\":\"account/rateLimits/updated\"}\n")
+	s.send(event)
+	reply := []byte(`{"id":1,"result":"` + strings.Repeat("x", maxDetachedBytes) + `"}`)
+	p.dispatchCodex(reply)
+	s.send(event)
+	select {
+	case <-h.shutdown:
+		t.Fatal("history response closed the live controller")
+	default:
+	}
+	if len(s.queue) != 3 || !bytes.Equal(s.queue[0].data, event) || !bytes.Equal(s.queue[2].data, event) || !bytes.HasPrefix(s.queue[1].data, []byte(`{"id":42,"result":`)) {
+		t.Fatal("lost or reordered frames")
+	}
+	p.calls[1] = codexCall{session: s, method: "thread/read", id: json.RawMessage("43")}
+	p.dispatchCodex(reply)
+	s.send(event)
+	if len(s.queue) != 5 || !bytes.Equal(s.queue[4].data, event) || s.queued > maxDetachedBytes {
+		t.Fatal("failed to keep normal delivery bounded")
+	}
+	var rejected codexFrame
+	if err := json.Unmarshal(s.queue[3].data, &rejected); err != nil || string(rejected.ID) != "43" || len(rejected.Error) == 0 {
+		t.Fatal("overlapping read did not receive its own RPC error")
+	}
+}

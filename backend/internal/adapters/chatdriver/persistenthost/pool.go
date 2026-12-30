@@ -90,16 +90,22 @@ type providerPool struct {
 	closing  bool
 }
 
+type queuedFrame struct {
+	data      []byte
+	largeRead bool
+}
+
 type pooledSession struct {
-	channel int64
-	env     map[string]string
-	pool    *providerPool
-	host    *host
-	release func()
-	ready   chan struct{}
-	queue   [][]byte
-	queued  int
-	drained chan struct{}
+	channel          int64
+	env              map[string]string
+	pool             *providerPool
+	host             *host
+	release          func()
+	ready            chan struct{}
+	queue            []queuedFrame
+	largeReadPending bool
+	queued           int
+	drained          chan struct{}
 }
 
 func newProviderPool(owner *host, dir string, d Descriptor) *providerPool {
@@ -215,11 +221,15 @@ func (s *pooledSession) run() {
 					break
 				}
 				frame := s.queue[0]
-				s.queue[0] = nil
+				s.queue[0] = queuedFrame{}
 				s.queue = s.queue[1:]
-				s.queued -= len(frame)
+				if frame.largeRead {
+					s.largeReadPending = false
+				} else {
+					s.queued -= len(frame.data)
+				}
 				s.pool.mu.Unlock()
-				if err := h.receive(frame); err != nil {
+				if err := h.receive(frame.data); err != nil {
 					_ = s.Close()
 					return
 				}
@@ -237,17 +247,24 @@ func (s *pooledSession) Close() error {
 
 // Keep a slow controller off the shared reader and bound its backlog by bytes.
 func (s *pooledSession) send(frame []byte) {
+	s.enqueue(frame, false)
+}
+
+func (s *pooledSession) enqueue(frame []byte, largeRead bool) {
 	select {
 	case <-s.host.shutdown:
 		return
 	default:
 	}
-	if s.queued > 0 && s.queued+len(frame) > maxDetachedBytes {
+	if largeRead {
+		s.largeReadPending = true
+	} else if s.queued > 0 && s.queued+len(frame) > maxDetachedBytes {
 		_ = s.Close()
 		return
+	} else {
+		s.queued += len(frame)
 	}
-	s.queue = append(s.queue, frame)
-	s.queued += len(frame)
+	s.queue = append(s.queue, queuedFrame{data: frame, largeRead: largeRead})
 	select {
 	case s.ready <- struct{}{}:
 	default:
