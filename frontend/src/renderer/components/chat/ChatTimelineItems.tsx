@@ -4657,7 +4657,6 @@ function StoredToolOutput({ activity }: { activity: ConversationActivity }) {
 
 /** What a tool call opens onto: its error, arguments, result, content and progress. */
 function McpToolBody({ activity }: { activity: ConversationActivity }) {
-	const detail = activity.detail;
 	const args = mcpToolArguments(activity);
 	const read = toolFileRead(activity);
 	if (read) {
@@ -4667,6 +4666,16 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 			</StepBranch>
 		);
 	}
+	return <McpToolPayloads activity={activity} args={args} />;
+}
+
+/** A tool call's error, arguments, result, content and progress. An image it returned without its data is named in the arguments' header. */
+function McpToolPayloads({ activity, args }: { activity: ConversationActivity; args: unknown }) {
+	const { t } = useTranslation();
+	const detail = activity.detail;
+	const result = useMemo(() => splitToolImages(detail?.result), [detail?.result]);
+	const content = useMemo(() => splitToolImages(detail?.content), [detail?.content]);
+	const unshown = [...result.images, ...content.images].filter((image) => !image.src).map((image) => toolImageLabel(image, t));
 	return (
 		<div className="flex flex-col gap-2 pb-2.5">
 			{detail?.error ? (
@@ -4676,12 +4685,16 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 					</p>
 				</StepBranch>
 			) : null}
-			{present(args) ? <JsonPayload label="Arguments" value={args} /> : null}
-			{present(detail?.result) ? (
-				<ToolContent result value={detail?.result} />
+			{present(args) ? (
+				<JsonPayload
+					label="Arguments"
+					value={args}
+					extra={unshown.length ? <span className="min-w-0 truncate text-xs text-muted-foreground">{unshown.join(", ")}</span> : undefined}
+				/>
 			) : null}
+			{present(detail?.result) ? <ToolContent result split={result} namedAbove={present(args)} /> : null}
 			{detail?.outputSource === "tool" ? <StoredToolOutput activity={activity} /> : null}
-			{present(detail?.content) ? <ToolContent value={detail?.content} /> : null}
+			{present(detail?.content) ? <ToolContent split={content} namedAbove={present(args)} /> : null}
 			{detail?.progress ? (
 				<StepBox data-tool-box="progress">
 					<ChatBoxHeader
@@ -4836,7 +4849,7 @@ function sameToolJson(left: unknown, right: unknown): boolean {
 }
 
 function splitToolImages(value: unknown) {
-	const images: { src?: string; mime?: string; bytes?: number }[] = [];
+	const images: ToolImage[] = [];
 
 	const sanitized = new WeakMap<object, unknown>();
 	const retained = (block: unknown) => block && typeof block === "object" && sanitized.has(block) ? sanitized.get(block) : block;
@@ -4937,16 +4950,23 @@ function splitToolImages(value: unknown) {
 	return { images, kept: retained(value) };
 }
 
-function ToolContent({ value, result = false }: { value: unknown; result?: boolean }) {
+type ToolImage = { src?: string; mime?: string; bytes?: number };
+
+function toolImageLabel({ mime, bytes }: ToolImage, t: TFunction): string {
+	return `${mime ?? t("chat.image.untitled")}${bytes === undefined ? "" : ` (${formatBytes(bytes)})`}`;
+}
+
+/** `namedAbove`: the arguments' header already names the images that have no picture to draw. */
+function ToolContent({ split, result = false, namedAbove = false }: { split: ReturnType<typeof splitToolImages>; result?: boolean; namedAbove?: boolean }) {
 	const { t } = useTranslation();
-	const { images, kept } = useMemo(() => splitToolImages(value), [value]);
+	const { images, kept } = split;
 	return (
 		<>
-			{images.map(({ src, mime, bytes }, index) => (
+			{images.map((image, index) => (namedAbove && !image.src ? null : (
 				<div key={index} className="min-w-0 text-xs text-muted-foreground">
-					<ChatImage src={src} alt={`${mime ?? t("chat.image.untitled")}${bytes === undefined ? "" : ` (${formatBytes(bytes)})`}`} />
+					<ChatImage src={image.src} alt={toolImageLabel(image, t)} />
 				</div>
-			))}
+			)))}
 			{!present(kept) ? null : result ? <JsonPayload label="Result" value={kept} /> : <ToolOutput value={kept} />}
 		</>
 	);
@@ -5064,7 +5084,7 @@ function toolContentText(value: unknown): string {
  * An object past the cap may keep its short fields: those are shown, under a
  * note that its long text was left out.
  */
-function JsonPayload({ label, value }: { label: string; value: unknown }) {
+function JsonPayload({ label, value, extra }: { label: string; value: unknown; extra?: ReactNode }) {
 	const { note, kept } = useMemo(() => payloadCap(value), [value]);
 	const text = useMemo(() => (kept === undefined ? "" : formatJson(kept)), [kept]);
 
@@ -5073,6 +5093,7 @@ function JsonPayload({ label, value }: { label: string; value: unknown }) {
 			<ChatBoxHeader
 				icon={<ToolBoxJson aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 				label={label}
+				extra={extra}
 				copyText={kept === undefined ? undefined : text}
 				copyLabel={`Copy ${label.toLowerCase()}`}
 			/>
