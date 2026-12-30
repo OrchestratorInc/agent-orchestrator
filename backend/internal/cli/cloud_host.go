@@ -971,7 +971,7 @@ func (c *commandContext) cloudSteerQueued(ctx context.Context, id, turn string) 
 	for range 50 {
 		page, err := c.cloudEvents(ctx, id, url.Values{"after": {strconv.FormatInt(asked.Event.Sequence, 10)}, "types": {"chat.turn_steered,chat.turn_steer_failed"}})
 		if err != nil {
-			break
+			return "", errors.New("the message was sent, but reading whether the agent took it failed: " + err.Error())
 		}
 		for _, e := range page.Events {
 			if e.payload().QueuedTurnID != turn {
