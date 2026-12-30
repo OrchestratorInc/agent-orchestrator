@@ -50,6 +50,9 @@ const (
 	maxExitCode = 1<<32 - 1
 )
 
+// DBG_TERMINATE_PROCESS: Windows ended the child at log off, shut down or console close.
+const windowsTerminatedExitCode = 0x40010004
+
 // Frame is one code location of the origin stack.
 type Frame struct {
 	Function string `json:"function"`
@@ -85,11 +88,15 @@ func WriteError(dataDir, process string, err error) {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return
 	}
+	code := exitCode(err)
+	if code != nil && *code == windowsTerminatedExitCode {
+		return
+	}
 	write(dataDir, Record{
 		Process:   process,
 		Kind:      KindExit,
 		ErrorType: errorType(err),
-		ExitCode:  exitCode(err),
+		ExitCode:  code,
 		Frames:    framesOf(originStack(err)),
 	})
 }

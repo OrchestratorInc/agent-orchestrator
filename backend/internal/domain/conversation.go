@@ -614,6 +614,10 @@ type ConversationTurn struct {
 	HandledByReviewID string `json:"handledByReviewId,omitempty"`
 	// ProviderTurnID correlates back to the provider's own turn. Opaque.
 	ProviderTurnID string `json:"providerTurnId,omitempty"`
+	// Model and ReasoningEffort record what the turn was dispatched with so
+	// pending changes during active execution stay distinct from what is running.
+	Model           string `json:"model,omitempty"`
+	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 	// ProviderInputText identifies a combined native prompt during history replay.
 	// The public transcript continues to use the individual message rows.
 	ProviderInputText string `json:"-"`
@@ -633,9 +637,11 @@ type ConversationTurn struct {
 	// relation, including attempts outside the active provider branch.
 	HasRetryAttempt bool `json:"hasRetryAttempt,omitempty"`
 	// HasHumanPrompt is a snapshot-only fact independent of timeline pagination.
-	HasHumanPrompt bool      `json:"hasHumanPrompt,omitempty"`
-	HasEventPrompt bool      `json:"hasEventPrompt,omitempty"`
-	State          TurnState `json:"state"`
+	HasHumanPrompt bool `json:"hasHumanPrompt,omitempty"`
+	HasEventPrompt bool `json:"hasEventPrompt,omitempty"`
+	// UserPrompted is a snapshot-only fact: the user wrote every prompt of the turn, automations they sent included.
+	UserPrompted bool      `json:"userPrompted,omitempty"`
+	State        TurnState `json:"state"`
 	// ErrorMessage is set for failed turns. Interrupted turns are not errors.
 	ErrorMessage string                  `json:"errorMessage,omitempty"`
 	FailureCode  ConversationFailureCode `json:"failureCode,omitempty"`
@@ -759,6 +765,7 @@ type QueuedTurn struct {
 	SenderSessionID   string
 	SenderProjectID   string
 	SenderDisplayName string
+	SenderHost        SenderHost
 	// DeliveryContentJSON carries provider-neutral native prompt blocks through
 	// the durable queue. It is not rendered and never contains provider DTOs.
 	DeliveryContentJSON string
@@ -789,6 +796,26 @@ func WithoutRelayHeader(text string) string {
 	return text[len(RelayHeader.FindString(text)):]
 }
 
+// WithoutSenderHeader returns text without the "[from <sender>]" and
+// "[via <sender>]" headers it starts with, when they name one of senders. A
+// header that names anyone else stays, and so does a text that is only headers.
+func WithoutSenderHeader(text string, senders ...string) string {
+	var names []string
+	for _, sender := range senders {
+		if sender != "" {
+			names = append(names, regexp.QuoteMeta(sender))
+		}
+	}
+	if len(names) == 0 {
+		return text
+	}
+	header := regexp.MustCompile(`^(?:\s*\[(?:from|via) (?:worker )?(?:` + strings.Join(names, "|") + `)(?: "[^"\]\n]*")?\])+\s*`)
+	if rest := text[len(header.FindString(text)):]; rest != "" {
+		return rest
+	}
+	return text
+}
+
 // TurnStart is who started a turn, from the message that led it, and the last
 // thing the agent said in it.
 type TurnStart struct {
@@ -805,6 +832,18 @@ type TurnStart struct {
 // UserSent reports whether the user's own message started the turn.
 func (t TurnStart) UserSent() bool {
 	return UserSentMessage(t.Origin, t.SenderSessionID, t.AuthoredByUser)
+}
+
+// SteerHold is what a running turn does with the messages the user sent into it.
+type SteerHold struct {
+	// Untaken are the turns of the messages the agent has not read yet.
+	Untaken []string
+	// Joined reports a message of the user's that it has read.
+	Joined bool
+	// Tools are the tool calls it is waiting on now.
+	Tools []string
+	// Asking reports an open approval or question.
+	Asking bool
 }
 
 // UserSentMessage reports whether a message is the user's own send rather than an agent's.
@@ -885,11 +924,19 @@ type ConversationMessage struct {
 	ProviderSwitchJSON string `json:"-"`
 	// Sender metadata is presentation data for automation-origin messages. The
 	// display name is intentionally a send-time snapshot; the session id is stable.
-	SenderSessionID   string    `json:"senderSessionId,omitempty"`
-	SenderProjectID   string    `json:"senderProjectId,omitempty"`
-	SenderDisplayName string    `json:"senderDisplayName,omitempty"`
-	CreatedAt         time.Time `json:"createdAt"`
-	UpdatedAt         time.Time `json:"updatedAt"`
+	SenderSessionID   string     `json:"senderSessionId,omitempty"`
+	SenderProjectID   string     `json:"senderProjectId,omitempty"`
+	SenderDisplayName string     `json:"senderDisplayName,omitempty"`
+	SenderHost        SenderHost `json:"senderHost,omitzero"`
+	CreatedAt         time.Time  `json:"createdAt"`
+	UpdatedAt         time.Time  `json:"updatedAt"`
+}
+
+// SenderHost is a sender on another machine (ao send --host): its account host id and its session and project there.
+type SenderHost struct {
+	HostID    string `json:"hostId"`
+	SessionID string `json:"sessionId"`
+	ProjectID string `json:"projectId,omitempty"`
 }
 
 // AssistantDeltaResult holds the committed message metadata from appending an assistant delta.

@@ -6,6 +6,8 @@ with the native `/auth` chooser, which AO opens automatically after Gemini
 starts. If `/auth` stays in the editor, press Enter after its command completion
 appears. An authentication picker that is already open is left alone. AO does not
 read or copy Gemini credentials.
+A Gemini CLI older than that shows as not installed, with the version found and the
+version needed.
 AO currently omits Homebrew as an install method because its formula trails the
 minimum supported Gemini CLI version.
 

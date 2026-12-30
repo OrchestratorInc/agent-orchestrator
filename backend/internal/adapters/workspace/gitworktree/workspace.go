@@ -247,6 +247,9 @@ func (w *Workspace) ResolveDefaultBranchWithin(ctx, remoteCtx context.Context, r
 			}, nil
 		}
 	}
+	if !qualifiedRemote && gitdefault.New(w.binary, gitdefault.Runner(w.run)).UnbornCloneBranch(ctx, repo) == branch {
+		return ports.WorkspaceDefaultBranch{}, nil
+	}
 	return ports.WorkspaceDefaultBranch{
 		Remote:  remote,
 		Branch:  branch,
@@ -331,12 +334,6 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
-	source := repo
-	if root := box.Root(path); root != "" {
-		if repo, err = w.openWalledRepo(ctx, source, root, &cfg); err != nil {
-			return ports.WorkspaceInfo{}, err
-		}
-	}
 	if info, ok, err := w.existingWorktree(ctx, repo, path, cfg); err != nil {
 		return ports.WorkspaceInfo{}, err
 	} else if ok {
@@ -377,7 +374,7 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 			return ports.WorkspaceInfo{}, err
 		}
 	}
-	baseRef, err := w.addWorktree(ctx, repo, path, cfg.Branch, cfg.BaseBranch, cfg.BaseRef, seedRef, true, cfg.RequireNewBranch)
+	baseRef, err := w.addWorktree(ctx, repo, path, cfg.Branch, cfg.BaseBranch, worktreeRefs{baseRef: cfg.BaseRef, seedRef: seedRef}, true, cfg.RequireNewBranch)
 	if err != nil {
 		// An occupied path is refused before git runs, so there is no prepared
 		// branch or worktree to roll back, and the rollback would misreport the
@@ -398,7 +395,7 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 		baseSHA = seedSHA
 	}
 	w.deleteOrphanedFileSnapshots(ctx, repo)
-	return ports.WorkspaceInfo{Path: path, Branch: cfg.Branch, BaseSHA: baseSHA, BaseRef: baseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RepoPath: source}, nil
+	return ports.WorkspaceInfo{Path: path, Branch: cfg.Branch, BaseSHA: baseSHA, BaseRef: baseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RepoPath: repo}, nil
 }
 
 // rollbackPreparedAdd cleans only the exact registered worktree, without
@@ -522,7 +519,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		}
 	}
 	branch := requestedBranch
-	if !recovering {
+	if !recovering && !cfg.ReuseBranch {
 		branch, err = w.workspaceProjectBranch(ctx, repos, requestedBranch, cfg.FreshBranch, cfg.RequireNewBranch)
 		if err != nil {
 			return ports.WorkspaceProjectInfo{}, err
@@ -615,7 +612,9 @@ type workspaceProjectAdd struct {
 
 func (w *Workspace) addWorkspaceProjectRepo(ctx context.Context, cfg ports.WorkspaceProjectConfig, repo workspaceProjectRepo, branch string, recovered bool) workspaceProjectAdd {
 	creationSHA := ""
-	if cfg.FreshBranch {
+	if repo.unbornBranch != "" {
+		creationSHA = ports.UnbornCreationSHA
+	} else if cfg.FreshBranch {
 		localBranch, err := w.refExists(ctx, repo.repoPath, "refs/heads/"+branch)
 		if err != nil {
 			return workspaceProjectAdd{err: err}
@@ -634,11 +633,13 @@ func (w *Workspace) addWorkspaceProjectRepo(ctx context.Context, cfg ports.Works
 		Branch: branch, CreationSHA: creationSHA, BaseRef: repo.baseRef,
 		SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RelativePath: repo.relativePath,
 	}}
-	add.baseSHA, add.err = w.revParse(ctx, repo.repoPath, repo.baseRef)
-	if add.err != nil {
-		return add
+	if repo.unbornBranch == "" {
+		add.baseSHA, add.err = w.revParse(ctx, repo.repoPath, repo.baseRef)
+		if add.err != nil {
+			return add
+		}
+		add.info.BaseSHA = add.baseSHA
 	}
-	add.info.BaseSHA = add.baseSHA
 	if !recovered {
 		add.touched = cfg.FreshBranch
 		add.baseSHA, add.err = w.createWorkspaceProjectRepo(ctx, repo, branch, cfg.RequireNewBranch)
@@ -703,6 +704,12 @@ func (w *Workspace) resolveWorkspaceProjectBase(ctx, remoteCtx context.Context, 
 			repo.seedRef = requestedRef
 		}
 		return nil
+	}
+	if repo.baseBranch == "" {
+		repo.unbornBranch = gitdefault.New(w.binary, gitdefault.Runner(w.run)).UnbornCloneBranch(ctx, repo.repoPath)
+		if repo.unbornBranch != "" {
+			return nil
+		}
 	}
 	refs, err := w.resolveWorktreeRefs(ctx, remoteCtx, repo.repoPath, branch, repo.baseBranch, true)
 	if err != nil {
@@ -1116,18 +1123,6 @@ func (w *Workspace) StashUncommitted(ctx context.Context, info ports.WorkspaceIn
 		return "", errors.Errorf("gitworktree: worktree %q is not registered: %w", path, ports.ErrWorkspaceStale)
 	}
 
-	// Early exit for clean worktrees: nothing to preserve.
-	dirty, err := w.isDirty(ctx, path)
-	if err != nil {
-		if isNotGitRepositoryError(err) {
-			return "", errors.Errorf("gitworktree: stale worktree %q: %w", path, ports.ErrWorkspaceStale)
-		}
-		return "", errors.Errorf("gitworktree: StashUncommitted dirty check: %w", err)
-	}
-	if !dirty {
-		return "", nil
-	}
-
 	// Log the count of ignored paths that will be skipped.
 	if skipCount, err := w.countIgnoredPaths(ctx, path); err == nil {
 		slog.InfoContext(ctx, "gitworktree: StashUncommitted skipping ignored paths",
@@ -1154,25 +1149,42 @@ func (w *Workspace) StashUncommitted(ctx context.Context, info ports.WorkspaceIn
 	// Start from the real index: tracked files that an ignore rule matches, or
 	// that a sparse checkout leaves out, are not added to an empty one.
 	if err := w.copyIndex(ctx, path, tmpIdxPath); err != nil {
+		if isNotGitRepositoryError(err) {
+			return "", errors.Errorf("gitworktree: stale worktree %q: %w", path, ports.ErrWorkspaceStale)
+		}
 		return "", errors.Errorf("gitworktree: copy index: %w", err)
 	}
-	// Git omits edits marked assume-unchanged. Clear that flag only in the copy.
 	list := aoprocess.CommandContext(ctx, w.binary, "-C", path, "ls-files", "-v", "-z")
 	list.Env = append(os.Environ(), "GIT_INDEX_FILE="+tmpIdxPath)
 	entries, err := list.Output()
 	if err != nil {
 		return "", errors.Errorf("gitworktree: list index flags: %w", err)
 	}
-	var assumed bytes.Buffer
+	var assumed, skipped bytes.Buffer
 	for entry := range bytes.SplitSeq(entries, []byte{0}) {
-		if len(entry) > 2 && entry[0] >= 'a' && entry[0] <= 'z' {
+		if len(entry) <= 2 {
+			continue
+		}
+		if entry[0] >= 'a' && entry[0] <= 'z' {
 			assumed.Write(entry[2:])
 			assumed.WriteByte(0)
 		}
+		if entry[0] == 'S' || entry[0] == 's' {
+			if _, err := os.Lstat(filepath.Join(path, string(entry[2:]))); errors.Is(err, os.ErrNotExist) {
+				continue
+			} else if err != nil {
+				return "", errors.Errorf("gitworktree: check skipped path: %w", err)
+			}
+			skipped.Write(entry[2:])
+			skipped.WriteByte(0)
+		}
 	}
-	if assumed.Len() > 0 {
-		clearFlags := aoprocess.CommandContext(ctx, w.binary, "-C", path, "update-index", "--no-assume-unchanged", "-z", "--stdin")
-		clearFlags.Env, clearFlags.Stdin = list.Env, &assumed
+	for flag, paths := range map[string]*bytes.Buffer{"--no-assume-unchanged": &assumed, "--no-skip-worktree": &skipped} {
+		if paths.Len() == 0 {
+			continue
+		}
+		clearFlags := aoprocess.CommandContext(ctx, w.binary, "-C", path, "update-index", flag, "-z", "--stdin")
+		clearFlags.Env, clearFlags.Stdin = list.Env, paths
 		if err := clearFlags.Run(); err != nil {
 			return "", errors.Errorf("gitworktree: clear index flags: %w", err)
 		}
@@ -1531,10 +1543,9 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 		// the directory). Fall through to recreate the worktree at path below,
 		// on the registration's own branch (not cfg.Branch), instead of
 		// returning a handle to a directory that does not exist, which
-		// previously made `cd <path> || exit` in the tmux launch command exit
-		// instantly with no diagnostic. addWorktree re-registers the stale path
-		// itself via `worktree add --force`; the registration is left in place
-		// until then.
+		// previously made the launch exit instantly with no diagnostic.
+		// addWorktree re-registers the stale path itself via
+		// `worktree add --force`; the registration is left in place until then.
 		if rec.Branch != "" {
 			recreateBranch = rec.Branch
 		}
@@ -1564,7 +1575,8 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 	if err := w.validateBranch(ctx, repo, recreateBranch); err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
-	baseRef, err := w.addWorktree(ctx, repo, path, recreateBranch, cfg.BaseBranch, cfg.BaseRef, "", false, fresh)
+	refs := worktreeRefs{baseRef: cfg.BaseRef, restoreUnborn: cfg.RestoreUnborn}
+	baseRef, err := w.addWorktree(ctx, repo, path, recreateBranch, cfg.BaseBranch, refs, false, fresh)
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
@@ -1641,9 +1653,8 @@ func (w *Workspace) existingWorktree(ctx context.Context, repo, path string, cfg
 // session's DB row) can outlive its directory when something removes the path
 // out of band of AO's own teardown (issue #2775: session agent-orchestrator-78
 // kept its branches and worktree registration but its directory was gone, so
-// handing that path straight to the runtime made the tmux launch command's
-// `cd <path> || exit` guard exit instantly with no diagnostic). When it reports
-// true, the caller materializes a fresh worktree at the same path with
+// handing that path straight to the runtime made the launch exit instantly with
+// no diagnostic). When it reports true, the caller materializes a fresh worktree at the same path with
 // `git worktree add --force` (see worktreeAddForce), which re-registers the
 // path itself: nothing here removes or prunes a registration first.
 //
@@ -1689,7 +1700,8 @@ func registeredWorktreeDirMissing(rec worktreeRecord) (bool, error) {
 	return false, nil
 }
 
-func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBranch, baseRef, seedRef string, resolveExistingBase, requireNewBranch bool) (string, error) {
+func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBranch string, refs worktreeRefs, resolveExistingBase, requireNewBranch bool) (string, error) {
+	baseRef, seedRef := refs.baseRef, refs.seedRef
 	unlock, err := repoTeardownLock(repo)
 	if err != nil {
 		return "", err
@@ -1748,6 +1760,25 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 			return "", errors.Errorf("gitworktree: worktree add existing branch %q: %w", branch, err)
 		}
 		return baseRef, nil
+	}
+	if refs.restoreUnborn {
+		resolver := gitdefault.New(w.binary, gitdefault.Runner(w.run))
+		if _, requested, exists, err := resolver.FindCachedRemoteBranch(ctx, repo, branch); err != nil {
+			return "", err
+		} else if exists {
+			return "", w.addNewBranchWorktree(ctx, repo, branch, path, requested, force)
+		}
+	}
+	if refs.restoreUnborn || refs.unbornBranch != "" {
+		if !refs.restoreUnborn && gitdefault.New(w.binary, gitdefault.Runner(w.run)).UnbornCloneBranch(ctx, repo) != refs.unbornBranch {
+			return "", errors.New("gitworktree: empty repository changed before worktree creation")
+		}
+		args := []string{"-C", repo, "worktree", "add", "--orphan", "-b", branch}
+		if force {
+			args = append(args, worktreeAddForce)
+		}
+		_, err := w.run(ctx, w.binary, append(args, path)...)
+		return "", err
 	}
 	if baseRef == "" {
 		refs, resolveErr := w.resolveWorktreeRefsWithBudget(ctx, repo, branch, baseBranch)
@@ -1970,6 +2001,7 @@ type workspaceProjectRepo struct {
 	baseBranch   string
 	seedRef      string
 	baseRef      string
+	unbornBranch string
 }
 
 func (w *Workspace) workspaceProjectBranch(ctx context.Context, repos []workspaceProjectRepo, requested string, fresh, requireNewBranch bool) (string, error) {
@@ -2051,6 +2083,9 @@ func (w *Workspace) branchNameTaken(ctx context.Context, repo, branch string, in
 }
 
 func (w *Workspace) createWorkspaceProjectRepo(ctx context.Context, repo workspaceProjectRepo, branch string, requireNewBranch bool) (string, error) {
+	if repo.unbornBranch != "" {
+		return w.addWorktree(ctx, repo.repoPath, repo.outputPath, branch, "", worktreeRefs{unbornBranch: repo.unbornBranch}, false, requireNewBranch)
+	}
 	baseRef := strings.TrimSpace(repo.baseRef)
 	if baseRef == "" {
 		return "", errors.New("gitworktree: workspace repository base was not resolved before creation")
@@ -2062,7 +2097,7 @@ func (w *Workspace) createWorkspaceProjectRepo(ctx context.Context, repo workspa
 	}
 	// addWorktree handles both the ordinary new-branch path and a preparation
 	// recovered after a daemon crash left this branch or registration behind.
-	if _, err := w.addWorktree(ctx, repo.repoPath, repo.outputPath, branch, repo.baseBranch, baseRef, seedRef, false, requireNewBranch); err != nil {
+	if _, err := w.addWorktree(ctx, repo.repoPath, repo.outputPath, branch, repo.baseBranch, worktreeRefs{baseRef: baseRef, seedRef: seedRef}, false, requireNewBranch); err != nil {
 		return "", errors.Errorf("gitworktree: workspace repo %q worktree add branch %q from %q: %w", repo.name, branch, seedRef, err)
 	}
 	return baseSHA, nil
@@ -2168,8 +2203,10 @@ var errNoBaseRef = errors.New("gitworktree: no base ref found")
 // repository-default ref used for diffs. A fetched session branch may be ahead
 // of the default; returning it as the diff base would hide all of those commits.
 type worktreeRefs struct {
-	seedRef string
-	baseRef string
+	restoreUnborn bool
+	unbornBranch  string
+	seedRef       string
+	baseRef       string
 }
 
 func (w *Workspace) resolveWorktreeRefs(ctx, remoteCtx context.Context, repo, branch, baseBranch string, fetchBase bool) (worktreeRefs, error) {
@@ -2673,8 +2710,6 @@ func (w *Workspace) managedPath(cfg ports.WorkspaceConfig) (string, error) {
 	if cfg.Kind == domain.KindOrchestrator {
 		prefix := resolvedSessionPrefix(cfg)
 		path = filepath.Join(w.managedRoot, string(cfg.ProjectID), "orchestrator", prefix+"-orchestrator")
-	} else if cfg.Walled {
-		path = filepath.Join(w.managedRoot, box.Dir, string(cfg.ProjectID), string(cfg.SessionID))
 	} else {
 		path = filepath.Join(w.managedRoot, string(cfg.ProjectID), string(cfg.SessionID))
 	}

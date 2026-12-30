@@ -273,8 +273,10 @@ func foldDeletedSessionAccountUsage(ctx context.Context, q *gen.Queries, id doma
 func accountProviderHarnesses() iter.Seq2[domain.AgentAccountProvider, domain.AgentHarness] {
 	return func(yield func(domain.AgentAccountProvider, domain.AgentHarness) bool) {
 		for _, p := range domain.AgentAccountProviders {
-			if harness, ok := domain.AgentHarnessFor(p); ok && !yield(p, harness) {
-				return
+			for _, harness := range domain.AgentAccountProviderHarnesses(p) {
+				if !yield(p, harness) {
+					return
+				}
 			}
 		}
 	}

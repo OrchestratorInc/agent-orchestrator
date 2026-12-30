@@ -14,11 +14,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
-	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/internal/gitrun"
 )
 
 type gitError struct {
@@ -33,38 +32,39 @@ func (e *gitError) Error() string {
 
 func (e *gitError) Unwrap() error { return e.err }
 
-// runGit runs git in dir with hooks, prompts and optional index writes turned
-// off, so a move never runs project code or rewrites the real index.
-func runGit(ctx context.Context, dir string, env []string, stdin io.Reader, args ...string) (string, error) {
-	return runGitCmd(ctx, dir, env, stdin, false, args...)
-}
-
-// runGitEndingTree is runGit whose cancellation also ends git's helpers (git-remote-http), which would hold its output open.
-func runGitEndingTree(ctx context.Context, dir string, args ...string) (string, error) {
-	return runGitCmd(ctx, dir, nil, nil, true, args...)
-}
-
-func runGitCmd(ctx context.Context, dir string, env []string, stdin io.Reader, endTree bool, args ...string) (string, error) {
-	full := append([]string{
+// gitArgs keeps a move from running project code or rewriting the real index.
+func gitArgs(dir string, args []string) []string {
+	return append([]string{
 		"--no-pager", "--no-optional-locks",
 		"-c", "core.hooksPath=" + os.DevNull,
 		"-c", "core.fsmonitor=false",
 		"-C", dir,
 	}, args...)
-	cmd := aoprocess.CommandContext(ctx, "git", full...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never", "LC_ALL=C")
-	cmd.Env = append(cmd.Env, env...)
-	cmd.Stdin = stdin
-	if endTree {
-		aoprocess.ConfigureTreeCancellation(cmd)
-		cmd.WaitDelay = time.Second
+}
+
+// runGit is for commands that stay on this machine; runRemoteGit is for the others.
+func runGit(ctx context.Context, dir string, env []string, stdin io.Reader, args ...string) (string, error) {
+	stdout, stderr, err := gitrun.Run(ctx, gitrun.Command{Args: gitArgs(dir, args), Env: env, Stdin: stdin})
+	if err != nil {
+		return stdout, &gitError{args: args, stderr: strings.TrimSpace(stderr), err: err}
 	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		return stdout.String(), &gitError{args: args, stderr: strings.TrimSpace(stderr.String()), err: err}
+	return stdout, nil
+}
+
+func runRemoteGit(ctx context.Context, dir string, args ...string) (string, error) {
+	report, _ := ctx.Value(progressKey{}).(func(gitrun.Progress))
+	stdout, stderr, err := gitrun.Run(ctx, gitrun.Command{Args: gitArgs(dir, args), EndSilent: true, OnProgress: report, Sizes: true})
+	if err != nil {
+		return stdout, remoteError(&gitError{args: args, stderr: strings.TrimSpace(stderr), err: err}, stdout)
 	}
-	return stdout.String(), nil
+	return stdout, nil
+}
+
+type progressKey struct{}
+
+// WithProgress has the fetches and pushes under ctx report how far they are.
+func WithProgress(ctx context.Context, report func(gitrun.Progress)) context.Context {
+	return context.WithValue(ctx, progressKey{}, report)
 }
 
 func gitLine(ctx context.Context, dir string, args ...string) (string, error) {
@@ -195,6 +195,7 @@ var (
 	ErrRemoteAuth        = errors.New("origin refused the credentials")
 	ErrRemoteRejected    = errors.New("origin refused the push")
 	ErrRemoteUnreachable = errors.New("origin could not be reached")
+	ErrRemoteStalled     = errors.New("origin stopped answering")
 )
 
 // remoteError classifies a failed fetch, push or ls-remote; out is its stdout,
@@ -203,6 +204,12 @@ var (
 func remoteError(err error, out string) error {
 	var ge *gitError
 	if err == nil || !errors.As(err, &ge) {
+		return err
+	}
+	switch {
+	case errors.Is(err, gitrun.ErrStalled):
+		return errors.Errorf("%w: %w", ErrRemoteStalled, err)
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return err
 	}
 	text := strings.ToLower(out + "\n" + ge.stderr)

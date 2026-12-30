@@ -13,7 +13,7 @@ var spawnFailureCauses = map[string]struct{}{
 	"invalid_branch": {}, "git_error": {},
 	// Agent and Chat controller starts.
 	"not_logged_in": {}, "binary_missing": {}, "agent_error": {}, "host_failed": {},
-	"exited": {}, "no_response": {}, "incompatible": {},
+	"exited": {}, "no_response": {}, "incompatible": {}, "invalid_settings": {},
 }
 
 // IsSpawnFailureCause reports whether value is a spawn failure cause.

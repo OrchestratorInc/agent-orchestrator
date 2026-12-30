@@ -29,6 +29,8 @@ type officialManagedRecipe struct {
 	// command, when set, replaces the vendor's script: AO downloads the
 	// release itself because the script cannot run beside live sessions.
 	command func(dir, pin, goos, goarch string) ([]string, error)
+	// dropEnvPrefix keeps the user's own settings for the vendor's script out.
+	dropEnvPrefix string
 }
 
 // managedInstallerPath is the PATH an official installer runs with: system
@@ -215,6 +217,43 @@ var officialManagedRecipes = map[Target]officialManagedRecipe{
 	},
 }
 
+// On Windows `qwen update` exits before a detached script, which can hang, swaps the install.
+var officialManagedWindowsRecipes = map[Target]officialManagedRecipe{
+	TargetQwen: {
+		binRel: filepath.Join("bin", "qwen.cmd"),
+		env: func(dir, pin string) []string {
+			version := strings.TrimPrefix(pin, "v")
+			if version == "" {
+				version = "latest"
+			}
+			return []string{
+				"QWEN_INSTALL_ROOT=" + dir,
+				"QWEN_INSTALL_LIB_DIR=" + filepath.Join(dir, "lib"),
+				"QWEN_INSTALL_BIN_DIR=" + filepath.Join(dir, "bin"),
+				"QWEN_INSTALL_VERSION=" + version,
+				"QWEN_INSTALL_METHOD=standalone",
+				"QWEN_NO_MODIFY_PATH=1",
+				// The installer moves its unpacked folder out of TEMP, which fails across drives.
+				"TEMP=" + dir,
+				"TMP=" + dir,
+			}
+		},
+		args:          noArgs,
+		dropEnvPrefix: "QWEN_INSTALL",
+	},
+}
+
+func officialManagedRecipesOn(goos string) map[Target]officialManagedRecipe {
+	switch goos {
+	case "darwin", "linux":
+		return officialManagedRecipes
+	case "windows":
+		return officialManagedWindowsRecipes
+	default:
+		return nil
+	}
+}
+
 // officialManagedCask is a Homebrew cask whose upgrade deletes files a
 // running session can still load. AO updates it beside running sessions with
 // the vendor's installer instead, into a release of its own; the cask itself
@@ -244,10 +283,10 @@ func officialManagedCaskFor(goos string, plan Plan) (officialManagedCask, bool) 
 // installer as a managed release, on the platforms it was read for.
 func (s *Service) officialManagedRecipeFor(plan Plan) (officialManagedRecipe, bool) {
 	_, cask := officialManagedCaskFor(s.goos, plan)
-	if plan.Method != "official-installer" && !cask || plan.Script == nil || (s.goos != "darwin" && s.goos != "linux") {
+	if plan.Method != "official-installer" && !cask || plan.Script == nil {
 		return officialManagedRecipe{}, false
 	}
-	recipe, ok := officialManagedRecipes[plan.Target]
+	recipe, ok := officialManagedRecipesOn(s.goos)[plan.Target]
 	if !ok || recipe.command == nil && s.installScripts == nil || recipe.command != nil && s.installCommands == nil {
 		return officialManagedRecipe{}, false
 	}
@@ -316,10 +355,13 @@ func (s *Service) runOfficialManagedInstall(ctx context.Context, plan Plan, reci
 	command := *plan.Script
 	command.Env = append(append(append([]string(nil), env...), command.Env...), recipeEnv...)
 	command.Args = recipe.args(dir, pin)
-	// Only the recipe's environment reaches the installer: a variable the
+	// The user's own settings must not reach the installer: a variable the
 	// user exported, such as KIMI_CODE_HOME or OPENCODE_INSTALL_DIR, would
-	// otherwise send the install into the user's own files.
-	command.Isolated = true
+	// otherwise send the install into the user's own files. PowerShell needs
+	// system variables that isolation drops, so Windows recipes name the
+	// vendor's variables to drop instead.
+	command.Isolated = s.goos != "windows"
+	command.DropEnvPrefix = recipe.dropEnvPrefix
 	_, _ = fmt.Fprintf(out, "Installing %s with its official installer into %s\n", plan.Target, dir)
 	result, err := s.installScripts.RunInstallScript(ctx, command, out, out)
 	if result.SHA256 != "" {

@@ -243,6 +243,22 @@ func Base(agentID string) ports.AgentModelCatalog {
 			model("kimi-k3", "Kimi K3", false),
 			model("deepseek-v4-flash", "DeepSeek V4.1 Flash", false),
 		)
+	case "freebuff":
+		// Freebuff 0.2.30's regular /model picker (FREEBUFF_MODELS), in picker order, with each row's own reasoning ladder.
+		return catalog(agentID, "official-catalog", entryMode, now,
+			model("mimo/mimo-v2.5", "MiMo v2.6 Flash Fast", true),
+			withEfforts(model("z-ai/glm-5.3-flash", "GLM 5.3 Flash", false), "high", "low", "high"),
+			withEfforts(model("deepseek/deepseek-v4-flash", "DeepSeek V4.1 Flash", false), "high", "low", "high", "max"),
+			withEfforts(model("deepseek/deepseek-v4-flash-fast", "DeepSeek V4.1 Flash Fast", false), "high", "low", "high", "max"),
+			withEfforts(model("openai/gpt-6-luna", "GPT-6 Luna", false), "high", "low", "medium", "high", "xhigh"),
+			model("mimo/mimo-v2.6-pro", "MiMo 2.6 Pro", false),
+			model("upstage/solar-mini4", "Solar Mini 4", false),
+			model("upstage/solar-pro4", "Solar Pro 4", false),
+			withEfforts(model("google/gemini-3.8-flash", "Gemini 3.8 Flash", false), "high", "high"),
+			withEfforts(model("meta/muse-spark-1.3-contributor", "Muse Spark 1.3", false), "high", "low", "medium", "high"),
+			withEfforts(model("google/gemini-4-argon", "Gemini 4 Argon", false), "medium", "low", "medium", "high"),
+			withEfforts(model("openai/gpt-6.1-sol", "GPT-6.1 Sol", false), "medium", "low", "medium", "high"),
+		)
 	case "amp":
 		c := catalog(agentID, "official-modes", entryMode, now,
 			model("low", "Low", false),
@@ -308,6 +324,7 @@ type Discoverer struct {
 	ACPModelEffortProbes map[string]ACPModelEffortProbeFunc
 	ClaudeModels         ClaudeModelListFunc
 	ClaudeFingerprint    ClaudeFingerprintFunc
+	ClaudeCurrentLogin   ClaudeLoginFunc
 }
 
 // CodexModelListFunc obtains Codex's account-scoped app-server catalog without
@@ -334,6 +351,10 @@ type ClaudeModelListFunc func(context.Context, ports.AgentModelDiscoveryRequest)
 // ClaudeFingerprintFunc supplies account/provider identity that is not present
 // in settings files, such as subscription credentials and apiProvider.
 type ClaudeFingerprintFunc func(context.Context, ports.AgentModelDiscoveryRequest) string
+
+// ClaudeLoginFunc reads the stored Claude login: its fingerprint while the
+// access token is valid, and whether Claude Code is due to renew it.
+type ClaudeLoginFunc func(context.Context, ports.AgentModelDiscoveryRequest) (login string, renewalDue bool)
 
 // Discover uses the agent-owned model surface configured for this adapter.
 func (d Discoverer) Discover(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelCatalog, error) {
@@ -374,13 +395,13 @@ func (d Discoverer) ProbeModelEfforts(ctx context.Context, request ports.AgentMo
 func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelCatalog, error) {
 	if request.AgentID == "fx" && request.CredentialType == "" {
 		return discoverFXCatalog(ctx, request, func(ctx context.Context, binary string, args []string, dir string, env map[string]string) ([]byte, error) {
-			return modelCommand(ctx, binary, args, dir, env).CombinedOutput()
+			return modelCommand(ctx, binary, args, dir, env).Output()
 		})
 	}
 	if request.AgentID == "claude-code" {
 		return discoverClaudeCatalog(ctx, request, d.ClaudeModels)
 	}
-	if request.AgentID == "memcode" {
+	if request.AgentID == "memcode" || request.AgentID == "freebuff" {
 		return Base(request.AgentID), nil
 	}
 	if request.AgentID == "codex" {
@@ -611,6 +632,15 @@ func (d Discoverer) CatalogFingerprint(ctx context.Context, request ports.AgentM
 	return fmt.Sprintf("%x", hash[:8])
 }
 
+// CurrentClaudeLogin returns the fingerprint of a stored Claude login whose
+// access token is valid, or "" when there is none, and whether a renewal is due.
+func (d Discoverer) CurrentClaudeLogin(ctx context.Context, request ports.AgentModelDiscoveryRequest) (login string, renewalDue bool) {
+	if d.ClaudeCurrentLogin == nil {
+		return "", false
+	}
+	return d.ClaudeCurrentLogin(ctx, request)
+}
+
 // Manual returns the manual-entry fallback catalog for an agent.
 func (Discoverer) Manual(agentID string) ports.AgentModelCatalog { return Manual(agentID) }
 
@@ -642,15 +672,15 @@ func discoverCommandCatalog(ctx context.Context, agentID, binary, workingDir str
 	}
 	runCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	output, err := spec.command(runCtx, binary, workingDir, env).CombinedOutput()
+	output, stderr, err := runModelCommand(spec.command(runCtx, binary, workingDir, env))
 	if err == nil && spec.retryEmpty && len(bytes.TrimSpace(output)) == 0 {
 		cancel()
 		runCtx, cancel = context.WithTimeout(ctx, commandTimeout)
 		defer cancel()
-		output, err = spec.command(runCtx, binary, workingDir, env).CombinedOutput()
+		output, stderr, err = runModelCommand(spec.command(runCtx, binary, workingDir, env))
 	}
 	if err != nil {
-		return base, modelDiscoveryError(runCtx, agentID, err, output)
+		return base, modelDiscoveryError(runCtx, agentID, err, combineCommandOutput(output, stderr))
 	}
 	models, err := spec.parser(output)
 	if err != nil {
@@ -702,7 +732,7 @@ func markCodewhaleResolvedDefault(ctx context.Context, binary, workingDir string
 	}
 	runCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	output, err := modelCommand(runCtx, binary, []string{"model", "resolve"}, workingDir, env).CombinedOutput()
+	output, err := modelCommand(runCtx, binary, []string{"model", "resolve"}, workingDir, env).Output()
 	if err != nil {
 		return models
 	}
@@ -984,6 +1014,28 @@ func modelCommand(ctx context.Context, binary string, args []string, workingDir 
 	}
 	cmd.Env = mergedEnvironment(os.Environ(), env)
 	return cmd
+}
+
+func runModelCommand(cmd *exec.Cmd) (stdout, stderr []byte, err error) {
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout = &outBuf
+	cmd.Stderr = &errBuf
+	err = cmd.Run()
+	return outBuf.Bytes(), errBuf.Bytes(), err
+}
+
+func combineCommandOutput(stdout, stderr []byte) []byte {
+	if len(stdout) == 0 {
+		return stderr
+	}
+	if len(stderr) == 0 {
+		return stdout
+	}
+	combined := make([]byte, 0, len(stdout)+1+len(stderr))
+	combined = append(combined, stdout...)
+	combined = append(combined, '\n')
+	combined = append(combined, stderr...)
+	return combined
 }
 
 func mergedEnvironment(base []string, overrides map[string]string) []string {
@@ -1311,6 +1363,12 @@ func catalog(agentID, source string, entryMode ports.CustomModelEntryMode, at ti
 
 func model(id, label string, isDefault bool) ports.AgentModelInfo {
 	return ports.AgentModelInfo{ID: id, Label: label, IsDefault: isDefault}
+}
+
+func withEfforts(info ports.AgentModelInfo, defaultEffort string, efforts ...string) ports.AgentModelInfo {
+	info.Efforts = efforts
+	info.DefaultEffort = defaultEffort
+	return info
 }
 
 // These harnesses' native selector is provider/model. Restrict this parsing to
@@ -1724,7 +1782,7 @@ func openInterpreterProviderModels(ctx context.Context, binary, workingDir strin
 			continue
 		}
 		runCtx, cancel := context.WithTimeout(ctx, commandTimeout)
-		output, err := modelCommand(runCtx, binary, []string{"debug", "models", "-c", "model_provider=" + strconv.Quote(provider.ID)}, workingDir, env).CombinedOutput()
+		output, err := modelCommand(runCtx, binary, []string{"debug", "models", "-c", "model_provider=" + strconv.Quote(provider.ID)}, workingDir, env).Output()
 		cancel()
 		if err != nil {
 			continue

@@ -180,6 +180,7 @@ type recordingSpawner struct {
 	sent           map[domain.SessionID][]string
 	clientIDs      []string
 	sentOwner      string
+	sentName       string
 	sendErr        error
 	killErr        error
 	killFreed      bool
@@ -220,7 +221,8 @@ func (s *recordingSpawner) ResumeAutomationAgent(_ context.Context, id domain.Se
 	return nil
 }
 
-func (s *recordingSpawner) SendAutomationPrompt(_ context.Context, id domain.SessionID, message, clientMessageID, ownerID string) error {
+func (s *recordingSpawner) SendAutomationPrompt(_ context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) error {
+	s.sentName = automationName
 	s.sentOwner = ownerID
 	s.clientIDs = append(s.clientIDs, clientMessageID)
 	if s.sendErr != nil {
@@ -695,7 +697,7 @@ func TestInterruptedOrchestratorCloseKeepsRecordedOutcome(t *testing.T) {
 
 func continuedRunStore(now time.Time, session domain.SessionRecord) *schedulerMemoryStore {
 	store := newSchedulerStore()
-	store.automations["automation-1"] = domain.Automation{ID: "automation-1", ProjectID: "scheduled", Prompt: "What changed since last time?", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Enabled: true, NextRunAt: now.Add(time.Hour), ContinueSession: true}
+	store.automations["automation-1"] = domain.Automation{ID: "automation-1", ProjectID: "scheduled", DisplayName: "Nightly triage", Prompt: "What changed since last time?", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Enabled: true, NextRunAt: now.Add(time.Hour), ContinueSession: true}
 	store.runs["run-1"] = domain.AutomationRun{ID: "run-1", AutomationID: "automation-1", ScheduledFor: now.Add(-time.Hour), SessionID: &session.ID, Status: domain.AutomationRunCompleted}
 	store.runs["run-2"] = domain.AutomationRun{ID: "run-2", AutomationID: "automation-1", ScheduledFor: now, Status: domain.AutomationRunPending}
 	store.sessions[session.ID] = session
@@ -725,7 +727,7 @@ func TestAutomationSessionOwnership(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.continueSession {
-				if spawner.sentOwner != tc.schedule || len(spawner.calls) != 0 || len(spawner.sent[previous.ID]) != 1 {
+				if spawner.sentOwner != tc.schedule || spawner.sentName != "Nightly triage" || len(spawner.calls) != 0 || len(spawner.sent[previous.ID]) != 1 {
 					t.Fatal("did not continue the previous session")
 				}
 			} else if len(spawner.calls) != 1 || spawner.calls[0].AutomationOwnerID != task.OwnerID || spawner.calls[0].AutomationOwnerName != task.OwnerName || len(spawner.sent) != 0 {

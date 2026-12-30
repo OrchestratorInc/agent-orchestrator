@@ -175,9 +175,9 @@ version, URL, size, and SHA-512, and digests the cached bytes before native
 handoff. Denial, expiry, corruption, or mismatch removes the pending candidate
 and marker before one full fallback. An unmarked stock full-download cache stays
 on the stock path. A failed full
-ZIP hash produces no handoff. The stock 6.8.9 differential worker remains
-unsafe on 416; this implementation avoids it through the declared extension,
-not by claiming that dependency was fixed.
+ZIP hash produces no handoff. The stock differential worker kept writing after
+a rejected range until electron-updater 6.8.12; this implementation avoids that
+worker through the declared extension and does not rely on the dependency fix.
 
 Progress uses output completion for percent, target ZIP bytes for total, and
 actual range-body bytes for transferred/speed. Metadata/map traffic and any

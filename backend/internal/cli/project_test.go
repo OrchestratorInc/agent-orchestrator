@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -265,6 +266,7 @@ const storedProjectConfig = `{"sessionPrefix":"old","env":{"KEEP":"1"},"preRemov
 type projectConfigCapture struct {
 	requests []string
 	putBody  []byte
+	putReply string
 }
 
 // projectConfigServer serves getBody for GET /api/v1/projects/demo and records
@@ -286,7 +288,7 @@ func projectConfigServer(t *testing.T, getBody string) (*httptest.Server, *proje
 				t.Errorf("read request body: %v", err)
 			}
 			capture.putBody = data
-			_, _ = io.WriteString(w, `{"project":{"id":"demo"}}`)
+			_, _ = io.WriteString(w, cmp.Or(capture.putReply, `{"project":{"id":"demo"}}`))
 		default:
 			http.NotFound(w, r)
 		}

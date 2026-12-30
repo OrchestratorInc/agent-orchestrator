@@ -139,6 +139,19 @@ func parseRecordKey(key string) ([]string, bool) {
 	return parts, true
 }
 
+// RecordFile is the file a record key names: its artifact ID, or its path in a
+// record from before files had one.
+func RecordFile(key string) (artifactID, path string, ok bool) {
+	parts, ok := parseRecordKey(key)
+	if !ok {
+		return "", "", false
+	}
+	if len(parts) == 4 {
+		return parts[3], "", true
+	}
+	return "", parts[2], true
+}
+
 // Apply sets ShareURL, and ShareAccess where recorded, on each file that has a link.
 func (l *ShareLinks) Apply(id domain.SessionID, files []domain.SessionArtifactFile) {
 	if l == nil || l.baseURL == "" || len(files) == 0 {
@@ -165,6 +178,16 @@ func (l *ShareLinks) Records() (map[string]ShareRecord, uint64, error) {
 		return nil, 0, err
 	}
 	return maps.Clone(l.records), l.writes, nil
+}
+
+// SessionRecords is Records for one session's files only.
+func (l *ShareLinks) SessionRecords(id domain.SessionID) (map[string]ShareRecord, uint64, error) {
+	records, generation, err := l.Records()
+	maps.DeleteFunc(records, func(key string, _ ShareRecord) bool {
+		parts, ok := parseRecordKey(key)
+		return !ok || parts[1] != string(id)
+	})
+	return records, generation, err
 }
 
 // Set records that the file at key was published to record's link.

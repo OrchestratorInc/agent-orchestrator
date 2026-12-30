@@ -1,30 +1,41 @@
 import type { HTMLAttributes, InputHTMLAttributes, ReactNode, Ref } from "react";
-import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
+import { ChevronDown, ChevronUp, X } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { Button } from "./ui/button";
 
 /** Shared presentation for contextual find; each viewer owns its search engine. */
-export function FindBar({ label, rootRef, inputRef, inputProps, status, disabled, onPrevious, onNext, onClose, children, ...props }: HTMLAttributes<HTMLDivElement> & {
+export function FindBar({ label, rootRef, inputRef, inputProps, status, matches, error, disabled, onPrevious, onNext, onClose, children, ...props }: HTMLAttributes<HTMLDivElement> & {
 	label: string;
 	rootRef?: Ref<HTMLDivElement>;
 	inputRef: Ref<HTMLInputElement>;
 	inputProps: InputHTMLAttributes<HTMLInputElement>;
-	status: ReactNode;
+	status?: ReactNode;
+	matches?: { active: number; total: number };
+	error?: ReactNode;
 	disabled: boolean;
 	onPrevious: () => void;
 	onNext: () => void;
 	onClose: () => void;
 }) {
 	const { t } = useTranslation();
-	return <div {...props} ref={rootRef} role="search" aria-label={label} className="z-overlay absolute top-3 right-3 flex w-[320px] max-w-[calc(100%-24px)] shrink-0 items-center gap-1 rounded-lg border border-(--color-border-overlay) bg-overlay px-3 py-2 text-sm leading-5 shadow-(--shadow-popover) focus-within:ring-1 focus-within:ring-ring/40">
-		<Search aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
-		<input {...inputProps} ref={inputRef} type="search" aria-label={label} placeholder={label} className="min-w-0 flex-1 bg-transparent px-1 outline-none [&::-webkit-search-cancel-button]:hidden" />
-		{status}
-		<div className="flex shrink-0 items-center gap-1 border-l border-border pl-2">
-			<Button type="button" variant="quiet" size="icon-sm" aria-label={t("browser.find.previous")} disabled={disabled} onClick={onPrevious} className="focus-visible:ring-1 focus-visible:ring-ring"><ChevronUp className="size-icon-sm" /></Button>
-			<Button type="button" variant="quiet" size="icon-sm" aria-label={t("browser.find.next")} disabled={disabled} onClick={onNext} className="focus-visible:ring-1 focus-visible:ring-ring"><ChevronDown className="size-icon-sm" /></Button>
-			<Button type="button" variant="quiet" size="icon-sm" aria-label={t("browser.find.close")} onClick={onClose} className="focus-visible:ring-1 focus-visible:ring-ring"><X className="size-icon-sm" /></Button>
+	return <div {...props} ref={rootRef} role="search" aria-label={label} className="z-overlay absolute top-3 right-3 w-80 max-w-[calc(100%-24px)] rounded-(--radius-overlay) border border-(--color-border-overlay) bg-overlay p-1 text-control shadow-(--shadow-popover) focus-within:ring-1 focus-within:ring-ring/40">
+		<div className="flex items-center gap-1 pl-2">
+			<input {...inputProps} ref={inputRef} type="search" aria-label={label} placeholder={label} className="min-w-0 flex-1 bg-transparent outline-none [&::-webkit-search-cancel-button]:hidden" />
+			<div className="flex shrink-0 items-center">
+				<span role="status" aria-live="polite" className="mr-1 inline-flex whitespace-nowrap text-xs text-muted-foreground tabular-nums empty:mr-0">
+					{matches ? matches.total ? <>
+						<span aria-hidden="true">{matches.active}/{matches.total}</span>
+						<span className="sr-only">{t("browser.find.matchCount", matches)}</span>
+					</> : t("browser.find.noResults") : status}
+				</span>
+				{!disabled ? <>
+					<Button type="button" variant="quiet" size="icon-xs" aria-label={t("browser.find.previous")} onClick={onPrevious}><ChevronUp className="size-icon-md" /></Button>
+					<Button type="button" variant="quiet" size="icon-xs" aria-label={t("browser.find.next")} onClick={onNext}><ChevronDown className="size-icon-md" /></Button>
+				</> : null}
+				<Button type="button" variant="quiet" size="icon-xs" aria-label={t("browser.find.close")} onClick={onClose}><X className="size-icon-md" /></Button>
+			</div>
 		</div>
+		{error ? <div role="alert" className="px-2 pt-1 pb-1.5 text-xs text-muted-foreground wrap-anywhere">{error}</div> : null}
 		{children}
 	</div>;
 }
