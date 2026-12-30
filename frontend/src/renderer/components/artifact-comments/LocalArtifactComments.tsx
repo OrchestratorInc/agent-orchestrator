@@ -54,6 +54,22 @@ function codePointAfter(value: string, offset: number): string {
 	return String.fromCodePoint(value.codePointAt(offset)!);
 }
 
+function hasInterveningWhitespace(
+	edge: { node: Text; offset: number },
+	neighbor: { node: Text; offset: number },
+	direction: "before" | "after",
+): boolean {
+	const range = document.createRange();
+	if (direction === "before") {
+		range.setStart(neighbor.node, neighbor.offset + 1);
+		range.setEnd(edge.node, edge.offset);
+	} else {
+		range.setStart(edge.node, edge.offset + 1);
+		range.setEnd(neighbor.node, neighbor.offset);
+	}
+	return /\s/.test(range.toString());
+}
+
 function hasAdjacentWordChar(
 	edge: { node: Text; offset: number },
 	neighbor: { node: Text; offset: number } | undefined,
@@ -70,7 +86,8 @@ function hasAdjacentWordChar(
 	if (!neighborChar || !WORD_CHAR.test(neighborChar)) return false;
 	const edgeAtBoundary = direction === "before" ? neighbor.offset === neighbor.node.data.length - 1 : neighbor.offset === 0;
 	if (!edgeAtBoundary) return false;
-	return edge.node.parentElement?.closest(BLOCK_ELEMENT) === neighbor.node.parentElement?.closest(BLOCK_ELEMENT);
+	if (edge.node.parentElement?.closest(BLOCK_ELEMENT) !== neighbor.node.parentElement?.closest(BLOCK_ELEMENT)) return false;
+	return !hasInterveningWhitespace(edge, neighbor, direction);
 }
 
 /**
