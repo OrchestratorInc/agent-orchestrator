@@ -28,7 +28,7 @@ import { useForeground } from "../../lib/useForeground";
 import { useReleaseGuard, type ReleaseGuard } from "../../lib/useReleaseGuard";
 import { useWakeOnShow } from "../../lib/useWakeOnShow";
 import { UpdateMascot } from "../../lib/UpdateMascot";
-import MASCOT from "../../assets/mascot-on-dark.png";
+import MASCOT from "../../assets/mascot-tight-on-dark.png";
 
 // Screenshots stand in for the desktop's live stream: React Native's Image
 // cannot render MJPEG, and a still every few hundred milliseconds is enough to

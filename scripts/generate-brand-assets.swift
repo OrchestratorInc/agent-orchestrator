@@ -68,14 +68,19 @@ let eyeWidth = 48.0
 // half its width.
 let softening = 7.0
 let baton = (x1: 772.0, y1: 468.0, x2: 836.0, y2: 240.0, width: 30.0)
-// Everything Ruto covers, for crops, and the rows the body alone covers.
+// Everything Ruto covers, and the rows the body alone covers, head to feet.
+// Boxes and lockups centre on the body, not on everything Ruto covers: the
+// baton and the raised arm pull that centre up and to the right, away from
+// where the eye puts Ruto.
 let markBounds = CGRect(x: 203.5, y: 225, width: 647.5, height: 541.5)
 let bodyRows = (top: 320.5, bottom: 766.5)
+let bodyMiddle = (x: 493.0, y: (bodyRows.top + bodyRows.bottom) / 2)
 
 // "Orchestrator" in Geist SemiBold with kerning and -0.02em tracking, as
 // outlines in font units (1000 to the em) so no output needs the font: the
-// baseline is y 0, capitals are 710 tall and the ink spans x 43 to 5891.
-let wordmark = (capHeight: 710.0, inkLeft: 43.0, inkRight: 5891.0, path: "M381 16Q276 16 200 -29Q124 -74 84 -156Q43 -239 43 -354Q43 -469 84 -552Q124 -636 200 -681Q276 -726 381 -726Q487 -726 563 -681Q639 -636 680 -552Q720 -469 720 -354Q720 -239 680 -156Q639 -74 563 -29Q487 16 381 16ZM381 -97Q478 -97 532 -164Q586 -232 586 -354Q586 -476 532 -544Q478 -613 381 -613Q286 -613 232 -544Q177 -476 177 -354Q177 -232 232 -164Q286 -97 381 -97ZM813 0V-534H933L936 -430Q952 -484 983 -509Q1014 -534 1064 -534H1113V-424H1063Q1002 -424 972 -396Q941 -369 941 -308V0ZM1394 12Q1314 12 1255 -22Q1196 -57 1164 -120Q1131 -183 1131 -267Q1131 -351 1164 -414Q1196 -477 1255 -512Q1314 -546 1394 -546Q1496 -546 1564 -493Q1631 -440 1643 -345L1511 -338Q1503 -389 1472 -416Q1440 -442 1394 -442Q1332 -442 1298 -396Q1264 -350 1264 -267Q1264 -184 1298 -138Q1332 -92 1394 -92Q1441 -92 1472 -119Q1504 -146 1511 -203L1643 -197Q1632 -101 1564 -44Q1497 12 1394 12ZM1712 0V-710H1840V-463Q1862 -505 1902 -526Q1942 -546 1992 -546Q2081 -546 2127 -490Q2173 -433 2173 -343V0H2045V-312Q2045 -442 1954 -442Q1901 -442 1870 -408Q1840 -374 1840 -309V0ZM2511 12Q2431 12 2372 -22Q2313 -57 2281 -120Q2249 -183 2249 -267Q2249 -351 2281 -414Q2313 -477 2372 -512Q2430 -546 2508 -546Q2584 -546 2641 -512Q2698 -478 2730 -414Q2761 -350 2761 -260V-231H2382Q2385 -161 2420 -126Q2455 -90 2512 -90Q2599 -90 2623 -164L2754 -156Q2732 -78 2668 -33Q2603 12 2511 12ZM2382 -317H2629Q2624 -382 2592 -414Q2559 -445 2508 -445Q2456 -445 2423 -412Q2390 -379 2382 -317ZM3058 12Q2936 12 2876 -39Q2816 -90 2810 -168L2941 -174Q2948 -132 2974 -109Q3001 -86 3059 -86Q3104 -86 3128 -100Q3151 -115 3151 -146Q3151 -164 3142 -176Q3134 -188 3110 -197Q3085 -206 3038 -215Q2957 -229 2911 -250Q2865 -270 2846 -301Q2828 -332 2828 -378Q2828 -452 2886 -499Q2943 -546 3054 -546Q3131 -546 3180 -522Q3230 -497 3256 -456Q3281 -416 3285 -366L3155 -360Q3153 -398 3129 -423Q3105 -448 3052 -448Q3007 -448 2984 -430Q2960 -412 2960 -382Q2960 -350 2982 -334Q3005 -319 3065 -309Q3147 -297 3195 -276Q3243 -255 3264 -224Q3284 -192 3284 -148Q3284 -71 3222 -30Q3161 12 3058 12ZM3560 0Q3480 0 3442 -36Q3405 -73 3405 -153V-435H3321V-534H3405V-659H3533V-534H3674V-435H3533V-165Q3533 -127 3550 -113Q3566 -99 3599 -99H3674V0ZM3758 0V-534H3878L3881 -430Q3897 -484 3928 -509Q3959 -534 4009 -534H4058V-424H4008Q3947 -424 3916 -396Q3886 -369 3886 -308V0ZM4266 12Q4182 12 4131 -26Q4080 -64 4080 -134Q4080 -203 4123 -242Q4166 -281 4254 -298L4431 -333Q4431 -447 4328 -447Q4282 -447 4255 -426Q4228 -404 4219 -364L4089 -370Q4105 -454 4167 -500Q4229 -546 4328 -546Q4442 -546 4500 -488Q4559 -431 4559 -324V-130Q4559 -109 4566 -101Q4574 -93 4589 -93H4606V0Q4589 4 4559 4Q4516 4 4486 -14Q4456 -32 4448 -81V-82Q4428 -40 4380 -14Q4331 12 4266 12ZM4292 -81Q4356 -81 4394 -118Q4431 -155 4431 -216V-246L4293 -218Q4250 -209 4232 -192Q4213 -174 4213 -146Q4213 -81 4292 -81ZM4839 0Q4759 0 4722 -36Q4684 -73 4684 -153V-435H4600V-534H4684V-659H4812V-534H4953V-435H4812V-165Q4812 -127 4828 -113Q4845 -99 4878 -99H4953V0ZM5250 12Q5171 12 5112 -22Q5052 -57 5020 -120Q4987 -182 4987 -267Q4987 -352 5020 -414Q5052 -477 5112 -512Q5171 -546 5250 -546Q5329 -546 5388 -512Q5447 -477 5480 -414Q5512 -352 5512 -267Q5512 -182 5480 -120Q5447 -57 5388 -22Q5329 12 5250 12ZM5250 -92Q5311 -92 5345 -138Q5379 -184 5379 -267Q5379 -350 5345 -396Q5311 -442 5250 -442Q5188 -442 5154 -396Q5120 -350 5120 -267Q5120 -184 5154 -138Q5188 -92 5250 -92ZM5591 0V-534H5711L5714 -430Q5730 -484 5761 -509Q5792 -534 5842 -534H5891V-424H5841Q5780 -424 5750 -396Q5719 -369 5719 -308V0Z")
+// baseline is y 0, capitals are 710 tall, lowercase 534, and the ink spans
+// x 43 to 5891.
+let wordmark = (capHeight: 710.0, xHeight: 534.0, inkLeft: 43.0, inkRight: 5891.0, path: "M381 16Q276 16 200 -29Q124 -74 84 -156Q43 -239 43 -354Q43 -469 84 -552Q124 -636 200 -681Q276 -726 381 -726Q487 -726 563 -681Q639 -636 680 -552Q720 -469 720 -354Q720 -239 680 -156Q639 -74 563 -29Q487 16 381 16ZM381 -97Q478 -97 532 -164Q586 -232 586 -354Q586 -476 532 -544Q478 -613 381 -613Q286 -613 232 -544Q177 -476 177 -354Q177 -232 232 -164Q286 -97 381 -97ZM813 0V-534H933L936 -430Q952 -484 983 -509Q1014 -534 1064 -534H1113V-424H1063Q1002 -424 972 -396Q941 -369 941 -308V0ZM1394 12Q1314 12 1255 -22Q1196 -57 1164 -120Q1131 -183 1131 -267Q1131 -351 1164 -414Q1196 -477 1255 -512Q1314 -546 1394 -546Q1496 -546 1564 -493Q1631 -440 1643 -345L1511 -338Q1503 -389 1472 -416Q1440 -442 1394 -442Q1332 -442 1298 -396Q1264 -350 1264 -267Q1264 -184 1298 -138Q1332 -92 1394 -92Q1441 -92 1472 -119Q1504 -146 1511 -203L1643 -197Q1632 -101 1564 -44Q1497 12 1394 12ZM1712 0V-710H1840V-463Q1862 -505 1902 -526Q1942 -546 1992 -546Q2081 -546 2127 -490Q2173 -433 2173 -343V0H2045V-312Q2045 -442 1954 -442Q1901 -442 1870 -408Q1840 -374 1840 -309V0ZM2511 12Q2431 12 2372 -22Q2313 -57 2281 -120Q2249 -183 2249 -267Q2249 -351 2281 -414Q2313 -477 2372 -512Q2430 -546 2508 -546Q2584 -546 2641 -512Q2698 -478 2730 -414Q2761 -350 2761 -260V-231H2382Q2385 -161 2420 -126Q2455 -90 2512 -90Q2599 -90 2623 -164L2754 -156Q2732 -78 2668 -33Q2603 12 2511 12ZM2382 -317H2629Q2624 -382 2592 -414Q2559 -445 2508 -445Q2456 -445 2423 -412Q2390 -379 2382 -317ZM3058 12Q2936 12 2876 -39Q2816 -90 2810 -168L2941 -174Q2948 -132 2974 -109Q3001 -86 3059 -86Q3104 -86 3128 -100Q3151 -115 3151 -146Q3151 -164 3142 -176Q3134 -188 3110 -197Q3085 -206 3038 -215Q2957 -229 2911 -250Q2865 -270 2846 -301Q2828 -332 2828 -378Q2828 -452 2886 -499Q2943 -546 3054 -546Q3131 -546 3180 -522Q3230 -497 3256 -456Q3281 -416 3285 -366L3155 -360Q3153 -398 3129 -423Q3105 -448 3052 -448Q3007 -448 2984 -430Q2960 -412 2960 -382Q2960 -350 2982 -334Q3005 -319 3065 -309Q3147 -297 3195 -276Q3243 -255 3264 -224Q3284 -192 3284 -148Q3284 -71 3222 -30Q3161 12 3058 12ZM3560 0Q3480 0 3442 -36Q3405 -73 3405 -153V-435H3321V-534H3405V-659H3533V-534H3674V-435H3533V-165Q3533 -127 3550 -113Q3566 -99 3599 -99H3674V0ZM3758 0V-534H3878L3881 -430Q3897 -484 3928 -509Q3959 -534 4009 -534H4058V-424H4008Q3947 -424 3916 -396Q3886 -369 3886 -308V0ZM4266 12Q4182 12 4131 -26Q4080 -64 4080 -134Q4080 -203 4123 -242Q4166 -281 4254 -298L4431 -333Q4431 -447 4328 -447Q4282 -447 4255 -426Q4228 -404 4219 -364L4089 -370Q4105 -454 4167 -500Q4229 -546 4328 -546Q4442 -546 4500 -488Q4559 -431 4559 -324V-130Q4559 -109 4566 -101Q4574 -93 4589 -93H4606V0Q4589 4 4559 4Q4516 4 4486 -14Q4456 -32 4448 -81V-82Q4428 -40 4380 -14Q4331 12 4266 12ZM4292 -81Q4356 -81 4394 -118Q4431 -155 4431 -216V-246L4293 -218Q4250 -209 4232 -192Q4213 -174 4213 -146Q4213 -81 4292 -81ZM4839 0Q4759 0 4722 -36Q4684 -73 4684 -153V-435H4600V-534H4684V-659H4812V-534H4953V-435H4812V-165Q4812 -127 4828 -113Q4845 -99 4878 -99H4953V0ZM5250 12Q5171 12 5112 -22Q5052 -57 5020 -120Q4987 -182 4987 -267Q4987 -352 5020 -414Q5052 -477 5112 -512Q5171 -546 5250 -546Q5329 -546 5388 -512Q5447 -477 5480 -414Q5512 -352 5512 -267Q5512 -182 5480 -120Q5447 -57 5388 -22Q5329 12 5250 12ZM5250 -92Q5311 -92 5345 -138Q5379 -184 5379 -267Q5379 -350 5345 -396Q5311 -442 5250 -442Q5188 -442 5154 -396Q5120 -350 5120 -267Q5120 -184 5154 -138Q5188 -92 5250 -92ZM5591 0V-534H5711L5714 -430Q5730 -484 5761 -509Q5792 -534 5842 -534H5891V-424H5841Q5780 -424 5750 -396Q5719 -369 5719 -308V0Z")
 
 func number(_ value: Double, places: Int = 1) -> String {
     var text = String(format: "%.\(places)f", value)
@@ -106,49 +111,55 @@ func svg(_ content: String, viewBox: String? = nil) -> String {
         + ">" + content + "</svg>"
 }
 
-let markOnLight = svg(colourMark(baton: ink))
-let markOnDark = svg(colourMark(baton: white))
+/// A square view box in which Ruto takes `fill` of the width and the body is
+/// centred top to bottom, with the baton in the space above it.
+func crop(fill: Double) -> String {
+    let side = Double(markBounds.width) / fill
+    return [Double(markBounds.midX) - side / 2, bodyMiddle.y - side / 2, side, side].map { number($0, places: 2) }.joined(separator: " ")
+}
+
+let colourOnLight = colourMark(baton: ink), colourOnDark = colourMark(baton: white)
 // One colour. On light the face is an open plate and the eyes stay solid; only
 // on dark are the eyes holes.
-let oneColourOnLight = svg(batonMarkup(ink) + shape(ink, bodyPath + facePlatePath, evenOdd: true) + "<path fill=\"\(ink)\" d=\"\(eyesPath)\"/>")
-func solid(_ colour: String) -> String { svg(batonMarkup(colour) + shape(colour, bodyPath + eyesPath, evenOdd: true)) }
-let oneColourOnDark = solid(white)
+let oneColourOnLight = batonMarkup(ink) + shape(ink, bodyPath + facePlatePath, evenOdd: true) + "<path fill=\"\(ink)\" d=\"\(eyesPath)\"/>"
+func solid(_ colour: String) -> String { batonMarkup(colour) + shape(colour, bodyPath + eyesPath, evenOdd: true) }
 // Template, monochrome and notification icons, which the system tints.
-let silhouette = solid("#000")
+let silhouette = svg(solid("#000"))
 
 // Icon Composer layers; icon.json switches the baton's colour by appearance.
 let rutoLayer = svg(bodyMarkup)
 let batonLayer = svg(batonMarkup(ink))
 
-/// A square view box around Ruto, who takes `fill` of its width.
-func crop(fill: Double) -> String {
-    let side = Double(markBounds.width) / fill
-    return [Double(markBounds.midX) - side / 2, Double(markBounds.midY) - side / 2, side, side].map { number($0) }.joined(separator: " ")
-}
+// The marks to place by hand: Ruto as wide as the box.
+let markBox = crop(fill: 1)
 // For pages that follow the system appearance: the baton switches with it.
-let adaptiveMark = "<style>@media (prefers-color-scheme:dark){#baton line{stroke:\(white)}}</style>" + colourMark(baton: ink)
-// Flat logo for docs and the site: a tight square.
+let adaptiveMark = "<style>@media (prefers-color-scheme:dark){#baton line{stroke:\(white)}}</style>" + colourOnLight
+// Flat logo for docs and the site.
 let flatLogo = svg(adaptiveMark, viewBox: crop(fill: 0.92))
-let flatLogoOnDark = svg(colourMark(baton: white), viewBox: crop(fill: 0.92))
-let favicon = svg(adaptiveMark, viewBox: crop(fill: 1))
+let flatLogoOnDark = svg(colourOnDark, viewBox: crop(fill: 0.92))
+let favicon = svg(adaptiveMark, viewBox: markBox)
 // The app's mascot slot (sidebar brand, startup, first run): Ruto fills 80% of
 // the width, the optical size the brand row was designed around.
-let appMascot = svg(colourMark(baton: ink), viewBox: crop(fill: 0.8))
-let appMascotOnDark = svg(colourMark(baton: white), viewBox: crop(fill: 0.8))
+let appMascot = svg(colourOnLight, viewBox: crop(fill: 0.8))
+let appMascotOnDark = svg(colourOnDark, viewBox: crop(fill: 0.8))
 
 /// Ruto with the name, in units where the mark is `markWidth` wide, inside
-/// the clear space of two eye-widths. Side by side, the capitals are centred
-/// on the body, not on the baton; stacked, the name is centred under the mark.
+/// the clear space of two eye-widths. Side by side, the name's optical centre,
+/// halfway between the middle of its capitals and of its lowercase, meets the
+/// middle of the body, which is also the middle of the box. Stacked, the name
+/// is centred under the body, which is also the middle of the box.
 func lockup(markWidth: Double, textSize: Double, gap: Double, stacked: Bool, dark: Bool) -> String {
     let scale = markWidth / Double(markBounds.width), text = textSize / 1000
     let clear = 2 * eyeWidth * scale
     let markHeight = Double(markBounds.height) * scale, inkWidth = (wordmark.inkRight - wordmark.inkLeft) * text
-    let capitals = wordmark.capHeight * text
-    let width = stacked ? max(markWidth, inkWidth) : markWidth + gap + wordmark.inkRight * text
-    let markLeft = stacked ? (width - markWidth) / 2 : 0
+    let bodyTop = (bodyRows.top - Double(markBounds.minY)) * scale
+    let bodyLeft = (bodyMiddle.x - Double(markBounds.minX)) * scale
+    let width = stacked ? 2 * max(inkWidth / 2, bodyLeft, markWidth - bodyLeft) : markWidth + gap + wordmark.inkRight * text
+    let markLeft = stacked ? width / 2 - bodyLeft : 0
     let textLeft = stacked ? (width - inkWidth) / 2 - wordmark.inkLeft * text : markWidth + gap
-    let baseline = stacked ? markHeight + gap + capitals : ((bodyRows.top + bodyRows.bottom) / 2 - Double(markBounds.minY)) * scale + capitals / 2
-    let height = stacked ? baseline : markHeight
+    let baseline = stacked ? markHeight + gap + wordmark.capHeight * text
+        : (bodyMiddle.y - Double(markBounds.minY)) * scale + (wordmark.capHeight + wordmark.xHeight) / 4 * text
+    let height = stacked ? baseline : markHeight + bodyTop
     let colour = dark ? white : ink
     return svg("<g transform=\"translate(\(number(clear + markLeft - Double(markBounds.minX) * scale, places: 2)) \(number(clear - Double(markBounds.minY) * scale, places: 2))) scale(\(number(scale, places: 5)))\">"
         + batonMarkup(colour) + bodyMarkup + "</g>"
@@ -349,10 +360,10 @@ func ico(_ images: [CGImage]) -> Data {
 
 // MARK: - Icon Composer bundle
 
-write(Data(markOnLight.utf8), to: "assets/brand/ruto.svg")
-write(Data(markOnDark.utf8), to: "assets/brand/ruto-on-dark.svg")
-write(Data(oneColourOnLight.utf8), to: "assets/brand/ruto-one-colour-on-light.svg")
-write(Data(oneColourOnDark.utf8), to: "assets/brand/ruto-one-colour-on-dark.svg")
+write(Data(svg(colourOnLight, viewBox: markBox).utf8), to: "assets/brand/ruto.svg")
+write(Data(svg(colourOnDark, viewBox: markBox).utf8), to: "assets/brand/ruto-on-dark.svg")
+write(Data(svg(oneColourOnLight, viewBox: markBox).utf8), to: "assets/brand/ruto-one-colour-on-light.svg")
+write(Data(svg(solid(white), viewBox: markBox).utf8), to: "assets/brand/ruto-one-colour-on-dark.svg")
 for dark in [false, true] {
     let suffix = dark ? "dark" : "light"
     write(Data(lockup(markWidth: 96, textSize: 50, gap: 18, stacked: false, dark: dark).utf8), to: "assets/brand/lockup-horizontal-on-\(suffix).svg")
@@ -459,11 +470,11 @@ do {
 // Browser Bridge extension. Chrome draws the toolbar icon (16 px, 32 px on
 // Retina) in a 16 dp slot beside other extensions' glyphs, where the tile's
 // margin and dark plate left Ruto a few pixels wide: those sizes are the flat
-// mark filling the square. The extensions page (48) and store (128) keep the tile.
+// mark as wide as the square. The extensions page (48) and store (128) keep the tile.
 do {
-    let mark = rendered(markOnLight)
+    let mark = rendered(svg(colourOnLight, viewBox: markBox))
     for size in [16, 32] {
-        writePNG(fitted(mark, width: size, height: size, box: CGSize(width: size, height: size)), "frontend/src/browser-extension/icons/icon-\(size).png")
+        writePNG(resized(mark, size, size), "frontend/src/browser-extension/icons/icon-\(size).png")
     }
 }
 for size in [48, 128] {
@@ -483,7 +494,7 @@ write(Data(appMascotOnDark.utf8), to: "frontend/assets/ao-mascot-on-dark.svg")
 
 // QR code centre: drawn on white paper, so the flat mark without a tile.
 do {
-    let logo = rendered(markOnLight)
+    let logo = rendered(svg(colourOnLight))
     let bounds = opaqueBounds(logo)
     let height = Int((160 * bounds.height / bounds.width).rounded())
     writePNG(fitted(logo, width: 160, height: height, box: CGSize(width: 160, height: height)), "frontend/src/renderer/assets/ao-qr-logo.png")
@@ -505,7 +516,7 @@ writePNG(resized(ictool(platform: "macOS", size: 1024), 192, 192), "docs/assets/
 // MARK: - Mobile
 
 // Ruto alone on transparency, where the icon places it, for dark surfaces.
-let foreground = placed(markOnDark)
+let foreground = placed(svg(colourOnDark))
 let pureWhite = CGColor(gray: 1, alpha: 1)
 
 // iOS uses AO.icon; this full-bleed square (no rounding, no alpha) is Expo's
@@ -549,8 +560,13 @@ writePNG(fitted(tinted(placed(silhouette), pureWhite), width: 96, height: 96, bo
 
 writePNG(fitted(foreground, width: 1024, height: 1024, box: CGSize(width: 760, height: 760)), "packages/mobile/assets/splash-icon.png")
 writePNG(resized(ictool(platform: "iOS", size: 1024), 256, 256), "packages/mobile/assets/favicon.png")
-// The in-app mascot, one file per kind of theme. lib/ui.tsx MASCOT_ASPECT is
-// 200 / 256, and WAND_TIP_X/Y there locate the baton tip in this crop.
-for (mark, name) in [(markOnLight, "mascot"), (markOnDark, "mascot-on-dark")] {
-    writePNG(fitted(rendered(mark), width: 256, height: 200, box: CGSize(width: 256, height: 200), threshold: 128), "packages/mobile/assets/\(name).png")
+// The in-app mascot, one pair of files per kind of theme. mascot-tight is
+// cropped to Ruto, for a slot with text right under his feet: lib/ui.tsx
+// MASCOT_ASPECT is its 200 / 256, and WAND_TIP_X/Y there locate the baton tip
+// in it. mascot is the square to centre beside text or in a tile, with Ruto
+// as large as in the tight file at the same width.
+let mascotFill = 200 / Double(markBounds.height) * Double(markBounds.width) / 256
+for (mark, suffix) in [(colourOnLight, ""), (colourOnDark, "-on-dark")] {
+    writePNG(fitted(rendered(svg(mark)), width: 256, height: 200, box: CGSize(width: 256, height: 200), threshold: 128), "packages/mobile/assets/mascot-tight\(suffix).png")
+    writePNG(resized(rendered(svg(mark, viewBox: crop(fill: mascotFill))), 256, 256), "packages/mobile/assets/mascot\(suffix).png")
 }

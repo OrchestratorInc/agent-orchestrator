@@ -11,7 +11,7 @@ import { shouldOfferPushPrompt } from "../lib/push";
 import { completeOnboarding } from "../lib/onboardingNavigation";
 import { useAppSelector } from "../lib/store";
 import { useCloud } from "../lib/cloud/CloudProvider";
-import { Button, MASCOT_ASPECT, useMascot } from "../lib/ui";
+import { Button, useMascot } from "../lib/ui";
 import { useTheme, useThemedStyles } from "../lib/ThemeProvider";
 import type { Theme } from "../lib/theme";
 import { MOBILE_EVENTS } from "../lib/telemetry/events";
@@ -224,7 +224,7 @@ const makeStyles = (t: Theme) =>
 		},
 		link: { flexDirection: "row", alignItems: "center", gap: space.xs, marginHorizontal: space.sm },
 		dot: { width: DOT, height: DOT, borderRadius: DOT / 2, backgroundColor: t.textPrimary },
-		mascot: { width: MASCOT_SIZE, height: MASCOT_SIZE * MASCOT_ASPECT },
+		mascot: { width: MASCOT_SIZE, height: MASCOT_SIZE },
 
 		title: { ...type.title1, color: t.textPrimary, textAlign: "center" },
 		lede: { ...type.callout, color: t.textSecondary, textAlign: "center", marginTop: space.sm, maxWidth: 300 },

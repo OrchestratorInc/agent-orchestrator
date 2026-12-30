@@ -10,7 +10,7 @@ import { MOBILE_EVENTS } from "../lib/telemetry/events";
 import { mobileTelemetry } from "../lib/telemetry/runtime";
 import { useTheme, useThemedStyles, useThemeState } from "../lib/ThemeProvider";
 import type { Theme } from "../lib/theme";
-import { Button, MASCOT_ASPECT, useMascot } from "../lib/ui";
+import { Button, useMascot } from "../lib/ui";
 import { useReducedMotion } from "../lib/useReducedMotion";
 import { radius, space, type } from "../lib/tokens";
 
@@ -189,7 +189,7 @@ const makeStyles = (t: Theme) =>
 			alignItems: "center",
 			justifyContent: "center",
 		},
-		mascot: { width: 26, height: 26 * MASCOT_ASPECT },
+		mascot: { width: 26, height: 26 },
 		lines: { flex: 1, gap: 7 },
 		lineRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
 		line: { height: 7, borderRadius: 4, backgroundColor: t.textFaint, opacity: 0.45 },
