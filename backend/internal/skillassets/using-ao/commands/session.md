@@ -32,6 +32,10 @@ ao://sessions/{project-id}/{session-id}
   its title.
 - A link opens on the machine this chat runs on. For a session on another
   computer, write its title and that computer's name without a link.
+- In the user's message, a link that ends in `?host=<machine>` names a session
+  that is not on this machine. Pass that value as `--host` (`cloud` for
+  Orchestrator Cloud); a session here with the same ID is a different one.
+  Do not write such links yourself.
 - If you can't find the IDs, or the user can't open the session (a hidden routine
   worker), write its title without a link. Never guess an ID.
 - Treat the project ID and session ID as separate URL path segments. Encode
