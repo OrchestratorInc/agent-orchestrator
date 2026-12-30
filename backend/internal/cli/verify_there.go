@@ -451,8 +451,13 @@ func addFile(files *tar.Writer, folder, path string) error {
 	return err
 }
 
-// unpackFiles puts the files of the tar in outDir.
+// unpackFiles puts the files of the tar in outDir, and none outside it.
 func unpackFiles(in io.Reader, outDir string) error {
+	root, err := os.OpenRoot(outDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
 	files := tar.NewReader(in)
 	for {
 		header, err := files.Next()
@@ -462,14 +467,14 @@ func unpackFiles(in io.Reader, outDir string) error {
 		if err != nil {
 			return err
 		}
-		if header.Typeflag != tar.TypeReg || !filepath.IsLocal(header.Name) {
+		if header.Typeflag != tar.TypeReg {
 			continue
 		}
-		path := filepath.Join(outDir, header.Name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec // the session's deliverables
+		name := filepath.FromSlash(header.Name)
+		if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
 			return err
 		}
-		file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644) //nolint:gosec // the session's deliverables
+		file, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 		if err != nil {
 			return err
 		}
