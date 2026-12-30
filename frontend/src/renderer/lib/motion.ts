@@ -88,6 +88,10 @@ export const BELL_RING_SPRING = { stiffness: 400, damping: 8, mass: 1 } as const
 /** The kick, in degrees a second: the first swing reaches about 15°. */
 export const BELL_RING_VELOCITY = 400;
 
+/** A swiped chat bubble let go (useSwipeToReply): a short spring back to rest, overshooting it a little once. */
+// ω = sqrt(700) ≈ 26.5/s, damping ratio 40 / (2 * 26.5) ≈ 0.75: settled in about 300ms.
+export const SWIPE_BACK_SPRING = { stiffness: 700, damping: 40, mass: 1 } as const;
+
 /**
  * A floating card let go after a drag, or moving out of another panel's way:
  * just underdamped, so it carries its weight a hair past the spot and settles
@@ -97,17 +101,18 @@ export const BELL_RING_VELOCITY = 400;
 export const FLOATING_CARD_SPRING = { stiffness: 380, damping: 34, mass: 1.1 } as const;
 
 /**
- * Samples a spring let go at rest from 0 with `velocity`, one value a frame at
+ * Samples a spring let go at `from` (0 unless given) with `velocity`, one value a frame at
  * 60 frames a second, until it lands back on 0. Played with linear steps
  * between the samples, the frames are the spring itself, not a curve.
  */
 export function springSwing(
 	spring: { stiffness: number; damping: number; mass: number },
 	velocity: number,
+	from = 0,
 ): { values: number[]; durationMs: number } {
 	const frame = 1 / 60;
-	const state: SpringState = { x: 0, v: velocity };
-	const values = [0];
+	const state: SpringState = { x: from, v: velocity };
+	const values = [from];
 	// Three seconds at most, so a spring that never lands still ends.
 	for (let step = 0; step < 180; step++) {
 		const landed = stepSpring(state, 0, frame, spring);
