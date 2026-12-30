@@ -723,19 +723,30 @@ func callReport(ctx context.Context, s *server, args map[string]any) (any, error
 	if err != nil || body["state"] != string(domain.ReportDone) {
 		return out, err
 	}
-	var session struct {
+	reminder := s.unregisteredArtifactsReminder(ctx, caller)
+	if reminder == "" {
+		return out, nil
+	}
+	var report struct {
+		ID       string `json:"id"`
+		Reminder string `json:"reminder"`
+	}
+	if err := json.Unmarshal(out, &report); err != nil {
+		return nil, err
+	}
+	report.Reminder = reminder
+	return report, nil
+}
+
+// unregisteredArtifactsReminder is best effort: the report is already recorded.
+func (s *server) unregisteredArtifactsReminder(ctx context.Context, sessionID string) string {
+	var res struct {
 		Session struct {
 			ArtifactFiles []domain.SessionArtifactFile `json:"artifactFiles"`
 		} `json:"session"`
 	}
-	if s.daemon.DoJSON(ctx, http.MethodGet, "sessions/"+url.PathEscape(caller), nil, &session) != nil {
-		return out, nil
+	if err := s.daemon.DoJSON(ctx, http.MethodGet, "sessions/"+url.PathEscape(sessionID), nil, &res); err != nil {
+		return ""
 	}
-	reminder := sessionartifacts.UnregisteredReminder(session.Session.ArtifactFiles)
-	var report map[string]any
-	if reminder == "" || json.Unmarshal(out, &report) != nil || report == nil {
-		return out, nil
-	}
-	report["reminder"] = reminder
-	return report, nil
+	return sessionartifacts.UnregisteredReminder(res.Session.ArtifactFiles)
 }
