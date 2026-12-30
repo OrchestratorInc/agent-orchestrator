@@ -159,26 +159,15 @@ func NewClient(opts ClientOptions) *Client {
 	}
 }
 
-func (c *Client) checkCooldown(req *http.Request) error {
-	if _, _, cooling := c.cooldown.Check(httpkit.CooldownHostFromURL(req.URL.String())); cooling {
+func (c *Client) checkCooldown(host string) error {
+	if _, _, cooling := c.cooldown.Check(host); cooling {
 		return ErrHostCooldown
 	}
 	return nil
 }
 
 func (c *Client) doHTTP(ctx context.Context, req *http.Request) (*http.Response, error) {
-	if err := c.checkCooldown(req); err != nil {
-		return nil, err
-	}
-	resp, err := c.http.Do(req.WithContext(ctx))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode == http.StatusTooManyRequests {
-		rle := httpkit.BuildRateLimitError(resp, "", ErrRateLimited)
-		c.cooldown.Record(httpkit.CooldownHostFromURL(req.URL.String()), rle.RetryAfter, rle.ResetAt)
-	}
-	return resp, nil
+	return c.cooldown.Do(c.http, req.WithContext(ctx), c.checkCooldown)
 }
 
 // doRESTWithETag performs a GET with an externally-managed ETag. It does NOT
@@ -614,7 +603,7 @@ func readResponseBody(resp *http.Response, path string) ([]byte, error) {
 
 // authorize checks the cooldown first because `glab auth status` itself queries GitLab.
 func (c *Client) authorize(ctx context.Context, req *http.Request) error {
-	if err := c.checkCooldown(req); err != nil {
+	if err := c.checkCooldown(req.URL.Host); err != nil {
 		return err
 	}
 	if c.tokens == nil {

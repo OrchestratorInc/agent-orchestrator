@@ -729,3 +729,15 @@ func TestListOpenPRsByBranchDelegatesOrReportsUnsupported(t *testing.T) {
 		t.Fatalf("err = %v, want ErrSCMUnsupported for a provider without branch listing", err)
 	}
 }
+
+func TestFetchPullRequests_KeepsEachObservationError(t *testing.T) {
+	skipped, limited := errors.New("host cooldown"), errors.New("gitlab 429")
+	gl := &fakeProvider{key: "gitlab", fetchErr: skipped, partialResults: []ports.SCMObservation{{Error: skipped}, {Error: limited}}}
+	refs := []ports.SCMPRRef{{Repo: ports.SCMRepo{Provider: "gitlab"}, Number: 1}, {Repo: ports.SCMRepo{Provider: "gitlab"}, Number: 2}}
+
+	obs, err := New(NamedProvider{Key: "gitlab", Provider: gl}).FetchPullRequests(context.Background(), refs)
+
+	if err != nil || !errors.Is(obs[0].Error, skipped) || !errors.Is(obs[1].Error, limited) {
+		t.Fatalf("errors = %v, %v (batch %v), want each observation's own error", obs[0].Error, obs[1].Error, err)
+	}
+}

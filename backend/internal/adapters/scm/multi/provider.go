@@ -166,7 +166,7 @@ func (m *Provider) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef)
 			// (review Item 7). The observer nils this out before persistence.
 			// Only attach to Fetched=false observations — a partial batch may
 			// contain Fetched=true observations that must not carry the error.
-			if err != nil && !results[ir.idx].Fetched {
+			if err != nil && !results[ir.idx].Fetched && results[ir.idx].Error == nil {
 				results[ir.idx].Error = err
 			}
 		}

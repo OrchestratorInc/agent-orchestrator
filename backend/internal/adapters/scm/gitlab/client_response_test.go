@@ -352,3 +352,38 @@ func TestSharedCooldownShortCircuitsAcrossClients(t *testing.T) {
 		t.Fatalf("calls after cooldown expiry = %d, want 3", calls)
 	}
 }
+
+func TestCooldownAppliesToRedirectHops(t *testing.T) {
+	const origin, target = "gitlab.example", "gitlab.example:8443"
+	for _, cooling := range []bool{true, false} {
+		gate := httpkit.NewHostCooldownGate()
+		if cooling {
+			gate.Record(target, time.Minute, time.Time{})
+		}
+		requests := map[string]int{}
+		hc := &http.Client{Transport: responseRoundTripper(func(req *http.Request) (*http.Response, error) {
+			requests[req.URL.Host]++
+			if req.URL.Host == target {
+				return testResponse(http.StatusTooManyRequests, "", `{}`), nil
+			}
+			resp := testResponse(http.StatusTemporaryRedirect, "", "")
+			resp.Header.Set("Location", "https://"+target+req.URL.Path)
+			return resp, nil
+		})}
+		c := NewClient(ClientOptions{HTTPClient: hc, RESTBase: "https://" + origin + "/api/v4", Cooldown: gate})
+
+		_, err := c.doGET(context.Background(), "/projects/1", nil)
+
+		if !errors.Is(err, ErrRateLimited) || errors.Is(err, ErrHostCooldown) != cooling {
+			t.Errorf("target cooling %v: err = %v", cooling, err)
+		}
+		if wantHits := map[bool]int{true: 0, false: 1}[cooling]; requests[target] != wantHits {
+			t.Errorf("target cooling %v: requests to target = %d, want %d", cooling, requests[target], wantHits)
+		}
+		_, _, originCooling := gate.Check(origin)
+		_, _, targetCooling := gate.Check(target)
+		if originCooling || !targetCooling {
+			t.Errorf("target cooling %v: origin cooling = %v, target cooling = %v; want only target", cooling, originCooling, targetCooling)
+		}
+	}
+}

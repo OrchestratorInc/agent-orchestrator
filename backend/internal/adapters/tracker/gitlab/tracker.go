@@ -418,8 +418,7 @@ func (t *Tracker) checkCooldown(host string) error {
 }
 
 func (t *Tracker) roundTrip(ctx context.Context, he hostEntry, method, path string, body any) ([]byte, string, error) {
-	host := httpkit.CooldownHostFromURL(he.baseURL)
-	if err := t.checkCooldown(host); err != nil {
+	if err := t.checkCooldown(httpkit.CooldownHostFromURL(he.baseURL)); err != nil {
 		return nil, "", err
 	}
 	var rdr io.Reader
@@ -445,18 +444,11 @@ func (t *Tracker) roundTrip(ctx context.Context, he hostEntry, method, path stri
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 
-	if err := t.checkCooldown(host); err != nil {
-		return nil, "", err
-	}
-	resp, err := t.http.Do(req)
+	resp, err := t.cooldown.Do(t.http, req, t.checkCooldown)
 	if err != nil {
 		return nil, "", errors.Errorf("gitlab tracker: %s %s: %w", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusTooManyRequests {
-		rle := httpkit.BuildRateLimitError(resp, "", ErrRateLimited)
-		t.cooldown.Record(host, rle.RetryAfter, rle.ResetAt)
-	}
 	nextPath := httpkit.ParseLinkNext(resp.Header.Get("Link"), he.baseURL)
 	respBody, readErr := io.ReadAll(resp.Body)
 	if readErr != nil {

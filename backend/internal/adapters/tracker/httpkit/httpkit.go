@@ -158,6 +158,34 @@ func (g *HostCooldownGate) Record(host string, retryAfter time.Duration, resetAt
 	return until
 }
 
+// Do sends req through client, applying check and recording 429s on every redirect hop.
+func (g *HostCooldownGate) Do(client *http.Client, req *http.Request, check func(host string) error) (*http.Response, error) {
+	gated := *client
+	base := client.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	gated.Transport = roundTripperFunc(func(hop *http.Request) (*http.Response, error) {
+		if err := check(hop.URL.Host); err != nil {
+			if hop.Body != nil {
+				_ = hop.Body.Close()
+			}
+			return nil, err
+		}
+		resp, err := base.RoundTrip(hop)
+		if err == nil && resp.StatusCode == http.StatusTooManyRequests {
+			hints := BuildRateLimitError(resp, "", nil)
+			g.Record(hop.URL.Host, hints.RetryAfter, hints.ResetAt)
+		}
+		return resp, err
+	})
+	return gated.Do(req)
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
 // Error formats the rate-limit error for logs.
 func (e *RateLimitError) Error() string {
 	if e == nil || e.Sentinel == nil {
