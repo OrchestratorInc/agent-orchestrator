@@ -135,9 +135,7 @@ function ReviewDetailContent() {
 	// whose width follows the label and the text size.
 	const [trailingWidth, setTrailingWidth] = useState<number>();
 	const dismissFeedback = usePressFeedback("icon");
-	// Reads can overlap when a pull, refocus or action needs a fresher answer.
-	// Keep the count with its connection so an old completion can't unblock a
-	// poll on a new account or hold one up there.
+	// Late completions must only release polls on their own connection.
 	const reads = useRef({ scope, sessionId, latest: 0, pending: 0 });
 	useLayoutEffect(() => {
 		const previous = reads.current;
@@ -169,8 +167,7 @@ function ReviewDetailContent() {
 		try {
 			const reviews = backend.reviews(sessionId);
 			const summaries = backend.pullRequests(sessionId).catch(() => undefined);
-			// A failed review should report its error immediately, but the paired
-			// PR read may still be running when Promise.all rejects.
+			// Report a review failure immediately, but keep the poll paused until both reads finish.
 			group.pending++;
 			void Promise.allSettled([reviews, summaries]).then(() => { group.pending--; });
 			const [next, nextPRs] = await Promise.all([reviews, summaries]);
@@ -274,7 +271,7 @@ function ReviewDetailContent() {
 	const awaitingRead = awaitingMerge || awaitingQueue || awaitingDequeue;
 	useFocusEffect(useCallback(() => {
 		if (!awaitingRead && review?.status !== "running" && !autoReviewEnabled) return;
-		// A timer must let a slow answer land. Only deliberate reloads can supersede it.
+		// Only explicit reloads can supersede a slow read.
 		const poll = () => {
 			if (isAppActive() && !reads.current.pending) void load(true);
 		};
