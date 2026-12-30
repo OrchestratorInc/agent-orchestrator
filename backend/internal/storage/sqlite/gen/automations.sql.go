@@ -42,6 +42,17 @@ func (q *Queries) AdvanceAutomationSchedule(ctx context.Context, arg AdvanceAuto
 	return result.RowsAffected()
 }
 
+const automationAccountExists = `-- name: AutomationAccountExists :one
+SELECT EXISTS (SELECT 1 FROM agent_accounts WHERE id = ?)
+`
+
+func (q *Queries) AutomationAccountExists(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, automationAccountExists, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const automationLoginAccount = `-- name: AutomationLoginAccount :one
 SELECT account_id FROM automation_run_logins WHERE run_id = ?
 `

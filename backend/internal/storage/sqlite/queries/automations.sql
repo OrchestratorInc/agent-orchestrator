@@ -354,3 +354,6 @@ SET status = 'failed', finished_at = sqlc.arg(now), updated_at = sqlc.arg(now),
 WHERE status = 'pending' AND id IN (
     SELECT run_id FROM automation_run_logins WHERE account_id = sqlc.arg(account_id)
 );
+
+-- name: AutomationAccountExists :one
+SELECT EXISTS (SELECT 1 FROM agent_accounts WHERE id = ?);

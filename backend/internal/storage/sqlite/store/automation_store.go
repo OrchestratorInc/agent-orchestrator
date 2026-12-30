@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strings"
 	"time"
 
@@ -658,6 +659,16 @@ func (s *Store) WaitForAutomationLogin(ctx context.Context, id domain.Automation
 		}
 		if err := q.DetachIncompleteAutomationLaunch(ctx, &id); err != nil {
 			return err
+		}
+		if !slices.ContainsFunc(domain.AgentAccountProviders, func(p domain.AgentAccountProvider) bool { return accountID == domain.DeviceAgentAccountID(p) }) {
+			exists, err := q.AutomationAccountExists(ctx, accountID)
+			if err != nil {
+				return err
+			}
+			if !exists {
+				_, err := q.FailAutomationRun(ctx, gen.FailAutomationRunParams{ID: id, FinishedAt: timePtrToNullTime(&now), UpdatedAt: now, ErrorMessage: nullableString("The account for this run was removed")})
+				return err
+			}
 		}
 		return q.WaitForAutomationLogin(ctx, gen.WaitForAutomationLoginParams{RunID: string(id), AccountID: accountID, WaitingSince: timePtrToNullTime(&now)})
 	})

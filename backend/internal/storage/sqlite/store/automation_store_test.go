@@ -842,6 +842,9 @@ func TestAutomationWaitSurvivesNewerScheduleAndOnlyReleasesOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := store.CreateAgentAccount(ctx, domain.AgentAccount{ID: "original", Provider: domain.AgentAccountProviderClaude, Home: t.TempDir(), CreatedAt: base}); err != nil {
+		t.Fatal(err)
+	}
 	create("first", base)
 	if _, ok, err := store.ClaimNextAutomationRun(ctx, base, base.Add(time.Minute)); err != nil || !ok {
 		t.Fatal("claim", err)
@@ -885,9 +888,6 @@ func TestAutomationWaitSurvivesNewerScheduleAndOnlyReleasesOnce(t *testing.T) {
 	if active, err := store.ListActiveAutomationRuns(ctx); err != nil || len(active) != 1 || active[0].ID != "first" || active[0].ErrorMessage != domain.NeedsSignIn {
 		t.Fatalf("waiting run hidden: %+v %v", active, err)
 	}
-	if err := store.CreateAgentAccount(ctx, domain.AgentAccount{ID: "original", Provider: domain.AgentAccountProviderClaude, Home: t.TempDir(), CreatedAt: base}); err != nil {
-		t.Fatal(err)
-	}
 	if err := store.DeleteAgentAccount(ctx, "original"); err != nil {
 		t.Fatal(err)
 	}
@@ -897,8 +897,22 @@ func TestAutomationWaitSurvivesNewerScheduleAndOnlyReleasesOnce(t *testing.T) {
 	if next, ok, err := store.ClaimNextAutomationRun(ctx, later, later.Add(time.Minute)); err != nil || !ok || next.ID != "second" {
 		t.Fatalf("next claim: %+v %v", next, err)
 	}
-	if err := store.WaitForAutomationLogin(ctx, "second", "other", later); err != nil {
+	if err := store.WaitForAutomationLogin(ctx, "second", "original", later); err != nil {
 		t.Fatal(err)
+	}
+	if second, ok, err := store.GetAutomationRun(ctx, "second"); err != nil || !ok || second.Status != domain.AutomationRunFailed || second.ErrorMessage != "The account for this run was removed" {
+		t.Fatalf("account removed before waiting: %+v %v", second, err)
+	}
+	create("third", due)
+	if run, ok, err := store.ClaimNextAutomationRun(ctx, due, due.Add(time.Minute)); err != nil || !ok || run.ID != "third" {
+		t.Fatal("device claim", err)
+	}
+	device := domain.DeviceAgentAccountID(domain.AgentAccountProviderClaude)
+	if err := store.WaitForAutomationLogin(ctx, "third", device, due); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := store.WaitingAutomationAccounts(ctx); err != nil || len(ids) != 1 || ids[0] != device {
+		t.Fatal("device wait", ids, err)
 	}
 	if _, err := store.DeleteAutomation(ctx, "automation-1"); err != nil {
 		t.Fatal(err)

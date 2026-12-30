@@ -256,10 +256,14 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 	id := previous.ID
 	accountID := run.LoginAccountID
 	park := func() error { return store.WaitForAutomationLogin(context.WithoutCancel(ctx), run.ID, accountID, now) }
+	accountMoved := false
 	if reuse && s.login != nil {
 		var waiting bool
-		accountID, waiting = s.login(launchCtx, id, previous.Harness, run.LoginAccountID)
-		if waiting && accountID != "" {
+		accountID, waiting = s.login(launchCtx, id, previous.Harness, "")
+		accountMoved = run.LoginAccountID != "" && run.LoginAccountID != accountID
+		if accountMoved {
+			reuse = false
+		} else if waiting && accountID != "" {
 			return park()
 		}
 	}
@@ -311,7 +315,7 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 			return park()
 		}
 	}
-	if definition.Kind == domain.KindOrchestrator {
+	if definition.Kind == domain.KindOrchestrator && !accountMoved {
 		if err := s.closeLastRunOrchestrator(launchCtx, store, definition); err != nil {
 			if (run.Manual || timedOut()) && ctx.Err() == nil {
 				_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
