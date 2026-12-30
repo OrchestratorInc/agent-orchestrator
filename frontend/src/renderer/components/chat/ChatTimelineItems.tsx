@@ -4632,11 +4632,23 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 	);
 }
 
+function hasVisibleMcpResult(result: unknown): boolean {
+	if (result === null || result === undefined) return false;
+	if (typeof result !== "object" || Array.isArray(result)) return true;
+	const { content, structuredContent } = result as Record<string, unknown>;
+	return !(
+		Array.isArray(content) &&
+		content.length === 0 &&
+		!present(structuredContent) &&
+		Object.keys(result).every((key) => key === "content" || key === "structuredContent" || key === "_meta")
+	);
+}
+
 function mcpToolHasBody(activity: ConversationActivity): boolean {
 	const detail = activity.detail;
 	return Boolean(
 		present(mcpToolArguments(activity)) ||
-		present(detail?.result) ||
+		hasVisibleMcpResult(detail?.result) ||
 		present(detail?.content) ||
 		detail?.outputSource === "tool" ||
 		detail?.error ||
@@ -4683,7 +4695,7 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 				</StepBranch>
 			) : null}
 			{present(args) ? <JsonPayload label="Arguments" value={args} /> : null}
-			{present(detail?.result) ? (
+			{hasVisibleMcpResult(detail?.result) ? (
 				<ToolContent result value={detail?.result} />
 			) : null}
 			{detail?.outputSource === "tool" ? <StoredToolOutput activity={activity} /> : null}
