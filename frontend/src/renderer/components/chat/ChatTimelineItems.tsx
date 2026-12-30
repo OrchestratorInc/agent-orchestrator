@@ -2873,6 +2873,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 		return (
 			<div className="min-w-0" hidden={hideStartup === "all" || (hideStartup && Boolean(startupLabel))}>
 				<BotWorkingBubble face={markOverride} label={said ?? (phrase !== "you" ? planStep?.trim() || undefined : undefined)} phrase={phrase} resting={typing || phrase === "you" || (phrase === "waiting" && !stepSettled)}
+					time={compacting && Number.isFinite(labelStarted) ? elapsed(labelStarted) : undefined}
 					immediate={Boolean(startupLabel) || compacting || phrase === "you"} enters={labelEnters && Boolean(entranceKey)} />
 			</div>
 		);
