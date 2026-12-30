@@ -69,6 +69,7 @@ type cliLogin struct {
 var (
 	errNotSignedIn   = hintedError{errors.New("not signed in"), "run `ao login`"}
 	errSignInExpired = hintedError{errors.New("your sign-in expired"), "run `ao login`"}
+	errLocalOnly     = hintedError{errors.New("Local only is on, so this machine does not use Orchestrator Cloud"), "turn it off in Settings > General > Privacy, or run `ao stop`, then `ao serve --local-only=false`"}
 )
 
 // errTunnelNotReady means the wait ran out before the daemon reported an
@@ -162,6 +163,11 @@ func (c *commandContext) runLogin(cmd *cobra.Command, showQR bool) error {
 }
 
 func (c *commandContext) signIn(ctx context.Context, out io.Writer, showQR bool) (accountLink, error) {
+	if cfg, err := config.Load(); err != nil {
+		return accountLink{}, err
+	} else if cfg.LocalOnly {
+		return accountLink{}, errLocalOnly
+	}
 	// The daemon's AO Cloud, not this shell's: its connector asks that one for
 	// the machine's address.
 	var settings struct {
@@ -315,10 +321,14 @@ func cliLoginPath() (string, error) {
 }
 
 func readCLILogin() (*cliLogin, error) {
-	path, err := cliLoginPath()
+	cfg, err := config.Load()
 	if err != nil {
 		return nil, err
 	}
+	if cfg.LocalOnly {
+		return nil, errLocalOnly
+	}
+	path := filepath.Join(cfg.DataDir, "cli-login.json")
 	data, err := os.ReadFile(path) // #nosec G304 -- fixed file under the AO data dir.
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
