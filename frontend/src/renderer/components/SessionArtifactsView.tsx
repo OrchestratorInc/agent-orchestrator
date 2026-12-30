@@ -294,7 +294,8 @@ function ArtifactZoomControls({ controller, endRef, pinned = false, startRef, th
 			role="group"
 		>
 			<span className="contents" ref={startRef} />
-			{available ? (
+			{/* A slide deck keeps pinch and keyboard zoom but shows no zoom buttons. */}
+			{available && !pinned ? (
 				<>
 					{threads ? <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border" /> : null}
 					{button(controls[0])}

@@ -31,7 +31,6 @@ import {
 import { useArtifactPageEdits } from "../hooks/useArtifactPageEdits";
 import { usePostDragClickGuard, useReorderSensors } from "../hooks/useRowReorder";
 import type { ArtifactFrameOwner } from "../lib/artifact-frame-cache";
-import { ArtifactZoomContext } from "../lib/artifact-zoom";
 import { DESIGN_PROPS, readPickedElement, type DesignStyle, type PickedElement } from "../lib/canvas-comments";
 import { removeSourceElement, setSourceAttributes } from "../lib/artifact-source-edits";
 import { type DesignEdit, mergeDesignEdits, pxNumber } from "../lib/canvas-design";
@@ -254,12 +253,9 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 					swatches={swatches}
 					fonts={fonts}
 				>
-					{/* A slide is fitted to the stage, so it takes no zoom. */}
-					<ArtifactZoomContext.Provider value={null}>
-						<ArtifactPageTextEditing edits={edits} enabled={!readOnly && !presenting} managed>
-							<ArtifactPageFrame owner={owner} revision={edits.shown} src={deckPage(page, { mode: "stage" })} title={name} />
-						</ArtifactPageTextEditing>
-					</ArtifactZoomContext.Provider>
+					<ArtifactPageTextEditing edits={edits} enabled={!readOnly && !presenting} managed>
+						<ArtifactPageFrame owner={owner} revision={edits.shown} src={deckPage(page, { mode: "stage" })} title={name} />
+					</ArtifactPageTextEditing>
 				</SlideStage>
 				<SlideRail
 					docked={docked}
@@ -761,18 +757,31 @@ const SlideRail = memo(function SlideRail({ docked, index, onChange, onHistory, 
 		}, RAIL_CLOSE_DELAY_MS);
 	}, [remeasure]);
 	useEffect(() => () => window.clearTimeout(closeTimer.current), []);
+	// Only opening and closing move: a new layout or size takes effect at once, until two frames after it.
+	const [still, setStill] = useState(true);
+	const stillFrames = useRef<number[]>([]);
+	const holdStill = useCallback(() => {
+		stillFrames.current.forEach(cancelAnimationFrame);
+		setStill(true);
+		stillFrames.current = [requestAnimationFrame(() => { stillFrames.current = [requestAnimationFrame(() => setStill(false))]; })];
+	}, []);
+	useEffect(() => () => stillFrames.current.forEach(cancelAnimationFrame), []);
 	useLayoutEffect(() => {
+		holdStill();
 		const nav = navRef.current;
 		if (docked || !nav) return;
 		remeasure();
-		const observer = new ResizeObserver(remeasure);
+		const observer = new ResizeObserver(() => {
+			holdStill();
+			remeasure();
+		});
 		observer.observe(nav);
 		return () => observer.disconnect();
-	}, [docked, remeasure]);
+	}, [docked, holdStill, remeasure]);
 	const shown = docked || open;
-	const motion = cn("motion-reduce:transition-none duration-(--duration-fast)", open ? "ease-out" : "ease-in-out");
+	const moving = (property: string) => (still ? undefined : cn(property, "motion-reduce:transition-none duration-(--duration-fast)", open ? "ease-out" : "ease-in-out"));
 	// The card's pictures, numbers and surface fade in place, over the marks spreading under it.
-	const fading = docked ? undefined : cn("transition-opacity", motion, !open && "opacity-0");
+	const fading = docked ? undefined : cn(moving("transition-opacity"), !open && "opacity-0");
 	const sensors = useReorderSensors();
 	const clickGuard = usePostDragClickGuard();
 	const ids = useMemo(() => slides.map((_, i) => slideId(i)), [slides]);
@@ -826,7 +835,7 @@ const SlideRail = memo(function SlideRail({ docked, index, onChange, onHistory, 
 				<div aria-hidden="true" className="pointer-events-none absolute inset-0">
 					{geometry.rows.map((row, i) => (
 						<span
-							className={cn("absolute top-0 left-0 rounded-full bg-current transition-transform", motion, i === index ? "text-foreground" : "text-muted-foreground")}
+							className={cn("absolute top-0 left-0 rounded-full bg-current", moving("transition-transform"), i === index ? "text-foreground" : "text-muted-foreground")}
 							key={slideId(i)}
 							style={{ width: geometry.width, height: geometry.height, transform: open ? row.open : row.closed }}
 						/>
@@ -837,7 +846,7 @@ const SlideRail = memo(function SlideRail({ docked, index, onChange, onHistory, 
 			<div
 				className={cn(
 					"relative flex min-h-0 flex-col",
-					!docked && cn("transition-[transform,visibility]", motion, !open && "invisible"),
+					!docked && cn(moving("transition-[transform,visibility]"), !open && "invisible"),
 					shown && "pointer-events-auto",
 				)}
 				onBlur={docked ? undefined : (event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) hide(); }}
