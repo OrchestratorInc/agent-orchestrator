@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
-	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -539,7 +538,7 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 		serverEnv[envBackgroundCI] = "1"
 	}
 	if rec, ok, err := m.store.GetSession(ctx, domain.SessionID(env[EnvSessionID])); err == nil && ok && m.chatOnlyOrchestrator(ctx, rec.Kind) {
-		serverEnv[config.EnvQuickReplies] = "1"
+		serverEnv[envQuickReplies] = "1"
 	}
 	command, args := mcpServerCommand(executable)
 	stdio := ports.ChatMCPServerConfig{
