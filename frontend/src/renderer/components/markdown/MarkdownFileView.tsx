@@ -135,16 +135,16 @@ export function MarkdownFileView({
 		return {
 			count: chunks.length,
 			texts: (part) => {
-				const texts = read.get(part) ?? findBlocks(withDefinitions(chunks[part]!.text, definitions), true);
+				const texts = read.get(part) ?? findBlocks(withDefinitions(chunks[part]!.text, definitions), true, renderMath);
 				read.set(part, texts);
 				return texts;
 			},
 			drawn: () => Array.from(bodyRef.current?.querySelectorAll<HTMLElement>("[data-drawn]") ?? [], (chunk) => [Number(chunk.dataset.block), chunk] as const),
 			show,
 		};
-	}, [chunks, definitions, long, show]);
+	}, [chunks, definitions, long, renderMath, show]);
 	usePartlyDrawnFind(bodyRef, findText, truncated);
-	useCopyUndrawn(bodyRef, ({ first, last }) => chunks.slice(first, last + 1).map(({ source }) => source).join("\n"));
+	useCopyUndrawn(bodyRef, ({ first, last, partOf }) => chunks.slice(first, last + 1).map(({ source }, index) => (index === 0 || index === last - first ? partOf(first + index) : undefined) ?? source).join("\n"));
 	const onFragmentClick = useCallback((fragment: string) => {
 		const id = fragment.slice(1);
 		if (!id) return;

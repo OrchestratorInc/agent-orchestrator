@@ -1,6 +1,7 @@
 const HEADING_CHARS = 4 * 1024;
 const PARAGRAPH_CHARS = 32 * 1024;
 const FORCED_CHARS = 64 * 1024;
+const MID_ITEM_CHARS = 128 * 1024;
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const HEADING = /^#{1,6}(?:[ \t]|$)/;
 const ORDERED_ITEM = /^(\d{1,9})([.)])(?:[ \t]|$)/;
@@ -29,6 +30,7 @@ export function splitMarkdown(source: string): MarkdownPart[] {
 	let table: string[] | undefined;
 	let list: { mark: string; ordinal: number } | undefined;
 	let listed = false;
+	let midItem = false;
 	let start: number | undefined;
 	let previous = "";
 	const flush = (carried: string[]) => {
@@ -36,6 +38,7 @@ export function splitMarkdown(source: string): MarkdownPart[] {
 		lines = [...carried];
 		own = [];
 		listed = false;
+		midItem = false;
 		start = undefined;
 		size = 0;
 	};
@@ -54,9 +57,14 @@ export function splitMarkdown(source: string): MarkdownPart[] {
 			const goesOn = item !== null && list?.mark === item[2];
 			if (item) list = { mark: item[2]!, ordinal: goesOn ? list!.ordinal + 1 : Number(item[1]) };
 			else if (starts || ENDS_LIST.test(line)) list = undefined;
-			if (size >= HEADING_CHARS && HEADING.test(line) || size >= PARAGRAPH_CHARS && starts || size >= FORCED_CHARS && /^\S/.test(line) && (item || !list)) flush(table ?? []);
+			if (size >= HEADING_CHARS && HEADING.test(line) || size >= PARAGRAPH_CHARS && starts || size >= FORCED_CHARS && /^\S/.test(line) && (item || !list || size >= MID_ITEM_CHARS)) {
+				flush(table ?? []);
+				midItem = Boolean(list && !item);
+			}
 			if (item && !listed) {
 				listed = true;
+				// After the rest of a split item, a list starts only below a blank line.
+				if (midItem) lines.push("");
 				if (goesOn) start = list!.ordinal;
 			}
 			if (!table && previous.includes("|") && line.includes("-") && TABLE_RULE.test(line)) table = [previous, line];

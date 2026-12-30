@@ -50,7 +50,13 @@ export function useBlocksNearScreen(root: RefObject<HTMLElement | null>, count: 
 	return { drawn, height, show };
 }
 
-type SelectedBlocks = { first: number; last: number; range: Range };
+type SelectedBlocks = {
+	first: number;
+	last: number;
+	range: Range;
+	/** The selected text of a block the selection starts or ends within; undefined for one it takes whole. */
+	partOf: (block: number) => string | undefined;
+};
 
 const copiedRoots = new Map<RefObject<HTMLElement | null>, (selected: SelectedBlocks) => string>();
 
@@ -60,8 +66,26 @@ function selectedText(selection: Selection, range: Range): string {
 	return selection.toString();
 }
 
+function selectedPart(selection: Selection, range: Range, block: HTMLElement | undefined): string | undefined {
+	if (!block) return undefined;
+	const part = document.createRange();
+	part.selectNodeContents(block);
+	const before = part.cloneRange();
+	const after = part.cloneRange();
+	if (block.contains(range.startContainer)) {
+		before.setEnd(range.startContainer, range.startOffset);
+		part.setStart(range.startContainer, range.startOffset);
+	} else before.collapse(true);
+	if (block.contains(range.endContainer)) {
+		after.setStart(range.endContainer, range.endOffset);
+		part.setEnd(range.endContainer, range.endOffset);
+	} else after.collapse(false);
+	return before.toString().trim() || after.toString().trim() ? selectedText(selection, part) : undefined;
+}
+
 // The page's own text around the files is read by selecting it, as a plain copy would.
 function copyWithUndrawn(event: ClipboardEvent): void {
+	if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable='true']")) return;
 	const selection = window.getSelection();
 	if (event.defaultPrevented || !selection || selection.isCollapsed || selection.rangeCount === 0) return;
 	const range = selection.getRangeAt(0).cloneRange();
@@ -75,7 +99,8 @@ function copyWithUndrawn(event: ClipboardEvent): void {
 	for (const { root, textOf, blocks } of files) {
 		const before = rest.cloneRange();
 		before.setEndBefore(root);
-		texts.push(selectedText(selection, before), textOf({ first: Number(blocks[0]!.dataset.block), last: Number(blocks.at(-1)!.dataset.block), range }));
+		const partOf = (block: number) => selectedPart(selection, range, blocks.find(({ dataset }) => Number(dataset.block) === block));
+		texts.push(selectedText(selection, before), textOf({ first: Number(blocks[0]!.dataset.block), last: Number(blocks.at(-1)!.dataset.block), range, partOf }));
 		rest.setStartAfter(root);
 	}
 	if (range.comparePoint(rest.startContainer, rest.startOffset) === 0) texts.push(selectedText(selection, rest));
@@ -88,12 +113,12 @@ function copyWithUndrawn(event: ClipboardEvent): void {
 export function useCopyUndrawn(root: RefObject<HTMLElement | null>, textOf: (selected: SelectedBlocks) => string): void {
 	const copyText = useLatestCallback(textOf);
 	useEffect(() => {
-		// Select All can start outside the file, where its own element hears no copy.
-		if (copiedRoots.size === 0) document.addEventListener("copy", copyWithUndrawn);
+		// Select All can start outside the file, where its own element hears no copy. Capturing puts this before the formula copy, which sees only drawn text.
+		if (copiedRoots.size === 0) document.addEventListener("copy", copyWithUndrawn, true);
 		copiedRoots.set(root, copyText);
 		return () => {
 			copiedRoots.delete(root);
-			if (copiedRoots.size === 0) document.removeEventListener("copy", copyWithUndrawn);
+			if (copiedRoots.size === 0) document.removeEventListener("copy", copyWithUndrawn, true);
 		};
 	}, [copyText, root]);
 }
