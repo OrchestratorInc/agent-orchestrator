@@ -24,18 +24,22 @@ export function QuickReplyStrip() {
 						key={reply.label}
 						disabled={offer.disabled}
 						onClick={() => offer.onPick(index)}
-						className="chat-quick-reply min-w-0 max-w-full break-words rounded-(--radius-chat-bubble) px-3 py-1.5 text-sm text-foreground transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
+						className="chat-quick-reply min-w-0 max-w-full break-words rounded-full px-3 py-1 text-sm text-foreground transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
 						data-recommended={reply.recommended ? "" : undefined}
 					>
 						{reply.label}
 						{reply.recommended ? <span className="sr-only">{`, ${t("chat.quickReplies.recommended")}`}</span> : null}
 					</Pressable>
 				);
-				if (reply.text === reply.label) return chip;
+				const sends = reply.text === reply.label ? null : reply.text;
+				if (!sends && !reply.recommended) return chip;
 				return (
 					<Tooltip key={reply.label}>
 						<TooltipTrigger asChild>{chip}</TooltipTrigger>
-						<TooltipContent side="bottom" className="max-w-80">{reply.text}</TooltipContent>
+						<TooltipContent side="bottom" className="max-w-80">
+							{reply.recommended ? <div aria-hidden="true" className="text-muted-foreground">{t("chat.quickReplies.recommended")}</div> : null}
+							{sends}
+						</TooltipContent>
 					</Tooltip>
 				);
 			})}

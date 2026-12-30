@@ -5272,24 +5272,23 @@ button.chat-question-option[data-checked]:not(:disabled):hover {
 	background: color-mix(in oklch, var(--color-logo-accent) 26%, transparent);
 }
 
-/* A quick reply under the orchestrator's message: an option's fill in a hairline,
-   with a light wash of the accent on the one it recommends. */
+/* A quick reply under the orchestrator's message: an opaque fill with no outline.
+   The one it recommends is drawn as the person's own bubble: the bot's colour, white text. */
 .chat-quick-reply {
-	background: color-mix(in oklch, var(--foreground) 5%, transparent);
-	box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--foreground) 8%, transparent);
+	background: color-mix(in oklab, var(--foreground) 12%, var(--background));
 }
 
 .chat-quick-reply:not(:disabled):hover {
-	background: color-mix(in oklch, var(--foreground) 9%, transparent);
+	background: color-mix(in oklab, var(--foreground) 16%, var(--background));
 }
 
 .chat-quick-reply[data-recommended] {
-	background: color-mix(in oklch, var(--color-logo-accent) 14%, transparent);
-	box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--color-logo-accent) 24%, transparent);
+	background: color-mix(in oklch, var(--bot-bubble, var(--color-logo-accent)) 82%, black);
+	color: #fff;
 }
 
 .chat-quick-reply[data-recommended]:not(:disabled):hover {
-	background: color-mix(in oklch, var(--color-logo-accent) 22%, transparent);
+	background: color-mix(in oklch, var(--bot-bubble, var(--color-logo-accent)) 92%, black);
 }
 
 /* Under a bot's panel, the Summary sections that follow it (Artifacts, the
