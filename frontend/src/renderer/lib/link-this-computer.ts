@@ -15,6 +15,22 @@ function rememberedComputerLabel(cloudBaseUrl: string, accountId: string, hostId
 	try { return window.localStorage.getItem(lastLabelKey(cloudBaseUrl, accountId, hostId)) ?? ""; } catch { return ""; }
 }
 
+let tokenChange: Promise<unknown> = Promise.resolve();
+let signOuts = 0;
+
+function changeAccountToken<T>(change: () => Promise<T>): Promise<T> {
+	const next = tokenChange.then(change);
+	tokenChange = next.catch(() => undefined);
+	return next;
+}
+
+export function signOutWithoutLinking(unlinkAndSignOut: () => Promise<void>): Promise<void> {
+	return changeAccountToken(async () => {
+		await unlinkAndSignOut();
+		signOuts++;
+	});
+}
+
 /**
  * Links this computer to the signed-in AO account, so it appears on the
  * account's devices without a password. Without url it is done before the
@@ -41,14 +57,18 @@ export async function linkThisComputer(
 	password: string,
 	options: { url?: string; label?: string; ifListed?: boolean; signal?: AbortSignal } = {},
 ): Promise<{ hostId: string; added: boolean }> {
+	const startedAt = signOuts;
 	const directory = await readAccountHostDirectory(cloudBaseUrl);
 	const listedHost = directory.hosts.find((host) => host.hostId === hostId);
 	const listed = listedHost !== undefined;
 	if (options.url === undefined && !options.label && !directory.fixedAddresses) return { hostId: "", added: false };
 	if (options.ifListed && !listed) return { hostId: "", added: false };
-	options.signal?.throwIfAborted();
-	const issued = await apiClient.POST("/api/v1/remote-host/account-token", {
-		headers: { Authorization: `Bearer ${password}`, "X-AO-Account-ID": accountId },
+	const issued = await changeAccountToken(async () => {
+		options.signal?.throwIfAborted();
+		if (signOuts !== startedAt) throw new Error("The account signed out while this computer was linking.");
+		return apiClient.POST("/api/v1/remote-host/account-token", {
+			headers: { Authorization: `Bearer ${password}`, "X-AO-Account-ID": accountId },
+		});
 	});
 	if (issued.error || !issued.data) {
 		const err = apiErrorException(issued.error);

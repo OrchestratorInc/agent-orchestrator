@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { apiClient } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useCloudSession } from "../lib/cloud-session";
+import { signOutWithoutLinking } from "../lib/link-this-computer";
 import { mobileStatusQueryKey } from "../lib/mobile-status-key";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { fetchMobileStatus, heldByAnotherAccount } from "./settings/ConnectMobileContent";
@@ -28,12 +29,12 @@ export function useConfirmedCloudSignOut() {
 			if (unlinked.error) throw apiErrorException(unlinked.error);
 		}
 		await signOut();
-		await status.refetch();
 	};
 	const confirm = () => {
 		setBusy(true);
 		setError(null);
-		void unlinkAndSignOut()
+		void signOutWithoutLinking(unlinkAndSignOut)
+			.then(() => status.refetch())
 			.then(() => setOpen(false), (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)))
 			.finally(() => setBusy(false));
 	};
