@@ -60,7 +60,7 @@ import { Pressable } from "../ui/pressable";
 import type { ConversationActivity, ConversationItem, ConversationMessage } from "../../types/conversation";
 import { FileChip } from "./ChatFileIcon";
 import { CopyButton } from "./CopyButton";
-import { ActivityTitle, ChatMarkdown, FileReference, SessionLabelLink, useChatBrowserOpen, useWorkspaceFile } from "./ChatMarkdown";
+import { ChatMarkdown, FileReference, SessionLabelLink, useChatBrowserOpen, useWorkspaceFile } from "./ChatMarkdown";
 import { firstOwnComment, formatMessageTimestamp, humanBubbleClass, MessageTimestamp, QueuedNote } from "./ChatTimelineItems";
 import { cachedBy, Folded } from "./WorkerUpdates";
 import { readCloudFeedbackText, samePullRequest, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type PullRequestState, type ReviewComment } from "../../../../../packages/shared/chat/pull-request-automation";
@@ -924,7 +924,7 @@ const NOT_A_TITLE = /^(?:```|~~~|[<>#|!]|[-*+]\s|\d+[.)]\s)/;
 const HEADLINE_LIMIT = 200;
 
 function firstBlock(text: string): [string, string] {
-	const end = text.search(/\n[ \t]*\n/);
+	const end = text.search(/\n[ \t\r]*\n/);
 	return end < 0 ? [text.trim(), ""] : [text.slice(0, end).trim(), text.slice(end).replace(/^\s*\n/, "")];
 }
 
@@ -965,12 +965,16 @@ function trailingPrompt(rest: string): { rest: string; prompt?: CommentPrompt } 
 	const close = inner.indexOf("</summary>");
 	if (afterComments(after) < after.length || !inner.startsWith("<summary>") || close < 0) return { rest };
 	const summary = withoutTags(inner.slice("<summary>".length, close)).trim();
-	const fence = ONLY_A_FENCE.exec(inner.slice(close + "</summary>".length).replace(/<\/?d[ld]>/g, "").trim());
+	let wrapped = inner.slice(close + "</summary>".length).trim();
+	for (const [open, shut] of [["<dl>", "</dl>"], ["<dd>", "</dd>"]] as const) {
+		if (wrapped.startsWith(open) && wrapped.endsWith(shut)) wrapped = wrapped.slice(open.length, -shut.length).trim();
+	}
+	const fence = ONLY_A_FENCE.exec(wrapped);
 	if (!summary || !fence) return { rest };
 	return { rest: rest.slice(0, start).trimEnd(), prompt: { summary, text: fence[1]! } };
 }
 
-/** A comment's short opening paragraph as its title, after a reviewer's line of labels ("**Minor** · **Quick win**"). */
+/** A comment's one-line opening paragraph as its title, after a reviewer's line of labels ("**Minor** · **Quick win**"). */
 function commentHeadline(body: string): CommentHeadline | null {
 	let [block, rest] = firstBlock(body.slice(afterComments(body)));
 	let labels: string | undefined;
@@ -979,7 +983,7 @@ function commentHeadline(body: string): CommentHeadline | null {
 		labels = [...bare.matchAll(HEADLINE_LABEL_TEXT)].map((match) => (match[1] ?? match[2] ?? "").trim()).join(" · ");
 		[block, rest] = firstBlock(rest);
 	}
-	if (!block || block.length > HEADLINE_LIMIT || NOT_A_TITLE.test(block)) return null;
+	if (!block || block.includes("\n") || block.length > HEADLINE_LIMIT || NOT_A_TITLE.test(block)) return null;
 	return { title: block.replace(/^\*\*([^*]+)\*\*$/, "$1"), labels, ...trailingPrompt(afterComments(rest) < rest.length ? rest : "") };
 }
 
@@ -1070,8 +1074,8 @@ function FeedbackComment({ comment, prUrl, open: shown, onToggle }: { comment: R
 			</div>
 			{headline ? (
 				<div className="mt-0.5 min-w-0 px-5.5">
-					<div id={titleId} className="break-words text-sm font-medium leading-snug text-foreground">
-						<ActivityTitle text={headline.title} />
+					<div id={titleId} className="break-words text-sm font-medium text-foreground">
+						<ChatMarkdown text={headline.title} safeOrigin rehypePlugins={GITHUB_HTML} />
 					</div>
 					{headline.labels ? <div className="truncate text-xs text-passive">{headline.labels}</div> : null}
 					{expands && shown ? (
@@ -1154,7 +1158,7 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 	const headingId = useId();
 	const stateId = useId();
 	const rootRef = useRef<HTMLDivElement>(null);
-	const [openComment, setOpenComment] = useState<number>();
+	const [openComment, setOpenComment] = useState<string>();
 	// Opening grows the line downward; scroll the chat along with it so the comments come into view.
 	useEffect(() => {
 		const root = rootRef.current;
@@ -1170,6 +1174,8 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 	// The newest instant: a forge time and a delivery time differ in their fractional seconds, so strings do not sort.
 	const at = entries.reduce((newest, entry) => (Date.parse(entry.at) > Date.parse(newest) ? entry.at : newest), last.at);
 	const comments = entries.flatMap(({ feedback }) => (feedback.kind === "reviewComments" ? feedback.comments : []));
+	// By the message a comment came in and its place there, so a later comment sorting in above keeps the open one open.
+	const commentKeys = new Map(entries.flatMap(({ feedback }, entry) => (feedback.kind === "reviewComments" ? feedback.comments.map((comment, index) => [comment, `${entry}:${index}`] as const) : [])));
 	const reviews = entries.flatMap(({ feedback }) => (feedback.kind === "changesRequested" ? [feedback] : []));
 	const reviewBodies = reviews
 		.filter((review) => review.body.trim() !== "")
@@ -1305,13 +1311,16 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 						{opened ? (
 							// One shared surface under the line, right-aligned with it: review summaries, then each comment, then failing checks, then the agent's notes.
 							<div className="mb-1 ml-auto mt-0.5 w-full max-w-lg divide-y divide-border overflow-hidden rounded-lg bg-card">
-								{[...reviewBodies, ...byFile(comments)].map((comment, index) => (
+								{[
+									...reviewBodies.map((comment, index) => ({ key: `review:${index}`, comment })),
+									...byFile(comments).map((comment) => ({ key: commentKeys.get(comment) ?? "", comment })),
+								].map(({ key, comment }) => (
 									<FeedbackComment
-										key={index}
+										key={key}
 										comment={comment}
 										prUrl={prUrl}
-										open={openComment === index}
-										onToggle={() => setOpenComment((current) => (current === index ? undefined : index))}
+										open={openComment === key}
+										onToggle={() => setOpenComment((current) => (current === key ? undefined : key))}
 									/>
 								))}
 								{checks.length > 0 ? (

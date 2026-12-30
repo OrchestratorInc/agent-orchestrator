@@ -667,6 +667,34 @@ describe("drawing PR feedback", () => {
 		expect(line).not.toHaveTextContent("Thread ID");
 	});
 
+	it("takes only a one-line opening paragraph as a comment's title, and loses none of the comment", async () => {
+		const open = async (body: string) => {
+			cleanup();
+			draw(reviewComment.replace("A failed turn-on does not undo what it started.\n\nThe switch then shows **off**.", body));
+			const line = screen.getByTestId("pull-request-feedback");
+			await userEvent.click(within(line).getByRole("button", { name: /1 comment from illegalcall on #6974/ }));
+			return line;
+		};
+
+		const linked = await open("Same fix as [the earlier PR](https://github.com/o/r/pull/12).");
+		expect(within(linked).getByRole("link", { name: "the earlier PR" })).toHaveAttribute(
+			"href",
+			"https://github.com/o/r/pull/12",
+		);
+
+		const listed = await open("Fix these:\n- First\n- Second");
+		expect(within(listed).getAllByRole("listitem")).toHaveLength(2);
+
+		const windows = await open("Fix the bug.\r\n\r\nExplanation.");
+		await userEvent.click(within(windows).getByRole("button", { name: "Fix the bug." }));
+		expect(windows).toHaveTextContent("Explanation.");
+
+		const prompted = await open(["Bind the root.", "", "<details>", "<summary>Prompt to fix issue</summary>", "<dl>", "<dd>", "", "```", "Keep `<dl>` and `</dl>` in the output.", "```", "", "</dd>", "</dl>", "</details>"].join("\n"));
+		await userEvent.click(within(prompted).getByRole("button", { name: "Bind the root." }));
+		await userEvent.click(within(prompted).getByRole("button", { name: "Prompt to fix issue" }));
+		expect(prompted).toHaveTextContent("Keep `<dl>` and `</dl>` in the output.");
+	});
+
 	it("draws a review comment's HTML the way GitHub does, without remote images", async () => {
 		const body = [
 			"<!-- coderabbit-ai-generated:v1 -->",
@@ -703,7 +731,7 @@ describe("drawing PR feedback", () => {
 		await userEvent.click(within(event).getByRole("button", { name: /1 comment from illegalcall on #6974/ }));
 		expect(event).toHaveTextContent("Minor · Quick win");
 		expect(event).toHaveTextContent("Inserting the path into '<root>' breaks the query.");
-		const comment = within(event).getByRole("button", { name: "Inserting the path into '<root>' breaks the query." });
+		const comment = within(event).getByRole("button", { name: /^Inserting the path into/ });
 		await userEvent.click(comment);
 		expect(event).not.toHaveTextContent("<!--");
 		expect(event).not.toHaveTextContent("<picture");
