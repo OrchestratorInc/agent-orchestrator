@@ -72,6 +72,37 @@ func TestPromptReadinessHints(t *testing.T) {
 	}
 }
 
+func TestBrowserServerIsScopedToSessionProfile(t *testing.T) {
+	home, root := isolatedHome(t), t.TempDir()
+	p := &Plugin{resolvedBinary: "cmd"}
+	exe := filepath.Join(root, "bin", "ao")
+	if _, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{
+		DataDir: root, SessionID: "one", BrowserRunCommand: exe,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(SessionHomeDir(root, "one"), ".commandcode", "mcp.json")
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(data), "--browser-run-only") {
+		t.Fatalf("expected isolated browser server, got %s, %v", data, err)
+	}
+	src := filepath.Join(home, ".commandcode", "mcp.json")
+	if _, err := os.Stat(src); !os.IsNotExist(err) {
+		t.Fatal("session server escaped to user profile")
+	}
+	user := []byte(`{"mcpServers":{"mine":{"command":"keep"}}}`)
+	writeHomeFile(t, src, user)
+	if _, ok, err := p.GetRestoreCommand(context.Background(), ports.RestoreConfig{
+		DataDir: root, BrowserRunCommand: exe,
+		Session: ports.SessionRef{ID: "one", Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "01hxsession"}},
+	}); err != nil || !ok {
+		t.Fatalf("restore: %v, %v", ok, err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != string(user) {
+		t.Fatalf("changed user registry: %s, %v", data, err)
+	}
+}
+
 func TestGetLaunchCommandDefaultPerms(t *testing.T) {
 	plugin := &Plugin{resolvedBinary: "cmd"}
 	cmd, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{Prompt: "do the thing"})

@@ -20,6 +20,7 @@ package commandcode
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -107,7 +109,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	// Command Code reads its system prompt from memory rather than a flag, so the
 	// session home has to exist before the process starts. AugmentRuntimeLaunchEnv
 	// points HOME / USERPROFILE at the same directory; see sessionhome.go.
-	if _, err := PrepareSessionHome(cfg.DataDir, domain.SessionID(cfg.SessionID), cfg.SystemPrompt); err != nil {
+	if err := prepareTerminalHome(cfg.DataDir, domain.SessionID(cfg.SessionID), cfg.SystemPrompt, cfg.BrowserRunCommand); err != nil {
 		return nil, err
 	}
 
@@ -143,6 +145,17 @@ func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig)
 	}, nil
 }
 
+// ACP receives a managed server instead. In Terminal the session profile
+// inherits the user's registry, which takes precedence over our default.
+func prepareTerminalHome(dataDir string, sessionID domain.SessionID, prompt, exe string) error {
+	home, err := PrepareSessionHome(dataDir, sessionID, prompt)
+	if err != nil || home == "" || exe == "" {
+		return err
+	}
+	server := browsertool.ProjectServer{Stdio: browsertool.Server(exe)}
+	return server.InstallPrivate(filepath.Join(home, ".commandcode", "mcp.json"))
+}
+
 // GetRestoreCommand continues a Command Code session when AO has captured its
 // native session id. ok=false otherwise, so the restore manager falls back to a
 // fresh launch with AO's saved prompt.
@@ -165,7 +178,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	// Sessions created before per-session homes existed keep their transcripts
 	// under the real home; migrate the captured conversation so --resume can find
 	// it from the isolated home.
-	if _, err := PrepareSessionHome(cfg.DataDir, domain.SessionID(cfg.Session.ID), cfg.SystemPrompt); err != nil {
+	if err := prepareTerminalHome(cfg.DataDir, domain.SessionID(cfg.Session.ID), cfg.SystemPrompt, cfg.BrowserRunCommand); err != nil {
 		return nil, false, err
 	}
 	MigrateNativeHistory(cfg.DataDir, domain.SessionID(cfg.Session.ID), agentSessionID)
