@@ -131,7 +131,9 @@ type NotificationAsk struct {
 	SessionID SessionID
 	Title     string
 	Text      string
-	Answer    NotificationAnswer
+	// OneLine reports that the first line of Text says all that Answer decides.
+	OneLine bool
+	Answer  NotificationAnswer
 }
 
 // NotificationAnswer is how a notification can be answered without opening the app. Empty means it cannot.

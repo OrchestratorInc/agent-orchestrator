@@ -1,9 +1,36 @@
 diff --git a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/presentation/builders/ExpoNotificationBuilder.kt b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/presentation/builders/ExpoNotificationBuilder.kt
-index 769b552..fb08b64 100644
+index 769b552..42760bf 100644
 --- a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/presentation/builders/ExpoNotificationBuilder.kt
 +++ b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/presentation/builders/ExpoNotificationBuilder.kt
-@@ -76,7 +76,9 @@ open class ExpoNotificationBuilder(
+@@ -9,7 +9,9 @@ import android.os.Build
+ import android.os.Bundle
+ import android.os.Parcel
+ import android.provider.Settings
++import android.text.TextPaint
+ import android.util.Log
++import android.util.TypedValue
+ import androidx.core.app.NotificationCompat
+ import androidx.core.app.RemoteInput
+ import expo.modules.notifications.notifications.SoundResolver
+@@ -68,15 +70,25 @@ open class ExpoNotificationBuilder(
+     for (action in actions) {
+       if (action is TextInputNotificationAction) {
+         builder.addAction(buildTextInputAction(action))
+-      } else {
++      } else if (action.opensAppToForeground() || firstLineFits()) {
+         builder.addAction(buildButtonAction(action))
+       }
+     }
+   }
  
++  // A closed notification shows one line above its buttons. One that acts at once must not hide what it allows.
++  private fun firstLineFits(): Boolean {
++    val resources = context.resources
++    val paint = TextPaint().apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14f, resources.displayMetrics) }
++    val room = (min(resources.configuration.smallestScreenWidthDp, 400) - 140) * resources.displayMetrics.density
++    return paint.measureText(notificationContent.text.orEmpty().substringBefore('\n')) <= room
++  }
++
    protected fun buildButtonAction(action: NotificationAction): NotificationCompat.Action {
      val intent = createNotificationResponseIntent(context, notification, action)
 -    return NotificationCompat.Action.Builder(icon, action.title, intent).build()
@@ -13,7 +40,7 @@ index 769b552..fb08b64 100644
    }
  
    protected fun buildTextInputAction(action: TextInputNotificationAction): NotificationCompat.Action {
-@@ -86,6 +88,7 @@ open class ExpoNotificationBuilder(
+@@ -86,6 +98,7 @@ open class ExpoNotificationBuilder(
        .build()
  
      return NotificationCompat.Action.Builder(icon, action.title, intent)

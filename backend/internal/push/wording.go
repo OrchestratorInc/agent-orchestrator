@@ -43,6 +43,15 @@ func wordingFor(ctx context.Context, prs PullRequests, rec domain.NotificationRe
 			question = ""
 		}
 		title := cmp.Or(rec.Ask.Title, "Needs your input")
+		if rec.Ask.OneLine {
+			if own {
+				return wording{from.Name, joinLines(question, title)}
+			}
+			if from != nil {
+				return wording{from.Name, joinLines(question, title, name)}
+			}
+			return wording{title, joinLines(question, name)}
+		}
 		if own {
 			return wording{from.Name, joinLines(title, question)}
 		}

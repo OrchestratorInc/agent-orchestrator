@@ -338,7 +338,11 @@ func (d *Dispatcher) sweepReceipts(ctx context.Context) {
 }
 
 // categoryFor names the actions the client registers under it. A client without them shows none.
-func categoryFor(rec domain.NotificationRecord) string {
+func categoryFor(rec domain.NotificationRecord, platform string) string {
+	// Android puts the buttons under a closed notification, which shows one line.
+	if platform != "ios" && rec.Ask.Answer == domain.NotificationAnswerApproval && !rec.Ask.OneLine {
+		return ""
+	}
 	switch rec.Type {
 	case domain.NotificationTurnFinished, domain.NotificationOrchestratorMessage:
 		return string(domain.NotificationAnswerReply)
@@ -358,7 +362,7 @@ func messageFor(rec domain.NotificationRecord, says wording, dev mobilebridge.Pu
 		Sound:      "default",
 		Priority:   "high",
 		ChannelID:  androidChannelID,
-		CategoryID: categoryFor(rec),
+		CategoryID: categoryFor(rec, dev.Platform),
 		Data: map[string]any{
 			"type":           string(rec.Type),
 			"hostId":         hostID,

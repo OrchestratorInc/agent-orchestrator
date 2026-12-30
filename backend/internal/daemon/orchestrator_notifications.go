@@ -42,7 +42,11 @@ func (o orchestratorNotifications) waiting(ctx context.Context, id, source domai
 		plain := func(text string) string {
 			return orchestratorv2.CleanAndNameSessionLinks(text, domain.SessionTitles(ctx, o.store.GetSession), domain.PlainText)
 		}
-		ask = notify.AskOf(last, source, plain)
+		workspace := rec.Metadata.WorkspacePath
+		if asking, found, err := o.store.GetSession(ctx, source); err == nil && found {
+			workspace = cmp.Or(asking.Metadata.WorkspacePath, workspace)
+		}
+		ask = notify.AskOf(last, source, workspace, plain)
 		if last.Kind != domain.ActivityKindUserInput {
 			if own {
 				question = domain.NameSessionLinks(ctx, last.Summary, o.store.GetSession)
