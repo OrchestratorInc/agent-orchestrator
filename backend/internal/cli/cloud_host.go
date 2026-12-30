@@ -928,14 +928,6 @@ func (c *commandContext) cloudMessage(ctx context.Context, id string, payload []
 	if req.RecoverOnly {
 		return nil, cloudRefusal("--recover-only is not available on Orchestrator Cloud; send the message again with the same --client-message-id, which cannot deliver it twice")
 	}
-	working := false
-	if steer {
-		before, err := c.cloudSession(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		working = before.Session.Activity.State == "active"
-	}
 	var res struct {
 		Event struct {
 			Payload struct {
@@ -948,17 +940,51 @@ func (c *commandContext) cloudMessage(ctx context.Context, id string, payload []
 		return nil, err
 	}
 	turn, outcome := res.Event.Payload.TurnID, "accepted"
-	if working {
-		err := c.cloudSessionCall(ctx, http.MethodPost, id, "/turns/"+url.PathEscape(turn)+"/steer-queued", nil)
-		var refused apiResponseError
-		if err != nil && (!errors.As(err, &refused) || refused.StatusCode >= 500) {
+	if steer {
+		current, err := c.cloudSession(ctx, id)
+		if err != nil {
 			return nil, err
 		}
-		if err != nil && refused.ErrorBody.Code != "TURN_NOT_QUEUED" && refused.ErrorBody.Code != "STEER_IN_PROGRESS" {
-			outcome = "queued"
+		if current.Session.Activity.State == "active" {
+			if outcome, err = c.cloudSteerQueued(ctx, id, turn); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return map[string]string{"turnId": turn, "outcome": outcome}, nil
+}
+
+func (c *commandContext) cloudSteerQueued(ctx context.Context, id, turn string) (string, error) {
+	var asked struct {
+		Event cloudEvent `json:"event"`
+	}
+	err := c.cloudSessionRequest(ctx, http.MethodPost, id, "/turns/"+url.PathEscape(turn)+"/steer-queued", nil, uuid.NewString(), &asked)
+	var refused apiResponseError
+	switch {
+	case errors.As(err, &refused) && (refused.ErrorBody.Code == "TURN_NOT_QUEUED" || refused.ErrorBody.Code == "STEER_IN_PROGRESS"):
+		return "accepted", nil
+	case errors.As(err, &refused) && refused.StatusCode < 500:
+		return "queued", nil
+	case err != nil:
+		return "", err
+	}
+	for range 10 {
+		page, err := c.cloudEvents(ctx, id, url.Values{"after": {strconv.FormatInt(asked.Event.Sequence, 10)}, "types": {"chat.turn_steered,chat.turn_steer_failed"}})
+		if err != nil {
+			break
+		}
+		for _, e := range page.Events {
+			if e.payload().QueuedTurnID != turn {
+				continue
+			}
+			if e.Type == "chat.turn_steer_failed" {
+				return "queued", nil
+			}
+			return "accepted", nil
+		}
+		c.deps.Sleep(time.Second)
+	}
+	return "accepted", nil
 }
 
 type cloudProjectWire struct {

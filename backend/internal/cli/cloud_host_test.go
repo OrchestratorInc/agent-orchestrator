@@ -938,17 +938,22 @@ func TestCloudSendToABusySession(t *testing.T) {
 }
 
 func TestCloudSteerMovesAQueuedMessageIntoTheRunningTurn(t *testing.T) {
-	for _, tc := range []struct{ name, activity, code, want, outcome string }{
-		{"taken", "active", "", "accepted the message", "accepted"},
-		{"already taken", "active", "TURN_NOT_QUEUED", "accepted the message", "accepted"},
-		{"stays queued", "active", "TURN_NOT_STEERABLE", "queued the message", "queued"},
-		{"idle", "idle", "TURN_NOT_STEERABLE", "accepted the message", "accepted"},
+	for _, tc := range []struct{ name, activity, code, event, want, outcome string }{
+		{"taken", "active", "", "chat.turn_steered", "accepted the message", "accepted"},
+		{"no answer yet", "active", "", "", "accepted the message", "accepted"},
+		{"turned down later", "active", "", "chat.turn_steer_failed", "queued the message", "queued"},
+		{"already taken", "active", "TURN_NOT_QUEUED", "", "accepted the message", "accepted"},
+		{"stays queued", "active", "TURN_NOT_STEERABLE", "", "queued the message", "queued"},
+		{"idle", "idle", "TURN_NOT_STEERABLE", "", "accepted the message", "accepted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newCloudFake(t)
-			f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", map[string]any{"activityState": tc.activity})
+			f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", nil)
 			steer := "/orgs/org_team/sessions/s1/turns/t9/steer-queued"
 			f.extra = func(w http.ResponseWriter, r *http.Request, path string, _ map[string]any) bool {
+				if path == "/orgs/org_team/sessions/s1/messages" {
+					f.sessions["s1"]["activityState"] = tc.activity
+				}
 				if path != steer {
 					return false
 				}
@@ -957,8 +962,14 @@ func TestCloudSteerMovesAQueuedMessageIntoTheRunningTurn(t *testing.T) {
 					_, _ = io.WriteString(w, `{"code":"`+tc.code+`","message":"no"}`)
 					return true
 				}
+				f.events["s1"] = append(f.events["s1"],
+					cloudFakeEvent{2, "chat.turn_steer_failed", map[string]any{"turnId": "t1", "queuedTurnId": "t9"}, "2026-12-05T11:00:01Z"},
+					cloudFakeEvent{3, "chat.turn_steer_requested", map[string]any{"turnId": "t1", "queuedTurnId": "t9"}, "2026-12-05T11:00:02Z"})
+				if tc.event != "" {
+					f.events["s1"] = append(f.events["s1"], cloudFakeEvent{4, tc.event, map[string]any{"turnId": "t1", "queuedTurnId": "t9"}, "2026-12-05T11:00:03Z"})
+				}
 				w.WriteHeader(http.StatusAccepted)
-				_, _ = io.WriteString(w, `{"event":{}}`)
+				_, _ = io.WriteString(w, `{"event":{"sequence":3}}`)
 				return true
 			}
 			out, err := f.run(t, "send", "s1", "stop", "--steer")
