@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { invalidatePaints } from "../lib/chat-artifact-paints";
-import { act, fireEvent, render as renderBare, screen, within } from "@testing-library/react";
-import type { ReactElement } from "react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactRow } from "../lib/artifacts";
 import { ArtifactSnapshotThumbnail, ArtifactTileThumbnail } from "./ArtifactSnapshotThumbnail";
@@ -30,9 +29,6 @@ class FakeObserver {
 		this.observing = false;
 	}
 }
-
-const queries = new QueryClient();
-const render = (ui: ReactElement) => renderBare(ui, { wrapper: ({ children }) => <QueryClientProvider client={queries}>{children}</QueryClientProvider> });
 
 function row(overrides: Partial<ArtifactRow> = {}): ArtifactRow {
 	return {

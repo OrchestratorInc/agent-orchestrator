@@ -13,12 +13,12 @@ import "./styles.css";
 import { ArtifactThumbnail } from "./components/ArtifactThumbnail";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { preloadMarkdownFonts } from "./hooks/useMarkdownFontsReady";
-import { MoreArtifactsContext } from "./hooks/useMoreArtifacts";
 import { appI18n } from "./i18n";
 import { refreshDaemonStatus } from "./lib/daemon-status";
 import { applyDocumentTheme, applyDocumentThemeStyle } from "./lib/theme";
 import { isThemeStyle, DEFAULT_THEME_STYLE } from "./lib/theme-palettes";
 import type { ArtifactRow } from "./lib/artifacts";
+import type { ArtifactView } from "./lib/artifact-view";
 import { isInlineArtifactUrl } from "../shared/agent-page-url";
 import { type ArtifactSnapshotJob, artifactSnapshotDimensions } from "../shared/artifact-snapshot";
 
@@ -100,9 +100,7 @@ async function start(job: ArtifactSnapshotJob): Promise<void> {
 					{/* The window's size, not the snapshot's in CSS pixels: the app's zoom reaches this window too,
 					    and a fixed box would then cover only part of the frame, or run past it. */}
 					<div className="relative h-screen w-screen overflow-hidden bg-[var(--solid-muted,var(--muted))]">
-						<MoreArtifactsContext.Provider value={job.typed === true}>
-							<ArtifactThumbnail pageHeight={pageHeight} row={row} />
-						</MoreArtifactsContext.Provider>
+						<ArtifactThumbnail pageHeight={pageHeight} row={row} view={job.view as ArtifactView | undefined} />
 					</div>
 				</TooltipProvider>
 			</QueryClientProvider>

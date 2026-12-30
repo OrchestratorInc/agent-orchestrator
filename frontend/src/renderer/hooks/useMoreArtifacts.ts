@@ -3,24 +3,20 @@ import { createContext, useContext, useEffect, useState, useSyncExternalStore } 
 import { apiClient } from "../lib/api-client";
 import { artifactTitle } from "../lib/artifacts";
 import { useUiStore } from "../stores/ui-store";
-import { settingsQueryKey, settingsQueryOptions, useSettings } from "./useSettings";
+import { settingsQueryKey, useSettings, type Settings } from "./useSettings";
 
 const OFF_RETRY_MS = 5000;
 
-/** Set where the app's own setting is not at hand, as in the window that draws cached previews. */
-export const MoreArtifactsContext = createContext<boolean | undefined>(undefined);
-
-/** The More Artifacts preview, a Developer mode switch. Not `needed`, it reads nothing and is off. */
-export function useMoreArtifacts(needed = true): boolean {
-	const given = useContext(MoreArtifactsContext);
+/** The More Artifacts preview, a Developer mode switch. */
+export function useMoreArtifacts(): boolean {
 	const developerMode = useUiStore((state) => state.developerMode);
-	const { settings } = useSettings(undefined, needed && given === undefined);
-	return needed && (given ?? (developerMode && settings?.moreArtifacts === true));
+	const { settings } = useSettings();
+	return developerMode && settings?.moreArtifacts === true;
 }
 
-/** The same, as last read, outside React. */
-export function readMoreArtifacts(queryClient: QueryClient): boolean {
-	return useUiStore.getState().developerMode && queryClient.getQueryData<{ moreArtifacts?: boolean }>(settingsQueryOptions().queryKey)?.moreArtifacts === true;
+/** The same answer outside a component, from the settings already read. */
+export function moreArtifactsOn(queryClient: QueryClient): boolean {
+	return useUiStore.getState().developerMode && queryClient.getQueryData<Settings>(settingsQueryKey)?.moreArtifacts === true;
 }
 
 const fileName = (name: string) => name;
