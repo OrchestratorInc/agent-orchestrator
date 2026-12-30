@@ -88,7 +88,7 @@ Do not point `tailscale serve`, a public proxy, or port forwarding at the unauth
 
 ## Local only
 
-Turn on **Settings → General → Privacy → Local only** to keep Orchestrator's own traffic off the internet. Orchestrator then contacts only your AI providers, your Git host and your own devices over Tailscale. The app asks first, then restarts. On a computer without the app, run `ao serve --local-only`; the choice is saved for that data directory until you run `ao serve --local-only=false`. A daemon that starts with `AO_LOCAL_ONLY=1` also saves the choice, and the app cannot turn it off while that variable is set. If the app was running without Local only, it restarts once to follow it.
+Turn on **Settings → General → Privacy → Local only** to keep Orchestrator's own traffic off the internet. Orchestrator then contacts only your AI providers, your Git host and your own devices over Tailscale. The app asks first, then restarts. On a computer without the app, run `ao serve --local-only`; the choice is saved for that data directory until you run `ao serve --local-only=false`. A daemon that starts with `AO_LOCAL_ONLY=1` also saves the choice, and the app cannot turn it off while that variable is set. If the app started without Local only, it works as before until that daemon is ready, then restarts once to follow it.
 
 While it is on:
 
