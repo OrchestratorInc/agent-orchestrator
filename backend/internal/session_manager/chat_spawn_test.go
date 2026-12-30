@@ -1783,6 +1783,21 @@ func TestChatExtensionGetsOnlyTheDaemonExecutableForTheCurrentCapability(t *test
 			t.Fatalf("bad browser extension environment (enabled=%t): %v", enabled, err)
 		}
 	}
+	t.Setenv("KIMI_MCP_TOOL_TIMEOUT_MS", "")
+	rec.Harness = domain.HarnessKimi
+	store.sessions[rec.ID] = rec
+	mgr.SetBrowserScripts(func(context.Context) bool { return true }, func() bool { return true })
+	for _, override := range []string{"", "8888"} {
+		want := "630000"
+		if override != "" {
+			project["KIMI_MCP_TOOL_TIMEOUT_MS"] = override
+			want = override
+		}
+		_, env, err := mgr.prepareChatControllerEnv(context.Background(), rec, project, rec.ControllerOwner())
+		if err != nil || env["KIMI_MCP_TOOL_TIMEOUT_MS"] != want {
+			t.Fatalf("Kimi MCP deadline = %q, %v, want %s", env["KIMI_MCP_TOOL_TIMEOUT_MS"], err, want)
+		}
+	}
 }
 
 func TestChatStartsPassTheAOToolServerWithOnlyDaemonCoordinates(t *testing.T) {

@@ -9575,6 +9575,14 @@ func (m *Manager) prepareChatControllerEnv(
 	switch chatBrowserRoute(rec.Harness) {
 	case browserNative, browserToolOnly:
 		env[config.EnvBrowserRunCommand] = m.browserRunCommand(ctx, rec.ID, env)
+	case browserManagedMCP:
+		// ACP cannot specify a per-server timeout. Kimi Code's default
+		// cancels a running browser call at 60 s. Only supply a session
+		// default when the caller hasn't chosen one.
+		const timeout = "KIMI_MCP_TOOL_TIMEOUT_MS"
+		if _, set := env[timeout]; rec.Harness == domain.HarnessKimi && !set && os.Getenv(timeout) == "" && m.browserRunCommand(ctx, rec.ID, env) != "" {
+			env[timeout] = "630000"
+		}
 	}
 	return rec, env, nil
 }
