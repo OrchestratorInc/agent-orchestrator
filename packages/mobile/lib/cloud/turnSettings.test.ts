@@ -28,3 +28,8 @@ it("saves nothing for a switch on the agent's default level, unless it replaces 
 	await rememberAgentSwitch("o", "s", { harness: "codex", modelLabel: "" }, { reasoningEffort: "medium" });
 	expect(JSON.parse(stored.get(key)!)).toEqual({ reasoningEffort: "medium" });
 });
+
+it("reads the level an AGY chat last ran at from its model's id", async () => {
+	stored.set(settingsKey("o", "s", "agy"), JSON.stringify({ model: "gemini-3-low" }));
+	expect(await savedAgentEffort("o", "s", "agy")).toBe("low");
+});

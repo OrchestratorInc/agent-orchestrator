@@ -70,13 +70,15 @@ const CODEX: ChatModel[] = [
 let renderer: ReactTestRenderer;
 let pick: (next: PendingAgentSwitch | undefined) => void;
 let sent: () => TurnSettings;
+let send: ReturnType<typeof useCloudSwitchSettings>["atSend"];
 const onSettings = vi.fn(async (_settings: TurnSettings) => {});
 
 function Chat({ harness, started }: { harness: string; started?: PendingAgentSwitch }) {
 	const [pending, setPending] = useState<PendingAgentSwitch>();
 	pick = setPending;
-	const { nextTurn, settingsOf } = useCloudSwitchSettings({ orgId: "org", sessionId: "s1", harness, pending, started, chatModels: { codex: CODEX, "claude-code": CLAUDE }, onPick: setPending });
-	sent = () => settingsOf(pending!);
+	const { nextTurn, atSend } = useCloudSwitchSettings({ orgId: "org", sessionId: "s1", harness, pending, started, chatModels: { codex: CODEX, "claude-code": CLAUDE }, onPick: setPending });
+	sent = () => atSend(pending!).settings;
+	send = atSend;
 	const props = {
 		sessionId: "s1", config: null, machine: "", cloud: true,
 		snapshot: { harness, turns: [], items: [], controller: { state: "idle" }, settings: harness === "codex" ? { model: "gpt", reasoningEffort: "xhigh" } : { model: "opus", reasoningEffort: "max" } },
@@ -144,4 +146,31 @@ it("keeps a started switch's agent on show, read-only, until the chat runs it", 
 	await act(async () => { renderer.update(<Chat harness="claude-code" />); });
 	expect(shown()).toBe("max");
 	expect(slider().busy).toBe(false);
+});
+
+it("sends the effort shown as the request is built, not as the send was tapped", async () => {
+	let loaded: (saved: string) => void = () => {};
+	storage.getItem.mockImplementation((key: string) => key === settingsKey("org", "s1", "codex") ? new Promise<string>((resolve) => { loaded = resolve; }) : Promise.resolve(null));
+	await open({ harness: "claude-code" });
+	const tapped = codex();
+	await switchTo(tapped);
+	const atTap = send;
+	expect(shown()).toBe("medium");
+	await act(async () => { loaded(JSON.stringify({ reasoningEffort: "low" })); });
+	expect(shown()).toBe("low");
+	expect(atTap(tapped).settings).toEqual({ reasoningEffort: "low" });
+	await chooseEffort("xhigh");
+	expect(atTap(tapped).settings).toEqual({ reasoningEffort: "xhigh" });
+});
+
+it("closes the open pickers as a switch starts, dropping a level not yet saved", async () => {
+	await open({ harness: "claude-code" });
+	await act(async () => { slider().slider.setOpen(true); slider().onChoose("low"); });
+	await act(async () => { renderer.update(<Chat harness="claude-code" started={codex({ model: "gpt", effort: "xhigh" })} />); });
+	expect(slider().slider.isOpen()).toBe(false);
+	expect(renderer.root.find((node) => (node.type as unknown) === "ModelWheelHost").props.settingsLocked).toBe(true);
+	// The host commits what the finger left as it closes.
+	await act(async () => { slider().onClose(); });
+	expect(slider().slider.pick()).toBeUndefined();
+	expect(onSettings).not.toHaveBeenCalled();
 });

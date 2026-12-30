@@ -1090,6 +1090,8 @@ function Composer({
 		effortSlider.setOpen(false);
 		permissionSlider.setOpen(false);
 	}, [settingsLocked, chatFocused, effortSlider, permissionSlider]);
+	const switchStarted = Boolean(otherAgents?.started);
+	useEffect(() => { if (switchStarted) effortSlider.setOpen(false); }, [switchStarted, effortSlider]);
 	// Fast mode and Ultracode over the slider are the running agent's. With a
 	// switch to another agent picked, the next message goes to that one, so
 	// they are the switch's own, sent with it as desktop's pending switch has
@@ -1634,7 +1636,7 @@ function Composer({
 					slider={modelWheel.slider}
 					busy={modelWheel.busy}
 					active={chatFocused}
-					settingsLocked={settingsLocked}
+					settingsLocked={settingsLocked || switchStarted}
 					agents={modelWheel.agents}
 					chosenAgent={modelWheel.chosenAgent}
 					chosenModel={modelWheel.chosenModel}

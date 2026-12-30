@@ -59,6 +59,11 @@ function modelVendor(label: string): string {
 	return VENDORS.find(([pattern]) => pattern.test(trimmed))?.[1] ?? trimmed.split(/\s+/)[0] ?? "";
 }
 
+/** The effort a variant's id carries; none for an id without one. */
+export function modelVariantEffort(id: string): string | undefined {
+	return parseVariantId(id).effort;
+}
+
 /** Models grouped by vendor, each group where its first model was. */
 export function groupModelsByVendor<T extends { label: string; group?: string }>(models: T[]): (T & { group: string })[] {
 	const grouped = models.map((model) => ({ ...model, group: model.group || modelVendor(model.label) }));

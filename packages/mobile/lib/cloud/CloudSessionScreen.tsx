@@ -63,7 +63,7 @@ import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { space } from "../tokens";
 import { toolbarIcon } from "../toolbarIcon";
 import { Button, EmptyState } from "../ui";
-import { pendingSwitchFor, requestedSwitchModel, type PendingAgentSwitch } from "../agentSwitch";
+import { pendingSwitchFor, type PendingAgentSwitch } from "../agentSwitch";
 import { cloudAgentLabel } from "./agents";
 import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, switchModelLabel, withRunningAgentSwitch } from "./agentSwitch";
 import { useCloudAgentSwitchMenu } from "./useCloudAgentSwitchMenu";
@@ -509,7 +509,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	}, [anyTransition, harness, switchedTo]);
 	useEffect(() => { setStartedSwitch(undefined); }, [sessionId]);
 	const agentSwitchMenu = useCloudAgentSwitchMenu({ client, orgId, agents: switchAgents, picked: pendingSwitch ?? startedSwitch });
-	const { nextTurn, settingsOf } = useCloudSwitchSettings({ orgId, sessionId, harness, pending: pendingSwitch, started: startedSwitch, chatModels: agentSwitchMenu?.chatModels, onPick: setChosenSwitch });
+	const { nextTurn, atSend } = useCloudSwitchSettings({ orgId, sessionId, harness, pending: pendingSwitch, started: startedSwitch, chatModels: agentSwitchMenu?.chatModels, onPick: setChosenSwitch });
 	// Refused while the agent works or any switch runs, as on the desktop.
 	const agentSwitchBlocked = Boolean(turnLifecycle?.runningTurnId) || Boolean(agentSwitchRunning) || Boolean(switchedTo)
 		|| interfaceSwitch.starting || launchingSwitch || switchActive || handoff.pending;
@@ -519,23 +519,22 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		started: startedSwitch && { ...startedSwitch, modelLabel: startedSwitch.modelLabel || switchModelLabel(startedSwitch, agentSwitchMenu) },
 		nextTurn, disabled: agentSwitchBlocked, onPick: setChosenSwitch,
 	} : undefined, [agentSwitchBlocked, agentSwitchMenu, nextTurn, pendingSwitch, startedSwitch]);
-	const startAgentSwitch = useCallback(async (pick: PendingAgentSwitch) => {
+	const startAgentSwitch = useCallback(async (tapped: PendingAgentSwitch) => {
 		try {
-			const model = requestedSwitchModel(pick.model);
-			const catalog = model && orgId ? await agentModelCatalog(client, orgId, pick.harness).catch(() => undefined) : undefined;
-			const unavailable = catalog && cloudCatalogModels(catalog).find((item) => item.id === model)?.unavailableReason;
+			const catalog = atSend(tapped).settings.model && orgId ? await agentModelCatalog(client, orgId, tapped.harness).catch(() => undefined) : undefined;
+			const { pick, settings } = atSend(tapped);
+			const unavailable = catalog && cloudCatalogModels(catalog).find((item) => item.id === settings.model)?.unavailableReason;
 			if (unavailable) throw new Error(unavailable);
-			const settings = settingsOf(pick);
 			await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, ...settings });
 			if (orgId) await rememberAgentSwitch(orgId, sessionId, pick, settings);
-			setStartedSwitch({ ...pick, effort: settings.reasoningEffort });
+			setStartedSwitch({ ...pick, model: settings.model, effort: settings.reasoningEffort });
 		} catch (error) {
 			// Nothing was sent: the composer keeps the draft and says why.
-			throw new AoError("CLOUD_AGENT_SWITCH_FAILED", `Couldn't switch to ${cloudAgentLabel(pick.harness)}. ${cloudErrorMessage(error)}`);
+			throw new AoError("CLOUD_AGENT_SWITCH_FAILED", `Couldn't switch to ${cloudAgentLabel(tapped.harness)}. ${cloudErrorMessage(error)}`);
 		} finally {
 			setChosenSwitch(undefined);
 		}
-	}, [client, interfaceSwitch, orgId, sessionId, settingsOf]);
+	}, [client, interfaceSwitch, orgId, sessionId, atSend]);
 	// A finished switch reads the session again: its agent, and that agent's models.
 	const runningSwitchId = agentSwitchRunning?.id;
 	const watchedSwitch = useRef<string | undefined>(undefined);
