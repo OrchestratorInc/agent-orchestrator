@@ -211,6 +211,8 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao pane ungroup":                           {},
 	"ao preview":                                {},
 	"ao verify":                                 {},
+	"ao verify cut":                             {},
+	"ao verify say":                             {},
 	"ao preview clear":                          {},
 	"ao preview forward":                        {},
 	"ao preview start":                          {},

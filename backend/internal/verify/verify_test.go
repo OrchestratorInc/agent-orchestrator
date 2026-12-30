@@ -568,4 +568,14 @@ func TestReportShowsTheRunAsText(t *testing.T) {
 	if strings.Contains(string(page), "<script>") {
 		t.Error("the report runs text from the test's output")
 	}
+	for _, recording := range []string{"", recordingFile} {
+		result.Video, result.Recording = "video.mp4", recording
+		if err := WriteReport(out, "Test of shop", Recipe{}, result); err != nil {
+			t.Fatal(err)
+		}
+		page, _ = os.ReadFile(filepath.Join(out, "report.html"))
+		if raw := strings.Contains(string(page), "It is not a demo"); raw != (recording == "") {
+			t.Errorf("recording %q: the report calls the video raw: %v", recording, raw)
+		}
+	}
 }
