@@ -860,13 +860,14 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 /** A session's chip in a reply: its mark and the link's words, or the session's name for a bare link. */
 function SessionChipContent({ href, bare, children }: { href: string; bare: boolean; children: ReactNode }) {
 	const workspaces = useChatLinkWorkspaces();
+	const { sessionLinkHostId } = useContext(OpenChatLink);
 	const words = (
 		<InsideMarkdownLink.Provider value>
 			<InsideChip.Provider value>{children}</InsideChip.Provider>
 		</InsideMarkdownLink.Provider>
 	);
 	return (
-		<LinkedSession href={href} workspaces={workspaces}>
+		<LinkedSession href={href} workspaces={workspaces} sourceHostId={sessionLinkHostId}>
 			{({ title, mark }) => (
 				<>
 					{mark ?? <AOMascot className="size-icon-sm shrink-0 self-center" />}

@@ -23,6 +23,11 @@ export function findListedSession(target: SessionLinkTarget, workspaces: readonl
 	return place || found.length === 1 ? found[0] : undefined;
 }
 
+/** Whether a link can name a session outside its chat's own list. In another machine's chat, one without a machine means that machine. */
+export function linkReachesElsewhere(target: SessionLinkTarget, sourceHostId?: string): boolean {
+	return Boolean(target.hostId) || !sourceHostId || sourceHostId === LOCAL_HOST;
+}
+
 /** Every session list the sidebar keeps fresh: this computer's, each connected machine's and Cloud's. */
 export function useEveryWorkspace(): WorkspaceSummary[] {
 	const workspaces = useWorkspaceQuery({ enabled: false }).data;

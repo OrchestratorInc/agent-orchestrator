@@ -654,6 +654,8 @@ export interface ChatWorkspaceProps {
 	composerReferences?: ComposerReferenceSource;
 	/** A chat with no session yet that will start in Cloud. */
 	startsInCloud?: boolean;
+	/** The project a chat with no session yet will start in. */
+	startsInProjectId?: string;
 	composerBots?: readonly ComposerBot[];
 	/** Shown beside the conversation, under the tabs: a shared Cloud chat's open aside. */
 	sidePane?: ReactNode;
@@ -1201,6 +1203,7 @@ function ChatWorkspaceContent({
 	composerMentions,
 	composerReferences,
 	startsInCloud,
+	startsInProjectId,
 	composerBots,
 	sidePane,
 	focusMessage,
@@ -2991,7 +2994,7 @@ function ChatWorkspaceContent({
 		[skills, activeRemoteHostId, chipSessionSourceKind, onSessionLinkOpen, markdownFileSource],
 	);
 
-	const mentionProjectId = session?.workspaceId;
+	const mentionProjectId = session?.workspaceId ?? startsInProjectId;
 	const mentionSessionId = session?.id;
 	const mentionsFromCloud = startsInCloud || chipSessionSourceKind === "cloud";
 	const mentionHostId = activeRemoteHostId === LOCAL_HOST ? undefined : activeRemoteHostId;

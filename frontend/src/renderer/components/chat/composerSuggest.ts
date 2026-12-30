@@ -146,7 +146,7 @@ const NAME_BREAKS = /[\s\-_/:.,;()[\]{}"'`#]+/;
  * needs another after it, so `@chat ` stays open for "Chat scroll fix" and
  * closes on a name that ends there.
  */
-function nameScore(name: string, query: string, base: number): number | null {
+export function nameScore(name: string, query: string, base: number): number | null {
 	if (!/\s/.test(query)) return looseScore(name, query, base);
 	const words = name.toLowerCase().split(NAME_BREAKS).filter(Boolean);
 	const typed = query.toLowerCase().split(NAME_BREAKS).filter((word, index, all) => word !== "" || index === all.length - 1);

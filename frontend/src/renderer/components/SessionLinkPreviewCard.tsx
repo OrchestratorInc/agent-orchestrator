@@ -17,7 +17,7 @@ import { clampPreviewText, parseMarkdownFrontmatter, stripMarkdownFrontmatter } 
 import { IMAGE_CHECKERBOARD, isRasterImagePath, isSvgPath } from "../lib/image-files";
 import { cn } from "../lib/utils";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
-import { useListedSession, type ListedSession } from "../lib/listed-session";
+import { linkReachesElsewhere, useListedSession, type ListedSession } from "../lib/listed-session";
 import { parseArtifactLink, parseSessionLink, type SessionLinkTarget } from "../lib/session-links";
 import { getSessionStatusDotView, getSessionStatusView } from "../lib/session-presentation";
 import { prCanMerge, prCardPresentation, prMergeRoute, sessionPRDisplaySummaries, type PRDisplayTone } from "../lib/pr-display";
@@ -198,7 +198,7 @@ export function SessionLinkPreviewCard({ href, sourceHostId, sourceKind, ...card
 	const source = useSessionLinkSource(sourceHostId, sourceKind);
 	const workspace = target && !target.hostId ? source.workspaces.find((candidate) => candidate.id === target.projectId) : undefined;
 	const session = workspace?.sessions.find((candidate) => candidate.id === target?.sessionId);
-	if (target && !session && canRead) return <SessionElsewhereCard target={target} source={source} {...card} />;
+	if (target && !session && canRead && linkReachesElsewhere(target, sourceHostId)) return <SessionElsewhereCard target={target} source={source} {...card} />;
 	return <SessionCard found={workspace && session ? { workspace, session } : undefined} source={source} {...card} />;
 }
 
