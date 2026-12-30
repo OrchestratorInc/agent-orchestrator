@@ -10513,7 +10513,7 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 	useEffect(() => {
 		const ui = useUiStore.getState();
 		if (loginReturn?.accountPending) {
-			if (!readsAccount) ui.clearLoginReturn(snapshot.sessionId);
+			if (!readsAccount || (!refusedId && !needsClaudeLogin && !needsReauth(snapshot))) ui.clearLoginReturn(snapshot.sessionId);
 			else if (!accountPending) ui.setLoginReturnAccount(snapshot.sessionId, accountId);
 			return;
 		}
@@ -10576,7 +10576,7 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 		// login finished where this chat does not look always has a way on. A cloud
 		// chat reads as refused only while its agent's Cloud connection is missing or
 		// invalid (the Cloud surface marks it), so it stays shut until that works.
-		locked: needsClaudeLogin || (localClaude && binding.isPending) || Boolean(refused) && (cloud || (resendable &&
+		locked: needsClaudeLogin || (localClaude && !refused && binding.isPending) || Boolean(refused) && (cloud || (resendable &&
 			(state === "signedOut" || state === "waiting" || (state === "failed" && !loggedIn)))),
 		...(refused || needsClaudeLogin ? {
 			band: {
