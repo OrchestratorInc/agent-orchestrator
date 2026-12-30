@@ -147,6 +147,7 @@ func (s *Service) sessionMemoryRoots(ctx context.Context, rec domain.SessionReco
 	return roots
 }
 
+// MemoryRootDirs returns the allowed agent memory directories for a session.
 func (s *Service) MemoryRootDirs(ctx context.Context, id domain.SessionID) ([]string, error) {
 	rec, err := s.sessionWorkspaceRecord(ctx, id)
 	if err != nil {
