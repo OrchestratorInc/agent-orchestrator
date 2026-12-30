@@ -19,6 +19,8 @@ export const cloudBotMentionsQueryKey = ["cloud-bot-mentions"] as const;
 
 const PAGE = 500;
 const MAX_MESSAGE_BYTES = 65_536;
+// The daemon gives up on a send it has not heard about after a minute.
+const SEND_DEADLINE_MS = 45_000;
 const TURN_ENDS = ["chat.turn_completed", "chat.turn_interrupted", "chat.turn_aborted"];
 const PROGRESS_EVENTS = [...TURN_ENDS, "chat.turn_steered", "chat.input_requested", "chat.input_resolved", "chat.approval_requested", "chat.approval_decided"];
 const REPLY_EVENTS = ["chat.assistant_delta", "chat.activity", "chat.approval_requested", "chat.input_requested"];
@@ -58,21 +60,22 @@ function openRequests(events: readonly CloudCpClientEvent[]): CloudCpClientEvent
 	return [...open.values()];
 }
 
-async function awaitsUser(client: EventsClient, { orgId, sessionId }: CloudBotTarget): Promise<boolean> {
-	const page = await client.listChatEvents(orgId, sessionId, { before: CLOUD_CHAT_NEWEST, limit: PAGE, types: PROGRESS_EVENTS });
+async function awaitsUser(client: EventsClient, { orgId, sessionId }: CloudBotTarget, signal: AbortSignal): Promise<boolean> {
+	const page = await client.listChatEvents(orgId, sessionId, { before: CLOUD_CHAT_NEWEST, limit: PAGE, types: PROGRESS_EVENTS }, { signal });
 	return openRequests(page.events).some((event) => event.type === "chat.input_requested");
 }
 
 async function send(target: CloudBotTarget, text: string, clientMessageId: string): Promise<Outcome> {
 	const client = createRendererCloudCpClient(target.baseUrl);
+	const signal = AbortSignal.timeout(SEND_DEADLINE_MS);
 	try {
-		if (await awaitsUser(client, target)) return { status: "failed", reason: "awaiting_user" };
+		if (await awaitsUser(client, target, signal)) return { status: "failed", reason: "awaiting_user" };
 	} catch {
 		return { status: "failed", reason: "not_delivered" };
 	}
 	try {
 		const { event } = await client.sendSessionMessage(target.orgId, target.sessionId, { text: cloudMentionText(text), displayText: text },
-			{ idempotencyKey: `${clientMessageId}:${target.projectId}` });
+			{ idempotencyKey: `${clientMessageId}:${target.projectId}`, signal });
 		return { status: "working", sequence: event.sequence };
 	} catch (error) {
 		const refused = error instanceof CloudCpError && error.status >= 400 && error.status < 500 && error.status !== 408;

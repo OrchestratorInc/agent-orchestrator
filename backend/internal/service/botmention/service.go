@@ -494,7 +494,7 @@ func (s *Service) settle(ctx context.Context, m domain.BotMention, state domain.
 		return err
 	}
 	if !slices.ContainsFunc(pending, func(p domain.BotMention) bool {
-		return p.OriginSessionID == m.OriginSessionID && p.ClientMessageID == m.ClientMessageID && p.TargetProjectID == m.TargetProjectID
+		return p.OriginSessionID == m.OriginSessionID && p.ClientMessageID == m.ClientMessageID && p.TargetProjectID == m.TargetProjectID && p.CloudSequence == m.CloudSequence
 	}) {
 		return nil
 	}

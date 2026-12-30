@@ -626,3 +626,24 @@ func TestCloudMentionTheAppNeverDeliveredIsReported(t *testing.T) {
 		t.Fatalf("replies = %+v", f.chat.replies)
 	}
 }
+
+func TestCloudDeliveryConfirmedDuringTheTimeoutCheckStaysPending(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.shareCloud(t, "m1")
+	f.now = f.now.Add(2 * time.Minute)
+	confirm := true
+	service := botmention.New(botmention.Deps{
+		Store: f.store, Chat: f.chat, Now: func() time.Time {
+			if confirm {
+				confirm = false
+				must(t, f.service.RecordCloud(ctx, f.origin, "m1", "cloud", botmention.CloudOutcome{Status: domain.BotReplyWorking, Sequence: 7}))
+			}
+			return f.now
+		},
+	})
+	service.RunPending(ctx)
+	if pending, err := service.PendingCloud(ctx); err != nil || len(pending) != 1 || pending[0].CloudSequence != 7 {
+		t.Fatalf("pending = %+v, %v", pending, err)
+	}
+}
