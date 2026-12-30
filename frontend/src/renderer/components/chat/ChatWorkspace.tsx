@@ -5932,7 +5932,7 @@ export function Timeline({
 		const reports = workerUpdateIndex?.latest;
 		const items = withLaunchHarness(reports ? withSpawnedSessions(carried, reports, subagentSessions) : carried, find.gapBeforeSequence);
 		const pendingTurns = new Set(snapshot.turns.filter((turn) => turn.agentPending).map((turn) => turn.id));
-		const visible = withResponseSwitches(withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped, movedReports: batchedReports.moved, undrawnTurns: daemonTurns ? new Set([...hiddenTurns, ...daemonTurns]) : hiddenTurns })
+		const visible = withResponseSwitches(withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped, movedReports: batchedReports.moved, undrawnTurns: new Set([...hiddenTurns, ...(daemonTurns ?? wakeTurnIds ?? [])]) })
 			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId))), snapshot);
 		// The user's own queued prompts sit in the dock, so feedback queued around one still merges.
 		// After the live labels are set, since a label takes the live row a compaction would show on.
@@ -11207,13 +11207,15 @@ function isNoticeRun(run: TimelineRun, noFold = false): boolean {
 	return run.items.some((item) => isNoticeItem(item, noFold));
 }
 
-/** `noFold`: a bubbles chat or a login-refused turn has no "Worked for" to hold an artifact's line, so the line stays in the conversation. */
+/** `noFold`: a bubbles chat or a login-refused turn has no "Worked for" to hold an artifact's line or a joined claim, so they stay in the conversation. */
 function isNoticeItem(item: ConversationItem | undefined, noFold = false): boolean {
 	if (item?.kind !== "activity") return false;
 	if (item.activityKind === "error") return true;
 	if (item.activityKind === "user_input") return item.status !== "pending";
 	// The card under the reply already shows the artifact, so its line folds with the work.
 	if (item.detail?.event === "artifact") return noFold;
+	// A claim that joined this turn has no other place to be drawn.
+	if (item.activityKind === "ao_action" && !item.turnId && aoActionName(item) === "pull_request.claimed") return noFold;
 	// A compaction stays too: it is where the agent's earlier history was summarized.
 	return item.detail?.event !== undefined && !isSteer(item) && item.activityKind !== "plan";
 }
