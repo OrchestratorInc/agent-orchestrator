@@ -165,6 +165,9 @@ type Plan struct {
 	// nativeShowsApproval marks a native command that prints its sign-in link
 	// and matching code, then exits once the browser approves them.
 	nativeShowsApproval bool
+	// panelOpensLoginURL asks the panel to open the printed native sign-in link
+	// when the CLI itself only prints it and waits.
+	panelOpensLoginURL bool
 	// accountFolders lets a guided method add an agent account: it runs in
 	// the account folder the account catalog describes, with that folder's
 	// arguments, and finishes on that folder's sign-in check (the CLI's own

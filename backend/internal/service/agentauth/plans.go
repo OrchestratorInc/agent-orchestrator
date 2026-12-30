@@ -73,7 +73,15 @@ var plans = []Plan{
 	// generated Anthropic, Gemini, OpenRouter and DeepSeek providers read.
 	plan("open-interpreter", ActionLogin, "Log in to Open Interpreter", []string{"interpreter", "login"}, "Native sign-in for the built-in OpenAI provider; other providers use a saved API key", "https://www.openinterpreter.com/docs/terminal/install"),
 	perplexityLoginPlan(),
-	plan("freebuff", ActionLogin, "Log in to Freebuff", []string{"freebuff", "login"}, "Native browser sign-in; the login URL is also printed for copying", "https://freebuff.com"),
+	freebuffLoginPlan(),
+}
+
+func freebuffLoginPlan() Plan {
+	p := plan("freebuff", ActionLogin, "Log in to Freebuff", []string{"freebuff", "login"}, "Native browser sign-in; the login URL is also printed for copying", "https://freebuff.com")
+	p.nativeShowsApproval = true
+	p.panelOpensLoginURL = true
+	p.loginURLRules = []loginURLRule{{host: "freebuff.com", pathPrefix: "/login", requiredQuery: []string{"auth_code", "cli_flow"}}}
+	return p
 }
 
 func perplexityLoginPlan() Plan {
