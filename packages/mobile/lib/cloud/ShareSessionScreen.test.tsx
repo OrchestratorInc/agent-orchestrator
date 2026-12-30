@@ -159,3 +159,24 @@ it.each(["orgId", "projectId", "sessionId"])("resets the form on a change of %s 
 	expect(textOf(renderer!)).toContain("Next owner");
 	expect(textOf(renderer!)).not.toContain("private");
 });
+
+it.each(["getShareAccess", "listShareLinks"] as const)("withholds a stored URL when %s fails on return and recovers on one retry", async (read) => {
+	const { client } = fixtures.cloud;
+	client.getShareAccess.mockResolvedValue({ entries: [], owner: { name: "First owner" } });
+	client.listShareLinks.mockResolvedValue({ links: [{ id: "l", sessionId: "s", role: "viewer", status: "active", accessScope: "anyone", modeCap: "read-only" }] });
+	await act(async () => { renderer = create(<ShareSessionRoute />); });
+	expect(textOf(renderer!)).toContain(SHARE_COPY.onThisDevice);
+	act(() => renderer!.root.findByType("TextInput" as never).props.onChangeText("draft"));
+	fixtures.focused = false;
+	act(() => renderer!.update(<ShareSessionRoute />));
+	client[read].mockRejectedValueOnce(new CloudError("Offline", { status: 503 }));
+	fixtures.focused = true;
+	await act(async () => renderer!.update(<ShareSessionRoute />));
+	expect(textOf(renderer!)).toContain("draft");
+	expect(textOf(renderer!)).not.toContain(SHARE_COPY.onThisDevice);
+	expect(renderer!.root.findAllByProps({ title: SHARE_COPY.shareLink })).toHaveLength(0);
+	await act(async () => renderer!.root.findByProps({ title: SHARE_COPY.retry }).props.onPress());
+	expect(client.getShareAccess).toHaveBeenCalledTimes(3);
+	expect(client.listShareLinks).toHaveBeenCalledTimes(3);
+	expect(textOf(renderer!)).toContain(SHARE_COPY.onThisDevice);
+});

@@ -154,7 +154,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		const removed = removedSinceRead.current.grants;
 		removed.clear();
 		const startedAt = taken.current;
-		setAccess((current) => ({ ...current, loading: current.data === undefined }));
+		setAccess((current) => ({ data: current.data, loading: current.data === undefined }));
 		try {
 			const result = await owner.client.getShareAccess(orgId, projectId, sessionId, signal).catch((error: unknown) => {
 				if (teamsUnavailable(error)) return null;
@@ -169,7 +169,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 			setAccess({ data, loading: false, visit });
 		} catch (error) {
 			if (signal.aborted || !isCurrent() || read !== reads.current.access || lostAccess(error, true)) return;
-			setAccess((current) => ({ data: current.data, error, loading: false, visit }));
+			setAccess((current) => ({ data: current.data, error, loading: false }));
 		}
 	}, [isCurrent, lostAccess, orgId, owner.client, projectId, sessionId, visit]);
 
@@ -180,7 +180,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		const read = ++reads.current.links;
 		const removed = removedSinceRead.current.links;
 		removed.clear();
-		setAllLinks((current) => ({ ...current, loading: current.data === undefined }));
+		setAllLinks((current) => ({ data: current.data, loading: current.data === undefined }));
 		try {
 			const result = await owner.client.listShareLinks(orgId, projectId, signal);
 			if (!isCurrent() || signal.aborted || read !== reads.current.links) return;
@@ -189,7 +189,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 			return links;
 		} catch (error) {
 			if (!signal.aborted && isCurrent() && read === reads.current.links && !lostAccess(error, true)) {
-				setAllLinks((current) => ({ data: current.data, error, loading: false, visit }));
+				setAllLinks((current) => ({ data: current.data, error, loading: false }));
 			}
 			if (strict) throw error;
 			return undefined;
@@ -217,6 +217,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		return () => { current = false; };
 	}, [baseUrl, linkIds, owner.scope, owner.userId]);
 
+	// Only successful reads confirm that a saved URL can be shared on this visit.
 	const checked = access.visit === visit && allLinks.visit === visit;
 	const broadest = broadestLink(links);
 	const url = urlForBroadest(broadest, links, urls);
@@ -463,8 +464,6 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		stop,
 		linksLoading: allLinks.loading,
 		linksError: allLinks.error,
-		/** Whether the links have been read at least once: until then, "no links" isn't known. */
-		linksKnown: allLinks.data !== undefined,
 		/** The session's live links. */
 		links,
 		/** The whole project's live links, which open this session too. */

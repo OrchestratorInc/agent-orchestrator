@@ -329,10 +329,6 @@ function ShareSessionForm({ orgId, projectId, sessionId, sessionTitle, active, o
 				contentContainerStyle={[styles.content, Platform.OS === "android" ? { paddingTop: glassInset + space.lg } : null]}
 				testID="share-session"
 			>
-				{sharing.accessError && sharing.access === undefined ? (
-					<LoadFailed text={`${SHARE_COPY.errors.load} ${cloudErrorMessage(sharing.accessError)}`} onRetry={sharing.refresh} retrying={sharing.accessLoading} testID="share-access-failed" />
-				) : null}
-
 				{people ? (
 					<PeopleSearchField value={query} onChange={setQuery} placeholder={SHARE_COPY.addPlaceholder} loading={candidates.loading} editable={!sharing.sharing} testID="share-people-field" />
 				) : null}
@@ -422,7 +418,9 @@ function ShareSessionForm({ orgId, projectId, sessionId, sessionTitle, active, o
 
 				<Section title={SHARE_COPY.generalAccess}>
 					{/* Until the links are read, whether anyone with a link can open it isn't known: never say Restricted then. */}
-					{!sharing.linksKnown && sharing.linksError ? (
+					{sharing.accessError ? (
+						<LoadFailed text={`${SHARE_COPY.errors.load} ${cloudErrorMessage(sharing.accessError)}`} onRetry={sharing.refresh} retrying={sharing.accessLoading} testID="share-access-failed" />
+					) : sharing.linksError ? (
 						<LoadFailed text={`${SHARE_COPY.errors.loadLinks} ${cloudErrorMessage(sharing.linksError)}`} onRetry={sharing.refresh} retrying={sharing.linksLoading} testID="share-links-failed" />
 					) : (<>
 						<Card>
