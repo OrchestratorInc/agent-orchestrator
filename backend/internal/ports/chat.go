@@ -624,7 +624,13 @@ type ChatUserMessage struct {
 	// QueuedProviderSwitch is the switch this message waits for in the queue: it
 	// was sent to another agent while the current one was working. It is internal,
 	// never supplied by a client.
-	QueuedProviderSwitch string
+	QueuedProviderSwitch  string
+	BatchHasHumanFollowUp bool `json:"-"`
+}
+
+// HasHumanFollowUp includes ordinary messages queued behind a question answer.
+func (m ChatUserMessage) HasHumanFollowUp() bool {
+	return m.BatchHasHumanFollowUp || (m.Origin == domain.MessageOriginHuman && !strings.HasPrefix(m.ClientMessageID, ChatInputAnswerPrefix))
 }
 
 // PromptSender is who wrote a session's opening prompt: another session's agent, an
@@ -1657,7 +1663,7 @@ type ChatLiveReconnector interface {
 
 // ChatAsyncQuestionRestorer reclaims pending questions a live host does not replay.
 type ChatAsyncQuestionRestorer interface {
-	RestoreAsyncQuestion(requestID string, detail []byte)
+	RestoreAsyncQuestion(requestID string, detail []byte, attempt int)
 }
 
 // ChatLiveReconnectActivator releases provider replay only after the service

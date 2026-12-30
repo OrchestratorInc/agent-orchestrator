@@ -1577,7 +1577,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			for _, a := range liveRows.Activities {
 				if a.Kind == domain.ActivityKindUserInput && a.Status == domain.ActivityStatusPending &&
 					a.TurnID == "" && a.RequestID != "" && a.RequestID == a.ProviderItemID && !strings.HasPrefix(a.RequestID, askRequestPrefix) {
-					restorer.RestoreAsyncQuestion(a.RequestID, a.Detail)
+					restorer.RestoreAsyncQuestion(a.RequestID, a.Detail, controller.answerAttempt(ctx, a.RequestID))
 				}
 			}
 		}

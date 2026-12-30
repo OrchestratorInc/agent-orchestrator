@@ -293,7 +293,7 @@ func (c *conversation) parkAsyncQuestion(n notification, threadID string) (ports
 }
 
 // RestoreAsyncQuestion restores a question without publishing a second request.
-func (c *conversation) RestoreAsyncQuestion(requestID string, detail []byte) {
+func (c *conversation) RestoreAsyncQuestion(requestID string, detail []byte, attempt int) {
 	id := c.nativeID(requestID)
 	if id == "" || c.scopedID(id) != requestID {
 		return
@@ -310,7 +310,13 @@ func (c *conversation) RestoreAsyncQuestion(requestID string, detail []byte) {
 	if c.asyncQuestions == nil {
 		c.asyncQuestions = make(map[string]*asyncQuestion)
 	}
-	c.asyncQuestions[id] = &asyncQuestion{parked: newParkedInput(form)}
+	c.asyncQuestions[id] = &asyncQuestion{parked: newParkedInput(form), attempt: attempt}
+}
+
+func answerUndelivered(err error) bool {
+	var rejection *rpcError
+	var unwritten *unwrittenFrameError
+	return errors.Is(err, ports.ErrChatReplyUndelivered) || errors.As(err, &rejection) || errors.As(err, &unwritten)
 }
 
 // resolveAsyncQuestion sends an accepted answer through the user message queue.
@@ -351,9 +357,7 @@ func (c *conversation) resolveAsyncQuestion(requestID string, response ports.Cha
 			}
 			if err != nil {
 				question.sending = false
-				var rejection *rpcError
-				var unwritten *unwrittenFrameError
-				if errors.Is(err, ports.ErrChatReplyUndelivered) || errors.As(err, &rejection) || errors.As(err, &unwritten) {
+				if answerUndelivered(err) {
 					question.attempt++
 				}
 				c.mu.Unlock()
