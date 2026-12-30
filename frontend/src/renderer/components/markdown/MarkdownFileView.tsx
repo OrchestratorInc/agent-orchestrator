@@ -39,7 +39,7 @@ import { canonicalLanguage } from "../../lib/code-highlight";
 import { fenceOf } from "../../lib/markdown-fence";
 import { isWebLink } from "../../lib/external-link-policy";
 import { isInlineMath, remarkMath } from "../../lib/remark-math";
-import { estimatedChunkHeight, findHeading, markdownDefinitions, splitMarkdown, withDefinitions } from "../../lib/markdown-chunks";
+import { estimatedChunkHeight, headingIndex, markdownDefinitions, rehypeHeadingIds, splitMarkdown, withDefinitions, type MarkdownPart } from "../../lib/markdown-chunks";
 import { stripMarkdownFrontmatter } from "../../lib/markdown-frontmatter";
 import { useUiStore } from "../../stores/ui-store";
 import { cn } from "../../lib/utils";
@@ -62,9 +62,10 @@ const MATH_REMARK_PLUGINS = [remarkGfm, remarkMath];
 // the former just attached. The anchor mirrors GitHub's own markup exactly
 // (`.anchor` > `.octicon.octicon-link`) so github-markdown-css's own hover-
 // reveal CSS applies with no extra styling of our own.
-const REHYPE_PLUGINS: PluggableList = [
+const rehypePlugins = (headingIds?: ReadonlyMap<string, string>): PluggableList => [
 	[rehypeGithubAlerts, {}],
 	rehypeSlug,
+	...(headingIds ? [[rehypeHeadingIds, headingIds] satisfies PluggableList[number]] : []),
 	[
 		rehypeAutolinkHeadings,
 		{
@@ -73,11 +74,13 @@ const REHYPE_PLUGINS: PluggableList = [
 		},
 	],
 ];
+const REHYPE_PLUGINS = rehypePlugins();
 
-const NO_CHUNKS: string[] = [];
+const NO_CHUNKS: MarkdownPart[] = [];
 
-const MarkdownChunk = memo(function MarkdownChunk({ components, definitions, remarkPlugins, source }: { components: Components; definitions: ReadonlyMap<string, string>; remarkPlugins: PluggableList; source: string }) {
-	return <Markdown remarkPlugins={remarkPlugins} rehypePlugins={REHYPE_PLUGINS} components={components}>{withDefinitions(source, definitions)}</Markdown>;
+const MarkdownChunk = memo(function MarkdownChunk({ components, definitions, headingIds, remarkPlugins, source }: { components: Components; definitions: ReadonlyMap<string, string>; headingIds: ReadonlyMap<string, string>; remarkPlugins: PluggableList; source: string }) {
+	const plugins = useMemo(() => rehypePlugins(headingIds), [headingIds]);
+	return <Markdown remarkPlugins={remarkPlugins} rehypePlugins={plugins} components={components}>{withDefinitions(source, definitions)}</Markdown>;
 });
 
 export function MarkdownFileView({
@@ -112,7 +115,8 @@ export function MarkdownFileView({
 	const long = !thumbnail && body.length > DRAW_WHOLE_CHARS;
 	const chunks = useMemo(() => long ? splitMarkdown(body) : NO_CHUNKS, [body, long]);
 	const definitions = useMemo(() => markdownDefinitions(long ? body : ""), [body, long]);
-	const estimates = useMemo(() => chunks.map(estimatedChunkHeight), [chunks]);
+	const headings = useMemo(() => headingIndex(chunks), [chunks]);
+	const estimates = useMemo(() => chunks.map(({ text }) => estimatedChunkHeight(text)), [chunks]);
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const renderMath = useUiStore((state) => state.renderMath);
 	const contextValue = useMemo(() => ({ sessionId, hostId, filePath, version, artifactOrigin, snapshotSource }), [sessionId, hostId, filePath, version, artifactOrigin,snapshotSource]);
@@ -131,29 +135,29 @@ export function MarkdownFileView({
 		return {
 			count: chunks.length,
 			texts: (part) => {
-				const texts = read.get(part) ?? findBlocks(chunks[part]!, true);
+				const texts = read.get(part) ?? findBlocks(withDefinitions(chunks[part]!.text, definitions), true);
 				read.set(part, texts);
 				return texts;
 			},
 			drawn: () => Array.from(bodyRef.current?.querySelectorAll<HTMLElement>("[data-drawn]") ?? [], (chunk) => [Number(chunk.dataset.block), chunk] as const),
 			show,
 		};
-	}, [chunks, long, show]);
+	}, [chunks, definitions, long, show]);
 	usePartlyDrawnFind(bodyRef, findText, truncated);
-	useCopyUndrawn(bodyRef, ({ first, last }) => chunks.slice(first, last + 1).join("\n"));
+	useCopyUndrawn(bodyRef, ({ first, last }) => chunks.slice(first, last + 1).map(({ source }) => source).join("\n"));
 	const onFragmentClick = useCallback((fragment: string) => {
 		const id = fragment.slice(1);
 		if (!id) return;
-		const heading = findHeading(chunks, id);
-		if (heading) {
-			show(heading.chunk);
-			bodyRef.current?.querySelector(`[data-block="${heading.chunk}"] [id="${CSS.escape(heading.id)}"]`)?.scrollIntoView({ block: "start" });
+		const chunk = headings.chunkOf.get(id);
+		if (chunk !== undefined) {
+			show(chunk);
+			bodyRef.current?.querySelector(`[id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start" });
 			return;
 		}
 		bodyRef.current
 			?.querySelector(`[id="${CSS.escape(id)}"]`)
 			?.scrollIntoView({ behavior: "smooth", block: "start" });
-	}, [chunks, show]);
+	}, [headings, show]);
 
 	const components = useMemo<Components>(
 		() => ({
@@ -249,7 +253,7 @@ export function MarkdownFileView({
 							{long ? chunks.map((chunk, index) => (
 								<div data-block={index} data-drawn={drawn.has(index) ? "" : undefined} key={index}>
 									{drawn.has(index)
-										? <MarkdownChunk components={components} definitions={definitions} remarkPlugins={remarkPlugins} source={chunk} />
+										? <MarkdownChunk components={components} definitions={definitions} headingIds={headings.ids[index]!} remarkPlugins={remarkPlugins} source={chunk.text} />
 										: <div aria-hidden="true" className="h-(--undrawn-height)" style={{ "--undrawn-height": `${height(index, estimates[index]!)}px` } as CSSProperties} />}
 								</div>
 							)) : (

@@ -4,24 +4,32 @@ const FORCED_CHARS = 64 * 1024;
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const HEADING = /^#{1,6}(?:[ \t]|$)/;
 const TABLE_RULE = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
-const DEFINITION = /^ {0,3}\[([^\]\n]+)\]:[ \t]*\S.*$/gm;
+// A link's address, and its title, may each be on the next line.
+const LINK_DEFINITION = /^ {0,3}\[([^\]\n^][^\]\n]*)\]:[ \t]*(?:\n(?! {0,3}\[[^\]\n]+\]:)[ \t]*)?(?:<[^<>\n]*>|\S+)(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$/gm;
+// A footnote goes on through its paragraph, and through indented lines after a blank one.
+const FOOTNOTE = /^ {0,3}\[(\^[^\]\s]+)\]:.*(?:\n(?:[ \t]*\n)*(?: {4}|\t)[ \t]*\S.*|\n(?![ \t]*$| {0,3}(?:\[[^\]\n]+\]:|#{1,6}[ \t]|`{3}|~{3}|>|[-*+][ \t]|\d+[.)][ \t])).+)*/gm;
 const FENCED = /^ {0,3}(`{3,}|~{3,}).*\n(?:[\s\S]*?\n)?? {0,3}\1[`~]*[ \t]*$/gm;
+
+/** One part of a long Markdown text: `text` renders on its own, `source` is only what the file holds. */
+export type MarkdownPart = { text: string; source: string };
 
 /**
  * Splits a long Markdown text into parts that render on their own: at a
  * heading, then at a paragraph, and inside a code block or table only when it
  * is very long, repeating its opening so that both halves stay one.
  */
-export function splitMarkdown(source: string): string[] {
-	const chunks: string[] = [];
+export function splitMarkdown(source: string): MarkdownPart[] {
+	const chunks: MarkdownPart[] = [];
 	let lines: string[] = [];
+	let own: string[] = [];
 	let size = 0;
 	let fence: { mark: string; opening: string } | undefined;
 	let table: string[] | undefined;
 	let previous = "";
 	const flush = (carried: string[]) => {
-		chunks.push(lines.join("\n"));
+		chunks.push({ text: lines.join("\n"), source: own.join("\n") });
 		lines = [...carried];
+		own = [];
 		size = 0;
 	};
 	for (const line of source.split(/\r?\n/)) {
@@ -42,19 +50,23 @@ export function splitMarkdown(source: string): string[] {
 			if (mark[1]![0] === "~" || !mark[2]!.includes("`")) fence = { mark: mark[1]!, opening: line };
 		} else if (mark && fence && mark[1]![0] === fence.mark[0] && mark[1]!.length >= fence.mark.length && !mark[2]!.trim()) fence = undefined;
 		lines.push(line);
+		own.push(line);
 		size += line.length + 1;
 		previous = line;
 	}
-	chunks.push(lines.join("\n"));
+	chunks.push({ text: lines.join("\n"), source: own.join("\n") });
 	return chunks;
 }
 
 /** Every link and footnote definition, which a chunk may use from anywhere in the file. */
 export function markdownDefinitions(source: string): Map<string, string> {
 	const definitions = new Map<string, string>();
-	for (const [line, label] of source.replace(FENCED, "").matchAll(DEFINITION)) {
-		const key = label!.toLowerCase();
-		if (!definitions.has(key)) definitions.set(key, line.trim());
+	const text = source.replace(/\r\n?/g, "\n").replace(FENCED, "");
+	for (const pattern of [LINK_DEFINITION, FOOTNOTE]) {
+		for (const [definition, label] of text.matchAll(pattern)) {
+			const key = label!.toLowerCase();
+			if (!definitions.has(key)) definitions.set(key, definition.trim());
+		}
 	}
 	return definitions;
 }
@@ -72,23 +84,73 @@ function slugOf(heading: string): string {
 	return text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu, "").replace(/ /g, "-");
 }
 
-/** The chunk a heading's link leads to, and the id that heading has among that chunk's own. */
-export function findHeading(chunks: readonly string[], id: string): { chunk: number; id: string } | undefined {
-	const seen = new Map<string, number>();
-	const numbered = (counts: Map<string, number>, slug: string) => {
-		const count = counts.get(slug) ?? 0;
-		counts.set(slug, count + 1);
-		return count === 0 ? slug : `${slug}-${count}`;
-	};
-	for (const [chunk, source] of chunks.entries()) {
-		const local = new Map<string, number>();
-		for (const [, heading] of source.replace(FENCED, "").matchAll(/^#{1,6}[ \t]+(.+)$/gm)) {
-			const slug = slugOf(heading!);
-			const localId = numbered(local, slug);
-			if (numbered(seen, slug) === id) return { chunk, id: localId };
+const ATX_HEADING = /^ {0,3}#{1,6}[ \t]+(.+)$/;
+const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
+const NOT_PARAGRAPH = /^(?: {4}|\t| {0,3}(?:>|[-*+][ \t]|\d+[.)][ \t]|<|\[[^\]]+\]:))/;
+
+function headingsOf(chunk: string): string[] {
+	const headings: string[] = [];
+	let paragraph: string[] = [];
+	let other = false;
+	for (const line of chunk.replace(FENCED, "").split("\n")) {
+		const heading = ATX_HEADING.exec(line)?.[1];
+		if (heading) headings.push(heading);
+		else if (paragraph.length > 0 && SETEXT_UNDERLINE.test(line)) headings.push(paragraph.join("\n"));
+		else if (line.trim()) {
+			other ||= paragraph.length === 0 && NOT_PARAGRAPH.test(line);
+			if (!other) paragraph.push(line.trim());
+			continue;
 		}
+		paragraph = [];
+		other = false;
 	}
-	return undefined;
+	return headings;
+}
+
+// As rehype-slug numbers repeated headings.
+function uniqueSlug(seen: Map<string, number>, slug: string): string {
+	let id = slug;
+	while (seen.has(id)) {
+		const count = seen.get(slug)! + 1;
+		seen.set(slug, count);
+		id = `${slug}-${count}`;
+	}
+	seen.set(id, 0);
+	return id;
+}
+
+export type HeadingIndex = {
+	/** The chunk that holds each heading, by its id in the whole file. */
+	chunkOf: ReadonlyMap<string, number>;
+	/** For each chunk, a heading's id in the whole file by the one it gets when the chunk renders alone. */
+	ids: readonly ReadonlyMap<string, string>[];
+};
+
+export function headingIndex(chunks: readonly MarkdownPart[]): HeadingIndex {
+	const chunkOf = new Map<string, number>();
+	const seen = new Map<string, number>();
+	const ids = chunks.map(({ text }, chunk) => {
+		const local = new Map<string, number>();
+		return new Map(headingsOf(text).map((heading) => {
+			const slug = slugOf(heading);
+			const id = uniqueSlug(seen, slug);
+			chunkOf.set(id, chunk);
+			return [uniqueSlug(local, slug), id] as const;
+		}));
+	});
+	return { chunkOf, ids };
+}
+
+type HtmlNode = { type: string; tagName?: string; properties?: Record<string, unknown>; children?: HtmlNode[] };
+
+/** Gives a chunk's headings, once rehype-slug has named them, their ids in the whole file. */
+export function rehypeHeadingIds(ids: ReadonlyMap<string, string>) {
+	const visit = (node: HtmlNode) => {
+		const id = node.properties?.id;
+		if (typeof id === "string" && /^h[1-6]$/.test(node.tagName ?? "")) node.properties!.id = ids.get(id) ?? id;
+		else node.children?.forEach(visit);
+	};
+	return visit;
 }
 
 const LINE_CHARS = 95;

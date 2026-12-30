@@ -470,9 +470,9 @@ async function cloudArtifactText(url: string, size: number): Promise<{ binary: b
 async function readArtifactTextResponse(response: Response): Promise<{ binary: boolean; bytes: Uint8Array; content: string; size: number; truncated: boolean }> {
 	const { bytes, size, truncated } = await readBoundedResponseBytes(response, MAX_TEXT_PREVIEW_BYTES);
 	const decoded = decodeArtifactText(bytes, truncated);
-	// A cut read stops before the end, so the whole size is the one the server names.
+	// A cut read stops before the end, so only the server knows the whole size; 0 when it does not say.
 	const headerSize = Number(response.headers.get("content-length")) || 0;
-	return { ...decoded, bytes, size: truncated ? Math.max(size, headerSize) : size, truncated };
+	return { ...decoded, bytes, size: !truncated ? size : headerSize > MAX_TEXT_PREVIEW_BYTES ? headerSize : 0, truncated };
 }
 
 export type ArtifactSource = { content: string; fingerprint: string };
@@ -877,7 +877,8 @@ export function sessionSourceFileRevisionQueryOptions({
 	hostId?: string;
 }): UseQueryOptions<WorkspaceFileRevision> {
  if(source.kind === "snapshot") return sessionWorkspaceFileRevisionQueryOptions({path,scope:"committed",sessionId,side,view:source.view,commitShas:source.commitShas,hostId});
-	if (source.kind === "workspace") return sessionWorkspaceFileRevisionQueryOptions({ path, scope, sessionId, side, workspaceVersion, commitSha, hostId });
+	// A live file's own version is not the workspace version this read is checked against, so only a commit sends one.
+	if (source.kind === "workspace") return sessionWorkspaceFileRevisionQueryOptions({ path, scope, sessionId, side, workspaceVersion: commitSha ? workspaceVersion : undefined, commitSha, hostId });
 	if (source.kind === "pull_request") {
 		return {
 			queryKey: hostId ? ["session-source-file-revision", hostId, sessionId, "pull_request", source.url, source.snapshot ?? "", commitSha ?? "", side, path] as const

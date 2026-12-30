@@ -42,6 +42,16 @@ function rowIndexOf(node: Node): number | undefined {
 	return Number(element?.closest("[aria-rowindex]")?.getAttribute("aria-rowindex")) || undefined;
 }
 
+/** Where in a row a selection's edge falls: its cell, and how far into the cell's text. */
+function cellEdgeOf(node: Node, offset: number): { column: number; offset: number } | undefined {
+	const cell = (node instanceof Element ? node : node.parentElement)?.closest("td, th");
+	if (!(cell instanceof HTMLTableCellElement)) return undefined;
+	const before = document.createRange();
+	before.setStart(cell, 0);
+	before.setEnd(node, offset);
+	return { column: cell.cellIndex, offset: before.toString().length };
+}
+
 /**
  * A CSV or TSV file's rendered view: the first row is the header, and clicking
  * a header sorts by that column (ascending, descending, then file order). A
@@ -81,7 +91,12 @@ export function TableFileView({ content, cut = false, path }: { content: string;
 		const head = tableRef.current?.tHead;
 		const start = rowIndexOf(range.startContainer) ?? (head && range.intersectsNode(head) ? 1 : first * BLOCK_ROWS + 2);
 		const end = rowIndexOf(range.endContainer) ?? (last + 1) * BLOCK_ROWS + 1;
-		return [header, ...sortedRows].slice(start - 1, end).map((row) => row.join("\t")).join("\n");
+		const selected = [header, ...sortedRows].slice(start - 1, end);
+		const to = rowIndexOf(range.endContainer) ? cellEdgeOf(range.endContainer, range.endOffset) : undefined;
+		if (to) selected.push(selected.pop()!.slice(0, to.column + 1).map((cell, column) => column === to.column ? cell.slice(0, to.offset) : cell));
+		const from = rowIndexOf(range.startContainer) ? cellEdgeOf(range.startContainer, range.startOffset) : undefined;
+		if (from) selected.unshift(selected.shift()!.slice(from.column).map((cell, column) => column === 0 ? cell.slice(from.offset) : cell));
+		return selected.map((row) => row.join("\t")).join("\n");
 	});
 
 	if (header.length === 0) return <PanelMessage>{t("files.emptyTable")}</PanelMessage>;

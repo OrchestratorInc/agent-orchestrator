@@ -3603,6 +3603,7 @@
 	"files.imageAlt": "Version « {{side}} » de {{file}}",
 	"files.diffTruncated": "Aperçu du diff tronqué.",
 	"files.showingFirstPart": "Affichage des premiers {{shown}} sur {{size}}.",
+	"files.showingFirstPartOnly": "Affichage des premiers {{shown}} uniquement.",
 	"files.copyCode": "Copier le code",
 	"files.retry": "Réessayer",
 	"files.reviewPollingStopped": "Vérification arrêtée après plusieurs échecs.",

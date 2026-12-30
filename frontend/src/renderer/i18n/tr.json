@@ -4117,6 +4117,7 @@
 	"files.imageAlt": "{{file}} öğesinin {{side}} sürümü",
 	"files.diffTruncated": "Fark önizlemesi kısaltıldı.",
 	"files.showingFirstPart": "{{size}} boyutundaki dosyanın ilk {{shown}} kadarı gösteriliyor.",
+	"files.showingFirstPartOnly": "Dosyanın yalnızca ilk {{shown}} kadarı gösteriliyor.",
 	"files.copyCode": "Kodu kopyalayın",
 	"files.retry": "Yeniden dene",
 	"files.reviewPollingStopped": "Tekrarlanan hatalardan sonra otomatik kontrol durduruldu.",

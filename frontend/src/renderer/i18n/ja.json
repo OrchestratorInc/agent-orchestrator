@@ -3520,6 +3520,7 @@
 	"files.imageAlt": "{{file}} の{{side}}バージョン",
 	"files.diffTruncated": "diff プレビューは切り詰められました。",
 	"files.showingFirstPart": "{{size}} のうち先頭の {{shown}} を表示しています。",
+	"files.showingFirstPartOnly": "先頭の {{shown}} のみを表示しています。",
 	"files.copyCode": "コードをコピー",
 	"files.retry": "再試行",
 	"files.reviewPollingStopped": "失敗が続いたため、自動確認を停止しました。",

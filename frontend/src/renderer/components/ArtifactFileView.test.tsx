@@ -338,7 +338,7 @@ describe("ArtifactFileView", () => {
 
 		await waitFor(() => expect(screen.getByTestId("artifact-truncated")).toHaveTextContent("true"));
 		expect(screen.getByTestId("artifact-binary")).toHaveTextContent("false");
-		expect(screen.getByTestId("artifact-size")).toHaveTextContent(String(MAX_TEXT_PREVIEW_BYTES + 1));
+		expect(screen.getByText(`Showing only the first ${MAX_TEXT_PREVIEW_BYTES} B.`)).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Edit file" })).not.toBeInTheDocument();
 	});
 

@@ -1115,13 +1115,15 @@ describe("FileContentPane", () => {
 		getMock.mockImplementation(async (path: string) => ({
 			data: path.endsWith("/revision")
 				? { sessionId: "sess-1", path: "big.txt", side: "after", revision: "r-1", size: 9_000_000, exists: true, binary: false, truncated: true, content: "first line\nunfinished li" }
-				: { sessionId: "sess-1", path: "big.txt", status: "unmodified", additions: 0, deletions: 0, size: 9_000_000, binary: false, deleted: false, content: "first", contentTruncated: true, editable: true, fileFingerprint: "f-1", diff: "", diffTruncated: false },
+				: { sessionId: "sess-1", path: "big.txt", status: "unmodified", additions: 0, deletions: 0, size: 9_000_000, binary: false, deleted: false, content: "first", contentTruncated: true, editable: true, fileFingerprint: "f-1", workspaceVersion: "file-only", diff: "", diffTruncated: false },
 		}));
 
 		renderWithQuery(<FileContentPane annotation={noopAnnotation()} initialEditing initialMode="file" path="big.txt" sessionId="sess-1" split={false} />);
 
 		expect(await screen.findByText("first line")).toBeInTheDocument();
 		expect(screen.getByRole("status")).toHaveTextContent("Showing the first 11 B of 9000000 B.");
+		// The daemon refuses a live read that sends the file's own version as the workspace's.
+		for (const [, options] of getMock.mock.calls.filter(([route]) => route.endsWith("/revision"))) expect(options.params.query.workspaceVersion).toBeUndefined();
 		expect(screen.queryByRole("button", { name: "Edit file" })).toBeNull();
 		expect(screen.queryByRole("textbox")).toBeNull();
 	});

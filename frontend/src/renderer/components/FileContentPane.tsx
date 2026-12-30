@@ -303,6 +303,7 @@ export function FileContentPane({
 	const moreText = useQuery({
 		...sessionSourceFileRevisionQueryOptions({ commitSha, path: path ?? "", scope, sessionId, hostId, side: "after", source, workspaceVersion: loaded?.workspaceVersion }),
 		enabled: readsMore && !selectionOrMenuActive,
+		refetchOnWindowFocus: true,
 	});
 	const readDetail = useMemo(() => {
 		if (!loaded || !cut) return loaded;
@@ -593,9 +594,7 @@ export function FileContentPane({
 		: !detail.content && (moreText.error || moreText.data?.exists === false) ? <PanelMessage action={retryMore}>{moreText.error?.message || t("files.error.loadFile")}</PanelMessage>
 		: null;
 	const cutNotice = cut && !missingText && effectiveMode !== "diff" && detail.contentTruncated && detail.content ? (
-		<p className="border-b border-border bg-warning/10 px-3 py-1.5 text-xs text-warning" role="status">
-			{t("files.showingFirstPart", { shown: formatBytes(new Blob([detail.content]).size), size: formatBytes(detail.size) })}
-		</p>
+		<FirstPartNotice content={detail.content} size={detail.size} />
 	) : null;
 	const fileView = missingText ?? (
 		<>
@@ -884,6 +883,16 @@ function artifactOriginOf(source: FilesSource): string | undefined {
 	}
 }
 
+function FirstPartNotice({ content, size }: { content: string; size: number }) {
+	const { t } = useTranslation();
+	const shown = formatBytes(new Blob([content]).size);
+	return (
+		<p className="border-b border-border bg-warning/10 px-3 py-1.5 text-xs text-warning" role="status">
+			{size > 0 ? t("files.showingFirstPart", { shown, size: formatBytes(size) }) : t("files.showingFirstPartOnly", { shown })}
+		</p>
+	);
+}
+
 function CompleteFileView({ active = true, annotationReady = true, annotationRange, annotation, commitSha, detail: fileDetail, draftKeys, editing, markdownEditing = false, mediaKind, onContentReady, onEditChange, onRevealLineConsumed, revealLine, scope, sessionId, hostId, source, version }: { active?: boolean; annotationReady?: boolean; annotationRange?: FileAnnotationRange; annotation: FileAnnotationModel; commitSha?: string; detail: WorkspaceFileDetail; draftKeys?: readonly string[]; editing: boolean; markdownEditing?: boolean; mediaKind?: FileMediaKind; onContentReady?: () => void; onEditChange: (content: string) => void; onRevealLineConsumed?: (requestKey: number) => void; revealLine?: { line: number; requestKey: number }; scope: WorkspaceDiffScope; sessionId: string; hostId?: string; source: FilesSource; version: number | string }) {
 	const { t } = useTranslation();
 	// An open editor owns its text: a newer version of the file read behind it must not replace what is typed.
@@ -899,7 +908,7 @@ function CompleteFileView({ active = true, annotationReady = true, annotationRan
 		};
 	}
 	const detail = { ...fileDetail, ...opened.current.text };
-	const needsRevision = !mediaKind && source.kind !== "artifact" && source.kind !== "snapshot" && source.kind !== "memory" && source.kind !== "local" && detail.deleted && !detail.imageMediaType;
+	const needsRevision = !mediaKind && source.kind !== "artifact" && (source.kind !== "snapshot" || detail.contentTruncated) && source.kind !== "memory" && source.kind !== "local" && detail.deleted && !detail.imageMediaType;
 	const revision = useQuery({
 		...sessionSourceFileRevisionQueryOptions({ commitSha, path: detail.path, scope, sessionId, hostId, side: "before", source, workspaceVersion: detail.workspaceVersion }),
 		enabled: needsRevision,
@@ -915,13 +924,17 @@ function CompleteFileView({ active = true, annotationReady = true, annotationRan
 	if (needsRevision && revision.error) return <PanelMessage action={retryRevision}>{revision.error.message}</PanelMessage>;
 	if (needsRevision && revision.data) {
 		if (!revision.data.exists) return <PanelMessage action={retryRevision}>{t("files.error.loadFile")}</PanelMessage>;
+		const cut = revision.data.truncated && !revision.data.binary;
+		const content = cut ? wholeLines(revision.data.content) : revision.data.content;
 		return (
+			<>
+			{cut && content ? <FirstPartNotice content={content} size={revision.data.size} /> : null}
 			<ReadOnlyFileView annotationRange={annotationRange} annotationReady={annotationReady && !revision.isFetching} source={source} commitSha={commitSha}
 				annotation={annotation}
 				detail={{
 					...detail,
 					binary: revision.data.binary,
-					content: revision.data.content,
+					content,
 					contentTruncated: revision.data.truncated,
 					deleted: false,
 					size: revision.data.size,
@@ -936,6 +949,7 @@ function CompleteFileView({ active = true, annotationReady = true, annotationRan
 				side="before"
 				scope={scope}
 			/>
+			</>
 		);
 	}
 	if (markdownEditing) return <MarkdownEditor filePath={detail.path} onChange={onEditChange} value={detail.content} />;
