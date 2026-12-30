@@ -46,6 +46,49 @@ func (s *Service) queueWithoutController(
 	if !behindAccountMove && !record.ProvisionState.IsProvisioning() && record.HibernatedAt == nil {
 		return domain.ConversationTurn{}, ErrNotProvisioning
 	}
+	var releaseAppend func()
+	if record.HibernatedAt != nil {
+		for {
+			s.wakeMu.Lock()
+			held := s.sendHolds[record.ID]
+			if held == nil {
+				s.hibernatedAppends[record.ID]++
+				s.wakeMu.Unlock()
+				sessionID := record.ID
+				releaseAppend = func() {
+					s.wakeMu.Lock()
+					if s.hibernatedAppends[sessionID] <= 1 {
+						delete(s.hibernatedAppends, sessionID)
+					} else {
+						s.hibernatedAppends[sessionID]--
+					}
+					s.wakeMu.Unlock()
+				}
+				break
+			}
+			s.wakeMu.Unlock()
+			select {
+			case <-held:
+			case <-ctx.Done():
+				return domain.ConversationTurn{}, ctx.Err()
+			}
+			fresh, readErr := s.requireChatSession(ctx, record.ID)
+			if readErr != nil || fresh.IsTerminated {
+				return domain.ConversationTurn{}, ErrNoController
+			}
+			if fresh.HibernatedAt == nil {
+				return domain.ConversationTurn{}, ErrNotProvisioning
+			}
+			record = fresh
+		}
+	}
+	finishAppend := func() {
+		if releaseAppend != nil {
+			releaseAppend()
+			releaseAppend = nil
+		}
+	}
+	defer finishAppend()
 	conversation, err := s.ensureConversation(ctx, record)
 	if err != nil {
 		return domain.ConversationTurn{}, err
@@ -121,6 +164,7 @@ func (s *Service) queueWithoutController(
 	if err != nil {
 		return domain.ConversationTurn{}, errors.Errorf("queue message for %s: %w", record.ID, err)
 	}
+	finishAppend()
 	if !created {
 		// Same client message id as an earlier delivery: already queued.
 		return domain.ConversationTurn{}, nil

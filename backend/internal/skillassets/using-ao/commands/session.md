@@ -5,23 +5,46 @@ agent, switch harnesses, clean up, claim PRs, and turn automatic fixing on or of
 
 ## In-app session links
 
-When referring a user or another agent to a session in Orchestrator Chat or the Orchestrator
-terminal, emit this canonical link:
+Never give the user a session's ID or number ("app-85", "session 85", "-85").
+Wherever they read about a session, in prose, tables or lists, write this link:
 
 ```text
 ao://sessions/{project-id}/{session-id}
 ```
 
-- Use stable IDs returned by `ao project ls` and `ao session ls`, or the current
-  session's `AO_PROJECT_ID` and `AO_SESSION_ID`. Never use display names as
-  identity; renaming a session must not change its link.
+- Write it bare, as plain text. The app then shows the session's icon and its
+  current title. Link text of your own replaces that title, backticks keep the
+  address as code, and an attached `'s` breaks the link.
+- IDs stay in commands, tool calls, messages to agents and code the user asked for.
+- Take both IDs from one of these. Never use display names as identity; renaming
+  a session must not change its link.
+
+| Session | Where its IDs are |
+|---|---|
+| This one | `AO_PROJECT_ID` and `AO_SESSION_ID` |
+| The one that started it | `parentSessionId` in `ao session get "$AO_SESSION_ID" --json` |
+| One you started, or any other here | `projectId` and `id` in `ao session ls --all --include-terminated --json` |
+| One without a project (`projectId` or `AO_PROJECT_ID` is empty) | `__standalone__` as the project ID |
+| One in Cloud, when you are not there | `projectId` and `id` in `ao session ls --host cloud --all --include-terminated --json` |
+
+- For that last row, add the session's title as the link text,
+  `[Fix login](ao://sessions/{project-id}/{session-id})`: this chat can't look up
+  its title.
+- A link opens on the machine this chat runs on. For a session on another
+  computer, write its title and that computer's name without a link.
+- In the user's message, a link that ends in `?host=<machine>` names a session
+  that is not on this machine. Pass that value as `--host` (`cloud` for
+  Orchestrator Cloud); a session here with the same ID is a different one.
+  Do not write such links yourself.
+- If you can't find the IDs, or the user can't open the session (a hidden routine
+  worker), write its title without a link. Never guess an ID.
 - Treat the project ID and session ID as separate URL path segments. Encode
   either ID with URL percent encoding if it contains characters that are not
   safe in one segment.
 - Link the original local file only if a worker attached it to a report or
   `ao artifact ls <session> --json` shows `"registered": true` for that file.
-  Keep it in the owning session. For a cloud-only file, name its cloud
-  session and file. To link a qualifying local file, append
+  Keep it in the owning session. For a cloud-only file, link its cloud
+  session and name the file. To link a qualifying local file, append
   `/artifacts/{path}`, where `{path}` is relative to that directory and each
   segment is percent-encoded: `ao://sessions/{project-id}/{session-id}/artifacts/{path}`.
   Opening it navigates to the session and opens the artifact.
@@ -240,8 +263,9 @@ ao session answer <id> --decline [--request <request-id>]
 
 With only a session id, it prints what the session waits on and the answers it
 takes. A question that asks several things takes one answer for each, in the
-order shown. An approval needs `--request`. Only the user gives one, so from
-inside a session it is refused with exit 3. In a Cloud session, Orchestrator
+order shown. An approval needs `--request`. Only the user gives one, and only
+the user answers whether to review a pull request, so from inside a session
+both are refused with exit 3. In a Cloud session, Orchestrator
 Cloud decides which approvals an agent may give.
 
 ```bash

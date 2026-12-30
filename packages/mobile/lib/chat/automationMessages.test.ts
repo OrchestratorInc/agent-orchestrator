@@ -21,11 +21,12 @@ import {
 	pullRequestFeedbackSummary,
 	readAutomation,
 	sessionLink,
+	steeredAutomationOf,
 	splitArtifacts,
 	splitHeadline,
 	workerUpdatesOf,
 } from "./automationMessages";
-import type { ConversationItem, ConversationMessage } from "./types";
+import type { ActivityDetail, ConversationItem, ConversationMessage } from "./types";
 
 const PR = 'PR #6974 "feat: link this computer" (ao/remote/this-computer → main)';
 const URL = "https://github.com/o/r/pull/6974";
@@ -166,6 +167,16 @@ describe("reading AO's automation messages", () => {
 		expect(automationOf(message(`[from w-1] ${ciFailing}`))).toBeNull();
 		expect(automationOf(message(ciFailing, { origin: "human" }))).toBeNull();
 		expect(automationOf(message(ciFailing))).toMatchObject({ kind: "ciFailing" });
+	});
+
+	it("reads AO's nudge steered into a busy turn, never a person's steer with its words", () => {
+		const steer = (detail: ActivityDetail): ConversationItem => ({
+			kind: "activity", id: "s1", sequence: 2, revision: 1, activityKind: "system", status: "completed", summary: "Steered", createdAt: "2026-10-20T12:33:00Z",
+			detail: { event: "steer", text: ciFailing, ...detail },
+		});
+		expect(steeredAutomationOf(steer({ origin: "automation" }))).toMatchObject({ kind: "ciFailing", pr: { number: 6974 } });
+		expect(steeredAutomationOf(steer({ origin: "human" }))).toBeNull();
+		expect(steeredAutomationOf(steer({ origin: "automation", senderSessionId: "w-1" }))).toBeNull();
 	});
 
 	it("reads the pull request event AO Cloud sends with its message, not the text", () => {

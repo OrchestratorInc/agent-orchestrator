@@ -1623,10 +1623,12 @@ func (c *ConversationsController) askQuestions(w http.ResponseWriter, r *http.Re
 			options = append(options, askuser.Option{Label: option.Label, Description: option.Description})
 		}
 		questions = append(questions, askuser.Question{
-			Question: question.Question, Header: question.Header, Options: options, MultiSelect: question.MultiSelect,
+			Question: question.Question, Header: question.Header, Context: question.Context, Options: options, MultiSelect: question.MultiSelect,
+			ReviewPR: question.ReviewPR, ReviewAsked: question.ReviewAsked,
 		})
 	}
-	if _, err := askuser.Validate(questions); err != nil {
+	questions, err := askuser.Validate(questions)
+	if err != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_QUESTIONS_INVALID", err.Error(), nil)
 		return
 	}
@@ -1776,6 +1778,12 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	switch {
 	case errors.Is(err, chatsvc.ErrFileReferenceInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_FILE_REFERENCE_INVALID", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrReviewQuestionInvalid):
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_QUESTIONS_INVALID", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrReviewQuestionUserOnly):
+		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "CHAT_REVIEW_USER_ONLY", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrReviewQuestionChanged):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_QUESTION_CHANGED", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrOrchestratorPermissionsFixed):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_ORCHESTRATOR_PERMISSIONS_FIXED", err.Error(), nil)
 	case errors.Is(err, ports.ErrSessionNotFound):

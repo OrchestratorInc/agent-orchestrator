@@ -729,6 +729,8 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 				assetBaseUrl={remoteBase}
 				assetSessionId={preparedId ?? ""}
 				remoteHostId={hostId}
+				startsInCloud={task.isCloudProject}
+				startsInProjectId={projectId}
 				// The pending launch below tracks its own unanswered send.
 				parkUnsentSends={false}
 				// The session is titled after its brief, so the tab already reads that way.

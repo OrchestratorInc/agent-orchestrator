@@ -13,6 +13,17 @@ import { Pressable } from "./ui/pressable";
 
 type Screenshot = { url: string; label: string };
 
+/** A session's computer-use steps, newest first, each with its label and last screenshot's URL. */
+export function computerUseSteps(entries: ComputerUseTimelineEntry[], sessionId: string) {
+	return entries
+		.map((entry) => {
+			const step = computerUseStep(entry.tool, entry.arguments, !entry.ok, entry.error);
+			const name = entry.screenshots?.at(-1);
+			return { ...entry, ...step, screenshot: name ? computerUseScreenshotUrl(sessionId, name) : undefined };
+		})
+		.reverse();
+}
+
 /**
  * The inspector's Computer Use tab: the latest screenshot an agent's
  * computer-use call saved and every step taken, newest first. A screenshot opens at full size.
@@ -21,13 +32,7 @@ export function ComputerUsePanel({ entries, sessionId }: { entries: ComputerUseT
 	const { t } = useTranslation();
 	const now = useMinuteClock();
 	const [opened, setOpened] = useState<Screenshot | null>(null);
-	const steps = entries
-		.map((entry) => {
-			const step = computerUseStep(entry.tool, entry.arguments, !entry.ok, entry.error);
-			const name = entry.screenshots?.at(-1);
-			return { ...entry, ...step, screenshot: name ? computerUseScreenshotUrl(sessionId, name) : undefined };
-		})
-		.reverse();
+	const steps = computerUseSteps(entries, sessionId);
 	const latest = steps.find((step) => step.screenshot);
 
 	return (

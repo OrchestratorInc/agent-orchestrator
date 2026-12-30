@@ -11,7 +11,6 @@ import { clientForHost } from "../lib/host-clients";
 import { LOCAL_HOST, refKey } from "../lib/hosts";
 import { markApiError } from "../lib/reported-errors";
 import type { ProjectSettingsSaveState } from "./ProjectSettingsForm";
-import { SettingsSaveFooter } from "./settings/SettingsSaveFooter";
 import { Button } from "./ui/button";
 
 type Project = components["schemas"]["Project"];
@@ -126,13 +125,15 @@ export function ProjectInstructionsSettings({ projectId, hostId, onSaveState, as
 	/>;
 }
 
-export function InstructionsField({ label, htmlFor, hint, children }: { label: string; htmlFor: string; hint?: ReactNode; children: ReactNode }) {
+export function InstructionsField({ label, htmlFor, hint, asField, children }: { label: string; htmlFor: string; hint?: ReactNode; asField?: boolean; children: ReactNode }) {
 	return <section className="flex flex-col gap-(--size-settings-section-inner-gap)">
 		<div className="flex flex-col gap-1 px-(--settings-row-inset)">
 			<label className="text-sm font-medium leading-5 text-foreground" htmlFor={htmlFor}>{label}</label>
 			{hint ? <div className="text-pretty text-control leading-4 text-settings-muted">{hint}</div> : null}
 		</div>
-		<div className="settings-grouped-rows"><div className="settings-content-row">{children}</div></div>
+		{asField
+			? <div className="settings-grouped-rows focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/55">{children}</div>
+			: <div className="settings-grouped-rows"><div className="settings-content-row">{children}</div></div>}
 	</section>;
 }
 
@@ -151,6 +152,8 @@ export function InstructionsEditor({ initial, persist, refreshError, onRetryRefr
 	const [saved, setSaved] = useState<InstructionsDraft>(initial);
 	const [savedAt, setSavedAt] = useState(false);
 	const upstream = useRef<InstructionsDraft>(initial);
+	const saveQueued = useRef(false);
+	const saving = useRef(false);
 
 	const dirty = !draftsEqual(normalizeDraft(draft), normalizeDraft(saved));
 	const errors = { agentRules: validate?.(draft.agentRules), orchestratorRules: validate?.(draft.orchestratorRules) };
@@ -198,12 +201,27 @@ export function InstructionsEditor({ initial, persist, refreshError, onRetryRefr
 	};
 
 	const submit = () => {
-		if (mutation.isPending || readOnlyMessage || invalid || !dirty) return;
-		mutation.mutate({ values: draft, baseline: saved });
+		if (readOnlyMessage || invalid) return;
+		if (saving.current) {
+			saveQueued.current = true;
+			return;
+		}
+		if (!dirty) return;
+		saving.current = true;
+		mutation.mutate({ values: draft, baseline: saved }, { onSettled: () => { saving.current = false; } });
 	};
-	const locked = mutation.isPending || Boolean(readOnlyMessage);
+	useEffect(() => {
+		if (saving.current || !saveQueued.current) return;
+		saveQueued.current = false;
+		submit();
+	});
+	useEffect(() => {
+		if (!savedAt) return;
+		const timeout = window.setTimeout(() => setSavedAt(false), 1800);
+		return () => window.clearTimeout(timeout);
+	}, [savedAt]);
 
-	return <form id="project-settings-form" className="flex min-h-full shrink-0 flex-col gap-(--size-settings-section-gap)" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+	return <form id="project-settings-form" className="flex shrink-0 flex-col gap-(--size-settings-section-gap)" onSubmit={(event) => { event.preventDefault(); submit(); }}>
 		{readOnlyMessage ? <p role="note" className="text-xs text-settings-label">{readOnlyMessage}</p> : null}
 		{refreshError ? (
 			<div className="flex items-center justify-between gap-3 rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-xs text-error" role="alert">
@@ -215,24 +233,21 @@ export function InstructionsEditor({ initial, persist, refreshError, onRetryRefr
 			["agentRules", "projectAgentRules", "worker"],
 			["orchestratorRules", "projectOrchestratorRules", "orchestrator"],
 		] as const).map(([field, id, role]) => <InstructionsField key={field}
+			asField
 			htmlFor={id}
 			label={t(`settings.project.${role}Instructions`)}
 			hint={<><p>{t(`settings.project.${role}InstructionsHint`)}</p>{errors[field] ? <p role="alert" className="text-error">{errors[field]}</p> : null}</>}
 		>
 			<textarea
 				id={id}
-				className="settings-field-control min-h-40 w-full px-4 py-3 text-sm"
-				disabled={locked}
+				className="block max-h-80 min-h-36 w-full resize-none bg-transparent px-(--settings-row-inset) py-3 text-sm text-foreground outline-none field-sizing-content placeholder:text-muted-foreground disabled:opacity-50"
+				disabled={Boolean(readOnlyMessage)}
 				placeholder={t(`settings.project.${role}InstructionsPlaceholder`)}
 				value={draft[field]}
 				onChange={(event) => update(field, event.target.value)}
+				onBlur={(event) => { if (document.activeElement !== event.target) submit(); }}
 			/>
 		</InstructionsField>)}
-		<div className="flex-1" />
-		<SettingsSaveFooter
-			dirty={dirty}
-			disabled={locked || invalid}
-			error={mutation.isError ? mutation.error instanceof Error ? mutation.error.message : t("settings.project.saveFailed") : undefined}
-		/>
+		{mutation.isError && !onSaveState ? <p role="alert" className="px-(--settings-row-inset) text-xs text-error">{mutation.error instanceof Error ? mutation.error.message : t("settings.project.saveFailed")}</p> : null}
 	</form>;
 }

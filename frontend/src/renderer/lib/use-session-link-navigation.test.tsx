@@ -104,6 +104,21 @@ describe("useSessionLinkNavigation", () => {
 		expect(useUiStore.getState().globalToasts).toEqual([]);
 	});
 
+	it("restores an archived session a link names on this computer, unless another link was opened meanwhile", async () => {
+		queryClient.setQueryData(["machine-id"], "this-mac");
+		queryClient.setQueryData(["workspaces"], [{ id: "project", sessions: [{ id: "terminated", isTerminated: true }] }]);
+		const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+		await act(async () => {
+			result.current("ao://sessions/project/terminated?host=this-mac");
+			result.current("ao://sessions/other-project/other-session");
+		});
+		expect(mocks.navigate.mock.calls).toEqual([["other-project", "other-session"]]);
+		expect(mocks.restore).not.toHaveBeenCalled();
+		await act(async () => { result.current("ao://sessions/project/terminated?host=this-mac"); });
+		expect(mocks.navigate).toHaveBeenLastCalledWith("project", "terminated");
+		expect(mocks.restore).toHaveBeenCalledWith("terminated", undefined);
+	});
+
 	it("shows why a terminated session could not restore", async () => {
 		mocks.restore.mockResolvedValue({ status: "not_resumable", message: "No saved session is available." });
 		const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
