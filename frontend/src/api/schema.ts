@@ -278,6 +278,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent}/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open the fixed command that connects this computer for one agent */
+        post: operations["connectAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent}/endpoint": {
         parameters: {
             query?: never;
@@ -1107,7 +1124,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Codex's installed plugins and its plugin marketplaces */
+        /** List Codex's installed plugins and the plugin marketplaces on this computer */
         get: operations["getCodexPlugins"];
         put?: never;
         post?: never;
@@ -1560,6 +1577,57 @@ export interface paths {
         get: operations["getBrowserStatus"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cloud-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check that the owner let a Cloud session use this computer, and ask them if not */
+        post: operations["checkCloudAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cloud-access-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the Cloud sessions waiting for the owner's answer */
+        get: operations["listCloudAccessRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cloud-access-requests/{cloudSessionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let a Cloud session use this computer, or not */
+        post: operations["answerCloudAccessRequest"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2217,23 +2285,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/devices/availability": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Turn devices on or off for every client; the desktop app sends its Developer mode, and devices start off on every daemon boot */
-        put: operations["setDeviceAvailability"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/devices/setup": {
         parameters: {
             query?: never;
@@ -2833,6 +2884,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mobile/view-only": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give the account's devices view only or full access to this machine */
+        post: operations["setMobileViewOnly"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/notifications": {
         parameters: {
             query?: never;
@@ -3026,6 +3094,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/follow-ups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a project's open orchestrator follow-ups and those that fired into its chat in the last 30 days, without the orchestrator's own (V2) */
+        get: operations["listProjectFollowUps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/follow-ups/{followUpId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel one of a project's open orchestrator follow-ups for the user (V2) */
+        post: operations["cancelProjectFollowUp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/identity": {
         parameters: {
             query?: never;
@@ -3072,6 +3174,23 @@ export interface paths {
         put?: never;
         /** Move a project's live sessions to another computer, the orchestrator first, and hand issue intake over; loopback only */
         post: operations["startProjectMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/needs-you": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List what waits for the user in an orchestrator's project, without what they already answered in its chat */
+        get: operations["listProjectNeedsYou"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3149,6 +3268,23 @@ export interface paths {
         patch: operations["updateProjectRepo"];
         trace?: never;
     };
+    "/api/v1/projects/{id}/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Review every pull request of the project with one reviewer, or turn the question about them on or off */
+        patch: operations["setProjectReviews"];
+        trace?: never;
+    };
     "/api/v1/projects/{id}/routines": {
         parameters: {
             query?: never;
@@ -3177,6 +3313,58 @@ export interface paths {
         put?: never;
         /** Pause or resume one of a project's orchestrator routines (V2) */
         post: operations["setProjectRoutinePaused"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/session-folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create a session folder, or file sessions in the one that has the name */
+        post: operations["createSessionFolder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/session-folders/{folderId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a session folder; its sessions stay */
+        delete: operations["deleteSessionFolder"];
+        options?: never;
+        head?: never;
+        /** Rename a session folder */
+        patch: operations["renameSessionFolder"];
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/session-folders/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move sessions into a folder, or out of any folder */
+        post: operations["assignSessionFolder"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3909,6 +4097,23 @@ export interface paths {
         };
         /** Search past sessions by title, message text, tool output, and touched file paths */
         get: operations["searchSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/session-folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the folders that group sessions in a project's list */
+        get: operations["listSessionFolders"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4915,6 +5120,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/conversation/objective-suggestion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask the user, in an orchestrator's chat, whether to make a suggested objective its own */
+        post: operations["suggestOrchestratorObjective"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/conversation/output": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the whole output of one activity a page cut to its head and tail */
+        get: operations["getSessionConversationOutput"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/conversation/prompt-suggestion": {
         parameters: {
             query?: never;
@@ -5429,6 +5668,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/conversation/usage-limit/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run the request the chat's usage limit stopped again, ahead of its queue */
+        post: operations["resumeSessionUsageLimit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/device": {
         parameters: {
             query?: never;
@@ -5896,6 +6152,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/move/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a move to AO Cloud: the session, its branch and its files stay here as they were, and its agent stays stopped. Refused with MOVE_TOO_LATE once the session is marked as moved */
+        post: operations["cancelSessionMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/move/complete": {
         parameters: {
             query?: never;
@@ -6132,6 +6405,41 @@ export interface paths {
         /** Claim an existing pull request for a session */
         post: operations["claimSessionPR"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/pr/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List pull request event subscriptions for a session */
+        get: operations["listSessionPRSubscriptions"];
+        put?: never;
+        /** Subscribe a session to background pull request watcher events */
+        post: operations["createSessionPRSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/pr/subscriptions/{subscriptionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Cancel an active pull request event subscription */
+        delete: operations["cancelSessionPRSubscription"];
         options?: never;
         head?: never;
         patch?: never;
@@ -6550,6 +6858,23 @@ export interface paths {
         put?: never;
         /** Undo a partially-completed spawn (delete seed row, or kill if spawn output exists) */
         post: operations["rollbackSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/saved-terminal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the terminal chat an orchestrator had before Orchestrator V2 moved it to Chat */
+        get: operations["getSavedTerminal"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7016,6 +7341,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/move/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a move from AO Cloud and remove what it made here. Refused with MOVE_TOO_LATE once its agent starts here */
+        post: operations["cancelSessionMoveHere"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/move/clone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Clone the repositories of a session that moves here, or wait for the clone that runs */
+        post: operations["cloneForSessionMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/move/import": {
         parameters: {
             query?: never;
@@ -7027,6 +7386,23 @@ export interface paths {
         put?: never;
         /** Start a session moved from AO Cloud */
         post: operations["importSessionMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/move/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Report how far a move is with each repository on this computer */
+        get: operations["getSessionMoveProgress"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7152,7 +7528,7 @@ export interface paths {
         patch: operations["updateArchiveOnMerge"];
         trace?: never;
     };
-    "/api/v1/settings/canvas": {
+    "/api/v1/settings/background-ci": {
         parameters: {
             query?: never;
             header?: never;
@@ -7165,8 +7541,25 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Turn the design canvas (Developer mode) on or off for new chat sessions */
-        patch: operations["updateCanvas"];
+        /** Turn Background CI on or off for this machine */
+        patch: operations["updateBackgroundCI"];
+        trace?: never;
+    };
+    "/api/v1/settings/browser-scripts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Turn agents' browser scripts on or off */
+        patch: operations["updateBrowserScripts"];
         trace?: never;
     };
     "/api/v1/settings/chat-hibernation": {
@@ -7623,6 +8016,40 @@ export interface paths {
         get: operations["exportSideChatLaunch"];
         put?: never;
         post: operations["recoverSideChatLaunch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List what simulators, emulators, session packages and saved app builds take on this computer's disk */
+        get: operations["getStorage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/storage/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete one simulator, emulator, saved app build, or session's installed packages and app builds */
+        post: operations["deleteStorageItem"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8141,6 +8568,7 @@ export interface components {
             source?: string;
             /** @enum {string} */
             sourceKind?: "environment" | "file" | "command" | "keychain";
+            usage?: string;
         };
         AgentAccountLimitWindow: {
             durationMinutes?: number;
@@ -8180,9 +8608,9 @@ export interface components {
             plan?: string;
             problem?: string;
             /** @enum {string} */
-            problemKind?: "slow" | "rate_limited" | "unavailable" | "cli_missing" | "other_login" | "other_org";
+            problemKind?: "slow" | "rate_limited" | "unavailable" | "cli_missing" | "other_login" | "other_org" | "sign_in_expired" | "no_access" | "cli_outdated" | "renewal_pending";
             /** @enum {string} */
-            provider: "claude" | "codex" | "agy";
+            provider: "claude" | "codex" | "agy" | "opencode" | "grok";
             refreshing?: boolean;
             sameLoginAs?: string;
             signedIn: boolean;
@@ -8238,6 +8666,7 @@ export interface components {
             action: string;
             agentId: string;
             available: boolean;
+            connectCommand?: string;
             customEndpoint?: components["schemas"]["AgentEndpointStatus"];
             displayCommand?: string;
             documentationUrl: string;
@@ -8371,7 +8800,7 @@ export interface components {
             method: string;
             nativeOptions?: string[];
             /** @enum {string} */
-            nativePrompt?: "waiting" | "menu" | "terminal_required";
+            nativePrompt?: "waiting" | "menu" | "terminal_required" | "connecting";
             panelOpensLink?: boolean;
             selectedOption?: string;
             /** @enum {string} */
@@ -8502,11 +8931,23 @@ export interface components {
             /** @description Sessions that run this harness or own a reviewer that does. */
             sessionIds?: string[];
         };
+        AnswerCloudAccessRequest: {
+            allow: boolean;
+            outsideFeedback: string;
+        };
         AppMemoryResponse: {
             /** @description False when there was no earlier sample to measure against: cpuPercent is unknown, not zero. */
             cpuMeasured: boolean;
             /** Format: double */
             cpuPercent: number;
+            /** @description True where the platform can measure per-process GPU utilization, so a zero share is measured idle; false where it cannot. */
+            gpuMeasured: boolean;
+            gpuMemoryBytes: number;
+            /**
+             * Format: double
+             * @description Summed measured per-process GPU shares across everything AO runs.
+             */
+            gpuPercent: number;
             own?: components["schemas"]["SessionMemoryResponse"];
             processCount: number;
             reviewers?: components["schemas"]["ControllersReviewerMemoryResponse"][];
@@ -8523,6 +8964,11 @@ export interface components {
         ApproveConnectorProposalResponse: {
             connector: components["schemas"]["ConnectorResponse"];
             proposal: components["schemas"]["ConnectorProposalResponse"];
+        };
+        ArtifactFileRef: {
+            deleteToken: string;
+            id: string;
+            path: string;
         };
         ArtifactFileResponse: {
             /** @description Hex SHA-256 of the file's content. */
@@ -8671,10 +9117,16 @@ export interface components {
             version: number;
         };
         AskConversationQuestion: {
+            /** @description A sentence or two of background, shown quieter under the question. */
+            context?: string;
             header?: string;
             multiSelect?: boolean;
             options?: components["schemas"]["AskConversationQuestionOption"][];
             question: string;
+            /** @description With reviewPr: the user already asked for the review, so the card is always shown. */
+            reviewAsked?: boolean;
+            /** @description Makes this the question whether to review that pull request. The card offers the agents and models, and is shown only to users who usually review their pull requests. */
+            reviewPr?: string;
         };
         AskConversationQuestionAnswer: {
             answers: string[];
@@ -8691,7 +9143,13 @@ export interface components {
             answers?: components["schemas"]["AskConversationQuestionAnswer"][];
             requestId?: string;
             /** @enum {string} */
-            status: "answered" | "skipped" | "pending";
+            status: "answered" | "skipped" | "pending" | "not_asked";
+        };
+        AssignSessionFolderRequest: {
+            /** @description Folder to move them into. Omit to take them out of any folder. */
+            folderId?: string;
+            /** @description Worker sessions of the project. All of them move, or none. */
+            sessionIds: string[];
         };
         AttachmentInput: {
             data?: string;
@@ -8952,6 +9410,9 @@ export interface components {
             /** @enum {string} */
             transport: "electron-webcontents-debugger" | "chrome-extension";
         };
+        CancelPRSubscriptionResponse: {
+            subscription: components["schemas"]["PRSubscription"];
+        };
         CancelReviewResponse: {
             reviewerHandleId: string;
             reviews: components["schemas"]["PRReviewState"][];
@@ -9109,6 +9570,10 @@ export interface components {
             /** @description Asked agents whose Chat readiness check failed, with the reason. An agent with no Chat driver is left out of both lists. */
             unavailable?: components["schemas"]["UnavailableChatAgent"][];
         };
+        CheckCloudAccessRequest: {
+            origin: components["schemas"]["CloudSpawnOrigin"];
+            request: string;
+        };
         CheckProviderKeyRequest: {
             secret?: string;
         };
@@ -9190,6 +9655,19 @@ export interface components {
             /** @description Also power the simulator or emulator off. */
             shutdown?: boolean;
         };
+        CloudAccessRequest: {
+            /** Format: date-time */
+            askedAt: string;
+            name: string;
+            orgId: string;
+            outsideFeedback: string;
+            projectName: string;
+            request: string;
+            sessionId: string;
+        };
+        CloudAccessRequestsResponse: {
+            requests: components["schemas"]["CloudAccessRequest"][];
+        };
         CloudAdviceResponse: {
             /** @description The desktop app reported this computer's state recently. */
             available: boolean;
@@ -9213,6 +9691,8 @@ export interface components {
         };
         CloudSpawnOrigin: {
             name: string;
+            orgId?: string;
+            outsideFeedback?: string;
             projectName: string;
             sessionId: string;
         };
@@ -9928,7 +10408,6 @@ export interface components {
             name: string;
             path?: string;
             pluginCount: number;
-            remote: boolean;
         };
         ControllersCodexMarketplaceRequest: {
             name?: string;
@@ -9950,10 +10429,11 @@ export interface components {
             /** @enum {string} */
             installPolicy: "AVAILABLE" | "NOT_AVAILABLE" | "INSTALLED_BY_DEFAULT";
             installed: boolean;
-            keywords: string[];
             localVersion?: string;
             marketplace: string;
+            marketplacePath?: string;
             name: string;
+            remoteId?: string;
             shortDescription?: string;
             version?: string;
             websiteUrl?: string;
@@ -9974,10 +10454,12 @@ export interface components {
         };
         ControllersCodexPluginRequest: {
             id: string;
+            marketplacePath?: string;
+            remoteId?: string;
         };
         ControllersCodexPluginSearchResponse: {
+            nextCursor?: string;
             plugins: components["schemas"]["ControllersCodexPluginDTO"][];
-            total: number;
         };
         ControllersCodexPluginsOverviewResponse: {
             installed: components["schemas"]["ControllersCodexPluginDTO"][];
@@ -10047,6 +10529,8 @@ export interface components {
         };
         ControllersKillSessionRequest: {
             callerSessionId?: string;
+            /** @description Deletes only these artifact files, with their saved versions, once the session is archived, and keeps its other files. Each is a file of the session's artifactFiles, by its path, id and deleteToken, and a bundle goes only with every file in it named. If any named file is no longer at its path with that id and token, or a bundle holds a file not named, nothing is deleted and artifactsDeleted is false. Sent instead of deleteArtifacts when the session has artifactDeleteKeepsOtherFiles. */
+            deleteArtifactFiles?: components["schemas"]["ArtifactFileRef"][];
             deleteArtifacts?: boolean;
         };
         ControllersListKeptArtifactsResponse: {
@@ -10095,6 +10579,8 @@ export interface components {
             refusal?: components["schemas"]["ControllersMoveRefusal"];
         };
         ControllersMoveTargetsResponse: {
+            /** @description cancelSessionMoveHere can cancel a move to this computer. */
+            cancellable?: boolean;
             /** @description Every repoKey was taken into account. */
             repositories?: boolean;
             targets: components["schemas"]["ControllersMoveTargetView"][];
@@ -10368,6 +10854,8 @@ export interface components {
         };
         ControllersSessionView: {
             activity: components["schemas"]["DomainActivity"];
+            /** @description Set when the kill route takes deleteArtifactFiles, so archiving deletes only the artifacts counted and keeps the other files in the session's artifact directory. Absent from a daemon that can only delete the whole directory. */
+            artifactDeleteKeepsOtherFiles?: boolean;
             artifactFiles?: components["schemas"]["SessionArtifact"][];
             autoInjectCI: boolean;
             autoInjectReview: boolean;
@@ -10439,6 +10927,7 @@ export interface components {
             /** @enum {string} */
             scmStatus?: "pr_open" | "draft" | "ci_failed" | "review_pending" | "changes_requested" | "commented" | "approved" | "mergeable" | "merged";
             staleBinary?: components["schemas"]["SessionStaleBinary"];
+            startedByUser?: boolean;
             /** @enum {string} */
             status: "working" | "pr_open" | "draft" | "ci_failed" | "review_pending" | "changes_requested" | "commented" | "approved" | "mergeable" | "merged" | "needs_input" | "exited" | "idle" | "terminated" | "no_signal";
             /** @enum {string} */
@@ -10480,6 +10969,9 @@ export interface components {
             enabled: boolean;
         };
         ControllersSetSessionAutoReviewRequest: {
+            enabled: boolean;
+        };
+        ControllersSetViewOnlyRequest: {
             enabled: boolean;
         };
         ControllersSignInAgentAccountAgainRequest: {
@@ -10539,6 +11031,11 @@ export interface components {
             upgraded: string[];
         };
         ControllersUsageCloudHour: {
+            /**
+             * Format: int64
+             * @description The part of cacheCreationInputTokens written with a one-hour lifetime.
+             */
+            cacheCreation1hInputTokens?: number;
             /** Format: int64 */
             cacheCreationInputTokens: number;
             /** Format: int64 */
@@ -10555,8 +11052,15 @@ export interface components {
             /** Format: int64 */
             outputTokens: number;
             projectId?: string;
+            /**
+             * Format: int64
+             * @description A size every request's whole input was larger than, for long-context prices.
+             */
+            requestInputAboveTokens?: number;
             /** Format: int64 */
             requests: number;
+            /** @description The speed tier the requests ran at, such as fast or priority; empty is standard. */
+            serviceTier?: string;
             sessionId: string;
             sessionTitle?: string;
             /** @description The model API: anthropic, openai, chatgpt, openrouter or opencode. */
@@ -10606,6 +11110,7 @@ export interface components {
             turnId?: string;
         };
         ConversationBotMentionRequest: {
+            host?: string;
             name?: string;
             projectId: string;
         };
@@ -10764,6 +11269,7 @@ export interface components {
             /** @enum {string} */
             role: "user" | "assistant";
             senderDisplayName?: string;
+            senderHost?: components["schemas"]["MessageSenderHost"];
             senderProjectId?: string;
             senderSessionId?: string;
             /** Format: int64 */
@@ -10791,6 +11297,14 @@ export interface components {
         ConversationModelsResponse: {
             models: components["schemas"]["ConversationModelResponse"][];
             selected: components["schemas"]["ConversationTurnSettingsPayload"];
+        };
+        ConversationOutputResponse: {
+            /** @description The activity at that sequence. A client checks it is the row it asked about. */
+            id: string;
+            /** @description The whole output. Absent when the activity has no text output. */
+            output?: string;
+            /** Format: int64 */
+            revision: number;
         };
         ConversationPlanResponse: {
             explanation?: string;
@@ -10880,6 +11394,7 @@ export interface components {
             nativeForkAvailableAfterSequence: number;
             /** Format: int64 */
             oldestSequence?: number;
+            openQuestions?: components["schemas"]["ConversationActivityResponse"][];
             rateLimits?: components["schemas"]["ConversationRateLimitsPayload"];
             sessionId: string;
             settings: components["schemas"]["ConversationTurnSettingsPayload"];
@@ -10887,6 +11402,7 @@ export interface components {
             settledThrough?: number;
             supportsExcerpts?: boolean;
             supportsFileReferences?: boolean;
+            supportsSteerExcerpts?: boolean;
             threadState?: components["schemas"]["ConversationThreadStatePayload"];
             title?: string;
             turns: components["schemas"]["ConversationTurnResponse"][];
@@ -10928,6 +11444,7 @@ export interface components {
             state: "queued" | "running" | "completed" | "recovered" | "interrupted" | "failed" | "cancelled";
             switchTo?: string;
             usageLimit?: components["schemas"]["ConversationUsageLimitResponse"];
+            userPrompted?: boolean;
         };
         ConversationTurnSettingsPayload: {
             /** @enum {string} */
@@ -11022,10 +11539,15 @@ export interface components {
             /** @description The notification, question or digest item a user follow-up is about. */
             relatedRef?: string;
             /**
+             * @description Whose idea it is: user when the user asked for this reminder or watch, orchestrator for the orchestrator's own check, which the user is not shown. Shown when omitted.
+             * @enum {string}
+             */
+            requestedBy?: "user" | "orchestrator";
+            /**
              * @description Report state to watch for (silent fires when the worker stops mid-task without reporting); on a timer with workerId, the state that closes it early; with user, the user event to watch for; with pr, the PR event to watch for.
              * @enum {string}
              */
-            state?: "checkpoint" | "blocked" | "needs_input" | "stuck" | "done" | "any" | "silent" | "user_replied" | "question_answered" | "user_returned" | "addressed" | "review_requested" | "new_commits" | "ci_finished" | "closed";
+            state?: "checkpoint" | "blocked" | "needs_input" | "stuck" | "done" | "any" | "silent" | "user_replied" | "question_answered" | "user_returned" | "addressed" | "review_requested" | "new_commits" | "ci_finished" | "closed" | "needs_user";
             /**
              * Format: int64
              * @description Watch only: wake the orchestrator if it has not fired this many seconds from now. Checkpoint and any watches default to 2 hours.
@@ -11040,6 +11562,17 @@ export interface components {
             user?: boolean;
             /** @description Worker session the follow-up is about; required for a watch. */
             workerId?: string;
+        };
+        CreatePRSubscriptionRequest: {
+            events: string[];
+            headSha?: string;
+            note?: string;
+            pr?: string;
+        };
+        CreatePRSubscriptionResponse: {
+            currentState: components["schemas"]["PRSubscriptionCurrentState"];
+            next: string;
+            subscription: components["schemas"]["PRSubscription"];
         };
         CreateReportRequest: {
             /** @description Id of an open follow-up about this worker; the report closes it, or confirms a watch's condition. */
@@ -11056,6 +11589,16 @@ export interface components {
         };
         CreateReportResponse: {
             id: string;
+        };
+        CreateSessionFolderRequest: {
+            name: string;
+            /** @description Worker sessions of the project to file in it. */
+            sessionIds?: string[];
+        };
+        CreateSessionFolderResponse: {
+            /** @description False when the project already had a folder with this name, which was used. */
+            created: boolean;
+            folder: components["schemas"]["SessionFolderResponse"];
         };
         DegradedProject: {
             id: string;
@@ -11080,6 +11623,7 @@ export interface components {
             clientRequestId?: string;
             effort?: null | string;
             fastMode?: boolean;
+            folder?: string;
             /** @enum {string} */
             mode?: "tui" | "chat";
             model?: string;
@@ -11143,11 +11687,23 @@ export interface components {
             args: string[];
             command: string;
         };
-        DeviceAvailabilityRequest: {
-            enabled: null | boolean;
+        DeviceBuild: {
+            /** @description Why an app that could have been saved was not. */
+            notShared?: string;
+            /** @description The app was one saved from an earlier install. */
+            reused: boolean;
+            /**
+             * Format: date-time
+             * @description When the reused app was saved.
+             */
+            savedAt?: null | string;
+            /** @description The app was saved for the project's other sessions. */
+            shared: boolean;
         };
-        DeviceAvailabilityResponse: {
-            enabled: boolean;
+        DeviceDevServer: {
+            /** @description Something listens on the port. */
+            answering: boolean;
+            port: number;
         };
         DeviceLease: {
             agentDevice: components["schemas"]["DeviceAgentControl"];
@@ -11175,7 +11731,7 @@ export interface components {
             reason?: string;
         };
         DeviceStatusResponse: {
-            /** @description Whether devices are available: the desktop app's Developer mode is on. While false, only status, a session's lease and releasing a device are served. */
+            /** @description Always true. Phone apps released before devices left Developer mode show them only when it is. */
             available: boolean;
             devices: components["schemas"]["DeviceSummary"][];
             /** @description Whether the user turned device support on. */
@@ -11313,6 +11869,13 @@ export interface components {
             /** Format: int64 */
             size: number;
         };
+        DomainSessionTransferMessage: {
+            authoredByUser?: boolean;
+            forAgent?: string;
+            senderName?: string;
+            text: string;
+            unsure?: boolean;
+        };
         DomainSideReference: {
             comment?: string;
             conversationId: string;
@@ -11325,6 +11888,11 @@ export interface components {
             selection: string;
             snapshot?: components["schemas"]["ChatExcerptSnapshot"];
             sourceRole: string;
+        };
+        DomainStoppedOrchestratorWork: {
+            sessionId: string;
+            /** Format: date-time */
+            stoppedAt: string;
         };
         EditConversationMessageRequest: {
             clientMessageId?: string;
@@ -11353,7 +11921,12 @@ export interface components {
             /** @enum {string} */
             purpose: "display" | "launch";
         };
+        EnsureChatOrchestratorInput: {
+            /** @description The terminal's unsent text, as this route returned it in draft, once the caller has saved it for the chat. */
+            keptDraft?: string;
+        };
         EnsureChatOrchestratorResult: {
+            draft?: string;
             reason?: string;
             reasonCode?: string;
             replaced?: boolean;
@@ -11431,13 +12004,17 @@ export interface components {
             closedAt?: null | string;
             /** Format: date-time */
             createdAt: string;
+            /** @description The orchestrator chat turn whose reply set it up. Empty when it was set outside a turn or before the daemon recorded it. */
+            createdTurnId?: string;
             /** Format: date-time */
             dueAt?: null | string;
             /** @enum {string} */
-            event?: "user_replied" | "question_answered" | "user_returned" | "addressed" | "review_requested" | "new_commits" | "ci_finished" | "closed";
+            event?: "user_replied" | "question_answered" | "user_returned" | "addressed" | "review_requested" | "new_commits" | "ci_finished" | "closed" | "needs_user";
             /** @enum {string} */
             fireMode: "on_event" | "at_time" | "unless_event_by";
             firedReportId?: string;
+            /** @description The orchestrator chat turn its last firing was delivered into, so that reply can say what woke it. */
+            firedTurnId?: string;
             id: string;
             instruction: string;
             /** @enum {string} */
@@ -11447,6 +12024,11 @@ export interface components {
             outcome?: string;
             /** @description What a user follow-up is about, or the watched PR as owner/repo#12. */
             relatedRef?: string;
+            /**
+             * @description Whose idea it was. Empty when it was not recorded.
+             * @enum {string}
+             */
+            requestedBy?: "user" | "orchestrator";
             state?: string;
             /** @enum {string} */
             status: "open" | "fired" | "canceled" | "timed_out" | "satisfied";
@@ -11613,7 +12195,7 @@ export interface components {
              * @description Set only when status is failed: why, from a closed list read from the error and output.
              * @enum {string}
              */
-            failureCause?: "timeout" | "not_found_after_install" | "verify_failed" | "node_missing" | "npm_missing" | "brew_missing" | "tool_missing" | "xcode_tools_missing" | "disk_full" | "permission_denied" | "network" | "locked" | "exit_nonzero" | "other";
+            failureCause?: "timeout" | "not_found_after_install" | "verify_failed" | "version_unreadable" | "version_unsupported" | "login_rejected" | "node_missing" | "npm_missing" | "brew_missing" | "tool_missing" | "xcode_tools_missing" | "disk_full" | "permission_denied" | "network" | "locked" | "exit_nonzero" | "other";
             /**
              * Format: date-time
              * @description Absent until the job finishes.
@@ -11662,13 +12244,19 @@ export interface components {
             retryInSeconds?: number;
         };
         InstallSessionDeviceRequest: {
-            /** @description Absolute path to a .app bundle (iOS) or .apk (Android). */
-            path: string;
+            /** @description Expo fingerprint of the app's native code for the device's platform. Required without a path. */
+            fingerprint?: string;
+            /** @description Absolute path to a .app bundle (iOS) or .apk (Android). Without it, the build saved for this fingerprint is installed. */
+            path?: string;
             /**
              * @description Which of the session's devices; required when it holds one of each.
              * @enum {string}
              */
             platform?: "ios" | "android";
+            /** @description Do not save this build for the project's other sessions. */
+            private?: boolean;
+            /** @description Xcode build version that makes the session's iOS apps, such as 27C47. */
+            toolchain?: string;
         };
         KillReviewResponse: {
             reviewerHandleId: string;
@@ -11680,12 +12268,16 @@ export interface components {
             artifactsDeleted?: boolean;
             cleanupPending?: boolean;
             freed?: boolean;
+            /** @description IDs of artifacts named in deleteArtifactFiles that were kept, though artifactsDeleted is true, because another file was registered at their path during the delete. */
+            keptArtifactIds?: string[];
             ok: boolean;
             sessionId: string;
         };
         LaunchSessionDeviceRequest: {
             /** @description Bundle identifier (iOS) or package name (Android). */
             appId: string;
+            /** @description Port of the app's dev server on this machine, for a debug app. */
+            devServerPort?: number;
             /**
              * @description Which of the session's devices; required when it holds one of each.
              * @enum {string}
@@ -11766,6 +12358,9 @@ export interface components {
         ListFollowUpsResponse: {
             followUps: components["schemas"]["FollowUpResponse"][];
         };
+        ListNeedsYouResponse: {
+            items: components["schemas"]["NeedsYouItem"][];
+        };
         ListNotificationsResponse: {
             nextCursor?: string;
             notifications: components["schemas"]["NotificationResponse"][];
@@ -11780,6 +12375,9 @@ export interface components {
             sessionId: string;
             summary: components["schemas"]["WorkspaceSummary"];
             truncated: boolean;
+        };
+        ListPRSubscriptionsResponse: {
+            subscriptions: components["schemas"]["PRSubscription"][];
         };
         ListProjectsResponse: {
             projects: components["schemas"]["ProjectSummary"][];
@@ -11808,6 +12406,9 @@ export interface components {
         };
         ListSessionConnectorsResponse: {
             connectors: components["schemas"]["SessionConnectorResponse"][];
+        };
+        ListSessionFoldersResponse: {
+            folders: components["schemas"]["SessionFolderResponse"][];
         };
         ListSessionMemoryResponse: {
             app?: components["schemas"]["AppMemoryResponse"];
@@ -11949,6 +12550,11 @@ export interface components {
             /** @enum {string} */
             status: "merged" | "enqueued" | "pending";
         };
+        MessageSenderHost: {
+            hostId: string;
+            projectId?: string;
+            sessionId: string;
+        };
         MobileDeviceResponse: {
             /** Format: date-time */
             createdAt: string;
@@ -12001,6 +12607,7 @@ export interface components {
             tailscaleHost: string;
             tunnel: components["schemas"]["MobileTunnelStatus"];
             useTailscale: boolean;
+            viewOnly: boolean;
             warning: string;
         };
         MobileTunnelStatus: {
@@ -12020,12 +12627,29 @@ export interface components {
             /** @description True when the move was in progress and is now over; false when it had already ended or another move is in progress. */
             ended: boolean;
         };
+        MoveCancelRequest: {
+            moveId: string;
+        };
         MoveChange: {
             path: string;
             repository?: string;
             /** @enum {string} */
             status: "added" | "modified" | "deleted";
             untracked?: boolean;
+        };
+        MoveCloneRequest: {
+            /** @description The folder to clone into. */
+            destinationParent: string;
+            moveId: string;
+            /** @description The workspace project's name; required with workspaceRemoteUrls. */
+            name?: string;
+            remoteUrl: string;
+            /** @description The other repositories of a session of several, which become one workspace project. */
+            workspaceRemoteUrls?: string[];
+        };
+        MoveCloneResponse: {
+            /** @description Absent while the clone still runs: the same request asked again waits for that clone. It goes on when nobody asks. */
+            projectId?: string;
         };
         MoveCompleteRequest: {
             moveId: string;
@@ -12102,6 +12726,8 @@ export interface components {
             /** @description The session's artifact files, which stay on this computer. Absent when they cannot be read. */
             artifacts?: components["schemas"]["ArtifactTotals"];
             branch: string;
+            /** @description cancelSessionMove can cancel this session's move. */
+            cancellable?: boolean;
             changes: components["schemas"]["MoveChange"][];
             /** @description The repository's default branch: the project's configured one, else origin's. Absent when neither is known. */
             defaultBranch?: string;
@@ -12111,6 +12737,10 @@ export interface components {
             /** @description Secret environment files (.env, .env.<name>, not .env.example) with changes the move leaves out. They stay on this computer and never reach origin or Orchestrator Cloud. */
             withheld?: string[];
         };
+        MoveProgressResponse: {
+            /** @description The repositories being cloned, fetched or pushed; empty when none is. */
+            repositories: components["schemas"]["MoveRepositoryProgress"][];
+        };
         MoveRepository: {
             directory: string;
             main?: boolean;
@@ -12118,6 +12748,24 @@ export interface components {
             tip?: string;
             url: string;
             wip?: boolean;
+        };
+        MoveRepositoryProgress: {
+            /** @description The try a clone is at. */
+            attempt?: number;
+            /**
+             * Format: int64
+             * @description What this step has moved so far, when git says.
+             */
+            bytes?: number;
+            done?: boolean;
+            percent?: null | number;
+            /**
+             * @description What git does now; absent until its remote answers.
+             * @enum {string}
+             */
+            phase?: "enumerating_objects" | "counting_objects" | "compressing_objects" | "receiving_objects" | "writing_objects" | "resolving_deltas" | "updating_files" | "filtering_content" | "retrying";
+            /** @description The repository as owner/name. */
+            repository: string;
         };
         MoveRequest: {
             /** Format: date-time */
@@ -12127,6 +12775,27 @@ export interface components {
         };
         MoveRequestResponse: {
             request: components["schemas"]["MoveRequest"];
+        };
+        NeedsYouItem: {
+            /** @description The chat item that shows a question or permission request. */
+            activityId?: string;
+            id: string;
+            /** @enum {string} */
+            kind: "permission" | "question" | "review" | "merge" | "failed" | "stuck";
+            /** @description How many further questions the question card has. */
+            more?: number;
+            prUrl?: string;
+            sessionId: string;
+            sessionName: string;
+            /**
+             * Format: date-time
+             * @description When it began to wait for the user. Missing when that is not known.
+             */
+            since?: null | string;
+            /** @description The whole text the title is taken from, without a question's choices. */
+            text?: string;
+            /** @description One short line: a question's header or first sentence, a PR's title or what went wrong. Empty when nothing says more than the kind. */
+            title?: string;
         };
         NotificationEnvelope: {
             notification: components["schemas"]["NotificationResponse"];
@@ -12191,6 +12860,7 @@ export interface components {
         };
         OrchestratorIdentity: {
             color?: string;
+            firstFocus?: string;
             name?: string;
             objective?: string;
             objectiveRules?: string;
@@ -12198,6 +12868,7 @@ export interface components {
             prWatch?: boolean;
             prWatchLimit?: number;
             setUp?: boolean;
+            stoppedWork?: components["schemas"]["DomainStoppedOrchestratorWork"];
             v2Marked?: boolean;
         };
         OrchestratorIdentityView: {
@@ -12243,6 +12914,7 @@ export interface components {
             resumedAt?: string;
             runAs?: string;
             schedule: string;
+            timezone?: string;
         };
         PRAttachmentAccessResponse: {
             allowed: boolean;
@@ -12316,6 +12988,29 @@ export interface components {
             number: number;
             open: boolean;
             url: string;
+        };
+        PRSubscription: {
+            /** Format: date-time */
+            closedAt?: null | string;
+            /** Format: date-time */
+            createdAt: string;
+            events: string[];
+            firedEvent?: string;
+            firedSummary?: string;
+            headSha?: string;
+            id: string;
+            note?: string;
+            prNumber: number;
+            prUrl: string;
+            sessionId: string;
+            /** @enum {string} */
+            status: "active" | "pending" | "fired" | "canceled";
+        };
+        PRSubscriptionCurrentState: {
+            ci: string;
+            headSha?: string;
+            mergeability: string;
+            review: string;
         };
         PackSkillRequest: {
             /** @description Absolute path of the skill folder or .zip file. */
@@ -12433,6 +13128,7 @@ export interface components {
             postCreate?: string[];
             preRemove?: string[];
             retention?: components["schemas"]["DomainRetentionConfig"];
+            reviewQuestionOff?: boolean;
             reviewerRules?: string;
             reviewerRulesFile?: string;
             reviewers?: components["schemas"]["DomainReviewerConfig"][];
@@ -12463,6 +13159,7 @@ export interface components {
             /** @enum {string} */
             state: "moving" | "done" | "failed";
             total: number;
+            warnings?: string[];
         };
         ProjectOrDegraded: components["schemas"]["Project"] | components["schemas"]["DegradedProject"];
         ProjectReposResponse: {
@@ -12503,6 +13200,7 @@ export interface components {
             hint?: string;
             label: string;
             name: string;
+            revision?: string;
             withdrawFailed?: boolean;
         };
         ProviderKeyCheck: {
@@ -12523,6 +13221,7 @@ export interface components {
             permissionMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             queueWhenBusy?: boolean;
             resumeTurnId?: string;
+            resumeUsageLimit?: boolean;
             targetHarness: string;
             ultracode?: boolean;
         };
@@ -12530,6 +13229,7 @@ export interface components {
             cancelledQueuedMessages?: number;
             failedPendingApprovals?: boolean;
             message?: components["schemas"]["SendConversationMessageResponse"];
+            resumed?: boolean;
             settingsUpdated?: boolean;
             state?: components["schemas"]["ProviderSwitchState"];
             status: string;
@@ -12594,6 +13294,12 @@ export interface components {
         PushDeviceEnvelope: {
             device: components["schemas"]["PushDeviceResponse"];
         };
+        PushDeviceNotifications: {
+            /** @description False when the phone has muted this machine: none of its notifications are pushed. */
+            enabled: boolean;
+            /** @description Notification kinds the phone does not want pushed, such as pr_merged or other. Unknown kinds are ignored. At most 32, each at most 64 characters. */
+            mutedKinds?: string[];
+        };
         PushDeviceResponse: {
             /** Format: date-time */
             createdAt: string;
@@ -12630,6 +13336,8 @@ export interface components {
             transfer: components["schemas"]["SessionTransfer"];
         };
         ReceiveTransferResponse: {
+            /** @description How many of the transfer's queued messages this daemon took on; an older daemon omits it and delivers none. */
+            queuedMessages?: number;
             /** @description True when the agent resumed its moved conversation; false when it started from the handoff note. */
             resumed: boolean;
             session: components["schemas"]["ControllersSessionView"];
@@ -12671,6 +13379,8 @@ export interface components {
             hostName?: string;
             /** @description Stable per-install device id, keying the registry so a rotated push token updates the same row. Optional: older app builds omit it and the daemon synthesizes one. */
             installId?: string;
+            /** @description Which of this daemon's notifications the phone wants pushed, from the phone's own settings. Omitted: the choice the phone last sent stands (every notification for a phone that never sent one). The choice is kept with the installId: a registration without one is matched only by its token, so after the token rotates it starts again from every notification. */
+            notifications?: components["schemas"]["PushDeviceNotifications"];
             /** @description This phone is paired with no other host, so its push notifications leave the host's name out. */
             onlyHost?: boolean;
             /**
@@ -12730,6 +13440,9 @@ export interface components {
         RemoveProjectResult: {
             projectId: string;
             removedStorageDir: boolean;
+        };
+        RenameSessionFolderRequest: {
+            name: string;
         };
         RenameSessionRequest: {
             displayName: string;
@@ -12835,6 +13548,7 @@ export interface components {
         };
         ReposetupRepoCheck: {
             gaps?: components["schemas"]["ReposetupRepoGap"][];
+            hasUncommittedFiles?: boolean;
             name: string;
             owners?: string[];
             path: string;
@@ -12966,6 +13680,11 @@ export interface components {
             session: components["schemas"]["ControllersSessionView"];
             sessionId: string;
         };
+        ResumeUsageLimitRequest: {
+            accountId?: string;
+            harness?: string;
+            turnId?: string;
+        };
         RetryTurnResponse: {
             providerTurnId?: string;
             /** @enum {string} */
@@ -12993,10 +13712,16 @@ export interface components {
             githubReviewId: string;
             harness: string;
             id: string;
+            /** @description Focus instructions requested for this pass only. */
+            instructions?: string;
             /** Format: date-time */
             launchingAt?: null | string;
             prUrl: string;
             reviewId: string;
+            /** @description Reasoning effort the reviewer was launched with; omitted when it is the model's default. */
+            reviewerEffort?: string;
+            /** @description Model the reviewer runs on; empty when that is the agent's default model. */
+            reviewerModel: string;
             sessionId: string;
             /** Format: date-time */
             startedAt?: null | string;
@@ -13098,6 +13823,20 @@ export interface components {
             /** @description The file, relative to the session's artifact directory. */
             path: string;
         };
+        SavedTerminalResponse: {
+            /** @description The width the output was drawn for, when known. */
+            cols?: number;
+            /** @description The terminal's output as it closed, base64. Only with output=true. */
+            data?: string;
+            /** @description The terminal's output was kept as it closed. */
+            kept: boolean;
+            /**
+             * Format: date-time
+             * @description When the session left its terminal for Chat. Absent for one that never ran in a terminal.
+             */
+            movedAt?: null | string;
+            rows?: number;
+        };
         SendConversationMessageRequest: {
             attachments?: components["schemas"]["ConversationImageContentRequest"][];
             botMentions?: components["schemas"]["ConversationBotMentionRequest"][];
@@ -13117,7 +13856,9 @@ export interface components {
         };
         SendSessionMessageRequest: {
             attachment?: components["schemas"]["AttachmentInput"];
+            clientMessageId?: string;
             message: string;
+            senderHost?: components["schemas"]["MessageSenderHost"];
             senderName?: string;
             senderSessionId?: string;
             userAuthored?: boolean;
@@ -13215,6 +13956,7 @@ export interface components {
             agy?: string;
             claude?: string;
             codex?: string;
+            opencode?: string;
         };
         SessionArchiveSummary: {
             byProject: {
@@ -13223,6 +13965,8 @@ export interface components {
             total: number;
         };
         SessionArtifact: {
+            /** @description Opaque file identity to echo when archiving with deleteArtifactFiles. */
+            deleteToken?: string;
             id?: string;
             inlineUrl?: string;
             /** @enum {string} */
@@ -13274,10 +14018,30 @@ export interface components {
             transport?: "http" | "stdio";
         };
         SessionDeviceResponse: {
+            /** @description The build an install used. Set when installing. */
+            build?: components["schemas"]["DeviceBuild"];
+            /** @description The dev server a launch pointed the app at. Set when launching with devServerPort. */
+            devServer?: components["schemas"]["DeviceDevServer"];
             /** @description The lease asked for: of the platform named, the session's only one, or the most recently opened of two. */
             lease: null | components["schemas"]["DeviceLease"];
             /** @description Every device the session holds (at most one per platform), oldest first. Set when reading the session's device. */
             leases?: components["schemas"]["DeviceLease"][];
+        };
+        SessionFolderEnvelope: {
+            folder: components["schemas"]["SessionFolderResponse"];
+        };
+        SessionFolderResponse: {
+            /** Format: date-time */
+            createdAt: string;
+            /** @enum {string} */
+            createdBy: "user" | "agent";
+            createdBySessionId?: string;
+            id: string;
+            name: string;
+            /** @description Project id, or __standalone__ for a folder of standalone sessions. */
+            projectId: string;
+            /** @description Sessions in the folder, archived ones included. */
+            sessionIds: string[];
         };
         SessionHistoryResponse: {
             offset: number;
@@ -13361,6 +14125,15 @@ export interface components {
              * @description Share of one core used since the previous sample; zero on the first.
              */
             cpuPercent: number;
+            /** @description True where a per-process GPU utilization reading was reported for this process. */
+            gpuMeasured: boolean;
+            /** @description Device memory attributed to this process where reported. */
+            gpuMemoryBytes: number;
+            /**
+             * Format: double
+             * @description GPU utilization share where measured; unmeasured reads as zero with gpuMeasured false.
+             */
+            gpuPercent: number;
             pid: number;
             ppid: number;
             rssBytes: number;
@@ -13372,6 +14145,15 @@ export interface components {
              * @description Share of one core the whole tree used since the previous sample; zero on the first.
              */
             cpuPercent: number;
+            /** @description True where the platform can measure per-process GPU utilization, so a zero share is measured idle; false where it cannot. */
+            gpuMeasured: boolean;
+            /** @description Device memory summed over measured processes in the tree. */
+            gpuMemoryBytes: number;
+            /**
+             * Format: double
+             * @description Summed measured per-process GPU shares in the tree.
+             */
+            gpuPercent: number;
             processCount: number;
             processes: components["schemas"]["SessionMemoryProcessResponse"][];
             /** @description Resident set size summed over the runtime process tree. */
@@ -13407,6 +14189,13 @@ export interface components {
             status: "unknown" | "queued" | "in_progress" | "passed" | "failed" | "skipped" | "cancelled";
             url?: string;
         };
+        SessionPRCheckCounts: {
+            cancelled: number;
+            failed: number;
+            passed: number;
+            running: number;
+            skipped: number;
+        };
         SessionPRComment: {
             author: string;
             body: string;
@@ -13428,8 +14217,12 @@ export interface components {
             url?: string;
         };
         SessionPRFacts: {
+            additions?: number;
+            changedFiles?: number;
+            checks?: components["schemas"]["SessionPRCheckCounts"];
             /** @enum {string} */
             ci: "unknown" | "pending" | "passing" | "failing";
+            deletions?: number;
             /** @enum {string} */
             mergeability: "unknown" | "mergeable" | "conflicting" | "blocked" | "unstable";
             number: number;
@@ -13439,6 +14232,7 @@ export interface components {
             stackParent?: number;
             /** @enum {string} */
             state: "draft" | "open" | "merged" | "closed";
+            title?: string;
             /** Format: date-time */
             updatedAt: string;
             url: string;
@@ -13638,6 +14432,8 @@ export interface components {
             highlights?: components["schemas"]["SessionSearchHighlight"][];
             /** @enum {string} */
             kind: "title" | "user" | "assistant" | "tool" | "command" | "path";
+            /** Format: date-time */
+            lastUsedAt?: string;
             messageId?: string;
             namedForQuery?: boolean;
             projectId: string;
@@ -13692,9 +14488,11 @@ export interface components {
             mode?: string;
             model?: string;
             native?: components["schemas"]["SessionTransferNative"];
+            otherAgentMessages?: components["schemas"]["DomainSessionTransferMessage"][];
             permissions?: string;
             preservedRef?: string;
             pullRequests?: string[];
+            queuedMessages?: components["schemas"]["DomainSessionTransferMessage"][];
             repoKey: string;
             requestedOutput?: string;
             source: components["schemas"]["SessionTransferSource"];
@@ -13857,6 +14655,12 @@ export interface components {
             permissions: "default" | "accept-edits" | "auto" | "bypass-permissions";
             sourceHarness?: string;
         };
+        SetProjectReviewsInput: {
+            ask: boolean;
+            /** @description The open pull requests the user agreed to. A running worker with any other open one keeps its own review settings. */
+            prUrls?: string[];
+            reviewer?: components["schemas"]["DomainReviewerConfig"];
+        };
         SetReviewActivityRequest: {
             /** @description Native reviewer session identifier used to resume its transcript. */
             agentSessionId?: string;
@@ -13950,8 +14754,10 @@ export interface components {
             accountHandoff: boolean;
             /** @description A worker session is archived once all its pull requests merge. Off keeps sessions open after merge. Applies to open and future worker sessions. */
             archiveOnMerge: boolean;
-            /** @description Developer mode: new chat sessions get the design canvas tools and the app shows the Canvas tab. */
-            canvas: boolean;
+            /** @description Allow PR event subscriptions and mid-turn CI feedback on this machine. */
+            backgroundCi: boolean;
+            /** @description Absent when the connected desktop app has no script engine. Agents can run a whole script in the Browser panel with browser_run (Settings, Browser). Off refuses it and puts every browser command back on agent-browser, from the next command. */
+            browserScripts?: null | boolean;
             chatHarnesses: string[];
             chatHibernationEnabled: boolean;
             /**
@@ -14024,6 +14830,8 @@ export interface components {
         };
         ShareLinksResponse: {
             generation: number;
+            /** @description When listing one session, the keys whose file is confirmed gone from its artifact folder. */
+            missingFiles?: string[];
             /** @description Keyed by the JSON array [control plane URL, session, path] or [control plane URL, session, "", artifact ID]. */
             records: {
                 [key: string]: components["schemas"]["ShareLinkRecord"];
@@ -14210,6 +15018,7 @@ export interface components {
             turns: components["schemas"]["SideTurn"][];
         };
         SideTurn: {
+            artifacts?: components["schemas"]["SideTurnArtifact"][];
             clientMessageId: string;
             /** Format: date-time */
             completedAt?: null | string;
@@ -14226,6 +15035,10 @@ export interface components {
             startedAt?: null | string;
             state: string;
             text: string;
+        };
+        SideTurnArtifact: {
+            path: string;
+            status: string;
         };
         SpawnOrchestratorRequest: {
             /** @enum {string} */
@@ -14255,6 +15068,7 @@ export interface components {
             displayNameExplicit?: boolean;
             effort?: string;
             fastMode?: boolean;
+            folder?: string;
             /** @enum {string} */
             harness?: "claude-code" | "codex" | "aider" | "opencode" | "opencode-v2" | "grok" | "droid" | "amp" | "agy" | "crush" | "cursor" | "qwen" | "gemini" | "copilot" | "goose" | "auggie" | "continue" | "devin" | "cline" | "kimi" | "muse" | "kiro" | "kilocode" | "vibe" | "pi" | "kimchi" | "omp" | "fx" | "prime-agent" | "autohand" | "unreal-agent" | "codewhale" | "mimo-code" | "minimax-code" | "deepseek-harness" | "openhands" | "command-code" | "mastra-code" | "docker-agent" | "memcode" | "hermes" | "stakpak" | "open-interpreter" | "tau" | "perplexity" | "freebuff";
             /** @enum {string} */
@@ -14298,7 +15112,7 @@ export interface components {
             method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
             name?: string;
             /** @enum {string} */
-            provider: "claude" | "codex" | "agy";
+            provider: "claude" | "codex" | "agy" | "opencode" | "grok";
             secret?: string;
         };
         StartAgentAccountLoginResponse: {
@@ -14306,7 +15120,7 @@ export interface components {
             authOperationId?: string;
             operationId?: string;
             /** @enum {string} */
-            provider: "claude" | "codex" | "agy";
+            provider: "claude" | "codex" | "agy" | "opencode" | "grok";
             shellTerminal?: components["schemas"]["CodexAccountLoginTerminalResponse"];
         };
         StartAgentAuthResponse: {
@@ -14384,13 +15198,17 @@ export interface components {
         };
         StartSessionInterfaceTransitionResponse: {
             ok: boolean;
+            resumeHarness?: string;
+            resumeTurnId?: string;
             sessionId: string;
             transition: components["schemas"]["SessionInterfaceTransition"];
         };
         SteerConversationRequest: {
             attachments?: components["schemas"]["ConversationImageContentRequest"][];
             clientMessageId?: string;
+            excerpts?: components["schemas"]["ConversationExcerptReferenceRequest"][];
             recoverOnly?: boolean;
+            senderHost?: components["schemas"]["MessageSenderHost"];
             senderName?: string;
             senderSessionId?: string;
             text: string;
@@ -14408,6 +15226,57 @@ export interface components {
             /** @enum {string} */
             state?: "queued" | "running" | "completed" | "recovered" | "interrupted" | "failed";
             turnId?: string;
+        };
+        StorageDeleteRequest: {
+            id: string;
+            /** @enum {string} */
+            kind: "simulator" | "emulator" | "session" | "build";
+        };
+        StorageItem: {
+            /** @description What deleting it frees. Absent until measured. */
+            bytes?: null | number;
+            /**
+             * Format: date-time
+             * @description When Orchestrator deletes a device it made for a session that ended.
+             */
+            deletesAt?: null | string;
+            /** @description A device's OS version, or the id of a session's or build's project. */
+            detail?: string;
+            /** @description The files of a session that ended. */
+            ended?: boolean;
+            id: string;
+            /**
+             * @description session is the installed packages and app builds in a session's folder. build is a debug app saved for a project's sessions, named by its platform.
+             * @enum {string}
+             */
+            kind: "simulator" | "emulator" | "session" | "build";
+            name: string;
+            /** @description The session that holds the device, else the one it was made for. */
+            sessionId?: string;
+            sessionTitle?: string;
+            /**
+             * @description Only a free item can be deleted.
+             * @enum {string}
+             */
+            state: "free" | "in_use" | "running";
+            /** Format: date-time */
+            usedAt?: null | string;
+        };
+        StorageResponse: {
+            /** @description Why the items of a kind could not be read, by kind. */
+            errors: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Format: int64
+             * @description 0 when it cannot be read.
+             */
+            freeBytes: number;
+            items: components["schemas"]["StorageItem"][];
+            /** @description Session folders are still being measured: read again shortly. */
+            measuring: boolean;
+            /** Format: int64 */
+            totalBytes: number;
         };
         SubagentResultResponse: {
             delivered?: boolean;
@@ -14441,8 +15310,13 @@ export interface components {
             /** @description Review verdict: approved or changes_requested. */
             verdict: string;
         };
+        SuggestObjectiveRequest: {
+            objective: string;
+            prWatch?: boolean;
+        };
         SwitchSessionAgentAccountRequest: {
             accountId: string;
+            resumeUsageLimit?: boolean;
             stopTurn?: boolean;
         };
         SyncArtifactVersionsRequest: {
@@ -14463,6 +15337,16 @@ export interface components {
             cpuMeasured: boolean;
             /** Format: double */
             cpuPercent: number;
+            /** @description Device name where the platform reports one. */
+            gpuName?: string;
+            /** @description True where the platform can attribute GPU utilization to processes; false where it reports only the device. */
+            gpuPerProcessSupported: boolean;
+            /** Format: double */
+            gpuPercent: number;
+            /** @description False where no machine-wide GPU reading is available on this platform. */
+            gpuSupported: boolean;
+            gpuTotalBytes: number;
+            gpuUsedBytes: number;
             /** Format: double */
             load1: number;
             /** Format: double */
@@ -14560,6 +15444,8 @@ export interface components {
             enableAutoInject?: boolean;
             /** @enum {string} */
             harness?: "claude-code" | "codex" | "copilot" | "cursor" | "kilocode" | "opencode" | "opencode-v2" | "kiro" | "pi" | "agy" | "devin" | "droid" | "kimi" | "kimchi" | "muse" | "amp" | "aider" | "grok" | "crush" | "auggie" | "cline" | "autohand";
+            /** @description Focus for this pass only, given to the reviewer as guidance on where to look. It does not change the reviewer's rules, its verdict or later passes. A trigger that carries it is refused rather than reusing a pass that was not given it. */
+            instructions?: string;
             /** @enum {string} */
             interfaceMode?: "chat" | "tui";
             /** @description Restrict the pass to this pull request, attaching it to the session first if AO does not track it yet (never from another active session). Omit to review every eligible PR on the session. */
@@ -14641,7 +15527,10 @@ export interface components {
             /** @enum {null|string} */
             useCase?: "pr_review" | "issue_triage" | "repo_digest" | "ci_triage" | "release_notes" | "security_audit" | "dependency_maintenance" | "docs_maintenance" | "other" | "unknown" | null;
         };
-        UpdateCanvasRequest: {
+        UpdateBackgroundCIRequest: {
+            enabled: null | boolean;
+        };
+        UpdateBrowserScriptsRequest: {
             enabled: null | boolean;
         };
         UpdateChatHibernationRequest: {
@@ -14752,7 +15641,7 @@ export interface components {
             organizationUnknown?: boolean;
             plan?: string;
             /** @enum {string} */
-            provider: "claude" | "codex" | "agy";
+            provider: "claude" | "codex" | "agy" | "opencode" | "grok";
             windows: components["schemas"]["UsageLimitSpan"][];
         };
         UsageLimitPoint: {
@@ -16160,6 +17049,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PrewarmChatAgentResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    connectAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent adapter identifier. */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartAgentAuthResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Not Implemented */
@@ -19055,15 +20003,6 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
             /** @description Conflict */
             409: {
                 headers: {
@@ -19117,15 +20056,6 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19193,15 +20123,6 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
             /** @description Conflict */
             409: {
                 headers: {
@@ -19233,10 +20154,7 @@ export interface operations {
     };
     getCodexPlugins: {
         parameters: {
-            query?: {
-                /** @description Read every marketplace again instead of the catalog read in the last few minutes. */
-                refresh?: boolean;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -19254,15 +20172,6 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19304,6 +20213,10 @@ export interface operations {
             query?: {
                 /** @description Plugin id, name@marketplace. */
                 id?: string;
+                /** @description The plugin's marketplacePath, when it has one. */
+                marketplacePath?: string;
+                /** @description The plugin's remoteId, when it has one. */
+                remoteId?: string;
             };
             header?: never;
             path?: never;
@@ -19322,15 +20235,6 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19398,15 +20302,6 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
             /** @description Conflict */
             409: {
                 headers: {
@@ -19439,11 +20334,11 @@ export interface operations {
     searchCodexPlugins: {
         parameters: {
             query?: {
-                /** @description Words that must all appear in a plugin's name, description, developer, category or keywords. */
+                /** @description What to search for. A blank search returns nothing. */
                 q?: string;
-                /** @description Only plugins from this marketplace. */
-                marketplace?: string;
-                /** @description Most plugins to return, at most 200; 50 when omitted. */
+                /** @description nextCursor from the page before. */
+                cursor?: string;
+                /** @description About how many plugins to return, at most 50; 10 when omitted. The first page can add matches from marketplaces on this computer. */
                 limit?: number;
             };
             header?: never;
@@ -19463,15 +20358,6 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19532,15 +20418,6 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19747,7 +20624,10 @@ export interface operations {
     };
     removeProviderKey: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Observed credential revision from GET /api/v1/agents/provider-keys. When set, removal fails with 409 if the stored key changed. */
+                revision?: string;
+            };
             header?: never;
             path: {
                 /** @description Provider environment variable, such as ANTHROPIC_API_KEY. */
@@ -19768,6 +20648,15 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20969,6 +21858,15 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
+            /** @description Request Timeout */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Conflict */
             409: {
                 headers: {
@@ -21061,6 +21959,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Request Timeout */
+            408: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21168,7 +22075,7 @@ export interface operations {
             };
         };
     };
-    cloudSpawnSession: {
+    checkCloudAccess: {
         parameters: {
             query?: never;
             header?: never;
@@ -21177,7 +22084,139 @@ export interface operations {
         };
         requestBody: {
             content: {
+                "application/json": components["schemas"]["CheckCloudAccessRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listCloudAccessRequests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudAccessRequestsResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    answerCloudAccessRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description AO Cloud session identifier. */
+                cloudSessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerCloudAccessRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cloudSpawnSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description With X-AO-Attachment-Upload: 1, send a request part containing {request, files: [{name, size, sha256}]} followed by one file part per entry, in order. */
+        requestBody: {
+            content: {
                 "application/json": components["schemas"]["CloudSpawnRequest"];
+                "multipart/form-data": unknown;
             };
         };
         responses: {
@@ -23763,48 +24802,6 @@ export interface operations {
             };
         };
     };
-    setDeviceAvailability: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DeviceAvailabilityRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeviceAvailabilityResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
     setupDevices: {
         parameters: {
             query?: never;
@@ -25381,6 +26378,57 @@ export interface operations {
             };
         };
     };
+    setMobileViewOnly: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersSetViewOnlyRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MobileStatusResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     listNotifications: {
         parameters: {
             query?: {
@@ -26233,6 +27281,135 @@ export interface operations {
             };
         };
     };
+    listProjectFollowUps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListFollowUpsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cancelProjectFollowUp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+                /** @description Follow-up identifier. */
+                followUpId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     setOrchestratorIdentity: {
         parameters: {
             query?: never;
@@ -26445,7 +27622,7 @@ export interface operations {
             };
         };
     };
-    ensureChatOrchestrator: {
+    listProjectNeedsYou: {
         parameters: {
             query?: never;
             header?: never;
@@ -26456,6 +27633,69 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListNeedsYouResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    ensureChatOrchestrator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["EnsureChatOrchestratorInput"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -26838,6 +28078,60 @@ export interface operations {
             };
         };
     };
+    setProjectReviews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetProjectReviewsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     listProjectRoutines: {
         parameters: {
             query?: never;
@@ -26935,6 +28229,290 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    createSessionFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSessionFolderRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateSessionFolderResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    deleteSessionFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+                /** @description Session folder id (fld_...). */
+                folderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    renameSessionFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+                /** @description Session folder id (fld_...). */
+                folderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameSessionFolderRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFolderEnvelope"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    assignSessionFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignSessionFolderRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -29605,6 +31183,56 @@ export interface operations {
             };
         };
     };
+    listSessionFolders: {
+        parameters: {
+            query?: {
+                /** @description Project id, or __standalone__ for standalone sessions. Omit for the folders of every project and of standalone sessions. */
+                project?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListSessionFoldersResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     scanSessionImport: {
         parameters: {
             query?: never;
@@ -29765,9 +31393,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
+        /** @description With X-AO-Attachment-Upload: 1, send a request part containing {request, files: [{name, size, sha256}]} followed by one file part per entry, in order. */
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SpawnSessionRequest"];
+                "multipart/form-data": unknown;
             };
         };
         responses: {
@@ -33703,6 +35333,147 @@ export interface operations {
             };
         };
     };
+    suggestOrchestratorObjective: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestObjectiveRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getSessionConversationOutput: {
+        parameters: {
+            query: {
+                /** @description The activity's conversation sequence, as its page row carries it. */
+                sequence: number;
+            };
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationOutputResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     suggestSessionConversationPrompt: {
         parameters: {
             query?: never;
@@ -34825,9 +36596,11 @@ export interface operations {
             };
             cookie?: never;
         };
+        /** @description With X-AO-Attachment-Upload: 1, send a request part containing {request, files: [{name, size, sha256}]} followed by one file part per entry, in order. */
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SteerConversationRequest"];
+                "multipart/form-data": unknown;
             };
         };
         responses: {
@@ -35543,6 +37316,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PromoteQueuedTurnResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    resumeSessionUsageLimit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResumeUsageLimitRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetryTurnResponse"];
                 };
             };
             /** @description Bad Request */
@@ -37555,7 +39400,10 @@ export interface operations {
     };
     cancelHostMove: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Cancel only this move; a later one is left alone. */
+                transferId?: string;
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */
@@ -37825,6 +39673,76 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cancelSessionMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveCancelRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -38969,6 +40887,183 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listSessionPRSubscriptions: {
+        parameters: {
+            query?: {
+                /** @description Include fired and canceled subscriptions. */
+                all?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListPRSubscriptionsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    createSessionPRSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePRSubscriptionRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatePRSubscriptionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cancelSessionPRSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+                /** @description PR subscription identifier. */
+                subscriptionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelPRSubscriptionResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -41005,6 +43100,68 @@ export interface operations {
             };
         };
     };
+    getSavedTerminal: {
+        parameters: {
+            query?: {
+                /** @description Include the terminal's output. */
+                output?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedTerminalResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     sendSessionMessage: {
         parameters: {
             query?: never;
@@ -41015,9 +43172,11 @@ export interface operations {
             };
             cookie?: never;
         };
+        /** @description With X-AO-Attachment-Upload: 1, send a request part containing {request, files: [{name, size, sha256}]} followed by one file part per entry, in order. */
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SendSessionMessageRequest"];
+                "multipart/form-data": unknown;
             };
         };
         responses: {
@@ -42305,6 +44464,13 @@ export interface operations {
                     "application/json": components["schemas"]["ListWorkspaceFilePathsResponse"];
                 };
             };
+            /** @description Not Modified */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -42677,6 +44843,133 @@ export interface operations {
             };
         };
     };
+    cancelSessionMoveHere: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveCancelRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cloneForSessionMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveCloneRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoveCloneResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     importSessionMove: {
         parameters: {
             query?: never;
@@ -42728,6 +45021,37 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getSessionMoveProgress: {
+        parameters: {
+            query: {
+                moveId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoveProgressResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -43098,7 +45422,7 @@ export interface operations {
             };
         };
     };
-    updateCanvas: {
+    updateBackgroundCI: {
         parameters: {
             query?: never;
             header?: never;
@@ -43107,7 +45431,58 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpdateCanvasRequest"];
+                "application/json": components["schemas"]["UpdateBackgroundCIRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateBrowserScripts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateBrowserScriptsRequest"];
             };
         };
         responses: {
@@ -44659,6 +47034,102 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    deleteStorageItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorageDeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

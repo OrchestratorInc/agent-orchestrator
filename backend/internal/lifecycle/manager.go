@@ -144,6 +144,10 @@ type sessionTerminator interface {
 	HoldsArchive(ctx context.Context, id domain.SessionID) bool
 }
 
+type mergedKillGuard interface {
+	KillMergedIf(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner, allow func(context.Context, domain.SessionRecord) (bool, error)) (bool, error)
+}
+
 // reviewThreadReader re-reads an observed PR's review threads from its
 // provider. The SCM observer implements it.
 type reviewThreadReader interface {
@@ -303,7 +307,8 @@ type Manager struct {
 	telemetry ports.EventSink
 	delivery  *deliverytelemetry.Recorder
 	// fb holds the SCM feedback latency facts (see feedback_telemetry.go).
-	fb feedbackTelemetry
+	fb      feedbackTelemetry
+	ciSteer ciSteerState
 	// flights tracks, per session, the in-flight tool executions and the
 	// pending permission dialog's identity (see toolFlight). Guarded by mu.
 	flights map[domain.SessionID]*toolFlight
@@ -752,6 +757,10 @@ retryProjection:
 		return nil
 	}
 	if s.ExpectedHarness != "" && s.ExpectedHarness != rec.Harness {
+		m.mu.Unlock()
+		return nil
+	}
+	if s.UnlessExited && rec.Activity.State == domain.ActivityExited {
 		m.mu.Unlock()
 		return nil
 	}
@@ -1405,12 +1414,34 @@ func (m *Manager) mergeTeardownReady(ctx context.Context, id domain.SessionID, o
 	if m.sessionMutationInProgress(id) {
 		return false, true, nil
 	}
-	done, err := m.sessionComplete(ctx, id)
+	return m.mergePRAndUsageEligible(ctx, rec)
+}
+
+func (m *Manager) mergePRAndUsageEligible(ctx context.Context, rec domain.SessionRecord) (eligible, retry bool, err error) {
+	done, err := m.sessionComplete(ctx, rec.ID)
 	if err != nil || !done {
 		return false, err != nil, err
 	}
+	if held, err := m.awaitingOwnerWatch(ctx, rec.ID); err != nil || held {
+		return false, true, err
+	}
 	inUse, err := m.inUseSinceMerge(ctx, rec)
 	return err == nil && !inUse, err != nil, err
+}
+
+func (m *Manager) mergeArchiveAllowed(ctx context.Context, rec domain.SessionRecord) (bool, error) {
+	m.mu.Lock()
+	held := m.desktopMerges[rec.ID] > 0
+	enabled := m.archiveOnMerge
+	m.mu.Unlock()
+	if held || rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) || rec.IsPinned || rec.MidTurnForMergeArchive() {
+		return false, nil
+	}
+	if enabled != nil && !enabled(ctx) {
+		return false, nil
+	}
+	eligible, _, err := m.mergePRAndUsageEligible(ctx, rec)
+	return eligible, err
 }
 
 const abandonedAfter = 7 * 24 * time.Hour
@@ -2248,7 +2279,9 @@ func (m *Manager) MarkTerminated(ctx context.Context, id domain.SessionID) error
 		m.mu.Lock()
 		finalizer := m.usageFinalizer
 		m.mu.Unlock()
-		finalizeSessionUsage(ctx, id, launchID, sessionRevision, finalizer)
+		finalizeCtx, cancelFinalize := usageFinalizeContext(ctx)
+		finalizeSessionUsage(finalizeCtx, id, launchID, sessionRevision, finalizer)
+		cancelFinalize()
 
 		const (
 			terminationChanged = iota
@@ -2338,6 +2371,24 @@ func (m *Manager) reapSessionContainers(ctx context.Context, id domain.SessionID
 	if removed > 0 {
 		slog.Default().Info("lifecycle: reaped session containers", "session", id, "removed", removed)
 	}
+}
+
+// usageFinalizeReserve is the part of a bounded termination's time that usage
+// finalization may not spend. Finalization waits for the usage collector, which
+// a reconcile pass can hold for seconds; given the whole budget it left the
+// terminated write an expired context, and an archive failed with
+// "momentarily unavailable" after the agent had already stopped.
+const usageFinalizeReserve = 5 * time.Second
+
+// usageFinalizeContext bounds usage finalization so a caller with a deadline
+// keeps usageFinalizeReserve for the terminated write. Finalization is best
+// effort, and a caller without a deadline waits as before.
+func usageFinalizeContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return ctx, func() {}
+	}
+	return context.WithDeadline(ctx, deadline.Add(-usageFinalizeReserve))
 }
 
 func finalizeSessionUsage(

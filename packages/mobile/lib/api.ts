@@ -79,6 +79,8 @@ export type DashboardSession = {
 	projectId: string;
 	/** The session that started this one: in Orchestrator V2, its project's orchestrator. */
 	parentSessionId?: string;
+	/** The chat's latest message, the person's or the agent's. */
+	latestMessage?: string;
 	/** Opaque daemon runtime handle used only for terminal mux operations. */
 	terminalHandleId?: string;
 	status: string | null;
@@ -194,6 +196,8 @@ export type OrchestratorLink = {
 	/** A reply the person hasn't read yet. */
 	unread?: boolean;
 	replyAt?: string | null;
+	/** The reply position a client last reported as read. */
+	readAt?: string | null;
 	/** When the chat last moved: its latest message either way, else its last event. */
 	activityAt?: string | null;
 };
@@ -209,6 +213,8 @@ export type ProjectInfo = {
 	identity?: OrchestratorIdentity;
 	/** The folder is Orchestrator's own (a V2-made orchestrator's), holding no repo. */
 	rootManaged?: boolean;
+	/** The caller's own Cloud orchestrator, still run as V1: opening it in Orchestrator V2 switches it. */
+	opensInV2?: boolean;
 	/** The project's folder on its machine; absent for one Orchestrator owns. */
 	path?: string;
 };
@@ -423,6 +429,7 @@ function mapSession(s: WireSession): DashboardSession {
 		// `shortLabel(undefined)` threw inside render and took the whole board down.
 		projectId: s.projectId ?? "",
 		...(s.parentSessionId ? { parentSessionId: s.parentSessionId } : {}),
+		...(s.latestMessage?.trim() ? { latestMessage: s.latestMessage.trim() } : {}),
 		terminalHandleId: s.terminalHandleId,
 		status: s.status ?? null,
 		kanbanColumn: isKanbanColumn(s.kanbanColumn) ? s.kanbanColumn : null,
@@ -485,6 +492,7 @@ function mapOrchestrator(s: WireSession, projectName: string, identity?: Orchest
 		...(s.latestMessage?.trim() ? { latestMessage: s.latestMessage.trim() } : {}),
 		...(typeof s.unread === "boolean" ? { unread: s.unread } : {}),
 		replyAt: s.replyAt || null,
+		readAt: s.readAt || null,
 		// Messages first: a restart or a status change moves its event times, not its conversation.
 		activityAt: latestOf(s.replyAt, s.lastInteractionAt, s.lastUserMessageAt) ?? latestOf(s.lastEventAt, s.updatedAt),
 	};
@@ -1592,7 +1600,15 @@ export async function refreshAgentModels(cfg: ServerConfig, agent: string, proje
 // its dispatcher can deliver OS push notifications. Keyed daemon-side by install ID.
 export async function registerPushDevice(
 	cfg: ServerConfig,
-	device: { token: string; platform?: string; deviceName?: string; hostName?: string; onlyHost?: boolean },
+	device: {
+		token: string;
+		platform?: string;
+		deviceName?: string;
+		hostName?: string;
+		onlyHost?: boolean;
+		/** What this phone wants pushed from the machine; an older daemon ignores it. */
+		notifications?: { enabled: boolean; mutedKinds: string[] };
+	},
 ): Promise<void> {
 	const installId = await getInstallId();
 	await req(cfg, `${API}/push/devices`, {
@@ -2301,14 +2317,20 @@ export async function createOrchestratorProject(cfg: ServerConfig, input: NewOrc
 	const name = input.name.trim();
 	const objective = input.objective?.trim();
 	const orchestrator = input.agent ? orchestratorRole(input.agent) : undefined;
-	const res = await setupReq(cfg, `${API}/projects`, {
+	const create = (template: { objectiveTemplate?: string }) => setupReq(cfg, `${API}/projects`, {
 		method: "POST",
 		body: JSON.stringify({
 			path: "",
 			name,
 			repos: [],
-			config: { identity: { name, color: input.color, setUp: true, ...(objective ? { objective, ...(input.objectiveTemplate ? { objectiveTemplate: input.objectiveTemplate } : {}) } : {}) }, ...(orchestrator ? { orchestrator } : {}) },
+			config: { identity: { name, color: input.color, setUp: true, ...(objective ? { objective, ...template } : {}) }, ...(orchestrator ? { orchestrator } : {}) },
 		}),
+	});
+	const template = input.objectiveTemplate ? { objectiveTemplate: input.objectiveTemplate } : {};
+	const res = await create(template).catch((cause: unknown) => {
+		// A machine on an older version refuses the template field before making anything; it still takes the objective.
+		if (!objective || !input.objectiveTemplate || !(cause instanceof ApiError) || cause.code !== "INVALID_JSON") throw cause;
+		return create({});
 	});
 	const data = (await res.json()) as { project?: { id?: unknown } };
 	if (typeof data.project?.id !== "string") throw new AoError("ORCHESTRATOR_CREATE_NO_ID", "The machine didn't say which orchestrator it made.");

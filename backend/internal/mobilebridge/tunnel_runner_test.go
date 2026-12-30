@@ -123,8 +123,8 @@ func TestEdgeRefusedToken(t *testing.T) {
 		`2026-11-02T09:17:05Z ERR Serve tunnel error error="Unauthorized: Tunnel not found" connIndex=0 event=0 ip=198.41.192.7`:                   false,
 		`2026-11-02T09:17:44Z INF Registered tunnel connection connIndex=0 event=0 ip=198.41.192.7`:                                                false,
 	} {
-		if got := edgeRefusedToken(line); got != want {
-			t.Errorf("edgeRefusedToken(%q) = %v, want %v", line, got, want)
+		if got := edgeRefusalReason(line); (got != "") != want {
+			t.Errorf("edgeRefusalReason(%q) = %q, want %v", line, got, want)
 		}
 	}
 }
@@ -184,7 +184,7 @@ func TestTunnelRunnerRepairsARefusedTunnel(t *testing.T) {
 	refusals := strings.Repeat(refusedLine+"\n", connectorRefusals)
 	// Only the refusals can stop it inside the test's time.
 	r, _, err := runUntilStopped(t, registeredLine+"\n"+refusals, time.Hour)
-	if err == nil || !strings.Contains(err.Error(), "refusing") || !r.repair {
+	if err == nil || !strings.Contains(err.Error(), "invalid tunnel secret") || !r.repair {
 		t.Fatalf("runOnce = %v, repair %v", err, r.repair)
 	}
 	// The next run starts on a replacement tunnel: a device waiting on the
@@ -482,12 +482,12 @@ func TestConnectorHealthIgnoresWhatAWorkingTunnelPrints(t *testing.T) {
 	}
 	// Refusals while a new token propagates are absorbed until enough come in a row.
 	for i := 1; i < connectorRefusals; i++ {
-		if h.feed(refusedLine, time.Now()) {
+		if h.feed(refusedLine, time.Now()) != "" {
 			t.Fatalf("stopped after %d refusals", i)
 		}
 	}
 	h.feed(registeredLine, time.Now())
-	if h.feed(refusedLine, time.Now()) {
+	if h.feed(refusedLine, time.Now()) != "" {
 		t.Fatal("a registration did not reset the refusal count")
 	}
 }

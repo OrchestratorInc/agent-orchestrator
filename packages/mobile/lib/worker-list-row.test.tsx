@@ -34,7 +34,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST
 
 // expo-router's useRouter returns one stable router object; mirror that.
 const router = vi.hoisted(() => ({ push: vi.fn() }));
-vi.mock("expo-router", () => ({ useRouter: () => router, useFocusEffect: (callback: () => void) => { counters.focus = callback; } }));
+vi.mock("expo-router", () => ({ useRouter: () => router, useIsFocused: () => true, useFocusEffect: (callback: () => void) => { counters.focus = callback; } }));
 const backHandler = vi.hoisted(() => ({ listeners: [] as (() => boolean)[] }));
 vi.mock("react-native", () => ({
 	ActivityIndicator: "ActivityIndicator",
@@ -87,6 +87,7 @@ vi.mock("./worker-row-interaction", () => ({ WorkerRowInteraction: (props: { chi
 vi.mock("./ui", () => ({ ListSectionHeader: "ListSectionHeader" }));
 vi.mock("./orchestrator/OrchestratorFace", () => ({ OrchestratorFace: "OrchestratorFace" }));
 vi.mock("./orchestrator/useWorkerOwners", () => { const none = () => undefined; return { useWorkerOwners: () => none }; });
+vi.mock("./orchestrator/useOrchestratorPresentation", () => { const nameOf = (project: { name: string }) => project.name; return { useOrchestratorNames: () => nameOf }; });
 vi.mock("./store", () => ({ useApp: () => ({ ...boardStore, ...useContext(appContext) }) }));
 vi.mock("./useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaListener: "SafeAreaListener" }));
@@ -178,8 +179,12 @@ describe("WorkerListRow", () => {
 		expect(renderer.root.findAllByType("Pressable" as never).filter(node => node.props.accessibilityLabel?.includes("updated"))).toHaveLength(0);
 		act(() => renderer.unmount());
 	});
-	it("keeps the board data and bound worker actions stable across notification publications", () => {
+	it("keeps unchanged workers stable across notifications and minute changes", ({ onTestFinished }) => {
+		const start = Date.parse("2026-10-09T00:30:00Z");
+		const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+		onTestFinished(() => { clock.mockRestore(); });
 		const sessions = Array.from({ length: 120 }, (_, index) => ({ ...session, id: String(index) }));
+		sessions[0] = { ...sessions[0], lastInteractionAt: new Date(start - 120_000).toISOString() };
 		const board = <WorkerBoardList sessions={sessions} contentBottomInset={0} refreshing={false} onRefresh={vi.fn()} />;
 		let renderer!: ReactTestRenderer;
 		act(() => { renderer = create(<appContext.Provider value={{ currentHostId: "host-1", notificationsUnread: 0 }}>{board}</appContext.Provider>); });
@@ -191,11 +196,17 @@ describe("WorkerListRow", () => {
 		expect(after.renderItem).toBe(before.renderItem);
 		expect(counters.renders).toBe(0);
 		expect(after.itemLayoutAnimation).toBeUndefined();
+		const age = () => renderer.root.findAllByProps({ testID: "worker-updated" })[0].props.children;
+		expect(age()).toBe("2m");
+		clock.mockReturnValue(start + 60_000);
+		act(() => { renderer.update(<appContext.Provider value={{ currentHostId: "host-1", notificationsUnread: 4 }}>{board}</appContext.Provider>); });
+		expect(age()).toBe("3m");
+		expect(counters.renders).toBe(1);
 		act(() => renderer.unmount());
 	});
 	it("does not redraw unchanged workers when the app notification count changes", () => {
 		const props = {
-			session, projectName: "Project", isRenaming: false, nowBucket: 1,
+			session, projectName: "Project", isRenaming: false, updated: "2m",
 			onSwipeOpen: vi.fn(), onSwipeClose: vi.fn(), onRenameStart: vi.fn(), onRenameCancel: vi.fn(),
 			onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onSetRead: vi.fn(async () => {}),
 			onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
@@ -216,7 +227,7 @@ describe("WorkerListRow", () => {
 		act(() => {
 			renderer = create(
 				<WorkerListRow
-					session={session} projectName="Project" isRenaming={false} nowBucket={1}
+					session={session} projectName="Project" isRenaming={false} updated="2m"
 					onSwipeOpen={vi.fn()} onSwipeClose={vi.fn()} onRenameStart={vi.fn()} onRenameCancel={vi.fn()}
 					onRename={vi.fn(async () => {})} onSetPinned={vi.fn(async () => {})} onSetRead={vi.fn(async () => {})} onDelete={vi.fn()} onResume={vi.fn()} onRestore={vi.fn()}
 				/>,
@@ -234,7 +245,7 @@ describe("WorkerListRow", () => {
 					projectName="Agent Orchestrator"
 					machine={{ name: "A very long development machine name", appearance: { symbol: "server" } }}
 					isRenaming={false}
-					nowBucket={1}
+					updated="2m"
 					onSwipeOpen={vi.fn()}
 					onSwipeClose={vi.fn()}
 					onRenameStart={vi.fn()}
@@ -262,7 +273,7 @@ describe("WorkerListRow", () => {
 			onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onSetRead: vi.fn(async () => {}), onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
 		};
 		act(() => {
-			renderer = create(<WorkerListRow session={session} projectName="Agent Orchestrator" unreachable isRenaming={false} nowBucket={1} {...handlers} />);
+			renderer = create(<WorkerListRow session={session} projectName="Agent Orchestrator" unreachable isRenaming={false} updated="2m" {...handlers} />);
 		});
 		const dimmed = renderer.root.findAll((node) => Array.isArray(node.props.style) && node.props.style.some((value: { opacity?: number } | false) => value && value.opacity === 0.5));
 		// The whole row dims as one, lead and lines together.
@@ -361,7 +372,7 @@ describe("renaming a worker in place", () => {
 		act(() => {
 			renderer = create(
 				<WorkerListRow
-					session={session} projectName="Agent Orchestrator" isRenaming nowBucket={1}
+					session={session} projectName="Agent Orchestrator" isRenaming updated="2m"
 					onSwipeOpen={vi.fn()} onSwipeClose={vi.fn()} onRenameStart={vi.fn()} onRenameCancel={onRenameCancel}
 					onRename={onRename} onSetPinned={vi.fn(async () => {})} onSetRead={vi.fn(async () => {})} onDelete={vi.fn()} onResume={vi.fn()} onRestore={vi.fn()}
 				/>,
@@ -441,18 +452,18 @@ describe("archived workers", () => {
 		renderer.root.findAllByType("Pressable" as never).filter((node) => node.props.accessibilityLabel?.startsWith("Restore "));
 	const openButtons = (renderer: ReactTestRenderer) =>
 		renderer.root.findAllByType("Pressable" as never).filter((node) => node.props.accessibilityLabel?.startsWith("Polish workers."));
-	const flush = async () => { await act(async () => { await Promise.resolve(); }); };
 
-	// Desktop's archive card has one action, Restore; a press opens the session
-	// read-only. Matching it here is what keeps an open Archive cheap: no menu,
-	// swipe container or gesture handlers behind every archived row.
-	it("renders archived sessions read-only with Restore as their only action", () => {
+	// One Pressable a row, which opens the session read-only; Restore is on that
+	// screen. It keeps an open Archive cheap: no menu, swipe container or gesture
+	// handlers behind every archived row.
+	it("renders archived sessions read-only, with no Restore on the row", () => {
 		let renderer!: ReactTestRenderer;
 		act(() => { renderer = create(board([live, archivedA, archivedB])); });
 		const rows = renderer.root.findByType("virtual-list" as never).props.data as { kind: string; session?: DashboardSession }[];
 		expect(rows.filter((row) => row.kind === "archived").map((row) => row.session!.id)).toEqual(["old-a", "old-b"]);
 		expect(rows.filter((row) => row.kind === "session").map((row) => row.session!.id)).toEqual(["live"]);
-		expect(restoreButtons(renderer)).toHaveLength(2);
+		expect(openButtons(renderer)).toHaveLength(2);
+		expect(restoreButtons(renderer)).toHaveLength(0);
 		expect(renderer.root.findAll((node) => node.props.testID === "archived-machine-identity" && typeof node.type === "string")).toHaveLength(2);
 		act(() => renderer.unmount());
 	});
@@ -497,105 +508,6 @@ describe("archived workers", () => {
 			params: { id: "old-a", projectId: "project-1", hostId: "mac", archived: "1" },
 		});
 		expect(boardStore.restore).not.toHaveBeenCalled();
-		act(() => renderer.unmount());
-	});
-
-	it("restores on its host and then opens the session", async () => {
-		router.push.mockClear();
-		boardStore.restore.mockReset().mockResolvedValue(undefined);
-		let renderer!: ReactTestRenderer;
-		act(() => { renderer = create(board([archivedA])); });
-		act(() => { restoreButtons(renderer)[0].props.onPress(); });
-		await flush();
-		expect(boardStore.restore).toHaveBeenCalledWith("old-a", "mac");
-		expect(router.push).toHaveBeenCalledWith({
-			pathname: "/session/[id]",
-			params: { id: "old-a", projectId: "project-1", hostId: "mac" },
-		});
-		act(() => renderer.unmount());
-	});
-
-	it("shows a failed restore under its own row and does not navigate", async () => {
-		router.push.mockClear();
-		boardStore.restore.mockReset().mockRejectedValue(new Error("Lab: restore failed on purpose."));
-		let renderer!: ReactTestRenderer;
-		act(() => { renderer = create(board([archivedA, archivedB])); });
-		act(() => { restoreButtons(renderer)[1].props.onPress(); });
-		await flush();
-		const alerts = renderer.root.findAll((node) => node.props.accessibilityRole === "alert" && typeof node.type === "string");
-		expect(alerts).toHaveLength(1);
-		expect(router.push).not.toHaveBeenCalled();
-		// The control is usable again for a retry.
-		expect(restoreButtons(renderer).every((button) => !button.props.disabled)).toBe(true);
-		act(() => renderer.unmount());
-	});
-
-	// Desktop disables Restore while the machine is disconnected: the request
-	// could not reach it, and the failure would only say so after a timeout.
-	it("disables Restore while the session's machine is offline", () => {
-		boardStore.restore.mockReset();
-		const other = { ...archivedB, hostId: "dev", hostName: "Dev" };
-		let renderer!: ReactTestRenderer;
-		const scoped = (hostStates: { hostId: string; connection: string }[]) => (
-			<appContext.Provider value={{ currentHostId: "host-1", notificationsUnread: 0, hostStates } as never}>{board([archivedA, other])}</appContext.Provider>
-		);
-		act(() => { renderer = create(scoped([{ hostId: "mac", connection: "closed" }, { hostId: "dev", connection: "open" }])); });
-		const [offline, online] = restoreButtons(renderer);
-		expect(offline.props.disabled).toBe(true);
-		expect(offline.props.accessibilityHint).toBe("Unavailable while this machine is offline.");
-		expect(online.props.disabled).toBe(false);
-		act(() => { offline.props.onPress(); });
-		expect(boardStore.restore).not.toHaveBeenCalled();
-		// Reconnecting brings it back.
-		act(() => { renderer.update(scoped([{ hostId: "mac", connection: "open" }, { hostId: "dev", connection: "open" }])); });
-		expect(restoreButtons(renderer).map((button) => button.props.disabled)).toEqual([false, false]);
-		act(() => renderer.unmount());
-	});
-
-	it("uses the board's own connection for a row without a host id", () => {
-		const scopedSession = { ...session, id: "scoped", isTerminated: true, status: "terminated" };
-		let renderer!: ReactTestRenderer;
-		act(() => {
-			renderer = create(
-				<appContext.Provider value={{ currentHostId: "host-1", notificationsUnread: 0, connection: "connecting" } as never}>{board([scopedSession])}</appContext.Provider>,
-			);
-		});
-		expect(restoreButtons(renderer)[0].props.disabled).toBe(true);
-		act(() => renderer.unmount());
-	});
-
-	// Tabs keep visited screens mounted, so leaving the board for another tab or
-	// session blurs it without unmounting. A restore that finishes then must not
-	// pull the user back, and must not leave Restore disabled either.
-	it("does not open a restored session after the board loses focus", async () => {
-		router.push.mockClear();
-		let finish!: () => void;
-		boardStore.restore.mockReset().mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
-		let renderer!: ReactTestRenderer;
-		act(() => { renderer = create(board([archivedA])); });
-		let blur!: () => void;
-		act(() => { blur = (counters.focus as () => () => void)(); });
-		act(() => { restoreButtons(renderer)[0].props.onPress(); });
-		act(() => blur());
-		await act(async () => { finish(); await Promise.resolve(); });
-		expect(boardStore.restore).toHaveBeenCalledTimes(1);
-		expect(router.push).not.toHaveBeenCalled();
-		expect(restoreButtons(renderer)[0].props.disabled).toBe(false);
-		act(() => renderer.unmount());
-	});
-
-	it("runs one restore at a time", async () => {
-		let finish!: () => void;
-		boardStore.restore.mockReset().mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
-		let renderer!: ReactTestRenderer;
-		act(() => { renderer = create(board([archivedA, archivedB])); });
-		act(() => { restoreButtons(renderer)[0].props.onPress(); });
-		expect(restoreButtons(renderer).map((button) => button.props.disabled)).toEqual([true, true]);
-		expect(restoreButtons(renderer)[0].props.accessibilityState).toEqual({ disabled: true, busy: true });
-		act(() => { restoreButtons(renderer)[1].props.onPress(); });
-		expect(boardStore.restore).toHaveBeenCalledTimes(1);
-		await act(async () => { finish(); await Promise.resolve(); });
-		expect(restoreButtons(renderer).map((button) => button.props.disabled)).toEqual([false, false]);
 		act(() => renderer.unmount());
 	});
 });
@@ -858,9 +770,9 @@ describe("a worker a V2 orchestrator started", () => {
 	it("leads its project line with the orchestrator's face", () => {
 		const h = { onSwipeOpen: vi.fn(), onSwipeClose: vi.fn(), onRenameStart: vi.fn(), onRenameCancel: vi.fn(), onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onSetRead: vi.fn(async () => {}), onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn() };
 		let renderer!: ReactTestRenderer;
-		act(() => { renderer = create(<WorkerListRow session={session} projectName="by QA" ownerLook="teal.tuner" isRenaming={false} nowBucket={1} {...h} />); });
+		act(() => { renderer = create(<WorkerListRow session={session} projectName="by QA" ownerLook="teal.tuner" isRenaming={false} updated="2m" {...h} />); });
 		expect(renderer.root.findByType("OrchestratorFace" as never).props).toMatchObject({ look: "teal.tuner", size: 14 });
-		act(() => { renderer.update(<WorkerListRow session={session} projectName="Agent Orchestrator" isRenaming={false} nowBucket={1} {...h} />); });
+		act(() => { renderer.update(<WorkerListRow session={session} projectName="Agent Orchestrator" isRenaming={false} updated="2m" {...h} />); });
 		expect(renderer.root.findAllByType("OrchestratorFace" as never)).toHaveLength(0);
 	});
 });
@@ -872,7 +784,7 @@ describe("an unread worker row", () => {
 	});
 	const render = (over: Partial<DashboardSession>, h: ReturnType<typeof handlers>) => {
 		let renderer!: ReactTestRenderer;
-		act(() => { renderer = create(<WorkerListRow session={{ ...session, ...over }} projectName="Agent Orchestrator" isRenaming={false} nowBucket={1} {...h} />); });
+		act(() => { renderer = create(<WorkerListRow session={{ ...session, ...over }} projectName="Agent Orchestrator" isRenaming={false} updated="2m" {...h} />); });
 		return renderer;
 	};
 	const flat = (style: unknown) => Object.assign({}, ...([style].flat(Infinity).filter(Boolean) as object[]));
@@ -942,7 +854,7 @@ describe("an unread worker row", () => {
 		const h = handlers();
 		const editing = (over: Partial<DashboardSession>) => {
 			let renderer!: ReactTestRenderer;
-			act(() => { renderer = create(<WorkerListRow session={{ ...session, ...over }} projectName="Agent Orchestrator" isRenaming nowBucket={1} {...h} />); });
+			act(() => { renderer = create(<WorkerListRow session={{ ...session, ...over }} projectName="Agent Orchestrator" isRenaming updated="2m" {...h} />); });
 			return renderer;
 		};
 		const unread = editing({ status: "idle", unread: true, replyAt: "2026-12-15T10:00:00Z" });
@@ -1007,7 +919,7 @@ describe("the pull request pill on a row", () => {
 	};
 	const render = (over: Partial<DashboardSession>) => {
 		let renderer!: ReactTestRenderer;
-		act(() => { renderer = create(<WorkerListRow session={{ ...session, ...over }} projectName="Agent Orchestrator" isRenaming={false} nowBucket={1} {...handlers} />); });
+		act(() => { renderer = create(<WorkerListRow session={{ ...session, ...over }} projectName="Agent Orchestrator" isRenaming={false} updated="2m" {...handlers} />); });
 		return renderer;
 	};
 

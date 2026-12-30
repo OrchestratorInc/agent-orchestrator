@@ -1,5 +1,6 @@
 import { cloudPullRequestAutomation } from "../../../../packages/shared/chat/pull-request-automation";
-import { isDaemonLead, opensWithDigestMarker } from "../components/chat/background-turns";
+import { isEmptyTell, isPlaceholderText, opensWithHiddenTag } from "../../../../packages/shared/chat/wake-tags";
+import { isDaemonLead } from "../components/chat/background-turns";
 import type { PreviewableMessage } from "./bot-message-preview";
 import type { CloudCpClientEvent } from "./cloud-cp";
 
@@ -50,10 +51,13 @@ export function cloudPreviewMessages(events: readonly CloudCpClientEvent[], hide
 	const lead = new Map<string, boolean>();
 	const deleted = new Set<string>();
 	const tells = new Set<PreviewableMessage>();
+	const written = new Set<string>();
+	const answers: { turnId: string; message: PreviewableMessage }[] = [];
 	for (const event of events) {
 		const payload = payloadOf(event);
 		const turnId = str(payload.turnId);
 		if (event.type === "chat.user_message" && !lead.has(turnId)) lead.set(turnId, opensWake(event));
+		if (event.type === "chat.user_message" && payload.origin !== "automation") written.add(turnId);
 		if (event.type === "chat.turn_interrupted" && payload.reason === "deleted" && turnId) deleted.add(turnId);
 	}
 	for (const event of events) {
@@ -67,8 +71,9 @@ export function cloudPreviewMessages(events: readonly CloudCpClientEvent[], hide
 		} else if (event.type === "chat.activity") {
 			const detail = ((payload.activity as Record<string, unknown> | undefined)?.detail ?? {}) as Record<string, unknown>;
 			const told = detail.event === "orchestrator_message" ? detail.orchestratorMessage as Record<string, unknown> | undefined : undefined;
-			if (!told) continue;
-			const tell: PreviewableMessage = { role: "assistant", origin: "provider", text: str(told.text), ...at };
+			if (!told || (hideWakes && isEmptyTell([told.text, told.detail].map(str).filter(Boolean).join("\n\n")))) continue;
+			const tell: PreviewableMessage = { role: "assistant", origin: "provider", text: isPlaceholderText(str(told.text)) && str(told.detail) ? str(told.detail) : str(told.text), ...at };
+			answers.push({ turnId, message: tell });
 			tells.add(tell);
 			messages.push(tell);
 		} else if (event.type === "chat.assistant_delta" && !(hideWakes && lead.get(turnId) !== false)) {
@@ -80,8 +85,18 @@ export function cloudPreviewMessages(events: readonly CloudCpClientEvent[], hide
 			}
 			const started: PreviewableMessage = { role: "assistant", origin: "provider", text: str(payload.text), ...at };
 			replies.set(key, started);
+			answers.push({ turnId, message: started });
 			messages.push(started);
 		}
 	}
-	return hideWakes ? messages.filter((message) => message.role !== "assistant" || tells.has(message) || !opensWithDigestMarker(message.text, true)) : messages;
+	if (!hideWakes) return messages;
+	const hidden = new Set<PreviewableMessage>();
+	const answered = new Set<string>();
+	for (const { turnId, message } of answers.reverse()) {
+		if (tells.has(message)) answered.add(turnId);
+		else if (opensWithHiddenTag(message.text, true)) hidden.add(message);
+		else if (!isPlaceholderText(message.text, true)) answered.add(turnId);
+		else if (!written.has(turnId) || answered.has(turnId)) hidden.add(message);
+	}
+	return messages.filter((message) => !hidden.has(message));
 }

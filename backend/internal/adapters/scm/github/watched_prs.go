@@ -11,14 +11,16 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
 )
 
 const (
-	watchedPRFields      = `state headRefOid updatedAt viewerLatestReviewRequest{ id } commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state contexts(first:100){ ` + watchedContextFields + ` } } } } }`
+	watchedPRFields      = `state isDraft reviewDecision mergeable mergeStateStatus headRefOid updatedAt viewerLatestReviewRequest{ id } latestOpinionatedReviews(first:100){ nodes{ state commit{ oid } author{ login } } pageInfo{ hasNextPage } } commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state contexts(first:100){ ` + watchedContextFields + ` } } } } }`
 	watchedContextFields = `nodes{ __typename ... on CheckRun { ` + checkRunFields + ` } ... on StatusContext { id context state } } pageInfo{ hasNextPage endCursor }`
 	// A thread's last comment says who answered last, and its replyTo is the comment that started the thread. Reading
 	// only that keeps the cost at one point per PR.
-	watchedThreadFields = `reviewThreads(last:100){ totalCount pageInfo{ hasPreviousPage startCursor } nodes{ isResolved isOutdated comments(last:1){ nodes{ viewerDidAuthor replyTo{ viewerDidAuthor } } } } }`
+	watchedThreadFields = `reviewThreads(last:100){ totalCount pageInfo{ hasPreviousPage startCursor } nodes{ isResolved isOutdated path line comments(last:1){ nodes{ viewerDidAuthor author{ login __typename } replyTo{ viewerDidAuthor author{ login __typename } } } } } }`
 	// maxWatchedContextPages bounds the extra requests one FetchWatchedPRs makes for PRs with more than 100 checks. A PR
 	// whose checks are not all read keeps its CI unknown and is read again on its next look.
 	maxWatchedContextPages = 4
@@ -168,24 +170,48 @@ func watchedPR(pr map[string]any) ports.WatchedPR {
 	if request, ok := pr["viewerLatestReviewRequest"].(map[string]any); ok {
 		out.ReviewRequestID, _ = request["id"].(string)
 	}
-	if statusRollup(pr) == nil {
+	out.Needs.Draft, _ = pr["isDraft"].(bool)
+	out.Needs.Review = string(reviewDecisionFromGraphQL(pr))
+	latest, _ := pr["latestOpinionatedReviews"].(map[string]any)
+	// An unread review may ask for changes on the head.
+	out.Needs.Rereview = !pageInfoHasMore(latest) && prwatch.Rereview(out.HeadSHA, watchedReviews(latest))
+	out.Needs.CommentsUnread = true
+	switch {
+	case str(pr["mergeable"]) == "CONFLICTING":
+		out.Needs.Merge = prwatch.MergeConflicting
+	case str(pr["mergeStateStatus"]) == "BLOCKED":
+		out.Needs.Merge = prwatch.MergeBlocked
+	case str(pr["mergeStateStatus"]) == "BEHIND":
+		out.Needs.Merge = prwatch.MergeBehind
+	case str(pr["mergeable"]) == "MERGEABLE" && (str(pr["mergeStateStatus"]) == "CLEAN" || str(pr["mergeStateStatus"]) == "HAS_HOOKS"):
+		out.Needs.Merge = prwatch.MergeMergeable
+	}
+	roll := statusRollup(pr)
+	if roll == nil {
 		// GitHub has no rollup for a head commit without any status or check.
 		if commits, _ := pr["commits"].(map[string]any); len(nodes(commits["nodes"])) > 0 {
 			out.CI = ports.WatchedCINone
 		}
 		return out
 	}
-	// A check list with pages left unread cannot say CI finished, even with a failure among what was read.
-	if contexts := statusContexts(pr); contexts != nil && pageInfoHasMore(contexts) {
-		return out
-	}
-	switch ciSummaryFromGraphQL(pr) {
+	switch ciSummaryFromRollup(roll, true) {
 	case domain.CIPassing:
 		out.CI = ports.WatchedCIPassed
 	case domain.CIFailing:
 		out.CI, out.CIRun = ports.WatchedCIFailed, watchedCIRun(statusContexts(pr))
 	case domain.CIPending:
 		out.CI = ports.WatchedCIPending
+	}
+	return out
+}
+
+func watchedReviews(latest map[string]any) []prwatch.Review {
+	reviews := nodes(latest["nodes"])
+	out := make([]prwatch.Review, 0, len(reviews))
+	for _, n := range reviews {
+		author, _ := n["author"].(map[string]any)
+		commit, _ := n["commit"].(map[string]any)
+		out = append(out, prwatch.Review{Author: str(author["login"]), State: strings.ToLower(str(n["state"])), TargetSHA: str(commit["oid"])})
 	}
 	return out
 }
@@ -229,14 +255,21 @@ func watchedThreads(threads map[string]any) ports.WatchedThreads {
 		comment, _ := last[0].(map[string]any)
 		lastMine, _ := comment["viewerDidAuthor"].(bool)
 		startedMine := lastMine
+		author, _ := comment["author"].(map[string]any)
+		bot := isBotAuthor(author)
 		if root, ok := comment["replyTo"].(map[string]any); ok {
 			startedMine, _ = root["viewerDidAuthor"].(bool)
+			author, _ = root["author"].(map[string]any)
+			bot = bot && isBotAuthor(author)
+		}
+		resolved, _ := thread["isResolved"].(bool)
+		if contract.IsActionableReviewComment(resolved, bot, str(thread["path"]), int(num(thread["line"]))) {
+			out.Actionable++
 		}
 		if !startedMine {
 			continue
 		}
 		out.Mine++
-		resolved, _ := thread["isResolved"].(bool)
 		outdated, _ := thread["isOutdated"].(bool)
 		switch {
 		case resolved:

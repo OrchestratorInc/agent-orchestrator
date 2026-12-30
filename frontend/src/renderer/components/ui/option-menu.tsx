@@ -55,16 +55,22 @@ export function OptionMenu({ modal, ...props }: React.ComponentProps<typeof Drop
 
 export const OptionMenuTrigger = forwardRef<
 	HTMLButtonElement,
-	ButtonHTMLAttributes<HTMLButtonElement> & { showCaret?: boolean; variant?: "secondary" | "ghost" }
->(function OptionMenuTrigger({ className, children, showCaret = true, variant = "secondary", ...props }, ref) {
+	ButtonHTMLAttributes<HTMLButtonElement> & {
+		showCaret?: boolean;
+		variant?: "secondary" | "ghost";
+		/** Why the menu may not open, as the tooltip. The button's `disabled` alone still opens it on a real press. */
+		lockedReason?: string;
+	}
+>(function OptionMenuTrigger({ className, children, showCaret = true, variant = "secondary", lockedReason, title, ...props }, ref) {
 	return (
-		<DropdownMenuPrimitive.Trigger asChild>
-			<button ref={ref} type="button" className={cn("group/option-menu-trigger", variant === "ghost" ? MENU_GHOST_TRIGGER_CHROME : MENU_TRIGGER_CHROME, className)} {...props}>
+		<DropdownMenuPrimitive.Trigger asChild disabled={lockedReason !== undefined}>
+			<button ref={ref} type="button" title={lockedReason ?? title} className={cn("group/option-menu-trigger", variant === "ghost" ? MENU_GHOST_TRIGGER_CHROME : MENU_TRIGGER_CHROME, className)} {...props}>
 				{children}
 				{showCaret ? (
 					<ChevronDown
 						className="size-icon-sm shrink-0 group-data-[state=open]/option-menu-trigger:rotate-180"
 						aria-hidden="true"
+						data-option-caret=""
 					/>
 				) : null}
 			</button>

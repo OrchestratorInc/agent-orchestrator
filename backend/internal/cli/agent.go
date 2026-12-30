@@ -6,6 +6,8 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 type agentListOptions struct {
@@ -58,9 +60,9 @@ type ensureAgentReadinessRequest struct {
 func newAgentCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "agent",
-		Short: "Inspect agent catalog readiness and default models",
+		Short: "Inspect agent readiness, models and default models",
 	}
-	cmd.AddCommand(newAgentListCommand(ctx), newAgentDefaultCommand(ctx))
+	cmd.AddCommand(newAgentListCommand(ctx), newAgentModelsCommand(ctx), newAgentDefaultCommand(ctx))
 	return cmd
 }
 
@@ -89,7 +91,14 @@ func newAgentListCommand(ctx *commandContext) *cobra.Command {
 
 func readinessInventory(readiness agentReadinessResponse) agentInventory {
 	inv := agentInventory{Supported: make([]agentInfo, 0, len(readiness.Agents)), Installed: []agentInfo{}, Authorized: []agentInfo{}}
+	installed := map[domain.AgentHarness]bool{}
 	for _, snapshot := range readiness.Agents {
+		installed[domain.AgentHarness(snapshot.ID)] = snapshot.Installation.State == "installed"
+	}
+	for _, snapshot := range readiness.Agents {
+		if !domain.ListsAgent(domain.AgentHarness(snapshot.ID), installed) {
+			continue
+		}
 		authStatus := snapshot.Authentication.State
 		if authStatus == "not_applicable" {
 			authStatus = "authorized"

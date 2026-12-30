@@ -95,3 +95,10 @@ func (c *Controller) QueuedSwitchDeferred() bool {
 func (s *Service) HoldProviderSwitch(id domain.SessionID) (release func(), err error) {
 	return s.lockProviderSwitch(context.Background(), id)
 }
+
+// SetUserHold shortens how long one tool call may keep the user's message from the agent.
+func (c *Controller) SetUserHold(limit time.Duration) {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	c.userHold = limit
+}

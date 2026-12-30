@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { createTrayLifecycle, isTrayEnabled, type TrayLifecycleDeps } from "./tray-lifecycle";
 import type { TrayController } from "./tray";
-import { TRAY_OPEN_SESSION_CHANNEL } from "../shared/tray";
+import { OPEN_SETTINGS_SHORTCUT_CHANNEL } from "../shared/shortcuts";
+import { TRAY_OPEN_ORCHESTRATOR_CHANNEL } from "../shared/tray";
 
 type FakeWebContents = {
 	isLoading: () => boolean;
@@ -13,7 +14,7 @@ function fakeWindow(loading = false): { webContents: FakeWebContents } {
 }
 
 function fakeTrayController() {
-	return { setState: vi.fn(), setLocale: vi.fn(), setAwakeState: vi.fn(), clear: vi.fn(), dispose: vi.fn() };
+	return { setState: vi.fn(), setLocale: vi.fn(), setAwakeState: vi.fn(), setAwakeToggle: vi.fn(), refreshMenu: vi.fn(), clear: vi.fn(), dispose: vi.fn() };
 }
 
 function setup(overrides: Partial<TrayLifecycleDeps> = {}) {
@@ -40,31 +41,43 @@ describe("isTrayEnabled", () => {
 	});
 });
 
-describe("createTrayLifecycle openSession", () => {
+describe("createTrayLifecycle openOrchestrator", () => {
 	it("focuses the window and sends immediately when the window is not loading", () => {
 		const { lifecycle, window, focusWindow } = setup();
-		lifecycle.openSession({ projectId: "p1", sessionId: "s1" });
+		lifecycle.openOrchestrator({ projectId: "p1", hostId: "h1" });
 		expect(focusWindow).toHaveBeenCalledTimes(1);
-		expect(window.webContents.send).toHaveBeenCalledWith(TRAY_OPEN_SESSION_CHANNEL, { projectId: "p1", sessionId: "s1" });
+		expect(window.webContents.send).toHaveBeenCalledWith(TRAY_OPEN_ORCHESTRATOR_CHANNEL, { projectId: "p1", hostId: "h1" });
 	});
 
 	it("queues the target instead of sending while the window is still loading", () => {
 		const window = fakeWindow(true);
 		const { lifecycle } = setup({ getWindow: () => window as never });
-		lifecycle.openSession({ projectId: "p1", sessionId: "s1" });
+		lifecycle.openOrchestrator({ projectId: "p1", hostId: "h1" });
 		expect(window.webContents.send).not.toHaveBeenCalled();
 		lifecycle.handleRendererReady(eventFrom(window.webContents));
-		expect(window.webContents.send).toHaveBeenCalledWith(TRAY_OPEN_SESSION_CHANNEL, { projectId: "p1", sessionId: "s1" });
+		expect(window.webContents.send).toHaveBeenCalledWith(TRAY_OPEN_ORCHESTRATOR_CHANNEL, { projectId: "p1", hostId: "h1" });
 	});
 
 	it("queues the target when there is no window at all", () => {
 		const window = fakeWindow(true);
 		let currentWindow: ReturnType<typeof fakeWindow> | null = null;
 		const { lifecycle } = setup({ getWindow: () => currentWindow as never });
-		lifecycle.openSession({ projectId: "p1", sessionId: "s1" });
+		lifecycle.openOrchestrator({ projectId: "p1", hostId: "h1" });
 		currentWindow = window;
 		lifecycle.handleRendererReady(eventFrom(window.webContents));
-		expect(window.webContents.send).toHaveBeenCalledWith(TRAY_OPEN_SESSION_CHANNEL, { projectId: "p1", sessionId: "s1" });
+		expect(window.webContents.send).toHaveBeenCalledWith(TRAY_OPEN_ORCHESTRATOR_CHANNEL, { projectId: "p1", hostId: "h1" });
+	});
+});
+
+describe("createTrayLifecycle openSettings", () => {
+	it("focuses the window and opens Settings, queueing it while the window loads", () => {
+		const window = fakeWindow(true);
+		const { lifecycle, focusWindow } = setup({ getWindow: () => window as never });
+		lifecycle.openSettings();
+		expect(focusWindow).toHaveBeenCalledTimes(1);
+		expect(window.webContents.send).not.toHaveBeenCalled();
+		lifecycle.handleRendererReady(eventFrom(window.webContents));
+		expect(window.webContents.send).toHaveBeenCalledWith(OPEN_SETTINGS_SHORTCUT_CHANNEL);
 	});
 });
 
@@ -90,11 +103,11 @@ describe("createTrayLifecycle sender validation", () => {
 	it("ignores a renderer-ready ping from a sender that is not the tracked window", () => {
 		const loadingWindow = fakeWindow(true);
 		const { lifecycle } = setup({ getWindow: () => loadingWindow as never });
-		lifecycle.openSession({ projectId: "p1", sessionId: "s1" });
+		lifecycle.openOrchestrator({ projectId: "p1", hostId: "h1" });
 		lifecycle.handleRendererReady(eventFrom({ other: true }));
 		expect(loadingWindow.webContents.send).not.toHaveBeenCalled();
 		lifecycle.handleRendererReady(eventFrom(loadingWindow.webContents));
-		expect(loadingWindow.webContents.send).toHaveBeenCalledWith(TRAY_OPEN_SESSION_CHANNEL, { projectId: "p1", sessionId: "s1" });
+		expect(loadingWindow.webContents.send).toHaveBeenCalledWith(TRAY_OPEN_ORCHESTRATOR_CHANNEL, { projectId: "p1", hostId: "h1" });
 	});
 });
 
@@ -102,13 +115,10 @@ describe("createTrayLifecycle pending-target flush", () => {
 	it("flushes a queued target once the renderer reports ready", () => {
 		const loadingWindow = fakeWindow(true);
 		const { lifecycle } = setup({ getWindow: () => loadingWindow as never });
-		lifecycle.openSession({ projectId: "p1", sessionId: "s1" });
+		lifecycle.openOrchestrator({ projectId: "p1", hostId: "h1" });
 
 		lifecycle.handleRendererReady(eventFrom(loadingWindow.webContents));
-		expect(loadingWindow.webContents.send).toHaveBeenCalledWith(TRAY_OPEN_SESSION_CHANNEL, {
-			projectId: "p1",
-			sessionId: "s1",
-		});
+		expect(loadingWindow.webContents.send).toHaveBeenCalledWith(TRAY_OPEN_ORCHESTRATOR_CHANNEL, { projectId: "p1", hostId: "h1" });
 	});
 
 	it("does nothing on renderer-ready when there is no queued target", () => {
@@ -123,7 +133,7 @@ describe("createTrayLifecycle clear and dispose", () => {
 		const loadingWindow = fakeWindow(true);
 		const tray = fakeTrayController();
 		const { lifecycle } = setup({ getWindow: () => loadingWindow as never, getTrayController: () => tray });
-		lifecycle.openSession({ projectId: "p1", sessionId: "s1" });
+		lifecycle.openOrchestrator({ projectId: "p1", hostId: "h1" });
 
 		lifecycle.clear();
 		lifecycle.handleRendererReady(eventFrom(loadingWindow.webContents));
@@ -135,7 +145,7 @@ describe("createTrayLifecycle clear and dispose", () => {
 		const loadingWindow = fakeWindow(true);
 		const tray = fakeTrayController();
 		const { lifecycle } = setup({ getWindow: () => loadingWindow as never, getTrayController: () => tray });
-		lifecycle.openSession({ projectId: "p1", sessionId: "s1" });
+		lifecycle.openOrchestrator({ projectId: "p1", hostId: "h1" });
 
 		lifecycle.clearPendingTarget();
 		lifecycle.handleRendererReady(eventFrom(loadingWindow.webContents));

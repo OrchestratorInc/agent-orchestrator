@@ -8,6 +8,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // A chat row's line is the person's prompt until the agent replies, then the
@@ -71,9 +72,12 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 	if err := s.ClaimChatControllerGeneration(ctx, session.ID, "gen-1"); err != nil {
 		t.Fatal(err)
 	}
-	msg := domain.ConversationMessage{ID: "u1", Text: "Thanks", Origin: domain.MessageOriginHuman}
+	msg := domain.ConversationMessage{ID: "u1", Text: "[now] explain this tag", Origin: domain.MessageOriginHuman}
 	if _, err := s.AppendUserMessage(ctx, conversation.ID, session.ID, "gen-1", msg, "turn-u1", histClock); err != nil {
 		t.Fatal(err)
+	}
+	if got, err := s.SessionLatestMessages(ctx, []domain.SessionID{session.ID}); err != nil || got[session.ID] != "[now] explain this tag" {
+		t.Fatalf("preview = %v, %v; want the person's prompt as they wrote it", got, err)
 	}
 	if err := s.AdoptProviderTurn(ctx, conversation.ID, session.ID, "gen-1", "turn-a1", "provider-turn", histClock.Add(time.Second)); err != nil {
 		t.Fatal(err)
@@ -133,7 +137,7 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 		}
 	}
 	wake("1", "[digest] A merged the schema change.")
-	expect("Orchestrator V1 hides nothing", "[digest] A merged the schema change.")
+	expect("Orchestrator V1 hides only the tag", "A merged the schema change.")
 	if err := s.SetOrchestratorMode(ctx, domain.OrchestratorModeV2, at); err != nil {
 		t.Fatal(err)
 	}
@@ -147,6 +151,112 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 	expect("tell delivered", "Checkout is blocked.")
 	turn("4", domain.MessageOriginHuman, "> **[Digest]** Nothing new since the merge.")
 	expect("digest-marked reply in the user's turn", "Checkout is blocked.")
+	turn("silent", domain.MessageOriginHuman, "[silent] Nothing here needs them.")
+	expect("silent reply", "Checkout is blocked.")
 	turn("5", domain.MessageOriginHuman, "Nothing new since the merge.")
 	expect("plain reply in the user's turn", "Nothing new since the merge.")
+	turn("dots", domain.MessageOriginHuman, "**…**")
+	expect("reply of only an ellipsis", "Nothing new since the merge.")
+	wake("told-dots", "…")
+	deliver("told-dots", "…", `{"kind":"tell","text":"…"}`)
+	expect("tell of only an ellipsis", "Nothing new since the merge.")
+	wake("told-after-dots", "…")
+	deliver("told-after-dots", "…", `{"kind":"tell","text":"…","detail":"Nightly is green."}`)
+	expect("tell that opens with an ellipsis", "Nightly is green.")
+	wake("digest-dots", "…")
+	deliver("digest-dots", "While you were away", `{"kind":"digest","text":"While you were away","items":["…","Audit is clean."]}`)
+	expect("digest whose first line is only an ellipsis", "Audit is clean.")
+	wake("digest-only-dots", "…")
+	deliver("digest-only-dots", "While you were away", `{"kind":"digest","text":"While you were away","items":["…","..."]}`)
+	expect("digest of only ellipses", "Audit is clean.")
+	turn("code-dots", domain.MessageOriginHuman, "    ...")
+	expect("ellipsis indented as code", "    ...")
+	turn("ends-in-dots", domain.MessageOriginHuman, "Nothing new since the merge.")
+
+	open := func(n string) {
+		t.Helper()
+		at = at.Add(time.Minute)
+		prompt := domain.ConversationMessage{ID: "wake-" + n, Text: "Why you woke: a worker reported", Origin: domain.MessageOriginAutomation}
+		if _, err := s.AppendUserMessage(ctx, conversation.ID, session.ID, "gen-1", prompt, "turn-wake-"+n, at); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.BindTurnToProvider(ctx, "turn-wake-"+n, "provider-wake-"+n, at); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpsertActivity(ctx, conversation.ID, "provider-wake-"+n, domain.ConversationActivity{
+			ID: "card-" + n, Kind: domain.ActivityKindUserInput, Status: domain.ActivityStatusPending, Summary: "Merge now?",
+			Detail: json.RawMessage(`{"message":"PR #12 is green.","schema":{"options":[{"const":"Wait"}]}}`), ProviderItemID: "card-" + n,
+		}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	say := func(n, text string) {
+		t.Helper()
+		if err := s.AppendAssistantDelta(ctx, conversation.ID, "item-wake-"+n, "provider-wake-"+n, text, "reply-wake-"+n, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open("6")
+	say("6", "Should I merge now?")
+	expect("reply repeating an open question card", "Nothing new since the merge.")
+	if card, err := s.OpenQuestionText(ctx, "turn-wake-6"); err != nil || card != "Merge now?\nPR #12 is green.\nWait" {
+		t.Fatalf("open card = %q, %v; want its question, context and options", card, err)
+	}
+	if err := s.UpsertActivity(ctx, conversation.ID, "provider-wake-6", domain.ConversationActivity{
+		ID: "steer-6", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Summary: "Status?", ProviderItemID: "steer-6",
+		Detail: json.RawMessage(`{"event":"steer","origin":"automation","authoredByUser":true,"senderSessionId":"bot-2"}`),
+	}, at); err != nil {
+		t.Fatal(err)
+	}
+	expect("the user's message, sent through a session, joined it", "Should I merge now?")
+	if err := s.SettleTurn(ctx, conversation.ID, "provider-wake-6", domain.TurnStateCompleted, "", at); err != nil {
+		t.Fatal(err)
+	}
+
+	at = at.Add(time.Minute)
+	if _, err := s.AppendUserMessage(ctx, conversation.ID, session.ID, "gen-1", domain.ConversationMessage{ID: "u7", Text: "Status?", Origin: domain.MessageOriginHuman}, "turn-wake-7", at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BindTurnToProvider(ctx, "turn-wake-7", "provider-wake-7", at); err != nil {
+		t.Fatal(err)
+	}
+	say("7", "[n")
+	expect("start of a tag", "Should I merge now?")
+	say("7", "ote] All green.")
+	expect("bracketed text that is no tag", "[note] All green.")
+	at = at.Add(time.Minute)
+	results := domain.ConversationMessage{ID: "sub", Text: "Why you woke: Research finished.\n\n" + orchestratorv2.SubagentNote, Origin: domain.MessageOriginAutomation}
+	if _, err := s.AppendUserMessage(ctx, conversation.ID, session.ID, "gen-1", results, "turn-sub", at); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{"turn-sub": true, "turn-wake-6": false} {
+		if got, err := s.TurnFromSubagent(ctx, id); err != nil || got != want {
+			t.Fatalf("TurnFromSubagent(%s) = %v, %v; want %v", id, got, err, want)
+		}
+	}
+	switched := func(n, event, item string) {
+		t.Helper()
+		at = at.Add(time.Minute)
+		if err := s.UpsertActivity(ctx, conversation.ID, "", domain.ConversationActivity{
+			ID: "switch-" + n, Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Summary: event,
+			Detail: json.RawMessage(`{"event":"` + event + `"}`), ProviderItemID: domain.OrchestratorMarkerProviderItemID(item, int64(len(n))),
+		}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	turn("9", domain.MessageOriginHuman, "[digest] D is green.")
+	switched("1", domain.OrchestratorV1Event, domain.OrchestratorV1ProviderItemID)
+	if err := s.SetOrchestratorMode(ctx, domain.OrchestratorModeV1, at); err != nil {
+		t.Fatal(err)
+	}
+	expect("a digest reply from V2, back in V1", "[note] All green.")
+	wake("10", "[digest] E merged.")
+	expect("a reply tagged in V1", "E merged.")
+	switched("22", domain.OrchestratorV2Event, domain.OrchestratorV2ProviderItemID)
+	if err := s.SetOrchestratorMode(ctx, domain.OrchestratorModeV2, at); err != nil {
+		t.Fatal(err)
+	}
+	expect("the same reply, back in V2", "E merged.")
+	turn("8", domain.MessageOriginHuman, "[silent](https://x.dev) is documented.")
+	expect("a link that reads like a tag", "[silent](https://x.dev) is documented.")
 }

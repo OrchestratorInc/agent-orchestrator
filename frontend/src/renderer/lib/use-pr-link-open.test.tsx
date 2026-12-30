@@ -20,7 +20,8 @@ const session = (id: string, prUrls: string[], extra: Partial<WorkspaceSession> 
 
 function renderOpen(current: WorkspaceSession, sessions: WorkspaceSession[], summaryUrls: string[] = [], summaryPRs: object[] = [], panelSessions?: WorkspaceSession[]) {
 	const client = new QueryClient();
-	if (summaryUrls.length > 0 || summaryPRs.length > 0) client.setQueryData(sessionScmSummaryQueryKey(current.id, undefined), { prs: [...summaryUrls.map(prFact), ...summaryPRs] });
+	const key = current.cloud ? ["cloud-session-scm-summary", "cloud", current.cloud.orgId, current.id] : sessionScmSummaryQueryKey(current.id);
+	if (summaryUrls.length > 0 || summaryPRs.length > 0) client.setQueryData(key, { prs: [...summaryUrls.map(prFact), ...summaryPRs] });
 	client.setQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(undefined), [{ id: "proj", sessions } as unknown as WorkspaceSummary]);
 	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 	return renderHook(() => usePullRequestLinkOpen(current, undefined, panelSessions), { wrapper }).result.current;
@@ -95,8 +96,25 @@ describe("usePullRequestLinkOpen", () => {
 		expect(navigateToSession).toHaveBeenCalledWith("proj", "s2", undefined);
 	});
 
-	it("offers nothing for a Cloud chat", () => {
+	it("opens the bot’s worker even when another session lists the same PR first", () => {
+		const bot = session("bot", [], { kind: "orchestrator" });
+		const worker = session("worker", [other]);
+		const open = renderOpen(bot, [session("elsewhere", [other])], [], [], [worker]);
+		expect(open?.(other)).toBe(true);
+		expect(prTabs("bot").sidebar?.url).toBe(other);
+		expect(navigateToSession).not.toHaveBeenCalled();
+	});
+
+	it("opens only a Cloud chat's own PR", () => {
 		const current = session("s1", [own], { cloud: { orgId: "org" } as WorkspaceSession["cloud"] });
-		expect(renderOpen(current, [current])).toBeUndefined();
+		const summaryOnly = "https://github.com/org/repo/pull/9";
+		const sibling = session("s2", [other], { cloud: current.cloud });
+		const open = renderOpen(current, [current, sibling, session("local", [other])], [summaryOnly]);
+		expect(open?.(own)).toBe(true);
+		expect(prTabs("s1")).toMatchObject({ sidebar: { url: own } });
+		expect(open?.(summaryOnly)).toBe(true);
+		expect(prTabs("s1").sidebar?.url).toBe(summaryOnly);
+		expect(open?.(other)).toBe(false);
+		expect(navigateToSession).not.toHaveBeenCalled();
 	});
 });

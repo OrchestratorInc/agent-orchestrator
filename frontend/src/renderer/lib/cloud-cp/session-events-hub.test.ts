@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpStreamEvent } from "../../../main/cloud-cp-proxy";
 import type { CloudCpStreamBridge } from "./stream-bridge";
-import { cloudSessionEventsState, STREAM_STALL_MS, subscribeCloudSessionEvents, type CloudSessionEventsSubscriber } from "./session-events-hub";
+import { cloudSessionEventsState, reconnectCloudSessionEvents, STREAM_STALL_MS, subscribeCloudSessionEvents, type CloudSessionEventsSubscriber } from "./session-events-hub";
 import type { CloudCpClientEvent, CloudCpSessionLive } from "./types";
 
 const TARGET = { baseUrl: "https://cp.test/", orgId: "org-1", sessionId: "session-1" };
@@ -117,6 +117,39 @@ describe("subscribeCloudSessionEvents", () => {
 		await vi.advanceTimersByTimeAsync(1_000);
 		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=8`);
 		expect(states.at(-1)).toBe(true);
+	});
+
+	it("drops the live state it held and reads it again when asked to reconnect", async () => {
+		vi.useFakeTimers();
+		const bridge = fakeBridge();
+		subscribe(bridge, { live: true });
+		await vi.advanceTimersByTimeAsync(0);
+		const frame = { type: "chunk", data: `event: session.live\ndata: ${JSON.stringify(liveState)}\n\n` } as const;
+		bridge.emit("stream-1", frame);
+		expect(cloudSessionEventsState(TARGET).live).toEqual(liveState);
+		reconnectCloudSessionEvents(TARGET);
+		expect(cloudSessionEventsState(TARGET)).toEqual({ open: false, live: undefined });
+		expect(bridge.closeStream).toHaveBeenCalledWith("stream-1");
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(bridge.openStream).toHaveBeenCalledTimes(2);
+		bridge.emit("stream-2", frame);
+		expect(cloudSessionEventsState(TARGET).live).toEqual(liveState);
+	});
+
+	it("does not sit out the pause before its next try when asked to reconnect", async () => {
+		vi.useFakeTimers();
+		const bridge = fakeBridge();
+		bridge.openStream.mockRejectedValue(new Error("offline"));
+		subscribe(bridge, { live: true });
+		await vi.advanceTimersByTimeAsync(60_000);
+		const tries = bridge.openStream.mock.calls.length;
+		await vi.advanceTimersByTimeAsync(100);
+		expect(bridge.openStream).toHaveBeenCalledTimes(tries);
+		reconnectCloudSessionEvents(TARGET);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(bridge.openStream).toHaveBeenCalledTimes(tries + 1);
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect(bridge.openStream).toHaveBeenCalledTimes(tries + 2);
 	});
 
 	it("connects again when a connect hangs before the control plane answers", async () => {

@@ -46,7 +46,7 @@ function readCommentMessage(data: unknown): { method: string; params: Record<str
 }
 
 /** The page's iframe under `wrapper`, kept as the page is replaced. */
-function useFrameIn(wrapperRef: RefObject<HTMLElement | null>): HTMLIFrameElement | null {
+export function useFrameIn(wrapperRef: RefObject<HTMLElement | null>): HTMLIFrameElement | null {
 	const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
 	useEffect(() => {
 		const wrapper = wrapperRef.current;
@@ -179,8 +179,11 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 	annotationRef.current = annotation;
 	// The page reports the rect of its last pick, or of the pending quote's text.
 	const followedKey = target && (targetKey === activeKey || target.quote) ? targetKey : null;
-	const stateRef = useRef({ shownId, targetKey, followedKey });
-	stateRef.current = { shownId, targetKey, followedKey };
+	// A box that came back with the page shows once the page reports where its text is.
+	const unplaced = Boolean(target?.restored && !pickedBox);
+	const state = { shownId, targetKey: unplaced ? null : targetKey, followedKey, unplaced };
+	const stateRef = useRef(state);
+	stateRef.current = state;
 	// Closes one layer (box, shown note, comment mode); false lets the Escape go on (closing the preview, say).
 	const escapeOneLayer = useCallback((): boolean => {
 		const model = annotationRef.current;
@@ -238,7 +241,7 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 				setShown(null);
 				// begin would close an open box.
 				const open = model.targets.find((target) => fileAnnotationKey(target) === nextKey);
-				if (!open) model.begin(next);
+				if (!open || open.restored) model.begin(next);
 				else if ((open.elementSignature ?? "") !== ("elementSignature" in next ? next.elementSignature ?? "" : "")) {
 					// Another element now at the same place: the open box is about it, with what was typed.
 					const draft = model.draftFor(open);
@@ -250,7 +253,7 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 				const pickKey = stateRef.current.followedKey;
 				if (pickKey && isBox(params.rect)) {
 					const box = params.rect;
-					setPickedBoxes((boxes) => (pickKey in boxes ? { ...boxes, [pickKey]: box } : boxes));
+					setPickedBoxes((boxes) => (pickKey in boxes || stateRef.current.unplaced ? { ...boxes, [pickKey]: box } : boxes));
 				}
 			} else if (method === "ao/commentMark") {
 				if (typeof params.id === "string") useArtifactCommentsStore.getState().toggleShown(key, params.id);

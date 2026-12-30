@@ -2,13 +2,16 @@ package perplexity
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -40,6 +43,38 @@ func calls(t *testing.T, dir string) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+func TestBinarySpecProbesInstallerCurrent(t *testing.T) {
+	winCurrent := []string{"perplexity", "cli", "current", "perplexity.exe"}
+	winHomeBin := []string{".local", "bin", "perplexity.exe"}
+	foundWinCurrent := false
+	foundWinHomeBin := false
+	for _, wp := range binarySpec.WinPaths {
+		if slices.Equal(wp.Parts, winCurrent) && wp.Base == binaryutil.WinLocalAppData {
+			foundWinCurrent = true
+		}
+		if slices.Equal(wp.Parts, winHomeBin) && wp.Base == binaryutil.WinHome {
+			foundWinHomeBin = true
+		}
+	}
+	if !foundWinCurrent || !foundWinHomeBin {
+		t.Fatalf("WinPaths = %v, want installer current under LOCALAPPDATA and .local bin under home", binarySpec.WinPaths)
+	}
+	for _, want := range [][]string{
+		{".local", "bin", "perplexity"},
+		{".local", "share", "perplexity", "cli", "current", "perplexity"},
+	} {
+		found := false
+		for _, parts := range binarySpec.UnixHomePaths {
+			if slices.Equal(parts, want) {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("UnixHomePaths = %v, missing %v", binarySpec.UnixHomePaths, want)
+		}
+	}
 }
 
 func TestVersionIdentity(t *testing.T) {
@@ -198,10 +233,65 @@ func TestLaunchEnvironmentKeepsUserSwitches(t *testing.T) {
 }
 
 func TestAuthStatus(t *testing.T) {
-	p, _ := fakePlugin(t, "")
+	p, dir := fakePlugin(t, "")
 	status, identity, _, err := p.AuthStatusWithDiagnostics(context.Background())
-	if err != nil || status != ports.AgentAuthStatusAuthorized || identity.Email != "dev@example.test" || identity.Plan != "pro" {
+	if err != nil || status != ports.AgentAuthStatusAuthorized || identity.Email != "dev@example.test" || identity.Plan != "pro" || identity.Usage != "This seat: 1.00 credit used of 5.00 credits · Organization pool: 0.00 credits used" {
 		t.Fatalf("signed in: %v %+v %v", status, identity, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "usage-fails"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if status, identity, _, err := p.AuthStatusWithDiagnostics(context.Background()); err != nil || status != ports.AgentAuthStatusAuthorized || identity.Usage != "" {
+		t.Fatalf("a failed usage read changed the sign-in: %v %+v %v", status, identity, err)
+	}
+	if err := os.Rename(filepath.Join(dir, "usage-fails"), filepath.Join(dir, "usage-hangs")); err != nil {
+		t.Fatal(err)
+	}
+	hangCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if status, identity, _, err := p.AuthStatusWithDiagnostics(hangCtx); err != nil || status != ports.AgentAuthStatusAuthorized || identity.Usage != "" {
+		t.Fatalf("a hung usage read changed the sign-in: %v %+v %v", status, identity, err)
+	}
+	if err := os.Remove(filepath.Join(dir, "usage-hangs")); err != nil {
+		t.Fatal(err)
+	}
+	usageReads := strings.Count(calls(t, dir), "computer usage")
+	if status, err := p.AuthStatus(context.Background()); err != nil || status != ports.AgentAuthStatusAuthorized {
+		t.Fatalf("status only: %v %v", status, err)
+	}
+	if got := strings.Count(calls(t, dir), "computer usage"); got != usageReads {
+		t.Fatalf("AuthStatus read usage %d times, want 0", got-usageReads)
+	}
+	folder, err := json.Marshal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing, err := json.Marshal(filepath.Join(dir, "deleted"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for state, want := range map[string]string{
+		`{"state":"offline"}`: "perplexity_not_connected",
+		`{"state":"offline","workspace":` + string(folder) + `}`:    "perplexity_not_connected",
+		`{"state":"offline","workspace":` + string(missing) + `}`:   "perplexity_not_connected perplexity_folder_missing",
+		`{"state":"connected","workspace":` + string(missing) + `}`: "perplexity_connected",
+		`{"state":"connected"}`:                                     "perplexity_connected",
+		`{"state":"connecting"}`:                                    "",
+		"broken":                                                    "",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "device-state"), []byte(state), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, _, steps, _ := p.AuthStatusWithDiagnostics(context.Background())
+		var codes []string
+		for _, step := range steps {
+			if step.Method == "perplexity device status" {
+				codes = append(codes, step.Code)
+			}
+		}
+		if got := strings.Join(codes, " "); got != want {
+			t.Errorf("device %s reported %q, want %q", state, got, want)
+		}
 	}
 	for home, want := range map[string]ports.AgentAuthStatus{"signed-out": ports.AgentAuthStatusUnauthorized, "offline": ports.AgentAuthStatusUnknown} {
 		t.Setenv(homeEnv, home)

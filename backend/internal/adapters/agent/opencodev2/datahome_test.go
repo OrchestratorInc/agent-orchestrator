@@ -77,7 +77,11 @@ func TestLaunchCommandIsolatesDataHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"env", "XDG_DATA_HOME=" + filepath.Join(parent, "opencode-v2-home"), "OPENCODE_DB=opencode.db", "/bin/opencode", "--standalone"}
+	store := filepath.Join(parent, "opencode-v2-home", "opencode")
+	if info, err := os.Stat(store); err != nil || !info.IsDir() {
+		t.Fatalf("missing database directory on first launch: %v", err)
+	}
+	want := []string{"env", "OPENCODE_DB=" + filepath.Join(store, "opencode.db"), "/bin/opencode", "--standalone"}
 	if len(argv) != len(want) {
 		t.Fatalf("argv = %#v, want %#v", argv, want)
 	}

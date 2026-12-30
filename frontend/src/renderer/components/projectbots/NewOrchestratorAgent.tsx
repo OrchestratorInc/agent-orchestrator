@@ -8,7 +8,7 @@ import type { OrchestratorAgentPick } from "../../hooks/useProjectBot";
 import { useProviderConnections } from "../../hooks/useProviderConnections";
 import { useSettings } from "../../hooks/useSettings";
 import { AGENT_OPTIONS, agentLabel } from "../../lib/agent-options";
-import { composerAgentChoices, unknownAgentReadiness, type ComposerAgentChoice } from "../../lib/agent-select-options";
+import { composerAgentChoices, listedAgentId, unknownAgentReadiness, type ComposerAgentChoice } from "../../lib/agent-select-options";
 import { chatSwitchTargets } from "../../lib/agent-switch-targets";
 import { cloudAgentInfos } from "../../lib/cloud-agents";
 import { queryClient } from "../../lib/query-client";
@@ -46,7 +46,7 @@ export function useOrchestratorAgentChoices({ cloud, hostId }: { cloud: boolean;
 	const choices = useMemo((): ComposerAgentChoice[] => {
 		const reasons = { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup") };
 		if (cloud) {
-			const agents = cloudAgentInfos(connections.data).filter((agent) => !cloudChat.length || cloudChat.includes(agent.id));
+			const agents = cloudAgentInfos(connections.data, undefined, cloudChat).filter((agent) => !cloudChat.length || cloudChat.includes(agent.id));
 			const ready = composerAgentChoices({ agents, cloud: true, chatAgents: [], fallbackAgents: [], reasons });
 			const toConnect = agents.filter((agent) => !ready.some((choice) => choice.id === agent.id)).map((agent) => ({ id: agent.id, label: agent.label, unavailable: t("agentSwitch.notConnected") }));
 			return [...ready, ...toConnect];
@@ -63,10 +63,12 @@ export function useOrchestratorAgentChoices({ cloud, hostId }: { cloud: boolean;
 	const failed = cloud ? connections.isError : readiness.isError;
 	const loading = !loaded && !failed;
 	const usable = (id: string | undefined) => Boolean(id && choices.some((choice) => choice.id === id && !choice.unavailable));
-	const preferred = cloud ? selectCloudOrchestratorHarness(connections.data ?? []) : settings?.standaloneDefault?.agent;
+	const saved = cloud ? undefined : settings?.standaloneDefault;
+	const preferred = cloud ? selectCloudOrchestratorHarness(connections.data ?? []) : listedAgentId(saved?.agent ?? "", readiness.data?.agents);
+	const savedTuning = saved?.agent === preferred ? saved : undefined;
 	const firstReady = choices.find((choice) => !choice.unavailable)?.id ?? "";
 	const defaultPick: OrchestratorAgentPick = !loaded || !firstReady ? NO_PICK
-		: usable(preferred) ? { harness: preferred as string, model: cloud ? "" : settings?.standaloneDefault?.model ?? "", mode: "", effort: cloud ? "" : settings?.standaloneDefault?.effort ?? "" }
+		: usable(preferred) ? { harness: preferred as string, model: savedTuning?.model ?? "", mode: "", effort: savedTuning?.effort ?? "" }
 		: { ...NO_PICK, harness: firstReady };
 	return { choices, loading, defaultPick, usable };
 }
