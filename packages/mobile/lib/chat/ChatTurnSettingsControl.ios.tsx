@@ -151,7 +151,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 				    the composer, as the effort's does. */}
 				{permissions?.choices.length ? (
 					<RNHostView matchContents>
-						<PermissionPickerButton slider={permissions.slider} choices={permissions.choices} disabled={off} onPress={() => { effort?.slider.setOpen(false); modelWheel?.slider.setOpen(false); }} testID="chat-approval" />
+						<PermissionPickerButton slider={permissions.slider} choices={permissions.choices} unknown={snapshot.approvalUnknown} disabled={off} onPress={() => { effort?.slider.setOpen(false); modelWheel?.slider.setOpen(false); }} testID="chat-approval" />
 					</RNHostView>
 				) : null}
 			</HStack>

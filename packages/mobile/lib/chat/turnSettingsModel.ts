@@ -274,11 +274,11 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 	}
 
 	if (!providerControls || !providerMode) {
-		const approval = snapshot.settings.approvalMode ?? "default";
+		const approval = snapshot.approvalUnknown ? undefined : snapshot.settings.approvalMode ?? "default";
 		rows.push({
 			id: "approvals",
 			label: "Approvals",
-			value: approvalLabel(approval, snapshot.harness),
+			value: approval ? approvalLabel(approval, snapshot.harness) : "",
 			kind: "select",
 			choices: approvalOrder(snapshot.harness, approval).map((mode) => ({
 				value: mode,
@@ -374,7 +374,7 @@ export function turnSettingsParts(snapshot: ConversationSnapshot, models: ChatMo
 	return {
 		model: modelLabel(rows, snapshot, models),
 		effort: named(effort ? effort.value : effortLabel(snapshot.settings.reasoningEffort ?? "")),
-		approval: named(permissions?.value ?? approvalLabel(snapshot.settings.approvalMode ?? "default", snapshot.harness)),
+		approval: snapshot.approvalUnknown ? "" : named(permissions?.value ?? approvalLabel(snapshot.settings.approvalMode ?? "default", snapshot.harness)),
 	};
 }
 

@@ -359,6 +359,8 @@ export type ConversationSnapshot = {
 	/** Absent on older hosts. */
 	batchedDeliveries?: BatchedDelivery[];
 	settings: TurnSettings;
+	/** A Cloud chat whose permission mode the phone can't know: none is shown as in force. */
+	approvalUnknown?: boolean;
 	title?: string;
 	usage?: ConversationUsage;
 	rateLimits?: ConversationRateLimits;

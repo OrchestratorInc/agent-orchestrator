@@ -53,7 +53,7 @@ export type CloudMe = {
 
 // ---- Projects ---------------------------------------------------------------
 
-export type CloudRoleConfig = { agent?: string; agentConfig?: { model?: string; effort?: string; reasoningEffort?: string } };
+export type CloudRoleConfig = { agent?: string; agentConfig?: { model?: string; effort?: string; reasoningEffort?: string; permissions?: string } };
 
 export type CloudProjectConfig = {
 	worker?: CloudRoleConfig;

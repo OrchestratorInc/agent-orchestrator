@@ -31,6 +31,7 @@ vi.mock("react-native-gesture-handler", async () => {
 // Desktop's permission icons, drawn by name.
 vi.mock("lucide-react-native/icons/hand", () => ({ default: "Hand" }));
 vi.mock("lucide-react-native/icons/pencil-line", () => ({ default: "PencilLine" }));
+vi.mock("lucide-react-native/icons/shield", () => ({ default: "Shield" }));
 vi.mock("lucide-react-native/icons/shield-alert", () => ({ default: "ShieldAlert" }));
 vi.mock("lucide-react-native/icons/shield-check", () => ({ default: "ShieldCheck" }));
 vi.mock("lucide-react-native/icons/shield-x", () => ({ default: "ShieldX" }));
@@ -100,6 +101,16 @@ describe("permission picker", () => {
 		// Stretched across what the overlay leaves rather than a fixed width.
 		expect(list.props.style).toMatchObject({ alignSelf: "stretch" });
 		expect(list.props.style.width).toBeUndefined();
+	});
+
+	it("names no mode on its button while the mode in force is unknown", () => {
+		const slider = { isOpen: () => false, setOpen: () => {}, subscribe: () => () => {} } as never;
+		const button = () => all("Pressable")[0].props.accessibilityLabel;
+		act(() => { renderer = create(<PermissionPickerButton slider={slider} choices={modes("")} unknown disabled={false} testID="b" />); });
+		expect(button()).toBe("Permissions");
+		expect(all("Hand")).toHaveLength(0);
+		act(() => { renderer!.update(<PermissionPickerButton slider={slider} choices={modes("auto")} disabled={false} testID="b" />); });
+		expect(button()).toBe("Permissions, Auto-approve");
 	});
 
 	it("draws an agent's own tier, which maps to no mode, as asking", () => {

@@ -187,7 +187,7 @@ export function SpawnComposerControls({
 								{/* The approval mode as its own icon; a tap opens the chat's
 								    permission picker. */}
 								<RNHostView matchContents>
-									<PermissionPickerButton slider={pickers.permissions.slider} choices={pickers.permissions.choices} disabled={busy} onPress={() => pickers.closeAllBut("permissions")} testID="spawn-approval" />
+									<PermissionPickerButton slider={pickers.permissions.slider} choices={pickers.permissions.choices} unknown={!approvalMode} disabled={busy} onPress={() => pickers.closeAllBut("permissions")} testID="spawn-approval" />
 								</RNHostView>
 							</HStack>
 						</InlineHost>

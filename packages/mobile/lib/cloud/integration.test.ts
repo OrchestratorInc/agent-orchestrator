@@ -722,7 +722,7 @@ describe("spawn sheet sources", () => {
 	});
 
 	it("reads a project's worker defaults and the agent's models", () => {
-		expect(cloudProjectDetail(project({ config: { worker: { agent: "codex", agentConfig: { model: "gpt-5" } } } }))).toMatchObject({ agent: "codex", config: { worker: { agent: "codex", agentConfig: { model: "gpt-5" } } } });
+		expect(cloudProjectDetail(project({ config: { worker: { agent: "codex", agentConfig: { model: "gpt-5", permissions: "default" } } } }))).toMatchObject({ agent: "codex", config: { worker: { agent: "codex", agentConfig: { model: "gpt-5", permissions: "default" } } } });
 		expect(cloudModelCatalog("codex", { models: [{ id: "m", displayName: "Model", default: true }] }, new Date(0))).toMatchObject({
 			agentId: "codex", selectionMode: "catalog", models: [{ id: "m", label: "Model", isDefault: true }],
 		});

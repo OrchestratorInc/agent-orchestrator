@@ -192,6 +192,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 		client, orgId, sessionId, initial: listed, active: focused && status === "ready", viewerUserId: cloud.me?.user.id,
 		managesOrg: orgRole === "owner" || orgRole === "admin",
 		entitled: ownPlan?.summary?.entitled === true,
+		guest: isShared,
 	});
 	// The session's live state: who else has it open, who holds its composer,
 	// and the role the control plane gives this person in it right now.
@@ -562,7 +563,12 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	const switchModels = useMemo<SwitchModelSource | null>(() => orgId
 		? (agent) => agentModelCatalog(client, orgId, agent).then((catalog) => cloudModelCatalog(agent, catalog).models)
 		: null, [client, orgId]);
-	const shownSnapshot = useMemo(() => snapshot ? withRunningAgentSwitch(snapshot, agentSwitchRunning) : snapshot, [agentSwitchRunning, snapshot]);
+	const agentChanging = Boolean(agentSwitchRunning) || Boolean(switchedTo);
+	const shownSnapshot = useMemo(() => {
+		if (!snapshot) return snapshot;
+		const shown = withRunningAgentSwitch(snapshot, agentSwitchRunning);
+		return agentChanging ? { ...shown, approvalUnknown: true } : shown;
+	}, [agentChanging, agentSwitchRunning, snapshot]);
 	const [readingSwitched, setReadingSwitched] = useState(false);
 	const retryHandoff = useCallback(async () => {
 		setReadingSwitched(true);

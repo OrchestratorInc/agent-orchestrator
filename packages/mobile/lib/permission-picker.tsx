@@ -1,5 +1,6 @@
 import Hand from "lucide-react-native/icons/hand";
 import PencilLine from "lucide-react-native/icons/pencil-line";
+import Shield from "lucide-react-native/icons/shield";
 import ShieldAlert from "lucide-react-native/icons/shield-alert";
 import ShieldCheck from "lucide-react-native/icons/shield-check";
 import ShieldX from "lucide-react-native/icons/shield-x";
@@ -84,9 +85,11 @@ function warns(look: ApprovalMode | undefined): boolean {
  * nothing is asked. Like the effort gauge it toggles as the finger lands, and
  * `onPress` (closing whatever else is open) runs first.
  */
-export function PermissionPickerButton({ slider, choices, disabled, onPress, testID }: {
+export function PermissionPickerButton({ slider, choices, unknown, disabled, onPress, testID }: {
 	slider: EffortSliderSwitch;
 	choices: readonly PermissionChoice[];
+	/** The mode in force can't be known (a Cloud chat still loading): the button names none. */
+	unknown?: boolean;
 	disabled: boolean;
 	onPress?: () => void;
 	testID: string;
@@ -94,7 +97,7 @@ export function PermissionPickerButton({ slider, choices, disabled, onPress, tes
 	const t = useTheme();
 	const open = useEffortSliderSwitchOpen(slider) && !disabled && choices.length > 0;
 	const current = choices.find((choice) => choice.selected);
-	const Icon = permissionIcon(current?.look, current?.refuses);
+	const Icon = unknown ? Shield : permissionIcon(current?.look, current?.refuses);
 	// Once per physical touch, and still for a screen reader (see useTouchDownPress).
 	const press = useTouchDownPress(() => {
 		haptics.tap();
@@ -107,7 +110,7 @@ export function PermissionPickerButton({ slider, choices, disabled, onPress, tes
 			onTouchStart={markTouchInside}
 			disabled={disabled}
 			accessibilityRole="button"
-			accessibilityLabel={`Permissions, ${current?.label ?? "default"}`}
+			accessibilityLabel={unknown ? "Permissions" : `Permissions, ${current?.label ?? "default"}`}
 			accessibilityState={{ expanded: open, disabled }}
 			testID={testID}
 			style={({ pressed }) => [buttonStyles.target, (pressed || disabled) && buttonStyles.dim]}

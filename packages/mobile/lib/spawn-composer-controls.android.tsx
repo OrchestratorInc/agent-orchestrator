@@ -195,6 +195,7 @@ export function SpawnComposerControls({
 										<PermissionPickerButton
 											slider={pickers.permissions.slider}
 											choices={pickers.permissions.choices}
+											unknown={!approvalMode}
 											disabled={busy}
 											onPress={() => { close(); pickers.closeAllBut("permissions"); }}
 											testID="spawn-approval"

@@ -32,7 +32,7 @@ export function cloudProjectDetail(project: CloudProject): ProjectDetail {
 		id: project.id,
 		name: project.displayName,
 		agent: worker?.agent,
-		config: { worker: { agent: worker?.agent, agentConfig: { model: worker?.agentConfig?.model, effort: worker?.agentConfig?.effort } } },
+		config: { worker: { agent: worker?.agent, agentConfig: { model: worker?.agentConfig?.model, effort: worker?.agentConfig?.effort, permissions: worker?.agentConfig?.permissions } } },
 	};
 }
 
