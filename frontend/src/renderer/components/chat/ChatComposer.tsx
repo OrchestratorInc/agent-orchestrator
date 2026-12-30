@@ -122,7 +122,6 @@ import {
 	type ComposerArtifactCandidate as PickerArtifactCandidate,
 } from "./composerMenuTree";
 import type { ComposerArtifactSourceHandle } from "./ComposerArtifactPicker";
-import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { MAX_MENTIONS, isPathQuery, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import type { CloudCpMentionPerson, CloudCpMentionTeam } from "../../lib/cloud-cp/types";
@@ -1040,7 +1039,6 @@ export const ChatComposer = memo(function ChatComposer({
 	}, [detachDictation, typingLocked]);
 	const canDictate = useUiStore((state) => state.dictation);
 	const chatRunsElsewhere = Boolean(sessionMentions?.hostId || sessionMentions?.cloud);
-	const { data: machineId } = useQuery({ ...machineIdQueryOptions, enabled: chatRunsElsewhere }, queryClient);
 	// A model download carries on in the background: the mic button shows how far along it is.
 	const dictationInstall = useDictationInstall();
 	useEffect(() => {
@@ -4151,7 +4149,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (editorDisabled || approval) return false;
 		if (reference.kind === "artifact") return Boolean(artifactPicker) && acceptsFiles();
 		if (reference.kind === "session") {
-			if (reference.local && chatRunsElsewhere) return machineId !== undefined;
+			if (reference.local && chatRunsElsewhere) return thisMachineId() !== undefined;
 			const target = parseSessionLink(reference.href);
 			return !artifactSessionId || Boolean(target?.hostId) || target?.sessionId !== artifactSessionId;
 		}
@@ -4188,10 +4186,18 @@ export const ChatComposer = memo(function ChatComposer({
 		editor.current?.focus();
 	}
 
+	// Read once a drag needs it: a chat that runs elsewhere asks this computer for nothing on its own.
+	function thisMachineId(): string | undefined {
+		const state = queryClient.getQueryState(machineIdQueryOptions.queryKey);
+		// A drag asks on every move, so a failed read waits a second before the next.
+		if (!state?.data && state?.fetchStatus !== "fetching" && Date.now() - (state?.errorUpdatedAt ?? 0) > 1_000) void queryClient.prefetchQuery(machineIdQueryOptions);
+		return state?.data;
+	}
+
 	// In a chat that runs elsewhere, a session of this computer names it, as the `@` menu does.
 	function withMachine(reference: Extract<DraggedReference, { kind: "session" }>): Extract<DraggedReference, { kind: "session" }> {
 		const target = reference.local && chatRunsElsewhere ? parseSessionLink(reference.href) : undefined;
-		return target ? { ...reference, href: sessionLink(target.projectId, target.sessionId, machineId) } : reference;
+		return target ? { ...reference, href: sessionLink(target.projectId, target.sessionId, thisMachineId()) } : reference;
 	}
 
 	// A session link dragged out of a message knows its words, not its agent:
