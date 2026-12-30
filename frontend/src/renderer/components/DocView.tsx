@@ -47,6 +47,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 /** Typing is saved once it pauses, and at least this often while it does not. */
 const SAVE_PAUSE_MS = 800;
 const SAVE_AT_LEAST_MS = 5000;
+/** What is typed stays clear of the bottom bar, which lies over the page. */
+const CLEAR_OF_BAR = { top: 16, right: 0, bottom: 80, left: 0 };
 
 type DocViewProps = {
 	/** The page itself, for a file that cannot be shown as a document. */
@@ -266,6 +268,8 @@ function DocEditor({ change, content, onUnsaved, page, readOnly }: {
 				return true;
 			},
 			nodeViews: docNodeViews(page, { caption: label("artifacts.docs.caption"), kept: label("artifacts.docs.kept"), task: label("artifacts.docs.task") }),
+			scrollMargin: CLEAR_OF_BAR,
+			scrollThreshold: CLEAR_OF_BAR,
 			state: initial,
 		});
 		const session: DocSession = { base, closed: false, saving: false, state: initial, timer: undefined, unsavedSince: 0, view };
@@ -319,7 +323,7 @@ function DocEditor({ change, content, onUnsaved, page, readOnly }: {
 
 	return (
 		<div
-			className={cn("ao-document-surface board-scrollbar absolute inset-0 overflow-x-hidden overflow-y-auto overscroll-contain select-text", !readOnly && "pb-16")}
+			className={cn("ao-document-surface board-scrollbar absolute inset-0 overflow-x-hidden overflow-y-auto overscroll-contain select-text", !readOnly && "pb-24")}
 			data-artifact-find-content=""
 			data-artifact-scroll=""
 			onMouseDown={(event) => {
