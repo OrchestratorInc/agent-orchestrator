@@ -197,10 +197,10 @@ func TestPromptErrorFailureKeepsOnlyUsageLimitSentence(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"message", &acpsdk.RequestError{Code: -32603, Message: "Internal error: " + limit}, limit},
-		{"details", &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: map[string]any{"details": limit}}, limit},
-		{"throttling", &acpsdk.RequestError{Code: -32603, Message: "Rate limit exceeded. Try again in ~1 min."}, ""},
-		{"billing", &acpsdk.RequestError{Code: -32603, Message: "Insufficient credits on this account"}, ""},
+		{"limit", &acpsdk.RequestError{Code: -32603, Message: "Internal error: Provider request failed: " + limit, Data: map[string]any{"provider": "openai-codex", "httpStatus": 429}}, limit},
+		{"throttling", &acpsdk.RequestError{Code: -32603, Message: "Internal error: Provider request failed: ChatGPT rate limit exceeded. Try again in ~1 min."}, ""},
+		{"billing", &acpsdk.RequestError{Code: -32603, Message: "Internal error: Provider request failed: Insufficient credits on this account"}, ""},
+		{"no provider message", &acpsdk.RequestError{Code: -32603, Message: "Internal error: Provider request failed"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := promptErrorFailure(tc.err, false)
