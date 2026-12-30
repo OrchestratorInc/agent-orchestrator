@@ -490,23 +490,30 @@ let desktop: CGImage = {
 }()
 writePNG(desktop, "frontend/assets/icon.png")
 
-let iconset = temporary("icon.iconset")
-try fm.createDirectory(at: iconset, withIntermediateDirectories: true)
-for points in [16, 32, 128, 256, 512] {
-    for scale in [1, 2] {
-        let name = scale == 1 ? "icon_\(points)x\(points).png" : "icon_\(points)x\(points)@2x.png"
-        try png(resized(desktop, points * scale, points * scale)).write(to: iconset.appendingPathComponent(name))
+func writeICNS(_ image: CGImage, _ relative: String) throws {
+    let iconset = temporary("\(UUID().uuidString).iconset")
+    try fm.createDirectory(at: iconset, withIntermediateDirectories: true)
+    for points in [16, 32, 128, 256, 512] {
+        for scale in [1, 2] {
+            let name = scale == 1 ? "icon_\(points)x\(points).png" : "icon_\(points)x\(points)@2x.png"
+            try png(resized(image, points * scale, points * scale)).write(to: iconset.appendingPathComponent(name))
+        }
     }
+    run("/usr/bin/iconutil", ["-c", "icns", iconset.path, "-o", root.appendingPathComponent(relative).path])
+    print("wrote \(relative)")
 }
-run("/usr/bin/iconutil", ["-c", "icns", iconset.path, "-o", root.appendingPathComponent("frontend/assets/icon.icns").path])
-print("wrote frontend/assets/icon.icns")
+
+try writeICNS(desktop, "frontend/assets/icon.icns")
 
 write(ico([16, 24, 32, 48, 64, 72, 96, 128, 256].map { resized(desktop, $0, $0) }), to: "frontend/assets/icon.ico")
 
-// Unpackaged runs show an orange DEV badge so they never pass for the app.
+// Unpackaged runs show an orange Ruto with a DEV badge so they never pass for the app,
+// even at Dock size. Swapping red and blue turns the blue glass orange and leaves greys alone.
 do {
+    var bytes = pixels(desktop)
+    for i in stride(from: 0, to: bytes.count, by: 4) { bytes.swapAt(i, i + 2) }
     let context = canvas(1024, 1024)
-    draw(desktop, in: context, rect: CGRect(x: 0, y: 0, width: 1024, height: 1024))
+    draw(image(from: bytes, desktop.width, desktop.height), in: context, rect: CGRect(x: 0, y: 0, width: 1024, height: 1024))
     let badge = CGRect(x: 352, y: 798, width: 320, height: 124)
     context.setShadow(offset: CGSize(width: 0, height: -4), blur: 12, color: CGColor(gray: 0, alpha: 0.35))
     context.setFillColor(CGColor(srgbRed: 1, green: 0.66, blue: 0.13, alpha: 1))
@@ -524,7 +531,9 @@ do {
     let size = text.size()
     text.draw(at: NSPoint(x: badge.midX - size.width / 2, y: 1024 - badge.midY - size.height / 2))
     NSGraphicsContext.restoreGraphicsState()
-    writePNG(context.makeImage()!, "frontend/assets/icon-dev.png")
+    let dev = context.makeImage()!
+    writePNG(dev, "frontend/assets/icon-dev.png")
+    try writeICNS(dev, "frontend/assets/icon-dev.icns")
 }
 
 // Browser Bridge extension. Chrome draws the toolbar icon (16 px, 32 px on

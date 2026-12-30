@@ -24,6 +24,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { SettingsOptionMenu } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
@@ -224,12 +225,22 @@ export function SecretsSection({ orgId, scope, titleHidden }: { orgId: string; s
 						<SettingsRow key={secret.name} data-testid="secret" label={<span className="font-mono">{secret.name}</span>} description={describe(secret)}>
 							{editable ? (
 								<div className="flex items-center gap-1">
-									<Button aria-label={t("settings.secrets.editLabel", { name: secret.name })} onClick={() => setEditing({ ...pending, secret })} size="icon-sm" title={t("settings.secrets.editLabel", { name: secret.name })} type="button" variant="quiet">
-										<Pencil aria-hidden="true" className="size-icon-sm" />
-									</Button>
-									<Button aria-label={t("settings.secrets.removeLabel", { name: secret.name })} disabled={removeBusy} onClick={() => setRemoving({ ...pending, secret })} size="icon-sm" title={t("settings.secrets.removeLabel", { name: secret.name })} type="button" variant="destructive-ghost">
-										<Trash2 aria-hidden="true" className="size-icon-sm" />
-									</Button>
+									<Tooltip>
+										<TooltipTrigger asChild>
+											<Button aria-label={t("settings.secrets.editLabel", { name: secret.name })} onClick={() => setEditing({ ...pending, secret })} size="icon-sm" type="button" variant="quiet">
+												<Pencil aria-hidden="true" className="size-icon-sm" />
+											</Button>
+										</TooltipTrigger>
+										<TooltipContent>{t("settings.secrets.editLabel", { name: secret.name })}</TooltipContent>
+									</Tooltip>
+									<Tooltip>
+										<TooltipTrigger asChild>
+											<Button aria-label={t("settings.secrets.removeLabel", { name: secret.name })} disabled={removeBusy} onClick={() => setRemoving({ ...pending, secret })} size="icon-sm" type="button" variant="destructive-ghost">
+												<Trash2 aria-hidden="true" className="size-icon-sm" />
+											</Button>
+										</TooltipTrigger>
+										<TooltipContent>{t("settings.secrets.removeLabel", { name: secret.name })}</TooltipContent>
+									</Tooltip>
 								</div>
 							) : null}
 						</SettingsRow>

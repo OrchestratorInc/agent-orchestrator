@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import { Check, Maximize2, Minimize2, Pause, Play, Repeat, Volume2, VolumeX } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { useMainViewVisible } from "../../lib/main-view-visibility";
@@ -121,7 +121,7 @@ export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, onSta
 	);
 }
 
-export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOrigin, kind, onError, onPick, onSelect, onSelection, onStale, picked, positionKey, selected, src, threads, title, tone: toneName = "thread", pinText }: {
+export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOrigin, kind, onError, onPick, onSelect, onSelection, onStale, picked, positionKey, selected, selectedId, src, threads, title, tone: toneName = "thread", pinText }: {
 	kind: "image" | "video";
 	src: string;
 	title: string;
@@ -130,6 +130,8 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	picked: ArtifactCommentAnchor | null;
 	/** The open popover's group key. */
 	selected: string | null;
+	/** The open note's id, so stepping between notes at the same moment re-seeks. */
+	selectedId?: string | null;
 	/** Absent: a plain player (a click on the frame plays or pauses). */
 	onPick?: (anchor: ArtifactCommentAnchor) => void;
 	/** A pin or badge was clicked: its group, and for a badge every group at it. */
@@ -195,8 +197,15 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	const shownNow = active && mainViewVisible;
 	// A file the person paused before stays paused when the player is rebuilt.
 	const [mayAutoplay, setMayAutoplay] = useState(autoPlay && (restored?.autoplay ?? true));
-	const mayAutoplayRef = useRef(mayAutoplay);
-	mayAutoplayRef.current = mayAutoplay;
+	const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+	const shouldAutoplay = mayAutoplay && shownNow && !autoplayBlocked;
+	const requestAutoplay = useCallback((video: HTMLVideoElement) => {
+		void video.play()?.catch((error) => {
+			if (error?.name !== "NotAllowedError" || video !== videoRef.current || !video.paused) return;
+			setAutoplayBlocked(true);
+			setLoading(false);
+		});
+	}, []);
 	const wasShown = useRef(shownNow);
 	// A pause the player made because it was hidden, not the person's.
 	const hidePause = useRef(false);
@@ -205,14 +214,14 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 		wasShown.current = shownNow;
 		const video = videoRef.current;
 		if (kind !== "video" || !video || !shownNow) return;
-		if (shown && mayAutoplayRef.current && video.paused && (video.played?.length ?? 0) === 0) void Promise.resolve(video.play()).catch(() => {});
+		if (shown && video.autoplay && video.paused && (video.played?.length ?? 0) === 0) requestAutoplay(video);
 		else repaintPausedFrame(video);
 		return () => {
 			if (video.paused) return;
 			hidePause.current = true;
 			video.pause();
 		};
-	}, [kind, shownNow]);
+	}, [kind, shownNow, requestAutoplay]);
 	// The element stops downloading once it leaves the page (not while a hidden <Activity> keeps it).
 	useEffect(() => {
 		const video = videoRef.current;
@@ -321,9 +330,10 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	seekRef.current = seek;
 	useEffect(() => {
 		if (selectedTime === null) return;
+		setMayAutoplay(false);
 		videoRef.current?.pause();
 		seekRef.current(selectedTime);
-	}, [selectedTime]);
+	}, [selectedId, selectedTime]);
 	// A new URL reloads the video from 00:00: it comes back where it was (or at the selected moment).
 	const firstSrc = useRef(src);
 	const selectedTimeRef = useRef(selectedTime);
@@ -596,10 +606,14 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 			>
 				<video
 					aria-label={title}
-					autoPlay={mayAutoplay && shownNow}
+					autoPlay={shouldAutoplay}
 					crossOrigin={crossOrigin}
 					className="absolute inset-0 h-full w-full object-contain"
-					onCanPlay={(event) => showWhenReady(event.currentTarget)}
+					onCanPlay={(event) => {
+						const video = event.currentTarget;
+						showWhenReady(video);
+						if (video === videoRef.current && video.autoplay && video.paused && !started) requestAutoplay(video);
+					}}
 					onCanPlayThrough={() => setLoading(false)}
 					onDurationChange={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
 					onError={() => {
@@ -635,6 +649,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 						hidePause.current = false;
 						setPlaying(true);
 						setStarted(true);
+						setAutoplayBlocked(false);
 						// Played again after a pause: it may start on its own again. The comment workspace never does.
 						if (autoPlay) setMayAutoplay(true);
 					}}
@@ -665,14 +680,14 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					src={src}
 				/>
 				{/* A spinner while it loads (a video about to autoplay included); otherwise a play mark when paused, except in comment mode, where the frame stays clear to draw on. */}
-				<VideoStageStatus loadingLabel={t("common.loading")} paused={!onPick && !playing && (started || !(mayAutoplay && shownNow))} waiting={loading} />
+				<VideoStageStatus loadingLabel={t("common.loading")} paused={!onPick && !playing && (started || !shouldAutoplay)} waiting={loading} />
 				{overlay}
 			</div>
 			<TooltipProvider>
 				{/* The seek bar, with a badge at each commented moment, over the
 				    app's VideoPlayer controls row. Narrow views (a 300 px inspector)
 				    drop the volume slider; mute still covers it. */}
-				<div className="flex shrink-0 flex-col gap-1 border-t border-border px-3 py-2 text-caption text-muted-foreground" data-testid="artifact-comments-timeline">
+				<div className="flex shrink-0 flex-col border-t border-border px-3 py-1.5 text-caption text-muted-foreground" data-testid="artifact-comments-timeline">
 					<VideoSeekBar
 						buffered={buffered}
 						crossOrigin={crossOrigin}
@@ -686,15 +701,15 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 						value={Math.min(time, duration)}
 						valueText={formatArtifactCommentTime(time)}
 					/>
-					<div className="flex min-w-0 flex-wrap items-center gap-1">
-						<ControlButton label={playing ? t("artifactComments.pause") : t("artifactComments.play")} onClick={togglePlay} portal={portal}>
-							{playing ? <Pause /> : <Play />}
+					<div className="flex min-w-0 flex-wrap items-center gap-1 @max-[22rem]:gap-0">
+						<ControlButton label={playing ? t("artifactComments.pause") : t("artifactComments.play")} onClick={togglePlay} portal={portal} shortcut="K">
+							{playing ? <Pause className="size-icon-lg" /> : <Play className="size-icon-lg" />}
 						</ControlButton>
-						<ControlButton label={level === 0 ? t("artifactComments.unmute") : t("artifactComments.mute")} onClick={toggleMute} portal={portal}>
-							{level === 0 ? <VolumeX /> : <Volume2 />}
+						<ControlButton label={level === 0 ? t("artifactComments.unmute") : t("artifactComments.mute")} onClick={toggleMute} portal={portal} shortcut="M">
+							{level === 0 ? <VolumeX className="size-icon-lg" /> : <Volume2 className="size-icon-lg" />}
 						</ControlButton>
 						<MediaSlider
-							className={cn("w-16 shrink-0", COMPACT_HIDDEN)}
+							className={cn("w-20 shrink-0", COMPACT_HIDDEN)}
 							label={t("files.video.volume")}
 							max={1}
 							onChange={setLevel}
@@ -703,11 +718,11 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 							valueText={`${Math.round(level * 100)}%`}
 							volume
 						/>
-						<span className="ml-auto min-w-0 truncate pr-1 tabular-nums">{formatArtifactCommentTime(time)} / {formatArtifactCommentTime(duration)}</span>
+						<span className="mr-auto min-w-0 truncate px-2 text-label tabular-nums @max-[22rem]:px-1 @max-[22rem]:text-caption">{formatArtifactCommentTime(time)} / {formatArtifactCommentTime(duration)}</span>
 						<OptionMenu>
 							<OptionMenuTrigger
 								aria-label={t("files.video.speed")}
-								className="h-7 shrink-0 gap-1 rounded-md px-2 text-caption text-muted-foreground tabular-nums hover:text-foreground data-[state=open]:text-foreground"
+								className="h-control-form min-w-control-form shrink-0 gap-1 rounded-md px-2 font-medium text-muted-foreground tabular-nums hover:text-foreground data-[state=open]:text-foreground @max-[20rem]:[&_[data-option-caret]]:hidden"
 								variant="ghost"
 							>
 								{t("files.video.speedValue", { speed })}
@@ -722,10 +737,10 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 							</OptionMenuContent>
 						</OptionMenu>
 						<ControlButton label={t("files.video.loop")} onClick={() => setLoop((on) => !on)} portal={portal} pressed={loop}>
-							<Repeat />
+							<Repeat className="size-icon-lg" />
 						</ControlButton>
-						<ControlButton label={fullscreen ? t("artifactComments.exitFullscreen") : t("artifactComments.fullscreen")} onClick={toggleFullscreen} portal={portal}>
-							{fullscreen ? <Minimize2 /> : <Maximize2 />}
+						<ControlButton label={fullscreen ? t("artifactComments.exitFullscreen") : t("artifactComments.fullscreen")} onClick={toggleFullscreen} portal={portal} shortcut="F">
+							{fullscreen ? <Minimize2 className="size-icon-lg" /> : <Maximize2 className="size-icon-lg" />}
 						</ControlButton>
 					</div>
 				</div>

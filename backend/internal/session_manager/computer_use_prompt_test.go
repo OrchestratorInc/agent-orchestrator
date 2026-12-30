@@ -359,3 +359,37 @@ func TestRestoredChatKeepsItsComputer(t *testing.T) {
 		t.Fatalf("new chat starts on %q, want the setting's host-pc", got)
 	}
 }
+
+func TestPromptNamesBrowserRunOnlyWhenTheChatCanCallIt(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+	enabled, available := true, true
+	m := New(Deps{
+		Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{},
+		Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: t.TempDir(),
+		LookPath: func(string) (string, error) { return "/bin/true", nil },
+	})
+	m.SetBrowserScripts(func(context.Context) bool { return enabled }, func() bool { return available })
+	names := func(harness domain.AgentHarness) bool {
+		t.Helper()
+		prompt, err := m.buildSystemPrompt(withPromptHarness(ctx, harness), domain.KindWorker, "mer", "mer-1", "", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(prompt, "ao browser") {
+			t.Fatalf("%s prompt names no browser at all", harness)
+		}
+		return strings.Contains(prompt, "browser_run")
+	}
+	if !names(domain.HarnessClaudeCode) || names(domain.HarnessPi) || names(domain.HarnessAider) {
+		t.Fatal("only chats that connect AO's tools may be told to call browser_run")
+	}
+	available = false
+	if names(domain.HarnessClaudeCode) {
+		t.Fatal("prompt names browser_run without the engine")
+	}
+	available, enabled = true, false
+	if names(domain.HarnessClaudeCode) {
+		t.Fatal("prompt names browser_run while Browser scripts are off")
+	}
+}

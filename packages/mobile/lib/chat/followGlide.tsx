@@ -29,7 +29,7 @@ type ScrollHost = Animated.ScrollView;
  * hands the view to both.
  */
 export const FollowScrollView = forwardRef(function FollowScrollView(
-	{ followRef, lift, keyboardMoving, cardMoving, offset = 0, ...props }: Omit<ChatScrollProps, "freeze"> & { followRef: AnimatedRef<ScrollHost>; lift: SentRoomLift; keyboardMoving: SharedValue<boolean>; cardMoving?: SharedValue<boolean> },
+	{ followRef, lift, keyboardMoving, cardMoving, held, offset = 0, ...props }: Omit<ChatScrollProps, "freeze"> & { followRef: AnimatedRef<ScrollHost>; lift: SentRoomLift; keyboardMoving: SharedValue<boolean>; cardMoving?: SharedValue<boolean>; held: SharedValue<boolean> },
 	ref: Ref<ScrollHost>,
 ) {
 	const both = useCallback((view: ScrollHost | null) => {
@@ -40,7 +40,7 @@ export const FollowScrollView = forwardRef(function FollowScrollView(
 	const covered = useSyncExternalStore(lift.subscribe, lift.covered);
 	// keyboard-controller reads a new `offset` only on a keyboard event or as a freeze ends, so a change needs a brief freeze.
 	const resyncing = useSharedValue(false);
-	const freeze = useDerivedValue(() => resyncing.value || (cardMoving ? cardMoving.value : false), [cardMoving]);
+	const freeze = useDerivedValue(() => resyncing.value || held.value || (cardMoving ? cardMoving.value : false), [cardMoving, held]);
 	// Must read `resyncing` too: a request made as the last one ends leaves `freeze` unchanged and would never end.
 	useAnimatedReaction(() => resyncing.value && freeze.value, (seen) => {
 		if (seen) resyncing.value = false;

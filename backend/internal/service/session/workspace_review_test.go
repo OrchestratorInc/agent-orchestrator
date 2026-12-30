@@ -369,6 +369,27 @@ func TestSearchWorkspaceFilesReturnsPaginatedPathMatches(t *testing.T) {
 	}
 }
 
+func TestSearchWorkspaceFilesIgnoresLeadingDotSlash(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	writeWorkspaceFile(t, repo, "src/app.ts", "a\n")
+	svc := workspaceReviewService(t, repo)
+
+	for _, query := range []string{"./src/app.ts", `.\app.ts`} {
+		got, err := svc.SearchWorkspaceFiles(context.Background(), "ao-1", query, "", 10)
+		if err != nil {
+			t.Fatalf("%q: %v", query, err)
+		}
+		if len(got.Results) != 1 || got.Results[0].Path != "src/app.ts" {
+			t.Fatalf("%q results = %#v", query, got.Results)
+		}
+	}
+	_, err := svc.SearchWorkspaceFiles(context.Background(), "ao-1", " ./ ", "", 10)
+	var apiError *apierr.Error
+	if !errors.As(err, &apiError) || apiError.Code != "WORKSPACE_SEARCH_QUERY_REQUIRED" {
+		t.Fatalf("error = %#v, want WORKSPACE_SEARCH_QUERY_REQUIRED", err)
+	}
+}
+
 func workspaceChildRepo(t *testing.T, root, name, content string) string {
 	t.Helper()
 	dir := filepath.Join(root, name)
@@ -665,6 +686,69 @@ func TestUncommittedRevisionSides(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestScopedRevisionSidesShowSubmodulePointers(t *testing.T) {
+	sub := newWorkspaceRepo(t)
+	oldLink := gitHead(t, sub)
+	runGit(t, sub, "commit", "--allow-empty", "-m", "staged")
+	stagedLink := gitHead(t, sub)
+	runGit(t, sub, "commit", "--allow-empty", "-m", "checked out")
+	worktreeLink := gitHead(t, sub)
+
+	repo := newWorkspaceRepo(t)
+	runGit(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", sub, "sub")
+	runGit(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", sub, "deps/sub")
+	link := func(id string) { runGit(t, repo, "update-index", "--cacheinfo", "160000,"+id+",sub") }
+	link(oldLink)
+	runGit(t, repo, "commit", "-m", "submodule")
+	link(stagedLink)
+
+	st := newFakeStore()
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: repo}}
+	svc := &Service{store: st}
+	pointer := func(id string) string { return "Subproject commit " + id + "\n" }
+	assertSides := func(scope WorkspaceDiffScope, before, after string) {
+		t.Helper()
+		for side, want := range map[WorkspaceFileBlobSide]string{WorkspaceBlobBefore: before, WorkspaceBlobAfter: after} {
+			got, err := svc.GetWorkspaceFileRevision(context.Background(), "ao-1", "sub", scope, side, "", "")
+			if err != nil || !got.Exists || got.Content != want {
+				t.Fatalf("%s %s = %#v, %v; want %q", scope, side, got, err, want)
+			}
+		}
+	}
+
+	assertSides(WorkspaceDiffStaged, pointer(oldLink), pointer(stagedLink))
+	assertSides(WorkspaceDiffUnstaged, pointer(stagedLink), pointer(worktreeLink))
+	assertSides(WorkspaceDiffUncommitted, pointer(oldLink), pointer(worktreeLink))
+
+	runGit(t, filepath.Join(repo, "deps", "sub"), "checkout", "--quiet", oldLink)
+	if got, err := svc.GetWorkspaceFileRevision(context.Background(), "ao-1", "deps", WorkspaceDiffUnstaged, WorkspaceBlobAfter, "", ""); err == nil {
+		t.Fatalf("a directory holding a submodule read as %#v, want an error", got)
+	}
+
+	stopped, stop := context.WithCancel(context.Background())
+	stop()
+	if _, _, _, _, err := readWorktreeRevision(stopped, repo, "sub"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("an interrupted pointer read = %v, want context.Canceled rather than a directory error", err)
+	}
+	for _, spec := range []string{"HEAD:sub", ":sub"} {
+		if _, _, _, _, err := readGitRevision(stopped, repo, spec); !errors.Is(err, context.Canceled) {
+			t.Fatalf("an interrupted read of %s = %v, want context.Canceled rather than an absent side", spec, err)
+		}
+	}
+
+	runGit(t, repo, "config", "diff.ignoreSubmodules", "all")
+	assertSides(WorkspaceDiffUnstaged, pointer(stagedLink), pointer(worktreeLink))
+	runGit(t, repo, "config", "--unset", "diff.ignoreSubmodules")
+
+	writeWorkspaceFile(t, filepath.Join(repo, "sub"), "untracked.txt", "new\n")
+	assertSides(WorkspaceDiffUnstaged, pointer(stagedLink), pointer(worktreeLink))
+	writeWorkspaceFile(t, filepath.Join(repo, "sub"), "README.md", "edited\n")
+	assertSides(WorkspaceDiffUnstaged, pointer(stagedLink), "Subproject commit "+worktreeLink+"-dirty\n")
+
+	runGit(t, repo, "submodule", "deinit", "--force", "sub")
+	assertSides(WorkspaceDiffUncommitted, pointer(oldLink), pointer(stagedLink))
 }
 
 func TestWorkspaceProjectManifestListsUncommittedPerRepository(t *testing.T) {

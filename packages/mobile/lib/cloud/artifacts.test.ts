@@ -1,6 +1,10 @@
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} } }));
+
+import { forgetShareRecords, recordShare, shareRecordsGeneration } from "../artifactShareLinks";
 import { forgetCloudAccountCaches } from "./accountCaches";
 import { clearCloudArtifactAccess, cloudArtifactAccess, cloudArtifactsBackend, useCloudArtifactAccess } from "./artifacts";
 import type { CloudClient } from "./client";
@@ -60,6 +64,24 @@ describe("a cloud session's artifact access", () => {
 		expect((await asked).root).toContain("/new-account/");
 		expect((await cloudArtifactAccess(cloud, "org", "s1")).root).toContain("/new-account/");
 		expect(cloud.createArtifactAccess).toHaveBeenCalledTimes(2);
+	});
+
+	it("never renders the previous signed root while switching organizations", async () => {
+		const cloud = client();
+		const seen: Array<string | undefined> = [];
+		function Probe({ orgId }: { orgId: string }) {
+			seen.push(useCloudArtifactAccess(cloud, orgId, "s1", true).root);
+			return null;
+		}
+		let renderer!: ReactTestRenderer;
+		await act(async () => { renderer = create(createElement(Probe, { orgId: "first" })); });
+		const previous = seen.at(-1);
+		expect(previous).toBeDefined();
+		seen.length = 0;
+		await act(async () => { renderer.update(createElement(Probe, { orgId: "second" })); });
+		expect(seen).not.toContain(previous);
+		expect(seen.at(-1)).toBeDefined();
+		act(() => renderer.unmount());
 	});
 
 	it("leaves a screen without access when its earlier request comes back after the organization changed", async () => {
@@ -150,58 +172,37 @@ describe("a cloud session's artifacts backend", () => {
 		expect(files.syncVersions).toBeUndefined();
 	});
 
-	// Cloud keeps no record of which file a link came from: a link names the
-	// file's name and the committed version's sha256, as the desktop publishes it.
-	it("shows the public link of a file its creator published, for the version on the link", async () => {
+	// Cloud's list doesn't say which file a link came from, and two sessions can hold the same file.
+	it("shows a link only on the file this phone published, never on another session's same file", async () => {
 		const sha = (digit: string) => digit.repeat(64);
-		const listArtifactShares = vi.fn(async () => ({ limit: 5, used: 3, shares: [
+		const listArtifactShares = vi.fn(async () => ({ limit: 5, used: 1, shares: [
 			{ id: "l1", name: "report.html", sha256: sha("a"), contentUrl: "https://l1.orchestratorusercontent.com/", viewerUrl: "https://orchestrator.inc/artifact/l1", access: "restricted" as const },
-			{ id: "l2", name: "notes.md", sha256: sha("b"), contentUrl: "https://l2.orchestratorusercontent.com/" },
-			{ id: "l3", name: "old.md", sha256: sha("c"), contentUrl: "https://l3.orchestratorusercontent.com/", revokedAt: "2026-11-09T10:00:00Z" },
-			{ id: "l4", name: "changed.md", sha256: sha("d"), contentUrl: "https://l4.orchestratorusercontent.com/" },
+			{ id: "l2", name: "old.md", sha256: sha("c"), contentUrl: "https://l2.orchestratorusercontent.com/", revokedAt: "2026-11-09T10:00:00Z" },
 		] }));
-		const listSessionArtifacts = vi.fn(async () => ({ artifacts: [
-			{ path: "out/report.html", name: "report.html", kind: "html", size: 9, sha256: sha("a"), updatedAt: "2026-11-08T10:00:00Z" },
-			{ path: "notes.md", name: "notes.md", kind: "markdown", size: 3, sha256: sha("b"), updatedAt: "2026-11-08T09:00:00Z" },
-			{ path: "old.md", name: "old.md", kind: "markdown", size: 3, sha256: sha("c"), updatedAt: "2026-11-08T08:00:00Z" },
-			// Committed again since it was published: the link still serves the older version.
-			{ path: "changed.md", name: "changed.md", kind: "markdown", size: 3, sha256: sha("e"), updatedAt: "2026-11-08T07:00:00Z" },
-		] }));
-		const links = Object.fromEntries((await backend(client({ listSessionArtifacts, listArtifactShares })).list("s1")).map((file) => [file.path, file.shareUrl]));
-		expect(links).toEqual({
-			"out/report.html": "https://orchestrator.inc/artifact/l1",
-			"notes.md": "https://l2.orchestratorusercontent.com/",
-			"old.md": undefined,
-			"changed.md": undefined,
-		});
-		// Who each opens for; a link with no access stated opens for anyone.
-		const access = Object.fromEntries((await backend(client({ listSessionArtifacts, listArtifactShares })).list("s1")).filter((file) => file.shareUrl).map((file) => [file.path, file.shareAccess]));
-		expect(access).toEqual({ "out/report.html": "restricted", "notes.md": "anyone" });
+		const list = async (sessionId: string, digest = sha("a"), canChange = true) => {
+			const listSessionArtifacts = vi.fn(async () => ({ artifacts: [
+				{ path: "out/report.html", name: "report.html", kind: "html", size: 9, sha256: digest, updatedAt: "2026-11-08T10:00:00Z" },
+				{ path: "old.md", name: "old.md", kind: "markdown", size: 3, sha256: sha("c"), updatedAt: "2026-11-08T08:00:00Z" },
+			] }));
+			const files = await cloudArtifactsBackend({ client: client({ listSessionArtifacts, listArtifactShares }), orgId: "org", sessionId, root: ROOT, canChange, renew: () => {} }).list(sessionId);
+			return files.map((file) => [file.path, file.shareUrl, file.shareAccess]);
+		};
+		const published = [["out/report.html", "https://orchestrator.inc/artifact/l1", "restricted"], ["old.md", undefined, undefined]];
+		const none = [["out/report.html", undefined, undefined], ["old.md", undefined, undefined]];
+
+		expect(await list("first")).toEqual(none);
+		const key = backend(client()).key;
+		await recordShare(key, "first", "out/report.html", "l1", { since: shareRecordsGeneration() });
+		await recordShare(key, "first", "old.md", "l2", { since: shareRecordsGeneration() });
+		expect(await list("first")).toEqual(published);
+		expect(await list("second")).toEqual(none);
+		// Committed again since: still its link, so Republish can update it.
+		expect(await list("first", sha("b"))).toEqual(published);
 		// Only the session's creator publishes its files, so nobody else's list asks.
 		listArtifactShares.mockClear();
-		expect((await backend(client({ listSessionArtifacts, listArtifactShares }), false).list("s1")).every((file) => !file.shareUrl)).toBe(true);
+		expect(await list("first", sha("a"), false)).toEqual(none);
 		expect(listArtifactShares).not.toHaveBeenCalled();
-	});
-
-	// A link found by its version (one the desktop published) or one this phone
-	// published stays the file's after the file changes, so Republish can update it.
-	it("keeps a file's link once the file changes, for a link it found or published", async () => {
-		const sha = (digit: string) => digit.repeat(64);
-		const files = (versions: Record<string, string>) => vi.fn(async () => ({ artifacts: Object.entries(versions).map(([path, digest]) => ({ path, name: path, kind: "markdown", size: 3, sha256: digest, updatedAt: "2026-12-08T10:00:00Z" })) }));
-		const shares = vi.fn(async () => ({ limit: 5, used: 1, shares: [
-			{ id: "d1", name: "desk.md", sha256: sha("a"), contentUrl: "https://d1.orchestratorusercontent.com/", viewerUrl: "https://orchestrator.inc/artifact/d1" },
-		] }));
-		const cloudFiles = (cloud: CloudClient) => cloudArtifactsBackend({ client: cloud, orgId: "org", sessionId: "keep-links", root: ROOT, canChange: true, renew: () => {} });
-		const linkOf = async (versions: Record<string, string>) => (await cloudFiles(client({ listSessionArtifacts: files(versions), listArtifactShares: shares })).list("keep-links")).find((file) => file.path === "desk.md")?.shareUrl;
-
-		// Unchanged: found by its version, and remembered.
-		expect(await linkOf({ "desk.md": sha("a") })).toBe("https://orchestrator.inc/artifact/d1");
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		// Committed again: still its link, though the link serves the older version.
-		expect(await linkOf({ "desk.md": sha("b") })).toBe("https://orchestrator.inc/artifact/d1");
-		// Another session's file of the same name and a new version is not.
-		const other = cloudArtifactsBackend({ client: client({ listSessionArtifacts: files({ "desk.md": sha("b") }), listArtifactShares: shares }), orgId: "org", sessionId: "elsewhere", root: ROOT, canChange: true, renew: () => {} });
-		expect((await other.list("elsewhere"))[0]?.shareUrl).toBeUndefined();
+		await forgetShareRecords();
 	});
 
 	it("still lists the files when the links can't be read (a control plane without share links answers 404)", async () => {

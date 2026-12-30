@@ -1266,6 +1266,151 @@ describe("MCP tool rows", () => {
 	const base = { kind: "activity", sequence: 1, revision: 1, createdAt: "2026-11-08T00:00:00Z", activityKind: "mcp_tool" } as const;
 	const content = (text: string) => [{ type: "content", content: { type: "text", text } }];
 
+	it("keeps image bytes out of expanded MCP output and preserves accompanying text", () => {
+		const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+		const image = { type: "image", mimeType: "image/png", data };
+		const tiff = btoa("II\x2a\x00" + "\x00".repeat(119));
+		const blocks = [
+			image,
+			{ ...image, data: `data:image/png;base64,${data}` },
+			{ type: "content", content: { ...image, text: "Legend" } },
+			{ type: "image", mimeType: "image/jpeg", bytes: 2048 },
+			...content("Summary"),
+		];
+		const { container } = render(
+			<ActivityRow activity={{
+				...base, id: "chart", status: "completed", summary: "Chart",
+				detail: {
+					content: blocks,
+					result: {
+						content: [
+							{ source: { media_type: "image/png", data } },
+							{ type: "image", mimeType: "image/tiff", data: tiff, bytes: 123, source: { type: "base64", media_type: "image/png", data } },
+							{ ...image, source: { type: "base64", media_type: "image/tiff", data: tiff, truncated: true } },
+						],
+						page: 2,
+					},
+				},
+			}} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Chart/ }));
+		expect(container.textContent).not.toContain("iVBOR");
+		expect(container.textContent).toContain('"page": 2');
+		expect(screen.getByText("image/jpeg (2 KB)")).toBeInTheDocument();
+		expect(container.querySelector('[data-tool-box="output"] pre')?.textContent).toBe("Legend\nSummary");
+		const images = screen.getAllByRole("img");
+		expect(container.textContent).not.toContain(tiff);
+		expect(images).toHaveLength(6);
+		for (const image of images) {
+			expect(image).toHaveAttribute("src", `data:image/png;base64,${data}`);
+			expect(image).toHaveAttribute("alt", "image/png (68 B)");
+		}
+		fireEvent.error(images[0]!);
+		expect(screen.getByText("image/png (68 B)")).toBeInTheDocument();
+		expect(container.textContent).not.toContain("iVBOR");
+	});
+
+	it("removes inline bytes from structured results without losing metadata or inventing a missing size", () => {
+		const data = "iVBORw0KGgo=";
+		const chart = { uri: "file:///chart.png", mimeType: "image/png" };
+		const other = { type: "resource", resource: { uri: "file:///note.txt", mimeType: "text/plain", blob: "YWJj" } };
+		const result = {
+			truncated: true, bytes: 16384,
+			content: [{ type: "image", mimeType: "image/jpeg" }, { type: "resource", resource: { ...chart, blob: data } }, other],
+			structuredContent: {
+				preview: { type: "image", mimeType: "image/png", data, _meta: { page: 2 } },
+				source: { media_type: "image/png", uri: "file:///input.png" },
+				output: "Detected invoice", confidence: 0.97,
+			},
+		};
+		const { container } = render(
+			<ActivityRow activity={{ ...base, id: "invoice", status: "completed", summary: "Invoice", detail: { result } }} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Invoice/ }));
+		expect(screen.getAllByRole("img").map((image) => image.getAttribute("src"))).toEqual(Array(2).fill(`data:image/png;base64,${data}`));
+		expect(screen.getByText("image/jpeg")).toBeInTheDocument();
+		expect(container.textContent).toContain("16 KB");
+		expect(container.textContent).not.toContain(data);
+		expect(JSON.parse(container.querySelector("pre code")!.textContent!)).toEqual({
+			content: [{ type: "resource", resource: chart }, other],
+			structuredContent: { ...result.structuredContent, preview: { _meta: { page: 2 } } },
+		});
+	});
+
+	it("recognizes a JSON text copy of structured images without discarding unrelated asset data", () => {
+		const data = "iVBORw0KGgo=";
+		const source = { type: "sensor", data: "camera" };
+		const asset = { type: "image", data: { width: 1024, height: 768, caption: "sample" } };
+		const references = [
+			{ type: "image", data: "https://cdn.example.com/photo.jpg" },
+			{ type: "image", uri: "file:///input.png", mimeType: "image/png", bytes: 1087 },
+			{ type: "image", mimeType: "image/png", data: "/api/images/42?size=small" },
+			{ type: "image", mimeType: "image/png", data: "/api/images/1234" },
+			{ type: "image", mimeType: "image/png", data: "assets/chart" },
+			{ type: "image", mimeType: "image/png", data: "logo" },
+			{ type: "image", mimeType: "image/png", data: "/api/images/" },
+			{ type: "image", mimeType: "image/png", data: "//server/share" },
+			{ type: "image", mimeType: "image/png", data: "screenshots/chart.png" },
+		];
+		const deep = JSON.parse("[".repeat(510) + "0" + "]".repeat(510));
+		const structuredContent = { preview: { type: "image", mimeType: "image/png", data, source }, asset, references, deep };
+		const mirror = { type: "text", text: JSON.stringify(structuredContent) };
+		const result = { structuredContent, content: [mirror, { type: "content", content: mirror }, { type: "text", text: "Summary" }] };
+		const { container } = render(
+			<ActivityRow activity={{ ...base, id: "capture", status: "completed", summary: "Capture", detail: { result } }} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Capture/ }));
+		expect(screen.getByRole("img")).toHaveAttribute("src", `data:image/png;base64,${data}`);
+		expect(container.textContent).not.toContain(data);
+		const kept = JSON.parse(container.querySelector("pre code")!.textContent!);
+		expect(JSON.stringify(kept.structuredContent)).toBe(JSON.stringify({ preview: { source }, asset, references, deep }));
+		expect(kept.content[0].text).toBe(JSON.stringify(kept.structuredContent));
+		expect(kept.content[1].content.text).toBe(JSON.stringify(kept.structuredContent));
+		expect(kept.content[2]).toEqual({ type: "text", text: "Summary" });
+	});
+
+	it("preserves deeply nested fields and omits unsupported image bytes", () => {
+		const tiff = btoa("II\x2a\x00" + "\x00".repeat(119));
+		const svg = btoa("<svg></svg>");
+		const deep = JSON.parse("[".repeat(1500) + '"retained"' + "]".repeat(1500));
+		const result = {
+			content: [
+				{ type: "image", mimeType: "image/svg+xml", data: svg },
+				{ type: "image", mimeType: "image/png", data: "/wAAAA==" },
+				{ source: { type: "base64", media_type: "image/tiff", data: "////" } },
+				{ type: "image", mimeType: "image/png", data: "/api/images/1234" },
+			],
+			structuredContent: { deep, preview: { type: "image", mimeType: "image/tiff", data: tiff } },
+		};
+		const { container } = render(
+			<ActivityRow activity={{ ...base, id: "archive", status: "completed", summary: "Archive", detail: { result } }} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Archive/ }));
+		expect(screen.queryByRole("img")).toBeNull();
+		expect(screen.getByText("image/tiff (3 B)")).toBeInTheDocument();
+		expect(container.textContent).not.toContain("////");
+		expect(screen.getByText("image/tiff (123 B)")).toBeInTheDocument();
+		expect(screen.getByText("image/svg+xml (11 B)")).toBeInTheDocument();
+		expect(container.textContent).toContain("/api/images/1234");
+		expect(container.textContent).toContain("retained");
+		expect(container.textContent).not.toContain("/wAAAA==");
+		expect(container.textContent).not.toContain(tiff);
+		expect(container.textContent).not.toContain(svg);
+	});
+
+	it("keeps text and unified diffs in their respective output views", () => {
+		const { container } = render(
+			<>
+				<ActivityRow activity={{ ...base, id: "text", status: "completed", summary: "Summary", detail: { content: content("Done") } }} />
+				<ActivityRow activity={{ ...base, id: "diff", status: "completed", summary: "Patch", detail: { content: content("@@ -1 +1 @@\n-old\n+new") } }} />
+			</>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
+		fireEvent.click(screen.getByRole("button", { name: /Patch/ }));
+		expect(container.querySelector("pre code")?.textContent).toBe("Done");
+		expect([...container.querySelectorAll("[data-tool-diff-row]")].map((row) => row.textContent?.trim())).toEqual(["@@ -1 +1 @@", "-old", "+new"]);
+	});
+
 	it("names a Claude Code page preview in plain words and opens onto its console errors", () => {
 		const report = JSON.stringify({ width: 720, contentHeight: 87, consoleMessages: [{ level: "error", text: "test error" }] });
 		render(

@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,6 +31,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
 )
 
 // ControlDeps carries the daemon-control hooks the router exposes, such as the
@@ -36,6 +39,9 @@ import (
 type ControlDeps struct {
 	RequestShutdown      func()
 	RequestAgentShutdown func(appRunID string) bool
+	RequestForceStop     func()
+	RequestExplicitStop  func()
+	ActiveWorkers        func(context.Context) ([]string, error)
 	// IPv6Loopback reports that the daemon also serves [::1] at its port; the
 	// health probes carry it as ipv6Loopback.
 	IPv6Loopback bool
@@ -73,10 +79,31 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	gate := newAccessGate(deps.Access, r, deps.Sessions)
 	api.access.Check = gate.check
 	api.conversations.Root = r
+	api.conversations.Sessions = api.sessions
 	r.Use(gate.middleware)
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if isFileCommand(req) {
+				route := chi.NewRouteContext()
+				if r.Match(route, req.Method, routePath(req)) {
+					switch route.RoutePattern() {
+					case "/api/v1/sessions", "/api/v1/cloud-spawns", "/api/v1/sessions/{sessionId}/send", "/api/v1/sessions/{sessionId}/conversation/steer-or-send":
+						decoded, finish := openFileCommand(w, req)
+						defer finish()
+						if decoded == nil {
+							return
+						}
+						req = decoded
+					}
+				}
+			}
+			next.ServeHTTP(w, req)
+		})
+	})
 	guard := &workerGuard{routes: r, mode: deps.OrchestratorMode, loadMode: deps.LoadOrchestratorMode}
 	if deps.Sessions != nil {
 		guard.orchestratedWorker = orchestratedWorkerCheck(deps.Sessions)
+		guard.maySwitch = maySwitchCheck(deps.Sessions)
 	}
 	r.Use(guard.middleware)
 	v2Guard := &v2OrchestratorGuard{routes: r, mode: deps.LoadOrchestratorMode}
@@ -221,13 +248,29 @@ func mountControl(r chi.Router, deps ControlDeps) {
 			return
 		}
 		var in struct {
-			StopAgents bool   `json:"stopAgents"`
-			AppRunID   string `json:"appRunId"`
+			StopAgents         bool   `json:"stopAgents"`
+			AppRunID           string `json:"appRunId"`
+			CheckActiveWorkers bool   `json:"checkActiveWorkers"`
+			Force              bool   `json:"force"`
 		}
 		decoder := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1024))
 		if err := decoder.Decode(&in); err != nil && !errors.Is(err, io.EOF) {
 			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid shutdown request", nil)
 			return
+		}
+		if in.CheckActiveWorkers && !in.Force && deps.ActiveWorkers != nil {
+			active, err := deps.ActiveWorkers(req.Context())
+			if err != nil {
+				envelope.WriteAPIError(w, req, http.StatusInternalServerError, "internal_error", "ACTIVE_WORKERS_CHECK_FAILED", "Could not inspect active worker sessions", nil)
+				return
+			}
+			if len(active) > 0 {
+				msg := "cannot stop daemon while worker sessions are active: " + strings.Join(active, ", ") + " (re-run with --force to terminate them)"
+				envelope.WriteAPIError(w, req, http.StatusConflict, "conflict", "ACTIVE_WORKERS_RUNNING", msg, map[string]any{
+					"activeSessions": active,
+				})
+				return
+			}
 		}
 		if in.StopAgents {
 			if deps.RequestAgentShutdown == nil {
@@ -237,6 +280,15 @@ func mountControl(r chi.Router, deps ControlDeps) {
 			if !deps.RequestAgentShutdown(in.AppRunID) {
 				envelope.WriteAPIError(w, req, http.StatusConflict, "conflict", "DAEMON_OWNER_CHANGED", "This desktop no longer owns the daemon", nil)
 				return
+			}
+		}
+		if in.CheckActiveWorkers {
+			if in.Force {
+				if deps.RequestForceStop != nil {
+					deps.RequestForceStop()
+				}
+			} else if deps.RequestExplicitStop != nil {
+				deps.RequestExplicitStop()
 			}
 		}
 		envelope.WriteJSON(w, http.StatusAccepted, map[string]any{
@@ -283,6 +335,7 @@ func mountMobile(r chi.Router, c *controllers.MobileController) {
 	r.Post("/api/v1/remote-host/devices", c.PairDevice)
 	r.Post("/api/v1/mobile/pairing-code", c.NewPairingCode)
 	r.Post("/api/v1/mobile/require-device-credentials", c.RequireDeviceCredentials)
+	r.Post("/api/v1/mobile/view-only", c.ViewOnly)
 	r.Post("/api/v1/mobile/browser-control", c.BrowserRemoteAccess)
 	r.Post("/api/v1/mobile/tailscale", c.Tailscale)
 }
@@ -620,6 +673,7 @@ func daemonProbePayload(status string, cfg config.Config, ipv6Loopback bool) map
 		"status":       status,
 		"service":      daemonmeta.ServiceName,
 		"pid":          os.Getpid(),
+		"platform":     runtime.GOOS,
 		"ipv6Loopback": ipv6Loopback,
 	}
 	if exe, err := os.Executable(); err == nil && exe != "" {
@@ -647,4 +701,19 @@ func mountAwake(r chi.Router, c *controllers.AwakeController) {
 	r.Post("/api/v1/awake/sessions", c.Start)
 	r.Post("/api/v1/awake/stop", c.Stop)
 	r.Post("/api/v1/awake/resume", c.Resume)
+}
+
+func isFileCommand(req *http.Request) bool {
+	return req.Method == http.MethodPost && req.Header.Get(attachmentUploadHeader) == "1" && messagefiles.IsUpload(req)
+}
+
+func openFileCommand(w http.ResponseWriter, req *http.Request) (*http.Request, func()) {
+	rc := http.NewResponseController(w)
+	finish := func() { _ = rc.SetReadDeadline(time.Time{}) }
+	decoded, err := controllers.WithMessageFiles(rc, req)
+	if err != nil {
+		envelope.WriteAPIError(w, req, http.StatusBadRequest, "validation", "INVALID_FILE_REQUEST", err.Error(), nil)
+		return nil, finish
+	}
+	return decoded, finish
 }
