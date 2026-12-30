@@ -94,6 +94,7 @@ export function parsePairingLink(text: string): { hostId: string; name: string; 
 		const { hostId = "", name = "", token } = offer;
 		if ([hostId, name, token, endpoint.host].some((value) => typeof value !== "string")) return null;
 		if (/[\s@/\\?#]/.test(endpoint.host)) return null;
+		if (!Number.isInteger(endpoint.port) || endpoint.port < 1 || endpoint.port > 65535) return null;
 		return { hostId, name: name || endpoint.host, url: endpointUrl(endpoint), code: token };
 	} catch {
 		return null;

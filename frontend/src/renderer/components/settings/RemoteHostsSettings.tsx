@@ -30,6 +30,7 @@ import { ThisComputerAccess } from "./ThisComputerAccess";
 import { ThisComputerPairing } from "./ThisComputerPairing";
 
 type SavedHost = { hostId: string; label: string; url: string };
+type Replacement = { label: string; url: string; lent: boolean; nextUrl: string };
 
 function withScheme(address: string): string {
 	if (!address || address.includes("://")) return address;
@@ -77,6 +78,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 	const [confirmingRemoval, setConfirmingRemoval] = useState<SavedHost | null>(null);
 	const [confirmingUpdate, setConfirmingUpdate] = useState<(SavedHost & { version: string }) | null>(null);
 	const [askingUpdate, setAskingUpdate] = useState("");
+	const [replacing, setReplacing] = useState<Replacement | null>(null);
 	const [removeBusy, setRemoveBusy] = useState(false);
 	const [removeError, setRemoveError] = useState("");
 	const formRef = useRef<HTMLFormElement>(null);
@@ -128,8 +130,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 	const pasting = !editing && !byAddress;
 	const incomplete = pasting ? !link.trim() : !label.trim() || !url.trim() || (!editing?.hostId && !password);
 
-	const save = async (event: FormEvent<HTMLFormElement>) => {
-		event.preventDefault();
+	const save = async (replaceUrl?: string) => {
 		if (incomplete) return;
 		const pasted = pasting ? parsePairingLink(link) : null;
 		if (pasting && !pasted) {
@@ -157,7 +158,11 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 					url: nextUrl,
 					...(secret ? { password: secret } : {}),
 				})
-				: await aoBridge.remotes.add({ label: nextLabel, url: nextUrl, password: secret });
+				: await aoBridge.remotes.add({ label: nextLabel, url: nextUrl, password: secret }, ...(replaceUrl ? [replaceUrl] : []));
+			if (typeof health === "object") {
+				setReplacing({ ...health.savedElsewhere, nextUrl });
+				return;
+			}
 			if (health === "offline") throw new Error(t(await tailscaleIsOff(nextUrl) ? "remote.tailscaleOffHere" : "remote.hostOffline"));
 			if (health === "unauthorized") throw new Error(t("remote.hostUnauthorized"));
 			if (health === "not-a-daemon") throw new Error(t("remote.hostNotDaemon"));
@@ -294,7 +299,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 
 		{/* The form wraps the whole section so its rows stay direct children of
 		    the grouped card and pick up the card's dividers. */}
-		<form className="flex w-full flex-col" onSubmit={(event) => void save(event)} ref={formRef}>
+		<form className="flex w-full flex-col" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); void save(); }} ref={formRef}>
 			<SettingsSection title={editing ? t("remote.editHost", { label: editing.label }) : t("remote.addHost")} grouped>
 				<p className="settings-content-row text-pretty text-control leading-4 text-settings-muted">{t(pasting ? "remote.setupHintLink" : "remote.setupHint")}{signedIn && !editing ? ` ${t("remote.addJoinsAccount")}` : ""}</p>
 				{pasting ? (
@@ -325,6 +330,24 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 			onOpenChange={(open) => { if (!open) setConfirmingUpdate(null); }}
 			open={confirmingUpdate !== null}
 			title={t("remote.updateAppTitle", { label: confirmingUpdate?.label, version: confirmingUpdate?.version })}
+		/>
+		<ConfirmDialog
+			confirmLabel={t("remote.replace")}
+			description={
+				<>
+					<span className="block break-all">{t("remote.replaceSaved", { url: replacing?.url })}</span>
+					<span className="block break-all">{t("remote.replaceNew", { url: replacing?.nextUrl })}</span>
+					<span className="mt-2 block">{t("remote.replaceHint", { label: replacing?.label })}{replacing?.lent ? ` ${t("remote.replaceStopsLend")}` : ""}</span>
+				</>
+			}
+			initialFocus="cancel"
+			onConfirm={() => {
+				setReplacing(null);
+				void save(replacing?.url);
+			}}
+			onOpenChange={(open) => { if (!open) setReplacing(null); }}
+			open={replacing !== null}
+			title={t("remote.replaceTitle", { label: replacing?.label })}
 		/>
 		<ConfirmDialog
 			busy={removeBusy}

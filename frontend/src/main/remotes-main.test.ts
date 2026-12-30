@@ -1111,7 +1111,7 @@ describe("registerRemotesIpc", () => {
 			await expect(ipc.invoke("remotes:add", { label: "New", url: "https://new.example", password: "typed-secret" })).resolves.toBe("online");
 			expect((await saved(file)).find((entry) => entry.hostId === "h_new")).toMatchObject({ password: "typed-secret" });
 			probe.mockClear();
-			await expect(ipc.invoke("remotes:add", { label: "Other", url: "https://other.example", password: "wrong" })).resolves.toBe("unauthorized");
+			await expect(ipc.invoke("remotes:add", { label: "Other", url: "https://other.example", password: "wrong" }, "https://new.example")).resolves.toBe("unauthorized");
 			expect(probe).not.toHaveBeenCalled();
 			expect(await saved(file)).toHaveLength(2);
 		});
@@ -1340,9 +1340,32 @@ describe("registerRemotesIpc", () => {
 			});
 			await remotes.setLend("h_workbox", "browser", true);
 			onLendChange.mockClear();
-			await expect(ipc.invoke("remotes:add", { label: "workbox", url: "https://moved.example", password: "again" })).resolves.toBe("online");
-			expect((await saved(file)).find((entry) => entry.hostId === "h_workbox")).toMatchObject({ url: "https://moved.example", lend: { browser: true } });
+			await expect(ipc.invoke("remotes:add", { label: "workbox", url: "http://192.0.2.1:1/", password: "again" })).resolves.toBe("online");
+			expect((await saved(file)).find((entry) => entry.hostId === "h_workbox")).toMatchObject({ password: "again", lend: { browser: true } });
 			expect(onLendChange).toHaveBeenCalledTimes(1);
+		});
+
+		it("asks before a paired host moves to another address, spends no code until then, and stops lending on the move", async () => {
+			const file = await tempFile();
+			const ipc = fakeIpc();
+			const probe = vi.fn(async () => "online" as const);
+			const remotes = registerRemotes(ipc.ipcMain, {
+				file, requireAccount: signedIn, probe, identity: async () => "h_workbox",
+				registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
+			});
+			await remotes.setLend("h_workbox", "browser", true);
+			const before = await saved(file);
+			const moved = { label: "workbox", url: "https://moved.example", password: "again" };
+			const asks = { savedElsewhere: { label: "workbox", url: "http://192.0.2.1:1", lent: true } };
+			await expect(ipc.invoke("remotes:add", moved)).resolves.toEqual(asks);
+			await expect(ipc.invoke("remotes:add", moved, "https://stale.example")).resolves.toEqual(asks);
+			expect(probe).not.toHaveBeenCalled();
+			expect(await saved(file)).toEqual(before);
+			await expect(ipc.invoke("remotes:add", moved, "http://192.0.2.1:1")).resolves.toBe("online");
+			const entry = (await saved(file)).filter((candidate) => candidate.hostId === "h_workbox");
+			expect(entry).toHaveLength(1);
+			expect(entry[0]).toMatchObject({ url: "https://moved.example", lend: { pendingOff: true } });
+			expect(entry[0].lend).not.toHaveProperty("browser");
 		});
 
 		it("tells the lent links when the account sync moves a host paired here", async () => {

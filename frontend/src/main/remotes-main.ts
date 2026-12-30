@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { IncompatibleRemoteVersionError, checkHostUpdate, checkRemote, pairDevice, readAuthErrorCode, readHostUpdate, readRemoteIdentity, remoteFailureCode, remoteUrl, startHostUpdate, type HostUpdateView, type PairDeviceResult, type RemoteCheck, type RemoteHealth } from "./remote-request";
+import { IncompatibleRemoteVersionError, checkHostUpdate, checkRemote, pairDevice, readAuthErrorCode, readHostUpdate, readRemoteIdentity, remoteFailureCode, remoteUrl, startHostUpdate, type HostUpdateView, type PairDeviceResult, type RemoteCheck, type RemoteHealth, type SavedElsewhere } from "./remote-request";
 import { RemoteCheckLog } from "./remote-check-log";
 import { IDENTITY_CHANGED_MESSAGE, LOCAL_NOT_READY_MESSAGE } from "../shared/remote-host-health";
 import { findRemote, removeSavedRemote, toHostViews, updateSavedRemote, type LendState } from "./remotes-ipc";
@@ -378,7 +378,7 @@ export function registerRemotesIpc(
 	const removals: { url: string; hostId?: string; account?: string }[] = [];
 	const removedSince = (earlierRemovals: number, url: string, hostId: string) =>
 		removals.slice(earlierRemovals).some((removed) => removed.url === url || removed.hostId === hostId);
-	const addHost = async (input: RemoteEntry, earlierRemovals: number) => {
+	const addHost = async (input: RemoteEntry, earlierRemovals: number, replaceUrl?: string): Promise<RemoteHealth | SavedElsewhere> => {
 		const account = await accountID();
 		const localHostId = await requireLocalIdentity();
 		refuseSelf(input.hostId, localHostId);
@@ -389,16 +389,20 @@ export function registerRemotesIpc(
 			hostId = await identity(input);
 		} catch (error) {
 			checkLog.editFailed("new", remoteFailureCode(error));
-			if (error instanceof IncompatibleRemoteVersionError) return "incompatible" as RemoteHealth;
-			return "offline" as RemoteHealth;
+			if (error instanceof IncompatibleRemoteVersionError) return "incompatible";
+			return "offline";
 		}
 		refuseSelf(hostId, localHostId);
+		const known = (await owned()).find((saved) => saved.hostId === hostId);
+		const moves = known !== undefined && new URL(known.url).origin !== new URL(input.url).origin;
+		const lent = Boolean(known?.lend?.browser || known?.lend?.screen);
+		if (moves && known.url !== replaceUrl) return { savedElsewhere: { label: known.label, url: known.url, lent } };
 		const typed: RemoteEntry = { label: input.label, url: input.url, password: input.password, hostId, accountUserId: account || undefined };
 		await checkConnectionContext(localHostId, account);
 		const paired = await pairOrReuse(account, typed);
-		if (paired.result === "unauthorized") return "unauthorized" as RemoteHealth;
+		if (paired.result === "unauthorized") return "unauthorized";
 		remember(account, typed, paired, "unsaved");
-		const entry = paired.entry;
+		const entry: RemoteEntry = moves && lent ? { ...paired.entry, lend: { pendingOff: true } } : paired.entry;
 		const health = await checkedProbe(entry, account);
 		if (health === "online") {
 			await commits.run(async () => {
@@ -416,9 +420,9 @@ export function registerRemotesIpc(
 		if (health === "online") await hostsChanged();
 		return health;
 	};
-	ipcMain.handle("remotes:add", async (_event, input: RemoteEntry) => {
+	ipcMain.handle("remotes:add", async (_event, input: RemoteEntry, replaceUrl?: string) => {
 		const earlierRemovals = removals.length;
-		return orderedForHosts([input.url], () => addHost(input, earlierRemovals));
+		return orderedForHosts([input.url], () => addHost(input, earlierRemovals, replaceUrl));
 	});
 	ipcMain.handle("remotes:update", async (_event, url: string, changes: RemoteChanges) => orderedForHosts([url, changes.url ?? url], async () => {
 		const account = await accountID();

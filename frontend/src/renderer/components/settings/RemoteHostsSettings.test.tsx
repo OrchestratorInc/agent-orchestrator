@@ -231,6 +231,9 @@ it("adds a host from its pairing link alone, and refuses other text", async () =
 	const offer = buildPairingOffer({ endpoints: [{ kind: "tailscale", host: "mac-mini.example.ts.net", port: 443, secure: true }], password: "ABCD-1234", hostId: "h_mini", name: "Sam’s Mac mini", platform: "" });
 	expect(parsePairingLink(pairingCodeUrl({ ...offer, name: 42 as unknown as string }, PAIRING_LINK_BASE))).toBeNull();
 	expect(parsePairingLink(pairingCodeUrl({ ...offer, endpoints: [{ ...offer.endpoints[0], host: "mac-mini.example.ts.net@evil.example" }] }, PAIRING_LINK_BASE))).toBeNull();
+	for (const port of ["443@evil.example", "443", 0, 65536, 1.5]) {
+		expect(parsePairingLink(pairingCodeUrl({ ...offer, endpoints: [{ ...offer.endpoints[0], port: port as number }] }, PAIRING_LINK_BASE))).toBeNull();
+	}
 	const link = pairingCodeUrl(offer, PAIRING_LINK_BASE);
 	fireEvent.change(field(), { target: { value: ` ${link}\n` } });
 	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
@@ -261,6 +264,29 @@ it("accepts an address without https, and says when Tailscale is off on this com
 	fireEvent.change(screen.getByRole("textbox", { name: "Address" }), { target: { value: "192.168.1.20:3011" } });
 	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
 	await waitFor(() => expect(remotes.add).toHaveBeenLastCalledWith({ label: "Mini", url: "http://192.168.1.20:3011", password: "ABCD-1234" }));
+});
+
+it("asks before a link moves a saved host to another address", async () => {
+	saved.entries = [{ hostId: "h_mini", label: "Mac mini", url: "https://old.example" }];
+	const asks = { savedElsewhere: { label: "Mac mini", url: "https://old.example", lent: false } };
+	remotes.add.mockResolvedValueOnce(asks as never).mockResolvedValueOnce(asks as never);
+	renderSettings();
+	await screen.findByText("Mac mini");
+	const offer = buildPairingOffer({ endpoints: [{ kind: "tailscale", host: "new.example", port: 443, secure: true }], password: "ABCD-1234", hostId: "h_mini", name: "Mac mini", platform: "" });
+	fireEvent.change(screen.getByRole("textbox", { name: "Pairing link" }), { target: { value: pairingCodeUrl(offer, PAIRING_LINK_BASE) } });
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	const dialog = await screen.findByRole("dialog", { name: "Replace the address of Mac mini?" });
+	expect(dialog).toHaveTextContent("Saved: https://old.example");
+	expect(dialog).toHaveTextContent("New: https://new.example");
+	expect(dialog).not.toHaveTextContent("browser and screen");
+	fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	expect(remotes.add).toHaveBeenCalledTimes(1);
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	fireEvent.click(await screen.findByRole("button", { name: "Replace" }));
+	const input = { label: "Mac mini", url: "https://new.example", password: "ABCD-1234" };
+	await waitFor(() => expect(remotes.add.mock.calls).toEqual([[input], [input], [input, "https://old.example"]]));
+	await waitFor(() => expect(screen.getByRole("textbox", { name: "Pairing link" })).toHaveValue(""));
 });
 
 it("keeps a paired host that could not join the account, and says why", async () => {
