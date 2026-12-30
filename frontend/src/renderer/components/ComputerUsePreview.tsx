@@ -202,8 +202,14 @@ export function ComputerUsePreview({
 		return () => observer.disconnect();
 	}, [avoidQuickDetails]);
 
+	// A press that never became a drag lets a card it caught mid-glide go on to where it rests.
+	const cancelPress = () => {
+		drag.current = null;
+		rest(true);
+	};
 	const handlePointerDown = (event: ReactPointerEvent<HTMLElement>) => {
 		if (event.button !== 0) return;
+		stop();
 		draggedRef.current = false;
 		drag.current = { pointerX: event.clientX, pointerY: event.clientY, from: position.current, moved: false, samples: [{ t: event.timeStamp, x: event.clientX, y: event.clientY }] };
 	};
@@ -212,7 +218,7 @@ export function ComputerUsePreview({
 		const card = cardRef.current;
 		if (!current || !card) return;
 		if (!current.moved && (event.buttons & 1) === 0) {
-			drag.current = null;
+			cancelPress();
 			return;
 		}
 		const dx = event.clientX - current.pointerX;
@@ -233,6 +239,7 @@ export function ComputerUsePreview({
 		const current = drag.current;
 		const card = cardRef.current;
 		drag.current = null;
+		if (current && !current.moved) rest(true);
 		if (!current?.moved || !card) return;
 		card.removeAttribute("data-dragging");
 		if (card.hasPointerCapture(event.pointerId)) card.releasePointerCapture(event.pointerId);
@@ -309,7 +316,7 @@ export function ComputerUsePreview({
 			onPointerCancel={handlePointerEnd}
 			onPointerDown={handlePointerDown}
 			onPointerLeave={() => {
-				if (!drag.current?.moved) drag.current = null;
+				if (drag.current && !drag.current.moved) cancelPress();
 			}}
 			onPointerMove={handlePointerMove}
 			onPointerUp={handlePointerEnd}
