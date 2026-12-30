@@ -5364,7 +5364,7 @@ describe("ChatWorkspace timeline", () => {
 		const ask = snapshot.items.find((item) => item.id === "input-1");
 		if (!ask || ask.kind !== "activity") throw new AoError("CHAT_QUESTION_FIXTURE_MISSING", "missing question");
 		ask.detail = { schema: { properties: {
-			question_0: { type: "string", description: "First walk?" },
+			question_0: { type: "string", description: "First walk?\n\nStart here.", _meta: { _askUserQuestionContext: "Start here." } },
 			question_0_custom: { type: "string", title: "Other" },
 			question_1: { type: "string", description: "Next walk?" },
 		} } };
@@ -5382,6 +5382,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(source).toHaveLength(1);
 		const body = source[0]!.querySelector<HTMLElement>("[data-chat-message-body]")!;
 		const [block] = renderedFindBlocks(body);
+		expect(screen.getByText("Start here.")).toBeVisible();
 		expect(block?.text).toBe(text);
 		const match = findRange(block!.nodes, start, text.length)!;
 		const second = screen.getByText("Hill loop");

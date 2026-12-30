@@ -193,7 +193,14 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 	const answeredFrom = slackPlace === undefined ? undefined : slackAnswerLabel(t, slackPlace);
 
 	const offer = reviewOffer(activity);
-	if (offer) return <AnsweredReview activity={activity} offer={offer} content={content} ending={outcome} />;
+	if (offer) {
+		const card = <AnsweredReview activity={activity} offer={offer} content={content} ending={outcome} />;
+		return delivered ? (
+			<AnswerTarget item={delivered}>
+				<div data-chat-focus-id={delivered.id}>{card}</div>
+			</AnswerTarget>
+		) : card;
+	}
 	// In a bubbles chat (a bot's) the question reads as the bot's bubble and the
 	// answer as the user's, as if both had been said in the conversation.
 	if (bubbles && cardQuestions(activity, harness, "show")) {
@@ -215,16 +222,33 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 		: [{ key: "question", prompt: message, fields: properties, labelled: properties.length > 1 }];
 	const grouped = delivered?.kind === "message" && asked.length > 1 ? delivered : undefined;
 	let offset = 0;
-	const promptOffsets = grouped && asked.map(({ prompt, fields }) => {
+	const sourcePrompts = grouped && asked.map(({ prompt, fields }) => {
 		const start = offset;
+		const { title, context } = askedQuestion(prompt, fields[0]?.[1]._meta);
+		const background = context && !grouped.text.startsWith(prompt, start) && grouped.text.startsWith(`${title} `, start) ? context : undefined;
+		const text = background ? title : prompt;
 		const values = fields.flatMap(([name]) => {
 			const value = content?.[name];
 			return Array.isArray(value) ? value : [value];
 		}).filter((value): value is string => typeof value === "string" && value.trim() !== "");
-		const line = `${prompt} ${values.join("; ")}\n`;
-		offset += grouped.text.startsWith(line, start) ? line.length : `${prompt} ${values.map((value) => value.trim()).join("; ")}\n`.length;
-		return start;
+		const line = `${text} ${values.join("; ")}\n`;
+		offset += grouped.text.startsWith(line, start) ? line.length : `${text} ${values.map((value) => value.trim()).join("; ")}\n`.length;
+		return { start, text, background };
 	});
+	const renderPrompt = (prompt: string, index: number) => {
+		const source = sourcePrompts?.[index];
+		const className = cn("whitespace-pre-wrap", bubbles && "break-words");
+		return (
+			<>
+				<ChatMarkdown safeOrigin text={source?.text ?? prompt} sourceOffset={source?.start} className={className} />
+				{source?.background ? (
+					<div data-excerpt-exclude="" className="mt-2">
+						<ChatMarkdown safeOrigin text={source.background} className={className} />
+					</div>
+				) : null}
+			</>
+		);
+	};
 	const firstAnswer = delivered && asked.find(({ fields }) => givenAnswers(fields, content).length > 0);
 	if (bubbles) {
 		return (
@@ -237,7 +261,7 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 							{/* Each reads as a message, so each carries Copy on hover, as a reply's bubble does. */}
 							<div className="group/part flex min-w-0 items-center gap-1">
 								<div data-history-question="" data-history-prompt="" className={REPLY_BUBBLE_CLASS}>
-									<ChatMarkdown safeOrigin text={question.prompt} sourceOffset={promptOffsets?.[index]} className="whitespace-pre-wrap break-words" />
+									{renderPrompt(question.prompt, index)}
 									{!form && schema?.description ? <ChatMarkdown safeOrigin text={schema.description} className="whitespace-pre-wrap break-words" /> : null}
 									{!form && activity.detail?.inputMode === "url" && activity.detail.url ? <RequestedUrl url={activity.detail.url} /> : null}
 								</div>
@@ -310,9 +334,7 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 				return (
 					<div key={key} data-history-question="" className={showEnding ? "space-y-1" : "space-y-3"}>
 						<div data-history-prompt="">
-							{grouped ? (
-								<ChatMarkdown safeOrigin text={prompt} sourceOffset={promptOffsets?.[index]} className="whitespace-pre-wrap" />
-							) : (
+							{grouped ? renderPrompt(prompt, index) : (
 								<AskedText asked={askedQuestion(prompt, fields[0]?.[1]._meta)} message />
 							)}
 						</div>
