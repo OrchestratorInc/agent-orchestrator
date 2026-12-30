@@ -943,7 +943,7 @@ func (c *commandContext) cloudMessage(ctx context.Context, id string, payload []
 	if steer {
 		current, err := c.cloudSession(ctx, id)
 		if err != nil {
-			return nil, err
+			return nil, errors.New("the message was sent, but reading the session failed: " + err.Error())
 		}
 		if current.Session.Activity.State == "active" {
 			if outcome, err = c.cloudSteerQueued(ctx, id, turn); err != nil {

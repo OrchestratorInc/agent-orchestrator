@@ -989,6 +989,21 @@ func TestCloudSteerMovesAQueuedMessageIntoTheRunningTurn(t *testing.T) {
 			}
 		})
 	}
+	f := newCloudFake(t)
+	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", nil)
+	sent := false
+	f.extra = func(w http.ResponseWriter, r *http.Request, path string, _ map[string]any) bool {
+		sent = sent || strings.HasSuffix(path, "/messages")
+		if !sent || r.Method != http.MethodGet {
+			return false
+		}
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"code":"RATE_LIMITED","message":"slow down"}`)
+		return true
+	}
+	if _, err := f.run(t, "send", "s1", "stop", "--steer", "--wait"); err == nil || !strings.Contains(err.Error(), "the message was sent") || !strings.Contains(err.Error(), "retry safely with --client-message-id") {
+		t.Fatalf("a failed read after the send must keep the retry handle: %v", err)
+	}
 }
 
 func TestCloudSendKeepsAnOpenQuestion(t *testing.T) {
