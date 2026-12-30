@@ -28,7 +28,10 @@ id) [[ "$1" == -u ]] && say 1000 || say dev ;;
 sudo)
 	if has sudo-asks && [[ "$1" == -n ]]; then exit 1; fi
 	[[ "$1" != -n ]] || shift
-	[[ "$args" != *" /etc/docker/daemon.json "* ]] || { cp "${*: -2:1}" "$MACHINE/daemon.json"; exit; }
+	case "$args" in
+	*" test -e /etc/docker/daemon.json "*) has daemon.json; exit ;;
+	*" /etc/docker/daemon.json "*) cp "${*: -2:1}" "$MACHINE/daemon.json"; exit ;;
+	esac
 	exec "$@" ;;
 usermod) touch "$MACHINE/docker-group" ;;
 systemctl)
@@ -54,12 +57,12 @@ systemd-run)
 	done
 	"$@" >>"$out" 2>&1 </dev/null 3>&- 4>&- 9>&- &
 	echo $! >"$MACHINE/$unit.pid" ;;
-docker) has docker-installed || exit 1; [[ "$1" == info ]] && say 29.1.3 || say 5.8.1 ;;
+docker) has docker-installed || exit 127; [[ "$1" == info ]] && say 29.1.3 || say 5.8.1 ;;
 curl)
 	has no-network && { say "curl: (6) Could not resolve host" >&2; exit 6; }
 	out="${*: -1}"
 	case "$args" in
-	*get.docker.com*) say 'ln -sf ssh "$MACHINE/bin/docker"; touch "$MACHINE/docker-installed"' >"$out" ;;
+	*get.docker.com*) say 'touch "$MACHINE/docker-installed"' >"$out" ;;
 	*bootstrap-self-hosted*) say 'mkdir -p "$HOME/.ao/host/current/resources/daemon"; ln -s "$MACHINE/bin/ssh" "$HOME/.ao/host/current/resources/daemon/ao"
 		echo "Pairing code: PAIR-SECRET"; echo "Password: pass-secret"' >"$out" ;;
 	esac ;;
@@ -124,7 +127,7 @@ func newRemoteMachine(t *testing.T) *remoteMachine {
 	if err := os.WriteFile(tool, []byte(remoteMachineScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"id", "sudo", "usermod", "systemctl", "systemd-run", "curl", "gh", "agent-browser", "ffmpeg", "google-chrome-stable"} {
+	for _, name := range []string{"id", "sudo", "usermod", "systemctl", "systemd-run", "docker", "curl", "gh", "agent-browser", "ffmpeg", "google-chrome-stable"} {
 		if err := os.Symlink("ssh", filepath.Join(bin, name)); err != nil {
 			t.Fatal(err)
 		}
@@ -299,7 +302,7 @@ func TestRemoteSetupKeepsRunningAgentsWhenDockerIsNew(t *testing.T) {
 	if _, err := m.setup(); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"docker-installed", "docker-group", "manager-restarted", "bin/docker"} {
+	for _, name := range []string{"docker-installed", "docker-group", "manager-restarted"} {
 		m.unset(name)
 	}
 	out, err := m.setup()
