@@ -199,9 +199,12 @@ func userOnly(r *http.Request, route string) (code, message string) {
 	return "", ""
 }
 
+// maxAgentDefaultsPeek bounds what is read only to word a refusal; a longer body is named as a whole.
+const maxAgentDefaultsPeek = 1 << 20
+
 // agentDefaultsChange names the one agent default a request changes, or the defaults as a whole.
 func agentDefaultsChange(r *http.Request) string {
-	body, err := peekBody(r)
+	body, err := peekBodyUpTo(r, maxAgentDefaultsPeek)
 	var req controllers.UpdateHarnessDefaultRequest
 	var changes []string
 	if err == nil && json.Unmarshal(body, &req) == nil {
@@ -323,8 +326,12 @@ func subagentSpawn(r *http.Request) bool {
 
 // peekBody reads as much of the body as the session controller accepts and puts it back for the handler.
 func peekBody(r *http.Request) ([]byte, error) {
+	return peekBodyUpTo(r, controllers.MaxSpawnBodyBytes)
+}
+
+func peekBodyUpTo(r *http.Request, limit int64) ([]byte, error) {
 	original := r.Body
-	body, err := io.ReadAll(io.LimitReader(original, controllers.MaxSpawnBodyBytes))
+	body, err := io.ReadAll(io.LimitReader(original, limit))
 	r.Body = struct {
 		io.Reader
 		io.Closer
