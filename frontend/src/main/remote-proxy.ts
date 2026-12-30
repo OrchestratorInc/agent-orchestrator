@@ -587,9 +587,10 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 						request.destroy();
 						reject(new AoError(code, message));
 					};
-					if (response.statusCode !== 403) {
+					const portRefused = response.headers["x-ao-loopback-refused"] === "1";
+					if (portRefused || response.statusCode !== 403) {
 						response.resume();
-						refuse(response.headers["x-ao-loopback-refused"] === "1" ? "LOOPBACK_PORT_REFUSED" : "LOOPBACK_TUNNEL_UNAVAILABLE");
+						refuse(portRefused ? "LOOPBACK_PORT_REFUSED" : "LOOPBACK_TUNNEL_UNAVAILABLE");
 						return;
 					}
 					void json(response).catch(() => null).then((body) => {
