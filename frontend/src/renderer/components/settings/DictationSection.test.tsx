@@ -218,3 +218,56 @@ it("shows System default once when Windows also lists a default device", async (
 	await waitFor(() => expect(api.GET).toHaveBeenCalled());
 	expect(microphone).toHaveTextContent(/^System default$/);
 });
+
+it("links TinyASR models to their Hugging Face repo with the license", async () => {
+	api.GET.mockResolvedValue({
+		data: {
+			...initial,
+			models: [
+				...initial.models,
+				{
+					id: "tinyasr/en-ru-uk",
+					name: "TinyASR · English, Russian, Ukrainian",
+					languages: ["en", "ru", "uk"],
+					installed: false,
+					available: true,
+					downloadBytes: 33400935,
+					license: "GPL-3.0",
+				},
+			],
+		},
+	});
+	await show();
+	const link = await screen.findByRole("link", { name: "TinyASR · English, Russian, Ukrainian" });
+	expect(link).toHaveAttribute("href", "https://huggingface.co/TelegramMessenger/TinyASR");
+	expect(link).toHaveAttribute("title", "GPL-3.0");
+});
+
+
+it("shows where to install the separate TinyASR runner when it is missing", async () => {
+	const runnerPath = "/Users/me/Library/Application Support/Orchestrator/dictation/tinyasr/ao-tinyasr";
+	api.GET.mockResolvedValue({
+		data: {
+			...initial,
+			tinyasrRunnerInstalled: false,
+			tinyasrRunnerPath: runnerPath,
+			models: [
+				...initial.models,
+				{
+					id: "tinyasr/en-ru-uk",
+					name: "TinyASR · English, Russian, Ukrainian",
+					languages: ["en", "ru", "uk"],
+					installed: false,
+					available: true,
+					downloadBytes: 33400935,
+					license: "GPL-3.0",
+				},
+			],
+		},
+	});
+	await show();
+	const hint = await screen.findByRole("note");
+	expect(hint).toHaveTextContent("ao-tinyasr");
+	expect(hint).toHaveTextContent(runnerPath);
+	expect(hint).toHaveTextContent("AO_TINYASR_BIN");
+});

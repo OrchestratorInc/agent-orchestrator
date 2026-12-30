@@ -29,12 +29,14 @@ const recommendedModel = "phonon-2.5";
 const englishModel = "phonon-2.5-en";
 const whisperModel = "handy-computer/whisper-small-gguf";
 const bestOverallModel = "handy-computer/parakeet-tdt-0.6b-v3-gguf";
+const lightweightModel = "tinyasr/en-ru-uk";
 const nativeModel = "native-macos";
 const modelNames: Record<string, string> = {
 	[recommendedModel]: "Phonon 2.5",
 	[englishModel]: "Phonon 2.5 English",
 	[whisperModel]: "Whisper Small",
 	[bestOverallModel]: "Parakeet TDT 0.6B v3",
+	[lightweightModel]: "TinyASR",
 };
 
 type ModelOption = { installed: boolean; available: boolean; unavailableReason?: string; bytes: number; languages?: string[] };
@@ -139,7 +141,7 @@ export function useDictationUpgrade(ownerKey?: string) {
 					model.id === data.selected &&
 					model.installed &&
 					model.available &&
-					(model.id !== nativeModel || nativeDictationAvailable()),
+					((model.id !== nativeModel && !model.id.startsWith("tinyasr/")) || nativeDictationAvailable()),
 			);
 			if (seen && usable) {
 				onStart();
@@ -149,7 +151,8 @@ export function useDictationUpgrade(ownerKey?: string) {
 			// Read after publishing the status, which can bring a different language from the daemon.
 			const english = dictationLanguage().toLowerCase().startsWith("en");
 			const phonon = english && data.models.some((model) => model.id === englishModel) ? englishModel : recommendedModel;
-			for (const id of [phonon, whisperModel, bestOverallModel]) {
+			// The TinyASR pack runs through the desktop helper, so offer it as the lightweight pick only there.
+			for (const id of [phonon, whisperModel, bestOverallModel, ...(nativeDictationAvailable() ? [lightweightModel] : [])]) {
 				const found = data.models.find((model) => model.id === id);
 				if (found)
 					models[id] = {
@@ -257,6 +260,7 @@ export function useDictationUpgrade(ownerKey?: string) {
 		if (id === preferred) return t("dictation.upgrade.recommended");
 		if (id === whisperModel) return t("dictation.upgrade.mostLanguages");
 		if (id === bestOverallModel) return t("dictation.upgrade.bestOverall");
+		if (id === lightweightModel) return t("dictation.upgrade.lightweight");
 		return undefined;
 	};
 	return {

@@ -1,4 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { statSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 import { app, ipcMain, type WebContents } from "electron";
 import type { DictationAuthorization, DictationEvent, DictationMessage } from "../shared/dictation";
@@ -108,12 +110,54 @@ export function registerDictationIpc(
 		if (process.platform !== "darwin" || !isAllowedSender(event.sender)) return false;
 		const sender = event.sender;
 		const runId = typeof run === "number" && Number.isSafeInteger(run) ? run : 0;
+		const tinyAsrRaw =
+			typeof options === "object" && options !== null ? (options as { tinyAsrModelPath?: unknown }).tinyAsrModelPath : undefined;
+		let tinyAsrModelPath: string | undefined;
+		if (typeof tinyAsrRaw === "string" && tinyAsrRaw.length > 0 && tinyAsrRaw.length <= 4096 && isAbsolute(tinyAsrRaw) && !/[\0\r\n]/.test(tinyAsrRaw)) {
+			try {
+				if (statSync(tinyAsrRaw).isDirectory()) tinyAsrModelPath = tinyAsrRaw;
+			} catch {
+				// Fall through with no path: a supplied-but-invalid path refuses below.
+			}
+		}
+		if (tinyAsrRaw !== undefined && !tinyAsrModelPath) return false;
+		// The runner is a separate user-installed program (GPL-3.0 TinyASR is
+		// never linked into or shipped with this Apache-2.0 app); the daemon
+		// sends its expected path, and the helper also honours AO_TINYASR_BIN.
+		const tinyAsrRunnerRaw =
+			typeof options === "object" && options !== null ? (options as { tinyAsrRunnerPath?: unknown }).tinyAsrRunnerPath : undefined;
+		let tinyAsrRunnerPath: string | undefined;
+		if (typeof tinyAsrRunnerRaw === "string" && tinyAsrRunnerRaw.length > 0 && tinyAsrRunnerRaw.length <= 4096 && isAbsolute(tinyAsrRunnerRaw) && !/[\0\r\n]/.test(tinyAsrRunnerRaw)) {
+			try {
+				const stat = statSync(tinyAsrRunnerRaw);
+				if (stat.isFile() && (stat.mode & 0o111) !== 0) tinyAsrRunnerPath = tinyAsrRunnerRaw;
+			} catch {
+				// Fall through with no path: helper fails pre-listening and dictation falls back to Apple.
+			}
+		}
+		if (tinyAsrRunnerRaw !== undefined && tinyAsrModelPath && !tinyAsrRunnerPath) return false;
+		if (tinyAsrRunnerPath) {
+			// The runner is the daemon-reported external component, not any
+			// executable a surface names: pin it to AO_TINYASR_BIN when set,
+			// else to the conventional <...>/tinyasr/ao-tinyasr location.
+			const expectedRunner = process.env.AO_TINYASR_BIN;
+			const pinned =
+				(expectedRunner !== undefined && tinyAsrRunnerPath === expectedRunner) ||
+				/(^|\/)tinyasr\/ao-tinyasr$/.test(tinyAsrRunnerPath);
+			if (!pinned) return false;
+		}
 		const previous = helper;
 		// Another surface's dictation ends here; tell it, since the helper it was
 		// listening to goes quiet. Within one renderer the new owner ends the old one.
 		if (previous && owner && owner !== sender && !owner.isDestroyed())
 			owner.send("dictation:event", { type: "superseded", run: ownerRun } satisfies DictationMessage);
-		const child = spawn(helperPath, dictationHelperArgs(options), { stdio: ["pipe", "pipe", "ignore"] });
+		const child = spawn(
+			helperPath,
+			tinyAsrModelPath
+				? ["--tinyasr", tinyAsrModelPath, ...(tinyAsrRunnerPath ? ["--tinyasr-bin", tinyAsrRunnerPath] : [])]
+				: dictationHelperArgs(options),
+			{ stdio: ["pipe", "pipe", "ignore"] },
+		);
 		helper = child;
 		owner = sender;
 		ownerRun = runId;
