@@ -270,10 +270,7 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 	if !projectMCP {
 		// Mastra's MCP SDK filters inherited environment variables. Its
 		// config loader expands references in the child environment.
-		server := browsertool.ProjectServer{Stdio: browsertool.Server(cfg.BrowserRunCommand), Env: map[string]string{}}
-		for _, key := range []string{"AO_SESSION_ID", "AO_DATA_DIR", "AO_RUN_FILE", "AO_BROWSER_CAPABILITY"} {
-			server.Env[key] = "${" + key + "}"
-		}
+		server := browsertool.FilteredServer(cfg.BrowserRunCommand)
 		if err := server.Install(root, managed...); err != nil {
 			return err
 		}

@@ -13,8 +13,24 @@ import (
 // references to the launch environment. Never serialize its values.
 type ProjectServer struct {
 	Stdio
-	ToolTimeoutMS int               `json:"toolTimeoutMs,omitempty"`
-	Env           map[string]string `json:"env,omitempty"`
+	ToolTimeoutMS  int               `json:"toolTimeoutMs,omitempty"`
+	ExecuteTimeout int               `json:"execute_timeout,omitempty"`
+	Env            map[string]string `json:"env,omitempty"`
+}
+
+// FilteredServer is for clients that discard the parent environment but
+// support variable substitution at launch.
+func FilteredServer(exe string) ProjectServer {
+	s := ProjectServer{Stdio: Server(exe), Env: map[string]string{}}
+	for _, key := range []string{"AO_SESSION_ID", "AO_DATA_DIR", "AO_RUN_FILE", "AO_BROWSER_CAPABILITY"} {
+		s.Env[key] = "${" + key + "}"
+	}
+	return s
+}
+
+// Write writes a launch-owned registry outside the project.
+func (s ProjectServer) Write(path string) error {
+	return hookutil.AtomicWriteFile(path, []byte(s.contents(s.Command)), 0o600)
 }
 
 func (s ProjectServer) contents(exe string) string {
@@ -63,5 +79,5 @@ func (s ProjectServer) Install(dir string, managed ...string) error {
 	if prev == s.Command {
 		return nil
 	}
-	return hookutil.AtomicWriteFile(path, []byte(s.contents(s.Command)), 0o600)
+	return s.Write(path)
 }

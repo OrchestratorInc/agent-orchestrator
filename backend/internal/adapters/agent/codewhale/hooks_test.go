@@ -46,6 +46,46 @@ func TestGetAgentHooksWritesHiddenOwnedInstructions(t *testing.T) {
 	}
 }
 
+func TestBrowserMCPUsesPrivateOverlayOnlyWhenUserSlotIsFree(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for _, name := range []string{"CODEWHALE_MCP_CONFIG", "DEEPSEEK_MCP_CONFIG", "DEEPSEEK_HOME"} {
+		t.Setenv(name, "")
+	}
+	env := map[string]string{codewhaleHomeEnv: t.TempDir(), "AO_BROWSER_CAPABILITY": "private-value"}
+	cfg := ports.WorkspaceHookConfig{
+		DataDir: t.TempDir(), SessionID: "s-1", WorkspacePath: t.TempDir(),
+		BrowserRunCommand: filepath.Join(home, "ao"), Env: env, SystemPrompt: "hello",
+	}
+	p := &Plugin{resolvedBinary: "/opt/codewhale", runCommand: func(ctx context.Context, bin, dir string, env map[string]string, args ...string) ([]byte, error) {
+		if len(args) == 3 && args[2] == "mcp_config_path" {
+			return []byte("error: key not found: mcp_config_path"), errors.New("exit status 1")
+		}
+		return lifecycleTestRunner(ctx, bin, dir, env, args...)
+	}}
+	if err := p.GetAgentHooks(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	path := env["CODEWHALE_MCP_CONFIG"]
+	body, err := os.ReadFile(path)
+	if err != nil || !strings.HasPrefix(path, cfg.DataDir+string(filepath.Separator)) {
+		t.Fatalf("expected a session-local MCP file: %v", err)
+	}
+	if strings.Contains(string(body), "private-value") || !strings.Contains(string(body), "${AO_BROWSER_CAPABILITY}") ||
+		!strings.Contains(string(body), "--browser-run-only") || !strings.Contains(string(body), `"execute_timeout": 630`) {
+		t.Fatal("browser-only MCP configuration must use environment references and a script-length timeout")
+	}
+	delete(env, "CODEWHALE_MCP_CONFIG")
+	if err := os.WriteFile(filepath.Join(env[codewhaleHomeEnv], "mcp.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ChatMode = true
+	if err := p.GetAgentHooks(context.Background(), cfg); err != nil || env["CODEWHALE_MCP_CONFIG"] != "" {
+		t.Fatalf("shadowed an existing server registry: %v", err)
+	}
+}
+
 func TestGetAgentHooksRefusesForeignInstructions(t *testing.T) {
 	workspace := t.TempDir()
 	path := filepath.Join(workspace, ".codewhale", "rules", standingInstructionsName)
