@@ -277,7 +277,6 @@
 		"src/renderer/components/artifact-comments/LocalArtifactMediaComments.tsx": 3,
 		"src/renderer/components/artifact-comments/LocalArtifactPageComments.tsx": 7,
 		"src/renderer/components/bots/BotChatSurface.tsx": 2,
-		"src/renderer/components/bots/BotColorPicker.tsx": 2,
 		"src/renderer/components/bots/BotSetup.tsx": 1,
 		"src/renderer/components/chat/ChatAnnotationMarkers.tsx": 2,
 		"src/renderer/components/chat/ChatComposer.tsx": 1,

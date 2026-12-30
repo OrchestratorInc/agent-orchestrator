@@ -2,7 +2,7 @@
 // (components/projectbots/orchestrator-objectives.ts): ready-made objectives,
 // each with its own look, or one the person writes. Also how a new one is
 // named and coloured so it doesn't clash with the machine's others.
-import { DEFAULT_BOT_CHARACTER, parseBotLook, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
+import { botTones, DEFAULT_BOT_CHARACTER, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
 import { freeOrchestratorName } from "../../../shared/orchestrator/names";
 
 export type OrchestratorObjective = { id: string; title: string; subtitle: string; text: string; color: BotColor; character: BotCharacter };
@@ -46,7 +46,7 @@ const DEFAULT_COLOR_ORDER: readonly BotColor[] = ["blue", "green", "violet", "am
 
 /** The first colour in that order no orchestrator shows yet; once all are used, they repeat. */
 export function nextOrchestratorColor(used: readonly string[]): BotColor {
-	const colors = new Set(used.map((token) => parseBotLook(token).color));
+	const colors = new Set(used.map((token) => botTones(token)?.body));
 	return DEFAULT_COLOR_ORDER.find((color) => !colors.has(color)) ?? DEFAULT_COLOR_ORDER[used.length % DEFAULT_COLOR_ORDER.length];
 }
 

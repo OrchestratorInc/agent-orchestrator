@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { Alert, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
-import { botLookToken, parseBotLook, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
+import { botLookToken, botTones, parseBotLook, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
 import type { DashboardSession, ProjectInfo } from "../api";
 import type { ServerConfig } from "../config";
 import { userFacingError } from "../connectionError";
@@ -123,6 +123,8 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 		]);
 	};
 	const token = botLookToken(look.color, look.character);
+	const tones = botTones(token);
+	const colorName = tones ? [...new Set([tones.body, tones.accent])].map((color) => COLOR_NAMES[color]).join(" and ") : look.color;
 
 	return (
 		<KeyboardAwareScrollView bottomOffset={space.lg} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.page}>
@@ -131,7 +133,7 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 					testID="details-face"
 					accessibilityRole={readOnly ? "image" : "button"}
 					disabled={readOnly}
-					accessibilityLabel={`Look: ${CHARACTER_NAMES[look.character]}, ${COLOR_NAMES[look.color]}`}
+					accessibilityLabel={`Look: ${CHARACTER_NAMES[look.character]}, ${colorName}`}
 					accessibilityHint={readOnly ? undefined : picking ? "Hides the looks" : "Shows the looks"}
 					onPress={() => setPicking((open) => !open)}
 				>

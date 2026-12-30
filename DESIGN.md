@@ -116,7 +116,7 @@ Never use visual polish to obscure a state transition, destructive action, conne
 - **Color:** rare, semantic, and stateful. A colored element must answer “what does this mean?”
 - **Shape:** modest radius, not a field of pills. A rounded control should read as a control; a panel should read as one composed container; ordinary metadata should remain text.
 - **Density:** compact by default. AO is used all day and needs high information capacity without cramped target sizes.
-- **Personality:** quiet competence. No gradients, glass, glow, stock imagery, decorative textures, emoji, or novelty visual language in the working UI, except the transient glass surfaces defined below.
+- **Personality:** quiet competence. No gradients, glass, glow, stock imagery, decorative textures, emoji, or novelty visual language in the working UI, except the transient glass surfaces defined below and two-tone bots, whose body and colour swatch blend the two colours the bot wears.
 
 ## 3. App architecture expressed visually
 
@@ -504,7 +504,7 @@ Test meaningful variants: dark/light theme, expanded/collapsed sidebar, long pro
 Reject these patterns in renderer work unless a specific exception is approved:
 
 - Generic SaaS hero/feature-grid language inside the application shell.
-- Decorative gradients, glows, glass (except the Cmd+K, archive, keyboard shortcuts and cloud New task surfaces defined above), blobs, textures, or ornamental shadows.
+- Decorative gradients (except two-tone bots and their colour swatches), glows, glass (except the Cmd+K, archive, keyboard shortcuts and cloud New task surfaces defined above), blobs, textures, or ornamental shadows.
 - ALL CAPS labels, uppercase tracking used as decoration, or mono used to make ordinary prose look technical.
 - A rainbow of status colors, decorative accent borders, or color-only meaning.
 - Oversized avatars or icons that compete with task names and state.

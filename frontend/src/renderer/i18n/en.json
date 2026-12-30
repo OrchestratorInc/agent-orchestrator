@@ -6474,6 +6474,7 @@
 	"bots.name": "Name",
 	"bots.color": "Colour",
 	"bots.color.lime": "Lime",
+	"bots.color.twoTone": "{{body}} and {{accent}}",
 	"bots.saveFailed": "Couldn't save. Try again.",
 	"bots.setup.ready": "Let's get started. What should I work on?",
 	"bots.repos.title": "Repos",

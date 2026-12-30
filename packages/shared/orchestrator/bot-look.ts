@@ -3,7 +3,8 @@ import { mixColor, oklchToHex } from "../theme/color";
 /**
  * A bot's look: a colour from the account palette and a character from the
  * band. Shared by the desktop and the phone so an orchestrator looks the same
- * on both. The daemon keeps the look as one opaque token ("blue.tuner").
+ * on both. The daemon keeps the look as one opaque token ("blue.tuner", or
+ * "violet-pink.tuner" for a two-tone look).
  */
 
 /** The colours a bot can be given, in order. */
@@ -11,6 +12,12 @@ export const BOT_COLORS = ["red", "amber", "lime", "green", "teal", "blue", "vio
 /** No longer offered; a bot that already wears one keeps it. */
 export const RETIRED_BOT_COLORS = ["orange"] as const;
 export type BotColor = (typeof BOT_COLORS)[number] | (typeof RETIRED_BOT_COLORS)[number];
+
+/** The two-tone looks on offer: the colour the body starts in, then the one it blends into. */
+export const BOT_DUOS = ["red-amber", "amber-green", "lime-teal", "green-blue", "teal-violet", "blue-pink", "violet-red", "pink-amber"] as const satisfies readonly `${BotColor}-${BotColor}`[];
+export type BotDuo = (typeof BOT_DUOS)[number];
+/** What a look's colour can be: one palette colour or a two-tone pair. */
+export type BotPaint = BotColor | BotDuo;
 
 /**
  * The band: one body, each character holding a different instrument that says
@@ -57,6 +64,12 @@ export function parseBotLook(token: string): BotLook {
 	return { color: token.slice(0, dot), character: isBotCharacter(character) ? character : DEFAULT_BOT_CHARACTER };
 }
 
+/** A look's body and accent colours; the same colour twice when it has one. Undefined for an unknown colour. */
+export function botTones(token: string): { body: BotColor; accent: BotColor } | undefined {
+	const [body = "", accent = body, ...rest] = parseBotLook(token).color.split("-");
+	return rest.length === 0 && isBotColor(body) && isBotColor(accent) ? { body, accent } : undefined;
+}
+
 /** The token to store for a colour and character; the Conductor stores the colour alone. */
 export function botLookToken(color: string, character: BotCharacter): string {
 	return character === DEFAULT_BOT_CHARACTER ? color : `${color}.${character}`;
@@ -64,7 +77,7 @@ export function botLookToken(color: string, character: BotCharacter): string {
 
 /** The first palette colour no bot uses, in palette order; once all are used, they repeat in order. */
 export function nextBotColor(used: readonly string[]): BotColor {
-	const colors = used.map((token) => parseBotLook(token).color);
+	const colors = used.map((token) => botTones(token)?.body);
 	const free = BOT_COLORS.find((color) => !colors.includes(color));
 	return free ?? BOT_COLORS[used.length % BOT_COLORS.length];
 }
@@ -103,11 +116,11 @@ export function botColorHex(color: BotColor, scheme: BotScheme): string {
 	return oklchToHex(l, c, h);
 }
 
-/** The body's base, side, foot and top shades for a look, as the desktop mixes them. Undefined for an unknown colour. */
+/** The body's base, side, foot and top shades for a look, as the desktop mixes them; a two-tone look shows its body colour. Undefined for an unknown colour. */
 export function botShades(token: string, scheme: BotScheme): { base: string; side: string; foot: string; top: string } | undefined {
-	const { color } = parseBotLook(token);
-	if (!isBotColor(color)) return undefined;
-	const base = botColorHex(color, scheme);
+	const tones = botTones(token);
+	if (!tones) return undefined;
+	const base = botColorHex(tones.body, scheme);
 	return { base, side: mixColor(base, "#000000", 0.22), foot: mixColor(base, "#000000", 0.38), top: mixColor(base, "#ffffff", 0.16) };
 }
 
@@ -117,6 +130,6 @@ export function botShades(token: string, scheme: BotScheme): { base: string; sid
  * 4.5:1. Undefined for an unknown colour, which keeps the default bubble.
  */
 export function botBubbleHex(token: string, scheme: BotScheme): string | undefined {
-	const { color } = parseBotLook(token);
-	return isBotColor(color) ? mixColor(botColorHex(color, scheme), "#000000", 0.18) : undefined;
+	const tones = botTones(token);
+	return tones ? mixColor(botColorHex(tones.body, scheme), "#000000", 0.18) : undefined;
 }

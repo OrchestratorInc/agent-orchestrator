@@ -7,7 +7,7 @@ import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { ORCHESTRATOR_OBJECTIVE_MAX_LENGTH, useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject } from "../../hooks/useProjectBot";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
-import { BOT_CHARACTERS, BOT_CHARACTER_LABEL_KEYS, type BotCharacter, type BotColor, DEFAULT_BOT_CHARACTER, botLookToken, parseBotLook } from "../../lib/bot-palette";
+import { BOT_CHARACTERS, BOT_CHARACTER_LABEL_KEYS, type BotCharacter, type BotColor, type BotPaint, DEFAULT_BOT_CHARACTER, botLookToken, botTones } from "../../lib/bot-palette";
 import { freeOrchestratorName, shuffledOrchestratorNames } from "../../../../../packages/shared/orchestrator/names";
 import { writeBotSetup } from "../../lib/bot-setup";
 import { cn } from "../../lib/utils";
@@ -30,7 +30,7 @@ const DEFAULT_COLOR_ORDER: readonly BotColor[] = ["blue", "green", "violet", "am
 
 /** The first colour in that order no orchestrator shows yet; once all are used, they repeat. */
 export function nextOrchestratorColor(used: readonly string[]): BotColor {
-	const colors = new Set(used.map((token) => parseBotLook(token).color));
+	const colors = new Set(used.map((token) => botTones(token)?.body));
 	return DEFAULT_COLOR_ORDER.find((color) => !colors.has(color)) ?? DEFAULT_COLOR_ORDER[used.length % DEFAULT_COLOR_ORDER.length];
 }
 
@@ -127,7 +127,7 @@ function ScratchRow({ checked, onAdvance }: { checked: boolean; onAdvance: () =>
 }
 
 /** Every character at once, in the chosen colour: arrow keys move, Space picks, each one named for screen readers. */
-function CharacterGrid({ color, value, onChange }: { color: BotColor; value: BotCharacter; onChange: (character: BotCharacter) => void }) {
+function CharacterGrid({ color, value, onChange }: { color: BotPaint; value: BotCharacter; onChange: (character: BotCharacter) => void }) {
 	const { t } = useTranslation();
 	return (
 		<RadioGroupPrimitive.Root value={value} onValueChange={(next) => onChange(next as BotCharacter)} aria-label={t("bots.character")} className="grid grid-cols-10">
@@ -194,11 +194,11 @@ export function NewOrchestratorOnboarding() {
 	// Once made it keeps the name it was made with: its own name now counts as taken for the suggestion.
 	const shownName = made?.name ?? name ?? suggestedName;
 	const [freeColor] = useState<BotColor>(() => nextOrchestratorColor(projects.flatMap((project) => (project.identity ? [project.identity.color] : []))));
-	const [color, setColor] = useState<BotColor>(freeColor);
+	const [color, setColor] = useState<BotPaint>(freeColor);
 	const [character, setCharacter] = useState<BotCharacter>(DEFAULT_BOT_CHARACTER);
 	const look = botLookToken(color, character);
 	// The swatch under the pointer, shown on the bot until the pointer leaves the palette.
-	const [hoverColor, setHoverColor] = useState<BotColor>();
+	const [hoverColor, setHoverColor] = useState<BotPaint>();
 	const shownColor = hoverColor ?? color;
 	// A template brings its own bot; from scratch starts from the next free colour and the Bandleader.
 	const pickObjective = (id: OrchestratorObjectiveId) => {
@@ -303,7 +303,7 @@ export function NewOrchestratorOnboarding() {
 				{objectiveTooLong ? <p role="alert" className="mt-2 text-sm text-error">{t("projectBots.objectives.tooLong")}</p> : null}
 				<p className="mt-6 mb-2.5 text-sm font-medium text-foreground">{t("bots.character")}</p>
 				<CharacterGrid color={shownColor} value={character} onChange={setCharacter} />
-				<BotColorPicker size="lg" value={color} onChange={setColor} onPreview={setHoverColor} className="mt-5 justify-center gap-3" />
+				<BotColorPicker size="lg" value={color} onChange={setColor} onPreview={setHoverColor} className="mx-auto mt-5 gap-3" />
 			</OnboardingDialog>
 		);
 	}
