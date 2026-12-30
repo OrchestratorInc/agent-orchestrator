@@ -1593,6 +1593,19 @@ describe("shell new-session shortcut subscription", () => {
 		expect(screen.queryByTestId("create-project-flow")).not.toBeInTheDocument();
 	});
 
+	it("opens in the last project from a page with no project in scope", async () => {
+		window.localStorage.setItem("ao.newTask.lastProject", "proj-1");
+		await renderShell();
+
+		emitShortcut();
+
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: "proj-1", host: undefined, report: undefined },
+			replace: false,
+		});
+	});
+
 	it.each(["/new", "/NEW"])("stays with the project the new chat page shows at %s, not the last one opened", async (path) => {
 		window.localStorage.setItem("ao.newTask.lastProject", "proj-1");
 		shellMocks.state.matchRouteTarget = path;

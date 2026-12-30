@@ -185,6 +185,7 @@ import { isUrgentMarker, useSidebarGroup } from "../hooks/useSidebarGroup";
 import { applyOrder, isPinnedWorker, pinnedFirst, splitGroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { useConfirmedCloudSignOut } from "./useConfirmedCloudSignOut";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } from "./CreateProjectFlow";
 import { ResizeHandle } from "./ResizeHandle";
@@ -196,8 +197,7 @@ import { ProjectOrchestratorsRail, useOpenProjectBotView, useProjectBotViewActiv
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
-import type { SidebarSourceNotice } from "../hooks/useSidebarLists";
-import { SidebarListsSkeleton, SidebarSourceNotices } from "./SidebarSourceNotices";
+import { SidebarListsSkeleton } from "./SidebarListsSkeleton";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { isNewChatLocation, isNewChatPathname, openNewTask } from "../lib/open-new-task";
@@ -568,7 +568,6 @@ type SidebarProps = {
 	workspaceError?: string;
 	/** Nothing is known of the lists yet. */
 	loading?: boolean;
-	sourceNotices?: readonly SidebarSourceNotice[];
 	workspaces: WorkspaceSummary[];
 	remoteHosts?: RemoteHost[];
 	onCreateRemoteProject: (hostId: string, input: CreateProjectInput) => Promise<void>;
@@ -738,14 +737,11 @@ type SessionRowMutations = {
 
 const SessionRowMutationsContext = createContext<SessionRowMutations | null>(null);
 
-const NO_SOURCE_NOTICES: readonly SidebarSourceNotice[] = [];
-
 export const Sidebar = memo(function Sidebar({
 	underTopbar = true,
 	topbarOffset = "toolbar",
 	workspaceError,
 	loading = false,
-	sourceNotices = NO_SOURCE_NOTICES,
 	workspaces,
 	remoteHosts = [],
 	onCreateRemoteProject,
@@ -763,11 +759,6 @@ export const Sidebar = memo(function Sidebar({
 	onRemoveProject,
 	resizeAuxiliaryTargetRef,
 }: SidebarProps) {
-	// A machine's own section already says it is away or could not be read.
-	const unshownNotices = useMemo(
-		() => sourceNotices.filter((notice) => !notice.hostId || (notice.state === "pending" && remoteHosts.some((host) => host.hostId === notice.hostId && host.status === "connected"))),
-		[remoteHosts, sourceNotices],
-	);
 	const rowsHidden = Boolean(workspaceError) && workspaces.length === 0;
 	const { t } = useTranslation();
 	const remoteNavigate = useNavigate();
@@ -1521,7 +1512,6 @@ export const Sidebar = memo(function Sidebar({
 					</SidebarGroupContent>
 				</SidebarGroup>
 			</SidebarContent>
-			{isCollapsed ? null : <SidebarSourceNotices notices={unshownNotices} />}
 			</>
 			)}
 
@@ -4062,43 +4052,6 @@ function CloudAccountMenuContent({ side, onSignOut }: { side: "top" | "right"; o
 			</DropdownMenuItem>
 		</DropdownMenuContent>
 	);
-}
-
-/**
- * Sign out of Orchestrator Cloud after a confirmation, as logging out of an
- * agent asks first. The dialog sits in the account menu's root, not its
- * content: the content unmounts as soon as the menu closes.
- */
-function useConfirmedCloudSignOut() {
-	const { t } = useTranslation();
-	const { signOut } = useCloudSession();
-	const [open, setOpen] = useState(false);
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
-	const confirm = () => {
-		setBusy(true);
-		setError(null);
-		void signOut()
-			.then(() => setOpen(false), (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)))
-			.finally(() => setBusy(false));
-	};
-	const dialog = (
-		<ConfirmDialog
-			open={open}
-			title={t("shell.signOutConfirmTitle")}
-			description={t("shell.signOutConfirmDescription")}
-			confirmLabel={t("shell.signOut")}
-			destructive
-			busy={busy}
-			error={error}
-			onConfirm={confirm}
-			onOpenChange={(next) => {
-				setOpen(next);
-				if (!next) setError(null);
-			}}
-		/>
-	);
-	return { requestSignOut: () => setOpen(true), signOutDialog: dialog };
 }
 
 // CloudAccountRow: the avatar alone for an existing cloud session (the
