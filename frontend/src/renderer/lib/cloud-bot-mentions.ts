@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { isPlaceholderText, withoutWakeTag } from "../../../../packages/shared/chat/wake-tags";
 import { CLOUD_CHAT_NEWEST } from "../../../../packages/shared/cloud/chat-history";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
 import { liveCloudOrchestrator } from "../hooks/useCloudOrchestratorModel";
 import { cloudProjectsQueryKey, cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
@@ -86,7 +87,7 @@ async function send(target: CloudBotTarget, text: string, clientMessageId: strin
 async function record(mention: { sessionId: string; clientMessageId: string; projectId: string }, outcome: Outcome): Promise<void> {
 	const { sessionId, clientMessageId, projectId } = mention;
 	const { response } = await apiClient.POST("/api/v1/cloud-bot-mentions", { body: { sessionId, clientMessageId, projectId, ...outcome } });
-	if (!response.ok) throw new Error(`Cloud mention outcome not recorded (${response.status})`);
+	if (!response.ok) throw new AoError("CLOUD_MENTION_NOT_RECORDED", `Cloud mention outcome not recorded (${response.status})`);
 }
 
 export async function sendToCloudBots(queryClient: QueryClient, origin: string, targets: readonly CloudBotTarget[], text: string, clientMessageId: string): Promise<void> {
@@ -144,7 +145,7 @@ export async function cloudMentionOutcome(client: EventsClient, mention: Pending
 
 export async function followCloudMentions(client: EventsClient): Promise<PendingMention[]> {
 	const { data, response } = await apiClient.GET("/api/v1/cloud-bot-mentions");
-	if (!data) throw new Error(`Cloud mentions not read (${response.status})`);
+	if (!data) throw new AoError("CLOUD_MENTIONS_NOT_READ", `Cloud mentions not read (${response.status})`);
 	await Promise.allSettled(data.mentions.filter((mention) => mention.sequence > 0).map(async (mention) => {
 		const outcome = await cloudMentionOutcome(client, mention).catch((error: unknown): Outcome => {
 			if (error instanceof CloudCpError && error.status === 404) return { status: "failed" };
