@@ -9203,6 +9203,8 @@ export interface components {
             version: number;
         };
         AskConversationQuestion: {
+            /** @description A sentence or two of background, shown quieter under the question. */
+            context?: string;
             header?: string;
             multiSelect?: boolean;
             options?: components["schemas"]["AskConversationQuestionOption"][];

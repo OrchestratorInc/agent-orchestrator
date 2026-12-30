@@ -58,6 +58,7 @@ import { firstNewReplyId, type ReadingVisit } from "./newMessages";
 import { ReplyBubble, ReplyBubbles } from "./ReplyBubbles";
 import { accountFailure, isBareOrchestratorTurn, orchestratorEraMarker, orchestratorEraSeams, orchestratorEras, type OrchestratorMessage, orchestratorMessageOf, orchestratorMessageText, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat, startedWorkerOf } from "./orchestratorChat";
 import { StartedWorkers } from "./StartedWorkers";
+import { SettledQuestion } from "./SettledQuestion";
 import { RenderFrame } from "./RenderFrame";
 import { useCloudChat } from "./cloudRenderSource";
 import { notifyRenderViewport, readArtifactRef, readRenderRef } from "./renderFrameModel";
@@ -2980,14 +2981,15 @@ function AnsweredRequest({ activity, harness }: { activity: ConversationActivity
 	const queued = useContext(QueuedAnswers).has(activity.requestId ?? "");
 	const said = askedAndAnswered(activity, harness).map((part) => (queued ? { ...part, answered: [] } : part));
 	const accepted = !queued && Boolean(givenAnswers(activity));
-	return <View style={[styles.requestCard, styles.requestCardResolved]}>
-		{said.map(({ key, asked, answered }, index) => <View key={key} style={styles.answeredQuestion}>
-			<ChatMarkdown text={asked} />
+	const several = said.length > 1;
+	return <View style={styles.settledRequest}>
+		{said.map(({ key, question, answered }, index) => <View key={key} style={styles.answeredQuestion}>
+			<SettledQuestion asked={question} />
 			{answered.map(({ label, text }, at) => <View key={at}>
 				{label ? <Text style={styles.answerLabel}>{label}</Text> : null}
-				<Text selectable style={[styles.answerText, label ? styles.answerTextLabelled : undefined]}>{text}</Text>
+				<Text selectable style={styles.answerText}>{text}</Text>
 			</View>)}
-			{!answered.length && (accepted || index === said.length - 1) ? <Text style={styles.answerText}>{queued ? "Queued" : questionEnding(activity, "Question closed")}</Text> : null}
+			{!answered.length && (accepted || index === said.length - 1) ? <Text style={styles.answerEnding}>{queued ? "Queued" : accepted && several ? "Skipped" : questionEnding(activity, "Question closed")}</Text> : null}
 		</View>)}
 	</View>;
 }
@@ -3289,12 +3291,11 @@ const makeStyles = (t: Theme) => {
 		approvalResolved: { minHeight: 38, marginVertical: space.sm, flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.hair },
 		approvalResolvedLabel: { fontFamily: "DMSans_600SemiBold", color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		approvalResolvedCommand: { flex: 1, color: t.textFaint, fontSize: type.footnote.fontSize, fontFamily: t.fontMono },
-		requestCard: { ...card, marginVertical: space.sm, backgroundColor: t.bgSurface, borderColor: t.borderDefault, padding: space.md, gap: space.md },
-		requestCardResolved: { backgroundColor: t.bgSubtle },
-		answeredQuestion: { gap: space.xs },
+		settledRequest: { marginVertical: space.sm, borderLeftWidth: 2, borderLeftColor: t.borderStrong, paddingLeft: space.md, gap: space.md },
+		answeredQuestion: { gap: space.xxs },
 		answerLabel: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-		answerText: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
-		answerTextLabelled: { color: t.textPrimary },
+		answerText: { fontFamily: "DMSans_500Medium", fontWeight: "500", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+		answerEnding: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
 		requestCopy: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		inputRequest: { marginVertical: space.md, paddingHorizontal: space.hair, paddingTop: space.xs, paddingBottom: space.xl, gap: space.md },
 		inputRequestStatus: { flexDirection: "row", alignItems: "center", gap: space.sm },
