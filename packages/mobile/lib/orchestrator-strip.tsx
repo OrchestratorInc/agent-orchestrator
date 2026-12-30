@@ -110,7 +110,7 @@ type Drag = {
 	translation: SharedValue<number>;
 	finger: SharedValue<number>;
 	follow: () => void;
-	lift: () => void;
+	lift: (slots: Record<string, number>) => void;
 	drop: (keys: string[]) => void;
 };
 
@@ -198,7 +198,10 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	const startScroll = useSharedValue(0);
 	const translation = useSharedValue(0);
 	const finger = useSharedValue(0);
-	const [dragging, setDragging] = useState(false);
+	// A poll can change the row indices mid-drag. Keep the slots at lift
+	// for visibility until drop. Other squares can move one slot either way.
+	const [dragSlots, setDragSlots] = useState<Record<string, number> | null>(null);
+	const dragging = dragSlots !== null;
 	// The one that needs the user, kept in view as squares load around it until the strip is touched.
 	const reveal = useRef<{ key?: string; needing: string }>({ needing: "" });
 	// The squares drawn with the strip don't fade in; only ones that come later
@@ -254,10 +257,10 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 		follow();
 	}, false);
 
-	const lift = useCallback(() => {
+	const lift = useCallback((slots: Record<string, number>) => {
 		haptics.press();
 		reveal.current.key = undefined;
-		setDragging(true);
+		setDragSlots(slots);
 		edgeScroll.setActive(true);
 	}, [edgeScroll]);
 	const droppedAt = useRef(0);
@@ -268,7 +271,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	const drop = useCallback((dropped: string[]) => {
 		droppedAt.current = Date.now();
 		edgeScroll.setActive(false);
-		setDragging(false);
+		setDragSlots(null);
 		// The projects may have changed under the drag (a poll): keep the dropped
 		// order for those still here, add new ones at the end, and slot them all
 		// again, as the slots' effect skipped them while the drag held them.
@@ -344,7 +347,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 				key={key}
 				id={key}
 				index={index}
-				slot={index}
+				slot={dragSlots?.[key] ?? index}
 				drag={drag}
 				fade={drawn.current && !rescoped && !seenSquares.has(key)}
 				row={row}
@@ -572,7 +575,7 @@ const SortableSquare = memo(function SortableSquare({ id, index, drag, fade, mov
 			drag.startScroll.value = drag.scroll.value;
 			drag.translation.value = 0;
 			drag.finger.value = event.absoluteX;
-			scheduleOnRN(drag.lift);
+			scheduleOnRN(drag.lift, drag.positions.value);
 		})
 		.onUpdate((event) => {
 			if (drag.key.value !== id) return;

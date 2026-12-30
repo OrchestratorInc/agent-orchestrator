@@ -1,6 +1,7 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FIGURES } from "../../../shared/orchestrator/bot-figure";
+import { LatticeActiveContext } from "../chat/latticeActivity";
 import type { LiveFigure } from "./liveFigure";
 import { FigureDrawing } from "./OrchestratorFace";
 
@@ -34,6 +35,7 @@ function render(working: boolean): ReactTestRenderer {
 describe("WorkingOrchestratorFace", () => {
 	beforeEach(() => {
 		Object.assign(fixtures, { reduced: false, figures: [] });
+		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 		vi.useFakeTimers();
 		vi.stubGlobal("requestAnimationFrame", (step: (time: number) => void) => setTimeout(() => step(Date.now()), 16));
 		vi.stubGlobal("cancelAnimationFrame", (id: ReturnType<typeof setTimeout>) => clearTimeout(id));
@@ -86,6 +88,32 @@ describe("WorkingOrchestratorFace", () => {
 		expect(vi.getTimerCount()).toBe(1);
 		act(() => tree.unmount());
 		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("resumes only when both the board and the strip allow motion", () => {
+		const header = (active: boolean, paused: boolean, working = true) => (
+			<LatticeActiveContext.Provider value={active}>
+				<WorkingOrchestratorFace look="teal.tuner" size={52} working={working} paused={paused} />
+			</LatticeActiveContext.Provider>
+		);
+		let tree!: ReactTestRenderer;
+		act(() => { tree = create(header(true, false)); });
+		const drawing = tree.root.findByType(FigureDrawing);
+		const pose = drawing.props.frame;
+		act(() => tree.update(header(false, false)));
+		expect(vi.getTimerCount()).toBe(0);
+		expect(drawing.props.frame).toBe(pose);
+		act(() => tree.update(header(false, true)));
+		const still = drawing.props.frame;
+		act(() => tree.update(header(true, true)));
+		expect(vi.getTimerCount()).toBe(0);
+		act(() => tree.update(header(true, false)));
+		expect(vi.getTimerCount()).toBe(1);
+		act(() => tree.update(header(false, false)));
+		act(() => tree.update(header(true, false, false)));
+		expect(drawing.props.frame).toBe(still);
+		expect(vi.getTimerCount()).toBe(0);
+		act(() => tree.unmount());
 	});
 
 	it("stays still under Reduce Motion", () => {
