@@ -218,7 +218,7 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 	// A preview that failed to load for a reason that may pass (the network, an expired access link, a read error).
 	const loadFailed = failed || access.isError || (!framed && Boolean(page) && pageCheck.isError) || (readText && file.isError) || (checkImage && (imageStatus.isError || (imageStatus.data !== undefined && imageStatus.data >= 400))) || frameState === "failed";
 	// What a snapshot of this card may wait for: the preview drawn, nothing worth drawing for good, or a failure to try again later.
-	const previewState = accessPending || imagePending || downscaling || !visible || (readText && file.isPending) || (page && !framed && pageAvailable === undefined) || frameState === "loading" || (view && page && !leftToSnapshot && viewState === "loading") || (isVideo && !panelVisible) || (video && !videoReady && !failed)
+	const previewState = accessPending || imagePending || downscaling || !visible || (readText && file.isPending) || (page && !framed && pageAvailable === undefined) || frameState === "loading" || (view && pageAvailable && !failed && !leftToSnapshot && viewState === "loading") || (isVideo && !panelVisible) || (video && !videoReady && !failed)
 		? "loading"
 		: loadFailed ? "error" : unavailable ? "unavailable" : "content";
 	const placeholder = (
