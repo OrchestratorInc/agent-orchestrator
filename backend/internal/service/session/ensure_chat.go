@@ -595,6 +595,10 @@ func (s *Service) startChatOrchestratorWith(ctx context.Context, project domain.
 	switchAgent := false
 	if current != "" {
 		canRun, err := s.canStartInChat(ctx, current, project.Config)
+		if chatUnavailable(err) {
+			s.invalidateAgentReadinessAfterLaunchFailure(current, err)
+			return EnsureChatResult{}, toAPIError(err)
+		}
 		if err != nil {
 			// A readiness check that failed once is no reason to retire the
 			// orchestrator or change its agent: wait and ask again.
@@ -613,7 +617,7 @@ func (s *Service) startChatOrchestratorWith(ctx context.Context, project domain.
 			return EnsureChatResult{State: EnsureChatFailed, Session: old, ReasonCode: "ORCHESTRATOR_REPLACE_NEEDS_MANAGE",
 				Reason: "This orchestrator's agent cannot run in Chat, and replacing it changes the project's settings: " + refusal}, nil
 		}
-		harness = s.chatHarnessFor(ctx, project)
+		harness = s.chatHarnessFor(ctx, project, current)
 		if harness == "" {
 			return EnsureChatResult{State: EnsureChatFailed, Session: old, ReasonCode: "CHAT_AGENT_UNAVAILABLE",
 				Reason: "No installed agent can run this orchestrator in Chat. Install or sign in to one that supports Chat, then try again."}, nil
@@ -817,10 +821,10 @@ func (s *Service) canStartInChat(ctx context.Context, harness domain.AgentHarnes
 
 // chatHarnessFor picks the agent a Chat orchestrator runs on: the project's
 // worker agent when it can start in Chat here, else the first agent AO prefers
-// that can. The saved agent's own settings do not carry over to another one.
-func (s *Service) chatHarnessFor(ctx context.Context, project domain.ProjectRecord) domain.AgentHarness {
+// that can. The agent that failed is left out, and its settings do not carry over.
+func (s *Service) chatHarnessFor(ctx context.Context, project domain.ProjectRecord, failed domain.AgentHarness) domain.AgentHarness {
 	for _, candidate := range append([]domain.AgentHarness{project.Config.Worker.Harness}, domain.DefaultAgentPriority...) {
-		if candidate == "" {
+		if candidate == "" || candidate == failed {
 			continue
 		}
 		config := project.Config

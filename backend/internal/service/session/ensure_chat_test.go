@@ -29,7 +29,8 @@ type ensureChatCommander struct {
 	// though only chatAgents can run in Chat here.
 	noDriver map[domain.AgentHarness]bool
 	// cannotStart lists ready agents that cannot chat in the mode a new orchestrator starts in.
-	cannotStart map[domain.AgentHarness]bool
+	cannotStart   map[domain.AgentHarness]bool
+	startCheckErr error
 	// readinessErr makes every readiness check fail, as a probe that went wrong.
 	readinessErr error
 	busy         bool
@@ -88,7 +89,7 @@ func (c *ensureChatCommander) CanRunInChat(_ context.Context, h domain.AgentHarn
 
 func (c *ensureChatCommander) CanStartOrchestratorInChat(ctx context.Context, h domain.AgentHarness, _ domain.ProjectConfig) (bool, error) {
 	if c.cannotStart[h] {
-		return false, nil
+		return false, c.startCheckErr
 	}
 	return c.CanRunInChat(ctx, h)
 }
@@ -262,8 +263,10 @@ func TestEnsureChatSkipsAnAgentThatCannotStart(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		other domain.AgentHarness
+		check error
 		want  EnsureChatState
 	}{
+		{name: "a broken driver keeps its own error", other: domain.HarnessCursor, check: ports.ErrChatDriverUnavailable},
 		{name: "another agent takes over", other: domain.HarnessCursor, want: EnsureChatReady},
 		{name: "no other agent", want: EnsureChatFailed},
 	} {
@@ -275,11 +278,18 @@ func TestEnsureChatSkipsAnAgentThatCannotStart(t *testing.T) {
 			store := &settingsSavingStore{fakeStore: st}
 			fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, store: st, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "INTERFACE_HANDOFF_UNSUPPORTED"},
 				chatAgents:  map[domain.AgentHarness]bool{domain.HarnessContinue: true, tc.other: true},
-				cannotStart: map[domain.AgentHarness]bool{domain.HarnessContinue: true}}
+				cannotStart: map[domain.AgentHarness]bool{domain.HarnessContinue: true}, startCheckErr: tc.check}
 			fc.spawnFunc = func(cfg ports.SpawnConfig) domain.SessionRecord {
 				return domain.SessionRecord{ID: "mer-9", ProjectID: cfg.ProjectID, Kind: cfg.Kind, Harness: store.projects["mer"].Config.Orchestrator.Harness, Mode: cfg.RequestedMode}
 			}
 			got, err := (&Service{manager: fc, store: store}).EnsureChatOrchestrator(context.Background(), "mer", EnsureChatInput{})
+			if tc.check != nil {
+				var apiErr *apierr.Error
+				if !errors.As(err, &apiErr) || apiErr.Code != "CHAT_DRIVER_UNAVAILABLE" || fc.spawned || len(fc.retired) != 0 {
+					t.Fatalf("error = %v, spawned %v, retired %v; want the driver's error and nothing started or ended", err, fc.spawned, fc.retired)
+				}
+				return
+			}
 			if err != nil || got.State != tc.want {
 				t.Fatalf("result = %+v, %v; want %s", got, err, tc.want)
 			}

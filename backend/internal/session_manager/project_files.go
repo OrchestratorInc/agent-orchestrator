@@ -304,5 +304,8 @@ func (m *Manager) CanStartOrchestratorInChat(ctx context.Context, harness domain
 		}
 	}
 	err = m.chat.PreflightChat(ctx, harness, mode)
-	return !errors.Is(err, ports.ErrChatUnsupported) && !errors.Is(err, ports.ErrChatPermissionModeUnsupported), nil
+	if errors.Is(err, ports.ErrChatUnsupported) || errors.Is(err, ports.ErrChatPermissionModeUnsupported) {
+		return false, nil
+	}
+	return err == nil, err
 }
