@@ -31,7 +31,7 @@ ao slack send --to <#channel|me> <text> [--json]
 - The text is up to 11,500 characters. Mentions such as `@channel` notify
   nobody.
 
-The user's chat shows "Sent to #dev" with the text for each message sent.
+The user's chat shows "Sent to #dev in Slack" with the text for each message sent.
 
 ## When it fails
 
