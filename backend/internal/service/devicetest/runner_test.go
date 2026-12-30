@@ -4907,6 +4907,8 @@ type provisionBlockPlatform struct {
 	verifyUnblock      chan struct{}
 	verifyErr          error
 	ignoreCtx          bool
+	runStarted         chan struct{}
+	runUnblock         chan struct{}
 	installCount       atomic.Int32
 	testCount          atomic.Int32
 	runResult          Result
@@ -4958,8 +4960,18 @@ func (p *provisionBlockPlatform) Install(_ context.Context, _ string, _ BuildPat
 	p.installCount.Add(1)
 	return nil
 }
-func (p *provisionBlockPlatform) RunTest(_ context.Context, _, _ string, _ BuildPaths) (Result, error) {
+func (p *provisionBlockPlatform) RunTest(ctx context.Context, _, _ string, _ BuildPaths) (Result, error) {
 	p.testCount.Add(1)
+	if p.runStarted != nil {
+		close(p.runStarted)
+	}
+	if p.runUnblock != nil {
+		select {
+		case <-p.runUnblock:
+		case <-ctx.Done():
+			return Result{}, ctx.Err()
+		}
+	}
 	return p.runResult, nil
 }
 
@@ -5735,6 +5747,150 @@ func TestProvisioningCancellationState(t *testing.T) {
 		}
 		if poll.Result == nil || !poll.Result.Passed {
 			t.Fatalf("expected passed result: %+v", poll)
+		}
+	})
+
+	t.Run("simultaneous_stop_and_completion_no_race", func(t *testing.T) {
+		t.Parallel()
+		for iter := 0; iter < 50; iter++ {
+			plat := &provisionBlockPlatform{
+				runStarted: make(chan struct{}),
+				runUnblock: make(chan struct{}),
+				runResult:  Result{Passed: true, Summary: "ok"},
+			}
+			runner := NewRunner(plat, nil)
+			reqID := fmt.Sprintf("00000000-0000-0000-0000-1000000000%02x", iter)
+
+			_, err := runner.StartTest(context.Background(), StartRequest{
+				RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+				BuildRef: "build-1", TestPlan: "com.test/runner",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			select {
+			case <-plat.runStarted:
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for RunTest")
+			}
+
+			go runner.CancelTest(reqID)
+			close(plat.runUnblock)
+
+			s := waitForResult(t, runner, reqID)
+			if s.Result == nil {
+				t.Fatal("expected result")
+			}
+		}
+	})
+
+	t.Run("approval_retention_survives_past_one_hour", func(t *testing.T) {
+		t.Parallel()
+		plat := &provisionBlockPlatform{
+			runResult: Result{Passed: true, Summary: "all 5 tests passed"},
+		}
+		runner := NewRunner(plat, nil)
+		reqID := "00000000-0000-0000-0000-0000000000b0"
+		approvalExpiry := time.Now().Add(2 * time.Hour)
+
+		status, err := runner.StartTest(context.Background(), StartRequest{
+			RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+			BuildRef: "build-1", TestPlan: "com.test/runner",
+			ExpiresAt: approvalExpiry,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !status.Running {
+			t.Fatal("expected running")
+		}
+
+		result := waitForResult(t, runner, reqID)
+		if !result.Result.Passed {
+			t.Fatalf("expected passed: %+v", result.Result)
+		}
+		if plat.installCount.Load() != 1 {
+			t.Fatalf("expected 1 install, got %d", plat.installCount.Load())
+		}
+		if plat.testCount.Load() != 1 {
+			t.Fatalf("expected 1 test run, got %d", plat.testCount.Load())
+		}
+
+		runner.mu.Lock()
+		rn := runner.runs[reqID]
+		rn.mu.Lock()
+		reapTime := rn.reapAfter
+		rn.mu.Unlock()
+		runner.mu.Unlock()
+		if reapTime.Before(approvalExpiry) {
+			t.Fatalf("reapAfter %v should be at or after approval expiry %v", reapTime, approvalExpiry)
+		}
+
+		runner.mu.Lock()
+		rn.mu.Lock()
+		rn.reapAfter = time.Now().Add(30 * time.Minute)
+		rn.mu.Unlock()
+		runner.mu.Unlock()
+
+		otherID := "00000000-0000-0000-0000-0000000000b1"
+		runner.StartTest(context.Background(), StartRequest{
+			RequestID: otherID, Platform: "android", DeviceID: "serial-X",
+			BuildRef: "build-1", TestPlan: "com.test/runner",
+		})
+
+		poll, err := runner.PollTest(context.Background(), reqID)
+		if err != nil {
+			t.Fatalf("poll at 61m should succeed: %v", err)
+		}
+		if poll.Result == nil || !poll.Result.Passed {
+			t.Fatalf("expected passed result at 61m: %+v", poll)
+		}
+
+		installsBefore := plat.installCount.Load()
+		replay, replayErr := runner.StartTest(context.Background(), StartRequest{
+			RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+			BuildRef: "build-1", TestPlan: "com.test/runner",
+			ExpiresAt: approvalExpiry,
+		})
+		if replayErr != nil {
+			t.Fatal(replayErr)
+		}
+		if replay.Result == nil || !replay.Result.Passed {
+			t.Fatalf("replay should return existing result: %+v", replay)
+		}
+		if plat.installCount.Load() != installsBefore {
+			t.Fatalf("replay should not add installs, got %d (was %d)", plat.installCount.Load(), installsBefore)
+		}
+
+		runner.CancelTest(reqID)
+		cancelPoll, _ := runner.PollTest(context.Background(), reqID)
+		if !cancelPoll.Cancelled {
+			t.Fatalf("repeated cancel should stay confirmed: %+v", cancelPoll)
+		}
+
+		unknownID := "00000000-0000-0000-0000-0000000000ff"
+		_, unknownErr := runner.PollTest(context.Background(), unknownID)
+		if unknownErr == nil {
+			t.Fatal("never-seen ID should return error")
+		}
+
+		runner.mu.Lock()
+		rn2 := runner.runs[reqID]
+		rn2.mu.Lock()
+		rn2.reapAfter = time.Now().Add(-time.Second)
+		rn2.mu.Unlock()
+		runner.mu.Unlock()
+
+		cleanupID := "00000000-0000-0000-0000-0000000000b2"
+		runner.StartTest(context.Background(), StartRequest{
+			RequestID: cleanupID, Platform: "android", DeviceID: "serial-X",
+			BuildRef: "build-1", TestPlan: "com.test/runner",
+		})
+
+		_, reapedErr := runner.PollTest(context.Background(), reqID)
+		if reapedErr == nil || !strings.Contains(reapedErr.Error(), "unknown test request") {
+			t.Fatalf("expected reaped after both deadlines, got: %v", reapedErr)
 		}
 	})
 }

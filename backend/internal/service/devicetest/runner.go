@@ -195,7 +195,7 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 			(revoked && (cancelExp.IsZero() || time.Now().Before(cancelExp))) ||
 			(!req.ExpiresAt.IsZero() && time.Now().After(req.ExpiresAt))
 		if stopped {
-			r.runs[req.RequestID] = terminalCancelledRun()
+			r.runs[req.RequestID] = terminalCancelledRun(req.ExpiresAt)
 		}
 		r.mu.Unlock()
 	}
@@ -271,7 +271,7 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	delete(r.provisioning, req.RequestID)
 	cancelExp, revoked := r.precancelled[req.RequestID]
 	if (revoked && (cancelExp.IsZero() || time.Now().Before(cancelExp))) || (!req.ExpiresAt.IsZero() && time.Now().After(req.ExpiresAt)) {
-		r.runs[req.RequestID] = terminalCancelledRun()
+		r.runs[req.RequestID] = terminalCancelledRun(req.ExpiresAt)
 		r.mu.Unlock()
 		runCancel()
 		return Status{Cancelled: true, Result: &Result{Passed: false, Summary: "cancelled during setup"}}, nil
@@ -283,7 +283,7 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	go func() {
 		defer func() {
 			rn.mu.Lock()
-			rn.reapAfter = time.Now().Add(terminalRetention)
+			rn.reapAfter = retentionDeadline(rn.req.ExpiresAt)
 			rn.req = StartRequest{}
 			rn.cancel = nil
 			rn.mu.Unlock()
@@ -337,8 +337,16 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 
 const terminalRetention = time.Hour
 
-func terminalCancelledRun() *run {
-	rn := &run{done: make(chan struct{}), reapAfter: time.Now().Add(terminalRetention)}
+func retentionDeadline(expiresAt time.Time) time.Time {
+	reap := time.Now().Add(terminalRetention)
+	if !expiresAt.IsZero() && expiresAt.After(reap) {
+		reap = expiresAt
+	}
+	return reap
+}
+
+func terminalCancelledRun(expiresAt time.Time) *run {
+	rn := &run{done: make(chan struct{}), reapAfter: retentionDeadline(expiresAt)}
 	rn.cancelled.Store(true)
 	rn.result = &Result{Passed: false, Summary: "cancelled during setup"}
 	close(rn.done)
@@ -361,8 +369,11 @@ func (r *Runner) CancelTestWithExpiry(requestID string, expiresAt time.Time) {
 	r.mu.Unlock()
 	if ok {
 		rn.cancelled.Store(true)
-		if rn.cancel != nil {
-			rn.cancel()
+		rn.mu.Lock()
+		cancel := rn.cancel
+		rn.mu.Unlock()
+		if cancel != nil {
+			cancel()
 		}
 	}
 	if provisioning {
