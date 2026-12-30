@@ -24,7 +24,7 @@ INSERT INTO sessions (
     created_at, updated_at, is_pinned, pinned_at, auto_inject_review, auto_inject_ci,
     provision_state, provision_error, is_task_preparation, automation_run_id, automation_launch_completed,
     client_request_id, client_request_hash, import_source, display_name_explicit, role_agent,
-    parent_session_id, workspace_layout, started_by_user
+    parent_session_id, workspace_layout, started_by_user, cloud_origin, browser_temporary
 ) VALUES (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
@@ -32,7 +32,7 @@ INSERT INTO sessions (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 );
 
 -- name: GetClientRequestSession :one
@@ -185,6 +185,15 @@ WHERE id = sqlc.arg(id)
   AND session_mode = 'chat'
   AND provider_conversation_id = sqlc.arg(expected_provider_conversation_id);
 
+-- name: MoveSessionHarness :execrows
+UPDATE sessions SET
+    harness = sqlc.arg(harness),
+    provider_conversation_id = sqlc.arg(provider_conversation_id)
+WHERE id = sqlc.arg(id)
+  AND harness = sqlc.arg(expected_harness)
+  AND agent_session_id = sqlc.arg(expected_agent_session_id)
+  AND provider_conversation_id = sqlc.arg(expected_provider_conversation_id);
+
 -- name: RecordSessionLatestUserPrompt :execrows
 UPDATE sessions SET
     latest_user_prompt = sqlc.arg(latest_user_prompt),
@@ -313,7 +322,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
 FROM sessions WHERE id = ?;
 
 -- name: GetSessionByAutomationRunID :one
@@ -336,7 +345,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
 FROM sessions WHERE automation_run_id = ?;
 
 -- name: ListSessionsByProject :many
@@ -359,8 +368,14 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
 FROM sessions WHERE project_id IS ? ORDER BY num;
+
+-- name: ListHarnessSessionUsage :many
+SELECT harness, COUNT(*) AS session_count, CAST(MAX(created_at) AS TEXT) AS last_used_at
+FROM sessions
+WHERE harness IN (sqlc.slice('harnesses'))
+GROUP BY harness;
 
 -- name: ListAllSessions :many
 SELECT id, project_id, num, issue_id, kind, harness,
@@ -382,8 +397,37 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
 FROM sessions ORDER BY project_id, num;
+
+-- name: ListLiveSessions :many
+-- The unary + keeps SQLite on the live-row index; ordering by the project index reads every archived row.
+SELECT id, project_id, num, issue_id, kind, harness,
+    activity_state, activity_last_at, is_terminated, branch, workspace_path,
+    runtime_handle_id, agent_session_id, agent_session_id_launch_id, native_identity_observed_at, prompt,
+    created_at, updated_at, revision, display_name, display_name_explicit, first_signal_at, preview_url,
+    preview_revision, cleanup_generation, runtime_launch_id,
+    workspace_repo_path, terminate_on_pr_merge, diff_base_sha, diff_base_ref,
+    reviewer_harness, reviewer_agent_config, is_pinned, pinned_at,
+    session_mode, provider_conversation_id, controller_generation, browser_capability_verifier,
+    artifact_dir, session_output_type,
+    latest_user_prompt, latest_user_prompt_at, latest_interaction_at, latest_assistant_update, latest_assistant_update_at,
+    conversation_checkpoint_state, conversation_checkpoint_generation, conversation_checkpoint_native_id,
+    conversation_checkpoint_unsettled, conversation_checkpoint_turn_id, native_checkpoint_evidence,
+    native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
+    requested_output,
+    provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
+    claude_activity_facts, codex_activity_facts,
+    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
+    client_request_id, client_request_hash, client_request_committed,
+    runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
+FROM sessions WHERE is_terminated = 0 ORDER BY +project_id, num;
+
+-- name: ListRunningHarnesses :many
+SELECT DISTINCT harness FROM sessions
+WHERE is_terminated = 0 AND activity_state <> 'exited';
+
 -- name: ListPreviewSessions :many
 -- Live workers with only the columns the preview poller reads.
 SELECT id, workspace_path, preview_url, preview_revision
@@ -393,7 +437,7 @@ ORDER BY id;
 
 -- name: ListLiveSubagents :many
 SELECT id, parent_session_id, activity_state, provision_state FROM sessions
-WHERE kind = 'subagent' AND is_terminated = 0;
+WHERE kind = 'subagent' AND is_terminated = 0 AND started_by_user = 0;
 
 -- name: ListChatHibernationCandidates :many
 SELECT id FROM sessions
@@ -462,6 +506,10 @@ UPDATE sessions SET
     effort = sqlc.arg(effort),
     session_permissions = sqlc.arg(session_permissions),
     requested_output = sqlc.arg(requested_output),
+    artifact_dir = sqlc.arg(artifact_dir),
+    session_output_type = sqlc.arg(session_output_type),
+    prompt = sqlc.arg(prompt),
+    branch_naming = sqlc.arg(branch_naming),
     created_at = sqlc.arg(created_at),
     updated_at = sqlc.arg(updated_at),
     auto_inject_review = sqlc.arg(auto_inject_review),
@@ -525,7 +573,10 @@ UPDATE sessions SET move_started = '', updated_at = ? WHERE id = ? AND moved_to 
 UPDATE sessions SET move_conversation_placed = 1, updated_at = ? WHERE id = ?;
 
 -- name: SetSessionMoveStarted :execrows
-UPDATE sessions SET move_started = ?, updated_at = ? WHERE id = ?;
+-- Never records a move the person cancelled.
+UPDATE sessions SET move_started = sqlc.arg(move_started), updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id)
+    AND NOT EXISTS (SELECT 1 FROM cancelled_moves WHERE move_id = sqlc.arg(move_started));
 
 -- name: SetSessionPinned :execrows
 UPDATE sessions SET is_pinned = ?, pinned_at = ?, updated_at = ? WHERE id = ?;
@@ -535,6 +586,28 @@ UPDATE sessions SET reviewer_harness = ?, reviewer_agent_config = ?, updated_at 
 
 -- name: SetSessionAutoReview :execrows
 UPDATE sessions SET auto_review_enabled = ?, updated_at = ? WHERE id = ?;
+
+-- Workers whose CI and review fixing are both off review someone else's PR, which Orchestrator never reviews itself.
+-- name: EnableProjectAutoReview :exec
+UPDATE sessions SET auto_review_enabled = 1, reviewer_harness = '', reviewer_agent_config = '', updated_at = sqlc.arg(updated_at)
+WHERE project_id = sqlc.arg(project_id) AND kind = 'worker' AND is_terminated = 0
+  AND (auto_review_enabled = 0 OR reviewer_harness <> '' OR reviewer_agent_config <> '') AND (auto_inject_ci = 1 OR auto_inject_review = 1)
+  AND NOT EXISTS (
+      SELECT 1 FROM pr WHERE pr.session_id = sessions.id AND pr.pr_state NOT IN ('merged', 'closed')
+        AND pr.url NOT IN (SELECT CAST(value AS TEXT) FROM json_each(CAST(sqlc.arg(pr_urls) AS TEXT)) WHERE value IS NOT NULL)
+  );
+
+-- name: HasWorkerReviewerPermissions :one
+SELECT EXISTS (
+    SELECT 1 FROM sessions
+    WHERE project_id = sqlc.arg(project_id) AND kind = 'worker' AND is_terminated = 0
+      AND (auto_inject_ci = 1 OR auto_inject_review = 1)
+      AND CASE WHEN json_valid(reviewer_agent_config) THEN ifnull(json_extract(reviewer_agent_config, '$.permissions'), '') <> '' ELSE 0 END
+      AND NOT EXISTS (
+          SELECT 1 FROM pr WHERE pr.session_id = sessions.id AND pr.pr_state NOT IN ('merged', 'closed')
+            AND pr.url NOT IN (SELECT CAST(value AS TEXT) FROM json_each(CAST(sqlc.arg(pr_urls) AS TEXT)) WHERE value IS NOT NULL)
+      )
+);
 
 -- name: SetSessionProvisionedWorkspace :execrows
 -- Publish the worktree the moment it exists, rather than waiting for the

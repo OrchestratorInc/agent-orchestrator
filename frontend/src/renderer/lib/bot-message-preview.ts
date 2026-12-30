@@ -10,8 +10,15 @@
  * line the way a messaging app previews a chat: no routing marker, no
  * Markdown, HTML or link targets, only its first sentence.
  */
+import { withoutWakeTag } from "../../../../packages/shared/chat/wake-tags";
+import { daemonTurnIds, hidesReply, isOrchestratorMessage, isPlaceholderTell, replacedBotNotices, shownWakeItems, turnFacts } from "../components/chat/background-turns";
 import { stagedAttachmentParts } from "../components/chat/messageAttachments";
+import { orchestratorMessageText, orchestratorModeMarker, type ConversationItem, type ConversationSnapshot } from "../types/conversation";
+import { botEras, withoutTag } from "./bot-chat";
 import { findBlocks } from "./chat-find";
+import { markSessionLinks, type SessionLinkTarget } from "./session-links";
+
+export type SessionTitleOf = (target: SessionLinkTarget) => string | undefined;
 
 export type PreviewableMessage = {
 	role: "user" | "assistant";
@@ -34,6 +41,45 @@ export type BotMessagePreview = {
 	truncated?: boolean;
 };
 
+/**
+ * A local chat's messages as its chat draws them: a tell, digest or mentioned
+ * bot's answer reads as a reply, and in Orchestrator V2 (its stretches of the
+ * chat, or all of one with no switch line when `hideWakes`) a turn AO
+ * opened keeps only those, and no turn keeps a reply marked for the digest, as
+ * `shownWakeItems` does, so a reply the chat hides is neither the preview nor unread.
+ */
+export function shownChatMessages(snapshot: Pick<ConversationSnapshot, "items" | "turns">, hideWakes: boolean): PreviewableMessage[] {
+	const daemonTurns = daemonTurnIds(snapshot, hideWakes);
+	const eras = botEras(snapshot.items, orchestratorModeMarker, hideWakes);
+	const wakes = new Map<string, ConversationItem[]>();
+	for (const item of snapshot.items) {
+		if (item.turnId && daemonTurns.has(item.turnId)) wakes.set(item.turnId, [...(wakes.get(item.turnId) ?? []), item]);
+	}
+	const shownInWakes = new Map<string, ConversationItem>();
+	for (const [turnId, items] of wakes) {
+		const ended = snapshot.turns.find((turn) => turn.id === turnId && turn.state !== "running" && turn.state !== "queued");
+		for (const item of shownWakeItems(items, ended, daemonTurns)) shownInWakes.set(item.id, item);
+	}
+	const replaced = replacedBotNotices(snapshot.items);
+	const hidden = hidesReply(snapshot.items, daemonTurns, turnFacts(snapshot.turns));
+	const messages: PreviewableMessage[] = [];
+	for (const [index, recorded] of snapshot.items.entries()) {
+		if (replaced.has(recorded.id)) continue;
+		const item = recorded.turnId && wakes.has(recorded.turnId) ? shownInWakes.get(recorded.id) : eras[index] ? recorded : withoutTag(recorded);
+		if (!item || (eras[index] && (hidden(item) || isPlaceholderTell(item)))) continue;
+		if (item.kind === "message") messages.push(item);
+		else if (isOrchestratorMessage(item)) {
+			const tell = item.detail?.orchestratorMessage;
+			const reply = item.detail?.botReply;
+			// A bot still working, or one that did not answer, has said nothing.
+			const said = reply?.status === "answered" || reply?.status === "needs_input" ? reply.text : undefined;
+			const text = tell ? orchestratorMessageText(tell) : said;
+			if (text) messages.push({ role: "assistant", origin: "provider", text, createdAt: item.createdAt, sequence: item.sequence });
+		}
+	}
+	return messages;
+}
+
 function shownInBotChat(message: PreviewableMessage): boolean {
 	if (message.role === "assistant") return true;
 	return message.origin === "human" || (message.origin === "automation" && message.authoredByUser === true);
@@ -42,18 +88,6 @@ function shownInBotChat(message: PreviewableMessage): boolean {
 /** One line of text: runs of whitespace (newlines included) become one space. */
 function oneLine(text: string): string {
 	return text.replace(/\s+/g, " ").trim();
-}
-
-/**
- * The orchestrator starts a reply with this to send it to the user's digest
- * (the daemon's `orchestratorevent.DigestMarker`, matched in any case).
- */
-const DIGEST_MARKER = "[digest]";
-
-/** The text after a leading digest marker, without the gap after it, which four spaces would make a code block. */
-function withoutDigestMarker(text: string): string {
-	const trimmed = text.trimStart();
-	return trimmed.slice(0, DIGEST_MARKER.length).toLowerCase() === DIGEST_MARKER ? trimmed.slice(DIGEST_MARKER.length).trimStart() : text;
 }
 
 /**
@@ -102,12 +136,14 @@ function firstSentence(text: string): string {
  * A message's preview line: its displayed text (the chat's own Markdown
  * reading, so a link shows its label and images, emphasis and list marks are
  * gone) without the digest marker, HTML or addresses, cut to the first
- * sentence. A lead-in ending in ":" runs on into what follows it.
+ * sentence. A lead-in ending in ":" runs on into what follows it. A bare
+ * session link reads as the title `titleOf` gives it.
  */
-export function messagePreviewText(text: string): string {
+export function messagePreviewText(text: string, titleOf: SessionTitleOf = () => undefined): string {
 	const blocks: string[] = [];
-	for (const block of findBlocks(withoutDigestMarker(text).slice(0, PREVIEW_SOURCE_LIMIT), true)) {
-		const plain = plainBlock(block);
+	const marked = markSessionLinks(withoutWakeTag(text), titleOf);
+	for (const block of findBlocks(marked.text.slice(0, PREVIEW_SOURCE_LIMIT), true)) {
+		const plain = marked.restore(plainBlock(block));
 		if (!HAS_WORDS.test(plain)) continue;
 		blocks.push(plain);
 		if (blocks.length === 2) break;
@@ -125,7 +161,7 @@ function authoredText(message: PreviewableMessage): { text: string; attachments:
 	return { text, attachments: hasContent || attachments.length > 0 };
 }
 
-export function latestBotMessagePreview(messages: readonly PreviewableMessage[]): BotMessagePreview | undefined {
+export function latestBotMessagePreview(messages: readonly PreviewableMessage[], titleOf?: SessionTitleOf): BotMessagePreview | undefined {
 	let latest: PreviewableMessage | undefined;
 	for (const message of messages) {
 		if (!shownInBotChat(message) || (oneLine(message.text) === "" && !message.content?.length)) continue;
@@ -133,7 +169,7 @@ export function latestBotMessagePreview(messages: readonly PreviewableMessage[])
 	}
 	if (!latest) return undefined;
 	const authored = authoredText(latest);
-	const text = messagePreviewText(authored.text);
+	const text = messagePreviewText(authored.text, titleOf);
 	return {
 		text,
 		at: latest.createdAt,

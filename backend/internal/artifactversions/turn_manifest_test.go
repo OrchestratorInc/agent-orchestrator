@@ -1,12 +1,15 @@
 package artifactversions
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
@@ -98,5 +101,48 @@ func TestSnapshotTurnKeepsOnlyTheLatestTurns(t *testing.T) {
 		if _, err := os.Stat(sessionartifacts.KeptBlobPath(h.dir, sum(body))); err != nil {
 			t.Errorf("content a kept turn names was removed: %q: %v", body, err)
 		}
+	}
+}
+
+type swapStore struct {
+	versionStore
+	swap func()
+}
+
+func (s *swapStore) ListLatestSessionArtifactVersions(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactVersion, error) {
+	if swap := s.swap; swap != nil {
+		s.swap = nil
+		swap()
+	}
+	return s.versionStore.ListLatestSessionArtifactVersions(ctx, id)
+}
+
+// A name swap while a turn's files are being kept must not leave another
+// file's content under the registered path.
+func TestSnapshotTurnPairsRegistrationWithItsContent(t *testing.T) {
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write("a.html", "registered")
+	h.write("b.html", "draft")
+	h.tick()
+	h.register("a.html")
+	h.cap.store = &swapStore{versionStore: h.store, swap: func() {
+		h.rename("a.html", "tmp")
+		h.rename("b.html", "a.html")
+		h.rename("tmp", "b.html")
+	}}
+	if err := h.cap.SnapshotTurn(h.ctx, h.sess, []string{"turn-b"}); err != nil {
+		t.Fatal(err)
+	}
+	files, _, err := sessionartifacts.TurnArtifacts(h.dir, "turn-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths, known, err := sessionartifacts.TurnRegistered(h.dir, "turn-b")
+	if err != nil || !known || !slices.Equal(paths, []string{"b.html"}) {
+		t.Fatalf("registered = %v, %v, %v", paths, known, err)
+	}
+	if got, err := os.ReadFile(sessionartifacts.KeptBlobPath(h.dir, files["b.html"])); err != nil || string(got) != "registered" {
+		t.Fatalf("content at the registered path = %q, %v", got, err)
 	}
 }

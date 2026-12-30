@@ -84,11 +84,24 @@ vi.mock("./api", () => ({
 	sessionTitle: (session: DashboardSession) => session.displayName ?? session.id,
 	cancelSessionReview: vi.fn(), changePRState: fixtures.changePRState, dequeuePR: fixtures.dequeuePR, killSessionReviewer: vi.fn(), mergeSessionPR: fixtures.mergeSessionPR, requestSessionRereview: fixtures.requestSessionRereview, restoreSessionReviewer: vi.fn(), sendMessage: fixtures.sendMessage, triggerSessionReview: fixtures.triggerSessionReview,
 }));
-vi.mock("./store", () => ({
-	HostScope: ({ children }: { children: unknown }) => children,
-	useApp: () => ({ config: fixtures.hostId === "dev" && fixtures.connected ? fixtures.config : null, sessions: fixtures.sessions, currentHostId: fixtures.hostId, restore: fixtures.restore, refresh: fixtures.refresh,
-		hostStates: fixtures.hostStates, allProjects: [{ id: "repo", hostId: "other", name: "Wrong" }, { id: "repo", hostId: "dev", name: "Northwind" }], cloud: null }),
-}));
+vi.mock("./store", () => {
+	const currentApp = () => ({
+		config: fixtures.hostId === "dev" && fixtures.connected ? fixtures.config : null,
+		sessions: fixtures.sessions,
+		currentHostId: fixtures.hostId,
+		restore: fixtures.restore,
+		refresh: fixtures.refresh,
+		hostStates: fixtures.hostStates,
+		allProjects: [{ id: "repo", hostId: "other", name: "Wrong" }, { id: "repo", hostId: "dev", name: "Northwind" }],
+		cloud: null,
+	});
+	return {
+		HostScope: ({ children }: { children: unknown }) => children,
+		useApp: currentApp,
+		useAppSnapshot: () => currentApp,
+		useAppSelector: <T,>(selector: (state: ReturnType<typeof currentApp>) => T) => selector(currentApp()),
+	};
+});
 vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemeState: () => ({ scheme: "light" }), useThemedStyles: (factory: (theme: object) => object) => factory(fixtures.theme) }));
 vi.mock("./ui", () => ({ Button: "Button", Dot: "Dot", EmptyState: "EmptyState", ListSectionHeader: "ListSectionHeader" }));
 vi.mock("./AgentLogo", () => ({ AgentLogo: "AgentLogo" }));

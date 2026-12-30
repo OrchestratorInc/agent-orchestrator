@@ -11,7 +11,7 @@ import { sanitizeMobileProperties } from "./sanitize";
 // the thin edge that constructs the real client.
 
 export interface MobileTelemetryClient {
-	capture(event: string, properties?: Record<string, unknown>): void;
+	capture(event: string, properties?: Record<string, unknown>, options?: { timestamp?: Date }): void;
 	// register returns a Promise in the SDK; we never await it (best-effort).
 	register(properties: Record<string, unknown>): void | Promise<void>;
 	identify?(distinctId: string): void;
@@ -42,9 +42,10 @@ export type MobileTelemetry = {
 	/**
 	 * Emit an allowlisted event. Unknown event names and unknown props are
 	 * dropped. Returns whether it was handed to the SDK (false when opted out,
-	 * killed, rate-capped or still waiting on the saved preference).
+	 * killed, rate-capped or still waiting on the saved preference). `at` (epoch
+	 * ms) is when it happened, for one sent later than that.
 	 */
-	capture(event: MobileEventName, properties?: Record<string, unknown>): boolean;
+	capture(event: MobileEventName, properties?: Record<string, unknown>, at?: number): boolean;
 	/** Emit the daily-active heartbeat at most once per UTC day. */
 	active(storage?: ActiveStorage, now?: Date): Promise<void>;
 	/** Apply the paired desktop's properties and opt-out. */
@@ -156,7 +157,7 @@ export function createMobileTelemetry(
 		void client.register(context);
 	};
 
-	const capture = (event: MobileEventName, properties?: Record<string, unknown>): boolean => {
+	const capture = (event: MobileEventName, properties?: Record<string, unknown>, at?: number): boolean => {
 		// Fail closed on the event name: an event not in the allowlist is never
 		// sent, so a typo cannot ship a bare untracked event.
 		if (blocked || identityPending || optedOut) return false;
@@ -183,7 +184,7 @@ export function createMobileTelemetry(
 			ao_cloud_user_id: cloudUserId,
 			github_actor: githubActor,
 			$process_person_profile: false,
-		});
+		}, ...(at === undefined ? [] : [{ timestamp: new Date(at) }]));
 		return true;
 	};
 

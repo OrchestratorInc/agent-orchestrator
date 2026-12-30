@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
@@ -503,6 +505,59 @@ func TestResolveBinaryNotFound(t *testing.T) {
 	})
 	if !errors.Is(err, ports.ErrAgentBinaryNotFound) {
 		t.Fatalf("want ErrAgentBinaryNotFound, got %v", err)
+	}
+}
+
+func TestResolveBinaryMissSearchesPathOncePerName(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	names := []string{"widget-missing.cmd", "widget-missing.exe", "widget-missing"}
+	var searched []string
+	lookPath = func(name string) string {
+		searched = append(searched, name)
+		return searchPath(name)
+	}
+	t.Cleanup(func() { lookPath = searchPath })
+
+	_, err := ResolveBinary(context.Background(), BinarySpec{Label: "widget", Names: names, WinNames: names})
+	if !errors.Is(err, ports.ErrAgentBinaryNotFound) {
+		t.Fatalf("want ErrAgentBinaryNotFound, got %v", err)
+	}
+	if !slices.Equal(searched, names) {
+		t.Fatalf("searched PATH for %v, want each of %v once", searched, names)
+	}
+}
+
+func TestSearchPathOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("PATHEXT applies only on windows")
+	}
+	first, second := t.TempDir(), t.TempDir()
+	t.Setenv("PATH", first+string(os.PathListSeparator)+second)
+	t.Setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+	if err := os.Mkdir(filepath.Join(first, "widget.cmd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		filepath.Join(first, "suffixed.cmd.exe"),
+		filepath.Join(second, "widget.cmd"),
+		filepath.Join(second, "gadget.bat"),
+	} {
+		if err := os.WriteFile(path, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	direct := filepath.Join(second, "widget.cmd")
+	for name, want := range map[string]string{
+		"widget.cmd":   filepath.Join(second, "widget.cmd"),
+		"widget.exe":   "",
+		"gadget":       filepath.Join(second, "gadget.bat"),
+		"suffixed.cmd": "",
+		direct:         direct,
+	} {
+		if got := searchPath(name); !strings.EqualFold(got, want) {
+			t.Errorf("searchPath(%q) = %q, want %q", name, got, want)
+		}
 	}
 }
 

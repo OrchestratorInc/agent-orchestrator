@@ -1,4 +1,5 @@
 import type { ComponentProps } from "react";
+import { Path, Svg } from "react-native-svg";
 // One import per glyph, from its own module. The package root re-exports every
 // icon it ships, and a barrel is not tree-shaken here by default: a production
 // export that imported the root carried 4,330 modules against 2,480 on main for
@@ -8,6 +9,7 @@ import CircleAlert from "lucide-react-native/icons/circle-alert";
 import TriangleAlert from "lucide-react-native/icons/triangle-alert";
 import Archive from "lucide-react-native/icons/archive";
 import ArrowDown from "lucide-react-native/icons/arrow-down";
+import BookOpen from "lucide-react-native/icons/book-open";
 import ArrowUp from "lucide-react-native/icons/arrow-up";
 import ArrowUpFromLine from "lucide-react-native/icons/arrow-up-from-line";
 import ArrowRight from "lucide-react-native/icons/arrow-right";
@@ -91,6 +93,24 @@ import Info from "lucide-react-native/icons/info";
 import CircleX from "lucide-react-native/icons/circle-x";
 import User from "lucide-react-native/icons/user";
 import WifiOff from "lucide-react-native/icons/wifi-off";
+// The timeline's step marks (see stepGlyph in chat/stepGlyph.ts).
+import FolderOpen from "lucide-react-native/icons/folder-open";
+import FileSearch from "lucide-react-native/icons/file-search";
+import CircleDot from "lucide-react-native/icons/circle-dot";
+import Tag from "lucide-react-native/icons/tag";
+import FolderPlus from "lucide-react-native/icons/folder-plus";
+import FilePlus from "lucide-react-native/icons/file-plus";
+import FilePen from "lucide-react-native/icons/file-pen";
+import ArrowRightLeft from "lucide-react-native/icons/arrow-right-left";
+import FlaskConical from "lucide-react-native/icons/flask-conical";
+import Package from "lucide-react-native/icons/package";
+import Hammer from "lucide-react-native/icons/hammer";
+import Paintbrush from "lucide-react-native/icons/paintbrush";
+import Box from "lucide-react-native/icons/box";
+import Database from "lucide-react-native/icons/database";
+import Cloud from "lucide-react-native/icons/cloud";
+import SquareTerminal from "lucide-react-native/icons/square-terminal";
+import Bot from "lucide-react-native/icons/bot";
 import X from "lucide-react-native/icons/x";
 import { useTheme } from "./ThemeProvider";
 
@@ -116,6 +136,7 @@ export const glyphs = {
 	"home": House,
 	"square": Square,
 	"bar-chart": ChartBar,
+	"book-open": BookOpen,
 	"check": Check,
 	"check-circle": CircleCheck,
 	"circle": Circle,
@@ -191,9 +212,36 @@ export const glyphs = {
 	"wifi-off": WifiOff,
 	"x": X,
 	"x-circle": CircleX,
+	"folder-open": FolderOpen,
+	"file-search": FileSearch,
+	"circle-dot": CircleDot,
+	"tag": Tag,
+	"folder-plus": FolderPlus,
+	"file-plus": FilePlus,
+	"file-pen": FilePen,
+	"arrow-right-left": ArrowRightLeft,
+	"flask-conical": FlaskConical,
+	"package": Package,
+	"hammer": Hammer,
+	"paintbrush": Paintbrush,
+	"box": Box,
+	"database": Database,
+	"cloud": Cloud,
+	"square-terminal": SquareTerminal,
+	"bot": Bot,
 } as const;
 
 export type FeatherIconName = keyof typeof glyphs;
+
+const PR_DOTS = "M15 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0";
+
+const joined: Partial<Record<FeatherIconName, string>> = {
+	"alert-circle": "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M12 8v4M12 16h.01",
+	"git-pull-request": `${PR_DOTS}M13 6h3a2 2 0 0 1 2 2v7M6 9v12`,
+	"git-pull-request-draft": `${PR_DOTS}M18 6V5M18 11v-1M6 9v12`,
+	"git-pull-request-closed": `${PR_DOTS}M15.5 3.5l5 5M15.5 8.5l5-5M18 11.62V15M6 9v12`,
+	"git-merge": `${PR_DOTS}M6 21V9a9 9 0 0 0 9 9`,
+};
 
 /** Feather's calling convention, Lucide's drawings. */
 function Icon({
@@ -218,6 +266,14 @@ function Icon({
 	// Lucide's own default is `currentColor`, which react-native-svg resolves to
 	// black: a call site that forgot a colour drew an invisible glyph on the dark
 	// theme. The theme's secondary ink is what chrome glyphs use (see AppSymbol).
+	const path = joined[name as FeatherIconName];
+	if (path) {
+		return (
+			<Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color ?? t.textSecondary} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" style={style} {...rest}>
+				<Path d={path} />
+			</Svg>
+		);
+	}
 	return <Glyph size={size} color={color ?? t.textSecondary} style={style} strokeWidth={2} {...rest} />;
 }
 

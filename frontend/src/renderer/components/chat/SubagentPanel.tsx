@@ -24,23 +24,24 @@ import {
 	SubagentTypeLabel,
 	useNow,
 } from "./SubagentTeam";
+import { ProviderMark } from "./ProviderMark";
 import { SubagentComposer } from "./SubagentComposer";
 import { SubagentTranscript } from "./SubagentTranscript";
-import { TurnSettingsBar } from "./TurnSettingsBar";
-import { isSubagentSpawn, isUnfinished, launchedSession, nestedSubagents, readSubagent, sessionChildTranscript, type Subagent, type SubagentRef, type SubagentSession } from "./subagent-team";
-import { useConversation } from "../../hooks/useConversation";
-import { useSubagentSessions } from "../../hooks/useSubagentSessions";
-import { ChatHostId } from "./ChatTimelineItems";
+import { isSubagentSpawn, isUnfinished, launchedSession, nestedSubagents, readSubagent, sessionChildTranscript, type Subagent, type SubagentEntry, type SubagentRef, type SubagentSession } from "./subagent-team";
+import { SubagentSourceContext } from "../../hooks/subagent-source";
+import { agentModelDisplayLabel } from "../../lib/agent-model-choices";
+import { readableModelLabel } from "../../lib/model-variants";
+import { BubbleReplies, ChatHostId, LiveWorkingMarkOverride } from "./ChatTimelineItems";
 import { ChatLinkSessionScope, ChatSubagentLinks } from "./ChatMarkdown";
 import { useWorkerUpdateIndex } from "./WorkerUpdates";
 import { ChatImageSessionScope } from "./chat-image-source";
-import { activeTurn, hiddenTimelineTurnIds, type ChatModel, type TurnSettings } from "../../types/conversation";
+import { activeTurn, hiddenTimelineTurnIds, type ChatModel } from "../../types/conversation";
 
 const NO_MODELS: ChatModel[] = [];
+const NO_SESSIONS: ReadonlyMap<string, SubagentSession> = new Map();
+
 /** A section lists this many children, newest first; the rest fold behind Show more. */
 const ROWS_COLLAPSED = 10;
-const NO_SETTINGS: TurnSettings = {};
-const IGNORE_SETTINGS = () => {};
 
 /**
  * What a chat host gives the timeline so it can show subagents in the inspector.
@@ -51,8 +52,18 @@ export type SubagentPanelHost = {
 	container: HTMLElement | null;
 	reveal: () => void;
 	onAvailableChange: (available: boolean) => void;
+	/** Set where each subagent opens in a tab of its own, as an orchestrator's workers do; `container` is then the open tab's body. */
+	tabs?: SubagentTabsHost;
 	/** The chat's model catalog, so the read-only composer draws the side chat's model control. */
 	models?: ChatModel[];
+};
+
+export type SubagentTabsHost = {
+	/** The subagent whose tab is in front. */
+	openId?: string;
+	open: (id: string) => void;
+	/** Every subagent of the chat, or undefined once the chat is gone. */
+	onChange: (subagents: SubagentEntry[] | undefined) => void;
 };
 
 export function SubagentPanel({
@@ -61,6 +72,7 @@ export function SubagentPanel({
 	openId,
 	onOpen,
 	onBack,
+	inTab = false,
 	harness,
 	models = NO_MODELS,
 	disclosureOverrides,
@@ -73,6 +85,8 @@ export function SubagentPanel({
 	openId?: string;
 	onOpen: (launchId: string) => void;
 	onBack: () => void;
+	/** The open child has a tab of its own, which names it: no list to go back to. */
+	inTab?: boolean;
 	harness?: string;
 	/** For the read-only composer's model control, as the side chat draws it. Empty hides it. */
 	models?: ChatModel[];
@@ -111,7 +125,7 @@ export function SubagentPanel({
 		Array.from(rows).find((row) => row.dataset.subagentRow === launchId)?.focus();
 	}, [open]);
 
-	return (
+	const panel = (
 		<div
 			ref={rootRef}
 			data-testid="subagent-panel"
@@ -124,16 +138,24 @@ export function SubagentPanel({
 					session={sessions?.get(launchedSession(open.launch) ?? "")}
 					harness={harness}
 					models={models}
+					modelsHarness={harness}
 					now={now}
-					onBack={back}
+					onBack={inTab ? undefined : back}
 					autoFocusBack={focusBackFor === open.launch.id}
 					disclosureOverrides={disclosureOverrides}
 					onDisclosureChange={onDisclosureChange}
 				/>
-			) : (
+			) : inTab ? null : (
 				<SubagentList agents={agents} harness={harness} now={now} onOpen={openFromList} />
 			)}
 		</div>
+	);
+	if (!inTab) return panel;
+	// A subagent is not the orchestrator: its tab reads like a worker's, without the chat's bubbles and face.
+	return (
+		<LiveWorkingMarkOverride.Provider value={undefined}>
+			<BubbleReplies.Provider value={false}>{panel}</BubbleReplies.Provider>
+		</LiveWorkingMarkOverride.Provider>
 	);
 }
 
@@ -242,7 +264,7 @@ function SubagentListRow({
 			<SubagentAvatar harness={agent.harness ?? harness} state={agent.state} centered />
 			<span className="min-w-0 truncate text-foreground">{agent.title}</span>
 			<SubagentTypeLabel agent={agent} />
-			<span className="flex flex-1 items-center justify-end gap-2">
+			<span className="ml-auto flex shrink-0 items-center gap-2">
 				<StateGlyph state={agent.state} />
 				{elapsed ? <span className="shrink-0 text-caption tabular-nums text-passive">{elapsed}</span> : null}
 				<ChevronRight
@@ -261,6 +283,7 @@ function SubagentConversation({
 	parentTitle,
 	harness,
 	models,
+	modelsHarness,
 	now,
 	onBack,
 	autoFocusBack,
@@ -273,8 +296,11 @@ function SubagentConversation({
 	parentTitle?: string;
 	harness?: string;
 	models: ChatModel[];
+	/** The agent whose list `models` is; a nested child's `harness` is its parent's instead. */
+	modelsHarness?: string;
 	now: number;
-	onBack: () => void;
+	/** Unset in the child's own tab, which already names it and closes it. */
+	onBack?: () => void;
 	/** Opened from the list: focus starts on Back, where the reader's row was. */
 	autoFocusBack: boolean;
 	disclosureOverrides?: Readonly<Record<string, boolean>>;
@@ -284,7 +310,8 @@ function SubagentConversation({
 	const childSession = launchedSession(agent.launch);
 	const subagentKind = isSubagentSpawn(agent.launch);
 	const hostId = useContext(ChatHostId);
-	const child = useConversation(childSession, hostId);
+	const source = useContext(SubagentSourceContext);
+	const child = source.useConversation(childSession, hostId);
 	const childSnapshot = child.snapshot;
 	const childItems = useMemo(() => {
 		if (!childSnapshot) return undefined;
@@ -305,7 +332,7 @@ function SubagentConversation({
 	useLayoutEffect(() => {
 		if (atEnd.current && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
 	}, [shown, openNested]);
-	const nestedSessions = useSubagentSessions(childItems?.some(isSubagentSpawn) ? childSession : undefined, hostId);
+	const nestedSessions = source.useSessions(childItems?.some(isSubagentSpawn) ? childSession : undefined, hostId) ?? NO_SESSIONS;
 	const nestedReports = useWorkerUpdateIndex(childItems)?.latest;
 	const running = childSnapshot !== undefined && activeTurn(childSnapshot) !== undefined;
 	const nested = useMemo(
@@ -321,6 +348,20 @@ function SubagentConversation({
 		[nested],
 	);
 	const elapsed = elapsedLabel(agent, now);
+	const childHarness = session?.harness ?? agent.harness ?? harness;
+	const ranModel = session?.model || childSnapshot?.turns.findLast((turn) => turn.model)?.model || agent.model;
+	const ranModelLabel = useMemo(() => {
+		if (!ranModel) return undefined;
+		const catalog = childHarness === modelsHarness ? models : NO_MODELS;
+		if (ranModel === "default") {
+			const listed = catalog.find((model) => model.default)?.displayName;
+			return listed ? agentModelDisplayLabel(childHarness, listed) : t("agentSwitch.defaultModel");
+		}
+		// A family alias such as "haiku" can run an older model than today's list names, so it gets no version.
+		const alias = !/\d/.test(ranModel.replace(/\[.*$/, ""));
+		const listed = alias ? undefined : catalog.find((model) => model.id === ranModel)?.displayName;
+		return agentModelDisplayLabel(childHarness, listed ?? readableModelLabel(ranModel));
+	}, [childHarness, modelsHarness, models, ranModel, t]);
 	const backLabel = parentTitle ?? t("chat.subagent.panel.back");
 	const backButton = useRef<HTMLButtonElement>(null);
 	useEffect(() => {
@@ -336,6 +377,7 @@ function SubagentConversation({
 				parentTitle={agent.title}
 				harness={agent.harness}
 				models={models}
+				modelsHarness={modelsHarness}
 				now={now}
 				onBack={() => setOpenNested(undefined)}
 				autoFocusBack
@@ -349,24 +391,29 @@ function SubagentConversation({
 
 	return (
 		<>
-			<div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-border py-1.5 pl-1.5 pr-3">
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<Button ref={backButton} type="button" variant="ghost" size="icon-sm" aria-label={backLabel} onClick={onBack}>
-							<ArrowLeft aria-hidden="true" className="size-icon-sm" />
-						</Button>
-					</TooltipTrigger>
-					<TooltipContent>{backLabel}</TooltipContent>
-				</Tooltip>
-				<SubagentAvatar harness={agent.harness ?? harness} state={agent.state} />
+			<div className={cn("flex min-w-0 shrink-0 items-center gap-2 py-1.5 pr-3", onBack ? "border-b border-border pl-1.5" : "pl-4")}>
+				{onBack ? (
+					<>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button ref={backButton} type="button" variant="ghost" size="icon-sm" aria-label={backLabel} onClick={onBack}>
+									<ArrowLeft aria-hidden="true" className="size-icon-sm" />
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent>{backLabel}</TooltipContent>
+						</Tooltip>
+						<SubagentAvatar harness={agent.harness ?? harness} state={agent.state} />
+					</>
+				) : null}
 				<span className="flex min-w-0 flex-1 items-baseline gap-2">
 					{parentTitle ? <span className="min-w-0 shrink truncate text-xs text-muted-foreground">{parentTitle} /</span> : null}
-					<h3 className="min-w-0 truncate text-xs font-medium text-foreground">
+					<h3 className={onBack ? "min-w-0 truncate text-xs font-medium text-foreground" : "sr-only"}>
 						{agent.title}
 					</h3>
 					<SubagentTypeLabel agent={agent} />
 					{session?.model ? <span className="shrink-0 text-caption text-passive">{session.model}</span> : null}
 				</span>
+				{!onBack && agent.state === "done" ? <span aria-hidden="true" className="text-caption text-passive">{t("chat.subagent.state.done")}</span> : null}
 				<StateGlyph state={agent.state} />
 				{elapsed ? <span className="text-caption tabular-nums text-passive">{elapsed}</span> : null}
 			</div>
@@ -404,10 +451,10 @@ function SubagentConversation({
 					</ChatLinkSessionScope>
 				</ChatImageSessionScope>
 			</div>
-			{subagentKind && childSession && childSnapshot && !session?.isTerminated ? (
+			{subagentKind && childSession && childSnapshot && !session?.isTerminated && !source.viewOnly ? (
 				<SubagentComposer sessionId={childSession} hostId={hostId} snapshot={childSnapshot} />
 			) : (
-				<ReadOnlyComposer models={models} />
+				<ReadOnlyComposer model={ranModelLabel} harness={childHarness} viewOnly={source.viewOnly} />
 			)}
 		</>
 	);
@@ -416,16 +463,10 @@ function SubagentConversation({
 /**
  * Where a chat has its composer, a provider's own subagent shows the side chat's composer
  * switched off: why it takes no message, in place of "Message the agent…", over the same
- * tools, each disabled.
+ * tools, each disabled. The model is the one the child ran, as text: nothing here changes it.
  */
-function ReadOnlyComposer({ models }: { models: ChatModel[] }) {
+function ReadOnlyComposer({ model, harness, viewOnly }: { model?: string; harness?: string; viewOnly?: boolean }) {
 	const { t } = useTranslation();
-	// The control reads "Choose a model", never the catalog's default: which model the
-	// child ran is not recorded, and naming the parent's would claim it was that one.
-	const composerModels = useMemo(
-		() => (models.some((model) => model.default) ? models.map((model) => ({ ...model, default: false })) : models),
-		[models],
-	);
 	return (
 		<div className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
 			<div
@@ -433,7 +474,7 @@ function ReadOnlyComposer({ models }: { models: ChatModel[] }) {
 				className="cursor-chat-composer mx-auto flex w-full max-w-3xl cursor-default flex-col gap-1.5 px-3 pt-3 pb-3"
 			>
 				<p className="min-h-[4.5rem] py-1 pl-[7px] text-base! leading-relaxed text-muted-foreground">
-					{t("chat.subagent.readOnly")}
+					{t(viewOnly ? "chat.shared.viewOnly" : "chat.subagent.readOnly")}
 				</p>
 				<div className="flex h-7 items-center gap-1.5">
 					<div className="flex min-w-0 flex-1 items-center gap-0.5">
@@ -448,13 +489,13 @@ function ReadOnlyComposer({ models }: { models: ChatModel[] }) {
 						>
 							<Plus aria-hidden="true" className="size-icon-sm" />
 						</Button>
-						<TurnSettingsBar
-							models={composerModels}
-							settings={NO_SETTINGS}
-							onChange={IGNORE_SETTINGS}
-							showApprovalMode={false}
-							disabled
-						/>
+						{model ? (
+							<span data-testid="subagent-read-only-model" className="flex min-w-0 items-center gap-1 px-3 text-control text-passive">
+								{harness ? <ProviderMark provider={harness} className="size-icon-sm" /> : null}
+								<span className="sr-only">{t("agentSwitch.model")} </span>
+								<span className="min-w-0 truncate">{model}</span>
+							</span>
+						) : null}
 					</div>
 					<Button type="button" variant="primary" size="icon-sm" shape="pill" disabled aria-label={t("sideChat.sendMessage")}>
 						<ArrowUp aria-hidden="true" className="size-icon-sm" />

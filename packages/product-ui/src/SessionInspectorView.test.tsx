@@ -137,7 +137,7 @@ describe("SessionInspectorShellView", () => {
     expect(body).toHaveAttribute("data-telemetry-surface", "inspector_pull_requests");
     expect(screen.getByRole("tab", { name: "Pull requests" })).toHaveAttribute("aria-selected", "true");
   });
-  it("preserves the tab semantics, responsive labels, badge, and host slots", () => {
+  it("preserves the tab semantics, visible labels, badge, and host slots", () => {
     const onViewChange = vi.fn();
     const { rerender } = render(
       <SessionInspectorShellView
@@ -155,25 +155,11 @@ describe("SessionInspectorShellView", () => {
 
 
 		expect(screen.getByRole("complementary", { name: "Session inspector" })).toBeInTheDocument();
-		expect(screen.getByRole("tablist")).toHaveClass("session-inspector__tablist", "gap-1");
-		expect(screen.getByRole("tablist")).not.toHaveClass("gap-2");
-		expect(screen.getByRole("tablist").parentElement).toHaveClass("pl-1");
-		expect(screen.getByRole("tablist").parentElement).not.toHaveClass("pl-2", "pl-2.5");
-		expect(screen.getByRole("tablist").parentElement?.nextElementSibling).toHaveClass(
-			"board-scrollbar",
-			"overflow-x-hidden",
-		);
+		expect(screen.getByRole("tablist")).toHaveClass("session-inspector__tablist", "overflow-x-auto");
 		expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
-		expect(screen.getByRole("tab", { name: "Summary" })).toHaveClass("shrink-0", "size-control-md", "p-0");
-		expect(screen.getByRole("tab", { name: "Summary" })).not.toHaveClass("flex-1");
-		expect(screen.getByRole("tab", { name: "Summary" })).not.toHaveClass("min-w-0");
 		expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("tabindex", "0");
 		expect(screen.getByRole("tab", { name: "Browser" })).toHaveAttribute("tabindex", "-1");
-		const filesLabel = within(screen.getByRole("tab", { name: "Files" })).getByText("2 Files");
-		expect(filesLabel).toHaveClass("sr-only");
-		expect(filesLabel).not.toHaveClass("session-inspector__responsive-label");
-		expect(filesLabel).not.toHaveClass("truncate", "min-w-0");
-		expect(filesLabel).not.toHaveClass("@max-[350px]/inspector:hidden");
+		expect(within(screen.getByRole("tab", { name: "Files" })).getByText("2 Files")).toBeVisible();
 		expect(screen.getByTestId("browser-unseen-indicator")).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("tab", { name: "Browser" }));
 		expect(onViewChange).toHaveBeenCalledWith("browser");
@@ -204,8 +190,7 @@ describe("SessionInspectorShellView", () => {
         tabs={tabs}
       />,
     );
-    const body = screen.getByRole("tablist").parentElement?.nextElementSibling;
-    expect(screen.getByRole("tablist").parentElement).toHaveClass("session-inspector__topbar--browser");
+    const body = screen.getByRole("tablist").closest(".session-inspector__topbar")?.nextElementSibling;
     expect(body).toHaveClass(
       "session-inspector__body--browser",
       "p-0",
@@ -480,6 +465,34 @@ describe("portable inspector presentations", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Ready to merge")).toHaveClass("text-success");
     expect(screen.getByRole("button", { name: "Merge" })).toBeInTheDocument();
+  });
+
+  it("gives a merged PR's badge and timeline marker the merged colour", () => {
+    const card = (state: "merged" | "closed") => (
+      <InspectorPullRequestCardView
+        countNounLabel={(count, noun) => `${count} ${noun}s`}
+        externalLink={ExternalLink}
+        openLabel="Open PR #12"
+        pr={{
+          additions: 4,
+          card: { primary: { key: "lifecycle", label: "done", links: [], tone: "passive" }, supporting: [] },
+          changedFiles: 2,
+          deletions: 1,
+          href: "https://example.com/pull/12",
+          number: 12,
+          provider: "github",
+          state,
+          stateLabel: state,
+        }}
+      />
+    );
+    const { rerender } = render(card("merged"));
+    expect(screen.getByText("merged")).toHaveClass("text-status-merged");
+    expect(screen.getByText("+4")).toHaveClass("text-success");
+    rerender(card("closed"));
+    expect(screen.getByText("closed")).toHaveClass("text-error");
+    rerender(<InspectorActivityTimelineView events={[{ content: "Merged", timestamp: null, tone: "merged" }]} />);
+    expect(screen.getByTestId("inspector-timeline-event").firstElementChild).toHaveClass("bg-status-merged");
   });
 
   it("renders timeline events with current-state marker treatment", () => {

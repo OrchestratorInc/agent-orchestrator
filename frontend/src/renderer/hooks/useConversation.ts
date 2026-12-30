@@ -31,7 +31,7 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { components } from "../../api/schema";
 import { appI18n } from "../i18n";
-import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
+import { apiErrorCode, apiErrorMessage, getApiBaseUrl } from "../lib/api-client";
 import { getEventsConnectionState } from "../lib/events-connection";
 import { baseUrlForHost, clientForSessionHost } from "../lib/host-clients";
 import { HOST_UNREACHABLE_CODES, sessionUiKey } from "../lib/hosts";
@@ -40,8 +40,8 @@ import { savedConversationQueryKey } from "../lib/local-chat-cache";
 import { warmChatMedia } from "../lib/chat-media-warm";
 import { toWireAttachments, type OutgoingAttachment } from "../lib/attachment-uploads";
 import { isMissingWorkspaceError, knownMissingWorkspace, recordWorkspaceResult, workspaceRecoveryEpoch } from "./useSessionWorkspaceFiles";
-import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
-import { resumeAgentError, resumeOpenElsewhere } from "./useCanResumeAgent";
+import { markSessionArchived, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { resumeAgentError, resumeInFlight, resumeOpenElsewhere } from "./useCanResumeAgent";
 import { useRestoreSession } from "./useRestoreSession";
 import { useLatestCallback } from "./useStable";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
@@ -75,6 +75,7 @@ import type {
 	TurnSettings,
 	TurnState,
 } from "../types/conversation";
+import { sessionIsActive, type WorkspaceSummary } from "../types/workspace";
 
 type WireSnapshot = components["schemas"]["ConversationSnapshotResponse"];
 type WireMessage = components["schemas"]["ConversationMessageResponse"];
@@ -83,6 +84,7 @@ type WireImageContent = components["schemas"]["ConversationImageContentRequest"]
 type WireResourceContent = components["schemas"]["ConversationResourceContentRequest"];
 type WireExcerptReference = components["schemas"]["ConversationExcerptReferenceRequest"];
 type WireConfigOption = components["schemas"]["ConversationConfigOptionResponse"];
+type WireTurn = components["schemas"]["ConversationTurnResponse"];
 
 export interface ConversationSendInput {
 	resetContext?: boolean;
@@ -95,6 +97,8 @@ export interface ConversationSendInput {
 	clientMessageId?: string;
 	/** The user's one-click "continue" after stopping a turn. */
 	continuation?: boolean;
+	/** Other orchestrators picked with @; the daemon sends them the message too. */
+	botMentions?: components["schemas"]["ConversationBotMentionRequest"][];
 	/** Switches the agent first; the new agent answers this message as its first turn. */
 	providerSwitch?: Omit<components["schemas"]["ProviderSwitchRequest"], "idempotencyKey" | "message">;
 	/** What the transcript's "Switched" line shows while the switch runs. Never sent. */
@@ -218,6 +222,7 @@ type ConversationDispatchTrackingBySession = Record<string, ConversationDispatch
  * item, so treating it as a partial server update would make ordering unsafe.
  */
 export type ConversationLocalEcho = {
+	switchTo?: string;
 	resetContext?: boolean;
 	clientMessageId: string;
 	text: string;
@@ -264,6 +269,7 @@ function sendLocalEcho(clientMessageId: string, input: ConversationSendInput): C
 	return {
 		clientMessageId,
 		...(input.resetContext ? { resetContext: true } : {}),
+		switchTo: input.providerSwitch?.targetHarness,
 		text: input.text,
 		continuation: input.continuation,
 		fileReferences: input.fileReferences,
@@ -325,6 +331,90 @@ function settleAcceptedSendsWithDroppedConversation(queryClient: QueryClient): v
 			return next;
 		});
 	});
+}
+
+const SEEDED_CONVERSATION_PREFIX = "seed:";
+
+export interface SeedDelegatedConversationInput {
+	hostId?: string;
+	harness?: string;
+	text: string;
+	clientMessageId?: string;
+	createdAt?: string;
+	settings?: TurnSettings;
+	conversationId?: string;
+	activeBranchId?: string;
+	turnId?: string;
+	userMessageId?: string;
+	userMessageSequence?: number;
+	controllerState?: ControllerState;
+}
+
+export function isSeededConversationSnapshot(snapshot: ConversationSnapshot | undefined): boolean {
+	return Boolean(snapshot?.conversationId.startsWith(SEEDED_CONVERSATION_PREFIX));
+}
+
+export function seedDelegatedConversation(
+	queryClient: QueryClient,
+	sessionId: string,
+	input: SeedDelegatedConversationInput,
+): void {
+	const key = conversationQueryKey(sessionId, input.hostId);
+	if (queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)) return;
+	const createdAt = input.createdAt ?? new Date().toISOString();
+	const seq = input.userMessageSequence ?? 1;
+	const turnId = input.turnId ?? `seed-turn:${sessionId}`;
+	const userMessageId = input.userMessageId ?? `seed-msg:${input.clientMessageId ?? sessionId}`;
+	const seeded: ConversationSnapshot = {
+		continueTurnId: "",
+		conversationId: input.conversationId ?? `${SEEDED_CONVERSATION_PREFIX}${sessionId}`,
+		sessionId,
+		harness: input.harness ?? "",
+		mode: "chat",
+		controller: { state: input.controllerState ?? "connecting" },
+		latestSequence: seq,
+		oldestSequence: seq,
+		hasMoreBefore: false,
+		nativeForkAvailableAfterSequence: 0,
+		activeBranchId: input.activeBranchId ?? "branch-root",
+		branchedFromEarlierMessage: false,
+		branchPoints: [],
+		settings: input.settings ?? {},
+		mcpServers: [],
+		capabilities: [],
+		turns: [
+			{
+				id: turnId,
+				state: "running",
+				hasHumanPrompt: true,
+				requestedAt: createdAt,
+			},
+		],
+		items: [
+			{
+				kind: "message",
+				id: userMessageId,
+				turnId,
+				sequence: seq,
+				revision: 0,
+				role: "user",
+				origin: "human",
+				text: input.text,
+				content: [],
+				editAvailable: true,
+				streaming: false,
+				...(input.clientMessageId ? { clientMessageId: input.clientMessageId } : {}),
+				createdAt,
+			},
+		],
+	};
+	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(
+		key,
+		{ pages: [seeded], pageParams: [undefined] },
+		{ updatedAt: 0 },
+	);
+	void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "active" });
+	touchConversationLru(queryClient, sessionId, input.hostId);
 }
 
 /** Shows a new session's brief before its first conversation read lands. */
@@ -472,12 +562,17 @@ export function invalidateConversationProviderCatalogs(queryClient: QueryClient,
 
 const LOCAL_INITIAL_PAGE_SIZE = 30;
 const LOCAL_OLDER_PAGE_SIZE = 200;
+// The local event stream asks for pushed rows in the live page's shape: no output cap.
+export { LOCAL_INITIAL_PAGE_SIZE };
 // A remote page crosses a tunnel, often on the host's upload: a small live page,
 // larger pages on scroll.
 const REMOTE_LIVE_PAGE_SIZE = 30;
 const REMOTE_OLDER_PAGE_SIZE = 100;
 // Each tool output in a page is cut to its head and tail; fetchActivityOutput reads a whole one.
 const OUTPUT_LIMIT = 512;
+// The remote event stream asks for pushed rows in the same page shape.
+const REMOTE_OUTPUT_LIMIT = OUTPUT_LIMIT;
+export { OUTPUT_LIMIT, REMOTE_LIVE_PAGE_SIZE, REMOTE_OUTPUT_LIMIT };
 const remoteConversationRefreshErrorKey = (sessionId: string, hostId: string) => ["remote-conversation-refresh-error", hostId, sessionId] as const;
 const MAX_FULL_CONVERSATIONS = 2;
 const MAX_CACHED_CONVERSATIONS = 5;
@@ -489,6 +584,15 @@ interface ConversationLruEntry {
 }
 
 const conversationLruByClient = new WeakMap<QueryClient, Map<string, ConversationLruEntry>>();
+
+/** An orchestrator's chat stays cached and caught up while closed, so it reopens current at once. */
+export function keepsConversationCached(queryClient: QueryClient, sessionId: string): boolean {
+	for (const workspace of queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey) ?? []) {
+		const session = workspace.sessions.find((candidate) => candidate.id === sessionId);
+		if (session) return session.kind === "orchestrator" && session.mode === "chat" && sessionIsActive(session);
+	}
+	return false;
+}
 
 function hasActiveTurnOrDispatch(
 	queryClient: QueryClient,
@@ -530,6 +634,7 @@ function touchConversationLru(queryClient: QueryClient, sessionId: string, hostI
 		if (!entry.hostId && localConversationRefreshes.get(queryClient)?.has(entry.sessionId)) continue;
 		const data = query.state.data as InfiniteData<ConversationSnapshot> | undefined;
 		if (hasActiveTurnOrDispatch(queryClient, entryUiKey, data)) continue;
+		if (!entry.hostId && keepsConversationCached(queryClient, entry.sessionId)) continue;
 		if (rankFromNewest > MAX_CACHED_CONVERSATIONS) {
 			queryClient.removeQueries({ queryKey: entry.queryKey, exact: true });
 			if (!entry.hostId) clearLiveChatDeltas(queryClient, entry.sessionId);
@@ -626,8 +731,31 @@ export async function fetchRecentConversation(sessionId: string, hostId?: string
 	return toSnapshot(await fetchConversationWire(sessionId, hostId, { limit: 200, outputLimit: 64 }));
 }
 
-/** The whole output of one activity, for a page that carries only its head and tail. */
+/**
+ * The base URL at which each client's daemon had no output route. A host that
+ * reconnects gets a new client, and the local daemon restarting on another port
+ * changes the URL, so either one is asked again.
+ */
+const outputRouteMissingAt = new WeakMap<object, string>();
+
+/**
+ * The whole output of one activity, for a page that carries only its head and tail.
+ * The output route answers with just the output. A daemon from before it reads
+ * the one-row page instead, and is remembered so later outputs go straight there.
+ */
 export async function fetchActivityOutput(sessionId: string, hostId: string | undefined, sequence: number, activityId: string): Promise<string | undefined> {
+	const client = clientForSessionHost(hostId);
+	const baseUrl = (hostId ? baseUrlForHost(hostId) : getApiBaseUrl()) ?? "";
+	if (outputRouteMissingAt.get(client) !== baseUrl) {
+		const { data, error } = await client.GET("/api/v1/sessions/{sessionId}/conversation/output", {
+			params: { path: { sessionId }, query: { sequence } },
+		});
+		if (!error) return data?.id === activityId ? data.output : undefined;
+		const code = apiErrorCode(error);
+		if (code === "CONVERSATION_OUTPUT_NOT_FOUND") return undefined;
+		if (code !== "ROUTE_NOT_FOUND") throw error;
+		outputRouteMissingAt.set(client, baseUrl);
+	}
 	const wire = await fetchConversationWire(sessionId, hostId, { beforeSequence: sequence + 1, afterSequence: sequence > 1 ? sequence - 1 : undefined, limit: 1 });
 	const activity = wire.activities?.find((candidate) => candidate.id === activityId);
 	return (activity?.detail as { output?: unknown } | undefined)?.output as string | undefined;
@@ -785,6 +913,9 @@ function sameConversationItem(a: ConversationItem, b: ConversationItem): boolean
 			a.senderSessionId !== b.senderSessionId ||
 			a.senderProjectId !== b.senderProjectId ||
 			a.senderDisplayName !== b.senderDisplayName ||
+			a.senderHost?.hostId !== b.senderHost?.hostId ||
+			a.senderHost?.sessionId !== b.senderHost?.sessionId ||
+			a.senderHost?.projectId !== b.senderHost?.projectId ||
 			a.clientMessageId !== b.clientMessageId ||
 			aContent.length !== bContent.length
 		) {
@@ -1018,9 +1149,10 @@ function forgetRereadsOnControllerChange(queryClient: QueryClient, sessionId: st
  * in the live page came with the read and are left alone. Best effort: a row
  * that cannot be read keeps what its page held.
  */
-async function rereadUncoveredUnsettledActivities(queryClient: QueryClient, key: QueryKey, sessionId: string, hostId: string, coveredFrom: number): Promise<void> {
+async function rereadUncoveredUnsettledActivities(queryClient: QueryClient, key: QueryKey, sessionId: string, hostId: string | undefined, coveredFrom: number): Promise<void> {
 	const pages = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages ?? [];
-	const unchanged = unchangedRereadsFor(queryClient, sessionId, hostId);
+	// A local chat's rereads are kept under the empty host id.
+	const unchanged = unchangedRereadsFor(queryClient, sessionId, hostId ?? "");
 	const unsettled = pages
 		.flatMap((page, index) => index === 0 ? page.items.filter((item) => item.sequence < coveredFrom) : page.items)
 		.filter((item): item is ConversationActivity => item.kind === "activity" && (item.status === "running" || item.status === "pending"))
@@ -1217,9 +1349,7 @@ async function readLocalConversationTail(queryClient: QueryClient, sessionId: st
 	if (!merged) return false;
 	const mergedWithLive = applyLiveDeltaOverlayToPage(queryClient, sessionId, merged);
 	if (liveDeltaRegressed(currentOrigin, currentLive, mergedWithLive)) return false;
-	// A settings pick whose write is still pending is newer than the daemon's answer.
-	const picking = queryClient.getMutationCache().findAll({ mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY, status: "pending" })
-		.some((mutation) => (mutation.state.variables as { targetSessionId?: string } | undefined)?.targetSessionId === sessionId);
+	const picking = settingsPickPending(queryClient, sessionId);
 	const live = picking ? { ...mergedWithLive, settings: currentLive.settings } : mergedWithLive;
 	const nextOrigin = mergedWithLive !== merged
 		? (picking ? { ...merged, settings: currentLive.settings } : merged)
@@ -1272,40 +1402,52 @@ const LIVE_DELTA_OVERLAY_MAX_SESSIONS = 16;
 const MAX_EVICTED_OVERLAY_REREADS = 2;
 const liveDeltaOverlays = new WeakMap<QueryClient, Map<string, Map<string, LiveDeltaOverlayEntry>>>();
 const liveDeltaOverlaySweepTimers = new WeakMap<QueryClient, { timer: ReturnType<typeof setTimeout>; fireAtMs: number }>();
-const evictedPendingInitialReadOverlays = new WeakMap<QueryClient, Set<string>>();
+const evictedPendingFetchOverlays = new WeakMap<QueryClient, Set<string>>();
 const liveDeltaOrigin = new WeakMap<ConversationSnapshot, ConversationSnapshot>();
 const conversationNonDeltaEpochs = new WeakMap<QueryClient, Map<string, number>>();
+interface OlderPageCommitContext {
+	client: QueryClient;
+	sessionId: string;
+	startEpoch: number;
+}
+const pendingOlderPageCommit = new WeakMap<ConversationSnapshot, OlderPageCommitContext>();
 
-function isPendingInitialRead(queryClient: QueryClient, sessionId: string): boolean {
+function isPendingConversationFetch(queryClient: QueryClient, sessionId: string): boolean {
 	const query = queryClient.getQueryCache().find({ queryKey: conversationQueryKey(sessionId), exact: true });
-	return query?.state.fetchStatus === "fetching" && query.state.data === undefined;
+	return query?.state.fetchStatus === "fetching";
 }
 
-function markPendingInitialReadOverlayEvicted(queryClient: QueryClient, sessionId: string): void {
-	let sessions = evictedPendingInitialReadOverlays.get(queryClient);
+function markPendingFetchOverlayEvicted(queryClient: QueryClient, sessionId: string): void {
+	let sessions = evictedPendingFetchOverlays.get(queryClient);
 	if (!sessions) {
 		sessions = new Set();
-		evictedPendingInitialReadOverlays.set(queryClient, sessions);
+		evictedPendingFetchOverlays.set(queryClient, sessions);
 	}
 	sessions.add(sessionId);
 }
 
-function consumeEvictedPendingInitialReadOverlay(queryClient: QueryClient, sessionId: string): boolean {
-	const sessions = evictedPendingInitialReadOverlays.get(queryClient);
+function consumeEvictedPendingFetchOverlay(queryClient: QueryClient, sessionId: string): boolean {
+	const sessions = evictedPendingFetchOverlays.get(queryClient);
 	if (!sessions?.delete(sessionId)) return false;
-	if (sessions.size === 0) evictedPendingInitialReadOverlays.delete(queryClient);
+	if (sessions.size === 0) evictedPendingFetchOverlays.delete(queryClient);
 	return true;
 }
 
-function clearEvictedPendingInitialReadOverlay(queryClient: QueryClient, sessionId?: string): void {
+/** A settings pick whose write is still pending is newer than the daemon's answer. */
+function settingsPickPending(queryClient: QueryClient, sessionId: string): boolean {
+	return queryClient.getMutationCache().findAll({ mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY, status: "pending" })
+		.some((mutation) => (mutation.state.variables as { targetSessionId?: string } | undefined)?.targetSessionId === sessionId);
+}
+
+function clearEvictedPendingFetchOverlay(queryClient: QueryClient, sessionId?: string): void {
 	if (sessionId === undefined) {
-		evictedPendingInitialReadOverlays.delete(queryClient);
+		evictedPendingFetchOverlays.delete(queryClient);
 		return;
 	}
-	const sessions = evictedPendingInitialReadOverlays.get(queryClient);
+	const sessions = evictedPendingFetchOverlays.get(queryClient);
 	if (!sessions) return;
 	sessions.delete(sessionId);
-	if (sessions.size === 0) evictedPendingInitialReadOverlays.delete(queryClient);
+	if (sessions.size === 0) evictedPendingFetchOverlays.delete(queryClient);
 }
 
 function selectLiveDeltaEvictionCandidate(
@@ -1313,7 +1455,7 @@ function selectLiveDeltaEvictionCandidate(
 	bySession: Map<string, Map<string, LiveDeltaOverlayEntry>>,
 ): string | undefined {
 	for (const sessionId of bySession.keys()) {
-		if (!isPendingInitialRead(queryClient, sessionId)) return sessionId;
+		if (!isPendingConversationFetch(queryClient, sessionId)) return sessionId;
 	}
 	return bySession.keys().next().value;
 }
@@ -1368,8 +1510,8 @@ function sweepExpiredLiveDeltaOverlays(queryClient: QueryClient, now: number): n
 			const expiryMs = entry.updatedAtMs + LIVE_DELTA_OVERLAY_TTL_MS;
 			if (expiryMs < earliestExpiryMs) earliestExpiryMs = expiryMs;
 		}
-		if (expiredAny && isPendingInitialRead(queryClient, sessionId)) {
-			markPendingInitialReadOverlayEvicted(queryClient, sessionId);
+		if (expiredAny && isPendingConversationFetch(queryClient, sessionId)) {
+			markPendingFetchOverlayEvicted(queryClient, sessionId);
 		}
 		if (byMessage.size === 0) bySession.delete(sessionId);
 	}
@@ -1420,7 +1562,7 @@ function scheduleLiveDeltaOverlaySweep(queryClient: QueryClient, now: number, ea
 }
 
 export function clearLiveChatDeltas(queryClient: QueryClient, sessionId?: string): void {
-	clearEvictedPendingInitialReadOverlay(queryClient, sessionId);
+	clearEvictedPendingFetchOverlay(queryClient, sessionId);
 	const bySession = liveDeltaOverlays.get(queryClient);
 	if (!bySession) {
 		if (sessionId === undefined) cancelLiveDeltaOverlaySweep(queryClient);
@@ -1458,8 +1600,8 @@ function recordLiveDelta(queryClient: QueryClient, delta: LiveChatDelta): void {
 		const victimSessionId = selectLiveDeltaEvictionCandidate(queryClient, bySession);
 		if (victimSessionId === undefined) break;
 		bySession.delete(victimSessionId);
-		if (isPendingInitialRead(queryClient, victimSessionId)) {
-			markPendingInitialReadOverlayEvicted(queryClient, victimSessionId);
+		if (isPendingConversationFetch(queryClient, victimSessionId)) {
+			markPendingFetchOverlayEvicted(queryClient, victimSessionId);
 		}
 	}
 	if (!bySession.has(delta.sessionId)) {
@@ -1478,8 +1620,8 @@ function recordLiveDelta(queryClient: QueryClient, delta: LiveChatDelta): void {
 			const oldestKey = byMessage.keys().next().value;
 			if (oldestKey !== undefined) {
 				byMessage.delete(oldestKey);
-				if (isPendingInitialRead(queryClient, delta.sessionId)) {
-					markPendingInitialReadOverlayEvicted(queryClient, delta.sessionId);
+				if (isPendingConversationFetch(queryClient, delta.sessionId)) {
+					markPendingFetchOverlayEvicted(queryClient, delta.sessionId);
 				}
 			}
 		}
@@ -1514,8 +1656,8 @@ function recordLiveDelta(queryClient: QueryClient, delta: LiveChatDelta): void {
 		return;
 	}
 	byMessage.delete(delta.messageId);
-	if (isPendingInitialRead(queryClient, delta.sessionId)) {
-		markPendingInitialReadOverlayEvicted(queryClient, delta.sessionId);
+	if (isPendingConversationFetch(queryClient, delta.sessionId)) {
+		markPendingFetchOverlayEvicted(queryClient, delta.sessionId);
 	}
 	if (byMessage.size === 0) {
 		bySession.delete(delta.sessionId);
@@ -1639,6 +1781,7 @@ function applyLiveDeltaOverlayToPage(
 	queryClient: QueryClient,
 	sessionId: string,
 	page: ConversationSnapshot,
+	{ pruneSettled = true }: { pruneSettled?: boolean } = {},
 ): ConversationSnapshot {
 	const now = Date.now();
 	sweepExpiredLiveDeltaOverlays(queryClient, now);
@@ -1652,12 +1795,12 @@ function applyLiveDeltaOverlayToPage(
 			entry.conversationId !== next.conversationId ||
 			(entry.branchId ?? "") !== pageBranchId
 		) {
-			byMessage.delete(messageId);
+			if (pruneSettled) byMessage.delete(messageId);
 			continue;
 		}
 		const turn = entry.turnId ? next.turns.find((t) => t.id === entry.turnId) : undefined;
 		if (turn?.rolledBack) {
-			byMessage.delete(messageId);
+			if (pruneSettled) byMessage.delete(messageId);
 			continue;
 		}
 		const turnSettled = Boolean(turn && turn.state !== "running" && turn.state !== "queued");
@@ -1667,7 +1810,7 @@ function applyLiveDeltaOverlayToPage(
 		if (existingIndex >= 0) {
 			const existing = next.items[existingIndex] as ConversationMessage;
 			if (existing.revision >= entry.revision) {
-				byMessage.delete(messageId);
+				if (pruneSettled) byMessage.delete(messageId);
 				continue;
 			}
 			let mergedText: string | undefined;
@@ -1691,11 +1834,15 @@ function applyLiveDeltaOverlayToPage(
 			}
 			continue;
 		}
-		if (turnSettled && entry.sequence <= next.latestSequence) {
-			byMessage.delete(messageId);
+		if (turnSettled && entry.sequence <= page.latestSequence) {
+			if (pruneSettled) byMessage.delete(messageId);
 			continue;
 		}
-		if (entry.firstRevision === 0 && entry.sequence > next.latestSequence) {
+		if (
+			entry.firstRevision === 0 &&
+			entry.sequence > page.latestSequence &&
+			!next.items.some((item) => item.sequence === entry.sequence)
+		) {
 			const created: ConversationMessage = {
 				kind: "message",
 				id: entry.messageId,
@@ -1783,6 +1930,486 @@ export function refreshRemoteConversationOnce(queryClient: QueryClient, sessionI
 	})();
 }
 
+/** Whether a read of a remote chat started by refreshRemoteConversationOnce is still running. */
+export function remoteConversationReading(queryClient: QueryClient, sessionId: string, hostId: string): boolean {
+	return Boolean(remoteConversationRefreshes.get(queryClient)?.has(`${hostId}\0${sessionId}`));
+}
+
+/**
+ * Whether a remote chat's followed event stream has kept its cache current, as
+ * the event transport answers it: the stream pushes the chat's rows, is still
+ * delivering, and applied the chat's last frame with nothing left to read.
+ */
+const remoteChatsKeptCurrent = new WeakMap<QueryClient, (sessionId: string, hostId: string) => boolean>();
+
+export function provideRemoteChatsKeptCurrent(queryClient: QueryClient, check: (sessionId: string, hostId: string) => boolean): () => void {
+	remoteChatsKeptCurrent.set(queryClient, check);
+	return () => {
+		if (remoteChatsKeptCurrent.get(queryClient) === check) remoteChatsKeptCurrent.delete(queryClient);
+	};
+}
+
+/**
+ * A loaded remote chat that its stream keeps current, with no read or fetch of
+ * its own in flight, has nothing to catch up on when it opens.
+ */
+export function remoteConversationKeptCurrent(queryClient: QueryClient, sessionId: string, hostId: string): boolean {
+	if (!remoteChatsKeptCurrent.get(queryClient)?.(sessionId, hostId) || remoteConversationReading(queryClient, sessionId, hostId)) return false;
+	// A read that failed since the last frame shows an alert that only a read clears.
+	if (queryClient.getQueryData(remoteConversationRefreshErrorKey(sessionId, hostId)) === true) return false;
+	const query = queryClient.getQueryCache().find({ queryKey: conversationQueryKey(sessionId, hostId), exact: true });
+	return query?.state.data !== undefined && query.state.fetchStatus !== "fetching";
+}
+
+/**
+ * One chat_rows frame of an event stream (a remote host's or the local
+ * daemon's) that pushes a followed chat's changed rows instead of a notice to
+ * re-read its tail (the daemon's backend/internal/httpd/chat_rows.go is the
+ * protocol's source of truth).
+ */
+export type ConversationRowsFrame = {
+	v: number;
+	sessionId: string;
+	mode: "sync" | "rows" | "page" | "error";
+	/** The floor: the frame speaks for every row above it. */
+	from?: number;
+	/** The oldest sequence on the page a sync was read from. */
+	oldest?: number;
+	/** Changed page fields, spelled as the conversation page spells them. */
+	set?: Record<string, unknown>;
+	unset?: string[];
+	messages?: WireMessage[];
+	activities?: WireActivity[];
+	turns?: WireTurn[];
+	removed?: { messages?: string[]; activities?: string[]; turns?: string[] };
+	rowsDigest?: string;
+	page?: WireSnapshot;
+	reason?: string;
+	code?: string;
+	/** Changed rows as edits to the copy the stream last sent, for a stream that asked with chatAppend=1. */
+	patches?: ConversationRowPatch[];
+};
+
+/**
+ * A changed row as edits to the copy the stream last sent it. Paths are keys
+ * and array indexes joined by dots, from the row. `append` gives each string
+ * that grew as [its length in UTF-16 code units before, the text added];
+ * `set` gives every other changed value whole.
+ */
+export type ConversationRowPatch = {
+	kind: "message" | "activity";
+	id: string;
+	append?: Record<string, [at: number, suffix: string]>;
+	set?: Record<string, unknown>;
+};
+
+type WireRow = WireMessage | WireActivity;
+
+/** Fields that describe which rows a read covered, not the chat: each page keeps its own. */
+/** Page frames that only add rows; older loaded pages still hold the history. */
+const PAGE_KEEPS_OLDER_PAGES = new Set(["plan", "too_large"]);
+
+const ROWS_PAGE_SHAPE = new Set(["messages", "activities", "turns", "oldestSequence", "hasMoreBefore", "afterSequence"]);
+
+/** The last page fields each followed chat's frames described, as the wire spells them. */
+const conversationRowEnvelopes = new WeakMap<QueryClient, Map<string, Record<string, unknown>>>();
+/**
+ * Every row each followed chat's stream sent, by `kind:id`, as the wire spells
+ * it: the daemon patches exactly these copies, so they follow the frames alone,
+ * never a read over HTTP.
+ */
+const conversationRowsSent = new WeakMap<QueryClient, Map<string, Map<string, WireRow>>>();
+let rowPatchMisfitWarned = false;
+let rowsDigestMismatchWarned = false;
+
+/**
+ * The daemon's digest of a chat's rows above `from`: settledRowsDigest over every
+ * message and activity the pages hold above it, in sequence order.
+ */
+export function conversationRowsDigest(pages: readonly ConversationSnapshot[], from: number): string {
+	const rows = new Map<string, ConversationItem>();
+	// The live page's copy of a row wins, as it does when the pages are merged.
+	for (let index = pages.length - 1; index >= 0; index -= 1) {
+		for (const item of pages[index]!.items) if (item.sequence > from) rows.set(`${item.kind}:${item.id}`, item);
+	}
+	const sorted = [...rows.values()].sort((a, b) => a.sequence - b.sequence);
+	return settledRowsDigest({ items: sorted } as unknown as ConversationSnapshot, from, Number.POSITIVE_INFINITY);
+}
+
+/**
+ * What a stream tells the daemon it already holds of a loaded chat,
+ * `sessionId~floor~digest`, so a matching sync frame can leave its rows out.
+ * Local and remote chats share the floor rule, so the daemon finds the same one.
+ */
+export function conversationRowsHave(queryClient: QueryClient, sessionId: string, hostId?: string): string | undefined {
+	const held = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(sessionId, hostId))?.pages;
+	if (!held?.length) return undefined;
+	const pages = hostId ? held : storedConversationPages(held);
+	const floor = heldConversationFloor(pages[0]!);
+	return floor >= 1 ? `${sessionId}~${floor}~${conversationRowsDigest(pages, floor)}` : undefined;
+}
+
+/**
+ * Patches one loaded page with a frame's rows: replaces the rows and turns it
+ * holds (keeping the held object when nothing in it changed), drops removed ones
+ * and, for a sync that carries rows, every row above `dropAbove` the frame left
+ * out. Marks what it placed, and answers the page itself when nothing changed.
+ */
+function patchConversationRows(
+	page: ConversationSnapshot,
+	rows: Map<string, ConversationItem>,
+	turns: Map<string, ConversationSnapshot["turns"][number]>,
+	removedRows: Set<string>,
+	removedTurns: Set<string>,
+	dropAbove: number,
+	placed: Set<string>,
+): ConversationSnapshot {
+	let itemsChanged = false;
+	const items: ConversationItem[] = [];
+	for (const item of page.items) {
+		const id = `${item.kind}:${item.id}`;
+		const next = rows.get(id);
+		if (next) {
+			placed.add(id);
+			const kept = sameConversationItem(item, next) ? item : next;
+			if (kept !== item) itemsChanged = true;
+			items.push(kept);
+		} else if (removedRows.has(id) || item.sequence > dropAbove) {
+			itemsChanged = true;
+		} else {
+			items.push(item);
+		}
+	}
+	let turnsChanged = false;
+	const keptTurns: ConversationSnapshot["turns"] = [];
+	for (const turn of page.turns) {
+		const next = turns.get(turn.id);
+		if (next) {
+			placed.add(`turn:${turn.id}`);
+			const kept = sameConversationTurn(turn, next) ? turn : next;
+			if (kept !== turn) turnsChanged = true;
+			keptTurns.push(kept);
+		} else if (removedTurns.has(turn.id)) {
+			turnsChanged = true;
+		} else {
+			keptTurns.push(turn);
+		}
+	}
+	if (!itemsChanged && !turnsChanged) return page;
+	return { ...page, items: itemsChanged ? items : page.items, turns: turnsChanged ? keptTurns : page.turns };
+}
+
+/** Applies a patch to a copy of `row`, or answers undefined when it does not fit. */
+export function patchWireRow<T extends object>(row: T, patch: ConversationRowPatch): T | undefined {
+	const copied = new WeakSet<object>();
+	const copy = <V extends object>(value: V): V => {
+		const next = (Array.isArray(value) ? [...value] : { ...value }) as V;
+		copied.add(next);
+		return next;
+	};
+	const root = copy(row) as unknown as Record<string, unknown>;
+	const edit = (path: string, change: (held: unknown) => { value: unknown } | undefined): boolean => {
+		const segments = path.split(".");
+		let container: Record<string, unknown> | unknown[] = root;
+		for (let index = 0; ; index += 1) {
+			const segment = segments[index]!;
+			if (segment === "__proto__") return false;
+			const isArray = Array.isArray(container);
+			const at = isArray ? Number(segment) : -1;
+			if (isArray && !(/^\d+$/.test(segment) && at < (container as unknown[]).length)) return false;
+			const held = isArray ? (container as unknown[])[at] : Object.hasOwn(container, segment) ? (container as Record<string, unknown>)[segment] : undefined;
+			const last = index === segments.length - 1;
+			let next: unknown;
+			if (last) {
+				const changed = change(held);
+				if (!changed) return false;
+				next = changed.value;
+			} else {
+				if (typeof held !== "object" || held === null) return false;
+				next = copied.has(held) ? held : copy(held);
+			}
+			if (isArray) (container as unknown[])[at] = next;
+			else (container as Record<string, unknown>)[segment] = next;
+			if (last) return true;
+			container = next as Record<string, unknown> | unknown[];
+		}
+	};
+	for (const [path, op] of Object.entries(patch.append ?? {})) {
+		const [at, suffix] = Array.isArray(op) ? op : [];
+		const fits = edit(path, (held) => (typeof held === "string" && held.length === at && typeof suffix === "string" ? { value: held + suffix } : undefined));
+		if (!fits) return undefined;
+	}
+	for (const [path, value] of Object.entries(patch.set ?? {})) {
+		if (!edit(path, () => ({ value }))) return undefined;
+	}
+	return root as unknown as T;
+}
+
+/** Drops what the stream sent for a host's chats that its stream no longer follows. */
+export function keepConversationRowsSentFor(queryClient: QueryClient, hostId: string, followed: readonly string[]): void {
+	const chats = conversationRowsSent.get(queryClient);
+	if (!chats) return;
+	const keep = new Set(followed.map((sessionId) => rereadChatKey(hostId, sessionId)));
+	for (const key of [...chats.keys()]) if (key.startsWith(rereadChatKey(hostId, "")) && !keep.has(key)) chats.delete(key);
+}
+
+/**
+ * Keeps the copies of what the stream sent in step with a frame, and turns its
+ * patches into whole rows. Answers the frame with them in place, and whether a
+ * patch did not fit what the stream sent (the chat is then read over HTTP).
+ */
+function resolveConversationRowPatches(queryClient: QueryClient, chat: string, frame: ConversationRowsFrame): { frame: ConversationRowsFrame; misfit: boolean } {
+	let chats = conversationRowsSent.get(queryClient);
+	if (!chats) conversationRowsSent.set(queryClient, (chats = new Map()));
+	if (frame.mode === "error") {
+		chats.delete(chat);
+		return { frame, misfit: false };
+	}
+	const keep = (sent: Map<string, WireRow>, rows: readonly WireRow[] | undefined) => {
+		for (const row of rows ?? []) sent.set(`${row.kind}:${row.id}`, row);
+	};
+	if (frame.mode === "page" || frame.mode === "sync") {
+		const sent = new Map<string, WireRow>();
+		keep(sent, frame.mode === "page" ? frame.page?.messages : frame.messages);
+		keep(sent, frame.mode === "page" ? frame.page?.activities : frame.activities);
+		chats.set(chat, sent);
+		return { frame, misfit: false };
+	}
+	let sent = chats.get(chat);
+	if (!sent) chats.set(chat, (sent = new Map()));
+	// The daemon stops following a row once it falls to the floor.
+	const from = frame.from ?? 0;
+	for (const [key, row] of sent) if (row.sequence <= from) sent.delete(key);
+	for (const id of frame.removed?.messages ?? []) sent.delete(`message:${id}`);
+	for (const id of frame.removed?.activities ?? []) sent.delete(`activity:${id}`);
+	keep(sent, frame.messages);
+	keep(sent, frame.activities);
+	if (!frame.patches?.length) return { frame, misfit: false };
+	const messages = [...(frame.messages ?? [])];
+	const activities = [...(frame.activities ?? [])];
+	let misfit = false;
+	for (const patch of frame.patches) {
+		const key = `${patch.kind}:${patch.id}`;
+		const held = sent.get(key);
+		const row = held && patchWireRow(held, patch);
+		if (!row) {
+			// Nothing later can build on this row; the read that follows replaces it.
+			sent.delete(key);
+			misfit = true;
+			continue;
+		}
+		sent.set(key, row);
+		if (patch.kind === "message") messages.push(row as WireMessage);
+		else activities.push(row as WireActivity);
+	}
+	if (misfit && !rowPatchMisfitWarned) {
+		rowPatchMisfitWarned = true;
+		console.warn(`A pushed row patch for ${frame.sessionId} does not fit the row the host sent; reading the chat instead.`);
+	}
+	return { frame: { ...frame, messages, activities, patches: undefined }, misfit };
+}
+
+/**
+ * Applies a chat_rows frame to a chat's cache: a remote chat's (hostId set) or a
+ * local one's. Anything it cannot apply safely (no page fields to build on, a
+ * sync for another conversation or branch, a held page that may be stale below
+ * the frame's floor, rows that do not match the frame's digest, or the daemon no
+ * longer following the chat) falls back to `refresh`, the read a notice would
+ * start: by default a remote chat's tail read, or a local chat's reload. A chat
+ * not loaded yet only records the page fields; its open read loads it.
+ */
+export function applyConversationRows(queryClient: QueryClient, hostId: string | undefined, received: ConversationRowsFrame, refresh?: () => void): void {
+	const { sessionId } = received;
+	const key = conversationQueryKey(sessionId, hostId);
+	const reread = refresh ?? (hostId
+		? () => refreshRemoteConversationOnce(queryClient, sessionId, hostId)
+		: () => void queryClient.invalidateQueries({ queryKey: key }, { cancelRefetch: false }));
+	let envelopes = conversationRowEnvelopes.get(queryClient);
+	if (!envelopes) conversationRowEnvelopes.set(queryClient, (envelopes = new Map()));
+	const chat = rereadChatKey(hostId ?? "", sessionId);
+	// Patches build on what the stream sent, whether or not the chat is loaded.
+	const { frame, misfit } = resolveConversationRowPatches(queryClient, chat, received);
+	if (misfit) reread();
+	const shown = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
+	// A local chat's live page may show streamed text (live deltas) over the rows
+	// the daemon stored; a frame patches the stored rows and the text goes back on.
+	const current = shown && !hostId ? { ...shown, pages: storedConversationPages(shown.pages) } : shown;
+	const live = current?.pages[0];
+	if (frame.mode === "error" || (frame.mode === "page" && !frame.page)) {
+		envelopes.delete(chat);
+		reread();
+		return;
+	}
+	if (frame.mode === "page") {
+		const envelope: Record<string, unknown> = {};
+		for (const [field, value] of Object.entries(frame.page!)) if (!ROWS_PAGE_SHAPE.has(field)) envelope[field] = value;
+		envelopes.set(chat, envelope);
+		if (!current || !live) return;
+		const latest = toSnapshot(frame.page!);
+		const held = new Map(live.items.map((item) => [`${item.kind}:${item.id}`, item]));
+		const items = latest.items.map((item) => {
+			const before = held.get(`${item.kind}:${item.id}`);
+			return before && sameConversationItem(before, item) ? before : item;
+		});
+		const page = { ...latest, items };
+		if (PAGE_KEEPS_OLDER_PAGES.has(frame.reason ?? "")) {
+			const overlaid = hostId ? page : applyLiveDeltaOverlayToPage(queryClient, sessionId, page);
+			if (overlaid !== page) liveDeltaOrigin.set(overlaid, page);
+			applyLiveConversationPage(queryClient, key, overlaid);
+		} else {
+			writeConversationRows(queryClient, key, sessionId, hostId, { pages: [page], pageParams: [undefined] });
+		}
+		afterConversationRowsApplied(queryClient, key, sessionId, hostId, live.controller.state, latest.controller.state, latest.oldestSequence, reread);
+		return;
+	}
+	const prior = envelopes.get(chat);
+	if (frame.mode === "rows" && !prior) {
+		if (live) reread();
+		return;
+	}
+	const envelope: Record<string, unknown> = frame.mode === "sync" ? { ...frame.set } : { ...prior, ...frame.set };
+	for (const field of frame.unset ?? []) delete envelope[field];
+	envelopes.set(chat, envelope);
+	if (!current || !live) return;
+	const from = frame.from ?? 0;
+	const incoming = toSnapshot({ ...envelope, messages: frame.messages ?? [], activities: frame.activities ?? [], turns: frame.turns ?? [] } as WireSnapshot);
+	if (
+		incoming.conversationId !== live.conversationId ||
+		incoming.activeBranchId !== live.activeBranchId ||
+		incoming.compactedAt !== live.compactedAt ||
+		incoming.nativeForkAvailableAfterSequence !== live.nativeForkAvailableAfterSequence
+	) {
+		// The rows the client holds below the floor belong to another history.
+		reread();
+		return;
+	}
+	// Rows between the held floor and the frame's may have changed unseen, and
+	// patching would raise the held floor past them, so the read starts from it.
+	// Rows older than the page the sync was read from are not covered by a read either.
+	if (frame.mode === "sync" && heldConversationFloor(live) < from && !(frame.oldest !== undefined && from < frame.oldest)) {
+		reread();
+		return;
+	}
+	// A sync names every open turn and the newest one; a held one it leaves out was removed or changed unseen.
+	if (frame.mode === "sync" && liveConversationTurns(live).some((turnId) => !incoming.turns.some((turn) => turn.id === turnId))) {
+		reread();
+		return;
+	}
+	const rows = new Map(incoming.items.map((item) => [`${item.kind}:${item.id}`, item]));
+	const turns = new Map(incoming.turns.map((turn) => [turn.id, turn]));
+	const removedRows = new Set([
+		...(frame.removed?.messages ?? []).map((id) => `message:${id}`),
+		...(frame.removed?.activities ?? []).map((id) => `activity:${id}`),
+	]);
+	const removedTurns = new Set(frame.removed?.turns ?? []);
+	// A sync names every row above its floor, unless the daemon left them out
+	// because the stream said it already held them (then the digest checks it).
+	const dropAbove = frame.mode === "sync" && (frame.messages !== undefined || frame.activities !== undefined) ? from : Infinity;
+	const placed = new Set<string>();
+	const pages = current.pages.map((page) => patchConversationRows(page, rows, turns, removedRows, removedTurns, dropAbove, placed));
+	const patched = pages[0]!;
+	let items = patched.items;
+	const added = incoming.items.filter((item) => !placed.has(`${item.kind}:${item.id}`));
+	if (added.length) {
+		items = [...items, ...added];
+		if (items.some((item, index) => index > 0 && items[index - 1]!.sequence > item.sequence)) items.sort((a, b) => a.sequence - b.sequence);
+	}
+	let liveTurns = patched.turns;
+	const addedTurns = incoming.turns.filter((turn) => !placed.has(`turn:${turn.id}`));
+	if (addedTurns.length) {
+		liveTurns = [...liveTurns, ...addedTurns];
+		if (liveTurns.some((turn, index) => index > 0 && liveTurns[index - 1]!.requestedAt.localeCompare(turn.requestedAt) > 0)) {
+			liveTurns.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+		}
+	}
+	const next: ConversationSnapshot = {
+		...incoming, items, turns: liveTurns, oldestSequence: live.oldestSequence, hasMoreBefore: live.hasMoreBefore,
+		// A frame lists only the deliveries above its floor; the held ones below it stay.
+		batchedDeliveries: mergeBatchedDeliveries([live, incoming]),
+	};
+	// Page fields that did not change keep the held objects, so their readers do not re-render.
+	const fields = next as unknown as Record<string, unknown>;
+	const held = live as unknown as Record<string, unknown>;
+	for (const field of Object.keys(fields)) {
+		if (field !== "items" && field !== "turns" && deepEqualValue(held[field], fields[field])) fields[field] = held[field];
+	}
+	// A local settings pick still being written stays on screen, as a tail read keeps it.
+	if (!hostId && settingsPickPending(queryClient, sessionId)) next.settings = live.settings;
+	pages[0] = next;
+	writeConversationRows(queryClient, key, sessionId, hostId, { ...current, pages }, frame.from);
+	if (frame.rowsDigest && conversationRowsDigest(pages, from) !== frame.rowsDigest) {
+		if (!rowsDigestMismatchWarned) {
+			rowsDigestMismatchWarned = true;
+			console.warn(`Pushed chat rows for ${sessionId} do not match the host's digest; reading the chat instead.`);
+		}
+		reread();
+		return;
+	}
+	afterConversationRowsApplied(queryClient, key, sessionId, hostId, live.controller.state, next.controller.state, from + 1, reread);
+}
+
+/** A local chat's loaded pages with its live page as the daemon stored it, without live delta text. */
+function storedConversationPages(pages: ConversationSnapshot[]): ConversationSnapshot[] {
+	const origin = pages[0] && liveDeltaOrigin.get(pages[0]);
+	return origin ? [origin, ...pages.slice(1)] : pages;
+}
+
+/**
+ * Writes the pages a frame produced. A local chat's write counts as a non-delta
+ * change (a tail read in flight reads again) and puts live delta text still
+ * newer than the stored rows back over the live page, remembering what it was.
+ */
+function writeConversationRows(queryClient: QueryClient, key: QueryKey, sessionId: string, hostId: string | undefined, data: InfiniteData<ConversationSnapshot>, from?: number): void {
+	const stored = data.pages[0]!;
+	if (from !== undefined) streamConversationFloors.set(stored, from);
+	if (hostId) {
+		const written = queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, data)?.pages[0];
+		if (written && from !== undefined) streamConversationFloors.set(written, from);
+		return;
+	}
+	bumpConversationNonDeltaEpoch(queryClient, sessionId);
+	const overlaid = applyLiveDeltaOverlayToPage(queryClient, sessionId, stored);
+	const written = queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...data, pages: [overlaid, ...data.pages.slice(1)] });
+	if (!written?.pages[0]) return;
+	if (overlaid !== stored) liveDeltaOrigin.set(written.pages[0], stored);
+	else {
+		liveDeltaOrigin.delete(written.pages[0]);
+		if (from !== undefined) streamConversationFloors.set(written.pages[0], from);
+	}
+}
+
+const streamConversationFloors = new WeakMap<ConversationSnapshot, number>();
+
+/** The live page's floor, or the floor the stream last named for it when that is higher. */
+function heldConversationFloor(page: ConversationSnapshot): number {
+	return Math.max(remoteConversationFloor(page), streamConversationFloors.get(page) ?? 0);
+}
+
+/** The open turns and the newest turn: the ones a sync always names. */
+function liveConversationTurns(page: ConversationSnapshot): string[] {
+	const ids = new Set(page.turns.filter((turn) => turn.state === "queued" || turn.state === "running").map((turn) => turn.id));
+	const newest = page.items.findLast((item) => item.turnId)?.turnId;
+	if (newest) ids.add(newest);
+	return [...ids];
+}
+
+/** What a merged tail read does after it lands, for a frame that was applied. */
+function afterConversationRowsApplied(queryClient: QueryClient, key: QueryKey, sessionId: string, hostId: string | undefined, before: string, after: string, coveredFrom: number, reread: () => void): void {
+	if (hostId) queryClient.setQueryData(remoteConversationRefreshErrorKey(sessionId, hostId), false);
+	forgetRereadsOnControllerChange(queryClient, sessionId, hostId ?? "", before, after);
+	// A read already in flight may have started before this frame and would write
+	// the older rows back when it lands, so it reads once more after. (A local
+	// tail read finds the live page changed under it and reads again by itself.)
+	const inFlight = hostId ? remoteConversationRefreshes.get(queryClient)?.get(`${hostId}\0${sessionId}`) : undefined;
+	if (inFlight) {
+		inFlight.dirty = true;
+	} else {
+		const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+		if (query?.state.fetchStatus === "fetching") void query.promise?.then(reread, reread);
+	}
+	void rereadUncoveredUnsettledActivities(queryClient, key, sessionId, hostId, coveredFrom);
+}
+
 function cachedLivePage(queryClient: QueryClient, key: QueryKey): ConversationSnapshot | undefined {
 	return queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0];
 }
@@ -1816,6 +2443,13 @@ function deferUntilLocalRefresh(queryClient: QueryClient, sessionId: string, the
 	if (!read) return false;
 	read.afterRead = then;
 	return true;
+}
+
+const KEPT_CONVERSATION_CATCH_UP_MS = 150;
+
+function catchUpClosedConversation(queryClient: QueryClient, sessionId: string): void {
+	const query = queryClient.getQueryCache().find({ queryKey: conversationQueryKey(sessionId), exact: true });
+	if (query?.state.isInvalidated && query.getObserversCount() === 0) refreshLocalConversationOnce(queryClient, sessionId);
 }
 
 /**
@@ -1910,12 +2544,19 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 					}
 				}
 				if (acceptedAnswers.get(hash) !== answers) continue;
+				if (!latest.conversationId && !latest.sessionId) {
+					void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
+					return;
+				}
 				const overlaid = applyLiveDeltaOverlayToPage(queryClient, sessionId, latest);
 				if (overlaid !== latest) liveDeltaOrigin.set(overlaid, latest);
 				applyLiveConversationPage(queryClient, key, overlaid);
 			} while (missed && queryClient.getQueryCache().find({ queryKey: key, exact: true, type: "active" }));
 			// Still closed: the next open reads what changed.
-			if (missed) void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
+			if (missed) {
+				void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
+				if (keepsConversationCached(queryClient, sessionId)) window.setTimeout(() => catchUpClosedConversation(queryClient, sessionId), KEPT_CONVERSATION_CATCH_UP_MS);
+			}
 		} catch {
 			// The query's own read retries and reports what keeps failing.
 			void queryClient.invalidateQueries({ queryKey: key });
@@ -1949,15 +2590,190 @@ function isConversationInfiniteData(value: unknown): value is InfiniteData<Conve
 	);
 }
 
+const MAX_OLDER_PAGE_RECOVERY_PASSES = 4;
+const olderPageDeltaRecoveries = new WeakMap<QueryClient, Map<string, { dirty: boolean }>>();
+
+function recoverOlderPageLiveDeltas(queryClient: QueryClient, sessionId: string): void {
+	const key = conversationQueryKey(sessionId);
+	const initial = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+	if (!initial) return;
+	if (initial.getObserversCount() === 0) {
+		initial.invalidate();
+		return;
+	}
+	let running = olderPageDeltaRecoveries.get(queryClient);
+	if (!running) olderPageDeltaRecoveries.set(queryClient, (running = new Map()));
+	const existing = running.get(sessionId);
+	if (existing) {
+		existing.dirty = true;
+		return;
+	}
+	const state = { dirty: true };
+	running.set(sessionId, state);
+	void (async () => {
+		try {
+			for (let pass = 0; pass < MAX_OLDER_PAGE_RECOVERY_PASSES && state.dirty; pass += 1) {
+				let waits = 0;
+				while (waits < MAX_OLDER_PAGE_RECOVERY_PASSES) {
+					const active = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+					if (!active) return;
+					if (active.getObserversCount() === 0) {
+						active.invalidate();
+						return;
+					}
+					if (active.state.fetchStatus !== "fetching" || !active.promise) break;
+					waits += 1;
+					await active.promise.catch(() => undefined);
+					await Promise.resolve();
+				}
+				const current = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+				if (!current) return;
+				if (current.getObserversCount() === 0) {
+					current.invalidate();
+					return;
+				}
+				if (current.state.fetchStatus !== "idle") {
+					current.invalidate();
+					return;
+				}
+				state.dirty = false;
+				if (current.state.isInvalidated) {
+					await queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "active" }, { cancelRefetch: false });
+					continue;
+				}
+				const merged = await refreshLocalConversationTail(queryClient, sessionId);
+				const after = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+				if (!after) return;
+				if (after.getObserversCount() === 0) {
+					if (!merged || after.state.fetchStatus === "fetching") after.invalidate();
+					return;
+				}
+				if (after.state.fetchStatus === "fetching") {
+					state.dirty = true;
+					continue;
+				}
+				if (!merged) {
+					if (after.state.fetchStatus === "idle") {
+						await queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "active" }, { cancelRefetch: false });
+					} else {
+						after.invalidate();
+						return;
+					}
+				}
+			}
+			if (state.dirty) {
+				queryClient.getQueryCache().find({ queryKey: key, exact: true })?.invalidate();
+			}
+		} finally {
+			if (running.get(sessionId) === state) {
+				running.delete(sessionId);
+				if (running.size === 0) olderPageDeltaRecoveries.delete(queryClient);
+			}
+		}
+	})();
+}
+
 function shareConversationPages(oldData: unknown, newData: unknown): unknown {
-	const shared = replaceEqualDeep(oldData, newData);
-	if (!isConversationInfiniteData(newData) || !isConversationInfiniteData(shared)) return shared;
-	const newPage = newData.pages[0];
+	let candidateData = newData;
+	let commitOrigin: ConversationSnapshot | undefined;
+	let hasCommitOrigin = false;
+	let postCommit: {
+		client: QueryClient;
+		sessionId: string;
+		restoreInvalidated: boolean;
+		recover: boolean;
+	} | undefined;
+
+	if (isConversationInfiniteData(newData) && newData.pages.length > 0) {
+		const lastPage = newData.pages[newData.pages.length - 1];
+		const commit = lastPage ? pendingOlderPageCommit.get(lastPage) : undefined;
+		if (commit && lastPage) {
+			pendingOlderPageCommit.delete(lastPage);
+			for (let i = 1; i < newData.pages.length - 1; i += 1) {
+				const intermediate = newData.pages[i];
+				if (intermediate) pendingOlderPageCommit.delete(intermediate);
+			}
+			const { client, sessionId, startEpoch } = commit;
+			const newLive = newData.pages[0];
+			if (newLive) {
+				const newOrigin = liveDeltaOrigin.get(newLive) ?? newLive;
+				const oldLive = isConversationInfiniteData(oldData) ? oldData.pages[0] : undefined;
+				const oldOrigin = oldLive ? (liveDeltaOrigin.get(oldLive) ?? oldLive) : undefined;
+				const query = client.getQueryCache().find({ queryKey: conversationQueryKey(sessionId), exact: true });
+				const isFetchMore = Boolean(query?.state.fetchMeta?.fetchMore);
+				const wasInvalidated = Boolean(query?.state.isInvalidated);
+				const pruneSettled = !isFetchMore && newLive === newOrigin;
+				const sameBranchAsOld = Boolean(
+					oldLive &&
+					oldOrigin &&
+					oldLive.conversationId === newLive.conversationId &&
+					(oldLive.activeBranchId ?? "") === (newLive.activeBranchId ?? ""),
+				);
+				const canPreserveOldLive = Boolean(
+					isFetchMore &&
+					sameBranchAsOld &&
+					oldLive &&
+					oldLive !== newLive &&
+					isConversationInfiniteData(oldData) &&
+					oldData.pages.length === newData.pages.length - 1 &&
+					oldLive.hasMoreBefore === newLive.hasMoreBefore &&
+					oldLive.oldestSequence === newLive.oldestSequence,
+				);
+				const nextLive = canPreserveOldLive && oldLive
+					? applyLiveDeltaOverlayToPage(client, sessionId, oldLive, { pruneSettled: false })
+					: applyLiveDeltaOverlayToPage(client, sessionId, newLive, { pruneSettled });
+				const regressed = Boolean(
+					sameBranchAsOld &&
+					oldLive &&
+					oldOrigin &&
+					(canPreserveOldLive
+						? (oldOrigin === newOrigin && conversationNonDeltaEpoch(client, sessionId) === startEpoch
+							? liveDeltaRegressed(oldOrigin, oldLive, applyLiveDeltaOverlayToPage(client, sessionId, newLive, { pruneSettled: false }))
+							: oldLive !== oldOrigin && liveDeltaRegressed(oldOrigin, oldLive, applyLiveDeltaOverlayToPage(client, sessionId, oldOrigin, { pruneSettled: false })))
+						: liveDeltaRegressed(oldOrigin, oldLive, nextLive)),
+				);
+				const evicted = consumeEvictedPendingFetchOverlay(client, sessionId);
+				if (nextLive !== newLive) {
+					candidateData = {
+						...newData,
+						pages: [nextLive, ...newData.pages.slice(1)],
+					};
+				}
+				hasCommitOrigin = true;
+				commitOrigin = canPreserveOldLive
+					? (nextLive === oldOrigin ? undefined : oldOrigin)
+					: (nextLive === newOrigin ? undefined : newOrigin);
+				const restoreInvalidated = isFetchMore && wasInvalidated;
+				const recover = evicted || regressed;
+				if (restoreInvalidated || recover) {
+					postCommit = { client, sessionId, restoreInvalidated, recover };
+				}
+			}
+		}
+	}
+
+	const shared = replaceEqualDeep(oldData, candidateData);
+	if (!isConversationInfiniteData(candidateData) || !isConversationInfiniteData(shared)) return shared;
 	const sharedPage = shared.pages[0];
-	if (!newPage || !sharedPage) return shared;
-	const origin = liveDeltaOrigin.get(newPage);
-	if (origin) liveDeltaOrigin.set(sharedPage, origin);
-	else liveDeltaOrigin.delete(sharedPage);
+	if (sharedPage) {
+		const origin = hasCommitOrigin ? commitOrigin : (candidateData.pages[0] ? liveDeltaOrigin.get(candidateData.pages[0]) : undefined);
+		if (origin) liveDeltaOrigin.set(sharedPage, origin);
+		else liveDeltaOrigin.delete(sharedPage);
+	}
+	if (postCommit) {
+		const { client, sessionId, restoreInvalidated, recover } = postCommit;
+		const key = conversationQueryKey(sessionId);
+		queueMicrotask(() => {
+			const query = client.getQueryCache().find({ queryKey: key, exact: true });
+			if (!query) return;
+			if (restoreInvalidated && query.state.data === shared) {
+				query.invalidate();
+			}
+			if (recover) {
+				recoverOlderPageLiveDeltas(client, sessionId);
+			}
+		});
+	}
 	return shared;
 }
 
@@ -1966,29 +2782,36 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 		queryKey: conversationQueryKey(sessionId, hostId),
 		initialPageParam: undefined as number | undefined,
 		queryFn: async ({ client, pageParam }) => {
+			const startEpoch = !hostId ? conversationNonDeltaEpoch(client, sessionId) : 0;
 			if (!hostId && pageParam === undefined) {
-				clearEvictedPendingInitialReadOverlay(client, sessionId);
+				clearEvictedPendingFetchOverlay(client, sessionId);
 			}
 			let fetched: ConversationSnapshot;
 			try {
 				fetched = await fetchConversationPage(sessionId, hostId, pageParam);
 				if (!hostId && pageParam === undefined) {
-					for (let attempt = 0; attempt < MAX_EVICTED_OVERLAY_REREADS && consumeEvictedPendingInitialReadOverlay(client, sessionId); attempt += 1) {
+					for (let attempt = 0; attempt < MAX_EVICTED_OVERLAY_REREADS && consumeEvictedPendingFetchOverlay(client, sessionId); attempt += 1) {
 						fetched = await fetchConversationPage(sessionId, hostId, pageParam);
 					}
-					if (consumeEvictedPendingInitialReadOverlay(client, sessionId)) {
+					if (consumeEvictedPendingFetchOverlay(client, sessionId)) {
 						scheduleEvictedInitialReadRefresh(client, sessionId);
 					}
 				}
 			} catch (err) {
 				if (!hostId && pageParam === undefined) {
-					clearEvictedPendingInitialReadOverlay(client, sessionId);
+					clearEvictedPendingFetchOverlay(client, sessionId);
 				}
 				throw err;
 			}
 			if (!hostId && pageParam === undefined) bumpConversationNonDeltaEpoch(client, sessionId);
 			const page = !hostId && pageParam === undefined ? applyLiveDeltaOverlayToPage(client, sessionId, fetched) : fetched;
+			if (!hostId && pageParam === undefined && consumeEvictedPendingFetchOverlay(client, sessionId)) {
+				scheduleEvictedInitialReadRefresh(client, sessionId);
+			}
 			if (page !== fetched) liveDeltaOrigin.set(page, fetched);
+			if (!hostId && pageParam !== undefined) {
+				pendingOlderPageCommit.set(page, { client, sessionId, startEpoch });
+			}
 			touchConversationLru(client, sessionId, hostId);
 			return page;
 		},
@@ -2027,8 +2850,10 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 		queryFn: async (): Promise<ConversationSnapshot | null> => null,
 		enabled: false,
 	}).data;
+	const keptCached = useMemo(() => !hostId && Boolean(sessionId) && keepsConversationCached(queryClient, sessionId ?? ""), [hostId, queryClient, sessionId]);
 	const query = useInfiniteQuery({
 		...conversationQueryOptions(sessionId ?? "", hostId),
+		...(keptCached ? { gcTime: Number.POSITIVE_INFINITY } : {}),
 		enabled: Boolean(sessionId),
 	});
 	// The query already shares unchanged rows across updates. Flatten after
@@ -2041,8 +2866,10 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 		const cached = queryClient.getQueryState(conversationQueryKey(sessionId, hostId));
 		if (cached?.data === undefined) return;
 		// A cached remote page (an earlier visit, a prefetch, or the disk copy) shows
-		// at once; the open reads what changed since.
+		// at once; the open reads what changed since, unless its followed stream's
+		// frames already kept it current.
 		if (hostId) {
+			if (remoteConversationKeptCurrent(queryClient, sessionId, hostId)) return;
 			forgetRemoteConversationRereads(queryClient, hostId, sessionId);
 			refreshRemoteConversationOnce(queryClient, sessionId, hostId);
 		}
@@ -2151,6 +2978,7 @@ async function refreshAfterProviderSwitch(queryClient: QueryClient, sessionId: s
 export function useProviderSwitchCommand(sessionId: string, hostId?: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
+		scope: { id: JSON.stringify(["provider-switch", hostId, sessionId]) },
 		mutationFn: async (request: Omit<components["schemas"]["ProviderSwitchRequest"], "idempotencyKey">) => {
 			const { data, error, response } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/provider-switch", {
 				params: { path: { sessionId } },
@@ -2162,7 +2990,10 @@ export function useProviderSwitchCommand(sessionId: string, hostId?: string) {
 			}
 			return data;
 		},
-		onSuccess: () => {
+		onSuccess: (_, request) => {
+			if (request.queueWhenBusy && !request.message) {
+				return queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) });
+			}
 			markAgentSwitched(sessionId);
 			return refreshAfterProviderSwitch(queryClient, sessionId, hostId);
 		},
@@ -2503,16 +3334,26 @@ export function useConversationCommands(
 					params: { path: { sessionId: sessionId as string } },
 				},
 			);
-			if (error)
-				throw resumeAgentError(error, response.status);
+			if (error) {
+				const refused = resumeAgentError(error, response.status);
+				const inFlight = apiErrorCode(refused) === "AGENT_RESUME_IN_PROGRESS" ? resumeInFlight(sessionUiKey(sessionId as string, hostId)) : undefined;
+				if (!inFlight) throw refused;
+				await inFlight.catch((joined: unknown) => {
+					throw apiErrorCode(joined) ? joined : refused;
+				});
+			}
 			return data;
 		},
 		onSuccess: () => {
 			invalidate();
 			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 		},
-		onError: () => {
+		onError: async (error) => {
 			invalidate();
+			if (sessionId && apiErrorCode(error) === "SESSION_TERMINATED") {
+				await markSessionArchived(queryClient, sessionId, hostId);
+				return;
+			}
 			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 		},
 	});
@@ -2565,6 +3406,35 @@ export function useConversationCommands(
 			} : current,
 		);
 	};
+	const switchAndContinue = useMutation({
+		mutationFn: async (request: components["schemas"]["ControllersSwitchAndContinueConversationRequest"] & { targetSessionId: string }) => {
+			const { targetSessionId, ...body } = request;
+			const { data, error, response } = await clientForSessionHost(hostId).POST(
+				"/api/v1/sessions/{sessionId}/conversation/switch-and-continue",
+				{
+					params: { path: { sessionId: targetSessionId } },
+					body,
+				},
+			);
+			if (error) throw switchOutcomeUnknown(response.status, error) ? error : new ProviderSwitchFailed(error);
+			return data;
+		},
+		onSuccess: (_data, { targetSessionId, targetHarness }) => {
+			if (targetHarness) {
+				void refreshAfterProviderSwitch(queryClient, targetSessionId, hostId);
+				return;
+			}
+			refreshOrchestratorDefaults(queryClient, hostId);
+			refreshSessionInBackground(targetSessionId);
+			invalidateConversationProviderCatalogs(queryClient, targetSessionId, hostId);
+		},
+		onError: (error, { targetSessionId, targetHarness }) => {
+			if (!(error instanceof ProviderSwitchFailed)) {
+				if (targetHarness) void refreshAfterProviderSwitch(queryClient, targetSessionId, hostId).catch(() => {});
+				else refreshSessionInBackground(targetSessionId);
+			}
+		},
+	});
 	const chooseSettings = useMutation({
 		// A tail refresh keeps a pick on screen while its write is pending (refreshLocalConversationTail).
 		mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY,
@@ -2647,7 +3517,7 @@ export function useConversationCommands(
 			return { sentOn: currentTurnIdRef.current };
 		},
 		onError: (_error, _input, sent) => setSteerRefusedOn({ sentOn: sent?.sentOn, arrivedOn: currentTurnIdRef.current }),
-		mutationFn: async (input: { text: string; attachments?: WireImageContent[]; clientMessageId?: string; recoverOnly?: boolean }) => {
+		mutationFn: async (input: { text: string; attachments?: WireImageContent[]; clientMessageId?: string; recoverOnly?: boolean; excerpts?: WireExcerptReference[] }) => {
 			const { data, error } = await clientForSessionHost(hostId).POST(
 				"/api/v1/sessions/{sessionId}/conversation/steer",
 				{
@@ -2957,17 +3827,22 @@ export function useConversationCommands(
 		}
 		recordDirectWorkerInteraction(sessionId, "chat", "worker", hostId);
 		const variables = { targetSessionId: sessionId, clientMessageId, input: normalizedInput };
-		if (!terminated && !whenReady) return send.mutateAsync(variables);
-		// An archived chat is restored by sending to it. The message shows at once,
-		// as any send's does, and goes out only after the restore succeeded, so it
-		// lands after it. A failed restore sent nothing: the composer gets the draft
-		// back with the reason, and the session stays archived.
+		const agentStopped = !terminated && !whenReady && !resumingAgent && conversationControllerState(queryClient, sessionId, hostId) === "stopped";
+		if (!terminated && !whenReady && !agentStopped) return send.mutateAsync(variables);
+		// An archived chat is restored by sending to it, and a stopped agent resumed. The
+		// message shows at once, as any send's does, and goes out only after the restore
+		// or resume succeeded, so it lands after it. A failed one sent nothing: the
+		// composer gets the draft back with the reason, and the session stays as it was.
 		const echo = {
 			...sendLocalEcho(clientMessageId, normalizedInput),
 			providerSwitch: switchEcho(normalizedInput.switchDisplay, normalizedInput.providerSwitch?.targetHarness, newestCachedSequence(queryClient, sessionId, hostId)),
 		};
 		addConversationLocalEcho(queryClient, stateKey(sessionId), whenReady ? { ...echo, delivery: "held" } : echo);
-		return (whenReady ?? resume.mutateAsync()).then(
+		const ready = whenReady ?? resume.mutateAsync().then(() => undefined, (error: unknown) => {
+			if (agentStopped && apiErrorCode(error) === "AGENT_NOT_EXITED") return;
+			throw error;
+		});
+		return ready.then(
 			() => send.mutateAsync(variables),
 			(error: unknown) => {
 				releaseConversationDispatch(queryClient, stateKey(sessionId), clientMessageId);
@@ -3109,10 +3984,10 @@ export function useConversationCommands(
 		}
 	});
 	const activateBranchCommand = useLatestCallback((branchId: string) => activateBranch.mutateAsync(branchId));
-	const steerCommand = useLatestCallback(async (text: string, attachments?: WireImageContent[], clientMessageId?: string, recoverOnly?: boolean): Promise<ChatSteerOutcome> => {
+	const steerCommand = useLatestCallback(async (text: string, attachments?: WireImageContent[], clientMessageId?: string, recoverOnly?: boolean, excerpts?: WireExcerptReference[]): Promise<ChatSteerOutcome> => {
 		try {
 			if (sessionId) recordDirectWorkerInteraction(sessionId, "chat", "worker", hostId);
-			await steer.mutateAsync({ text, attachments, clientMessageId, recoverOnly });
+			await steer.mutateAsync(excerpts?.length ? { text, attachments, clientMessageId, recoverOnly, excerpts } : { text, attachments, clientMessageId, recoverOnly });
 			return { status: "accepted" };
 		} catch (error) {
 			const outcome = steerNonAcceptance(error);
@@ -3130,11 +4005,14 @@ export function useConversationCommands(
 		if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
 		return reorderQueuedTurns.mutateAsync(turnIds);
 	});
+	const resetSwitchAndContinueError = useLatestCallback(() => switchAndContinue.reset());
 
 	return {
 		send: sendCommand,
 		pendingAcceptedTurnId:
 			trackedDispatch?.state === "accepted" ? trackedDispatch.turnId : undefined,
+		pendingAcceptedRequestId:
+			trackedDispatch?.state === "accepted" ? trackedDispatch.requestId : undefined,
 		acknowledgeAcceptedTurn,
 		localEchos: stateSessionId ? localEchosBySession[stateSessionId] ?? NO_LOCAL_ECHOS : NO_LOCAL_ECHOS,
 		acknowledgeLocalEcho,
@@ -3179,6 +4057,27 @@ export function useConversationCommands(
 		 *  the confirmation opens because the worktree keeps changing. */
 		previewRollback: previewRollbackCommand,
 		rollbackPending: rollback.isPending,
+		switchingTurnId: switchAndContinue.isPending && switchAndContinue.variables?.targetSessionId === sessionId
+			? switchAndContinue.variables.expectedTurnId
+			: undefined,
+		switchAndContinuePending: switchAndContinue.isPending && switchAndContinue.variables?.targetSessionId === sessionId,
+		switchAndContinueError:
+			switchAndContinue.variables?.targetSessionId === sessionId && switchAndContinue.error
+				? apiErrorMessage(switchAndContinue.error)
+				: undefined,
+		resetSwitchAndContinueError,
+		switchAndContinue: (
+			request: Omit<components["schemas"]["ControllersSwitchAndContinueConversationRequest"], "idempotencyKey"> & {
+				idempotencyKey?: string;
+			},
+		) => {
+			if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
+			return switchAndContinue.mutateAsync({
+				...request,
+				idempotencyKey: request.idempotencyKey ?? crypto.randomUUID(),
+				targetSessionId: sessionId,
+			});
+		},
 		rollbackError:
 			apiErrorCode(rollback.error) === "CHAT_ROLLBACK_FILES_CHANGED"
 				? "Files changed while this was open. Check the updated list, then roll back again."
@@ -3296,6 +4195,8 @@ const DEFINITIVE_STEER_NON_ACCEPTANCE_CODES = new Set([
 	"CHAT_CONTROLLER_NOT_READY",
 	"CHAT_AUTH_REQUIRED",
 	"CHAT_OPEN_ELSEWHERE",
+	"CHAT_EXCERPT_INVALID",
+	"CHAT_EXCERPT_STALE",
 ]);
 
 function steerNonAcceptance(error: unknown): ChatSteerOutcome | undefined {
@@ -3538,10 +4439,14 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 		: undefined;
 	const setOption = useLatestCallback(async (optionId: string, value: ChatConfigOptionValue) =>
 		(await mutation.mutateAsync({ optionId, value })).options);
+	const clearError = useLatestCallback(() => {
+		if (mutation.isError) mutation.reset();
+	});
 	return {
 		options: query.data ?? NO_CONFIG_OPTIONS,
 		loaded: query.data !== undefined,
 		setOption,
+		clearError,
 		pending: mutation.isPending,
 		error: mutation.error || readError ? apiErrorMessage(mutation.error ?? readError) : undefined,
 	};
@@ -3794,6 +4699,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		continueTurnId: wire.continueTurnId,
 		conversationId: wire.conversationId,
 		supportsFileReferences: wire.supportsFileReferences,
+		supportsSteerExcerpts: wire.supportsSteerExcerpts,
 		sessionId: wire.sessionId,
 		harness: wire.harness ?? "",
 		mode: wire.mode as SessionMode,
@@ -3864,6 +4770,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		capabilities: wire.capabilities?.length ? wire.capabilities : undefined,
 		activeBranchId: wire.activeBranchId || undefined,
 		branchedFromEarlierMessage: wire.branchedFromEarlierMessage ?? undefined,
+		openQuestions: wire.openQuestions?.length ? wire.openQuestions.map(toActivity) : undefined,
 		batchedDeliveries: wire.batchedDeliveries?.length
 			? wire.batchedDeliveries.map((delivery) => ({
 					turnId: delivery.turnId,
@@ -3887,13 +4794,18 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		turns: (wire.turns ?? []).map((turn) => ({
 			id: turn.id,
 			state: turn.state as TurnState,
+			switchTo: turn.switchTo,
+			resetContext: turn.resetContext,
 			providerTurnId: turn.providerTurnId,
+			model: turn.model || undefined,
+			reasoningEffort: turn.reasoningEffort || undefined,
 			retryOfTurnId: turn.retryOfTurnId,
 			// A message released from a held queue by a provider switch sorts after its "Switched" row.
 			anchorSequence: turn.anchorSequence ?? undefined,
 			hasRetryAttempt: turn.hasRetryAttempt,
 			hasHumanPrompt: turn.hasHumanPrompt,
 			hasEventPrompt: turn.hasEventPrompt,
+			userPrompted: turn.userPrompted,
 			errorMessage: turn.errorMessage,
 			failureCode: turn.failureCode,
 			usageLimit: turn.usageLimit ? {
@@ -3987,6 +4899,12 @@ function applyQueuedTurnOrderToPages(
 	};
 }
 
+/** Every delivery the pages list, the last page's copy winning. */
+function mergeBatchedDeliveries(pages: readonly ConversationSnapshot[]): ConversationSnapshot["batchedDeliveries"] {
+	const deliveries = new Map(pages.flatMap((page) => page.batchedDeliveries ?? []).map((delivery) => [delivery.turnId, delivery]));
+	return deliveries.size > 0 ? [...deliveries.values()] : undefined;
+}
+
 const olderAggregateCache = new WeakMap<ConversationSnapshot, { tailPages: ConversationSnapshot[]; merged: ConversationSnapshot }>();
 
 function mergePagesList(pages: ConversationSnapshot[]): ConversationSnapshot {
@@ -3994,12 +4912,10 @@ function mergePagesList(pages: ConversationSnapshot[]): ConversationSnapshot {
 	if (pages.length === 1) return live;
 	const items = new Map<string, ConversationItem>();
 	const turns = new Map<string, ConversationSnapshot["turns"][number]>();
-	const deliveries = new Map<string, NonNullable<ConversationSnapshot["batchedDeliveries"]>[number]>();
 	for (let i = pages.length - 1; i >= 0; i--) {
 		const page = pages[i]!;
 		for (const item of page.items) items.set(`${item.kind}:${item.id}`, item);
 		for (const turn of page.turns) turns.set(turn.id, turn);
-		for (const delivery of page.batchedDeliveries ?? []) deliveries.set(delivery.turnId, delivery);
 	}
 	const oldest = pages[pages.length - 1] ?? live;
 	return {
@@ -4008,7 +4924,8 @@ function mergePagesList(pages: ConversationSnapshot[]): ConversationSnapshot {
 		hasMoreBefore: oldest.hasMoreBefore,
 		items: [...items.values()].sort((a, b) => a.sequence - b.sequence),
 		turns: [...turns.values()].sort((a, b) => a.requestedAt.localeCompare(b.requestedAt)),
-		batchedDeliveries: deliveries.size > 0 ? [...deliveries.values()] : undefined,
+		// Oldest first, so the live page's copy wins.
+		batchedDeliveries: mergeBatchedDeliveries([...pages].reverse()),
 	};
 }
 
@@ -4107,6 +5024,14 @@ export function mergeConversationPages(pages: ConversationSnapshot[]): Conversat
 	return mergePagesList([live, older]);
 }
 
+const TERMINAL_DELIVERY = /^\s*<ao-(session|report)-delivery id="[^"]*">\n([\s\S]*)\n<\/ao-\1-delivery>\s*$/;
+
+/** A terminal's agent records what Orchestrator sent it inside a delivery tag; Chat shows it as its own deliveries. One sent from Chat has a client id and stays as written. */
+function terminalDelivery(wire: WireMessage): Pick<ConversationMessage, "origin" | "text"> | undefined {
+	const text = wire.role === "user" && wire.origin === "human" && !wire.clientMessageId ? TERMINAL_DELIVERY.exec(wire.text)?.[2] : undefined;
+	return text === undefined ? undefined : { origin: "automation", text };
+}
+
 function toMessage(wire: WireMessage): ConversationMessage {
 	return {
 		kind: "message",
@@ -4136,8 +5061,10 @@ function toMessage(wire: WireMessage): ConversationMessage {
 		senderSessionId: wire.senderSessionId,
 		senderProjectId: wire.senderProjectId,
 		senderDisplayName: wire.senderDisplayName,
+		senderHost: wire.senderHost,
 		clientMessageId: wire.clientMessageId,
 		createdAt: wire.createdAt,
+		...terminalDelivery(wire),
 	};
 }
 

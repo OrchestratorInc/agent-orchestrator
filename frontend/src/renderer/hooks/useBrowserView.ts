@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useUiStore } from "../stores/ui-store";
 import type {
 	BrowserAgentActivityState,
 	BrowserDevToolsPlacement,
@@ -99,11 +100,15 @@ type UseBrowserViewOptions = {
 
 export type BrowserViewModel = {
 	viewId: string;
+	/** The page is coming back into the panel and has not drawn yet. */
+	awaitingPage?: boolean;
 	navState: BrowserNavState;
 	slotRef: (node: HTMLDivElement | null) => void;
 	navigate: (url: string) => Promise<void>;
 	/** An address the person typed: a Cloud session's localhost goes to its sandbox's browser. */
 	navigateFromAddress?: (url: string) => Promise<void>;
+	/** A live Cloud session: a new tab opens in its sandbox's browser. */
+	cloudSession?: boolean;
 	goBack: () => Promise<void>;
 	goForward: () => Promise<void>;
 	reload: () => Promise<void>;
@@ -118,7 +123,8 @@ export type BrowserViewModel = {
 	selectTab: (tabId: string) => Promise<void>;
 	closeTab: (tabId: string) => Promise<void>;
 	muteTab: (tabId: string, muted: boolean) => Promise<void>;
-	openTab: (url?: string) => Promise<void>;
+	/** False when no tab opened. */
+	openTab: (url?: string) => Promise<boolean>;
 	openLink: (url: string) => Promise<void>;
 	reorderTabs: (orderedIds: string[]) => void;
 	closedTabs: ClosedBrowserTab[];
@@ -401,7 +407,7 @@ export function useBrowserView({
 	const activeRef = useRef(active);
 	const poppedOutRef = useRef(poppedOut);
 	const frameRef = useRef<number | null>(null);
-	const appliedLayoutRevisionRef = useRef(0);
+	const [drawnViewId, setDrawnViewId] = useState("");
 	const settleTimerRef = useRef<number | null>(null);
 	// What the last setBounds told main, so a scroll that moved nothing sends nothing.
 	const lastSentBoundsRef = useRef<{ viewId: string; rect: BrowserRect; visible: boolean } | null>(null);
@@ -558,10 +564,8 @@ export function useBrowserView({
 			const gap = node.closest(".session-split")?.querySelector("[data-slot='inspector-gap']");
 			if (gap) observer.observe(gap);
 			observerRef.current = observer;
-			// Ref handoffs run old-node -> null -> new-node in one React commit. Send
-			// the replacement geometry immediately so the native view is restored in
-			// the same event-loop turn instead of remaining parked for a painted frame.
-			measureAndSend();
+			// Returning to the panel, the toolbar is still inline at commit; the first frame has the final rect.
+			if (!poppedOutRef.current) measureAndSend();
 			scheduleMeasure();
 		},
 		[measureAndSend, scheduleMeasure, sendHiddenBounds],
@@ -569,8 +573,7 @@ export function useBrowserView({
 
 	useEffect(() => {
 		return window.ao?.browser.onBoundsApplied((result) => {
-			if (result.viewId !== viewIdRef.current || result.revision <= appliedLayoutRevisionRef.current) return;
-			appliedLayoutRevisionRef.current = result.revision;
+			setDrawnViewId((current) => (result.visible ? result.viewId : current === result.viewId ? "" : current));
 		});
 	}, []);
 
@@ -949,6 +952,7 @@ export function useBrowserView({
 				refreshCachedNativeView(state.viewId, { tabsState: state });
 				return;
 			}
+			tabsStateRef.current = state;
 			setTabsState(state);
 			const change = state.change;
 			if (change?.kind === "popup") {
@@ -979,7 +983,9 @@ export function useBrowserView({
 
 	const tabs = useMemo(() => {
 		const byId = new Map(tabsState.tabs.map((tab) => [tab.id, tab]));
-		return tabOrder.map((id) => byId.get(id)).filter((tab): tab is BrowserTabState => Boolean(tab));
+		const ordered = tabOrder.map((id) => byId.get(id)).filter((tab): tab is BrowserTabState => Boolean(tab));
+		// tabOrder learns of a new tab one render late; without it here, that render falls back to the first tab.
+		return [...ordered, ...tabsState.tabs.filter((tab) => !tabOrder.includes(tab.id))];
 	}, [tabOrder, tabsState.tabs]);
 
 	const reorderTabs = useCallback((orderedIds: string[]) => setTabOrder(orderedIds), []);
@@ -1031,18 +1037,8 @@ export function useBrowserView({
 	}, [active, navState.url, poppedOut, scheduleSettleMeasure, sendHiddenBounds]);
 
 	useEffect(() => {
-		if (poppedOutRef.current === poppedOut) return;
 		poppedOutRef.current = poppedOut;
-		if (!hasNativeBrowser || !activeRef.current) {
-			scheduleSettleMeasure();
-			return;
-		}
-		measureAndSend();
-		window.setTimeout(() => {
-			measureAndSend();
-		}, 0);
-		scheduleSettleMeasure();
-	}, [hasNativeBrowser, measureAndSend, poppedOut, scheduleSettleMeasure]);
+	}, [poppedOut]);
 
 	useEffect(() => {
 		if (!hasNativeBrowser) return;
@@ -1162,9 +1158,16 @@ export function useBrowserView({
 	const withView = useCallback(async (fn: (id: string) => Promise<BrowserNavState | void>) => {
 		const id = viewIdRef.current;
 		if (!id) return;
+		const tabId = tabsStateRef.current.activeTabId;
 		try {
 			const next = await fn(id);
-			if (next) setNavState(next);
+			if (
+				next &&
+				viewIdRef.current === next.viewId &&
+				(!tabId || !tabsStateRef.current.activeTabId || tabsStateRef.current.activeTabId === tabId)
+			) {
+				setNavState(next);
+			}
 		} catch {
 			// navigation errors are handled by the did-fail-load event channel
 		}
@@ -1214,13 +1217,19 @@ export function useBrowserView({
 			if (!viewId || !hasNativeBrowser) return;
 			try {
 				const state = await window.ao!.browser.selectTab({ viewId, tabId });
-				if (viewIdRef.current === state.viewId) setTabsState(state);
+				if (viewIdRef.current === state.viewId) {
+					tabsStateRef.current = state;
+					setTabsState(state);
+				}
 			} catch {
 				// The native view may already have switched before automation
 				// synchronization fails. Read the actual selection back instead of
 				// showing a misleading switch-failure notice in the toolbar.
 				const state = await window.ao!.browser.getTabs(viewId).catch(() => undefined);
-				if (state && viewIdRef.current === state.viewId) setTabsState(state);
+				if (state && viewIdRef.current === state.viewId) {
+					tabsStateRef.current = state;
+					setTabsState(state);
+				}
 			}
 		},
 		[hasNativeBrowser],
@@ -1238,6 +1247,7 @@ export function useBrowserView({
 			try {
 				const state = await window.ao!.browser.closeTab({ viewId, tabId });
 				if (viewIdRef.current !== state.viewId) return;
+				tabsStateRef.current = state;
 				setTabsState(state);
 				// Only remember it once the main process confirms it's actually gone —
 				// closeTab can silently no-op (the tab stays in state.tabs), and
@@ -1287,25 +1297,58 @@ export function useBrowserView({
 		[hasNativeBrowser],
 	);
 
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const cloudSession = Boolean(cloudAgentBrowser || isCloudSession) && !sessionEnded;
+	const cloudSessionRef = useRef(cloudSession);
+	cloudSessionRef.current = cloudSession;
+	useEffect(() => {
+		if (hasNativeBrowser && viewId) window.ao!.browser.setNewTabsInCloud?.(viewId, cloudSession);
+	}, [cloudSession, hasNativeBrowser, viewId]);
 	const openTab = useCallback(
-		async (url?: string, preview?: boolean) => {
-			if (!hasNativeBrowser || transientClosedRef.current) return;
+		async (url?: string, preview?: boolean, address?: string) => {
+			if (!hasNativeBrowser || transientClosedRef.current) return false;
 			let viewId = viewIdRef.current;
 			if (!viewId) {
 				const ensured = await window.ao!.browser.ensure(sessionId, false);
 				if (transientClosedRef.current) {
 					window.ao?.browser.destroy(ensured.viewId);
-					return;
+					return false;
 				}
 				viewId = ensured.viewId;
 				viewIdRef.current = viewId;
 				setViewId(viewId);
 				setNavState(ensured);
 			}
+			if (cloudSession && !url) {
+				const agentUrl = cloudAgentBrowser
+					? await aoBridge.cloudCp
+						.agentBrowserUrl(cloudAgentBrowser.baseUrl, cloudAgentBrowser.orgId, cloudAgentBrowser.sessionId, true)
+						.catch(() => "")
+					: "";
+				if (viewIdRef.current !== viewId || !cloudSessionRef.current) return false;
+				const opened = agentUrl && agentUrl !== "forbidden"
+					? await window.ao!.browser.openTab({ viewId, url: agentUrl, show: true, ...(address ? { address } : {}) }).catch(() => undefined)
+					: undefined;
+				if (viewIdRef.current !== viewId) return false;
+				if (opened) {
+					tabsStateRef.current = opened;
+					setTabsState(opened);
+				}
+				else showGlobalToast(
+					appI18n.t(agentUrl === "forbidden" ? "browser.cloudBrowserForbidden" : "browser.cloudBrowserUnavailable"),
+					undefined,
+					{ tone: "error", placement: "top-center" },
+				);
+				return Boolean(opened);
+			}
 			const state = await window.ao!.browser.openTab({ viewId, url, ...(preview ? { preview } : {}) });
-			if (viewIdRef.current === state.viewId) setTabsState(state);
+			if (viewIdRef.current === state.viewId) {
+				tabsStateRef.current = state;
+				setTabsState(state);
+			}
+			return true;
 		},
-		[hasNativeBrowser, sessionId],
+		[cloudAgentBrowser?.baseUrl, cloudAgentBrowser?.orgId, cloudAgentBrowser?.sessionId, cloudSession, hasNativeBrowser, sessionId, showGlobalToast],
 	);
 	const openLink = useCallback(
 		async (url: string) => {
@@ -1329,22 +1372,35 @@ export function useBrowserView({
 			try {
 				const next = await window.ao!.browser.getTabs(id);
 				tabs = next.tabs;
-				if (viewIdRef.current === id) setTabsState(next);
+				if (viewIdRef.current === id) {
+					tabsStateRef.current = next;
+					setTabsState(next);
+				}
 			} catch {
 				// Keep the last known tabs as a fallback if the native host is briefly
 				// unavailable; opening the link remains better than dropping the click.
 			}
 			if (transientClosedRef.current) return;
 			// A link is the person's: it never selects or loads into an agent tab.
-			const existingTab = tabs.find((tab) => !tab.remote && !isBlankTabUrl(tab.url) && sameBrowserURL(tab.url, url));
+			const existingTab = tabs.find(
+				(tab) =>
+					!tab.remote &&
+					((!isBlankTabUrl(tab.url) && sameBrowserURL(tab.url, url)) ||
+						(isBlankTabUrl(tab.url) && Boolean(tab.pendingUrl) && sameBrowserURL(tab.pendingUrl!, url))),
+			);
 			if (existingTab) {
 				await selectTab(existingTab.id);
 				return;
 			}
 			const activeTab = tabs.find((tab) => tab.active);
-			if (activeTab && !activeTab.remote && isBlankTabUrl(activeTab.url)) {
+			if (activeTab && !activeTab.remote && isBlankTabUrl(activeTab.url) && !activeTab.pendingUrl && !activeTab.isLoading) {
 				const state = await window.ao!.browser.navigate({ viewId: id, url });
-				if (viewIdRef.current === state.viewId) setNavState(state);
+				if (
+					viewIdRef.current === state.viewId &&
+					(!tabsStateRef.current.activeTabId || tabsStateRef.current.activeTabId === activeTab.id)
+				) {
+					setNavState(state);
+				}
 				return;
 			}
 			await openTab(url);
@@ -1437,9 +1493,8 @@ export function useBrowserView({
 	);
 
 	// A Cloud session's localhost is its sandbox's, not this computer's. An
-	// address typed for it loads in the agent's browser tab, which drives the
-	// sandbox's Chromium; with that browser not up yet it opens here, and says so.
-	const cloudSession = Boolean(cloudAgentBrowser) && !sessionEnded;
+	// address typed for it, or with no page in front, loads in the sandbox's
+	// Chromium, never here.
 	const navigateFromAddress = useCallback(
 		async (url: string) => {
 			if (!hasNativeBrowser) return navigate(url);
@@ -1452,11 +1507,17 @@ export function useBrowserView({
 				if (expectedActiveTabId && tabsStateRef.current.activeTabId !== expectedActiveTabId) return;
 				const activeTab = tabs?.find((tab) => tab.active);
 				if (expectedActiveTabId && activeTab && activeTab.id !== expectedActiveTabId) return;
-				if (activeTab?.remote) return openTab(url);
+				if (activeTab?.remote) {
+					await openTab(url);
+					return;
+				}
 				return navigate(url);
 			}
-			if (!cloudSession || !hostLoopbackUrl(url)) return navigate(url);
-			if (!id) return navigate(url);
+			if (!cloudSession) return navigate(url);
+			if (!id) {
+				await openTab(undefined, undefined, url);
+				return;
+			}
 			const expectedActiveTabId = tabsStateRef.current.activeTabId;
 			const tabs = (await window.ao!.browser.getTabs(id).catch(() => null))?.tabs;
 			if (viewIdRef.current !== id) return;
@@ -1464,16 +1525,17 @@ export function useBrowserView({
 			const activeTab = tabs?.find((tab) => tab.active);
 			if (expectedActiveTabId && activeTab && activeTab.id !== expectedActiveTabId) return;
 			if (activeTab?.remote) return navigate(url);
-			const agentTab = tabs?.find((tab) => tab.remote);
+			const loopback = Boolean(hostLoopbackUrl(url));
+			if (activeTab && !isBlankTabUrl(activeTab.url) && !loopback) return navigate(url);
+			const agentTab = loopback ? tabs?.find((tab) => tab.remote) : undefined;
 			if (agentTab) {
 				await selectTab(agentTab.id);
 				if (viewIdRef.current !== id) return;
 				return navigate(url);
 			}
-			showTabNotice(appI18n.t("browser.localhostOnThisComputer"));
-			return navigate(url);
+			await openTab(undefined, undefined, url);
 		},
-		[cloudSession, hasNativeBrowser, navigate, openTab, selectTab, sessionEnded, showTabNotice],
+		[cloudSession, hasNativeBrowser, navigate, openTab, selectTab, sessionEnded],
 	);
 
 	// A preview never lands in an agent tab: it goes to the person's preview
@@ -1484,7 +1546,10 @@ export function useBrowserView({
 			const tabs = hasNativeBrowser && id ? (await window.ao!.browser.getTabs(id).catch(() => null))?.tabs : undefined;
 			if (!tabs?.find((tab) => tab.active)?.remote) return navigate(url, true);
 			const own = tabs.find((tab) => !tab.remote && (sameBrowserOrigin(tab.url, url) || tab.preview));
-			if (!own) return openTab(url, true);
+			if (!own) {
+				await openTab(url, true);
+				return;
+			}
 			await selectTab(own.id);
 			return navigate(url, true);
 		},
@@ -1680,10 +1745,12 @@ export function useBrowserView({
 	return useMemo<BrowserViewModel>(
 		() => ({
 			viewId: modelViewId,
+			awaitingPage: hasNativeBrowser && drawnViewId !== modelViewId,
 			navState: modelNavState,
 			slotRef,
 			navigate,
 			navigateFromAddress,
+			cloudSession,
 			goBack,
 			goForward,
 			reload,
@@ -1717,7 +1784,7 @@ export function useBrowserView({
 			annotationAction,
 		}),
 		[
-			modelViewId, modelNavState, slotRef, navigate, navigateFromAddress, goBack, goForward, reload, stop, modelFindState,
+			modelViewId, hasNativeBrowser, drawnViewId, modelNavState, slotRef, navigate, navigateFromAddress, cloudSession, goBack, goForward, reload, stop, modelFindState,
 			modelFindOpenRequest, findInPage, stopFindInPage, modelTabs, modelActiveTabId, modelTabNotice, selectTab,
 			closeTab, muteTab, openTab, openLink, reorderTabs, modelClosedTabs, reopenClosedTab, modelDevtoolsState,
 			modelProfileState, openDevTools, closeDevTools, setDevToolsPlacement, modelAgentBrowserActive,

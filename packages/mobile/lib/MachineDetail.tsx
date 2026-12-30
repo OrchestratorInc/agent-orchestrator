@@ -21,7 +21,7 @@ export { DEFAULT_MACHINE_NOTE, FORGET_MACHINE_NOTE, RECONNECT_NOTE, type Machine
 // iOS: a machine's page as a SwiftUI Form: its status and routes, the actions
 // that change how the phone reaches it, and Forget at the foot. Edit is the
 // bar's trailing item.
-export function MachineDetail({ host, activeConfig, isDefault, status, switching, forgetting, testing, canTest, onTest, onMakeDefault, onReconnect, onForget, onEdit }: MachineDetailProps) {
+export function MachineDetail({ host, activeConfig, isDefault, status, switching, forgetting, testing, canTest, onTest, onMakeDefault, onReconnect, onForget, onEdit, onOrchestratorNotifications }: MachineDetailProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
 	const [showOtherRoutes, setShowOtherRoutes] = useState(false);
@@ -76,6 +76,17 @@ export function MachineDetail({ host, activeConfig, isDefault, status, switching
 							</DisclosureGroup>
 						) : null}
 					</Section>
+					{onOrchestratorNotifications ? (
+						<Section modifiers={sectionModifiers(t)}>
+							<Button
+								label="Orchestrator notifications"
+								systemImage={symbols.notifications.ios}
+								onPress={onOrchestratorNotifications}
+								testID={`environment-orchestrator-notifications-${host.id}`}
+								modifiers={[disabled(forgetting)]}
+							/>
+						</Section>
+					) : null}
 					<Section footer={<FormFooter>{RECONNECT_NOTE}</FormFooter>} modifiers={sectionModifiers(t)}>
 						<Button
 							label={testing ? "Testing…" : "Test connection"}

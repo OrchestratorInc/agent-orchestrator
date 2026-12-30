@@ -720,7 +720,7 @@ func TestManagedReinstallRepairsTheManagedCopy(t *testing.T) {
 
 func TestManagedBunInstallOverridesTheUsersGlobalDirectories(t *testing.T) {
 	dir := filepath.Join("root", "versions", "v1")
-	_, env := managedInstallCommand("bun", "@oh-my-pi/pi-coding-agent", "1.2.0", dir)
+	_, env := managedInstallCommand(TargetOMP, "bun", "@oh-my-pi/pi-coding-agent", "1.2.0", dir)
 	for _, want := range []string{
 		"BUN_INSTALL=" + dir,
 		"BUN_INSTALL_GLOBAL_DIR=" + filepath.Join(dir, "install", "global"),
@@ -729,6 +729,22 @@ func TestManagedBunInstallOverridesTheUsersGlobalDirectories(t *testing.T) {
 		if !slices.Contains(env, want) {
 			t.Fatalf("env = %v, missing %s", env, want)
 		}
+	}
+}
+
+func TestManagedTauUVInstallIncludesPythonConstraint(t *testing.T) {
+	dir := filepath.Join("root", "versions", "v1")
+	argv, _ := managedInstallCommand(TargetTau, "uv", "tau-ai", "", dir)
+	if want := []string{"uv", "tool", "install", "--force", "--python", ">=3.12", "tau-ai"}; !slices.Equal(argv, want) {
+		t.Fatalf("managed tau update argv = %v, want %v", argv, want)
+	}
+	pinned, _ := managedInstallCommand(TargetTau, "uv", "tau-ai", "0.4.15", dir)
+	if want := []string{"uv", "tool", "install", "--force", "--python", ">=3.12", "tau-ai==0.4.15"}; !slices.Equal(pinned, want) {
+		t.Fatalf("managed tau reinstall argv = %v, want %v", pinned, want)
+	}
+	other, _ := managedInstallCommand(TargetVibe, "uv", "mistral-vibe", "", dir)
+	if want := []string{"uv", "tool", "install", "--force", "mistral-vibe"}; !slices.Equal(other, want) {
+		t.Fatalf("managed vibe argv = %v, want %v", other, want)
 	}
 }
 
@@ -1092,5 +1108,59 @@ func TestManagedCopilotInstallsTheLauncherNotThePlatformBinary(t *testing.T) {
 	out, err := exec.Command(filepath.Join(s.ManagedBinDir(), "copilot"), "--version").Output()
 	if err != nil || strings.TrimSpace(string(out)) != "1.0.101" {
 		t.Fatalf("copilot launcher=%q,%v; want 1.0.101", out, err)
+	}
+}
+
+type reviewerReleaseProbe struct {
+	result      ports.FencedProbeResult
+	legacyAlive bool
+	legacyErr   error
+}
+
+func (r *reviewerReleaseProbe) ProbeFencedRuntime(context.Context, ports.FencedRuntimeRef) ports.FencedProbeResult {
+	return r.result
+}
+func (r *reviewerReleaseProbe) IsUnsupervisedReviewerAlive(context.Context, ports.RuntimeHandle) (bool, error) {
+	return r.legacyAlive, r.legacyErr
+}
+func (r *reviewerReleaseProbe) IsChildAlive(context.Context, ports.RuntimeHandle) (bool, error) {
+	return false, nil
+}
+
+func TestManagedCleanupRetainsEveryReleaseUntilReviewerIsProvenExited(t *testing.T) {
+	f := newManagedCodexFixture(t, nil)
+	f.update(t, "1.1.0")
+	f.update(t, "1.2.0")
+	h := domain.ReviewerHandle{SessionID: "worker", Harness: domain.ReviewerHarness(TargetCodex), HandleID: "review-worker", LaunchID: "saved"}
+	f.s.reviewers = reviewerListerStub{handles: []domain.ReviewerHandle{h}}
+	probe := &reviewerReleaseProbe{}
+	f.s.reviewerRuntime = probe
+	old := filepath.Join(f.root, "codex", "versions", "v1")
+	cases := []struct {
+		name        string
+		result      ports.FencedProbeResult
+		legacyAlive bool
+		legacyErr   error
+	}{
+		{"live", ports.FencedProbeResult{Liveness: ports.FencedAlive, Reason: ports.FencedReasonExactMatch}, false, nil},
+		{"generation mismatch", ports.FencedProbeResult{Liveness: ports.FencedUnknown, Reason: ports.FencedReasonGenerationMismatch}, false, nil},
+		{"manual relaunch", ports.FencedProbeResult{Liveness: ports.FencedUnknown, Reason: ports.FencedReasonIdentityMissing}, true, nil},
+		{"separate live process after fenced exit", ports.FencedProbeResult{Liveness: ports.FencedDead, Reason: ports.FencedReasonExactAbsent}, true, nil},
+		{"inconclusive remaining process", ports.FencedProbeResult{Liveness: ports.FencedDead, Reason: ports.FencedReasonExactAbsent}, false, ports.ErrRuntimeProbeInconclusive},
+	}
+	for _, tc := range cases {
+		probe.result, probe.legacyAlive, probe.legacyErr = tc.result, tc.legacyAlive, tc.legacyErr
+		f.s.RemoveUnusedManagedReleases(t.Context())
+		if _, err := os.Stat(old); err != nil {
+			t.Fatalf("%s: removed previous release: %v", tc.name, err)
+		}
+	}
+	probe.legacyErr = nil
+	f.s.RemoveUnusedManagedReleases(t.Context())
+	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("confirmed exit: previous release error=%v; want not exist", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.root, "codex", "versions", "v2")); err != nil {
+		t.Fatalf("current release not retained: %v", err)
 	}
 }

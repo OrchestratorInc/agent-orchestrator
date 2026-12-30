@@ -99,8 +99,8 @@ func TestTerminalImportAdmissionPreservesIdleSessionGuards(t *testing.T) {
 	}{
 		{name: "ordinary idle terminal without runtime"},
 		{name: "adopted import without runtime", imported: true, adopted: true},
-		{name: "pending import with runtime", imported: true, handle: "tmux-mer-1", launch: "launch-old"},
-		{name: "pending import with handle only", imported: true, handle: "tmux-mer-1"},
+		{name: "pending import with runtime", imported: true, handle: "pane-mer-1", launch: "launch-old"},
+		{name: "pending import with handle only", imported: true, handle: "pane-mer-1"},
 		{name: "pending import with launch only", imported: true, launch: "launch-old"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -17,6 +17,11 @@ describe("published artifact links", () => {
 		expect(sharedArtifactLinkId("https://orchestrator.inc/artifact/x?vt=1")).toBeNull();
 		expect(sharedArtifactLinkId("https://orchestrator.inc/other/abc")).toBeNull();
 		expect(sharedArtifactLinkId("http://orchestrator.inc/artifact/abc")).toBeNull();
+		// A local control plane's viewer is http on this computer; opening its pages is still refused.
+		expect(sharedArtifactLinkId("http://localhost:8081/artifact/abc")).toBe("abc");
+		expect(sharedArtifactLinkId("http://127.0.0.1:8081/artifact/abc")).toBe("abc");
+		expect(sharedArtifactLinkId("http://localhost.evil.example/artifact/abc")).toBeNull();
+		expect(sharedArtifactURL("http://localhost:8081/artifact/abc", ["http://localhost:8081"])).toBeNull();
 	});
 	it("refuses credentials, tokens, fragments, non-HTTPS and non-artifact destinations", () => {
 		for (const value of ["not a URL", viewer.replace("https:", "http:"), viewer.replace("https:", "file:"),

@@ -25,9 +25,11 @@ function isAbort(error: unknown) {
  * never create or read projects. `elements` holds the clone dialog and the
  * folder error, to render wherever the actions are offered.
  */
-export function useBotRepoAdding({ onAdd, existingPaths = [] }: {
+export function useBotRepoAdding({ onAdd, onAddFolders, existingPaths = [] }: {
 	/** Adds the repo at this absolute path; a rejection is shown to the user. */
 	onAdd: (path: string, signal?: AbortSignal) => Promise<unknown> | unknown;
+	/** Adds the folders picked together; a rejection is shown to the user. */
+	onAddFolders: (paths: string[]) => Promise<unknown> | unknown;
 	existingPaths?: readonly string[];
 }) {
 	const { t } = useTranslation();
@@ -53,13 +55,9 @@ export function useBotRepoAdding({ onAdd, existingPaths = [] }: {
 	const [error, setError] = useState<string | null>(null);
 	const [folderError, setFolderError] = useState<string | null>(null);
 
-	const add = async (path: string, signal?: AbortSignal) => {
-		await (signal ? onAdd(path, signal) : onAdd(path));
-	};
-
-	const addFolder = async (path: string) => {
+	const addFolders = async (paths: string[]) => {
 		try {
-			await add(path);
+			await onAddFolders(paths);
 		} catch (err) {
 			setFolderError(apiErrorMessage(err, t("bots.repos.addFailed")));
 		}
@@ -71,9 +69,8 @@ export function useBotRepoAdding({ onAdd, existingPaths = [] }: {
 			setRemotePicking("repo");
 			return;
 		}
-		const path = await aoBridge.app.chooseDirectory({ title: t("orchestratorView.chooseRepoFolder") });
-		if (!path) return;
-		await addFolder(path);
+		const paths = await aoBridge.app.chooseDirectories(t("orchestratorView.chooseRepoFolder"));
+		if (paths.length) await addFolders(paths);
 	};
 
 	const closeClone = () => {
@@ -94,7 +91,7 @@ export function useBotRepoAdding({ onAdd, existingPaths = [] }: {
 			// Keep the checkout and drop AO's claim to clean it up: it now belongs to the bot.
 			await clone.cleanup();
 			if (controller.signal.aborted) return;
-			await add(prepared.path, controller.signal);
+			await onAdd(prepared.path, controller.signal);
 			if (controller.signal.aborted) return;
 			if (host) {
 				// The dialog remembers this computer's folder itself.
@@ -121,7 +118,7 @@ export function useBotRepoAdding({ onAdd, existingPaths = [] }: {
 		const controller = new AbortController();
 		cloning.current = controller;
 		try {
-			await add(path, controller.signal);
+			await onAdd(path, controller.signal);
 			if (!controller.signal.aborted) closeClone();
 		} catch (err) {
 			if (!controller.signal.aborted) setError(apiErrorMessage(err, t("bots.repos.addFailed")));
@@ -131,7 +128,7 @@ export function useBotRepoAdding({ onAdd, existingPaths = [] }: {
 	const elements = (
 		<>
 			{folderError ? (
-				<p role="alert" className="text-sm text-error">{folderError}</p>
+				<p role="alert" className="whitespace-pre-line text-sm text-error">{folderError}</p>
 			) : null}
 			{host && remotePicking ? (
 				<RemoteDirectoryPicker
@@ -143,8 +140,12 @@ export function useBotRepoAdding({ onAdd, existingPaths = [] }: {
 					onChoose={(path) => {
 						setRemotePicking(undefined);
 						if (remotePicking === "clone") setDetails((current) => ({ ...current, destinationParent: path }));
-						else void addFolder(path);
+						else void addFolders([path]);
 					}}
+					onChooseMany={remotePicking === "repo" ? (paths) => {
+						setRemotePicking(undefined);
+						void addFolders(paths);
+					} : undefined}
 				/>
 			) : null}
 			<CloneRepositoryDialog
@@ -177,22 +178,27 @@ export function useBotRepoAdding({ onAdd, existingPaths = [] }: {
 	return { openFolder: () => void openFolder(), openClone: () => setCloneOpen(true), elements };
 }
 
-/** The "Add repo" menu: open a local folder, or clone a repo. */
+/** The "Add repo" menu: add local folders, or clone a repo. */
 export function BotRepoAdder({
 	onAdd,
+	onAddFolders,
 	disabled,
 	existingPaths = [],
 	trigger,
+	menuClassName,
 }: {
 	/** Adds the repo at this absolute path; a rejection is shown to the user. */
 	onAdd: (path: string, signal?: AbortSignal) => Promise<unknown> | unknown;
+	/** Adds the folders picked together; a rejection is shown to the user. */
+	onAddFolders: (paths: string[]) => Promise<unknown> | unknown;
 	disabled?: boolean;
 	existingPaths?: readonly string[];
 	/** Replaces the default "Add repo" button. */
 	trigger?: ReactNode;
+	menuClassName?: string;
 }) {
 	const { t } = useTranslation();
-	const adding = useBotRepoAdding({ onAdd, existingPaths });
+	const adding = useBotRepoAdding({ onAdd, onAddFolders, existingPaths });
 	const host = useOptionalBotOps()?.host;
 	return (
 		<>
@@ -205,10 +211,10 @@ export function BotRepoAdder({
 						</Button>
 					)}
 				</DropdownMenuTrigger>
-				<DropdownMenuContent align="start">
+				<DropdownMenuContent align="start" className={menuClassName}>
 					<DropdownMenuItem onSelect={adding.openFolder}>
 						<FolderOpen aria-hidden="true" />
-						{host ? t("bots.repos.openHostFolder", { host: host.label }) : t("bots.repos.openFolder")}
+						<span className="min-w-0 wrap-anywhere">{host ? t("bots.repos.openHostFolder", { host: host.label }) : t("bots.repos.openFolder")}</span>
 					</DropdownMenuItem>
 					<DropdownMenuItem onSelect={adding.openClone}>
 						<GitBranch aria-hidden="true" />

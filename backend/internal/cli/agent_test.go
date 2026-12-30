@@ -77,6 +77,35 @@ func TestAgentListRefreshAndStatuses(t *testing.T) {
 	}
 }
 
+func TestAgentListShowsBuiltInAgent(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/agents/readiness/ensure":
+			_, _ = io.WriteString(w, `{"agents":[{"id":"unreal-agent","label":"Unreal Agent","builtIn":true,`+
+				`"installation":{"state":"installed","reasonCode":"checking"},"authentication":{"state":"unauthorized"}}]}`)
+		case "/api/v1/agents/refresh":
+			info := `[{"id":"unreal-agent","label":"Unreal Agent","authStatus":"unauthorized","builtIn":true}]`
+			_, _ = io.WriteString(w, `{"supported":`+info+`,"installed":`+info+`,"authorized":[]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	for _, args := range [][]string{{"agent", "ls"}, {"agent", "ls", "--refresh"}} {
+		out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
+		if err != nil {
+			t.Fatalf("%v failed: %v stderr=%s", args, err, errOut)
+		}
+		if !strings.Contains(out, "built in") || !strings.Contains(out, "needs auth") {
+			t.Fatalf("%v output = %s, want built in and needs auth", args, out)
+		}
+	}
+}
+
 func TestAgentListJSONEmitsRawCatalog(t *testing.T) {
 	cfg := setConfigEnv(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

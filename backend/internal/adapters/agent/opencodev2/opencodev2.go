@@ -40,7 +40,7 @@ var _ ports.AgentPromptReadinessProvider = (*Plugin)(nil)
 
 // Manifest describes the adapter.
 func (p *Plugin) Manifest() adapters.Manifest {
-	return adapters.Manifest{ID: string(domain.HarnessOpenCodeV2), Name: "OpenCode 2", Description: "Run OpenCode 2 worker sessions.", Version: "0.0.1", Capabilities: []adapters.Capability{adapters.CapabilityAgent}}
+	return adapters.Manifest{ID: string(domain.HarnessOpenCodeV2), Name: "OpenCode", Description: "Run OpenCode 2 worker sessions.", Version: "0.0.1", Capabilities: []adapters.Capability{adapters.CapabilityAgent}}
 }
 
 // EmitsSemanticMessageAcceptance is false: OpenCode 2's prompt hook runs before
@@ -191,9 +191,6 @@ const (
 	// CLIConfigEnv is cliConfigEnv for other adapters.
 	CLIConfigEnv = cliConfigEnv
 )
-
-// AgentLabel is how the TUI footer names the agent called name.
-func AgentLabel(name string) string { return agentLabel(name) }
 
 // SessionAgentLabel is the displayed name of the configured session agent.
 func SessionAgentLabel(sessionID string) string { return agentLabel(aoAgentName(sessionID)) }

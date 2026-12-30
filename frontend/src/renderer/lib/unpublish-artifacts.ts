@@ -11,10 +11,12 @@
  */
 import type { TFunction } from "i18next";
 import type { CloudShareFile, HostShareLink } from "../../shared/cloud-share";
+import { apiClient } from "./api-client";
 import { findHostShareLink } from "./artifacts";
 import { useUiStore } from "../stores/ui-store";
-import { sessionArtifacts, STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../types/workspace";
+import { sessionArchiveDeletedFiles, sessionArtifacts, STANDALONE_WORKSPACE_ID, type SessionArtifact, type WorkspaceSession } from "../types/workspace";
 import { aoBridge } from "./bridge";
+import { clientForHost } from "./host-clients";
 
 /** A file to unpublish, as the share panel names it, without the control plane. */
 export type UnpublishTarget = Omit<CloudShareFile, "baseUrl" | "shareId">;
@@ -34,9 +36,10 @@ export interface PendingUnpublish {
 	 * Unpublishes the links and resolves to how many are still live: those
 	 * that could not be looked up or unpublished, signed out or offline among
 	 * them. It never throws: the delete already happened, and the caller warns
-	 * about the links left live.
+	 * about the links left live. The links of keptArtifactIds, artifacts the
+	 * delete kept after all, stay and are not counted.
 	 */
-	unpublish(): Promise<number>;
+	unpublish(keptArtifactIds?: readonly string[]): Promise<number>;
 }
 
 const NOTHING_TO_UNPUBLISH: PendingUnpublish = { unpublish: async () => 0 };
@@ -45,17 +48,19 @@ const listeners = new Set<() => void>();
 
 /**
  * Publishes made here, running or done, by control plane, host, session and
- * path, with the file each publishes. A done one is kept until a delete covers
- * its file: the file shows its link only once its artifact list is read again,
- * which can come after the delete, or not at all if that read fails.
+ * artifact ID, or path for a file without one, with the file each publishes. A
+ * done one is kept until a delete covers its file: the file shows its link only
+ * once its artifact list is read again, which can come after the delete, or not
+ * at all if that read fails.
  */
 const publishes = new Map<string, { baseUrl: string; target: UnpublishTarget; done: Promise<unknown> }>();
 
 /** How many publishes are kept; past it, the oldest go first. */
 const MAX_TRACKED_PUBLISHES = 200;
 
-function publishKey(baseUrl: string, target: Pick<UnpublishTarget, "hostId" | "sessionId" | "path">): string {
-	return JSON.stringify([baseUrl, target.hostId ?? null, target.sessionId, target.path]);
+function publishKey(baseUrl: string, target: Pick<UnpublishTarget, "hostId" | "sessionId" | "path" | "artifactId">): string {
+	const file = target.artifactId ? ["", target.artifactId] : [target.path];
+	return JSON.stringify([baseUrl, target.hostId ?? null, target.sessionId, ...file]);
 }
 
 /**
@@ -64,8 +69,10 @@ function publishKey(baseUrl: string, target: Pick<UnpublishTarget, "hostId" | "s
  */
 export function trackPublish(baseUrl: string, target: UnpublishTarget, done: Promise<unknown>): void {
 	const key = publishKey(baseUrl, target);
+	const previous = publishes.get(key);
+	const settled = previous ? Promise.allSettled([previous.done, done]).then(() => undefined) : done;
 	publishes.delete(key);
-	publishes.set(key, { baseUrl, target, done });
+	publishes.set(key, { baseUrl, target, done: settled });
 	for (const oldest of publishes.keys()) {
 		if (publishes.size <= MAX_TRACKED_PUBLISHES) break;
 		publishes.delete(oldest);
@@ -74,19 +81,26 @@ export function trackPublish(baseUrl: string, target: UnpublishTarget, done: Pro
 
 /**
  * What a delete removes: one file, or every file of a session when path is
- * unset, on the remote host hostId names, or on this computer when unset.
+ * unset, on the remote host hostId names, or on this computer when unset. A
+ * file's artifact ID, when it and a publish both have one, matches the publish
+ * made on it before it moved, and not one of another file once at its path.
  */
-export type DeleteScope = { hostId?: string; sessionId: string; path?: string };
+export type DeleteScope = { hostId?: string; sessionId: string; path?: string; id?: string };
 
-/** Waits for the publishes made on what a delete removes, and returns their files. */
-async function settledPublishes(baseUrl: string, deleting: readonly DeleteScope[]): Promise<UnpublishTarget[]> {
-	const running = [...publishes.values()].filter((entry) =>
-		entry.baseUrl === baseUrl
-		&& deleting.some((scope) => (scope.hostId ?? null) === (entry.target.hostId ?? null)
-			&& scope.sessionId === entry.target.sessionId
-			&& (scope.path === undefined || scope.path === entry.target.path)));
+/**
+ * Waits for the publishes made on what a delete removes, and returns each one's
+ * key and file, at the path the delete names the file by.
+ */
+async function settledPublishes(baseUrl: string, deleting: readonly DeleteScope[]): Promise<{ key: string; target: UnpublishTarget }[]> {
+	const running = [...publishes].flatMap(([key, { baseUrl: published, target, done }]) => {
+		const scope = published !== baseUrl ? undefined : deleting.find(({ hostId, sessionId, path, id }) =>
+			(hostId ?? null) === (target.hostId ?? null)
+			&& sessionId === target.sessionId
+			&& (path === undefined || (id && target.artifactId ? id === target.artifactId : path === target.path)));
+		return scope ? [{ key, done, target: { ...target, path: scope.path ?? target.path } }] : [];
+	});
 	await Promise.allSettled(running.map(({ done }) => done));
-	return running.map(({ target }) => target);
+	return running;
 }
 
 /** Calls listener after links were unpublished here, so link lists are read again. */
@@ -105,6 +119,86 @@ export function warnLinksStillLive(t: TFunction, count: number): void {
 		tone: "error",
 		dismissible: true,
 	});
+}
+
+/** One link a session's file was published to, from the saved records, which outlive the file. */
+export interface SessionLink {
+	baseUrl: string;
+	shareId: string;
+	/** The file by its ID, or by its path in a record from before files had one. */
+	artifactId?: string;
+	path?: string;
+	/** Whether the link worked when last checked. */
+	active: boolean;
+	/** Whether the daemon confirmed the file is gone from the session's folder. */
+	missing: boolean;
+}
+
+/** The links recorded for a session's files, on the remote host hostId names, or on this computer. */
+async function recordedLinks(recordSession: string, hostId?: string): Promise<SessionLink[]> {
+	const remote = hostId !== undefined || recordSession.startsWith("host:");
+	const { data, error, response } = remote
+		? await (hostId ? clientForHost(hostId) : apiClient).GET("/api/v1/share-links")
+		: await apiClient.GET("/api/v1/sessions/{sessionId}/share-links", { params: { path: { sessionId: recordSession } } });
+	if (error) {
+		// A remote daemon too old for the records keeps none.
+		if (hostId && (response?.status === 404 || response?.status === 501)) return [];
+		throw error;
+	}
+	const missing = new Set(data?.missingFiles);
+	return Object.entries(data?.records ?? {}).flatMap(([key, { shareId, url }]): SessionLink[] => {
+		let parts: unknown;
+		try {
+			parts = JSON.parse(key);
+		} catch {
+			return [];
+		}
+		if (!Array.isArray(parts) || parts[1] !== recordSession) return [];
+		const [baseUrl, , path, artifactId] = parts as string[];
+		return [{ baseUrl, shareId, active: Boolean(url), missing: missing.has(key), ...(artifactId ? { artifactId } : { path }) }];
+	});
+}
+
+/**
+ * Every link a session's files were published to, those of files no longer
+ * there included. A remote host's session has links recorded on this computer
+ * and on the host. It throws when the records cannot be read.
+ */
+export async function sessionLinks({ id, hostId }: Pick<WorkspaceSession, "id" | "hostId">): Promise<SessionLink[]> {
+	if (!hostId) return recordedLinks(id);
+	return (await Promise.all([recordedLinks(`host:${hostId}/${id}`), recordedLinks(id, hostId)])).flat();
+}
+
+/** sessionLinks for a delete: a publish still running is waited for, so its link is among them. */
+export async function sessionLinksToDelete(baseUrl: string, session: Pick<WorkspaceSession, "id" | "hostId">): Promise<SessionLink[]> {
+	await settledPublishes(baseUrl, [{ hostId: session.hostId, sessionId: session.id }]);
+	return sessionLinks(session);
+}
+
+/** How many of these links a delete would stop, for its confirm. */
+export function countActiveLinks(baseUrl: string, links: readonly SessionLink[]): number {
+	return new Set(links.filter((link) => link.active && link.baseUrl === baseUrl).map(({ shareId }) => shareId)).size;
+}
+
+/**
+ * Unpublishes a deleted session's links and resolves to how many may still
+ * work, for warnLinksStillLive. It never throws.
+ */
+export async function closeSessionLinks(
+	baseUrl: string,
+	links: readonly SessionLink[],
+	bridge: Pick<typeof aoBridge.cloudShare, "list" | "unpublish"> = aoBridge.cloudShare,
+): Promise<number> {
+	if (links.length === 0) return 0;
+	const shares = baseUrl ? await bridge.list(baseUrl).then((list) => list.shares, () => undefined) : undefined;
+	const byShare = new Map(links.map((link) => [link.shareId, link]));
+	const results = await Promise.allSettled([...byShare.values()].map(async (link) => {
+		if (link.baseUrl !== baseUrl) throw new Error("The link is on another control plane.");
+		if (shares?.find((share) => share.id === link.shareId)?.revokedAt) return;
+		await bridge.unpublish(baseUrl, link.shareId);
+	}));
+	for (const listener of listeners) listener();
+	return results.filter((result) => result.status === "rejected").length;
 }
 
 /** The published artifacts among those a delete removes. */
@@ -152,12 +246,12 @@ export function deleteUnpublishTargets(
 }
 
 /**
- * A session's artifacts with their links. A remote daemon lists none, so a
- * remote host's files take theirs from this computer's host links.
+ * Some of a session's artifacts with their links. A remote daemon lists none,
+ * so a remote host's files take theirs from this computer's host links.
  */
-function sessionArtifactsWithLinks(session: WorkspaceSession, hostLinks: readonly HostShareLink[]): DeletedArtifact[] {
+function artifactsWithLinks(session: WorkspaceSession, artifacts: readonly SessionArtifact[], hostLinks: readonly HostShareLink[]): DeletedArtifact[] {
 	const { hostId } = session;
-	return sessionArtifacts(session).map((artifact) => {
+	return artifacts.map((artifact) => {
 		const link = hostId && !artifact.shareUrl ? findHostShareLink(hostLinks, hostId, session.id, artifact) : undefined;
 		return link ? { ...artifact, shareUrl: link.url } : artifact;
 	});
@@ -168,7 +262,7 @@ function sessionArtifactsWithLinks(session: WorkspaceSession, hostLinks: readonl
  * unpublish. A remote host's session needs this computer's host links.
  */
 export function sessionUnpublishTargets(session: WorkspaceSession, hostLinks: readonly HostShareLink[] = []): UnpublishTarget[] {
-	return deleteUnpublishTargets(session, sessionArtifactsWithLinks(session, hostLinks));
+	return deleteUnpublishTargets(session, artifactsWithLinks(session, sessionArtifacts(session), hostLinks));
 }
 
 /**
@@ -199,6 +293,18 @@ export function sessionDeleteTargets(baseUrl: string, session: WorkspaceSession,
 }
 
 /**
+ * prepareUnpublish for archiving a session with its artifacts deleted: only the
+ * files the archive deletes lose their links, so files it keeps stay published.
+ */
+export async function prepareArchiveUnpublish(baseUrl: string, session: WorkspaceSession, bridge: UnpublishBridge = aoBridge.cloudShare): Promise<PendingUnpublish> {
+	const deleted = sessionArchiveDeletedFiles(session);
+	const deleting: DeleteScope[] = session.artifactDeleteKeepsOtherFiles
+		? deleted.map(({ id, path }) => ({ hostId: session.hostId, sessionId: session.id, path, id }))
+		: [{ hostId: session.hostId, sessionId: session.id }];
+	return prepareUnpublish(baseUrl, await deleteTargets(baseUrl, session, deleted, bridge), { deleting, bridge });
+}
+
+/**
  * What a delete's confirm counts as published: the local files known to be
  * (`known`) and the cloud files whose links must be looked up first (`lookup`).
  */
@@ -217,7 +323,12 @@ export function publishedCheck(
 
 /** The PublishedCheck of deleting a whole session's artifacts; see sessionUnpublishTargets for hostLinks. */
 export function sessionPublishedCheck(session: WorkspaceSession | undefined, hostLinks: readonly HostShareLink[] = []): PublishedCheck {
-	return session ? publishedCheck(session, sessionArtifactsWithLinks(session, hostLinks)) : NOTHING_PUBLISHED;
+	return session ? publishedCheck(session, artifactsWithLinks(session, sessionArtifacts(session), hostLinks)) : NOTHING_PUBLISHED;
+}
+
+/** The PublishedCheck of archiving a session with its artifacts deleted, which may keep some of its files. */
+export function archivePublishedCheck(session: WorkspaceSession | undefined, hostLinks: readonly HostShareLink[] = []): PublishedCheck {
+	return session ? publishedCheck(session, artifactsWithLinks(session, sessionArchiveDeletedFiles(session), hostLinks)) : NOTHING_PUBLISHED;
 }
 
 /** Adds checks up, for a delete that spans sessions. */
@@ -246,22 +357,27 @@ export async function prepareUnpublish(
 	known: readonly UnpublishTarget[],
 	{ deleting = known, bridge = aoBridge.cloudShare }: { deleting?: readonly DeleteScope[]; bridge?: UnpublishBridge } = {},
 ): Promise<PendingUnpublish> {
-	if (!baseUrl) return known.length === 0 ? NOTHING_TO_UNPUBLISH : { unpublish: async () => known.length };
-	const publishedMeanwhile = (await settledPublishes(baseUrl, deleting))
+	const isKept = ({ artifactId }: UnpublishTarget, keptArtifactIds: readonly string[]) => artifactId !== undefined && keptArtifactIds.includes(artifactId);
+	if (!baseUrl) return { unpublish: async (keptArtifactIds = []) => known.filter((file) => !isKept(file, keptArtifactIds)).length };
+	const settled = await settledPublishes(baseUrl, deleting);
+	const publishedMeanwhile = settled.map(({ target }) => target)
 		.filter((target) => !known.some((file) => publishKey(baseUrl, file) === publishKey(baseUrl, target)));
 	const files = [...known, ...publishedMeanwhile];
 	if (files.length === 0) return NOTHING_TO_UNPUBLISH;
 	const lookups = await Promise.allSettled(files.map((file) => bridge.inspect({ ...file, baseUrl }, { linkOnly: true })));
-	const shareIds = new Set<string>();
-	let unresolved = 0;
-	for (const lookup of lookups) {
-		if (lookup.status === "rejected") unresolved += 1;
-		else if (lookup.value.shareId) shareIds.add(lookup.value.shareId);
-	}
 	return {
-		unpublish: async () => {
+		unpublish: async (keptArtifactIds = []) => {
 			// The files are gone: their publishes no longer need finding.
-			for (const file of files) publishes.delete(publishKey(baseUrl, file));
+			for (const { key, target } of settled) if (!isKept(target, keptArtifactIds)) publishes.delete(key);
+			const shareIds = new Set<string>();
+			const keptShareIds = new Set<string>();
+			let unresolved = 0;
+			lookups.forEach((lookup, index) => {
+				const kept = isKept(files[index], keptArtifactIds);
+				if (lookup.status === "rejected") unresolved += kept ? 0 : 1;
+				else if (lookup.value.shareId) (kept ? keptShareIds : shareIds).add(lookup.value.shareId);
+			});
+			for (const shareId of keptShareIds) shareIds.delete(shareId);
 			if (shareIds.size === 0) return unresolved;
 			const results = await Promise.allSettled([...shareIds].map((shareId) => bridge.unpublish(baseUrl, shareId)));
 			for (const listener of listeners) listener();

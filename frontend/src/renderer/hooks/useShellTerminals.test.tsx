@@ -18,6 +18,10 @@ const { deleteMock, getMock, postMock, isWindowsMock, remoteA, remoteB } = vi.ho
 	remoteB: { DELETE: vi.fn(), GET: vi.fn(), PATCH: vi.fn(), POST: vi.fn() },
 }));
 const cloudResumeMock = vi.hoisted(() => vi.fn());
+const account = vi.hoisted(() => ({ change: new AbortController(), stop: vi.fn() }));
+vi.mock("../lib/cloud-session", () => ({
+	watchSignedInAccount: () => ({ signal: account.change.signal, stop: account.stop }),
+}));
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: { DELETE: deleteMock, GET: getMock, PATCH: patchMock, POST: postMock },
@@ -37,7 +41,7 @@ vi.mock("../lib/platform", async (importOriginal) => ({
 	isWindowsPlatform: isWindowsMock,
 }));
 vi.mock("./useCloudCp", () => ({
-	useCloudCp: () => ({ client: { resumeSession: cloudResumeMock } }),
+	useCloudCp: () => ({ client: { resumeSession: cloudResumeMock }, baseUrl: "https://cp.example", userId: "alice" }),
 }));
 vi.mock("../stores/terminal-shell-store", () => ({
 	terminalShellRequestValue: (preference: { kind: string; path?: string }) =>
@@ -45,6 +49,7 @@ vi.mock("../stores/terminal-shell-store", () => ({
 		useTerminalShellStore: { getState: () => shellStoreMock },
 }));
 
+import { cloudPaneRequestId, takeCloudPaneSplit } from "../lib/cloud-pane";
 import {
 	adoptedShellHandle,
 	reloadCloudShellTerminalsForTest,
@@ -107,6 +112,8 @@ beforeEach(() => {
 		client.PATCH.mockReset();
 		client.POST.mockReset();
 	}
+	account.change = new AbortController();
+	account.stop.mockClear();
 	cloudResumeMock.mockReset();
 	cloudResumeMock.mockResolvedValue({ session: { desiredState: "running" } });
 	resetFailedShellTerminalsForTest();
@@ -270,6 +277,33 @@ describe("useOpenShellTerminal", () => {
 			code: "SHELL_TERMINAL_SHELL_UNAVAILABLE",
 		});
 		await waitFor(() => expect(shellStoreMock.setPreference).toHaveBeenCalledWith({ kind: "auto" }));
+	});
+
+	it("routes a fresh split to one Cloud shell without persisting the request", async () => {
+		const queryClient = new QueryClient();
+		queryClient.setQueryData(shellTerminalsQueryKey, []);
+		const open = renderHook(() => useOpenShellTerminal(), { wrapper: wrapper(queryClient) });
+		const requestId = "a58fcec9-a677-448e-a510-4ce9862a7110";
+		const event = {
+			type: "pane.split", sequence: 1, sessionId: "cloud-session", createdAt: new Date().toISOString(),
+			payload: { requestId, side: "bottom" },
+		};
+		expect(takeCloudPaneSplit(event, "another-session", true)).toBeUndefined();
+		expect(takeCloudPaneSplit({ ...event, createdAt: new Date(Date.now() - 31_000).toISOString() }, event.sessionId, true)).toBeUndefined();
+		const hidden = { ...event, payload: { ...event.payload, requestId: "94ee6f94-4d25-4296-9e13-4a54cbbec11f" } };
+		expect(takeCloudPaneSplit(hidden, event.sessionId, false)).toBeUndefined();
+		expect(takeCloudPaneSplit(hidden, event.sessionId, true)).toBeUndefined();
+		const split = takeCloudPaneSplit(event, event.sessionId, true);
+		expect(split).toEqual(event.payload);
+		expect(takeCloudPaneSplit(event, event.sessionId, true)).toBeUndefined();
+		const shell = (await act(async () => open.result.current.mutateAsync({
+			projectId: "cloud-project", sessionId: event.sessionId, cloud: { orgId: "cloud-org" }, paneRequestId: split?.requestId,
+		})))!;
+		expect(cloudPaneRequestId(shell.handleId)).toBe(requestId);
+		expect(window.localStorage.getItem("ao.cloudShellTerminals")).not.toContain(requestId);
+		expect(postMock).not.toHaveBeenCalled();
+		const close = renderHook(() => useCloseShellTerminal(), { wrapper: wrapper(queryClient) });
+		await act(async () => close.result.current.mutateAsync(shell.handleId));
 	});
 
 	it("creates cloud shell metadata without asking the local daemon", async () => {
@@ -800,6 +834,23 @@ describe("a shell tab whose create request fails", () => {
 	};
 	const listed = (queryClient: QueryClient) => queryClient.getQueryData<ShellTerminal[]>(shellTerminalsQueryKey);
 
+	it("discards a Cloud shell when the account changes during resume, even after unmount", async () => {
+		const queryClient = newQueryClient();
+		const stored = window.localStorage.getItem("ao.cloudShellTerminals");
+		const resume = Promise.withResolvers<unknown>();
+		cloudResumeMock.mockReturnValueOnce(resume.promise);
+		const { result, unmount } = renderHook(() => useOpenShellTerminal(), { wrapper: wrapper(queryClient) });
+		act(() => { result.current.open(cloudInput); });
+		expect(listed(queryClient)).toHaveLength(1);
+		unmount();
+		account.change.abort();
+		resume.resolve({});
+		await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+		expect(listed(queryClient)).toEqual([]);
+		expect(window.localStorage.getItem("ao.cloudShellTerminals")).toBe(stored);
+		expect(account.stop).toHaveBeenCalledOnce();
+	});
+
 	it("keeps the tab with the reason when the Cloud session cannot be woken, and retries it in place", async () => {
 		const refusal = Object.assign(new Error("The organization has reached its running-session limit."), { code: "SESSION_LIMIT_REACHED" });
 		cloudResumeMock.mockRejectedValueOnce(refusal);
@@ -808,7 +859,12 @@ describe("a shell tab whose create request fails", () => {
 		const { result } = renderHook(() => useOpenShellTerminal(), { wrapper: wrapper(queryClient) });
 
 		let pending!: ShellTerminal;
-		act(() => { pending = result.current.open(cloudInput); });
+		const paneRequestId = "26558454-8abe-41df-9363-b661eeafce23";
+		takeCloudPaneSplit({
+			type: "pane.split", sequence: 2, sessionId: cloudInput.sessionId, createdAt: new Date().toISOString(),
+			payload: { requestId: paneRequestId, side: "right" },
+		}, cloudInput.sessionId, true);
+		act(() => { pending = result.current.open({ ...cloudInput, paneRequestId }); });
 		await waitFor(() => expect(listed(queryClient)).toEqual([{ ...pending, openError: refusal }]));
 
 		// A list refetch (another tab opening or closing) keeps the failed tab.
@@ -821,6 +877,7 @@ describe("a shell tab whose create request fails", () => {
 		await waitFor(() => expect(listed(queryClient)?.[0]?.handleId).toMatch(/^cloud-shell-/));
 		expect(listed(queryClient)).toHaveLength(1);
 		expect(adoptedShellHandle(pending.handleId)).toBe(listed(queryClient)?.[0]?.handleId);
+		expect(cloudPaneRequestId(listed(queryClient)?.[0]?.handleId ?? "")).toBe(paneRequestId);
 		expect(cloudResumeMock).toHaveBeenCalledTimes(2);
 
 		window.localStorage.removeItem("ao.cloudShellTerminals");

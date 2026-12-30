@@ -66,7 +66,7 @@ export function useRowVisible(rowKey: string): boolean {
 }
 
 /** A board row's own scope: its lattice animates only while the row is on screen. */
-export function BoardRowScope({ rowKey, children }: { rowKey: string; children: ReactNode }) {
-	const visible = useRowVisible(rowKey);
+export function BoardRowScope({ rowKey, paused = false, children }: { rowKey: string; paused?: boolean; children: ReactNode }) {
+	const visible = useRowVisible(rowKey) && !paused;
 	return <LatticeActiveContext.Provider value={visible}>{children}</LatticeActiveContext.Provider>;
 }

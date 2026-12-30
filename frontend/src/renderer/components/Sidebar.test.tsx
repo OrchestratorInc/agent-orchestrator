@@ -47,6 +47,7 @@ import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { sessionUiKey } from "../lib/hosts";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { useLeaveShareSupportStore } from "../lib/leave-share";
+import { publishSavedRows } from "../lib/sidebar-snapshot";
 
 type DragOverTestEvent = {
 	active: {
@@ -133,6 +134,11 @@ vi.mock("../lib/rename-session", () => ({ renameSession: renameSessionMock }));
 vi.mock("../lib/spawn-orchestrator", () => ({
 	spawnOrchestrator: spawnMock,
 	resumeOrchestrator: resumeOrchestratorMock,
+}));
+const spawnCloudOrchestratorMock = vi.hoisted(() => vi.fn());
+vi.mock("../lib/cloud-orchestrator", async (importOriginal) => ({
+	...await importOriginal<typeof import("../lib/cloud-orchestrator")>(),
+	spawnCloudOrchestrator: spawnCloudOrchestratorMock,
 }));
 // Counts session-row renders by id; every SessionRow calls this hook once.
 const sessionRowRenders = vi.hoisted(() => new Map<string, number>());
@@ -545,7 +551,7 @@ async function openLocalProjectSources(user: ReturnType<typeof userEvent.setup>)
 }
 
 function fireDrag(
-	type: "dragStart" | "dragOver" | "drop",
+	type: "dragStart" | "dragOver" | "drop" | "dragEnd",
 	element: Element,
 	props: { clientY?: number },
 ) {
@@ -579,7 +585,6 @@ beforeEach(() => {
 	cloudSessionState.signOut.mockReset().mockResolvedValue(undefined);
 	useUiStore.setState({
 		developerMode: false,
-		prView: false,
 		isCommandPaletteOpen: false,
 		newTaskRequest: null,
 		settingsModal: null,
@@ -1117,6 +1122,27 @@ describe("Sidebar", () => {
 
 		await waitFor(() => expect(resumeOrchestratorMock).toHaveBeenCalledWith("proj-1-orch"));
 		expect(spawnMock).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ name: "a local project", saved: workspace, opens: { to: "/projects/$projectId", params: { projectId: "proj-1" } } },
+		{ name: "a Cloud project", saved: { ...workspace, kind: "cloud" as const }, opens: { to: "/projects/$projectId", params: { projectId: "proj-1" } } },
+		{ name: "an exited orchestrator", saved: { ...workspace, sessions: [exitedOrchestrator] }, opens: { to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "proj-1", sessionId: "proj-1-orch" } } },
+	])("only opens the page of $name while its row is a saved one", async ({ saved, opens }) => {
+		const user = userEvent.setup();
+		useUiStore.setState({ openOrchestratorOnProjectClick: false });
+		const none = { workspaces: [], remoteWorkspaces: [] };
+		publishSavedRows("account", { workspaces: [saved], remoteWorkspaces: [], hosts: [] }, none, () => "pending");
+		try {
+			renderSidebar({ workspaces: [saved] });
+			await user.click(screen.getByRole("button", { name: /Project One orchestrator$/ }));
+			expect(navigateMock).toHaveBeenCalledWith(opens);
+			expect(spawnMock).not.toHaveBeenCalled();
+			expect(spawnCloudOrchestratorMock).not.toHaveBeenCalled();
+			expect(resumeOrchestratorMock).not.toHaveBeenCalled();
+		} finally {
+			publishSavedRows(undefined, undefined, none, () => "ready");
+		}
 	});
 
 	it("opens an exited orchestrator at once and reports a failed resume", async () => {
@@ -2209,20 +2235,28 @@ describe("Sidebar", () => {
 		expect(await screen.findByRole("menuitem", { name: "Leave project" })).toBeTruthy();
 	});
 
-	it("offers no Leave project on the person's own projects, a local one, or a project only some of whose sessions are shared", async () => {
+	it("offers no Leave project on the person's own projects or a local one", async () => {
 		const ownCloud: WorkspaceSummary = { ...workspace, kind: "cloud", cloudOrgId: "org-mine", sessions: [session] };
-		const sessionsOnly: WorkspaceSummary = {
-			...workspace, kind: "cloud", cloudOrgId: "org-elsewhere",
-			shared: { byName: "Alice", sessions: { [session.id]: { byName: "Alice" } } },
-			sessions: [{ ...session, cloud: { orgId: "org-elsewhere", shared: true, sharedOnItsOwn: true } }],
-		};
-		for (const candidate of [workspace, ownCloud, sessionsOnly]) {
+		for (const candidate of [workspace, ownCloud]) {
 			renderSidebar({ workspaces: [candidate], expandedProjectIds: ["proj-1"] });
 			fireEvent.contextMenu(document.querySelector('[data-project-id="proj-1"] [data-project-label]')!);
 			expect((await screen.findAllByRole("menuitem")).length).toBeGreaterThan(0);
 			expect(screen.queryByRole("menuitem", { name: "Leave project" })).toBeNull();
 			cleanup();
 		}
+	});
+
+	it("offers Leave project on a project only some of whose sessions are shared", async () => {
+		useUiStore.setState({ leaveShareTarget: null });
+		const sessionsOnly: WorkspaceSummary = {
+			...workspace, kind: "cloud", cloudOrgId: "org-elsewhere",
+			shared: { byName: "Alice", sessions: { [session.id]: { byName: "Alice" } } },
+			sessions: [{ ...session, cloud: { orgId: "org-elsewhere", shared: true } }],
+		};
+		renderSidebar({ workspaces: [sessionsOnly], expandedProjectIds: ["proj-1"] });
+		fireEvent.contextMenu(document.querySelector('[data-project-id="proj-1"] [data-project-label]')!);
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Leave project" }));
+		expect(useUiStore.getState().leaveShareTarget).toEqual({ kind: "project", orgId: "org-elsewhere", projectId: "proj-1", name: "Project One" });
 	});
 
 	it("hides Leave project once the control plane has said it can't leave shares", async () => {
@@ -2243,9 +2277,9 @@ describe("Sidebar", () => {
 		}
 	});
 
-	it("offers Leave session on a session shared on its own, and not on one its whole project's share reaches", async () => {
+	it("offers Leave session on a session shared on its own, and on one its whole project's share reaches", async () => {
 		useUiStore.setState({ leaveShareTarget: null });
-		const own: WorkspaceSession = { ...session, cloud: { orgId: "org-elsewhere", shared: true, sharedOnItsOwn: true } };
+		const own: WorkspaceSession = { ...session, cloud: { orgId: "org-elsewhere", shared: true } };
 		const shared: WorkspaceSummary = {
 			...workspace, kind: "cloud", cloudOrgId: "org-elsewhere",
 			shared: { sessions: { [session.id]: { byName: "Alice" } } }, sessions: [own],
@@ -2261,9 +2295,11 @@ describe("Sidebar", () => {
 			...shared, shared: { wholeProject: { byName: "Alice" }, sessions: {} },
 			sessions: [{ ...session, cloud: { orgId: "org-elsewhere", shared: true } }],
 		};
+		useUiStore.setState({ leaveShareTarget: null });
 		renderSidebar({ workspaces: [viaProject], expandedProjectIds: ["proj-1"] });
 		fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
-		expect(screen.queryByRole("menuitem", { name: "Leave session" })).toBeNull();
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Leave session" }));
+		expect(useUiStore.getState().leaveShareTarget).toMatchObject({ kind: "session", sessionId: session.id, projectId: "proj-1" });
 	});
 
 	it("keeps the owner's project actions on a project of their own", () => {
@@ -4102,7 +4138,7 @@ describe("Sidebar", () => {
 		const tabs = renderHook(() => usePRTabs("proj-1-pr"));
 		await user.click(within(card).getByRole("link", { name: /PR #7/ }));
 
-		expect(tabs.result.current).toMatchObject({ active: sidebarPR().url, open: [sidebarPR().url] });
+		expect(tabs.result.current).toMatchObject({ sidebar: { url: sidebarPR().url }, open: [] });
 		expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ sessionId: "proj-1-pr" }) }));
 		expect(openExternal).not.toHaveBeenCalled();
 		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
@@ -4124,7 +4160,7 @@ describe("Sidebar", () => {
 		fireEvent.click(within(card).getByRole("link", { name: /PR #7/ }), { metaKey: true });
 
 		await waitFor(() => expect(openExternal).toHaveBeenCalledWith(sidebarPR().url));
-		expect(tabs.result.current.open).toEqual([]);
+		expect(tabs.result.current.sidebar).toBeUndefined();
 	});
 
 	it("shows only the last row's preview after a quick sweep across cold rows", async () => {
@@ -5131,28 +5167,22 @@ describe("Sidebar", () => {
 		]);
 	});
 
-	it.each(["light", "dark"] as const)("uses a visible project drop indicator in the %s theme", (theme) => {
-		document.documentElement.classList.toggle("dark", theme === "dark");
-		try {
-			renderSidebar({
-				workspaces: [
-					{ ...workspace, id: "alpha", name: "Alpha" },
-					{ ...workspace, id: "bravo", name: "Bravo" },
-				],
-			});
+	it("shows the shared drop line over a project drop target until the drag ends", () => {
+		renderSidebar({
+			workspaces: [
+				{ ...workspace, id: "alpha", name: "Alpha" },
+				{ ...workspace, id: "bravo", name: "Bravo" },
+			],
+		});
 
-			const bravoRow = document.querySelector('[data-project-drag-row][data-project-id="bravo"]')!;
-			const alphaTarget = document.querySelector('li[data-project-drop-target][data-project-id="alpha"]')!;
-			fireDrag("dragStart", bravoRow, {});
-			fireDrag("dragOver", alphaTarget, { clientY: 0 });
+		const bravoRow = document.querySelector('[data-project-drag-row][data-project-id="bravo"]')!;
+		const alphaTarget = document.querySelector('li[data-project-drop-target][data-project-id="alpha"]')!;
+		fireDrag("dragStart", bravoRow, {});
+		fireDrag("dragOver", alphaTarget, { clientY: 0 });
+		expect(document.querySelector(".drop-line")).not.toBeNull();
 
-			const indicator = document.querySelector("[data-project-drop-line]");
-			expect(indicator).not.toBeNull();
-			expect(indicator).toHaveClass("bg-foreground");
-			expect(indicator).not.toHaveClass("bg-white");
-		} finally {
-			document.documentElement.classList.remove("dark");
-		}
+		fireDrag("dragEnd", bravoRow, {});
+		expect(document.querySelector(".drop-line")).toBeNull();
 	});
 });
 

@@ -1,9 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { LayoutDashboard, Plus } from "@/components/app-icons";
-import { useState, type ReactNode } from "react";
+import { LayoutDashboard, MessageSquare, Plus, SquareTerminal } from "@/components/app-icons";
+import { useEffect, useState, type ReactNode } from "react";
 import type { OpenTargetId } from "../../shared/editor-handoff";
+import { useSettings } from "../hooks/useSettings";
+import { useSavedTerminal } from "../hooks/useSavedTerminal";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { useEditorHandoffState, useOpenSessionTarget } from "../hooks/useEditorHandoff";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
@@ -20,6 +22,7 @@ import {
 } from "../types/workspace";
 import { useWorkspaceScope, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
+import { focusedPaneSessionId, useFocusedPaneSessionId } from "../lib/session-pane-target";
 import {
 	clearTerminateSessionState,
 	useProjectTerminateSessionStates,
@@ -34,13 +37,12 @@ import { noDragStyle, PageTopbarActions } from "./PageTopbar";
 import { Button } from "./ui/button";
 import { TopbarActionError } from "./TopbarActionError";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
-import { useModularSidebarEnabled } from "../lib/modular-sidebar";
-import { ContinueHereButton } from "./cloud-suggestions/ContinueHereButton";
-import { ContinueInCloudButton } from "./cloud-suggestions/ContinueInCloudButton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { SessionOwnerTag } from "./SessionOwnerTag";
 import { FreeCloudChip } from "./FreeCloud";
+
+const newerChatKey = (chatId: string) => `ao.newerChat.${chatId}`;
 
 // The action cluster a session's tab strip hosts: the orchestrator / board /
 // new-task launchers. The page frame itself is SessionTabsTopbar (PageTopbar.tsx);
@@ -74,14 +76,22 @@ export function SessionTopbarActions({
 	const workspaceScope = workspaceQuery.data;
 	const session = startingOrchestrator ? undefined : workspaceScope?.session;
 	const isOrchestrator = startingOrchestrator || (session ? isOrchestratorSession(session) : false);
-	// With the modular sidebar on, the move between this computer and Cloud lives
-	// in Quick Details only, not here.
-	const moveInQuickDetails = useModularSidebarEnabled();
 	// The session's workspace wins over the route param so the cross-project
 	// /sessions/$sessionId route still resolves its project.
 	const projectId = session?.workspaceId ?? params.projectId;
 	const project = workspaceScope?.project;
+	const { settings } = useSettings(undefined, false);
 	const orchestrator = workspaceScope?.orchestrator;
+	const inV2 = settings?.orchestratorMode === "v2";
+	const terminalOrchestratorId = inV2 ? undefined : workspaceScope?.terminalOrchestratorId;
+	const chatOrchestratorId = inV2 ? undefined : workspaceScope?.chatOrchestratorId;
+	const opensTerminal = settings && currentSessionId && routeParams.sessionId === currentSessionId && terminalOrchestratorId && window.localStorage.getItem(newerChatKey(currentSessionId)) === null ? terminalOrchestratorId : undefined;
+	const replacedTerminal = useSavedTerminal(opensTerminal, { hostId, cloudOrgId: session?.cloud?.orgId });
+	const replacedByV2 = Boolean(opensTerminal && replacedTerminal.data?.movedAt);
+	useEffect(() => {
+		// Back in V1, a project V2 started a new chat for opens the terminal chat it had, until its newer chat is chosen.
+		if (replacedByV2 && projectId && opensTerminal) void navigate({ ...sessionNavigateTarget(projectId, opensTerminal, hostId), replace: true });
+	}, [hostId, navigate, opensTerminal, projectId, replacedByV2]);
 	// A scratchpad session, local or a Cloud standalone agent, has no orchestrator or board.
 	const supportsProjectActions = !isScratchpadWorkspace(project) && projectId !== STANDALONE_WORKSPACE_ID;
 	const projectActions = useProjectOrchestratorAction({
@@ -134,7 +144,7 @@ export function SessionTopbarActions({
 			{session?.cloud && !hostId ? <FreeCloudChip session={session} /> : null}
 			{isOrchestrator ? <ProjectTerminationFeedback projectId={projectId} hostId={hostId} /> : null}
 			{/* A worker's way back to its orchestrator leads the row. */}
-			{!isOrchestrator && supportsProjectActions ? (
+			{!isOrchestrator && supportsProjectActions && settings?.orchestratorMode !== "v2" ? (
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<span className="inline-flex" style={noDragStyle}>
@@ -162,10 +172,6 @@ export function SessionTopbarActions({
 					{sessionAction}
 				</div>
 			) : null}
-			{/* A running worker, on this computer or a remote host, moves to Orchestrator Cloud in one click. */}
-			{session && !isOrchestrator && !moveInQuickDetails && project?.kind !== CLOUD_PROJECT_KIND ? <ContinueInCloudButton session={session} /> : null}
-			{/* And a Cloud worker moves back to this computer from the same slot. */}
-			{session?.cloud && !hostId && !isOrchestrator && !moveInQuickDetails ? <ContinueHereButton session={session} /> : null}
 			{/* Cloud sessions have no local workspace to hand off to an editor: the
 			    local daemon has never heard of them, so querying it just surfaces
 			    its 404 as a confusing "Unknown session" error (see workspace.ts's
@@ -208,6 +214,31 @@ export function SessionTopbarActions({
 						void navigate(projectNavigateTarget(workspaceId, hostId));
 					}}
 				/>
+			) : null}
+			{projectId && terminalOrchestratorId ? (
+				<Button type="button" size="sm"
+					aria-label={t("shell.earlierTerminalChat")}
+					data-priority="secondary"
+					onClick={() => void navigate(sessionNavigateTarget(projectId, terminalOrchestratorId, hostId))}
+					variant="quiet"
+				>
+					<SquareTerminal className="size-icon-sm" aria-hidden="true" />
+					<span data-compact-label>{t("shell.earlierTerminalChat")}</span>
+				</Button>
+			) : null}
+			{projectId && chatOrchestratorId ? (
+				<Button type="button" size="sm"
+					aria-label={t("shell.newerChat")}
+					data-priority="secondary"
+					onClick={() => {
+						window.localStorage.setItem(newerChatKey(chatOrchestratorId), "1");
+						void navigate(sessionNavigateTarget(projectId, chatOrchestratorId, hostId));
+					}}
+					variant="quiet"
+				>
+					<MessageSquare className="size-icon-sm" aria-hidden="true" />
+					<span data-compact-label>{t("shell.newerChat")}</span>
+				</Button>
 			) : null}
 			{isOrchestrator ? (
 				<>
@@ -326,6 +357,7 @@ export function SessionArchiveShortcut({
 	const queryClient = useQueryClient();
 	const kill = useTerminateSession();
 	const { error, isPending } = useTerminateSessionState(session.id, session.hostId);
+	const paneFocused = useFocusedPaneSessionId(session.id) !== undefined;
 
 	const confirmKill = ({ deleteArtifacts }: SessionArchiveChoice) => {
 		setConfirmOpen(false);
@@ -333,11 +365,13 @@ export function SessionArchiveShortcut({
 		onKilled(session.workspaceId, orchestratorId);
 	};
 	useSessionShortcut("archive-session", () => {
-		if (isPending) return;
+		// Another session's pane has focus: archiving this one would act on a
+		// session other than the one underlined.
+		if (isPending || focusedPaneSessionId(session.id)) return;
 		clearTerminateSessionState(queryClient, session.id, session.hostId);
 		setConfirmOpen(true);
 	});
-	useSessionMenuAvailable("archive-session", !isPending);
+	useSessionMenuAvailable("archive-session", !isPending && !paneFocused);
 
 	return (
 		<>
