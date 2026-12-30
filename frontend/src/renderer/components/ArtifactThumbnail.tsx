@@ -7,13 +7,14 @@ import { cloudArtifactFileUrl, useCloudArtifactAccess, usePinnedArtifactUrl } fr
 import { CLOUD_TEXT_ARTIFACT, CloudArtifactAccessError, sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { artifactContentUrl } from "../lib/artifact-content-url";
 import { fileMediaKind, mediaCrossOrigin } from "../lib/file-media";
-import type { ArtifactRow } from "../lib/artifacts";
+import { MAX_ARTIFACT_TEXT_BYTES, type ArtifactRow } from "../lib/artifacts";
 import { isArtifactPlainTextPath } from "../lib/artifact-preview";
 import { isMermaidPath, isRasterImagePath, isSvgPath } from "../lib/image-files";
 import { isDelimitedTextPath } from "../lib/delimited-text";
 import { isMarkdownPreviewPath, stripMarkdownFrontmatter } from "../lib/markdown-frontmatter";
 import { MermaidBlock } from "./chat/MermaidBlock";
 import { cn } from "../lib/utils";
+import { CodeExcerpt, markdownExcerpt, TableExcerpt } from "./ArtifactExcerpt";
 import { MarkdownFileView } from "./markdown/MarkdownFileView";
 import { PdfPreview } from "./PdfPreview";
 import { TableFileView } from "./TableFileView";
@@ -44,10 +45,11 @@ function versionedUrl(url: string, version: string): string {
 }
 
 /** Gallery previews load near the viewport; local pages keep the isolated inline origin, Cloud and remote pages an opaque sandbox. */
-export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_HEIGHT, panelVisible = true }: { row: ArtifactRow; previewLive?: boolean; /** Layout height of an HTML page, for tiles taller than 16:10. */ pageHeight?: number; panelVisible?: boolean }) {
+export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pageHeight = PAGE_HEIGHT, panelVisible = true }: { row: ArtifactRow; previewLive?: boolean; /** Draws a text file's first lines at reading size, for a hover card, instead of a shrunken page. */ excerpt?: boolean; /** Layout height of an HTML page, for tiles taller than 16:10. */ pageHeight?: number; panelVisible?: boolean }) {
 	const { t } = useTranslation();
 	const container = useRef<HTMLSpanElement>(null);
-	const [visible, setVisible] = useState(false);
+	// A hover card is mounted only while it is open, so its excerpt draws at once.
+	const [visible, setVisible] = useState(excerpt);
 	const [width, setWidth] = useState(0);
 	const [failed, setFailed] = useState(false);
 	// A Cloud page's frame, by the URL it reported for: a frame for another URL is still loading.
@@ -63,7 +65,8 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 	const isMarkdown = row.kind === "markdown" || isMarkdownPreviewPath(row.path);
 	const textPreview = isMarkdown || plainText || table || mermaid;
 	const pdfPath = /\.pdf$/i.test(row.path);
-	const cloudPreviewable = imagePath || (row.kind === "html" || pdfPath ? previewLive : textPreview && CLOUD_TEXT_ARTIFACT.test(row.path));
+	const isVideo = fileMediaKind(row.path) === "video";
+	const cloudPreviewable = imagePath || (row.kind === "html" || pdfPath || isVideo ? previewLive : textPreview && CLOUD_TEXT_ARTIFACT.test(row.path));
 	const access = useCloudArtifactAccess({ id: row.sessionId, cloud: row.cloud }, cloud && visible && cloudPreviewable);
 	const rawUrl = cloud ? access.data ? cloudArtifactFileUrl(access.data, row.path, row.updatedAt) : undefined : row.rawUrl;
 	const contentUrl = artifactContentUrl(row.sessionId, row.path, rawUrl);
@@ -99,10 +102,19 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 	const pageAvailable = !framed && page && contentUrl ? (pageCheck.isError ? false : pageCheck.data) : undefined;
 	const onFrameState = useCallback((state: "loading" | "failed" | "ready") => setFrame({ url: page, state }), [page]);
 	const frameState = framed && page ? (frame.url === page ? frame.state : "loading") : undefined;
-	// A local video shows the frame Chromium paints after a metadata preload,
+	// A cloud PDF or video keeps the link it loaded with, so an access renewal does
+	// not download it again.
+	const pinnedMedia = cloud && (pdfPath || isVideo);
+	const pinned = usePinnedArtifactUrl(pinnedMedia ? access.data : undefined, pinnedMedia ? row.path : undefined, row.updatedAt);
+	const retryPinned = () => {
+		setFailed(true);
+		if (!cloud) return;
+		pinned.repin();
+		refreshAccess();
+	};
+	// A video shows the frame Chromium paints after a metadata preload,
 	// which reads only the ranges it needs rather than the whole file.
-	const localVideo = !cloud && fileMediaKind(row.path) === "video";
-	const video = localVideo && previewLive && panelVisible && contentUrl ? versionedUrl(contentUrl, row.updatedAt) : undefined;
+	const video = !isVideo || !previewLive || !panelVisible ? undefined : cloud ? pinned.url : contentUrl ? versionedUrl(contentUrl, row.updatedAt) : undefined;
 	const [videoReady, setVideoReady] = useState(false);
 	useLayoutEffect(() => setVideoReady(false), [video]);
 	// A removed video keeps its connection unless its source is cleared; Activity reveals the same element without it.
@@ -113,10 +125,7 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 			element.load();
 		};
 	}, [video]);
-	// A cloud PDF card keeps the link it loaded with, so an access renewal does
-	// not download and parse the whole file again.
-	const pinnedPdf = usePinnedArtifactUrl(cloud && pdfPath ? access.data : undefined, cloud && pdfPath ? row.path : undefined, row.updatedAt);
-	const pdf = previewLive && pdfPath ? cloud ? pinnedPdf.url : contentUrl : undefined;
+	const pdf = previewLive && pdfPath ? cloud ? pinned.url : contentUrl : undefined;
 	const readText = visible && Boolean(contentUrl) && textPreview && (!cloud || (cloudPreviewable && !imagePath));
 	const fileOptions = sessionArtifactFileQueryOptions(row.sessionId, row.path, rawUrl, undefined, cloud);
 	const file = useQuery({
@@ -186,7 +195,7 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 		observer.observe(element);
 		return () => observer.disconnect();
 	}, [page, isMarkdown, previewLive, panelVisible]);
-	const content = file.data && !file.data.binary ? file.data.content : "";
+	const content = file.data && !file.data.binary ? file.data.content.slice(0, MAX_ARTIFACT_TEXT_BYTES) : "";
 	const preview = isMarkdown ? stripMarkdownFrontmatter(content) : content;
 	const text = plainText && content.trim() ? content.slice(0, 4000) : "";
 	const Icon = artifactFileIcon(row);
@@ -199,7 +208,7 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 	// A preview that failed to load for a reason that may pass (the network, an expired access link, a read error).
 	const loadFailed = failed || access.isError || (!framed && Boolean(page) && pageCheck.isError) || (readText && file.isError) || (checkImage && (imageStatus.isError || (imageStatus.data !== undefined && imageStatus.data >= 400))) || frameState === "failed";
 	// What a snapshot of this card may wait for: the preview drawn, nothing worth drawing for good, or a failure to try again later.
-	const previewState = accessPending || imagePending || downscaling || !visible || (readText && file.isPending) || (page && !framed && pageAvailable === undefined) || frameState === "loading" || (localVideo && !panelVisible) || (video && !videoReady && !failed)
+	const previewState = accessPending || imagePending || downscaling || !visible || (readText && file.isPending) || (page && !framed && pageAvailable === undefined) || frameState === "loading" || (isVideo && !panelVisible) || (video && !videoReady && !failed)
 		? "loading"
 		: loadFailed ? "error" : unavailable ? "unavailable" : "content";
 	const placeholder = (
@@ -207,14 +216,25 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 			<Icon className="size-7" />
 		</span>
 	);
+	const markdownPage = isMarkdown ? (
+		<MarkdownFileView
+			artifactOrigin={cloud ? access.data?.replace(/\/+$/, "") : contentUrl ? new URL(rawUrl ?? contentUrl).origin : undefined}
+			content={excerpt ? markdownExcerpt(preview) : content}
+			filePath={row.path}
+			presentation="thumbnail"
+			sessionId={row.sessionId}
+			truncated={file.data?.contentTruncated ?? false}
+			version={file.dataUpdatedAt}
+		/>
+	) : null;
 	return (
-		<span inert ref={container} data-preview-state={previewState} className={cn("pointer-events-none absolute inset-0 block overflow-hidden", isMarkdown || plainText ? "ao-document-surface" : "bg-[var(--solid-muted,var(--muted))]")} aria-hidden="true">
+		<span inert ref={container} data-preview-state={previewState} className={cn("pointer-events-none absolute inset-0 block overflow-hidden", isMarkdown || plainText || (excerpt && (table || mermaid)) ? "ao-document-surface" : "bg-[var(--solid-muted,var(--muted))]")} aria-hidden="true">
 			{accessPending || imagePending || unavailable ? placeholder : !visible || downscaling ? null : image ? (
 				<img src={imageSrc} alt="" decoding="sync" onError={() => setFailed(true)} className="h-full w-full object-cover object-top" />
 			) : video ? (
 				<>
 					{videoReady ? null : <span className="absolute inset-0 grid place-items-center text-passive"><Icon className="size-icon-lg" /></span>}
-					<video ref={videoRef} crossOrigin={mediaCrossOrigin(video)} muted onCanPlay={() => setVideoReady(true)} onError={() => setFailed(true)} onLoadedData={() => setVideoReady(true)} playsInline preload="metadata" src={video} tabIndex={-1} className="relative h-full w-full object-cover object-top" />
+					<video ref={videoRef} crossOrigin={mediaCrossOrigin(video)} muted onCanPlay={() => setVideoReady(true)} onError={retryPinned} onLoadedData={() => setVideoReady(true)} playsInline preload="metadata" src={video} tabIndex={-1} className="relative h-full w-full object-cover object-top" />
 				</>
 			) : page ? (
 				framed ? (
@@ -241,33 +261,28 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 			) : pdf ? (
 				<div className="flex h-full min-h-0 flex-col overflow-hidden">
 					{/* A cloud file's URL already carries its version. */}
-					<PdfPreview cloud={cloud} firstPageOnly onError={() => {
-						setFailed(true);
-						if (!cloud) return;
-						pinnedPdf.repin();
-						refreshAccess();
-					}} path={row.path} src={cloud ? pdf : versionedUrl(pdf, row.updatedAt)} />
+					<PdfPreview cloud={cloud} firstPageOnly onError={retryPinned} path={row.path} src={cloud ? pdf : versionedUrl(pdf, row.updatedAt)} />
 				</div>
+			) : excerpt && table ? (
+				<TableExcerpt content={content} path={row.path} />
 			) : table ? (
 				<TableFileView content={content.slice(0, 4000)} path={row.path} />
+			) : excerpt && mermaid ? (
+				<MermaidBlock code={content} interactive={false} fill />
 			) : mermaid ? (
 				<div className="h-full overflow-hidden p-3"><MermaidBlock code={content} interactive={false} /></div>
+			) : excerpt && plainText ? (
+				<CodeExcerpt content={content} path={row.path} />
 			) : plainText ? (
 				<pre className="m-0 h-full overflow-hidden whitespace-pre-wrap break-words p-4 font-mono text-caption leading-relaxed text-foreground [mask-image:linear-gradient(to_bottom,black_75%,transparent)]">{text}</pre>
+			) : excerpt ? (
+				<div data-markdown-excerpt="" className="h-full overflow-hidden">{markdownPage}</div>
 			) : (
 				<span
 					className="absolute left-0 top-0 block origin-top-left"
 					style={{ width: MARKDOWN_PAGE_WIDTH, height: PAGE_HEIGHT, transform: `scale(${width / MARKDOWN_PAGE_WIDTH})` }}
 				>
-					<MarkdownFileView
-						artifactOrigin={cloud ? access.data?.replace(/\/+$/, "") : contentUrl ? new URL(rawUrl ?? contentUrl).origin : undefined}
-						content={content}
-						filePath={row.path}
-						presentation="thumbnail"
-						sessionId={row.sessionId}
-						truncated={file.data?.contentTruncated ?? false}
-						version={file.dataUpdatedAt}
-					/>
+					{markdownPage}
 				</span>
 			)}
 		</span>

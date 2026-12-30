@@ -8,8 +8,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ChatImage } from "./ChatImage";
 import { ChatImageSourceProvider } from "./chat-image-source";
 
-const cloudCp = vi.hoisted(() => ({ getWorkspaceReviewRevision: vi.fn() }));
-vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloudCp, ready: true, baseUrl: "https://cloud.test" }) }));
+const readRevision = vi.hoisted(() => vi.fn());
+vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ ready: true, baseUrl: "https://cloud.test" }) }));
+vi.mock("../../lib/host-clients", async (original) => ({ ...await original<typeof import("../../lib/host-clients")>(), clientForSessionHost: (hostId?: string) => ({ GET: (route: string, init: { params: unknown }) => readRevision(hostId, route, init.params) }) }));
 import { chatImageSaveName } from "./chat-image-actions";
 import { MAX_CHAT_IMAGE_BYTES } from "../../../shared/chat-image";
 
@@ -182,7 +183,7 @@ describe("ChatImage source fallback", () => {
 
 describe("ChatImage in a Cloud chat", () => {
 	it("draws an image the agent named by its workspace path, read through the control plane", async () => {
-		cloudCp.getWorkspaceReviewRevision.mockResolvedValue({ exists: true, encoding: "base64", mediaType: "image/png", content: "iVBORw==" });
+		readRevision.mockResolvedValue({ data: { exists: true, encoding: "base64", mediaType: "image/png", content: "iVBORw==" } });
 		render(
 			<QueryClientProvider client={new QueryClient()}>
 				<ChatImageSourceProvider sessionId="cloud-1" cloud={{ orgId: "org-1" } as never}>
@@ -191,7 +192,7 @@ describe("ChatImage in a Cloud chat", () => {
 			</QueryClientProvider>,
 		);
 		await waitFor(() => expect(screen.getByRole("img")).toHaveAttribute("src", "data:image/png;base64,iVBORw=="));
-		expect(cloudCp.getWorkspaceReviewRevision).toHaveBeenCalledWith("org-1", "cloud-1", { path: "docs/shot.png", scope: "combined", side: "after" });
+		expect(readRevision).toHaveBeenCalledWith("cloud:org-1", "/api/v1/sessions/{sessionId}/workspace/file/revision", { path: { sessionId: "cloud-1" }, query: expect.objectContaining({ path: "docs/shot.png", scope: "combined", side: "after" }) });
 	});
 
 	it("leaves a web image in a Cloud chat as it is", () => {

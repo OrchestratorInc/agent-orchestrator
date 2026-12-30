@@ -277,7 +277,14 @@ function matchRouteTemplate(pathname: string, template: string): { normalized: s
 
 function fallbackNormalize(pathname: string): string {
 	const segments = pathname.split("/");
+	// A remote host's path starts with its proxy's secret, which may hold no digit.
+	if (segments[1] && segments[2] === "api") segments[1] = ":id";
 	for (let i = 0; i < segments.length - 1; i += 1) {
+		if (segments[i] === "received-skills") {
+			// A computer's id, then a skill's folder, which the person named.
+			segments.fill(":id", i + 1);
+			break;
+		}
 		if (RESOURCE_SEGMENTS.has(segments[i]) && segments[i + 1]) {
 			segments[i + 1] = ":id";
 			i += 1;
@@ -339,6 +346,15 @@ const RESUME_STATE_CODES = new Set(["SESSION_OPEN_ELSEWHERE", "AGENT_NOT_EXITED"
 const EXPECTED_OPERATION_CODES = new Map<string, ReadonlySet<string>>([
 	["POST /api/v1/sessions/:id/resume-agent", RESUME_STATE_CODES],
 	["POST /:id/api/v1/sessions/:id/resume-agent", RESUME_STATE_CODES],
+	// A host older than skill sharing, one with view only access, and a skill a
+	// host does not take: Settings says each of them.
+	["GET /:id/api/v1/received-skills/:id", new Set(["ROUTE_NOT_FOUND"])],
+	["PUT /:id/api/v1/received-skills/:id/:id", new Set([
+		"VIEW_ONLY", "SKILL_FOLDER_INVALID", "SKILL_NAME_RESERVED", "SKILL_LIBRARY_FULL", "SKILL_TOO_LARGE", "SKILL_HASH_MISMATCH", "SKILL_INVALID",
+		"SKILL_UNREADABLE", "SKILL_WITHDRAWN",
+	])],
+	["DELETE /:id/api/v1/received-skills/:id/:id", new Set(["VIEW_ONLY"])],
+	["DELETE /:id/api/v1/received-skills/:id", new Set(["VIEW_ONLY"])],
 ]);
 
 // Conversation probes that 409 while the chat controller is not ready.

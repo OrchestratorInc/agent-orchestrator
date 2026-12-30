@@ -81,12 +81,16 @@ export const sharedFrom = cachedBy((item): { name: string; body: string } | null
 	if (raw === undefined || !sender?.trim()) return null;
 	const text = humanVisibleText(raw);
 	const via = VIA_PREFIX.exec(text);
-	return via ? { name: sender.trim(), body: text.slice(via[0].length) } : null;
+	if (!via) return null;
+	const body = text.slice(via[0].length);
+	// The agent may have typed its own header after the one `ao send` wrote.
+	const host = item.kind === "message" ? item.senderHost : item.detail?.senderHost;
+	return { name: sender.trim(), body: host?.sessionId ? stripSenderPrefix(body, host.sessionId) : body };
 });
 
 export function stripSenderPrefix(text: string, senderSessionId: string): string {
 	const escaped = senderSessionId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	return text.replace(new RegExp(`^\\[from (?:worker\\s+)?${escaped}(?:\\s+"[^"]*")?\\]\\s*`), "");
+	return text.replace(new RegExp(`^(?:\\[(?:from|via) (?:worker\\s+)?${escaped}(?:\\s+"[^"]*")?\\]\\s*)+`), "");
 }
 
 /** Items never change in place, so each is parsed once however often the timeline renders. */
