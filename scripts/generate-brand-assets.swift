@@ -130,7 +130,7 @@ let silhouette = svg(solid("#000"))
 // lit rim and the bottom and right a shaded one, and the eyes sit in a recess.
 // The outline is the flat drawing's and the eyes stay solid Ink.
 let iconRuto: String = {
-    let rim = number(8), recess = 6.0, lit = "#B4E6FF", shaded = "#1785CE"
+    let rim = number(7), recess = 6.0, lit = "#86D5FE", shaded = "#1785CE"
     let slope = "x1=\"300\" y1=\"330\" x2=\"640\" y2=\"770\" gradientUnits=\"userSpaceOnUse\""
     let stop = { (offset: String, colour: String) in "<stop offset=\"\(offset)\" stop-color=\"\(colour)\"/>" }
     let whole = "width=\"1024\" height=\"1024\""
@@ -358,32 +358,11 @@ func background(_ size: Int) -> CGImage {
 let iconComposerTool = URL(fileURLWithPath: run("/usr/bin/xcode-select", ["-p"]).trimmingCharacters(in: .whitespacesAndNewlines))
     .deletingLastPathComponent().appendingPathComponent("Applications/Icon Composer.app/Contents/Executables/ictool").path
 
-/// icon.json with the dark appearance's tile and baton as its only ones.
-let darkDocument: Data = {
-    let dark = { (fills: Any?) -> Any in (fills as! [[String: Any]]).first { $0["appearance"] as? String == "dark" }!["value"]! }
-    var copy = document
-    copy["fill"] = dark(copy.removeValue(forKey: "fill-specializations"))
-    copy["groups"] = (copy["groups"] as! [[String: Any]]).map { group -> [String: Any] in
-        var group = group
-        group["layers"] = (group["layers"] as! [[String: Any]]).map { layer -> [String: Any] in
-            var layer = layer
-            if let fills = layer.removeValue(forKey: "fill-specializations") { layer["fill"] = dark(fills) }
-            return layer
-        }
-        return group
-    }
-    return try! JSONSerialization.data(withJSONObject: copy)
-}()
-
-/// A real Icon Composer render of the dark tile (squircle mask applied by
-/// ictool). Its Dark rendition brightens the glass edge into an outline around
-/// Ruto, so this renders the dark tile with the Default rendition's glass.
+/// A real Icon Composer render of the dark tile (squircle mask applied by ictool).
 func ictool(platform: String, size: Int) -> CGImage {
-    let icon = temporary("\(UUID().uuidString).icon"), output = temporary("\(UUID().uuidString).png")
-    try! fm.copyItem(at: iconBundle, to: icon)
-    try! darkDocument.write(to: icon.appendingPathComponent("icon.json"))
-    run(iconComposerTool, [icon.path, "--export-image", "--output-file", output.path, "--platform", platform,
-                           "--rendition", "Default", "--width", "\(size)", "--height", "\(size)", "--scale", "1"])
+    let output = temporary("\(UUID().uuidString).png")
+    run(iconComposerTool, [iconBundle.path, "--export-image", "--output-file", output.path, "--platform", platform,
+                           "--rendition", "Dark", "--width", "\(size)", "--height", "\(size)", "--scale", "1"])
     return load(output)
 }
 
