@@ -2087,6 +2087,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 								"rounded-md text-xs text-destructive",
 							)}
 							data-testid="browser-preview-error"
+							role="alert"
 						>
 							{navState.hostViewOnly
 								? t("browser.hostViewOnly", {
@@ -2094,6 +2095,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 										page: t("settings.remoteHosts"),
 										setting: t("remote.shareThisComputer"),
 										access: t("remote.deviceAccess.full"),
+										command: "ao remote view-only off",
 									})
 								: navState.error}
 						</p>
