@@ -97,8 +97,8 @@ jobs:
 
           if [ "$RESULT" = match ]; then
             [ -n "$number" ] || exit 0
-            gh api -X PATCH "$issues/$number" -f state=closed -f state_reason=completed --silent
             gh api "$issues/$number/comments" -f body="The website serves the current install script again. [Run]($run_url)" --silent
+            gh api -X PATCH "$issues/$number" -f state=closed -f state_reason=completed --silent
             echo "Closed #$number"
             exit 0
           fi
