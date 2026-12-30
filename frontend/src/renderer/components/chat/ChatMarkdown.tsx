@@ -45,6 +45,8 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { isCloudArtifactFilesQueryKeyOf } from "../../hooks/useCloudArtifacts";
 import { cloudSessionsQueryKey, remoteWorkspaceQueryKey, workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { useTranslation } from "react-i18next";
+import { usePointerRest } from "../../hooks/usePointerRest";
+import { warmArtifactHoverPreview } from "../../lib/artifact-preview";
 import { artifactTitle } from "../../lib/artifacts";
 import { artifactFileIcon, artifactTypeLabel } from "../artifact-file-icon";
 import { LOCAL_HOST } from "../../lib/hosts";
@@ -90,7 +92,7 @@ import { MarkdownFrontmatterPreview } from "./MarkdownFrontmatterPreview";
 import { LinkFavicon } from "../LinkPreviewCard";
 import { GitHubMark, PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink, pullRequestChipLabel } from "./PullRequestLink";
 import { useCachedLinkFavicons } from "../../hooks/useLinkPreview";
-import { canLoadLinkFavicon, isPullRequestLink, preloadLinkFavicon } from "../../lib/link-preload";
+import { canLoadLinkFavicon, isPullRequestLink, preloadLinkFavicon, warmArtifactLink } from "../../lib/link-preload";
 import { ChatPathMenu, ChatPathMenuContext } from "../ChatPathMenu";
 import { ArtifactLinkPreviewCard, SessionLinkPreviewCard, type SessionLinkPreview } from "../SessionLinkPreviewCard";
 import {
@@ -860,14 +862,14 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 /** A session's chip in a reply: its mark and the link's words, or the session's name for a bare link. */
 function SessionChipContent({ href, bare, children }: { href: string; bare: boolean; children: ReactNode }) {
 	const workspaces = useChatLinkWorkspaces();
-	const { sessionLinkHostId } = useContext(OpenChatLink);
+	const ready = useContext(ChatLinkWorkspacesReady);
 	const words = (
 		<InsideMarkdownLink.Provider value>
 			<InsideChip.Provider value>{children}</InsideChip.Provider>
 		</InsideMarkdownLink.Provider>
 	);
 	return (
-		<LinkedSession href={href} workspaces={workspaces} sourceHostId={sessionLinkHostId}>
+		<LinkedSession href={href} workspaces={workspaces} ready={ready}>
 			{({ title, mark }) => (
 				<>
 					{mark ?? <AOMascot className="size-icon-sm shrink-0 self-center" />}
@@ -1061,6 +1063,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			filePath={ownArtifact ?? (filePath && href ? workspaceFileOpenTarget(href, filePath) : filePath)}
 			menuPath={menuPath ?? (href && (filePath || isPotentialWorkspaceFileLink(href)) ? normalizeWorkspaceFileReference(href) : undefined)}
 			onFileOpen={onFileOpen}
+			onHoverIntent={sessionLink && route && !isSessionLink(route) ? () => warmArtifactLink(route, sessionLinkHostId) : undefined}
 			hoverPreview={placeLink ? undefined : sessionLink
 				? () => isSessionLink(route!)
 					? <SessionLinkPreviewCard href={route!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} onOpen={onSessionLinkOpen && ((event) => (opensInMainView(event) ? onSessionLinkOpen(route!, { mainView: true }) : onSessionLinkOpen(route!)))} {...preview} />
@@ -1657,11 +1660,11 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 	const queryClient = useContext(QueryClientContext);
 	const cards = hrefs.flatMap((href) => {
 		const target = parseArtifactLink(href);
-		const session = target && source.workspaces.find((workspace) => workspace.id === target.projectId)?.sessions.find((candidate) => candidate.id === target.sessionId);
+		const session = target && !target.hostId && source.workspaces.find((workspace) => workspace.id === target.projectId)?.sessions.find((candidate) => candidate.id === target.sessionId);
 		const artifact = target && session ? artifactAtPath(session.artifactFiles, target.path) : undefined;
 		return session && artifact ? [{ href, session, artifact }] : [];
 	});
-	const unlisted = hrefs.filter((href) => parseArtifactLink(href) && !cards.some((card) => card.href === href)).join("\n");
+	const unlisted = hrefs.filter((href) => parseArtifactLink(href)?.hostId === undefined && !cards.some((card) => card.href === href)).join("\n");
 	const remoteHostId = sessionLinkHostId && sessionLinkHostId !== LOCAL_HOST ? sessionLinkHostId : undefined;
 	useEffect(() => {
 		if (!unlisted || !source.ready || !queryClient) return;
@@ -1675,6 +1678,7 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 		void queryClient.invalidateQueries({ predicate: (query) => isCloudArtifactFilesQueryKeyOf(query.queryKey, sessionIds) });
 	}, [unlisted, source.ready, queryClient, remoteHostId, sessionLinkSourceKind]);
 	const { t } = useTranslation();
+	const rest = usePointerRest();
 	const turn = useContext(TurnArtifactPaths);
 	const previews = cards.filter(({ session, artifact }) => !turn || turn.sessionId !== session.id || !turn.paths.has(artifact.path));
 	if (previews.length === 0) return null;
@@ -1689,6 +1693,8 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 						<HoverCard>
 							<HoverCardTrigger asChild>
 								<Pressable
+									onPointerEnter={() => queryClient && rest.start(() => warmArtifactHoverPreview(row, queryClient))}
+									onPointerLeave={rest.stop}
 									onClick={() => openSession?.(href)}
 									className="group flex w-full min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface transition-colors hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60"
 								>

@@ -58,11 +58,14 @@ function useDiagramTheme(): DiagramTheme {
 export const MermaidBlock = memo(function MermaidBlock({
 	code,
 	interactive = true,
+	fill = false,
 	onLinkOpen,
 }: {
 	code: string;
 	/** Passive document thumbnails render the diagram without buttons or link actions. */
 	interactive?: boolean;
+	/** Draws the diagram alone, scaled to fit its box, as a hover card shows it. */
+	fill?: boolean;
 	/**
 	 * Where a web link inside the diagram goes. Chat passes its AO Browser
 	 * handler; surfaces without one (file preview) leave it undefined and
@@ -138,8 +141,8 @@ export const MermaidBlock = memo(function MermaidBlock({
 	const showingDiagram = svg !== undefined && !showSource;
 
 	return (
-		<div data-chat-find-exclude="" className={cn(CHAT_BOX_CLASS, "group/code my-2.5")}>
-			<ChatBoxHeader
+		<div data-chat-find-exclude="" className={fill ? "h-full" : cn(CHAT_BOX_CLASS, "group/code my-2.5")}>
+			{fill ? null : <ChatBoxHeader
 				data-excerpt-exclude=""
 				label="mermaid"
 				extra={interactive ? <div className="flex items-center gap-1.5">
@@ -178,9 +181,9 @@ export const MermaidBlock = memo(function MermaidBlock({
 					{/* Always shown, like every box's copy. */}
 					<CopyButton compact size="icon-xs" text={code} label="Copy diagram source" className="[&_svg]:size-icon-sm" />
 				</div> : null}
-			/>
+			/>}
 			{showingDiagram ? (
-				<div className="overflow-x-auto px-3 pt-1 pb-3">
+				<div className={fill ? "h-full p-3" : "overflow-x-auto px-3 pt-1 pb-3"}>
 					{/* The SVG string is sanitized in `lib/mermaid-diagram.ts`
 					    (mermaid strict mode plus DOMPurify; scripts and
 					    active-content tags forbidden, `foreignObject` labels
@@ -196,7 +199,7 @@ export const MermaidBlock = memo(function MermaidBlock({
 						// The theme already matches AO's: the diagram re-renders with
 						// mermaid's dark theme when AO is dark (see
 						// useDiagramTheme), so no CSS inversion is applied here.
-						className="mx-auto max-w-full [&>svg]:mx-auto [&>svg]:h-auto [&>svg]:max-w-full"
+						className={fill ? "h-full [&>svg]:mx-auto [&>svg]:size-full" : "mx-auto max-w-full [&>svg]:mx-auto [&>svg]:h-auto [&>svg]:max-w-full"}
 						dangerouslySetInnerHTML={{ __html: svg }}
 					/>
 				</div>

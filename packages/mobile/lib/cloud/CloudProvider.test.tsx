@@ -679,4 +679,43 @@ describe("CloudProvider", () => {
 		await mount();
 		expect(latest?.chatHarnesses).toEqual([]);
 	});
+
+	it("runs nothing on a saved Grok login Cloud doesn't offer, but still lists it as saved", async () => {
+		const login = (provider: string) => ({ id: provider, provider, label: "default", validationState: "valid" });
+		const saved = [login("codex"), login("grok")];
+		fixtures.client.listProviderConnections.mockImplementation(async () => ({ providerConnections: saved }));
+		await mount();
+		expect(latest?.connections).toEqual([login("codex")]);
+		expect(latest?.savedConnections).toEqual(saved);
+
+		fixtures.client.getMe.mockImplementation(async () => me("a", { chatHarnesses: ["codex", "grok"] }));
+		await reResolve();
+		expect(latest?.connections).toEqual(saved);
+	});
+
+	it("notices Cloud offering or withdrawing Grok when the app comes back or the logins are read again", async () => {
+		fixtures.polling = true;
+		await mount();
+		expect(latest?.chatHarnesses).not.toContain("grok");
+
+		fixtures.client.getMe.mockImplementation(async () => me("a", { chatHarnesses: ["codex", "grok"] }));
+		await act(async () => { fixtures.appState.forEach((listener) => listener("active")); await flush(); });
+		expect(latest?.chatHarnesses).toEqual(["codex", "grok"]);
+
+		fixtures.client.getMe.mockImplementation(async () => me("a", { chatHarnesses: ["codex"] }));
+		await act(async () => { await latest?.refreshConnections(); });
+		expect(latest?.chatHarnesses).toEqual(["codex"]);
+	});
+
+	it("keeps the newest answer about what Cloud offers when an older read lands last", async () => {
+		await mount();
+		const answers: ((value: ReturnType<typeof me>) => void)[] = [];
+		fixtures.client.getMe.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
+		await act(async () => { fixtures.options?.onForbidden?.(); void latest?.refreshConnections(); void latest?.refreshConnections(); await flush(); });
+		expect(answers).toHaveLength(3);
+		await act(async () => { answers[2](me("a", { chatHarnesses: ["codex"] })); await flush(); });
+		await act(async () => { answers[1](me("a", { chatHarnesses: ["codex", "grok"] })); await flush(); });
+		await act(async () => { answers[0](me("a", { chatHarnesses: ["codex", "grok"] })); await flush(); });
+		expect(latest?.chatHarnesses).toEqual(["codex"]);
+	});
 });

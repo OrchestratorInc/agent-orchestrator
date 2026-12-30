@@ -13,8 +13,8 @@ export type NamedSession = { title?: string; mark?: ReactNode };
 
 type Render = (named: NamedSession) => ReactNode;
 
-/** Looks in the chat's own list first, then in every other list the sidebar keeps that the link can reach. */
-export function LinkedSession({ href, workspaces, sourceHostId, children }: { href: string; workspaces: readonly WorkspaceSummary[]; sourceHostId?: string; children: Render }) {
+/** Looks in the chat's own list first, then in every other list the sidebar keeps. */
+export function LinkedSession({ href, workspaces, ready, children }: { href: string; workspaces: readonly WorkspaceSummary[]; ready: boolean; children: Render }) {
 	const canRead = useContext(QueryClientContext) !== undefined;
 	const target = useMemo(() => parseSessionLink(href), [href]);
 	const found = useMemo(() => {
@@ -23,13 +23,13 @@ export function LinkedSession({ href, workspaces, sourceHostId, children }: { hr
 		const session = workspace?.sessions.find((candidate) => candidate.id === target.sessionId);
 		return workspace && session ? { workspace, session } : undefined;
 	}, [target, workspaces]);
-	return target && !found && canRead && linkReachesElsewhere(target, sourceHostId)
+	return target && !found && canRead && linkReachesElsewhere(target, ready)
 		? <SessionElsewhere target={target}>{children}</SessionElsewhere>
 		: <FoundSession found={found}>{children}</FoundSession>;
 }
 
 function SessionElsewhere({ target, children }: { target: SessionLinkTarget; children: Render }) {
-	return <FoundSession found={useListedSession(target)}>{children}</FoundSession>;
+	return <FoundSession found={useListedSession(target).found}>{children}</FoundSession>;
 }
 
 function FoundSession({ found, children }: { found?: ListedSession; children: Render }) {
@@ -55,6 +55,6 @@ export function LinkedSessionMark({ href, sourceHostId, sourceKind, fallback }: 
 }
 
 function SourcedSessionMark({ href, sourceHostId, sourceKind, fallback }: { href: string; sourceHostId?: string; sourceKind?: "cloud"; fallback: ReactNode }) {
-	const { workspaces } = useSessionLinkSource(sourceHostId, sourceKind);
-	return <LinkedSession href={href} workspaces={workspaces} sourceHostId={sourceHostId}>{({ mark }) => mark ?? fallback}</LinkedSession>;
+	const { workspaces, ready } = useSessionLinkSource(sourceHostId, sourceKind);
+	return <LinkedSession href={href} workspaces={workspaces} ready={ready}>{({ mark }) => mark ?? fallback}</LinkedSession>;
 }

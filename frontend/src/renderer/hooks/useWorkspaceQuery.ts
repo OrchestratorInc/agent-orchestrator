@@ -844,6 +844,7 @@ export function toCloudWorkspaceSession(
 		// The caller's own pin; older control planes send none.
 		isPinned: session.pinned ?? false,
 		pinnedAt: session.pinnedAt,
+		readAt: session.readAt,
 		provider: toAgentProvider(session.harness),
 		reviewerHarness: toReviewerHarnessId(session.reviewerHarness),
 		autoReviewEnabled: session.autoReviewEnabled ?? false,
@@ -1568,7 +1569,7 @@ export function useCloudWorkspacesLoading(enabled = true): boolean {
 	return enabled && (loading || org.isLoading || own.isLoading || shared.isLoading);
 }
 
-export type CloudSources = { own: SourceState; shared: SourceState; error?: unknown };
+export type CloudSources = { own: SourceState; shared: SourceState };
 
 export function useWorkspaceQuery(options: WorkspaceSubscriptionOptions = {}) {
 	const local = useQuery({ ...workspaceQueryOptions, subscribed: options.subscribed, enabled: options.enabled });
@@ -1658,7 +1659,7 @@ export function useWorkspaceQuery(options: WorkspaceSubscriptionOptions = {}) {
 	};
 	const own = sourceState(cloudData !== undefined && cloudSessionData !== undefined, ownError);
 	const shared = sourceState(sharedData !== undefined, orgId === undefined ? orgError : sharedError);
-	const cloudSources: CloudSources = { own, shared, error: ownError ?? sharedError ?? undefined };
+	const cloudSources: CloudSources = { own, shared };
 	return withQueryFields(local, { data, cloudError, cloudSources });
 }
 

@@ -3448,7 +3448,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(document.querySelector("[data-turn-worked]")).toBeNull();
 	});
 
-	it("keeps a failed call in view after the turn settles and folds its work", () => {
+	it("folds a failed call, a carded artifact and a claim with no turn under Worked for, and keeps an artifact with no card in view", () => {
 		const turnId = "settled-turn-failure";
 		const at = "2026-08-11T10:01:00Z";
 		const call = (id: string, sequence: number, activity: Pick<ConversationActivity, "activityKind" | "status" | "summary" | "detail">) => ({
@@ -3456,8 +3456,8 @@ describe("ChatWorkspace timeline", () => {
 		});
 		const snapshot: ConversationSnapshot = {
 			...chatFixtureEmpty,
-			latestSequence: 5,
-			turns: [{ id: turnId, state: "completed", requestedAt: at, startedAt: at, completedAt: "2026-08-11T10:01:30Z" }],
+			latestSequence: 8,
+			turns: [{ id: turnId, state: "completed", requestedAt: at, startedAt: at, completedAt: "2026-08-11T10:01:30Z", artifacts: [{ path: "report.html", status: "added" }] }],
 			items: [
 				{
 					kind: "message", id: "prompt", turnId, sequence: 1, revision: 0,
@@ -3471,8 +3471,11 @@ describe("ChatWorkspace timeline", () => {
 					streaming: false, createdAt: at,
 				},
 				call("lookup", 4, { activityKind: "mcp_tool", status: "failed", summary: "search_issues", detail: { server: "github", toolName: "search_issues", error: "rate limited" } }),
+				call("artifact", 5, { activityKind: "system", status: "completed", summary: "report.html", detail: { event: "artifact", artifact: { path: "report.html", name: "report.html", url: "/api/v1/sessions/ao-demo/artifact-files/report.html" } } }),
+				{ ...call("claim", 6, { activityKind: "ao_action", status: "completed", summary: "Claimed a pull request", detail: { action: "pull_request.claimed", operationId: "claim-1" } }), turnId: undefined },
+				call("old-artifact", 7, { activityKind: "system", status: "completed", summary: "notes.html", detail: { event: "artifact", artifact: { path: "notes.html", name: "notes.html", url: "/api/v1/sessions/ao-demo/artifact-files/notes.html" } } }),
 				{
-					kind: "message", id: "reply", turnId, sequence: 5, revision: 0,
+					kind: "message", id: "reply", turnId, sequence: 8, revision: 0,
 					role: "assistant", origin: "provider", text: "The tracker was unavailable.",
 					streaming: false, createdAt: at,
 				},
@@ -3481,8 +3484,41 @@ describe("ChatWorkspace timeline", () => {
 
 		render(<ChatWorkspace snapshot={snapshot} />);
 
-		expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
-		expect(screen.queryByText("Built project")).not.toBeInTheDocument();
+		const worked = screen.getByRole("button", { name: /Worked for/ });
+		expect(worked).toHaveAttribute("aria-expanded", "false");
+		expect(screen.queryByText("Search issues")).not.toBeInTheDocument();
+		expect(screen.getAllByTestId("reported-artifact-row").map((row) => row.textContent)).toEqual([expect.stringContaining("Notes")]);
+		expect(screen.queryByText("Claimed a pull request")).not.toBeInTheDocument();
+
+		fireEvent.click(worked);
+		expect(screen.getByText("Search issues")).toBeInTheDocument();
+		expect(screen.getAllByTestId("reported-artifact-row")).toHaveLength(2);
+		expect(screen.getByText("Claimed a pull request")).toBeInTheDocument();
+	});
+
+	it("keeps a failed call in view when the settled turn gave no reply", () => {
+		const turnId = "settled-turn-no-reply";
+		const at = "2026-08-11T10:01:00Z";
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			latestSequence: 2,
+			turns: [{ id: turnId, state: "completed", requestedAt: at, startedAt: at, completedAt: "2026-08-11T10:01:30Z" }],
+			items: [
+				{
+					kind: "message", id: "prompt", turnId, sequence: 1, revision: 0,
+					role: "user", origin: "human", text: "Look it up",
+					streaming: false, createdAt: at,
+				},
+				{
+					kind: "activity", id: "lookup", turnId, sequence: 2, revision: 0, createdAt: at,
+					activityKind: "mcp_tool", status: "failed", summary: "search_issues",
+					detail: { server: "github", toolName: "search_issues", error: "rate limited" },
+				},
+			],
+		};
+
+		render(<ChatWorkspace snapshot={snapshot} />);
+
 		expect(screen.getByText("Search issues")).toBeInTheDocument();
 	});
 
