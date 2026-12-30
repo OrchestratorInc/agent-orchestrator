@@ -531,6 +531,15 @@ func encodeResult(result any) ([]byte, error) {
 	return bytes.TrimSpace(buffer.Bytes()), nil
 }
 
+func sessionSendBody(caller string, args map[string]any) map[string]any {
+	// This route adds no header, so a typed one is all that names the sender to a terminal agent: keep exactly one.
+	message, _ := args["message"].(string)
+	if rest := domain.WithoutSenderHeader(message, caller); rest != message {
+		args["message"] = "[from " + caller + "] " + rest
+	}
+	return map[string]any{"senderSessionId": caller}
+}
+
 func reviewTriggerBody(caller string, args map[string]any) map[string]any {
 	rerun, _ := args["rerun"].(bool)
 	body := map[string]any{"requesterSessionId": caller, "source": "agent", "rejectReviewedHead": !rerun, "enableAutoInject": true}
@@ -740,7 +749,7 @@ var catalog = []catalogTool{
 		map[string]any{"sessionId": otherSessionProp, "message": stringProp("The message, at most 4096 bytes.")},
 		[]string{"sessionId", "message"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/send",
-			body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"senderSessionId": caller} }}))),
+			body: sessionSendBody}))),
 	destructive(onSubagents(otherSession(routed("session_interrupt", "Interrupt a session's turn", "Stops the turn a session runs now. The session stays, and a later message starts it again.", true,
 		map[string]any{"sessionId": otherSessionProp}, []string{"sessionId"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/stop-turn"})))),

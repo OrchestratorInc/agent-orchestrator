@@ -4556,6 +4556,66 @@ func TestDeferredMergeTeardown_AdmittedTeardownIsNotSkipped(t *testing.T) {
 	}
 }
 
+type guardedSessionTerminator struct {
+	st          *fakeStore
+	id          domain.SessionID
+	beforeAllow func()
+	calls       int
+	terminated  bool
+}
+
+func (*guardedSessionTerminator) HoldsArchive(context.Context, domain.SessionID) bool { return false }
+
+func (*guardedSessionTerminator) KillMerged(context.Context, domain.SessionID, domain.SessionControllerOwner) (bool, error) {
+	return false, errors.New("expected KillMergedIf")
+}
+
+func (g *guardedSessionTerminator) KillMergedIf(
+	ctx context.Context,
+	_ domain.SessionID,
+	_ domain.SessionControllerOwner,
+	allow func(context.Context, domain.SessionRecord) (bool, error),
+) (bool, error) {
+	g.calls++
+	if g.beforeAllow != nil {
+		g.beforeAllow()
+	}
+	ok, err := allow(ctx, g.st.sessions[g.id])
+	if err != nil || !ok {
+		return false, err
+	}
+	g.terminated = true
+	return true, nil
+}
+
+func TestArchiveMergedRechecksUseInsideKillMergedIf(t *testing.T) {
+	m, st, _ := newManager()
+	mergedAt := m.clock().Add(-time.Minute)
+	rec := exited("mer-1")
+	rec.Kind = domain.KindWorker
+	rec.Mode = domain.SessionModeChat
+	rec.TerminateOnPRMerge = true
+	rec.Activity.State = domain.ActivityIdle
+	st.sessions[rec.ID] = rec
+	st.prs[rec.ID] = []domain.PullRequest{{URL: "pr1", Merged: true, StateChangedAt: mergedAt}}
+
+	terminator := &guardedSessionTerminator{
+		st: st,
+		id: rec.ID,
+		beforeAllow: func() {
+			cur := st.sessions[rec.ID]
+			cur.Metadata.LatestUserPromptAt = mergedAt.Add(time.Minute)
+			st.sessions[rec.ID] = cur
+		},
+	}
+	m.SetCompletionTerminator(terminator)
+
+	m.ArchiveMergedWorkers(ctx, []domain.SessionRecord{rec})
+	if terminator.calls != 1 || terminator.terminated {
+		t.Fatalf("calls=%d terminated=%v, want 1 attempt refused inside KillMergedIf", terminator.calls, terminator.terminated)
+	}
+}
+
 func TestArchiveMergedWorkers_LeavesAWorkerThatResumedAfterTheListRunning(t *testing.T) {
 	m, st, _ := newManager()
 	terminator := &fakeCompletionTerminator{}

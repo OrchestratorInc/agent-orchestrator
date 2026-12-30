@@ -521,7 +521,15 @@ func (m *Manager) terminateCompletedSession(ctx context.Context, id domain.Sessi
 		return errors.Errorf("terminate completed session %s: session terminator is not configured", id)
 	}
 	before, live := m.liveBeforeEnd(ctx, id)
-	terminated, err := terminator.KillMerged(ctx, id, owner)
+	var (
+		terminated bool
+		err        error
+	)
+	if guarded, ok := terminator.(mergedKillGuard); ok {
+		terminated, err = guarded.KillMergedIf(ctx, id, owner, m.mergeArchiveAllowed)
+	} else {
+		terminated, err = terminator.KillMerged(ctx, id, owner)
+	}
 	// Cleanup can fail after the terminal write; the row decides whether the
 	// session ended (the report is claimed once per termination).
 	if terminated {
