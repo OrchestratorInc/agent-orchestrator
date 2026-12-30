@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { ArtifactFindScope } from "../components/ArtifactFindScope";
-import { usePdfArtifactFind } from "./usePdfArtifactFind";
+import * as artifactFind from "../lib/artifact-find";
+import { PDF_PREPARED_TEXT_CACHE_BUDGET_BYTES, usePdfArtifactFind } from "./usePdfArtifactFind";
 
 function Page({ page, text }: { page: number; text: string }) {
 	const root = useRef<HTMLDivElement>(null);
@@ -98,5 +99,51 @@ describe("PDF artifact find", () => {
 		const input = await search("hello"); fireEvent.change(input, { target: { value: "absent" } });
 		await act(async () => { resolve({ items: [{ str: "hello" }] }); await content; });
 		await screen.findByText("No results"); expect(screen.queryByText("1/1")).toBeNull();
+	});
+	it("reuses prepared text across repeated queries and keeps highlight order across pages", async () => {
+		const realEngine = artifactFind.createArtifactFindEngine();
+		const prepareSpy = vi.spyOn(realEngine, "prepareText");
+		const preparedSpy = vi.spyOn(realEngine, "occurrencesPreparedAsync");
+		vi.spyOn(artifactFind, "createArtifactFindEngine").mockReturnValue(realEngine);
+		const texts = ["café first", "cafe\u0301 second ＸＲ１"];
+		const pdf = fakePdf(texts);
+		render(<ArtifactFindScope identity="reuse"><Pdf pdf={pdf} texts={texts} /></ArtifactFindScope>);
+		const input = await search("café");
+		await screen.findByText("1/2");
+		expect(prepareSpy).toHaveBeenCalledTimes(2);
+		expect(preparedSpy).toHaveBeenCalledTimes(2);
+		fireEvent.change(input, { target: { value: "XR1" } });
+		await screen.findByText("1/1");
+		expect(prepareSpy).toHaveBeenCalledTimes(2);
+		expect(preparedSpy).toHaveBeenCalledTimes(4);
+		await waitFor(() => expect((CSS.highlights.get("artifact-find-active") as unknown as Set<Range>)?.values().next().value?.toString()).toBe("ＸＲ１"));
+		fireEvent.change(input, { target: { value: "café" } });
+		await screen.findByText("1/2");
+		expect(prepareSpy).toHaveBeenCalledTimes(2);
+		const layer2 = document.querySelector("[data-page-number='2'] .pdf-text-layer")!;
+		act(() => { layer2.innerHTML = "<span>cafe\u0301 second ＸＲ１</span>"; });
+		await waitFor(() => {
+			const all = Array.from(CSS.highlights.get("artifact-find-matches") as unknown as Set<Range>);
+			expect(all.map((r) => r.toString())).toEqual(["café", "cafe\u0301"]);
+		});
+		fireEvent.keyDown(input, { key: "Enter" });
+		await waitFor(() => expect((CSS.highlights.get("artifact-find-active") as unknown as Set<Range>)?.values().next().value?.toString()).toBe("cafe\u0301"));
+	});
+	it("falls back to uncached matching once the prepared cache budget is full", async () => {
+		const realEngine = artifactFind.createArtifactFindEngine();
+		const prepareSpy = vi.spyOn(realEngine, "prepareText");
+		const uncachedSpy = vi.spyOn(realEngine, "occurrencesAsync");
+		vi.spyOn(artifactFind, "createArtifactFindEngine").mockReturnValue(realEngine);
+		const overBudgetPage = "a".repeat(Math.floor(PDF_PREPARED_TEXT_CACHE_BUDGET_BYTES / 2) + 16) + " needle";
+		const pdf = fakePdf([overBudgetPage, "second needle"]);
+		render(<ArtifactFindScope identity="budget"><Pdf pdf={pdf} texts={["page1", "second needle"]} /></ArtifactFindScope>);
+		const input = await search("needle");
+		await screen.findByText("1/2");
+		expect(prepareSpy).toHaveBeenCalledTimes(1);
+		expect(uncachedSpy).toHaveBeenCalledTimes(1);
+		fireEvent.change(input, { target: { value: "second" } });
+		await screen.findByText("1/1");
+		expect(prepareSpy).toHaveBeenCalledTimes(1);
+		expect(uncachedSpy).toHaveBeenCalledTimes(3);
 	});
 });

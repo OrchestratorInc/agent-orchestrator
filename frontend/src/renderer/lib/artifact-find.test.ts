@@ -222,4 +222,23 @@ describe("artifact text search", () => {
 			expect(vi.getTimerCount()).toBe(0);
 		} finally { dispose(); }
 	});
+	it("reuses prepared text with identical ranges and honors cancellation", async () => {
+		const engine = createArtifactFindEngine();
+		for (const [text, query] of [
+			["Hello HELLO hello", "hello"],
+			["ＸＲ１０７ａｂｃ９", "XR107abc9"],
+			["café cafe\u0301", "café"],
+			["Straße STRASSE ẞ", "strasse"],
+			["oﬃce", "office"],
+			["a\n  b\u00a0c", "a b c"],
+		] as const) {
+			const prepared = await engine.prepareText(text);
+			expect(await engine.occurrencesPreparedAsync(prepared, query)).toEqual(await engine.occurrencesAsync(text, query));
+		}
+		const prepared = await engine.prepareText("a".repeat(500) + "café".repeat(500));
+		const stop = new AbortController();
+		stop.abort();
+		await expect(engine.prepareText("café".repeat(200), stop.signal)).rejects.toMatchObject({ name: "AbortError" });
+		await expect(engine.occurrencesPreparedAsync(prepared, "café", stop.signal)).rejects.toMatchObject({ name: "AbortError" });
+	});
 });
