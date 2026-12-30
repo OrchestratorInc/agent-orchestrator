@@ -181,6 +181,26 @@ func (s *server) addBrowserRunTool() {
 	s.mcp.AddTool(browserRunTool, s.callBrowserRun)
 }
 
+// BrowserRunDefinition lets native harness extensions use the MCP tool's
+// description and input schema without maintaining their own copies.
+func BrowserRunDefinition() *mcp.Tool {
+	s := server{cfg: SessionConfigFromEnv()}
+	if !s.browserRunAvailable() {
+		return nil
+	}
+	return browserRunTool
+}
+
+// RunBrowserScript is the single-call equivalent of tools/call for clients
+// without MCP. Only the arguments come from the client, never the identity.
+func RunBrowserScript(ctx context.Context, args json.RawMessage) (*mcp.CallToolResult, error) {
+	s := server{cfg: SessionConfigFromEnv(), daemon: NewDaemonClient()}
+	if s.cfg.BrowserScriptsOff {
+		return mcpToolError(errors.New("browser scripts are disabled")), nil
+	}
+	return s.callBrowserRun(ctx, &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: args}})
+}
+
 func (s *server) callBrowserRun(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	var raw json.RawMessage
 	if req != nil && req.Params != nil {
