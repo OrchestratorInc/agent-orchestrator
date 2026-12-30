@@ -1,0 +1,113 @@
+package daemon
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+)
+
+func recoverAfterLogin(ctx context.Context, store *sqlite.Store, accounts *agentaccounts.Service, chats *chat.Service, manager sessionLifecycle, changes <-chan struct{}, log *slog.Logger) {
+	defer sentryobs.RecoverBackground()
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		if err := resumeWaiting(ctx, store, accounts, chats, manager, log); err != nil && ctx.Err() == nil {
+			log.Warn("check work awaiting sign-in", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-changes:
+		case <-ticker.C:
+		}
+	}
+}
+
+func resumeWaiting(ctx context.Context, store *sqlite.Store, accounts *agentaccounts.Service, chats *chat.Service, manager sessionLifecycle, log *slog.Logger) error {
+	checked := map[string]time.Time{}
+	check := func(id string) time.Time {
+		if at, ok := checked[id]; ok {
+			return at
+		}
+		at, ok := accounts.CheckWaitingLogin(ctx, id)
+		if !ok {
+			at = time.Time{}
+		}
+		checked[id] = at
+		return at
+	}
+	runs, err := store.WaitingAutomationAccounts(ctx)
+	if err != nil {
+		return err
+	}
+	for _, account := range runs {
+		if at := check(account); !at.IsZero() {
+			if err := store.ConfirmAutomationLogin(ctx, account, at); err != nil {
+				return err
+			}
+		}
+	}
+	waiting, err := store.ConversationsAwaitingLogin(ctx)
+	if err != nil {
+		return err
+	}
+	for _, conversation := range waiting {
+		id := conversation.SessionID
+		rec, found, err := store.GetSession(ctx, id)
+		if err != nil || !found || rec.IsTerminated || rec.ProvisionState.IsProvisioning() {
+			continue
+		}
+		account, err := accounts.SessionAccountID(ctx, id, conversation.Harness)
+		if err != nil || account == "" {
+			continue
+		}
+		at := check(account)
+		if at.IsZero() {
+			continue
+		}
+		cleared, err := store.ConfirmConversationLogin(ctx, conversation.ConversationID, at, time.Now().UTC())
+		if err != nil {
+			return err
+		}
+		if !cleared {
+			continue
+		}
+		if _, err := store.NextQueuedTurn(ctx, conversation.ConversationID); err != nil {
+			continue
+		}
+		if err := chats.ReleaseQueued(ctx, id); err != nil {
+			log.Warn("release chat after sign-in", "session", id, "error", err)
+		}
+	}
+	resume, ok := manager.(interface {
+		ResumeAgentWithMode(context.Context, domain.SessionID) (sessionmanager.RestoreResult, error)
+	})
+	if !ok {
+		return nil
+	}
+	sessions, err := store.SessionsAwaitingLogin(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range sessions {
+		rec, found, err := store.GetSession(ctx, id)
+		if err != nil || !found || !rec.WaitingForLogin() {
+			continue
+		}
+		account, err := accounts.SessionAccountID(ctx, id, rec.Harness)
+		if err != nil || account == "" || !check(account).After(rec.UpdatedAt) {
+			continue
+		}
+		if _, err := resume.ResumeAgentWithMode(ctx, id); err != nil {
+			log.Warn("start session after sign-in", "session", id, "error", err)
+		}
+	}
+	return nil
+}

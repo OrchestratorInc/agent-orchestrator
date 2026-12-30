@@ -249,6 +249,7 @@ func interfaceHandoff(policy domain.SessionInterfaceTransitionPolicy) controller
 
 // Controller drives one Chat session.
 type Controller struct {
+	waitForLogin func(context.Context, domain.SessionID, domain.AgentHarness, string, bool) (bool, error)
 	sessionID    domain.SessionID
 	reviewID     string
 	conversation domain.ConversationRecord
@@ -2050,6 +2051,12 @@ func (c *Controller) sendLocked(
 	waitsForSwitch := queueWhenBusy && msg.QueuedProviderSwitch != "" && c.reviewID == ""
 	needsRefresh := queueWhenBusy && c.needsEndpointRefresh()
 	shouldQueue := queueWhenBusy && (c.busy() || queuedAhead || waitsForSwitch || msg.Parked || pauseDrain || needsRefresh)
+	if !shouldQueue && queueWhenBusy && c.harness == domain.HarnessClaudeCode && c.reviewID == "" && c.waitForLogin != nil {
+		shouldQueue, err = c.waitForLogin(ctx, c.sessionID, c.harness, c.conversation.ID, false)
+		if err != nil {
+			return domain.ConversationTurn{}, err
+		}
+	}
 	markedSending := false
 	if !shouldQueue {
 		c.setSendingTurn(turnID)
@@ -3095,6 +3102,11 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 			}
 			c.queuedSwitch(c.sessionID)
 			return nil
+		}
+		if c.waitForLogin != nil && c.reviewID == "" {
+			if waiting, err := c.waitForLogin(ctx, c.sessionID, c.harness, c.conversation.ID, false); waiting || err != nil {
+				return err
+			}
 		}
 		if limit == 0 {
 			preview = preview[:drainRun(preview)]

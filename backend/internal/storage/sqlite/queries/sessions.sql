@@ -745,3 +745,6 @@ SELECT EXISTS(
 -- store runs that DELETE directly via tx.ExecContext inside
 -- Store.DeleteSession, inside the same transaction as the SessionIsSeed
 -- probe and the raw change_log cleanup.
+
+-- name: SessionsAwaitingLogin :many
+SELECT id FROM sessions WHERE is_terminated = 0 AND provision_state = 'provisioning' AND provision_error = ?;

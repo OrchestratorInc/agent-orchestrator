@@ -18,10 +18,11 @@ function stepLabel(step: SessionProvisionStep, status: StepStatus, agentName: st
  * falling back to the generic label once steps finish or before one starts.
  */
 export function startupStatusLabel(
-	startup: { failed: boolean; steps: readonly SessionProvisionStep[]; agentName: string; label?: string },
+	startup: { failed: boolean; error?: string; steps: readonly SessionProvisionStep[]; agentName: string; label?: string },
 	t: TFunction,
 ): string {
 	if (startup.failed) return startup.label ?? t("chat.startup.failed");
+	if (startup.error === "Needs sign-in") return t("settings.connectors.status.needsSignIn");
 	if (startup.label) return startup.label;
 	const active = startup.steps.find((step) => step.status === "running");
 	if (active) return stepLabel(active, "running", startup.agentName, t);

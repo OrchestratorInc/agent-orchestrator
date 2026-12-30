@@ -177,3 +177,7 @@ type AgentAccountFolder struct {
 	// check reads the computer's login, not the folder's.
 	SignedIn func(context.Context) bool
 }
+
+func NeedsAgentLogin(err error) bool {
+	return errors.Is(err, ErrAgentAccountSignedOut) || errors.Is(err, ErrAgentAccountDefaultUnusable) || errors.Is(err, ErrAgentAccountSignInExpired) || errors.Is(err, ErrChatAuthRequired) || errors.Is(err, ErrAgentAuthRequired)
+}

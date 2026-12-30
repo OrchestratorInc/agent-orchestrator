@@ -2702,6 +2702,42 @@ func (q *Queries) SessionIsSeed(ctx context.Context, id domain.SessionID) (bool,
 	return is_seed, err
 }
 
+const sessionsAwaitingLogin = `-- name: SessionsAwaitingLogin :many
+
+SELECT id FROM sessions WHERE is_terminated = 0 AND provision_state = 'provisioning' AND provision_error =
+`
+
+// NOTE: the `DELETE FROM sessions WHERE id = ? AND <seed-state predicates>`
+// statement is intentionally NOT a sqlc query — same sqlc 1.31 SQLite-parser
+// bug as documented in queries/changelog.sql: trailing string literals (and
+// placeholders) on the RHS of `=` in a DELETE get silently stripped, so the
+// generated SQL ends up mid-clause and the row count is meaningless. The
+// store runs that DELETE directly via tx.ExecContext inside
+// Store.DeleteSession, inside the same transaction as the SessionIsSeed
+// probe and the raw change_log cleanup.
+func (q *Queries) SessionsAwaitingLogin(ctx context.Context, provisionError string) ([]domain.SessionID, error) {
+	rows, err := q.db.QueryContext(ctx, sessionsAwaitingLogin, provisionError)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []domain.SessionID{}
+	for rows.Next() {
+		var id domain.SessionID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setSessionAutoFix = `-- name: SetSessionAutoFix :execrows
 UPDATE sessions SET
     auto_inject_ci = COALESCE(CAST(?1 AS BOOLEAN), auto_inject_ci),

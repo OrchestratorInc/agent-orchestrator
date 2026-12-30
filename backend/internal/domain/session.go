@@ -929,3 +929,9 @@ func (s Session) LastEventAt() time.Time {
 func (s SessionRecord) NeedsImportResume() bool {
 	return s.Metadata.ImportSource != nil && !s.Metadata.ImportSource.Adopted
 }
+
+const NeedsSignIn = "Needs sign-in"
+
+func (r SessionRecord) WaitingForLogin() bool {
+	return !r.IsTerminated && r.ProvisionState.IsProvisioning() && r.ProvisionError == NeedsSignIn
+}

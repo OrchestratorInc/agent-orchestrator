@@ -125,6 +125,7 @@ type AutomationPage struct {
 
 // AutomationRun is the durable execution record for one scheduled occurrence.
 type AutomationRun struct {
+	LoginAccountID string              `json:"-"`
 	ID             AutomationRunID     `json:"id"`
 	AutomationID   AutomationID        `json:"automationId"`
 	ScheduledFor   time.Time           `json:"scheduledFor"`

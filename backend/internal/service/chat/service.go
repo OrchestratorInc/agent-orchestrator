@@ -59,6 +59,7 @@ type SessionReader interface {
 
 // Service owns the live Chat controllers.
 type Service struct {
+	loginRequired          func(context.Context, domain.SessionID, domain.AgentHarness) bool
 	objectiveSuggestions   ObjectiveSuggestions
 	findMu                 sync.Mutex
 	findCache              map[string]cachedFind
@@ -341,11 +342,12 @@ func (g controllerGate) unlock() { <-g }
 // Options configures a Service. The id factory and clock are injected so tests
 // are deterministic.
 type Options struct {
-	AppRunID   string
-	Store      Store
-	Reader     SnapshotReader
-	PageReader SnapshotPageReader
-	Sessions   SessionReader
+	LoginRequired func(context.Context, domain.SessionID, domain.AgentHarness) bool
+	AppRunID      string
+	Store         Store
+	Reader        SnapshotReader
+	PageReader    SnapshotPageReader
+	Sessions      SessionReader
 	// Reviews decides whether an agent may ask about a review. Nil never asks.
 	Reviews ReviewUse
 	Drivers ports.ChatDriverRegistry
@@ -457,6 +459,7 @@ func New(opts Options) *Service {
 		log:                    log,
 		newID:                  opts.NewID,
 		now:                    now,
+		loginRequired:          opts.LoginRequired,
 		onAccountChanged:       opts.OnAccountChanged,
 		recheckAccount:         opts.RecheckAccount,
 		prChanged:              opts.PRChanged,
@@ -1547,6 +1550,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if switchKeepsQueue {
 		controller.pendingResume, _ = ctx.Value(resumeSwitchKey{}).(*switchResume)
 	}
+	controller.waitForLogin = s.waitForLogin
 	controller.turnsDispatched = s.turnsDispatched
 	controller.telemetry = &s.telemetry
 	controller.onUsageLimitResetMissing = s.backfillUsageLimitReset

@@ -921,9 +921,9 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 	}
 	confirmed := s.loginConfirmed
 	r.loginReported = prev != nil && prev.loginReported && (err != nil || (prev.identity.Email == r.identity.Email && prev.identity.OrgID == r.identity.OrgID))
-	if r.knownUnusable() || r.limitsProblem == domain.AgentAccountProblemSignInExpired || r.identityProblem == domain.AgentAccountProblemSignInExpired {
+	if r.knownUnusable() {
 		r.loginReported = false
-	} else if confirmed != nil && !r.loginReported && err == nil && (r.identity.LoggedIn || r.identity.SignedIn) && (r.limitsErr == "" || !r.identity.SignedIn || account.PerToken()) {
+	} else if confirmed != nil && !r.loginReported && r.confirmsLogin(account) {
 		r.loginReported = true
 		defer confirmed(account, r.at)
 	}
@@ -2259,4 +2259,56 @@ func (s *Service) Usage(ctx context.Context, days int) ([]AccountUsage, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].AccountID < out[j].AccountID })
 	return out, nil
+}
+
+func (s *Service) LaunchLogin(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, pinned string) (string, bool) {
+	if harness != domain.HarnessClaudeCode {
+		return "", false
+	}
+	p := domain.AgentAccountProviderClaude
+	if active, _ := s.observeEndpointPolicy(p); active {
+		return "", false
+	}
+	if id != "" {
+		accountID, err := s.SessionAccountID(ctx, id, harness)
+		if err != nil {
+			return "", false
+		}
+		if pinned != "" && pinned != accountID {
+			return pinned, true
+		}
+		pinned = accountID
+	} else if pinned == "" {
+		account, err := s.newSessionAccount(ctx, p)
+		if err == nil {
+			pinned = account.ID
+		} else if errors.Is(err, ports.ErrAgentAccountDefaultUnusable) {
+			pinned, _ = s.defaultID(ctx, p)
+		}
+	}
+	return pinned, s.cachedReading(pinned).knownUnusable()
+}
+
+func (s *Service) CheckWaitingLogin(ctx context.Context, id string) (time.Time, bool) {
+	account, err := s.find(ctx, id)
+	if err != nil {
+		return time.Time{}, false
+	}
+	if account.APIKey() {
+		at := s.now()
+		key, err := readAPIKey(account.Home)
+		return at, err == nil && s.checkKey(ctx, account.Provider, key) == nil
+	}
+	r := s.refreshReading(ctx, account, true)
+	if !r.confirmsLogin(account) {
+		return time.Time{}, false
+	}
+	return r.at, true
+}
+
+func (r *reading) confirmsLogin(account domain.AgentAccount) bool {
+	if r == nil || r.identityErr != "" || r.knownUnusable() || r.limitsConflict != nil || r.limitsProblem == domain.AgentAccountProblemNoAccess || r.limitsProblem == domain.AgentAccountProblemRenewalPending {
+		return false
+	}
+	return r.identity.LoggedIn && (account.Provider == domain.AgentAccountProviderClaude || account.PerToken() || !r.identity.SignedIn || r.limitsErr == "")
 }

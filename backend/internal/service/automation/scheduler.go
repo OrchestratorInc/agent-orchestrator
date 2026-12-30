@@ -53,6 +53,7 @@ type SessionSpawner interface {
 // schedulerStore is deliberately separate from CRUD Store so focused CRUD
 // tests and alternate read adapters need not implement daemon-only operations.
 type schedulerStore interface {
+	WaitForAutomationLogin(context.Context, domain.AutomationRunID, string, time.Time) error
 	ListDueAutomations(context.Context, time.Time, int64) ([]domain.Automation, error)
 	MaterializeAutomationRuns(context.Context, domain.AutomationID, time.Time, []domain.AutomationRun, time.Time, time.Time, time.Time) (bool, error)
 	AutomationSessionReadyToComplete(context.Context, domain.SessionID, domain.AutomationRunID, bool, time.Time) (bool, error)
@@ -251,11 +252,55 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 	if run.Prompt != "" {
 		prompt = run.Prompt
 	}
-	if id, ok := s.lastRunSession(launchCtx, store, definition, run.ID); ok {
+	previous, reuse := s.lastRunSession(launchCtx, store, definition)
+	id := previous.ID
+	harness := definition.Harness
+	if reuse {
+		harness = previous.Harness
+	} else if harness == "" {
+		if project, ok, err := s.store.GetProject(ctx, string(definition.ProjectID)); err == nil && ok {
+			harness = project.Config.Worker.Harness
+			if definition.Kind == domain.KindOrchestrator {
+				harness = project.Config.Orchestrator.Harness
+			}
+		}
+	}
+	accountID := run.LoginAccountID
+	park := func() error { return store.WaitForAutomationLogin(context.WithoutCancel(ctx), run.ID, accountID, now) }
+	if s.login != nil {
+		var waiting bool
+		accountID, waiting = s.login(launchCtx, id, harness, accountID)
+		if waiting && accountID != "" {
+			return park()
+		}
+	}
+	if reuse && previous.Activity.State == domain.ActivityExited {
+		if err := s.spawner.ResumeAutomationAgent(launchCtx, id, definition.OwnerID); err != nil {
+			if accountID != "" && loginRequired(err) {
+				return park()
+			}
+			s.logger.Warn("automation run starts a new session: resume failed", "automation", definition.ID, "session", id, "err", err)
+			reuse = false
+			accountID = ""
+		}
+	}
+	if reuse && definition.Model != "" {
+		if err := s.spawner.SetAutomationModel(launchCtx, id, definition.Model, definition.Effort, string(run.ID), definition.OwnerID); err != nil {
+			if accountID != "" && loginRequired(err) {
+				return park()
+			}
+			s.logger.Warn("automation run starts a new session: model change failed", "automation", definition.ID, "session", id, "err", err)
+			reuse = false
+		}
+	}
+	if reuse {
 		if err := s.admitLaunch(ctx, run); err != nil {
 			return releaseRefusedRun(ctx, store, run, err, now)
 		}
 		if err := s.spawner.SendAutomationPrompt(launchCtx, id, prompt, string(run.ID), definition.DisplayName, definition.OwnerID); err != nil {
+			if accountID != "" && loginRequired(err) {
+				return park()
+			}
 			_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
 			return errors.Join(err, markErr)
 		}
@@ -273,7 +318,7 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		}
 	}
 	session, _, _, spawnErr := s.spawner.Spawn(launchCtx, ports.SpawnConfig{
-		ProjectID: definition.ProjectID, Kind: definition.Kind, Harness: definition.Harness,
+		ProjectID: definition.ProjectID, Kind: definition.Kind, Harness: definition.Harness, AgentAccountID: run.LoginAccountID,
 		AgentConfig:    ports.AgentConfig{Model: definition.Model, Mode: definition.Mode, Effort: definition.Effort},
 		EffortOverride: definition.Model != "" || definition.Effort != "",
 		Prompt:         prompt, DisplayName: definition.DisplayName, DisplayNameExplicit: definition.DisplayName != "", AutomationRunID: &run.ID,
@@ -300,8 +345,14 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 					return errors.Join(spawnErr, killErr)
 				}
 			}
+			if !ownerChanged(definition, session) && accountID != "" && loginRequired(spawnErr) {
+				return park()
+			}
 			_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(spawnErr), now)
 			return errors.Join(spawnErr, markErr)
+		}
+		if accountID != "" && loginRequired(spawnErr) {
+			return park()
 		}
 		// A paused project fails this occurrence rather than re-queueing it: the
 		// pause holds until a person starts a session or changes its settings.
@@ -327,34 +378,33 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 	return err
 }
 
-func (s *Service) lastRunSession(ctx context.Context, store schedulerStore, definition domain.Automation, runID domain.AutomationRunID) (domain.SessionID, bool) {
+func loginRequired(err error) bool {
+	var apiError *apierr.Error
+	if errors.As(err, &apiError) {
+		switch apiError.Code {
+		case "AGENT_AUTH_REQUIRED", "CHAT_AUTH_REQUIRED", "AGENT_ACCOUNT_SIGNED_OUT", "AGENT_ACCOUNT_DEFAULT_UNUSABLE":
+			return true
+		}
+	}
+	return ports.NeedsAgentLogin(err)
+}
+
+func (s *Service) lastRunSession(ctx context.Context, store schedulerStore, definition domain.Automation) (domain.SessionRecord, bool) {
 	if !definition.ContinueSession {
-		return "", false
+		return domain.SessionRecord{}, false
 	}
 	id, found, err := store.LatestAutomationRunSessionID(ctx, definition.ID)
 	if err != nil || !found {
-		return "", false
+		return domain.SessionRecord{}, false
 	}
 	session, found, err := store.GetSession(ctx, id)
 	if err != nil || !found {
-		return "", false
+		return domain.SessionRecord{}, false
 	}
 	if keep, err := s.continuable(ctx, definition, session); err != nil || !keep || ownerChanged(definition, session) {
-		return "", false
+		return domain.SessionRecord{}, false
 	}
-	if session.Activity.State == domain.ActivityExited {
-		if err := s.spawner.ResumeAutomationAgent(ctx, id, definition.OwnerID); err != nil {
-			s.logger.Warn("automation run starts a new session: resume failed", "automation", definition.ID, "session", id, "err", err)
-			return "", false
-		}
-	}
-	if definition.Model != "" {
-		if err := s.spawner.SetAutomationModel(ctx, id, definition.Model, definition.Effort, string(runID), definition.OwnerID); err != nil {
-			s.logger.Warn("automation run starts a new session: model change failed", "automation", definition.ID, "session", id, "err", err)
-			return "", false
-		}
-	}
-	return id, true
+	return session, true
 }
 
 func (s *Service) closeLastRunOrchestrator(ctx context.Context, store schedulerStore, definition domain.Automation) error {

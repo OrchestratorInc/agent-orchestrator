@@ -257,6 +257,12 @@ type AutomationRun struct {
 	Manual         bool
 }
 
+type AutomationRunLogin struct {
+	RunID        string
+	AccountID    string
+	WaitingSince sql.NullTime
+}
+
 type AwakeState struct {
 	ID       int64
 	Document string

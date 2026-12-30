@@ -823,3 +823,56 @@ func TestClaimDoesNotSupersedeManualRuns(t *testing.T) {
 		})
 	}
 }
+
+func TestAutomationWaitSurvivesNewerScheduleAndOnlyReleasesOnce(t *testing.T) {
+	store := newTestStore(t)
+	seedProject(t, store, "scheduled")
+	ctx := context.Background()
+	base := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
+	if _, err := store.CreateAutomation(ctx, domain.Automation{
+		ID: "automation-1", ProjectID: "scheduled", DisplayName: "Triage", Prompt: "Review",
+		Kind: domain.KindWorker, RRuleText: "FREQ=HOURLY", Timezone: "UTC", Enabled: true,
+		NextRunAt: base.Add(3 * time.Hour), CreatedAt: base, UpdatedAt: base,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	create := func(id domain.AutomationRunID, at time.Time) {
+		if _, _, err := store.CreateAutomationRun(ctx, domain.AutomationRun{ID: id, AutomationID: "automation-1", ScheduledFor: at, Status: domain.AutomationRunPending, CreatedAt: at, UpdatedAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	create("first", base)
+	if _, ok, err := store.ClaimNextAutomationRun(ctx, base, base.Add(time.Minute)); err != nil || !ok {
+		t.Fatal("claim", err)
+	}
+	if err := store.WaitForAutomationLogin(ctx, "first", "original", base); err != nil {
+		t.Fatal(err)
+	}
+	later := base.Add(time.Hour)
+	if err := store.ConfirmAutomationLogin(ctx, "other", later); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := store.ClaimNextAutomationRun(ctx, later, later); err != nil || ok {
+		t.Fatal("wrong account released run", err)
+	}
+	create("second", later)
+	for range 2 {
+		if err := store.ConfirmAutomationLogin(ctx, "original", later); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run, ok, err := store.ClaimNextAutomationRun(ctx, later, later.Add(time.Minute))
+	if err != nil || !ok || run.ID != "first" || run.LoginAccountID != "original" {
+		t.Fatalf("claim %+v %v", run, err)
+	}
+	if err := store.WaitForAutomationLogin(ctx, "first", "original", later); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DeleteAutomation(ctx, "automation-1"); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := store.WaitingAutomationAccounts(ctx); err != nil || len(ids) != 0 {
+		t.Fatal("deleted automation still waiting", ids, err)
+	}
+}

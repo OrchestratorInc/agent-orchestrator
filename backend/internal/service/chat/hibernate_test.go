@@ -1260,7 +1260,7 @@ func TestBackgroundWakeRetriesAWakeWhoseHistoryLoadRanOutOfTime(t *testing.T) {
 // deadline passes is the provider's answer, so the wake is not tried again.
 func TestBackgroundWakeDoesNotRetryAProviderRefusalAtTheDeadline(t *testing.T) {
 	for name, refusal := range map[string]error{
-		"sign-in demand":       ports.ErrChatAuthRequired,
+
 		"refused history load": ports.ErrChatHistoryLoadFailed,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -2782,4 +2782,85 @@ func TestBeginMergeArchiveFencesAndRefusesInFlightSends(t *testing.T) {
 			t.Fatalf("excerpt retry after stop = %v, want ErrNoController", err)
 		}
 	})
+}
+
+func TestBackgroundWakeWaitsForLogin(t *testing.T) {
+	h, svc, resumed, calls := backgroundWakeHarness(t, func(_ context.Context, n int32) error {
+		if n == 1 {
+			return ports.ErrChatAuthRequired
+		}
+		return nil
+	})
+	ctx := t.Context()
+	turn, err := svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "keep me", ClientMessageID: "sleeping"})
+	if err != nil || turn.State != domain.TurnStateQueued {
+		t.Fatalf("send: %v %v", turn.State, err)
+	}
+	for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond * 10) {
+		waiting, err := h.st.ConversationsAwaitingLogin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(waiting) == 0 {
+			continue
+		}
+		at := h.now().Add(time.Second)
+		if cleared, err := h.st.ConfirmConversationLogin(ctx, waiting[0].ConversationID, at, at); err != nil || !cleared {
+			t.Fatalf("confirm %v %v", cleared, err)
+		}
+		if err := svc.ReleaseQueued(ctx, testSession); err != nil {
+			t.Fatal(err)
+		}
+		for time.Now().Before(deadline) && len(resumed.sentTexts()) == 0 {
+			time.Sleep(time.Millisecond * 10)
+		}
+		if calls.Load() != 2 || len(resumed.sentTexts()) != 1 {
+			t.Fatalf("wakes %d messages %v", calls.Load(), resumed.sentTexts())
+		}
+		return
+	}
+	t.Fatal("wake did not wait for login")
+}
+
+func TestQueuedDrainWaitsForLogin(t *testing.T) {
+	var signedOut atomic.Bool
+	h, conv := hibernationHarnessWith(t, "", func(opts *chatsvc.Options) {
+		opts.LoginRequired = func(context.Context, domain.SessionID, domain.AgentHarness) bool { return signedOut.Load() }
+	})
+	ctx := t.Context()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "active", ClientMessageID: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "next", ClientMessageID: "next"}); err != nil {
+		t.Fatal(err)
+	}
+	signedOut.Store(true)
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond * 10) {
+		waiting, err := h.st.ConversationsAwaitingLogin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(waiting) == 0 {
+			continue
+		}
+		if len(conv.sentTexts()) != 1 {
+			t.Fatal("sent before login")
+		}
+		signedOut.Store(false)
+		at := h.now().Add(time.Second)
+		if cleared, err := h.st.ConfirmConversationLogin(ctx, waiting[0].ConversationID, at, at); err != nil || !cleared {
+			t.Fatal("confirm", err)
+		}
+		for range 2 {
+			if err := h.svc.ReleaseQueued(ctx, testSession); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(conv.sentTexts()) != 2 {
+			t.Fatalf("sent %v", conv.sentTexts())
+		}
+		return
+	}
+	t.Fatal("queue did not wait")
 }

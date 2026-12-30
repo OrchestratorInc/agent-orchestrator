@@ -115,7 +115,7 @@ func (s *Service) AddAPIKeyAccount(ctx context.Context, p domain.AgentAccountPro
 		return AccountView{}, err
 	}
 	keep = true
-	s.read(ctx, account)
+	s.confirmSavedKey(ctx, account)
 	s.notifyDefaultChanged(p)
 	return s.view(ctx, id)
 }
@@ -248,7 +248,7 @@ func (s *Service) ReplaceAPIKey(ctx context.Context, accountID, key string) (Acc
 		}
 		return AccountView{}, err
 	}
-	s.read(ctx, account)
+	s.confirmSavedKey(ctx, account)
 	s.notifyDefaultChanged(account.Provider)
 	return s.view(ctx, account.ID)
 }
@@ -276,29 +276,19 @@ func (s *Service) readAPIKeyAccount(ctx context.Context, account domain.AgentAcc
 	s.readSeq++
 	seq := s.readSeq
 	s.mu.Unlock()
-	at := s.now()
 	_, err := readAPIKey(account.Home)
 	s.mu.Lock()
-
-	r := &reading{at: at, seq: seq, identity: domain.AgentAccountIdentityCheck{LoggedIn: err == nil}}
+	defer s.mu.Unlock()
+	r := &reading{at: s.now(), seq: seq, identity: domain.AgentAccountIdentityCheck{LoggedIn: err == nil}}
 	confirmed := r.identity
 	r.confirmed, r.confirmedSeq = &confirmed, r.seq
-	prev := s.readings[account.ID]
-	if prev != nil && prev.seq > seq {
-		s.mu.Unlock()
+	if prev := s.readings[account.ID]; prev != nil && prev.seq > seq {
 		return prev
 	}
 	if ctx.Err() == nil && !s.removing[account.ID] && !s.removed[account.ID] {
-		if err == nil && s.loginConfirmed != nil {
-			r.loginReported = true
-			if prev == nil || !prev.loginReported {
-				defer s.loginConfirmed(account, at)
-			}
-		}
 		s.readings[account.ID] = r
 		s.bumpDefaultRevision()
 	}
-	s.mu.Unlock()
 	return r
 }
 
@@ -396,4 +386,14 @@ func readAPIKey(home string) (string, error) {
 		return "", errors.New("read api key: the saved key is invalid")
 	}
 	return key, nil
+}
+
+func (s *Service) confirmSavedKey(ctx context.Context, account domain.AgentAccount) {
+	s.read(ctx, account)
+	s.mu.Lock()
+	confirmed := s.loginConfirmed
+	s.mu.Unlock()
+	if confirmed != nil {
+		confirmed(account, s.now())
+	}
 }

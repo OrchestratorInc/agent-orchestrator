@@ -687,6 +687,13 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			}
 		},
 		RecheckAccount: recheckSessionAccount,
+		LoginRequired: func(ctx context.Context, id domain.SessionID, harness domain.AgentHarness) bool {
+			if agentAccountSvc == nil {
+				return false
+			}
+			_, waiting := agentAccountSvc.LaunchLogin(ctx, id, harness, "")
+			return waiting
+		},
 		OnCodexCapacityChanged: func(sessionID domain.SessionID, generation string, observation ports.CodexCapacityObservation) {
 			if agentSvc == nil || agentSvc.CodexAccountSwitchInProgress() {
 				return
@@ -953,26 +960,12 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	}
 	sessionSvc.SetComputerLoginCheck(agentAccountSvc.RunsOnComputerLogin)
 	sessionSvc.SetUsageLimitAdvisor(agentAccountSvc)
-	// A chat refused its credentials keeps asking for a sign-in until a reading
-	// of its own account finds the login working again, however it came back.
-	agentAccountSvc.SetLoginConfirmed(func(account domain.AgentAccount, at time.Time) {
-		go func() {
-			defer sentryobs.RecoverBackground()
-			waiting, err := store.ConversationsAwaitingLogin(ctx)
-			if err != nil {
-				log.Warn("list chats awaiting sign-in", "error", err)
-				return
-			}
-			for _, conversation := range waiting {
-				id, err := agentAccountSvc.SessionAccountID(ctx, conversation.SessionID, conversation.Harness)
-				if err != nil || id != account.ID {
-					continue
-				}
-				if _, err := store.ConfirmConversationLogin(ctx, conversation.ConversationID, at, time.Now().UTC()); err != nil {
-					log.Warn("clear chat sign-in demand", "conversation", conversation.ConversationID, "error", err)
-				}
-			}
-		}()
+	loginChanges := make(chan struct{}, 1)
+	agentAccountSvc.SetLoginConfirmed(func(domain.AgentAccount, time.Time) {
+		select {
+		case loginChanges <- struct{}{}:
+		default:
+		}
 	})
 	if agentSvc != nil {
 		agentSvc.SetSavedDefaultSignIn(agentAccountSvc.DefaultSignIn)
@@ -1659,7 +1652,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		}
 	}()
 	agentSvc.WarmCodexAccounts()
-	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, sessMgr, chatSvc, telemetrySink, log)
+	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, sessMgr, chatSvc, agentAccountSvc.LaunchLogin, telemetrySink, log)
+	go recoverAfterLogin(ctx, store, agentAccountSvc, chatSvc, sessMgr, loginChanges, log)
 	lcStack.automationDone = automationDone
 	autoReview := autoreview.New(store, reviewSvc, autoreview.Config{Logger: log})
 	lcStack.autoReviewDone = autoReview.Start(ctx)

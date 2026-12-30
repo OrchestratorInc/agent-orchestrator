@@ -1077,7 +1077,31 @@ func (s *Service) startBackgroundWakeWithDrain(id domain.SessionID, allowDrain b
 			s.wakeMu.Unlock()
 		}()
 		ctx := context.Background()
+		record, err := s.requireChatSession(ctx, id)
+		if err != nil || record.IsTerminated {
+			return
+		}
+		conversation, err := s.store.ConversationForSession(ctx, id)
+		if err != nil {
+			return
+		}
+		if waiting, err := s.waitForLogin(ctx, id, record.Harness, conversation.ID, false); waiting || err != nil {
+			return
+		}
 		if err := s.wakeHibernated(ctx, id); err != nil {
+			if ports.NeedsAgentLogin(err) {
+				if current, err := s.requireChatSession(ctx, id); err == nil && !current.IsTerminated && current.HibernatedAt == nil && !s.HasLiveChatController(id) {
+					if store, ok := s.sessions.(hibernationStore); ok {
+						if _, err := store.SetSessionHibernated(ctx, id, current.Revision, record.HibernatedAt); err != nil {
+							s.log.Warn("restore sleeping chat", "error", err)
+						}
+					}
+				}
+				if _, err := s.waitForLogin(ctx, id, record.Harness, conversation.ID, true); err != nil {
+					s.log.Warn("hold chat for sign-in", "error", err)
+				}
+				return
+			}
 			// Only daemon shutdown cancels a background wake.
 			if errors.Is(err, context.Canceled) {
 				s.log.Warn("chat session wake stopped by shutdown; queued messages kept for its next start", "session", id, "err", err)
@@ -1401,4 +1425,31 @@ func (s *Service) BeginMergeArchive(
 	gate.unlock()
 	var once sync.Once
 	return func() { once.Do(controller.releaseMergeArchive) }, true, nil
+}
+
+func (s *Service) waitForLogin(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, conversationID string, refused bool) (bool, error) {
+	account, err := s.store.ConversationAccount(ctx, conversationID)
+	if err != nil {
+		return false, err
+	}
+	if account != nil && account.ReauthRequiredAt != nil {
+		return true, nil
+	}
+	if !refused && (s.loginRequired == nil || !s.loginRequired(ctx, id, harness)) {
+		return false, nil
+	}
+	store, ok := s.store.(interface {
+		RequireSessionLogin(context.Context, domain.SessionID, string, time.Time) error
+	})
+	if !ok {
+		return true, ports.ErrChatAuthRequired
+	}
+	now := s.now()
+	if err := store.RequireSessionLogin(ctx, id, domain.NeedsSignIn, now); err != nil {
+		return true, err
+	}
+	if s.activity != nil {
+		return true, s.activity.ApplyActivitySignal(ctx, id, ports.ActivitySignal{Valid: true, State: domain.ActivityWaitingInput, Timestamp: now, Event: "chat.account.reauth", UnlessExited: true})
+	}
+	return true, nil
 }

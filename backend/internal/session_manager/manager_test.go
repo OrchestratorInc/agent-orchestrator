@@ -9998,7 +9998,7 @@ func TestSpawn_TUIPiInheritedEffortWithoutModel(t *testing.T) {
 	}
 }
 
-func TestSpawn_RejectsFreshClaudeAuthInWorkspaceLaunchContext(t *testing.T) {
+func TestSpawn_WaitsForClaudeAuthInWorkspaceLaunchContext(t *testing.T) {
 	m, st, rt, ws := newManager()
 	project := st.projects["mer"]
 	project.Config.Env = map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_PROFILE": "project-profile"}
@@ -10006,12 +10006,12 @@ func TestSpawn_RejectsFreshClaudeAuthInWorkspaceLaunchContext(t *testing.T) {
 	agent := &launchAuthAgent{recordingAgent: &recordingAgent{}, status: ports.AgentAuthStatusUnauthorized}
 	m.agents = singleAgent{agent: agent}
 
-	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
+	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
 		ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
-		RequestedMode: domain.SessionModeTUI,
+		RequestedMode: domain.SessionModeTUI, Prompt: "open the task",
 	})
-	if !errors.Is(err, ports.ErrAgentAuthRequired) {
-		t.Fatalf("err = %v, want ErrAgentAuthRequired", err)
+	if err != nil || !rec.WaitingForLogin() || rec.Metadata.Prompt != "open the task" {
+		t.Fatalf("waiting=%v err=%v", rec.WaitingForLogin(), err)
 	}
 	if agent.workingDir != "/ws/mer-1" {
 		t.Fatalf("auth cwd = %q, want session workspace", agent.workingDir)
@@ -10022,8 +10022,16 @@ func TestSpawn_RejectsFreshClaudeAuthInWorkspaceLaunchContext(t *testing.T) {
 	if rt.created != 0 {
 		t.Fatal("runtime was created after a rejected fresh credential")
 	}
-	if len(st.sessions) != 0 || ws.destroyed != 1 {
-		t.Fatalf("rejected launch cleanup: sessions=%d destroyed=%d, want 0/1", len(st.sessions), ws.destroyed)
+	if len(st.sessions) != 1 || ws.destroyed != 0 {
+		t.Fatalf("rejected launch cleanup: sessions=%d destroyed=%d, want 1/0", len(st.sessions), ws.destroyed)
+	}
+
+	agent.status = ports.AgentAuthStatusAuthorized
+	if _, err = m.ResumeAgentWithMode(ctx, rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rt.created != 1 || agent.lastLaunch.Prompt != "open the task" {
+		t.Fatalf("launches=%d prompt=%q", rt.created, agent.lastLaunch.Prompt)
 	}
 }
 

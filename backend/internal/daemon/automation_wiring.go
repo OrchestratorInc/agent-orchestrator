@@ -21,8 +21,8 @@ import (
 // is up, so running it inline deadlocks port binding until the kill times out.
 // Reconciliation is best effort so one malformed legacy row cannot prevent
 // daemon readiness.
-func startAutomations(ctx context.Context, store *sqlite.Store, sessions *sessionsvc.Service, manager sessionLifecycle, chat *chatsvc.Service, telemetry ports.EventSink, logger *slog.Logger) (*automationsvc.Service, <-chan struct{}) {
-	service := automationsvc.New(automationsvc.Deps{Store: store, Spawner: automationSessions{sessions, manager, chat}, Telemetry: telemetry, Logger: logger})
+func startAutomations(ctx context.Context, store *sqlite.Store, sessions *sessionsvc.Service, manager sessionLifecycle, chat *chatsvc.Service, login automationsvc.LaunchLogin, telemetry ports.EventSink, logger *slog.Logger) (*automationsvc.Service, <-chan struct{}) {
+	service := automationsvc.New(automationsvc.Deps{Login: login, Store: store, Spawner: automationSessions{sessions, manager, chat}, Telemetry: telemetry, Logger: logger})
 	observer := automationobserver.New(service, automationobserver.Config{Logger: logger, Trigger: service.Kicks()})
 	return service, runAutomations(ctx, service.Reconcile, observer.Start, logger)
 }

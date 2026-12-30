@@ -1175,3 +1175,56 @@ func TestKeptSessionRunCompletesWhenItsTurnDoesWithoutClosing(t *testing.T) {
 		})
 	}
 }
+
+func (f *schedulerMemoryStore) WaitForAutomationLogin(ctx context.Context, id domain.AutomationRunID, accountID string, now time.Time) error {
+	_, err := f.ReleaseAutomationRun(ctx, id, domain.NeedsSignIn, now)
+	run := f.runs[id]
+	run.LoginAccountID = accountID
+	f.runs[id] = run
+	return err
+}
+
+func TestRunWaitsBeforeResumingOrSending(t *testing.T) {
+	now := time.Now().UTC()
+	session := domain.SessionRecord{ID: "first", Mode: domain.SessionModeChat, Harness: domain.HarnessClaudeCode, Kind: domain.KindWorker, Activity: domain.Activity{State: domain.ActivityExited}}
+	store := continuedRunStore(now, session)
+	spawner := &recordingSpawner{store: store}
+	waiting := true
+	svc := New(Deps{Store: store, Spawner: spawner, Login: func(_ context.Context, id domain.SessionID, _ domain.AgentHarness, _ string) (string, bool) {
+		if id != session.ID {
+			t.Fatalf("checked wrong session %s", id)
+		}
+		return "saved", waiting
+	}})
+	if err := svc.Tick(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	if run := store.runs["run-2"]; run.Status != domain.AutomationRunPending || run.LoginAccountID != "saved" || len(spawner.resumed)+len(spawner.calls)+len(spawner.sent) != 0 {
+		t.Fatalf("unexpected launch: %+v", run)
+	}
+	waiting = false
+	if err := svc.Tick(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	if len(spawner.sent[session.ID]) != 1 {
+		t.Fatalf("sent %v", spawner.sent)
+	}
+}
+
+func TestManualRunKeepsItsOccurrenceWhenLoginExpiresDuringLaunch(t *testing.T) {
+	now := time.Now().UTC()
+	store := continuedRunStore(now, domain.SessionRecord{ID: "ended", IsTerminated: true})
+	run := store.runs["run-2"]
+	run.Manual = true
+	store.runs[run.ID] = run
+	spawner := &recordingSpawner{store: store, spawnErr: ports.ErrAgentAuthRequired, leaveSeedOnErr: true}
+	svc := New(Deps{Store: store, Spawner: spawner, Login: func(context.Context, domain.SessionID, domain.AgentHarness, string) (string, bool) {
+		return "saved", false
+	}})
+	if err := svc.Tick(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.runs[run.ID]; got.Status != domain.AutomationRunPending || got.LoginAccountID != "saved" || len(spawner.kills) != 1 {
+		t.Fatalf("run %+v cleanup %v", got, spawner.kills)
+	}
+}

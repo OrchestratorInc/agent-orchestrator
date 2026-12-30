@@ -1611,3 +1611,57 @@ func TestSpawnAsyncTelemetryRequiresAcceptedBackgroundStart(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeOpeningPromptWaitsAcrossRestart(t *testing.T) {
+	for _, stop := range []bool{false, true} {
+		launcher := &recordingLauncher{startErr: ports.ErrChatAuthRequired}
+		m, st, _ := newChatManager(t, launcher)
+		m.browserCapabilities = browsersvc.NewAuthority()
+		deferred := deferredBackground(m)
+		cfg := asyncChatSpawnConfig("keep this prompt")
+		cfg.Harness = domain.HarnessClaudeCode
+		rec, _, _, err := m.Spawn(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		(*deferred)[0]()
+		if err := m.FailInterruptedProvisioning(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if !st.sessions[rec.ID].WaitingForLogin() {
+			t.Fatalf("not waiting: %s", st.sessions[rec.ID].ProvisionError)
+		}
+		if stop {
+			if _, err := m.Kill(t.Context(), rec.ID); err != nil {
+				t.Fatal(err)
+			}
+			if st.sessions[rec.ID].WaitingForLogin() {
+				t.Fatal("stopped session still waiting")
+			}
+			continue
+		}
+		launcher.startErr = nil
+		if _, err := m.ResumeAgentWithMode(t.Context(), rec.ID); err != nil {
+			t.Fatal(err)
+		}
+		(*deferred)[1]()
+		if !slices.Equal(launcher.queued, []string{cfg.Prompt}) || len(launcher.drained) != 1 || st.sessions[rec.ID].ProvisionState != domain.SessionProvisionReady {
+			t.Fatalf("queued %v drained %v error %s", launcher.queued, launcher.drained, st.sessions[rec.ID].ProvisionError)
+		}
+	}
+}
+
+func TestClaudeSignedOutAtBindingKeepsChosenAccount(t *testing.T) {
+	launcher := &recordingLauncher{}
+	m, _, _ := newChatManager(t, launcher)
+	var log []string
+	accounts := &signOutAccounts{transitionAccounts: newTransitionAccounts(&log), signedOut: "acct-b"}
+	m.agentAccounts = accounts
+	cfg := asyncChatSpawnConfig("wait here")
+	cfg.Harness = domain.HarnessClaudeCode
+	cfg.AgentAccountID = "acct-b"
+	rec, _, _, err := m.Spawn(t.Context(), cfg)
+	if err != nil || !rec.WaitingForLogin() || accounts.bound[rec.ID] != "acct-b" || !slices.Equal(launcher.queued, []string{cfg.Prompt}) || len(launcher.started) != 0 {
+		t.Fatalf("waiting %v, binding %v, queued %v, err %v", rec.WaitingForLogin(), accounts.bound, launcher.queued, err)
+	}
+}
