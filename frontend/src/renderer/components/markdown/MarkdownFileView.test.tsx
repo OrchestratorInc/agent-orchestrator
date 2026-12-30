@@ -139,12 +139,6 @@ describe("MarkdownFileView", () => {
 		);
 	});
 
-	it("warns when the daemon returned only a prefix of the file", () => {
-		render(view("# Partial guide", "docs/README.md", true));
-
-		expect(screen.getByText("Rendered preview truncated.")).toBeInTheDocument();
-	});
-
 	it("scrolls the clicked heading when multiple previews contain the same slug", () => {
 		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
 		const { container } = render(

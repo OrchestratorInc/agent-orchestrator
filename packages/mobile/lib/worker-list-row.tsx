@@ -50,7 +50,7 @@ export const WorkerListRow = memo(
 	unreachable = false,
 	isRenaming,
 	activeSwipeId,
-	nowBucket,
+	updated,
 	onSwipeOpen,
 	onSwipeClose,
 	onRenameStart,
@@ -77,12 +77,7 @@ export const WorkerListRow = memo(
 	unreachable?: boolean;
 	isRenaming: boolean;
 	activeSwipeId?: string;
-	/**
-	 * The current minute, passed in only so a row re-renders when its relative
-	 * timestamp would read differently — the memo below compares session *values*,
-	 * so nothing else would wake a row whose data has not changed.
-	 */
-	nowBucket: number;
+	updated: string;
 	onSwipeOpen(id: string, close: () => void): void;
 	onSwipeClose(id: string): void;
 	onRenameStart(): void;
@@ -122,9 +117,6 @@ export const WorkerListRow = memo(
 	const merges = usePRMerges();
 	const mergeHost = sessionHostId(session) ?? hostId;
 	const pr = workerRowPullRequest(session, (item) => item.url ? merges.get(prMergeKey(mergeHost, item.url))?.status : undefined);
-	// When the worker last changed, the time the board orders it by; `nowBucket`
-	// re-renders the row as the minute turns.
-	const updated = relativeTime(boardOrderAt(session));
 	useEffect(() => {
 		if (isRenaming) renameSettled.current = false;
 	}, [isRenaming]);
@@ -326,7 +318,7 @@ export const WorkerListRow = memo(
 	// Polls retain unchanged session objects. Bound handlers are stable too, but
 	// must be compared so a changed connection never leaves stale actions behind.
 	(prev, next) =>
-		prev.nowBucket === next.nowBucket &&
+		prev.updated === next.updated &&
 		prev.rowKey === next.rowKey &&
 		prev.projectName === next.projectName &&
 		prev.ownerLook === next.ownerLook &&

@@ -70,6 +70,7 @@ export type BrowserIpcContext = {
   pushProfileState: (session: BrowserSessionEntry) => void;
   isRendererOwned: (event: IpcMainEvent | IpcMainInvokeEvent, viewId: string) => boolean;
   setBounds: (input: BrowserBoundsInput, zoomFactor?: number) => BrowserBoundsInput | undefined;
+  oncePlaced: (applied: BrowserBoundsInput, reply: () => void) => void;
   navigate: (input: BrowserNavigateInput) => Promise<BrowserNavState>;
   clear: (viewId: string) => Promise<BrowserNavState>;
   invokeNav: (
@@ -159,6 +160,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     pushProfileState,
     isRendererOwned,
     setBounds,
+    oncePlaced,
     navigate,
     clear,
     invokeNav,
@@ -224,7 +226,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
   on("browser:setBounds", (event, input: BrowserBoundsInput) => {
     if (!input || !isRendererOwned(event, input.viewId)) return;
     const applied = setBounds(input, event.sender.getZoomFactor());
-    if (applied) event.sender.send("browser:boundsApplied", applied);
+    if (applied) oncePlaced(applied, () => event.sender.send("browser:boundsApplied", applied));
   });
   handle("browser:navigate", (event, input: BrowserNavigateInput) =>
     isRendererOwned(event, input.viewId)

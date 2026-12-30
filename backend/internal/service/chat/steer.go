@@ -298,8 +298,8 @@ func (c *Controller) PromoteQueuedTurn(
 }
 
 func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note string) (PromoteQueuedTurnResult, error) {
-	if c.handoffActive() {
-		return PromoteQueuedTurnResult{}, ErrControllerHandoff
+	if err := c.handoffErr(); err != nil {
+		return PromoteQueuedTurnResult{}, err
 	}
 
 	source, err := c.store.TurnByID(ctx, turnID)
@@ -608,11 +608,14 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	if err := hydrateExcerptReferences(ctx, c, &msg); err != nil {
 		return SteerResult{}, err
 	}
-	if c.handoffActive() {
+	if err := c.handoffErr(); err != nil {
+		if errors.Is(err, ErrNoController) {
+			return SteerResult{}, ErrNoController
+		}
 		return c.rejectSteerBeforeDispatch(ctx, msg.ClientMessageID, requestJSON,
 			durableSteerRefusal{
 				kind:           domain.ConversationSteerRejectedInterfaceTransition,
-				cause:          ErrControllerHandoff,
+				cause:          err,
 				reserveContext: "reserve interface-transition refusal",
 				persistContext: "persist interface-transition refusal",
 			})
