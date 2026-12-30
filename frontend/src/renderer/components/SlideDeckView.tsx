@@ -102,8 +102,7 @@ const PAGE_EDIT_STYLE: Readonly<Record<string, RegExp>> = {
 type Picked = PickedElement & { kind: "text" | "image" | "box"; editing: boolean };
 /** A change the page made by hand: a box moved or resized, or removed. */
 type StyleEdit = Omit<DesignEdit, "style"> & { style: SourceStyle };
-/** `also`: boxes brought to the top of their slide since the last save, saved with this edit. */
-type PageEdit = { edit: StyleEdit; remove: boolean; also?: StyleEdit[] };
+type PageEdit = { edit: StyleEdit; remove: boolean };
 type Selecting = { path: string; typeIn: boolean };
 
 function readPicked(values: Record<string, unknown>): Picked | null {
@@ -130,9 +129,7 @@ function readStyleEdit(values: unknown): StyleEdit | null {
 
 function readPageEdit(values: Record<string, unknown>): PageEdit | null {
 	const edit = readStyleEdit(values);
-	if (!edit) return null;
-	const also = Array.isArray(values.also) ? values.also.slice(0, 200).map(readStyleEdit).filter((each): each is StyleEdit => each !== null) : [];
-	return { edit, remove: values.remove === true, also };
+	return edit ? { edit, remove: values.remove === true } : null;
 }
 
 const deckPage = (page: string, deck: object) => `${page}#${new URLSearchParams({ "ao-deck": JSON.stringify(deck) }).toString()}`;
@@ -175,51 +172,79 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 	const index = Math.max(0, Math.min(picked, count - 1));
 	const refused = useCallback(() => useUiStore.getState().showGlobalToast(t("artifacts.slides.changed"), undefined, "error"), [t]);
 
+	// Boxes the page brought to the top of their slide, saved with the next change or once the box is no longer picked.
+	const raised = useRef(new Map<string, StyleEdit>());
+	const withRaised = useCallback((apply: (source: string) => string | null) => {
+		const kept = [...raised.current.values()];
+		raised.current.clear();
+		return (source: string) => apply(kept.reduce((next, each) => setSourceAttributes(next, each, { style: each.style }) ?? next, source));
+	}, []);
+	const saveRaised = useCallback(() => {
+		if (raised.current.size === 0) return;
+		let original = "";
+		const apply = withRaised((next) => next === original ? null : next);
+		change({
+			apply: (source) => {
+				original = source;
+				return apply(source);
+			},
+			shown: () => true,
+			onPage: true,
+			onRefused: () => undefined,
+		});
+	}, [change, withRaised]);
+	const raise = useCallback((edit: StyleEdit) => {
+		const earlier = raised.current.get(edit.path);
+		raised.current.set(edit.path, earlier && earlier.tag === edit.tag ? { ...edit, style: { ...earlier.style, ...edit.style } } : edit);
+	}, []);
+	// A page shown afresh, after an undo or a change from elsewhere, no longer has them.
+	useEffect(() => raised.current.clear(), [edits.shown]);
+	useEffect(() => saveRaised(), [index, saveRaised]);
+	const saveRaisedRef = useRef(saveRaised);
+	saveRaisedRef.current = saveRaised;
+	useEffect(() => () => saveRaisedRef.current(), []);
+
 	const onChange = useCallback((at: number, made: SlideChange) => {
 		const slide = slides?.[at];
 		if (slide === undefined) return;
 		let show = at;
 		change({
-			apply: (source) => {
+			apply: withRaised((source) => {
 				const result = changeSlide(source, at, slide, made);
 				if (result) show = result.index;
 				return result?.source ?? null;
-			},
+			}),
 			onSaved: () => setPicked(show),
 			onRefused: refused,
 		});
-	}, [change, refused, slides]);
+	}, [change, refused, slides, withRaised]);
 
 	const insert = useCallback((kind: SlideInsert) => {
 		const slide = slides?.[index];
 		if (slide === undefined) return;
 		let added = "";
 		change({
-			apply: (source) => {
+			apply: withRaised((source) => {
 				const result = insertOnSlide(source, index, slide, kind, t("artifacts.slides.tools.text"));
 				if (result) added = result.path;
 				return result?.source ?? null;
-			},
+			}),
 			onSaved: () => setSelecting({ path: added, typeIn: kind === "text" }),
 			onRefused: refused,
 		});
-	}, [change, index, refused, slides, t]);
+	}, [change, index, refused, slides, t, withRaised]);
 
-	const save = useCallback(({ edit, remove, also = [] }: PageEdit) => {
+	const save = useCallback(({ edit, remove }: PageEdit) => {
 		const designRefused = () => useUiStore.getState().showGlobalToast(t("canvas.design.errorMissing"), undefined, "error");
 		change({
-			apply: (source) => {
-				const raised = also.reduce<string | null>((next, each) => next === null ? null : setSourceAttributes(next, each, { style: each.style }), source);
-				if (raised === null) return null;
-				return remove
-					? removeSourceElement(raised, edit)
-					: setSourceAttributes(raised, edit, { style: edit.style, attributes: edit.src ? { src: edit.src, srcset: null } : undefined });
-			},
+			apply: withRaised((source) => remove
+				? removeSourceElement(source, edit)
+				: setSourceAttributes(source, edit, { style: edit.style, attributes: edit.src ? { src: edit.src, srcset: null } : undefined })),
 			shown: () => !remove,
 			onPage: true,
 			onRefused: designRefused,
 		});
-	}, [change, t]);
+	}, [change, t, withRaised]);
 
 	const stageRef = useRef<HTMLDivElement>(null);
 	const [presenting, setPresenting] = useState(false);
@@ -270,6 +295,8 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 					index={index}
 					onHistory={readOnly ? undefined : stepHistory}
 					onPick={setPicked}
+					onDeselect={saveRaised}
+					onRaise={raise}
 					onSave={save}
 					onSelected={selected}
 					selecting={selecting}
@@ -590,7 +617,7 @@ function PickedOverlay({ fonts, frame, onPicture, onResize, onRevert, onStyle, p
 }
 
 /** The page showing one slide, told which, and what is picked on it; what is done to it there is saved. */
-function SlideStage({ children, count, editable, fonts, index, inset, onHistory, onPick, onSave, onSelected, selecting, stageRef, swatches }: {
+function SlideStage({ children, count, editable, fonts, index, inset, onDeselect, onHistory, onPick, onRaise, onSave, onSelected, selecting, stageRef, swatches }: {
 	children: ReactNode;
 	fonts: readonly string[];
 	count: number;
@@ -598,8 +625,10 @@ function SlideStage({ children, count, editable, fonts, index, inset, onHistory,
 	index: number;
 	/** How far from the left the slide fits, beside the rail floating over the stage. */
 	inset: number;
+	onDeselect: () => void;
 	onHistory?: (redo: boolean) => void;
 	onPick: (index: number) => void;
+	onRaise: (edit: StyleEdit) => void;
 	onSave: (edit: PageEdit) => void;
 	onSelected: () => void;
 	selecting: Selecting | null;
@@ -661,7 +690,13 @@ function SlideStage({ children, count, editable, fonts, index, inset, onHistory,
 					onSelected();
 					frame.contentWindow?.focus();
 				}
+				if (!next) onDeselect();
 				return setPicked(next);
+			}
+			if (method === "ao/deckRaise") {
+				const raised = edit ? readStyleEdit(values) : null;
+				if (raised) onRaise(raised);
+				return;
 			}
 			if (method === "ao/deckEdit") {
 				const made = edit ? readPageEdit(values) : null;
@@ -683,7 +718,10 @@ function SlideStage({ children, count, editable, fonts, index, inset, onHistory,
 			frame.removeEventListener("load", send);
 			window.removeEventListener("message", onMessage);
 		};
-	}, [count, edit, flush, frame, index, inset, onHistory, onPick, onSave, onSelected, post, selecting]);
+	}, [count, edit, flush, frame, index, inset, onDeselect, onHistory, onPick, onRaise, onSave, onSelected, post, selecting]);
+	useEffect(() => {
+		if (!edit) onDeselect();
+	}, [edit, onDeselect]);
 
 	const styleBox = useCallback<StyleChange>((style, change) => restyle({ style }, change?.commit ?? true), [restyle]);
 	const replacePicture = useCallback((src: string) => restyle({ src }, true), [restyle]);

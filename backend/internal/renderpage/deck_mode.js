@@ -15,7 +15,7 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
   // Strong enough to beat a deck's own cursor rules: on a slide the pointer is an arrow, and a text cursor only in the text being edited.
   var SHOWN = "body>[data-ao-slide-shown]:not(#ao-deck-arrow):not(#ao-deck-arrow)";
   var ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-  var state = null, style = null, canvas = "", observer = null, picked = null, hovered = null, scale = 1, press = null, sizing = null, wanted = null, queued = false, previewed = null, nudged = null, drawn = false, raised = [];
+  var state = null, style = null, canvas = "", observer = null, picked = null, hovered = null, scale = 1, press = null, sizing = null, wanted = null, queued = false, previewed = null, nudged = null, drawn = false;
 
   function slides() {
     return document.body ? Array.prototype.filter.call(document.body.children, function (el) { return el.matches("section[data-slide]"); }) : [];
@@ -81,8 +81,6 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
     if (picked === el) return;
     picked = el;
     if (el && editing()) raise(el);
-    else if (!el && raised.length && editing() && raised[0].el.isConnected) report(raised[0].el, {});
-    else if (!el) lower();
     reportPicked();
   }
   function hover(el) {
@@ -112,33 +110,17 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
     });
     return el;
   }
-  // A picked box comes to the top of its slide on the page; that is saved with the next change, or once nothing is picked.
   function report(el, values, extra) {
-    var own = raised.find(function (each) { return each.el === el; }), style = {};
-    if (own) Object.keys(own.values).forEach(function (prop) { style[prop] = own.values[prop]; });
-    Object.keys(values).forEach(function (prop) { style[prop] = values[prop]; });
-    var edit = { path: pathOf(el), tag: el.localName, style: style };
+    var edit = { path: pathOf(el), tag: el.localName, style: values };
     if (extra) Object.keys(extra).forEach(function (key) { edit[key] = extra[key]; });
-    var also = raised.filter(function (each) { return each.el !== el && each.el.isConnected; });
-    if (also.length) edit.also = also.map(function (each) { return { path: pathOf(each.el), tag: each.el.localName, style: each.values }; });
-    raised = [];
     notify("ao/deckEdit", edit);
-  }
-  // Editing ended with nothing saved: the page goes back to what the file has.
-  function lower() {
-    raised.forEach(function (each) {
-      Object.keys(each.before).forEach(function (prop) {
-        if (each.before[prop]) each.el.style.setProperty(prop, each.before[prop]);
-        else each.el.style.removeProperty(prop);
-      });
-    });
-    raised = [];
   }
   function zOf(el) {
     var z = parseInt(window.getComputedStyle(el).zIndex, 10);
     return isFinite(z) ? z : 0;
   }
-  // Not a background or anything covering nearly all of the slide, and only over something it overlaps.
+  // A picked box comes to the top of its slide, unless it is a background or covers nearly all of it, or nothing overlaps it.
+  // The host saves that with its next change, or once the box is no longer picked (ao/deckRaise).
   function raise(el) {
     var slide = el.closest("[data-ao-slide-shown]"), parent = el.parentElement;
     if (!slide || !parent) return;
@@ -153,14 +135,10 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
       if (above && o.width > 0 && o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top) covered = true;
     });
     if (!covered) return;
-    var values = { "z-index": String(top + 1) }, before = {};
+    var values = { "z-index": String(top + 1) };
     if (window.getComputedStyle(el).position === "static") values.position = "relative";
-    var earlier = raised.find(function (each) { return each.el === el; });
-    Object.keys(values).forEach(function (prop) {
-      before[prop] = earlier && prop in earlier.before ? earlier.before[prop] : el.style.getPropertyValue(prop);
-      el.style.setProperty(prop, values[prop]);
-    });
-    raised = raised.filter(function (each) { return each !== earlier; }).concat([{ el: el, values: values, before: before }]);
+    Object.keys(values).forEach(function (prop) { el.style.setProperty(prop, values[prop]); });
+    notify("ao/deckRaise", { path: pathOf(el), tag: el.localName, style: values });
     if (picked === el) reportPicked();
   }
   // A preview keeps the box's own values to go back to; a kept change forgets them.
@@ -426,7 +404,7 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
       if (typeof next.edit === "boolean") state.edit = next.edit;
       if (typeof next.accent === "string" && /^#[0-9a-f]{3,8}$/i.test(next.accent)) state.accent = next.accent;
       draw();
-      if (!editing()) {
+      if (!editing() || turned) {
         hover(null);
         if (textEdit.active()) textEdit.finish(true);
         pick(null);
