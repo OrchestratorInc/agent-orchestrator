@@ -8045,6 +8045,7 @@
 	"artifactComments.local.count_other": "{{count}} комментария",
 	"artifactComments.local.pickOn": "Прокомментировать часть файла",
 	"artifactComments.local.pickOff": "Закончить комментирование",
+	"bots.repoSetup.uncommittedFiles": "Файлы из {{name}}, не вошедшие в коммит, останутся в исходной папке и не попадут в сеансы. Чтобы включить их, сделайте локальный коммит перед добавлением репозитория. Отправлять изменения на сервер не нужно.",
 	"bots.repoSetup.notGitQuestion": "{{name}} ещё не Git-репозиторий и не на GitHub.",
 	"bots.repoSetup.noRemoteQuestion": "{{name}} ещё не на GitHub.",
 	"bots.repoSetup.createGitHub": "Создать репозиторий на GitHub и отправить",

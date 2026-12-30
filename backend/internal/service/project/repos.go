@@ -54,7 +54,7 @@ func (m *Service) ListRepos(ctx context.Context, id domain.ProjectID) ([]Workspa
 		return []WorkspaceRepo{{
 			Name:         folderName(row.Path),
 			RelativePath: ".",
-			Repo:         row.RepoOriginURL,
+			Repo:         domain.CloneURL(row.RepoOriginURL),
 			GitStatus:    string(domain.GitStatusReady),
 			SourcePath:   row.Path,
 			Origin:       "project",
@@ -371,7 +371,7 @@ func (m *Service) prepareAddedRepo(ctx context.Context, row domain.ProjectRecord
 	if exists, err := folderExists(path); err != nil || !exists {
 		return domain.WorkspaceRepoRecord{}, apierr.Invalid("REPO_PATH_MISSING", "No folder exists at this path", map[string]any{"path": path})
 	}
-	if err := validateWorkspaceChild(ctx, path); err != nil {
+	if err := validateWorkspaceChild(ctx, path, true); err != nil {
 		return domain.WorkspaceRepoRecord{}, err
 	}
 	name := strings.TrimSpace(in.Name)
