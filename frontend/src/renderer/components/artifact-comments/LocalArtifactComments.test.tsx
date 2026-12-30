@@ -8,7 +8,7 @@ import { registerPdfDocumentText } from "../../lib/pdf-document-text";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../../stores/artifact-comments-store";
 import { TableFileView } from "../TableFileView";
 import { TooltipProvider } from "../ui/tooltip";
-import { LocalArtifactCommentMarks, LocalArtifactCommentsButton, LocalUnplacedNote, revealRange, stackPins, useDismissShown } from "./LocalArtifactComments";
+import { findQuoteRange, LocalArtifactCommentMarks, LocalArtifactCommentsButton, LocalUnplacedNote, revealRange, stackPins, useDismissShown } from "./LocalArtifactComments";
 
 const testQueryClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 function QueryWrapper({ children }: { children: ReactNode }) {
@@ -468,5 +468,37 @@ describe("useDismissShown", () => {
 		render(<DismissableCard />);
 		screen.getByTestId("footer").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
 		expect(shown()).toBeNull();
+	});
+});
+
+describe("findQuoteRange", () => {
+	afterEach(() => document.body.replaceChildren());
+
+	it("prefers standalone sum over checksum after an earlier edit", () => {
+		document.body.innerHTML = "<p>Use checksum first, then sum here.</p>";
+		const range = findQuoteRange(document.body, "sum")!;
+		expect(range.toString()).toBe("sum");
+		expect(range.startOffset).toBe(25);
+	});
+
+	it("treats Unicode letters and numbers on either side as part of the surrounding word", () => {
+		document.body.innerHTML = "<p>résum sumβ sum٣ αsum 𐐀sum sum𐐀 (sum)</p>";
+		const range = findQuoteRange(document.body, "sum")!;
+		expect(range.toString()).toBe("sum");
+		expect(range.startOffset).toBe(34);
+	});
+
+	it("still locates intentional fragments when no standalone match exists", () => {
+		document.body.innerHTML = "<p>Only checksum appears here.</p>";
+		const range = findQuoteRange(document.body, "sum")!;
+		expect(range.toString()).toBe("sum");
+		expect(range.startOffset).toBe(10);
+	});
+
+	it("treats inline-split letters as the same word and separate blocks as boundaries", () => {
+		document.body.innerHTML = "<p><span>check</span><span>sum</span></p><p>sum</p>";
+		const range = findQuoteRange(document.body, "sum")!;
+		expect(range.startContainer.parentElement?.tagName).toBe("P");
+		expect(range.toString()).toBe("sum");
 	});
 });
