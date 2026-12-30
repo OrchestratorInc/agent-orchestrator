@@ -1,5 +1,5 @@
 import type { Model } from "@ironcalc/wasm";
-import { cellKey, keyColumn, keyRow, type CellResult, type SheetCell, type SheetStep, type SheetTab } from "./sheet-file";
+import { cellKey, keyColumn, keyRow, readSheetTabs, type CellResult, type SheetCell, type SheetStep, type SheetTab } from "./sheet-file";
 import { isFormula } from "./sheet-formulas";
 
 type Library = typeof import("@ironcalc/wasm");
@@ -128,5 +128,18 @@ export class SheetEngine {
 
 	free() {
 		this.model.free();
+	}
+}
+
+export type Book = { tabs: SheetTab[]; engine: SheetEngine };
+
+/** The file as a workbook, or null when its tables are not plain grids or the engine refuses them. */
+export function openBook(library: Library, source: string): Book | null {
+	const tabs = readSheetTabs(source);
+	if (!tabs) return null;
+	try {
+		return { tabs, engine: new SheetEngine(library, tabs) };
+	} catch {
+		return null;
 	}
 }

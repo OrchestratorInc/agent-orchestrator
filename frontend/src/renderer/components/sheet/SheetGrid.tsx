@@ -2,24 +2,16 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffec
 import { useTranslation } from "react-i18next";
 import type { SheetView } from "../../hooks/useSheetEditor";
 import { cellKey, type CellLook, type SheetTab } from "../../lib/sheet-file";
-import { cellName, columnLetters, MAX_COLUMNS, MAX_ROWS, type CellAt, type CellRange } from "../../lib/sheet-formulas";
+import { cellName, MAX_COLUMNS, MAX_ROWS, type CellAt, type CellRange } from "../../lib/sheet-formulas";
 import { isMacPlatform } from "../../lib/platform";
 import { cn } from "../../lib/utils";
-import { fittedNumber } from "../office/XlsxView";
+import { CELL_PADDING, clipToCells, columnStarts, drawCells, drawHeadings, FONT_SIZE, HEADER_HEIGHT, HEADER_WIDTH, indexAt, ROW_HEIGHT, sheetFrame } from "./sheet-drawing";
 
-const ROW_HEIGHT = 24;
-const HEADER_HEIGHT = 24;
-const HEADER_WIDTH = 48;
-const COLUMN_WIDTH = 104;
 const MIN_COLUMN_WIDTH = 24;
 const MAX_COLUMN_WIDTH = 800;
-const CELL_PADDING = 6;
-const FONT_SIZE = 13;
 /** Empty rows and columns shown past the last one in use. */
 const SPARE_ROWS = 100;
 const SPARE_COLUMNS = 26;
-/** How far left of the view text may start that runs into it. */
-const OVERFLOW_COLUMNS = 20;
 const HANDLE_SIZE = 7;
 const GRAB = 5;
 
@@ -72,18 +64,6 @@ type SheetGridProps = {
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-/** The last index whose start is at or before `offset`. */
-function indexAt(starts: readonly number[], offset: number): number {
-	let low = 0;
-	let high = starts.length - 2;
-	while (low < high) {
-		const middle = Math.ceil((low + high) / 2);
-		if (starts[middle]! <= offset) low = middle;
-		else high = middle - 1;
-	}
-	return low;
-}
-
 /** The block grown toward the cell on the one side it is furthest out, as a fill goes. */
 function filledRange(from: CellRange, { row, column }: CellAt): CellRange {
 	const down = row - from.bottom;
@@ -121,14 +101,7 @@ export const SheetGrid = forwardRef<SheetGridHandle, SheetGridProps>(function Sh
 
 	const rowCount = Math.min(MAX_ROWS, Math.max(tab.rowCount, selection.focus.row, selection.anchor.row) + SPARE_ROWS);
 	const columnCount = Math.min(MAX_COLUMNS, Math.max(tab.columnCount, selection.focus.column, selection.anchor.column) + SPARE_COLUMNS);
-	const starts = useMemo(() => {
-		const list = [0];
-		for (let column = 0; column < columnCount; column += 1) {
-			const width = dragging?.column === column ? dragging.width : tab.widths.get(column) ?? COLUMN_WIDTH;
-			list.push(list[column]! + width);
-		}
-		return list;
-	}, [columnCount, dragging, tab.widths]);
+	const starts = useMemo(() => columnStarts(tab.widths, columnCount, dragging), [columnCount, dragging, tab.widths]);
 	const { row: activeRow, column: activeColumn } = selection.anchor;
 	const activeText = view.text(index, activeRow, activeColumn);
 
@@ -146,94 +119,28 @@ export const SheetGrid = forwardRef<SheetGridHandle, SheetGridProps>(function Sh
 			canvas.style.width = `${width}px`;
 			canvas.style.height = `${height}px`;
 		}
-		const css = getComputedStyle(canvas);
-		const [paper, ink, line, header, headerLine, headerInk, accent] = ["--sheet-paper", "--sheet-ink", "--sheet-line", "--sheet-header", "--sheet-header-line", "--sheet-header-ink", "--sheet-accent"].map((name) => css.getPropertyValue(name).trim());
-		const family = css.fontFamily;
-		const left = scroller.scrollLeft;
-		const top = scroller.scrollTop;
-		const firstRow = Math.floor(top / ROW_HEIGHT);
-		const lastRow = Math.min(rowCount - 1, Math.floor((top + height - HEADER_HEIGHT) / ROW_HEIGHT));
-		const firstColumn = indexAt(starts, left);
-		const lastColumn = Math.min(columnCount - 1, indexAt(starts, left + width - HEADER_WIDTH));
-		const x = (column: number) => HEADER_WIDTH + starts[column]! - left;
-		const y = (row: number) => HEADER_HEIGHT + row * ROW_HEIGHT - top;
+		const { scrollLeft: left, scrollTop: top } = scroller;
 		const range = selectedRange(selection);
 		const inRange = (row: number, column: number) => row >= range.top && row <= range.bottom && column >= range.left && column <= range.right;
 		const lookAt = (row: number, column: number): CellLook | undefined => {
 			const look = tab.cells.get(cellKey(row, column))?.look;
 			return preview && inRange(row, column) ? { ...look, ...preview } : look;
 		};
+		context.setTransform(scale, 0, 0, scale, 0, 0);
+		const frame = sheetFrame(canvas, context, { height, index, left, lookAt, rowCount, starts, tab, top, view, width });
+		const { accent, paper, x, y } = frame;
 		const box = ({ top: t0, left: l0, bottom, right }: CellRange) => {
 			const x0 = Math.max(x(Math.min(l0, columnCount - 1)), HEADER_WIDTH - 4);
 			const y0 = Math.max(y(t0), HEADER_HEIGHT - 4);
 			return { x: x0, y: y0, width: Math.min(x(Math.min(right, columnCount - 1) + 1), width + 4) - x0, height: Math.min(y(bottom + 1), height + 4) - y0 };
 		};
 
-		context.setTransform(scale, 0, 0, scale, 0, 0);
-		context.textBaseline = "middle";
-		context.fillStyle = paper!;
-		context.fillRect(0, 0, width, height);
+		drawCells(frame);
+
 		context.save();
-		context.beginPath();
-		context.rect(HEADER_WIDTH, HEADER_HEIGHT, width - HEADER_WIDTH, height - HEADER_HEIGHT);
-		context.clip();
-		for (let row = firstRow; row <= lastRow; row += 1) {
-			for (let column = firstColumn; column <= lastColumn; column += 1) {
-				const fill = lookAt(row, column)?.fill;
-				if (!fill) continue;
-				// A colour the canvas cannot read leaves the last one set.
-				context.fillStyle = paper!;
-				context.fillStyle = fill;
-				context.fillRect(x(column), y(row), starts[column + 1]! - starts[column]!, ROW_HEIGHT);
-			}
-		}
-		context.fillStyle = line!;
-		for (let row = firstRow; row <= lastRow; row += 1) context.fillRect(HEADER_WIDTH, y(row + 1) - 1, x(lastColumn + 1) - HEADER_WIDTH, 1);
-		for (let column = firstColumn; column <= lastColumn; column += 1) context.fillRect(x(column + 1) - 1, HEADER_HEIGHT, 1, y(lastRow + 1) - HEADER_HEIGHT);
-
-		const textAt = (row: number, column: number) => view.text(index, row, column);
-		const drawText = (row: number, column: number) => {
-			const text = textAt(row, column);
-			if (!text) return;
-			const look = lookAt(row, column);
-			const kind = view.kind(index, row, column);
-			context.font = `${look?.italic ? "italic " : ""}${look?.bold ? 600 : 400} ${FONT_SIZE}px ${family}`;
-			const own = starts[column + 1]! - starts[column]!;
-			const align = look?.align ?? (kind === "number" ? "right" : kind === "text" ? "left" : "center");
-			const fits = (value: string) => context.measureText(value).width <= own - CELL_PADDING * 2;
-			let shown = text.replaceAll("\n", " ");
-			let room = own;
-			if (kind === "number") shown = fits(shown) ? shown : fittedNumber(shown, view.format(index, row, column).toLowerCase() === "general", fits);
-			else if (align === "left" && !fits(shown)) {
-				const needed = context.measureText(shown).width + CELL_PADDING * 2;
-				for (let next = column + 1; room < needed && next < columnCount && !textAt(row, next); next += 1) room = starts[next + 1]! - starts[column]!;
-				// Text over empty cells hides the lines between them.
-				if (room > own) {
-					context.fillStyle = paper!;
-					for (let next = column; starts[next + 1]! - starts[column]! < Math.min(room, needed); next += 1) if (!lookAt(row, next)?.fill && !lookAt(row, next + 1)?.fill) context.fillRect(x(next + 1) - 1, y(row), 1, ROW_HEIGHT - 1);
-				}
-			}
-			context.save();
-			context.beginPath();
-			context.rect(x(column), y(row), room - 1, ROW_HEIGHT - 1);
-			context.clip();
-			context.textAlign = align;
-			context.fillStyle = ink!;
-			if (look?.color) context.fillStyle = look.color;
-			context.fillText(shown, align === "left" ? x(column) + CELL_PADDING : align === "right" ? x(column + 1) - CELL_PADDING : x(column) + own / 2, y(row) + ROW_HEIGHT / 2);
-			context.restore();
-		};
-		for (let row = firstRow; row <= lastRow; row += 1) {
-			for (let column = firstColumn - 1; column >= Math.max(0, firstColumn - OVERFLOW_COLUMNS); column -= 1) {
-				if (!textAt(row, column)) continue;
-				drawText(row, column);
-				break;
-			}
-			for (let column = firstColumn; column <= lastColumn; column += 1) drawText(row, column);
-		}
-
+		clipToCells(frame);
 		const several = !sameRange(range, { top: activeRow, left: activeColumn, bottom: activeRow, right: activeColumn });
-		context.fillStyle = accent!;
+		context.fillStyle = accent;
 		if (several) {
 			const all = box(range);
 			context.save();
@@ -243,7 +150,7 @@ export const SheetGrid = forwardRef<SheetGridHandle, SheetGridProps>(function Sh
 		}
 		const outline = (at: CellRange, thick: number, dash: number[] = []) => {
 			const { x: x0, y: y0, width: w, height: h } = box(at);
-			context.strokeStyle = accent!;
+			context.strokeStyle = accent;
 			context.lineWidth = thick;
 			context.setLineDash(dash);
 			context.strokeRect(x0 - 0.5, y0 - 0.5, w, h);
@@ -255,27 +162,14 @@ export const SheetGrid = forwardRef<SheetGridHandle, SheetGridProps>(function Sh
 		if (drag.current?.kind === "fill") outline(drag.current.to, 1, [2, 2]);
 		if (!readOnly && !entry) {
 			const all = box(range);
-			context.fillStyle = paper!;
+			context.fillStyle = paper;
 			context.fillRect(all.x + all.width - HANDLE_SIZE / 2 - 1.5, all.y + all.height - HANDLE_SIZE / 2 - 1.5, HANDLE_SIZE + 2, HANDLE_SIZE + 2);
-			context.fillStyle = accent!;
+			context.fillStyle = accent;
 			context.fillRect(all.x + all.width - HANDLE_SIZE / 2 - 0.5, all.y + all.height - HANDLE_SIZE / 2 - 0.5, HANDLE_SIZE, HANDLE_SIZE);
 		}
 		context.restore();
 
-		context.font = `400 12px ${family}`;
-		context.textAlign = "center";
-		const heading = (text: string, x0: number, y0: number, w: number, h: number, picked: boolean) => {
-			context.fillStyle = picked ? headerLine! : header!;
-			context.fillRect(x0, y0, w, h);
-			context.fillStyle = headerLine!;
-			context.fillRect(x0 + w - 1, y0, 1, h);
-			context.fillRect(x0, y0 + h - 1, w, 1);
-			context.fillStyle = picked ? ink! : headerInk!;
-			context.fillText(text, x0 + w / 2, y0 + h / 2);
-		};
-		for (let column = firstColumn; column <= lastColumn; column += 1) heading(columnLetters(column), x(column), 0, starts[column + 1]! - starts[column]!, HEADER_HEIGHT, column >= range.left && column <= range.right);
-		for (let row = firstRow; row <= lastRow; row += 1) heading(String(row + 1), 0, y(row), HEADER_WIDTH, ROW_HEIGHT, row >= range.top && row <= range.bottom);
-		heading("", 0, 0, HEADER_WIDTH, HEADER_HEIGHT, false);
+		drawHeadings(frame, range);
 	}, [activeColumn, activeRow, clip, columnCount, entry, index, preview, readOnly, rowCount, selection, starts, tab, view]);
 
 	const drawRef = useRef(draw);

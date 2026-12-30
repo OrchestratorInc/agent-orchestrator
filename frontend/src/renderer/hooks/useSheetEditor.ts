@@ -1,25 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { loadSheetLibrary, SheetEngine, type ValueKind } from "../lib/sheet-engine";
+import { loadSheetLibrary, openBook, type Book, type ValueKind } from "../lib/sheet-engine";
 import type { CellWrite } from "../lib/sheet-fill";
-import { applySheetChange, cellKey, keepsPlaces, keyColumn, keyRow, readSheetTabs, sameCell, stepCells, stepTab, type CellEdit, type SheetCell, type SheetChange, type SheetStep, type SheetTab } from "../lib/sheet-file";
+import { applySheetChange, cellKey, keepsPlaces, keyColumn, keyRow, sameCell, stepCells, stepTab, type CellEdit, type SheetCell, type SheetChange, type SheetStep, type SheetTab } from "../lib/sheet-file";
 import { followMove, isFormula, type CellMove } from "../lib/sheet-formulas";
 import { useUiStore } from "../stores/ui-store";
 import type { ArtifactPageEdits } from "./useArtifactPageEdits";
 
 type Library = Awaited<ReturnType<typeof loadSheetLibrary>>;
-type Book = { tabs: SheetTab[]; engine: SheetEngine };
 export type TabWrite = CellWrite & { tab: string };
-
-function openBook(library: Library, source: string): Book | null {
-	const tabs = readSheetTabs(source);
-	if (!tabs) return null;
-	try {
-		return { tabs, engine: new SheetEngine(library, tabs) };
-	} catch {
-		return null;
-	}
-}
 
 /** The source with every formula's result worked out afresh and written beside it. */
 function withResults(library: Library, source: string): string | null {
