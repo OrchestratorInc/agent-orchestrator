@@ -118,7 +118,7 @@ export function ComposerChip({ kind, value, label, text, mark, className, ...pro
 export function LinkedSessionChipFace({ href, label, sourceHostId, sourceKind }: { href: string; label: string; sourceHostId?: string; sourceKind?: "cloud" }) {
 	const source = useSessionLinkSource(sourceHostId, sourceKind);
 	return (
-		<LinkedSession href={href} workspaces={source.workspaces} sourceHostId={sourceHostId}>
+		<LinkedSession href={href} workspaces={source.workspaces} ready={source.ready}>
 			{({ title, mark }) => <ComposerChipFace kind="session" value={href} label={label === href ? title || label : label} text={label} mark={mark ?? <AOMascot className="size-icon-sm shrink-0 self-center" />} />}
 		</LinkedSession>
 	);

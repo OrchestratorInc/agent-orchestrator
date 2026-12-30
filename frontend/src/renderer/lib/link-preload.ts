@@ -80,6 +80,7 @@ async function preloadPage(href: string) {
 }
 
 function findLocalArtifact(target: ArtifactLinkTarget) {
+	if (target.hostId) return undefined;
 	const workspaces = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey);
 	const workspace = workspaces?.find((candidate) => candidate.id === target.projectId);
 	const session = workspace?.sessions.find((candidate) => candidate.id === target.sessionId);

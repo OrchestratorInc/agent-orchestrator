@@ -42,7 +42,7 @@ import { cloudFileReferenceQueryKey, resolveCloudFileReference, useCloudFileRefe
 import { useComposerLease } from "../../hooks/useComposerLease";
 import { cloudSessionsQueryKey, refreshCloudSessionLifecycle, retryCloudArtifactFiles, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { inspectorIsOpen, useUiStore } from "../../stores/ui-store";
-import { parseArtifactLink, sessionArtifactPath } from "../../lib/session-links";
+import { CLOUD_LINK_HOST, parseArtifactLink, sessionArtifactPath } from "../../lib/session-links";
 import { readCloudRenderRef } from "../../lib/render-frame";
 import { appI18n } from "../../i18n";
 import { SendsDirectly } from "./chatBubble";
@@ -3042,7 +3042,7 @@ export function CloudSessionChatSurface({
 	}, [cloud, onOpenArtifact, onOpenFile, openArtifactFromChat, session.id]);
 	const openChatSessionLink = useCallback((url: string, options?: SessionOpenOptions) => {
 		const target = parseArtifactLink(url);
-		if (onOpenArtifact && target?.sessionId === session.id && target.projectId === session.workspaceId) {
+		if (onOpenArtifact && target && (!target.hostId || target.hostId === CLOUD_LINK_HOST) && target.sessionId === session.id && target.projectId === session.workspaceId) {
 			openArtifactFromChat(target.path);
 			return;
 		}
