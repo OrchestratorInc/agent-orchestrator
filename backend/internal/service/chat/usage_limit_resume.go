@@ -384,15 +384,17 @@ func (s *Service) ResumeWithPicks(ctx context.Context, id domain.SessionID, requ
 	}
 	owner := domain.SessionConversationOwner(id)
 	if picked != previous {
-		if _, err := s.setTurnSettingsLocked(ctx, controller, owner, picked); err != nil {
+		if _, err := s.applyTurnSettingsLocked(ctx, controller, owner, previous, picked); err != nil {
 			return result, true, picksRefused(request, err)
 		}
 		result.SettingsUpdated = true
 	}
 	_, err = resumeLocked(ctx, controller, admitted)
 	// A retry left in the queue keeps the picks it was asked to run on.
-	if err != nil && result.SettingsUpdated && !errors.Is(err, ErrResumeQueued) {
-		_, undo := s.setTurnSettingsLocked(context.WithoutCancel(ctx), controller, owner, previous)
+	if err == nil || errors.Is(err, ErrResumeQueued) {
+		s.persistPickedSelection(id, previous, picked, request.Effort != "")
+	} else if result.SettingsUpdated {
+		_, undo := s.applyTurnSettingsLocked(context.WithoutCancel(ctx), controller, owner, picked, previous)
 		err = errors.Join(err, undo)
 	}
 	return result, true, err

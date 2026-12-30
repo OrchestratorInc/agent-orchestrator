@@ -1487,12 +1487,15 @@ func TestResumeWithPicksKeepsANewerSettingsChange(t *testing.T) {
 				}
 				return tc.blocked
 			}
-			_, same, err := h.svc.ResumeWithPicks(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, Model: "picked", ResumeTurnID: source.ID}, nil)
+			_, same, err := h.svc.ResumeWithPicks(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, Model: "picked", Effort: "high", ResumeTurnID: source.ID}, nil)
 			if !same || (err != nil) != (tc.blocked != nil) {
 				t.Fatalf("resume = %v, %v", same, err)
 			}
 			if err := <-edited; err != nil {
 				t.Fatal(err)
+			}
+			if got := h.effortPicked.Load(); got != (tc.blocked == nil) {
+				t.Fatalf("explicit effort persisted = %t, blocked = %v", got, tc.blocked)
 			}
 			controller, err := h.svc.ControllerForOwner(domain.SessionConversationOwner(testSession))
 			if err != nil {

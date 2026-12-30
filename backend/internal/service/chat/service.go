@@ -4059,8 +4059,24 @@ func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, o
 }
 
 func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings, effortOverride *bool) (domain.ConversationSettings, error) {
-	// The turn-settings endpoint does not own provider session mode choices.
 	previous := controller.Settings()
+	updated, err := s.applyTurnSettingsLocked(ctx, controller, owner, previous, settings)
+	if err != nil {
+		return domain.ConversationSettings{}, err
+	}
+	if owner.Kind == domain.ConversationOwnerSession {
+		// Older pickers clear the effort when they switch models.
+		explicit := updated.ReasoningEffort != previous.ReasoningEffort && (updated.Model == previous.Model || updated.ReasoningEffort != "")
+		if effortOverride != nil {
+			explicit = *effortOverride
+		}
+		s.persistPickedSelection(domain.SessionID(owner.ID), previous, updated, explicit)
+	}
+	return updated, nil
+}
+
+func (s *Service) applyTurnSettingsLocked(ctx context.Context, controller *Controller, owner domain.ConversationOwner, previous, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
+	// The turn-settings endpoint does not own provider session mode choices.
 	if settings.ApprovalMode == "" {
 		settings.ApprovalMode = previous.ApprovalMode
 	}
@@ -4108,14 +4124,6 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 	// Fast and Plan are not stored, so the settings trigger cannot announce them.
 	if settings.FastMode != previous.FastMode || settings.PlanMode != previous.PlanMode {
 		_ = controller.NoteConfigOptionsChanged(ctx, s.now())
-	}
-	if owner.Kind == domain.ConversationOwnerSession {
-		// Older pickers clear the effort when they switch models.
-		explicit := settings.ReasoningEffort != previous.ReasoningEffort && (settings.Model == previous.Model || settings.ReasoningEffort != "")
-		if effortOverride != nil {
-			explicit = *effortOverride
-		}
-		s.persistPickedSelection(domain.SessionID(owner.ID), previous, settings, explicit)
 	}
 	return controller.Settings(), nil
 }

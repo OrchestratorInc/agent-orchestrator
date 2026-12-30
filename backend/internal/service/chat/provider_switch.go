@@ -551,10 +551,22 @@ func (s *Service) commitPicks(ctx context.Context, controller *Controller, id do
 	}
 	defer controller.settingsGate.unlock()
 	picked, err := pickedSettings(ctx, controller, request)
-	if err != nil || picked == controller.Settings() {
-		return err == nil, err
+	if err != nil {
+		return false, err
 	}
-	if _, err := s.setTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(id), picked); err != nil {
+	explicitEffort := request.Effort != ""
+	if picked == controller.Settings() {
+		if !explicitEffort {
+			return true, nil
+		}
+		rec, found, err := s.sessions.GetSession(ctx, id)
+		if err != nil || !found || rec.MoveEffortOverride == nil || *rec.MoveEffortOverride {
+			return true, err
+		}
+		s.persistPickedSelection(id, picked, picked, true)
+		return false, nil
+	}
+	if _, err := s.setTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(id), picked, &explicitEffort); err != nil {
 		return false, picksRefused(request, err)
 	}
 	return false, nil

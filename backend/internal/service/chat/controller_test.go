@@ -3230,6 +3230,7 @@ type harness struct {
 	// turns asking to read the session's account again.
 	accountChanges  atomic.Int32
 	accountRechecks atomic.Int32
+	effortPicked    atomic.Bool
 	renders         *attachmentstore.Store
 	rendersDir      string
 	// skillSharingOff switches the skill sharing setting off; it is on.
@@ -3372,6 +3373,11 @@ func newHarnessInWorkspace(
 		Log:      slog.New(slog.DiscardHandler),
 		OnAccountChanged: func(domain.SessionID, string, domain.AgentHarness) {
 			h.accountChanges.Add(1)
+		},
+		OnEffortChanged: func(_ domain.SessionID, _ string, explicit bool) {
+			if explicit {
+				h.effortPicked.Store(true)
+			}
 		},
 		RecheckAccount: func(domain.SessionID, domain.AgentHarness) {
 			h.accountRechecks.Add(1)
