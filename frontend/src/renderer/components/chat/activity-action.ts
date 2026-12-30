@@ -304,7 +304,7 @@ export function claimShownBy(item: ConversationItem): string | undefined {
 	if (item.kind !== "activity" || item.activityKind !== "command") return undefined;
 	const outcome = claimOutcome(item.status);
 	const claim = outcome && aoClaimShownBy(item);
-	return claim ? `${outcome}:${claim.repo ?? ""}#${claim.number}` : undefined;
+	return claim ? `${outcome}:${claim.repo ?? ""}#${Number(claim.number)}` : undefined;
 }
 
 /** What a call's row must show to repeat this record: its repository's claim, or one by bare number. */
