@@ -1135,3 +1135,40 @@ func TestBackgroundTasksIncompleteLegacyHeaders(t *testing.T) {
 		})
 	}
 }
+
+func TestBackgroundTasksCompletionBeforeLaunchRecovery(t *testing.T) {
+	d, srv := newTestDriver(t)
+	opened, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	c := opened.(*conversation)
+	c.backgroundHistoryPending = true
+	srv.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"active"}}}`)
+	srv.reply("thread/turns/list", `{"data":[{"id":"launch","status":"inProgress"}]}`)
+	srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"server","itemId":"cmd"},{"processId":"build","itemId":"foreground"}]}`)
+
+	first := make(chan error, 1)
+	go func() {
+		tasks, err := c.BackgroundTasks(t.Context())
+		if len(tasks) != 0 {
+			err = fmt.Errorf("premature recovery: %+v", tasks)
+		}
+		first <- err
+	}()
+	request := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/items/list" })
+	c.observeBackgroundNotification(notification{Method: "turn/completed", Params: []byte(`{"threadId":"thread-1","turn":{"id":"launch","status":"completed"}}`)})
+	srv.push(`{"id":` + string(*request.ID) + `,"result":{"data":[{"turnId":"launch","item":{"id":"cmd","type":"commandExecution","exitCode":null}}]}}`)
+	if err := <-first; !errors.Is(err, ports.ErrBackgroundTasksPartial) {
+		t.Fatalf("first inventory: %v", err)
+	}
+
+	c.observeBackgroundNotification(notification{Method: "item/started", Params: []byte(`{"turnId":"next","item":{"id":"foreground","type":"commandExecution"}}`)})
+	srv.replyError("thread/items/list", -32000, "launch history must not be fetched again")
+	srv.reply("thread/turns/list", `{"data":[{"id":"next","status":"inProgress"},{"id":"launch","status":"completed"}]}`)
+	tasks, err := c.BackgroundTasks(t.Context())
+	if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 1 || tasks[0].ID != "server" || !tasks[0].Stoppable {
+		t.Fatalf("later active inventory: %+v, %v", tasks, err)
+	}
+}

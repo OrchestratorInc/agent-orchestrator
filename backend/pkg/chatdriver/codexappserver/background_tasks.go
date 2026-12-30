@@ -67,6 +67,13 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 	// Completion observed during this RPC cannot qualify its earlier snapshot.
 	eligible := make(map[string]bool)
 	for id, command := range c.backgroundCommands {
+		// A completion notification can arrive before reconnect records the launch.
+		if command.CallCompletedAt.IsZero() && command.TurnID != "" && slices.ContainsFunc(before.turns, func(turn codexproto.Turn) bool {
+			return turn.ID == command.TurnID && settledBackgroundTurn(turn)
+		}) {
+			command.CallCompletedAt = time.Now()
+			c.backgroundCommands[id] = command
+		}
 		eligible[id] = !command.CallCompletedAt.IsZero()
 	}
 	c.mu.Unlock()
@@ -676,14 +683,18 @@ func (c *conversation) recoverRecentLaunches(ctx context.Context, turns []codexp
 
 func settledBackgroundTurns(turns []codexproto.Turn) bool {
 	for _, turn := range turns {
-		if turn.ID == "" {
-			return false
-		}
-		switch turn.Status {
-		case codexproto.TurnStatusCompleted, codexproto.TurnStatusFailed, codexproto.TurnStatusInterrupted:
-		default:
+		if !settledBackgroundTurn(turn) {
 			return false
 		}
 	}
 	return true
+}
+
+func settledBackgroundTurn(turn codexproto.Turn) bool {
+	switch turn.Status {
+	case codexproto.TurnStatusCompleted, codexproto.TurnStatusFailed, codexproto.TurnStatusInterrupted:
+		return turn.ID != ""
+	default:
+		return false
+	}
 }
