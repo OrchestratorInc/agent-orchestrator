@@ -999,6 +999,9 @@ func (b *BridgeService) enableWithPasswordLocked(pw string, noPublicTunnel, loop
 	prevHash := b.LAN.PasswordHash()
 	wasRunning := b.LAN.Running()
 	prevSt, _ := mobilebridge.Load(b.ConfigPath)
+	if b.LocalOnly {
+		prevSt = prevSt.WithOnlyTailscale()
+	}
 
 	b.applyPasswordLogin(prevSt)
 

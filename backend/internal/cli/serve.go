@@ -202,6 +202,9 @@ func (c *commandContext) serve(ctx context.Context, out, errOut io.Writer, opts 
 		// data-dir lock and would take over the moment the winner stops,
 		// so stop and reap it, unless it already exited.
 		stopLosingChild(child, childDone)
+		if err == nil {
+			err = c.checkDaemonLocalOnly(ctx, cfg, opts)
+		}
 	}
 	if res != nil && opts.port != 0 && res.Port != opts.port && res.PID == child.PID {
 		_, _ = fmt.Fprintf(errOut, "warning: port %d was not available; the daemon is serving on port %d\n", opts.port, res.Port)

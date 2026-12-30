@@ -174,7 +174,13 @@ func TestRestoreInLocalOnlyKeepsOnlyTailscale(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	bs := &controllers.BridgeService{LAN: &fakeLAN{}, ConfigPath: path, LocalOnly: true}
+	bs := &controllers.BridgeService{
+		LAN: &fakeLAN{}, ConfigPath: path, LocalOnly: true,
+		QueryTS:        func() mobilebridge.TailscaleInfo { return mobilebridge.TailscaleInfo{} },
+		ServeTarget:    func() int { return 0 },
+		ApplyServe:     func(int) error { return nil },
+		ProbeTailscale: func(string) error { return nil },
+	}
 	if err := restoreMobileOnBoot(path, bs); err != nil {
 		t.Fatal(err)
 	}
