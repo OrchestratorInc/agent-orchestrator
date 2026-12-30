@@ -1616,7 +1616,6 @@ type RowNotification = NotificationDTO | CloudCpNotification;
 type NotificationRowProps = {
 	highlighted: boolean;
 	notification: RowNotification;
-	/** The row's computer or, for a Cloud row, its session's project. */
 	place: string;
 	offerRestore: boolean;
 	canOpenSession: boolean;

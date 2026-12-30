@@ -751,7 +751,6 @@ function RunNowButton({ name, running, pending, onRun }: { name: string; running
 
 type ListedRun = Pick<AutomationRun, "id" | "scheduledFor" | "startedAt" | "finishedAt" | "sessionId" | "manual" | "errorMessage"> & { status: string; sessionEnded?: boolean };
 
-/** The details' runs, newest first, a page at a time. */
 function RunHistory({ error, runs = [], onOpenSession }: { error?: string | null; runs?: ListedRun[]; onOpenSession: (sessionId: string) => void }) {
 	const { t, i18n } = useTranslation();
 	const locale = i18n.resolvedLanguage;
