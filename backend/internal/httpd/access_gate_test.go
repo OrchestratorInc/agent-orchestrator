@@ -83,6 +83,7 @@ func newGateFixture(t *testing.T) *gateFixture {
 	r.Post("/api/v1/access/tokens", ok)
 	r.Get("/api/v1/access/whoami", ok)
 	r.Get("/api/v1/mobile/status", ok)
+	r.Put("/api/v1/received-skills/{device}/{folder}", ok)
 	r.Post("/api/v1/sessions/{sessionId}/activity", ok)
 	r.Post("/api/v1/access/check", gate.check)
 	f.router = r
