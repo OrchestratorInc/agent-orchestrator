@@ -5,15 +5,18 @@ import { View } from "react-native";
 
 const fixtures = vi.hoisted(() => ({
 	platform: "ios",
+	focused: true,
 	scrollToOffset: vi.fn(),
 	theme: new Proxy({}, { get: (_, key) => `#${String(key)}` }),
 	storage: new Map<string, string>(),
 }));
 
+vi.mock("expo-device", () => ({ totalMemory: 16 * 1024 ** 3 }));
 vi.mock("expo-router", async () => {
 	const React = await import("react");
 	return {
 		useRouter: () => ({ push: vi.fn() }),
+		useIsFocused: () => fixtures.focused,
 		useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(effect, [effect]),
 	};
 });
@@ -35,6 +38,7 @@ vi.mock("react-native", async () => {
 		Platform: { get OS() { return fixtures.platform; }, select: (choices: Record<string, unknown>) => choices[fixtures.platform] ?? choices.default },
 		Pressable: "Pressable",
 		RefreshControl: "RefreshControl",
+		ScrollView: "ScrollView",
 		StyleSheet: { create: (styles: object) => styles, absoluteFill: {} },
 		Text: "Text",
 		View: "View",
@@ -78,6 +82,7 @@ vi.mock("./refreshControlColors", () => ({ refreshControlColors: () => ({}) }));
 
 import { WorkerBoardList } from "./worker-board-list";
 import { setSectionFolded } from "./boardSectionsStore";
+import { LatticeActiveContext } from "./chat/latticeActivity";
 import { fontScaleCap } from "./tokens";
 
 let renderer: ReactTestRenderer;
@@ -103,11 +108,13 @@ const newer = worker("newer", "2026-11-01T02:00:00Z");
 
 beforeEach(() => {
 	fixtures.platform = "ios";
+	fixtures.focused = true;
 	fixtures.scrollToOffset.mockClear();
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });
 afterEach(() => {
 	act(() => renderer?.unmount());
+	vi.useRealTimers();
 	// The folds are the phone's, kept for the life of the app: each case starts open.
 	setSectionFolded("pinned", false);
 	fixtures.storage.clear();
@@ -132,26 +139,90 @@ describe("WorkerBoardList's pull to refresh", () => {
 	});
 });
 
+it("expands Android's render window for a real fling despite a spurious first velocity", () => {
+	fixtures.platform = "android";
+	act(() => { renderer = create(board([older, newer])); });
+	const list = () => renderer.root.findByType("FlatList" as never).props;
+	const move = (y: number, velocity: number) => act(() => {
+		list().onScroll({ nativeEvent: { contentOffset: { y }, velocity: { y: velocity } } });
+	});
+	const initial = list().windowSize;
+	move(11.5, -261.54);
+	move(90, 0.95);
+	expect(list().windowSize).toBe(initial);
+	move(25, -6.5);
+	expect(list().windowSize).toBeGreaterThan(initial);
+	act(() => { renderer.update(board([older], { identityKey: "filtered" })); });
+	move(0, -25);
+	expect(list().windowSize).toBe(initial);
+});
+
+it("keeps prepared rows across a tab switch only for the same large Android Workers board", () => {
+	fixtures.platform = "android";
+	const sessions = Array.from({ length: 64 }, (_, index) => ({ ...older, id: String(index) }));
+	const page = (identityKey = "all") => board(sessions, { keepWarmOnBlur: true, identityKey });
+	act(() => { renderer = create(page()); });
+	const list = () => renderer.root.findByType("FlatList" as never).props;
+	const initial = list().windowSize;
+	act(() => { list().onScroll({ nativeEvent: { contentOffset: { y: 120 }, velocity: { y: 6 } } }); });
+	const expanded = list().windowSize;
+	expect(expanded).toBeGreaterThan(initial);
+	fixtures.focused = false;
+	act(() => { renderer.update(page()); });
+	fixtures.focused = true;
+	act(() => { renderer.update(page()); });
+	expect(list().windowSize).toBe(expanded);
+	act(() => { renderer.update(page("filtered")); });
+	expect(list().windowSize).toBe(initial);
+});
+
+it("resumes header animation and row preparation when Android interrupts a scroll without momentum end", () => {
+	fixtures.platform = "android";
+	vi.useFakeTimers();
+	const sessions = Array.from({ length: 64 }, (_, index) => ({ ...older, id: String(index) }));
+	const header = <LatticeActiveContext.Consumer>{(active) => <View testID={active ? "playing" : "paused"} />}</LatticeActiveContext.Consumer>;
+	act(() => { renderer = create(board(sessions, { keepWarmOnBlur: true, ListHeaderComponent: header })); });
+	const list = () => renderer.root.findByType("FlatList" as never).props;
+	const move = (y: number) => act(() => { list().onScroll({ nativeEvent: { contentOffset: { y } } }); });
+	const initial = list().maxToRenderPerBatch;
+	move(12);
+	expect(renderer.root.findAllByProps({ testID: "paused" })).toHaveLength(1);
+	expect(list().maxToRenderPerBatch).toBeLessThan(initial);
+	act(() => { vi.advanceTimersByTime(150); });
+	move(30);
+	act(() => { vi.advanceTimersByTime(100); });
+	expect(renderer.root.findAllByProps({ testID: "paused" })).toHaveLength(1);
+	act(() => { vi.advanceTimersByTime(500); });
+	expect(renderer.root.findAllByProps({ testID: "playing" })).toHaveLength(1);
+	expect(list().maxToRenderPerBatch).toBe(initial);
+});
+
 describe("WorkerBoardList's order", () => {
 	it("keeps Android's reading position through arrivals while applying edits and removals, then catches up at the top", () => {
 		fixtures.platform = "android";
+		const list = () => renderer.root.findByType("FlatList" as never).props;
 		const scroll = (y: number) => act(() => {
-			renderer.root.findByType("FlatList" as never).props.onScroll({ nativeEvent: { contentOffset: { y } } });
+			list().onScroll({ nativeEvent: { contentOffset: { y } } });
 		});
 		const arrival = worker("arrival", "2026-11-01T04:00:00Z");
 		const edited = { ...older, displayName: "Revised", lastInteractionAt: "2026-11-01T03:00:00Z" };
-		act(() => { renderer = create(board([older, newer])); });
+		const header = { ListHeaderComponent: <View /> };
+		act(() => { renderer = create(board([older, newer], header)); });
+		expect(list().renderScrollComponent).toBeUndefined();
 		scroll(850);
-		act(() => { renderer.update(board([arrival, edited, newer])); });
+		expect(list().maintainVisibleContentPosition).toBeUndefined();
+		expect(list().renderScrollComponent({}).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 2 });
+		act(() => { renderer.update(board([arrival, edited, newer], header)); });
 		expect(shownOrder()).toEqual(["newer", "older"]);
 		expect(renderer.root.findAllByType("WorkerListRow" as never)[1].props.session.displayName).toBe("Revised");
 		const history = worker("history", "2026-11-01T00:00:00Z");
-		act(() => { renderer.update(board([arrival, edited, history])); });
+		act(() => { renderer.update(board([arrival, edited, history], header)); });
 		expect(shownOrder()).toEqual(["older", "history"]);
 		const updatedHistory = { ...history, lastInteractionAt: "2026-11-01T05:00:00Z" };
-		act(() => { renderer.update(board([arrival, edited, updatedHistory])); });
+		act(() => { renderer.update(board([arrival, edited, updatedHistory], header)); });
 		expect(shownOrder()).toEqual(["older", "history"]);
 		scroll(0);
+		expect(list().renderScrollComponent).toBeUndefined();
 		expect(shownOrder()).toEqual(["history", "arrival", "older"]);
 	});
 
