@@ -151,13 +151,14 @@ type ArtifactTotals struct {
 type SessionArtifactFile struct {
 	// ID is the artifact's identity, kept across renames. It is empty for a
 	// file AO does not track yet.
-	ID        string              `json:"id,omitempty"`
-	Path      string              `json:"path"`
-	Name      string              `json:"name"`
-	Kind      SessionArtifactKind `json:"kind" enum:"html,markdown,file"`
-	Size      int64               `json:"size"`
-	UpdatedAt time.Time           `json:"updatedAt"`
-	ShareURL  string              `json:"shareUrl,omitempty"`
+	ID          string              `json:"id,omitempty"`
+	DeleteToken string              `json:"deleteToken,omitempty"`
+	Path        string              `json:"path"`
+	Name        string              `json:"name"`
+	Kind        SessionArtifactKind `json:"kind" enum:"html,markdown,file"`
+	Size        int64               `json:"size"`
+	UpdatedAt   time.Time           `json:"updatedAt"`
+	ShareURL    string              `json:"shareUrl,omitempty"`
 	// ShareAccess is who ShareURL opens for, as the desktop last recorded it:
 	// restricted (invited people only) or anyone. Empty when not recorded.
 	ShareAccess string `json:"shareAccess,omitempty"`
@@ -167,6 +168,12 @@ type SessionArtifactFile struct {
 	// PreviousPaths are the paths the artifact had before it was renamed, most
 	// recent last, so a link to one of them still finds it.
 	PreviousPaths []string `json:"previousPaths,omitempty"`
+}
+
+// CountedArtifact binds a listed artifact ID to the file seen at its path.
+type CountedArtifact struct {
+	ID          string
+	DeleteToken string
 }
 
 // FileIdentity names a file on disk independently of its path: a rename keeps
@@ -210,10 +217,12 @@ func (f FileIdentity) SameFile(other FileIdentity) bool {
 // directory in a session's artifact directory. Path changes on a rename; ID
 // does not.
 type SessionArtifactRecord struct {
-	ID            string
-	SessionID     SessionID
-	Path          string
-	RegisteredAt  *time.Time
+	ID           string
+	SessionID    SessionID
+	Path         string
+	RegisteredAt *time.Time
+	// SavedAt is set only on files the user saved from chat.
+	SavedAt       *time.Time
 	File          FileIdentity
 	PreviousPaths []string
 	CreatedAt     time.Time

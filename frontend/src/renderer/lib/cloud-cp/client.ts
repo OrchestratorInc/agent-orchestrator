@@ -62,6 +62,7 @@ import type { CloudCpCreditLedger,
 	CloudCpSetOrchestratorIdentityRequest,
 	CloudCpProjectRepository,
 	CloudCpProjectRoutineList,
+	CloudCpNeedsYouList,
 	CloudCpProjectFollowUpList,
 	CloudCpProjectRepositoryChange,
 	CloudCpRepositoryRequest,
@@ -98,6 +99,7 @@ import type { CloudCpCreditLedger,
 	CloudCpProjectResponse,
 	CloudCpSessionPullRequestsResponse,
 	CloudCpSessionReviewState,
+	CloudCpTriggerReviewsRequest,
 	CloudCpProjectSettingsRequest,
 	CloudCpProjectEnvironment,
 	CloudCpCommandRun,
@@ -207,6 +209,7 @@ import type { CloudCpCreditLedger,
 	CloudCpAcknowledgeInterfaceTransitionNoticeResponse,
 	CloudCpCancelInterfaceTransitionResponse,
 	CloudCpInterfaceTransitionStatusResponse,
+	CloudCpSavedTerminal,
 	CloudCpStartInterfaceTransitionRequest,
 	CloudCpStartInterfaceTransitionResponse,
 	CloudCpWorkspaceDiff,
@@ -494,6 +497,8 @@ export interface CloudCpClient {
 	installOrgHarnessVersion(orgId: string, agent: string, expectedVersion: string, options?: CloudCpRequestOptions): Promise<CloudCpHarnessVersion>;
 	/** Have the org's new sessions run the AO-tested release of a harness again (org admins). */
 	resetOrgHarnessVersion(orgId: string, agent: string, options?: CloudCpRequestOptions): Promise<CloudCpHarnessVersion>;
+	/** The terminal chat a session had before it moved to Chat, with its output when asked for. */
+	getSavedTerminal(orgId: string, sessionId: string, output: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSavedTerminal>;
 	getInterfaceTransition(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpInterfaceTransitionStatusResponse>;
 	startInterfaceTransition(
 		orgId: string,
@@ -653,6 +658,7 @@ export interface CloudCpClient {
 	triggerSessionReviews(
 		orgId: string,
 		sessionId: string,
+		request?: CloudCpTriggerReviewsRequest,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpSessionReviewState>;
 	cancelSessionReviews(
@@ -980,6 +986,7 @@ export interface CloudCpClient {
 		body: CloudCpPutAgentConnectionRequest,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpProviderConnectionResponse>;
+	deleteUserAgentConnection(agent: string, options?: CloudCpRequestOptions): Promise<void>;
 	/** The caller's accounts for every coding agent (when /me reports agentAccounts). */
 	listAgentAccounts(options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountsResponse>;
 	/** Model tokens each of the caller's accounts used in a window (when /me reports agentAccounts). Cursor accounts never appear. */
@@ -1060,6 +1067,8 @@ export interface CloudCpClient {
 	listProjectRoutines(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectRoutineList>;
 	/** POST /orgs/{orgId}/projects/{projectId}/routines/{routineId}/pause */
 	pauseProjectRoutine(orgId: string, projectId: string, routineId: string, paused: boolean, options?: CloudCpRequestOptions): Promise<CloudCpProjectRoutineList>;
+	/** GET /orgs/{orgId}/projects/{projectId}/needs-you: what waits for the user there (orchestrator.needs-you). */
+	listNeedsYou(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpNeedsYouList>;
 	/** GET /orgs/{orgId}/projects/{projectId}/follow-ups: the reminders and watches its V2 orchestrator set up (orchestrator.follow-ups). */
 	listProjectFollowUps(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectFollowUpList>;
 	/** POST /orgs/{orgId}/projects/{projectId}/follow-ups/{followUpId}/cancel */
@@ -1562,6 +1571,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/chat-search`, { query: { q: query.query, limit: query.limit }, signal: o?.signal }),
 		deleteSessionArtifact: (orgId, sessionId, path, o) =>
 			requestVoid("DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/artifacts?path=${encodeURIComponent(path)}`, { signal: o?.signal }),
+		getSavedTerminal: (orgId, sessionId, output, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/saved-terminal`, { query: { output: output ? "true" : undefined }, signal: o?.signal }),
 		getInterfaceTransition: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/interface-transition`, { signal: o?.signal }),
 		startInterfaceTransition: (orgId, sessionId, body, o) =>
@@ -1707,8 +1718,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		getSessionReviewState: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews`, { signal: o?.signal }),
-		triggerSessionReviews: (orgId, sessionId, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews/trigger`, { signal: o?.signal }),
+		triggerSessionReviews: (orgId, sessionId, request, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews/trigger`, { body: request, signal: o?.signal }),
 		cancelSessionReviews: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews/cancel`, { signal: o?.signal }),
 		deleteSession: (orgId, sessionId, o) =>
@@ -2052,6 +2063,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/providers/${seg(agent)}/models`, { signal: o?.signal }),
 		putUserAgentConnection: (agent, body, o) =>
 			requestJson("PUT", `/me/providers/${seg(agent)}`, { body, signal: o?.signal }),
+		deleteUserAgentConnection: (agent, o) => requestVoid("DELETE", `/me/providers/${seg(agent)}`, { signal: o?.signal }),
 		listAgentAccounts: (o) => requestJson("GET", "/me/agent-accounts", { signal: o?.signal }),
 		getAgentAccountTokenUsage: (query, o) =>
 			requestJson("GET", "/me/agent-accounts/token-usage", { query: { since: query.since, until: query.until }, signal: o?.signal }),
@@ -2126,6 +2138,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/routines`, { signal: o?.signal }),
 		pauseProjectRoutine: (orgId, projectId, routineId, paused, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/routines/${seg(routineId)}/pause`, { body: { paused }, signal: o?.signal }),
+		listNeedsYou: (orgId, projectId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/needs-you`, { signal: o?.signal }),
 		listProjectFollowUps: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/follow-ups`, { signal: o?.signal }),
 		cancelProjectFollowUp: (orgId, projectId, followUpId, o) =>

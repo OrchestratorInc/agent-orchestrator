@@ -203,6 +203,8 @@ type AppSetting struct {
 	OrchestratorNeedsYouNotifications bool
 	OrchestratorRoutineNotifications  bool
 	StandaloneDefault                 string
+	BrowserScripts                    bool
+	BackgroundCI                      bool
 }
 
 type Automation struct {
@@ -799,6 +801,25 @@ type PRReviewThread struct {
 	Side         string
 }
 
+type PRSubscription struct {
+	ID           string
+	SessionID    string
+	PRURL        string
+	PRNumber     int64
+	EventsJson   string
+	Note         string
+	HeadSha      string
+	BaselineJson string
+	Status       string
+	DeliveryID   string
+	DeliveryHead string
+	DeliveryCI   string
+	FiredEvent   string
+	FiredSummary string
+	CreatedAt    time.Time
+	ClosedAt     sql.NullTime
+}
+
 type PRURLAlias struct {
 	AliasURL     string
 	CanonicalURL string
@@ -915,6 +936,8 @@ type ReviewRun struct {
 	CancelRequestedAt       sql.NullTime
 	EndedAt                 sql.NullTime
 	RequesterSessionID      domain.SessionID
+	ReviewerEffort          string
+	Instructions            string
 }
 
 type ScmViewerLogin struct {
@@ -1041,6 +1064,7 @@ type SessionArtifact struct {
 	FileMtime      int64
 	PreviousPaths  string
 	CreatedAt      time.Time
+	SavedAt        sql.NullTime
 }
 
 type SessionArtifactVersion struct {
@@ -1131,6 +1155,8 @@ type SessionInterfaceTransition struct {
 	SourceAccountID      string
 	TargetAccountID      string
 	DegradedKind         string
+	ResumeTurnID         string
+	ResumeHarness        string
 }
 
 type SessionInterfaceTransitionMessage struct {

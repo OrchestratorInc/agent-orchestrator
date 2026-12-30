@@ -188,6 +188,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					fetch: async () => ({ bytes: new Uint8Array(), mimeType: "image/png" }),
 					save: async () => true,
 				},
+				artifactMedia: { save: async () => null },
 				sessionShareUrls: {
 					remember: async () => undefined,
 					recall: async () => ({}),
@@ -323,6 +324,8 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 				},
 				browser: {
 					reconnectRuntime: async () => undefined,
+					giveBack: async () => undefined,
+					setAgentTurns: async () => undefined,
 					getRuntimeState: async () => ({ connected: false, connecting: false, rejected: false }),
 					nativeCompositionEnabled: true,
 					ensure: async (sessionId: string) => navState(`preview:${sessionId}`),
@@ -1321,6 +1324,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					fetch: async () => ({ bytes: new Uint8Array(), mimeType: "image/png" }),
 					save: async () => true,
 				},
+				artifactMedia: { save: async () => null },
 				sessionShareUrls: {
 					remember: async () => undefined,
 					recall: async () => ({}),
@@ -1456,6 +1460,8 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 				},
 				browser: {
 					reconnectRuntime: async () => undefined,
+					giveBack: async () => undefined,
+					setAgentTurns: async () => undefined,
 					getRuntimeState: async () => ({ connected: false, connecting: false, rejected: false }),
 					nativeCompositionEnabled: true,
 					ensure: async (sessionId: string) => navState(`preview:${sessionId}`),

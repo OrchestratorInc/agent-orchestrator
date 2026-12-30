@@ -6,6 +6,7 @@ import type { CloudCpClientEvent, CloudCpNotification } from "../../lib/cloud-cp
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import { clearMentionFocus, mentionOpenTarget, peekMentionFocus, requestMentionFocus } from "../../lib/cloud-mention-open";
 import { recordCloudInboxSupport, resetCloudInboxSupport } from "../../lib/cloud-notifications";
+import { peekSessionSearchReveal, requestSessionSearchReveal, takeSessionSearchReveal } from "../../lib/session-search-reveal";
 import type { ConversationActivity, ConversationMessage } from "../../types/conversation";
 import type { WorkspaceSession } from "../../types/workspace";
 import { CloudSessionChatSurface, toSnapshot } from "./CloudSessionChatSurface";
@@ -88,6 +89,7 @@ type ChatProps = {
 	historyPending?: boolean;
 	focusMessage?: { messageId: string; key: string };
 	onFocusMessageDone?: (key: string) => void;
+	composerBots?: unknown;
 	composerMentions?: { onQuery: (query: string | undefined) => void; candidates?: unknown; workspaceName?: string; selfUserId?: string };
 	onSend: (...args: unknown[]) => Promise<unknown>;
 	onSteer?: (...args: unknown[]) => Promise<unknown>;
@@ -117,6 +119,23 @@ beforeEach(() => {
 	cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: events[2] });
 	cloudMocks.steerTurn.mockReset();
 	cloudMocks.listMentionCandidates.mockReset().mockResolvedValue({ people: [], teams: [] });
+});
+
+it("comes forward for a request opened from an orchestrator's list, before and after it is open", () => {
+	const onSelectChat = vi.fn();
+	const reveal = { messageId: "cloud-input-ask-1", text: "", docked: true };
+	requestSessionSearchReveal(session.id, reveal);
+	render(<QueryClientProvider client={new QueryClient()}><CloudSessionChatSurface session={session} onSelectChat={onSelectChat} /></QueryClientProvider>);
+	expect(onSelectChat).toHaveBeenCalledTimes(1);
+	act(() => requestSessionSearchReveal(session.id, reveal));
+	expect(onSelectChat).toHaveBeenCalledTimes(2);
+	expect(peekSessionSearchReveal(session.id)).toBeUndefined();
+});
+
+it("leaves a request to the page that can bring the chat forward", () => {
+	requestSessionSearchReveal(session.id, { messageId: "cloud-input-ask-1", text: "", docked: true });
+	render(<QueryClientProvider client={new QueryClient()}><CloudSessionChatSurface session={session} /></QueryClientProvider>);
+	expect(takeSessionSearchReveal(session.id)).toBeDefined();
 });
 
 describe("chips in the timeline", () => {
@@ -206,6 +225,63 @@ describe("sending mentions", () => {
 			text: "@Priya Shah can you look?",
 			mentions: [{ kind: "person", userId: "u-priya" }, { kind: "team", teamId: "t-platform" }],
 		}), { idempotencyKey: "client-1" });
+	});
+
+	it("offers the control plane's orchestrators as bots only when it passes messages on to them", async () => {
+		recordCloudInboxSupport(BASE, "supported");
+		cloudMocks.listMentionCandidates.mockResolvedValue({ people: [], teams: [], orchestrators: [{ projectId: "p-nova", name: "Nova", look: "violet" }] });
+		const { view } = renderSurface();
+		await waitFor(() => expect(lastProps().composerMentions).toBeDefined());
+		act(() => lastProps().composerMentions?.onQuery(""));
+		await waitFor(() => expect(lastProps().composerMentions?.candidates).toBeDefined());
+		expect(lastProps().composerBots).toBeUndefined();
+		view.unmount();
+		offering.features = ["mentions", "mentions.orchestrators"];
+		renderSurface();
+		await waitFor(() => expect(lastProps().composerMentions).toBeDefined());
+		act(() => lastProps().composerMentions?.onQuery(""));
+		await waitFor(() => expect(lastProps().composerBots).toEqual([{ id: "p-nova", name: "Nova", look: "violet" }]));
+	});
+
+	it("never offers one chat's orchestrators in the next while its own load", async () => {
+		recordCloudInboxSupport(BASE, "supported");
+		offering.features = ["mentions", "mentions.orchestrators"];
+		const nova = { projectId: "p-nova", name: "Nova", look: "violet" };
+		cloudMocks.listMentionCandidates.mockImplementation((_org: string, id: string, query: { q: string }) =>
+			id === session.id && !query.q ? Promise.resolve({ people: [], teams: [], orchestrators: [nova] }) : new Promise(() => {}));
+		const { queryClient, view } = renderSurface();
+		await waitFor(() => expect(lastProps().composerMentions).toBeDefined());
+		act(() => lastProps().composerMentions?.onQuery(""));
+		await waitFor(() => expect(lastProps().composerBots).toHaveLength(1));
+		// Typing on in the same chat keeps the list it has until the narrower one arrives.
+		act(() => lastProps().composerMentions?.onQuery("no"));
+		await waitFor(() => expect(cloudMocks.listMentionCandidates).toHaveBeenCalledWith("org-1", session.id, expect.objectContaining({ q: "no" }), expect.anything()));
+		expect(lastProps().composerBots).toHaveLength(1);
+		view.rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, id: "session-2" }} /></QueryClientProvider>);
+		await waitFor(() => expect(cloudMocks.listMentionCandidates).toHaveBeenCalledWith("org-1", "session-2", expect.anything(), expect.anything()));
+		expect(lastProps().composerBots).toBeUndefined();
+	});
+
+	it("sends a mentioned orchestrator by its project, as a message even while a turn runs", async () => {
+		offering.features = ["mentions", "mentions.orchestrators"];
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [...events, { sessionId: session.id, sequence: 43, type: "chat.turn_started", payload: { turnId: "turn-2" }, createdAt: at }, { sessionId: session.id, sequence: 44, type: "chat.turn_capabilities", payload: { turnId: "turn-2", steering: true }, createdAt: at }], hasMore: false, nextAfter: 44, hasOlder: false });
+		renderSurface();
+		await waitFor(() => expect(lastProps().onSteer).toBeDefined());
+		await act(async () => { await lastProps().onSteer?.("@Nova is it ready?", undefined, "client-9", false, [{ kind: "bot", id: "p-nova", name: "Nova", at: 0 }]); });
+		expect(cloudMocks.steerTurn).not.toHaveBeenCalled();
+		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledWith("org-1", session.id, expect.objectContaining({
+			text: "@Nova is it ready?", mentions: [{ kind: "orchestrator", projectId: "p-nova" }],
+		}), { idempotencyKey: "client-9" });
+	});
+
+	it("says why an orchestrator could not be mentioned, and that nothing was sent", async () => {
+		for (const [reason, says] of [["orchestrator_unavailable", /can't|not/i], ["orchestrator_paused", /paused/i], ["orchestrator_self", /own|this chat/i], ["orchestrator_not_here", /files|message/i], ["too_many_orchestrators", /5/]] as const) {
+			cloudMocks.sendSessionMessage.mockRejectedValue(new CloudCpError("refused", { status: 422, code: "validation_error", details: { field: "mentions", reason } }));
+			const { view } = renderSurface();
+			await waitFor(() => expect(lastProps().onSend).toBeDefined());
+			await expect(lastProps().onSend("@Nova", undefined, undefined, undefined, undefined, undefined, [{ kind: "bot", id: "p-nova", name: "Nova" }])).rejects.toMatchObject({ message: expect.stringMatching(says), code: "validation_error" });
+			view.unmount();
+		}
 	});
 
 	it("sends no mentions field for a message without chips", async () => {
