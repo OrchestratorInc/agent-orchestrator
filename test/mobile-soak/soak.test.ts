@@ -139,6 +139,7 @@ it("recovers a streaming chat after repeated background, route and transport chu
 	const warmup = 3;
 	const ticks = 320;
 	const correct = { duplicateRows: 0, staleRows: 0 };
+	let completed = false;
 	try {
 		await show("a");
 		await advance(500);
@@ -197,6 +198,7 @@ it("recovers a streaming chat after repeated background, route and transport chu
 		transport.disconnect();
 		await advance(10);
 		expect(transport.pending).toBe(1);
+		completed = true;
 	} finally {
 		const opens = transport.opens;
 		const reads = transport.reads;
@@ -212,14 +214,17 @@ it("recovers a streaming chat after repeated background, route and transport chu
 			journey: "chat-stream-recovery", runtime: process.version, clock: "virtual",
 			control: control || null, ticksPerCycle: ticks, samples, cleanup,
 			reads: transport.reads, streamOpens: transport.opens,
-			peakPending: transport.peakPending,
+			peakPending: transport.peakPending, transportFailures: transport.failures,
 			steadyHeapGrowthBytes: first != null && last != null && measured.length >= 2 ? last - first : null,
 		}));
-		expect(transport.opens).toBe(opens);
-		expect(transport.reads).toBe(reads);
-		expect(transport.failures).toEqual([]);
-		expect(subscriptions.registry?.hasListeners("host.soak")).toBe(false);
-		expect(subscriptions.registry?.followed("host.soak")).toEqual([]);
-		expect(cleanup).toMatchObject({ activeSubscriptions: 0, openStreams: 0, pendingOperations: 0, timers: 0 });
+		// Always report teardown, but keep the first failing checkpoint as the test error.
+		if (completed) {
+			expect(transport.opens).toBe(opens);
+			expect(transport.reads).toBe(reads);
+			expect(transport.failures).toEqual([]);
+			expect(subscriptions.registry?.hasListeners("host.soak")).toBe(false);
+			expect(subscriptions.registry?.followed("host.soak")).toEqual([]);
+			expect(cleanup).toMatchObject({ activeSubscriptions: 0, openStreams: 0, pendingOperations: 0, timers: 0 });
+		}
 	}
 });
