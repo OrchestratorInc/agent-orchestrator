@@ -534,6 +534,35 @@ func TestGetAgentHooksInstallsKiroHooks(t *testing.T) {
 	}
 }
 
+func TestAgentBrowserServerIsTerminalOnlyAndNeedsApproval(t *testing.T) {
+	plugin := &Plugin{}
+	cfg := ports.WorkspaceHookConfig{WorkspacePath: t.TempDir(), BrowserRunCommand: filepath.Join(t.TempDir(), "agent tools", "ao")}
+	for _, chat := range []bool{false, true} {
+		cfg.ChatMode = chat
+		if err := plugin.GetAgentHooks(context.Background(), cfg); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(kiroAgentPath(cfg.WorkspacePath))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var agent struct {
+			MCPServers map[string]struct {
+				Command string
+				Args    []string
+			}
+			AllowedTools []string
+		}
+		if err := json.Unmarshal(data, &agent); err != nil {
+			t.Fatal(err)
+		}
+		server, exists := agent.MCPServers["ao"]
+		if exists == chat || len(agent.AllowedTools) != 0 || (!chat && (server.Command != cfg.BrowserRunCommand || !reflect.DeepEqual(server.Args, []string{"mcp", "--browser-run-only"}))) {
+			t.Fatalf("unexpected Kiro agent for chat=%v: %s", chat, data)
+		}
+	}
+}
+
 func TestGetAgentHooksCreatesNamedKiroAgentFile(t *testing.T) {
 	plugin := &Plugin{resolvedBinary: "kiro-cli"}
 	workspace := t.TempDir()
