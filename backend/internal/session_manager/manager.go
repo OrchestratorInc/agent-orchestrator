@@ -8871,7 +8871,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	if artifactPrompt := strings.TrimSpace(m.artifactPrompt(sessionID, chat)); artifactPrompt != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactPrompt)
 		if !v2Orchestrator && m.moreArtifactsEnabled(ctx) {
-			cfg.AdditionalSections = append(cfg.AdditionalSections, slidesPrompt)
+			cfg.AdditionalSections = append(cfg.AdditionalSections, slidesPrompt, sheetsPrompt)
 		}
 	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputArtifact {
@@ -9176,6 +9176,11 @@ func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
 const slidesPrompt = "## Slides\n\n" +
 	"When the user asks for slides, a deck or a presentation, read the `commands/slides.md` guide and write it as one `<name>.slides.html` artifact: the user sees it as slides and edits them by hand. " +
 	"Make a PowerPoint or PDF file only when they ask for that format."
+
+// sheetsPrompt is added while the More Artifacts preview is on.
+const sheetsPrompt = "## Sheets\n\n" +
+	"When the user asks for a spreadsheet, a budget, a tracker or a table with formulas, read the `commands/sheets.md` guide and write it as one `<name>.sheet.html` artifact: the user sees it as a spreadsheet and edits it by hand. " +
+	"Make an Excel or CSV file only when they ask for that format."
 
 // SetMoreArtifactsEnabled supplies the More Artifacts preview switch. Sessions
 // already running keep the instructions they started with.
