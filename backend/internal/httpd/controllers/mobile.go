@@ -156,14 +156,32 @@ func (c *MobileController) RequireDeviceCredentials(w http.ResponseWriter, r *ht
 		envelope.WriteAPIError(w, r, http.StatusNotImplemented, "not_implemented", "DEVICE_PAIRING", "device pairing is unavailable", nil)
 		return
 	}
-	var req SetRequireDeviceCredentialsRequest
+	writeMobileSwitch(w, r, setter.SetRequireDeviceCredentials, "MOBILE_REQUIRE_DEVICE_CREDENTIALS")
+}
+
+// ViewOnly handles POST /api/v1/mobile/view-only.
+func (c *MobileController) ViewOnly(w http.ResponseWriter, r *http.Request) {
+	setter, ok := c.Bridge.(interface {
+		SetViewOnly(bool) (MobileStatusResponse, error)
+	})
+	if !ok {
+		envelope.WriteAPIError(w, r, http.StatusNotImplemented, "not_implemented", "VIEW_ONLY_UNAVAILABLE", "view only access is unavailable", nil)
+		return
+	}
+	writeMobileSwitch(w, r, setter.SetViewOnly, "MOBILE_VIEW_ONLY")
+}
+
+func writeMobileSwitch(w http.ResponseWriter, r *http.Request, set func(bool) (MobileStatusResponse, error), failedCode string) {
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	res, err := setter.SetRequireDeviceCredentials(req.Enabled)
+	res, err := set(req.Enabled)
 	if err != nil {
-		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "MOBILE_REQUIRE_DEVICE_CREDENTIALS", err.Error(), nil)
+		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", failedCode, err.Error(), nil)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, withWarning(res))
@@ -556,6 +574,7 @@ func (b *BridgeService) Status() MobileStatusResponse {
 		Tunnel:                   b.tunnelStatus(),
 		HostID:                   b.HostID,
 		RequireDeviceCredentials: st.RequireDeviceCredentials,
+		ViewOnly:                 st.ViewOnly,
 	}
 	if b.Devices != nil {
 		if used := b.Devices.SharedLastUsed(mobilebridge.SharedPassword); !used.IsZero() {
@@ -1012,7 +1031,7 @@ func (b *BridgeService) enableWithPasswordLocked(pw string, noPublicTunnel, loop
 		accountToken = ""
 		accountTokenOwner = ""
 	}
-	nextSt := mobilebridge.State{Enabled: true, Password: pw, LastPort: port, RetiredPasswordHash: retired, AccountTokenHash: accountTokenHash, AccountToken: accountToken, AccountTokenOwner: accountTokenOwner, RequireDeviceCredentials: prevSt.RequireDeviceCredentials, SecurePairing: prevSt.SecurePairing, ServeCleanupPending: prevSt.ServeCleanupPending, ServePort: prevSt.ServePort, KeepAwake: prevSt.KeepAwake, KeepAwakeLid: prevSt.KeepAwakeLid, BrowserRemoteAccess: prevSt.BrowserRemoteAccess, NoPublicTunnel: noPublicTunnel || prevSt.UseTailscale, UseTailscale: prevSt.UseTailscale, LoopbackOnly: loopbackOnly}
+	nextSt := mobilebridge.State{Enabled: true, Password: pw, LastPort: port, RetiredPasswordHash: retired, AccountTokenHash: accountTokenHash, AccountToken: accountToken, AccountTokenOwner: accountTokenOwner, RequireDeviceCredentials: prevSt.RequireDeviceCredentials, ViewOnly: prevSt.ViewOnly, SecurePairing: prevSt.SecurePairing, ServeCleanupPending: prevSt.ServeCleanupPending, ServePort: prevSt.ServePort, KeepAwake: prevSt.KeepAwake, KeepAwakeLid: prevSt.KeepAwakeLid, BrowserRemoteAccess: prevSt.BrowserRemoteAccess, NoPublicTunnel: noPublicTunnel || prevSt.UseTailscale, UseTailscale: prevSt.UseTailscale, LoopbackOnly: loopbackOnly}
 	if err := mobilebridge.Save(b.ConfigPath, nextSt); err != nil {
 		// Persist failed after the listener came up. A running listener still
 		// serves the old hash; a fresh enable must tear the listener back down.
@@ -1215,6 +1234,9 @@ func (b *BridgeService) applyPasswordLogin(st mobilebridge.State) {
 	if setter, ok := b.LAN.(interface{ SetPasswordLoginDisabled(bool) }); ok {
 		setter.SetPasswordLoginDisabled(st.RequireDeviceCredentials)
 	}
+	if setter, ok := b.LAN.(interface{ SetViewOnly(bool) }); ok {
+		setter.SetViewOnly(st.ViewOnly)
+	}
 }
 
 func (b *BridgeService) revokeAllDevices() error {
@@ -1289,6 +1311,24 @@ func (b *BridgeService) SetRequireDeviceCredentials(on bool) (MobileStatusRespon
 	}
 	if st.RequireDeviceCredentials != on {
 		st.RequireDeviceCredentials = on
+		if err := mobilebridge.Save(b.ConfigPath, st); err != nil {
+			return MobileStatusResponse{}, err
+		}
+	}
+	b.applyPasswordLogin(st)
+	return b.Status(), nil
+}
+
+// SetViewOnly gives the account's devices view only or full access.
+func (b *BridgeService) SetViewOnly(on bool) (MobileStatusResponse, error) {
+	b.transitionMu.Lock()
+	defer b.transitionMu.Unlock()
+	st, err := mobilebridge.Load(b.ConfigPath)
+	if err != nil {
+		return MobileStatusResponse{}, err
+	}
+	if st.ViewOnly != on {
+		st.ViewOnly = on
 		if err := mobilebridge.Save(b.ConfigPath, st); err != nil {
 			return MobileStatusResponse{}, err
 		}

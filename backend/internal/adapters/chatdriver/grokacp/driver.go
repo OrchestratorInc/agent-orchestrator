@@ -12,13 +12,13 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/grok"
-	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
-	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/OrchestratorInc/agent-orchestrator/backend/internal/process"
+	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/acp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/nativeacp"
 )
 
 // New launches the executable resolved by the Grok agent plugin. Grok keeps

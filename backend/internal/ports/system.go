@@ -33,6 +33,8 @@ type InstallCommand struct {
 	// (an install directory, a vendor home) cannot redirect it; Env supplies
 	// everything else.
 	Isolated bool
+	// DropEnvPrefix, when set, removes inherited variables whose name starts with it.
+	DropEnvPrefix string
 }
 
 // InstallCommandRunner executes an installer with closed stdin and controlled
@@ -51,6 +53,8 @@ type InstallScriptCommand struct {
 	Env         []string
 	// Isolated runs the script with InstallCommand.Isolated.
 	Isolated bool
+	// DropEnvPrefix runs the script with InstallCommand.DropEnvPrefix.
+	DropEnvPrefix string
 }
 
 // InstallScriptResult records display-safe evidence about a downloaded script.

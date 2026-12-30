@@ -957,3 +957,26 @@ func TestHostFlagInACloudSessionNeverReadsTheComputersProjectFromCloud(t *testin
 		}
 	}
 }
+
+func TestSendFilesRefusesUnsupportedAndInvalidFiles(t *testing.T) {
+	clearCallerEnv(t)
+	cfg := setConfigEnv(t)
+	srv, capture := sendServer(t, http.StatusBadRequest, `{"code":"INVALID_JSON","message":"Invalid JSON body"}`)
+	writeRunFileFor(t, cfg, srv)
+	file := t.TempDir() + "/test.svg"
+	if err := os.WriteFile(file, []byte("<svg/>"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"--attach", file}, {"--attach", t.TempDir()}, {"--attach", file, "--recover-only", "--steer", "--client-message-id", "abc"}, strings.Fields(strings.Repeat("--attach x ", 9))} {
+		if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"send", "demo-1", "hello"}, args...)...); ExitCode(err) != 2 || capture.path != "" {
+			t.Fatalf("invalid files sent: %v %v", args, err)
+		}
+	}
+	if err := os.WriteFile(file+".txt", []byte("sample"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "demo-1", "hello", "--attach", file+".txt")
+	if err == nil || !strings.Contains(err.Error(), "not supported yet") || !strings.HasPrefix(capture.body, "--") {
+		t.Fatalf("old daemon: %q, %v", capture.body, err)
+	}
+}

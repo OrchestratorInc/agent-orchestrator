@@ -25,6 +25,13 @@ func killProcessTree(cmd *exec.Cmd) error {
 	return err
 }
 
+func terminateProcessTree(cmd *exec.Cmd, grace time.Duration) error {
+	if cmd.Process == nil {
+		return nil
+	}
+	return TerminateGroup(cmd.Process.Pid, grace)
+}
+
 // cleanupProcessTree kills what is left in the command's process group after
 // the command itself exited. Helpers that inherited the group live on after
 // their parent; the group id stays valid while any of them is alive.

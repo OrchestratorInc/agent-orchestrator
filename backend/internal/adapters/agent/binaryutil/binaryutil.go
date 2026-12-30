@@ -105,7 +105,7 @@ func ResolveBinary(ctx context.Context, spec BinarySpec) (string, error) {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		if path, err := exec.LookPath(name); err == nil && path != "" {
+		if path := lookPath(name); path != "" {
 			if spec.ValidateIdentity == nil {
 				return path, nil
 			}
@@ -119,9 +119,13 @@ func ResolveBinary(ctx context.Context, spec BinarySpec) (string, error) {
 		}
 	}
 
-	candidates, err := resolveBinaryCandidates(ctx, spec)
+	fallbacks, err := binaryFallbackCandidates(ctx, spec)
 	if err != nil {
 		return "", err
+	}
+	var candidates []string
+	for _, candidate := range fallbacks {
+		candidates = appendUniqueCandidate(candidates, candidate)
 	}
 
 	for _, candidate := range candidates {
@@ -145,34 +149,28 @@ func ResolveBinary(ctx context.Context, spec BinarySpec) (string, error) {
 	return "", errors.Errorf("%s: %w", spec.Label, ports.ErrAgentBinaryNotFound)
 }
 
-// resolveBinaryCandidates returns every binary location in the resolver's
-// existing order: PATH hits first, followed by all configured platform and
-// package-manager candidates. Results are deduplicated but are not required to
-// exist; callers decide whether and how to validate each path. ctx cancellation
-// is honored while discovering candidates.
-func resolveBinaryCandidates(ctx context.Context, spec BinarySpec) ([]string, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
+var lookPath = searchPath
 
-	var candidates []string
-	for _, name := range namesForPlatform(spec) {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+// searchPath returns name's location on PATH, or "". On Windows exec.LookPath
+// also tries every PATHEXT suffix after a name that already has an extension
+// ("amp.cmd.exe"), which multiplies the file lookups for a missing binary.
+func searchPath(name string) string {
+	if runtime.GOOS != "windows" || filepath.Ext(name) == "" || filepath.Base(name) != name {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			return ""
 		}
-		if path, err := exec.LookPath(name); err == nil && path != "" {
-			candidates = appendUniqueCandidate(candidates, path)
+		return path
+	}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if path := filepath.Join(dir, name); hookutil.IsExecutableFile(path) {
+			return path
 		}
 	}
-
-	fallbacks, err := binaryFallbackCandidates(ctx, spec)
-	if err != nil {
-		return nil, err
-	}
-	for _, candidate := range fallbacks {
-		candidates = appendUniqueCandidate(candidates, candidate)
-	}
-	return candidates, nil
+	return ""
 }
 
 func binaryFallbackCandidates(ctx context.Context, spec BinarySpec) ([]string, error) {

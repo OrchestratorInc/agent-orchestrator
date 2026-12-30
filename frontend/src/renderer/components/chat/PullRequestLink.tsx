@@ -1,14 +1,27 @@
+import { useContext, useMemo, type ContextType } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, CircleDashed, X } from "@/components/app-icons";
 import { useLinkPreview } from "../../hooks/useLinkPreview";
-import { usePullRequestCardPreview, usePullRequestPreview, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
+import { ChatPROwners, usePullRequestCardPreview, usePullRequestPreview, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
+import { useRemoteWorkspaces, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
+import { labelForHost } from "../../lib/host-clients";
+import { sessionUiKey } from "../../lib/hosts";
 import { isPullRequestLink } from "../../lib/link-preload";
+import { useNavigateToSession } from "../../lib/navigate-to-session";
+import { focusShownSessionPane } from "../../lib/session-pane-target";
+import { getSessionRowIndicator } from "../../lib/session-presentation";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
+import { AgentAvatar } from "../AgentAvatar";
+import { CloudMark } from "../CloudMark";
 import { LinkPreviewCardLoading, LinkPreviewHoverCard } from "../LinkPreviewCard";
+import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "../NavRowHighlight";
 import { prStateIcon } from "../PRPills";
+import { SessionStatusDot } from "../SessionRowStatus";
+import { Badge } from "../ui/badge";
 import { HoverCardContent } from "../ui/hover-card";
+import { Pressable } from "../ui/pressable";
 
 /** owner/name and number of a plain github.com pull request URL. */
 export function parsePullRequestLink(href: string): { repo: string; number: number } | undefined {
@@ -90,8 +103,62 @@ const CHECKS = {
 	pending: { icon: CircleDashed, className: "text-muted-foreground", labelKey: "pr.card.checksPending" },
 } as const;
 
+type ClaimantsOf = NonNullable<ContextType<typeof ChatPROwners>>["claimantsOf"];
+
+/**
+ * The sessions that claimed the PR, from every list the sidebar keeps fresh
+ * (this machine, other machines, Cloud), each a row that opens it.
+ */
+function PullRequestClaimants({ url, claimantsOf }: { url: string; claimantsOf: ClaimantsOf }) {
+	const { t } = useTranslation();
+	const navigateToSession = useNavigateToSession();
+	const workspaces = useWorkspaceQuery({ enabled: false }).data;
+	const remoteWorkspaces = useRemoteWorkspaces({ enabled: false }).data;
+	const sessions = useMemo(
+		() => claimantsOf(url, [...(workspaces ?? []), ...remoteWorkspaces].flatMap((workspace) => workspace.sessions)),
+		[claimantsOf, remoteWorkspaces, url, workspaces],
+	);
+	if (sessions.length === 0) return null;
+	return (
+		<div className="mt-1 flex min-w-0 flex-col border-t border-border pt-2" data-pr-preview-sessions="">
+			<span className="pb-1 text-caption leading-4 text-passive">{t("shell.sessions")}</span>
+			<div className="-mx-1.5 flex max-h-52 min-w-0 flex-col overflow-y-auto px-1.5">
+				{sessions.map((session) => {
+					const cloud = Boolean(session.cloud);
+					const hostLabel = session.hostId && !cloud ? (labelForHost(session.hostId) ?? session.hostId) : undefined;
+					return (
+						<Pressable
+							aria-label={t("shell.openSession", { title: [session.title, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
+							className={cn("-mx-1.5 flex h-7 min-w-0 shrink-0 items-center rounded-lg pr-1.5 text-sm text-foreground", NAV_ROW_HIGHLIGHT_HOST_CLASS)}
+							data-pr-preview-session={sessionUiKey(session.id, session.hostId)}
+							key={sessionUiKey(session.id, session.hostId)}
+							onClick={() => {
+								if (!focusShownSessionPane(session)) navigateToSession(session.workspaceId, session.id, session.hostId);
+							}}
+						>
+							<NavRowHighlight />
+							<SessionStatusDot indicator={getSessionRowIndicator(session)} session={session} />
+							<span className="relative z-1 flex min-w-0 flex-1 items-center gap-1.5">
+								<span className="min-w-0 flex-1 truncate">{session.title}</span>
+								{hostLabel ? (
+									<Badge className="min-w-0 max-w-1/2 shrink justify-start" size="sm" variant="outline">
+										<span className="truncate">{hostLabel}</span>
+									</Badge>
+								) : null}
+								{cloud ? <CloudMark /> : null}
+								<AgentAvatar className="size-icon-sm! shrink-0" decorative provider={session.provider} />
+							</span>
+						</Pressable>
+					);
+				})}
+			</div>
+		</div>
+	);
+}
+
 function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview: PullRequestPreview; onBrowserOpen?: (url: string) => void }) {
 	const { t, i18n } = useTranslation();
+	const owners = useContext(ChatPROwners);
 	const state = chatPrState(preview.state);
 	const StateIcon = state.icon;
 	const checks = preview.checks ? CHECKS[preview.checks] : undefined;
@@ -149,6 +216,7 @@ function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview
 					) : null}
 				</div>
 			) : null}
+			{owners ? <PullRequestClaimants url={url} claimantsOf={owners.claimantsOf} /> : null}
 		</div>
 	);
 }
@@ -164,7 +232,7 @@ export function PullRequestHoverCard({ url, onBrowserOpen }: { url: string; onBr
 	const pageQuery = useLinkPreview(url, unreadable);
 	if (unreadable) return <LinkPreviewHoverCard url={url} query={pageQuery} onBrowserOpen={onBrowserOpen} />;
 	return (
-		<HoverCardContent collisionPadding={8} className="w-80">
+		<HoverCardContent collisionPadding={8} className="max-h-(--radix-hover-card-content-available-height) w-80 overflow-y-auto overscroll-contain">
 			{query.data ? (
 				<PullRequestCard url={url} preview={query.data} onBrowserOpen={onBrowserOpen} />
 			) : (

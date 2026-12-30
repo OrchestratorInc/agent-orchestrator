@@ -542,14 +542,12 @@ func callSubagentStart(ctx context.Context, s *server, args map[string]any) (any
 	if title := stringArg(args, "title"); title != "" {
 		body["displayName"], body["displayNameExplicit"] = title, true
 	}
-	var response struct {
-		Session map[string]any `json:"session"`
-	}
-	if err := s.daemon.DoJSON(ctx, http.MethodPost, "sessions", body, &response); err != nil {
+	session, err := s.startSession(ctx, body)
+	if err != nil {
 		return nil, err
 	}
-	out := keep(response.Session, "id", "harness", "model")
-	out["title"], out["status"] = response.Session["displayName"], "starting"
+	out := keep(session, "id", "harness", "model", "modelPending", "effort")
+	out["title"], out["status"] = session["displayName"], "starting"
 	out["next"] = "You will be woken with its result. Do not wait or poll. Finish other work and end your turn."
 	if caller == "" {
 		out["next"] = "Call session_wait with its id, then session_read with limit 1, for its result."
@@ -560,7 +558,7 @@ func callSubagentStart(ctx context.Context, s *server, args map[string]any) (any
 func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any, error) {
 	caller := s.cfg.callerSession()
 	body := map[string]any{"parentSessionId": caller, "senderSessionId": caller, "async": true}
-	for _, name := range []string{"prompt", "projectId", "kind", "harness", "model", "effort", "mode", "branch", "baseBranch"} {
+	for _, name := range []string{"prompt", "projectId", "kind", "harness", "model", "effort", "mode", "branch", "baseBranch", "folder"} {
 		if value := stringArg(args, name); value != "" {
 			body[name] = value
 		}
@@ -581,13 +579,54 @@ func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any,
 		}
 		body["projectId"] = projectID
 	}
+	session, err := s.startSession(ctx, body)
+	if err != nil {
+		return nil, err
+	}
+	return sessionSummary(session), nil
+}
+
+func (s *server) startSession(ctx context.Context, body map[string]any) (map[string]any, error) {
 	var response struct {
 		Session map[string]any `json:"session"`
 	}
 	if err := s.daemon.DoJSON(ctx, http.MethodPost, "sessions", body, &response); err != nil {
 		return nil, err
 	}
-	return sessionSummary(response.Session), nil
+	return response.Session, checkSessionStart(response.Session, "")
+}
+
+func checkSessionStart(session map[string]any, expected string) error {
+	id := strings.TrimSpace(stringArg(session, "id"))
+	switch {
+	case expected != "" && id != expected:
+		return errors.Errorf("could not confirm start of session %s. Check session_get before retrying", expected)
+	case id == "":
+		return errors.New("the daemon returned no session id. Check session_list before retrying")
+	case session["isTerminated"] == true:
+		return errors.Errorf("session %s was archived before it started", id)
+	case session["provisionState"] == "failed":
+		reason := strings.TrimSpace(stringArg(session, "provisionError"))
+		if reason == "" {
+			reason = "unknown error"
+		}
+		return errors.Errorf("session %s failed to start: %s", id, reason)
+	}
+	return nil
+}
+
+func callSessionSwitch(ctx context.Context, s *server, args map[string]any) (any, error) {
+	id := stringArg(args, "sessionId")
+	body := keep(args, "model", "effort")
+	body["targetHarness"] = stringArg(args, "harness")
+	var response map[string]any
+	if err := s.daemon.DoJSON(ctx, http.MethodPost, sessionPath(id, "/provider-switch"), body, &response); err != nil {
+		return nil, err
+	}
+	if response["status"] != "ok" || response["switchPending"] == true {
+		return nil, errors.Errorf("switch of session %s was not confirmed. Check session_get before retrying", id)
+	}
+	return keep(response, "status", "warnings", "settingsUpdated", "stoppedTurn"), nil
 }
 
 func callSessionRestore(ctx context.Context, s *server, args map[string]any) (any, error) {
@@ -613,20 +652,25 @@ func callSessionRestore(ctx context.Context, s *server, args map[string]any) (an
 	if err := s.daemon.DoJSON(ctx, http.MethodPost, sessionPath(id, route), map[string]any{}, &res); err != nil {
 		return nil, err
 	}
-	if session, _ := res["session"].(map[string]any); session != nil && session["provisionState"] == "provisioning" {
+	if res["ok"] != true || res["sessionId"] != id {
+		return nil, errors.Errorf("could not confirm restore of session %s. Check session_get before retrying", id)
+	}
+	session, _ := res["session"].(map[string]any)
+	if err := checkSessionStart(session, id); err != nil {
+		return nil, err
+	}
+	if session["provisionState"] == "provisioning" {
 		settled, err := s.awaitSessionStart(ctx, id)
 		if err != nil {
 			return nil, err
 		}
-		res["session"] = settled
+		session = settled
 	}
 	out := keep(res, "ok", "sessionId")
 	if value, ok := res[mode]; ok {
 		out["restoreMode"] = value
 	}
-	if session, ok := res["session"].(map[string]any); ok {
-		out["session"] = sessionSummary(session)
-	}
+	out["session"] = sessionSummary(session)
 	return out, nil
 }
 
@@ -643,18 +687,11 @@ func (s *server) awaitSessionStart(ctx context.Context, id string) (map[string]a
 		if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(id, ""), nil, &current); err != nil {
 			return nil, errors.Errorf("session %s: wait for start: %w", id, err)
 		}
-		session := current.Session
-		switch {
-		case session["isTerminated"] == true:
-			return nil, errors.Errorf("session %s was archived before it started", id)
-		case session["provisionState"] == "failed":
-			reason, _ := session["provisionError"].(string)
-			if reason = strings.TrimSpace(reason); reason == "" {
-				reason = "unknown error"
-			}
-			return nil, errors.Errorf("session %s failed to start: %s", id, reason)
-		case session["provisionState"] != "provisioning":
-			return session, nil
+		if err := checkSessionStart(current.Session, id); err != nil {
+			return nil, err
+		}
+		if current.Session["provisionState"] != "provisioning" {
+			return current.Session, nil
 		}
 	}
 }

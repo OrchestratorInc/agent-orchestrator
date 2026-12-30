@@ -69,6 +69,8 @@ type Options struct {
 	UserAgent    string
 	AllowedHosts []string
 	HostTokens   map[string]scmgitlab.TokenSource
+
+	SkipTokenPreflight bool
 }
 
 // hostEntry holds the per-host base URL and token source. The default
@@ -82,7 +84,7 @@ type hostEntry struct {
 
 // Tracker implements ports.Tracker against the GitLab REST API v4.
 //
-// Construction performs a fail-fast token presence check (no network call).
+// Construction defaults to a fail-fast token presence check (no network call).
 // The first Preflight call validates the token against GitLab itself; a
 // successful preflight is cached for the lifetime of the Tracker so repeat
 // calls are free, while failures are intentionally NOT cached so a
@@ -108,15 +110,16 @@ type Tracker struct {
 	preflight httpkit.PreflightCache
 }
 
-// New returns a Tracker. It fails fast when no token can be obtained so
-// daemons crash at startup rather than at first issue lookup.
+// New checks for a token unless SkipTokenPreflight defers lookup to the request.
 func New(opts Options) (*Tracker, error) {
 	src := opts.Token
 	if src == nil {
 		return nil, ErrNoToken
 	}
-	if _, err := src.Token(context.Background()); err != nil {
-		return nil, err
+	if !opts.SkipTokenPreflight {
+		if _, err := src.Token(context.Background()); err != nil {
+			return nil, err
+		}
 	}
 	baseURL := opts.BaseURL
 	if baseURL == "" {

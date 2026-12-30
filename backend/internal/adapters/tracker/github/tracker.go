@@ -98,11 +98,16 @@ type listCacheEntry struct {
 // New returns a Tracker. It fails fast when no token can be obtained so
 // daemons crash at startup rather than at first issue lookup.
 func New(opts Options) (*Tracker, error) {
+	return NewWithContext(context.Background(), opts)
+}
+
+// NewWithContext uses the caller's context for the initial token check.
+func NewWithContext(ctx context.Context, opts Options) (*Tracker, error) {
 	src := opts.Token
 	if src == nil {
 		return nil, ErrNoToken
 	}
-	if _, err := src.Token(context.Background()); err != nil {
+	if _, err := src.Token(ctx); err != nil {
 		return nil, err
 	}
 	t := &Tracker{

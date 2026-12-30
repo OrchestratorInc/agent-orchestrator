@@ -8,8 +8,8 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
-	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
+	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 func TestConfigureLaunchArgsAndEnv(t *testing.T) {

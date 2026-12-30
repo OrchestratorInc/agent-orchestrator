@@ -6,10 +6,10 @@ import (
 	"reflect"
 	"testing"
 
-	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
+	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 func TestConfigureUsesNativeACP(t *testing.T) {

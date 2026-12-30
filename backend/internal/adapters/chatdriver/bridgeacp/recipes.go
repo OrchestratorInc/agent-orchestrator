@@ -27,6 +27,8 @@ type Turn struct {
 	NativeModel string
 	// Effort is the reasoning effort for this turn, and NativeEffort the one the provider session was started with.
 	Effort, NativeEffort string
+	// Device is this computer's current id with the provider, and NativeDevice the one it had when NativeID was last seen on a working device. Empty is unknown.
+	Device, NativeDevice string
 	// Model is AO's durable model choice; empty keeps the provider default.
 	Model string
 	// Mode is AO's permission mode for this turn.
@@ -78,6 +80,9 @@ type Recipe struct {
 	Stop func(ctx context.Context, provider, nativeID, cwd string) error
 	// Models lists the models and efforts a running Chat can switch to, for recipes whose Build can move a conversation to them.
 	Models func(ctx context.Context, provider string) ([]ports.AgentModelInfo, error)
+	// Device returns this computer's id with a provider that sends commands to a registered device; "" is unknown,
+	// or leaves this turn's prompt alone.
+	Device func(ctx context.Context, provider string, turn Turn) string
 	// RestateError returns what to show for a provider error the user can fix; "" shows the error as it is.
 	RestateError func(providerError string) string
 }
@@ -428,7 +433,7 @@ var perplexityRecipe = Recipe{
 	// `perplexity` documents 5 as interaction_required.
 	QuestionExitCode: 5,
 	Build: func(t Turn) (Invocation, error) {
-		args := []string{"computer", "exec", "--json", "--on-interaction", "deny"}
+		args := []string{"computer", "exec", "--json", "--verbose=3", "--on-interaction", "deny"}
 		switch {
 		case t.NativeID == "":
 			args = append(args, "--device", "here", "--no-project", "--cwd", t.Cwd)
@@ -439,14 +444,41 @@ var perplexityRecipe = Recipe{
 			args = append(args, "--resume", t.NativeID)
 		}
 		return Invocation{
-			Args: append(args, "-"), Stdin: t.Prompt,
+			Args: append(args, "-"), Stdin: perplexityDeviceNote(t) + t.Prompt,
 			// PWD lets StopSession see a run in progress in the same folder.
 			Env: map[string]string{"PERPLEXITY_CLI_DISABLE": "update-check,opener", "PWD": t.Cwd},
 		}, nil
 	},
 	Stop:         perplexity.StopSession,
 	Models:       perplexity.ListModels,
+	Device:       perplexityDevice,
 	RestateError: restatePerplexityError,
+}
+
+// perplexityDevice skips the turn when the note is due but this message may answer a question, which can be a secret.
+func perplexityDevice(ctx context.Context, provider string, turn Turn) string {
+	device := perplexity.ConnectedDeviceID(ctx, provider)
+	if perplexityNoteDue(turn, device) && !perplexity.NothingPending(ctx, provider, turn.NativeID) {
+		return ""
+	}
+	return device
+}
+
+func perplexityNoteDue(t Turn, device string) bool {
+	return t.NativeID != "" && device != "" && device != t.NativeDevice
+}
+
+// perplexityDeviceNote moves a continued session off a retired device id. A session keeps sending commands to the id
+// it started on, which signing out retires; --resume refuses --device, and --fork --device here still used the old
+// id when tested on 2026.12.26. Only the agent's own device switch moves it.
+func perplexityDeviceNote(t Turn) string {
+	if !perplexityNoteDue(t, t.Device) {
+		return ""
+	}
+	return "[Agent Orchestrator] This computer is connected to Perplexity as " + t.Device + ". " +
+		"If this session runs in Cloud, or on a device that is still connected, stay there and ignore this note. " +
+		"If its device is no longer connected, switch to " + t.Device + " with the folder " + t.Cwd + " before running anything. " +
+		"If that switch is not allowed, tell the user that `perplexity device edit --switch-mode automatic` allows it.\n\n"
 }
 
 // restatePerplexityError matches the text because this failure has no documented code of its own.

@@ -72,10 +72,10 @@ func TestGuard_ComposerCheckRunsWhileTheInputLeaseIsHeld(t *testing.T) {
 
 	var leaseHeld, beforeWrite bool
 	got, err := g.DeliverWithComposerCheck(context.Background(), "s1", "hello",
-		func(context.Context, domain.SessionRecord) (bool, func()) {
+		func(context.Context, domain.SessionRecord) (func(), error) {
 			leaseHeld = isClosed(lease.acquired) && !isClosed(lease.released)
 			beforeWrite = len(msgr.sent) == 0
-			return true, nil
+			return nil, ports.ErrComposerBusy
 		}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -104,14 +104,14 @@ func TestGuard_ComposerFenceReleaseRunsAfterTheWrite(t *testing.T) {
 
 	var releasedAfterWrite, released bool
 	got, err := g.DeliverWithComposerCheck(context.Background(), "s1", "hello",
-		func(context.Context, domain.SessionRecord) (bool, func()) {
+		func(context.Context, domain.SessionRecord) (func(), error) {
 			if len(msgr.sent) != 0 {
 				t.Fatal("composer check ran after the write")
 			}
-			return false, func() {
+			return func() {
 				released = true
 				releasedAfterWrite = len(msgr.sent) == 1
-			}
+			}, nil
 		}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -134,9 +134,9 @@ func TestGuard_CancelledContextNeverWrites(t *testing.T) {
 	g := New(&fakeStore{rec: record(domain.ActivityIdle, false), ok: true}, msgr, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	_, err := g.DeliverWithComposerCheck(ctx, "s1", "hello",
-		func(context.Context, domain.SessionRecord) (bool, func()) {
+		func(context.Context, domain.SessionRecord) (func(), error) {
 			cancel()
-			return false, nil
+			return nil, nil
 		}, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)

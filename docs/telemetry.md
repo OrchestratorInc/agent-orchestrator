@@ -349,7 +349,7 @@ Orchestrator.inc sends structured events in a few broad categories:
 - Daemon exits: when the desktop app's daemon stops on its own,
   `ao.daemon.failed` sends the failure `code`, the numeric `exit_code` or
   `signal`, and `exit_reason`, one of `already_running`, `data_dir_locked`,
-  `store_open_failed`, `run_file_unreadable`, `working_dir_failed`,
+  `update_copy_failed`, `store_open_failed`, `run_file_unreadable`, `working_dir_failed`,
   `port_in_use`, `disk_full`, `permission_denied`, `panic`, `crashed`, or
   `unknown`. `crashed` is a Windows native crash, read from its NTSTATUS exit
   code (for example `3221225477`, access violation). The reason is read from
@@ -1012,6 +1012,7 @@ AO Cloud and send none of these.
   `daily`, `model` (a limit on one model, such as Opus), `credits` (out of
   usage credits, extra usage or prepaid balance), `plan` (the seat or the
   admin does not allow usage), or `usage` (a limit the refusal does not name).
+  A Codex plan limit is `usage`, even when its text offers more credits.
 - `model` is the session's chosen model when the refusal arrives, as a
   family alias or `custom`, and absent when no model was chosen (the
   provider's default). A model changed while the refused turn was still
@@ -2043,11 +2044,11 @@ so `step_index` is an order, not a dense funnel:
 - `dependencies` shows only when git or a coding agent is missing, and
   before `started`. It counts only while onboarding has not been seen yet; the
   same dialog after onboarding (a tool removed months later) sends nothing.
-- `github_auth` shows inside Your tools, or in the clone dialog opened while
-  the first project is being added, only while the GitHub CLI needs
-  installing or signing in. Your tools is always shown, so it is never
-  passed over as `already_done`. The clone dialog
-  outside onboarding sends nothing.
+- `github_auth` counts a view when Your tools offers GitHub sign-in, even
+  when the authentication check failed and only manual sign-in is available.
+  The clone dialog also counts this step during first-project setup when
+  GitHub CLI needs installing or signing in. Outside onboarding the clone
+  dialog sends nothing. Your tools is never passed over as `already_done`.
 - `import_chats` is not reachable today.
 
 Every step is identified by `step` and its position in the flow,

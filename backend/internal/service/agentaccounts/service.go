@@ -106,11 +106,12 @@ type Service struct {
 	log        *slog.Logger
 	now        func() time.Time
 
-	mu        sync.Mutex
-	readings  map[string]*reading
-	refreshes map[string]*accountRefresh
-	readSeq   uint64
-	logins    map[string]*login
+	mu                 sync.Mutex
+	readings           map[string]*reading
+	refreshes          map[string]*accountRefresh
+	readSeq            uint64
+	setupTokenReplaced map[string]uint64
+	logins             map[string]*login
 
 	backgroundWaiters map[string]bool
 	// removing prevents launches and refreshes while removal is in progress.
@@ -150,20 +151,33 @@ type reading struct {
 	// identityProblem and limitsProblem say what kind of failure each error is.
 	identityProblem domain.AgentAccountProblemKind
 	// mismatch: the folder is signed in, but as another login than its own.
-	mismatch      bool
-	limits        *domain.AgentAccountLimits
-	limitsErr     string
-	limitsProblem domain.AgentAccountProblemKind
+	mismatch       bool
+	limits         *domain.AgentAccountLimits
+	limitsErr      string
+	limitsConflict error
+	limitsProblem  domain.AgentAccountProblemKind
 	// failures counts checks in a row that failed on their own.
 	failures     int
 	at           time.Time
 	seq          uint64
 	confirmed    *domain.AgentAccountIdentityCheck
 	confirmedSeq uint64
+	limitsSeq    uint64
 	// renewalPending: the check was skipped for a login waiting on its token's
 	// renewal (ports.ErrAgentAccountRenewalPending). It is still signed in.
 	renewalPending     bool
 	backgroundInterval time.Duration
+}
+
+func limitsConflict(err error) error {
+	switch {
+	case errors.Is(err, ports.ErrAgentAccountLimitsUnverified):
+		return ports.ErrAgentAccountLimitsUnverified
+	case errors.Is(err, ports.ErrAgentAccountChanged):
+		return ports.ErrAgentAccountChanged
+	default:
+		return nil
+	}
 }
 
 // failedOnItsOwn reports a reading whose check failed in a way the next check
@@ -186,6 +200,12 @@ func problemKind(err error) domain.AgentAccountProblemKind {
 		return domain.AgentAccountProblemSlow
 	case errors.Is(err, ports.ErrAgentBinaryNotFound), errors.Is(err, exec.ErrNotFound):
 		return domain.AgentAccountProblemCLIMissing
+	case errors.Is(err, ports.ErrAgentAccountSignInExpired):
+		return domain.AgentAccountProblemSignInExpired
+	case errors.Is(err, ports.ErrAgentAccountNoAccess):
+		return domain.AgentAccountProblemNoAccess
+	case errors.Is(err, ports.ErrAgentAccountCLIOutdated):
+		return domain.AgentAccountProblemCLIOutdated
 	}
 	// Some CLI clients pass a timeout on as text only.
 	text := strings.ToLower(err.Error())
@@ -445,6 +465,10 @@ func (s *Service) list(ctx context.Context, refresh, display bool) ([]AccountVie
 	if err != nil {
 		return nil, err
 	}
+	return s.accountViews(ctx, accounts, refresh, display), nil
+}
+
+func (s *Service) accountViews(ctx context.Context, accounts []domain.AgentAccount, refresh, display bool) []AccountView {
 	var wg sync.WaitGroup
 	for _, account := range accounts {
 		if s.needsReading(account.ID, refresh) {
@@ -469,6 +493,7 @@ func (s *Service) list(ctx context.Context, refresh, display bool) ([]AccountVie
 	views := make([]AccountView, 0, len(accounts))
 	for _, account := range accounts {
 		def, _ := s.defaultID(ctx, account.Provider)
+		_, launches := domain.AgentHarnessFor(account.Provider)
 		s.mu.Lock()
 		r := s.readings[account.ID]
 		lastOrg := s.lastOrg[account.ID]
@@ -480,7 +505,7 @@ func (s *Service) list(ctx context.Context, refresh, display bool) ([]AccountVie
 		if account.Device() && listedOnlyWhenInstalled(provider) && r != nil && r.identityProblem == domain.AgentAccountProblemCLIMissing {
 			continue
 		}
-		view := AccountView{Account: account, Default: def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name, Refreshing: refreshing}
+		view := AccountView{Account: account, Default: launches && def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name, Refreshing: refreshing}
 		if r != nil {
 			view.SignedIn, view.IdentityErr, view.Limits, view.LimitsErr = r.identity.SignedIn, r.identityErr, r.limits, r.limitsErr
 			view.IdentityProblem, view.LimitsProblem = r.identityProblem, r.limitsProblem
@@ -497,7 +522,7 @@ func (s *Service) list(ctx context.Context, refresh, display bool) ([]AccountVie
 		views = append(views, view)
 	}
 	markSameLogin(views)
-	return views, nil
+	return views
 }
 
 func markSameLogin(views []AccountView) {
@@ -546,16 +571,19 @@ func (s *Service) needsReadingLocked(id string, refresh bool) bool {
 	if refresh || r == nil {
 		return true
 	}
+	now := s.now()
 	ttl := freshFor
 	switch {
 	case r.failedOnItsOwn():
-		// Before the empty-windows case: a failed read can keep earlier limits with no windows.
 		ttl = min(freshFor, retryFailedAfter<<min(max(r.failures-1, 0), 8))
-	case r.limits != nil && len(r.limits.Windows) == 0:
-		// A plan that never reports windows is then read on every poll, one CLI call a minute.
+	case r.hasWindows():
+		if r.resetBy(now) {
+			return true
+		}
+	case r.identityErr == "" && r.limitsErr == "" && r.limits != nil:
 		ttl = retryEmptyAfter
 	}
-	return s.now().Sub(r.at) > ttl
+	return now.Sub(r.at) >= ttl
 }
 
 func (s *Service) refreshReading(ctx context.Context, account domain.AgentAccount, refresh bool) *reading {
@@ -678,6 +706,10 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 	return r
 }
 
+func (s *Service) setupTokenSupersededLocked(account domain.AgentAccount, r *reading) bool {
+	return r != nil && account.SetupToken() && r.seq <= s.setupTokenReplaced[account.ID]
+}
+
 func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *reading {
 	provider := s.providers[account.Provider]
 	if provider == nil {
@@ -715,6 +747,7 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		}
 		identity, err = probe.Identity, probe.IdentityErr
 		probeLimit, probeErr, combined = probe.Limits, probe.LimitsErr, true
+		r.limitsConflict = limitsConflict(probeErr)
 	} else {
 		identity, err = provider.Identity(ctx, account.Home)
 	}
@@ -722,29 +755,7 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 	if err != nil {
 		r.identityErr = err.Error()
 		r.identityProblem = problemKind(err)
-		// A failed check (a timeout under load) says nothing about the login:
-		// keep what the last good one found, so it does not read as signed out.
 		r.renewalPending = errors.Is(err, ports.ErrAgentAccountRenewalPending)
-		s.mu.Lock()
-		prev := s.readings[account.ID]
-		// A failed reading already carries what the last good one found, so
-		// copying the previous reading keeps it across checks that fail in a row.
-		if prev != nil {
-			r.identity, r.limits = prev.identity, prev.limits
-		}
-		s.mu.Unlock()
-		switch {
-		case prev != nil && prev.mismatch:
-			// A failed check, a pending renewal included, says nothing about
-			// whose login the folder holds, so one last found holding another
-			// login stays refused until a check confirms its own.
-			r.identity, r.mismatch = prev.identity, true
-			r.identityProblem, r.identityErr = prev.identityProblem, prev.identityErr
-		case r.renewalPending:
-			// A login waiting on its token's renewal is signed in, even before
-			// any reading said who it is (#8724).
-			r.identity.SignedIn, r.identity.LoggedIn = true, true
-		}
 	}
 	s.mu.Lock()
 	known := s.lastOrg[account.ID]
@@ -798,15 +809,14 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 			}
 		} else {
 			limits, limitsErr = provider.Limits(ctx, account.Home)
+			r.limitsConflict = limitsConflict(limitsErr)
 		}
 		if limitsErr != nil {
 			r.limitsErr = limitsErr.Error()
 			r.limitsProblem = problemKind(limitsErr)
-			s.mu.Lock()
-			if prev := s.readings[account.ID]; prev != nil && prev.limits != nil && strings.EqualFold(prev.identity.Email, identity.Email) {
-				r.limits = prev.limits
+			if errors.Is(limitsErr, ports.ErrAgentAccountRenewalPending) {
+				r.limitsProblem = domain.AgentAccountProblemRenewalPending
 			}
-			s.mu.Unlock()
 		} else {
 			r.limits = &limits
 		}
@@ -826,6 +836,10 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		s.mu.Unlock()
 		return r
 	}
+	if s.setupTokenSupersededLocked(account, r) {
+		s.mu.Unlock()
+		return &reading{limitsConflict: ports.ErrAgentAccountChanged, identityErr: ports.ErrAgentAccountChanged.Error()}
+	}
 	if err == nil && r.limits != nil && r.limitsErr == "" {
 		email, plan := identity.Email, identity.Plan
 		if email == "" {
@@ -836,27 +850,65 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		}
 		defer s.recordLimits(ctx, account, email, identity.OrgID, plan, *r.limits)
 	}
-	if prev := s.readings[account.ID]; prev != nil {
-		if prev.confirmedSeq > r.seq {
-			s.mu.Unlock()
-			return prev
+	if r.limits != nil || r.limitsConflict != nil {
+		r.limitsSeq = r.seq
+	}
+	prev := s.readings[account.ID]
+	sameLogin := prev != nil && err == nil && prev.identity.SignedIn && r.identity.SignedIn &&
+		prev.identity.OrgID == identity.OrgID && (identity.Email != "" || !account.Device()) &&
+		strings.EqualFold(prev.identity.Email, identity.Email)
+	if prev != nil && (prev.confirmedSeq > r.seq || (err != nil && prev.seq > r.seq)) {
+		if !sameLogin {
+			r.limitsSeq = max(r.limitsSeq, r.confirmedSeq)
 		}
-		if err != nil {
-			r.confirmed, r.confirmedSeq = prev.confirmed, prev.confirmedSeq
-			// Another read may have recorded a wrong login after this failed
-			// read copied its earlier snapshot. A failed check cannot clear that
-			// refusal, including when the login is waiting for renewal.
-			if prev.mismatch {
-				r.identity, r.limits = prev.identity, prev.limits
-				r.identity.SignedIn, r.identity.LoggedIn = false, false
-				r.mismatch = true
-				r.identityProblem, r.identityErr = prev.identityProblem, prev.identityErr
+		if r.limitsSeq > prev.limitsSeq {
+			updated := *prev
+			updated.limitsSeq = r.limitsSeq
+			if r.limitsConflict != nil || !sameLogin {
+				if r.limitsConflict != nil {
+					updated.limitsConflict = r.limitsConflict
+				}
+				updated.limits = nil
+			} else {
+				updated.limitsConflict = nil
+				if prev.identityErr == "" && prev.limitsProblem != "" {
+					updated.limits = r.limits
+					if s.loginConfirmed != nil {
+						defer s.loginConfirmed(account, r.at)
+					}
+				}
 			}
+			prev = &updated
+			s.readings[account.ID] = prev
+			s.bumpDefaultRevision()
 		}
+		s.mu.Unlock()
+		return prev
+	}
+	if prev != nil && prev.limitsSeq > r.limitsSeq {
+		r.limitsSeq, r.limitsConflict = prev.limitsSeq, prev.limitsConflict
+	}
+	if err != nil {
+		if prev != nil {
+			r.identity, r.limits = prev.identity, prev.limits
+			r.confirmed, r.confirmedSeq = prev.confirmed, prev.confirmedSeq
+		}
+		switch {
+		case prev != nil && prev.mismatch:
+			r.identity.SignedIn, r.identity.LoggedIn = false, false
+			r.mismatch = true
+			r.identityProblem, r.identityErr = prev.identityProblem, prev.identityErr
+		case r.renewalPending:
+			r.identity.SignedIn, r.identity.LoggedIn = true, true
+		}
+	} else if prev != nil && !sameLogin {
+		r.limitsSeq = max(r.limitsSeq, prev.confirmedSeq)
+	} else if sameLogin && r.limitsConflict == nil && r.limitsProblem != "" && r.limitsProblem != domain.AgentAccountProblemNoAccess {
+		r.limits = prev.limits
 	}
 	if r.failedOnItsOwn() {
 		r.failures = 1
-		if prev := s.readings[account.ID]; prev != nil && prev.failedOnItsOwn() {
+		if prev != nil && prev.failedOnItsOwn() {
 			r.failures = prev.failures + 1
 		}
 	}
@@ -1043,6 +1095,22 @@ func (s *Service) DefaultLaunchEnv(ctx context.Context, harness domain.AgentHarn
 		return nil, err
 	}
 	return s.accountLaunchEnv(s.providers[p], account)
+}
+
+// DefaultKnownUnusable reports whether the last reading of harness's default
+// account found it unusable, or the default cannot be told. DefaultLaunchEnv
+// may then run the CLI to choose an account; this never does. A custom endpoint
+// does not use the account's sign-in, so there it is never unusable.
+func (s *Service) DefaultKnownUnusable(ctx context.Context, harness domain.AgentHarness) bool {
+	p, ok := domain.AgentAccountProviderFor(harness)
+	if !ok || s.providers[p] == nil {
+		return false
+	}
+	if active, _ := s.observeEndpointPolicy(p); active {
+		return false
+	}
+	def, err := s.defaultID(ctx, p)
+	return err != nil || s.cachedReading(def).knownUnusable()
 }
 
 // DefaultAccountEnv is the environment of the account marked default for p's
@@ -1255,6 +1323,9 @@ func (s *Service) SetDefault(ctx context.Context, accountID string) error {
 	if err != nil {
 		return err
 	}
+	if _, launches := domain.AgentHarnessFor(account.Provider); !launches {
+		return ports.ErrAgentAccountProviderMismatch
+	}
 	if err := s.store.SetAgentAccountDefault(ctx, account.Provider, account.ID); err != nil {
 		return err
 	}
@@ -1422,9 +1493,16 @@ func (s *Service) VerifyLogin(ctx context.Context, operationID string) (LoginSta
 	default:
 		return LoginWaiting, nil, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return "", nil, err
+	}
 	s.read(ctx, domain.AgentAccount{ID: domain.DeviceAgentAccountID(op.provider), Provider: op.provider})
-	views, err := s.List(ctx, false)
+	accounts, err := s.coloredAccounts(ctx)
 	if err != nil {
+		return "", nil, err
+	}
+	conflict, view := s.loginConflict(ctx, op, identity, kind, accounts)
+	if err := ctx.Err(); err != nil {
 		return "", nil, err
 	}
 	// Claim the sign-in before acting on it. A cancel, or a second check, that
@@ -1433,20 +1511,12 @@ func (s *Service) VerifyLogin(ctx context.Context, operationID string) (LoginSta
 	if !s.claimLogin(op) {
 		return "", nil, ports.ErrAgentAccountLoginUnknown
 	}
-	for _, view := range views {
-		if op.account != nil && (view.Account.ID == op.account.ID || view.Account.Device()) {
-			continue
-		}
-		heldBy := view.SignedIn || (op.account == nil && !view.Account.Device() && view.Account.Email != "")
-		// One login is one account of its kind: a Console login of the same
-		// email as a subscription is a different account.
-		if view.Account.Provider == op.provider && accountKind(view.Account) == kind && heldBy && strings.EqualFold(view.Account.Email, identity.Email) && sameOrg(view.OrgID, identity.OrgID) {
-			s.endLogin(ctx, op, true)
-			return LoginDuplicate, &view, nil
-		}
+	if conflict != "" {
+		s.endLogin(ctx, op, true)
+		return conflict, view, nil
 	}
 	if op.account != nil {
-		return s.finishSignInAgain(ctx, op, identity, views)
+		return s.completeLogin(ctx, op, *op.account)
 	}
 	account := domain.AgentAccount{ID: op.id, Provider: op.provider, Home: op.home, Email: identity.Email, Plan: identity.Plan, Kind: kind, Name: op.name, CreatedAt: s.now()}
 	if err := s.createColored(ctx, &account, ""); err != nil {
@@ -1456,19 +1526,68 @@ func (s *Service) VerifyLogin(ctx context.Context, operationID string) (LoginSta
 	if err := provider.Prepare(op.home); err != nil {
 		s.log.Warn("prepare account folder", "account", op.id, "error", err)
 	}
+	return s.completeLogin(ctx, op, account)
+}
+
+func (s *Service) loginConflict(ctx context.Context, op *login, identity domain.AgentAccountIdentityCheck, kind domain.AgentAccountKind, accounts []domain.AgentAccount) (LoginStatus, *AccountView) {
+	var saved *domain.AgentAccount
+	var candidates []domain.AgentAccount
+	for i, account := range accounts {
+		if op.account != nil && account.ID == op.account.ID {
+			saved = &accounts[i]
+			continue
+		}
+		if account.Provider != op.provider || accountKind(account) != kind {
+			continue
+		}
+		if account.Device() {
+			if op.account != nil {
+				continue
+			}
+		} else if !strings.EqualFold(account.Email, identity.Email) {
+			continue
+		}
+		candidates = append(candidates, account)
+	}
+	views := s.accountViews(ctx, candidates, false, false)
+	for i := range views {
+		view := &views[i]
+		heldBy := view.SignedIn || (op.account == nil && !view.Account.Device() && view.Account.Email != "")
+		if heldBy && strings.EqualFold(view.Account.Email, identity.Email) && sameOrg(view.OrgID, identity.OrgID) {
+			return LoginDuplicate, view
+		}
+	}
+	if op.account != nil {
+		s.mu.Lock()
+		known := s.lastOrg[op.account.ID]
+		s.mu.Unlock()
+		if (op.account.Email != "" && !strings.EqualFold(op.account.Email, identity.Email)) || !sameOrg(known.id, identity.OrgID) {
+			return LoginMismatch, s.savedAccountView(ctx, saved)
+		}
+	}
+	return "", nil
+}
+
+func (s *Service) completeLogin(ctx context.Context, op *login, account domain.AgentAccount) (LoginStatus, *AccountView, error) {
 	s.endLogin(ctx, op, false)
 	s.read(ctx, account)
 	s.notifyDefaultChanged(account.Provider)
-	views, err = s.List(ctx, false)
+	current, err := s.find(ctx, account.ID)
+	if errors.Is(err, ports.ErrAgentAccountUnknown) {
+		return LoginComplete, nil, nil
+	}
 	if err != nil {
 		return "", nil, err
 	}
-	for _, view := range views {
-		if view.Account.ID == account.ID {
-			return LoginComplete, &view, nil
-		}
+	return LoginComplete, s.savedAccountView(ctx, &current), nil
+}
+
+func (s *Service) savedAccountView(ctx context.Context, account *domain.AgentAccount) *AccountView {
+	if account == nil {
+		return nil
 	}
-	return LoginComplete, nil, nil
+	views := s.accountViews(ctx, []domain.AgentAccount{*account}, false, false)
+	return &views[0]
 }
 
 // claimLogin takes op out of the pending sign-ins if it is still there, so
@@ -1488,37 +1607,6 @@ func (s *Service) releaseLogin(op *login) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.logins[op.id] = op
-}
-
-// finishSignInAgain keeps a saved account's folder signed in only as the login
-// it was saved with: its sessions and limits belong to that login.
-func (s *Service) finishSignInAgain(ctx context.Context, op *login, identity domain.AgentAccountIdentityCheck, views []AccountView) (LoginStatus, *AccountView, error) {
-	var saved *AccountView
-	for i := range views {
-		if views[i].Account.ID == op.account.ID {
-			saved = &views[i]
-		}
-	}
-	s.mu.Lock()
-	known := s.lastOrg[op.account.ID]
-	s.mu.Unlock()
-	if (op.account.Email != "" && !strings.EqualFold(op.account.Email, identity.Email)) || !sameOrg(known.id, identity.OrgID) {
-		s.endLogin(ctx, op, true)
-		return LoginMismatch, saved, nil
-	}
-	s.endLogin(ctx, op, false)
-	s.read(ctx, *op.account)
-	s.notifyDefaultChanged(op.account.Provider)
-	views, err := s.List(ctx, false)
-	if err != nil {
-		return "", nil, err
-	}
-	for _, view := range views {
-		if view.Account.ID == op.account.ID {
-			return LoginComplete, &view, nil
-		}
-	}
-	return LoginComplete, nil, nil
 }
 
 // CancelLogin stops a sign-in and removes its unsaved folder. A saved
@@ -1650,6 +1738,7 @@ func (s *Service) Remove(ctx context.Context, accountID string) error {
 	s.removed[accountID] = true
 	s.cancelRefreshLocked(accountID)
 	delete(s.readings, accountID)
+	delete(s.setupTokenReplaced, accountID)
 	delete(s.lastOrg, accountID)
 	s.mu.Unlock()
 	s.historyMu.Unlock()
@@ -1826,8 +1915,9 @@ func (s *Service) SessionLimits(ctx context.Context, id domain.SessionID, harnes
 	}
 	s.mu.Lock()
 	r := s.readings[account.ID]
+	due := s.needsReadingLocked(account.ID, refresh)
 	s.mu.Unlock()
-	if refresh || r == nil || s.now().Sub(r.at) > freshFor {
+	if due {
 		r = s.read(ctx, account)
 	}
 	if err := ctx.Err(); err != nil {
@@ -1837,14 +1927,23 @@ func (s *Service) SessionLimits(ctx context.Context, id domain.SessionID, harnes
 	if err != nil {
 		return account.ID, domain.AgentAccountLimits{}, err
 	}
-	if current.ID != account.ID || current.Home != account.Home {
+	if current.ID != account.ID || current.Home != account.Home || !strings.EqualFold(current.Email, account.Email) {
 		return account.ID, domain.AgentAccountLimits{}, ports.ErrAgentAccountChanged
 	}
-	if r != nil && r.mismatch {
+	s.mu.Lock()
+	superseded := s.setupTokenSupersededLocked(account, r)
+	s.mu.Unlock()
+	if superseded || (r != nil && r.mismatch) {
 		return account.ID, domain.AgentAccountLimits{}, ports.ErrAgentAccountChanged
 	}
 	if r == nil {
 		return account.ID, domain.AgentAccountLimits{}, errors.New("account limits are unavailable")
+	}
+	if r.limitsConflict != nil {
+		if !r.identity.SignedIn || (current.Email != "" && !strings.EqualFold(current.Email, r.identity.Email)) {
+			return account.ID, domain.AgentAccountLimits{}, ports.ErrAgentAccountChanged
+		}
+		return account.ID, domain.AgentAccountLimits{}, r.limitsConflict
 	}
 	if r.identityErr != "" {
 		return account.ID, domain.AgentAccountLimits{}, errors.Errorf("read account identity: %s", r.identityErr)

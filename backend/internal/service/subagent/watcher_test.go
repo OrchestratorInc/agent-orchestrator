@@ -313,6 +313,32 @@ func TestStopTreeStopsEverythingBelowAndKeepsQuiet(t *testing.T) {
 	}
 }
 
+func TestChatOpenedInATabNeitherReportsNorStopsWithItsParent(t *testing.T) {
+	f := newFake()
+	f.add("parent", "", domain.KindWorker, domain.ActivityIdle)
+	f.add("tab", "parent", domain.KindSubagent, domain.ActivityIdle)
+	tab := f.sessions["tab"]
+	tab.StartedByUser = true
+	f.sessions["tab"] = tab
+	f.outcomes["tab"] = []domain.SubagentOutcome{{TurnID: "t1", State: domain.TurnStateCompleted, FinalMessage: "done"}}
+	w := f.watcher()
+	f.event(w, "tab")
+	f.pass(w, 10*time.Second)
+	if len(f.filed) != 0 {
+		t.Fatalf("filed = %+v, want the parent told nothing", f.filed)
+	}
+	if _, err := w.Result(context.Background(), "tab", "parent"); !errors.Is(err, ErrNotSubagent) || len(f.filed) != 0 {
+		t.Fatalf("Result = %v, filed = %+v, want the user's chat refused", err, f.filed)
+	}
+	f.running = map[domain.SessionID]bool{"tab": true}
+	if _, err := w.StopTree(context.Background(), "parent"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.interrupted) != 0 {
+		t.Fatalf("interrupted = %v, want the user's chat left running", f.interrupted)
+	}
+}
+
 func TestStopTreeEndsAStartingSubagentAndNamesOneItCouldNotStop(t *testing.T) {
 	f := newFake()
 	f.add("parent", "", domain.KindWorker, domain.ActivityIdle)

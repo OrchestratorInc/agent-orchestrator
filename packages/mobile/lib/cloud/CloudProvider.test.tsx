@@ -18,9 +18,14 @@ const fixtures = vi.hoisted(() => ({
 	permissionGranted: undefined as (() => void) | undefined,
 	savedBoard: null as unknown,
 	saveBoard: undefined as unknown as Fn,
+	appState: new Set<(state: string) => void>(),
+	polling: false,
 }));
 
-vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
+vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: (_event: string, listener: (state: string) => void) => {
+	fixtures.appState.add(listener);
+	return { remove: () => { fixtures.appState.delete(listener); } };
+} } }));
 vi.mock("expo-constants", () => ({ default: { expoConfig: { version: "1.2.3" } } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "uuid" }));
 vi.mock("expo/fetch", () => ({ fetch: () => undefined }));
@@ -37,7 +42,7 @@ vi.mock("../account", () => ({
 	signOutOfAccount: (...args: unknown[]) => fixtures.signOutOfAccount(...args),
 }));
 vi.mock("../accountHosts", () => ({ clearAccountHosts: async () => {}, syncAccountHosts: async () => {} }));
-vi.mock("../appStatePoll", () => ({ shouldPoll: () => false }));
+vi.mock("../appStatePoll", () => ({ shouldPoll: (state: string) => fixtures.polling && state === "active" }));
 vi.mock("../push", () => ({ onPushPermissionGranted: (listener: () => void) => { fixtures.permissionGranted = listener; return () => {}; } }));
 vi.mock("./drafts", () => ({ forgetCloudDrafts: (...args: unknown[]) => fixtures.forgetDrafts(...args) }));
 vi.mock("./cloudBoard", () => ({
@@ -90,6 +95,7 @@ beforeEach(() => {
 	fixtures.signOutOfAccount = vi.fn(async () => {});
 	fixtures.savedBoard = null;
 	fixtures.saveBoard = vi.fn();
+	fixtures.polling = false;
 	fixtures.accountState = { kind: "signed-in", account: { id: "u1", email: "u@example.com" } };
 	fixtures.client = {
 		getMe: vi.fn(async () => me("a")),
@@ -257,6 +263,16 @@ describe("CloudProvider", () => {
 		await act(async () => { await latest!.refreshSessions(); await flush(); });
 		await act(async () => { await latest!.refreshSessions(); await flush(); });
 		expect(reads()).toBe(before + 4);
+	});
+
+	it("shows an orchestrator's new name as soon as the app comes back to the front", async () => {
+		const named = (name: string) => ({ ...project("a-p", "a"), identity: { name } }) as unknown as CloudProject;
+		fixtures.polling = true;
+		fixtures.client.listProjects.mockImplementation(async () => page([named("Old")]));
+		await mount();
+		fixtures.client.listProjects.mockImplementation(async () => page([named("New")]));
+		await act(async () => { fixtures.appState.forEach((listener) => listener("active")); await flush(); });
+		expect(latest?.projects).toMatchObject([{ identity: { name: "New" } }]);
 	});
 
 	it("tries the project read again on a later poll when it failed", async () => {

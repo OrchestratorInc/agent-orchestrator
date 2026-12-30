@@ -23,7 +23,7 @@ func subagentServer(t *testing.T, results map[string]string, posted *map[string]
 	cfg := setConfigEnv(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		session := func(id string) string {
-			return fmt.Sprintf(`{"id":%q,"projectId":"mer","kind":"subagent","parentSessionId":"mer-1","displayName":"Review","harness":"codex","activity":{"state":"idle"}}`, id)
+			return fmt.Sprintf(`{"id":%q,"projectId":"mer","kind":"subagent","parentSessionId":"mer-1","displayName":"Review","harness":"codex","model":"actual","effort":"high","activity":{"state":"idle"}}`, id)
 		}
 		path := strings.TrimPrefix(r.URL.Path, "/api/v1/sessions")
 		switch id, rest, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/"); {
@@ -66,6 +66,7 @@ func TestSubagentWait(t *testing.T) {
 		{"a named one prints although it had arrived", map[string]string{"mer-2": `{"state":"done","result":"old","delivered":true}`}, []string{"mer-2"}, "old\n", 0},
 		{"nothing to wait for", map[string]string{}, nil, "(no subagents working)\n", 0},
 		{"one that asks ends the wait", map[string]string{"mer-2": `{"state":"needs_input","result":"Which?"}`}, []string{"mer-2"}, "", 3},
+		{"unknown outcome", map[string]string{"mer-2": `{"state":"unexpected"}`}, []string{"mer-2"}, "", 1},
 		{"one that failed", map[string]string{"mer-2": `{"state":"failed","result":"usage limit"}`}, []string{"mer-2"}, "", 1},
 		{"one that never finishes", map[string]string{"mer-2": `{"state":"working"}`}, []string{"mer-2", "--timeout", "200ms"}, "", 4},
 	} {
@@ -91,6 +92,16 @@ func TestSubagentStartWaitsForTheResult(t *testing.T) {
 	if !reflect.DeepEqual(posted, want) {
 		t.Fatalf("posted %v, want %v", posted, want)
 	}
+}
+
+func TestSubagentStartReportsResolvedSettings(t *testing.T) {
+	var posted map[string]any
+	subagentServer(t, map[string]string{"mer-2": `{"state":"done","result":"ok"}`}, &posted)
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "subagent", "start", "review", "--agent", "codex", "--model", "alias", "--effort", "high", "--wait", "--json")
+	if err != nil || posted["model"] != "alias" || posted["effort"] != "high" {
+		t.Fatalf("posted %v, err %v", posted, err)
+	}
+	wantOutput(t, out, `"model": "actual"`, `"effort": "high"`, `"state": "done"`)
 }
 
 func TestSubagentStartFromAScriptNamesTheSession(t *testing.T) {

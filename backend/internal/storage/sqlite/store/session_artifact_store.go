@@ -14,8 +14,9 @@ import (
 )
 
 // AddSessionArtifacts registers deliverables with their observed file identity
-// and returns all registered paths, oldest first. Registering a path again keeps
-// its ID and registration time. It returns false for an unknown session.
+// and returns all registered paths, oldest first. Files the user saved from chat
+// are registered with them. Registering a path again keeps its ID and
+// registration time. It returns false for an unknown session.
 func (s *Store) AddSessionArtifacts(ctx context.Context, id domain.SessionID, registrations []domain.SessionArtifactRegistration, registeredAt time.Time) ([]string, bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -40,6 +41,9 @@ func (s *Store) AddSessionArtifacts(ctx context.Context, id domain.SessionID, re
 				return err
 			}
 		}
+		if err := registerSavedArtifacts(ctx, q, id, registeredAt); err != nil {
+			return err
+		}
 		registered, err = q.ListRegisteredSessionArtifactPaths(ctx, id)
 		return err
 	})
@@ -47,6 +51,43 @@ func (s *Store) AddSessionArtifacts(ctx context.Context, id domain.SessionID, re
 		return nil, false, errors.Errorf("add session artifacts for %s: %w", id, err)
 	}
 	return registered, found, nil
+}
+
+// MarkSessionArtifactSaved records that the user saved the file from chat.
+func (s *Store) MarkSessionArtifactSaved(ctx context.Context, id domain.SessionID, saved domain.SessionArtifactRegistration, savedAt time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	err := s.inTx(ctx, "mark session artifact saved", func(q *gen.Queries) error {
+		if err := q.InsertSessionArtifact(ctx, gen.InsertSessionArtifactParams{
+			ID: uuid.NewString(), SessionID: id, Path: saved.Path, CreatedAt: savedAt,
+			FileDev: int64(saved.File.Dev), FileIno: int64(saved.File.Ino), FileBirth: saved.File.Birth, FileGeneration: int64(saved.File.Generation), FileMtime: saved.File.ModTime, //nolint:gosec // stored as SQLite's signed integer and read back the same way
+		}); err != nil {
+			return err
+		}
+		return q.MarkSessionArtifactSaved(ctx, gen.MarkSessionArtifactSavedParams{
+			SessionID: id, Path: saved.Path, SavedAt: sql.NullTime{Time: savedAt, Valid: true},
+		})
+	})
+	if err != nil {
+		return errors.Errorf("mark session artifact saved for %s: %w", id, err)
+	}
+	return nil
+}
+
+// RegisterSavedSessionArtifacts registers the files the user saved from chat.
+func (s *Store) RegisterSavedSessionArtifacts(ctx context.Context, id domain.SessionID, registeredAt time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := registerSavedArtifacts(ctx, s.qw, id, registeredAt); err != nil {
+		return errors.Errorf("register saved session artifacts for %s: %w", id, err)
+	}
+	return nil
+}
+
+func registerSavedArtifacts(ctx context.Context, q *gen.Queries, id domain.SessionID, registeredAt time.Time) error {
+	return q.RegisterSavedSessionArtifacts(ctx, gen.RegisterSavedSessionArtifactsParams{
+		SessionID: id, RegisteredAt: sql.NullTime{Time: registeredAt, Valid: true},
+	})
 }
 
 // ListSessionArtifacts returns the session's artifact rows, by path, with
@@ -207,6 +248,10 @@ func sessionArtifactRecord(row gen.SessionArtifact) domain.SessionArtifactRecord
 	if row.RegisteredAt.Valid {
 		registeredAt := row.RegisteredAt.Time
 		record.RegisteredAt = &registeredAt
+	}
+	if row.SavedAt.Valid {
+		savedAt := row.SavedAt.Time
+		record.SavedAt = &savedAt
 	}
 	if json.Unmarshal([]byte(row.PreviousPaths), &record.PreviousPaths) != nil {
 		record.PreviousPaths = nil

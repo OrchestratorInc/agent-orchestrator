@@ -78,6 +78,21 @@ func (cfg *ProjectConfig) addObjectiveRoutine(template string, now time.Time) {
 	cfg.Routines = append(cfg.Routines, objectiveRoutine(now, dailyProgressName, orchestratorv2.ObjectiveRoutineSchedule, orchestratorv2.DailyProgressInstruction, false))
 }
 
+// AcceptObjective makes an objective the user agreed to in chat the orchestrator's own, with the daily check and PR watch
+// it was offered with. The check is added next to schedules the project already has.
+func (cfg *ProjectConfig) AcceptObjective(objective string, prWatch bool, now time.Time) {
+	identity := OrchestratorIdentity{}
+	if cfg.Identity != nil {
+		identity = *cfg.Identity
+	}
+	identity.SetObjective(objective)
+	identity.PRWatch, identity.FirstFocus = prWatch, ""
+	cfg.Identity = &identity
+	if !slices.ContainsFunc(cfg.Routines, func(r OrchestratorRoutine) bool { return r.ObjectiveManaged }) {
+		cfg.addObjectiveRoutine("", now)
+	}
+}
+
 func objectiveRoutine(now time.Time, name, schedule, instruction string, digest bool) OrchestratorRoutine {
 	return OrchestratorRoutine{
 		ID: "rt_" + strings.ReplaceAll(uuid.NewString(), "-", ""), Name: name, Schedule: schedule, Instruction: instruction,

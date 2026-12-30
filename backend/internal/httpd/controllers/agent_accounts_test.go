@@ -125,7 +125,7 @@ func TestAgentAccountsListNamesTheHarness(t *testing.T) {
 	}
 	for _, account := range out.Accounts {
 		want, ok := domain.AgentHarnessFor(domain.AgentAccountProvider(account.Provider))
-		if !ok || account.Harness != string(want) {
+		if ok != (account.Provider != string(domain.AgentAccountProviderGrok)) || account.Harness != string(want) {
 			t.Fatalf("%s account harness = %q, want %q", account.Provider, account.Harness, want)
 		}
 	}

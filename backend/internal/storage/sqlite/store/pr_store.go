@@ -475,6 +475,9 @@ func findPRIdentityCandidates(ctx context.Context, q *gen.Queries, pr domain.Pul
 }
 
 func movePRAliasRows(ctx context.Context, q *gen.Queries, previousURL, canonicalURL string) error {
+	if err := q.MovePRAliasSubscriptions(ctx, gen.MovePRAliasSubscriptionsParams{CanonicalURL: canonicalURL, PreviousURL: previousURL}); err != nil {
+		return err
+	}
 	if err := q.MovePRAliasChecks(ctx, gen.MovePRAliasChecksParams{CanonicalURL: canonicalURL, PreviousURL: previousURL}); err != nil {
 		return err
 	}
@@ -555,6 +558,16 @@ func (s *Store) UpdatePRLastNudgeSignature(ctx context.Context, url, payload str
 	defer s.writeMu.Unlock()
 	if err := s.qw.UpdatePRLastNudgeSignature(ctx, gen.UpdatePRLastNudgeSignatureParams{LastNudgeSignature: payload, URL: url}); err != nil {
 		return errors.Errorf("update pr nudge signature %s: %w", url, err)
+	}
+	return nil
+}
+
+// RecordSCMViewerLogin remembers a login AO's SCM credentials act as on scope.
+func (s *Store) RecordSCMViewerLogin(ctx context.Context, scope, login string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.RecordSCMViewerLogin(ctx, gen.RecordSCMViewerLoginParams{Scope: scope, Login: login}); err != nil {
+		return errors.Errorf("record scm viewer login for %s: %w", scope, err)
 	}
 	return nil
 }

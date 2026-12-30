@@ -3,6 +3,8 @@ package review
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -733,6 +735,191 @@ func TestListRetiredFallbackReportsSelectedHarness(t *testing.T) {
 				if got.ReviewerHarness != domain.ReviewerClaudeCode || got.ReviewerSurface.ReviewID != "" || len(got.ActiveReviewers) != 0 {
 					t.Fatalf("List poll %d = %+v, want configured Claude without a retired surface", poll, got)
 				}
+			}
+		})
+	}
+}
+
+const focusText = "Only the recovery and permission logic.\nCheck restart behavior."
+
+func twoRepoPRs() fakePRs {
+	return fakePRs{prs: []domain.PullRequest{
+		{URL: "https://github.com/o/app/pull/7", Number: 7, HeadSHA: "sha-app"},
+		{URL: "https://github.com/o/cloud/pull/7", Number: 7, HeadSHA: "sha-cloud"},
+	}}
+}
+
+// One request for one of two PRs with the same number must reach the native
+// Chat reviewer, and its receipt, with exactly the model and focus asked for.
+func TestTriggerFocusReachesChatReviewerForOnePROnly(t *testing.T) {
+	ctx := context.Background()
+	store := newSQLiteReviewStore(t)
+	worker := liveWorker()
+	seedReviewWorker(t, store, worker)
+	var started ReviewerChatStart
+	launcher := NewLauncher(singleReviewerResolver{reviewer: chatReviewAdapter{}}, &fakeRuntime{}, t.TempDir(),
+		WithReviewerChat(sqliteReviewChatController{store: store, started: &started}))
+	eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, twoRepoPRs(), fakeProjects{}, launcher)
+
+	res, err := eng.TriggerWithOptions(ctx, worker.ID, TriggerOptions{
+		Harness: domain.ReviewerCodex, Config: domain.AgentConfig{Model: "gpt-6.3-astra", Effort: "high"},
+		Source: domain.ReviewTriggerAgent, PRURL: "https://github.com/o/cloud/pull/7", Instructions: focusText,
+	})
+	if err != nil {
+		t.Fatalf("TriggerWithOptions: %v", err)
+	}
+	if len(res.CreatedRuns) != 1 {
+		t.Fatalf("created = %+v, want one pass", res.CreatedRuns)
+	}
+	run := res.CreatedRuns[0]
+	if run.PRURL != "https://github.com/o/cloud/pull/7" || run.ReviewerModel != "gpt-6.3-astra" || run.ReviewerEffort != "high" || run.Instructions != focusText {
+		t.Fatalf("receipt = %+v", run)
+	}
+	if started.Model != "gpt-6.3-astra" || started.Effort != "high" {
+		t.Fatalf("native run model = %q, effort = %q", started.Model, started.Effort)
+	}
+	path := strings.TrimSuffix(strings.TrimPrefix(started.Prompt, reviewerTaskMessagePrefix), "`.")
+	task, err := os.ReadFile(filepath.FromSlash(path))
+	if err != nil {
+		t.Fatalf("read the task the reviewer was given: %v", err)
+	}
+	for _, want := range []string{
+		"Focus for run " + run.ID + " (https://github.com/o/cloud/pull/7)",
+		"> Only the recovery and permission logic.\n> Check restart behavior.",
+		"A clear conclusion", `"Not verified"`, "No reviewer rules are configured for this pass",
+	} {
+		if !strings.Contains(string(task), want) {
+			t.Errorf("task lacks %q", want)
+		}
+	}
+	if strings.Contains(string(task), "o/app/pull/7") || strings.Contains(started.SystemPrompt, "recovery and permission") {
+		t.Fatal("the focus or the other PR leaked outside this pass's task")
+	}
+}
+
+func TestTriggerFocusEndsWithItsPass(t *testing.T) {
+	store := &fakeStore{
+		reviews: map[domain.ReviewerHarness]domain.Review{
+			domain.ReviewerClaudeCode: {ID: "rev-claude-code", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "pane", AgentSessionID: "native"},
+		},
+		runs: []domain.ReviewRun{requestedRun("run-1", domain.ReviewerClaudeCode, domain.ReviewRunCompleted, domain.VerdictApproved, 1)},
+	}
+	store.runs[0].Instructions = focusText
+	launcher := &fakeLauncher{alive: true}
+	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha2"), fakeProjects{}, launcher)
+
+	res, err := eng.TriggerWithOptions(context.Background(), "mer-1", TriggerOptions{Source: domain.ReviewTriggerAuto})
+	if err != nil {
+		t.Fatalf("TriggerWithOptions: %v", err)
+	}
+	if len(res.CreatedRuns) != 1 || res.CreatedRuns[0].Instructions != "" {
+		t.Fatalf("created = %+v, want a pass without the earlier focus", res.CreatedRuns)
+	}
+	prompt, _ := reviewTexts(launcher.gotSpec)
+	if strings.Contains(prompt, "recovery and permission") || !strings.Contains(prompt, "Focus from earlier review tasks does not apply.") {
+		t.Fatalf("prompt must end the earlier focus: %q", prompt)
+	}
+}
+
+func TestMergeReviewerAgentConfigKeepsOneModelChoice(t *testing.T) {
+	base := domain.AgentConfig{Model: "smart", Mode: "high", Effort: "low"}
+	for override, want := range map[domain.AgentConfig]domain.AgentConfig{
+		{Mode: "rush"}:   {Mode: "rush", Effort: "low"},
+		{Model: "rush"}:  {Model: "rush", Effort: "low"},
+		{Effort: "high"}: {Model: "smart", Mode: "high", Effort: "high"},
+	} {
+		if got := mergeReviewerAgentConfig(base, override); got != want {
+			t.Errorf("merge %+v = %+v, want %+v", override, got, want)
+		}
+	}
+}
+
+func TestTriggerNamedAmpChoiceReplacesTheSavedOne(t *testing.T) {
+	for name, tc := range map[string]struct{ saved, named, want domain.AgentConfig }{
+		"mode over saved model": {domain.AgentConfig{Model: "high"}, domain.AgentConfig{Mode: "low"}, domain.AgentConfig{Mode: "low"}},
+		"model over saved mode": {domain.AgentConfig{Mode: "high"}, domain.AgentConfig{Model: "low"}, domain.AgentConfig{Model: "low"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			worker := liveWorker()
+			worker.ReviewerHarness, worker.ReviewerConfig = domain.ReviewerAmp, tc.saved
+			launcher := &fakeLauncher{}
+			eng := newEngineForTest(&fakeStore{}, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+			var asked ConfigRequest
+			eng.resolve = func(_ context.Context, req ConfigRequest) (domain.AgentConfig, error) {
+				asked = req
+				return req.Config, nil
+			}
+			res, err := eng.TriggerWithOptions(context.Background(), "mer-1", TriggerOptions{Config: tc.named})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if asked.Config != tc.want || asked.Named != tc.named || launcher.gotSpec.AgentConfig != tc.want || len(res.CreatedRuns) != 1 || res.CreatedRuns[0].ReviewerModel != "low" {
+				t.Fatalf("checked %+v, launched %+v, recorded %+v; want %+v", asked, launcher.gotSpec.AgentConfig, res.CreatedRuns, tc.want)
+			}
+		})
+	}
+}
+
+func TestTriggerNamedChoicesFailBeforeStarting(t *testing.T) {
+	running := requestedRun("run-1", domain.ReviewerCodex, domain.ReviewRunRunning, domain.VerdictNone, 1)
+	running.PRURL, running.TargetSHA = "https://github.com/o/app/pull/7", "sha-app"
+	running.LaunchID, running.ReviewerModel = "launch-1", "gpt-6-sol"
+	cloudPR := "https://github.com/o/cloud/pull/7"
+	errPreflight := errors.New("not signed in")
+	for name, tc := range map[string]struct {
+		opts    TriggerOptions
+		runs    []domain.ReviewRun
+		resolve error
+		broken  error
+		other   domain.ReviewerHarness
+		want    error
+	}{
+		"focus with a reviewer that cannot start": {
+			opts: TriggerOptions{PRURL: cloudPR, Instructions: "restart"}, broken: errPreflight, want: errPreflight,
+		},
+		"model the agent lacks": {
+			opts:    TriggerOptions{Harness: domain.ReviewerCodex, Config: domain.AgentConfig{Model: "gone"}, PRURL: cloudPR},
+			resolve: errors.New("model gone is unavailable"), want: ErrInvalid,
+		},
+		"another installed version": {
+			opts:  TriggerOptions{Harness: domain.ReviewerOpenCode, PRURL: cloudPR},
+			other: domain.ReviewerOpenCodeV2, want: ErrInvalid,
+		},
+		"reviewer busy on another model": {
+			opts: TriggerOptions{Harness: domain.ReviewerCodex, Config: domain.AgentConfig{Model: "gpt-6.3-astra"}, PRURL: cloudPR},
+			runs: []domain.ReviewRun{running}, want: ErrReviewAlreadyRunning,
+		},
+		"focus on a running review": {
+			opts: TriggerOptions{Harness: domain.ReviewerCodex, PRURL: running.PRURL, Rerun: true, Instructions: "restart"},
+			runs: []domain.ReviewRun{running}, want: ErrReviewAlreadyRunning,
+		},
+		"focus on a reviewed head": {
+			opts: TriggerOptions{PRURL: requestedPRURL, Instructions: "restart"},
+			runs: []domain.ReviewRun{requestedRun("run-1", domain.ReviewerCodex, domain.ReviewRunCompleted, domain.VerdictApproved, 1)}, want: ErrHeadAlreadyReviewed,
+		},
+		"focus too long":            {opts: TriggerOptions{Instructions: strings.Repeat("é", domain.MaxReviewInstructions+1)}, want: ErrInvalid},
+		"focus on automatic review": {opts: TriggerOptions{Source: domain.ReviewTriggerAuto, Instructions: "restart"}, want: ErrInvalid},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := &fakeStore{runs: tc.runs, reviews: map[domain.ReviewerHarness]domain.Review{
+				domain.ReviewerCodex: {ID: "rev-codex", SessionID: "mer-1", Harness: domain.ReviewerCodex, ReviewerHandleID: "pane", ReviewerLaunchID: "launch-1"},
+			}}
+			launcher := &fakeLauncher{alive: true, preflightErr: tc.broken}
+			prs := twoRepoPRs()
+			prs.prs = append(prs.prs, prAt("sha1").prs...)
+			eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prs, fakeProjects{}, launcher)
+			eng.resolve = func(_ context.Context, req ConfigRequest) (domain.AgentConfig, error) { return req.Config, tc.resolve }
+			eng.installed = func(_ context.Context, h domain.ReviewerHarness, _ bool) domain.ReviewerHarness {
+				if tc.other != "" {
+					return tc.other
+				}
+				return h
+			}
+			if _, err := eng.TriggerWithOptions(context.Background(), "mer-1", tc.opts); !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if launcher.spawnCount != 0 || launcher.notified || launcher.destroyed || len(store.runs) != len(tc.runs) {
+				t.Fatalf("a refused request must change nothing: launcher=%+v runs=%+v", launcher, store.runs)
 			}
 		})
 	}

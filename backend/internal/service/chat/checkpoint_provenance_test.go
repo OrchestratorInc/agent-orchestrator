@@ -362,3 +362,48 @@ func TestCheckpointKeepsTrustedTextMatchingAnUnsettledChatTurn(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckpointSupersededSteer(t *testing.T) {
+	// Promoting a queued prompt hides its original turn and message from
+	// the snapshot. Only the receiving turn's steer activity carries the text.
+	turns, messages := poisonedRows(domain.TurnStateCompleted)
+	latest := turns[0].RequestedAt
+	turns[0].StartedAt = &latest
+	turns[0].RequestedAt = latest.Add(-3 * time.Second)
+	turns[1].RequestedAt = latest.Add(-time.Minute)
+	turns[1].ProviderTurnID = "receiving-turn"
+	messages[2].Sequence, messages[0].Sequence, messages[1].Sequence = 1, 3, 4
+	steer, err := makeSteerActivity("steer", ports.ChatUserMessage{Text: "change direction"}, "queued",
+		steerProviderInput{Text: "provider instructions\nchange direction"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	steer.TurnID, steer.Sequence, steer.CreatedAt = turns[1].ID, 2, latest.Add(-time.Second)
+	activities := []domain.ConversationActivity{steer}
+	for _, tc := range []struct {
+		name     string
+		observed time.Time
+		trust    ports.ChatHistoryMismatchDimension
+		want     ports.ChatHistoryMismatchDimension
+	}{
+		{"delivered before newer turn", latest.Add(-2 * time.Second), ports.ChatHistoryMismatchUntrustedUserText, ""},
+		{"same text submitted after steer", latest.Add(-time.Millisecond), ports.ChatHistoryMismatchUntrustedUserText, ports.ChatHistoryMismatchUntrustedUserText},
+		{"trusted hook", latest.Add(-2 * time.Second), ports.ChatHistoryMismatchTrustedUserText, ports.ChatHistoryMismatchTrustedUserText},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := nativeHistoryCheckpoint{latestUserPrompt: "change direction", latestUserPromptAt: tc.observed, userMismatch: tc.trust}
+			p.captureAOHighWater(testCheckpointSession, turns, messages, activities)
+			got := p.mismatches(completedReplay(), turns, messages, activities)
+			if tc.want == "" {
+				if len(got) != 0 {
+					t.Fatalf("settled replay blocked by earlier steer: %v", got)
+				}
+				if stale := p.mismatches(nil, turns, messages, activities); len(stale) != 1 || stale[0] != ports.ChatHistoryMismatchAOHighWater {
+					t.Fatalf("missing latest completed turn: %v", stale)
+				}
+			} else if len(got) != 1 || got[0] != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

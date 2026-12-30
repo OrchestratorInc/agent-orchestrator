@@ -62,6 +62,33 @@ func TestPiTranscriptKeepsLinearChatInOrder(t *testing.T) {
 	wantTexts(t, got.messages, "user: first question", "assistant: first answer", "user: second question", "assistant: second answer")
 }
 
+func TestPiTranscriptUsesLatestSessionName(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		latestName string
+		wantTitle  string
+	}{
+		{name: "rename", latestName: "  Latest delivery name  ", wantTitle: "Latest delivery name"},
+		{name: "clear", latestName: "", wantTitle: "Investigate delivery"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			path := writeFile(t, piPath(root, piSession), `{"type":"session","id":"`+piSession+`","cwd":"/work/repo"}
+`+piMsg("u1", piSession, "user", "Investigate delivery")+`
+{"type":"session_info","id":"n1","parentId":"u1","name":"Delivery investigation"}
+{"type":"session_info","id":"n2","parentId":"n1","name":"`+tc.latestName+`"}
+`)
+			got, err := readTranscript(context.Background(), domain.HarnessPi, root, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.title != tc.wantTitle {
+				t.Fatalf("title = %q, want %q", got.title, tc.wantTitle)
+			}
+		})
+	}
+}
+
 // A rewind sends a new prompt under an earlier parent; the abandoned turns stay
 // in the file but must not appear beside their replacement.
 func TestPiTranscriptFollowsActiveBranchAfterRewind(t *testing.T) {
@@ -71,6 +98,7 @@ func TestPiTranscriptFollowsActiveBranchAfterRewind(t *testing.T) {
 `+piMsg("a1", "u1", "assistant", "first answer")+`
 `+piMsg("u2a", "a1", "user", "abandoned followup")+`
 `+piMsg("a2a", "u2a", "assistant", "abandoned answer")+`
+{"type":"session_info","id":"n1","parentId":"a2a","name":"Saved title"}
 `+piMsg("u2b", "a1", "user", "real followup")+`
 `+piMsg("a2b", "u2b", "assistant", "real answer")+`
 `)
@@ -79,6 +107,9 @@ func TestPiTranscriptFollowsActiveBranchAfterRewind(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTexts(t, got.messages, "user: first question", "assistant: first answer", "user: real followup", "assistant: real answer")
+	if got.title != "Saved title" {
+		t.Fatalf("title = %q, want Saved title", got.title)
+	}
 }
 
 // A session branched at its first prompt shows only the branch the last record

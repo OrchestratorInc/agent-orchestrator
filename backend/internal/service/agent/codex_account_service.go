@@ -53,6 +53,12 @@ func (s *Service) SetSavedDefaultLaunchEnv(launchEnv func(context.Context, domai
 	s.savedDefaultLaunchEnv = launchEnv
 }
 
+// SetSavedDefaultUnusable supplies whether the default account was last read as
+// unusable, so choosing the account new tasks use may run the agent's CLI.
+func (s *Service) SetSavedDefaultUnusable(unusable func(context.Context, domain.AgentHarness) bool) {
+	s.savedDefaultUnusable = unusable
+}
+
 func (s *Service) savedDefaultAuthentication(ctx context.Context, agentID string) (domain.AgentAuthenticationObservation, bool) {
 	harness := domain.AgentHarness(agentID)
 	if _, ok := domain.AgentAccountProviderFor(harness); !ok || s.savedDefaultSignIn == nil {

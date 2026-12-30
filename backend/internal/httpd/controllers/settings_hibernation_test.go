@@ -273,37 +273,6 @@ func TestPackChosenSkillPacksAFolderOrZipAndRefusesUnsafeArchives(t *testing.T) 
 	}
 }
 
-type canvasSettingsService struct {
-	hibernationSettingsService
-	canvas bool
-}
-
-func (s *canvasSettingsService) SetCanvas(_ context.Context, enabled bool) (settingssvc.Snapshot, error) {
-	s.canvas = enabled
-	s.calls++
-	return settingssvc.Snapshot{Canvas: enabled}, nil
-}
-
-func TestSettingsCanvasRequiresBoolean(t *testing.T) {
-	svc := &canvasSettingsService{}
-	c := &SettingsController{Svc: svc}
-	patch := func(body string) int {
-		w := httptest.NewRecorder()
-		c.setCanvas(w, httptest.NewRequest(http.MethodPatch, "/api/v1/settings/canvas", strings.NewReader(body)))
-		return w.Code
-	}
-	for _, body := range []string{`{}`, `{"enabled":null}`, `{"enabled":"true"}`} {
-		if code := patch(body); code != http.StatusBadRequest || svc.calls != 0 {
-			t.Fatalf("body=%s status=%d calls=%d", body, code, svc.calls)
-		}
-	}
-	for _, enabled := range []bool{true, false} {
-		if code := patch(`{"enabled":` + strconv.FormatBool(enabled) + `}`); code != http.StatusOK || svc.canvas != enabled {
-			t.Fatalf("enabled=%v status=%d stored=%v", enabled, code, svc.canvas)
-		}
-	}
-}
-
 type versionRefreshSettingsService struct {
 	hibernationSettingsService
 	refresh bool
@@ -417,5 +386,38 @@ func TestSettingsCommitAttributionRequiresBoolean(t *testing.T) {
 	var got SettingsResponse
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK || !got.CommitAttribution || !svc.commitAttribution {
 		t.Fatalf("status=%d response=%+v err=%v", w.Code, got, err)
+	}
+}
+
+type browserScriptsSettingsService struct {
+	hibernationSettingsService
+	scripts bool
+}
+
+func (s *browserScriptsSettingsService) SetBrowserScripts(_ context.Context, enabled bool) (settingssvc.Snapshot, error) {
+	s.scripts = enabled
+	return settingssvc.Snapshot{BrowserScripts: enabled}, nil
+}
+
+func TestSettingsBrowserScriptsSwitchAndHiding(t *testing.T) {
+	svc := &browserScriptsSettingsService{scripts: true}
+	available := true
+	c := &SettingsController{Svc: svc, BrowserScriptsAvailable: func() bool { return available }}
+	patch := func(body string) (int, SettingsResponse) {
+		w := httptest.NewRecorder()
+		c.setBrowserScripts(w, httptest.NewRequest(http.MethodPatch, "/api/v1/settings/browser-scripts", strings.NewReader(body)))
+		var got SettingsResponse
+		_ = json.Unmarshal(w.Body.Bytes(), &got)
+		return w.Code, got
+	}
+	if code, _ := patch(`{}`); code != http.StatusBadRequest || !svc.scripts {
+		t.Fatalf("missing enabled: status=%d stored=%v", code, svc.scripts)
+	}
+	if code, got := patch(`{"enabled":false}`); code != http.StatusOK || svc.scripts || got.BrowserScripts == nil || *got.BrowserScripts {
+		t.Fatalf("switch off: status=%d stored=%v response=%v", code, svc.scripts, got.BrowserScripts)
+	}
+	available = false
+	if _, got := patch(`{"enabled":true}`); got.BrowserScripts != nil {
+		t.Fatal("the switch must be absent without a script engine")
 	}
 }

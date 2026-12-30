@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -17,11 +16,11 @@ import (
 
 // CodexPluginsService manages Codex plugins and marketplaces.
 type CodexPluginsService interface {
-	Overview(ctx context.Context, refresh bool) (codexplugins.Overview, error)
-	Search(ctx context.Context, query, marketplace string, limit int) (codexplugins.SearchResult, error)
-	Detail(ctx context.Context, id string) (ports.CodexPluginDetail, error)
-	Install(ctx context.Context, id string) ([]ports.CodexPluginApp, error)
-	Uninstall(ctx context.Context, id string) error
+	Overview(ctx context.Context) (codexplugins.Overview, error)
+	Search(ctx context.Context, query, cursor string, limit int) (ports.CodexPluginPage, error)
+	Detail(ctx context.Context, plugin codexplugins.PluginRef) (ports.CodexPluginDetail, error)
+	Install(ctx context.Context, plugin codexplugins.PluginRef) ([]ports.CodexPluginApp, error)
+	Uninstall(ctx context.Context, plugin codexplugins.PluginRef) error
 	AddMarketplace(ctx context.Context, source, ref string) (ports.CodexMarketplaceAdded, error)
 	RemoveMarketplace(ctx context.Context, name string) error
 	UpgradeMarketplaces(ctx context.Context, name string) (ports.CodexMarketplacesUpgraded, error)
@@ -46,64 +45,59 @@ func (c *CodexPluginsController) Register(r chi.Router) {
 
 // CodexPluginDTO is one plugin as a marketplace lists it.
 type CodexPluginDTO struct {
-	ID               string   `json:"id"`
-	Name             string   `json:"name"`
-	DisplayName      string   `json:"displayName"`
-	ShortDescription string   `json:"shortDescription,omitempty"`
-	Developer        string   `json:"developer,omitempty"`
-	Category         string   `json:"category,omitempty"`
-	WebsiteURL       string   `json:"websiteUrl,omitempty"`
-	Marketplace      string   `json:"marketplace"`
-	Installed        bool     `json:"installed"`
-	Enabled          bool     `json:"enabled"`
-	InstallPolicy    string   `json:"installPolicy" enum:"AVAILABLE,NOT_AVAILABLE,INSTALLED_BY_DEFAULT"`
-	AuthPolicy       string   `json:"authPolicy" enum:"ON_INSTALL,ON_USE"`
-	Availability     string   `json:"availability" enum:"AVAILABLE,DISABLED_BY_ADMIN"`
-	Version          string   `json:"version,omitempty"`
-	LocalVersion     string   `json:"localVersion,omitempty"`
-	Keywords         []string `json:"keywords"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	DisplayName      string `json:"displayName"`
+	ShortDescription string `json:"shortDescription,omitempty"`
+	Developer        string `json:"developer,omitempty"`
+	Category         string `json:"category,omitempty"`
+	WebsiteURL       string `json:"websiteUrl,omitempty"`
+	Marketplace      string `json:"marketplace"`
+	MarketplacePath  string `json:"marketplacePath,omitempty"`
+	RemoteID         string `json:"remoteId,omitempty"`
+	Installed        bool   `json:"installed"`
+	Enabled          bool   `json:"enabled"`
+	InstallPolicy    string `json:"installPolicy" enum:"AVAILABLE,NOT_AVAILABLE,INSTALLED_BY_DEFAULT"`
+	AuthPolicy       string `json:"authPolicy" enum:"ON_INSTALL,ON_USE"`
+	Availability     string `json:"availability" enum:"AVAILABLE,DISABLED_BY_ADMIN"`
+	Version          string `json:"version,omitempty"`
+	LocalVersion     string `json:"localVersion,omitempty"`
 }
 
-// CodexMarketplaceDTO summarizes one plugin source.
+// CodexMarketplaceDTO summarizes one plugin source on this computer.
 type CodexMarketplaceDTO struct {
 	Name        string `json:"name"`
 	DisplayName string `json:"displayName"`
 	Path        string `json:"path,omitempty"`
-	// Remote is OpenAI's catalog, which has no local file and cannot be removed.
-	Remote      bool `json:"remote"`
-	PluginCount int  `json:"pluginCount"`
-	Installed   int  `json:"installed"`
+	PluginCount int    `json:"pluginCount"`
+	Installed   int    `json:"installed"`
 }
 
-// CodexPluginsOverviewResponse lists installed plugins and every marketplace.
+// CodexPluginsOverviewResponse lists installed plugins and the marketplaces on this computer.
 type CodexPluginsOverviewResponse struct {
 	Installed    []CodexPluginDTO      `json:"installed"`
 	Marketplaces []CodexMarketplaceDTO `json:"marketplaces"`
 	LoadErrors   []string              `json:"loadErrors"`
 }
 
-// CodexPluginsOverviewQuery asks for a fresh catalog read.
-type CodexPluginsOverviewQuery struct {
-	Refresh bool `query:"refresh,omitempty" description:"Read every marketplace again instead of the catalog read in the last few minutes."`
-}
-
-// CodexPluginSearchQuery filters the catalog.
+// CodexPluginSearchQuery asks for one page of matching plugins.
 type CodexPluginSearchQuery struct {
-	Q           string `query:"q,omitempty" description:"Words that must all appear in a plugin's name, description, developer, category or keywords."`
-	Marketplace string `query:"marketplace,omitempty" description:"Only plugins from this marketplace."`
-	Limit       int    `query:"limit,omitempty" description:"Most plugins to return, at most 200; 50 when omitted."`
+	Q      string `query:"q,omitempty" description:"What to search for. A blank search returns nothing."`
+	Cursor string `query:"cursor,omitempty" description:"nextCursor from the page before."`
+	Limit  int    `query:"limit,omitempty" description:"About how many plugins to return, at most 50; 10 when omitted. The first page can add matches from marketplaces on this computer."`
 }
 
 // CodexPluginSearchResponse is one page of matching plugins.
 type CodexPluginSearchResponse struct {
-	Plugins []CodexPluginDTO `json:"plugins"`
-	// Total counts every match, not just this page.
-	Total int `json:"total"`
+	Plugins    []CodexPluginDTO `json:"plugins"`
+	NextCursor string           `json:"nextCursor,omitempty"`
 }
 
-// CodexPluginIDQuery names one plugin.
-type CodexPluginIDQuery struct {
-	ID string `query:"id" description:"Plugin id, name@marketplace."`
+// CodexPluginRefQuery names one plugin.
+type CodexPluginRefQuery struct {
+	ID              string `query:"id" description:"Plugin id, name@marketplace."`
+	MarketplacePath string `query:"marketplacePath,omitempty" description:"The plugin's marketplacePath, when it has one."`
+	RemoteID        string `query:"remoteId,omitempty" description:"The plugin's remoteId, when it has one."`
 }
 
 // CodexPluginDetailResponse is one plugin with what it brings into Codex.
@@ -118,7 +112,9 @@ type CodexPluginDetailResponse struct {
 
 // CodexPluginRequest names a plugin to install or uninstall.
 type CodexPluginRequest struct {
-	ID string `json:"id"`
+	ID              string `json:"id"`
+	MarketplacePath string `json:"marketplacePath,omitempty"`
+	RemoteID        string `json:"remoteId,omitempty"`
 }
 
 // CodexPluginAppDTO is an app a plugin needs the user to sign in to.
@@ -134,10 +130,8 @@ type CodexPluginInstallResponse struct {
 
 // AddCodexMarketplaceRequest adds a marketplace.
 type AddCodexMarketplaceRequest struct {
-	// Source is a Git URL, owner/repo on GitHub, or a local folder.
 	Source string `json:"source"`
-	// Ref is a Git branch, tag or commit; omitted uses the default branch.
-	Ref string `json:"ref,omitempty"`
+	Ref    string `json:"ref,omitempty"`
 }
 
 // AddCodexMarketplaceResponse reports the added marketplace.
@@ -174,8 +168,7 @@ func (c *CodexPluginsController) overview(w http.ResponseWriter, r *http.Request
 	if !c.ready(w, r, http.MethodGet, "/api/v1/agents/codex/plugins") {
 		return
 	}
-	refresh, _ := strconv.ParseBool(r.URL.Query().Get("refresh"))
-	overview, err := c.Svc.Overview(r.Context(), refresh)
+	overview, err := c.Svc.Overview(r.Context())
 	if err != nil {
 		writeCodexPluginError(w, r, err)
 		return
@@ -190,7 +183,6 @@ func (c *CodexPluginsController) overview(w http.ResponseWriter, r *http.Request
 			Name:        marketplace.Name,
 			DisplayName: marketplace.DisplayName,
 			Path:        marketplace.Path,
-			Remote:      marketplace.Remote,
 			PluginCount: marketplace.PluginCount,
 			Installed:   marketplace.Installed,
 		})
@@ -204,19 +196,22 @@ func (c *CodexPluginsController) search(w http.ResponseWriter, r *http.Request) 
 	}
 	query := r.URL.Query()
 	limit, _ := strconv.Atoi(query.Get("limit"))
-	result, err := c.Svc.Search(r.Context(), query.Get("q"), strings.TrimSpace(query.Get("marketplace")), limit)
+	page, err := c.Svc.Search(r.Context(), query.Get("q"), query.Get("cursor"), limit)
 	if err != nil {
 		writeCodexPluginError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, CodexPluginSearchResponse{Plugins: codexPluginDTOs(result.Plugins), Total: result.Total})
+	envelope.WriteJSON(w, http.StatusOK, CodexPluginSearchResponse{Plugins: codexPluginDTOs(page.Plugins), NextCursor: page.NextCursor})
 }
 
 func (c *CodexPluginsController) detail(w http.ResponseWriter, r *http.Request) {
 	if !c.ready(w, r, http.MethodGet, "/api/v1/agents/codex/plugins/detail") {
 		return
 	}
-	detail, err := c.Svc.Detail(r.Context(), r.URL.Query().Get("id"))
+	query := r.URL.Query()
+	detail, err := c.Svc.Detail(r.Context(), codexplugins.PluginRef{
+		ID: query.Get("id"), MarketplacePath: query.Get("marketplacePath"), RemoteID: query.Get("remoteId"),
+	})
 	if err != nil {
 		writeCodexPluginError(w, r, err)
 		return
@@ -239,7 +234,7 @@ func (c *CodexPluginsController) install(w http.ResponseWriter, r *http.Request)
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
-	apps, err := c.Svc.Install(r.Context(), req.ID)
+	apps, err := c.Svc.Install(r.Context(), codexplugins.PluginRef(req))
 	if err != nil {
 		writeCodexPluginError(w, r, err)
 		return
@@ -259,7 +254,7 @@ func (c *CodexPluginsController) uninstall(w http.ResponseWriter, r *http.Reques
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
-	if err := c.Svc.Uninstall(r.Context(), req.ID); err != nil {
+	if err := c.Svc.Uninstall(r.Context(), codexplugins.PluginRef(req)); err != nil {
 		writeCodexPluginError(w, r, err)
 		return
 	}
@@ -318,8 +313,6 @@ func writeCodexPluginError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, codexplugins.ErrInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CODEX_PLUGIN_INVALID", err.Error(), nil)
-	case errors.Is(err, codexplugins.ErrNotFound):
-		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "CODEX_PLUGIN_NOT_FOUND", err.Error(), nil)
 	case errors.As(err, &refusal):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CODEX_PLUGIN_REFUSED", refusal.Message, nil)
 	default:
@@ -345,6 +338,8 @@ func codexPluginDTO(plugin ports.CodexPlugin) CodexPluginDTO {
 		Category:         plugin.Category,
 		WebsiteURL:       plugin.WebsiteURL,
 		Marketplace:      plugin.Marketplace,
+		MarketplacePath:  plugin.MarketplacePath,
+		RemoteID:         plugin.RemoteID,
 		Installed:        plugin.Installed,
 		Enabled:          plugin.Enabled,
 		InstallPolicy:    plugin.InstallPolicy,
@@ -352,6 +347,5 @@ func codexPluginDTO(plugin ports.CodexPlugin) CodexPluginDTO {
 		Availability:     plugin.Availability,
 		Version:          plugin.Version,
 		LocalVersion:     plugin.LocalVersion,
-		Keywords:         nonNil(plugin.Keywords),
 	}
 }

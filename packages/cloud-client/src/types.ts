@@ -65,6 +65,9 @@ export type CreateSecretInput = Schemas["CreateSecretInput"];
 export type UpdateSecretInput = Schemas["UpdateSecretInput"];
 export type SecretUse = Schemas["SecretUse"];
 export type SecretUseList = Schemas["SecretUseList"];
+export type SessionCommandRun = Schemas["SessionCommandRun"];
+export type SessionCommandRunList = Schemas["SessionCommandRunList"];
+export type RunSessionCommandInput = Schemas["RunSessionCommandInput"];
 export type ProjectIntakeStatus = Schemas["ProjectIntakeStatus"];
 export type BrowserSignins = Schemas["BrowserSignins"];
 export type Cue = Schemas["Cue"];
@@ -173,6 +176,7 @@ export type SessionInterfaceTransitionPhase =
   Schemas["SessionInterfaceTransitionPhase"];
 export type SessionInterfaceTransition =
   Schemas["SessionInterfaceTransition"];
+export type SavedTerminal = Schemas["SavedTerminal"];
 export type SessionInterfaceTransitionStatus =
   Schemas["SessionInterfaceTransitionStatus"];
 export type StartSessionInterfaceTransitionInput =
@@ -338,13 +342,6 @@ export type CloudHarnessInstallInput = Schemas["CloudHarnessInstallInput"];
 export type DataRetention = Schemas["DataRetention"];
 export type DataRetentionChange = Schemas["DataRetentionChange"];
 export type PutDataRetentionInput = Schemas["PutDataRetentionInput"];
-export type Profile = Schemas["Profile"];
-export type ProfileAvatarUpload = Schemas["ProfileAvatarUpload"];
-export type UpdateProfileInput = Schemas["UpdateProfileInput"];
-export type AccountDeletionOrganization = Schemas["AccountDeletionOrganization"];
-export type AccountDeletionPreview = Schemas["AccountDeletionPreview"];
-export type DeleteAccountInput = Schemas["DeleteAccountInput"];
-export type AccountDeletion = Schemas["AccountDeletion"];
 export type PutDefaultInterfaceInput = Schemas["PutDefaultInterfaceInput"];
 export type WorkerWorkspaceListPayload =
   Schemas["WorkerWorkspaceListPayload"];

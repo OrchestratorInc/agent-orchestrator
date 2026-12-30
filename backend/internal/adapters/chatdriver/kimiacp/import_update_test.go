@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/kimi"
-	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
+	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 func TestImportedKimiRestoreAfterBinaryUpdate(t *testing.T) {

@@ -71,6 +71,19 @@ func TestSpawnRecordsOneParentActionAndDedupsReplay(t *testing.T) {
 	}
 }
 
+func TestChatOpenedInATabLeavesNothingInItsParentsChat(t *testing.T) {
+	svc, st, fc := actionFixture(t)
+	st.sessions["parent"] = domain.SessionRecord{ID: "parent", ProjectID: "mer"}
+	fc.spawnRecord = domain.SessionRecord{ID: "child", ProjectID: "mer", Kind: domain.KindSubagent, StartedByUser: true}
+	cfg := ports.SpawnConfig{Kind: domain.KindSubagent, Harness: "codex", ParentSessionID: "parent"}
+	if _, _, _, err := svc.Spawn(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.activities) != 0 {
+		t.Fatalf("activities = %+v, want none", st.activities)
+	}
+}
+
 func TestSpawnFailureAndCancellationStayOneAction(t *testing.T) {
 	svc, st, fc := actionFixture(t)
 	fc.spawnErr = context.Canceled

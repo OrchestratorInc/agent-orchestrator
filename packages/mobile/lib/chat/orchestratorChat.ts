@@ -8,7 +8,8 @@
 // (a message, whose opening is also its notification) or a digest (a few lines
 // it held back). The chat shows the user's own turns whole, and of each wake turn only
 // that message. A reply marked for the digest never shows.
-import { automationOf } from "./automationMessages";
+import { automationOf, isRelayedMention } from "./automationMessages";
+import { digestLines, isEmptyTell, isPlaceholderText, openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../shared/chat/wake-tags";
 import { botReplyOf } from "./botMentions";
 import { activityStepLabel } from "../../../shared/chat/activity-summary";
 import { workingPhrase, type WorkingPhrase } from "../../../shared/orchestrator/working-phrase";
@@ -35,11 +36,13 @@ export function orchestratorMessageOf(item: ConversationItem): OrchestratorMessa
 	if (item.kind !== "activity" || item.activityKind !== "system" || item.detail?.event !== ORCHESTRATOR_MESSAGE_EVENT) return undefined;
 	const raw = item.detail.orchestratorMessage;
 	const record = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-	const items = Array.isArray(record.items) ? record.items.map(text).filter(Boolean) : [];
+	const items = Array.isArray(record.items) ? digestLines(record.items.map(text)).filter(Boolean) : [];
 	const headline = text(record.text) || text(item.summary);
 	if (!headline && items.length === 0) return undefined;
 	const detail = text(record.detail);
-	return { kind: record.kind === "digest" ? "digest" : "tell", text: headline, ...(detail ? { detail } : {}), items };
+	// Recorded before AO left out an ellipsis the reply opened with.
+	if (detail && isPlaceholderText(headline)) return { kind: record.kind === "digest" ? "digest" : "tell", text: withoutWakeTag(`${headline}\n\n${detail}`), items };
+	return { kind: record.kind === "digest" ? "digest" : "tell", text: withoutWakeTag(headline), ...(detail ? { detail } : {}), items };
 }
 
 /** Everything it says, as the bubbles show it. */
@@ -102,17 +105,33 @@ export function isSettingUp(controller: ControllerState, turns: readonly Convers
 /** AO Cloud sends pull request feedback as GitHub; it reads as it is. */
 const CLOUD_PULL_REQUEST_SENDER = "GitHub";
 
-const DIGEST_MARKER = "[digest]";
-
-/**
- * A reply the orchestrator marked for the digest (the daemon's DigestMarker, in
- * any case, inside any Markdown marks). The daemon digests or drops it, so the
- * chat never shows it; while it streams, a start that may become the marker counts.
- */
+/** A reply the orchestrator tagged for the digest or as silent. The daemon digests, tells or logs it, so the chat never shows it. */
 export function isDigestReply(item: ConversationItem): boolean {
-	if (item.kind !== "message" || item.role !== "assistant") return false;
-	const lead = item.text.replace(/^[\s*_>#~`-]+/, "").slice(0, DIGEST_MARKER.length).toLowerCase();
-	return lead === DIGEST_MARKER || (item.streaming && lead !== "" && DIGEST_MARKER.startsWith(lead));
+	return item.kind === "message" && item.role === "assistant" && opensWithHiddenTag(item.text, item.streaming);
+}
+
+/** A reply that is only an ellipsis: how an agent ends a turn nobody waits on, or what it writes before its reply. */
+const isPlaceholderReply = (item: ConversationItem) =>
+	item.kind === "message" && item.role === "assistant" && isPlaceholderText(item.text, item.streaming);
+
+/** A tell recorded from such a reply, before the daemon learned to leave one out. */
+function isPlaceholderTell(item: ConversationItem): boolean {
+	const told = orchestratorMessageOf(item);
+	if (!told || item.kind !== "activity") return false;
+	const recorded = item.detail?.orchestratorMessage as { text?: unknown; detail?: unknown; items?: unknown } | undefined;
+	if (told.kind === "digest" && Array.isArray(recorded?.items) && recorded.items.length > 0) return told.items.length === 0;
+	return isEmptyTell([text(recorded?.text) || told.text, text(recorded?.detail)].filter(Boolean).join("\n\n"));
+}
+
+const untagged = new WeakMap<ConversationItem, ConversationItem>();
+
+function withoutTag(item: ConversationItem): ConversationItem {
+	if (item.kind !== "message" || item.role !== "assistant") return item;
+	const text = withoutWakeTag(item.text);
+	if (text === item.text) return item;
+	const shown = untagged.get(item) ?? { ...item, text };
+	untagged.set(item, shown);
+	return shown;
 }
 
 /** A pull request event, or another action AO sends as itself: it reads as what it is, never as a wake. */
@@ -123,7 +142,7 @@ function isSentAutomation(item: ConversationItem): boolean {
 /** A prompt AO wrote to open a turn: a wake, a batch of worker reports, a worker's message. */
 export function isDaemonLead(item: ConversationItem | undefined): boolean {
 	if (item?.kind !== "message" || item.role !== "user") return false;
-	if (isUserWritten(item) || isGreetingNote(item) || item.continuation) return false;
+	if (isUserWritten(item) || isGreetingNote(item) || isRelayedMention(item) || item.continuation) return false;
 	if (item.senderLabel === CLOUD_PULL_REQUEST_SENDER || isSentAutomation(item)) return false;
 	return item.origin === "daemon" || item.origin === "automation";
 }
@@ -131,9 +150,12 @@ export function isDaemonLead(item: ConversationItem | undefined): boolean {
 const SUBAGENT_NOTE = "The user doesn't see this message or your subagents.";
 const WORK_STEPS: ReadonlySet<string> = new Set(["command", "file_change", "mcp_tool", "ao_action", "approval", "user_input"]);
 
-/** AO's message bringing an orchestrator its subagents' results (the daemon's SubagentNote). No wake owns its turn, so nothing tells its reply. */
+/** Only a wake the daemon tracks carries a key, and its answer reaches the chat as a message of its own. */
+const WAKE_KEY = /^Why you woke: .*\nWake key: /;
+
+/** AO's message bringing an orchestrator its subagents' results (the daemon's SubagentNote) in a turn no wake owns, so nothing tells its reply. */
 function isSubagentResults(item: ConversationItem): boolean {
-	return item.kind === "message" && item.role === "user" && item.origin === "automation" && item.text.includes(SUBAGENT_NOTE);
+	return item.kind === "message" && item.role === "user" && item.origin === "automation" && item.text.includes(SUBAGENT_NOTE) && !WAKE_KEY.test(item.text);
 }
 
 /**
@@ -199,12 +221,12 @@ function saidBeforeJoining(items: readonly ConversationItem[], daemonTurns: Read
 		if (isHumanSteer(item)) {
 			if (item === turn.by) reached.add(item.turnId!);
 			turn.messaged ||= !answeredQuestionRequestId(item);
-		} else if (reached.has(item.turnId!)) turn.answered ||= (isSpoken(item) && !isDigestReply(item)) || isOrchestratorMessage(item);
+		} else if (reached.has(item.turnId!)) turn.answered ||= (isSpoken(item) && !isDigestReply(item) && !isPlaceholderReply(item)) || (isOrchestratorMessage(item) && !isPlaceholderTell(item));
 		else if (isSpoken(item)) turn.before.push(item);
 	}
 	for (const [turnId, { before, answered, messaged }] of joined) {
 		const ended = !["queued", "running"].includes(turnById.get(turnId)?.state ?? "running");
-		const kept = ended && messaged && !answered ? before.findLast((item) => !isDigestReply(item)) : undefined;
+		const kept = ended && messaged && !answered ? before.findLast((item) => !isDigestReply(item) && !isPlaceholderReply(item)) : undefined;
 		for (const item of before) if (item !== kept) hidden.add(item);
 	}
 	return hidden;
@@ -229,13 +251,22 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 	const results = new Set<string>();
 	const lastStep = new Map<string, number>();
 	const lastReply = new Map<string, number>();
+	// What a wake wrote after a question card the user had not answered repeats it; the daemon tells what is new in it.
+	const asked = new Map<string, number>();
+	for (const item of recorded) {
+		const at = item.turnId ? openQuestionAt([item]) : undefined;
+		if (at !== undefined) asked.set(item.turnId!, Math.max(at, asked.get(item.turnId!) ?? -1));
+	}
+	for (const item of recorded) {
+		if (item.turnId && (isHumanSteer(item) || (item.kind === "activity" && item.detail?.event === "steer" && item.detail.authoredByUser))) asked.delete(item.turnId);
+	}
 	for (const item of items) {
 		if (!item.turnId) continue;
 		if (!seen.has(item.turnId)) {
 			seen.add(item.turnId);
 			// Its prompt can be on a page not loaded yet: the turn says who opened it.
 			const promptLoaded = item.kind === "message" && item.role === "user";
-			if (promptLoaded ? isDaemonLead(item) : turnById.get(item.turnId)?.hasEventPrompt) daemonTurns.add(item.turnId);
+			if (promptLoaded ? isDaemonLead(item) : turnById.get(item.turnId)?.hasEventPrompt && !turnById.get(item.turnId)?.userPrompted) daemonTurns.add(item.turnId);
 			if (promptLoaded && isSubagentResults(item)) results.add(item.turnId);
 			if (!promptLoaded) unread.add(item.turnId);
 		} else if (unread.has(item.turnId) && item.kind === "message" && item.role === "user") {
@@ -243,7 +274,7 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 			if (!isDaemonLead(item)) daemonTurns.delete(item.turnId);
 			if (isSubagentResults(item)) results.add(item.turnId);
 		}
-		if (item.kind === "message" && item.role === "assistant" && !isDigestReply(item) && item.text.trim()) lastReply.set(item.turnId, Math.max(item.sequence, lastReply.get(item.turnId) ?? -1));
+		if (item.kind === "message" && item.role === "assistant" && !isDigestReply(item) && !isPlaceholderReply(item) && item.text.trim()) lastReply.set(item.turnId, Math.max(item.sequence, lastReply.get(item.turnId) ?? -1));
 	}
 	for (const item of recorded) if (item.turnId && isYours(item)) yourTurns.add(item.turnId);
 	for (const item of results.size ? recorded : []) {
@@ -253,9 +284,18 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 	for (const turnId of results) {
 		if (turnById.get(turnId)?.state === "completed" && (lastReply.get(turnId) ?? -1) > (lastStep.get(turnId) ?? -1)) daemonTurns.delete(turnId);
 	}
+	const repeatsQuestion = (item: ConversationItem) => Boolean(item.turnId && daemonTurns.has(item.turnId)) && item.kind === "message" && item.role === "assistant" && item.sequence > (asked.get(item.turnId!) ?? Infinity);
+	const writtenTurns = new Set(items.flatMap((item) => (isUserWritten(item) && item.turnId && !daemonTurns.has(item.turnId) ? [item.turnId] : [])));
+	for (const turn of turns) if ((turn.hasHumanPrompt || turn.userPrompted) && !daemonTurns.has(turn.id)) writtenTurns.add(turn.id);
+	const lastSaid = new Map(lastReply);
+	for (const item of items) if (item.turnId && isOrchestratorMessage(item) && !isPlaceholderTell(item)) lastSaid.set(item.turnId, Math.max(item.sequence, lastSaid.get(item.turnId) ?? -1));
+	const open = new Set(turns.filter((turn) => turn.state === "running" || turn.state === "queued" || turn.savedOpen).map((turn) => turn.id));
+	// In a turn the user wrote, a placeholder is their answer only once the turn ended with nothing said after it.
+	const isLeftOut = (item: ConversationItem) => item.kind === "message" && item.turnId !== undefined && isPlaceholderReply(item) &&
+		(item.streaming || open.has(item.turnId) || !writtenTurns.has(item.turnId) || (lastSaid.get(item.turnId) ?? -1) > item.sequence);
 	const beforeYou = saidBeforeJoining(recorded, daemonTurns, turnById);
 	for (const item of items) {
-		if (item.turnId && item.kind === "message" && item.role === "assistant" && !isDigestReply(item) && !beforeYou.has(item)) replies.set(item.turnId, [...(replies.get(item.turnId) ?? []), squash(item.text)]);
+		if (item.turnId && item.kind === "message" && item.role === "assistant" && !isDigestReply(item) && !beforeYou.has(item) && !repeatsQuestion(item)) replies.set(item.turnId, [...(replies.get(item.turnId) ?? []), squash(withoutWakeTag(item.text))]);
 	}
 	// A wake shown whole shows its replies, and its tell is usually the last of them again.
 	const unsaid = (item: ConversationItem) => item.turnId && daemonTurns.has(item.turnId) ? beyondReplies(item, replies.get(item.turnId) ?? []) : item;
@@ -265,16 +305,18 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 		const next = items[index + 1];
 		if (next && orchestratorEraMarker(next) === "v2" && item.kind === "activity" && item.detail?.event === "context.reset") return false;
 		if (!eras[index]) return true;
-		if (item.kind === "message" && item.role === "user" && !isUserWritten(item) && !isSentAutomation(item)) return false;
-		if (isDigestReply(item) || beforeYou.has(item)) return false;
-		return wakeOnly(item.turnId) ? isOrchestratorMessage(item) : unsaid(item) !== undefined;
+		if (item.kind === "message" && item.role === "user" && !isUserWritten(item) && !isSentAutomation(item) && !isRelayedMention(item)) return false;
+		if (isDigestReply(item) || isPlaceholderTell(item) || beforeYou.has(item)) return false;
+		if (isLeftOut(item)) return false;
+		if (wakeOnly(item.turnId)) return isOrchestratorMessage(item);
+		return !repeatsQuestion(item) && unsaid(item) !== undefined;
 	});
 	// A wake that failed on the account before any work has nothing but its hidden
 	// prompt. A blank reply, which draws nothing, keeps the turn for its failure.
 	const drawn = new Set(shown.map((item) => item.turnId));
 	const kept = new Set(shown);
 	const list = items.flatMap((item, index): ConversationItem[] => {
-		if (kept.has(item)) return [eras[index] && !wakeOnly(item.turnId) ? unsaid(item) ?? item : item];
+		if (kept.has(item)) return [eras[index] ? withoutTag(wakeOnly(item.turnId) ? item : unsaid(item) ?? item) : item];
 		if (!eras[index] || item.kind !== "message" || !item.turnId || drawn.has(item.turnId)) return [];
 		if (!daemonTurns.has(item.turnId) || !accountFailure(turnById.get(item.turnId))) return [];
 		drawn.add(item.turnId);

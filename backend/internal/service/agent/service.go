@@ -41,6 +41,9 @@ var (
 	modelCatalogWakeThreshold   = 3 * time.Minute
 	modelCatalogMaxRetries      = 3
 	modelCatalogRetryDelays     = [...]time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
+
+	// Claude Code access tokens last about eight hours, so this sees each one while it is valid.
+	claudeLoginCheckInterval = 30 * time.Minute
 )
 
 // catalogNeedsRevalidation uses the machine's calendar date, not an elapsed
@@ -122,7 +125,12 @@ type Service struct {
 	unsavedCatalogs map[string]ports.CachedAgentModelCatalog
 	discoverySlots  chan struct{}
 
+	// observedClaudeLogin is the login last found listed, with the fingerprint of
+	// its saved catalog. Only the catalog monitor goroutine uses it.
+	observedClaudeLogin string
+
 	savedDefaultLaunchEnv func(ctx context.Context, harness domain.AgentHarness) (map[string]string, error)
+	savedDefaultUnusable  func(ctx context.Context, harness domain.AgentHarness) bool
 
 	// inputChecks tracks background credential-input checks for cached
 	// catalogs, so a cache read never waits on them.
@@ -171,6 +179,7 @@ type Deps struct {
 // SessionUsageLookup provides durable session facts used to rank agent choices.
 // The SQLite store satisfies this narrow read boundary.
 type SessionUsageLookup interface {
+	ListHarnessSessionUsage(ctx context.Context, harnesses []domain.AgentHarness) (map[domain.AgentHarness]domain.HarnessSessionUsage, error)
 	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
 }
 
@@ -352,6 +361,7 @@ func (s *Service) monitorModelCatalogFreshness(ctx context.Context) {
 	defer ticker.Stop()
 	last := s.now()
 	lastZone, lastOffset := last.Zone()
+	var lastLoginCheck time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -362,9 +372,64 @@ func (s *Service) monitorModelCatalogFreshness(ctx context.Context) {
 			if catalogClockDiscontinuity(last, now, lastZone, lastOffset) {
 				s.prefetchModelCatalogs(ctx, true)
 			}
+			if now.Sub(lastLoginCheck) >= claudeLoginCheckInterval {
+				s.listModelsForRenewedClaudeLogin(ctx)
+				lastLoginCheck = now
+			}
 			last, lastZone, lastOffset = now, zone, offset
 		}
 	}
+}
+
+// listModelsForRenewedClaudeLogin saves the model list under a Claude token
+// that was renewed since the last look. An expired token cannot list models, so
+// a renewal nobody opened a picker for would otherwise leave no usable list.
+func (s *Service) listModelsForRenewedClaudeLogin(ctx context.Context) {
+	agentID := string(domain.HarnessClaudeCode)
+	cached, ok, err := s.cachedCatalog(ctx, agentID, "")
+	if err != nil || !ok {
+		return
+	}
+	login, _ := s.currentClaudeLogin(ctx, "")
+	if login == "" {
+		return
+	}
+	// Another login's list may have replaced this one's since.
+	observed := login + "\x00" + cached.BinaryVersion
+	if observed == s.observedClaudeLogin {
+		return
+	}
+	changed, err := s.modelCatalogInputsChanged(ctx, agentID, "", cached.BinaryVersion)
+	if err != nil {
+		return
+	}
+	if changed {
+		// The next look records the login once its list is saved, or tries again.
+		_, _ = s.revalidateModels(ctx, agentID, "")
+		return
+	}
+	s.observedClaudeLogin = observed
+}
+
+// currentClaudeLogin reads the stored Claude login without running the CLI.
+// avoidCLI reports that timed work must not run it either: the CLI could renew
+// a token about to expire and race a session for the single-use refresh token.
+func (s *Service) currentClaudeLogin(ctx context.Context, projectID string) (login string, avoidCLI bool) {
+	source, ok := s.discoverer.(interface {
+		CurrentClaudeLogin(context.Context, ports.AgentModelDiscoveryRequest) (string, bool)
+	})
+	if !ok {
+		return "", false
+	}
+	// Choosing another account could itself run the CLI on such a login.
+	if s.savedDefaultUnusable != nil && s.savedDefaultUnusable(ctx, domain.HarnessClaudeCode) {
+		return "", true
+	}
+	request, err := s.modelDiscoveryRequest(ctx, string(domain.HarnessClaudeCode), projectID, "")
+	if err != nil {
+		return "", true
+	}
+	return source.CurrentClaudeLogin(ctx, request)
 }
 
 // Models returns one normalized model catalog, stamped with when this user last
@@ -699,7 +764,11 @@ func (s *Service) checkCatalogInputsInBackground(agentID, projectID, fingerprint
 	s.inputCheckMu.Unlock()
 	go func() {
 		current := fingerprint
-		if s.ctx.Err() == nil && s.modelCatalogInputsChanged(s.ctx, agentID, projectID, fingerprint) {
+		changed := false
+		if s.ctx.Err() == nil {
+			changed, _ = s.modelCatalogInputsChanged(s.ctx, agentID, projectID, fingerprint)
+		}
+		if changed {
 			_, _ = s.revalidateModels(s.ctx, agentID, projectID)
 			if cached, ok, err := s.cachedCatalog(s.ctx, agentID, projectID); err == nil && ok {
 				current = cached.BinaryVersion
@@ -716,15 +785,15 @@ func (s *Service) revalidateChangedInputs(agentID, projectID, cachedFingerprint 
 	if s.ctx.Err() != nil {
 		return
 	}
-	if s.modelCatalogInputsChanged(s.ctx, agentID, projectID, cachedFingerprint) {
+	if changed, _ := s.modelCatalogInputsChanged(s.ctx, agentID, projectID, cachedFingerprint); changed {
 		_, _ = s.revalidateModels(s.ctx, agentID, projectID)
 	}
 }
 
-func (s *Service) modelCatalogInputsChanged(ctx context.Context, agentID, projectID, cachedFingerprint string) bool {
+func (s *Service) modelCatalogInputsChanged(ctx context.Context, agentID, projectID, cachedFingerprint string) (bool, error) {
 	item, ok := s.agent(agentID)
 	if !ok {
-		return false
+		return false, nil
 	}
 	var binary string
 	if resolver, ok := item.Agent.(ports.AgentBinaryResolver); ok {
@@ -733,15 +802,15 @@ func (s *Service) modelCatalogInputsChanged(ctx context.Context, agentID, projec
 		resolved, err := resolver.ResolveBinary(ctx)
 		lock.Unlock()
 		if err != nil {
-			return false
+			return false, err
 		}
 		binary = resolved
 	}
 	request, err := s.modelDiscoveryRequest(ctx, agentID, projectID, binary)
 	if err != nil {
-		return false
+		return false, err
 	}
-	return s.discoverer.CatalogFingerprint(ctx, request) != cachedFingerprint
+	return s.discoverer.CatalogFingerprint(ctx, request) != cachedFingerprint, nil
 }
 
 // credentialScopePrefix marks a model-catalog scope that is not a project but a
@@ -1639,6 +1708,12 @@ func (s *Service) saveFailedCatalog(ctx context.Context, previous decodedCatalog
 			record, ok, err := s.cache.GetAgentModelCatalog(s.ctx, catalog.AgentID, previous.ProjectID)
 			if err != nil || !ok || record.Generation != generation || record.RefreshState != "error" || !record.RetryAt.Equal(retryAt) {
 				return
+			}
+			// A renewed login is listed by the monitor; any other catalog by its next read.
+			if catalog.AgentID == string(domain.HarnessClaudeCode) {
+				if _, avoidCLI := s.currentClaudeLogin(s.ctx, previous.ProjectID); avoidCLI {
+					return
+				}
 			}
 			_, _ = s.revalidateModels(s.ctx, catalog.AgentID, previous.ProjectID)
 		})

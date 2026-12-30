@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +22,8 @@ import (
 
 // MaxNameLength bounds a folder name, in characters.
 const MaxNameLength = 80
+
+var folderIDPattern = regexp.MustCompile(`^fld_[0-9a-f]{12}$`)
 
 // Store persists folders and which sessions are in them.
 type Store interface {
@@ -63,12 +66,12 @@ func (s *Service) Create(ctx context.Context, projectID domain.ProjectID, name s
 	if err := requireSessionIDs(sessions); err != nil {
 		return domain.SessionFolder{}, false, err
 	}
-	raw := make([]byte, 6)
-	if _, err := rand.Read(raw); err != nil {
-		return domain.SessionFolder{}, false, errors.Errorf("make folder id: %w", err)
+	newID, err := newFolderID()
+	if err != nil {
+		return domain.SessionFolder{}, false, err
 	}
 	id, created, refused, err := s.store.CreateSessionFolder(ctx, domain.SessionFolder{
-		ID: "fld_" + hex.EncodeToString(raw), ProjectID: projectID, Name: name,
+		ID: newID, ProjectID: projectID, Name: name,
 		CreatedBy: author, CreatedAt: time.Now().UTC(), SessionIDs: sessions,
 	})
 	if err != nil {
@@ -79,6 +82,38 @@ func (s *Service) Create(ctx context.Context, projectID domain.ProjectID, name s
 	}
 	folder, err := s.get(ctx, projectID, id)
 	return folder, created, err
+}
+
+// Placement is the folder a new worker session is filed in as it is created: the project's folder with the id or
+// name ref, or a new folder named ref, which the store makes with the session.
+func (s *Service) Placement(ctx context.Context, projectID domain.ProjectID, ref string) (domain.SessionFolder, error) {
+	author, err := s.authorize(ctx, projectID)
+	if err != nil {
+		return domain.SessionFolder{}, err
+	}
+	folders, err := s.store.ListSessionFolders(ctx, projectID)
+	if err != nil {
+		return domain.SessionFolder{}, err
+	}
+	ref = strings.Join(strings.Fields(ref), " ")
+	if i := slices.IndexFunc(folders, func(f domain.SessionFolder) bool { return f.ID == ref }); i >= 0 {
+		return folders[i], nil
+	}
+	if i := slices.IndexFunc(folders, func(f domain.SessionFolder) bool { return strings.EqualFold(f.Name, ref) }); i >= 0 {
+		return folders[i], nil
+	}
+	if folderIDPattern.MatchString(ref) {
+		return domain.SessionFolder{}, notFound(ref)
+	}
+	name, err := cleanName(ref)
+	if err != nil {
+		return domain.SessionFolder{}, err
+	}
+	id, err := newFolderID()
+	if err != nil {
+		return domain.SessionFolder{}, err
+	}
+	return domain.SessionFolder{ID: id, ProjectID: projectID, Name: name, CreatedBy: author, CreatedAt: time.Now().UTC()}, nil
 }
 
 // Rename changes a folder's name.
@@ -181,6 +216,14 @@ func (s *Service) get(ctx context.Context, projectID domain.ProjectID, id string
 		return domain.SessionFolder{}, notFound(id)
 	}
 	return folders[i], nil
+}
+
+func newFolderID() (string, error) {
+	raw := make([]byte, 6)
+	if _, err := rand.Read(raw); err != nil {
+		return "", errors.Errorf("make folder id: %w", err)
+	}
+	return "fld_" + hex.EncodeToString(raw), nil
 }
 
 func cleanName(name string) (string, error) {

@@ -59,6 +59,7 @@ type Manager struct {
 	hidden    func(context.Context, domain.SessionID) bool
 	// orchestrator is set after the manager already receives intents.
 	orchestrator atomic.Pointer[OrchestratorWaiting]
+	questionHeld atomic.Pointer[func(context.Context, domain.SessionID) bool]
 }
 
 // Deps configures a Manager.
@@ -97,12 +98,17 @@ func New(d Deps) *Manager {
 // already covers. It must not block. Set it before the first Notify.
 func (m *Manager) OnRepeatedQuestion(hear func(domain.NotificationRecord)) { m.onRepeat = hear }
 
-// OrchestratorWaiting says how a V2 orchestrator's needs-input notification reads: its name and the question source asks.
+// OrchestratorWaiting says how the needs-input notification of a V2 orchestrator, or of its worker, reads: its name and the question source asks.
 // muted keeps it out of the app and the phone; ok is false for any other session.
 type OrchestratorWaiting func(ctx context.Context, id, source domain.SessionID) (name, question string, muted, ok bool)
 
 // SetOrchestratorWaiting sets what reads a V2 orchestrator's needs-input notifications.
 func (m *Manager) SetOrchestratorWaiting(read OrchestratorWaiting) { m.orchestrator.Store(&read) }
+
+// SetQuestionHeld sets what reports a session whose question its orchestrator still has, so the user is not notified yet.
+func (m *Manager) SetQuestionHeld(held func(context.Context, domain.SessionID) bool) {
+	m.questionHeld.Store(&held)
+}
 
 // Notify stores one notification intent and publishes it after persistence.
 // Duplicate unread rows are treated as a clean no-op.
@@ -117,6 +123,9 @@ func (m *Manager) NotifyRecord(ctx context.Context, intent Intent) (domain.Notif
 		return domain.NotificationRecord{}, false, errors.New("notify: store is required")
 	}
 	if intent.SessionID != "" && m.hidden != nil && m.hidden(ctx, intent.SessionID) {
+		return domain.NotificationRecord{}, false, nil
+	}
+	if held := m.questionHeld.Load(); held != nil && intent.Type == domain.NotificationNeedsInput && (*held)(ctx, intent.SessionID) {
 		return domain.NotificationRecord{}, false, nil
 	}
 	if intent.CreatedAt.IsZero() {

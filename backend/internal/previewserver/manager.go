@@ -25,7 +25,6 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/agentlaunch"
-	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/box"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
@@ -235,8 +234,8 @@ func (m *Manager) Start(
 		}
 	}()
 
-	if box.Root(workspacePath) != "" {
-		return stoppedStatus(sessionID), Error{Code: "PREVIEW_WALLED", Message: ports.ErrWalledUnsupported.Error()}
+	if ports.InRemovedCloudSandbox(workspacePath) {
+		return stoppedStatus(sessionID), Error{Code: "CLOUD_SANDBOX_REMOVED", Message: ports.ErrCloudSandboxRemoved.Error()}
 	}
 	cfg, err := loadConfiguration(workspacePath, configurationName)
 	if err != nil {

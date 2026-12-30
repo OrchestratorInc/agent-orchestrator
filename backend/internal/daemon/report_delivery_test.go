@@ -118,14 +118,15 @@ func TestReportSemanticDeliveryUsesAcceptedTUIBoundary(t *testing.T) {
 	}
 }
 
-func TestReportSemanticDeliveryMarksAComposerDraftAsBusy(t *testing.T) {
-	// The coordinator backs off a busy orchestrator instead of retrying it ahead
-	// of every other project, so the draft refusal must reach it as busy.
-	sessions := &reportDeliverySession{sendErr: fmt.Errorf("send ao-1: %w", sessionmanager.ErrComposerBusy)}
+func TestReportSemanticDeliveryDefersWhileTerminalNeedsUser(t *testing.T) {
+	sessions := &reportDeliverySession{}
 	delivery := reportSemanticDelivery{sessions: sessions}
-	_, err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123")
-	if !errors.Is(err, reportsvc.ErrOrchestratorBusy) || !errors.Is(err, sessionmanager.ErrComposerBusy) {
-		t.Fatalf("Submit error = %v, want ErrOrchestratorBusy wrapping ErrComposerBusy", err)
+	for _, refusal := range []error{sessionmanager.ErrComposerBusy, sessionmanager.ErrAwaitingDecision} {
+		sessions.sendErr = fmt.Errorf("send ao-1: %w", refusal)
+		_, err := delivery.Submit(t.Context(), "ao-1", "report context", "report-batch:abc123")
+		if !errors.Is(err, reportsvc.ErrOrchestratorBusy) || !errors.Is(err, refusal) {
+			t.Fatalf("Submit error = %v, want ErrOrchestratorBusy wrapping %v", err, refusal)
+		}
 	}
 
 	sessions.sendErr = sessionmanager.ErrTerminated

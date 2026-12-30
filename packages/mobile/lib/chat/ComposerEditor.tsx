@@ -370,7 +370,7 @@ export function ComposerEditor({
 						onContentSizeChange={(event) => { scroll.current.content = event.nativeEvent.contentSize.height; showEdges(); }}
 						onLayout={(event) => { scroll.current.view = event.nativeEvent.layout.height; showEdges(); }}
 						placeholder={placeholder}
-						placeholderTextColor={t.textFaint}
+						placeholderTextColor={t.textTertiary}
 						maxFontSizeMultiplier={COMPOSER_FONT_SCALE_CAP}
 						{...textSelectionColors(t)}
 						style={styles.input}

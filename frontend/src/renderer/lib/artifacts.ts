@@ -7,6 +7,7 @@ import {
 	type WorkspaceSession,
 } from "../types/workspace";
 import { deliverableArtifacts, type ArtifactBundle } from "../../../../packages/shared/artifacts/deliverables";
+export { artifactTitle } from "../../../../packages/shared/artifacts/artifact-names";
 import type { KeptArtifactSet } from "../hooks/useKeptArtifacts";
 import type { TFunction } from "i18next";
 import type { CloudShareAccess, HostShareLink } from "../../shared/cloud-share";
@@ -17,12 +18,17 @@ import { isSvgPath } from "./image-files";
 import { sessionUiKey } from "./hosts";
 import { isArchivedSession } from "./standalone-archive";
 
+/** The largest artifact read as text, so also the largest one that can be edited. */
+export const MAX_ARTIFACT_TEXT_BYTES = 256 * 1024;
+/** The largest page whose text can be edited in place. */
+export const MAX_ARTIFACT_SOURCE_BYTES = 8 * 1024 * 1024;
+
 /** One artifact file in the Artifacts list, with the session that wrote it. */
 export type ArtifactRow = {
 	/** The artifact's identity, kept when its file is renamed. */
 	id?: string;
 	path: string;
-	/** Paths the file had before it was renamed, newest first, from its session's artifact list. */
+	/** Paths the file had before it was renamed, latest last, from its session's artifact list. */
 	previousPaths?: readonly string[];
 	name: string;
 	kind: ArtifactKind;
@@ -152,15 +158,75 @@ export function artifactChangeError(error: unknown, viewOnly: string): unknown {
 }
 
 /**
- * An artifact's identity across hosts, for pins, selection and list keys. A
- * remote host's session ID can equal one on this computer, so its key names
- * the host too; this computer's keep their earlier form, so saved pins still
- * match.
+ * An artifact's place across hosts, for selection and list keys. A remote
+ * host's session ID can equal one on this computer, so its key names the host
+ * too. What is saved about an artifact uses savedArtifactKey.
  */
 export function artifactKey(artifact: Pick<ArtifactRow, "sessionId" | "path"> & { hostId?: string }): string {
 	return artifact.hostId
 		? JSON.stringify([artifact.sessionId, artifact.path, artifact.hostId])
 		: JSON.stringify([artifact.sessionId, artifact.path]);
+}
+
+/**
+ * The key pins and opens are saved under: the artifact's ID, which a rename
+ * keeps, else its path (artifactKey), as everything was saved before. The two
+ * never match each other: a path key has no empty part.
+ */
+export function savedArtifactKey(artifact: Pick<ArtifactRow, "id" | "sessionId" | "path"> & { hostId?: string }): string {
+	return artifact.id ? JSON.stringify([artifact.sessionId, "", artifact.hostId ?? "", artifact.id]) : artifactKey(artifact);
+}
+
+/** When an artifact was last opened, from what is saved under its ID and, from before, its path. */
+export function artifactOpenedAt(artifact: Parameters<typeof savedArtifactKey>[0], opened: ReadonlyMap<string, number>): number | undefined {
+	return opened.get(savedArtifactKey(artifact)) ?? opened.get(artifactKey(artifact));
+}
+
+/** Whether a saved key names an artifact by its path; quotes inside a path are escaped, so it cannot look like an ID's. */
+export function isPathKey(key: string): boolean {
+	return !key.includes(',"",');
+}
+
+/** What moving pins and opens to artifact IDs reads of a file. */
+export type SavedArtifactFile = Pick<ArtifactRow, "id" | "sessionId" | "path" | "previousPaths" | "hostId">;
+
+/**
+ * The ID key for each path key: the artifact's now at that path, or else the
+ * one renamed away from it the fewest renames ago (as artifactAtPath). Two
+ * renamed equally long ago cannot be told apart, so the path is left out.
+ * Takes every file, not only the listed ones: a file the lists hide still
+ * holds its path.
+ */
+export function savedKeysByPath(files: readonly SavedArtifactFile[]): ReadonlyMap<string, string> {
+	const byPath = new Map(files.map((file) => [artifactKey(file), savedArtifactKey(file)]));
+	const renamed = new Map<string, { key: string | undefined; renames: number }>();
+	for (const file of files) {
+		const previous = file.id ? file.previousPaths ?? [] : [];
+		for (const path of new Set(previous)) {
+			const from = artifactKey({ ...file, path });
+			if (byPath.has(from)) continue;
+			const renames = previous.length - 1 - previous.lastIndexOf(path);
+			const best = renamed.get(from);
+			if (!best || renames < best.renames) renamed.set(from, { key: savedArtifactKey(file), renames });
+			else if (renames === best.renames && best.key !== savedArtifactKey(file)) best.key = undefined;
+		}
+	}
+	for (const [from, { key }] of renamed) {
+		if (key) byPath.set(from, key);
+	}
+	return byPath;
+}
+
+/**
+ * Pins saved by path, moved to their artifact's ID (savedKeysByPath). A pin
+ * with no such artifact stays as saved. Returns `pins` itself when
+ * nothing moved.
+ */
+export function pinsByArtifactId(pins: readonly string[], files: readonly SavedArtifactFile[]): readonly string[] {
+	if (!pins.some(isPathKey)) return pins;
+	const byPath = savedKeysByPath(files);
+	const moved = [...new Set(pins.map((pin) => byPath.get(pin) ?? pin))];
+	return moved.length === pins.length && moved.every((pin, index) => pin === pins[index]) ? pins : moved;
 }
 
 /** One project's artifacts, newest first. */
@@ -268,6 +334,7 @@ function keptArtifactRows(set: KeptArtifactSet, projectId: string | undefined): 
 	return deliverableArtifacts(files).map((artifact): ArtifactRow => ({
 		...(artifact.id ? { id: artifact.id } : {}),
 		path: artifact.path,
+		...(artifact.previousPaths?.length ? { previousPaths: artifact.previousPaths } : {}),
 		name: artifact.name,
 		kind: artifact.kind,
 		previewUrl: artifact.previewUrl,
@@ -345,7 +412,7 @@ export type ArtifactFilters = {
 	owner?: ArtifactOwner;
 	/** The control-plane user ID that owner compares a cloud session's creator with. */
 	cloudUserId?: string;
-	/** Keys (artifactKey) of the only rows to keep, for the Pinned filter; undefined keeps every row. */
+	/** Keys (savedArtifactKey) of the only rows to keep, for the Pinned filter; undefined keeps every row. */
 	onlyKeys?: ReadonlySet<string>;
 };
 
@@ -457,7 +524,7 @@ export function filterArtifactGroups(groups: readonly ArtifactGroup[], filters: 
 				rows: group.rows.filter((row) =>
 					(!location || artifactLocation(row, group) === location)
 					&& (!filters.owner || artifactOwner(row, filters.cloudUserId) === filters.owner)
-					&& (!filters.onlyKeys || filters.onlyKeys.has(artifactKey(row)))
+					&& (!filters.onlyKeys || filters.onlyKeys.has(savedArtifactKey(row)))
 					&& (types.length === 0 || types.includes(artifactType(row)))
 					&& (sharings.length === 0 || matchesSharing(sharings, artifactSharing(row)))
 					&& (groupMatches

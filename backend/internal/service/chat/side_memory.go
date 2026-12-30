@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -739,6 +740,29 @@ func (m *memorySideStore) SettleSideTurn(_ context.Context, sideID, turnID, gene
 	}
 	return ErrSideClosed
 }
+func (m *memorySideStore) SetSideTurnArtifacts(_ context.Context, sideID, turnID, generation string, files []domain.ConversationTurnArtifact) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if side, ok := m.sides[sideID]; !ok || side.Generation != generation {
+		return ErrSideClosed
+	}
+	for i := range m.turns[sideID] {
+		turn := &m.turns[sideID][i]
+		if turn.ID != turnID {
+			continue
+		}
+		// A retry reuses the turn, so files from its earlier attempt stay on it.
+		merged := slices.Clone(turn.Artifacts)
+		for _, file := range files {
+			if !slices.ContainsFunc(merged, func(kept domain.ConversationTurnArtifact) bool { return kept.Path == file.Path }) {
+				merged = append(merged, file)
+			}
+		}
+		turn.Artifacts = merged
+		return nil
+	}
+	return ErrSideClosed
+}
 func (m *memorySideStore) RequeueSideTurn(_ context.Context, sideID, turnID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -925,7 +949,7 @@ func (m *memorySideStore) SideApproval(sideID, requestID string) (domain.SideAct
 			return item, nil
 		}
 	}
-	return domain.SideActivity{}, ErrSideClosed
+	return domain.SideActivity{}, ports.ErrChatRequestNotPending
 }
 func (m *memorySideStore) SideInput(sideID, requestID string) (domain.SideActivity, error) {
 	m.mu.Lock()
@@ -935,7 +959,7 @@ func (m *memorySideStore) SideInput(sideID, requestID string) (domain.SideActivi
 			return item, nil
 		}
 	}
-	return domain.SideActivity{}, ErrSideClosed
+	return domain.SideActivity{}, ports.ErrChatRequestNotPending
 }
 func (m *memorySideStore) SetSideDraft(_ context.Context, sideID, runID, content string, _ time.Time) error {
 	m.mu.Lock()

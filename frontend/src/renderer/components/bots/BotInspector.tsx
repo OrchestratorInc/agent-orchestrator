@@ -1,14 +1,18 @@
-import { type ComponentProps, type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, type CSSProperties, type ReactNode, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
+import { agentAccountProviderFor } from "../../hooks/useAgentAccounts";
 import { useBrowserView } from "../../hooks/useBrowserView";
+import { CLOUD_ACCOUNT_SWITCH_HARNESSES } from "../../hooks/useCloudAgentAccounts";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useHostConnection } from "../../hooks/useHostConnection";
+import type { NeedsYouItem } from "../../hooks/useNeedsYou";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { sessionPreviewUnavailable } from "../../lib/artifact-preview";
 import { nextArtifactRequestKey } from "../../lib/artifact-requests";
 import { LOCAL_HOST, sessionUiKey } from "../../lib/hosts";
 import { scrollParent } from "../../lib/scroll-parent";
+import { requestSessionSearchReveal } from "../../lib/session-search-reveal";
 import { type SideChatTabs, useSideChatsAvailable, useSideChatTab } from "../../lib/side-chats";
 import { inspectorIsOpen, isBrowserInspectorView, type InspectorView, useUiStore } from "../../stores/ui-store";
 import { sessionDeliverables, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
@@ -24,16 +28,18 @@ import {
 	SessionQuickDetailsPanel,
 	SessionQuickDetailsTrigger,
 } from "../SessionQuickDetails";
-import type { SubagentEntry } from "../chat/subagent-team";
+import { isUnfinished, type SubagentEntry } from "../chat/subagent-team";
 import { SessionTabChat } from "../SessionTabChat";
 import { BotMascot } from "./BotMascot";
 import { BOT_PANEL_FOLLOW_UPS_ID, BotPanel } from "./BotPanel";
 import { type BotView, useBotOps } from "./bot-ops";
 import { sessionNavigateTarget } from "../../lib/navigate-to-session";
+import { SessionLinkFallbackContext } from "../../lib/use-session-link-navigation";
 import { opensInPanel, sessionTabView, type SessionOpenOptions } from "../../lib/session-panel";
 
 const NO_SESSIONS: WorkspaceSession[] = [];
 const NO_SUBAGENTS: SubagentEntry[] = [];
+const NO_NEEDS: NeedsYouItem[] = [];
 
 /**
  * A bot's page uses the inspector on the bot's home session
@@ -51,7 +57,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	hostId?: string;
 	panelOpen: boolean;
 	onPanelOpenChange: (open: boolean) => void;
-	/** The setup questions are open: no panel toggle and no overview card. */
+	/** The setup questions are open or the bot is starting: no overview card. */
 	setupActive: boolean;
 	settledClosed: boolean;
 	splitRef: RefObject<HTMLDivElement | null>;
@@ -67,6 +73,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	const botSessions = useBotOps().sessions.data ?? NO_SESSIONS;
 	const prSessions = useBotOps().prSessions ?? botSessions;
 	const routines = useBotOps().routines;
+	const needsYou = useBotOps().needsYou ?? NO_NEEDS;
 	const botRoutines = routines?.data;
 	const navigate = useNavigate();
 	// A worker opens on the host the orchestrator runs on, not on this machine.
@@ -134,16 +141,22 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	// A session with a chat opens beside the bot's own; a terminal needs its page.
 	const panelSessions = useMemo(() => botSessions.filter(opensInPanel), [botSessions]);
 	const queryClient = useQueryClient();
+	const fallback = useContext(SessionLinkFallbackContext);
 	const openSessionInPanel = useCallback((sessionId: string) => {
 		const otherChat = !hostId && sessionId !== home?.id && (queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey) ?? [])
 			.some((workspace) => workspace.sessions.some((session) => session.id === sessionId && opensInPanel(session)));
 		if (!otherChat && !panelSessions.some((session) => session.id === sessionId)) return false;
 		openView(sessionTabView(sessionId));
+		fallback?.cancel();
 		return true;
-	}, [home?.id, hostId, openView, panelSessions, queryClient]);
+	}, [fallback, home?.id, hostId, openView, panelSessions, queryClient]);
 	const openSession = useCallback((sessionId: string, options?: SessionOpenOptions) => {
 		if (options?.mainView || !openSessionInPanel(sessionId)) openSessionPage(sessionId);
 	}, [openSessionInPanel, openSessionPage]);
+	const openNeedsYou = useCallback((item: NeedsYouItem, options?: SessionOpenOptions) => {
+		if (item.activityId) requestSessionSearchReveal(sessionUiKey(item.sessionId, sessionHost), { messageId: item.activityId, text: "", docked: true });
+		openSession(item.sessionId, options);
+	}, [openSession, sessionHost]);
 	const sessionTabs = useMemo(() => ({
 		sessions: panelSessions,
 		pending: sessionsPending,
@@ -190,7 +203,9 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	}, [openFullscreenArtifact, openView, uiKey]);
 
 	// A card with only the bot's name says nothing: it shows once there is something to list.
-	const cardHasRows = botSessions.length > 0 || Boolean(subagents?.length) || Boolean(botRoutines?.length)
+	const accountRow = Boolean(home && !home.isTerminated
+		&& (home.cloud ? CLOUD_ACCOUNT_SWITCH_HARNESSES.includes(home.provider) : agentAccountProviderFor(home.provider)));
+	const cardHasRows = needsYou.length > 0 || Boolean(subagents?.some(isUnfinished)) || Boolean(botRoutines?.length) || accountRow
 		|| Boolean(home && (sessionDeliverables(home).length > 0 || home.artifactFiles?.length));
 	const quickDetailsWanted = enabled && quickDetailsOpen && !setupActive && cardHasRows;
 	const quickDetailsShown = quickDetailsWanted && !panelOpen;
@@ -243,9 +258,9 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 					onOpenInspectorView={openView}
 					orchestrator
 					session={home}
-					botSessions={botSessions}
+					needsYou={needsYou}
 					botRoutines={botRoutines}
-					onOpenSession={openSession}
+					onOpenNeedsYou={openNeedsYou}
 					botSubagents={subagents}
 					onOpenSubagent={openSubagent}
 					subagentsAvailable={false}

@@ -129,6 +129,30 @@ func (s *Store) FileSessions(ctx context.Context, projectID domain.ProjectID, fo
 	return found, refused, err
 }
 
+// fileNewSession files a session in the caller's transaction. A folder the project no longer has under its id is
+// found or made by its name.
+func fileNewSession(ctx context.Context, q *gen.Queries, id domain.SessionID, folder domain.SessionFolder) error {
+	project := folderProject(folder.ProjectID)
+	found, err := q.IsSessionFolderInProject(ctx, gen.IsSessionFolderInProjectParams{ID: folder.ID, ProjectID: project})
+	if err != nil {
+		return err
+	}
+	if !found {
+		if _, err := q.InsertSessionFolder(ctx, gen.InsertSessionFolderParams{
+			ID: folder.ID, ProjectID: project, Name: folder.Name, CreatedBy: string(folder.CreatedBy), CreatedAt: folder.CreatedAt,
+		}); err != nil {
+			return err
+		}
+		if folder.ID, err = q.GetSessionFolderIDByName(ctx, gen.GetSessionFolderIDByNameParams{ProjectID: project, Name: folder.Name}); err != nil {
+			return err
+		}
+	}
+	if _, err := fileSessions(ctx, q, folder.ProjectID, folder.ID, []domain.SessionID{id}); err != nil {
+		return errors.Errorf("file %s in folder %q: %w", id, folder.Name, err)
+	}
+	return nil
+}
+
 var errSessionNotFiled = errors.New("session cannot be filed")
 
 // fileSessions returns errSessionNotFiled with the first session the project does not list, so the caller's

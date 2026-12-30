@@ -38,6 +38,7 @@ type FilterStore interface {
 	RecentDeliveredReport(ctx context.Context, id domain.SessionID, state domain.ReportState, since time.Time) (domain.ReportRecord, bool, error)
 	HoldRepeatReport(ctx context.Context, report domain.ReportRecord, repeats int64, replaced []string, reason string, availableAt, at time.Time) (bool, error)
 	ListReportsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReportRecord, error)
+	ChatWork(ctx context.Context, id domain.SessionID) (domain.ChatWork, error)
 }
 
 // StuckCooldown is how long a worker's further stuck reports ride along after one reached the orchestrator.
@@ -278,7 +279,7 @@ func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) err
 	now := f.now().UTC()
 	routineResult := false
 	if self.TargetSessionID == "" {
-		if saved, err := f.saveUserStarted(ctx, self, earlier, now); err != nil || saved {
+		if saved, err := f.saveUsersOwn(ctx, self, earlier, now); err != nil || saved {
 			return err
 		}
 		config, err := f.projectConfig(ctx, self.ProjectID)
@@ -326,18 +327,28 @@ func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) err
 	return nil
 }
 
-// saveUserStarted lets a report of a worker the user started themselves ride along on the
-// orchestrator's next turn without waking it, unless a follow-up waits for it.
-func (f *Filter) saveUserStarted(ctx context.Context, self domain.ReportRecord, earlier []domain.ReportRecord, now time.Time) (bool, error) {
+// saveUsersOwn lets a report of a worker the user started themselves, or a blocked one about what they asked a worker, ride
+// along on the orchestrator's next turn without waking it, unless a follow-up waits for it.
+func (f *Filter) saveUsersOwn(ctx context.Context, self domain.ReportRecord, earlier []domain.ReportRecord, now time.Time) (bool, error) {
 	session, ok, err := f.store.GetSession(ctx, self.SessionID)
-	if err != nil || !ok || !session.StartedByUser {
+	if err != nil || !ok {
 		return false, err
+	}
+	reason := domain.ReportReasonUserStarted
+	if !session.StartedByUser {
+		if self.State != domain.ReportBlocked || !asksInChat(session) {
+			return false, nil
+		}
+		if work, err := f.store.ChatWork(ctx, session.ID); err != nil || work.ForOrchestrator(self.CreatedAt) {
+			return false, err
+		}
+		reason = domain.ReportReasonUserAsked
 	}
 	if awaited, err := f.matchesWatch(ctx, self); err != nil || awaited {
 		return false, err
 	}
 	// Never due on its own: only a turn that happens anyway (a wake or the user's message) takes it along.
-	if _, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterRideAlong, domain.ReportReasonUserStarted, domain.ReportHeldUntil); err != nil {
+	if _, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterRideAlong, reason, domain.ReportHeldUntil); err != nil {
 		return false, err
 	}
 	return true, f.retireSuperseded(ctx, self, earlier, now)
@@ -528,6 +539,9 @@ func (f *Filter) applyDefault(ctx context.Context, self domain.ReportRecord, ear
 		at, err := f.gatherFrom(ctx, self.ProjectID, self.CreatedAt)
 		if err != nil {
 			return err
+		}
+		if isQuestionReport(self.ID) {
+			at = self.CreatedAt
 		}
 		_, err = f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, domain.ReportReasonGather, at)
 		return err

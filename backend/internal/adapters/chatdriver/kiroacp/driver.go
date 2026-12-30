@@ -12,10 +12,10 @@ import (
 	"log/slog"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/kiro"
-	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
-	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
+	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/acp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/nativeacp"
 )
 
 // New launches `kiro-cli acp --agent ao` from the exact binary resolved by the

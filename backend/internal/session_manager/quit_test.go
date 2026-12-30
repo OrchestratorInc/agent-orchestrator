@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -102,5 +103,45 @@ func TestStopAgentsForQuitPreservesUpdatedAt(t *testing.T) {
 				t.Fatalf("%s: signal = %+v, want ActivityExited with PreserveUpdatedAt", tc.rec.ID, got)
 			}
 		})
+	}
+}
+
+func TestStopOrchestratorsForQuitSkipsWorkers(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+	st.sessions["mer-worker"] = domain.SessionRecord{
+		ID: "mer-worker", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+		Activity: domain.Activity{State: domain.ActivityActive},
+		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-worker", Branch: "ao/mer-worker"},
+	}
+	st.sessions["mer-orch"] = domain.SessionRecord{
+		ID: "mer-orch", ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+		Activity: domain.Activity{State: domain.ActivityActive},
+		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-orch", Branch: "ao/mer-orch"},
+	}
+	chat := &recordingLauncher{}
+	manager := New(Deps{
+		Runtime: &fakeRuntime{}, Agents: fakeAgents{}, Workspace: &fakeWorkspace{}, Store: st,
+		Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, Chat: chat,
+		DataDir:  t.TempDir(),
+		LookPath: func(string) (string, error) { return "/bin/true", nil },
+	})
+	if err := manager.StopOrchestratorsForQuit(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if st.sessions["mer-worker"].Activity.State != domain.ActivityActive {
+		t.Fatalf("worker state = %q, want active", st.sessions["mer-worker"].Activity.State)
+	}
+	if st.sessions["mer-orch"].Activity.State != domain.ActivityExited {
+		t.Fatalf("orchestrator state = %q, want exited", st.sessions["mer-orch"].Activity.State)
+	}
+	if _, err := os.Stat(manager.startAfterRestartPath("mer-orch")); err != nil {
+		t.Fatalf("expected orchestrator start-after-restart marker: %v", err)
+	}
+	if _, err := os.Stat(manager.resumeAfterQuitPath("mer-orch")); err != nil {
+		t.Fatalf("expected active orchestrator resume-after-quit marker: %v", err)
+	}
+	if _, err := os.Stat(manager.resumeAfterQuitPath("mer-worker")); !os.IsNotExist(err) {
+		t.Fatalf("worker should not be marked resume-after-quit, err = %v", err)
 	}
 }

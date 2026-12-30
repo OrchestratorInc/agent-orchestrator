@@ -13,12 +13,12 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/kimi"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/omp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/opencode"
-	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/claudeacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/kimiacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/ompacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/claudeacp"
 )
 
 // Opt-in account-backed verification, like TestLiveOpenCodeACP. CI sends no

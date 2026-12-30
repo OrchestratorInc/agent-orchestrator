@@ -23,7 +23,7 @@ func (f *flow) userWorker() domain.SessionID {
 // wantContextOnly checks news reads before the user's-tasks lead and context after it.
 func wantContextOnly(t *testing.T, msg string, news, context []string) {
 	t.Helper()
-	lead := strings.Index(msg, "Context only: tasks the user started themselves.")
+	lead := strings.Index(msg, "Context only: tasks the user started themselves or asked a worker for directly.")
 	if lead < 0 {
 		t.Fatalf("message lacks the context-only lead:\n%s", msg)
 	}

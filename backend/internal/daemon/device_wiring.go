@@ -68,7 +68,7 @@ func newDeviceService(dataDir string, sessions deviceSessions, projects devicePr
 // deviceWorkspaces lists every session's worktree for the storage sweep,
 // archived sessions included: their worktrees can outlive them. A session is
 // last touched at its last event (agent activity, a PR, CI or review change),
-// and busy while its agent works.
+// and busy while its agent works, which a chat with an open question may be.
 func deviceWorkspaces(sessions deviceSessions) devices.WorkspaceLister {
 	return func(ctx context.Context) ([]devices.WorkspaceInfo, error) {
 		list, err := sessions.List(ctx, sessionsvc.ListFilter{})
@@ -80,10 +80,12 @@ func deviceWorkspaces(sessions deviceSessions) devices.WorkspaceLister {
 			if sess.Metadata.WorkspacePath == "" {
 				continue
 			}
+			working := sess.Activity.State == domain.ActivityActive ||
+				(sess.Activity.State == domain.ActivityWaitingInput && sess.Mode == domain.SessionModeChat)
 			out = append(out, devices.WorkspaceInfo{
 				Path:       sess.Metadata.WorkspacePath,
 				LastActive: sess.LastEventAt(),
-				Busy:       !sess.IsTerminated && sess.Activity.State == domain.ActivityActive,
+				Busy:       !sess.IsTerminated && working,
 				Session:    sess.ID,
 				Title:      cmp.Or(sess.TerminalTitle, sess.DisplayName, string(sess.IssueID), string(sess.ID)),
 				Project:    string(sess.ProjectID),

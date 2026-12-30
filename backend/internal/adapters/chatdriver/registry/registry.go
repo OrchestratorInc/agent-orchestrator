@@ -54,15 +54,11 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/tau"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/unrealagent"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/vibe"
-	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/agyacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/auggieacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/bridgeacp"
-	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/claudeacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/clineacp"
-	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/commandcodeacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/copilotacp"
-	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/cursoracp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/deepseekharnessacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/devinacp"
 	dockeragentacp "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/dockeragentacp"
@@ -92,6 +88,10 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/vibeacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/agyacp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/claudeacp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/codexappserver"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/cursoracp"
 )
 
 // Registry maps a harness to its Chat driver.

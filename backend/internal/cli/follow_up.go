@@ -133,7 +133,10 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 			"  review_requested  the user's review is requested\n" +
 			"  new_commits       new commits were pushed\n" +
 			"  ci_finished       the checks of the latest commit finished\n" +
-			"  closed            it was merged or closed; this ends every other watch on it without a wake\n\n" + followUpRequesterHelp,
+			"  closed            it was merged or closed; this ends every other watch on it without a wake\n" +
+			"  needs_user        a person has to act: it is ready for review, ready to merge, or stuck\n" +
+			"Orchestrator already sets needs_user on each PR your workers are fixing. Your own watch on such a PR, for anything but\n" +
+			"closed, joins that one instead of adding another.\n\n" + followUpRequesterHelp,
 		Example: `  ao follow-up watch ao-12 --requested-by orchestrator --state done "Review the PR and merge if green"
   ao follow-up watch ao-12 --requested-by orchestrator --state checkpoint --timeout 3h "CI passes on your PR"
   ao follow-up watch --requested-by user --user --state user_returned "Give the user the release summary"
@@ -145,7 +148,7 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 			}
 			if pr := strings.TrimSpace(watchPR); pr != "" {
 				if !domain.ValidPRWatchEvent(domain.FollowUpEvent(watchState)) || watchUser || watchAbout != "" || watchTimeout != 0 {
-					return usageError{errors.New("usage: with --pr, only set --state to addressed, review_requested, new_commits, ci_finished or closed")}
+					return usageError{errors.New("usage: with --pr, only set --state to addressed, review_requested, new_commits, ci_finished, closed or needs_user")}
 				}
 				req := followUpAPIRequest{PR: pr, State: watchState, Instruction: strings.Join(args, " "), RequestedBy: watchRequestedBy}
 				return ctx.followUpCreate(cmd.Context(), cmd.OutOrStdout(), req, watchJSON)
@@ -175,7 +178,7 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 	}
 	watch.Flags().StringVar(&watchState, "state", "", "Report state to wait for: checkpoint, blocked, needs_input, stuck, done, silent (stopped mid-task without reporting) or any")
 	watch.Flags().BoolVar(&watchUser, "user", false, "Watch for the user instead of a worker; --state is then user_replied, question_answered or user_returned")
-	watch.Flags().StringVar(&watchPR, "pr", "", "Watch a GitHub pull request, as owner/repo#12 or its link; --state is then addressed, review_requested, new_commits, ci_finished or closed")
+	watch.Flags().StringVar(&watchPR, "pr", "", "Watch a GitHub pull request, as owner/repo#12 or its link; --state is then addressed, review_requested, new_commits, ci_finished, closed or needs_user")
 	watch.Flags().StringVar(&watchAbout, "about", "", "With --user: the notification, question or digest item this follows up on")
 	watch.Flags().DurationVar(&watchTimeout, "timeout", 0, "Wake anyway if the watch has not fired by then, such as 90m or 3h (default 2h for checkpoint and any)")
 	bindFollowUpRequester(watch, &watchRequestedBy)
@@ -231,7 +234,13 @@ func (c *commandContext) followUpCreate(ctx context.Context, out io.Writer, req 
 	if asJSON {
 		return writeJSON(out, res)
 	}
-	_, err = fmt.Fprintln(out, followUpLine(res))
+	if _, err = fmt.Fprintln(out, followUpLine(res)); err != nil {
+		return err
+	}
+	if req.PR != "" && res.Event != "" && res.Event != req.State {
+		_, err = fmt.Fprintf(out, "A worker is already on this PR and gets its CI failures, reviews and conflicts, so no %s watch was added. "+
+			"You are woken when the PR is ready for review, ready to merge, or stuck.\n", req.State)
+	}
 	return err
 }
 
@@ -294,7 +303,11 @@ func followUpText(f followUpAPIResponse) string {
 		return fmt.Sprintf("%s  %s  %s  %s", f.ID, f.Status, userFollowUpWhen(f), f.Instruction)
 	}
 	if f.TargetKind == string(domain.FollowUpTargetPR) {
-		line := fmt.Sprintf("%s  %s  when %s is %s  %s", f.ID, f.Status, f.RelatedRef, f.Event, f.Instruction)
+		when := "is " + f.Event
+		if f.Event == string(domain.PRWatchNeedsUser) {
+			when = "needs the user"
+		}
+		line := fmt.Sprintf("%s  %s  when %s %s  %s", f.ID, f.Status, f.RelatedRef, when, f.Instruction)
 		if f.Outcome != "" {
 			line += "  (" + f.Outcome + ")"
 		}

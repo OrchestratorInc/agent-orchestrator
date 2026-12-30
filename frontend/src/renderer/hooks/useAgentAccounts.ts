@@ -6,12 +6,13 @@ import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
 import type { HostId } from "../lib/hosts";
 import { agentAccountsQueryKeyFor, refreshAccountQueries, remoteHost } from "../lib/account-queries";
+import { cancelAccountLimitsRefresh, useAccountLimitsRefresh } from "./useAccountLimitsRefresh";
 import { agentReadinessQueryKeyForHost, cacheAgentReadiness, ensureAgentReadiness, type AgentReadiness, type AgentReadinessSnapshot } from "./useAgentReadinessQuery";
 
 export type AgentAccount = components["schemas"]["AgentAccountResponse"];
 export type AgentAccountProvider = AgentAccount["provider"];
 /** The providers AO can add and switch accounts for; a device-only provider only reports its own login. */
-export type ManagedAgentAccountProvider = Exclude<AgentAccountProvider, "opencode">;
+export type ManagedAgentAccountProvider = Exclude<AgentAccountProvider, "opencode" | "grok">;
 export type AgentAccountColor = NonNullable<AgentAccount["color"]>;
 /** How an account signs in: a method, its credential, and a new account's name. */
 export type AgentAccountLoginRequest = Omit<components["schemas"]["StartAgentAccountLoginRequest"], "provider">;
@@ -27,11 +28,11 @@ const sessionAccountsKey = (sessionId: string, hostId?: HostId) => [...sessionBi
 const client = (hostId?: HostId) => clientForSessionHost(remoteHost(hostId));
 
 /** The harness whose CLI each account provider signs in. */
-export const agentAccountProviderHarness = { claude: "claude-code", codex: "codex", agy: "agy", opencode: "opencode" } as const satisfies Record<AgentAccountProvider, string>;
+export const agentAccountProviderHarness = { claude: "claude-code", codex: "codex", agy: "agy", opencode: "opencode", grok: "grok" } as const satisfies Record<AgentAccountProvider, string>;
 
 /** The account a harness signs in with, or null when it has none or is device-only. */
 export function agentAccountProviderFor(harness: string | undefined): ManagedAgentAccountProvider | null {
-	return (Object.keys(agentAccountProviderHarness) as AgentAccountProvider[]).find((provider): provider is ManagedAgentAccountProvider => provider !== "opencode" && agentAccountProviderHarness[provider] === harness) ?? null;
+	return (Object.keys(agentAccountProviderHarness) as AgentAccountProvider[]).find((provider): provider is ManagedAgentAccountProvider => provider !== "opencode" && provider !== "grok" && agentAccountProviderHarness[provider] === harness) ?? null;
 }
 
 /** New sessions start on a saved account, so readiness is that account's
@@ -51,6 +52,7 @@ export async function fetchAgentAccounts(refresh = false, hostId?: HostId, cache
 
 export async function refreshAgentAccounts(queryClient: QueryClient, hostId?: HostId) {
 	const queryKey = agentAccountsQueryKeyFor(hostId);
+	cancelAccountLimitsRefresh(queryClient, queryKey);
 	await queryClient.cancelQueries({ queryKey, exact: true });
 	try {
 		return await queryClient.fetchQuery({
@@ -74,7 +76,7 @@ export function useAgentAccounts(enabled = true, hostId?: HostId) {
 	});
 }
 
-export const agentAccountProviderNames: Record<AgentAccountProvider, string> = { claude: "Claude Code", codex: "Codex", agy: "AGY", opencode: "OpenCode" };
+export const agentAccountProviderNames: Record<AgentAccountProvider, string> = { claude: "Claude Code", codex: "Codex", agy: "AGY", opencode: "OpenCode", grok: "Grok" };
 
 type AccountNameT = (key: "settings.agentAccounts.cliLoginOf" | "settings.agentAccounts.oauthToken" | "settings.agentAccounts.apiKeyDefaultName", options?: { provider: string }) => string;
 
@@ -161,6 +163,10 @@ export function describeAccountProblem(account: Pick<AgentAccount, "problem" | "
 		case "cli_missing": return { text: t("settings.agentAccounts.problem.cliMissing", { provider }), detail, actionable: true };
 		case "other_login": return { text: t("settings.agentAccounts.problem.otherLogin"), detail, actionable: true };
 		case "other_org": return { text: t("settings.agentAccounts.problem.otherOrg"), detail, actionable: true };
+		case "sign_in_expired": return { text: t("settings.agentAccounts.problem.signInExpired", { agent: provider }), detail, actionable: true };
+		case "no_access": return { text: t("settings.agentAccounts.problem.noAccess", { agent: provider }), detail, actionable: false };
+		case "cli_outdated": return { text: t("settings.agentAccounts.problem.cliOutdated", { agent: provider }), detail, actionable: true };
+		case "renewal_pending": return { text: t("settings.agentAccounts.problem.renewalPending", { agent: provider }), detail, actionable: false };
 		default: return { text: t("settings.agentAccounts.problem.unavailable"), detail, actionable: false };
 	}
 }
@@ -206,6 +212,11 @@ export function useAgentAccountActions(hostId?: HostId) {
 	const queryClient = useQueryClient();
 	const queryKey = agentAccountsQueryKeyFor(hostId);
 	const host = remoteHost(hostId);
+	const refresh = useAccountLimitsRefresh(queryKey, (signal) => fetchAgentAccounts(true, hostId, false, signal));
+	const reloadAccounts = () => {
+		cancelAccountLimitsRefresh(queryClient, queryKey);
+		return refreshAccountQueries(queryClient, { queryKey, exact: true });
+	};
 	const refreshLogin = async (provider?: AgentAccountProvider) => {
 		const filters = { queryKey: agentReadinessQueryKeyForHost(host), exact: true };
 		const readiness = queryClient.getQueryCache().find(filters);
@@ -232,6 +243,7 @@ export function useAgentAccountActions(hostId?: HostId) {
 	) => {
 		const before = queryClient.getQueryState<AgentAccount[]>(queryKey);
 		const { accounts } = unwrap(await change);
+		cancelAccountLimitsRefresh(queryClient, queryKey);
 		await queryClient.cancelQueries({ queryKey, exact: true });
 		const changed = queryClient.getQueryState(queryKey)?.dataUpdateCount !== before?.dataUpdateCount;
 		if (changed) {
@@ -242,25 +254,31 @@ export function useAgentAccountActions(hostId?: HostId) {
 		void refreshLogin(provider ?? accounts.find((item) => item.id === accountId)?.provider ?? before?.data?.find((item) => item.id === accountId)?.provider);
 	};
 	return {
-		refresh: () => refreshAgentAccounts(queryClient, hostId),
+		refresh,
 		/** Adds an account. With a method the CLI signs in in the background and
 		 * the app follows its authOperationId; without one it runs in a terminal. */
 		startLogin: async (provider: ManagedAgentAccountProvider, request: AgentAccountLoginRequest = {}) => {
 			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/login", { body: { provider, ...request } }));
-			if (result.account) void refreshLogin(result.provider);
+			if (result.account) {
+				cancelAccountLimitsRefresh(queryClient, queryKey);
+				void refreshLogin(result.provider);
+			}
 			return result;
 		},
 		/** Signs a saved account in again in its own folder; verify and cancel are the same as a new sign-in. */
 		signInAgain: async (accountId: string, request: Omit<AgentAccountLoginRequest, "name"> = {}) => {
 			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/{accountId}/login", { params: { path: { accountId } }, body: request }));
-			if (result.account) void refreshLogin(result.provider);
+			if (result.account) {
+				cancelAccountLimitsRefresh(queryClient, queryKey);
+				void refreshLogin(result.provider);
+			}
 			return result;
 		},
 		verifyLogin: async (operationId: string) => {
 			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/login/{operationId}/verify", { params: { path: { operationId } } }));
 			if (result.status === "complete") {
 				void refreshLogin(result.account?.provider);
-				await refreshAccountQueries(queryClient, { queryKey, exact: true });
+				await reloadAccounts();
 			}
 			return result;
 		},
@@ -274,7 +292,7 @@ export function useAgentAccountActions(hostId?: HostId) {
 		/** Renames an account and sets its color; an empty color takes the first one no other account of the provider uses. */
 		update: async (accountId: string, change: { name?: string; color?: AgentAccountColor | "" }) => {
 			const updated = unwrap(await client(hostId).PATCH("/api/v1/agents/accounts/{accountId}", { params: { path: { accountId } }, body: change }));
-			await queryClient.invalidateQueries({ queryKey: agentAccountsQueryKeyFor(hostId) });
+			await reloadAccounts();
 			return updated;
 		},
 		replaceApiKey: async (accountId: string, apiKey: string) =>
@@ -289,7 +307,7 @@ export function useAgentAccountActions(hostId?: HostId) {
 			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/{accountId}/reset-credit", {
 				params: { path: { accountId } }, body: { idempotencyKey: crypto.randomUUID() },
 			}));
-			await queryClient.invalidateQueries({ queryKey: agentAccountsQueryKeyFor(hostId) });
+			await reloadAccounts();
 			return result.outcome;
 		},
 		/** Starts the durable move; the shared interface-transition status shows its progress. */

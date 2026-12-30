@@ -26,9 +26,9 @@ import type { ConversationActivity, InputResponse } from "./types";
 type Resolve = (requestId: string, action: InputResponse["action"], content?: InputAnswers) => Promise<void>;
 
 /** The open question the conversation asks itself; every other request takes the message box's place. */
-export const OrchestratorQuestionContext = createContext<{ id: string; harness: string; superseded: boolean; onResolve: Resolve } | undefined>(undefined);
+export const OrchestratorQuestionContext = createContext<{ id: string; harness: string; onResolve: Resolve } | undefined>(undefined);
 
-export function OrchestratorQuestionCard({ activity, harness, superseded, onResolve }: { activity: ConversationActivity; harness: string; superseded: boolean; onResolve: Resolve }) {
+export function OrchestratorQuestionCard({ activity, harness, onResolve }: { activity: ConversationActivity; harness: string; onResolve: Resolve }) {
 	const styles = useThemedStyles(makeStyles);
 	const questions = useMemo(() => cardQuestions(activity, harness) ?? [], [activity, harness]);
 	const [saved] = useState(() => questionDraft(activity.id));
@@ -57,9 +57,6 @@ export function OrchestratorQuestionCard({ activity, harness, superseded, onReso
 		}
 	};
 	const problem = error ? <Text accessibilityRole="alert" maxFontSizeMultiplier={fontScaleCap.body} style={styles.error}>{error}</Text> : null;
-	if (superseded) {
-		return <AnsweredQuestions questions={questions} answers={answers} open action={<CardAction label="Skip" disabled={sending} sending={sending} onPress={() => void send("cancel")} />} problem={problem} />;
-	}
 
 	const show = (next: number, from: InputAnswers) => {
 		const other = questions[next]?.other;
@@ -100,7 +97,7 @@ export function OrchestratorQuestionCard({ activity, harness, superseded, onReso
 					{question.options.map((option) => (
 						<OptionRow key={option.value} label={option.label} detail={option.description} multi={question.multi} picked={picked(option.value)} disabled={sending} sending={sending && !question.multi && picked(option.value)} onPress={() => pick(option.value)} />
 					))}
-					{question.other ? <OtherAnswer key={question.name} text={written} maxLength={question.other.maxLength} disabled={sending} sending={sending && !question.multi && Boolean(written?.trim())} onChange={setWritten} onSend={sendWritten} /> : null}
+					{question.other ? <OtherAnswer key={question.name} label={question.other.label} text={written} maxLength={question.other.maxLength} disabled={sending} sending={sending && !question.multi && Boolean(written?.trim())} onChange={setWritten} onSend={sendWritten} /> : null}
 				</View>
 				{problem}
 				<CardFooter total={questions.length} at={step}>
@@ -136,15 +133,11 @@ export function OrchestratorQuestionRecord({ activity, harness }: { activity: Co
 	);
 }
 
-function AnsweredQuestions({ questions, answers, ending, open = false, action, problem }: {
+function AnsweredQuestions({ questions, answers, ending }: {
 	questions: CardQuestion[];
 	/** What was answered; absent when the request ended without an answer. */
 	answers?: InputAnswers;
 	ending?: string;
-	/** Not answered yet: with no pick its options are still listed, rather than "Skipped". */
-	open?: boolean;
-	action?: ReactNode;
-	problem?: ReactNode;
 }) {
 	const styles = useThemedStyles(makeStyles);
 	const [at, setAt] = useState(0);
@@ -152,7 +145,7 @@ function AnsweredQuestions({ questions, answers, ending, open = false, action, p
 	const question = shown[Math.min(at, shown.length - 1)];
 	if (!question) return null;
 	const { picked, written } = answersTo(question, answers);
-	const left = !open && !picked.length && !written.length ? (answers ? "Skipped" : ending) : undefined;
+	const left = !picked.length && !written.length ? (answers ? "Skipped" : ending) : undefined;
 	return (
 		<ReplyBubble fills widest={CARD_WIDTH}>
 			<View testID="orchestrator-question-answered" style={styles.card}>
@@ -163,14 +156,10 @@ function AnsweredQuestions({ questions, answers, ending, open = false, action, p
 						{written.map((text, index) => <OptionRow key={`written-${index}`} label={text} multi={question.multi} picked />)}
 					</View>
 				)}
-				{problem}
-				{action || shown.length > 1 ? (
+				{shown.length > 1 ? (
 					<CardFooter total={shown.length} at={at}>
-						{action}
-						{shown.length > 1 ? <>
-							<CardAction label="Back" disabled={at === 0} onPress={() => setAt(at - 1)} />
-							<CardAction label="Next" disabled={at >= shown.length - 1} onPress={() => setAt(at + 1)} />
-						</> : null}
+						<CardAction label="Back" disabled={at === 0} onPress={() => setAt(at - 1)} />
+						<CardAction label="Next" disabled={at >= shown.length - 1} onPress={() => setAt(at + 1)} />
 					</CardFooter>
 				) : null}
 			</View>
@@ -211,7 +200,7 @@ function OptionRow({ label, detail, multi, picked, disabled = false, sending = f
 }
 
 /** "Something else": a quiet row that turns into a field. */
-function OtherAnswer({ text, maxLength, disabled, sending, onChange, onSend }: { text?: string; maxLength?: number; disabled: boolean; sending: boolean; onChange(text: string | undefined): void; onSend(): void }) {
+function OtherAnswer({ label, text, maxLength, disabled, sending, onChange, onSend }: { label: string; text?: string; maxLength?: number; disabled: boolean; sending: boolean; onChange(text: string | undefined): void; onSend(): void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("button");
@@ -223,13 +212,13 @@ function OtherAnswer({ text, maxLength, disabled, sending, onChange, onSend }: {
 		return (
 			<Pressable
 				accessibilityRole="button"
-				accessibilityLabel="Something else"
+				accessibilityLabel={label}
 				disabled={disabled}
 				android_ripple={feedback.android_ripple}
 				onPress={() => { setTapped(true); onChange(""); }}
 				style={({ pressed }) => [styles.option, pressed && feedback.pressed, disabled && styles.dim]}
 			>
-				<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.label, styles.muted]}>Something else</Text>
+				<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.label, styles.muted]}>{label}</Text>
 			</Pressable>
 		);
 	}
@@ -238,14 +227,14 @@ function OtherAnswer({ text, maxLength, disabled, sending, onChange, onSend }: {
 		<View ref={field} collapsable={false} style={[styles.option, styles.field]}>
 			<TextInput
 				testID="orchestrator-question-other"
-				accessibilityLabel="Something else"
+				accessibilityLabel={label}
 				autoFocus={tapped}
 				editable={!disabled}
 				value={text}
 				onChangeText={onChange}
 				onFocus={reveal ? () => reveal(field.current) : undefined}
 				onBlur={() => { if (!text) onChange(undefined); }}
-				placeholder="Something else"
+				placeholder={label}
 				placeholderTextColor={t.textTertiary}
 				{...textSelectionColors(t)}
 				maxLength={maxLength}

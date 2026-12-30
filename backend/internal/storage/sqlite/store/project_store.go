@@ -770,36 +770,10 @@ func (s *Store) UnmarkProjectOrchestratorV2(ctx context.Context, id string) (boo
 }
 
 func (s *Store) setProjectOrchestratorV2Marked(ctx context.Context, id string, marked bool) (bool, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	var updated bool
-	err := s.inTx(ctx, "mark project orchestrator v2", func(q *gen.Queries) error {
-		row, err := q.GetProject(ctx, domain.ProjectID(id))
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		config, err := unmarshalProjectConfigStrict(row.Config)
-		if err != nil {
-			return errors.Errorf("%w: %v", domain.ErrProjectConfigUnreadable, err)
-		}
-		identity := domain.OrchestratorIdentity{}
-		if config.Identity != nil {
-			identity = *config.Identity
-		}
-		identity.V2Marked = marked
-		config.Identity = &identity
-		encoded, err := encodeConfigOver(row.Config, config)
-		if err != nil {
-			return err
-		}
-		rows, err := q.SetProjectConfig(ctx, gen.SetProjectConfigParams{Config: encoded, ID: domain.ProjectID(id)})
-		updated = rows > 0
-		return err
+	return s.updateProjectIdentity(ctx, id, "mark project orchestrator v2", func(config *domain.ProjectConfig) (bool, error) {
+		config.Identity.V2Marked = marked
+		return false, nil
 	})
-	return updated, err
 }
 
 // SetProjectOrchestratorAgent saves only a project's orchestrator agent,

@@ -30,7 +30,7 @@ type ClaudeSessionForker func(ctx context.Context, sourceID, sourceWorkspace str
 type ClaudeSessionCleaner func(ctx context.Context, sessionID, workspace string, env map[string]string) error
 
 // SetClaudeSessionForker wires the Claude session copy used by forks, and the
-// cleanup that removes it when the fork fails to start or is deleted.
+// cleanup that removes it when the fork fails to start.
 func (m *Manager) SetClaudeSessionForker(fork ClaudeSessionForker, cleanup ClaudeSessionCleaner) {
 	m.claudeSessionFork = fork
 	m.claudeSessionCleanup = cleanup

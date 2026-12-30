@@ -292,9 +292,11 @@ type SessionSearchParams struct {
 	ExactQuery string
 	// HighlightTerms are the tokens the result snippets mark.
 	HighlightTerms []SessionSearchHighlightTerm
-	ProjectID      string
-	Harness        string
-	Status         SessionSearchStatusFilter
+	// RankTerms are MatchQuery's terms. Without them it ranks as one term.
+	RankTerms []SessionSearchRankTerm
+	ProjectID string
+	Harness   string
+	Status    SessionSearchStatusFilter
 	// Path restricts to sessions that touched a path containing this text.
 	Path string
 	// ExcludeQuery is an FTS5 expression for terms a result must NOT contain.
@@ -329,19 +331,6 @@ const (
 	SessionSearchGroupMessage SessionSearchGroup = "message"
 )
 
-// SessionSearchTailWeight scores a grouped session as its best document plus
-// this fraction of its other matching documents. 0 would rank a session by its
-// single best match and 1 by the sum of all of them, which lets a long session
-// win on volume. A quarter helps a session whose evidence is spread over
-// several messages without letting length decide.
-const SessionSearchTailWeight = 0.25
-
-// SessionSearchTailDepth is how many of a session's other matches, best first,
-// its tail adds up. With every match counted, a session that relays other
-// sessions' messages, or a very long review, gathers hundreds of weak matches
-// on common words and outranks the session named exactly what was typed.
-const SessionSearchTailDepth = 5
-
 // SessionSearchKindWeights multiply bm25 by document kind: a field boost. A
 // kind is worth more or less evidence, but a strong match in a weaker kind can
 // still beat a weak match in a stronger one, which a hard order by kind cannot
@@ -373,6 +362,9 @@ type SessionSearchHit struct {
 	// them into ranges so no markup from the index reaches the renderer.
 	Snippet   string
 	CreatedAt time.Time
+	// LastUsedAt is when a person last used the session, set when sessions are
+	// listed without a search.
+	LastUsedAt time.Time
 	// SessionMatches is how many messages in this hit's session matched (a
 	// message and the tool output shown with it count once; the title does not
 	// count): the set find in chat steps through.
@@ -386,8 +378,8 @@ type SessionSearchHit struct {
 	// MatchTotalCapped reports that the ranking stage hit its candidate cap,
 	// so MatchTotal is a floor and the exact total needs a count.
 	MatchTotalCapped bool
-	// NamedForQuery reports that the session's name holds every typed word:
-	// the ranking's name tier, which put the session ahead of any bm25 score.
+	// NamedForQuery reports that the session's name holds every typed word,
+	// which puts the session ahead of any score.
 	NamedForQuery bool
 }
 
@@ -413,6 +405,7 @@ type SessionSearchResult struct {
 	Highlights  []SessionSearchHighlight `json:"highlights,omitempty"`
 	Rank        float64                  `json:"rank"`
 	CreatedAt   time.Time                `json:"createdAt"`
+	LastUsedAt  time.Time                `json:"lastUsedAt,omitzero"`
 	SessionName string                   `json:"sessionName,omitempty"`
 	ProjectName string                   `json:"projectName,omitempty"`
 	// SessionState is active, hibernated, terminated, or unknown, so the result
@@ -504,6 +497,8 @@ type SessionSearchParsedQuery struct {
 	// HighlightTerms are the folded tokens a snippet marks: every token the
 	// match expression can match, with its prefix flag.
 	HighlightTerms []SessionSearchHighlightTerm
+	// RankTerms are the terms MatchQuery is made of, for ranking whole sessions.
+	RankTerms []SessionSearchRankTerm
 	// ExcludeQuery is the FTS5 expression for !terms. The store applies it at
 	// the session level, so excluding a term removes the whole session rather
 	// than leaving its other rows visible.
@@ -616,7 +611,8 @@ func ParseSessionSearchQuery(raw string) SessionSearchParsedQuery {
 	}
 
 	parsed.Text = strings.TrimSpace(strings.Join(textParts, " "))
-	parsed.MatchQuery, parsed.ExactQuery, parsed.HighlightTerms = buildMatchExpressions(phrases, prefixes, exacts, words, parsed.HasOr)
+	parsed.RankTerms, parsed.ExactQuery, parsed.HighlightTerms = buildMatchTerms(phrases, prefixes, exacts, words, parsed.HasOr)
+	parsed.MatchQuery = joinRankTerms(parsed.RankTerms, parsed.HasOr)
 	parsed.ExcludeQuery = buildExcludeExpression(excluded)
 	return parsed
 }
@@ -808,7 +804,7 @@ func parsePRURL(token string) (SessionSearchPRRef, bool) {
 	return SessionSearchPRRef{URL: strings.Join(parts[:7], "/")}, true
 }
 
-// buildMatchExpressions assembles the FTS5 expressions for one query. Every
+// buildMatchTerms splits one query into its FTS5 terms. Every
 // term is quoted, so input is never read as FTS5 syntax.
 //
 // A "quoted phrase", an 'exact token and a ^prefix are required. Plain words
@@ -826,10 +822,9 @@ func parsePRURL(token string) (SessionSearchPRRef, bool) {
 // Each ranked word matches as a prefix of its Porter stem, so "signatures
 // verified" also finds "signature verification". exact is the same words as
 // typed, for the tier that keeps the word itself ahead of its longer forms.
-func buildMatchExpressions(phrases, prefixes, exacts, words []string, useOr bool) (match, exact string, highlights []SessionSearchHighlightTerm) {
-	required := make([]string, 0, len(phrases)+len(prefixes)+len(exacts))
+func buildMatchTerms(phrases, prefixes, exacts, words []string, useOr bool) (terms []SessionSearchRankTerm, exact string, highlights []SessionSearchHighlightTerm) {
 	seen := map[string]struct{}{}
-	add := func(list *[]string, term string, prefix bool) {
+	add := func(word, term string, prefix, required bool) {
 		quoted := quoteFTS(term)
 		if prefix {
 			quoted += "*"
@@ -838,23 +833,31 @@ func buildMatchExpressions(phrases, prefixes, exacts, words []string, useOr bool
 			return
 		}
 		seen[quoted] = struct{}{}
-		*list = append(*list, quoted)
-		highlights = append(highlights, sessionSearchHighlightTerms(term, prefix)...)
+		tokens := sessionSearchHighlightTerms(term, prefix)
+		highlights = append(highlights, tokens...)
+		rankTerm := SessionSearchRankTerm{Word: word, Match: quoted, Tokens: tokens, Required: required}
+		if typed := quoteFTS(word); word != "" && typed != quoted {
+			rankTerm.Exact = typed
+		}
+		terms = append(terms, rankTerm)
 	}
 	for _, phrase := range exacts {
-		add(&required, phrase, false)
+		add("", phrase, false, true)
 	}
 	for _, phrase := range phrases {
 		// A phrase containing whitespace is matched whole, without expanding its
 		// last token: "resets its backoff" must not match "resets its backoffs".
-		add(&required, phrase, !strings.ContainsAny(phrase, " \t"))
+		add("", phrase, !strings.ContainsAny(phrase, " \t"), true)
 	}
 	for _, anchor := range prefixes {
-		add(&required, anchor, true)
+		add("", anchor, true, true)
 	}
 
 	ranked := rankedWords(words)
-	optional := make([]string, 0, len(ranked))
+	required := make([]string, 0, len(terms))
+	for _, term := range terms {
+		required = append(required, term.Match)
+	}
 	// The words as typed, for the exact tier, and whether any was widened.
 	asTyped := make([]string, 0, len(ranked))
 	typedSeen := map[string]struct{}{}
@@ -870,7 +873,7 @@ func buildMatchExpressions(phrases, prefixes, exacts, words []string, useOr bool
 		if root, ok := stemRoot(word); ok {
 			term, prefix = root, true
 		}
-		add(&optional, term, prefix)
+		add(word, term, prefix, false)
 		if prefix || term != word {
 			widened = true
 		}
@@ -882,29 +885,12 @@ func buildMatchExpressions(phrases, prefixes, exacts, words []string, useOr bool
 		}
 	}
 	if widened && !useOr && len(asTyped) > 0 {
-		exact = strings.Join(append(append([]string{}, required...), asTyped...), " AND ")
+		exact = strings.Join(append(required, asTyped...), " AND ")
 	}
-
-	if useOr {
-		all := make([]string, 0, len(required)+len(optional))
-		all = append(all, required...)
-		all = append(all, optional...)
-		return strings.Join(all, " OR "), "", highlights
+	if len(terms) == 0 {
+		return nil, "", nil
 	}
-	switch {
-	case len(required) == 0 && len(optional) == 0:
-		return "", "", nil
-	case len(optional) <= 1:
-		// One word (or none) is not a ranking problem: every term is required.
-		// It is still a widened one ("rebasing" also finds "rebased"), so the
-		// exact tier still applies.
-		return strings.Join(append(required, optional...), " AND "), exact, highlights
-	}
-	anyWord := "(" + strings.Join(optional, " OR ") + ")"
-	if len(required) > 0 {
-		return strings.Join(required, " AND ") + " AND " + anyWord, exact, highlights
-	}
-	return anyWord, exact, highlights
+	return terms, exact, highlights
 }
 
 // stemRoot is the prefix a word's inflected forms share: its English (Porter2) stem, cut

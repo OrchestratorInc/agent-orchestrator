@@ -3,6 +3,7 @@ package sessionmove
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -37,39 +38,76 @@ func (e *FileTooLargeError) Error() string {
 
 func (e *FileTooLargeError) Unwrap() error { return ErrFileTooLarge }
 
-// PushBranch publishes c to origin's branch for AO Cloud, which continues
-// from origin/<branch>. Only after origin shows the commit does it move the
-// local branch to it, so a rolled-back move leaves a branch that matches
-// origin. It never force-pushes.
+// pushedRef names the commit PushBranch last made of branch's uncommitted work:
+// proof that what origin has up to it came from here.
+func pushedRef(branch string) string { return "refs/ao/moved/" + url.PathEscape(branch) }
+
+// PushBranch publishes c to origin's branch for AO Cloud, which continues from
+// origin/<branch>. The worktree, its index and its branch stay as they are
+// until SettlePushed, so a move that ends before leaves them untouched. It
+// never force-pushes.
 func PushBranch(ctx context.Context, worktree string, c Capture, maxFileBytes int64) error {
 	if err := CheckPush(ctx, worktree, c, maxFileBytes); err != nil {
 		return err
 	}
+	record := []string{"update-ref", "-d", pushedRef(c.Branch)}
+	if c.Commit != "" {
+		record = []string{"update-ref", pushedRef(c.Branch), c.Commit}
+	}
+	if _, err := runGit(ctx, worktree, nil, nil, record...); err != nil {
+		return err
+	}
 	tip := c.Tip()
 	ref := "refs/heads/" + c.Branch
-	if out, err := runGit(ctx, worktree, nil, nil, "push", "--porcelain", "--no-verify", "origin", tip+":"+ref); err != nil {
-		err = remoteError(err, out)
+	if _, err := runRemoteGit(ctx, worktree, "push", "--porcelain", "--progress", "--no-verify", "origin", tip+":"+ref); err != nil {
 		if errors.Is(err, ErrRemoteAhead) {
 			return errors.Errorf("%w: %s", ErrRemoteAhead, c.Branch)
 		}
 		return err
 	}
-	remote, err := gitLine(ctx, worktree, "ls-remote", "origin", ref)
+	remote, err := originTip(ctx, worktree, c.Branch)
 	if err != nil {
-		return remoteError(err, "")
+		return err
 	}
-	if id, _, _ := strings.Cut(remote, "\t"); id != tip {
-		return errors.Errorf("%w: origin has %q, want %s", ErrPushNotVisible, id, tip)
+	if remote != tip {
+		return errors.Errorf("%w: origin has %q, want %s", ErrPushNotVisible, remote, tip)
 	}
-	if c.Commit == "" {
-		return nil
+	return nil
+}
+
+// SettlePushed moves the worktree's branch and index to the commit PushBranch
+// made of its uncommitted work, once the move is final: what is left then is
+// only what the move did not take.
+func SettlePushed(ctx context.Context, worktree string) error {
+	branch, err := gitLine(ctx, worktree, "symbolic-ref", "-q", "--short", "HEAD")
+	if err != nil {
+		return ctx.Err()
 	}
-	if _, err := runGit(ctx, worktree, nil, nil, "update-ref", "-m", "ao move: WIP commit", ref, c.Commit, c.Base); err != nil {
-		return errors.Errorf("%w: %w", ErrBranchMoved, err)
+	pushed, ok := resolveRef(ctx, worktree, pushedRef(branch))
+	if !ok {
+		return ctx.Err()
 	}
-	// The worktree already holds the WIP content; point the index at it too.
-	_, err = runGit(ctx, worktree, nil, nil, "reset", "-q")
+	base, err := gitLine(ctx, worktree, "rev-parse", pushed+"^1")
+	if err != nil {
+		return err
+	}
+	ref := "refs/heads/" + branch
+	if tip, _ := resolveRef(ctx, worktree, ref); tip != pushed {
+		if _, err := runGit(ctx, worktree, nil, nil, "update-ref", "-m", "ao move: WIP commit", ref, pushed, base); err != nil {
+			return errors.Errorf("%w: %w", ErrBranchMoved, err)
+		}
+	}
+	if _, err := runGit(ctx, worktree, nil, nil, "reset", "-q"); err != nil {
+		return err
+	}
+	_, err = runGit(ctx, worktree, nil, nil, "update-ref", "-d", pushedRef(branch), pushed)
 	return err
+}
+
+func originTip(ctx context.Context, worktree, branch string) (string, error) {
+	line, err := runRemoteGit(ctx, worktree, "ls-remote", "origin", "refs/heads/"+branch)
+	id, _, _ := strings.Cut(line, "\t")
+	return id, err
 }
 
 // pushAccessTimeout bounds the dry run, so an unreachable origin fails the preview instead of stalling it.
@@ -80,14 +118,13 @@ func CheckPushAccess(ctx context.Context, worktree string, c Capture) error {
 	dryRun, cancel := context.WithTimeout(ctx, pushAccessTimeout)
 	defer cancel()
 	ref := "refs/heads/" + c.Branch
-	out, err := runGitEndingTree(dryRun, worktree, "push", "--dry-run", "--porcelain", "--no-verify", "origin", c.Tip()+":"+ref)
+	_, err := runRemoteGit(dryRun, worktree, "push", "--dry-run", "--porcelain", "--no-verify", "origin", c.Tip()+":"+ref)
 	if err == nil {
 		return nil
 	}
 	if ctx.Err() == nil && errors.Is(dryRun.Err(), context.DeadlineExceeded) {
 		return errors.Errorf("%w: no answer within %s", ErrRemoteUnreachable, pushAccessTimeout)
 	}
-	err = remoteError(err, out)
 	if errors.Is(err, ErrRemoteAhead) {
 		return errors.Errorf("%w: %s", ErrRemoteAhead, c.Branch)
 	}
@@ -186,8 +223,8 @@ func onRemote(ctx context.Context, dir, commit string) (bool, error) {
 	if contains() {
 		return true, nil
 	}
-	if out, err := runGit(ctx, dir, nil, nil, "fetch", "--quiet", "origin"); err != nil {
-		return false, remoteError(err, out)
+	if _, err := runRemoteGit(ctx, dir, "fetch", "--progress", "origin"); err != nil {
+		return false, err
 	}
 	return contains(), nil
 }

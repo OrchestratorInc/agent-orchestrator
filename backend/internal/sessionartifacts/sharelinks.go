@@ -139,6 +139,19 @@ func parseRecordKey(key string) ([]string, bool) {
 	return parts, true
 }
 
+// RecordFile is the file a record key names: its artifact ID, or its path in a
+// record from before files had one.
+func RecordFile(key string) (artifactID, path string, ok bool) {
+	parts, ok := parseRecordKey(key)
+	if !ok {
+		return "", "", false
+	}
+	if len(parts) == 4 {
+		return parts[3], "", true
+	}
+	return "", parts[2], true
+}
+
 // Apply sets ShareURL, and ShareAccess where recorded, on each file that has a link.
 func (l *ShareLinks) Apply(id domain.SessionID, files []domain.SessionArtifactFile) {
 	if l == nil || l.baseURL == "" || len(files) == 0 {

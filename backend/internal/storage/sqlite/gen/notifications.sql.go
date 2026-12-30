@@ -592,6 +592,25 @@ func (q *Queries) MarkNotificationRead(ctx context.Context, id string) (Notifica
 	return i, err
 }
 
+const needsInputNotified = `-- name: NeedsInputNotified :one
+SELECT EXISTS (SELECT 1 FROM notifications
+WHERE session_id = ?1 AND type = 'needs_input'
+  AND (resolved_at IS NULL OR created_at >= ?2)) AS notified
+`
+
+type NeedsInputNotifiedParams struct {
+	SessionID domain.SessionID
+	Since     time.Time
+}
+
+// A session's open needs-input notification covers whatever else it asks.
+func (q *Queries) NeedsInputNotified(ctx context.Context, arg NeedsInputNotifiedParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, needsInputNotified, arg.SessionID, arg.Since)
+	var notified bool
+	err := row.Scan(&notified)
+	return notified, err
+}
+
 const resolvePRNotificationsByType = `-- name: ResolvePRNotificationsByType :many
 UPDATE notifications
 SET resolved_at = ?1,

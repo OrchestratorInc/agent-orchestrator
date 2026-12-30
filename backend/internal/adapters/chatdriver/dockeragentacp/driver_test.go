@@ -16,9 +16,9 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/dockeragent"
-	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
+	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 type installedPlugin struct{ status ports.AgentAuthStatus }

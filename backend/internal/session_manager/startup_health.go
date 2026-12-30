@@ -59,6 +59,12 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 		if rec.Kind == domain.KindSubagent && errors.Is(err, persistenthost.ErrIncompatible) {
 			return m.stopIncompatibleSubagent(ctx, rec)
 		}
+		if errors.Is(err, ports.ErrCloudSandboxRemoved) {
+			if err := persistenthost.Shutdown(ctx, m.dataDir, string(rec.ID)); err != nil {
+				return errors.Errorf("stop session %s of the removed Cloud sandbox: %w", rec.ID, err)
+			}
+			return m.recordAgentExited(ctx, rec)
+		}
 		if errors.Is(err, ports.ErrChatHostNotRunning) {
 			return m.recordAgentExited(ctx, rec)
 		}

@@ -252,7 +252,11 @@ func (c *ConversationsController) resolveSideApproval(w http.ResponseWriter, r *
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_DECISION_REQUIRED", "decisionId is required", nil)
 		return
 	}
-	if err := svc.ResolveSideApproval(r.Context(), sideSession(r), sideID(r), chi.URLParam(r, "requestId"), req.DecisionID); err != nil {
+	requestID, ok := conversationRequestID(w, r)
+	if !ok {
+		return
+	}
+	if err := svc.ResolveSideApproval(r.Context(), sideSession(r), sideID(r), requestID, req.DecisionID); err != nil {
 		writeSideChatError(w, r, err)
 		return
 	}
@@ -273,7 +277,11 @@ func (c *ConversationsController) resolveSideInput(w http.ResponseWriter, r *htt
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_INPUT_ACTION_INVALID", "action must be accept, decline, or cancel", nil)
 		return
 	}
-	if err := svc.ResolveSideInput(r.Context(), sideSession(r), sideID(r), chi.URLParam(r, "requestId"), response); err != nil {
+	requestID, ok := conversationRequestID(w, r)
+	if !ok {
+		return
+	}
+	if err := svc.ResolveSideInput(r.Context(), sideSession(r), sideID(r), requestID, response); err != nil {
 		writeSideChatError(w, r, err)
 		return
 	}
