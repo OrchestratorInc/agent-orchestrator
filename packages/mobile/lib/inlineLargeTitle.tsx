@@ -92,7 +92,7 @@ function TitleRow({ title, action }: { title: string; action?: ReactNode }) {
 	const styles = useThemedStyles(makeStyles);
 	return (
 		<View style={styles.row}>
-			<Text accessibilityRole="header" numberOfLines={1} style={styles.title}>{title}</Text>
+			<Text accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={styles.title}>{title}</Text>
 			{action}
 		</View>
 	);
