@@ -28,6 +28,7 @@ id) [[ "$1" == -u ]] && say 1000 || say dev ;;
 sudo)
 	if has sudo-asks && [[ "$1" == -n ]]; then exit 1; fi
 	[[ "$1" != -n ]] || shift
+	[[ "$args" != *" /etc/docker/daemon.json "* ]] || { cp "${*: -2:1}" "$MACHINE/daemon.json"; exit; }
 	exec "$@" ;;
 usermod) touch "$MACHINE/docker-group" ;;
 systemctl)
@@ -208,6 +209,7 @@ func TestRemoteSetupOfFreshMachineWithoutTerminal(t *testing.T) {
 	m.wants(out, "equals root on that machine", "Docker: 29.1.3, with Compose 5.8.1", "Orchestrator: 1.2.3",
 		"https://example.com/device?user_code=ACCT-1234", "https://github.com/login/device", "GHUB-1234", "run the same command again")
 	m.wants(m.read("ssh.log"), "BatchMode=yes", "-i "+key, "-p 2222", "-- dev@machine")
+	m.wants(m.read("daemon.json"), `"ip": "127.0.0.1"`, `"com.docker.network.bridge.host_binding_ipv4": "127.0.0.1"`)
 
 	// The sign-ins still wait: the same links come back instead of new sign-ins.
 	pid := m.read("ao-setup-github.pid")

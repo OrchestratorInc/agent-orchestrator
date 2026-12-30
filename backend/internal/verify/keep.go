@@ -100,6 +100,10 @@ func keep(ctx context.Context, opts Options, ready func(address string)) error {
 	if !app.ready {
 		return errors.New(result.Steps[0].Detail)
 	}
+	// It would stay open for as long as the pull request does.
+	if len(result.OpenPorts) > 0 {
+		return errors.New(openPortsProblem(result.OpenPorts))
+	}
 	ready(opts.Recipe.URL)
 	select {
 	case <-ctx.Done():

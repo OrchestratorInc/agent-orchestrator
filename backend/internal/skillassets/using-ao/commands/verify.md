@@ -29,6 +29,10 @@ Each run gets a free port in `AO_VERIFY_PORT`, so the app must listen on it. In
 `compose.yaml`: `"127.0.0.1:${AO_VERIFY_PORT:-3000}:3000"`. Without Docker, for
 example: `npm run dev -- --port $AO_VERIFY_PORT`.
 
+Keep every port to the machine, also a database's: `"5432:5432"` without
+`127.0.0.1:` lets other computers in, past the machine's firewall. `ao verify`
+warns of such a port, and `ao preview start` does not keep the app running.
+
 `start` may keep running or start the app in the background. `test`, `stop`,
 `readyTimeoutSeconds` (300) and `testTimeoutSeconds` (600) are optional. When
 the repository has no recipe and you worked out how to run the app, offer to

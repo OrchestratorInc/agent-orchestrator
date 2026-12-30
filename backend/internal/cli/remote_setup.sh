@@ -64,10 +64,19 @@ no_sessions() {
 	grep -Eq '"data": *\[\]' <<<"$sessions" && grep -Eq '"hiddenOrchestratorCount": *0\b' <<<"$sessions"
 }
 
+# Docker publishes "3000:3000" on every address and past the machine's own firewall. With this file, only a project that names
+# an address opens a port to other computers. A Docker that was there before keeps its settings.
+private_ports() {
+	[[ ! -e /etc/docker/daemon.json ]] || return 0
+	printf '%s\n' '{"ip": "127.0.0.1", "default-network-opts": {"bridge": {"com.docker.network.bridge.host_binding_ipv4": "127.0.0.1"}}}' >"$dir/daemon.json"
+	sudo install -D -m 644 "$dir/daemon.json" /etc/docker/daemon.json
+}
+
 do_docker() {
 	need_curl
 	. /etc/os-release
 	if ! command -v docker >/dev/null; then
+		private_ports
 		if [[ "$ID" == amzn ]]; then
 			# Amazon's own Docker package has no Compose. Docker's packages for CentOS 9 fit Amazon Linux 2023.
 			curl -fsSL https://download.docker.com/linux/centos/docker-ce.repo | sed 's/\$releasever/9/g' |

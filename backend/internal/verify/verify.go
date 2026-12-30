@@ -137,19 +137,21 @@ type Step struct {
 // Result is what a run found. OK is false when any step but the recording
 // failed.
 type Result struct {
-	OK       bool     `json:"ok"`
-	Commit   string   `json:"commit"`
-	Branch   string   `json:"branch,omitempty"`
-	With     []string `json:"with,omitempty"`
-	Dirty    bool     `json:"dirty,omitempty"`
-	Steps    []Step   `json:"steps"`
-	Video    string   `json:"video,omitempty"`
-	Sheet    string   `json:"contactSheet,omitempty"`
-	NoVideo  string   `json:"noVideo,omitempty"`
-	Report   string   `json:"report,omitempty"`
-	TestLog  string   `json:"testLog,omitempty"`
-	AppLog   string   `json:"appLog,omitempty"`
-	Finished string   `json:"finished"`
+	OK      bool     `json:"ok"`
+	Commit  string   `json:"commit"`
+	Branch  string   `json:"branch,omitempty"`
+	With    []string `json:"with,omitempty"`
+	Dirty   bool     `json:"dirty,omitempty"`
+	Steps   []Step   `json:"steps"`
+	Video   string   `json:"video,omitempty"`
+	Sheet   string   `json:"contactSheet,omitempty"`
+	NoVideo string   `json:"noVideo,omitempty"`
+	// OpenPorts are ports of the app that other computers can reach.
+	OpenPorts []string `json:"openPorts,omitempty"`
+	Report    string   `json:"report,omitempty"`
+	TestLog   string   `json:"testLog,omitempty"`
+	AppLog    string   `json:"appLog,omitempty"`
+	Finished  string   `json:"finished"`
 }
 
 func (r *Result) step(log io.Writer, name string, run func() (string, error)) bool {
@@ -204,6 +206,9 @@ func Run(ctx context.Context, opts Options, result *Result) error {
 	defer app.end()
 	if !app.ready {
 		return nil
+	}
+	if len(result.OpenPorts) > 0 {
+		_, _ = fmt.Fprintf(opts.Log, "Warning: %s\n", openPortsProblem(result.OpenPorts))
 	}
 	return opts.check(ctx, result)
 }
@@ -266,6 +271,9 @@ func (o *Options) launch(ctx context.Context, appLog io.Writer, logName string, 
 		}
 		return o.Recipe.URL, err
 	})
+	if app.ready {
+		result.OpenPorts = o.openPorts(ctx)
+	}
 	return app, nil
 }
 

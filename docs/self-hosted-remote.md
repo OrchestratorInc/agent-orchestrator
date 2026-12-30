@@ -21,7 +21,9 @@ It connects with your system's `ssh`, then:
 
 1. checks the machine
 2. installs Docker with Compose, and lets the user there run it. That user joins
-   the `docker` group, which equals root on that machine.
+   the `docker` group, which equals root on that machine. This Docker keeps the
+   ports of a project to the machine, unless the project names an address, such
+   as `0.0.0.0:3000:3000`. A Docker that was there before keeps its settings.
 3. installs Google Chrome, ffmpeg and agent-browser on Ubuntu and Debian, so that
    `ao verify` can record its tests there. Without them the tests still run.
 4. installs Orchestrator as a service, stable or nightly like yours

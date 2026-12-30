@@ -111,6 +111,8 @@ func TestAKeptAppSaysWhyItDoesNotRun(t *testing.T) {
 	}{
 		"fixed port": {fixed, "needs a port of its own: put ${AO_VERIFY_PORT} in url"},
 		"no start":   {failing, "the start command failed (exit status 3); see `ao preview status`"},
+		// It would stay open for as long as its pull request.
+		"open port": {openRecipe(), "other computers on this machine's network can reach port"},
 	} {
 		app := startKept(t, t.TempDir(), t.TempDir(), tc.recipe)
 		if report := app.report(t); report.URL != "" || !strings.Contains(report.Error, tc.want) {

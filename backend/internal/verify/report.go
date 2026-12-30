@@ -85,7 +85,8 @@ pre{background:var(--soft);border:1px solid var(--line);border-radius:8px;paddin
 <div class="dim">{{if .Branch}}{{.Branch}} at {{end}}{{.ShortCommit}}{{range .With}} + {{.}}{{end}}{{if .Dirty}}, with changes that are not committed{{end}}. {{.Finished}}</div>
 <h2>Steps</h2>
 <table>{{range .Steps}}<tr><td><span class="{{if .OK}}ok{{else}}bad{{end}}">{{if .OK}}&#10003;{{else}}&#10007;{{end}}</span> {{.Name}}{{if .Detail}}<br><span class="dim">{{.Detail}}</span>{{end}}</td><td class="dim">{{printf "%.1f" .Seconds}} s</td></tr>{{end}}</table>
-<h2>Video</h2>
+{{if .OpenPorts}}<p class="bad">Other computers could reach port {{range $i, $port := .OpenPorts}}{{if $i}}, {{end}}{{$port}}{{end}} of the app while it ran.</p>
+{{end}}<h2>Video</h2>
 {{if .Video}}<video controls muted playsinline preload="metadata" src="{{.Video}}"></video>{{else}}<p class="dim">No video: {{.NoVideo}}.</p>{{end}}
 {{if .SheetData}}<h2>Frames</h2><img alt="Frames of the video" src="{{.SheetData}}">{{end}}
 {{if .TestOutput}}<h2>Test output</h2><pre>{{.TestOutput}}</pre>{{end}}
