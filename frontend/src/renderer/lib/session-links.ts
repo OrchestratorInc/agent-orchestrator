@@ -37,20 +37,15 @@ const TRAILING_DELIMITERS = [
 
 /** Strictly parse the in-app session route, `ao://sessions/{project}/{session}`, with `?host={machine}` for one elsewhere. */
 export function parseSessionLink(value: string): SessionLinkTarget | undefined {
-	const host = LINK_HOST.exec(value);
-	const segments = linkSegments(host ? value.slice(0, host.index) : value);
-	if (segments?.length !== 2) return undefined;
-	const target = sessionTarget(segments);
-	if (!target || !host) return target;
-	const hostId = decodeSegment(host[1]!)?.trim();
-	return hostId ? { ...target, hostId } : undefined;
+	const { segments, host } = splitLinkHost(value);
+	return segments?.length === 2 ? sessionTarget(segments, host) : undefined;
 }
 
-/** Strictly parse the in-app artifact route, `ao://sessions/{project}/{session}/artifacts/{path}`. */
+/** Strictly parse the in-app artifact route, `ao://sessions/{project}/{session}/artifacts/{path}`, with `?host={machine}` for one elsewhere. */
 export function parseArtifactLink(value: string): ArtifactLinkTarget | undefined {
-	const segments = linkSegments(value);
+	const { segments, host } = splitLinkHost(value);
 	if (!segments || segments.length < 4 || segments[2] !== ARTIFACT_SEGMENT) return undefined;
-	const target = sessionTarget(segments.slice(0, 2));
+	const target = sessionTarget(segments.slice(0, 2), host);
 	if (!target) return undefined;
 	const path: string[] = [];
 	for (const segment of segments.slice(3)) {
@@ -193,17 +188,24 @@ export function isAoLink(value: string): boolean {
 	return parseSessionLink(value) !== undefined || parseArtifactLink(value) !== undefined || isAppLink(value);
 }
 
+function splitLinkHost(value: string): { segments?: string[]; host?: string } {
+	const host = LINK_HOST.exec(value);
+	return { segments: linkSegments(host ? value.slice(0, host.index) : value), host: host?.[1] };
+}
+
 function linkSegments(value: string): string[] | undefined {
 	if (!value.startsWith(SESSION_LINK_PREFIX) || value.includes("?") || value.includes("#")) return undefined;
 	const segments = value.slice(SESSION_LINK_PREFIX.length).split("/");
 	return segments.some((segment) => segment.length === 0) ? undefined : segments;
 }
 
-function sessionTarget([project, session]: string[]): SessionLinkTarget | undefined {
+function sessionTarget([project, session]: string[], host?: string): SessionLinkTarget | undefined {
 	const projectId = decodeSegment(project!);
 	const sessionId = decodeSegment(session!);
 	if (!projectId?.trim() || !sessionId?.trim() || projectId.includes("/") || sessionId.includes("/")) return undefined;
-	return { projectId, sessionId };
+	if (host === undefined) return { projectId, sessionId };
+	const hostId = decodeSegment(host)?.trim();
+	return hostId ? { projectId, sessionId, hostId } : undefined;
 }
 
 function decodeSegment(segment: string): string | undefined {
