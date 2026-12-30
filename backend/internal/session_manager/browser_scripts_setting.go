@@ -38,6 +38,7 @@ const (
 	browserNative
 	browserOptional
 	browserStdin
+	browserStandaloneHermes
 	browserReply
 )
 
@@ -55,6 +56,8 @@ func (m *Manager) browserRoute(ctx context.Context, chat bool) browserRoute {
 		return chatBrowserRoute(harness)
 	}
 	switch harness {
+	case domain.HarnessHermes:
+		return browserStandaloneHermes
 	case domain.HarnessPi, domain.HarnessOMP, domain.HarnessTau:
 		return browserNative
 	case domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessKilocode, domain.HarnessOpenInterpreter,

@@ -402,6 +402,9 @@ func TestPromptNamesBrowserRunOnlyWhenAvailable(t *testing.T) {
 	if !strings.Contains(promptFor(domain.HarnessHermes, true), "tool `browser_run` directly") {
 		t.Fatal("the shared Hermes gateway has only editor-scoped MCP")
 	}
+	if p := promptFor(domain.HarnessHermes, false); !strings.Contains(p, "ao browser run") || !strings.Contains(p, "Hermes 0.21 and 0.22 only") {
+		t.Fatal("Hermes Terminal cannot promise shell access through the shared gateway")
+	}
 	for _, h := range []domain.AgentHarness{domain.HarnessCodewhale, domain.HarnessVibe, domain.HarnessCline} {
 		for _, chat := range []bool{true, false} {
 			p := promptFor(h, chat)

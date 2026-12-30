@@ -8958,6 +8958,8 @@ func (m *Manager) browserSection(browserRun browserRoute) string {
 			actions = "The `ao` tool `browser` runs single `ao browser` actions: use it"
 		case browserStdin:
 			invoke = stdin
+		case browserStandaloneHermes:
+			invoke = stdin + " (Hermes 0.21 and 0.22 only)"
 		case browserReply:
 			invoke = "reply with only `{\"id\":\"<id from this turn's browser_run file>\",\"browser_run\":{...}}` using the supplied tool arguments"
 		case browserOptional:

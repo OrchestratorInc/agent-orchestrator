@@ -113,9 +113,9 @@ func (*Plugin) ResolveBinary(ctx context.Context) (string, error) {
 		// Retry once: a probe can fail transiently on a loaded machine.
 		var reason string
 		for range 2 {
-			ok, why, timeout := probeNativeVersion(ctx, path)
+			ok, detail, timeout := probeNativeVersion(ctx, path)
 			if ok {
-				rememberIdentity(path)
+				rememberIdentity(path, detail)
 				return true
 			}
 			if timeout {
@@ -125,7 +125,7 @@ func (*Plugin) ResolveBinary(ctx context.Context) (string, error) {
 			if ctx.Err() != nil {
 				return false
 			}
-			reason = why
+			reason = detail
 		}
 		// A fresh rejection outranks an earlier confirmation of this launcher.
 		forgetIdentity(path)
@@ -204,7 +204,8 @@ type binaryIdentity struct {
 
 type confirmedIdentity struct {
 	binaryIdentity
-	at time.Time
+	standalone bool
+	at         time.Time
 }
 
 func currentIdentity(path string) (binaryIdentity, bool) {
@@ -462,17 +463,21 @@ func isShellScript(path string) bool {
 	return n == 2 && string(b) == "#!"
 }
 
-func rememberIdentity(path string) {
+func rememberIdentity(path, banner string) {
 	if current, ok := currentIdentity(path); ok {
-		confirmedIdentities.Store(path, confirmedIdentity{binaryIdentity: current, at: time.Now()})
+		// Since 0.23 all CLI turns execute on a gateway shared by the profile.
+		standalone := strings.HasPrefix(banner, "Hermes Agent v0.21.") || strings.HasPrefix(banner, "Hermes Agent v0.22.")
+		confirmedIdentities.Store(path, confirmedIdentity{binaryIdentity: current, standalone: standalone, at: time.Now()})
+	} else {
+		forgetIdentity(path)
 	}
 }
 
 func forgetIdentity(path string) { confirmedIdentities.Delete(path) }
 
 // probeNativeVersion runs `hermes --version` and checks its banner. It reports
-// why a probe that ran was rejected, and whether it hit its own deadline.
-func probeNativeVersion(ctx context.Context, path string) (ok bool, reason string, timedOut bool) {
+// the qualified banner or rejection reason, and whether it hit its own deadline.
+func probeNativeVersion(ctx context.Context, path string) (ok bool, detail string, timedOut bool) {
 	// A fresh install's first launch compiles Hermes's Python bytecode, which
 	// can take far longer than a warm run; the probe must outlast it.
 	probeCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
@@ -493,13 +498,15 @@ func probeNativeVersion(ctx context.Context, path string) (ok bool, reason strin
 		if root := launcherSourceRoot(path); root != "" && !sourceUnmodified(ctx, root) {
 			return false, fmt.Sprintf("source checkout %s is modified or its state could not be verified with git; Orchestrator qualifies only unmodified releases", root), false
 		}
-		return true, "", false
+		return true, firstLine, false
 	}
-	if err == nil && qualifiedSourceCheckout(ctx, path, firstLine) {
-		return true, "", false
-	}
-	if err == nil && qualifiedHomebrewKeg(path, firstLine) {
-		return true, "", false
+	if err == nil {
+		if banner := qualifiedSourceCheckout(ctx, path, firstLine); banner != "" {
+			return true, banner, false
+		}
+		if banner := qualifiedHomebrewKeg(path, firstLine); banner != "" {
+			return true, banner, false
+		}
 	}
 	if len(firstLine) > 120 {
 		firstLine = firstLine[:120]
@@ -525,9 +532,11 @@ var qualifiedReleaseLines = [][2]int{{0, 21}, {0, 22}, {0, 23}, {1, 0}, {1, 1}}
 // qualifiedSourceCheckout accepts the banner Hermes prints when its own git
 // lookup finds no release tag (`vgit.<sha>`, e.g. after a shallow or cold
 // checkout) if the launcher's source checkout is exactly a qualified release.
-func qualifiedSourceCheckout(ctx context.Context, launcher, line string) bool {
-	tag := SourceReleaseTag(ctx, launcher, line)
-	return tag != "" && supportedNativeVersion("Hermes Agent "+tag)
+func qualifiedSourceCheckout(ctx context.Context, launcher, line string) string {
+	if banner := "Hermes Agent " + SourceReleaseTag(ctx, launcher, line); supportedNativeVersion(banner) {
+		return banner
+	}
+	return ""
 }
 
 // qualifiedHomebrewKeg accepts the `vunknown` banner a Homebrew bottle prints
@@ -535,12 +544,13 @@ func qualifiedSourceCheckout(ctx context.Context, launcher, line string) bool {
 // banner names no release, so Homebrew's own record must: the keg directory
 // and its INSTALL_RECEIPT.json have to agree on it. installedVersionText in
 // systeminstall already takes a Homebrew install's version from the same keg.
-func qualifiedHomebrewKeg(launcher, banner string) bool {
-	if !nativeUnknownVersionLine.MatchString(banner) {
-		return false
+func qualifiedHomebrewKeg(launcher, banner string) string {
+	if nativeUnknownVersionLine.MatchString(banner) {
+		if installed := "Hermes Agent v" + homebrewKegVersion(launcher); supportedNativeVersion(installed) {
+			return installed
+		}
 	}
-	version := homebrewKegVersion(launcher)
-	return version != "" && supportedNativeVersion("Hermes Agent v"+version)
+	return ""
 }
 
 // homebrewKegVersion returns the release of the hermes-agent keg a launcher
@@ -839,6 +849,15 @@ func (p *Plugin) sessionCommand(ctx context.Context, cfg ports.LaunchConfig, con
 	binary, err := p.ResolveBinary(ctx)
 	if err != nil {
 		return nil, err
+	}
+	// Never seed a shared gateway with one session's browser authority.
+	// The CLI cannot forward secrets per turn. Its client_env is persisted.
+	if cfg.Env != nil {
+		cached, _ := confirmedIdentities.Load(binary)
+		entry, _ := cached.(confirmedIdentity)
+		if !entry.standalone {
+			cfg.Env["AO_BROWSER_CAPABILITY"] = ""
+		}
 	}
 	cmd := []string{binary, "chat", "--cli", "--in", cfg.WorkspacePath, "--continue", conversation}
 	// Creation overrides ride only fresh launches. Hermes rejects them on
@@ -1596,7 +1615,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
-	launch := ports.LaunchConfig{DataDir: cfg.DataDir, SessionID: cfg.Session.ID, WorkspacePath: cfg.Session.WorkspacePath, Config: cfg.Config, Permissions: cfg.Permissions, AllowedTools: cfg.AllowedTools, DisallowedTools: cfg.DisallowedTools}
+	launch := ports.LaunchConfig{Env: cfg.Env, DataDir: cfg.DataDir, SessionID: cfg.Session.ID, WorkspacePath: cfg.Session.WorkspacePath, Config: cfg.Config, Permissions: cfg.Permissions, AllowedTools: cfg.AllowedTools, DisallowedTools: cfg.DisallowedTools}
 	if err := validate(launch); err != nil {
 		return nil, false, err
 	}
