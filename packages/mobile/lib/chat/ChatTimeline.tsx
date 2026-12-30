@@ -58,6 +58,7 @@ import { firstNewReplyId, type ReadingVisit } from "./newMessages";
 import { ReplyBubble, ReplyBubbles } from "./ReplyBubbles";
 import { accountFailure, isBareOrchestratorTurn, orchestratorEraMarker, orchestratorEraSeams, orchestratorEras, type OrchestratorMessage, orchestratorMessageOf, orchestratorMessageText, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat, startedWorkerOf } from "./orchestratorChat";
 import { StartedWorkers } from "./StartedWorkers";
+import { SettledQuestion } from "./SettledQuestion";
 import { RenderFrame } from "./RenderFrame";
 import { useCloudChat } from "./cloudRenderSource";
 import { notifyRenderViewport, readArtifactRef, readRenderRef } from "./renderFrameModel";
@@ -205,8 +206,8 @@ import { AccountHandoffRow, UsageLimitNotice } from "./UsageLimitNotice";
 import { accountHandoffNote } from "./usageLimit";
 import { TurnArtifacts, useTurnArtifactSource } from "./TurnArtifacts";
 import { turnResults } from "./turnArtifactsModel";
-import { ConversationHarness, HostSenderMessage, LatestWorkerUpdates, OpeningBrief, OriginMessageView, PullRequestEvent, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
-import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, sharedFrom, stripSenderPrefix, type PullRequestRef } from "./automationMessages";
+import { AutomationView, ConversationHarness, HostSenderMessage, LatestWorkerUpdates, OpeningBrief, OriginMessageView, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
+import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, sharedFrom, steeredAutomationOf, stripSenderPrefix, type PullRequestRef } from "./automationMessages";
 import { samePullRequest } from "../../../shared/chat/pull-request-automation";
 import { isAutomationSteer, SteerNote } from "./SteerMessage";
 import { SessionStartupStatus } from "./SessionStartup";
@@ -1927,12 +1928,13 @@ const TimelineItem = memo(function TimelineItem({
 			const card = <SharedMessage {...shared} bubble={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]} text={[styles.userText, tintedText]} />;
 			return detail.senderHost ? <HostSenderMessage sender={detail.senderHost} body={shared.body} createdAt={item.createdAt} fallback={card} /> : card;
 		}
+		// AO's own message (a PR nudge, a notice, the user's action) steered into the turn: drawn as it reads between turns.
+		const automation = steeredAutomationOf(item);
+		if (automation) {
+			return <View style={styles.steerRow} testID="steered-automation"><AutomationView automation={automation} createdAt={item.createdAt} />{files(true)}<SteerNote detail={detail} /></View>;
+		}
 		if (isAutomationSteer(detail)) {
 			const sender = detail.senderSessionId?.trim();
-			// AO Cloud's pull request feedback, queued then steered: its event, as it read while queued.
-			if (detail.pullRequestEvent && !sender) {
-				return <View style={styles.steerRow} testID="steered-pull-request-event"><PullRequestEvent automation={detail.pullRequestEvent} createdAt={item.createdAt} />{files(true)}<SteerNote detail={detail} /></View>;
-			}
 			const card = <OriginMessage label={detail.senderDisplayName?.trim() || sender || "Automation"} text={sender ? stripSenderPrefix(text, sender).trim() : text} />;
 			return <View style={styles.steerRow}>{sender ? <OriginMessageView message={item} fallback={card} /> : card}{files(true)}<SteerNote detail={detail} /></View>;
 		}
@@ -2977,14 +2979,15 @@ function AnsweredRequest({ activity, harness }: { activity: ConversationActivity
 	const queued = useContext(QueuedAnswers).has(activity.requestId ?? "");
 	const said = askedAndAnswered(activity, harness).map((part) => (queued ? { ...part, answered: [] } : part));
 	const accepted = !queued && Boolean(givenAnswers(activity));
-	return <View style={[styles.requestCard, styles.requestCardResolved]}>
-		{said.map(({ key, asked, answered }, index) => <View key={key} style={styles.answeredQuestion}>
-			<ChatMarkdown text={asked} />
+	const several = said.length > 1;
+	return <View style={styles.settledRequest}>
+		{said.map(({ key, question, answered }, index) => <View key={key} style={styles.answeredQuestion}>
+			<SettledQuestion asked={question} />
 			{answered.map(({ label, text }, at) => <View key={at}>
 				{label ? <Text style={styles.answerLabel}>{label}</Text> : null}
-				<Text selectable style={[styles.answerText, label ? styles.answerTextLabelled : undefined]}>{text}</Text>
+				<Text selectable style={styles.answerText}>{text}</Text>
 			</View>)}
-			{!answered.length && (accepted || index === said.length - 1) ? <Text style={styles.answerText}>{queued ? "Queued" : questionEnding(activity, "Question closed")}</Text> : null}
+			{!answered.length && (accepted || index === said.length - 1) ? <Text style={styles.answerEnding}>{queued ? "Queued" : accepted && several ? "Skipped" : questionEnding(activity, "Question closed")}</Text> : null}
 		</View>)}
 	</View>;
 }
@@ -3284,12 +3287,11 @@ const makeStyles = (t: Theme) => {
 		approvalResolved: { minHeight: 38, marginVertical: space.sm, flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.hair },
 		approvalResolvedLabel: { fontFamily: "DMSans_600SemiBold", color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		approvalResolvedCommand: { flex: 1, color: t.textFaint, fontSize: type.footnote.fontSize, fontFamily: t.fontMono },
-		requestCard: { ...card, marginVertical: space.sm, backgroundColor: t.bgSurface, borderColor: t.borderDefault, padding: space.md, gap: space.md },
-		requestCardResolved: { backgroundColor: t.bgSubtle },
-		answeredQuestion: { gap: space.xs },
+		settledRequest: { marginVertical: space.sm, borderLeftWidth: 2, borderLeftColor: t.borderStrong, paddingLeft: space.md, gap: space.md },
+		answeredQuestion: { gap: space.xxs },
 		answerLabel: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-		answerText: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
-		answerTextLabelled: { color: t.textPrimary },
+		answerText: { fontFamily: "DMSans_500Medium", fontWeight: "500", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+		answerEnding: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
 		requestCopy: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		inputRequest: { marginVertical: space.md, paddingHorizontal: space.hair, paddingTop: space.xs, paddingBottom: space.xl, gap: space.md },
 		inputRequestStatus: { flexDirection: "row", alignItems: "center", gap: space.sm },

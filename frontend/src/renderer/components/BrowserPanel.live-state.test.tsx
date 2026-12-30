@@ -119,6 +119,10 @@ describe("BrowserPanelView with the live browser hook", () => {
 					tabs: [{ id: "t1", url: "http://alpha.test/", title: "First", active: true }],
 				})),
 				setAnnotationMode: setAnnotationModeMock,
+				onBoundsApplied: vi.fn((listener) => {
+					listener({ viewId: "v:sess-1", revision: 1, rect: { x: 0, y: 0, width: 400, height: 600 }, visible: true });
+					return () => undefined;
+				}),
 				onNavState: vi.fn((listener: (state: BrowserNavState) => void) => {
 					navListeners.add(listener);
 					return () => {

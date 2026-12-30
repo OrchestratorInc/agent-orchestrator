@@ -379,6 +379,18 @@ type Attacher interface {
 	Attach(ctx context.Context, handle RuntimeHandle, rows, cols uint16) (Stream, error)
 }
 
+// TerminalReplay is the output a terminal still holds, with the grid it was drawn for (0 when unknown).
+type TerminalReplay struct {
+	Data []byte
+	Cols int
+	Rows int
+}
+
+// TerminalReplayReader is an optional runtime capability: read a terminal's whole replay without viewing it.
+type TerminalReplayReader interface {
+	TerminalReplay(ctx context.Context, handle RuntimeHandle) (TerminalReplay, error)
+}
+
 // The Agent port and its supporting types live in agent.go.
 
 // WorkspaceReclaim distinguishes a teardown that actually released disk from
@@ -706,7 +718,8 @@ type WorkspaceConfig struct {
 	BaseBranch string
 	// BaseRef is the exact canonical ref selected before any best-effort fetch.
 	// Restore carries it forward without re-resolving repository defaults.
-	BaseRef string
+	BaseRef       string
+	RestoreUnborn bool
 	// StartRef starts a FreshBranch at exactly this commit instead of the
 	// repository default. Only session import sets it.
 	StartRef string
@@ -775,6 +788,9 @@ type WorkspaceProjectRepoConfig struct {
 	BaseBranch string
 	BaseRef    string
 }
+
+// UnbornCreationSHA records Git's null object ID for a worktree created without a commit.
+const UnbornCreationSHA = "0000000000000000000000000000000000000000"
 
 // WorkspaceProjectInfo returns the root worktree plus every child worktree.
 // Worktrees are ordered root first, then children in creation order.

@@ -2088,6 +2088,31 @@ WHERE conversation_id = sqlc.arg(conversation_id)
   AND request_id <> ''
   AND status = 'pending';
 
+-- name: UpdatePendingConversationInput :execrows
+UPDATE conversation_activities
+SET summary = sqlc.arg(summary),
+    detail_json = sqlc.arg(detail_json),
+    revision = revision + 1,
+    updated_at = sqlc.arg(updated_at)
+WHERE conversation_id = sqlc.arg(conversation_id)
+  AND request_id = sqlc.arg(request_id)
+  AND request_id <> ''
+  AND kind = 'user_input'
+  AND status = 'pending';
+
+-- name: LastReviewAnswer :one
+SELECT CAST(COALESCE(json_extract(activity.detail_json, '$.content.reviewer'), '') AS TEXT) AS reviewer
+FROM conversation_activities AS activity
+JOIN conversations ON conversations.id = activity.conversation_id
+WHERE conversations.project_id = sqlc.arg(project_id)
+  AND activity.kind = 'user_input'
+  AND activity.status = 'resolved'
+  AND json_valid(activity.detail_json)
+  AND json_extract(activity.detail_json, '$.action') = 'accept'
+  AND json_type(activity.detail_json, '$.schema._meta."ao/review"') = 'object'
+ORDER BY json_type(activity.detail_json, '$.content.reviewer') IS NOT NULL DESC, activity.updated_at DESC
+LIMIT 1;
+
 -- name: HasPendingConversationInteractions :one
 SELECT EXISTS (
     SELECT 1

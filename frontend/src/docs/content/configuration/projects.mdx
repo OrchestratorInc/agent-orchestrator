@@ -41,6 +41,7 @@ ao project rm <project-id>
 | --- | --- |
 | `canonicalRepoURL` | Trusted upstream for numeric PR claims. It does not change where Orchestrator checks out or pushes. |
 | `autoReview` | Default automatic-review setting copied to new worker sessions. |
+| `reviewQuestionOff` | When `true`, Orchestrator V2 does not ask whether to review a ready pull request. **Skip for now** on its review card sets this. It does not ask while `workersRequestReview` is on either. |
 | `workersRequestReview` | When `true`, new workers request an Orchestrator review of their own PR once it is ready, and again after each fix. When unset, workers ask the user or orchestrator before starting one. |
 | `defaultBranch` | Base branch for new Git worktrees. Defaults to `auto`. |
 | `sessionPrefix` | Prefix for generated session identifiers and the orchestrator's branch name. Defaults to the first 12 characters of the project ID. |
@@ -144,7 +145,7 @@ Files that the session branch does not ignore are skipped. Add those paths to th
 config/secrets.json
 ```
 
-Open **Project Settings → Scripts** to edit the **Setup** and **Cleanup** steps. Switching tabs keeps your edits. **Save changes** saves both lists. The scripts run automatically at their workspace lifecycle events.
+Open **Project Settings → Scripts** to edit the **Setup** and **Cleanup** steps. Each edit saves when you leave its field, and removing a step saves at once. The scripts run automatically at their workspace lifecycle events.
 
 Setup steps run in order in separate shells. Each step has its own time limit: 30 minutes unless you set one from 1 to 120 minutes for the step in **Project settings > Scripts**. There is no separate total setup timeout. Existing session-start and request deadlines can stop setup sooner. New Chat sessions have a total start budget of 10 minutes plus the setup steps' limits, including workspace creation, setup, and agent start. A failed or cancelled step stops launch. Cancellation stops the shell and its child processes before workspace rollback.
 

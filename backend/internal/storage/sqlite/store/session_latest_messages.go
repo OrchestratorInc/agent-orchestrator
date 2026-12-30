@@ -3,9 +3,11 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // unmarkedSQL is m.text after any whitespace and Markdown marks.
@@ -28,11 +30,10 @@ func onlyDotsSQL(text string) string {
 // such a turn left unanswered. What such a turn has for the user
 // arrives as an orchestrator_message activity. The chat views apply the same
 // rule (shownWakeItems on the desktop, orchestratorV2Items on the phone). Text
-// from a stretch the chat spent in Orchestrator V1 is never hidden, nor is any
-// while this machine is set to V1.
+// from a stretch the chat spent in Orchestrator V1 is never hidden; a chat with
+// no switch line is all in the mode this machine is set to.
 var hiddenV2ReplySQL = `(
-  COALESCE((SELECT s.orchestrator_mode = 'v2' FROM app_settings s WHERE s.id = 1), 0)
-  AND ((substr(` + unmarkedSQL + `, 9, 1) <> '(' AND (` + digestLeadSQL + ` IN ('[digest]', '[silent]')
+  ((substr(` + unmarkedSQL + `, 9, 1) <> '(' AND (` + digestLeadSQL + ` IN ('[digest]', '[silent]')
   OR (m.streaming = 1 AND ` + digestLeadSQL + ` <> '' AND EXISTS (SELECT 1 FROM (VALUES ('[now]'), ('[ask]'), ('[digest]'), ('[silent]')) WHERE substr(column1, 1, length(` + digestLeadSQL + `)) = ` + digestLeadSQL + `))))
   OR ` + onlyDotsSQL("m.text") + `
   OR (COALESCE((SELECT l.origin <> 'human' AND l.authored_by_user = 0 AND l.continuation = 0
@@ -58,7 +59,7 @@ var hiddenV2ReplySQL = `(
       WHERE k.conversation_id = c.id AND k.provider_item_id <> ''
         AND k.provider_item_id >= 'ao-orchestrator-v1' AND k.provider_item_id < 'ao-orchestrator-v3'
       ORDER BY k.sequence DESC LIMIT 1),
-    0))`
+    COALESCE((SELECT s.orchestrator_mode <> 'v2' FROM app_settings s WHERE s.id = 1), 1)))`
 
 // sessionLatestMessagesSQL reads each listed session conversation's newest
 // transcript text on its active branch: the agent's latest reply, or the
@@ -95,7 +96,7 @@ SELECT CASE WHEN c.scope = 'project' THEN c.current_session_id ELSE c.session_id
         d.rolled_back_at IS NOT NULL OR (d.promoted_to_turn_id IS NOT NULL AND d.batched_input = 0) OR d.state = 'cancelled'))
       ORDER BY a.sequence DESC LIMIT 1))
     ORDER BY sequence DESC LIMIT 1),
-  (SELECT substr(m.text, 1, 600) FROM conversation_messages m
+  (SELECT char(0) || substr(m.text, 1, 600) FROM conversation_messages m
     WHERE m.branch_id = c.active_branch_id AND m.role = 'user' AND m.origin = 'human' AND trim(m.text) <> ''
     AND NOT EXISTS (SELECT 1 FROM conversation_turns d WHERE d.id = m.turn_id AND (
       d.rolled_back_at IS NOT NULL OR (d.promoted_to_turn_id IS NOT NULL AND d.batched_input = 0) OR d.state = 'cancelled'))
@@ -130,6 +131,15 @@ func (s *Store) SessionLatestMessages(ctx context.Context, ids []domain.SessionI
 		var id, scope, text string
 		if err := rows.Scan(&id, &scope, &text); err != nil {
 			return nil, errors.Errorf("session latest messages: %w", err)
+		}
+		// The query marks a person's prompt with a NUL: only a reply opens with a tag.
+		prompt, isPrompt := strings.CutPrefix(text, "\x00")
+		if isPrompt {
+			text = prompt
+		} else if scope == string(domain.ConversationScopeProject) {
+			if tag, body := orchestratorv2.SplitReplyTag(text); tag != "" {
+				text = body
+			}
 		}
 		if text != "" || scope == string(domain.ConversationScopeProject) {
 			out[domain.SessionID(id)] = text

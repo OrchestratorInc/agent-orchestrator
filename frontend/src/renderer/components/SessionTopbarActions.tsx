@@ -1,10 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { LayoutDashboard, Plus } from "@/components/app-icons";
-import { useState, type ReactNode } from "react";
+import { LayoutDashboard, MessageSquare, Plus, SquareTerminal } from "@/components/app-icons";
+import { useEffect, useState, type ReactNode } from "react";
 import type { OpenTargetId } from "../../shared/editor-handoff";
 import { useSettings } from "../hooks/useSettings";
+import { useSavedTerminal } from "../hooks/useSavedTerminal";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { useEditorHandoffState, useOpenSessionTarget } from "../hooks/useEditorHandoff";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
@@ -40,6 +41,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { SessionOwnerTag } from "./SessionOwnerTag";
 import { FreeCloudChip } from "./FreeCloud";
+
+const newerChatKey = (chatId: string) => `ao.newerChat.${chatId}`;
 
 // The action cluster a session's tab strip hosts: the orchestrator / board /
 // new-task launchers. The page frame itself is SessionTabsTopbar (PageTopbar.tsx);
@@ -79,6 +82,16 @@ export function SessionTopbarActions({
 	const project = workspaceScope?.project;
 	const { settings } = useSettings(undefined, false);
 	const orchestrator = workspaceScope?.orchestrator;
+	const inV2 = settings?.orchestratorMode === "v2";
+	const terminalOrchestratorId = inV2 ? undefined : workspaceScope?.terminalOrchestratorId;
+	const chatOrchestratorId = inV2 ? undefined : workspaceScope?.chatOrchestratorId;
+	const opensTerminal = settings && currentSessionId && routeParams.sessionId === currentSessionId && terminalOrchestratorId && window.localStorage.getItem(newerChatKey(currentSessionId)) === null ? terminalOrchestratorId : undefined;
+	const replacedTerminal = useSavedTerminal(opensTerminal, { hostId, cloudOrgId: session?.cloud?.orgId });
+	const replacedByV2 = Boolean(opensTerminal && replacedTerminal.data?.movedAt);
+	useEffect(() => {
+		// Back in V1, a project V2 started a new chat for opens the terminal chat it had, until its newer chat is chosen.
+		if (replacedByV2 && projectId && opensTerminal) void navigate({ ...sessionNavigateTarget(projectId, opensTerminal, hostId), replace: true });
+	}, [hostId, navigate, opensTerminal, projectId, replacedByV2]);
 	// A scratchpad session, local or a Cloud standalone agent, has no orchestrator or board.
 	const supportsProjectActions = !isScratchpadWorkspace(project) && projectId !== STANDALONE_WORKSPACE_ID;
 	const projectActions = useProjectOrchestratorAction({
@@ -201,6 +214,31 @@ export function SessionTopbarActions({
 						void navigate(projectNavigateTarget(workspaceId, hostId));
 					}}
 				/>
+			) : null}
+			{projectId && terminalOrchestratorId ? (
+				<Button type="button" size="sm"
+					aria-label={t("shell.earlierTerminalChat")}
+					data-priority="secondary"
+					onClick={() => void navigate(sessionNavigateTarget(projectId, terminalOrchestratorId, hostId))}
+					variant="quiet"
+				>
+					<SquareTerminal className="size-icon-sm" aria-hidden="true" />
+					<span data-compact-label>{t("shell.earlierTerminalChat")}</span>
+				</Button>
+			) : null}
+			{projectId && chatOrchestratorId ? (
+				<Button type="button" size="sm"
+					aria-label={t("shell.newerChat")}
+					data-priority="secondary"
+					onClick={() => {
+						window.localStorage.setItem(newerChatKey(chatOrchestratorId), "1");
+						void navigate(sessionNavigateTarget(projectId, chatOrchestratorId, hostId));
+					}}
+					variant="quiet"
+				>
+					<MessageSquare className="size-icon-sm" aria-hidden="true" />
+					<span data-compact-label>{t("shell.newerChat")}</span>
+				</Button>
 			) : null}
 			{isOrchestrator ? (
 				<>

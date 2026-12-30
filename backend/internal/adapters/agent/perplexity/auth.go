@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
@@ -20,15 +21,27 @@ var accountStatusArgs = []string{"account", "status", "--json"}
 
 // AuthStatus asks Perplexity's service whether this device is signed in.
 func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) {
-	status, _, _, err := p.AuthStatusWithDiagnostics(ctx)
+	status, _, _, err := p.authStatus(ctx, false)
 	return status, err
 }
 
 // AuthStatusWithDiagnostics reports the account and the check that produced the verdict.
 func (p *Plugin) AuthStatusWithDiagnostics(ctx context.Context) (ports.AgentAuthStatus, domain.AgentAccountIdentity, []domain.AgentAuthDiagnostic, error) {
+	return p.authStatus(ctx, true)
+}
+
+func (p *Plugin) authStatus(ctx context.Context, readUsage bool) (ports.AgentAuthStatus, domain.AgentAccountIdentity, []domain.AgentAuthDiagnostic, error) {
 	binary, err := p.ResolveBinary(ctx)
 	if err != nil {
 		return ports.AgentAuthStatusUnknown, domain.AgentAccountIdentity{}, nil, err
+	}
+	usageCtx, cancelUsage := context.WithTimeout(ctx, 8*time.Second)
+	defer cancelUsage()
+	usage := make(chan string, 1)
+	if readUsage {
+		go func() { usage <- accountUsage(usageCtx, binary) }()
+	} else {
+		usage <- ""
 	}
 	var identity domain.AgentAccountIdentity
 	status, steps, err := authprobe.CLIStatusWithDiagnostics(ctx, binary, [][]string{accountStatusArgs}, 15*time.Second, func(output []byte) (ports.AgentAuthStatus, bool) {
@@ -52,7 +65,34 @@ func (p *Plugin) AuthStatusWithDiagnostics(ctx context.Context) (ports.AgentAuth
 	case "connected":
 		steps = append(steps, domain.NewAgentAuthDiagnostic("perplexity device status", "perplexity_connected"))
 	}
+	select {
+	case identity.Usage = <-usage:
+	case <-usageCtx.Done():
+		select {
+		case identity.Usage = <-usage:
+		default:
+		}
+	}
 	return status, identity, steps, nil
+}
+
+// accountUsage reads the text output because only it covers every kind of plan.
+func accountUsage(ctx context.Context, binary string) string {
+	cmd := process.CommandContext(ctx, binary, "computer", "usage", "--non-interactive")
+	process.ConfigureTreeCancellation(cmd)
+	cmd.WaitDelay = 100 * time.Millisecond
+	output, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	var lines []string
+	for line := range strings.Lines(string(output)) {
+		line = strings.TrimPrefix(strings.TrimSpace(line), "- ")
+		if line != "" && !strings.Contains(line, "https://") {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, " · ")
 }
 
 // ConnectedDeviceID is the id Perplexity knows this computer by, or empty when it is not known to be connected.

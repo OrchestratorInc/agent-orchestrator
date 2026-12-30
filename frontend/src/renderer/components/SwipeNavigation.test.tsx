@@ -110,6 +110,55 @@ describe("SwipeNavigation", () => {
 		}
 	});
 
+	it("brings the pucks out from under the sidebar and an open inspector", () => {
+		const place = (el: Element, left: number, right: number) =>
+			Object.defineProperty(el, "getBoundingClientRect", {
+				configurable: true,
+				value: () => ({ left, right, width: right - left, top: 0, bottom: 900, height: 900, x: left, y: 0 }) as DOMRect,
+			});
+		// Another layout's sidebar, as the shell's sits behind a settings dialog.
+		const otherSidebarGap = document.createElement("div");
+		otherSidebarGap.dataset.slot = "sidebar-gap";
+		document.body.prepend(otherSidebarGap);
+		place(otherSidebarGap, 0, 240);
+		try {
+			const { container, getByTestId } = render(
+				<div data-slot="sidebar-wrapper">
+					<div data-slot="sidebar-gap" />
+					<Harness><div data-slot="inspector-gap" /></Harness>
+				</div>,
+			);
+			const pane = getByTestId("pane");
+			const box = pane.querySelector<HTMLElement>("[data-swipe-pucks]");
+			const back = pane.querySelector<HTMLElement>('[data-swipe-puck="back"]');
+			const sidebarGap = container.querySelector('[data-slot="sidebar-gap"]');
+			const inspectorGap = pane.querySelector('[data-slot="inspector-gap"]');
+			if (!box || !back || !sidebarGap || !inspectorGap) throw new Error("missing swipe pucks");
+			// macOS: the pane starts 8px under the expanded sidebar's edge.
+			place(pane, 232, 1440);
+			place(sidebarGap, 0, 240);
+			place(inspectorGap, 1100, 1440);
+			fingers("down");
+			swipe(pane, drag(-8, 3), 0);
+			expect(box.style.left).toBe("8px");
+			expect(box.style.right).toBe("340px");
+			expect(back.style.opacity).toBe("1");
+			fingers("up");
+			expect(back.style.transform).toContain("translate3d(-44px");
+
+			place(pane, 0, 1440);
+			place(sidebarGap, 0, 0);
+			place(inspectorGap, 1440, 1440);
+			fingers("down");
+			swipe(pane, drag(8, 3), 0);
+			fingers("up");
+			expect(box.style.left).toBe("0px");
+			expect(box.style.right).toBe("0px");
+		} finally {
+			otherSidebarGap.remove();
+		}
+	});
+
 	it("goes back after a two-finger swipe right past the threshold", () => {
 		const { getByTestId } = render(<Harness />);
 		swipe(getByTestId("pane"), drag(-20, 8));
