@@ -176,7 +176,7 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 		},
 	};
 	useLayoutEffect(() => { model.actions = actionsNow; });
-	useEffect(() => widget.current?.workbook?.refresh(), [root, view]);
+	useEffect(() => { widget.current?.workbook?.refresh(); }, [root, view]);
 
 	useLayoutEffect(() => {
 		if (!root) return;
@@ -633,7 +633,7 @@ function SheetTabs({ focusGrid, names, onPick, onStep, picked }: { focusGrid: ()
 	const [renaming, setRenaming] = useState<string | null>(null);
 	const startRename = useRef<string | null>(null);
 	const current = useRef<HTMLDivElement>(null);
-	useEffect(() => current.current?.scrollIntoView({ block: "nearest", inline: "nearest" }), [picked]);
+	useEffect(() => { current.current?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [picked]);
 	const taken = (name: string) => names.some((other) => other.toLowerCase() === name.toLowerCase());
 	const add = () => {
 		let number = names.length + 1;
