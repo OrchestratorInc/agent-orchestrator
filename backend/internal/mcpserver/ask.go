@@ -30,6 +30,7 @@ var askUserReviewTool = func() *mcp.Tool {
 func askUserPath(sessionID string) string { return sessionPath(sessionID, "/conversation/questions") }
 
 // longAsks holds the sessions whose last ask_user call was sent back as too long, so that the next one is always shown.
+// A long call the daemon did not take keeps its session here, for the retry.
 // It outlives a server, which the HTTP service makes anew for each request.
 var longAsks sync.Map
 
@@ -65,6 +66,9 @@ func (s *server) callAskUser(ctx context.Context, req *mcp.CallToolRequest) (*mc
 	}
 	var response askuser.Response
 	if err := s.daemon.PostJSON(ctx, askUserPath(sessionID), askuser.Request{Questions: questions}, &response); err != nil {
+		if askuser.TooLong(questions) != nil {
+			longAsks.Store(sessionID, struct{}{})
+		}
 		return mcpToolError(err), nil
 	}
 	text, err := askuser.ResultText(response)

@@ -9,7 +9,7 @@ const ReplyRule = "Start with what needs the user, if anything, such as a decisi
 // QuestionRule is how an agent asks the user something, whichever question tool it has. Every session prompt quotes it once.
 const QuestionRule = "Ask the user only what they must decide; take sensible defaults for the rest and say so. " +
 	"Each question is one short sentence, about 100 characters, that they understand without knowing the code. " +
-	"Background is one or two short sentences, in ask_user's context field or, without one, your message. Each option is a few words. Ask one question, rarely two."
+	"Background is one or two short sentences, in ask_user's context field or, without one, right after the question. Each option is a few words. Ask one question, rarely two."
 
 // SessionLinkRule is how an agent mentions a session in anything the user reads. project is the project ID in the link, or
 // its placeholder. Every prompt quotes it; commands/session.md has the cases it leaves out.

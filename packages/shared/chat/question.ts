@@ -1,6 +1,9 @@
 const CONTEXT_META_KEY = "_askUserQuestionContext";
 const LONG_QUESTION = 160;
 const SHORTEST_TITLE = 12;
+/** A reference link reads only beside its definition, so a text with one stays whole. */
+const LINK_DEFINITION = /^ {0,3}\[[^\]\n]+\]:\s*\S/m;
+const ABBREVIATION = /(?:^|[\s("'])(?:[a-z](?:\.[a-z])*|etc|vs|cf|ca|approx|incl|no|nr|fig|ver|mr|mrs|ms|dr|st|jr|sr|inc|ltd|co)\.\s*$/i;
 
 /** A question as its card shows it: the question itself, and any background under it. */
 export type AskedQuestion = { title: string; context?: string };
@@ -17,7 +20,7 @@ export function askedQuestion(text: string, meta?: unknown): AskedQuestion {
 		if (title) return { title, context: marked.trim() };
 	}
 	const whole = text.trim();
-	if (whole.length <= LONG_QUESTION) return { title: text };
+	if (whole.length <= LONG_QUESTION || LINK_DEFINITION.test(whole)) return { title: text };
 	const paragraph = whole.indexOf("\n\n");
 	const first = paragraph < 0 ? "" : whole.slice(0, paragraph).trim();
 	if (standsAsTitle(first)) return { title: first, context: whole.slice(paragraph).trim() };
@@ -45,7 +48,7 @@ function sentences(text: string): string[] {
 	for (const mark of text.matchAll(/[.!?]["'”’)\]*_]*\s+|[。！？]/g)) {
 		const end = (mark.index ?? 0) + mark[0].length;
 		const next = text[end];
-		if (next === undefined || next !== next.toUpperCase()) continue;
+		if (next === undefined || next !== next.toUpperCase() || ABBREVIATION.test(text.slice(start, end))) continue;
 		found.push(text.slice(start, end));
 		start = end;
 	}

@@ -187,9 +187,9 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 });
 
 /** Quiet Markdown cut to a few lines. Its links are words, a session's its name, since what holds the line takes the tap. */
-export function ChatMarkdownLine({ text, lines }: { text: string; lines: number }) {
+export function ChatMarkdownLine({ text, lines, onLineCount }: { text: string; lines?: number; onLineCount?: (count: number) => void }) {
 	const styles = useThemedStyles(makeQuietStyles);
-	return <Text numberOfLines={lines} style={styles.body}>{inline(text, styles, false)}</Text>;
+	return <Text numberOfLines={lines} style={styles.body} onTextLayout={onLineCount ? (event) => onLineCount(event.nativeEvent.lines.length) : undefined}>{inline(text, styles, false)}</Text>;
 }
 
 // A task's box, in each platform's own checkbox glyph.

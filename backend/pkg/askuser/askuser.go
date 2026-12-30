@@ -161,7 +161,7 @@ func textLength(text string) int {
 // TooLong is what to tell the agent about a question far too long to read on a card, or nil. Such a question can still be
 // shown, so send it back at most once: never refuse it for good.
 func TooLong(questions []Question) error {
-	const again = "Then call ask_user again right away, or the user is never asked. That call is shown as you send it."
+	const again = "Then call ask_user again right away, or the user is never asked. That call is shown as you send it"
 	for index, question := range questions {
 		if question.ReviewPR != "" {
 			continue
