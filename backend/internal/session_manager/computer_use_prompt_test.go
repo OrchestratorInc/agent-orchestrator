@@ -396,8 +396,10 @@ func TestPromptNamesBrowserRunOnlyWhenAvailable(t *testing.T) {
 	if !strings.Contains(promptFor(domain.HarnessOpenHands, true), "ao browser run") {
 		t.Fatal("OpenHands filters the session capability out of its MCP child")
 	}
-	if !strings.Contains(promptFor(domain.HarnessPrimeAgent, true), "ao browser run") {
-		t.Fatal("Prime's ACP server filters inherited credentials")
+	for _, harness := range []domain.AgentHarness{domain.HarnessPrimeAgent, domain.HarnessHermes} {
+		if !strings.Contains(promptFor(harness, true), "ao browser run") {
+			t.Fatalf("%s filters inherited credentials from ACP servers", harness)
+		}
 	}
 	for _, h := range []domain.AgentHarness{domain.HarnessCodewhale, domain.HarnessVibe} {
 		for _, chat := range []bool{true, false} {

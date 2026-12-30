@@ -81,7 +81,7 @@ func chatBrowserRoute(harness domain.AgentHarness) browserRoute {
 	// Bridges don't forward ACP servers. These native clients either ignore
 	// session servers or don't pass the browser capability to stdio children.
 	case domain.HarnessAider, domain.HarnessContinue, domain.HarnessMemcode,
-		domain.HarnessPerplexity, domain.HarnessOpenHands, domain.HarnessPrimeAgent:
+		domain.HarnessPerplexity, domain.HarnessOpenHands, domain.HarnessPrimeAgent, domain.HarnessHermes:
 		return browserStdin
 	case domain.HarnessOpenInterpreter:
 		// Its ACP host supports project MCP only with full access.
