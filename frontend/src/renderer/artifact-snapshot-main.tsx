@@ -27,13 +27,15 @@ type State = "loading" | "ready" | "unavailable" | "error";
 /** How long the preview must stay still before it counts as drawn; a PDF paints its canvas later than the DOM. */
 const QUIET_MS = 500;
 const QUIET_PDF_MS = 1_200;
+/** How long a loaded deck has to say it has painted: other previews wait behind it, so it is then given up on, uncached. */
+const DECK_DRAW_MS = 5_000;
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { networkMode: "always", retry: false, refetchOnWindowFocus: false } } });
 let activity = Date.now();
 let quietMs = QUIET_MS;
 let started = false;
 let mounted: { root: Root; observer: MutationObserver } | undefined;
-const loadedFrames = new WeakSet<Element>();
+const loadedFrames = new WeakMap<Element, number>();
 
 function bump() {
 	activity = Date.now();
@@ -45,16 +47,17 @@ function state(): State {
 	const reported = marker?.dataset.previewState;
 	if (reported === "unavailable") return "unavailable";
 	if (reported === "error") return "error";
+	// A deck says which load of its page it has painted, which can be long after the load itself.
+	const deck = root?.querySelector<HTMLIFrameElement>("iframe[data-drawn]");
+	if (deck && deck.dataset.drawn !== new URL(deck.src).search) {
+		return Date.now() - (loadedFrames.get(deck) ?? Infinity) > DECK_DRAW_MS ? "error" : "loading";
+	}
 	if (!started || reported !== "content" || !root) return "loading";
 	if (Date.now() - activity < quietMs || document.fonts.status !== "loaded") return "loading";
 	for (const image of root.querySelectorAll("img")) if (!image.complete) return "loading";
 	for (const video of root.querySelectorAll("video")) if (video.readyState < 2) return "loading";
 	// An HTML page can take longer than the quiet period to load; a frame still loading is a blank or half-drawn card.
-	for (const frame of root.querySelectorAll("iframe")) {
-		if (!loadedFrames.has(frame)) return "loading";
-		// A deck says which load of its page it has painted, which can be long after the load itself.
-		if (frame.dataset.drawn !== undefined && frame.dataset.drawn !== new URL(frame.src).search) return "loading";
-	}
+	for (const frame of root.querySelectorAll("iframe")) if (!loadedFrames.has(frame)) return "loading";
 	return "ready";
 }
 
@@ -150,6 +153,6 @@ document.getElementById("root")?.addEventListener("load", (event) => {
 		}));
 		return;
 	}
-	loadedFrames.add(frame);
+	loadedFrames.set(frame, Date.now());
 }, true);
 (window as unknown as { __aoSnapshot: unknown }).__aoSnapshot = { start, state, encode, reset };

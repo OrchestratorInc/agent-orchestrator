@@ -53,7 +53,7 @@ export function SlideDeckThumbnail({ row, onState }: { row: ArtifactRow; onState
 			{shown ? (
 				<iframe
 					ref={frame}
-					data-drawn={drawn}
+					data-drawn={drawn ?? "no"}
 					className="absolute left-1/2 top-1/2 border-0"
 					loading="eager"
 					sandbox="allow-scripts allow-same-origin"
