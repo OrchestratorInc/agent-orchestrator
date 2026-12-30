@@ -213,6 +213,15 @@ describe("session links", () => {
 			["./docs/報告書（最終）.md", "inlineCode"],
 			["/workspace/報告（1）/src/app.ts", "inlineCode"],
 		]);
+		expect(found("参照：./docs/README、src/app.ts:42")).toEqual([
+			["./docs/README", "inlineCode"],
+			["src/app.ts:42", "inlineCode"],
+		]);
+		expect(found("/workspace/README，請檢查 と ./Dockerfile،يرجى")).toEqual([
+			["/workspace/README", "inlineCode"],
+			["./Dockerfile", "inlineCode"],
+		]);
+		expect(found("確認（/workspace/資料（最終）/report.漢字）")).toEqual([["/workspace/資料（最終）/report.漢字", "inlineCode"]]);
 
 		const tree = {
 			type: "paragraph",
