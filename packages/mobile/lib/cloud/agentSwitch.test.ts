@@ -153,16 +153,24 @@ describe("what a picked cloud agent starts on", () => {
 	it("carries an AGY effort in its model's id", () => {
 		const pick = withSwitchEffort({ harness: "agy", modelLabel: "Gemini 3", model: "gemini-3-high" }, agy, { model: "gemini-3-low" });
 		expect(pick).toEqual({ harness: "agy", modelLabel: "Gemini 3", model: "gemini-3-low", effort: "low" });
-		expect(cloudSwitchSettings(pick, agy, "high")).toEqual({ model: "gemini-3-low" });
+		expect(cloudSwitchSettings(pick, agy, "gemini-3-high")).toEqual({ model: "gemini-3-low" });
 	});
 
 	it("restores an AGY level remembered from the model's id, until another is picked", () => {
 		const family = { harness: "agy", modelLabel: "Gemini 3", model: "gemini-3-high" };
-		expect(cloudSwitchSettings(family, agy, "low")).toEqual({ model: "gemini-3-low" });
-		expect(cloudSwitchSettings({ harness: "agy", modelLabel: "" }, agy, "low")).toEqual({ model: "gemini-3-low" });
+		expect(cloudSwitchSettings(family, agy, "gemini-3-low")).toEqual({ model: "gemini-3-low" });
+		expect(cloudSwitchSettings({ harness: "agy", modelLabel: "" }, agy, "gemini-3-low")).toEqual({ model: "gemini-3-low" });
 		expect(cloudSwitchSettings({ harness: "agy", modelLabel: "" }, agy)).toEqual({});
 		const high = withSwitchEffort(family, agy, { model: "gemini-3-high" });
-		expect(cloudSwitchSettings(high, agy, "low")).toEqual({ model: "gemini-3-high" });
+		expect(cloudSwitchSettings(high, agy, "gemini-3-low")).toEqual({ model: "gemini-3-high" });
+	});
+
+	it("keeps the level of an AGY model listed without one in its id", () => {
+		const plain = [{ id: "gemini-3", displayName: "Gemini 3", default: true }, agy[0], agy[1]];
+		const low = { harness: "agy", modelLabel: "Gemini 3", model: "gemini-3-low" };
+		const medium = withSwitchEffort(low, plain, { model: "gemini-3" });
+		expect(cloudSwitchSettings(medium, plain, "gemini-3-low")).toEqual({ model: "gemini-3" });
+		expect(cloudSwitchSettings(low, plain, "gemini-3")).toEqual({ model: "gemini-3" });
 	});
 
 	it("names the model of a switch read from Cloud", () => {

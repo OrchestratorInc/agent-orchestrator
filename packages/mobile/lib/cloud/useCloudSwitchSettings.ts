@@ -22,24 +22,24 @@ export function useCloudSwitchSettings({ orgId, sessionId, harness, pending, sta
 	chatModels: Readonly<Record<string, ChatModel[]>> | undefined;
 	onPick(pick: PendingAgentSwitch): void;
 }): { nextTurn: NonNullable<ChatTurnSettingsControlProps["otherAgents"]>["nextTurn"]; atSend(pick: PendingAgentSwitch): { pick: PendingAgentSwitch; settings: TurnSettings } } {
-	const [remembered, setRemembered] = useState<{ key: string; effort?: string }>();
+	const [remembered, setRemembered] = useState<{ scope: string; efforts: Readonly<Record<string, string | undefined>> }>();
 	const target = pending?.harness;
-	// The running agent is part of the key: a switch away and back may have saved another level.
-	const key = `${orgId}/${sessionId}/${harness}/${target}`;
+	// The running agent is part of the scope: a switch away and back may have saved another level.
+	const scope = `${orgId}/${sessionId}/${harness}`;
 	useEffect(() => {
 		if (!orgId || !target) return;
 		let cancelled = false;
-		void savedAgentEffort(orgId, sessionId, target).then((effort) => { if (!cancelled) setRemembered({ key, effort }); });
+		void savedAgentEffort(orgId, sessionId, target).then((effort) => { if (!cancelled) setRemembered((held) => ({ scope, efforts: { ...(held?.scope === scope ? held.efforts : {}), [target]: effort } })); });
 		return () => { cancelled = true; };
-	}, [key, orgId, sessionId, target]);
-	const effort = remembered?.key === key ? remembered.effort : undefined;
-	const latest = useRef({ pending, chatModels, effort });
-	latest.current = { pending, chatModels, effort };
+	}, [scope, orgId, sessionId, target]);
+	const efforts = remembered?.scope === scope ? remembered.efforts : undefined;
+	const latest = useRef({ pending, chatModels, efforts });
+	latest.current = { pending, chatModels, efforts };
 	// Read as the request is built: a send may have waited on an upload since it was tapped.
 	const atSend = useCallback((tapped: PendingAgentSwitch) => {
 		const now = latest.current;
 		const pick = now.pending?.harness === tapped.harness ? now.pending : tapped;
-		return { pick, settings: cloudSwitchSettings(pick, now.chatModels?.[pick.harness] ?? NO_MODELS, now.effort) };
+		return { pick, settings: cloudSwitchSettings(pick, now.chatModels?.[pick.harness] ?? NO_MODELS, now.efforts?.[pick.harness]) };
 	}, []);
 	const nextTurn = useMemo(() => {
 		const shown = pending ?? started;
@@ -48,13 +48,13 @@ export function useCloudSwitchSettings({ orgId, sessionId, harness, pending, sta
 		return {
 			models,
 			// A started switch says what it runs on: a level remembered here is not its.
-			settings: cloudSwitchSettings(shown, models, pending ? effort : undefined),
+			settings: cloudSwitchSettings(shown, models, pending ? efforts?.[shown.harness] : undefined),
 			onSettings: async (next: TurnSettings) => {
-				// Refused, so the effort control drops a level picked as the switch started.
-				if (!pending) throw new Error("The switch has already started.");
+				// Refused, so the effort control drops a level picked as the switch started; the pick can outlast that a moment.
+				if (!pending || started) throw new Error("The switch has already started.");
 				onPick(withSwitchEffort(pending, models, next));
 			},
 		};
-	}, [chatModels, effort, onPick, pending, started]);
+	}, [chatModels, efforts, onPick, pending, started]);
 	return { nextTurn, atSend };
 }

@@ -7,12 +7,13 @@
 // session's interface. As in a local chat, choosing another agent in the
 // composer's model menu only records the choice; the next message starts the
 // switch and then goes to the new agent, which answers it.
-import { listsModelVariants, modelVariantEffort } from "../../../shared/models/model-variants";
+import { findModelVariant, listsModelVariants, modelVariantEffort } from "../../../shared/models/model-variants";
 import { requestedSwitchModel, type AgentSwitchTarget, type PendingAgentSwitch } from "../agentSwitch";
 import type { SessionInterfaceTransition } from "../chat/api";
 import type { AgentSwitchMenu } from "../chat/useAgentSwitchMenu";
 import { readableModelId, turnSettingsRows, turnSettingTopic } from "../chat/turnSettingsModel";
 import type { ChatModel, ConversationActivity, ConversationItem, ConversationSnapshot, TurnSettings } from "../chat/types";
+import { modelFamilies } from "../modelAvailability";
 import { withFallbackEffort } from "../modelEffort";
 import { menuModelName } from "../spawnModel";
 import { mobileInterfaceTransitionIsActive } from "../session/interfaceTransition";
@@ -76,18 +77,24 @@ function switchEffortRow(harness: string, model: string | undefined, models: Cha
 	return rows.find((row) => row.kind === "select" && turnSettingTopic(row) === "effort");
 }
 
+/** The level a model id runs at: an id without one takes the level its family leaves free. */
+function variantEffort(id: string, models: ChatModel[]): string | undefined {
+	return findModelVariant(modelFamilies(models.map((model) => ({ ...model, label: model.displayName }))), id)?.variant.effort ?? modelVariantEffort(id);
+}
+
 /**
  * The model and effort a picked agent starts on: what the composer shows while
  * the switch waits, and what the switch sends. The effort is the one picked,
  * else the one the chat last ran that agent at (`remembered`), where the model
  * offers it, else the model's default. An AGY model's id carries its effort,
- * so there the level chooses the model sent.
+ * so there the level chooses the model sent, and `remembered` is a model id.
  */
 export function cloudSwitchSettings(pick: PendingAgentSwitch, models: ChatModel[], remembered?: string): TurnSettings {
 	const model = requestedSwitchModel(pick.model);
 	const row = switchEffortRow(pick.harness, model, models);
 	if (listsModelVariants(pick.harness)) {
-		const variant = [pick.effort, remembered].map((level) => level && row?.choices.find((choice) => modelVariantEffort(choice.value) === level)).find(Boolean);
+		const variant = [pick.effort, remembered && variantEffort(remembered, models)]
+			.map((level) => level && row?.choices.find((choice) => variantEffort(choice.value, models) === level)).find(Boolean);
 		const sent = variant && !variant.selected ? variant.value : model;
 		return sent ? { model: sent } : {};
 	}
@@ -100,7 +107,7 @@ export function cloudSwitchSettings(pick: PendingAgentSwitch, models: ChatModel[
 /** The pick after its effort was changed: `next` is what the composer's effort control saves. */
 export function withSwitchEffort(pick: PendingAgentSwitch, models: ChatModel[], next: TurnSettings): PendingAgentSwitch {
 	const model = requestedSwitchModel(pick.model);
-	if (next.model && listsModelVariants(pick.harness)) return { ...pick, model: next.model, effort: modelVariantEffort(next.model) };
+	if (next.model && listsModelVariants(pick.harness)) return { ...pick, model: next.model, effort: variantEffort(next.model, models) };
 	// The control saves the model's default as no pick; here it is one, over the remembered level.
 	return { ...pick, effort: next.reasoningEffort ?? switchEffortRow(pick.harness, model, models)?.defaultValue };
 }

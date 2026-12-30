@@ -40,7 +40,8 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	const modelChoices = splitModelChoices(modelRow?.choices ?? [], snapshot.harness);
 	const parts = turnSettingsParts(snapshot, models, options);
 	const off = Boolean(disabled);
-	const modelOff = off || Boolean(otherAgents?.started);
+	const started = Boolean(otherAgents?.started);
+	const modelOff = off || started;
 	// A SwiftUI menu keeps showing the choice it was given when the save fails
 	// and the setting stays put. Rebuilding the menus then shows the setting as
 	// saved; they have long closed, so nothing visibly moves.
@@ -48,6 +49,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 
 	const pending = otherAgents?.pending ?? otherAgents?.started;
 	const choose = (row: TurnSettingRow, choice: string | boolean) => {
+		if (started) return;
 		const write = turnSettingWrite(snapshot.settings, row, choice);
 		const saved = write.kind === "option" ? onOption(write.id, write.value) : onSettings(write.settings);
 		void saved.then(() => {}, () => setGeneration((value) => value + 1));
@@ -56,7 +58,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	// The running agent's model chosen again keeps the running agent: the pick
 	// drops, and the model is saved only if it changed (desktop's keepCurrent).
 	const chooseCurrent = (row: TurnSettingRow, choice: { value: string; selected: boolean }) => {
-		if (pending) otherAgents?.onPick(undefined);
+		if (pending && !started) otherAgents?.onPick(undefined);
 		if (!choice.selected) choose(row, choice.value);
 	};
 
@@ -86,7 +88,8 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 					</Button>
 				) : (
 					<Menu
-						key={`model-${generation}`}
+						// Rebuilt as a switch starts too: a menu left open would still take a pick.
+						key={`model-${generation}-${started}`}
 						label={capsuleLabel}
 						modifiers={capsuleModifiers}
 					>
@@ -113,7 +116,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 											selected={pending?.harness === agent.id && (pending.model ?? AUTOMATIC_MODEL) === model.id}
 											// Another model of the agent already picked keeps what was
 											// turned on for it (see repickedSwitch).
-											onChoose={() => otherAgents.onPick(repickedSwitch({
+											onChoose={() => started ? undefined : otherAgents.onPick(repickedSwitch({
 												harness: agent.id,
 												model: model.id === AUTOMATIC_MODEL ? undefined : model.id,
 												modelLabel: model.id === AUTOMATIC_MODEL ? list?.defaultLabel ?? "Default model" : model.label,

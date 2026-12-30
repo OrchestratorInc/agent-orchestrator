@@ -1,6 +1,6 @@
 import { Box, DropdownMenu, DropdownMenuItem, HorizontalDivider, Icon, RNHostView, Text } from "@expo/ui/jetpack-compose";
 import { height, testID, width } from "@expo/ui/jetpack-compose/modifiers";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ComposerControlsRow, HarnessMark, KEEP_KEYBOARD, MenuRow, ModelCapsuleMenu, SUBMENU, useCloseMenuOnBack, useMenuTriggers } from "../composeMenu.android";
 import { defaultModelChoice } from "../spawnModel";
 import { AUTOMATIC_MODEL, repickedSwitch } from "../agentSwitch";
@@ -48,11 +48,15 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	const modelChoices = splitModelChoices(modelRow?.choices ?? [], snapshot.harness);
 	const parts = turnSettingsParts(snapshot, models, options);
 	const off = Boolean(disabled);
-	const modelOff = off || Boolean(otherAgents?.started);
+	const started = Boolean(otherAgents?.started);
+	const modelOff = off || started;
+	// A menu left open as a switch starts goes: a pick there would not be what the switch sent.
+	useEffect(() => { if (started) setOpenMenu(null); }, [started]);
 
 	// Only a real change is worth a tick and a write.
 	const choose = (row: TurnSettingRow, value: string) => {
 		close();
+		if (started) return;
 		if (row.choices.find((choice) => choice.value === value)?.selected) return;
 		haptics.select();
 		const write = turnSettingWrite(snapshot.settings, row, value);
@@ -61,6 +65,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	};
 	const toggle = (row: TurnSettingRow) => {
 		close();
+		if (started) return;
 		haptics.select();
 		const write = turnSettingWrite(snapshot.settings, row, !row.enabled);
 		if (write.kind === "option") void onOption(write.id, write.value).catch(() => {});
@@ -75,6 +80,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	// turned on for it (see repickedSwitch).
 	const pick = (agentId: string, model: { id: string; label: string; unavailableReason?: string }, defaultLabel?: string) => {
 		close();
+		if (started) return;
 		haptics.select();
 		otherAgents?.onPick(repickedSwitch({
 			harness: agentId,
@@ -84,7 +90,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	};
 	// The running agent's model chosen again keeps the running agent (desktop's keepCurrent).
 	const chooseCurrent = (row: TurnSettingRow, value: string) => {
-		if (pending) otherAgents?.onPick(undefined);
+		if (pending && !started) otherAgents?.onPick(undefined);
 		choose(row, value);
 	};
 	const capsuleHarness = pending?.harness ?? snapshot.harness;

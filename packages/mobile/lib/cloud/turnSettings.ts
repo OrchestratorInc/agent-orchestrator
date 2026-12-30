@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { listsModelVariants, modelVariantEffort } from "../../../shared/models/model-variants";
+import { listsModelVariants } from "../../../shared/models/model-variants";
 import type { PendingAgentSwitch } from "../agentSwitch";
 import type { CloudApprovalMode } from "./types";
 
@@ -12,11 +12,11 @@ export const legacySettingsKey = (orgId: string, sessionId: string) => `ao.cloud
  */
 export const settingsKey = (orgId: string, sessionId: string, harness: string) => `${legacySettingsKey(orgId, sessionId)}.${harness}`;
 
-/** The effort this chat last ran an agent at, for a switch back to it. */
+/** The effort this chat last ran an agent at, for a switch back to it; the model id where that carries the effort (AGY). */
 export async function savedAgentEffort(orgId: string, sessionId: string, harness: string): Promise<string | undefined> {
 	try {
 		const saved = JSON.parse(await AsyncStorage.getItem(settingsKey(orgId, sessionId, harness)) ?? "null") as { model?: unknown; reasoningEffort?: unknown } | null;
-		const effort = listsModelVariants(harness) && typeof saved?.model === "string" ? modelVariantEffort(saved.model) : saved?.reasoningEffort;
+		const effort = listsModelVariants(harness) ? saved?.model : saved?.reasoningEffort;
 		return typeof effort === "string" && effort ? effort : undefined;
 	} catch {
 		return undefined;

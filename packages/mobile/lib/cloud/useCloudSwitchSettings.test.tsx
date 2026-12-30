@@ -174,3 +174,22 @@ it("closes the open pickers as a switch starts, dropping a level not yet saved",
 	expect(slider().slider.pick()).toBeUndefined();
 	expect(onSettings).not.toHaveBeenCalled();
 });
+
+it("keeps a tapped agent's remembered effort when another agent is picked while the send waits", async () => {
+	storage.getItem.mockImplementation(async (key: string) => key === settingsKey("org", "s1", "codex") ? JSON.stringify({ reasoningEffort: "low" }) : key === settingsKey("org", "s1", "grok") ? JSON.stringify({ reasoningEffort: "xhigh" }) : null);
+	await open({ harness: "claude-code" });
+	const tapped = codex();
+	await switchTo(tapped);
+	await switchTo({ harness: "grok", modelLabel: "Grok" });
+	expect(send(tapped).settings).toEqual({ reasoningEffort: "low" });
+});
+
+it("refuses an effort once the switch has started, even before the pick clears", async () => {
+	await open({ harness: "claude-code" });
+	await switchTo(codex({ model: "gpt" }));
+	await act(async () => { slider().slider.setOpen(true); slider().onChoose("xhigh"); });
+	await act(async () => { renderer.update(<Chat harness="claude-code" started={codex({ model: "gpt", effort: "medium" })} />); });
+	await act(async () => { slider().onClose(); });
+	expect(sent()).toEqual({ model: "gpt", reasoningEffort: "medium" });
+	expect(slider().slider.pick()).toBeUndefined();
+});
