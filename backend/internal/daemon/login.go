@@ -13,26 +13,39 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
-func recoverAfterLogin(ctx context.Context, store *sqlite.Store, accounts *agentaccounts.Service, chats *chat.Service, manager sessionLifecycle, changes <-chan struct{}, log *slog.Logger) {
+type confirmedLogin struct {
+	id string
+	at time.Time
+}
+
+func recoverAfterLogin(ctx context.Context, store *sqlite.Store, accounts *agentaccounts.Service, chats *chat.Service, manager sessionLifecycle, changes <-chan confirmedLogin, log *slog.Logger) {
 	defer sentryobs.RecoverBackground()
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
+	var login confirmedLogin
 	for ctx.Err() == nil {
-		if err := resumeWaiting(ctx, store, accounts, chats, manager, log); err != nil && ctx.Err() == nil {
+		if err := resumeWaiting(ctx, store, accounts, chats, manager, login, log); err != nil && ctx.Err() == nil {
 			log.Warn("check work awaiting sign-in", "error", err)
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-changes:
+		case login = <-changes:
 		case <-ticker.C:
+			login = confirmedLogin{}
 		}
 	}
 }
 
-func resumeWaiting(ctx context.Context, store *sqlite.Store, accounts *agentaccounts.Service, chats *chat.Service, manager sessionLifecycle, log *slog.Logger) error {
+func resumeWaiting(ctx context.Context, store *sqlite.Store, accounts *agentaccounts.Service, chats *chat.Service, manager sessionLifecycle, login confirmedLogin, log *slog.Logger) error {
 	checked := map[string]time.Time{}
 	check := func(id string) time.Time {
+		if login.id != "" {
+			if login.id != id {
+				return time.Time{}
+			}
+			return login.at
+		}
 		if at, ok := checked[id]; ok {
 			return at
 		}
@@ -82,8 +95,11 @@ func resumeWaiting(ctx context.Context, store *sqlite.Store, accounts *agentacco
 		if _, err := store.NextQueuedTurn(ctx, conversation.ConversationID); err != nil {
 			continue
 		}
-		if err := chats.ReleaseQueued(ctx, id); err != nil {
+		if err := chats.ReleaseAfterLogin(ctx, id); err != nil {
 			log.Warn("release chat after sign-in", "session", id, "error", err)
+			if writeErr := store.RequireSessionLogin(ctx, id, domain.NeedsSignIn, time.Now().UTC()); writeErr != nil {
+				return writeErr
+			}
 		}
 	}
 	resume, ok := manager.(interface {

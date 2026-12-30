@@ -2044,6 +2044,12 @@ func (c *Controller) sendLocked(
 			if queuedAhead, err = c.queueHeld(ctx); err != nil {
 				return domain.ConversationTurn{}, err
 			}
+			if !queuedAhead && c.reviewID == "" && c.waitForLogin != nil {
+				queuedAhead, err = c.waitForLogin(ctx, c.sessionID, c.harness, c.conversation.ID, false)
+				if err != nil {
+					return domain.ConversationTurn{}, err
+				}
+			}
 		}
 	}
 	// A message sent to another agent waits in the queue even with nothing running:
@@ -2051,12 +2057,6 @@ func (c *Controller) sendLocked(
 	waitsForSwitch := queueWhenBusy && msg.QueuedProviderSwitch != "" && c.reviewID == ""
 	needsRefresh := queueWhenBusy && c.needsEndpointRefresh()
 	shouldQueue := queueWhenBusy && (c.busy() || queuedAhead || waitsForSwitch || msg.Parked || pauseDrain || needsRefresh)
-	if !shouldQueue && queueWhenBusy && c.harness == domain.HarnessClaudeCode && c.reviewID == "" && c.waitForLogin != nil {
-		shouldQueue, err = c.waitForLogin(ctx, c.sessionID, c.harness, c.conversation.ID, false)
-		if err != nil {
-			return domain.ConversationTurn{}, err
-		}
-	}
 	markedSending := false
 	if !shouldQueue {
 		c.setSendingTurn(turnID)

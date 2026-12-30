@@ -960,10 +960,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	}
 	sessionSvc.SetComputerLoginCheck(agentAccountSvc.RunsOnComputerLogin)
 	sessionSvc.SetUsageLimitAdvisor(agentAccountSvc)
-	loginChanges := make(chan struct{}, 1)
-	agentAccountSvc.SetLoginConfirmed(func(domain.AgentAccount, time.Time) {
+	loginChanges := make(chan confirmedLogin, 16)
+	agentAccountSvc.SetLoginConfirmed(func(account domain.AgentAccount, at time.Time) {
 		select {
-		case loginChanges <- struct{}{}:
+		case loginChanges <- confirmedLogin{account.ID, at}:
 		default:
 		}
 	})

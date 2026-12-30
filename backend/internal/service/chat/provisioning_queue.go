@@ -251,3 +251,16 @@ func (s *Service) drainAll(ctx context.Context, id domain.SessionID) error {
 	}
 	return controller.drain(ctx)
 }
+
+func (s *Service) ReleaseAfterLogin(ctx context.Context, id domain.SessionID) error {
+	record, err := s.requireChatSession(ctx, id)
+	if err != nil || record.IsTerminated {
+		return err
+	}
+	if record.HibernatedAt == nil && !s.HasLiveChatController(id) && s.resumeAgent != nil {
+		if err := s.resumeAgent(ctx, id); err != nil {
+			return err
+		}
+	}
+	return s.ReleaseQueued(ctx, id)
+}
