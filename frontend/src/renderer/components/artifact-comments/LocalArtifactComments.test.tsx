@@ -501,4 +501,16 @@ describe("findQuoteRange", () => {
 		expect(range.startContainer.parentElement?.tagName).toBe("P");
 		expect(range.toString()).toBe("sum");
 	});
+
+	it("preserves whitespace-only text nodes as word boundaries across inline elements", () => {
+		document.body.innerHTML = "<p><em>sum</em> <strong>total</strong>, sum</p>";
+		const outside = findQuoteRange(document.body, "sum")!;
+		expect(outside.startContainer.parentElement?.tagName).toBe("EM");
+		expect(outside.toString()).toBe("sum");
+
+		document.body.innerHTML = "<p><em>sum </em><strong>total</strong>, sum</p>";
+		const inside = findQuoteRange(document.body, "sum")!;
+		expect(inside.startContainer.parentElement?.tagName).toBe("EM");
+		expect(inside.toString()).toBe("sum");
+	});
 });
