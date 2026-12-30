@@ -115,6 +115,7 @@ func TestGetAgentHooksFootprintIsGitignored(t *testing.T) {
 
 func TestTerminalProjectMCPServers(t *testing.T) {
 	paths := map[domain.AgentHarness]string{
+		domain.HarnessAgy:    ".agents/mcp_config.json",
 		domain.HarnessCursor: ".cursor/mcp.json",
 		domain.HarnessDevin:  ".devin/mcp_config.local.json",
 		domain.HarnessDroid:  ".factory/mcp.json",
@@ -137,8 +138,9 @@ func TestTerminalProjectMCPServers(t *testing.T) {
 			}
 			var registry struct {
 				MCPServers map[string]struct {
-					Command string
-					Args    []string
+					Command        string
+					Args           []string
+					TimeoutSeconds int
 				}
 			}
 			data, err := os.ReadFile(path)
@@ -146,6 +148,9 @@ func TestTerminalProjectMCPServers(t *testing.T) {
 				t.Fatalf("invalid or unsafe browser registry (%v)", err)
 			}
 			server := registry.MCPServers["ao"]
+			if ha.Harness == domain.HarnessAgy && server.TimeoutSeconds < 120 {
+				t.Fatal("Antigravity must allow the full browser timeout")
+			}
 			if server.Command != cfg.BrowserRunCommand || strings.Join(server.Args, " ") != "mcp --browser-run-only" {
 				t.Fatal("expected only the browser server")
 			}

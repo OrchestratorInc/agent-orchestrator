@@ -34,6 +34,7 @@ func InstallBeside(hooksPath, registryName, exe string) error {
 type ProjectServer struct {
 	Stdio
 	ToolTimeoutMS  int               `json:"toolTimeoutMs,omitempty"`
+	TimeoutSeconds int               `json:"timeoutSeconds,omitempty"`
 	ExecuteTimeout int               `json:"execute_timeout,omitempty"`
 	Env            map[string]string `json:"env,omitempty"`
 }
