@@ -130,16 +130,16 @@ let silhouette = svg(solid("#000"))
 // lit rim and the bottom and right a shaded one, and the eyes sit in a recess.
 // The outline is the flat drawing's and the eyes stay solid Ink.
 let iconRuto: String = {
-    let rim = number(6), recess = 6.0, lit = "#B4E6FF", shaded = "#1785CE"
+    let rim = number(8), recess = 6.0, lit = "#B4E6FF", shaded = "#1785CE"
     let slope = "x1=\"300\" y1=\"330\" x2=\"640\" y2=\"770\" gradientUnits=\"userSpaceOnUse\""
     let stop = { (offset: String, colour: String) in "<stop offset=\"\(offset)\" stop-color=\"\(colour)\"/>" }
     let whole = "width=\"1024\" height=\"1024\""
     let defs = "<defs><path id=\"ruto\" d=\"\(bodyPath)\"/><clipPath id=\"ruto-clip\"><use href=\"#ruto\"/></clipPath>"
         + "<clipPath id=\"ruto-inset\"><use href=\"#ruto\" transform=\"translate(\(rim) \(rim))\"/></clipPath>"
-        + "<linearGradient id=\"ruto-face\" \(slope)>" + stop("0", "#6CCBFC") + stop(".45", sky) + stop("1", "#2CA4EE") + "</linearGradient>"
+        + "<linearGradient id=\"ruto-face\" \(slope)>" + stop("0", "#74CEFD") + stop(".45", sky) + stop("1", "#2CA4EE") + "</linearGradient>"
         + "<linearGradient id=\"ruto-edge\" \(slope)>" + stop("0", lit) + stop("1", shaded) + "</linearGradient>"
         + "<radialGradient id=\"ruto-glow\" cx=\"312\" cy=\"342\" r=\"190\" gradientUnits=\"userSpaceOnUse\">"
-        + "<stop offset=\"0\" stop-color=\"#fff\" stop-opacity=\".22\"/><stop offset=\"1\" stop-color=\"#fff\" stop-opacity=\"0\"/></radialGradient></defs>"
+        + "<stop offset=\"0\" stop-color=\"#fff\" stop-opacity=\".28\"/><stop offset=\"1\" stop-color=\"#fff\" stop-opacity=\"0\"/></radialGradient></defs>"
     let body = shape("url(#ruto-edge)", bodyPath) + "<g clip-path=\"url(#ruto-clip)\"><rect \(whole) fill=\"\(lit)\"/>"
         + "<use href=\"#ruto\" transform=\"translate(\(rim) \(rim))\" fill=\"\(shaded)\"/>"
         + "<g clip-path=\"url(#ruto-inset)\"><use href=\"#ruto\" transform=\"translate(-\(rim) -\(rim))\" fill=\"url(#ruto-face)\"/>"
@@ -358,11 +358,32 @@ func background(_ size: Int) -> CGImage {
 let iconComposerTool = URL(fileURLWithPath: run("/usr/bin/xcode-select", ["-p"]).trimmingCharacters(in: .whitespacesAndNewlines))
     .deletingLastPathComponent().appendingPathComponent("Applications/Icon Composer.app/Contents/Executables/ictool").path
 
-/// A real Icon Composer render of the dark tile (squircle mask applied by ictool).
+/// icon.json with the dark appearance's tile and baton as its only ones.
+let darkDocument: Data = {
+    let dark = { (fills: Any?) -> Any in (fills as! [[String: Any]]).first { $0["appearance"] as? String == "dark" }!["value"]! }
+    var copy = document
+    copy["fill"] = dark(copy.removeValue(forKey: "fill-specializations"))
+    copy["groups"] = (copy["groups"] as! [[String: Any]]).map { group -> [String: Any] in
+        var group = group
+        group["layers"] = (group["layers"] as! [[String: Any]]).map { layer -> [String: Any] in
+            var layer = layer
+            if let fills = layer.removeValue(forKey: "fill-specializations") { layer["fill"] = dark(fills) }
+            return layer
+        }
+        return group
+    }
+    return try! JSONSerialization.data(withJSONObject: copy)
+}()
+
+/// A real Icon Composer render of the dark tile (squircle mask applied by
+/// ictool). Its Dark rendition brightens the glass edge into an outline around
+/// Ruto, so this renders the dark tile with the Default rendition's glass.
 func ictool(platform: String, size: Int) -> CGImage {
-    let output = temporary("\(UUID().uuidString).png")
-    run(iconComposerTool, [iconBundle.path, "--export-image", "--output-file", output.path, "--platform", platform,
-                           "--rendition", "Dark", "--width", "\(size)", "--height", "\(size)", "--scale", "1"])
+    let icon = temporary("\(UUID().uuidString).icon"), output = temporary("\(UUID().uuidString).png")
+    try! fm.copyItem(at: iconBundle, to: icon)
+    try! darkDocument.write(to: icon.appendingPathComponent("icon.json"))
+    run(iconComposerTool, [icon.path, "--export-image", "--output-file", output.path, "--platform", platform,
+                           "--rendition", "Default", "--width", "\(size)", "--height", "\(size)", "--scale", "1"])
     return load(output)
 }
 
