@@ -12,11 +12,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
-	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
@@ -622,21 +620,9 @@ func TestSwitchAndContinuePreservesExplicitPermissionOverStaleModeCatalog(t *tes
 	}
 }
 
-type raiseFailingSessions struct {
-	*sqlite.Store
-	fail bool
-}
-
-func (s *raiseFailingSessions) SetSessionRaisedPermissions(ctx context.Context, id domain.SessionID, mode domain.PermissionMode) error {
-	if s.fail {
-		return errors.New("raise write failed")
-	}
-	return s.Store.SetSessionRaisedPermissions(ctx, id, mode)
-}
-
-func TestFailedModePickRestoresTheProviderAndItsSettings(t *testing.T) {
-	ctx := access.WithCaller(context.Background(), access.Caller{Kind: access.CallerUser})
-	sessions := &raiseFailingSessions{Store: openStore(t), fail: true}
+func TestFailedSwitchAndContinueRestoresTheProviderMode(t *testing.T) {
+	ctx := context.Background()
+	sessions := openStore(t)
 	rec, err := sessions.CreateSession(ctx, domain.SessionRecord{
 		ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
 		Metadata:  domain.SessionMetadata{Permissions: domain.PermissionModeAsk},
@@ -652,7 +638,7 @@ func TestFailedModePickRestoresTheProviderAndItsSettings(t *testing.T) {
 		Choices: []ports.ChatConfigOptionChoice{{Value: "default", Name: "Default"}, {Value: "acceptEdits", Name: "Accept edits"}},
 	})
 	svc := chatsvc.New(chatsvc.Options{
-		Store: sessions.Store, Sessions: sessions, Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+		Store: sessions, Sessions: sessions, Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
 		Log: slog.New(slog.DiscardHandler), NewID: uuid.NewString,
 	})
 	ctrl, err := svc.Start(ctx, chatsvc.StartConfig{
@@ -672,22 +658,6 @@ func TestFailedModePickRestoresTheProviderAndItsSettings(t *testing.T) {
 	}
 	before := ctrl.Settings()
 
-	pick := ports.ChatConfigOptionValue{Select: "acceptEdits"}
-	if _, err := svc.SetConfigOption(ctx, rec.ID, "mode", pick); err == nil {
-		t.Fatal("a pick that was not saved must fail")
-	}
-	if got := ctrl.Settings(); got != before || providerMode() != "default" {
-		t.Fatalf("after a failed pick: settings = %+v, provider mode = %q; want %+v and default", got, providerMode(), before)
-	}
-
-	sessions.fail = false
-	conv.cfgMu.Lock()
-	conv.modeErr = context.DeadlineExceeded
-	conv.cfgMu.Unlock()
-	if _, err := svc.SetConfigOption(ctx, rec.ID, "mode", pick); !errors.Is(err, context.DeadlineExceeded) || providerMode() != "default" {
-		t.Fatalf("after a lost reply: %v, provider mode = %q; want default", err, providerMode())
-	}
-
 	turn, err := svc.Send(ctx, rec.ID, ports.ChatUserMessage{Text: "go", Origin: domain.MessageOriginHuman})
 	if err != nil {
 		t.Fatal(err)
@@ -700,9 +670,13 @@ func TestFailedModePickRestoresTheProviderAndItsSettings(t *testing.T) {
 	}); err == nil || !strings.Contains(err.Error(), "mode refused") {
 		t.Fatalf("switch the provider refused: %v", err)
 	}
-	if refused, _, err := sessions.GetSession(ctx, rec.ID); err != nil || refused.Metadata.RaisedPermissions != "" || ctrl.Settings().ApprovalMode != before.ApprovalMode {
-		t.Fatalf("after a refused switch: saved raise = %q, mode = %q, %v; want neither raised", refused.Metadata.RaisedPermissions, ctrl.Settings().ApprovalMode, err)
+	assertRestored := func(step string) {
+		t.Helper()
+		if got := ctrl.Settings().ApprovalMode; got != before.ApprovalMode || providerMode() != "default" {
+			t.Fatalf("%s: mode = %q, provider mode = %q; want both as before", step, got, providerMode())
+		}
 	}
+	assertRestored("after a refused switch")
 
 	if turn, err = svc.Send(ctx, rec.ID, ports.ChatUserMessage{Text: "again", Origin: domain.MessageOriginHuman}); err != nil {
 		t.Fatal(err)
@@ -712,86 +686,5 @@ func TestFailedModePickRestoresTheProviderAndItsSettings(t *testing.T) {
 	}); err == nil || !strings.Contains(err.Error(), "history reader is unavailable") {
 		t.Fatalf("a continuation that cannot be prepared: %v", err)
 	}
-	if unsent, _, err := sessions.GetSession(ctx, rec.ID); err != nil || unsent.Metadata.RaisedPermissions != "" || ctrl.Settings().ApprovalMode != before.ApprovalMode || providerMode() != "default" {
-		t.Fatalf("after an unsent continuation: saved raise = %q, mode = %q, provider mode = %q, %v; want none raised", unsent.Metadata.RaisedPermissions, ctrl.Settings().ApprovalMode, providerMode(), err)
-	}
-
-	if _, err := svc.SetConfigOption(ctx, rec.ID, "mode", pick); err != nil {
-		t.Fatal(err)
-	}
-	saved, _, err := sessions.GetSession(ctx, rec.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if saved.Metadata.RaisedPermissions != domain.PermissionModeAcceptEdits || providerMode() != "acceptEdits" {
-		t.Fatalf("saved raise = %q, provider mode = %q; want accept edits for both", saved.Metadata.RaisedPermissions, providerMode())
-	}
-}
-
-func TestCodexRaiseIsSavedOnlyAfterItsContinuationIsSent(t *testing.T) {
-	ctx := access.WithCaller(context.Background(), access.Caller{Kind: access.CallerUser})
-	for _, tc := range []struct {
-		name                  string
-		failHistory, failSave bool
-		want                  string
-		mode, raised          domain.PermissionMode
-	}{
-		{"the continuation cannot be prepared", true, false, "snapshot read failed", domain.PermissionModeAsk, ""},
-		{"the raise cannot be saved", false, true, "raise write failed", domain.PermissionModeAsk, ""},
-		{"the continuation is sent", false, false, "", domain.PermissionModeAuto, domain.PermissionModeAuto},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			sessions := &raiseFailingSessions{Store: openStore(t), fail: tc.failSave}
-			rec, err := sessions.CreateSession(ctx, domain.SessionRecord{
-				ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
-				Metadata:  domain.SessionMetadata{Permissions: domain.PermissionModeAsk},
-				CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			conv := newSwitchContinueFakeConversation()
-			reader := &failingSnapshotReader{SnapshotReader: fullSnapshotReader(sessions.Store)}
-			svc := chatsvc.New(chatsvc.Options{
-				Store: sessions.Store, Sessions: sessions, Reader: reader, Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
-				Log: slog.New(slog.DiscardHandler), NewID: uuid.NewString,
-			})
-			ctrl, err := svc.Start(ctx, chatsvc.StartConfig{
-				SessionID: rec.ID, ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex,
-				WorkspacePath: t.TempDir(), Permissions: domain.PermissionModeAsk,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = svc.Stop(context.Background(), rec.ID) })
-			if err := ctrl.SetSettings(ctx, domain.ConversationSettings{ApprovalMode: domain.PermissionModeAsk}); err != nil {
-				t.Fatal(err)
-			}
-			turn, err := svc.Send(ctx, rec.ID, ports.ChatUserMessage{Text: "go", Origin: domain.MessageOriginHuman})
-			if err != nil {
-				t.Fatal(err)
-			}
-			reader.fail.Store(tc.failHistory)
-			_, err = svc.SwitchAndContinue(ctx, rec.ID, chatsvc.SwitchAndContinueRequest{
-				ExpectedTurnID: turn.ID, IdempotencyKey: "raise", PermissionMode: domain.PermissionModeAuto,
-			})
-			if (err != nil) != (tc.want != "") || (err != nil && !strings.Contains(err.Error(), tc.want)) {
-				t.Fatalf("switch and continue = %v, want %q", err, tc.want)
-			}
-			saved, _, err := sessions.GetSession(ctx, rec.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := ctrl.Settings().ApprovalMode; got != tc.mode || saved.Metadata.RaisedPermissions != tc.raised {
-				t.Fatalf("mode = %q, saved raise = %q; want %q and %q", got, saved.Metadata.RaisedPermissions, tc.mode, tc.raised)
-			}
-			conv.mu.Lock()
-			defer conv.mu.Unlock()
-			for _, message := range conv.sent {
-				if message.Settings.Approval != domain.PermissionModeAsk {
-					t.Fatalf("%q was sent in %q before the raise was saved, want ask", message.Text, message.Settings.Approval)
-				}
-			}
-		})
-	}
+	assertRestored("after an unsent continuation")
 }

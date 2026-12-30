@@ -2309,17 +2309,38 @@ describe("permissions for the agent picked for the next message", () => {
 		expect(screen.getByRole("button", { name: "Approval policy for Claude Code" })).toHaveTextContent("Accept edits");
 	});
 
-	it("previews Read only for Codex when the chat goes back to asking", () => {
+	it.each([
+		["the chat goes back to asking", { chatPermissionMode: "ask" as const }],
+		["the session keeps Codex read-only", { codexReadOnly: true }],
+	])("offers Codex only Read only when %s", async (_, limit) => {
+		const user = userEvent.setup();
+		const onPendingChange = vi.fn();
 		render(
 			<TurnSettingsBar
 				harness="claude-code"
 				models={[]}
-				settings={{ approvalMode: "default" }}
+				settings={{ approvalMode: "bypass-permissions" }}
 				onChange={vi.fn()}
-				agentSwitch={{ projectId: "p", pending: { harness: "codex" }, chatPermissionMode: "ask", onPendingChange: vi.fn() }}
+				agentSwitch={{ projectId: "p", pending: { harness: "codex" }, ...limit, onPendingChange }}
 			/>,
 		);
-		expect(screen.getByRole("button", { name: "Approval policy for Codex" })).toHaveTextContent("Read only");
+		const trigger = screen.getByRole("button", { name: "Approval policy for Codex" });
+		expect(trigger).toHaveTextContent("Read only");
+		await user.click(trigger);
+		expect(screen.getAllByRole("menuitemradio")).toHaveLength(1);
+		expect(screen.getByRole("menuitemradio")).toHaveTextContent("Start a new session");
+		await user.click(screen.getByRole("menuitemradio"));
+		expect(onPendingChange).not.toHaveBeenCalled();
+	});
+
+	it("offers a running read-only Codex no looser mode", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		render(<TurnSettingsBar harness="codex" models={[]} settings={{ readOnly: true }} onChange={onChange} />);
+		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
+		expect(screen.getAllByRole("menuitemradio")).toHaveLength(1);
+		await user.click(screen.getByRole("menuitemradio"));
+		expect(onChange).not.toHaveBeenCalled();
 	});
 
 	it("shows the pending agent's modes in place of the running agent's own mode option", async () => {

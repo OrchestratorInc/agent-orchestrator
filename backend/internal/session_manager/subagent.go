@@ -543,7 +543,7 @@ func (m *Manager) subagentsOf(ctx context.Context, rec domain.SessionRecord) ([]
 
 func (m *Manager) parentSettings(ctx context.Context, parent domain.SessionRecord) (domain.ConversationSettings, error) {
 	settings := domain.ConversationSettings{
-		Model: parent.Metadata.Model, ReasoningEffort: parent.Metadata.Effort, ApprovalMode: parent.Metadata.EffectivePermissions(),
+		Model: parent.Metadata.Model, ReasoningEffort: parent.Metadata.Effort, ApprovalMode: parent.Metadata.Permissions,
 	}
 	if store, ok := m.store.(conversationSettingsStore); ok && domain.NormalizeSessionMode(parent.Mode) == domain.SessionModeChat {
 		conversation, err := store.ConversationForSession(ctx, parent.ID)

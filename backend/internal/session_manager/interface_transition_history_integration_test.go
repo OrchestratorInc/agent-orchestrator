@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -368,7 +369,7 @@ func (d permissionRecordingDriver) Resume(ctx context.Context, cfg ports.ChatRes
 
 type unreliableStore struct {
 	*sqlite.Store
-	failSettings, failRaise atomic.Bool
+	failSettings atomic.Bool
 }
 
 func (s *unreliableStore) SetConversationSettings(ctx context.Context, id string, settings domain.ConversationSettings, now time.Time) error {
@@ -376,13 +377,6 @@ func (s *unreliableStore) SetConversationSettings(ctx context.Context, id string
 		return errors.New("settings write failed")
 	}
 	return s.Store.SetConversationSettings(ctx, id, settings, now)
-}
-
-func (s *unreliableStore) SetSessionRaisedPermissions(ctx context.Context, id domain.SessionID, mode domain.PermissionMode) error {
-	if s.failRaise.Load() {
-		return errors.New("raise write failed")
-	}
-	return s.Store.SetSessionRaisedPermissions(ctx, id, mode)
 }
 
 type readOnlyCodexFixture struct {
@@ -609,53 +603,46 @@ func TestReadOnlyCodexStaysReadOnlyAfterSwitchingAgentsInChatThenTerminal(t *tes
 	}
 }
 
-func TestOnlyAPersonRaisesReadOnlyCodexAndTheRaiseLasts(t *testing.T) {
+func TestReadOnlyCodexIsNeverRaisedInChat(t *testing.T) {
 	ctx := context.Background()
-	person := access.WithCaller(ctx, access.Caller{Kind: access.CallerUser})
-	agent := access.WithCaller(ctx, access.Caller{Kind: access.CallerSession, ID: "readonly-1"})
-	raise := domain.ConversationSettings{ApprovalMode: domain.PermissionModeAcceptEdits}
 	f := newReadOnlyCodexFixture(t, domain.SessionModeChat)
-
-	if _, err := f.svc.SetTurnSettings(agent, f.id, raise); !errors.Is(err, chatsvc.ErrOnlyPersonRaisesMode) {
-		t.Fatalf("an agent raising the mode: %v, want refusal", err)
+	refuse := func(step string, err error) {
+		t.Helper()
+		if !errors.Is(err, chatsvc.ErrReadOnlySession) {
+			t.Fatalf("%s: %v, want refusal", step, err)
+		}
 	}
-	f.st.failRaise.Store(true)
-	if _, err := f.svc.SetTurnSettings(person, f.id, raise); err == nil {
-		t.Fatal("a raise that was not saved must fail")
+	looser := []domain.PermissionMode{domain.PermissionModeDefault, domain.PermissionModeAcceptEdits, domain.PermissionModeAuto, domain.PermissionModeBypassPermissions}
+	for _, caller := range []string{access.CallerUser, access.CallerSession} {
+		callerCtx := access.WithCaller(ctx, access.Caller{Kind: caller, ID: "readonly-1"})
+		for _, mode := range looser {
+			_, err := f.svc.SetTurnSettings(callerCtx, f.id, domain.ConversationSettings{ApprovalMode: mode})
+			refuse(caller+" picks "+string(mode), err)
+			request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, PermissionMode: mode}
+			refuse(caller+" switches with "+string(mode), f.svc.SwitchProvider(callerCtx, f.id, request))
+			_, err = f.svc.SwitchProviderAndSend(callerCtx, f.id, request, ports.ChatUserMessage{Text: "go", ClientMessageID: caller + string(mode), Origin: domain.MessageOriginHuman})
+			refuse(caller+" sends with "+string(mode), err)
+		}
 	}
-	f.st.failRaise.Store(false)
 	f.assertChatMode(domain.PermissionModeAsk)
 
-	if _, err := f.svc.SetTurnSettings(person, f.id, raise); err != nil {
-		t.Fatal(err)
+	f.switchChat(domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, PermissionMode: domain.PermissionModeBypassPermissions})
+	snapshot, err := f.svc.Snapshot(ctx, f.id)
+	if err != nil || !snapshot.CodexReadOnly {
+		t.Fatalf("snapshot while Claude runs: Codex read-only = %v, %v; want true", snapshot.CodexReadOnly, err)
 	}
-	f.switchChat(domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode})
 	f.moveTo(domain.SessionModeTUI)
-	f.switchTerminal(domain.HarnessCodex, domain.PermissionModeAcceptEdits)
+	f.switchTerminal(domain.HarnessCodex, domain.PermissionModeAsk)
 	f.finishTerminalTurn()
 	f.moveTo(domain.SessionModeChat)
-	f.assertChatMode(domain.PermissionModeAcceptEdits)
+	f.assertChatMode(domain.PermissionModeAsk)
 	f.restart()
-	f.assertChatMode(domain.PermissionModeAcceptEdits)
+	f.assertChatMode(domain.PermissionModeAsk)
 
 	f.switchChat(domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, PermissionMode: domain.PermissionModeBypassPermissions})
+	refuse("back to Codex with auto", f.svc.SwitchProvider(ctx, f.id, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, PermissionMode: domain.PermissionModeAuto}))
 	f.switchChat(domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex})
-	f.assertChatMode(domain.PermissionModeAcceptEdits)
-	f.switchChat(domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode})
-	f.switchChat(domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, PermissionMode: domain.PermissionModeAuto, PickedByPerson: true})
-	if got := f.launched[len(f.launched)-1]; got != domain.PermissionModeAcceptEdits {
-		t.Fatalf("Codex launched in %q before the raise was saved, want accept-edits", got)
-	}
-	if got := f.session().Metadata.RaisedPermissions; got != domain.PermissionModeAuto {
-		t.Fatalf("saved raise = %q, want auto", got)
-	}
-	controller, err := f.svc.Controller(f.id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := controller.Settings().ApprovalMode; got != domain.PermissionModeAuto {
-		t.Fatalf("chat mode = %q, want auto", got)
-	}
+	f.assertChatMode(domain.PermissionModeAsk)
 }
 
 func TestReadOnlyCodexTurnIgnoresALooserSavedMode(t *testing.T) {
@@ -687,17 +674,17 @@ func TestReadOnlyCodexTurnIgnoresALooserSavedMode(t *testing.T) {
 	t.Fatal("the turn was never sent")
 }
 
-func TestRefusedRaiseLeavesTheRunningCodexTurnAlone(t *testing.T) {
-	ctx := access.WithCaller(context.Background(), access.Caller{Kind: access.CallerSession, ID: "readonly-1"})
+func TestRefusedModeLeavesTheRunningCodexTurnAlone(t *testing.T) {
+	ctx := context.Background()
 	f := newReadOnlyCodexFixture(t, domain.SessionModeChat)
 	turn, err := f.svc.Send(ctx, f.id, ports.ChatUserMessage{Text: "go", Origin: domain.MessageOriginHuman})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.svc.SwitchAndContinue(ctx, f.id, chatsvc.SwitchAndContinueRequest{
-		ExpectedTurnID: turn.ID, IdempotencyKey: "raise", PermissionMode: domain.PermissionModeAuto,
-	}); !errors.Is(err, chatsvc.ErrOnlyPersonRaisesMode) {
-		t.Fatalf("an agent raising the mode: %v, want refusal", err)
+		ExpectedTurnID: turn.ID, IdempotencyKey: "looser", PermissionMode: domain.PermissionModeAuto,
+	}); !errors.Is(err, chatsvc.ErrReadOnlySession) {
+		t.Fatalf("continuing in auto: %v, want refusal", err)
 	}
 	conversation := f.opened[len(f.opened)-1]
 	if got := conversation.interrupts.Load(); got != 0 {
@@ -705,32 +692,30 @@ func TestRefusedRaiseLeavesTheRunningCodexTurnAlone(t *testing.T) {
 	}
 }
 
-func TestOnlyAPersonRaisesReadOnlyCodexInTerminal(t *testing.T) {
+func TestReadOnlyCodexIsNeverRaisedInTerminal(t *testing.T) {
 	ctx := context.Background()
 	f := newReadOnlyCodexFixture(t, domain.SessionModeTUI)
 	f.finishTerminalTurn()
-	for _, target := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessClaudeCode} {
+	for _, request := range []domain.ProviderSwitchRequest{
+		{TargetHarness: domain.HarnessCodex, PermissionMode: domain.PermissionModeDefault},
+		{TargetHarness: domain.HarnessCodex, PermissionMode: domain.PermissionModeAcceptEdits},
+		{TargetHarness: domain.HarnessCodex, PermissionMode: domain.PermissionModeBypassPermissions},
+		{TargetHarness: domain.HarnessClaudeCode, PermissionMode: domain.PermissionModeBypassPermissions},
+	} {
+		request.Force = true
 		var refusal *domain.ProviderSwitchError
-		err := f.m.SwitchTUIProvider(ctx, f.id, domain.ProviderSwitchRequest{TargetHarness: target, PermissionMode: domain.PermissionModeBypassPermissions, Force: true})
-		if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalUnsupported {
-			t.Fatalf("an agent raising the mode with %s: %v, want refusal", target, err)
+		err := f.m.SwitchTUIProvider(ctx, f.id, request)
+		if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalUnsupported || !strings.Contains(refusal.Detail, "start a new session") {
+			t.Fatalf("%s in %s: %v, want refusal", request.TargetHarness, request.PermissionMode, err)
 		}
 	}
-	request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, PermissionMode: domain.PermissionModeAcceptEdits, PickedByPerson: true, Force: true}
-	f.st.failRaise.Store(true)
-	if err := f.m.SwitchTUIProvider(ctx, f.id, request); err == nil {
-		t.Fatal("a raise that was not saved must fail")
-	}
-	if got := f.runtime.lastCfg.Env[EnvPermissionMode]; got != string(domain.PermissionModeAsk) {
-		t.Fatalf("Terminal runs in %q after the raise was not saved, want ask", got)
-	}
-	f.st.failRaise.Store(false)
-	if err := f.m.SwitchTUIProvider(ctx, f.id, request); err != nil {
+	if err := f.m.SwitchTUIProvider(ctx, f.id, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, PermissionMode: domain.PermissionModeDefault, Force: true}); err != nil {
 		t.Fatal(err)
 	}
-	launched, raised := f.runtime.lastCfg.Env[EnvPermissionMode], f.session().Metadata.RaisedPermissions
-	if launched != string(domain.PermissionModeAcceptEdits) || raised != domain.PermissionModeAcceptEdits {
-		t.Fatalf("Terminal launched in %q with saved raise %q, want accept-edits for both", launched, raised)
+	f.finishTerminalTurn()
+	f.switchTerminal(domain.HarnessCodex, domain.PermissionModeAsk)
+	if got := f.session().Metadata.Permissions; got != domain.PermissionModeAsk {
+		t.Fatalf("saved mode = %q, want ask", got)
 	}
 }
 

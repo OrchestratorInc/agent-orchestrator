@@ -102,6 +102,9 @@ func (s *Service) ResumeOnAgent(ctx context.Context, id domain.SessionID, reques
 		return ProviderSwitchSendResult{}, err
 	}
 	defer unlock()
+	if err := s.refuseLooserSwitch(ctx, id, request.TargetHarness, request.PermissionMode); err != nil {
+		return ProviderSwitchSendResult{}, err
+	}
 	turn, err := s.UsageLimitedTurn(ctx, id)
 	if err == nil && turn.ID != request.ResumeTurnID {
 		err = ErrNoUsageLimitedTurn
@@ -120,7 +123,7 @@ func (s *Service) ResumeOnAgent(ctx context.Context, id domain.SessionID, reques
 	}
 	resume := &switchResume{}
 	defer resume.done.Store(true)
-	ctx, raise := s.holdRaise(context.WithValue(ctx, resumeSwitchKey{}, resume))
+	ctx = context.WithValue(ctx, resumeSwitchKey{}, resume)
 	if err := s.switchProvider(ctx, id, request, &domain.ProviderSwitchResult{}, true); err != nil {
 		return ProviderSwitchSendResult{}, err
 	}
@@ -130,28 +133,17 @@ func (s *Service) ResumeOnAgent(ctx context.Context, id domain.SessionID, reques
 		return result, err
 	}
 	defer release()
-	retry, err := controller.resumeOnTarget(ctx, turn.ID, msg)
+	controller.sendMu.Lock()
+	defer controller.sendMu.Unlock()
+	retry, err := controller.recordResumeLocked(ctx, turn.ID, msg)
 	if err == nil {
-		err = s.finishRaise(ctx, id, raise)
+		retry, err = controller.sendQueuedRetryLocked(ctx, turn.ID, retry)
 	}
 	if err != nil {
-		return result, err
+		return result, controller.resumeErrorLocked(ctx, turn.ID, err)
 	}
 	result.Turn, result.State = retry, s.acceptedSwitchState(ctx, id)
 	return result, nil
-}
-
-func (c *Controller) resumeOnTarget(ctx context.Context, sourceID string, msg ports.ChatUserMessage) (domain.ConversationTurn, error) {
-	c.sendMu.Lock()
-	defer c.sendMu.Unlock()
-	retry, err := c.recordResumeLocked(ctx, sourceID, msg)
-	if err == nil {
-		retry, err = c.sendQueuedRetryLocked(ctx, sourceID, retry)
-	}
-	if err != nil {
-		return retry, c.resumeErrorLocked(ctx, sourceID, err)
-	}
-	return retry, nil
 }
 
 // recordResumeLocked saves msg as sourceID's one retry, unless it has one, and
@@ -352,6 +344,9 @@ func (s *Service) ResumeWithPicks(ctx context.Context, id domain.SessionID, requ
 	if err != nil || record.Harness != request.TargetHarness {
 		return result, false, err
 	}
+	if err := s.refuseLooserSwitch(ctx, id, request.TargetHarness, request.PermissionMode); err != nil {
+		return result, true, err
+	}
 	turn, err := s.UsageLimitedTurn(ctx, id)
 	if err == nil && turn.ID != request.ResumeTurnID {
 		err = ErrNoUsageLimitedTurn
@@ -394,12 +389,6 @@ func (s *Service) ResumeWithPicks(ctx context.Context, id domain.SessionID, requ
 		return result, true, err
 	}
 	owner := domain.SessionConversationOwner(id)
-	ctx, raise := s.holdRaise(context.WithValue(ctx, personPickKey{}, request.PickedByPerson))
-	if request.PermissionMode != "" {
-		if err := s.savePickedMode(ctx, controller, request.PermissionMode, true); err != nil {
-			return result, true, err
-		}
-	}
 	if picked != previous {
 		if _, err := s.setTurnSettingsLocked(ctx, controller, owner, picked); err != nil {
 			return result, true, picksRefused(request, err)
@@ -409,12 +398,8 @@ func (s *Service) ResumeWithPicks(ctx context.Context, id domain.SessionID, requ
 	_, err = resumeLocked(ctx, controller, admitted)
 	// A retry left in the queue keeps the picks it was asked to run on.
 	if err != nil && result.SettingsUpdated && !errors.Is(err, ErrResumeQueued) {
-		previous.ApprovalMode = controller.currentLimit(ctx)(previous.ApprovalMode)
 		_, undo := s.setTurnSettingsLocked(context.WithoutCancel(ctx), controller, owner, previous)
 		err = errors.Join(err, undo)
-	}
-	if err == nil {
-		err = s.finishRaiseLocked(ctx, controller, raise)
 	}
 	return result, true, err
 }

@@ -4705,6 +4705,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		conversationId: wire.conversationId,
 		supportsFileReferences: wire.supportsFileReferences,
 		supportsSteerExcerpts: wire.supportsSteerExcerpts,
+		codexReadOnly: wire.codexReadOnly,
 		sessionId: wire.sessionId,
 		harness: wire.harness ?? "",
 		mode: wire.mode as SessionMode,

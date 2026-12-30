@@ -421,9 +421,6 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note s
 		ctx, c.conversation.ID, turnID, landed, activity, c.now()); err != nil {
 		return PromoteQueuedTurnResult{}, settleUncertain(err)
 	}
-	if source.ProviderSwitchJSON != "" && c.steeredPick != nil {
-		c.steeredPick(c.sessionID, source.ProviderSwitchJSON)
-	}
 	return PromoteQueuedTurnResult{
 		SourceTurnID: turnID, ProviderTurnID: landed, ActivityID: activityID,
 	}, nil

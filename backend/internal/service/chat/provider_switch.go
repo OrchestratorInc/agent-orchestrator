@@ -140,6 +140,9 @@ func (s *Service) SwitchProviderReport(ctx context.Context, id domain.SessionID,
 	}
 	defer unlock()
 	var result domain.ProviderSwitchResult
+	if err := s.refuseLooserSwitch(ctx, id, request.TargetHarness, request.PermissionMode); err != nil {
+		return result, err
+	}
 	if request.QueueWhenBusy {
 		if !request.TargetHarness.IsKnown() || request.Force || request.ResetContext {
 			return result, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "invalid queued agent selection"}
@@ -150,7 +153,7 @@ func (s *Service) SwitchProviderReport(ctx context.Context, id domain.SessionID,
 		}
 		pick := ""
 		if request.TargetHarness != controller.harness {
-			pick, err = s.encodeQueuedProviderSwitch(ctx, id, request)
+			pick, err = encodeQueuedProviderSwitch(request)
 			if err != nil {
 				return result, err
 			}
@@ -170,11 +173,7 @@ func (s *Service) SwitchProviderReport(ctx context.Context, id domain.SessionID,
 		}
 		return result, nil
 	}
-	ctx, raise := s.holdRaise(ctx)
 	err = s.switchProvider(ctx, id, request, &result, false)
-	if err == nil {
-		return result, s.finishRaise(ctx, id, raise)
-	}
 	if !errors.Is(err, domain.ErrProviderAlreadyActive) || (request.Model == "" && request.Effort == "" && request.PermissionMode == "") {
 		return result, err
 	}
@@ -182,11 +181,11 @@ func (s *Service) SwitchProviderReport(ctx context.Context, id domain.SessionID,
 	if errors.Is(applyErr, ErrNotChatMode) {
 		return result, err
 	}
-	if applyErr != nil || (!changed && raise.mode == "") {
+	if applyErr != nil || !changed {
 		return result, cmp.Or(applyErr, err)
 	}
 	result.SettingsUpdated = true
-	return result, s.finishRaise(ctx, id, raise)
+	return result, nil
 }
 
 // ProviderSwitchSendResult describes the send and the active chat before releasing the switch lock.
@@ -223,6 +222,11 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 	if err != nil {
 		return ProviderSwitchSendResult{}, err
 	}
+	if !delivered {
+		if err := s.refuseLooserSwitch(ctx, id, request.TargetHarness, request.PermissionMode); err != nil {
+			return ProviderSwitchSendResult{}, err
+		}
+	}
 	request.ResumeTurnID = strings.TrimSpace(request.ResumeTurnID)
 	if request.ResumeTurnID != "" {
 		msg, err = s.resumeSwitchMessage(ctx, id, request, msg, delivered)
@@ -240,7 +244,6 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 	}
 	// A queued pick has not switched yet. Resume has already switched once,
 	// even if it needs to switch back when its message reaches the front.
-	ctx, raise := s.holdRaise(ctx)
 	switched := !delivered || request.ResumeTurnID != "" || !s.waitsForQueuedSwitch(ctx, id, msg.ClientMessageID)
 	if !delivered {
 
@@ -248,10 +251,10 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 		// and so does a window that picked the agent another one already brought
 		// in. Either way the message runs with what its sender picked.
 		if err := s.switchProvider(ctx, id, request, &domain.ProviderSwitchResult{}, true); errors.Is(err, domain.ErrProviderAlreadyActive) {
-			if request.QueueWhenBusy && request.ResumeTurnID == "" && s.queueLeavesAgent(ctx, id, request.TargetHarness) {
+			if request.QueueWhenBusy && request.ResumeTurnID == "" && len(s.queuedForSwitch(ctx, id)) > 0 {
 				// A message queued ahead takes the chat to another agent before this one
 				// runs, so it queues with the switch back to the agent it was sent to.
-				if msg.QueuedProviderSwitch, err = s.encodeQueuedProviderSwitch(ctx, id, request); err != nil {
+				if msg.QueuedProviderSwitch, err = encodeQueuedProviderSwitch(request); err != nil {
 					return ProviderSwitchSendResult{}, err
 				}
 				switched = false
@@ -261,7 +264,7 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 		} else if request.QueueWhenBusy && request.ResumeTurnID == "" && s.switchWaitsForAgent(ctx, id, err) {
 			// The agent is still working. The message queues with the switch, which
 			// runs when the message's turn comes.
-			if msg.QueuedProviderSwitch, err = s.encodeQueuedProviderSwitch(ctx, id, request); err != nil {
+			if msg.QueuedProviderSwitch, err = encodeQueuedProviderSwitch(request); err != nil {
 				return ProviderSwitchSendResult{}, err
 			}
 			switched = false
@@ -269,26 +272,9 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 			return ProviderSwitchSendResult{}, err
 		}
 	}
-	if raise.mode != "" {
-		// Only the mode waits: the other picks are applied already.
-		if msg.SwitchIfQueued, err = s.encodeQueuedProviderSwitch(ctx, id, domain.ProviderSwitchRequest{
-			TargetHarness: request.TargetHarness, IdempotencyKey: s.newID(),
-			PermissionMode: request.PermissionMode, PickedByPerson: request.PickedByPerson,
-		}); err != nil {
-			return ProviderSwitchSendResult{Switched: switched}, errors.Join(err, s.dropRaise(ctx, id, raise))
-		}
-	}
 	turn, err := s.Send(ctx, id, msg)
 	result := ProviderSwitchSendResult{Turn: turn, Switched: switched}
 	if err != nil {
-		return result, errors.Join(err, s.dropRaise(ctx, id, raise))
-	}
-	// A queued message carries its pick, which is saved once the message is sent.
-	if !unsent(turn.State) {
-		if err := s.finishRaise(ctx, id, raise); err != nil {
-			return result, err
-		}
-	} else if err := s.dropRaise(ctx, id, raise); err != nil {
 		return result, err
 	}
 	result.State = s.acceptedSwitchState(ctx, id)
@@ -313,40 +299,22 @@ func (s *Service) acceptedSwitchState(ctx context.Context, id domain.SessionID) 
 
 // queuedProviderSwitch is the switch a queued message waits for, as its turn stores it.
 type queuedProviderSwitch struct {
-	TargetHarness  domain.AgentHarness   `json:"targetHarness"`
-	IdempotencyKey string                `json:"idempotencyKey,omitempty"`
-	ResetContext   bool                  `json:"resetContext,omitempty"`
-	Model          string                `json:"model,omitempty"`
-	Effort         string                `json:"effort,omitempty"`
-	FastMode       bool                  `json:"fastMode,omitempty"`
-	PermissionMode domain.PermissionMode `json:"permissionMode,omitempty"`
-	PickedByPerson bool                  `json:"pickedByPerson,omitempty"`
-	// PickedAt and Limit are heldRaise's at and limit.
-	PickedAt          int64                  `json:"pickedAt,omitempty"`
-	Limit             *domain.PermissionMode `json:"limit,omitempty"`
-	Ultracode         bool                   `json:"ultracode,omitempty"`
-	AutoCompactWindow string                 `json:"autoCompactWindow,omitempty"`
+	TargetHarness     domain.AgentHarness   `json:"targetHarness"`
+	IdempotencyKey    string                `json:"idempotencyKey,omitempty"`
+	ResetContext      bool                  `json:"resetContext,omitempty"`
+	Model             string                `json:"model,omitempty"`
+	Effort            string                `json:"effort,omitempty"`
+	FastMode          bool                  `json:"fastMode,omitempty"`
+	PermissionMode    domain.PermissionMode `json:"permissionMode,omitempty"`
+	Ultracode         bool                  `json:"ultracode,omitempty"`
+	AutoCompactWindow string                `json:"autoCompactWindow,omitempty"`
 }
 
-func (s *Service) encodeQueuedProviderSwitch(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest) (string, error) {
-	var limit *domain.PermissionMode
-	var pickedAt int64
-	if request.PermissionMode != "" && request.PickedByPerson {
-		record, err := s.requireChatSession(ctx, id)
-		if err != nil {
-			return "", err
-		}
-		if record.Metadata.Permissions == domain.PermissionModeAsk {
-			limit, pickedAt = &record.Metadata.RaisedPermissions, s.nextPickAt()
-			if held := raiseHeldBy(ctx); held != nil {
-				pickedAt = held.at
-			}
-		}
-	}
+func encodeQueuedProviderSwitch(request domain.ProviderSwitchRequest) (string, error) {
 	encoded, err := json.Marshal(queuedProviderSwitch{
 		TargetHarness: request.TargetHarness, IdempotencyKey: request.IdempotencyKey,
 		Model: request.Model, Effort: request.Effort, FastMode: request.FastMode,
-		PermissionMode: request.PermissionMode, PickedByPerson: request.PickedByPerson, PickedAt: pickedAt, Limit: limit, Ultracode: request.Ultracode,
+		PermissionMode: request.PermissionMode, Ultracode: request.Ultracode,
 		AutoCompactWindow: request.AutoCompactWindow, ResetContext: request.ResetContext,
 	})
 	if err != nil {
@@ -375,13 +343,6 @@ func QueuedSwitchResetsContext(stored string) bool {
 func (s *Service) waitsForQueuedSwitch(ctx context.Context, id domain.SessionID, clientMessageID string) bool {
 	return slices.ContainsFunc(s.queuedForSwitch(ctx, id), func(turn domain.QueuedTurn) bool {
 		return turn.ClientMessageID == clientMessageID
-	})
-}
-
-// queueLeavesAgent reports whether a queued message takes the chat off harness, or to a fresh session.
-func (s *Service) queueLeavesAgent(ctx context.Context, id domain.SessionID, harness domain.AgentHarness) bool {
-	return slices.ContainsFunc(s.queuedForSwitch(ctx, id), func(turn domain.QueuedTurn) bool {
-		return QueuedSwitchTarget(turn.ProviderSwitchJSON) != harness || QueuedSwitchResetsContext(turn.ProviderSwitchJSON)
 	})
 }
 
@@ -474,28 +435,19 @@ func (s *Service) switchForQueuedMessage(ctx context.Context, id domain.SessionI
 	} else if err != nil {
 		return err
 	}
-	ctx, raise := s.holdRaise(ctx)
 	var picked queuedProviderSwitch
 	err = json.Unmarshal([]byte(queued.ProviderSwitchJSON), &picked)
 	if err == nil {
-		raise.limit, raise.at = picked.Limit, cmp.Or(picked.PickedAt, raise.at)
 		request := domain.ProviderSwitchRequest{
 			TargetHarness: picked.TargetHarness, IdempotencyKey: picked.IdempotencyKey,
 			Model: picked.Model, Effort: picked.Effort, FastMode: picked.FastMode,
-			PermissionMode: picked.PermissionMode, PickedByPerson: picked.PickedByPerson, Ultracode: picked.Ultracode,
+			PermissionMode: picked.PermissionMode, Ultracode: picked.Ultracode,
 			AutoCompactWindow: picked.AutoCompactWindow, QueuedTurnID: queued.TurnID, ResetContext: picked.ResetContext,
 		}
 		// The agent may be the picked one by now: another window switched to it, or
 		// the daemon restarted after the switch and before the message was released.
 		if err = s.switchProvider(context.WithValue(ctx, queuedSwitchKey{}, true), id, request, &domain.ProviderSwitchResult{}, true); errors.Is(err, domain.ErrProviderAlreadyActive) {
-			// A mode picked in the chat while this message waited is the newer choice.
-			record, readErr := s.requireChatSession(ctx, id)
-			if readErr == nil && s.outdated(record, raise) {
-				request.PermissionMode = ""
-			}
-			if err = readErr; err == nil {
-				_, err = s.applyPicksToActiveTarget(ctx, id, request, &domain.ProviderSwitchResult{})
-			}
+			_, err = s.applyPicksToActiveTarget(ctx, id, request, &domain.ProviderSwitchResult{})
 		}
 	}
 	var refusal *domain.ProviderSwitchError
@@ -533,39 +485,9 @@ func (s *Service) switchForQueuedMessage(ctx context.Context, id domain.SessionI
 		return controllerErr
 	}
 	if switched {
-		if err := controller.drainAfterQueuedSwitch(ctx, queued.TurnID); err != nil {
-			return errors.Join(err, s.dropRaise(ctx, id, raise))
-		}
-		sent, err := s.store.TurnByID(ctx, queued.TurnID)
-		if err != nil || unsent(sent.State) {
-			return errors.Join(err, s.dropRaise(ctx, id, raise))
-		}
-		return s.finishRaise(ctx, id, raise)
+		return controller.drainAfterQueuedSwitch(ctx, queued.TurnID)
 	}
 	return controller.drain(ctx)
-}
-
-func unsent(state domain.TurnState) bool {
-	return state == domain.TurnStateQueued || state == domain.TurnStateFailed || state == domain.TurnStateCancelled || state == domain.TurnStateInterrupted
-}
-
-// saveSteeredPick saves the mode sent with a queued message that the running turn took in.
-func (s *Service) saveSteeredPick(id domain.SessionID, stored string) {
-	var picked queuedProviderSwitch
-	if json.Unmarshal([]byte(stored), &picked) != nil || !picked.PickedByPerson || picked.PickedAt == 0 || picked.PermissionMode == "" {
-		return
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), nativeEditHandoffLimit)
-		defer cancel()
-		controller, err := s.Controller(id)
-		if err != nil || controller.harness != domain.HarnessCodex || picked.TargetHarness != domain.HarnessCodex {
-			return
-		}
-		if err := s.finishRaise(ctx, id, &heldRaise{mode: picked.PermissionMode, at: picked.PickedAt, limit: picked.Limit}); err != nil {
-			s.log.Warn("save the permission mode of a steered message", "session", id, "error", err)
-		}
-	}()
 }
 
 // failQueuedSwitch fails the queued message turnID, whose switch cannot run, and
@@ -637,20 +559,10 @@ func (s *Service) commitPicks(ctx context.Context, controller *Controller, id do
 	}
 	defer controller.settingsGate.unlock()
 	picked, err := pickedSettings(ctx, controller, request)
-	if err != nil {
-		return false, err
+	if err != nil || picked == controller.Settings() {
+		return err == nil, err
 	}
-	settingsCtx := context.WithValue(ctx, personPickKey{}, request.PickedByPerson)
-	if held := raiseHeldBy(ctx); held != nil && request.PermissionMode != "" {
-		held.remember(ctx, controller)
-		if err := s.savePickedMode(settingsCtx, controller, request.PermissionMode, true); err != nil {
-			return false, err
-		}
-	}
-	if picked == controller.Settings() {
-		return true, nil
-	}
-	if _, err := s.setTurnSettingsLocked(settingsCtx, controller, domain.SessionConversationOwner(id), picked); err != nil {
+	if _, err := s.setTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(id), picked); err != nil {
 		return false, picksRefused(request, err)
 	}
 	return false, nil
@@ -1151,13 +1063,7 @@ func (s *Service) switchPermissionsFrom(
 			Kind: domain.ProviderSwitchRefusalUnavailable, Detail: "could not read this session's permission limit; try again", Cause: err,
 		}
 	}
-	within := limitMode(mode)
-	if within != mode && request.PermissionMode != "" && !request.PickedByPerson {
-		return "", "", &domain.ProviderSwitchError{
-			Kind: domain.ProviderSwitchRefusalUnsupported, Detail: ErrOnlyPersonRaisesMode.Error(), Cause: ErrOnlyPersonRaisesMode,
-		}
-	}
-	mode = within
+	mode = limitMode(mode)
 	start = mode
 	if mode == ports.PermissionModeAsk {
 		if request.TargetHarness == domain.HarnessCodex {

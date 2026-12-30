@@ -301,7 +301,6 @@ export function TurnSettingsBar({
 		approvalModeLimits?.unavailable.includes(mode) ? `Not available for ${approvalModeLimits.model}` : undefined;
 	const approvalNote = approvalModeLimits?.requested
 		? `${approvalCopy[approvalModeLimits.requested].label} isn't available for ${approvalModeLimits.model}; using ${approvalLabel}.`
-		: readOnly ? t("chat.permissions.readOnlyNote")
 		: undefined;
 	// Every row of the approval menu reports its pick as one: a Cloud chat keeps
 	// its approval mode unless the change says it came from this menu.
@@ -447,7 +446,7 @@ export function TurnSettingsBar({
 	const chatMode = shownModeOption?.choices.find((choice) => choice.value === shownModeOption.currentValue)?.permissionMode
 		?? settings.approvalMode ?? "default";
 	const switchBackMode = agentSwitch?.chatPermissionMode ?? (readOnly ? "ask" : chatMode);
-	const pendingReadOnly = pending?.harness === "codex" && !pending.approvalMode && switchBackMode === "ask";
+	const pendingReadOnly = pending?.harness === "codex" && Boolean(agentSwitch?.codexReadOnly || switchBackMode === "ask");
 	const pendingWanted = pending?.approvalMode ?? (switchBackMode === "ask" ? "default" : switchBackMode);
 	const pendingMode = pendingRuns(pendingWanted) ? pendingWanted : pendingModes?.[0] ?? pendingWanted;
 	const [pendingCopy, pendingOrder] = pending?.harness === "codex" ? [CODEX_APPROVAL_COPY, CODEX_APPROVAL_ORDER] as const
@@ -457,6 +456,7 @@ export function TurnSettingsBar({
 	const startsInNote = !pendingReadOnly && pendingMode !== pendingWanted
 		? t("agentSwitch.startsInMode", { agent: pendingAgent, mode: pendingCopy[pendingWanted].label, target: pendingCopy[pendingMode].label })
 		: undefined;
+	const readOnlyRow = <PermissionRow title={t("chat.permissions.readOnly")} description={t("chat.permissions.readOnlyNote")} active onSelect={() => undefined} />;
 	const primaryModelOption = grouped.model.at(0);
 	const fastOption = grouped.toggles.find(isFastOption);
 	const thinkingOption = grouped.toggles.find(isThinkingToggle);
@@ -687,10 +687,8 @@ export function TurnSettingsBar({
 										<TriangleAlert aria-hidden="true" className="mt-[0.8px] size-icon-sm shrink-0" />
 										<span>{startsInNote}</span>
 									</p>
-								) : pendingReadOnly ? (
-									<p role="note" className="px-3 py-2 text-caption leading-snug text-muted-foreground">{t("chat.permissions.readOnlyNote")}</p>
 								) : null}
-								{pendingOrder.map((mode) => (
+								{pendingReadOnly ? readOnlyRow : pendingOrder.map((mode) => (
 									<PermissionRow
 										key={mode}
 										mode={permissionLook(pending.harness, mode)}
@@ -725,7 +723,7 @@ export function TurnSettingsBar({
 								{approvalNote ? (
 									<p role="note" className="px-3 py-2 text-caption leading-snug text-muted-foreground">{approvalNote}</p>
 								) : null}
-								{approvalOrder.filter((mode) => !approvalModes || approvalModes.includes(mode) || approvalUnavailable(mode)).map((mode) => (
+								{readOnly ? readOnlyRow : approvalOrder.filter((mode) => !approvalModes || approvalModes.includes(mode) || approvalUnavailable(mode)).map((mode) => (
 									unified ? (
 										<PermissionRow
 											key={mode}
@@ -761,7 +759,7 @@ export function TurnSettingsBar({
 									</OptionMenuItem>
 									)
 								))}
-								{rememberAction}
+								{readOnly ? null : rememberAction}
 							</Picker>
 						) : null}
 						{showPlanPill ? (

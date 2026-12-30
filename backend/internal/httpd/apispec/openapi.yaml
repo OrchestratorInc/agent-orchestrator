@@ -33225,6 +33225,8 @@ components:
           items:
             type: string
           type: array
+        codexReadOnly:
+          type: boolean
         compactedAt:
           type:
           - "null"

@@ -51,8 +51,6 @@ type ProviderSwitchRequest struct {
 	// PermissionMode is the mode the user picked for the target. Empty keeps
 	// the chat's. A mode the target cannot run in gives way to its strictest.
 	PermissionMode PermissionMode
-	// PickedByPerson says a person, not an agent, sent PermissionMode. Only then does it raise a session that started in ask mode.
-	PickedByPerson bool
 	// Ultracode and AutoCompactWindow are Claude Code launch choices for a
 	// terminal target. See AgentLaunchOptions.
 	Ultracode         bool

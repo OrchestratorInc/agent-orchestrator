@@ -702,7 +702,7 @@
 	"agentSwitch.modeUnsupported": "{{agent}} não pode ser executado neste modo",
 	"agentSwitch.startsInMode": "{{agent}} não pode ser executado em {{mode}}. Ele iniciará em {{target}}.",
 	"chat.permissions.readOnly": "Somente leitura",
-	"chat.permissions.readOnlyNote": "Somente leitura: pergunta antes de editar e de executar outros comandos, como a sessão que iniciou esta.",
+	"chat.permissions.readOnlyNote": "O Codex continua somente leitura nesta sessão. Inicie uma nova sessão para dar mais acesso.",
 	"agentSwitch.switchFailed": "Falha ao mudar de agente",
 	"agentSwitch.switchAction": "Mudar",
 	"agentSwitch.switchingNow": "Mudando…",

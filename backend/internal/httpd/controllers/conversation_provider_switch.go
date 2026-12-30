@@ -12,7 +12,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
@@ -78,7 +77,6 @@ func (c *ConversationsController) switchProviderRequest(w http.ResponseWriter, r
 		QueueWhenBusy: req.QueueWhenBusy,
 		ResumeTurnID:  strings.TrimSpace(req.ResumeTurnID),
 	}
-	request.PickedByPerson = access.IsPerson(ctx)
 	warnings, err := c.checkSwitchPicks(ctx, &request)
 	if err != nil {
 		writeProviderSwitchError(w, r, err)

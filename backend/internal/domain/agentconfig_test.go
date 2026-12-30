@@ -59,25 +59,23 @@ func TestPortablePermissionMode(t *testing.T) {
 	}
 }
 
-func TestSessionStartedInAskModeLimitsCodex(t *testing.T) {
-	const ask, edits, auto, bypass = PermissionModeAsk, PermissionModeAcceptEdits, PermissionModeAuto, PermissionModeBypassPermissions
+func TestSessionStartedInAskModeKeepsCodexReadOnly(t *testing.T) {
+	const ask, auto, bypass = PermissionModeAsk, PermissionModeAuto, PermissionModeBypassPermissions
 	for _, tc := range []struct {
-		started, raised PermissionMode
-		harness         AgentHarness
-		mode, want      PermissionMode
+		started    PermissionMode
+		harness    AgentHarness
+		mode, want PermissionMode
 	}{
-		{ask, "", HarnessCodex, "", ask},
-		{ask, "", HarnessCodex, PermissionModeDefault, ask},
-		{ask, "", HarnessCodex, edits, ask},
-		{ask, "", HarnessClaudeCode, bypass, bypass},
-		{ask, edits, HarnessCodex, PermissionModeDefault, edits},
-		{ask, auto, HarnessCodex, edits, edits},
-		{ask, bypass, HarnessCodex, PermissionModeDefault, PermissionModeDefault},
-		{auto, "", HarnessCodex, bypass, bypass},
-		{"", "", HarnessCodex, "", ""},
+		{ask, HarnessCodex, "", ask},
+		{ask, HarnessCodex, PermissionModeDefault, ask},
+		{ask, HarnessCodex, PermissionModeAcceptEdits, ask},
+		{ask, HarnessCodex, auto, ask},
+		{ask, HarnessCodex, bypass, ask},
+		{ask, HarnessClaudeCode, bypass, bypass},
+		{auto, HarnessCodex, bypass, bypass},
+		{"", HarnessCodex, "", ""},
 	} {
-		metadata := SessionMetadata{Permissions: tc.started, RaisedPermissions: tc.raised}
-		if got := metadata.LimitPermission(tc.harness, tc.mode); got != tc.want {
+		if got := (SessionMetadata{Permissions: tc.started}).LimitPermission(tc.harness, tc.mode); got != tc.want {
 			t.Errorf("%+v: got %q", tc, got)
 		}
 	}

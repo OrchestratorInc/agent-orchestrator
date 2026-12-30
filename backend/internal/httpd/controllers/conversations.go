@@ -1780,8 +1780,8 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_FILE_REFERENCE_INVALID", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrAskModeNotCurrent):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_APPROVAL_MODE_INVALID", err.Error(), nil)
-	case errors.Is(err, chatsvc.ErrOnlyPersonRaisesMode):
-		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "CHAT_PERMISSION_NEEDS_PERSON", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrReadOnlySession):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_SESSION_READ_ONLY", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrReviewQuestionInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_QUESTIONS_INVALID", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrReviewQuestionUserOnly):
@@ -2094,6 +2094,7 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 		SessionID:                        string(s.SessionID),
 		Harness:                          string(s.Harness),
 		Mode:                             string(s.Mode),
+		CodexReadOnly:                    s.CodexReadOnly,
 		Controller:                       string(s.Controller),
 		LatestSequence:                   s.Conversation.LatestSequence,
 		OldestSequence:                   s.OldestSequence,

@@ -115,9 +115,24 @@ describe("chat permissions", () => {
 		]);
 		// One picked for the switch wins.
 		expect(pendingSwitchChoices({ ...pick, approvalMode: "default" }, "auto").mode).toBe("default");
-		const readOnly = pendingSwitchChoices(pick, "ask");
-		expect(readOnly.choices.some((choice) => choice.selected)).toBe(false);
-		expect(readOnly.note).toContain("Read only");
+	});
+
+	it("offers a read-only Codex no looser mode, running or picked", () => {
+		const readOnly = [expect.objectContaining({ label: "Read only", selected: true })];
+		const running = render({ snapshot: snapshot({ harness: "codex", codexReadOnly: true, settings: { readOnly: true } }) });
+		expect(permissions.choices).toEqual(readOnly);
+		expect(permissions.note).toContain("Start a new session");
+		act(() => permissions.choose("ask"));
+		expect(running.onSettings).not.toHaveBeenCalled();
+		act(() => renderer?.unmount());
+
+		// No switch marker loaded, and Claude in a mode of its own since.
+		const onPick = vi.fn();
+		render({ snapshot: snapshot({ codexReadOnly: true, settings: { approvalMode: "bypass-permissions" } }), pendingSwitch: { harness: "codex", label: "Codex", onPick } });
+		expect(permissions.choices).toEqual(readOnly);
+		expect(permissions.note).toContain("Start a new session");
+		act(() => permissions.choose("ask"));
+		expect(onPick).not.toHaveBeenCalled();
 	});
 
 	it("offers the mode the chat had before this agent came in, while the agent keeps the one it started in", () => {

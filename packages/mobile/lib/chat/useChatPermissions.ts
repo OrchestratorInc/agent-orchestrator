@@ -5,7 +5,7 @@ import { useOrchestratorChat } from "./orchestratorChatContext";
 import { useEffortSliderSwitch } from "../useEffortSlider";
 import { approvalChoiceCopy, approvalLook, approvalOrder } from "./approvalCopy";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
-import { turnSettingsRows, turnSettingTopic, turnSettingWrite, type TurnSettingRow } from "./turnSettingsModel";
+import { READ_ONLY_CHOICE, turnSettingsRows, turnSettingTopic, turnSettingWrite, type TurnSettingRow } from "./turnSettingsModel";
 import type { ActivityDetail, ApprovalMode, ChatConfigOption, ChatModel, ConversationSnapshot } from "./types";
 
 /**
@@ -28,7 +28,6 @@ export function permissionChoices(snapshot: Pick<ConversationSnapshot, "harness"
 	return { row, choices };
 }
 
-const READ_ONLY_NOTE = "Read only: asks before edits and other commands.";
 const NO_CHOICES: PermissionChoice[] = [];
 
 /** A V2 orchestrator's chat runs with permissions bypassed, when its agent can run so. */
@@ -45,8 +44,8 @@ export type PendingSwitchPermissions = {
 };
 
 export function pendingSwitchChoices(pending: PendingSwitchPermissions, chatMode: ApprovalMode | "ask"): { choices: PermissionChoice[]; mode: ApprovalMode; note?: string } {
+	if (pending.harness === "codex" && chatMode === "ask") return { choices: [READ_ONLY_CHOICE], mode: "default", note: READ_ONLY_CHOICE.description };
 	const runs = (mode: ApprovalMode) => !pending.modes || pending.modes.includes(mode);
-	const readOnly = pending.harness === "codex" && !pending.approvalMode && chatMode === "ask";
 	const wanted = pending.approvalMode ?? (chatMode === "ask" ? "default" : chatMode);
 	const mode = runs(wanted) ? wanted : pending.modes?.[0] ?? wanted;
 	const unsupported = `${pending.label} can't run in this mode`;
@@ -56,12 +55,12 @@ export function pendingSwitchChoices(pending: PendingSwitchPermissions, chatMode
 			value,
 			label: copy.label,
 			description: runs(value) ? copy.description : unsupported,
-			selected: !readOnly && value === mode,
+			selected: value === mode,
 			look: approvalLook(pending.harness, value),
 			disabled: !runs(value),
 		};
 	});
-	const note = readOnly ? READ_ONLY_NOTE : mode === wanted ? undefined
+	const note = mode === wanted ? undefined
 		: `${pending.label} can't run in ${approvalChoiceCopy(pending.harness, wanted).label}. It will start in ${approvalChoiceCopy(pending.harness, mode).label}.`;
 	return { choices, mode, note };
 }
@@ -81,7 +80,7 @@ export function useChatPermissions({ snapshot, models, options, disabled, onSett
 	const { row } = chat;
 	// The mode the chat runs in now: the agent's own choice's, else AO's setting.
 	const runningMode = chat.choices.find((choice) => choice.selected)?.permissionMode ?? snapshot.settings.approvalMode ?? (snapshot.settings.readOnly ? "ask" : "default");
-	const chatMode = useMemo(() => switchBackMode(snapshot, runningMode) ?? runningMode, [snapshot, runningMode]);
+	const chatMode = useMemo(() => snapshot.codexReadOnly && pendingSwitch?.harness === "codex" ? "ask" : switchBackMode(snapshot, runningMode) ?? runningMode, [snapshot, runningMode, pendingSwitch?.harness]);
 	const pending = useMemo(() => (pendingSwitch ? pendingSwitchChoices(pendingSwitch, chatMode) : undefined), [pendingSwitch, chatMode]);
 	// A V2 orchestrator runs with permissions bypassed when its agent can, so it offers no mode.
 	const fixed = permissionsFixed(useOrchestratorChat().v2, pendingSwitch?.harness ?? snapshot.harness);
@@ -92,7 +91,7 @@ export function useChatPermissions({ snapshot, models, options, disabled, onSett
 		if (pendingSwitch === null || fixed) return;
 		if (pendingSwitch) {
 			const picked = pending?.choices.find((choice) => choice.value === value);
-			if (picked && !picked.disabled) pendingSwitch.onPick(value as ApprovalMode);
+			if (picked && !picked.disabled && picked !== READ_ONLY_CHOICE) pendingSwitch.onPick(value as ApprovalMode);
 			return;
 		}
 		if (!row || row.choices.find((choice) => choice.value === value)?.selected) return;
@@ -104,5 +103,5 @@ export function useChatPermissions({ snapshot, models, options, disabled, onSett
 	const choose = useCallback((value: string) => latest.current(value), []);
 	const slider = useEffortSliderSwitch();
 	const close = useCallback(() => slider.setOpen(false), [slider]);
-	return { choices, note: pending ? pending.note : runningMode === "ask" ? READ_ONLY_NOTE : undefined, slider, busy: Boolean(disabled), close, choose };
+	return { choices, note: pending ? pending.note : runningMode === "ask" ? READ_ONLY_CHOICE.description : undefined, slider, busy: Boolean(disabled), close, choose };
 }

@@ -14,7 +14,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
@@ -1535,150 +1534,65 @@ func makeReadOnly(t *testing.T, h *harness) *chatsvc.Controller {
 	return controller
 }
 
-func TestResumeWithPicksRaisesAReadOnlySessionOnlyForAPerson(t *testing.T) {
+func TestResumeKeepsAReadOnlySessionReadOnly(t *testing.T) {
 	ctx := t.Context()
-	conv := &editedDuringResume{fakeConversation: newFakeConversation()}
-	h := newHarnessWithConversationAndStoreForHarness(t, conv, func(st *sqlite.Store) chatsvc.Store { return st }, domain.HarnessCodex)
-	h.conv = conv.fakeConversation
+	h := newHarnessForHarness(t, domain.HarnessCodex)
 	controller := makeReadOnly(t, h)
 	source := failUsageLimitedTurnBehindQueue(t, h, "queued note")
 	request := domain.ProviderSwitchRequest{
 		TargetHarness: domain.HarnessCodex, PermissionMode: domain.PermissionModeBypassPermissions, ResumeTurnID: source.ID,
 	}
-	assertMode := func(step string, mode, raised domain.PermissionMode) {
-		t.Helper()
-		saved, _, err := h.st.GetSession(ctx, testSession)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := controller.Settings().ApprovalMode; got != mode || saved.Metadata.RaisedPermissions != raised {
-			t.Fatalf("%s: mode = %q, saved raise = %q; want %q and %q", step, got, saved.Metadata.RaisedPermissions, mode, raised)
-		}
+	if _, _, err := h.svc.ResumeWithPicks(ctx, testSession, request, nil); !errors.Is(err, chatsvc.ErrReadOnlySession) {
+		t.Fatalf("resuming with full access = %v, want refusal", err)
 	}
-
-	if _, _, err := h.svc.ResumeWithPicks(ctx, testSession, request, nil); !errors.Is(err, chatsvc.ErrOnlyPersonRaisesMode) {
-		t.Fatalf("an agent's raise = %v", err)
-	}
-	assertMode("an agent's raise", domain.PermissionModeAsk, "")
-
-	request.PickedByPerson = true
-	blocked := errors.New("the agent cannot take a prompt")
-	conv.onSend = func() error {
-		conv.onSend = nil
-		return blocked
-	}
-	if _, _, err := h.svc.ResumeWithPicks(ctx, testSession, request, nil); !errors.Is(err, blocked) || errors.Is(err, chatsvc.ErrAskModeNotCurrent) {
-		t.Fatalf("a resume that was not sent = %v", err)
-	}
-	assertMode("a resume that was not sent", domain.PermissionModeAsk, "")
-
+	request.PermissionMode = ""
 	if _, _, err := h.svc.ResumeWithPicks(ctx, testSession, request, nil); err != nil {
 		t.Fatal(err)
 	}
-	assertMode("a person's raise", domain.PermissionModeBypassPermissions, domain.PermissionModeBypassPermissions)
+	if got := controller.Settings().ApprovalMode; got != domain.PermissionModeAsk {
+		t.Fatalf("mode after the resume = %q, want ask", got)
+	}
+	h.conv.mu.Lock()
+	defer h.conv.mu.Unlock()
+	if last := h.conv.sent[len(h.conv.sent)-1]; last.Settings.Approval != domain.PermissionModeAsk {
+		t.Fatalf("resumed in %q, want ask", last.Settings.Approval)
+	}
 }
 
-func TestARaiseSentWithAMessageIsSavedOnceThatMessageIsSent(t *testing.T) {
-	person := access.WithCaller(t.Context(), access.Caller{Kind: access.CallerUser})
-	request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, PermissionMode: domain.PermissionModeBypassPermissions, PickedByPerson: true, QueueWhenBusy: true}
-	message := ports.ChatUserMessage{Text: "with full access", ClientMessageID: "raise", Origin: domain.MessageOriginHuman}
-	limit := func(t *testing.T, h *harness) domain.PermissionMode {
-		t.Helper()
-		saved, _, err := h.st.GetSession(person, testSession)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return saved.Metadata.RaisedPermissions
+func TestAMessageCannotRaiseAReadOnlySession(t *testing.T) {
+	ctx := t.Context()
+	full := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, PermissionMode: domain.PermissionModeBypassPermissions, QueueWhenBusy: true}
+	h := newHarnessForHarness(t, domain.HarnessCodex)
+	makeReadOnly(t, h)
+	var pickErr error
+	h.conv.onSend = func(string) {
+		h.conv.mu.Lock()
+		h.conv.onSend = nil
+		h.conv.mu.Unlock()
+		_, pickErr = h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{ApprovalMode: domain.PermissionModeAcceptEdits})
 	}
-	pick := func(h *harness, mode domain.PermissionMode) error {
-		settings := h.ctrl.Settings()
-		settings.ApprovalMode = mode
-		_, err := h.svc.SetTurnSettings(person, testSession, settings)
-		return err
+	running, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "long task", Origin: domain.MessageOriginHuman})
+	if err != nil || !errors.Is(pickErr, chatsvc.ErrReadOnlySession) {
+		t.Fatalf("send = %v, a pick meanwhile = %v; want only the pick refused", err, pickErr)
 	}
-	for _, tc := range []struct {
-		name  string
-		while func(*harness, domain.ConversationTurn) error
-		want  domain.PermissionMode
-		sent  int
-	}{
-		{"queued, then sent", func(*harness, domain.ConversationTurn) error { return nil }, domain.PermissionModeBypassPermissions, 2},
-		{"queued, then cancelled", func(h *harness, queued domain.ConversationTurn) error {
-			return h.svc.CancelQueuedTurn(person, testSession, queued.ID)
-		}, "", 1},
-		{"queued, then another mode is picked", func(h *harness, _ domain.ConversationTurn) error {
-			return pick(h, domain.PermissionModeAcceptEdits)
-		}, domain.PermissionModeAcceptEdits, 2},
-		{"queued, then the chat moves to Terminal", func(h *harness, _ domain.ConversationTurn) error {
-			return h.svc.ArmChatHandoff(person, testSession, domain.SessionInterfaceTransitionDrain)
-		}, "", 2},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newHarnessForHarness(t, domain.HarnessCodex)
-			makeReadOnly(t, h)
-			running, err := h.svc.Send(person, testSession, ports.ChatUserMessage{Text: "long task", Origin: domain.MessageOriginHuman})
-			if err != nil {
-				t.Fatal(err)
-			}
-			result, err := h.svc.SwitchProviderAndSend(person, testSession, request, message)
-			if err != nil || result.Turn.State != domain.TurnStateQueued || limit(t, h) != "" || h.ctrl.Settings().ApprovalMode != domain.PermissionModeAsk {
-				t.Fatalf("queued send = %+v, %v; limit %q, mode %q", result.Turn, err, limit(t, h), h.ctrl.Settings().ApprovalMode)
-			}
-			if err := tc.while(h, result.Turn); err != nil {
-				t.Fatal(err)
-			}
-			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: running.ProviderTurnID, TurnState: domain.TurnStateCompleted})
-			h.awaitSnapshot(t, func(store.ConversationSnapshot) bool {
-				return len(h.conv.sentTexts()) == tc.sent && limit(t, h) == tc.want
-			})
-			time.Sleep(50 * time.Millisecond)
-			if got := limit(t, h); got != tc.want {
-				t.Fatalf("limit = %q, want %q", got, tc.want)
-			}
-			h.conv.mu.Lock()
-			defer h.conv.mu.Unlock()
-			if last := h.conv.sent[len(h.conv.sent)-1]; last.Settings.Approval == domain.PermissionModeBypassPermissions {
-				t.Fatalf("%q ran with full access before the raise was saved", last.Text)
-			}
-		})
+	if _, err := h.svc.SwitchProviderAndSend(ctx, testSession, full, ports.ChatUserMessage{Text: "with full access", ClientMessageID: "full", Origin: domain.MessageOriginHuman}); !errors.Is(err, chatsvc.ErrReadOnlySession) {
+		t.Fatalf("queueing a message with full access = %v, want refusal", err)
 	}
-	t.Run("the newest of several picks wins", func(t *testing.T) {
-		h := newHarnessForHarness(t, domain.HarnessCodex)
-		makeReadOnly(t, h)
-		running, err := h.svc.Send(person, testSession, ports.ChatUserMessage{Text: "long task", Origin: domain.MessageOriginHuman})
-		if err != nil {
-			t.Fatal(err)
+	if err := h.svc.SwitchProvider(ctx, testSession, full); !errors.Is(err, chatsvc.ErrReadOnlySession) {
+		t.Fatalf("a queued switch with full access = %v, want refusal", err)
+	}
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "next", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: running.ProviderTurnID, TurnState: domain.TurnStateCompleted})
+	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == 2 })
+	h.conv.mu.Lock()
+	defer h.conv.mu.Unlock()
+	for _, sent := range h.conv.sent {
+		if sent.Text == "with full access" || sent.Settings.Approval != domain.PermissionModeAsk {
+			t.Fatalf("%q ran in %q, want only read-only messages", sent.Text, sent.Settings.Approval)
 		}
-		edits := request
-		edits.PermissionMode = domain.PermissionModeAcceptEdits
-		for _, sent := range []struct {
-			request domain.ProviderSwitchRequest
-			text    string
-		}{{edits, "with edits"}, {request, "with full access"}} {
-			if _, err := h.svc.SwitchProviderAndSend(person, testSession, sent.request, ports.ChatUserMessage{Text: sent.text, ClientMessageID: sent.text, Origin: domain.MessageOriginHuman}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		for i, want := range []domain.PermissionMode{domain.PermissionModeAcceptEdits, domain.PermissionModeBypassPermissions} {
-			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: running.ProviderTurnID, TurnState: domain.TurnStateCompleted})
-			h.awaitSnapshot(t, func(store.ConversationSnapshot) bool {
-				return len(h.conv.sentTexts()) == i+2 && limit(t, h) == want
-			})
-			running.ProviderTurnID = fmt.Sprintf("provider-turn-%d", i+2)
-		}
-	})
-	t.Run("another mode is picked while it is sent", func(t *testing.T) {
-		h := newHarnessForHarness(t, domain.HarnessCodex)
-		makeReadOnly(t, h)
-		var pickErr error
-		h.conv.onSend = func(string) { pickErr = pick(h, domain.PermissionModeAcceptEdits) }
-		if _, err := h.svc.SwitchProviderAndSend(person, testSession, request, message); err != nil || pickErr != nil {
-			t.Fatal(err, pickErr)
-		}
-		if got := h.ctrl.Settings().ApprovalMode; got != domain.PermissionModeAcceptEdits || limit(t, h) != domain.PermissionModeAcceptEdits {
-			t.Fatalf("mode = %q, limit = %q; want the newer pick", got, limit(t, h))
-		}
-	})
+	}
 }
 
 func TestAResumeThatWasNotSentRunsNextTime(t *testing.T) {

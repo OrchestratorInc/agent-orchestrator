@@ -5140,6 +5140,8 @@ type ConversationSnapshotResponse struct {
 	SessionID         string                               `json:"sessionId"`
 	Harness           string                               `json:"harness,omitempty"`
 	Mode              string                               `json:"mode" enum:"chat,tui"`
+	// CodexReadOnly says Codex only ever runs read-only in this session, whichever agent runs now.
+	CodexReadOnly bool `json:"codexReadOnly,omitempty"`
 	// Controller is reported separately from history so a client can tell "no
 	// messages yet" apart from "the agent is not running".
 	Controller     string `json:"controller" enum:"connecting,ready,busy,recovering,hibernated,stopped"`

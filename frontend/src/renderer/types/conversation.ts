@@ -1167,6 +1167,8 @@ export interface ConversationSnapshot {
 	supportsFileReferences?: boolean;
 	/** The daemon takes a steer's chat excerpts; an older one drops them, so a reply waits in the queue. */
 	supportsSteerExcerpts?: boolean;
+	/** Codex only ever runs read-only in this session, whichever agent runs now. */
+	codexReadOnly?: boolean;
 	/** Backend-selected dispatched turn; an empty value means Continue is unavailable. */
 	continueTurnId?: string;
 	conversationId: string;

@@ -706,7 +706,7 @@
 	"agentSwitch.modeUnsupported": "{{agent}} не может работать в этом режиме",
 	"agentSwitch.startsInMode": "{{agent}} не может работать в режиме {{mode}}. Будет использован режим {{target}}.",
 	"chat.permissions.readOnly": "Только чтение",
-	"chat.permissions.readOnlyNote": "Только чтение: спрашивает перед правками и другими командами, как и сессия, запустившая эту.",
+	"chat.permissions.readOnlyNote": "В этой сессии Codex остаётся в режиме только чтения. Чтобы дать больше доступа, начните новую сессию.",
 	"agentSwitch.switchFailed": "Не удалось переключить агента",
 	"agentSwitch.switchAction": "Переключить",
 	"agentSwitch.switchingNow": "Переключение…",

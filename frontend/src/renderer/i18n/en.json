@@ -724,7 +724,7 @@
 	"agentSwitch.modeUnsupported": "{{agent}} can't run in this mode",
 	"agentSwitch.startsInMode": "{{agent}} can't run in {{mode}}. It will start in {{target}}.",
 	"chat.permissions.readOnly": "Read only",
-	"chat.permissions.readOnlyNote": "Read only: asks before edits and other commands, like the session that started this one.",
+	"chat.permissions.readOnlyNote": "Codex stays read only in this session. Start a new session to give it more access.",
 	"agentSwitch.switchFailed": "Agent switch failed",
 	"agentSwitch.switchAction": "Switch",
 	"agentSwitch.switchingNow": "Switching…",

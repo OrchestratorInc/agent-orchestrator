@@ -346,6 +346,8 @@ export type ConversationHiddenRow = { id: string; sequence: number; revision: nu
 export type ConversationSnapshot = {
 	/** Daemon-owned source verification; absent on older hosts. */
 	supportsExcerpts?: boolean;
+	/** Codex only ever runs read-only in this session, whichever agent runs now. */
+	codexReadOnly?: boolean;
 	conversationId: string;
 	sessionId: string;
 	harness: string;

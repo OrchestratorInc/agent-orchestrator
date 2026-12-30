@@ -291,7 +291,7 @@ type cloudTranscripts interface {
 
 // movePermissions is the session's mode, or ask while its chat runs in it.
 func (s *Service) movePermissions(ctx context.Context, rec domain.SessionRecord) (domain.PermissionMode, error) {
-	mode := rec.Metadata.EffectivePermissions()
+	mode := rec.Metadata.Permissions
 	store, ok := s.store.(interface {
 		ConversationForSession(ctx context.Context, id domain.SessionID) (domain.ConversationRecord, error)
 	})
@@ -375,7 +375,7 @@ func (s *Service) moveSource(ctx context.Context, id domain.SessionID, stopped b
 		return rec, domain.ProjectRecord{}, "", err
 	}
 	if rec.Metadata.Permissions == domain.PermissionModeAsk {
-		return rec, domain.ProjectRecord{}, "", apierr.Conflict("MOVE_READ_ONLY_SESSION", "This session is read only and asks before it acts, and Orchestrator Cloud cannot run it that way. Choose another permission mode in its chat, then move it.", nil)
+		return rec, domain.ProjectRecord{}, "", apierr.Conflict("MOVE_READ_ONLY_SESSION", "This session is read only and asks before it acts, and Orchestrator Cloud cannot run it that way. Start a new session to work in the cloud.", nil)
 	}
 	project, found, err := s.store.GetProject(ctx, string(rec.ProjectID))
 	if err != nil {

@@ -49,9 +49,9 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	if sameAgent && rec.Metadata.AgentSessionID == "" {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: fmt.Sprintf("%s has no conversation to resume on new settings yet; try again once it has replied", target)}
 	}
-	raised := domain.RaisedPermissionMode(target, request.PermissionMode)
-	if raised != "" && !request.PickedByPerson && rec.Metadata.LimitPermission(domain.HarnessCodex, raised) != raised {
-		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "this session started read only; only a person can give it more access"}
+	limited := rec.Metadata.Permissions == ports.PermissionModeAsk
+	if limited && request.PermissionMode != "" && domain.PortablePermissionMode(target, request.PermissionMode) != ports.PermissionModeDefault {
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "this session started read only, so its agents must ask in Terminal; start a new session to give them more access"}
 	}
 	if rec.NeedsImportResume() {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "open the imported chat before switching providers"}
@@ -168,14 +168,6 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnavailable, Detail: what + ": " + cause.Error(), Cause: cause}
 	}
 
-	limited := request.PermissionMode != "" && source.Metadata.Permissions == ports.PermissionModeAsk
-	raising := limited && source.Metadata.RaisesLimit(raised)
-	if limited && !raising && raised != source.Metadata.RaisedPermissions {
-		source.Metadata.RaisedPermissions = raised
-		if err := m.saveRaisedPermissions(ctx, id, raised); err != nil {
-			return restoreSource(err, "could not lower the session's permission limit")
-		}
-	}
 	targetRecord := source
 	md := &targetRecord.Metadata
 	if sameAgent {
@@ -192,11 +184,7 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 		// replaying the task. Both move with ownership in one write.
 		targetLaunch.HandoffNote = request.HandoffNote
 	}
-	switch {
-	case request.PermissionMode == "":
-	case md.Permissions == ports.PermissionModeAsk:
-		md.RaisedPermissions = raised
-	default:
+	if request.PermissionMode != "" && !limited {
 		md.Permissions = request.PermissionMode
 	}
 	targetRecord.UpdatedAt = m.clock()
@@ -230,12 +218,6 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 		m.destroySpawnRuntimeAfterFailure(ctx, runtimeHandle(started.Session.Metadata))
 		return restoreSource(err, "target provider did not stay running")
 	}
-	if raising {
-		if err := m.saveRaisedPermissions(ctx, id, raised); err != nil {
-			m.destroySpawnRuntimeAfterFailure(ctx, runtimeHandle(started.Session.Metadata))
-			return restoreSource(err, "could not save the picked permission mode")
-		}
-	}
 	adopt := request
 	adopt.Model, adopt.Effort = md.Model, md.Effort
 	if sameAgent {
@@ -246,20 +228,10 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	return nil
 }
 
-func (m *Manager) saveRaisedPermissions(ctx context.Context, id domain.SessionID, raised domain.PermissionMode) error {
-	store, ok := m.store.(interface {
-		SetSessionRaisedPermissions(ctx context.Context, id domain.SessionID, mode domain.PermissionMode) error
-	})
-	if !ok {
-		return errors.New("the session store cannot save a permission limit")
-	}
-	return store.SetSessionRaisedPermissions(ctx, id, raised)
-}
-
 func tuiSettingsChange(md domain.SessionMetadata, request domain.ProviderSwitchRequest) bool {
 	return (request.Model != "" && !strings.EqualFold(request.Model, md.Model)) ||
 		(request.Effort != "" && !strings.EqualFold(request.Effort, md.Effort)) ||
-		(request.PermissionMode != "" && ports.NormalizePermissionMode(request.PermissionMode) != ports.NormalizePermissionMode(domain.AgentPermissionMode(request.TargetHarness, md.EffectivePermissions())))
+		(request.PermissionMode != "" && ports.NormalizePermissionMode(request.PermissionMode) != ports.NormalizePermissionMode(domain.AgentPermissionMode(request.TargetHarness, md.Permissions)))
 }
 
 // clearHandoffNote drops a switch target's saved note once the target has a

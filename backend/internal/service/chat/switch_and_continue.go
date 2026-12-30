@@ -142,11 +142,14 @@ func (s *Service) SwitchAndContinue(
 	}
 
 	targetHarness := cmp.Or(req.TargetHarness, record.Harness)
+	if err := s.refuseLooserSwitch(ctx, id, targetHarness, req.PermissionMode); err != nil {
+		return SwitchAndContinueResult{}, err
+	}
 	var res SwitchAndContinueResult
 	if targetHarness != record.Harness {
 		res, err = s.switchAgentAndContinue(ctx, id, conversation, req, targetHarness, clientMessageID)
 	} else {
-		res, err = s.switchModelAndContinueSameAgent(ctx, id, conversation, req, clientMessageID)
+		res, err = s.switchModelAndContinueSameAgent(ctx, id, record, conversation, req, clientMessageID)
 	}
 	if err != nil || res.Continued {
 		return res, err
@@ -260,14 +263,12 @@ func (s *Service) switchAgentAndContinue(
 		Effort:            req.ReasoningEffort,
 		FastMode:          req.FastMode != nil && *req.FastMode,
 		PermissionMode:    req.PermissionMode,
-		PickedByPerson:    pickedByPerson(ctx),
 		Ultracode:         req.Ultracode,
 		AutoCompactWindow: req.AutoCompactWindow,
 		Force:             true,
 		KeepQueue:         true,
 	}
 	var switchResult domain.ProviderSwitchResult
-	ctx, raise := s.holdRaise(ctx)
 	var target *Controller
 	if err := s.switchProviderAgentWithOptions(ctx, id, switchReq, &switchResult, switchAgentOptions{
 		expectedTurnID:           req.ExpectedTurnID,
@@ -296,12 +297,8 @@ func (s *Service) switchAgentAndContinue(
 
 	queuedCount := s.countQueuedTurns(ctx, conversation.ID)
 	if !switchResult.StoppedTurn {
-		raiseErr := s.finishRaise(ctx, id, raise)
 		target.endSwitchContinuePause()
 		_ = target.drain(ctx)
-		if raiseErr != nil {
-			return SwitchAndContinueResult{}, raiseErr
-		}
 		return SwitchAndContinueResult{
 			Harness:              targetHarness,
 			Settings:             target.Settings(),
@@ -321,12 +318,8 @@ func (s *Service) switchAgentAndContinue(
 		stoppedTurnID = ""
 	}
 	if stoppedTurnID == "" {
-		raiseErr := s.finishRaise(ctx, id, raise)
 		target.endSwitchContinuePause()
 		_ = target.drain(ctx)
-		if raiseErr != nil {
-			return SwitchAndContinueResult{}, raiseErr
-		}
 		return SwitchAndContinueResult{
 			Harness:              targetHarness,
 			Settings:             target.Settings(),
@@ -347,9 +340,6 @@ func (s *Service) switchAgentAndContinue(
 	}, false, nil, nil, nil)
 	target.endSwitchContinuePause()
 	target.sendMu.Unlock()
-	if sendErr == nil {
-		sendErr = s.finishRaise(ctx, id, raise)
-	}
 	if sendErr != nil {
 		return SwitchAndContinueResult{}, sendErr
 	}
@@ -368,6 +358,7 @@ func (s *Service) switchAgentAndContinue(
 func (s *Service) switchModelAndContinueSameAgent(
 	ctx context.Context,
 	id domain.SessionID,
+	record domain.SessionRecord,
 	conversation domain.ConversationRecord,
 	req SwitchAndContinueRequest,
 	clientMessageID string,
@@ -382,10 +373,6 @@ func (s *Service) switchModelAndContinueSameAgent(
 		return SwitchAndContinueResult{}, err
 	}
 	defer controller.settingsGate.unlock()
-	record, err := s.requireChatSession(ctx, id)
-	if err != nil {
-		return SwitchAndContinueResult{}, err
-	}
 
 	pending, err := s.store.HasPendingConversationInteractions(ctx, conversation.ID)
 	if err != nil {
@@ -439,11 +426,10 @@ func (s *Service) switchModelAndContinueSameAgent(
 	if controller.busy() {
 		return SwitchAndContinueResult{}, ErrTurnRunning
 	}
-	ctx, raise := s.holdRaise(ctx)
-	raise.remember(ctx, controller)
+	before, nativeMode := controller.Settings(), nativeModeChoice(ctx, controller)
 	updatedOpts, err := s.applySameAgentSwitchSettings(ctx, record, controller, req, nextSettings)
 	if err != nil {
-		return SwitchAndContinueResult{}, errors.Join(err, s.dropRaiseLocked(ctx, controller, raise))
+		return SwitchAndContinueResult{}, errors.Join(err, s.restoreMode(ctx, controller, before, nativeMode))
 	}
 
 	queuedCount := s.countQueuedTurns(ctx, conversation.ID)
@@ -451,9 +437,6 @@ func (s *Service) switchModelAndContinueSameAgent(
 		outcome := "switched_without_continuation"
 		if tracked.State == domain.TurnStateCompleted {
 			outcome = "already_completed"
-		}
-		if err := s.finishRaiseLocked(ctx, controller, raise); err != nil {
-			return SwitchAndContinueResult{}, err
 		}
 		controller.endSwitchContinuePause()
 		_ = controller.drainLocked(ctx, true)
@@ -475,10 +458,7 @@ func (s *Service) switchModelAndContinueSameAgent(
 		SenderSessionID: req.SenderSessionID,
 	}, false, nil, nil, nil)
 	if sendErr != nil {
-		return SwitchAndContinueResult{}, errors.Join(sendErr, s.dropRaiseLocked(ctx, controller, raise))
-	}
-	if err := s.finishRaiseLocked(ctx, controller, raise); err != nil {
-		return SwitchAndContinueResult{}, err
+		return SwitchAndContinueResult{}, errors.Join(sendErr, s.restoreMode(ctx, controller, before, nativeMode))
 	}
 
 	return SwitchAndContinueResult{
@@ -533,9 +513,6 @@ func (s *Service) validateSameAgentSwitch(
 		}
 		if fixed {
 			return domain.ConversationSettings{}, ErrOrchestratorPermissionsFixed
-		}
-		if err := s.refuseAgentRaise(ctx, controller, next.ApprovalMode); err != nil {
-			return domain.ConversationSettings{}, err
 		}
 	}
 	if next.AutoCompactWindow != previous.AutoCompactWindow {
@@ -747,9 +724,6 @@ func (s *Service) applySameAgentSwitchSettings(
 		if _, err := s.setTurnSettingsLocked(ctx, controller, owner, current); err != nil {
 			return nil, err
 		}
-	}
-	if !modeOptionSpecified && req.PermissionMode != "" {
-		return opts, s.savePickedMode(ctx, controller, req.PermissionMode, true)
 	}
 	return opts, nil
 }
