@@ -489,7 +489,9 @@ func (m *Manager) aoMCPServer(sessionID, computerUseTarget string) (ports.ChatMC
 }
 
 func supportsHTTPMCP(harness domain.AgentHarness) bool {
-	return harness == domain.HarnessClaudeCode || harness == domain.HarnessCodex
+	// fx removes the browser capability from inherited stdio environment
+	// variables. Like Claude and Codex it accepts session-scoped HTTP.
+	return harness == domain.HarnessClaudeCode || harness == domain.HarnessCodex || harness == domain.HarnessFX
 }
 
 // aoMCPServers is the tool server every chat session gets: `ao mcp` from the

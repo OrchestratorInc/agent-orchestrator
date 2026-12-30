@@ -151,7 +151,11 @@ func TestRootBrowserRegistryOnlyInIgnoredWorkspaces(t *testing.T) {
 			if ha.Harness == domain.HarnessFX && (!strings.Contains(string(raw), `"shared": false`) || !strings.Contains(string(raw), "${AO_BROWSER_CAPABILITY}")) {
 				t.Fatal("fx must use the current session only")
 			}
-			cfg.BrowserRunCommand = ""
+			if ha.Harness == domain.HarnessFX {
+				cfg.ChatMode = true // Chat uses HTTP.
+			} else {
+				cfg.BrowserRunCommand = ""
+			}
 			install()
 			if _, err := os.Lstat(path); !os.IsNotExist(err) {
 				t.Fatal("left an inactive server")

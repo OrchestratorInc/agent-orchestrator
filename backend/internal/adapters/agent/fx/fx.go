@@ -122,7 +122,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	server := browsertool.FilteredServer(cfg.BrowserRunCommand)
+	server := browsertool.FilteredServer(browsertool.TerminalCommand(cfg))
 	server.Shared = new(bool)
 	return server.InstallIgnoredRoot(ctx, cfg.WorkspacePath)
 }

@@ -1904,7 +1904,8 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 		}, true
 	})
 
-	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
+	httpHarnesses := []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessFX}
+	for _, harness := range httpHarnesses {
 		env := map[string]string{EnvSessionID: "sess-" + string(harness), EnvDataDir: mgr.dataDir, EnvRunFile: "/ao-test/running.json"}
 		got := mgr.aoMCPServers(context.Background(), harness, domain.KindWorker, env)
 		if len(got) != 1 {
@@ -1929,8 +1930,8 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 		}
 	}
 
-	if len(minted) != 2 {
-		t.Fatalf("minted = %v, want only claude-code and codex", minted)
+	if len(minted) != len(httpHarnesses) {
+		t.Fatalf("minted = %v, want only %v", minted, httpHarnesses)
 	}
 
 	mgr.SetOrchestratorMode(func(context.Context) (domain.OrchestratorMode, error) { return domain.OrchestratorModeV2, nil })
@@ -1947,7 +1948,7 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 		"executable error":    func() (string, error) { return "", errors.New("not found") },
 	} {
 		mgr.executable = execFn
-		for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
+		for _, harness := range httpHarnesses {
 			env := map[string]string{EnvSessionID: "no-exec-" + string(harness)}
 			if got := mgr.aoMCPServers(context.Background(), harness, domain.KindWorker, env); got != nil {
 				t.Fatalf("%s (%s): got %+v, want nil", name, harness, got)
