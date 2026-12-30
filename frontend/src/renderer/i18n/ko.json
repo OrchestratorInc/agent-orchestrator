@@ -4047,6 +4047,7 @@
 	"settings.harness.perplexityConnectBackground": "perplexity connect를 실행합니다. 터미널을 닫은 후에도 연결은 백그라운드에서 계속 실행됩니다. 중지하려면 perplexity device disconnect를 실행하세요.",
 	"settings.harness.perplexityConnectUnconfirmed": "연결을 확인할 수 없습니다. 아래 터미널 출력을 확인하세요.",
 	"settings.harness.signedInAs": "{{account}}(으)로 로그인됨",
+	"settings.harness.usage": "사용량",
 	"settings.harness.usingApiKey": "API 키 사용 중",
 	"settings.harness.signedInWithAccount": "계정으로 로그인됨",
 	"settings.harness.usingToken": "토큰 사용 중",

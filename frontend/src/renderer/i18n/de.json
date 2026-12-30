@@ -4047,6 +4047,7 @@
 	"settings.harness.perplexityConnectBackground": "Dies führt perplexity connect aus. Die Verbindung läuft im Hintergrund weiter, nachdem du das Terminal geschlossen hast. Zum Beenden führe perplexity device disconnect aus.",
 	"settings.harness.perplexityConnectUnconfirmed": "Die Verbindung konnte nicht bestätigt werden. Prüfe die Terminalausgabe unten.",
 	"settings.harness.signedInAs": "Angemeldet als {{account}}",
+	"settings.harness.usage": "Nutzung",
 	"settings.harness.usingApiKey": "Mit API-Schlüssel",
 	"settings.harness.signedInWithAccount": "Mit einem Konto angemeldet",
 	"settings.harness.usingToken": "Mit einem Token",

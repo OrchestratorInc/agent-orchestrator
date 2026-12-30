@@ -4047,6 +4047,7 @@
 	"settings.harness.perplexityConnectBackground": "perplexity connect を実行します。接続はターミナルを閉じた後もバックグラウンドで継続します。停止するには perplexity device disconnect を実行してください。",
 	"settings.harness.perplexityConnectUnconfirmed": "接続を確認できませんでした。下のターミナル出力を確認してください。",
 	"settings.harness.signedInAs": "{{account}} としてサインイン中",
+	"settings.harness.usage": "使用量",
 	"settings.harness.usingApiKey": "API キーを使用中",
 	"settings.harness.signedInWithAccount": "アカウントでサインイン中",
 	"settings.harness.usingToken": "トークンを使用中",

@@ -4097,6 +4097,7 @@
 	"settings.harness.perplexityConnectBackground": "这将运行 perplexity connect。关闭终端后，连接会继续在后台运行。要停止连接，请运行 perplexity device disconnect。",
 	"settings.harness.perplexityConnectUnconfirmed": "无法确认连接。请查看下方的终端输出。",
 	"settings.harness.signedInAs": "已登录为 {{account}}",
+	"settings.harness.usage": "用量",
 	"settings.harness.usingApiKey": "正在使用 API 密钥",
 	"settings.harness.signedInWithAccount": "已使用账户登录",
 	"settings.harness.usingToken": "正在使用令牌",
