@@ -80,7 +80,7 @@ describe("sheet files", () => {
 		expect(step({ kind: "deleteRows", tab: "Budget", at: 1, count: 1 })).toBe(file.replace(/\n.*Rent.*/, ""));
 		expect(cellAt(step({ kind: "insertColumns", tab: "Budget", at: 1, count: 1 }), 0, 1, 2)?.input).toBe("1200");
 		expect(cellAt(step({ kind: "deleteColumns", tab: "Budget", at: 0, count: 1 }), 0, 1, 0)?.input).toBe("1200");
-		expect(readSheetTabs(step({ kind: "width", tab: "Budget", column: 1, width: 90 }))?.[0]?.widths).toEqual(new Map([[1, 90]]));
+		expect(readSheetTabs(step({ kind: "width", tab: "Budget", at: 1, count: 1, width: 90 }))?.[0]?.widths).toEqual(new Map([[1, 90]]));
 		expect(readSheetTabs(step({ kind: "addTab", tab: "Q1 & Q2" }))?.map((tab) => tab.name)).toEqual(["Budget", "Notes", "Q1 & Q2"]);
 		expect(step({ kind: "deleteTab", tab: "Notes" })).toBe(file.replace(/\n.*data-sheet="Notes".*/, ""));
 	});

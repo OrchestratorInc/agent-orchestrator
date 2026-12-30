@@ -1,9 +1,12 @@
 import type { Model } from "@ironcalc/wasm";
-import { cellKey, keyColumn, keyRow, readSheetTabs, type CellResult, type SheetCell, type SheetStep, type SheetTab } from "./sheet-file";
+import { cssOf, hexOf, parseColor } from "./color";
+import { cellKey, keyColumn, keyRow, readSheetTabs, sameCell, type CellLook, type CellResult, type SheetCell, type SheetStep, type SheetTab } from "./sheet-file";
 import { isFormula } from "./sheet-formulas";
 
 type Library = typeof import("@ironcalc/wasm");
 export type ValueKind = "number" | "text" | "boolean" | "error";
+
+export type CellBlock = { tab: number; row: number; column: number; width: number; height: number };
 
 const GENERAL = "general";
 
@@ -22,7 +25,9 @@ export function loadSheetLibrary(): Promise<Library> {
 
 /** A workbook the engine calculates. Rows, columns and sheets count from 0 here, rows and columns from 1 in the engine. */
 export class SheetEngine {
-	private readonly model: Model;
+	readonly model: Model;
+	/** See-through fills: the engine keeps only solid colours, so each is kept by the one it was given for it. */
+	readonly clearFills = new Map<string, string>();
 
 	/** Throws when the engine refuses a sheet, such as for its name. */
 	constructor({ Model: EngineModel }: Library, tabs: readonly SheetTab[]) {
@@ -35,7 +40,11 @@ export class SheetEngine {
 			tabs.forEach((tab, i) => this.model.renameSheet(i, tab.name));
 			tabs.forEach((tab, i) => {
 				for (const [key, cell] of tab.cells) this.write(i, keyRow(key), keyColumn(key), cell, false);
+				this.showLooks(i, tab);
+				for (const [column, width] of tab.widths) this.model.setColumnsWidth(i, column + 1, column + 1, width);
+				for (const [row, height] of tab.heights) this.model.setRowsHeight(i, row + 1, row + 1, height);
 			});
+			this.model.setSelectedSheet(0);
 			this.model.flushSendQueue();
 			this.model.evaluate();
 		} catch (error) {
@@ -60,6 +69,47 @@ export class SheetEngine {
 		} catch {
 			// A format the engine cannot read leaves the value as it is.
 		}
+	}
+
+	/** The cells' looks, those alike below each other in one go. */
+	private showLooks(tab: number, { cells }: SheetTab) {
+		const runs = new Map<number, { look: CellLook; block: CellBlock }>();
+		const show = ({ look, block }: { look: CellLook; block: CellBlock }) => this.setLook(block, look, false);
+		for (const [key, { look }] of cells) {
+			if (!look) continue;
+			const row = keyRow(key);
+			const column = keyColumn(key);
+			const last = runs.get(column);
+			if (last && last.block.row + last.block.height === row && sameCell({ input: "", look: last.look }, { input: "", look })) {
+				last.block.height += 1;
+				continue;
+			}
+			if (last) show(last);
+			runs.set(column, { look, block: { tab, row, column, width: 1, height: 1 } });
+		}
+		for (const run of runs.values()) show(run);
+	}
+
+	private solid(css: string | undefined): string {
+		const color = parseColor(css);
+		if (!color || color.a === 0) return "";
+		const hex = hexOf(color);
+		if (color.a < 1) this.clearFills.set(hex, cssOf(color));
+		return hex;
+	}
+
+	setLook({ tab, row, column, width, height }: CellBlock, look: CellLook | undefined, used = true) {
+		const area = { sheet: tab, row: row + 1, column: column + 1, width, height };
+		const set = (path: string, value: string, unset: string) => {
+			if (used || value !== unset) this.model.updateRangeStyle(area, path, value);
+		};
+		set("font.b", String(Boolean(look?.bold)), "false");
+		set("font.i", String(Boolean(look?.italic)), "false");
+		set("font.u", String(Boolean(look?.underline)), "false");
+		set("font.strike", String(Boolean(look?.strike)), "false");
+		set("font.color", this.solid(look?.color), "");
+		set("fill.color", this.solid(look?.fill), "");
+		set("alignment.horizontal", look?.align ?? GENERAL, GENERAL);
 	}
 
 	setCell(tab: number, row: number, column: number, cell: SheetCell | undefined) {
@@ -107,7 +157,8 @@ export class SheetEngine {
 				return this.model.renameSheet(count, step.tab);
 			case "renameTab": return this.model.renameSheet(tab, step.name);
 			case "deleteTab": return this.model.deleteSheet(tab);
-			case "width": return undefined;
+			case "width": return this.model.setColumnsWidth(tab, step.at + 1, step.at + step.count, step.width);
+			case "height": return this.model.setRowsHeight(tab, step.at + 1, step.at + step.count, step.height);
 		}
 	}
 

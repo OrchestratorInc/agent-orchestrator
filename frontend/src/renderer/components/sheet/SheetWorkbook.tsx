@@ -1,27 +1,59 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type CSSProperties, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import "@ironcalc/workbook/style.css";
+import { IronCalc, type IronCalcHandle } from "@ironcalc/workbook";
+export { init } from "@ironcalc/workbook";
 import { useTranslation } from "react-i18next";
-import { Bold, DecimalsArrowLeft, DecimalsArrowRight, Italic, Plus, Redo2, TextAlignCenter, TextAlignEnd, TextAlignStart, Undo2 } from "@/components/app-icons";
+import { Bold, ChevronDown, DecimalsArrowLeft, DecimalsArrowRight, Italic, List, MoreHorizontal, Plus, Redo2, Strikethrough, TextAlignCenter, TextAlignEnd, TextAlignStart, Underline, Undo2 } from "@/components/app-icons";
 import type { SheetView, TabWrite, useSheetEditor } from "../../hooks/useSheetEditor";
+import { subscribeToSnapshotTheme } from "../../lib/artifact-preview";
 import { aoBridge } from "../../lib/bridge";
+import { hexOf } from "../../lib/color";
 import { isMacPlatform } from "../../lib/platform";
+import { sheetColors } from "../../lib/sheet-colors";
 import { fillCells, pasteClip, pasteRange, readTsv, writeTsv, type SheetClip } from "../../lib/sheet-fill";
 import { cellKey, cleanInput, isTabName, keyColumn, keyRow, samePlaces, type CellAlign, type CellLook, type SheetCell, type SheetStep, type SheetTab } from "../../lib/sheet-file";
 import { changeDecimals, formatKind, FORMATS, type FormatKind } from "../../lib/sheet-formats";
-import { cellName, closeFormula, MAX_COLUMNS, MAX_ROWS, rangeName, takesReference, type CellRange } from "../../lib/sheet-formulas";
+import { cellName, closeFormula, MAX_COLUMNS, MAX_ROWS, rangeName, readRange, type CellAt, type CellRange } from "../../lib/sheet-formulas";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { ColorButton, useColorSwatches, type ColorChange } from "../editor/ColorPicker";
 import { EditorTool, EditorToolDivider } from "../editor/EditorTool";
 import { IconChoice } from "../editor/IconChoice";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "../ui/context-menu";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Pressable } from "../ui/pressable";
-import { selectedRange, SheetGrid, type EntryMove, type SheetEntry, type SheetGridHandle, type SheetSelection } from "./SheetGrid";
 
-const FIRST_CELL: SheetSelection = { anchor: { row: 0, column: 0 }, focus: { row: 0, column: 0 } };
 const FORMAT_KINDS: readonly FormatKind[] = ["general", "number", "currency", "percent", "date"];
-const within = ({ top, left, bottom, right }: CellRange, row: number, column: number) => row >= top && row <= bottom && column >= left && column <= right;
+/** Keys the grid answers itself, for moving about. */
+const GRID_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "Tab", "Home", "PageUp", "PageDown", "F2"]);
+/** The panel widths under which the toolbar moves some of its tools into its menu. */
+const WIDE = 620;
+const MEDIUM = 380;
+/** Trying a colour on more cells than this waits for the choice. */
+const TRY_LIMIT = 2000;
+const ROW_NAMES = 30;
+const COLUMN_NAMES = 28;
+const GAP = 8;
 const icon = "size-icon-sm";
+
+type AxisSizes = ReturnType<ReturnType<typeof useSheetEditor>["model"]["model"]["getRowSizes"]>;
+
+/** The row or column, from 0, at this distance from the first. */
+function lineAt({ default_size: size, runs }: AxisSizes, offset: number): number {
+	let at = 0;
+	let start = 0;
+	for (const run of runs) {
+		const before = (run.first - 1 - at) * size;
+		if (offset < start + before) break;
+		start += before;
+		at = run.first - 1;
+		const count = run.last - run.first + 1;
+		if (offset < start + count * run.size) return at + Math.floor((offset - start) / run.size);
+		start += count * run.size;
+		at = run.last;
+	}
+	return at + Math.floor((offset - start) / size);
+}
 
 /** The look with what is unset left out, or none at all. */
 function tidyLook(look: CellLook): CellLook | undefined {
@@ -29,7 +61,7 @@ function tidyLook(look: CellLook): CellLook | undefined {
 	return kept.length ? Object.fromEntries(kept) as CellLook : undefined;
 }
 
-/** A spreadsheet as a person edits it: its tools and formula bar over the grid, its worksheets under it. */
+/** A spreadsheet as a person edits it: IronCalc's grid and formula bar, with the app's own tools over it and its worksheets under it. */
 export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 	content: string | null;
 	editor: ReturnType<typeof useSheetEditor>;
@@ -38,95 +70,177 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 	view: SheetView;
 }) {
 	const { t } = useTranslation();
-	const gridRef = useRef<SheetGridHandle>(null);
-	const [tabName, setTabName] = useState<string | null>(null);
-	const [selections, setSelections] = useState<ReadonlyMap<string, SheetSelection>>(new Map());
-	const [entry, setEntryState] = useState<SheetEntry | null>(null);
+	const [root, setRoot] = useState<HTMLDivElement | null>(null);
+	const widget = useRef<IronCalcHandle>(null);
+	const keys = useRef<HTMLTextAreaElement>(null);
+	const toolbar = useRef<HTMLDivElement>(null);
 	const [clip, setClip] = useState<SheetClip | null>(null);
-	const [preview, setPreview] = useState<CellLook | null>(null);
-	// Closing it moves the focus, whose own handlers must find it closed already.
-	const entryRef = useRef<SheetEntry | null>(null);
-	/** The worksheet as it was when the cell was opened. */
-	const openedOn = useRef<SheetTab | null>(null);
+	const [editing, setEditing] = useState(false);
+	const [composing, setComposing] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+	const [panel, setPanel] = useState(WIDE);
+	/** The worksheets as they were when the cell was opened. */
+	const openedOn = useRef<readonly SheetTab[] | null>(null);
 	const refused = useRef(false);
-	const pointed = useRef<{ start: number; end: number } | null>(null);
-	const caret = useRef<number | null>(null);
+	const byKey = useRef(false);
+	const pressed = useRef(false);
 	const afterMenu = useRef<(() => void) | null>(null);
+	const { model, move, step, tryLook, write } = editor;
 
-	const index = Math.max(0, view.tabs.findIndex((each) => each.name === tabName));
+	const place = useSyncExternalStore(model.subscribe, model.getPlace);
+	const index = Math.min(place.index, view.tabs.length - 1);
 	const tab = view.tabs[index]!;
-	const selection = selections.get(tab.name) ?? FIRST_CELL;
-	const range = selectedRange(selection);
-	const active = selection.anchor;
+	const { active, range: selected } = place;
+	// A whole row or column selected is that of the cells in use.
+	const range: CellRange = {
+		...selected,
+		bottom: selected.bottom === MAX_ROWS - 1 ? Math.max(selected.top, tab.rowCount - 1) : selected.bottom,
+		right: selected.right === MAX_COLUMNS - 1 ? Math.max(selected.left, tab.columnCount - 1) : selected.right,
+	};
 	const cell = tab.cells.get(cellKey(active.row, active.column));
 	const look = cell?.look;
-	const { move, step, write } = editor;
 
-	const setEntry = (next: SheetEntry | null) => {
-		entryRef.current = next;
-		setEntryState(next);
+	const focusGrid = () => keys.current?.focus({ preventScroll: true });
+	const refresh = () => widget.current?.workbook?.refresh();
+	const go = (to: CellRange, on = index, at?: CellAt) => {
+		model.select(on, to, at);
+		refresh();
 	};
-	const select = (next: SheetSelection, on = tab.name) => {
-		setPreview(null);
-		setSelections((current) => new Map(current).set(on, next));
+	const openTab = (at: number) => {
+		model.openTab(at);
+		refresh();
 	};
-	const selectRange = ({ top, left, bottom, right }: CellRange) => select({ anchor: { row: top, column: left }, focus: { row: bottom, column: right } });
 	const writeHere = (writes: readonly Omit<TabWrite, "tab">[]) => write(writes.map((each) => ({ ...each, tab: tab.name })));
 
-	const closeEntry = (keep: boolean, moved?: EntryMove) => {
-		const open = entryRef.current;
-		if (!open) return;
-		const key = cellKey(open.row, open.column);
-		const input = closeFormula(cleanInput(open.text));
-		const typed = keep && input !== (openedOn.current?.cells.get(key)?.input ?? "");
-		const now = view.tabs.find((each) => each.name === open.tab);
-		if (typed && ((refused.current && !moved) || !openedOn.current || !now || !samePlaces(openedOn.current, now, [open]))) {
+	/** Presses a key in the grid, which listens only while it has the focus itself. */
+	const press = (init: KeyboardEventInit) => root?.querySelector(".ic-workbook-container")?.dispatchEvent(new window.KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true }));
+	/** Opens the cell with this text in it, as typing over it does. */
+	const openCell = (text: string) => {
+		press({ key: "Backspace" });
+		const field = root?.querySelector<HTMLTextAreaElement>(".ic-worksheet-editor-wrapper textarea");
+		if (!field) return;
+		// Past React's own setter, which would take the event for no change.
+		Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, text);
+		field.dispatchEvent(new Event("input", { bubbles: true }));
+	};
+
+	const input = (sheet: number, at: CellAt, text: string) => {
+		const opened = openedOn.current ?? view.tabs;
+		const again = refused.current;
+		openedOn.current = null;
+		refused.current = false;
+		const before = opened[sheet];
+		if (!before) return;
+		const key = cellKey(at.row, at.column);
+		const typed = closeFormula(cleanInput(text));
+		if (typed === (before.cells.get(key)?.input ?? "")) return;
+		const on = view.tabs.findIndex((each) => each.name === before.name);
+		const now = view.tabs[on];
+		if (!now || (again && !byKey.current) || !samePlaces(before, now, [at])) {
 			useUiStore.getState().showGlobalToast(t("artifacts.sheets.changed"), undefined, "error");
-			// Stays open over the newer sheet, so what was typed can be entered again; a press elsewhere drops it.
-			if (moved && now) {
-				openedOn.current = now;
-				refused.current = true;
-				return;
+			// Opens again over the newer sheet, so what was typed can be entered once more; a press elsewhere drops it.
+			if (now && byKey.current) {
+				// Once the grid is done closing it, which would enter it again.
+				setTimeout(() => {
+					go({ top: at.row, left: at.column, bottom: at.row, right: at.column }, on);
+					openCell(text);
+					openedOn.current = view.tabs;
+					refused.current = true;
+				});
 			}
-			return setEntry(null);
+			return;
 		}
-		setEntry(null);
-		pointed.current = null;
-		if (typed) write([{ tab: open.tab, row: open.row, column: open.column, after: { ...now?.cells.get(key), input } }]);
-		if (!moved) return;
-		const at = { row: Math.min(MAX_ROWS - 1, Math.max(0, open.row + moved.rows)), column: Math.min(MAX_COLUMNS - 1, Math.max(0, open.column + moved.columns)) };
-		select({ anchor: at, focus: at }, open.tab);
-	};
-
-	const type = (next: SheetEntry) => {
-		pointed.current = null;
 		setClip(null);
-		if (!entryRef.current) {
-			openedOn.current = tab;
-			refused.current = false;
-		}
-		setEntry(next);
+		write([{ tab: now.name, ...at, after: { ...now.cells.get(key), input: typed } }]);
 	};
 
-	const point = (to: CellRange): boolean => {
-		const open = entryRef.current;
-		const field = document.activeElement;
-		if (!open || open.tab !== tab.name || !(field instanceof HTMLTextAreaElement) || !field.matches("[data-sheet-entry]")) return false;
-		const at = field.selectionStart;
-		const last = pointed.current;
-		const start = last && last.end === at ? last.start : takesReference(open.text.slice(0, at)) ? at : null;
-		if (start === null) return false;
-		const name = rangeName(to);
-		pointed.current = { start, end: start + name.length };
-		caret.current = start + name.length;
-		setEntry({ ...open, text: open.text.slice(0, start) + name + open.text.slice(at) });
-		return true;
+	const makeStep = (made: SheetStep) => {
+		setClip(null);
+		return step(made);
 	};
+	const actionsNow = {
+		input,
+		inputAt: (sheet: number, { row, column }: CellAt) => view.tabs[sheet]?.cells.get(cellKey(row, column))?.input ?? "",
+		fill: (sheet: number, from: CellRange, to: CellRange) => {
+			const on = view.tabs[sheet];
+			if (on) write(fillCells(on, from, to).map((each) => ({ ...each, tab: on.name })));
+		},
+		resizeColumns: (sheet: number, from: number, to: number, width: number) => {
+			const on = view.tabs[sheet];
+			if (on) makeStep({ kind: "width", tab: on.name, at: from, count: Math.max(1, Math.min(to + 1, on.columnCount) - from), width: Math.round(width) });
+		},
+		resizeRows: (sheet: number, from: number, to: number, height: number) => {
+			const on = view.tabs[sheet];
+			if (on) makeStep({ kind: "height", tab: on.name, at: from, count: Math.max(1, Math.min(to + 1, on.rowCount) - from), height: Math.round(height) });
+		},
+	};
+	useLayoutEffect(() => { model.actions = actionsNow; });
+	useEffect(() => widget.current?.workbook?.refresh(), [root, view]);
+
 	useLayoutEffect(() => {
-		const field = document.activeElement;
-		if (caret.current !== null && field instanceof HTMLTextAreaElement && field.matches("[data-sheet-entry]")) field.setSelectionRange(caret.current, caret.current);
-		caret.current = null;
-	}, [entry]);
+		if (!root) return;
+		const paint = () => {
+			const colors = sheetColors(root);
+			const hex = (name: keyof typeof colors) => hexOf(colors[name]);
+			model.paint(colors);
+			for (const [name, value] of Object.entries({
+				"--palette-common-black": hex("ink"),
+				"--palette-common-white": hex("paper"),
+				"--palette-primary-main": hex("accent"),
+				"--palette-sheet-default-text-color": hex("ink"),
+				"--palette-sheet-grid-color": hex("line"),
+				"--palette-sheet-grid-separator-color": hex("line"),
+				"--palette-sheet-header-background": hex("header"),
+				"--palette-sheet-header-border-color": hex("line"),
+				"--palette-sheet-header-corner-background": hex("header"),
+				"--palette-sheet-header-selected-background": hex("picked"),
+				"--palette-sheet-header-selected-color": hex("pickedInk"),
+				"--palette-sheet-header-text-color": hex("muted"),
+				"--palette-sheet-outline-background-color": `${hex("accent")}1f`,
+				"--palette-sheet-outline-color": hex("accent"),
+			})) root.style.setProperty(name, value);
+			widget.current?.workbook?.refresh();
+		};
+		paint();
+		return subscribeToSnapshotTheme(paint);
+	}, [model, root]);
+
+	/** Keeps the toolbar off the active cell: the sheet moves for a cell just picked, the toolbar when the sheet is scrolled. */
+	const clearCell = useCallback((picked: boolean) => {
+		const bar = toolbar.current;
+		const outline = root?.querySelector(".ic-worksheet-cell-outline");
+		if (!root || !bar || !outline) return;
+		const view = root.getBoundingClientRect();
+		const own = outline.getBoundingClientRect();
+		const box = bar.getBoundingClientRect();
+		const bottom = view.bottom - Number.parseFloat(getComputedStyle(bar).bottom);
+		const top = bottom - box.height;
+		const under = own.right > box.left - GAP && own.left < box.right + GAP && own.bottom > top - GAP && own.top < bottom + GAP;
+		// The sheet's own scroll answers with a check of its own, which finds the cell clear.
+		if (under && picked) root.querySelector(".ic-worksheet-wrapper")?.scrollBy({ top: own.bottom + GAP - top });
+		bar.style.translate = under && !picked ? `0 ${Math.round(own.top - GAP - bottom)}px` : "";
+	}, [root]);
+	const scrolled = useRef(0);
+	const onScroll = () => {
+		cancelAnimationFrame(scrolled.current);
+		scrolled.current = requestAnimationFrame(() => clearCell(false));
+	};
+	useEffect(() => {
+		if (pressed.current) return;
+		const frame = requestAnimationFrame(() => clearCell(true));
+		return () => cancelAnimationFrame(frame);
+	}, [clearCell, place]);
+	useEffect(() => {
+		if (!root) return;
+		const observer = new ResizeObserver(() => {
+			setPanel(root.clientWidth);
+			widget.current?.workbook?.refresh();
+			requestAnimationFrame(() => clearCell(true));
+		});
+		observer.observe(root);
+		return () => observer.disconnect();
+	}, [clearCell, root]);
+
+	const grid = useMemo(() => root ? <IronCalc canEdit={!readOnly} model={model.model} ref={widget} rootContainer={root} /> : null, [model, readOnly, root]);
 
 	const eachSelected = (make: (cell: SheetCell | undefined) => SheetCell) => {
 		const writes: Omit<TabWrite, "tab">[] = [];
@@ -135,10 +249,7 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 		}
 		writeHere(writes);
 	};
-	const setLook = (change: CellLook) => {
-		setPreview(null);
-		eachSelected((each) => ({ input: "", ...each, look: tidyLook({ ...each?.look, ...change }) }));
-	};
+	const setLook = (change: CellLook) => eachSelected((each) => ({ input: "", ...each, look: tidyLook({ ...each?.look, ...change }) }));
 	const setFormat = (format: string | undefined) => eachSelected((each) => ({ input: "", ...each, format }));
 	const shownFormat = cell?.format ?? view.format(index, active.row, active.column);
 	const decimals = (by: 1 | -1) => {
@@ -146,22 +257,13 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 		if (next) setFormat(next);
 	};
 	const clear = () => {
-		if (readOnly) return;
 		const writes: Omit<TabWrite, "tab">[] = [];
 		for (const [key, each] of tab.cells) {
 			const row = keyRow(key);
 			const column = keyColumn(key);
-			if (each.input && within(range, row, column)) writes.push({ row, column, after: { ...each, input: "" } });
+			if (each.input && row >= range.top && row <= range.bottom && column >= range.left && column <= range.right) writes.push({ row, column, after: { ...each, input: "" } });
 		}
 		writeHere(writes);
-	};
-	const fill = (from: CellRange, to: CellRange) => {
-		writeHere(fillCells(tab, from, to));
-		selectRange(to);
-	};
-	const makeStep = (made: SheetStep) => {
-		setClip(null);
-		return step(made);
 	};
 	const insert = (kind: "insertRows" | "insertColumns", at: number) => {
 		// Past the last row or column in use there is nothing to move.
@@ -172,9 +274,13 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 		const end = Math.min(kind === "deleteRows" ? range.bottom + 1 : range.right + 1, kind === "deleteRows" ? tab.rowCount : tab.columnCount);
 		if (end <= at || !makeStep({ kind, tab: tab.name, at, count: end - at })) return;
 		const to = kind === "deleteRows" ? { row: at, column: active.column } : { row: active.row, column: at };
-		select({ anchor: to, focus: to });
+		go({ top: to.row, left: to.column, bottom: to.row, right: to.column });
 	};
 
+	const dropClip = () => {
+		setClip(null);
+		press({ key: "Escape" });
+	};
 	const paste = (raw: string) => {
 		const text = raw.replace(/\r\n?/g, "\n");
 		if (readOnly || !text) return;
@@ -186,9 +292,9 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 			if (to.bottom >= MAX_ROWS || to.right >= MAX_COLUMNS) return;
 			if (clip.cut) {
 				move({ sheet: clip.tab, range: clip.range, toSheet: tab.name, to: { row: to.top, column: to.left } });
-				setClip(null);
+				dropClip();
 			} else writeHere(pasteClip(clip, to));
-			return selectRange(to);
+			return go(to);
 		}
 		const rows = readTsv(text);
 		const columns = Math.max(...rows.map((row) => row.length));
@@ -197,190 +303,318 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 		const writes: Omit<TabWrite, "tab">[] = [];
 		for (let row = to.top; row <= to.bottom; row += 1) {
 			for (let column = to.left; column <= to.right; column += 1) {
-				const input = rows[(row - to.top) % rows.length]![(column - to.left) % columns] ?? "";
-				writes.push({ row, column, after: { ...tab.cells.get(cellKey(row, column)), input } });
+				const pasted = rows[(row - to.top) % rows.length]![(column - to.left) % columns] ?? "";
+				writes.push({ row, column, after: { ...tab.cells.get(cellKey(row, column)), input: pasted } });
 			}
 		}
 		writeHere(writes);
-		selectRange(to);
+		go(to);
 	};
 	const onClipboard = (event: ClipboardEvent<HTMLTextAreaElement>, kind: "copy" | "cut" | "paste") => {
 		event.preventDefault();
+		event.stopPropagation();
 		if (kind === "paste") return paste(event.clipboardData.getData("text/plain"));
 		const rows = Array.from({ length: range.bottom - range.top + 1 }, (_, i) => range.top + i);
 		const columns = Array.from({ length: range.right - range.left + 1 }, (_, i) => range.left + i);
 		const text = writeTsv(rows.map((row) => columns.map((column) => view.text(index, row, column))));
 		event.clipboardData.setData("text/plain", text);
-		setClip({ tab: tab.name, range, cells: rows.map((row) => columns.map((column) => tab.cells.get(cellKey(row, column)))), cut: kind === "cut" && !readOnly, text });
+		const cut = kind === "cut" && !readOnly;
+		press({ key: "Escape" });
+		// The grid draws the line around cells cut when it is told of the cut too.
+		if (cut) root?.querySelector(".ic-workbook-container")?.dispatchEvent(new window.ClipboardEvent("cut", { bubbles: true, cancelable: true, clipboardData: new DataTransfer() }));
+		setClip({ tab: tab.name, range, cells: rows.map((row) => columns.map((column) => tab.cells.get(cellKey(row, column)))), cut, text });
 	};
 
-	const history = useCallback((redo: boolean) => {
+	const history = (redo: boolean) => {
 		setClip(null);
 		onHistory(redo);
-	}, [onHistory]);
-	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-		// A menu or colour picker opened from here is outside it, though its keys come through.
-		if (event.defaultPrevented || entry || !event.currentTarget.contains(event.target as Node) || (event.target instanceof HTMLInputElement)) return;
-		if (event.key === "Escape" && clip) setClip(null);
-		else if (readOnly || !(isMacPlatform() ? event.metaKey : event.ctrlKey) || event.altKey) return;
-		else {
-			const key = event.key.toLowerCase();
-			if (key === "z") history(event.shiftKey);
-			else if (key === "y") history(true);
-			else if (key === "b") setLook({ bold: !look?.bold });
-			else if (key === "i") setLook({ italic: !look?.italic });
-			else if (key === "d" && range.bottom > range.top) fill({ ...range, bottom: range.top }, range);
-			else return;
+	};
+	const toggle = (name: "bold" | "italic" | "strike" | "underline") => setLook({ [name]: !look?.[name] });
+	/** Whether the key was a command to the sheet. */
+	const command = ({ altKey, key, shiftKey }: KeyboardEvent): boolean => {
+		const letter = key.toLowerCase();
+		if (GRID_KEYS.has(key) || key === "End" || key === " ") {
+			press({ altKey, ctrlKey: true, key, shiftKey });
+			return true;
 		}
+		if (letter === "a") {
+			go({ top: 0, left: 0, bottom: Math.max(0, tab.rowCount - 1), right: Math.max(0, tab.columnCount - 1) });
+			return true;
+		}
+		if (readOnly || altKey) return false;
+		if (letter === "z") history(shiftKey);
+		else if (letter === "y") history(true);
+		else if (letter === "b") toggle("bold");
+		else if (letter === "i") toggle("italic");
+		else if (letter === "u") toggle("underline");
+		else if (letter === "x" && shiftKey) toggle("strike");
+		else if (letter === "d") {
+			if (range.bottom > range.top) writeHere(fillCells(tab, { ...range, bottom: range.top }, range));
+		} else return false;
+		return true;
+	};
+	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+		const { altKey, ctrlKey, key, metaKey, nativeEvent, shiftKey } = event;
+		if (nativeEvent.isComposing) return;
+		const mac = isMacPlatform();
+		// AltGr types a character on Windows and Linux, and reads as both keys held.
+		const typing = key.length === 1 && (mac ? !metaKey && !ctrlKey : !metaKey && ctrlKey === altKey);
+		let taken = true;
+		if (key === " " && shiftKey && !ctrlKey && !metaKey) press({ key, shiftKey });
+		else if (typing) return;
+		else if (mac ? metaKey : ctrlKey) taken = command(event);
+		else if (key === "Backspace" || key === "Delete") {
+			if (!readOnly) clear();
+		} else if (key === "End") go({ top: active.row, left: Math.max(0, tab.columnCount - 1), bottom: active.row, right: Math.max(0, tab.columnCount - 1) });
+		else if (key === "Enter" && shiftKey) press({ key: "ArrowUp" });
+		else if (key === "Escape" && clip) dropClip();
+		else if (GRID_KEYS.has(key)) press({ altKey, key, shiftKey });
+		else taken = false;
+		if (!taken) return;
 		event.preventDefault();
+		event.stopPropagation();
+	};
+	const onInput = (event: FormEvent<HTMLTextAreaElement>) => {
+		if ((event.nativeEvent as InputEvent).isComposing) return;
+		const text = event.currentTarget.value;
+		event.currentTarget.value = "";
+		if (text && !readOnly) openCell(text);
 	};
 
 	const swatches = useColorSwatches(content);
-	const colored = (name: "color" | "fill", css: string): CellLook => name === "color" ? { color: css } : { fill: css };
 	const color = (name: "color" | "fill") => (
 		<ColorButton
 			clearable
 			label={t(name === "color" ? "artifacts.sheets.textColor" : "artifacts.sheets.fillColor")}
-			onCancel={() => setPreview(null)}
-			onChange={(css: string, change: ColorChange) => change.commit ? setLook(colored(name, css)) : setPreview(colored(name, css))}
+			onCancel={() => {
+				tryLook(tab.name, range, null);
+				refresh();
+			}}
+			onChange={(css: string, change: ColorChange) => {
+				const few = (range.bottom - range.top + 1) * (range.right - range.left + 1) <= TRY_LIMIT;
+				if (few) tryLook(tab.name, range, change.commit ? null : { [name]: css });
+				if (change.commit) setLook({ [name]: css });
+				refresh();
+			}}
 			swatches={swatches}
-			value={preview?.[name] ?? look?.[name] ?? null}
+			value={look?.[name] ?? null}
 		/>
 	);
-	const menuItem = (label: string, run: () => void) => <ContextMenuItem onSelect={() => { afterMenu.current = run; }}>{label}</ContextMenuItem>;
+
+	type Choice = { label: string; run: () => void; mark?: ReactNode } | null;
+	const wide = panel >= WIDE;
+	const medium = panel >= MEDIUM;
+	const steps: Choice[] = [
+		{ label: t("artifacts.sheets.insertRowAbove"), run: () => insert("insertRows", range.top) },
+		{ label: t("artifacts.sheets.insertRowBelow"), run: () => insert("insertRows", range.bottom + 1) },
+		{ label: t("artifacts.sheets.insertColumnLeft"), run: () => insert("insertColumns", range.left) },
+		{ label: t("artifacts.sheets.insertColumnRight"), run: () => insert("insertColumns", range.right + 1) },
+		null,
+		{ label: t("artifacts.sheets.deleteRows"), run: () => remove("deleteRows") },
+		{ label: t("artifacts.sheets.deleteColumns"), run: () => remove("deleteColumns") },
+		{ label: t("artifacts.sheets.clear"), run: clear },
+	];
+	const undo = { label: t("artifacts.sheets.undo"), run: () => history(false), mark: <Undo2 aria-hidden="true" className={icon} /> };
+	const redo = { label: t("artifacts.sheets.redo"), run: () => history(true), mark: <Redo2 aria-hidden="true" className={icon} /> };
+	const strike = { label: t("markdownEditor.strikethrough"), run: () => toggle("strike"), mark: <Strikethrough aria-hidden="true" className={icon} /> };
+	const underline = { label: t("artifacts.slides.tools.underline"), run: () => toggle("underline"), mark: <Underline aria-hidden="true" className={icon} /> };
+	const fewer = { label: t("artifacts.sheets.fewerDecimals"), run: () => decimals(-1), mark: <DecimalsArrowLeft aria-hidden="true" className={icon} /> };
+	const more = { label: t("artifacts.sheets.moreDecimals"), run: () => decimals(1), mark: <DecimalsArrowRight aria-hidden="true" className={icon} /> };
+	const tool = ({ label, mark, run }: NonNullable<Choice>, on?: boolean) => <EditorTool label={label} onClick={run} pressed={on}>{mark}</EditorTool>;
+	const tucked: Choice[] = wide ? [] : [undo, redo, null, ...(medium ? [] : [underline]), strike, null, fewer, more, null];
+
+	/** The menu closes and hands the focus back before what was picked in it runs. */
+	const onMenuClosed = (event: Event) => {
+		event.preventDefault();
+		focusGrid();
+		afterMenu.current?.();
+		afterMenu.current = null;
+	};
+	const onContextMenu = (event: MouseEvent<HTMLDivElement>) => {
+		const { clientX, clientY, currentTarget, target } = event;
+		event.stopPropagation();
+		if (!(target instanceof Element) || target.closest("textarea, input")) return;
+		event.preventDefault();
+		const scroller = target.closest(".ic-worksheet-wrapper");
+		if (!scroller) return;
+		const box = scroller.getBoundingClientRect();
+		const zoom = Number(getComputedStyle(scroller.querySelector(".ic-worksheet-sheet-container")!).getPropertyValue("--ic-zoom")) || 1;
+		const x = (clientX - box.left) / zoom;
+		const y = (clientY - box.top) / zoom;
+		const row = y < COLUMN_NAMES ? null : lineAt(model.model.getRowSizes(index), y - COLUMN_NAMES + scroller.scrollTop / zoom);
+		const column = x < ROW_NAMES ? null : lineAt(model.model.getColumnSizes(index), x - ROW_NAMES + scroller.scrollLeft / zoom);
+		const to: CellRange = { top: row ?? 0, bottom: row ?? MAX_ROWS - 1, left: column ?? 0, right: column ?? MAX_COLUMNS - 1 };
+		const inside = to.top >= selected.top && to.bottom <= selected.bottom && to.left >= selected.left && to.right <= selected.right;
+		if (!inside) go(to);
+		// The grid would stop the event here: the app's own menu is around it.
+		currentTarget.parentElement?.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX, clientY }));
+	};
+	const menuItem = (label: string, run: () => void) => <ContextMenuItem key={label} onSelect={() => { afterMenu.current = run; }}>{label}</ContextMenuItem>;
 
 	return (
-		<div className="flex h-full min-h-0 flex-col bg-background" onKeyDown={onKeyDown}>
-			{readOnly ? null : (
-				<div aria-label={t("artifacts.sheets.tools")} className="flex h-10 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border px-2" role="toolbar">
-					<EditorTool label={t("artifacts.sheets.undo")} onClick={() => history(false)} side="bottom"><Undo2 aria-hidden="true" className={icon} /></EditorTool>
-					<EditorTool label={t("artifacts.sheets.redo")} onClick={() => history(true)} side="bottom"><Redo2 aria-hidden="true" className={icon} /></EditorTool>
-					<EditorToolDivider />
-					<DropdownMenu>
-						<DropdownMenuTrigger asChild>
-							<EditorTool label={t("artifacts.sheets.format")} menu side="bottom" text={t(`artifacts.sheets.formats.${formatKind(shownFormat)}`)} />
-						</DropdownMenuTrigger>
-						<DropdownMenuContent align="start">
-							<DropdownMenuRadioGroup onValueChange={(kind) => setFormat(FORMATS[kind as FormatKind])} value={formatKind(shownFormat)}>
-								{FORMAT_KINDS.map((kind) => <DropdownMenuRadioItem key={kind} value={kind}>{t(`artifacts.sheets.formats.${kind}`)}</DropdownMenuRadioItem>)}
-							</DropdownMenuRadioGroup>
-						</DropdownMenuContent>
-					</DropdownMenu>
-					<EditorTool label={t("artifacts.sheets.fewerDecimals")} onClick={() => decimals(-1)} side="bottom"><DecimalsArrowLeft aria-hidden="true" className={icon} /></EditorTool>
-					<EditorTool label={t("artifacts.sheets.moreDecimals")} onClick={() => decimals(1)} side="bottom"><DecimalsArrowRight aria-hidden="true" className={icon} /></EditorTool>
-					<EditorToolDivider />
-					<EditorTool label={t("artifacts.slides.tools.bold")} onClick={() => setLook({ bold: !look?.bold })} pressed={Boolean(look?.bold)} side="bottom"><Bold aria-hidden="true" className={icon} /></EditorTool>
-					<EditorTool label={t("artifacts.slides.tools.italic")} onClick={() => setLook({ italic: !look?.italic })} pressed={Boolean(look?.italic)} side="bottom"><Italic aria-hidden="true" className={icon} /></EditorTool>
-					<IconChoice<CellAlign>
-						label={t("artifacts.slides.tools.align")}
-						// The current one again goes back to how the value aligns itself.
-						onPick={(align) => setLook({ align: look?.align === align ? undefined : align })}
-						options={[
-							{ value: "left", icon: <TextAlignStart aria-hidden="true" className={icon} />, label: t("artifacts.slides.tools.alignLeft") },
-							{ value: "center", icon: <TextAlignCenter aria-hidden="true" className={icon} />, label: t("artifacts.slides.tools.alignCenter") },
-							{ value: "right", icon: <TextAlignEnd aria-hidden="true" className={icon} />, label: t("artifacts.slides.tools.alignRight") },
-						]}
-						side="bottom"
-						value={look?.align ?? null}
-					/>
-					<EditorToolDivider />
-					{color("color")}
-					{color("fill")}
-				</div>
-			)}
-			<div className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2">
-				<span className="w-14 shrink-0 truncate px-1 text-xs text-muted-foreground tabular-nums">{range.top === range.bottom && range.left === range.right ? cellName(active) : rangeName(range)}</span>
-				<textarea
-					aria-label={t("artifacts.sheets.formula")}
-					autoComplete="off"
-					className="h-7 min-w-0 flex-1 resize-none overflow-hidden rounded-(--radius-control) bg-input/50 px-2 py-1 text-control whitespace-pre text-foreground outline-none"
-					data-sheet-entry=""
-					onBlur={(event) => {
-						if (document.activeElement === event.currentTarget) return;
-						if (event.relatedTarget instanceof HTMLElement && event.relatedTarget.closest("[data-sheet-entry]")) return;
-						closeEntry(true);
-					}}
-					onChange={(event) => { if (entry) type({ ...entry, text: event.target.value }); }}
-					onFocus={() => { if (!readOnly && !entryRef.current) type({ ...active, tab: tab.name, text: cell?.input ?? "", typed: false }); }}
-					onKeyDown={(event) => {
-						if (event.nativeEvent.isComposing || (event.key !== "Enter" && event.key !== "Escape" && event.key !== "Tab") || (event.key === "Enter" && event.altKey)) return;
-						if (!entryRef.current) return;
-						event.preventDefault();
-						if (event.key === "Escape") closeEntry(false);
-						else closeEntry(true, event.key === "Tab" ? { rows: 0, columns: event.shiftKey ? -1 : 1 } : { rows: event.shiftKey ? -1 : 1, columns: 0 });
-						gridRef.current?.focus();
-					}}
-					readOnly={readOnly}
-					rows={1}
-					spellCheck={false}
-					value={entry ? entry.text : cell?.input ?? ""}
-				/>
-			</div>
+		<div className="flex h-full min-h-0 flex-col bg-background">
 			<ContextMenu>
 				<ContextMenuTrigger asChild>
 					<div className="min-h-0 flex-1">
-						<SheetGrid
-							clip={clip?.tab === tab.name ? clip.range : null}
-							entry={entry}
-							index={index}
-							key={tab.name}
-							onClear={clear}
-							onClipboard={onClipboard}
-							onCloseEntry={closeEntry}
-							onEntry={type}
-							onFill={fill}
-							onPoint={point}
-							onSelect={select}
-							onWidth={(column, width) => makeStep({ kind: "width", tab: tab.name, column, width })}
-							preview={preview}
-							readOnly={readOnly}
-							ref={gridRef}
-							selection={selection}
-							tab={tab}
-							view={view}
-						/>
+						<div
+							className="sheet-view relative h-full overflow-hidden"
+							onBlurCapture={(event) => {
+								// Leaving the window is not leaving the cell.
+								if (document.activeElement === event.target) event.stopPropagation();
+							}}
+							onContextMenuCapture={onContextMenu}
+							onFocusCapture={(event) => {
+								const { target } = event;
+								if (target.matches(".ic-workbook-container")) queueMicrotask(() => focusGrid());
+								const opened = target.matches(".ic-editor-container textarea");
+								if (opened) openedOn.current ??= view.tabs;
+								else openedOn.current = null;
+								setEditing(opened);
+							}}
+							onKeyDownCapture={(event) => {
+								if (!(event.target as Element).matches(".ic-editor-container textarea")) return;
+								byKey.current = true;
+								setTimeout(() => { byKey.current = false; });
+							}}
+							onPointerDownCapture={() => { pressed.current = true; }}
+							onPointerUpCapture={() => {
+								pressed.current = false;
+								requestAnimationFrame(() => clearCell(true));
+							}}
+							onScrollCapture={onScroll}
+							ref={setRoot}
+							style={{ "--sheet-hint": JSON.stringify(readOnly || editing || cell?.input ? "" : t("artifacts.sheets.hint")) } as CSSProperties}
+						>
+							{grid}
+							<input
+								aria-label={t("artifacts.sheets.goTo")}
+								autoComplete="off"
+								className="sheet-view__place absolute left-2 rounded-(--radius-control) bg-transparent px-2 text-xs text-muted-foreground tabular-nums outline-none hover:bg-interactive-hover focus:bg-input/50 focus:text-foreground"
+								defaultValue={rangeName(selected.bottom === selected.top && selected.right === selected.left ? selected : range)}
+								key={`${tab.name} ${rangeName(range)}`}
+								onFocus={(event) => event.target.select()}
+								onKeyDown={(event) => {
+									if (event.nativeEvent.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return;
+									event.preventDefault();
+									event.stopPropagation();
+									const to = event.key === "Enter" ? readRange(event.currentTarget.value) : null;
+									event.currentTarget.value = rangeName(range);
+									focusGrid();
+									if (to) go(to);
+								}}
+								spellCheck={false}
+							/>
+							<textarea
+								aria-description={view.text(index, active.row, active.column)}
+								aria-label={t("artifacts.sheets.cell", { cell: cellName(active), sheet: tab.name })}
+								autoCapitalize="off"
+								autoComplete="off"
+								autoCorrect="off"
+								className={cn("pointer-events-none absolute z-10 resize-none overflow-hidden bg-background px-1 text-control text-foreground outline-none", !composing && "opacity-0")}
+								onCompositionEnd={(event) => {
+									setComposing(null);
+									event.currentTarget.value = "";
+									if (event.data && !readOnly) openCell(event.data);
+								}}
+								onCompositionStart={() => {
+									const own = root?.querySelector(".ic-worksheet-cell-outline")?.getBoundingClientRect();
+									const box = root?.getBoundingClientRect();
+									if (own && box) setComposing({ left: own.left - box.left, top: own.top - box.top, width: own.width, height: own.height });
+								}}
+								onCopy={(event) => onClipboard(event, "copy")}
+								onCut={(event) => onClipboard(event, "cut")}
+								onInput={onInput}
+								onKeyDown={onKeyDown}
+								onPaste={(event) => onClipboard(event, "paste")}
+								readOnly={readOnly}
+								ref={keys}
+								spellCheck={false}
+								style={composing ?? { left: 0, top: 0, width: 1, height: 1 }}
+							/>
+							{readOnly ? null : (
+								<div
+									aria-label={t("artifacts.sheets.tools")}
+									className="editor-surface sheet-view__tools absolute z-20 flex items-center gap-0.5 rounded-(--radius-overlay) border p-1 shadow-(--shadow-popover)"
+									onContextMenu={(event) => event.stopPropagation()}
+									// A tool used with the pointer leaves the keys to the sheet.
+									onFocus={(event) => { if (event.currentTarget.contains(event.target) && !event.target.matches(":focus-visible")) focusGrid(); }}
+									ref={toolbar}
+									role="toolbar"
+								>
+									{wide ? <>{tool(undo)}{tool(redo)}<EditorToolDivider /></> : null}
+									<EditorTool label={t("artifacts.slides.tools.bold")} onClick={() => toggle("bold")} pressed={Boolean(look?.bold)}><Bold aria-hidden="true" className={icon} /></EditorTool>
+									<EditorTool label={t("artifacts.slides.tools.italic")} onClick={() => toggle("italic")} pressed={Boolean(look?.italic)}><Italic aria-hidden="true" className={icon} /></EditorTool>
+									{medium ? tool(underline, Boolean(look?.underline)) : null}
+									{wide ? tool(strike, Boolean(look?.strike)) : null}
+									<IconChoice<CellAlign>
+										label={t("artifacts.slides.tools.align")}
+										// The current one again goes back to how the value aligns itself.
+										onPick={(align) => setLook({ align: look?.align === align ? undefined : align })}
+										options={[
+											{ value: "left", icon: <TextAlignStart aria-hidden="true" className={icon} />, label: t("artifacts.slides.tools.alignLeft") },
+											{ value: "center", icon: <TextAlignCenter aria-hidden="true" className={icon} />, label: t("artifacts.slides.tools.alignCenter") },
+											{ value: "right", icon: <TextAlignEnd aria-hidden="true" className={icon} />, label: t("artifacts.slides.tools.alignRight") },
+										]}
+										value={look?.align ?? null}
+									/>
+									{medium ? <EditorToolDivider /> : null}
+									{color("color")}
+									{color("fill")}
+									{medium ? <EditorToolDivider /> : null}
+									<DropdownMenu>
+										<DropdownMenuTrigger asChild>
+											<EditorTool label={t("artifacts.sheets.format")} menu text={t(`artifacts.sheets.formats.${formatKind(shownFormat)}`)} />
+										</DropdownMenuTrigger>
+										<DropdownMenuContent align="start" onCloseAutoFocus={onMenuClosed} side="top">
+											<DropdownMenuRadioGroup onValueChange={(kind) => setFormat(FORMATS[kind as FormatKind])} value={formatKind(shownFormat)}>
+												{FORMAT_KINDS.map((kind) => <DropdownMenuRadioItem key={kind} value={kind}>{t(`artifacts.sheets.formats.${kind}`)}</DropdownMenuRadioItem>)}
+											</DropdownMenuRadioGroup>
+										</DropdownMenuContent>
+									</DropdownMenu>
+									{wide ? <>{tool(fewer)}{tool(more)}<EditorToolDivider /></> : null}
+									<DropdownMenu>
+										<DropdownMenuTrigger asChild>
+											<EditorTool label={t("files.moreFileActions")}><MoreHorizontal aria-hidden="true" className={icon} /></EditorTool>
+										</DropdownMenuTrigger>
+										<DropdownMenuContent align="end" onCloseAutoFocus={onMenuClosed} side="top">
+											{[...tucked, ...steps].map((each, at) => each
+												? <DropdownMenuItem key={each.label} onSelect={() => { afterMenu.current = each.run; }}>{each.mark}{each.label}</DropdownMenuItem>
+												: <DropdownMenuSeparator key={`line-${at}`} />)}
+										</DropdownMenuContent>
+									</DropdownMenu>
+								</div>
+							)}
+						</div>
 					</div>
 				</ContextMenuTrigger>
-				<ContextMenuContent
-					onCloseAutoFocus={(event) => {
-						event.preventDefault();
-						gridRef.current?.focus();
-						afterMenu.current?.();
-						afterMenu.current = null;
-					}}
-				>
+				<ContextMenuContent onCloseAutoFocus={onMenuClosed}>
 					{readOnly ? null : menuItem(t("artifacts.sheets.cut"), () => document.execCommand("cut"))}
 					{menuItem(t("artifacts.sheets.copy"), () => document.execCommand("copy"))}
 					{readOnly ? null : (
 						<>
 							{menuItem(t("artifacts.sheets.paste"), () => void aoBridge.clipboard.readText().then(paste, () => undefined))}
 							<ContextMenuSeparator />
-							{menuItem(t("artifacts.sheets.insertRowAbove"), () => insert("insertRows", range.top))}
-							{menuItem(t("artifacts.sheets.insertRowBelow"), () => insert("insertRows", range.bottom + 1))}
-							{menuItem(t("artifacts.sheets.insertColumnLeft"), () => insert("insertColumns", range.left))}
-							{menuItem(t("artifacts.sheets.insertColumnRight"), () => insert("insertColumns", range.right + 1))}
-							<ContextMenuSeparator />
-							{menuItem(t("artifacts.sheets.deleteRows"), () => remove("deleteRows"))}
-							{menuItem(t("artifacts.sheets.deleteColumns"), () => remove("deleteColumns"))}
-							{menuItem(t("artifacts.sheets.clear"), clear)}
+							{steps.map((each, at) => each ? menuItem(each.label, each.run) : <ContextMenuSeparator key={`line-${at}`} />)}
 						</>
 					)}
 				</ContextMenuContent>
 			</ContextMenu>
 			<SheetTabs
+				focusGrid={focusGrid}
 				names={view.tabs.map((each) => each.name)}
 				onPick={(name) => {
-					closeEntry(true);
-					setTabName(name);
+					focusGrid();
+					openTab(view.tabs.findIndex((each) => each.name === name));
 				}}
 				onStep={readOnly ? undefined : (made) => {
+					const count = view.tabs.length;
+					focusGrid();
 					if (!makeStep(made)) return;
-					if (made.kind === "addTab") setTabName(made.tab);
-					else if (made.kind === "renameTab") {
-						const kept = selections.get(made.tab);
-						if (kept) select(kept, made.name);
-						if (tab.name === made.tab) setTabName(made.name);
-					} else if (made.kind === "deleteTab" && tab.name === made.tab) setTabName(view.tabs[index === 0 ? 1 : index - 1]?.name ?? null);
+					if (made.kind === "addTab") openTab(count);
+					else if (made.kind === "deleteTab") {
+						const at = view.tabs.findIndex((each) => each.name === made.tab);
+						openTab(index > at || index === count - 1 ? Math.max(0, index - 1) : index);
+					}
 				}}
 				picked={tab.name}
 			/>
@@ -388,11 +622,13 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 	);
 }
 
-/** The worksheets, under the grid as in the Excel viewer; a double press on one renames it. */
-function SheetTabs({ names, onPick, onStep, picked }: { names: readonly string[]; onPick: (name: string) => void; onStep?: (step: SheetStep) => void; picked: string }) {
+/** The worksheets, under the grid: a new one, a list of all, and a tab for each, which a double press renames. */
+function SheetTabs({ focusGrid, names, onPick, onStep, picked }: { focusGrid: () => void; names: readonly string[]; onPick: (name: string) => void; onStep?: (step: SheetStep) => void; picked: string }) {
 	const { t } = useTranslation();
 	const [renaming, setRenaming] = useState<string | null>(null);
 	const startRename = useRef<string | null>(null);
+	const current = useRef<HTMLDivElement>(null);
+	useEffect(() => current.current?.scrollIntoView({ block: "nearest", inline: "nearest" }), [picked]);
 	const taken = (name: string) => names.some((other) => other.toLowerCase() === name.toLowerCase());
 	const add = () => {
 		let number = names.length + 1;
@@ -406,15 +642,34 @@ function SheetTabs({ names, onPick, onStep, picked }: { names: readonly string[]
 		if (!isTabName(name) || (taken(name) && name.toLowerCase() !== from.toLowerCase())) return useUiStore.getState().showGlobalToast(t("artifacts.sheets.badName"), undefined, "error");
 		onStep?.({ kind: "renameTab", tab: from, name });
 	};
+	const onMenuClosed = (event: Event) => {
+		event.preventDefault();
+		if (startRename.current === null) return focusGrid();
+		setRenaming(startRename.current);
+		startRename.current = null;
+	};
 	if (!onStep && names.length < 2) return null;
 	return (
-		<div className="flex shrink-0 items-center gap-1 overflow-x-auto border-t border-border bg-background px-2 py-1">
-			<div aria-label={t("artifacts.sheets.sheets")} className="flex items-center gap-1" role="tablist">
+		<div className="flex h-9 shrink-0 items-stretch border-t border-border bg-background">
+			<div className="flex shrink-0 items-center gap-0.5 px-1.5">
+				{onStep ? <EditorTool label={t("artifacts.sheets.addSheet")} onClick={add}><Plus aria-hidden="true" className={icon} /></EditorTool> : null}
+				<DropdownMenu>
+					<DropdownMenuTrigger asChild>
+						<EditorTool label={t("artifacts.sheets.allSheets")} menu><List aria-hidden="true" className={icon} /></EditorTool>
+					</DropdownMenuTrigger>
+					<DropdownMenuContent align="start" onCloseAutoFocus={onMenuClosed} side="top">
+						<DropdownMenuRadioGroup onValueChange={onPick} value={picked}>
+							{names.map((name) => <DropdownMenuRadioItem key={name} value={name}>{name}</DropdownMenuRadioItem>)}
+						</DropdownMenuRadioGroup>
+					</DropdownMenuContent>
+				</DropdownMenu>
+			</div>
+			<div aria-label={t("artifacts.sheets.sheets")} className="flex min-w-0 flex-1 items-stretch overflow-x-auto scrollbar-none" role="tablist">
 				{names.map((name) => name === renaming ? (
 					<input
 						aria-label={t("artifacts.sheets.newName")}
 						autoFocus
-						className="field-sizing-content h-6 min-w-16 rounded-md bg-input/50 px-2 text-xs text-foreground outline-none"
+						className="field-sizing-content my-1 min-w-16 rounded-(--radius-control) bg-input/50 px-2 text-xs text-foreground outline-none"
 						defaultValue={name}
 						key={name}
 						maxLength={31}
@@ -423,7 +678,10 @@ function SheetTabs({ names, onPick, onStep, picked }: { names: readonly string[]
 						onKeyDown={(event) => {
 							if (event.nativeEvent.isComposing) return;
 							if (event.key === "Enter") rename(name, event.currentTarget.value);
-							else if (event.key === "Escape") setRenaming(null);
+							else if (event.key === "Escape") {
+								setRenaming(null);
+								focusGrid();
+							}
 							else return;
 							event.preventDefault();
 							event.stopPropagation();
@@ -432,31 +690,36 @@ function SheetTabs({ names, onPick, onStep, picked }: { names: readonly string[]
 				) : (
 					<ContextMenu key={name}>
 						<ContextMenuTrigger asChild disabled={!onStep}>
-							<Pressable
-								aria-selected={name === picked}
-								className={cn("shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-interactive-hover hover:text-foreground", name === picked && "bg-interactive-hover text-foreground")}
-								onClick={() => onPick(name)}
-								onDoubleClick={onStep ? () => setRenaming(name) : undefined}
-								role="tab"
-							>
-								{name}
-							</Pressable>
+							<div className={cn("flex shrink-0 items-center border-r border-border first:border-l", name === picked && "bg-interactive-hover")} ref={name === picked ? current : undefined}>
+								<Pressable
+									aria-selected={name === picked}
+									className={cn("h-full px-3 text-xs text-muted-foreground hover:text-foreground", name === picked && "text-foreground", name === picked && onStep && "pr-1")}
+									onClick={() => onPick(name)}
+									onDoubleClick={onStep ? () => setRenaming(name) : undefined}
+									role="tab"
+								>
+									{name}
+								</Pressable>
+								{name === picked && onStep ? (
+									<DropdownMenu>
+										<DropdownMenuTrigger asChild>
+											<Pressable aria-label={t("files.moreFileActions")} className="flex h-full items-center pr-2 pl-1 text-muted-foreground hover:text-foreground"><ChevronDown aria-hidden="true" className="size-icon-xs" /></Pressable>
+										</DropdownMenuTrigger>
+										<DropdownMenuContent align="end" onCloseAutoFocus={onMenuClosed} side="top">
+											<DropdownMenuItem onSelect={() => { startRename.current = name; }}>{t("shell.rename")}</DropdownMenuItem>
+											<DropdownMenuItem disabled={names.length < 2} onSelect={() => onStep({ kind: "deleteTab", tab: name })}>{t("artifacts.slides.delete")}</DropdownMenuItem>
+										</DropdownMenuContent>
+									</DropdownMenu>
+								) : null}
+							</div>
 						</ContextMenuTrigger>
-						<ContextMenuContent
-							onCloseAutoFocus={(event) => {
-								if (startRename.current === null) return;
-								event.preventDefault();
-								setRenaming(startRename.current);
-								startRename.current = null;
-							}}
-						>
+						<ContextMenuContent onCloseAutoFocus={onMenuClosed}>
 							<ContextMenuItem onSelect={() => { startRename.current = name; }}>{t("shell.rename")}</ContextMenuItem>
 							<ContextMenuItem disabled={names.length < 2} onSelect={() => onStep?.({ kind: "deleteTab", tab: name })}>{t("artifacts.slides.delete")}</ContextMenuItem>
 						</ContextMenuContent>
 					</ContextMenu>
 				))}
 			</div>
-			{onStep ? <EditorTool label={t("artifacts.sheets.addSheet")} onClick={add}><Plus aria-hidden="true" className={icon} /></EditorTool> : null}
 		</div>
 	);
 }

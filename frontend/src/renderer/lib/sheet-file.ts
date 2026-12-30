@@ -3,7 +3,7 @@ import { escapeText, sourceTags } from "./artifact-text-edits";
 import { isFormula, MAX_COLUMNS, MAX_ROWS } from "./sheet-formulas";
 
 export type CellAlign = "left" | "center" | "right";
-export type CellLook = { align?: CellAlign; bold?: boolean; color?: string; fill?: string; italic?: boolean };
+export type CellLook = { align?: CellAlign; bold?: boolean; color?: string; fill?: string; italic?: boolean; strike?: boolean; underline?: boolean };
 /** What a person typed (`=` starts a formula, `'` keeps the rest as text), with its number format and look. */
 export type SheetCell = { input: string; format?: string; look?: CellLook };
 export type SheetTab = {
@@ -12,6 +12,8 @@ export type SheetTab = {
 	/** What the file shows for each formula, for a reader without the app. */
 	results: Map<number, string>;
 	widths: Map<number, number>;
+	/** Each row's height, for those the file sets. */
+	heights: Map<number, number>;
 	rowCount: number;
 	columnCount: number;
 };
@@ -21,7 +23,8 @@ export type CellResult = { row: number; column: number; text: string };
 /** One change to a workbook's rows, columns or sheets. */
 export type SheetStep =
 	| { kind: "insertRows" | "deleteRows" | "insertColumns" | "deleteColumns"; tab: string; at: number; count: number }
-	| { kind: "width"; tab: string; column: number; width: number }
+	| { kind: "width"; tab: string; at: number; count: number; width: number }
+	| { kind: "height"; tab: string; at: number; count: number; height: number }
 	| { kind: "addTab"; tab: string }
 	| { kind: "renameTab"; tab: string; name: string }
 	| { kind: "deleteTab"; tab: string };
@@ -34,7 +37,7 @@ export type SheetChange = {
 
 type Tag = { start: number; end: number; name: string };
 type CellPlace = { tag: Tag; inner: number; end: number };
-type RowPlace = { start: number; close: number; end: number; cells: CellPlace[] };
+type RowPlace = { tag: Tag; start: number; close: number; end: number; cells: CellPlace[] };
 type TablePlace = { tag: Tag; close: number; end: number; name: string; rows: RowPlace[]; columns: Tag[]; columnsAt: number | null; captionEnd: number | null };
 type Splice = { start: number; end: number; text: string };
 
@@ -79,7 +82,7 @@ function readTables(source: string): TablePlace[] | null {
 				row = null;
 			} else {
 				if (row || table.rows.length >= MAX_ROWS) return null;
-				row = { start: tag.start, close: 0, end: 0, cells: [] };
+				row = { tag, start: tag.start, close: 0, end: 0, cells: [] };
 			}
 		} else if (name === "td" || name === "th") {
 			if (!row) return null;
@@ -128,6 +131,9 @@ function readLook(style: string, heading: boolean): CellLook | undefined {
 	const weight = values.get("font-weight");
 	if (weight ? /^bold/.test(weight) || Number(weight) >= 600 : heading) look.bold = true;
 	if (values.get("font-style") === "italic") look.italic = true;
+	const line = `${values.get("text-decoration") ?? ""} ${values.get("text-decoration-line") ?? ""}`;
+	if (/\bunderline\b/.test(line)) look.underline = true;
+	if (/\bline-through\b/.test(line)) look.strike = true;
 	const align = values.get("text-align");
 	if (align === "left" || align === "center" || align === "right") look.align = align;
 	const color = values.get("color");
@@ -153,12 +159,15 @@ function readCell(source: string, { tag, inner }: CellPlace): { cell: SheetCell;
 	return { cell, result: written ? text : undefined };
 }
 
+const styledSize = (attributes: ReturnType<typeof attributesOf>, name: "width" | "height") =>
+	Number.parseFloat(styleOf(attributes.find((attribute) => attribute.name === "style")?.value ?? "").get(name) ?? "");
+
 function columnWidths(source: string, columns: readonly Tag[]): Map<number, number> | null {
 	const widths = new Map<number, number>();
 	for (const [column, tag] of columns.entries()) {
 		const attributes = attributesOf(source, { ...tag, closing: false });
 		if (Number(attributes.find((attribute) => attribute.name === "span")?.value ?? 1) !== 1) return null;
-		const width = Number.parseFloat(styleOf(attributes.find((attribute) => attribute.name === "style")?.value ?? "").get("width") ?? "");
+		const width = styledSize(attributes, "width");
 		if (width > 0) widths.set(column, width);
 	}
 	return widths;
@@ -167,9 +176,11 @@ function columnWidths(source: string, columns: readonly Tag[]): Map<number, numb
 function readTab(source: string, table: TablePlace): SheetTab | null {
 	const widths = columnWidths(source, table.columns);
 	if (!widths) return null;
-	const tab: SheetTab = { name: table.name, cells: new Map(), results: new Map(), widths, rowCount: table.rows.length, columnCount: 0 };
+	const tab: SheetTab = { name: table.name, cells: new Map(), results: new Map(), widths, heights: new Map(), rowCount: table.rows.length, columnCount: 0 };
 	for (const [row, place] of table.rows.entries()) {
 		tab.columnCount = Math.max(tab.columnCount, place.cells.length);
+		const height = place.tag.end - place.tag.start === 4 ? 0 : styledSize(attributesOf(source, { ...place.tag, closing: false }), "height");
+		if (height > 0) tab.heights.set(row, height);
 		for (const [column, each] of place.cells.entries()) {
 			const read = readCell(source, each);
 			if (!read) return null;
@@ -196,7 +207,7 @@ function spliced(source: string, splices: Splice[]): string {
 	return parts.join("") + source.slice(from);
 }
 
-const LOOKS = ["align", "bold", "color", "fill", "italic"] as const;
+const LOOKS = ["align", "bold", "color", "fill", "italic", "strike", "underline"] as const;
 
 export function sameCell(a: SheetCell | undefined, b: SheetCell | undefined): boolean {
 	return (a?.input ?? "") === (b?.input ?? "") && (a?.format ?? "") === (b?.format ?? "")
@@ -208,6 +219,10 @@ function lookStyle(before: CellLook | undefined, after: CellLook | undefined, he
 	const style: Record<string, string> = {};
 	if (Boolean(before?.bold) !== Boolean(after?.bold)) style["font-weight"] = after?.bold ? "bold" : heading ? "normal" : "";
 	if (Boolean(before?.italic) !== Boolean(after?.italic)) style["font-style"] = after?.italic ? "italic" : "";
+	if (Boolean(before?.underline) !== Boolean(after?.underline) || Boolean(before?.strike) !== Boolean(after?.strike)) {
+		style["text-decoration"] = [after?.underline ? "underline" : "", after?.strike ? "line-through" : ""].filter(Boolean).join(" ");
+		style["text-decoration-line"] = "";
+	}
 	if (before?.align !== after?.align) style["text-align"] = after?.align ?? "";
 	if (before?.color !== after?.color) style.color = after?.color ?? "";
 	if (before?.fill !== after?.fill) {
@@ -358,14 +373,25 @@ function stepSplices(source: string, tables: readonly TablePlace[], step: SheetS
 		}
 		case "width": {
 			const style = { width: `${step.width}px` };
-			const column = columns[step.column];
-			if (column) return [{ start: column.start, end: column.end, text: tagWith(source, column, {}, style) }];
-			const html = `${"<col>".repeat(step.column - columns.length)}<col style="width: ${style.width}">`;
+			const kept = columns.slice(step.at, step.at + step.count).map((column) => ({ start: column.start, end: column.end, text: tagWith(source, column, {}, style) }));
+			if (step.at + step.count <= columns.length) return kept;
+			const html = "<col>".repeat(Math.max(0, step.at - columns.length)) + `<col style="width: ${style.width}">`.repeat(step.count - kept.length);
 			const last = columns.at(-1);
-			if (last) return [{ start: last.end, end: last.end, text: html }];
+			if (last) return [...kept, { start: last.end, end: last.end, text: html }];
 			if (table.columnsAt !== null) return [{ start: table.columnsAt, end: table.columnsAt, text: html }];
 			const at = table.captionEnd ?? table.tag.end;
 			return [{ start: at, end: at, text: `${rows[0] ? lineBefore(source, rows[0].start) : ""}<colgroup>${html}</colgroup>` }];
+		}
+		case "height": {
+			const style = { height: `${step.height}px` };
+			const kept = rows.slice(step.at, step.at + step.count).map(({ tag }) => ({ start: tag.start, end: tag.end, text: tagWith(source, tag, {}, style) }));
+			const more = step.count - kept.length;
+			if (!more) return kept;
+			const previous = rows.at(-1);
+			const line = previous ? lineBefore(source, previous.start) : "\n  ";
+			const at = previous?.end ?? table.close;
+			const html = `${line}<tr></tr>`.repeat(Math.max(0, step.at - rows.length)) + `${line}<tr style="height: ${style.height}"></tr>`.repeat(more);
+			return [...kept, { start: at, end: at, text: previous ? html : `${html}\n` }];
 		}
 	}
 }
@@ -415,15 +441,28 @@ export function stepCells<T>(step: SheetStep, cells: ReadonlyMap<number, T>): Ma
 	return moved;
 }
 
+/** What a step makes of what is kept by row. */
+function stepRows(step: SheetStep, rows: ReadonlyMap<number, number>): Map<number, number> {
+	return new Map(Array.from(rows).flatMap(([row, value]) => {
+		const next = stepKey(step, cellKey(row, 0));
+		return next === null ? [] : [[keyRow(next), value] as const];
+	}));
+}
+
+const sized = (sizes: ReadonlyMap<number, number>, at: number, count: number, size: number) =>
+	new Map([...sizes, ...Array.from({ length: count }, (_, i) => [at + i, size] as const)]);
+
 /** A worksheet after a step on its rows or columns, as its file reads then. */
 export function stepTab(tab: SheetTab, step: SheetStep): SheetTab {
 	const next = { ...tab, cells: stepCells(step, tab.cells), results: stepCells(step, tab.results) };
 	switch (step.kind) {
 		case "insertRows":
 			if (step.at < tab.rowCount) next.rowCount += step.count;
+			next.heights = stepRows(step, tab.heights);
 			break;
 		case "deleteRows":
 			next.rowCount -= Math.max(0, Math.min(tab.rowCount, step.at + step.count) - step.at);
+			next.heights = stepRows(step, tab.heights);
 			break;
 		case "insertColumns":
 		case "deleteColumns":
@@ -433,7 +472,11 @@ export function stepTab(tab: SheetTab, step: SheetStep): SheetTab {
 			next.widths = stepCells(step, tab.widths);
 			break;
 		case "width":
-			next.widths = new Map(tab.widths).set(step.column, step.width);
+			next.widths = sized(tab.widths, step.at, step.count, step.width);
+			break;
+		case "height":
+			next.heights = sized(tab.heights, step.at, step.count, step.height);
+			next.rowCount = Math.max(tab.rowCount, step.at + step.count);
 			break;
 	}
 	return next;

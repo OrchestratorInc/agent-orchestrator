@@ -37,6 +37,15 @@ export function rangeName({ top, left, bottom, right }: CellRange): string {
 	return top === bottom && left === right ? from : `${from}:${cellName({ row: bottom, column: right })}`;
 }
 
+/** A cell or block as a person types it, such as `B4` or `A1:C9`; null when it is neither. */
+export function readRange(text: string): CellRange | null {
+	const ends = text.trim().toUpperCase().split(":").map((end) => /^\$?([A-Z]{1,3})\$?([1-9]\d{0,6})$/.exec(end));
+	const cells = ends.map((end) => end && { row: Number(end[2]) - 1, column: columnIndex(end[1]!) });
+	const [from, to = from] = cells;
+	if (!from || !to || cells.length > 2 || cells.some((cell) => !cell || cell.row >= MAX_ROWS || cell.column >= MAX_COLUMNS)) return null;
+	return { top: Math.min(from.row, to.row), left: Math.min(from.column, to.column), bottom: Math.max(from.row, to.row), right: Math.max(from.column, to.column) };
+}
+
 const unquoted = (sheet: string) => sheet.startsWith("'") ? sheet.slice(1, -1).replaceAll("''", "'") : sheet;
 
 /** A sheet's name as a formula writes it before the `!`. */
@@ -118,9 +127,6 @@ export function followMove(formula: string, home: string, newHome: string, { she
 		});
 	});
 }
-
-/** Whether a reference can be put at the end of a formula typed so far, as after `(`, `,` or an operator. */
-export const takesReference = (before: string) => before.startsWith("=") && /[=(,;:+\-*/^&<>{]\s*$/.test(before);
 
 /** A formula as it is kept: brackets left open at its end are closed. */
 export function closeFormula(text: string): string {

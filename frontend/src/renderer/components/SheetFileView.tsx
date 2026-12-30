@@ -5,7 +5,13 @@ import type { ArtifactFrameOwner } from "../lib/artifact-frame-cache";
 import { ArtifactPageFrame } from "./ArtifactPageFrame";
 import { ArtifactPageTextEditing } from "./ArtifactPageTextEditor";
 
-const SheetWorkbook = lazy(() => import("./sheet/SheetWorkbook").then((module) => ({ default: module.SheetWorkbook })));
+const loadWorkbook = () => import("./sheet/SheetWorkbook");
+// Rendered once the formula engine is there, which the grid's own start waits for too.
+const SheetWorkbook = lazy(async () => {
+	const { init, SheetWorkbook } = await loadWorkbook();
+	await init();
+	return { default: SheetWorkbook };
+});
 
 /** A local spreadsheet file. One whose tables are not plain grids shows as the page it is. */
 export function SheetFileView({ name, owner, page, path, rawUrl, readOnly, revision, sessionId, toolbarHost }: {
@@ -22,6 +28,7 @@ export function SheetFileView({ name, owner, page, path, rawUrl, readOnly, revis
 	const edits = useArtifactPageEdits({ path, rawUrl, revision, sessionId });
 	const { content, hold, stepHistory, unreadable } = edits;
 	useEffect(() => hold(), [hold]);
+	useEffect(() => { loadWorkbook().catch(() => undefined); }, []);
 	const editor = useSheetEditor(edits);
 	if (unreadable || editor.failed) {
 		return (

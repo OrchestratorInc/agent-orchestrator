@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { loadSheetLibrary, openBook, type Book, type ValueKind } from "../lib/sheet-engine";
+import { loadSheetLibrary, openBook, type Book } from "../lib/sheet-engine";
 import type { CellWrite } from "../lib/sheet-fill";
-import { applySheetChange, cellKey, keepsPlaces, keyColumn, keyRow, sameCell, stepCells, stepTab, type CellEdit, type SheetCell, type SheetChange, type SheetStep, type SheetTab } from "../lib/sheet-file";
-import { followMove, isFormula, type CellMove } from "../lib/sheet-formulas";
+import { SheetModel } from "../lib/sheet-model";
+import { applySheetChange, cellKey, keepsPlaces, keyColumn, keyRow, sameCell, stepCells, stepTab, type CellEdit, type CellLook, type SheetCell, type SheetChange, type SheetStep, type SheetTab } from "../lib/sheet-file";
+import { followMove, isFormula, type CellMove, type CellRange } from "../lib/sheet-formulas";
 import { useUiStore } from "../stores/ui-store";
 import type { ArtifactPageEdits } from "./useArtifactPageEdits";
 
@@ -41,6 +42,7 @@ function writeCells({ tabs, engine }: Book, writes: readonly TabWrite[]): SheetC
 		// Its result is written again with it, also when it comes to the same.
 		if (before?.input !== after?.input) tab.results.delete(key);
 		if (before?.input !== after?.input || before?.format !== after?.format) engine.setCell(at, row, column, after);
+		if (before?.look !== after?.look) engine.setLook({ tab: at, row, column, width: 1, height: 1 }, after?.look);
 		const list = edits.get(name) ?? [];
 		list.push({ row, column, before, after });
 		edits.set(name, list);
@@ -59,14 +61,15 @@ function keepResults(tabs: readonly SheetTab[], results: SheetChange["results"])
 function takeStep(book: Book, step: SheetStep): SheetChange["cells"] {
 	const { engine, tabs } = book;
 	const at = tabs.findIndex((tab) => tab.name === step.tab);
-	if (step.kind === "width") {
+	if (step.kind === "width" || step.kind === "height") {
+		engine.step(step, at, tabs.length);
 		tabs[at] = stepTab(tabs[at]!, step);
 		return [];
 	}
 	const before = engine.formulas(tabs);
 	engine.step(step, at, tabs.length);
 	if (step.kind === "addTab") {
-		tabs.push({ name: step.tab, cells: new Map(), results: new Map(), widths: new Map(), rowCount: 1, columnCount: 1 });
+		tabs.push({ name: step.tab, cells: new Map(), results: new Map(), widths: new Map(), heights: new Map(), rowCount: 1, columnCount: 1 });
 		return [];
 	}
 	if (step.kind === "deleteTab") {
@@ -94,7 +97,6 @@ function takeStep(book: Book, step: SheetStep): SheetChange["cells"] {
 export interface SheetView {
 	tabs: readonly SheetTab[];
 	text: (tab: number, row: number, column: number) => string;
-	kind: (tab: number, row: number, column: number) => ValueKind;
 	format: (tab: number, row: number, column: number) => string;
 }
 
@@ -109,6 +111,7 @@ export function useSheetEditor({ change, content }: Pick<ArtifactPageEdits, "cha
 	const [failed, setFailed] = useState(false);
 	const [view, setView] = useState<SheetView | null>(null);
 	const [settled, setSettled] = useState(0);
+	const [model] = useState(() => new SheetModel());
 	const book = useRef<Book | null>(null);
 	// The source the workbook shown was made from, with every change saved since; null when it must be read again.
 	const synced = useRef<string | null>(null);
@@ -126,22 +129,10 @@ export function useSheetEditor({ change, content }: Pick<ArtifactPageEdits, "cha
 		const shown = book.current;
 		if (!shown) return setView(null);
 		const { engine } = shown;
-		// Asked for on every frame of a scroll: each cell is read from the engine once.
-		const texts = shown.tabs.map(() => new Map<number, string>());
-		const kinds = shown.tabs.map(() => new Map<number, ValueKind>());
-		const once = <T>(kept: Map<number, T> | undefined, row: number, column: number, otherwise: T, read: () => T): T => {
-			const key = cellKey(row, column);
-			const known = kept?.get(key);
-			if (known !== undefined || !kept || book.current !== shown) return known ?? otherwise;
-			const value = read();
-			kept.set(key, value);
-			return value;
-		};
 		setView({
 			// New maps: the cells are written in place, and a render tells a change by identity.
 			tabs: shown.tabs.map((tab) => ({ ...tab, cells: new Map(tab.cells) })),
-			text: (tab, row, column) => once(texts[tab], row, column, "", () => engine.text(tab, row, column)),
-			kind: (tab, row, column) => once(kinds[tab], row, column, "text", () => engine.kind(tab, row, column)),
+			text: (tab, row, column) => book.current === shown ? engine.text(tab, row, column) : "",
 			format: (tab, row, column) => book.current === shown ? engine.format(tab, row, column) : "general",
 		});
 	}, []);
@@ -149,19 +140,21 @@ export function useSheetEditor({ change, content }: Pick<ArtifactPageEdits, "cha
 	useEffect(() => {
 		if (!library || content === null || waiting.current > 0 || content === synced.current) return;
 		const next = openBook(library, content);
+		model.show(next?.engine ?? null);
 		book.current?.engine.free();
 		book.current = next;
 		synced.current = content;
 		base.current = next && content;
 		setFailed(next === null);
 		show();
-	}, [content, library, settled, show]);
+	}, [content, library, model, settled, show]);
 
 	useEffect(() => () => {
+		model.show(null);
 		book.current?.engine.free();
 		book.current = null;
 		synced.current = null;
-	}, []);
+	}, [model]);
 
 	const save = useCallback((made: SheetChange) => {
 		if (!library) return;
@@ -244,5 +237,17 @@ export function useSheetEditor({ change, content }: Pick<ArtifactPageEdits, "cha
 		return { cells: writeCells(shown, [...writes.values()]) };
 	}), [commit]);
 
-	return useMemo(() => ({ failed, move, step, view, write }), [failed, move, step, view, write]);
+	/** Shows a look on the cells while it is being chosen, or what they have again. Nothing is saved. */
+	const tryLook = useCallback((name: string, { top, left, bottom, right }: CellRange, look: CellLook | null) => {
+		const at = book.current?.tabs.findIndex((tab) => tab.name === name) ?? -1;
+		const shown = book.current;
+		if (!shown || at < 0) return;
+		for (let row = top; row <= bottom; row += 1) {
+			for (let column = left; column <= right; column += 1) {
+				shown.engine.setLook({ tab: at, row, column, width: 1, height: 1 }, { ...shown.tabs[at]!.cells.get(cellKey(row, column))?.look, ...look });
+			}
+		}
+	}, []);
+
+	return useMemo(() => ({ failed, model, move, step, tryLook, view, write }), [failed, model, move, step, tryLook, view, write]);
 }

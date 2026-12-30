@@ -51,10 +51,14 @@ the file shows as an ordinary page with tables.
 - Add `data-text` to a cell whose digits are not a number, such as a phone number or
   `00123`.
 - Set a look with inline `style` on the cell, only: `font-weight: bold`,
-  `font-style: italic`, `text-align`, `color` and `background-color`, with plain
-  colours (`#f3f4f6`), not CSS variables. The spreadsheet does not show classes or
-  other CSS. A `<th>` is bold.
-- Set a column's width with `<col style="width: …px">`, one for each column.
+  `font-style: italic`, `text-decoration: underline` or `line-through`, `text-align`,
+  `color` and `background-color`, with plain colours (`#f3f4f6`), not CSS variables.
+  The spreadsheet does not show classes or other CSS. A `<th>` is bold.
+- The spreadsheet follows the user's theme, light or dark. Leave `color` and
+  `background-color` out unless a colour means something; text on a fill without a
+  `color` is given one that can be read.
+- Set a column's width with `<col style="width: …px">`, one for each column, and a
+  row's height, when it needs one, with `<tr style="height: …px">`.
 - Do not add scripts. Charts and merged cells are not supported yet.
 
 ## Working on it
