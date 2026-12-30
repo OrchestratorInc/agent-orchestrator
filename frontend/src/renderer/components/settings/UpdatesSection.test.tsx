@@ -287,3 +287,13 @@ it("focuses the status after a fast failure while the manual check action is sti
 	expect(screen.getByRole("button", { name: "Checking for updates…" })).toBeDisabled();
 	expect(screen.getByTestId("update-status-line")).toHaveFocus();
 });
+
+it("offers only a download link when the install cannot update itself", async () => {
+	updGetStatus.mockResolvedValue({ state: "unsupported", downloadUrl: "https://example.com/latest" } satisfies UpdateStatus);
+	renderUpdates();
+
+	expect(await screen.findByText("This install doesn't update itself.")).toBeInTheDocument();
+	expect(screen.getByRole("button", { name: "Download" })).toBeInTheDocument();
+	expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
+	expect(screen.queryByRole("switch", { name: "Automatic updates" })).toBeNull();
+});

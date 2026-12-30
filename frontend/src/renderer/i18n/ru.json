@@ -3310,6 +3310,8 @@
 	"settings.updates.featurePinned": "PR #{{pr}} закреплён, но ещё не установлен.",
 	"settings.updates.featureTracking": "Если автоматические обновления включены, они продолжают отслеживать PR #{{pr}}, пока вы не вернётесь на основной канал или сборка не будет снята.",
 	"settings.updates.latest": "У вас установлена последняя версия.",
+	"settings.updates.manualInstall": "Эта установка не обновляется сама.",
+	"settings.updates.manualInstallHelp": "Скачивайте новые версии и устанавливайте их поверх этой.",
 	"settings.updates.needInstalledApp": "Обновления доступны только в установленном приложении.",
 	"settings.updates.noFeatureReleases": "Активных функциональных релизов нет.",
 	"settings.updates.notChecked": "Обновления ещё не проверялись.",

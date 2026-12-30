@@ -286,17 +286,19 @@ export function UpdatesSection({ titleHidden }: { titleHidden?: boolean } = {}) 
 			</SettingsSection>
 
 			<SettingsSection title={t("settings.updates.preferencesSection")} grouped groupClassName="settings-even-rows">
-				<SettingsRow
-					label={t("settings.updates.automatic")}
-					description={t("settings.updates.automaticHelp")}
-				>
-					<Switch
-						aria-label={t("settings.updates.automatic")}
-						checked={form.enabled}
-						onCheckedChange={setEnabled}
-						disabled={savingField === "automatic"}
-					/>
-				</SettingsRow>
+				{!status.downloadUrl && (
+					<SettingsRow
+						label={t("settings.updates.automatic")}
+						description={t("settings.updates.automaticHelp")}
+					>
+						<Switch
+							aria-label={t("settings.updates.automatic")}
+							checked={form.enabled}
+							onCheckedChange={setEnabled}
+							disabled={savingField === "automatic"}
+						/>
+					</SettingsRow>
+				)}
 
 				<SettingsRow
 					label={t("settings.updates.channel")}
@@ -487,14 +489,16 @@ function UpdateActions({
 	// and the status row keeps the updater's last answer, so the row never
 	// empties and refills. It reads "Checking…" only when the updater itself is.
 	const rowState: UpdateState = showStatusState ? displayState : status.state;
-	const statusCopy = updateStatusCopy(rowState, status, t);
+	const statusCopy = status.downloadUrl
+		? { label: t("settings.updates.manualInstall"), detail: t("settings.updates.manualInstallHelp"), tone: "default" as const }
+		: updateStatusCopy(rowState, status, t);
 	const bytes = status.transferred !== undefined && status.total !== undefined
 		? t("settings.updates.bytes", { downloaded: (status.transferred / 1_000_000).toFixed(1), total: (status.total / 1_000_000).toFixed(1) })
 		: null;
 	// Channel-switch guidance joins the detail line rather than adding a third
 	// line; the target version goes last, so it is the part that truncates.
 	const detailParts = [bytes, channelSwitchMessage, statusCopy.detail].filter((part): part is string => part !== null);
-	const showCheck = status.state !== "available" && !downloading;
+	const showCheck = status.state !== "available" && !downloading && !status.downloadUrl;
 	const fillPercent = status.state === "preparing" ? 100 : Math.min(100, Math.max(0, status.percent ?? 0));
 
 	// Two rows with one shape. The version row carries the build and the Check
@@ -613,6 +617,18 @@ function UpdateActions({
 					{status.staleCheckNudge && <UpdateNotice tone="warning" text={t("settings.updates.networkStale")} />}
 				</div>
 				<div className="flex shrink-0 items-center justify-end gap-2 self-center">
+					{status.downloadUrl && (
+						<Button
+							type="button"
+							variant="primary"
+							size="sm"
+							className="min-w-30"
+							aria-describedby="update-status-line"
+							onClick={() => void aoBridge.app.openExternal(status.downloadUrl!)}
+						>
+							{t("artifacts.download")}
+						</Button>
+					)}
 					{/* Reflect every download, including automatic and channel-switch work. */}
 					{(status.state === "available" || downloading) && (
 						<Button

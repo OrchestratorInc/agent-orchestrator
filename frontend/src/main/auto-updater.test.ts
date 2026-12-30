@@ -341,6 +341,8 @@ async function importAutoUpdater(
   const powerMonitor = new EventEmitter();
   const nativeUpdaterEvents = new Map<string, UpdaterEventHandler>();
   const nativeAutoUpdater = new EventEmitter();
+  // On Linux only an AppImage can update itself.
+  vi.stubEnv("APPIMAGE", "/tmp/agent-orchestrator.AppImage");
   // Record each native handler so a test can fire it directly with explicit
   // args (nativeUpdaterEvents.get), while emit()/listenerCount() still work for
   // the macOS restart tests.
@@ -3706,6 +3708,25 @@ function makeBundle(name = "Agent Orchestrator.app"): { root: string; bundle: st
 
 const TRANSLOCATED_EXEC_PATH =
   "/private/var/folders/hg/vkmz93d1T/T/AppTranslocation/0AC4-11EE/d/Agent Orchestrator.app/Contents/MacOS/agent-orchestrator";
+
+describe("a Linux install that cannot update itself", () => {
+  it("never checks or claims to be current, and links to the channel's download", async () => {
+    const restore = stubProcess("linux", "/usr/lib/agent-orchestrator/agent-orchestrator");
+    try {
+      const { module, autoUpdater } = await importAutoUpdater({ enabled: true, channel: "nightly", nightlyAck: true, feature: null });
+      vi.stubEnv("APPIMAGE", "");
+      const releases = "https://github.com/OrchestratorInc/agent-orchestrator/releases";
+      await module.startAutoUpdates(stateDir);
+      await module.checkForUpdatesNow(stateDir, { requestId: "manual" });
+      expect(module.getUpdateStatus()).toMatchObject({ state: "unsupported", downloadUrl: `${releases}?q=nightly`, requestId: "manual" });
+      await module.setUpdateSettings(stateDir, { enabled: true, channel: "latest", nightlyAck: false, feature: null });
+      expect(module.getUpdateStatus()).toMatchObject({ state: "unsupported", downloadUrl: `${releases}/latest` });
+      expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
+});
 
 describe("quitAndInstallUpdate", () => {
   afterEach(() => {
