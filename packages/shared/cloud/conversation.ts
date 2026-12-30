@@ -1341,7 +1341,9 @@ export function cloudConversationSnapshot(
 							? typeof payload.displayText === "string"
 								? payload.displayText
 								: ""
-							: (text ?? ""),
+							: payload.displayText && typeof payload.displayText === "string"
+								? payload.displayText
+								: (text ?? ""),
 				...(content ? { content } : {}),
 				senderLabel: automation && typeof payload.senderLabel === "string" ? payload.senderLabel : undefined,
 				senderSessionId,
@@ -1372,10 +1374,10 @@ export function cloudConversationSnapshot(
 			const steerMentions = mentionsOf(payload);
 			// A steer of only files names them in its text, for a client that shows text alone.
 			const queuedTurnID = queuedSteerTurnID(event);
-			// A queued message with quotes or captures reads as it did in the queue, not as the agent's text.
+			// A queued message reads as it did in the queue, not as the agent's text.
 			const quoted = queuedTurnID ? humanMessages.get(queuedTurnID) : undefined;
 			const quotedContent = quoted?.content?.length ? quoted.content : undefined;
-			const steerText = quotedContent ? quoted!.text : attachments.length > 0 && payload.displayText === "" ? "" : (text ?? "");
+			const steerText = quotedContent || (quoted?.text && text?.includes(quoted.text)) ? quoted!.text : attachments.length > 0 && payload.displayText === "" ? "" : (text ?? "");
 			const steerAside = steerMentions.asideId ?? (typeof clientMessageID === "string" ? steerAsides.get(clientMessageID) : undefined);
 			items.push({
 				kind: "activity",
