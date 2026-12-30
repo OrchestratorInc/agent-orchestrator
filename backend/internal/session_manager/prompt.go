@@ -121,6 +121,7 @@ The issue context above is current. Fetch comments or linked issues only if you 
 
 func buildSystemPromptText(cfg systemPromptConfig) string {
 	sections := make([]string, 0, 6)
+	questionRule := orchestratorv2.QuestionRule
 	words := func(text string) string { return text }
 	if cfg.V2 {
 		keep := append([]string{cfg.Project.ID, cfg.Project.Name, cfg.Project.Repo, cfg.Project.DefaultBranch, cfg.Project.Path}, cfg.RepoNames...)
@@ -158,6 +159,9 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		// one started later still gets its reports on its next turn.
 		usersOwn := cfg.V2 && cfg.StartedByUser && !hasParent
 		asksOrchestrator := v2Worker && !usersOwn && cfg.Chat
+		if asksOrchestrator {
+			questionRule = ""
+		}
 		sections = append(sections, words(workerSystemPrompt(cfg.Project, orchestratorID != "", parentID, hasParent, cfg.Automation, cfg.V2, v2Worker || usersOwn, usersOwn, asksOrchestrator, cfg.BackgroundCI)))
 		if orchestratorID != "" {
 			coordination := orchestratorv2.OrchestratorCoordination(orchestratorID, usersOwn)
@@ -181,7 +185,7 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		return ""
 	}
 	if cfg.Role != sessionPromptRoleOrchestrator || !cfg.V2 {
-		sections = append(sections, userOrientationPrompt())
+		sections = append(sections, userOrientationPrompt(questionRule))
 	}
 	sections = append(sections, words(publishingScopePrompt()))
 	if zone := timeZonePrompt(cfg.TimeZone); zone != "" {
@@ -207,13 +211,18 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 // welcome; what reads as noise is Orchestrator's own plumbing (reading the ao
 // command guides, --help, report and artifact commands, ao output quirks). So
 // agents keep narrating, but describe Orchestrator steps in plain technical
-// terms and never mention the ao CLI or its internals.
-func userOrientationPrompt() string {
-	return `## Keeping the User Oriented
+// terms and never mention the ao CLI or its internals. questionRule is how to
+// ask the user, or empty when another section already says it.
+func userOrientationPrompt(questionRule string) string {
+	section := `## Keeping the User Oriented
 
 Tool calls show the user only as short rows. Before each tool call, or each batch of related calls, write a short, friendly sentence saying what you are about to do or what you just found, naming the files, functions, tests, branches or errors involved. Skip it only for a single trivial step.
 
 Describe ` + "`" + `ao` + "`" + ` steps in plain technical terms ("Opening the page in the Browser panel", "Letting the orchestrator know this is done"). Unless the user asks, do not mention the ` + "`" + `ao` + "`" + ` CLI, its commands or output, its guides, or how Orchestrator works internally; reading its guides and running ` + "`" + `--help` + "`" + ` needs no narration. Call the app Orchestrator, not AO.`
+	if questionRule != "" {
+		section += "\n\n" + questionRule
+	}
+	return section
 }
 
 // publishingScopePrompt clarifies authority without replacing the established

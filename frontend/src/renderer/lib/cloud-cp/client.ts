@@ -182,6 +182,7 @@ import type { CloudCpCreditLedger,
 	CloudCpTeamMemberAccess,
 	CloudCpTeamMemberInput,
 	CloudCpSession,
+	CloudCpSessionFolder,
 	CloudCpSessionChildrenResponse,
 	CloudCpHarnessInspectResponse,
 	CloudCpHarnessStatus,
@@ -405,6 +406,13 @@ export interface CloudCpClient {
 	setSessionPinned(orgId: string, sessionId: string, pinned: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionPinResponse>;
 	/** Keeps the session's sandbox from its idle pause for minutes, or with null lets it pause as usual again (keep-awake feature). */
 	setSessionKeepAwake(orgId: string, sessionId: string, minutes: number | null, options?: CloudCpRequestOptions & { extendOnly?: boolean }): Promise<CloudCpSessionKeepAwakeResponse>;
+	/** Make a folder and file sessions in it; a folder that already has the name is used. */
+	createSessionFolder(orgId: string, projectId: string, name: string, sessionIds: string[]): Promise<{ folder: CloudCpSessionFolder; created: boolean }>;
+	renameSessionFolder(orgId: string, projectId: string, folderId: string, name: string): Promise<void>;
+	/** Delete a folder; its sessions stay. */
+	deleteSessionFolder(orgId: string, projectId: string, folderId: string): Promise<void>;
+	/** File sessions in a folder, or with null take them out of theirs. */
+	assignSessionFolder(orgId: string, projectId: string, folderId: string | null, sessionIds: string[]): Promise<void>;
 	/** Stop or turn back on the run of a turn its agent's usage limit holds, at the reset. */
 	setSessionAgentUsageLimitAutoResume(orgId: string, sessionId: string, turnId: string, enabled: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionAgentUsageLimitResponse>;
 	/** Run a turn its agent's usage limit holds again now, ahead of the queue. */
@@ -1522,6 +1530,14 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			minutes === null
 				? requestJson("DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/keep-awake`, { signal: o?.signal })
 				: requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/keep-awake`, { body: { minutes, extendOnly: o?.extendOnly }, signal: o?.signal }),
+		createSessionFolder: (orgId, projectId, name, sessionIds) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/session-folders`, { body: { name, sessionIds } }),
+		renameSessionFolder: (orgId, projectId, folderId, name) =>
+			requestVoid("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/session-folders/${seg(folderId)}`, { body: { name } }),
+		deleteSessionFolder: (orgId, projectId, folderId) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/session-folders/${seg(folderId)}`),
+		assignSessionFolder: (orgId, projectId, folderId, sessionIds) =>
+			requestVoid("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/session-folders/assign`, { body: { ...(folderId ? { folderId } : {}), sessionIds } }),
 		setSessionAgentUsageLimitAutoResume: (orgId, sessionId, turnId, enabled, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-usage-limit/auto-resume`, { body: { turnId, enabled }, signal: o?.signal }),
 		resumeSessionAgentUsageLimit: (orgId, sessionId, turnId, o) =>
