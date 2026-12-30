@@ -948,6 +948,7 @@ func TestCloudFolders(t *testing.T) {
 	if sent := f.find(http.MethodPatch, "/orgs/org_team/projects/p1/session-folders/fld_0123456789ab"); sent != nil {
 		t.Fatalf("an agent's change reached Cloud: %+v", sent)
 	}
+	t.Setenv("AO_SESSION_ID", "shop-1")
 	if _, err := f.run(t, "spawn", "--name", "Fix", "--project", "p1", "--prompt", "fix it", "--folder", "Mine"); err == nil || !strings.Contains(err.Error(), "only the folders of its own project") {
 		t.Fatalf("an agent's spawn made a Cloud project's folder: %v", err)
 	}
