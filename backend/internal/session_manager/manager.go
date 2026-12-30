@@ -1705,6 +1705,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// A V2 orchestrator never falls back to TUI: it runs in Chat or does not start.
 	modeExplicitlyRequested := cfg.RequestedMode.Valid() || m.chatOnlyOrchestrator(ctx, cfg.Kind)
 	mode := m.resolveSessionMode(ctx, cfg.Kind, cfg.RequestedMode)
+	if cfg.Transfer != nil && cfg.Transfer.NativeArchive != "" {
+		// Chat would start a new conversation. The move switches it to Chat
+		// once it has resumed, a V2 orchestrator too.
+		mode = domain.SessionModeTUI
+	}
 	if mode == domain.SessionModeChat && m.chat != nil && cfg.AgentConfig.Permissions == "" &&
 		effectiveAgentConfig(cfg.Harness, cfg.Kind, project.Config).Permissions == "" {
 		// Auto is AO's generic default, not a provider capability. An agent
@@ -2278,6 +2283,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if cfg.Transfer != nil {
 		if cfg.Transfer.NativeArchive != "" {
 			transferNativeID, err = m.placeTransferConversation(ctx, cfg.Harness, ws.Path, env, cfg.Transfer.NativeArchive)
+			if err != nil && cfg.Transfer.ConversationRequired {
+				m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
+				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnTransfer, errors.Join(ports.ErrTransferConversation, err))
+			}
 			if err != nil {
 				m.logger.Warn("spawn: moved conversation cannot be resumed; starting from the handoff note", "sessionID", id, "error", err)
 				transferNativeID = ""

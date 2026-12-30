@@ -77,13 +77,13 @@ const createOrchestratorFollowUp = `-- name: CreateOrchestratorFollowUp :one
 INSERT INTO orchestrator_follow_ups (
     id, project_id, kind, target_session_id, due_at, match_state, instruction,
     created_by_session_id, created_at, target_kind, match_event, fire_mode, related_ref, max_attempts, pr_seen,
-    requested_by, created_turn_id
+    requested_by, attempts, created_turn_id
 )
 VALUES (
     ?1, ?2, ?3, ?4, ?5,
     ?6, ?7, ?8, ?9,
     ?10, ?11, ?12, ?13, ?14,
-    ?15, ?16,
+    ?15, ?16, ?17,
     COALESCE((
         SELECT t.id FROM conversation_turns AS t
         WHERE t.handled_by_session_id = ?8 AND t.state = 'running'
@@ -111,6 +111,7 @@ type CreateOrchestratorFollowUpParams struct {
 	MaxAttempts        int64
 	PRSeen             string
 	RequestedBy        string
+	Attempts           int64
 }
 
 func (q *Queries) CreateOrchestratorFollowUp(ctx context.Context, arg CreateOrchestratorFollowUpParams) (OrchestratorFollowUp, error) {
@@ -131,6 +132,7 @@ func (q *Queries) CreateOrchestratorFollowUp(ctx context.Context, arg CreateOrch
 		arg.MaxAttempts,
 		arg.PRSeen,
 		arg.RequestedBy,
+		arg.Attempts,
 	)
 	var i OrchestratorFollowUp
 	err := row.Scan(
@@ -159,6 +161,22 @@ func (q *Queries) CreateOrchestratorFollowUp(ctx context.Context, arg CreateOrch
 		&i.RequestedBy,
 	)
 	return i, err
+}
+
+const deleteOpenOrchestratorFollowUps = `-- name: DeleteOpenOrchestratorFollowUps :exec
+DELETE FROM orchestrator_follow_ups
+WHERE project_id = ?1 AND status = 'open'
+  AND (CAST(?2 AS BOOLEAN) OR target_session_id = '')
+`
+
+type DeleteOpenOrchestratorFollowUpsParams struct {
+	ProjectID   string
+	WithWorkers bool
+}
+
+func (q *Queries) DeleteOpenOrchestratorFollowUps(ctx context.Context, arg DeleteOpenOrchestratorFollowUpsParams) error {
+	_, err := q.db.ExecContext(ctx, deleteOpenOrchestratorFollowUps, arg.ProjectID, arg.WithWorkers)
+	return err
 }
 
 const getNextOrchestratorFollowUpDue = `-- name: GetNextOrchestratorFollowUpDue :one
@@ -208,6 +226,19 @@ func (q *Queries) GetOrchestratorFollowUp(ctx context.Context, id string) (Orche
 		&i.RequestedBy,
 	)
 	return i, err
+}
+
+const hasRunningOrchestrator = `-- name: HasRunningOrchestrator :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM sessions WHERE project_id = ? AND kind = 'orchestrator' AND is_terminated = 0
+) AS BOOLEAN) AS running
+`
+
+func (q *Queries) HasRunningOrchestrator(ctx context.Context, projectID *domain.ProjectID) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasRunningOrchestrator, projectID)
+	var running bool
+	err := row.Scan(&running)
+	return running, err
 }
 
 const listAllOpenOrchestratorPRWatches = `-- name: ListAllOpenOrchestratorPRWatches :many

@@ -2,13 +2,13 @@
 INSERT INTO orchestrator_follow_ups (
     id, project_id, kind, target_session_id, due_at, match_state, instruction,
     created_by_session_id, created_at, target_kind, match_event, fire_mode, related_ref, max_attempts, pr_seen,
-    requested_by, created_turn_id
+    requested_by, attempts, created_turn_id
 )
 VALUES (
     sqlc.arg(id), sqlc.arg(project_id), sqlc.arg(kind), sqlc.arg(target_session_id), sqlc.arg(due_at),
     sqlc.arg(match_state), sqlc.arg(instruction), sqlc.arg(created_by_session_id), sqlc.arg(created_at),
     sqlc.arg(target_kind), sqlc.arg(match_event), sqlc.arg(fire_mode), sqlc.arg(related_ref), sqlc.arg(max_attempts),
-    sqlc.arg(pr_seen), sqlc.arg(requested_by),
+    sqlc.arg(pr_seen), sqlc.arg(requested_by), sqlc.arg(attempts),
     COALESCE((
         SELECT t.id FROM conversation_turns AS t
         WHERE t.handled_by_session_id = sqlc.arg(created_by_session_id) AND t.state = 'running'
@@ -99,6 +99,16 @@ ORDER BY created_at, id;
 UPDATE orchestrator_follow_ups
 SET status = 'canceled', closed_at = sqlc.arg(closed_at)
 WHERE project_id = sqlc.arg(project_id) AND status = 'open' AND target_kind = 'pr';
+
+-- name: DeleteOpenOrchestratorFollowUps :exec
+DELETE FROM orchestrator_follow_ups
+WHERE project_id = sqlc.arg(project_id) AND status = 'open'
+  AND (CAST(sqlc.arg(with_workers) AS BOOLEAN) OR target_session_id = '');
+
+-- name: HasRunningOrchestrator :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM sessions WHERE project_id = ? AND kind = 'orchestrator' AND is_terminated = 0
+) AS BOOLEAN) AS running;
 
 -- name: SetOrchestratorPRWatchSeen :exec
 UPDATE orchestrator_follow_ups

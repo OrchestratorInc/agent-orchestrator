@@ -29,7 +29,11 @@ func (s *Store) ListOrchestratorRoutineRuns(ctx context.Context) ([]domain.Orche
 func (s *Store) PutOrchestratorRoutineRun(ctx context.Context, run domain.OrchestratorRoutineRun) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	err := s.qw.PutOrchestratorRoutineRun(ctx, gen.PutOrchestratorRoutineRunParams{
+	return putRoutineRun(ctx, s.qw, run)
+}
+
+func putRoutineRun(ctx context.Context, q *gen.Queries, run domain.OrchestratorRoutineRun) error {
+	err := q.PutOrchestratorRoutineRun(ctx, gen.PutOrchestratorRoutineRunParams{
 		RoutineID: run.RoutineID, ProjectID: string(run.ProjectID), LastRunAt: nullTime(run.LastRunAt.UTC()),
 		LastFingerprint: run.LastFingerprint, LastResult: string(run.LastResult), WorkerSessionID: string(run.WorkerSessionID), MissedCount: run.MissedCount,
 		UpdatedAt: run.UpdatedAt.UTC(),

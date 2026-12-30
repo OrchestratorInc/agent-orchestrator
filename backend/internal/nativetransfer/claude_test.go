@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -175,6 +176,51 @@ func TestImportClaudeKeepsExistingTranscript(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(res.TranscriptPath); string(data) != "later turns\n" {
 		t.Fatalf("existing transcript overwritten: %q", data)
+	}
+}
+
+// An orchestrator that moves away and back has the same folder again, with its
+// chat from before it left.
+func TestImportClaudeReplacesAnOlderTranscriptItBacksUp(t *testing.T) {
+	f := newClaudeFixture(t)
+	buf, _ := exportFixture(t, f)
+	archive, backups := buf.Bytes(), t.TempDir()
+	opts := ClaudeImportOptions{ConfigDir: f.cfgB, LaunchCwd: f.cwdB, BackupDir: backups}
+	first, err := ImportClaude(context.Background(), bytes.NewReader(archive), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept, _ := os.ReadDir(backups); len(kept) != 0 {
+		t.Fatalf("backed up nothing as %v", kept)
+	}
+	moved := readLines(t, first.TranscriptPath)
+	output := filepath.Join(filepath.Dir(first.TranscriptPath), testID, "tool-results", "x.txt")
+	writeFile(t, first.TranscriptPath, "before it left\n")
+	writeFile(t, output, "older output\n")
+
+	again, err := ImportClaude(context.Background(), bytes.NewReader(archive), opts)
+	if err != nil || again != first {
+		t.Fatalf("second import = %+v, %v, want %+v", again, err, first)
+	}
+	if got := readLines(t, first.TranscriptPath); !slices.Equal(got, moved) {
+		t.Fatalf("transcript = %q", got)
+	}
+	if got := readLines(t, output); !slices.Equal(got, []string{"large tool output"}) {
+		t.Fatalf("tool output = %q", got)
+	}
+	kept, _ := os.ReadDir(backups)
+	if len(kept) != 1 {
+		t.Fatalf("backups = %v", kept)
+	}
+	dir := filepath.Join(backups, kept[0].Name())
+	if got := readLines(t, filepath.Join(dir, testID+".jsonl")); !slices.Equal(got, []string{"before it left"}) {
+		t.Errorf("backed up %q", got)
+	}
+	if got := readLines(t, filepath.Join(dir, testID, "tool-results", "x.txt")); !slices.Equal(got, []string{"older output"}) {
+		t.Errorf("backed up %q", got)
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(first.TranscriptPath), ".nativetransfer-*")); len(left) != 0 {
+		t.Errorf("temp files left: %v", left)
 	}
 }
 
