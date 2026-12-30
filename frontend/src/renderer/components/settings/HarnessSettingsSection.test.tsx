@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiClient } from "../../lib/api-client";
+import { cloudMeQueryKey } from "../../lib/cloud-offering";
 import { aoBridge } from "../../lib/bridge";
 import { connectHost, disconnectHost } from "../../lib/host-clients";
 import { isAgentLoginPending, resetAgentLoginLifecycle } from "../../lib/agent-login-lifecycle";
@@ -1871,7 +1872,8 @@ describe("HarnessSettingsSection", () => {
 		cloudMocks.org = { id: "org-1" };
 		cloudMocks.connections = [{ provider: "codex", label: "default", validationState: "valid" }];
 		const user = userEvent.setup();
-		renderSection();
+		const { client } = renderSection();
+		client.setQueryData([...cloudMeQueryKey, "", ""], { organizations: [], claudePlanLogin: "allowed" });
 		await screen.findByText("Goose");
 
 		await user.click(screen.getByRole("button", { name: "Runs on" }));
