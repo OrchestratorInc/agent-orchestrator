@@ -6,6 +6,7 @@ import type { CloudCpClientEvent, CloudCpNotification } from "../../lib/cloud-cp
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import { clearMentionFocus, mentionOpenTarget, peekMentionFocus, requestMentionFocus } from "../../lib/cloud-mention-open";
 import { recordCloudInboxSupport, resetCloudInboxSupport } from "../../lib/cloud-notifications";
+import { peekSessionSearchReveal, requestSessionSearchReveal, takeSessionSearchReveal } from "../../lib/session-search-reveal";
 import type { ConversationActivity, ConversationMessage } from "../../types/conversation";
 import type { WorkspaceSession } from "../../types/workspace";
 import { CloudSessionChatSurface, toSnapshot } from "./CloudSessionChatSurface";
@@ -118,6 +119,23 @@ beforeEach(() => {
 	cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: events[2] });
 	cloudMocks.steerTurn.mockReset();
 	cloudMocks.listMentionCandidates.mockReset().mockResolvedValue({ people: [], teams: [] });
+});
+
+it("comes forward for a request opened from an orchestrator's list, before and after it is open", () => {
+	const onSelectChat = vi.fn();
+	const reveal = { messageId: "cloud-input-ask-1", text: "", docked: true };
+	requestSessionSearchReveal(session.id, reveal);
+	render(<QueryClientProvider client={new QueryClient()}><CloudSessionChatSurface session={session} onSelectChat={onSelectChat} /></QueryClientProvider>);
+	expect(onSelectChat).toHaveBeenCalledTimes(1);
+	act(() => requestSessionSearchReveal(session.id, reveal));
+	expect(onSelectChat).toHaveBeenCalledTimes(2);
+	expect(peekSessionSearchReveal(session.id)).toBeUndefined();
+});
+
+it("leaves a request to the page that can bring the chat forward", () => {
+	requestSessionSearchReveal(session.id, { messageId: "cloud-input-ask-1", text: "", docked: true });
+	render(<QueryClientProvider client={new QueryClient()}><CloudSessionChatSurface session={session} /></QueryClientProvider>);
+	expect(takeSessionSearchReveal(session.id)).toBeDefined();
 });
 
 describe("chips in the timeline", () => {

@@ -38,6 +38,8 @@ type AppSettings struct {
 	CommitAttribution bool
 	// SkillSharing gives every agent the user's skills it does not load itself.
 	SkillSharing bool
+	// BrowserScripts lets agents run scripts in the Browser panel. On by default.
+	BrowserScripts bool
 	// Canvas is the design canvas (Developer mode): new chat sessions get the
 	// canvas tools.
 	Canvas       bool
@@ -85,6 +87,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		ClaudeInChrome:      domain.ClaudeInChromeMode(row.ClaudeInChrome),
 		CommitAttribution:   row.CommitAttribution,
 		SkillSharing:        row.SkillSharing,
+		BrowserScripts:      row.BrowserScripts,
 		Canvas:              row.Canvas,
 		BackgroundCI:        row.BackgroundCI,
 		NotificationsRevamp: row.NotificationsRevamp,
@@ -194,6 +197,19 @@ func (s *Store) SetSkillSharing(ctx context.Context, enabled bool, now time.Time
 		UpdatedAt:    now,
 	}); err != nil {
 		return errors.Errorf("set skill sharing: %w", err)
+	}
+	return nil
+}
+
+// SetBrowserScripts persists whether agents may run scripts in the Browser panel.
+func (s *Store) SetBrowserScripts(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetBrowserScripts(ctx, gen.SetBrowserScriptsParams{
+		BrowserScripts: enabled,
+		UpdatedAt:      now,
+	}); err != nil {
+		return errors.Errorf("set browser scripts: %w", err)
 	}
 	return nil
 }
