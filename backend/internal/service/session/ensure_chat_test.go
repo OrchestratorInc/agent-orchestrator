@@ -28,6 +28,8 @@ type ensureChatCommander struct {
 	// noDriver lists agents with no Chat driver at all; the rest have one,
 	// though only chatAgents can run in Chat here.
 	noDriver map[domain.AgentHarness]bool
+	// cannotStart lists ready agents that cannot chat in the mode a new orchestrator starts in.
+	cannotStart map[domain.AgentHarness]bool
 	// readinessErr makes every readiness check fail, as a probe that went wrong.
 	readinessErr error
 	busy         bool
@@ -82,6 +84,13 @@ func (c *ensureChatCommander) CanRunInChat(_ context.Context, h domain.AgentHarn
 		return false, c.readinessErr
 	}
 	return c.chatAgents[h], nil
+}
+
+func (c *ensureChatCommander) CanStartOrchestratorInChat(ctx context.Context, h domain.AgentHarness, _ domain.ProjectConfig) (bool, error) {
+	if c.cannotStart[h] {
+		return false, nil
+	}
+	return c.CanRunInChat(ctx, h)
 }
 
 func (c *ensureChatCommander) RetireIdleForReplacement(ctx context.Context, id domain.SessionID) error {
@@ -242,6 +251,44 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 			}
 			if tc.replaced && (store.saved.Orchestrator.Harness != domain.HarnessClaudeCode || len(fc.retired) != 1) {
 				t.Fatalf("replacement saved agent %q and retired %v; want claude-code and the old orchestrator", store.saved.Orchestrator.Harness, fc.retired)
+			}
+		})
+	}
+}
+
+// An agent that is ready but cannot chat in the project's permission mode is
+// swapped before the old orchestrator ends, or named as unavailable.
+func TestEnsureChatSkipsAnAgentThatCannotStart(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		other domain.AgentHarness
+		want  EnsureChatState
+	}{
+		{name: "another agent takes over", other: domain.HarnessCursor, want: EnsureChatReady},
+		{name: "no other agent", want: EnsureChatFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{
+				Worker: domain.RoleOverride{Harness: domain.HarnessContinue}, Orchestrator: domain.RoleOverride{Harness: domain.HarnessContinue}}}
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeTUI, Harness: domain.HarnessContinue}
+			store := &settingsSavingStore{fakeStore: st}
+			fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, store: st, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "INTERFACE_HANDOFF_UNSUPPORTED"},
+				chatAgents:  map[domain.AgentHarness]bool{domain.HarnessContinue: true, tc.other: true},
+				cannotStart: map[domain.AgentHarness]bool{domain.HarnessContinue: true}}
+			fc.spawnFunc = func(cfg ports.SpawnConfig) domain.SessionRecord {
+				return domain.SessionRecord{ID: "mer-9", ProjectID: cfg.ProjectID, Kind: cfg.Kind, Harness: store.projects["mer"].Config.Orchestrator.Harness, Mode: cfg.RequestedMode}
+			}
+			got, err := (&Service{manager: fc, store: store}).EnsureChatOrchestrator(context.Background(), "mer", EnsureChatInput{})
+			if err != nil || got.State != tc.want {
+				t.Fatalf("result = %+v, %v; want %s", got, err, tc.want)
+			}
+			if tc.want == EnsureChatFailed {
+				if got.ReasonCode != "CHAT_AGENT_UNAVAILABLE" || fc.spawned || len(fc.retired) != 0 {
+					t.Fatalf("result = %+v, spawned %v, retired %v; want nothing started or ended", got, fc.spawned, fc.retired)
+				}
+			} else if store.saved.Orchestrator.Harness != tc.other {
+				t.Fatalf("saved agent %q, want %q", store.saved.Orchestrator.Harness, tc.other)
 			}
 		})
 	}

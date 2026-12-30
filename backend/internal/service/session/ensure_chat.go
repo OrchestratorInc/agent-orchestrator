@@ -55,6 +55,7 @@ type EnsureChatInput struct {
 // chatHarnessChecker reports whether an agent can run in Chat on this machine.
 type chatHarnessChecker interface {
 	CanRunInChat(ctx context.Context, harness domain.AgentHarness) (bool, error)
+	CanStartOrchestratorInChat(ctx context.Context, harness domain.AgentHarness, project domain.ProjectConfig) (bool, error)
 }
 
 // chatDriverChecker reports whether an agent has a Chat driver at all.
@@ -593,7 +594,7 @@ func (s *Service) startChatOrchestratorWith(ctx context.Context, project domain.
 	}
 	switchAgent := false
 	if current != "" {
-		canRun, err := s.canRunInChat(ctx, current)
+		canRun, err := s.canStartInChat(ctx, current, project.Config)
 		if err != nil {
 			// A readiness check that failed once is no reason to retire the
 			// orchestrator or change its agent: wait and ask again.
@@ -805,15 +806,26 @@ func (s *Service) canRunInChat(ctx context.Context, harness domain.AgentHarness)
 	return checker.CanRunInChat(ctx, harness)
 }
 
+// canStartInChat is canRunInChat for a new orchestrator of a project with config.
+func (s *Service) canStartInChat(ctx context.Context, harness domain.AgentHarness, config domain.ProjectConfig) (bool, error) {
+	checker, ok := s.manager.(chatHarnessChecker)
+	if !ok {
+		return false, nil
+	}
+	return checker.CanStartOrchestratorInChat(ctx, harness, config)
+}
+
 // chatHarnessFor picks the agent a Chat orchestrator runs on: the project's
-// worker agent when it can run in Chat here, else the first known Chat agent
-// that can.
+// worker agent when it can start in Chat here, else the first agent AO prefers
+// that can. The saved agent's own settings do not carry over to another one.
 func (s *Service) chatHarnessFor(ctx context.Context, project domain.ProjectRecord) domain.AgentHarness {
-	for _, candidate := range []domain.AgentHarness{project.Config.Worker.Harness, domain.HarnessClaudeCode, domain.HarnessCodex} {
+	for _, candidate := range append([]domain.AgentHarness{project.Config.Worker.Harness}, domain.DefaultAgentPriority...) {
 		if candidate == "" {
 			continue
 		}
-		if canRun, err := s.canRunInChat(ctx, candidate); err == nil && canRun {
+		config := project.Config
+		config.Orchestrator = domain.RoleOverride{Harness: candidate}
+		if canStart, err := s.canStartInChat(ctx, candidate, config); err == nil && canStart {
 			return candidate
 		}
 	}

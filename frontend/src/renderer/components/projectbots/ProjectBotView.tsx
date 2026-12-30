@@ -263,6 +263,11 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 		<BotLimitNotice bot={bot} reason={planLimit.reason} canUpgrade={Boolean(target.cloudOrgId) && offering.selfServeBilling && offering.canManageBilling} retry={retry} />
 	) : ensure.error ? (
 		<BotNotice alert action={retry}>{apiErrorMessage(ensure.error, t("projectBots.chat.failed"))}</BotNotice>
+	) : ensure.data?.reasonCode === "CHAT_AGENT_UNAVAILABLE" ? (
+		<TerminalNotice alert session={terminalSession} action={<div className="flex gap-2">
+			<Button size="sm" variant="primary" onClick={() => openGlobalSettings("harness", { ...(hostId ? { hostId } : {}), harnessView: "local", preserveProject: true })}>{t("createProject.openHarnessSettings")}</Button>
+			{terminalSession ? openTerminal : null}{retry}
+		</div>}>{ensure.data.reason}</TerminalNotice>
 	) : ensure.data?.state === "failed" || (stuck && readinessUnknown) ? (
 		<TerminalNotice alert session={terminalSession} action={<div className="flex gap-2">{terminalSession ? openTerminal : null}{retry}</div>}>{ensure.data?.reason || t("projectBots.chat.failed")}</TerminalNotice>
 	) : working && terminalId && !readinessUnknown ? (

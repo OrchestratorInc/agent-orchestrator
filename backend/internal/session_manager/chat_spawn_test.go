@@ -2557,6 +2557,7 @@ func TestChatSpawnDefaultRespectsProviderModes(t *testing.T) {
 		{name: "project auto", project: ports.PermissionModeAuto, modes: []ports.PermissionMode{ports.PermissionModeDefault}, want: ports.PermissionModeAuto},
 		{name: "supported auto", modes: ports.PermissionModesStrictestFirst, want: ports.PermissionModeAuto},
 		{name: "no substitution for multiple modes", modes: []ports.PermissionMode{ports.PermissionModeDefault, ports.PermissionModeBypassPermissions}, want: ports.PermissionModeAuto},
+		{name: "project bypass", project: ports.PermissionModeBypassPermissions, modes: []ports.PermissionMode{ports.PermissionModeBypassPermissions}, want: ports.PermissionModeBypassPermissions},
 		{name: "no implicit bypass", modes: []ports.PermissionMode{ports.PermissionModeBypassPermissions}, want: ports.PermissionModeAuto},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2568,6 +2569,13 @@ func TestChatSpawnDefaultRespectsProviderModes(t *testing.T) {
 			projectID := chatTestProject
 			if tc.standalone {
 				projectID = ""
+			}
+			if tc.requested == "" {
+				canStart, err := mgr.CanStartOrchestratorInChat(context.Background(), domain.HarnessKimi, project.Config)
+				if err != nil || canStart != slices.Contains(tc.modes, tc.want) {
+					t.Fatalf("can start = %v, %v; it must agree with the spawn", canStart, err)
+				}
+				launcher.preflightPermissions = nil
 			}
 			_, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{ProjectID: projectID, Kind: domain.KindWorker, Harness: domain.HarnessKimi, RequestedMode: domain.SessionModeChat, AgentConfig: ports.AgentConfig{Permissions: tc.requested}})
 			if !slices.Contains(tc.modes, tc.want) {

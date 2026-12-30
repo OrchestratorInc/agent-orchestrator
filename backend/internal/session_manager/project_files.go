@@ -8,6 +8,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // WriteProjectFiles rewrites orchestrator.yaml, restarts V2 orchestrators whose
@@ -281,4 +282,27 @@ func (m *Manager) CanRunInChat(ctx context.Context, harness domain.AgentHarness)
 		return false, errors.Errorf("check %s readiness: %w", harness, err)
 	}
 	return snapshot.EffectiveReadiness != domain.AgentReadinessNotReady, nil
+}
+
+// CanStartOrchestratorInChat is CanRunInChat for a new orchestrator, which
+// must also be able to chat in the permission mode Spawn would give it.
+func (m *Manager) CanStartOrchestratorInChat(ctx context.Context, harness domain.AgentHarness, project domain.ProjectConfig) (bool, error) {
+	canRun, err := m.CanRunInChat(ctx, harness)
+	if err != nil || !canRun {
+		return canRun, err
+	}
+	mode := effectiveAgentConfig(harness, domain.KindOrchestrator, project).Permissions
+	if mode == "" {
+		mode = m.defaultPermissions(ctx, harness, domain.KindOrchestrator, project)
+	}
+	if mode == "" {
+		mode = ports.PermissionModeAuto
+		if harness == domain.HarnessUnreal {
+			mode = ports.PermissionModeBypassPermissions
+		} else if modes := m.chatPermissionModes(ctx, harness); len(modes) == 1 && modes[0] == ports.PermissionModeDefault {
+			mode = ports.PermissionModeDefault
+		}
+	}
+	err = m.chat.PreflightChat(ctx, harness, mode)
+	return !errors.Is(err, ports.ErrChatUnsupported) && !errors.Is(err, ports.ErrChatPermissionModeUnsupported), nil
 }
