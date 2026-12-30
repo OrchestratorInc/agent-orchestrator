@@ -3945,7 +3945,8 @@ function runsOf(items: ConversationItem[]): TimelineRun[] {
 		// Approvals, user input, errors, reasoning, and stamped system events stay
 		// boundaries. Confirmed AO actions have no event stamp, so they batch.
 		const runnable = isOrdinaryActivity(item);
-		if (runnable && last?.kind === "activities") {
+		// A claim with no turn is a run of its own, so a chat with no fold can draw it without the steps beside it.
+		if (runnable && last?.kind === "activities" && !isTurnlessClaim(item) && !isTurnlessClaim(last.items[0])) {
 			last.items.push(item);
 			continue;
 		}
@@ -11179,9 +11180,13 @@ function splitTurn(
 	});
 }
 
+function isTurnlessClaim(item: ConversationItem | undefined): boolean {
+	return item?.kind === "activity" && item.activityKind === "ao_action" && !item.turnId && aoActionName(item) === "pull_request.claimed";
+}
+
 /** A claim the daemon recorded itself names no turn: it is a step of the turn it landed in. */
 function landedInTurn(item: ConversationItem, turn: Pick<ConversationTurn, "state" | "startedAt" | "completedAt"> | undefined): boolean {
-	if (!turn || item.kind !== "activity" || item.activityKind !== "ao_action" || aoActionName(item) !== "pull_request.claimed" || outlived.has(item)) return false;
+	if (!turn || !isTurnlessClaim(item) || outlived.has(item)) return false;
 	const at = Date.parse(item.createdAt);
 	if (!turn.startedAt || !(at >= Date.parse(turn.startedAt))) return false;
 	return turn.state === "running" || (turn.completedAt !== undefined && at <= Date.parse(turn.completedAt));
@@ -11215,7 +11220,7 @@ function isNoticeItem(item: ConversationItem | undefined, noFold = false): boole
 	// The card under the reply already shows the artifact, so its line folds with the work.
 	if (item.detail?.event === "artifact") return noFold;
 	// A claim that joined this turn has no other place to be drawn.
-	if (item.activityKind === "ao_action" && !item.turnId && aoActionName(item) === "pull_request.claimed") return noFold;
+	if (isTurnlessClaim(item)) return noFold;
 	// A compaction stays too: it is where the agent's earlier history was summarized.
 	return item.detail?.event !== undefined && !isSteer(item) && item.activityKind !== "plan";
 }
