@@ -98,8 +98,6 @@ func TestVerifiedAuthenticationTurnLookupSearchesOnlyTurnCompletedArchiveRows(t 
 	recorder := &planRecorder{DBTX: raw, t: t}
 	turn, err := gen.New(recorder).SelectVerifiedAuthenticationTurn(ctx, gen.SelectVerifiedAuthenticationTurnParams{
 		ConversationID: conversation.ID,
-		Generation:     "gen-1",
-		ProviderTurnID: "provider-turn",
 		AfterAt:        sql.NullTime{Time: histClock, Valid: true},
 	})
 	if err != nil {
@@ -110,6 +108,9 @@ func TestVerifiedAuthenticationTurnLookupSearchesOnlyTurnCompletedArchiveRows(t 
 	}
 
 	plan := strings.Join(recorder.plans, "\n")
+	if !strings.Contains(plan, "idx_conversation_turns_auth_completed") || strings.Contains(plan, "TEMP B-TREE FOR ORDER BY") {
+		t.Errorf("authentication recovery must visit newest eligible turns first:\n%s", plan)
+	}
 	if !strings.Contains(plan, "USING INDEX idx_conversation_provider_events_turn_completed (branch_id=?)") {
 		t.Errorf("archive lookup does not search the turn.completed index:\n%s", plan)
 	}
