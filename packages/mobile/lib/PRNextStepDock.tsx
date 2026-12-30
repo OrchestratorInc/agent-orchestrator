@@ -71,8 +71,9 @@ export function PRNextStepDock({ step, readiness, number, bottomInset, method, o
 	let body: ReactNode;
 	// What the PR waits on still reads as last heard; a step the machine would run can't be taken.
 	if (issue && machineBlocks(issue) && step.kind !== "blocked" && !merged && !merging) {
-		const label = step.kind === "merge" ? (issue.kind === "offline" ? "Offline · can't merge" : `${machineIssueTitle(issue)} to merge`) : machineIssueTitle(issue);
-		body = <StatusBar glyph="offline" tone="muted" label={label} accessibilityLabel={`PR #${number}: ${label}.`} trailing={issue.kind === "unreachable" && onRetry
+		const title = machineIssueTitle(issue);
+		const [label, reason] = step.kind !== "merge" ? [title] : issue.kind === "offline" ? ["Offline · can't merge"] : ["Can't merge", title];
+		body = <StatusBar glyph="offline" tone="muted" label={label} reason={reason} accessibilityLabel={`PR #${number}: ${label}.`} trailing={issue.kind === "unreachable" && onRetry
 			? <ReviewActionButton label="Retry" accessibilityLabel={`Retry ${issue.machine}`} icon={symbols.refresh} tone="outlined" busy={retrying} disabled={retrying} onPress={() => void retry()} />
 			: null} />;
 	} else switch (step.kind) {
