@@ -86,6 +86,13 @@ describe("SessionLinkPreviewCard", () => {
 		expect(screen.getByText("Remote worker")).toBeInTheDocument();
 	});
 
+	it.each([["orchestrator", "v2", true], ["orchestrator", "v1", false], ["worker", "v2", false]] as const)("draws a %s's card in %s with the bot's mascot: %s", (kind, cloudOrchestratorMode, mascot) => {
+		const identity = { name: "Nova", color: "teal", nameSet: true, setUp: true };
+		mocks.source.mockReturnValue(source({ workspaces: [{ ...workspace(session({ kind })), identity, cloudOrchestratorMode }] }));
+		const { container } = render(<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" />);
+		expect(container.querySelector("[data-figure]") !== null).toBe(mascot);
+	});
+
 	it("keeps stale session data visible when the source refresh fails", () => {
 		const stale = session({ title: "Cached worker" });
 		mocks.source.mockReturnValue(source({ isError: true, ready: false, workspaces: [workspace(stale)] }));
@@ -129,6 +136,10 @@ describe("SessionLinkPreviewCard", () => {
 		expect(screen.getByText("PR #2").parentElement).toHaveTextContent("Blocked");
 		expect(screen.getByText("PR #3").parentElement).toHaveTextContent("Ready to merge");
 		expect(screen.getByText("PR #4").parentElement).toHaveTextContent(/merged/i);
+		const colours = (label: string) => Array.from(screen.getByText(label).parentElement!.children).slice(1).map((child) => child.className).join(" ");
+		expect(colours("PR #3")).toMatch(/bg-status-ready.*text-status-ready/);
+		expect(colours("PR #4")).toMatch(/bg-status-merged.*text-status-merged/);
+		expect(colours("PR #4")).not.toContain("status-ready");
 		expect(container.innerHTML).not.toContain("text-[");
 	});
 
@@ -238,7 +249,7 @@ describe("ArtifactLinkPreviewCard", () => {
 		renderWithQuery(<ArtifactLinkPreviewCard href="ao://sessions/project-a/worker-367/artifacts/plans/plan.md" sourceHostId="box-a" />);
 
 		expect(mocks.source).toHaveBeenCalledWith("box-a", undefined);
-		expect(screen.getByText("plan.md")).toBeInTheDocument();
+		expect(screen.getByRole("status", { name: "Plan" })).toBeInTheDocument();
 		expect(screen.getByText("Implement worker link previews")).toHaveTextContent("Implement worker link previews · worker-367");
 		expect(await screen.findByText(/Ship artifact links\./)).toBeInTheDocument();
 		expect(mocks.artifactFile).toHaveBeenCalledWith("plans/plan.md");
@@ -264,9 +275,9 @@ describe("ArtifactLinkPreviewCard", () => {
 
 		renderWithQuery(<ArtifactLinkPreviewCard href="ao://sessions/project-a/worker-367/artifacts/plans/plan.md" />);
 
-		expect(await screen.findByText("Plan")).toBeInTheDocument();
+		expect((await screen.findByText("artifact links")).tagName).toBe("STRONG");
+		expect(screen.getByRole("status", { name: "Plan" })).toBeInTheDocument();
 		expect(screen.queryByText(/^# Plan/)).not.toBeInTheDocument();
-		expect(screen.getByText("artifact links").tagName).toBe("STRONG");
 		expect(screen.getByText("docs")).not.toHaveAttribute("href");
 		expect(screen.queryByRole("link")).not.toBeInTheDocument();
 		expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["one", "two"]);

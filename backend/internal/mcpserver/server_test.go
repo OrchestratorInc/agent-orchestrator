@@ -4,14 +4,19 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
 )
 
 type mcpReply struct {
@@ -24,6 +29,7 @@ type mcpReply struct {
 		Content         []struct {
 			Type, Text, MimeType, Data string
 		} `json:"content"`
+		Meta              map[string]any  `json:"_meta"`
 		IsError           bool            `json:"isError"`
 		StructuredContent json.RawMessage `json:"structuredContent"`
 	} `json:"result"`
@@ -139,6 +145,7 @@ func TestMCPInitializeNegotiatesTheProtocolVersion(t *testing.T) {
 }
 
 func TestMCPListsBothTools(t *testing.T) {
+	t.Setenv("AO_BROWSER_CAPABILITY", "")
 	t.Setenv("AO_SESSION_ID", "aa-47")
 	all := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
 	tools := withoutCatalog(all)
@@ -160,7 +167,11 @@ func TestMCPListsBothTools(t *testing.T) {
 			t.Errorf("%s description is %d chars, want 1..2048", tool.Name, len(tool.Description))
 		}
 	}
-	if ask := tools[0]; ask.Annotations["readOnlyHint"] != true || !slices.Equal(ask.InputSchema.Required, []string{"questions"}) {
+	items, _ := tools[0].InputSchema.Properties["questions"]["items"].(map[string]any)
+	fields, _ := items["properties"].(map[string]any)
+	reviewPR, _ := fields["reviewPr"].(map[string]any)
+	if ask := tools[0]; ask.Annotations["readOnlyHint"] != true || !slices.Equal(ask.InputSchema.Required, []string{"questions"}) ||
+		reviewPR["type"] != "string" || strings.Contains(fmt.Sprint(askuser.InputSchema()), "reviewPr") {
 		t.Errorf("ask_user = %+v", ask)
 	}
 	tools = tools[1:]
@@ -329,6 +340,40 @@ func TestMCPToolFailuresAreToolResults(t *testing.T) {
 				t.Fatal("called the daemon")
 			}
 		})
+	}
+}
+
+func TestMCPSendsALongQuestionBackOnceThenShowsIt(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-long-question")
+	cfg := setConfigEnv(t)
+	var asked, down atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/conversation/questions") {
+			asked.Store(true)
+			if down.Load() {
+				http.Error(w, "down", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		_, _ = w.Write([]byte(`{"status":"pending","requestId":"q1"}`))
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	ask := mcpCall("ask_user", map[string]any{"questions": []any{map[string]any{"question": strings.Repeat("why ", 100) + "?"}}})
+	for call, step := range []struct{ down, sent, shown bool }{
+		{},
+		{sent: true, shown: true},
+		{},
+		{down: true, sent: true},
+		{sent: true, shown: true},
+		{},
+	} {
+		asked.Store(false)
+		down.Store(step.down)
+		reply := runMCP(t, ask)[0]
+		if reply.Error != nil || reply.Result.IsError == step.shown || asked.Load() != step.sent {
+			t.Fatalf("call %d: sent = %v, reply = %+v, want %+v", call+1, asked.Load(), reply, step)
+		}
 	}
 }
 

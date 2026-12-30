@@ -8,6 +8,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // turnFinishedReplyRunes is how much of the agent's reply the notification shows.
@@ -65,7 +66,7 @@ func (s *Service) notifyTurnFinished(ctx context.Context, sessionID domain.Sessi
 		SessionDisplayName: rec.DisplayName,
 		CreatedAt:          at,
 		SourceKey:          "turn_finished:" + start.TurnID,
-		Body:               replyExcerpt(start.Reply),
+		Body:               replyExcerpt(start.Reply, domain.SessionTitles(ctx, s.sessions.GetSession)),
 	}
 	// One reply notification per session: a newer reply reads the one before it,
 	// so replies nobody opens cannot pile up behind the bell's first page.
@@ -97,8 +98,8 @@ func turnFinishedNotifies(rec domain.SessionRecord, start domain.TurnStart) bool
 }
 
 // replyExcerpt is the start of the agent's reply on one line.
-func replyExcerpt(reply string) string {
-	text := domain.PlainText(reply)
+func replyExcerpt(reply string, title func(string) string) string {
+	text := orchestratorv2.CleanAndNameSessionLinks(reply, title, domain.PlainText)
 	if utf8.RuneCountInString(text) <= turnFinishedReplyRunes {
 		return text
 	}

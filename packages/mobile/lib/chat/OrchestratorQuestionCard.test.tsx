@@ -13,7 +13,7 @@ vi.mock("../haptics", () => ({ haptics: { select: vi.fn(), error: vi.fn(), succe
 vi.mock("../pressFeedback", () => ({ usePressFeedback: () => ({}) }));
 vi.mock("../textSelection", () => ({ textSelectionColors: () => ({}) }));
 vi.mock("../connectionError", () => ({ userFacingError: (cause: Error) => cause.message }));
-vi.mock("./ChatMarkdown", () => ({ ChatMarkdown: ({ text }: { text: string }) => text }));
+vi.mock("./ChatMarkdown", () => ({ ChatMarkdown: ({ text }: { text: string }) => text, ChatMarkdownLine: ({ text }: { text: string }) => text }));
 vi.mock("./ReplyBubbles", () => ({ ReplyBubble: ({ children }: { children: unknown }) => children }));
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: () => "#888888" });
@@ -21,7 +21,7 @@ vi.mock("../ThemeProvider", () => {
 });
 
 import { OrchestratorQuestionCard, OrchestratorQuestionRecord } from "./OrchestratorQuestionCard";
-import { cardQuestions, forgetQuestionDraft, questionInChat, questionSuperseded } from "./orchestratorQuestion";
+import { cardQuestions, forgetQuestionDraft, questionInChat } from "./orchestratorQuestion";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot, InputProperty } from "./types";
 
 const choice = (...labels: string[]) => labels.map((label) => ({ const: label.toLowerCase(), title: label }));
@@ -38,7 +38,7 @@ const host = (match: (props: Record<string, unknown>) => boolean) => tree.root.f
 const row = (label: string) => host((props) => props.accessibilityLabel === label && typeof props.onPress === "function");
 const press = (label: string) => act(async () => { row(label).props.onPress(); });
 const shown = () => JSON.stringify(tree.toJSON());
-const open = (activity: ConversationActivity, superseded = false) => act(async () => { tree = create(<OrchestratorQuestionCard activity={activity} harness="claude-code" superseded={superseded} onResolve={resolve} />); });
+const open = (activity: ConversationActivity) => act(async () => { tree = create(<OrchestratorQuestionCard activity={activity} harness="claude-code" onResolve={resolve} />); });
 
 describe("an orchestrator's question in its chat", () => {
 	beforeEach(() => { vi.clearAllMocks(); forgetQuestionDraft("q"); });
@@ -71,13 +71,6 @@ describe("an orchestrator's question in its chat", () => {
 		expect(resolve).toHaveBeenLastCalledWith("r1", "decline", undefined);
 		await act(async () => tree.unmount());
 		await open(ask({ question_0: two.question_0 }, {}, ["question_0"]));
-		await press("Skip");
-		expect(resolve).toHaveBeenLastCalledWith("r1", "cancel", undefined);
-	});
-
-	it("takes no answer once the person wrote something else, only Skip", async () => {
-		await open(ask({ question_0: two.question_0 }), true);
-		expect(tree.root.findAll((node) => typeof node.type === "string" && typeof node.props.onPress === "function").map((node) => node.props.accessibilityLabel)).toEqual(["Skip"]);
 		await press("Skip");
 		expect(resolve).toHaveBeenLastCalledWith("r1", "cancel", undefined);
 	});
@@ -120,15 +113,5 @@ describe("which questions the chat asks itself", () => {
 		const asked = (...items: ConversationItem[]) => questionInChat({ items, harness: "claude-code" } as ConversationSnapshot, true)?.id;
 		expect(asked(at("old", 1, "t"), at("new", 2, "t"), at("between", 3))).toBe("new");
 		expect(asked(at("between", 1), at("turn", 2, "t"))).toBe("turn");
-	});
-
-	it("counts only the person's own words after a question as leaving it", () => {
-		const message = (origin: string) => ({ kind: "message", id: origin, role: "user", origin }) as ConversationItem;
-		const steer = (detail: object) => ({ kind: "activity", id: "s", activityKind: "system", detail: { event: "steer", ...detail } }) as ConversationItem;
-		const after = (...items: ConversationItem[]) => questionSuperseded([message("human"), ask(two), ...items], "q");
-		expect(after()).toBe(false);
-		expect(after(message("automation"), steer({ senderSessionId: "worker" }))).toBe(false);
-		expect(after(message("human"))).toBe(true);
-		expect(after(steer({}))).toBe(true);
 	});
 });

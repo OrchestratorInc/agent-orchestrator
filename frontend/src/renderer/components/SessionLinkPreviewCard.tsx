@@ -1,8 +1,10 @@
 import { limitBoardPullRequests } from "@aoagents/product-ui";
 import { BrowserIcon } from "./icons";
+import { artifactTitle } from "../lib/artifacts";
+import { artifactTypeLabel } from "./artifact-file-icon";
 import { mediaCrossOrigin } from "../lib/file-media";
-import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useContext, useMemo, useState } from "react";
+import { QueryClientContext, useQuery } from "@tanstack/react-query";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useTranslation } from "react-i18next";
@@ -11,19 +13,22 @@ import { FileText, Sheet } from "@/components/app-icons";
 import { sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { csvPreviewRows, tabularDelimiter } from "../lib/csv-preview";
 import { formatTimeCompact } from "../lib/format-time";
-import { clampPreviewText, parseMarkdownFrontmatter } from "../lib/markdown-frontmatter";
+import { clampPreviewText, parseMarkdownFrontmatter, stripMarkdownFrontmatter } from "../lib/markdown-frontmatter";
 import { IMAGE_CHECKERBOARD, isRasterImagePath, isSvgPath } from "../lib/image-files";
 import { cn } from "../lib/utils";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
-import { parseArtifactLink, parseSessionLink } from "../lib/session-links";
+import { linkReachesElsewhere, useLinkedPlaceState, useListedSession, type ListedSession } from "../lib/listed-session";
+import { parseArtifactLink, parseSessionLink, type SessionLinkTarget } from "../lib/session-links";
 import { getSessionStatusDotView, getSessionStatusView } from "../lib/session-presentation";
 import { prCanMerge, prCardPresentation, prMergeRoute, sessionPRDisplaySummaries, type PRDisplayTone } from "../lib/pr-display";
-import { useSessionLinkSource } from "../lib/use-session-link-navigation";
+import { useSessionLinkSource, type SessionLinkSource } from "../lib/use-session-link-navigation";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { LOCAL_HOST } from "../lib/hosts";
-import { isOrchestratorSession, worksOutOfSight, type SessionArtifact, type WorkspaceSession } from "../types/workspace";
+import { isOrchestratorSession, isProjectBotWorkspace, worksOutOfSight, type SessionArtifact, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { AgentAvatar } from "./AgentAvatar";
+import { BotMascot } from "./bots/BotMascot";
+import { showsInV2 } from "./projectbots/ProjectBotsSidebar";
 import { HoverCardContent, useHoverCardDismiss } from "./ui/hover-card";
 import { Skeleton } from "./ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
@@ -32,6 +37,7 @@ const prToneClasses = {
 	neutral: { dot: "bg-status-idle", text: "text-muted-foreground" },
 	passive: { dot: "bg-status-idle", text: "text-muted-foreground" },
 	success: { dot: "bg-status-ready", text: "text-status-ready" },
+	merged: { dot: "bg-status-merged", text: "text-status-merged" },
 	review: { dot: "bg-status-in-review", text: "text-status-in-review" },
 	warning: { dot: "bg-status-needs-you", text: "text-status-needs-you" },
 	error: { dot: "bg-destructive", text: "text-destructive" },
@@ -118,9 +124,11 @@ function compactPRStatus(
 		: { label: t("pr.card.open"), tone: "neutral" };
 }
 
-function SessionCardBody({ session, detail }: { session: WorkspaceSession; detail?: string }) {
+function SessionCardBody({ session, workspace, detail }: { session: WorkspaceSession; workspace?: WorkspaceSummary; detail?: string }) {
 	const { t } = useTranslation();
-	const orchestratorV2 = useOrchestratorMode(isOrchestratorSession(session)) === "v2";
+	const mode = useOrchestratorMode(isOrchestratorSession(session));
+	const orchestratorV2 = mode === "v2";
+	const bot = workspace && isOrchestratorSession(session) && showsInV2(workspace, mode) && isProjectBotWorkspace(workspace) ? workspace.identity : undefined;
 	const prs = useMemo(() => sessionPRDisplaySummaries(session), [session]);
 	const { visible: visiblePRs, hiddenCount: hiddenPRCount } = useMemo(() => limitBoardPullRequests(prs), [prs]);
 	const status = session.statusReadiness === "unavailable"
@@ -131,7 +139,9 @@ function SessionCardBody({ session, detail }: { session: WorkspaceSession; detai
 	return (
 		<div className="space-y-1.5" role="status" aria-label={`${session.title}, ${status}`}>
 			<div className="flex min-w-0 items-start gap-2">
-				<AgentAvatar provider={session.provider} className="size-6 shrink-0" />
+				{bot
+					? <BotMascot color={bot.color} className="size-6 shrink-0" />
+					: <AgentAvatar provider={session.provider} className="size-6 shrink-0" />}
 				<div className="min-w-0 flex-1">
 					<div className="flex min-w-0 items-baseline gap-1.5">
 						<p className="min-w-0 truncate text-xs font-semibold text-foreground">{session.title}</p>
@@ -173,27 +183,34 @@ function SessionCardBody({ session, detail }: { session: WorkspaceSession; detai
 	);
 }
 
-export function SessionLinkPreviewCard({
-	href,
-	sourceHostId,
-	sourceKind,
-	onOpen,
-	side,
-	align,
-	detail,
-}: {
+type SessionCardProps = {
+	/** Opens the session through the same path as clicking the link itself. */
+	onOpen?: (event: { metaKey: boolean; ctrlKey: boolean }) => void;
+} & SessionLinkPreview;
+
+export function SessionLinkPreviewCard({ href, sourceHostId, sourceKind, ...card }: {
 	href: string;
 	sourceHostId?: string;
 	sourceKind?: "cloud";
-	/** Opens the session through the same path as clicking the link itself. */
-	onOpen?: (event: { metaKey: boolean; ctrlKey: boolean }) => void;
-} & SessionLinkPreview) {
+} & SessionCardProps) {
+	const canRead = useContext(QueryClientContext) !== undefined;
 	const target = parseSessionLink(href);
 	const source = useSessionLinkSource(sourceHostId, sourceKind);
-	const workspace = target ? source.workspaces.find((candidate) => candidate.id === target.projectId) : undefined;
+	const workspace = target && !target.hostId ? source.workspaces.find((candidate) => candidate.id === target.projectId) : undefined;
 	const session = workspace?.sessions.find((candidate) => candidate.id === target?.sessionId);
+	if (target && !session && canRead && linkReachesElsewhere(target, sourceHostId)) return <SessionElsewhereCard target={target} source={source} {...card} />;
+	return <SessionCard found={workspace && session ? { workspace, session } : undefined} source={source} {...card} />;
+}
+
+function SessionElsewhereCard({ target, source, ...card }: { target: SessionLinkTarget; source: SessionLinkSource } & SessionCardProps) {
+	const found = useListedSession(target);
+	const place = useLinkedPlaceState(target);
+	return <SessionCard found={found} source={target.hostId ? place : source} {...card} />;
+}
+
+function SessionCard({ found, source, onOpen, side, align, detail }: { found?: ListedSession; source: Pick<SessionLinkSource, "isLoading" | "isError"> } & SessionCardProps) {
 	const dismiss = useHoverCardDismiss();
-	if (session) {
+	if (found) {
 		// Pointer only: the card is portaled and closes when the link blurs, so the link is the keyboard path.
 		return (
 			<HoverCardContent
@@ -208,7 +225,7 @@ export function SessionLinkPreviewCard({
 					onOpen(event);
 				} : undefined}
 			>
-				<SessionCardBody session={session} detail={detail} />
+				<SessionCardBody session={found.session} workspace={found.workspace} detail={detail} />
 			</HoverCardContent>
 		);
 	}
@@ -225,7 +242,6 @@ const TABLE_PREVIEW_COLUMNS = 4;
 const PAGE_PREVIEW_WIDTH = 1000;
 const PAGE_PREVIEW_HEIGHT = 625;
 const PAGE_PREVIEW_SCALE = 296 / PAGE_PREVIEW_WIDTH;
-const MARKDOWN_FRONTMATTER = /^(?:\uFEFF)?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;
 
 /** The leading readable text of an artifact, for a hover preview. */
 export function artifactExcerpt(kind: SessionArtifact["kind"], content: string): string {
@@ -237,7 +253,7 @@ export function artifactExcerpt(kind: SessionArtifact["kind"], content: string):
 		const body = (document.body?.textContent ?? "").replace(/\s+/g, " ").trim();
 		text = title && !body.startsWith(title) ? `${title}\n${body}` : body;
 	} else if (kind === "markdown") {
-		text = content.replace(MARKDOWN_FRONTMATTER, "");
+		text = stripMarkdownFrontmatter(content);
 	}
 	text = text.trim();
 	return text.length > ARTIFACT_EXCERPT_CHARS ? `${text.slice(0, ARTIFACT_EXCERPT_CHARS).trimEnd()}…` : text;
@@ -245,7 +261,7 @@ export function artifactExcerpt(kind: SessionArtifact["kind"], content: string):
 
 /** A Markdown artifact's body without frontmatter, cut at a line break near the preview limit. */
 export function markdownPreviewSource(content: string): string {
-	const body = content.replace(MARKDOWN_FRONTMATTER, "").trim();
+	const body = stripMarkdownFrontmatter(content).trim();
 	if (body.length <= MARKDOWN_PREVIEW_CHARS) return body;
 	const cut = body.lastIndexOf("\n", MARKDOWN_PREVIEW_CHARS);
 	return body.slice(0, cut > 0 ? cut : MARKDOWN_PREVIEW_CHARS).trimEnd();
@@ -353,7 +369,7 @@ function ArtifactContentPreview({ artifact, session, remote }: { artifact: Sessi
 	const image = artifact.rawUrl && (isRasterImagePath(artifact.path) || isSvgPath(artifact.path)) ? artifact.rawUrl : undefined;
 	const file = useQuery({ ...sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl), enabled: Boolean(artifact.rawUrl) && !page && !image, staleTime: 30_000 });
 	if (page) return <ArtifactPagePreview url={page} title={artifact.name} />;
-	if (image) return <ArtifactImagePreview name={artifact.name} rawUrl={image} updatedAt={artifact.updatedAt} />;
+	if (image) return <ArtifactImagePreview name={artifactTitle(artifact.name)} rawUrl={image} updatedAt={artifact.updatedAt} />;
 	if (file.isLoading) return <div className="space-y-1.5"><Skeleton className="h-2.5 w-full" /><Skeleton className="h-2.5 w-5/6" /><Skeleton className="h-2.5 w-2/3" /></div>;
 	const content = file.data && !file.data.binary ? file.data.content : "";
 	const delimiter = tabularDelimiter(artifact.path);
@@ -386,14 +402,13 @@ function ArtifactCardBody({ artifact, session, remote }: { artifact: SessionArti
 	const Icon = artifact.kind === "html" ? BrowserIcon : tabularDelimiter(artifact.path) ? Sheet : FileText;
 	const author = session.kind === "orchestrator" ? t("shell.orchestrator") : session.title;
 	return (
-		<div className="space-y-2" role="status" aria-label={artifact.name}>
+		<div className="space-y-2" role="status" aria-label={artifactTitle(artifact.name)}>
 			<div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5">
 				<Icon aria-hidden="true" className="size-icon-sm text-muted-foreground" />
-				<p className="truncate text-sm font-semibold text-foreground">{artifact.name}</p>
+				<p className="truncate text-sm font-semibold text-foreground">{artifactTitle(artifact.name)}</p>
 				<span className="shrink-0 text-xs text-muted-foreground">{relativeTime(artifact.updatedAt, t)}</span>
 				<p className="col-start-2 col-end-4 truncate text-xs text-muted-foreground">
-					{author}
-					{author !== session.id ? <span> · {session.id}</span> : null}
+					{artifactTypeLabel(t, artifact)} · <span>{author}{author !== session.id ? <span> · {session.id}</span> : null}</span>
 				</p>
 			</div>
 			<div className="border-t border-border pt-2">

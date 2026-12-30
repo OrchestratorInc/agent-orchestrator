@@ -21,6 +21,7 @@ const { get, post, put, remove, patch, closeProtocol } = vi.hoisted(() => ({
 }));
 vi.mock("../../lib/api-client", () => ({
 	apiClient: { GET: get, POST: post, PUT: put, DELETE: remove, PATCH: patch },
+	apiErrorCode: (error?: { code?: string }) => error?.code,
 	apiErrorMessage: () => "Send failed",
 	getApiBaseUrl: () => "",
 	subscribeApiBaseUrl: () => () => {},
@@ -590,6 +591,36 @@ describe("side panel navigation and recovery", () => {
 			expect(screen.queryByText("latest answer side")).not.toBeInTheDocument();
 			expect(screen.getByRole("button", { name: "Load earlier messages" })).toBeInTheDocument();
 		}
+	});
+	it("sends the choice picked for an agent question, kept across side chats and a failed send", async () => {
+		const normalGet = get.getMockImplementation()!;
+		get.mockImplementation(async (path, options) => {
+			const response = await normalGet(path, options);
+			if (path.endsWith("/{sideId}") && options.params.path.sideId === "side") response.data.snapshot.activities = [{
+				id: "question", turnId: "turn", kind: "user_input", status: "pending", summary: "", requestId: "request", createdAt: "2026-01-01T00:00:00Z",
+				input: { mode: "form", message: "Where should it go?", schema: { type: "object", properties: { question_0: { type: "string", oneOf: [{ const: "csv", title: "Downloads" }, { const: "clip", title: "Clipboard" }] } } } },
+			}];
+			return response;
+		});
+		await act(async () => { render(<SidePanelHarness />); });
+		await userEvent.click(await screen.findByRole("radio", { name: /Clipboard/ }));
+		await userEvent.click(screen.getByRole("tab", { name: "Second question" }));
+		await waitFor(() => expect(screen.queryByRole("radio")).not.toBeInTheDocument());
+		await userEvent.click(screen.getByRole("tab", { name: "First question" }));
+		expect(await screen.findByRole("radio", { name: /Clipboard/ })).toBeChecked();
+		post.mockResolvedValueOnce({ error: { code: "CHAT_SIDE_CLOSED" } });
+		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+		await waitFor(() => expect(screen.getAllByText("Send failed")).toHaveLength(1));
+		await userEvent.click(screen.getByRole("tab", { name: "Second question" }));
+		await waitFor(() => expect(screen.queryByRole("radio")).not.toBeInTheDocument());
+		await userEvent.click(screen.getByRole("tab", { name: "First question" }));
+		expect(await screen.findByRole("radio", { name: /Clipboard/ })).toBeChecked();
+		post.mockClear();
+		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+		await waitFor(() => expect(post.mock.calls.find(([path]) => path.endsWith("/inputs/{requestId}/resolve"))?.[1]).toEqual({
+			params: { path: { sessionId: "session", sideId: "side", requestId: "request" } },
+			body: { action: "accept", content: { question_0: "clip" } },
+		}));
 	});
 	it("ignores older-page results from a tab that is no longer active", async () => {
 		const normalGet = get.getMockImplementation()!;
