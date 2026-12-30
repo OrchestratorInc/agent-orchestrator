@@ -231,7 +231,16 @@ func (c claudeProviderContext) planLogin() bool {
 }
 
 func (c claudeProviderContext) renewalDue() bool {
-	return c.planLogin() && c.credential.ExpiredButRenewable(claudeNow().Add(currentLoginMargin))
+	return c.planLogin() && c.credential.Renewable && !c.credential.ExpiresAt.IsZero() &&
+		!claudeNow().Add(currentLoginMargin).Before(c.credential.ExpiresAt)
+}
+
+func (c claudeProviderContext) modelsCacheKey() string {
+	key := c.credential.Fingerprint()
+	if key != "" && c.planLogin() {
+		key += "\x00" + authReportCacheKey(c.binary, "", c.opts.CommandEnv)
+	}
+	return key
 }
 
 func (c claudeProviderContext) planLoginStatus() ports.AgentAuthStatus {
@@ -755,7 +764,7 @@ func providerModelsFor(probeCtx context.Context, resolved claudeProviderContext)
 	}
 	result := agentcreds.Result{}
 	if resolved.found {
-		if cached, hit := claudeAuthCache.get(resolved.credential.Fingerprint(), resolved.provider); hit &&
+		if cached, hit := claudeAuthCache.get(resolved.modelsCacheKey(), resolved.provider); hit &&
 			(cached.State != agentcreds.StateValid || len(cached.Models) > 0) {
 			result = cached
 		}
@@ -774,7 +783,7 @@ func providerModelsFor(probeCtx context.Context, resolved claudeProviderContext)
 		}
 		result = agentcreds.Result{
 			State: agentcreds.StateValid, Provider: resolved.provider,
-			Fingerprint: resolved.credential.Fingerprint(), Models: models,
+			Fingerprint: resolved.modelsCacheKey(), Models: models,
 		}
 		claudeAuthCache.put(result)
 	default:

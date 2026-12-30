@@ -380,9 +380,40 @@ func TestPlanLoginDueForRenewalDoesNotStartClaudeForModels(t *testing.T) {
 		t.Error("Claude Code was started, and stopped again, while its login was due for renewal")
 		return nil, errors.New("unexpected")
 	}
-	_, err := providerModelsFor(context.Background(), storedLoginContext(now.Add(time.Minute), true, ""))
-	if !errors.Is(err, ports.ErrAgentModelDiscoveryCredentialExpired) {
-		t.Fatalf("err = %v, want the renewal classification", err)
+	for _, refreshExpiresAt := range []time.Time{{}, now.Add(5 * time.Minute)} {
+		resolved := storedLoginContext(now.Add(time.Minute), true, "")
+		resolved.credential.RefreshExpiresAt = refreshExpiresAt
+		_, err := providerModelsFor(context.Background(), resolved)
+		if !errors.Is(err, ports.ErrAgentModelDiscoveryCredentialExpired) {
+			t.Fatalf("refresh expiry %v: err = %v, want the renewal classification", refreshExpiresAt, err)
+		}
+	}
+}
+
+func TestPlanLoginModelsAreNotSharedAcrossModelOverrides(t *testing.T) {
+	InvalidateAuthCache()
+	t.Cleanup(InvalidateAuthCache)
+	now := time.Now()
+	pinClaudeNow(t, now)
+	previous := claudePlanModels
+	t.Cleanup(func() { claudePlanModels = previous })
+	asked := 0
+	claudePlanModels = func(_ context.Context, _ string, env map[string]string) ([]agentcreds.Model, error) {
+		asked++
+		return []agentcreds.Model{{ID: env["ANTHROPIC_DEFAULT_OPUS_MODEL"]}}, nil
+	}
+	for _, step := range []struct {
+		opus  string
+		asked int
+	}{{"claude-opus-5-6", 1}, {"claude-opus-5-6", 1}, {"claude-opus-4-8", 2}} {
+		resolved := storedLoginContext(now.Add(time.Hour), true, "")
+		resolved.cliOK, resolved.report = true, claudeAuthReport{LoggedIn: new(bool)}
+		*resolved.report.LoggedIn = true
+		resolved.opts.CommandEnv = map[string]string{"ANTHROPIC_DEFAULT_OPUS_MODEL": step.opus}
+		models, err := providerModelsFor(context.Background(), resolved)
+		if err != nil || len(models) != 1 || models[0].ID != step.opus || asked != step.asked {
+			t.Fatalf("%s: models = %v err = %v asked = %d, want %d", step.opus, models, err, asked, step.asked)
+		}
 	}
 }
 
