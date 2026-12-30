@@ -60,9 +60,12 @@ vi.mock("expo-router", async () => {
 		useNavigation: () => ({ setOptions: vi.fn() }),
 		useLocalSearchParams: () => ({}),
 		useIsFocused: () => fixtures.scannerFocused,
-		useFocusEffect: (effect: () => () => void) => React.useEffect(() => {
-			if (fixtures.scannerFocused) return effect();
-		}, [effect, fixtures.scannerFocused]),
+		useFocusEffect: (effect: () => () => void) => {
+			const focused = fixtures.scannerFocused;
+			React.useEffect(() => {
+				if (focused) return effect();
+			}, [effect, focused]);
+		},
 	};
 });
 vi.mock("expo-camera", () => ({ CameraView: "CameraView", useCameraPermissions: () => [{ granted: true }] }));
