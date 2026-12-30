@@ -91,7 +91,7 @@
 	"dictation.onDevice": "기기에서",
 	"dictation.cloud": "Cloud",
 	"dictation.cloudConsentTitle": "Cloud 받아쓰기를 사용할까요?",
-	"dictation.cloudConsentBody": "말하는 동안 오디오가 Orchestrator로 전송되고 {{provider}}가 텍스트로 변환합니다. {{provider}}는 오디오와 텍스트를 보관할 수 있습니다. 취소해도 이미 전송된 오디오는 되돌릴 수 없습니다.",
+	"dictation.cloudConsentBody": "말하는 동안 오디오가 Orchestrator로 전송되고 {{provider}}가 텍스트로 변환하며 오디오와 텍스트를 보관할 수 있습니다. 취소해도 이미 전송된 오디오는 되돌릴 수 없습니다.",
 	"dictation.cloudConsentConfirm": "허용하고 시작",
 	"dictation.cloudUnavailableTitle": "Cloud 받아쓰기를 사용할 수 없음",
 	"dictation.cloudPlanRequired": "현재 요금제에는 Cloud 받아쓰기가 없습니다. 대신 기기에서 사용할 수 있습니다.",

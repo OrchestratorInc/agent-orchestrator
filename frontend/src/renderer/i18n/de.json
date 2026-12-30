@@ -91,7 +91,7 @@
 	"dictation.onDevice": "Auf dem Gerät",
 	"dictation.cloud": "Cloud",
 	"dictation.cloudConsentTitle": "Cloud-Diktat verwenden?",
-	"dictation.cloudConsentBody": "Während du sprichst, wird dein Audio an Orchestrator gesendet und von {{provider}} transkribiert. {{provider}} kann Audio und Text speichern. Bereits gesendetes Audio lässt sich durch Abbrechen nicht zurückholen.",
+	"dictation.cloudConsentBody": "Während du sprichst, wird dein Audio an Orchestrator gesendet und von {{provider}} transkribiert, wo Audio und Text gespeichert bleiben können. Bereits gesendetes Audio lässt sich durch Abbrechen nicht zurückholen.",
 	"dictation.cloudConsentConfirm": "Erlauben und starten",
 	"dictation.cloudUnavailableTitle": "Cloud-Diktat ist nicht verfügbar",
 	"dictation.cloudPlanRequired": "Dein Tarif enthält kein Cloud-Diktat. Du kannst stattdessen auf dem Gerät diktieren.",

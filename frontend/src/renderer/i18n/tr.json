@@ -6706,7 +6706,7 @@
 	"dictation.onDevice": "Cihazda",
 	"dictation.cloud": "Cloud",
 	"dictation.cloudConsentTitle": "Cloud dikte kullanılsın mı?",
-	"dictation.cloudConsentBody": "Siz konuşurken sesiniz Orchestrator'a gönderilir ve {{provider}} tarafından yazıya dökülür. {{provider}} sesi ve metni saklayabilir. İptal etmek, gönderilmiş sesi geri almaz.",
+	"dictation.cloudConsentBody": "Siz konuşurken sesiniz Orchestrator'a gönderilir ve {{provider}} tarafından yazıya dökülür; ses ve metin orada saklanabilir. İptal etmek, gönderilmiş sesi geri almaz.",
 	"dictation.cloudConsentConfirm": "İzin ver ve başlat",
 	"dictation.cloudUnavailableTitle": "Cloud dikte kullanılamıyor",
 	"dictation.cloudPlanRequired": "Planınız Cloud dikteyi içermiyor. Bunun yerine cihazda kullanabilirsiniz.",

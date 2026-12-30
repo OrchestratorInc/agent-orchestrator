@@ -91,7 +91,7 @@
 	"dictation.onDevice": "デバイス上",
 	"dictation.cloud": "Cloud",
 	"dictation.cloudConsentTitle": "Cloud 音声入力を使いますか？",
-	"dictation.cloudConsentBody": "話している間、音声は Orchestrator に送信され、{{provider}} が文字に変換します。{{provider}} は音声とテキストを保存する場合があります。キャンセルしても送信済みの音声は取り消せません。",
+	"dictation.cloudConsentBody": "話している間、音声は Orchestrator に送信され、{{provider}} が文字に変換し、音声とテキストを保存する場合があります。キャンセルしても送信済みの音声は取り消せません。",
 	"dictation.cloudConsentConfirm": "許可して開始",
 	"dictation.cloudUnavailableTitle": "Cloud 音声入力は利用できません",
 	"dictation.cloudPlanRequired": "現在のプランには Cloud 音声入力が含まれていません。代わりにデバイス上で利用できます。",
