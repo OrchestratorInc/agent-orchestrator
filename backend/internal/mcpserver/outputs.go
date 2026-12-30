@@ -95,7 +95,7 @@ var toolOutputs = map[string]map[string]any{
 	"review_cancel":     object(map[string]any{"reviews": listOut}),
 	"automation_create": object(map[string]any{"automation": anyOut}),
 	"automation_update": object(map[string]any{"automation": anyOut}),
-	"report":            object(map[string]any{"id": textOut}),
+	"report":            object(map[string]any{"id": textOut, "reminder": textOut}),
 	"connector_list": object(map[string]any{
 		"connectors": listOf(object(map[string]any{
 			"key": textOut, "name": textOut, "transport": textOut, "status": textOut, "enabled": boolOut, "projectId": textOut, "inThisSession": boolOut,

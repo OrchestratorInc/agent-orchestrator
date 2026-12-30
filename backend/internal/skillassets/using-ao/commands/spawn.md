@@ -38,7 +38,7 @@ ao spawn [flags]
 | `--name string` | Display name shown in the sidebar (max 100 characters) | Required |
 | `--folder string` | Sidebar folder to file the worker in as it starts, by name or id from `ao folder list`. As an orchestrator, a folder of your own list, even for a worker in another project. A new name makes the folder. See [folder.md](folder.md) | No folder |
 | `--mode chat\|tui` | Initial session interface; Chat requires harness support (including Grok Build via native ACP) | Daemon default, otherwise Terminal UI |
-| `--output artifact` | Request finished user-facing files in the worker’s artifact directory instead of a PR or MR. Omit this flag for mixed requests. | Ordinary task |
+| `--output artifact` | Request finished user-facing files in the worker’s artifact directory instead of a PR or MR. Omit this flag for mixed requests. Ask for before/after pictures on the PR or MR, not as an artifact. | Ordinary task |
 | `--review` | Claim the PR to review it, not work on it: turn off automatic CI and review-comment fixing and native auto-review before the claim. Implies `--no-takeover` | Requires `--claim-pr` |
 | `--no-takeover` | Refuse if another active session owns the claimed PR (requires `--claim-pr`) | - |
 | `-p, --project string` | Project id to spawn the session in | Optional when `--standalone` is used; defaults to `AO_PROJECT_ID` or the current repo's registered project. With `--host`, give it or `AO_PROJECT_ID`: the current folder names no project on that machine |
