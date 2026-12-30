@@ -856,12 +856,22 @@ func TestAutomationWaitSurvivesNewerScheduleAndOnlyReleasesOnce(t *testing.T) {
 	if _, ok, err := store.ClaimNextAutomationRun(ctx, later, later); err != nil || ok {
 		t.Fatal("wrong account released run", err)
 	}
-	create("second", later)
+	due := base.Add(4 * time.Hour)
+	if rows, err := store.ListDueAutomations(ctx, due, 10); err != nil || len(rows) != 0 {
+		t.Fatalf("waiting schedule accumulated runs: %v %v", rows, err)
+	}
 	for range 2 {
 		if err := store.ConfirmAutomationLogin(ctx, "original", later); err != nil {
 			t.Fatal(err)
 		}
 	}
+	if first, ok, err := store.GetAutomationRun(ctx, "first"); err != nil || !ok || first.ErrorMessage != "" {
+		t.Fatalf("confirmed run still waiting: %+v %v", first, err)
+	}
+	if rows, err := store.ListDueAutomations(ctx, due, 10); err != nil || len(rows) != 1 {
+		t.Fatalf("schedule did not resume: %v %v", rows, err)
+	}
+	create("second", later)
 	run, ok, err := store.ClaimNextAutomationRun(ctx, later, later.Add(time.Minute))
 	if err != nil || !ok || run.ID != "first" || run.LoginAccountID != "original" {
 		t.Fatalf("claim %+v %v", run, err)

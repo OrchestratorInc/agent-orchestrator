@@ -249,7 +249,7 @@ func interfaceHandoff(policy domain.SessionInterfaceTransitionPolicy) controller
 
 // Controller drives one Chat session.
 type Controller struct {
-	waitForLogin func(context.Context, domain.SessionID, domain.AgentHarness, string, bool) (bool, error)
+	waitForLogin func(context.Context, domain.SessionID, domain.AgentHarness, string, string, bool) (bool, error)
 	sessionID    domain.SessionID
 	reviewID     string
 	conversation domain.ConversationRecord
@@ -2045,7 +2045,7 @@ func (c *Controller) sendLocked(
 				return domain.ConversationTurn{}, err
 			}
 			if !queuedAhead && c.reviewID == "" && c.waitForLogin != nil {
-				queuedAhead, err = c.waitForLogin(ctx, c.sessionID, c.harness, c.conversation.ID, false)
+				queuedAhead, err = c.waitForLogin(ctx, c.sessionID, c.harness, c.conversation.ID, c.generation, false)
 				if err != nil {
 					return domain.ConversationTurn{}, err
 				}
@@ -3104,7 +3104,7 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 			return nil
 		}
 		if c.waitForLogin != nil && c.reviewID == "" {
-			if waiting, err := c.waitForLogin(ctx, c.sessionID, c.harness, c.conversation.ID, false); waiting || err != nil {
+			if waiting, err := c.waitForLogin(ctx, c.sessionID, c.harness, c.conversation.ID, c.generation, false); waiting || err != nil {
 				return err
 			}
 		}

@@ -59,6 +59,11 @@ SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
 FROM automations
 WHERE enabled = 1 AND trigger_kind = 'schedule' AND next_run_at <= ?
   AND (project_id IS NULL OR project_id IN (SELECT id FROM projects WHERE archived_at IS NULL))
+  -- Keep the claimed occurrence visible. Catch up on the usual schedule after sign-in.
+  AND NOT EXISTS (
+      SELECT 1 FROM automation_runs r JOIN automation_run_logins l ON l.run_id = r.id
+      WHERE r.automation_id = automations.id AND r.status = 'pending' AND l.waiting_since IS NOT NULL
+  )
 ORDER BY next_run_at, id
 LIMIT ?;
 
@@ -315,6 +320,12 @@ SELECT EXISTS (
 INSERT INTO automation_run_logins (run_id, account_id, waiting_since)
 VALUES (?, ?, ?)
 ON CONFLICT(run_id) DO UPDATE SET account_id = excluded.account_id, waiting_since = excluded.waiting_since;
+
+-- name: ClearAutomationLoginMessage :exec
+UPDATE automation_runs SET error_message = NULL
+WHERE status = 'pending' AND id IN (
+    SELECT run_id FROM automation_run_logins WHERE account_id = ? AND waiting_since < ?
+);
 
 -- name: ConfirmAutomationLogin :exec
 UPDATE automation_run_logins SET waiting_since = NULL

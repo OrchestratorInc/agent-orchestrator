@@ -254,22 +254,11 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 	}
 	previous, reuse := s.lastRunSession(launchCtx, store, definition)
 	id := previous.ID
-	harness := definition.Harness
-	if reuse {
-		harness = previous.Harness
-	} else if harness == "" {
-		if project, ok, err := s.store.GetProject(ctx, string(definition.ProjectID)); err == nil && ok {
-			harness = project.Config.Worker.Harness
-			if definition.Kind == domain.KindOrchestrator {
-				harness = project.Config.Orchestrator.Harness
-			}
-		}
-	}
 	accountID := run.LoginAccountID
 	park := func() error { return store.WaitForAutomationLogin(context.WithoutCancel(ctx), run.ID, accountID, now) }
-	if s.login != nil {
+	if reuse && s.login != nil {
 		var waiting bool
-		accountID, waiting = s.login(launchCtx, id, harness, accountID)
+		accountID, waiting = s.login(launchCtx, id, previous.Harness, run.LoginAccountID)
 		if waiting && accountID != "" {
 			return park()
 		}
@@ -281,7 +270,6 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 			}
 			s.logger.Warn("automation run starts a new session: resume failed", "automation", definition.ID, "session", id, "err", err)
 			reuse = false
-			accountID = ""
 		}
 	}
 	if reuse && definition.Model != "" {
@@ -307,6 +295,22 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		_, err = store.MarkAutomationRunRunning(context.WithoutCancel(ctx), run.ID, id, now)
 		return err
 	}
+	if s.login != nil {
+		harness := definition.Harness
+		if harness == "" {
+			if project, ok, err := s.store.GetProject(launchCtx, string(definition.ProjectID)); err == nil && ok {
+				harness = project.Config.Worker.Harness
+				if definition.Kind == domain.KindOrchestrator {
+					harness = project.Config.Orchestrator.Harness
+				}
+			}
+		}
+		var waiting bool
+		accountID, waiting = s.login(launchCtx, "", harness, run.LoginAccountID)
+		if waiting && accountID != "" {
+			return park()
+		}
+	}
 	if definition.Kind == domain.KindOrchestrator {
 		if err := s.closeLastRunOrchestrator(launchCtx, store, definition); err != nil {
 			if (run.Manual || timedOut()) && ctx.Err() == nil {
@@ -318,7 +322,7 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		}
 	}
 	session, _, _, spawnErr := s.spawner.Spawn(launchCtx, ports.SpawnConfig{
-		ProjectID: definition.ProjectID, Kind: definition.Kind, Harness: definition.Harness, AgentAccountID: run.LoginAccountID,
+		ProjectID: definition.ProjectID, Kind: definition.Kind, Harness: definition.Harness, AgentAccountID: accountID,
 		AgentConfig:    ports.AgentConfig{Model: definition.Model, Mode: definition.Mode, Effort: definition.Effort},
 		EffortOverride: definition.Model != "" || definition.Effort != "",
 		Prompt:         prompt, DisplayName: definition.DisplayName, DisplayNameExplicit: definition.DisplayName != "", AutomationRunID: &run.ID,

@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
@@ -85,18 +87,22 @@ func resumeWaiting(ctx context.Context, store *sqlite.Store, accounts *agentacco
 		if at.IsZero() {
 			continue
 		}
+		_, queueErr := store.NextQueuedTurn(ctx, conversation.ConversationID)
+		if queueErr != nil && !errors.Is(queueErr, domain.ErrNoQueuedTurn) {
+			return queueErr
+		}
 		cleared, err := store.ConfirmConversationLogin(ctx, conversation.ConversationID, at, time.Now().UTC())
 		if err != nil {
 			return err
 		}
-		if !cleared {
-			continue
-		}
-		if _, err := store.NextQueuedTurn(ctx, conversation.ConversationID); err != nil {
+		if !cleared || queueErr != nil {
 			continue
 		}
 		if err := chats.ReleaseAfterLogin(ctx, id); err != nil {
 			log.Warn("release chat after sign-in", "session", id, "error", err)
+			if !ports.NeedsAgentLogin(err) {
+				continue
+			}
 			if writeErr := store.RequireSessionLogin(ctx, id, domain.NeedsSignIn, time.Now().UTC()); writeErr != nil {
 				return writeErr
 			}

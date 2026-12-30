@@ -1454,6 +1454,7 @@ function ChatWorkspaceContent({
 	const provisionError = session?.provisionError;
 	const provisionErrorDetail = session?.provisionErrorDetail;
 	const { branch: sessionBranch, naming: namingBranch } = sessionBranchPresentation(session);
+	const { t } = useTranslation();
 	const startupAgentName = agentLabel(snapshot.harness || session?.provider || "") || t("agentSwitch.agent");
 	const startup = useMemo(
 		() =>
@@ -2576,7 +2577,6 @@ function ChatWorkspaceContent({
 			? "Conversation history is already being compacted."
 			: compactRefusal;
 	const stableUsage = useStableValue(snapshot.usage);
-	const { t } = useTranslation();
 	// Reads saved state: a new function on each heldNotesVersion change redraws the composer's strip.
 	const unsentContextLabel = useCallback((clientMessageId: string) => {
 		const count = readCarriedByMessage()[clientMessageId]?.carried.ids.length ?? 0;

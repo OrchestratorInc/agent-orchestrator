@@ -259,6 +259,18 @@ func (s *Service) ReleaseAfterLogin(ctx context.Context, id domain.SessionID) er
 		return err
 	}
 	if record.HibernatedAt == nil && !s.HasLiveChatController(id) && s.resumeAgent != nil {
+		// Start must preserve these queued turns just as it does on a wake.
+		s.wakeMu.Lock()
+		s.waking[id]++
+		s.wakeMu.Unlock()
+		defer func() {
+			s.wakeMu.Lock()
+			s.waking[id]--
+			if s.waking[id] == 0 {
+				delete(s.waking, id)
+			}
+			s.wakeMu.Unlock()
+		}()
 		if err := s.resumeAgent(ctx, id); err != nil {
 			return err
 		}

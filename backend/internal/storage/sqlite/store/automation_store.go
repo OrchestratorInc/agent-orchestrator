@@ -667,7 +667,13 @@ func (s *Store) WaitForAutomationLogin(ctx context.Context, id domain.Automation
 func (s *Store) ConfirmAutomationLogin(ctx context.Context, accountID string, at time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.qw.ConfirmAutomationLogin(ctx, gen.ConfirmAutomationLoginParams{AccountID: accountID, WaitingSince: timePtrToNullTime(&at)})
+	return s.inTx(ctx, "confirm automation login", func(q *gen.Queries) error {
+		until := timePtrToNullTime(&at)
+		if err := q.ClearAutomationLoginMessage(ctx, gen.ClearAutomationLoginMessageParams{AccountID: accountID, WaitingSince: until}); err != nil {
+			return err
+		}
+		return q.ConfirmAutomationLogin(ctx, gen.ConfirmAutomationLoginParams{AccountID: accountID, WaitingSince: until})
+	})
 }
 
 // WaitingAutomationAccounts lists accounts with a pending run awaiting sign-in.

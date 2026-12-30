@@ -198,6 +198,23 @@ func (q *Queries) ClaimAutomationRun(ctx context.Context, arg ClaimAutomationRun
 	return result.RowsAffected()
 }
 
+const clearAutomationLoginMessage = `-- name: ClearAutomationLoginMessage :exec
+UPDATE automation_runs SET error_message = NULL
+WHERE status = 'pending' AND id IN (
+    SELECT run_id FROM automation_run_logins WHERE account_id = ? AND waiting_since < ?
+)
+`
+
+type ClearAutomationLoginMessageParams struct {
+	AccountID    string
+	WaitingSince sql.NullTime
+}
+
+func (q *Queries) ClearAutomationLoginMessage(ctx context.Context, arg ClearAutomationLoginMessageParams) error {
+	_, err := q.db.ExecContext(ctx, clearAutomationLoginMessage, arg.AccountID, arg.WaitingSince)
+	return err
+}
+
 const completeAutomationRun = `-- name: CompleteAutomationRun :execrows
 UPDATE automation_runs
 SET status = 'completed', finished_at = ?, claimed_at = NULL,
@@ -921,6 +938,11 @@ SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
 FROM automations
 WHERE enabled = 1 AND trigger_kind = 'schedule' AND next_run_at <= ?
   AND (project_id IS NULL OR project_id IN (SELECT id FROM projects WHERE archived_at IS NULL))
+  -- Keep the claimed occurrence visible. Catch up on the usual schedule after sign-in.
+  AND NOT EXISTS (
+      SELECT 1 FROM automation_runs r JOIN automation_run_logins l ON l.run_id = r.id
+      WHERE r.automation_id = automations.id AND r.status = 'pending' AND l.waiting_since IS NOT NULL
+  )
 ORDER BY next_run_at, id
 LIMIT ?
 `

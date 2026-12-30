@@ -1153,7 +1153,7 @@ func backgroundWakeHarness(t *testing.T, attempt func(ctx context.Context, n int
 	})
 	t.Cleanup(func() { _ = wakeService.Stop(context.Background(), testSession) })
 	var calls atomic.Int32
-	wakeService.SetWakeCallback(func(ctx context.Context, id domain.SessionID) error {
+	restart := func(ctx context.Context, id domain.SessionID) error {
 		n := calls.Add(1)
 		// A wake clears the hibernation marker before it launches the agent,
 		// so a later attempt resumes a stopped agent. This bookkeeping runs
@@ -1178,7 +1178,9 @@ func backgroundWakeHarness(t *testing.T, attempt func(ctx context.Context, n int
 			WorkspacePath: t.TempDir(), ProviderConversationID: old.ProviderConversationID(),
 		})
 		return err
-	})
+	}
+	wakeService.SetWakeCallback(restart)
+	wakeService.SetResumeAgentCallback(restart)
 	return h, wakeService, resumed, &calls
 }
 
@@ -2844,6 +2846,15 @@ func TestQueuedDrainWaitsForLogin(t *testing.T) {
 		if len(waiting) == 0 {
 			continue
 		}
+		found := false
+		for _, signal := range h.activity.snapshot() {
+			if signal.Event == "chat.account.reauth" && signal.ControllerGeneration == h.ctrl.Generation() && signal.State == domain.ActivityWaitingInput {
+				found = true
+			}
+		}
+		if !found {
+			continue
+		}
 		if len(conv.sentTexts()) != 1 {
 			t.Fatal("sent before login")
 		}
@@ -2863,4 +2874,27 @@ func TestQueuedDrainWaitsForLogin(t *testing.T) {
 		return
 	}
 	t.Fatal("queue did not wait")
+}
+
+func TestReleaseAfterLoginPreservesQueueOnRestart(t *testing.T) {
+	h, svc, resumed, calls := backgroundWakeHarness(t, func(context.Context, int32) error { return nil })
+	ctx := t.Context()
+	if _, err := svc.QueueUserMessage(ctx, testSession, ports.ChatUserMessage{Text: "keep me", ClientMessageID: "restart"}); err != nil {
+		t.Fatal(err)
+	}
+	rec, _, err := h.st.GetSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := h.st.SetSessionHibernated(ctx, testSession, rec.Revision, nil); err != nil || !ok {
+		t.Fatal("clear sleep", err)
+	}
+	for range 2 {
+		if err := svc.ReleaseAfterLogin(ctx, testSession); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls.Load() != 1 || len(resumed.sentTexts()) != 1 {
+		t.Fatalf("restarts %d sends %v", calls.Load(), resumed.sentTexts())
+	}
 }

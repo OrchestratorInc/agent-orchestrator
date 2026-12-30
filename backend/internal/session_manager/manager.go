@@ -5371,7 +5371,7 @@ func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, 
 	if rec.IsTerminated {
 		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, ErrTerminated)
 	}
-	if rec.WaitingForLogin() && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI {
+	if (rec.WaitingForLogin() || rec.ProvisionState == domain.SessionProvisionFailed) && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI {
 		project, err := m.loadSessionProject(ctx, rec)
 		if err != nil {
 			return RestoreResult{}, err

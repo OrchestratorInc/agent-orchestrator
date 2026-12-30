@@ -10027,6 +10027,10 @@ func TestSpawn_WaitsForClaudeAuthInWorkspaceLaunchContext(t *testing.T) {
 	}
 
 	agent.status = ports.AgentAuthStatusAuthorized
+	rt.createErrSequence = []error{errors.New("runtime unavailable")}
+	if _, err = m.ResumeAgentWithMode(ctx, rec.ID); err == nil || st.sessions[rec.ID].ProvisionState != domain.SessionProvisionFailed {
+		t.Fatalf("failed runtime launch: %v", err)
+	}
 	if _, err = m.ResumeAgentWithMode(ctx, rec.ID); err != nil {
 		t.Fatal(err)
 	}

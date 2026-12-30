@@ -32,7 +32,8 @@ type wakeRun struct {
 }
 
 type backgroundWake struct {
-	drain bool
+	drain  bool
+	joined bool
 }
 
 // wakeCallers names the call chain that started a wake, nearest first. Wakes
@@ -1058,6 +1059,7 @@ func (s *Service) startBackgroundWakeWithDrain(id domain.SessionID, allowDrain b
 	if existing := s.backgroundWakes[id]; existing != nil {
 		if allowDrain {
 			existing.drain = true
+			existing.joined = true
 		}
 		s.wakeMu.Unlock()
 		return
@@ -1069,12 +1071,18 @@ func (s *Service) startBackgroundWakeWithDrain(id domain.SessionID, allowDrain b
 	s.backgroundWakes[id] = wake
 	s.wakeMu.Unlock()
 	go func() {
+		held := false
 		defer func() {
 			s.wakeMu.Lock()
 			if s.backgroundWakes[id] == wake {
 				delete(s.backgroundWakes, id)
 			}
+			retry := held && wake.joined
 			s.wakeMu.Unlock()
+			// A login release may have joined between recording the hold and unregistering.
+			if retry {
+				s.startBackgroundWake(id)
+			}
 		}()
 		ctx := context.Background()
 		record, err := s.requireChatSession(ctx, id)
@@ -1085,7 +1093,8 @@ func (s *Service) startBackgroundWakeWithDrain(id domain.SessionID, allowDrain b
 		if err != nil {
 			return
 		}
-		if waiting, err := s.waitForLogin(ctx, id, record.Harness, conversation.ID, false); waiting || err != nil {
+		if waiting, err := s.waitForLogin(ctx, id, record.Harness, conversation.ID, record.Metadata.ControllerGeneration, false); waiting || err != nil {
+			held = waiting
 			return
 		}
 		if err := s.wakeHibernated(ctx, id); err != nil {
@@ -1097,7 +1106,8 @@ func (s *Service) startBackgroundWakeWithDrain(id domain.SessionID, allowDrain b
 						}
 					}
 				}
-				if _, err := s.waitForLogin(ctx, id, record.Harness, conversation.ID, true); err != nil {
+				held = true
+				if _, err := s.waitForLogin(ctx, id, record.Harness, conversation.ID, record.Metadata.ControllerGeneration, true); err != nil {
 					s.log.Warn("hold chat for sign-in", "error", err)
 				}
 				return
@@ -1427,7 +1437,7 @@ func (s *Service) BeginMergeArchive(
 	return func() { once.Do(controller.releaseMergeArchive) }, true, nil
 }
 
-func (s *Service) waitForLogin(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, conversationID string, refused bool) (bool, error) {
+func (s *Service) waitForLogin(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, conversationID, generation string, refused bool) (bool, error) {
 	account, err := s.store.ConversationAccount(ctx, conversationID)
 	if err != nil {
 		return false, err
@@ -1449,7 +1459,7 @@ func (s *Service) waitForLogin(ctx context.Context, id domain.SessionID, harness
 		return true, err
 	}
 	if s.activity != nil {
-		return true, s.activity.ApplyActivitySignal(ctx, id, ports.ActivitySignal{Valid: true, State: domain.ActivityWaitingInput, Timestamp: now, Event: "chat.account.reauth", UnlessExited: true})
+		return true, s.activity.ApplyActivitySignal(ctx, id, ports.ActivitySignal{Valid: true, State: domain.ActivityWaitingInput, Timestamp: now, Event: "chat.account.reauth", ControllerGeneration: generation, UnlessExited: true})
 	}
 	return true, nil
 }
