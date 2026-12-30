@@ -169,7 +169,9 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 		const editPart = (node: Node, at: number): boolean => {
 			const { kept, kept_inline: inline, image } = docSchema.nodes;
 			if (node.type !== kept && node.type !== image && !(node.type === inline && node.attrs.kind === "inlineMath")) return false;
-			setSourceEdit({ kind: "part", node, anchor: anchorAt(made.view, at) });
+			const anchor = anchorAt(made.view, at);
+			// The library puts the focus back in the text a frame after a click, which would close the box.
+			requestAnimationFrame(() => setSourceEdit({ kind: "part", node, anchor }));
 			return true;
 		};
 		made.mount(host);
@@ -199,7 +201,6 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 			},
 			// With none, the library reads the text as plain lines.
 			clipboardTextParser: (text, around, plain) => pastedText(text, around, plain) as Slice,
-			handleDoubleClickOn: (_view, _pos, node, at) => editPart(node, at),
 			handleKeyDown: ({ state: { selection } }, event) => event.key === "Enter" && selection instanceof NodeSelection && editPart(selection.node, selection.from),
 			handlePaste: pastedMarkdown,
 			handleDOMEvents: {
@@ -209,6 +210,13 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 					return false;
 				},
 				click: (_view, event) => openLink(event),
+				// Not the library's double click, which comes while the button is down: its release would close the box.
+				dblclick: (current, event) => {
+					const part = event.target instanceof Element ? event.target.closest("[data-part]") : null;
+					const at = part ? current.posAtDOM(part, 0, -1) : 0;
+					const node = part && current.state.doc.nodeAt(at);
+					return node !== null && editPart(node, at);
+				},
 				mousedown: (current) => {
 					writing = current.hasFocus();
 					return false;
@@ -360,7 +368,11 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 				{Array.from(parts, ([host, part]) => createPortal(drawPart(part, host), host, host.dataset.part))}
 				{editor && state ? (
 					<>
-						<DocMenus asking={asking} editor={editor} onEdit={(node, anchor) => setSourceEdit({ kind: "part", node, anchor: anchor ?? anchorAt(editor.view, editor.view.state.selection.from) })} onRun={run} state={state} />
+						<DocMenus asking={asking} editor={editor} onEdit={(node) => {
+							let at = editor.view.state.selection.from;
+							editor.view.state.doc.descendants((each, pos) => { if (each === node) at = pos; });
+							setSourceEdit({ kind: "part", node, anchor: anchorAt(editor.view, at) });
+						}} onRun={run} state={state} />
 						<DocTools onRun={run} state={state} />
 						{sourceEdit ? <SourceEditor draw={(markdown) => <Drawn draw={drawn.draw} markdown={markdown} />} edit={sourceEdit} onClose={() => setSourceEdit(null)} onRun={run} /> : null}
 					</>

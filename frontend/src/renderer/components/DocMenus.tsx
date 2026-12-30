@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -22,6 +22,7 @@ import { askSource, type SourceKind } from "../lib/doc-typing";
 import { cn } from "../lib/utils";
 import { CopyButton } from "./chat/CopyButton";
 import { backToText, LinkTool, LISTS, MarkTools, STYLES, StyleTool, styleName } from "./DocTools";
+import { useArtifactOverlay } from "./artifact-comments/artifact-overlay";
 import { EditorToolDivider } from "./editor/EditorTool";
 import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "./ui/dropdown-menu";
@@ -81,6 +82,7 @@ const SLASH = /(?<!\S)\/(\S.{0,30})?$/u;
 /** The blocks to put in, at a typed `/`. */
 function SlashMenu({ editor, onRun, state }: MenuProps) {
 	const { t } = useTranslation();
+	const { container } = useArtifactOverlay();
 	const [query, setQuery] = useState("");
 	const groups = useMemo(() => blockGroups(t), [t]);
 	const shown = matching(groups, query);
@@ -109,7 +111,7 @@ function SlashMenu({ editor, onRun, state }: MenuProps) {
 				</AutocompletePopup>
 			</AutocompletePositioner>
 		</AutocompleteRoot>,
-		document.body,
+		container,
 	);
 }
 
@@ -121,10 +123,12 @@ function editable(node: Node): Node | null {
 }
 
 /** Beside the block under the pointer: add one below, move it by dragging, and its menu. */
-function BlockHandle({ editor, onEdit, onRun }: MenuProps & { onEdit: (node: Node, anchor: Element | null) => void }) {
+function BlockHandle({ editor, onEdit, onRun }: MenuProps & { onEdit: (node: Node) => void }) {
 	const { t } = useTranslation();
 	const [hovered, setHovered] = useState<{ node: Node; pos: number } | null>(null);
 	const [menu, setMenu] = useState<{ node: Node; pos: number; rect: DOMRect } | null>(null);
+	// Opened once the menu has closed, which would otherwise take the focus from it.
+	const toEdit = useRef<Node | null>(null);
 	/** The block may have moved since, when the agent wrote above it. */
 	const on = (block: { node: Node; pos: number }, command: (at: number) => Command) => {
 		const { doc } = editor.view.state;
@@ -171,8 +175,14 @@ function BlockHandle({ editor, onEdit, onRun }: MenuProps & { onEdit: (node: Nod
 					<span aria-hidden="true" className="pointer-events-none fixed" style={menu ? { left: menu.rect.left, top: menu.rect.top, width: menu.rect.width, height: menu.rect.height } : undefined} />
 				</DropdownMenuTrigger>
 				{menu ? (
-					<DropdownMenuContent align="start" className="w-52" data-browser-native-overlay="true" onCloseAutoFocus={backToText(onRun)}>
-						{source ? <DropdownMenuItem onSelect={() => onEdit(source, null)}><Pencil aria-hidden="true" />{t("artifacts.docs.edit")}</DropdownMenuItem> : null}
+					<DropdownMenuContent align="start" className="w-52" data-browser-native-overlay="true" onCloseAutoFocus={(event) => {
+						const part = toEdit.current;
+						toEdit.current = null;
+						if (!part) return backToText(onRun)(event);
+						event.preventDefault();
+						onEdit(part);
+					}}>
+						{source ? <DropdownMenuItem onSelect={() => { toEdit.current = source; }}><Pencil aria-hidden="true" />{t("artifacts.docs.edit")}</DropdownMenuItem> : null}
 						{textual ? (
 							<DropdownMenuSub>
 								<DropdownMenuSubTrigger><Repeat aria-hidden="true" />{t("artifacts.docs.turnInto")}</DropdownMenuSubTrigger>
@@ -211,6 +221,7 @@ function BlockHandle({ editor, onEdit, onRun }: MenuProps & { onEdit: (node: Nod
 /** The tools for the selected words, above them. */
 function SelectionTools({ editor, onRun, state }: MenuProps) {
 	const { t } = useTranslation();
+	const { container } = useArtifactOverlay();
 	return createPortal(
 		<InlinePopoverRoot editor={editor}>
 			<InlinePopoverPositioner className="z-overlay block">
@@ -230,7 +241,7 @@ function SelectionTools({ editor, onRun, state }: MenuProps) {
 				</InlinePopoverPopup>
 			</InlinePopoverPositioner>
 		</InlinePopoverRoot>,
-		document.body,
+		container,
 	);
 }
 
@@ -309,7 +320,7 @@ function TableHandles({ editor, onRun }: MenuProps) {
 }
 
 /** `asking`: comment mode, where a selection or a click is for a comment. */
-export function DocMenus({ asking, onEdit, ...menus }: MenuProps & { asking: boolean; onEdit: (node: Node, anchor: Element | null) => void }) {
+export function DocMenus({ asking, onEdit, ...menus }: MenuProps & { asking: boolean; onEdit: (node: Node) => void }) {
 	return (
 		<>
 			<SlashMenu {...menus} />
