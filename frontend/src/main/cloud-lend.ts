@@ -4,6 +4,7 @@
 // Everything that decides whether a step runs lives here, on the lending
 // computer: the row, the grant, its apps and budget, and the confirmations.
 // AO Cloud and the sandbox can't switch any of it on or widen it.
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import {
 	batchSteps, CLICK_TOOLS, consequentialLabel, type ElementInfo, isSecretField, LEND_TOOLS, namedElement, otherSelector, parseElements, planCall,
 	readsIn, ScopeRefusal, type Snapshot, TEXT_TOOLS, tokenSnapshot, windowIdOf, type WindowRef,
@@ -716,10 +717,10 @@ export function startCloudLend(deps: CloudLendDeps) {
 		const [base, device] = await Promise.all([deps.controlPlane(), deps.device()]);
 		if (mine !== generation || stopped || !deps.rows().screen) return;
 		if (!device) return;
-		if (!base) throw new Error("AO Cloud's address isn't known yet");
+		if (!base) throw new AoError("CLOUD_LEND_NO_ADDRESS", "AO Cloud's address isn't known yet");
 		const url = new URL("/api/cloud/v1/me/lend", base);
 		const loopback = url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname);
-		if (url.protocol !== "https:" && !loopback) throw new Error("the lending key goes only to an https address");
+		if (url.protocol !== "https:" && !loopback) throw new AoError("CLOUD_LEND_INSECURE_ADDRESS", "the lending key goes only to an https address");
 		url.protocol = loopback ? "ws:" : "wss:";
 		const opened = deps.connect(url.toString(), { authorization: `Bearer ${device.token}` });
 		socket = opened;
