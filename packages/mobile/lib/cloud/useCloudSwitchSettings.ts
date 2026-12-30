@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { PendingAgentSwitch } from "../agentSwitch";
 import type { ChatTurnSettingsControlProps } from "../chat/ChatTurnSettingsControl.types";
 import type { ChatModel, TurnSettings } from "../chat/types";
@@ -12,13 +12,15 @@ const NO_MODELS: ChatModel[] = [];
  * runs (`started`): `nextTurn` for the composer's effort control, and
  * `atSend` for the switch itself, so what is shown is what is sent.
  */
-export function useCloudSwitchSettings({ orgId, sessionId, harness, pending, started, chatModels, onPick }: {
+export function useCloudSwitchSettings({ orgId, sessionId, harness, pending, started, requesting, chatModels, onPick }: {
 	orgId: string | undefined;
 	sessionId: string;
 	/** The agent running now. */
 	harness: string;
 	pending: PendingAgentSwitch | undefined;
 	started: PendingAgentSwitch | undefined;
+	/** True from when the switch's request is built until the switch is recorded as started. */
+	requesting: RefObject<boolean>;
 	chatModels: Readonly<Record<string, ChatModel[]>> | undefined;
 	onPick(pick: PendingAgentSwitch): void;
 }): { nextTurn: NonNullable<ChatTurnSettingsControlProps["otherAgents"]>["nextTurn"]; atSend(pick: PendingAgentSwitch): { pick: PendingAgentSwitch; settings: TurnSettings } } {
@@ -51,10 +53,10 @@ export function useCloudSwitchSettings({ orgId, sessionId, harness, pending, sta
 			settings: cloudSwitchSettings(shown, models, pending ? efforts?.[shown.harness] : undefined),
 			onSettings: async (next: TurnSettings) => {
 				// Refused, so the effort control drops a level picked as the switch started; the pick can outlast that a moment.
-				if (!pending || started) throw new Error("The switch has already started.");
+				if (!pending || started || requesting.current) throw new Error("The switch has already started.");
 				onPick(withSwitchEffort(pending, models, next));
 			},
 		};
-	}, [chatModels, efforts, onPick, pending, started]);
+	}, [chatModels, efforts, onPick, pending, requesting, started]);
 	return { nextTurn, atSend };
 }

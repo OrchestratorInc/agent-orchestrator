@@ -71,12 +71,13 @@ let renderer: ReactTestRenderer;
 let pick: (next: PendingAgentSwitch | undefined) => void;
 let sent: () => TurnSettings;
 let send: ReturnType<typeof useCloudSwitchSettings>["atSend"];
+const requesting = { current: false };
 const onSettings = vi.fn(async (_settings: TurnSettings) => {});
 
 function Chat({ harness, started }: { harness: string; started?: PendingAgentSwitch }) {
 	const [pending, setPending] = useState<PendingAgentSwitch>();
 	pick = setPending;
-	const { nextTurn, atSend } = useCloudSwitchSettings({ orgId: "org", sessionId: "s1", harness, pending, started, chatModels: { codex: CODEX, "claude-code": CLAUDE }, onPick: setPending });
+	const { nextTurn, atSend } = useCloudSwitchSettings({ orgId: "org", sessionId: "s1", harness, pending, started, requesting, chatModels: { codex: CODEX, "claude-code": CLAUDE }, onPick: setPending });
 	sent = () => atSend(pending!).settings;
 	send = atSend;
 	const props = {
@@ -99,7 +100,7 @@ const chooseEffort = (level: string) => act(async () => { slider().onChoose(leve
 const codex = (extra: Partial<PendingAgentSwitch> = {}): PendingAgentSwitch => ({ harness: "codex", modelLabel: "GPT", ...extra });
 
 beforeEach(() => { storage.getItem.mockImplementation(async () => null); });
-afterEach(() => { act(() => renderer.unmount()); vi.clearAllMocks(); });
+afterEach(() => { requesting.current = false; act(() => renderer.unmount()); vi.clearAllMocks(); });
 
 it("shows the picked agent's effort at once, and the old agent's own once the pick is dropped", async () => {
 	await open({ harness: "claude-code" });
@@ -192,4 +193,14 @@ it("refuses an effort once the switch has started, even before the pick clears",
 	await act(async () => { slider().onClose(); });
 	expect(sent()).toEqual({ model: "gpt", reasoningEffort: "medium" });
 	expect(slider().slider.pick()).toBeUndefined();
+});
+
+it("refuses an effort while the switch's request is on its way", async () => {
+	await open({ harness: "claude-code" });
+	await switchTo(codex({ model: "gpt" }));
+	requesting.current = true;
+	await chooseEffort("xhigh");
+	expect(shown()).toBe("medium");
+	expect(slider().slider.pick()).toBeUndefined();
+	expect(sent()).toEqual({ model: "gpt", reasoningEffort: "medium" });
 });

@@ -487,6 +487,9 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		[agentSwitchOffered, agentSwitchable, chatHarnesses, connections, harness],
 	);
 	const [chosenSwitch, setChosenSwitch] = useState<PendingAgentSwitch>();
+	// A picker left open takes nothing once the request is built: it would not be what was sent.
+	const requestingSwitch = useRef(false);
+	const pickSwitch = useCallback((next: PendingAgentSwitch | undefined) => { if (!requestingSwitch.current) setChosenSwitch(next); }, []);
 	const pendingSwitch = pendingSwitchFor(chosenSwitch, harness || undefined);
 	useEffect(() => {
 		if (chosenSwitch && chosenSwitch.harness === harness) setChosenSwitch(undefined);
@@ -509,7 +512,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	}, [anyTransition, harness, switchedTo]);
 	useEffect(() => { setStartedSwitch(undefined); }, [sessionId]);
 	const agentSwitchMenu = useCloudAgentSwitchMenu({ client, orgId, agents: switchAgents, picked: pendingSwitch ?? startedSwitch });
-	const { nextTurn, atSend } = useCloudSwitchSettings({ orgId, sessionId, harness, pending: pendingSwitch, started: startedSwitch, chatModels: agentSwitchMenu?.chatModels, onPick: setChosenSwitch });
+	const { nextTurn, atSend } = useCloudSwitchSettings({ orgId, sessionId, harness, pending: pendingSwitch, started: startedSwitch, requesting: requestingSwitch, chatModels: agentSwitchMenu?.chatModels, onPick: pickSwitch });
 	// Refused while the agent works or any switch runs, as on the desktop.
 	const agentSwitchBlocked = Boolean(turnLifecycle?.runningTurnId) || Boolean(agentSwitchRunning) || Boolean(switchedTo)
 		|| interfaceSwitch.starting || launchingSwitch || switchActive || handoff.pending;
@@ -517,12 +520,13 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		...agentSwitchMenu,
 		pending: pendingSwitch,
 		started: startedSwitch && { ...startedSwitch, modelLabel: startedSwitch.modelLabel || switchModelLabel(startedSwitch, agentSwitchMenu) },
-		nextTurn, disabled: agentSwitchBlocked, onPick: setChosenSwitch,
-	} : undefined, [agentSwitchBlocked, agentSwitchMenu, nextTurn, pendingSwitch, startedSwitch]);
+		nextTurn, disabled: agentSwitchBlocked, onPick: pickSwitch,
+	} : undefined, [agentSwitchBlocked, agentSwitchMenu, nextTurn, pendingSwitch, pickSwitch, startedSwitch]);
 	const startAgentSwitch = useCallback(async (tapped: PendingAgentSwitch) => {
 		try {
 			const catalog = atSend(tapped).settings.model && orgId ? await agentModelCatalog(client, orgId, tapped.harness).catch(() => undefined) : undefined;
 			const { pick, settings } = atSend(tapped);
+			requestingSwitch.current = true;
 			const unavailable = catalog && cloudCatalogModels(catalog).find((item) => item.id === settings.model)?.unavailableReason;
 			if (unavailable) throw new Error(unavailable);
 			await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, ...settings });
@@ -532,6 +536,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 			// Nothing was sent: the composer keeps the draft and says why.
 			throw new AoError("CLOUD_AGENT_SWITCH_FAILED", `Couldn't switch to ${cloudAgentLabel(tapped.harness)}. ${cloudErrorMessage(error)}`);
 		} finally {
+			requestingSwitch.current = false;
 			setChosenSwitch(undefined);
 		}
 	}, [client, interfaceSwitch, orgId, sessionId, atSend]);
