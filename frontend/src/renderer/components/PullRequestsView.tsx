@@ -2,10 +2,11 @@ import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Filter, GitPullRequest } from "@/components/app-icons";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
-import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
+import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { formatTimeCompact } from "../lib/format-time";
 import { LOCAL_HOST } from "../lib/hosts";
 import { useNavigateToSession } from "../lib/navigate-to-session";
+import { useShellMaybe } from "../lib/shell-context";
 import { handleTabListKeyDown } from "../lib/terminal-tabs";
 import { collectPullRequests, countPullRequestsByState, PULL_REQUEST_STATES, type PullRequestListRow, sessionPullRequestRows } from "../lib/pull-requests-list";
 import { cn } from "../lib/utils";
@@ -35,7 +36,16 @@ export function PullRequestsView() {
 
 function PullRequestsList() {
 	const workspaceQuery = useWorkspaceQuery();
-	const rows = useMemo(() => collectPullRequests(workspaceQuery.data), [workspaceQuery.data]);
+	const remoteHosts = useShellMaybe()?.remoteHosts;
+	const remoteHostIds = useMemo(() => remoteHosts?.map((host) => host.hostId), [remoteHosts]);
+	const remote = useRemoteWorkspaces({ cachedHostIds: remoteHostIds });
+	const rows = useMemo(() => {
+		const hostLabels = new Map((remoteHosts ?? []).map((host) => [host.hostId, host.label]));
+		return collectPullRequests([...(workspaceQuery.data ?? []), ...remote.data]).map((row) => {
+			const hostLabel = row.hostId && hostLabels.get(row.hostId);
+			return hostLabel && row.projectName ? { ...row, projectName: `${row.projectName} · ${hostLabel}` } : row;
+		});
+	}, [remote.data, remoteHosts, workspaceQuery.data]);
 	const openSession = useNavigateToSession();
 	return (
 		<PullRequestsTabs
@@ -57,9 +67,9 @@ function PullRequestsTabs({ rows, compact = true, onOpen }: { rows: readonly Pul
 	const { t } = useTranslation();
 	const [query, setQuery] = useState("");
 	const [projectId, setProjectId] = useState("");
-	const projectOptions = useMemo(() => [...new Map(rows.flatMap((row) => (row.projectId ? [[row.projectId, { id: row.projectId, name: row.projectName ?? row.projectId }] as const] : []))).values()], [rows]);
+	const projectOptions = useMemo(() => [...new Map(rows.flatMap((row) => (row.projectId ? [[projectKey(row), { id: projectKey(row), name: row.projectName ?? row.projectId }] as const] : []))).values()], [rows]);
 	const projectFilterName = projectOptions.find((option) => option.id === projectId)?.name ?? projectId;
-	const inProject = useMemo(() => (projectId ? rows.filter((row) => row.projectId === projectId) : rows), [projectId, rows]);
+	const inProject = useMemo(() => (projectId ? rows.filter((row) => projectKey(row) === projectId) : rows), [projectId, rows]);
 	const needle = query.trim().toLocaleLowerCase();
 	const matched = useMemo(() => (needle ? inProject.filter((row) => `${row.title} ${row.projectName ?? ""} ${row.repository ?? ""} #${row.pr.number}`.toLocaleLowerCase().includes(needle)) : inProject), [inProject, needle]);
 	const counts = useMemo(() => ({ all: matched.length, ...countPullRequestsByState(matched) }), [matched]);
@@ -167,6 +177,10 @@ function PullRequestsTabs({ rows, compact = true, onOpen }: { rows: readonly Pul
 			</div>
 		</section>
 	);
+}
+
+function projectKey(row: PullRequestListRow): string {
+	return row.hostId ? `${row.hostId}/${row.projectId ?? ""}` : (row.projectId ?? "");
 }
 
 function PullRequestRow({ row, compact, onOpen }: { row: PullRequestListRow; compact: boolean; onOpen: () => void }) {

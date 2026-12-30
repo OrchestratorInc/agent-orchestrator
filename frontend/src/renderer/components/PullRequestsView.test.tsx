@@ -7,10 +7,11 @@ import { noPRDetails } from "../lib/pr-display";
 import { PullRequestsView, SessionPullRequestsList } from "./PullRequestsView";
 import { TooltipProvider } from "./ui/tooltip";
 
-const mocks = vi.hoisted(() => ({ navigate: vi.fn(), workspaces: [] as unknown[] }));
+const mocks = vi.hoisted(() => ({ navigate: vi.fn(), workspaces: [] as unknown[], remote: [] as unknown[], remoteHosts: [] as unknown[] }));
 vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => null }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({ ...(await importOriginal<typeof import("@tanstack/react-router")>()), useNavigate: () => mocks.navigate }));
-vi.mock("../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: mocks.workspaces }) }));
+vi.mock("../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: mocks.workspaces }), useRemoteWorkspaces: () => ({ data: mocks.remote }) }));
+vi.mock("../lib/shell-context", async (importOriginal) => ({ ...(await importOriginal<typeof import("../lib/shell-context")>()), useShellMaybe: () => ({ remoteHosts: mocks.remoteHosts }) }));
 
 const merged = { ...noPRDetails(), url: "https://github.com/o/r/pull/9", htmlUrl: "https://github.com/o/r/pull/9", number: 9, title: "Ship the list", state: "merged", provider: "github", repo: "o/r", author: "", sourceBranch: "", targetBranch: "", headSha: "", additions: 0, deletions: 0, changedFiles: 0, ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [] }, review: { decision: "approved", hasUnresolvedHumanComments: false, unresolvedBy: [] }, mergeability: { state: "mergeable", reasons: [], prUrl: "https://github.com/o/r/pull/9", conflictFiles: [] }, updatedAt: "2026-12-02T00:00:00Z" } as SessionPRSummary;
 const session = { id: "s1", title: "Build it", workspaceId: "p1", workspaceName: "Project", prs: [] } as unknown as WorkspaceSession;
@@ -63,5 +64,20 @@ describe("PullRequestsView", () => {
 		expect(screen.getAllByTestId("pull-request-list-row")).toHaveLength(2);
 		await userEvent.click(screen.getByText("Fix login"));
 		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "p1", sessionId: "s1" } });
+	});
+
+	it("includes remote machines' pull requests, names their host and opens them there", async () => {
+		const facts = (number: number) => ({ url: `https://github.com/o/r/pull/${number}`, number, state: "open", ci: "passing", review: "none", mergeability: "mergeable", reviewComments: false, updatedAt: `2026-12-0${number}T00:00:00Z` });
+		mocks.workspaces = [{ id: "p1", name: "Web", sessions: [{ id: "s1", title: "Fix login", prs: [facts(1)] }] }];
+		mocks.remote = [{ id: "p1", name: "Web", hostId: "h1", sessions: [{ id: "s9", title: "Tune cache", hostId: "h1", prs: [facts(3)] }] }];
+		mocks.remoteHosts = [{ hostId: "h1", label: "Mac mini" }];
+		render(<TooltipProvider><PullRequestsView /></TooltipProvider>);
+		expect(screen.getAllByTestId("pull-request-list-row")).toHaveLength(2);
+		expect(screen.getByText("Web · Mac mini")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Filter pull requests" }));
+		expect(await screen.findAllByRole("menuitemradio")).toHaveLength(3);
+		await userEvent.keyboard("{Escape}");
+		await userEvent.click(screen.getByText("Tune cache"));
+		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/host/$hostId/project/$projectId/session/$sessionId", params: { hostId: "h1", projectId: "p1", sessionId: "s9" } });
 	});
 });
