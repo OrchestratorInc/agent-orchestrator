@@ -7144,6 +7144,8 @@
 	"pullRequests.title": "Pull requests",
 	"pullRequests.list": "Pull requests across your sessions",
 	"pullRequests.tabs": "Pull request status",
+	"pullRequests.search": "Search pull requests",
+	"pullRequests.noMatches": "No pull requests match",
 	"pullRequests.tab.all": "All",
 	"pullRequests.tab.open": "Open",
 	"pullRequests.tab.draft": "Draft",

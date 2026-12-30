@@ -7310,6 +7310,8 @@
 	"pullRequests.title": "Pull requests",
 	"pullRequests.list": "Pull requests de vos sessions",
 	"pullRequests.tabs": "État de la pull request",
+	"pullRequests.search": "Rechercher des pull requests",
+	"pullRequests.noMatches": "Aucune pull request ne correspond",
 	"pullRequests.tab.all": "Toutes",
 	"pullRequests.tab.open": "Ouvertes",
 	"pullRequests.tab.draft": "Brouillons",

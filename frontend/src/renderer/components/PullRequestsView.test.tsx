@@ -5,6 +5,7 @@ import type { WorkspaceSession } from "../types/workspace";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { noPRDetails } from "../lib/pr-display";
 import { PullRequestsView, SessionPullRequestsList } from "./PullRequestsView";
+import { TooltipProvider } from "./ui/tooltip";
 
 const mocks = vi.hoisted(() => ({ navigate: vi.fn(), workspaces: [] as unknown[] }));
 vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => null }));
@@ -38,16 +39,23 @@ describe("SessionPullRequestsList", () => {
 });
 
 describe("PullRequestsView", () => {
-	it("lists pull requests from every project and opens the session that owns one", async () => {
+	it("lists pull requests from every project, searches them and opens the session that owns one", async () => {
 		const facts = (number: number) => ({ url: `https://github.com/o/r/pull/${number}`, number, state: "open", ci: "passing", review: "none", mergeability: "mergeable", reviewComments: false, updatedAt: `2026-12-0${number}T00:00:00Z` });
 		mocks.workspaces = [
 			{ id: "p1", name: "Web", sessions: [{ id: "s1", title: "Fix login", prs: [facts(1)] }] },
 			{ id: "p2", name: "API", sessions: [{ id: "s2", title: "Add route", prs: [facts(2)] }] },
 		];
-		render(<PullRequestsView />);
+		render(<TooltipProvider><PullRequestsView /></TooltipProvider>);
 		expect(screen.getByRole("heading", { level: 1, name: "Pull requests" })).toBeInTheDocument();
 		expect(screen.getAllByTestId("pull-request-list-row").map((row) => row.textContent)).toEqual([expect.stringContaining("Add route"), expect.stringContaining("Fix login")]);
 		expect(screen.getByText("Web")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Search pull requests" }));
+		await userEvent.type(screen.getByRole("searchbox", { name: "Search pull requests" }), "api");
+		expect(screen.getAllByTestId("pull-request-list-row").map((row) => row.textContent)).toEqual([expect.stringContaining("Add route")]);
+		expect(screen.getByRole("tab", { name: /^All/ })).toHaveTextContent("1");
+		await userEvent.type(screen.getByRole("searchbox", { name: "Search pull requests" }), "zzz");
+		expect(screen.getByText("No pull requests match")).toBeInTheDocument();
+		await userEvent.clear(screen.getByRole("searchbox", { name: "Search pull requests" }));
 		await userEvent.click(screen.getByText("Fix login"));
 		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "p1", sessionId: "s1" } });
 	});

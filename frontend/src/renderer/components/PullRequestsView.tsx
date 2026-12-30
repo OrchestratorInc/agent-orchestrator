@@ -12,6 +12,7 @@ import { cn } from "../lib/utils";
 import type { PRState, WorkspaceSession } from "../types/workspace";
 import { EmptyState } from "./EmptyState";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
+import { ToolbarSearch } from "./PageToolbar";
 import { prStateIcon } from "./PRPills";
 import { Pressable } from "./ui/pressable";
 
@@ -51,9 +52,12 @@ export function SessionPullRequestsList({ session, prs, onOpen }: { session: Wor
 
 function PullRequestsTabs({ rows, compact = true, onOpen }: { rows: readonly PullRequestListRow[]; compact?: boolean; onOpen: (row: PullRequestListRow) => void }) {
 	const { t } = useTranslation();
-	const counts = useMemo(() => ({ all: rows.length, ...countPullRequestsByState(rows) }), [rows]);
+	const [query, setQuery] = useState("");
+	const needle = query.trim().toLocaleLowerCase();
+	const matched = useMemo(() => (needle ? rows.filter((row) => `${row.title} ${row.projectName ?? ""} ${row.repository ?? ""} #${row.pr.number}`.toLocaleLowerCase().includes(needle)) : rows), [needle, rows]);
+	const counts = useMemo(() => ({ all: matched.length, ...countPullRequestsByState(matched) }), [matched]);
 	const [status, setStatus] = useState<PullRequestFilter>("all");
-	const shown = useMemo(() => (status === "all" ? rows : rows.filter((row) => row.pr.state === status)), [rows, status]);
+	const shown = useMemo(() => (status === "all" ? matched : matched.filter((row) => row.pr.state === status)), [matched, status]);
 	const tabsId = useId();
 	const tabId = (state: PullRequestFilter) => `${tabsId}-tab-${state}`;
 	const panelId = `${tabsId}-panel`;
@@ -92,6 +96,11 @@ function PullRequestsTabs({ rows, compact = true, onOpen }: { rows: readonly Pul
 						</Pressable>
 					))}
 				</div>
+				{!compact && rows.length > 0 ? (
+					<div className="ms-auto flex shrink-0 items-center gap-0.5">
+						<ToolbarSearch label={t("pullRequests.search")} query={query} onQueryChange={setQuery} />
+					</div>
+				) : null}
 			</div>
 			<div aria-labelledby={tabId(status)} className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto pt-2 pb-4", compact ? "px-1.5" : "px-2")} id={panelId} role="tabpanel">
 				{shown.length === 0 ? (
@@ -106,7 +115,7 @@ function PullRequestsTabs({ rows, compact = true, onOpen }: { rows: readonly Pul
 							title={t("pullRequests.emptyState.title")}
 						/>
 					) : (
-						<p className="mx-auto flex max-w-xs flex-1 items-center justify-center px-3 pb-empty-offset-y text-center text-control text-muted-foreground" data-pull-requests-empty="">{empty[status]}</p>
+						<p className="mx-auto flex max-w-xs flex-1 items-center justify-center px-3 pb-empty-offset-y text-center text-control text-muted-foreground" data-pull-requests-empty="">{needle ? t("pullRequests.noMatches") : empty[status]}</p>
 					)
 				) : (
 					<ul className="flex flex-col gap-0.5" role="list">

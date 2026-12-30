@@ -7445,6 +7445,8 @@
 	"pullRequests.title": "Пул-реквесты",
 	"pullRequests.list": "Пул-реквесты всех сессий",
 	"pullRequests.tabs": "Статус пул-реквеста",
+	"pullRequests.search": "Поиск пул-реквестов",
+	"pullRequests.noMatches": "Нет подходящих пул-реквестов",
 	"pullRequests.tab.all": "Все",
 	"pullRequests.tab.open": "Открытые",
 	"pullRequests.tab.draft": "Черновики",

@@ -7083,6 +7083,8 @@
 	"pullRequests.title": "プルリクエスト",
 	"pullRequests.list": "セッション全体のプルリクエスト",
 	"pullRequests.tabs": "プルリクエストの状態",
+	"pullRequests.search": "プルリクエストを検索",
+	"pullRequests.noMatches": "一致するプルリクエストはありません",
 	"pullRequests.tab.all": "すべて",
 	"pullRequests.tab.open": "オープン",
 	"pullRequests.tab.draft": "下書き",

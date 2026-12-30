@@ -7083,6 +7083,8 @@
 	"pullRequests.title": "Pull Requests",
 	"pullRequests.list": "Pull Requests aus deinen Sitzungen",
 	"pullRequests.tabs": "Pull-Request-Status",
+	"pullRequests.search": "Pull Requests durchsuchen",
+	"pullRequests.noMatches": "Keine passenden Pull Requests",
 	"pullRequests.tab.all": "Alle",
 	"pullRequests.tab.open": "Offen",
 	"pullRequests.tab.draft": "Entwurf",

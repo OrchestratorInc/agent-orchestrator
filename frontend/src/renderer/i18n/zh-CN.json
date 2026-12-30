@@ -7065,6 +7065,8 @@
 	"pullRequests.title": "拉取请求",
 	"pullRequests.list": "所有会话中的拉取请求",
 	"pullRequests.tabs": "拉取请求状态",
+	"pullRequests.search": "搜索拉取请求",
+	"pullRequests.noMatches": "没有匹配的拉取请求",
 	"pullRequests.tab.all": "全部",
 	"pullRequests.tab.open": "打开",
 	"pullRequests.tab.draft": "草稿",

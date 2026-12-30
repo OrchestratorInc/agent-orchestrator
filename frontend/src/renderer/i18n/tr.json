@@ -6972,6 +6972,8 @@
 	"pullRequests.title": "Pull request'ler",
 	"pullRequests.list": "Oturumlarınızdaki pull request'ler",
 	"pullRequests.tabs": "Pull request durumu",
+	"pullRequests.search": "Pull request'lerde ara",
+	"pullRequests.noMatches": "Eşleşen pull request yok",
 	"pullRequests.tab.all": "Tümü",
 	"pullRequests.tab.open": "Açık",
 	"pullRequests.tab.draft": "Taslak",
