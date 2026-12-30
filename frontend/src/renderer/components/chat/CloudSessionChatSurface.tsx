@@ -1,4 +1,3 @@
-import { chatSinceMove } from "../../lib/bot-chat";
 import type { ConversationActivity as CloudActivity, ConversationMessage as CloudMessage, ConversationContentSummary as CloudContent } from "../../../../../packages/shared/cloud/conversation-types";
 import { cloudConversationSnapshot as projectCloudConversation, cloudContinueTurnId, eventPayload, queuedSteerTurnID, queuedSteerStale, steerKey, showsConversation} from "../../../../../packages/shared/cloud/conversation";
 export { sessionEndedBy, turnStoppedBy, cloudInputActivity, showsConversation } from "../../../../../packages/shared/cloud/conversation";
@@ -68,7 +67,6 @@ import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import type { ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationSnapshot, SystemEventDetail, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
 import { isOrchestratorSession, type SessionProvisionStep, type WorkspaceSession } from "../../types/workspace";
-import { daemonTurnIds } from "./background-turns";
 import { requestWorkspaceRetry, startupRetryErrorText } from "../CloudSessionStartupError";
 import { CLOUD_STARTUP_STEPS, cloudDelivery, cloudFailedStartupStep, cloudWorkerComingForMessages } from "../../../../../packages/shared/cloud/session-lifecycle";
 import { scriptRunStatusText, scriptRunTitle } from "../ScriptRunPanel";
@@ -84,7 +82,7 @@ import { useCloudAgentSwitch, type AgentSwitchTransition } from "../../hooks/use
 import { apiErrorMessage } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, type ChatRetryControl } from "./ChatWorkspace";
-import { HiddenWorkerReportsContext, useWorkerUpdateIndex } from "./WorkerUpdates";
+import { HiddenWorkerReportsContext } from "./WorkerUpdates";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { useSideChatSurface } from "./sideChatSelection";
 import type { SideChatSendRequest } from "./sideChatBackend";
@@ -116,6 +114,7 @@ import { cloudInboxQueryKey, mentionMetadata, probeCloudInbox } from "../../lib/
 import { clearMentionFocus, mentionFallbackEvents, mentionMessageId, useMentionFocus } from "../../lib/cloud-mention-open";
 import { useCloudInboxSupport } from "../../hooks/useCloudNotifications";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
+import { useShownConversation } from "../../hooks/useShownConversation";
 import { useWindowAttention } from "../../hooks/useWindowAttention";
 import type { CloudCpAside, CloudCpAsideListResponse, CloudCpMentionCandidates, CloudCpNotificationListResponse } from "../../lib/cloud-cp/types";
 import {
@@ -2574,15 +2573,12 @@ export function CloudSessionChatSurface({
 	const queuedSteerOffered = offering.features.includes(QUEUED_STEER_FEATURE) && !readOnly && session.isTerminated !== true;
 	// An orchestrator's chat shows only what its filter keeps (Orchestrator V2).
 	// A reply with quotes steers as a message steered in from the queue, which needs queued-steer.
-	const sinceMove = useMemo(() => (movedAt ? chatSinceMove(snapshot.items, movedAt) : undefined), [movedAt, snapshot.items]);
+	const { shownItems = snapshot.items, startsAtMove, wakeTurnIds, hiddenWorkerReports } = useShownConversation(snapshot, { itemFilter, movedAt, orchestratorV2: cloud?.orchestratorV2 === true });
 	const shownSnapshot = useMemo(() => {
 		const steerable = queuedSteerOffered ? { ...snapshot, supportsSteerExcerpts: true } : snapshot;
 		if (arrival) return { ...steerable, items: [] };
-		return itemFilter ? { ...steerable, items: itemFilter(sinceMove ?? steerable.items) } : steerable;
-	}, [arrival, itemFilter, queuedSteerOffered, sinceMove, snapshot]);
-	// Read before the filter drops the prompts that mark them.
-	const wakeTurnIds = useMemo(() => (itemFilter ? daemonTurnIds(snapshot, cloud?.orchestratorV2 === true) : undefined), [cloud?.orchestratorV2, itemFilter, snapshot]);
-	const hiddenWorkerReports = useWorkerUpdateIndex(itemFilter ? snapshot.items : undefined);
+		return shownItems === snapshot.items ? steerable : { ...steerable, items: shownItems };
+	}, [arrival, queuedSteerOffered, shownItems, snapshot]);
 	const latestFailedTurn = latestLoginCandidate(snapshot)?.id;
 	const failedLogin = latestFailedTurn && ownLogin && ready
 		? JSON.stringify([baseUrl, userId, cloud?.orgId, session.id, session.provider, latestFailedTurn, agentAccounts]) : undefined;
@@ -3496,7 +3492,7 @@ export function CloudSessionChatSurface({
 			// wait for the read. A read that found only session and pull request
 			// updates is still pending while it reads back to a message (readingBack).
 			historyPending={(Boolean(cloud && ready) && ((eventsQuery.data === undefined && !eventsQuery.isError) || readingBack) && !openedNew) || chatControls.branchesUnknown}
-			hasOlder={history?.hasOlder && !sinceMove && !arrival}
+			hasOlder={history?.hasOlder && !startsAtMove && !arrival}
 			loadingOlder={history?.loadingOlder}
 			onLoadOlder={onLoadOlder}
 			localEchos={openingEchos}
