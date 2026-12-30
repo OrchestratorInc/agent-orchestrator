@@ -2141,6 +2141,7 @@
 	"pr.comments.copyLink": "Copiar link",
 	"pr.comments.bot": "bot",
 	"pr.comments.none": "Ainda não há comentários.",
+	"pr.comments.linkedMissing": "O comentário do link não é exibido aqui.",
 	"pr.comments.openOnProvider": "Abrir no GitHub",
 	"pr.comments.reply": "Responder",
 	"pr.comments.cancel": "Cancelar",

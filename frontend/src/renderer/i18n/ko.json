@@ -2101,6 +2101,7 @@
 	"pr.comments.copyLink": "링크 복사",
 	"pr.comments.bot": "봇",
 	"pr.comments.none": "아직 댓글이 없습니다.",
+	"pr.comments.linkedMissing": "링크된 댓글이 여기에 표시되지 않습니다.",
 	"pr.comments.openOnProvider": "GitHub에서 열기",
 	"pr.comments.reply": "답글",
 	"pr.comments.cancel": "취소",

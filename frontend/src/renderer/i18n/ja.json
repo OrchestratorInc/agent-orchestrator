@@ -2101,6 +2101,7 @@
 	"pr.comments.copyLink": "リンクをコピー",
 	"pr.comments.bot": "ボット",
 	"pr.comments.none": "まだコメントはありません。",
+	"pr.comments.linkedMissing": "リンク先のコメントはここに表示されていません。",
 	"pr.comments.openOnProvider": "GitHub で開く",
 	"pr.comments.reply": "返信",
 	"pr.comments.cancel": "キャンセル",

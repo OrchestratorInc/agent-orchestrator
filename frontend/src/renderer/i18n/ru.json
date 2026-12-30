@@ -2058,6 +2058,7 @@
 	"pr.comments.copyLink": "Копировать ссылку",
 	"pr.comments.bot": "бот",
 	"pr.comments.none": "Комментариев пока нет.",
+	"pr.comments.linkedMissing": "Комментарий по ссылке здесь не показан.",
 	"pr.comments.openOnProvider": "Открыть на GitHub",
 	"pr.comments.reply": "Ответить",
 	"pr.comments.cancel": "Отмена",

@@ -2101,6 +2101,7 @@
 	"pr.comments.copyLink": "Link kopieren",
 	"pr.comments.bot": "Bot",
 	"pr.comments.none": "Noch keine Kommentare.",
+	"pr.comments.linkedMissing": "Der verlinkte Kommentar wird hier nicht angezeigt.",
 	"pr.comments.openOnProvider": "Auf GitHub öffnen",
 	"pr.comments.reply": "Antworten",
 	"pr.comments.cancel": "Abbrechen",
