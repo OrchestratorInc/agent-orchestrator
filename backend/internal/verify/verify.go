@@ -388,7 +388,11 @@ func (o *Options) record(ctx context.Context, result *Result) (stop func()) {
 	}
 	var err error
 	if size != (image.Point{}) {
-		err = o.Browser(ctx, "set", "viewport", strconv.Itoa(size.X), strconv.Itoa(size.Y), "1.5")
+		page := []string{"set", "viewport", strconv.Itoa(size.X), strconv.Itoa(size.Y)}
+		if own {
+			page = append(page, pixelDensity)
+		}
+		err = o.Browser(ctx, page...)
 	}
 	if err == nil {
 		err = o.Browser(ctx, "open", o.Recipe.URL)

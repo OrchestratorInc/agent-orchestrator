@@ -20,6 +20,24 @@ import (
 // browser by the AGENT_BROWSER_* variables next to it.
 const BrowserProgramVariable = "AO_VERIFY_BROWSER"
 
+// pixelDensity makes the video sharp. The browser has to start with it: at a
+// density that only the page has, the recorder takes screenshots instead of
+// Chrome's own frames, and on a busy page clicks are late and miss.
+const pixelDensity = "1.5"
+
+// browserArgs adds pixelDensity to the person's own start options for Chrome.
+func browserArgs(own string) string {
+	const density = "--force-device-scale-factor=" + pixelDensity
+	switch {
+	case strings.TrimSpace(own) == "":
+		return density
+	case strings.Contains(own, "\n"):
+		return strings.TrimRight(own, "\n") + "\n" + density
+	default:
+		return own + "," + density
+	}
+}
+
 // takeBrowser holds the browser that records this run.
 func (o *Options) takeBrowser(ctx context.Context) (release func(), err error) {
 	if o.Browser != nil {
@@ -47,6 +65,7 @@ func (o *Options) takeBrowser(ctx context.Context) (release func(), err error) {
 		"AGENT_BROWSER_CONFIG=" + config,
 		"AGENT_BROWSER_SOCKET_DIR=" + dir,
 		"AGENT_BROWSER_SESSION=" + session,
+		"AGENT_BROWSER_ARGS=" + browserArgs(os.Getenv("AGENT_BROWSER_ARGS")),
 		"AGENT_BROWSER_IDLE_TIMEOUT_MS=" + strconv.FormatInt(idle.Milliseconds(), 10),
 		"BREAKPAD_DUMP_LOCATION=" + filepath.Join(dir, "crashes"), // Chrome's own, else in its profile folder.
 	}

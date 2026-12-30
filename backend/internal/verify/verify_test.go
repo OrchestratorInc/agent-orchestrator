@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -96,6 +98,34 @@ func failedStep(result *Result) string {
 		}
 	}
 	return ""
+}
+
+// The recorder misses clicks when only the page has a density of its own.
+func TestTheBrowserStartsWithTheDensityOfTheVideo(t *testing.T) {
+	const density = "--force-device-scale-factor=1.5"
+	for own, want := range map[string]string{
+		"":                          density,
+		"--no-sandbox,--lang=de":    "--no-sandbox,--lang=de," + density,
+		"--no-sandbox\n--lang=de\n": "--no-sandbox\n--lang=de\n" + density,
+	} {
+		if got := browserArgs(own); got != want {
+			t.Errorf("%q: %q, want %q", own, got, want)
+		}
+	}
+	recipe, _ := appRecipe(t)
+	var pages []string
+	browser := func(_ context.Context, args ...string) error {
+		if args[0] == "set" {
+			pages = append(pages, strings.Join(args, " "))
+		}
+		return nil
+	}
+	if err := Run(t.Context(), Options{Root: t.TempDir(), OutDir: t.TempDir(), LockDir: t.TempDir(), Recipe: recipe, Browser: browser, Size: image.Pt(390, 844), Log: io.Discard}, &Result{}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"set viewport 390 844"}; !slices.Equal(pages, want) {
+		t.Errorf("a browser that was started elsewhere got %q, want %q", pages, want)
+	}
 }
 
 func TestRunTestsTheAppAndKeepsTheProof(t *testing.T) {

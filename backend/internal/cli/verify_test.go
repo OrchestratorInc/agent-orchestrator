@@ -231,6 +231,9 @@ echo "$AGENT_BROWSER_SESSION $*" >>'` + calls + `'
 	if _, _, err := executeCLIRoot(t, Deps{}, "browser", "fail"); err == nil || err.Error() != "No such button (exit status 1)" {
 		t.Fatalf("err = %v", err)
 	}
+	if args := os.Getenv("AGENT_BROWSER_ARGS"); args != "--force-device-scale-factor=1.5" {
+		t.Errorf("Chrome starts with %q", args)
+	}
 	log, _ := os.ReadFile(calls)
 	session, _, _ := strings.Cut(string(log), " ")
 	want := []string{"close", "set viewport 1280 720 1.5", "open " + app.URL, "record start " + filepath.Join(out, "video.mp4") + " --cursor", "record stop", "close", "click #add", "fail", ""}
