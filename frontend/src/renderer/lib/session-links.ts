@@ -313,12 +313,15 @@ export function remarkSessionLinks() {
 }
 
 // CJK and Arabic sentence and bracket marks separate clauses without spaces.
-const PLAIN_TOKEN = /[^\s\u060C\u061B\u061F\u06D4\u3001\u3002\u3008-\u3011\u3014\u3015\uFF01\uFF08\uFF09\uFF0C\uFF0E\uFF1A\uFF1B\uFF1F\uFF3B\uFF3D\uFF5B\uFF5D\uFF61-\uFF64]+/g;
+const CJK_ARABIC_MARKS = "\u060C\u061B\u061F\u06D4\u3001\u3002\u3008-\u3011\u3014\u3015\uFF01\uFF08\uFF09\uFF0C\uFF0E\uFF1A\uFF1B\uFF1F\uFF3B\uFF3D\uFF5B\uFF5D\uFF61-\uFF64";
+const LEADING_CJK_ARABIC = new RegExp(`^[${CJK_ARABIC_MARKS}]+`);
+const NEXT_CJK_ARABIC = new RegExp(`[${CJK_ARABIC_MARKS}]`, "g");
 // Quotes and brackets around a word, and the prose punctuation after it.
 const LEADING_WRAP = /^[("'“‘[<]+/;
 const TRAILING_WRAP = /[)"'”’\]>.,;:!?]+$/;
 // `~/x`, `./x`, `/a/b`; a bare `/word` reads as a slash command, not a path.
 const ROOTED_PATH = /^(?:~|\.{1,2})\/\S|^\/[^\s/]+\//;
+const ROOTED_FILE_END = /(?:\.[\w@+-]+(?::\d+){0,2}|:\d+(?::\d+)?)$/;
 // `a/b/c`, or `a/b.ext` (`a/b.test.tsx`, `a/.env.local`), optionally with `:line[:col]`. A single `and/or` is prose.
 const RELATIVE_PATH = /^[\w.-]+(?:\/[\w.@+-]+){2,}(?::\d+){0,2}$|^[\w.-]+\/[\w@+-]*(?:\.[\w@+-]+)+(?::\d+){0,2}$/;
 
@@ -328,18 +331,36 @@ const RELATIVE_PATH = /^[\w.-]+(?:\/[\w.@+-]+){2,}(?::\d+){0,2}$|^[\w.-]+\/[\w@+
  */
 export function findPlainReferences(text: string, sessionProjects: ReadonlyMap<string, string>): TextMatch[] {
 	const matches: TextMatch[] = [];
-	for (const word of text.matchAll(PLAIN_TOKEN)) {
-		const lead = LEADING_WRAP.exec(word[0])?.[0].length ?? 0;
-		const token = word[0].slice(lead).replace(TRAILING_WRAP, "");
-		if (!token) continue;
-		const projectId = sessionProjects.get(token);
-		const node = projectId
-			? linkNode(`${SESSION_LINK_PREFIX}${encodeURIComponent(projectId)}/${encodeURIComponent(token)}`, token)
-			: ROOTED_PATH.test(token) || RELATIVE_PATH.test(token)
-				? { type: "inlineCode", value: token }
-				: undefined;
-		const start = word.index + lead;
-		if (node) matches.push({ start, end: start + token.length, node });
+	for (const word of text.matchAll(/\S+/g)) {
+		const raw = word[0];
+		let cursor = 0;
+		while (cursor < raw.length) {
+			cursor += LEADING_CJK_ARABIC.exec(raw.slice(cursor))?.[0].length ?? 0;
+			if (cursor >= raw.length) break;
+			const lead = LEADING_WRAP.exec(raw.slice(cursor))?.[0].length ?? 0;
+			const tokenStart = cursor + lead;
+			const rooted = ROOTED_PATH.test(raw.slice(tokenStart));
+			let end = raw.length;
+			NEXT_CJK_ARABIC.lastIndex = tokenStart;
+			for (let mark = NEXT_CJK_ARABIC.exec(raw); mark; mark = NEXT_CJK_ARABIC.exec(raw)) {
+				const candidate = raw.slice(tokenStart, mark.index).replace(TRAILING_WRAP, "");
+				if (!rooted || (ROOTED_PATH.test(candidate) && ROOTED_FILE_END.test(candidate))) {
+					end = mark.index;
+					break;
+				}
+			}
+			const token = raw.slice(tokenStart, end).replace(TRAILING_WRAP, "");
+			if (token) {
+				const projectId = sessionProjects.get(token);
+				const node = projectId
+					? linkNode(`${SESSION_LINK_PREFIX}${encodeURIComponent(projectId)}/${encodeURIComponent(token)}`, token)
+					: ROOTED_PATH.test(token) || RELATIVE_PATH.test(token)
+						? { type: "inlineCode", value: token }
+						: undefined;
+				if (node) matches.push({ start: word.index + tokenStart, end: word.index + tokenStart + token.length, node });
+			}
+			cursor = end;
+		}
 	}
 	return matches;
 }

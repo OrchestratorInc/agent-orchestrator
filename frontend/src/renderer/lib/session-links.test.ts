@@ -208,6 +208,11 @@ describe("session links", () => {
 		expect(found("تم الحفظ في /workspace/src/app.ts:42،يرجى المراجعة")).toEqual([["/workspace/src/app.ts:42", "inlineCode"]]);
 		expect(found("Saved to /workspace/src/app.ts:42. Please check.")).toEqual([["/workspace/src/app.ts:42", "inlineCode"]]);
 		expect(found("Saved to /workspace/資料/report.md. Please check.")).toEqual([["/workspace/資料/report.md", "inlineCode"]]);
+		expect(found("已保存到 /workspace/資料（最終）/report.md，請檢查")).toEqual([["/workspace/資料（最終）/report.md", "inlineCode"]]);
+		expect(found("./docs/報告書（最終）.md と /workspace/報告（1）/src/app.ts")).toEqual([
+			["./docs/報告書（最終）.md", "inlineCode"],
+			["/workspace/報告（1）/src/app.ts", "inlineCode"],
+		]);
 
 		const tree = {
 			type: "paragraph",
