@@ -42,7 +42,7 @@ export function nextComputerRequest(requests: readonly ComputerRequest[], hidden
 
 /** The details that change what runs, beside its text. */
 export function computerRequestDetails(request: ComputerRequest): string {
-	return [request.harness, request.model, request.effort, request.branch].filter(Boolean).join(" · ");
+	return [request.displayName && `“${request.displayName}”`, request.harness, request.model, request.effort, request.branch].filter(Boolean).join(" · ");
 }
 
 /** The site a sign-in link opens, or null for a link the app must not open. */

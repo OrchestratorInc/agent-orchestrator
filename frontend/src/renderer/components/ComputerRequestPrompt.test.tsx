@@ -14,7 +14,7 @@ import { ComputerRequestPrompt } from "./ComputerRequestPrompt";
 
 const task: ComputerRequest = {
 	id: "r1", orgId: "o1", sessionId: "s1", hostId: "host-1", action: "start", digest: "d1", state: "waiting", signedOut: false, outsideFeedback: false,
-	askedAt: "2026-12-29T00:00:00Z", expiresAt: "2026-12-30T00:00:00Z", computer: "build-box", sessionName: "Fix login", projectName: "acme", target: "api", harness: "codex", text: "Run the slow tests",
+	askedAt: "2026-12-29T00:00:00Z", expiresAt: "2026-12-30T00:00:00Z", computer: "build-box", sessionName: "Fix login", projectName: "acme", target: "api", harness: "codex", displayName: "Nightly tests", text: "Run the slow tests",
 };
 const posts = () => mocks.fetch.mock.calls.filter(([, init]) => init.method === "POST").map(([url, init, account]) => [url.replace("https://cloud.test/api/cloud/v1/me/computer-requests", ""), JSON.parse(init.body), account]);
 const open = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ComputerRequestPrompt /></QueryClientProvider>);
@@ -44,6 +44,7 @@ it("answers the exact task it showed, without taking focus", async () => {
 	expect(document.body).toHaveFocus();
 	expect(screen.getByText("Run the slow tests")).toBeVisible();
 	expect(screen.getByText(/machine host-1/)).toBeVisible();
+	expect(screen.getByText("“Nightly tests” · codex")).toBeVisible();
 	await press("Allow once");
 	await waitFor(() => expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull());
 	expect(posts()).toEqual([["/r1", { allow: true, digest: "d1" }, "u1"]]);

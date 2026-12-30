@@ -35,7 +35,7 @@ import { CloudError } from "./errors";
 
 const task: ComputerRequest = {
 	id: "r1", orgId: "o1", sessionId: "s1", hostId: "host-1", action: "start", digest: "d1", state: "waiting", signedOut: false, outsideFeedback: false,
-	askedAt: "2026-12-29T00:00:00Z", expiresAt: "2026-12-30T00:00:00Z", computer: "build-box", sessionName: "Fix login", projectName: "acme", target: "api", harness: "codex", text: "Run the slow tests",
+	askedAt: "2026-12-29T00:00:00Z", expiresAt: "2026-12-30T00:00:00Z", computer: "build-box", sessionName: "Fix login", projectName: "acme", target: "api", harness: "codex", displayName: "Nightly tests", text: "Run the slow tests",
 };
 
 let renderer: ReactTestRenderer | undefined;
@@ -60,6 +60,7 @@ it("answers the exact task it showed", async () => {
 	const root = await render(<ComputerRequestSheet id="r1" />);
 	expect(words(root)).toContain("Run the slow tests");
 	expect(words(root)).toContain("host-1");
+	expect(words(root)).toContain("“Nightly tests” · codex");
 	await press(root, "Allow once");
 	expect(fixtures.answer).toHaveBeenCalledWith("r1", "d1", true);
 	expect(fixtures.back).toHaveBeenCalled();
