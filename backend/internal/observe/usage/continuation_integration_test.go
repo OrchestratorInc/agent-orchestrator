@@ -5,11 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
 )
 
@@ -78,11 +78,11 @@ func writeLine(t *testing.T, path, content string) {
 	}
 }
 
-func TestCollectorCountsABackgroundTaskWithoutFinalizingTheWorker(t *testing.T) {
+func TestCollectorCountsBackgroundTasksWithoutFinalizingTheWorker(t *testing.T) {
 	ctx := context.Background()
 	now := time.Unix(1700000000, 0).UTC()
 	store, session := seedUsageTestSession(
-		t, t.TempDir(), "usage", domain.HarnessClaudeCode, domain.ActivityIdle, "worker-root", now,
+		t, t.TempDir(), "my.app", domain.HarnessClaudeCode, domain.ActivityIdle, "worker-root", now,
 	)
 	worker, err := store.UpsertUsageBinding(ctx, domain.UsageBindingRecord{
 		SessionID: session.ID, Harness: session.Harness, NativeRootID: "worker-root",
@@ -90,36 +90,44 @@ func TestCollectorCountsABackgroundTaskWithoutFinalizingTheWorker(t *testing.T) 
 	})
 	mustNoError(t, err)
 
-	claudeRoot := t.TempDir()
-	workspace := filepath.Join(t.TempDir(), "background-tasks", "title-123")
-	mustNoError(t, os.MkdirAll(workspace, 0o700))
-	resolved, err := filepath.EvalSymlinks(workspace)
-	mustNoError(t, err)
-	projectDir := strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
-			return r
-		}
-		return '-'
-	}, resolved)
-	writeLine(t, filepath.Join(claudeRoot, projectDir, "title-call.jsonl"),
-		`{"type":"assistant","uuid":"u1","message":{"id":"msg-t","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":40,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":6}}}`+"\n")
-
-	collector := usagesvc.NewCollector(store, usagesvc.SourceRoots{ClaudeProjects: claudeRoot}, nil)
-	mustNoError(t, collector.RecordBackgroundTask(ctx, session.ID, session.Harness, workspace))
-
-	call, ok, err := store.GetUsageBinding(ctx, session.ID, session.Harness, "title-call")
-	if err != nil || !ok {
-		t.Fatalf("background binding ok=%v err=%v", ok, err)
+	collector := usagesvc.NewCollector(store, usagesvc.SourceRoots{
+		ClaudeProjects: t.TempDir(), ClaudeBackground: filepath.Join(t.TempDir(), "background"),
+	}, nil)
+	ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return now }})
+	record := func(input, output int64) {
+		t.Helper()
+		mustNoError(t, collector.RecordBackgroundTask(ctx, session.ID, session.Harness, []ports.ChatModelUsage{
+			{Model: "claude-x[1m]", InputTokens: input, OutputTokens: output},
+		}))
 	}
-	if call.State != domain.UsageBindingFinalizing || call.ProviderHint != "anthropic" {
-		t.Fatalf("background binding = %+v, want finalizing on the worker's route", call)
+	assertSettled := func(tokens int64) {
+		t.Helper()
+		for range 3 {
+			ingestAllWatchable(ctx, t, store, ingestor)
+			mustNoError(t, collector.ReconcileSources(ctx, -1))
+			now = now.Add(time.Minute)
+		}
+		assertTokenAggregate(t, store, session.ID, tokens)
+		calls, ok, err := store.GetUsageBinding(ctx, session.ID, session.Harness, "background-"+string(session.ID))
+		if err != nil || !ok || calls.State != domain.UsageBindingComplete || calls.LastErrorCode != "" || calls.ProviderHint != "anthropic" {
+			t.Fatalf("background binding = %+v ok=%v err=%v, want complete on the worker's route", calls, ok, err)
+		}
+	}
+
+	record(40, 6)
+	assertSettled(46)
+	record(10, 1)
+	record(20, 2)
+	assertSettled(79)
+
+	models, err := store.ListUsageModelAggregates(ctx, session.ID)
+	mustNoError(t, err)
+	if len(models) != 1 || models[0].ModelID != "claude-x" {
+		t.Fatalf("models = %+v, want claude-x alone", models)
 	}
 	after, _, err := store.GetUsageBinding(ctx, session.ID, session.Harness, "worker-root")
 	mustNoError(t, err)
 	if after.State != worker.State {
 		t.Fatalf("worker binding state = %s, want %s", after.State, worker.State)
 	}
-
-	ingestAllWatchable(ctx, t, store, NewIngestor(store, IngestorConfig{Clock: func() time.Time { return now }}))
-	assertTokenAggregate(t, store, session.ID, 46)
 }

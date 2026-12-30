@@ -91,14 +91,21 @@ func TestRunBackgroundTaskAnswersWithTheMessageStartedLast(t *testing.T) {
 			{Kind: ports.ChatEventMessageCompleted, ProviderItemID: "z", Text: "Fix renderer"},
 			{Kind: ports.ChatEventMessageDelta, ProviderItemID: "a", Delta: " Still."},
 			{Kind: ports.ChatEventMessageCompleted, ProviderItemID: "a", Text: "Working. Still."},
+			{Kind: ports.ChatEventUsage, Usage: &ports.ChatUsage{Models: []ports.ChatModelUsage{{Model: "small", InputTokens: 40}}}},
 		},
 	}
 	service := chatsvc.New(chatsvc.Options{
 		Drivers: fakeRegistry{driver: fakeDriver{conv: conversation}}, NewID: func() string { return "task" },
 	})
-	title, err := service.RunBackgroundTask(context.Background(), domain.HarnessClaudeCode, ports.ChatStartConfig{}, "Fix the renderer")
+	var used []ports.ChatModelUsage
+	title, err := service.RunBackgroundTask(context.Background(), domain.HarnessClaudeCode, ports.ChatStartConfig{
+		OnBackgroundUsage: func(models []ports.ChatModelUsage) { used = models },
+	}, "Fix the renderer")
 	if err != nil || title != "Fix renderer" {
 		t.Fatalf("RunBackgroundTask = %q, %v; want the message started last", title, err)
+	}
+	if len(used) != 1 || used[0].Model != "small" || used[0].InputTokens != 40 {
+		t.Fatalf("usage = %+v, want the reply's tokens", used)
 	}
 }
 

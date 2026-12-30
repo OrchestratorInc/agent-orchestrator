@@ -59,7 +59,7 @@ func (s *Service) RunBackgroundTask(ctx context.Context, harness domain.AgentHar
 			prompt = instructions
 		}
 	}
-	return runBackgroundTurn(ctx, harness, conversation, prompt, filtered)
+	return runBackgroundTurn(ctx, harness, conversation, prompt, filtered, cfg.OnBackgroundUsage)
 }
 
 func filterBackgroundTaskContent(content []ports.ChatContent, caps ports.ChatCapabilities) []ports.ChatContent {
@@ -86,7 +86,7 @@ func filterBackgroundTaskContent(content []ports.ChatContent, caps ports.ChatCap
 	return filtered
 }
 
-func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, conversation ports.ChatConversation, prompt string, content []ports.ChatContent) (string, error) {
+func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, conversation ports.ChatConversation, prompt string, content []ports.ChatContent, onUsage func([]ports.ChatModelUsage)) (string, error) {
 	settings, err := backgroundTaskSettings(ctx, conversation)
 	if err != nil {
 		return "", errors.Errorf("configure background %s task: %w", harness, err)
@@ -122,6 +122,10 @@ func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, convers
 				continue
 			}
 			switch event.Kind {
+			case ports.ChatEventUsage:
+				if onUsage != nil && event.Usage != nil && len(event.Usage.Models) > 0 {
+					onUsage(event.Usage.Models)
+				}
 			case ports.ChatEventMessageDelta:
 				if _, seen := order[event.ProviderItemID]; !seen {
 					order[event.ProviderItemID] = len(order)
