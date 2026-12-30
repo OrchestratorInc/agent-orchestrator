@@ -10,9 +10,6 @@ ON CONFLICT (pr_url, review_id) DO UPDATE SET
     body = excluded.body,
     target_sha = excluded.target_sha;
 
--- name: DeletePRReviews :exec
-DELETE FROM pr_reviews WHERE pr_url = ?;
-
 -- name: DeletePRReview :exec
 DELETE FROM pr_reviews WHERE pr_url = ? AND review_id = ?;
 

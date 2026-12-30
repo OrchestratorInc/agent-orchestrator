@@ -18,9 +18,8 @@ cd backend && go build ./... && go test -race ./...
 ```
 
 `npm run lint` (from the repo root) runs `go test ./...` plus golangci-lint.
-Frontend checks live under `frontend/` (`npm run typecheck`, `npm run build`).
-See [`AGENTS.md`](../AGENTS.md) for the regen workflow when touching the API
-surface (`npm run sqlc`, `npm run api`).
+Frontend checks live under `frontend/` (`npm run typecheck`, `npm test`).
+See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
 
 ## Shipped
 
@@ -36,11 +35,11 @@ surface (`npm run sqlc`, `npm run api`).
   rollback, cleanup, send, activity, PR claim/list. Orchestrator routes
   (list/spawn/get) are wired too.
 - One daemon-committed interface per session. TUI sessions retain the established
-  native PTY/ConPTY agent runtime (tmux for legacy/fallback); Chat sessions use runtime-less native controllers,
+  native PTY/ConPTY agent runtime; Chat sessions use runtime-less native controllers,
   persist provider conversation identity, and dispatch lifecycle reactions
   through the same mode-aware session manager. A durable, capability-gated
-  drain/interrupt handoff can move the same Claude Code or Codex native
-  conversation between TUI and Chat without changing the AO session/worktree;
+  drain/interrupt handoff can move the same native conversation
+  of a supporting harness between TUI and Chat without changing the AO session/worktree;
   rollback, restart recovery, controller-generation fencing, and a transition
   message outbox preserve the one-controller invariant.
 - Codex and registered ACP Chat providers are
@@ -68,7 +67,13 @@ surface (`npm run sqlc`, `npm run api`).
   `cline --acp`), Goose (native `goose acp`),
   Kilo Code (native `kilocode acp`), Kiro (native `kiro-cli acp`), Vibe
   (native `vibe-acp`), Cursor, OpenCode 1 and 2, Droid, Grok, Kimchi, Kimi, Pi,
-  OMP, Qwen, DeepSeek Harness, GitHub Copilot, and
+  OMP, Qwen, DeepSeek Harness, GitHub Copilot, Gemini CLI, MiniMax Code, MiMo
+  Code, Devin, Muse, fx, Open Interpreter, Stakpak, Prime Agent, OpenHands
+  (each native ACP), Aider, Amp, Crush, Continue, memcode, Codewhale, Mastra
+  Code, Tau, and Perplexity (headless CLIs behind AO's `ao chat-bridge` ACP agent, which
+  like Pi are admitted only in bypass-permissions because headless modes
+  cannot ask for approval; Amp and Perplexity are also admitted in auto, where
+  they already run commands without asking), and
   the built-in Unreal Agent library. Unreal Agent Chat runs on macOS and Linux
   behind AO's detached provider host, persists its native session plus an
   acknowledged AO event journal, and currently requires an explicit
@@ -79,8 +84,7 @@ surface (`npm run sqlc`, `npm run api`).
   (verified live: a non-read-only shell under auto-edit asks), so AO maps its
   permission modes onto Qwen's (default to Ask Permissions) and admits Qwen Chat
   in every mode. GitHub Copilot Chat uses native `copilot --acp` and requires
-  Copilot CLI 1.0.93 or newer; see [the Copilot harness note](harnesses/copilot.md)
-  for its approval mapping and model limits. OMP Chat uses native `omp acp` and requires OMP
+  Copilot CLI 1.0.93 or newer. OMP Chat uses native `omp acp` and requires OMP
   15.0.0 or newer. Pi's independently installed pi-acp adapter does not enforce
   approval modes, so AO admits Pi Chat only after the user explicitly chooses the
   per-session bypass-permissions fallback. The binding reuses the existing Pi config environment and auth
@@ -88,17 +92,18 @@ surface (`npm run sqlc`, `npm run api`).
   binary/auth/environment resolution and does not bundle provider CLIs; Unreal
   Agent is the library-backed exception. Cursor has both Chat and TUI adapters; cross-interface history handoff is a separate capability and must not be inferred from Chat registration.
   Per-binding launch shapes, permission mappings, standing-instruction handling,
-  and the TUI-only harness blocker matrix are in
+  and the headless bridge are in
   [docs/harnesses/acp-bindings.md](harnesses/acp-bindings.md).
 - MiMo Code 0.1.14+ is available as a TUI worker/orchestrator harness with
   model selection, native-session restore, workspace activity hooks, and
-  truthful configured-credential readiness. Chat and reviewer support are not
-  claimed.
+  truthful configured-credential readiness, and Chat through `mimo acp`.
+  Reviewer support is not claimed.
 - Project CRUD plus per-project config (`PUT /projects/{id}/config`).
 - PR action engine wired into the API: `POST /prs/{id}/merge` and
   `/prs/{id}/resolve-comments`.
-- Review routes registered: `GET /reviews`, `POST /reviews/execute`,
-  `POST /reviews/{id}/send`.
+- Review routes: `/sessions/{sessionId}/reviews` with its trigger, submit, cancel,
+  kill, restore, rerequest, switch and comment-resolve actions, and the reviewer
+  conversation under `/reviews/{reviewId}/conversation`.
 - Interactive reviewer adapters: Aider, Agy, Amp, Auggie, Autohand,
   Claude Code, Cline, Codex, GitHub Copilot, Crush, Cursor, Devin, Droid,
   Grok, Kilo Code, Kimchi, Kiro, Kimi, Muse, OpenCode 1 and 2, and Pi.
@@ -128,15 +133,13 @@ surface (`npm run sqlc`, `npm run api`).
   desktop restarts while their runtimes live. Explicit close, confirmed exit,
   and session/worktree teardown remain cleanup boundaries; new trusted command
   and authentication terminals remain scoped to their originating app launch.
-- Terminal mux over WebSocket (`/mux`): detached native PTY host for new macOS
-  and Linux sessions, per-client `tmux attach` for persisted legacy handles
-  and native-host startup fallback, and a ConPTY loopback host on Windows.
-  macOS spawn still checks configured/bundled/system tmux; Linux native spawn
-  skips that check, while `doctor` continues to probe tmux on both platforms.
+- Terminal mux over WebSocket (`/mux`): detached native PTY host on macOS
+  and Linux, and a ConPTY loopback host on Windows. On start the daemon stops
+  any session an older version left running in tmux.
 - Lifecycle reducer plus reaper (`internal/observe/reaper`).
 - Agent adapter platform under `internal/adapters/agent/` (see the public capability catalog for the current harness set) with a
   registry and `ao hooks` activity dispatch.
-- Experimental fx adapter: Terminal UI only (no Chat), with restore, agent
+- Experimental fx adapter: Terminal UI and Chat (`fx acp`), with restore, agent
   switching, and Settings installation.
 - Daemon-owned in-memory agent readiness coordination with normalized
   installation/authentication observations, purpose-specific freshness,
@@ -146,8 +149,8 @@ surface (`npm run sqlc`, `npm run api`).
   Harness → Account tab. An account is a CLI config folder (`CLAUDE_CONFIG_DIR`
   or `CODEX_HOME`) signed in by the CLI's own login; history stays shared, AO
   never reads a token, and new tasks start on the provider's default account.
-  A session's Summary shows its account and moves the session to another one
-  (restart plus native resume, rolled back on failure).
+  A session's Summary (in V2, its details card) shows its account and moves the
+  session to another one (restart plus native resume, rolled back on failure).
   The older device-global Codex switcher has no UI; its daemon API
   (`/api/v1/agents/codex/accounts*`) remains.
   Users can sign accounts out and delete inactive signed-out accounts.
@@ -203,15 +206,18 @@ surface (`npm run sqlc`, `npm run api`).
   Reopening creates a fresh window; **Quit AO Completely** in the tray performs
   a full exit and stops agents owned by that desktop's daemon, keeping session
   history and worktrees available for resume. Unexpected desktop exit also stops
-  those agents after the supervisor grace period. Planned updates and restarts
+  those agents after the supervisor grace period. A daemon that replaced one
+  from `ao serve` or `ao service` keeps running with its agents in both cases.
+  Planned updates and restarts
   preserve them. Desktop browser targets stop with the window. Updates and system
-  shutdown still exit the app; Windows/Linux quit behavior is unchanged.
+  shutdown still exit the app. On Windows and Linux, closing the window also
+  leaves the app running in the tray.
 - Shell: sidebar (projects + sessions, add/remove project), sessions board,
-  session view + inspector, project settings, pull-requests page,
+  session view + inspector (including its pull requests tab), project settings,
   spawn-orchestrator flow.
 - SessionView renders from the session's persisted mode: the existing terminal
   surface for TUI, or the durable Chat timeline/composer for Chat. Chat retains
-  access to session-scoped worktree shells without creating an agent tmux pane.
+  access to session-scoped worktree shells without creating an agent terminal.
 - Compatible sessions expose "Switch to chat UI" / "Switch to terminal UI".
   The available direction, finish/stop policy, and recovery action depend on
   the harness and controller state. The dialog warns about drafts/queued turns;

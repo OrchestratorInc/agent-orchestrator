@@ -30,11 +30,25 @@ const TARGETS = {
 		asset: "agent-browser-win32-x64.exe",
 		sha256: "191a4a04bed6fbecc0260eb0fe73f1ab3779a9595bb74e414606b4f57a0ff120",
 	},
+	// agent-browser publishes no native Windows ARM64 binary (0.45.0 has only
+	// win32-x64), so the same verified x64 executable is bundled and Windows 11
+	// ARM64 runs it under x64 emulation. This is not native ARM64 support.
+	"win32-arm64": {
+		asset: "agent-browser-win32-x64.exe",
+		sha256: "191a4a04bed6fbecc0260eb0fe73f1ab3779a9595bb74e414606b4f57a0ff120",
+		emulated: true,
+	},
 };
 
 const target = TARGETS[`${process.platform}-${process.arch}`];
 if (!target) {
 	throw new Error(`agent-browser ${VERSION} is not packaged for ${process.platform}-${process.arch}`);
+}
+if (target.emulated) {
+	console.warn(
+		`agent-browser ${VERSION} has no native build for ${process.platform}-${process.arch}; ` +
+			`bundling ${target.asset} (x64), which runs under Windows ARM64 x64 emulation`,
+	);
 }
 
 const binaryName = process.platform === "win32" ? "agent-browser.exe" : "agent-browser";
@@ -79,7 +93,11 @@ if ((await readText(licenseVersionPath)).trim() !== VERSION) {
 	await writeFile(licenseVersionPath, `${VERSION}\n`, "utf8");
 }
 
-if (!quiet) console.log(`Prepared browser automation runtime for ${process.platform}-${process.arch}`);
+if (!quiet)
+	console.log(
+		`Prepared browser automation runtime for ${process.platform}-${process.arch}` +
+			(target.emulated ? " (x64 binary under ARM64 emulation)" : ""),
+	);
 
 async function fileSHA256(file) {
 	try {

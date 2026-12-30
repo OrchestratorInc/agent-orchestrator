@@ -31,8 +31,8 @@ export function shouldSignalAttention(type: string | undefined): boolean {
  * its visual signals (toast, dock bounce, taskbar flash) are skipped: the
  * renderer says it is on screen (`watched`), or the window has focus. A
  * notification that asks to alert while focused (a cloud mention or aside
- * reply about a session that is not on screen) counts only `watched`, so it
- * alerts even while AO's window is focused on another session.
+ * reply, or any with the Notifications revamp preview on) counts only
+ * `watched`, so it alerts even while AO's window is focused on another session.
  */
 export function alreadyLooking(
 	windowFocused: boolean,
@@ -62,6 +62,14 @@ const ALWAYS_SHOWN_TYPES: ReadonlySet<string> = new Set(["computer_use_remote"])
 /** Whether this notification shows even while Orchestrator's window has focus. */
 export function showsWhileLooking(type: string | undefined): boolean {
 	return type !== undefined && ALWAYS_SHOWN_TYPES.has(type);
+}
+
+/**
+ * Whether a notification may alert at all. The Notifications switch silences
+ * everything except a safety notice such as another computer using this one.
+ */
+export function allowedWhileNotificationsOff(type: string | undefined, notificationsEnabled: boolean): boolean {
+	return notificationsEnabled || showsWhileLooking(type);
 }
 
 /**

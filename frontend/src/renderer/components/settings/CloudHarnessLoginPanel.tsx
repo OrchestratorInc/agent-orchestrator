@@ -10,11 +10,12 @@ import type { CLOUD_AGENT_PROVIDERS } from "../../lib/cloud-agents";
 import { CLOUD_BROWSER_SIGN_IN } from "../../../../../packages/shared/cloud/agents";
 import { cn } from "../../lib/utils";
 import { useCloudCp } from "../../hooks/useCloudCp";
-import { cloudAgentAccountsQueryKey } from "../../hooks/useCloudAgentAccounts";
-import { providerConnectionsQueryKey } from "../../hooks/useProviderConnections";
+import { refreshCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
 import { aoBridge } from "../../lib/bridge";
 import type { CloudCpAddAgentAccountRequest } from "../../lib/cloud-cp";
 import { KEY_FIELD_CLASS, KeyWarning } from "./providerKeyUi";
+import { useCloudOrg } from "../../hooks/useCloudOrg";
+import { CloudEndpointMethod } from "./harness/CloudHarnessEndpoint";
 
 const BROWSER_LOGIN = "browser_login";
 
@@ -52,6 +53,9 @@ const CLOUD_LOGIN_METHODS: Record<CloudHarness, readonly LoginMethod[]> = {
 		{ value: "api_key", kind: "apiKey", provider: "Cursor", help: { site: "cursor.com/dashboard", url: "https://cursor.com/dashboard?tab=integrations" } },
 	],
 	agy: [{ value: BROWSER_LOGIN, kind: "browser", provider: "Google" }],
+	grok: [
+		{ value: "api_key", kind: "apiKey", provider: "Grok Build", help: { site: "grok.com/dashboard", url: "https://grok.com/dashboard/api-keys" } },
+	],
 	opencode: [
 		{ value: "opencode_api_key", kind: "apiKey", provider: "OpenCode", help: { site: "opencode.ai/auth", url: "https://opencode.ai/auth" } },
 		{ value: "anthropic_api_key", kind: "apiKey", provider: "Anthropic", help: ANTHROPIC_KEY_HELP },
@@ -88,22 +92,28 @@ function loginMethodsFor(agent: CloudHarness, credentialType: string | undefined
 // credential is personal: it runs the caller's cloud sessions in every org they
 // belong to. Without `account` the login replaces the harness's one login
 // (PUT /me/providers/{agent}); with it, it adds or signs in one of its accounts.
-export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChange }: {
+export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPendingChange }: {
 	agent: CloudHarness;
 	account?: CloudHarnessLoginAccount;
+	/** Ends the API keys with the harness's custom base URL, as the local panel
+	 * does; initiallyOpen opens it at once (its Edit button). */
+	endpoint?: { initiallyOpen?: boolean };
 	onClose: () => void;
 	/** Whether a browser login is waiting, so the page keeps this harness open until it ends. */
 	onPendingChange?: (pending: boolean) => void;
 }) {
 	const { t } = useTranslation();
-	const { client, baseUrl } = useCloudCp();
+	const { client, baseUrl, userId } = useCloudCp();
 	const queryClient = useQueryClient();
 	const titleId = useId();
 	const panelRef = useRef<HTMLElement>(null);
 	const methods = loginMethodsFor(agent, account?.id === "new" ? undefined : account?.credentialType);
+	const { org } = useCloudOrg(Boolean(endpoint));
+	// The custom base URL row is open, so no key form is.
+	const [endpointOpen, setEndpointOpen] = useState(Boolean(endpoint?.initiallyOpen));
 	// Like the local panel: a sign-in starts on click, a key or token opens its
 	// field under its row. With no sign-in to offer, the first key opens at once.
-	const [openMethod, setOpenMethod] = useState<string | null>(methods.some((method) => method.kind === "browser") ? null : methods[0].value);
+	const [openMethod, setOpenMethod] = useState<string | null>(endpoint?.initiallyOpen || methods.some((method) => method.kind === "browser") ? null : methods[0].value);
 	const [secret, setSecret] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [agyLoginAvailable, setAgyLoginAvailable] = useState<boolean | null>(null);
@@ -182,10 +192,7 @@ export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChang
 	// On success the panel closes; the row's status line shows the connection.
 	// A panel that already left closes nothing, so a newer panel stays open.
 	const finish = async () => {
-		await Promise.all([
-			queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey }),
-			queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey }),
-		]);
+		await refreshCloudAgentAccounts(queryClient, baseUrl, userId);
 		if (!unmountedRef.current) onClose();
 	};
 
@@ -249,6 +256,7 @@ export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChang
 			return;
 		}
 		setOpenMethod(openMethod === method.value ? null : method.value);
+		setEndpointOpen(false);
 		setSecret("");
 		setError(null);
 	};
@@ -303,8 +311,7 @@ export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChang
 									<label htmlFor={titleId + "-secret"} className={fieldLabelClass}>{t(method.kind === "setupToken" ? "settings.harness.loginUi.setupToken" : "settings.harness.loginUi.apiKey")}</label>
 									<div className="flex min-w-0 items-center gap-2">
 										<Input id={titleId + "-secret"} className={cn(KEY_FIELD_CLASS, "min-w-0 flex-1")} type="password" autoComplete="off" spellCheck={false} autoFocus aria-invalid={error ? true : undefined} placeholder={placeholder(method)} value={secret} onChange={(event) => { setSecret(event.target.value); setError(null); }} />
-										<Button type="submit" disabled={!canSubmit}>
-											{busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+										<Button loading={busy} loadingLabel={t("settings.agentAccounts.saving")} type="submit" disabled={!canSubmit}>
 											{t("settings.harness.loginUi.save")}
 										</Button>
 									</div>
@@ -322,6 +329,10 @@ export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChang
 								</div> : null}
 							</div>;
 						})}
+						{group.id === "keys" && endpoint && org?.id ? <CloudEndpointMethod agentId={agent} orgId={org.id} open={endpointOpen} disabled={busy}
+							onToggle={() => { setOpenMethod(null); setSecret(""); setError(null); setEndpointOpen((value) => !value); }}
+							// A save that ends after this panel left closes nothing, as finish does.
+							onChanged={() => { if (!unmountedRef.current) onClose(); }} /> : null}
 					</div>
 				</div>)}
 			</fieldset>

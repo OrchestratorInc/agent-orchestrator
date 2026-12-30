@@ -105,6 +105,10 @@ func TestAOMCPServerFollowsComputerUseSetting(t *testing.T) {
 	if servers := m.aoMCPServers(context.Background(), domain.HarnessClaudeCode, map[string]string{EnvSessionID: "mer-2"}); servers[0].Env[config.EnvComputerUseTarget] != "host-mac" {
 		t.Fatalf("remote target env = %v", servers[0].Env)
 	}
+	cli := map[string]string{EnvSessionID: "mer-3"}
+	if servers := m.sessionMCPServers(context.Background(), domain.HarnessUnreal, "mer", "/work", cli); len(servers) != 0 || cli[config.EnvComputerUseTarget] != "host-mac" {
+		t.Fatalf("CLI-only chat: servers = %v, target = %q", servers, cli[config.EnvComputerUseTarget])
+	}
 }
 
 // Terminal sessions on macOS under a desktop-started daemon learn that macOS
@@ -353,5 +357,39 @@ func TestRestoredChatKeepsItsComputer(t *testing.T) {
 	servers = m.aoMCPServers(ctx, domain.HarnessClaudeCode, map[string]string{EnvSessionID: "mer-3"})
 	if got := servers[0].Env[config.EnvComputerUseTarget]; got != "host-pc" {
 		t.Fatalf("new chat starts on %q, want the setting's host-pc", got)
+	}
+}
+
+func TestPromptNamesBrowserRunOnlyWhenTheChatCanCallIt(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+	enabled, available := true, true
+	m := New(Deps{
+		Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{},
+		Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: t.TempDir(),
+		LookPath: func(string) (string, error) { return "/bin/true", nil },
+	})
+	m.SetBrowserScripts(func(context.Context) bool { return enabled }, func() bool { return available })
+	names := func(harness domain.AgentHarness) bool {
+		t.Helper()
+		prompt, err := m.buildSystemPrompt(withPromptHarness(ctx, harness), domain.KindWorker, "mer", "mer-1", "", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(prompt, "ao browser") {
+			t.Fatalf("%s prompt names no browser at all", harness)
+		}
+		return strings.Contains(prompt, "browser_run")
+	}
+	if !names(domain.HarnessClaudeCode) || names(domain.HarnessPi) || names(domain.HarnessAider) {
+		t.Fatal("only chats that connect AO's tools may be told to call browser_run")
+	}
+	available = false
+	if names(domain.HarnessClaudeCode) {
+		t.Fatal("prompt names browser_run without the engine")
+	}
+	available, enabled = true, false
+	if names(domain.HarnessClaudeCode) {
+		t.Fatal("prompt names browser_run while Browser scripts are off")
 	}
 }

@@ -27,6 +27,9 @@ export const MACHINE_SEARCH_TIMEOUT_MS = 6_000;
  */
 export const MACHINE_SEARCH_GATHER_MS = 400;
 
+/** Rows shown while a machine is still answering, so its rows land near the top. */
+export const MACHINE_SEARCH_WAITING_ROWS = 8;
+
 /**
  * The longest snippet a remote machine's row shows. A daemon's own snippets
  * are a dozen or so words; this bounds what a misbehaving machine can put in
@@ -93,9 +96,13 @@ export function machineResultKey(result: MachineSearchResult): string {
 	return `${machineOf(result)}\u0000${result.sessionId}`;
 }
 
-/** Milliseconds since the epoch, or -Infinity for a missing or unreadable time (oldest). */
+/**
+ * Milliseconds since the epoch, or -Infinity for a missing or unreadable time
+ * (oldest). Recent sessions carry when they were last used; matched messages,
+ * and recents from an older AO, only when they were created.
+ */
 function timeOf(result: SessionSearchResult): number {
-	const time = Date.parse(result.createdAt);
+	const time = Date.parse(result.lastUsedAt ?? result.createdAt);
 	return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
 }
 

@@ -4,14 +4,15 @@ package devin
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	workerdevin "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/devin"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -54,8 +55,10 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
+	argv := []string{binary, "--permission-mode", "auto"}
+	agentbase.AppendModelFlag(&argv, inv.Config, "--model")
 	return ports.ReviewCommandSpec{
-		Argv:           []string{binary, "--permission-mode", "auto"},
+		Argv:           argv,
 		InitialMessage: message,
 	}, nil
 }

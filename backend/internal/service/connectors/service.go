@@ -309,6 +309,7 @@ func (r *record) public() Connector {
 		URL: r.URL, Command: r.Command, Args: slices.Clone(r.Args),
 		EnvKeys: slices.Sorted(maps.Keys(r.Env)), HeaderKeys: slices.Sorted(maps.Keys(r.Headers)),
 		Auth: r.Auth, SignedIn: r.OAuth != nil, ProjectID: r.ProjectID, Enabled: r.Enabled,
+		ProjectIDs: slices.Clone(r.ProjectIDs), ExcludedProjectIDs: slices.Clone(r.ExcludedProjectIDs),
 		Status: r.Status, StatusStep: r.StatusStep, StatusError: r.StatusError, Tools: slices.Clone(r.Tools),
 		CheckedAt: r.CheckedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}
@@ -323,6 +324,26 @@ func normalize(in Input, old record) (record, error) {
 	rec := record{
 		Name: strings.TrimSpace(in.Name), PresetID: strings.TrimSpace(in.PresetID),
 		Transport: in.Transport, Auth: in.Auth, ProjectID: strings.TrimSpace(in.ProjectID),
+	}
+	if in.ProjectIDs != nil && len(in.ProjectIDs) == 0 {
+		return record{}, invalid("INVALID_CONNECTOR_PROJECTS", "Select at least one project")
+	}
+	if rec.ProjectID != "" && in.ProjectIDs != nil || in.ExcludedProjectIDs != nil && (rec.ProjectID != "" || in.ProjectIDs != nil) {
+		return record{}, invalid("INVALID_CONNECTOR_PROJECTS", "Choose one project scope")
+	}
+	for _, ids := range [][]string{in.ProjectIDs, in.ExcludedProjectIDs} {
+		for _, id := range ids {
+			if id == "" || id != strings.TrimSpace(id) || id == AnyProject {
+				return record{}, invalid("INVALID_CONNECTOR_PROJECTS", "Invalid project ID")
+			}
+		}
+	}
+	rec.ProjectIDs = slices.Clone(in.ProjectIDs)
+	if len(in.ExcludedProjectIDs) > 0 {
+		rec.ExcludedProjectIDs = slices.Clone(in.ExcludedProjectIDs)
+	}
+	if len(rec.ProjectIDs) == 1 {
+		rec.ProjectID, rec.ProjectIDs = rec.ProjectIDs[0], nil
 	}
 	rec.Key = strings.TrimSpace(in.Key)
 	if rec.Key == "" {

@@ -23,6 +23,8 @@ export type MachineDetailProps = {
 	/** Asks before anything is forgotten. */
 	onForget: () => void;
 	onEdit: () => void;
+	/** Opens what this machine's orchestrators notify about; only for a V2 machine. */
+	onOrchestratorNotifications?: () => void;
 	/** Says something briefly, such as a copied address, in the page's toast. */
 	notify: ToastController["show"];
 };

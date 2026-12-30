@@ -7,14 +7,15 @@ import { expect, test } from "@playwright/test";
 // which tab is current, and that opening/closing updates the strip.
 test("opens, selects, and closes standalone shell terminals from the tab strip", async ({ page }) => {
 	await page.goto("/#/projects/ao-demo/sessions/demo-working");
-	await expect(page.getByRole("button", { name: "New terminal" })).toBeVisible();
+	const newTab = page.locator("#terminal").getByRole("button", { name: "New tab" });
+	await expect(newTab).toBeVisible();
 
 	const closeButtons = page.getByRole("button", { name: /^Close terminal / });
 	const initialCount = await closeButtons.count();
 
-	// The button at the end of the tab strip opens a shell and makes it the
-	// active pane. It creates a terminal directly — no menu, no session picker.
-	await page.getByRole("button", { name: "New terminal" }).click();
+	// New terminal in the strip's + menu opens a shell and makes it the active pane.
+	await newTab.click();
+	await page.getByRole("menuitem", { name: "New terminal" }).click();
 	await expect(page.getByRole("menu")).toHaveCount(0);
 	await expect(closeButtons).toHaveCount(initialCount + 1);
 

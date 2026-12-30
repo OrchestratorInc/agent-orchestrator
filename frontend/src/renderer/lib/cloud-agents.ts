@@ -9,7 +9,19 @@ import { CLOUD_AGENTS } from "../../../../packages/shared/cloud/agents";
  * local's full AGENT_OPTIONS list, cloud has no "install" step, so any
  * unlisted agent would just be a dead end. One list with the phone
  * (packages/shared/cloud/agents.ts), so an agent added there is offered by both. */
-export const CLOUD_AGENT_PROVIDERS = CLOUD_AGENTS;
+export const CLOUD_AGENT_PROVIDERS = [...CLOUD_AGENTS, "grok"] as const;
+
+/** Agents offered only by a control plane that lists them in `/me`
+ * chatHarnesses, so an older control plane never shows them. */
+const CHAT_GATED_CLOUD_AGENTS: ReadonlySet<string> = new Set(["grok"]);
+
+export function cloudAgentOffered(agent: string, chatHarnesses: readonly string[] | undefined): boolean {
+	return !CHAT_GATED_CLOUD_AGENTS.has(agent) || Boolean(chatHarnesses?.includes(agent));
+}
+
+export function offeredCloudAgentProviders(chatHarnesses: readonly string[] | undefined): (typeof CLOUD_AGENT_PROVIDERS)[number][] {
+	return CLOUD_AGENT_PROVIDERS.filter((agent) => cloudAgentOffered(agent, chatHarnesses));
+}
 
 /** The cloud harnesses the model warmer loads ahead of time: those whose CLI the
  * control plane pins, so it keeps a model list for them. OpenCode has none yet,
@@ -78,9 +90,15 @@ export function isCloudHarnessConnected(connections: CloudCpProviderConnection[]
  * never a "Needs install" row. Lives here (not in a component) so both the
  * create-project flow and the task composer can source the cloud picker without
  * importing a heavy component module. */
-export function cloudAgentInfos(connections: CloudCpProviderConnection[] | undefined): AgentInfo[] {
-	return CLOUD_AGENT_PROVIDERS.map((id) => {
-		const authorized = isCloudHarnessConnected(connections, id);
+export function cloudAgentInfos(
+	connections: CloudCpProviderConnection[] | undefined,
+	/** Harnesses a session can start on through a saved custom model endpoint,
+	 * which needs no login of the harness's own. */
+	endpointReady?: ReadonlySet<string>,
+	chatHarnesses?: readonly string[],
+): AgentInfo[] {
+	return offeredCloudAgentProviders(chatHarnesses).map((id) => {
+		const authorized = isCloudHarnessConnected(connections, id) || Boolean(endpointReady?.has(id));
 		return {
 			id,
 			label: agentLabel(id),

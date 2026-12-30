@@ -151,14 +151,27 @@ func asCommandError(err error, target *browserruntime.CommandError) bool {
 
 func TestHostRejectsProtocolMismatch(t *testing.T) {
 	_, endpointPath := startBroker(t, "secret")
-	ext, errCh := startHost(t, endpointPath)
-	ext.send(map[string]interface{}{"type": "hello", "protocol": 99})
-	if frame := ext.receive(); frame["type"] != "error" || frame["code"] != "PROTOCOL_MISMATCH" {
-		t.Fatalf("frame = %#v", frame)
+	for _, protocol := range []int{0, HostProtocol + 1, 99} {
+		ext, errCh := startHost(t, endpointPath)
+		ext.send(map[string]interface{}{"type": "hello", "protocol": protocol})
+		if frame := ext.receive(); frame["type"] != "error" || frame["code"] != "PROTOCOL_MISMATCH" {
+			t.Fatalf("protocol %d frame = %#v", protocol, frame)
+		}
+		if err := <-errCh; err == nil {
+			t.Fatalf("host accepted mismatched protocol %d", protocol)
+		}
 	}
-	if err := <-errCh; err == nil {
-		t.Fatal("host accepted a mismatched protocol")
+}
+
+func TestHostAcceptsPreviousProtocolOnUpgrade(t *testing.T) {
+	broker, endpointPath := startBroker(t, "secret")
+	ext, _ := startHost(t, endpointPath)
+	ext.send(map[string]interface{}{"type": "hello", "protocol": minHostProtocol, "extensionVersion": "0.1.0"})
+	ready := ext.receive()
+	if ready["type"] != "ready" || ready["protocol"] != float64(minHostProtocol) {
+		t.Fatalf("ready = %#v", ready)
 	}
+	waitFor(t, func() bool { return broker.Status().Connected })
 }
 
 func TestHostReportsMissingDaemon(t *testing.T) {

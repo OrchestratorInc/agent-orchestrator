@@ -21,18 +21,19 @@ const originHeads = "+refs/heads/*:refs/remotes/origin/*"
 
 // FetchOrigin fetches every origin branch into repo.
 func FetchOrigin(ctx context.Context, repo string) error {
-	out, err := runGit(ctx, repo, nil, nil, "fetch", "-q", "origin", originHeads)
-	return remoteError(err, out)
+	_, err := runRemoteGit(ctx, repo, "fetch", "--progress", "origin", originHeads)
+	return err
 }
 
 // ImportBranch fetches origin and makes branch in repo point at tip, which
-// AO Cloud pushed. It only creates or fast-forwards the branch.
-func ImportBranch(ctx context.Context, repo, branch, tip string) error {
+// AO Cloud pushed. It only creates or fast-forwards the branch, and returns
+// the commit it was at, "" when there was none.
+func ImportBranch(ctx context.Context, repo, branch, tip string) (was string, err error) {
 	if err := FetchOrigin(ctx, repo); err != nil {
-		return err
+		return "", err
 	}
 	if _, err := runGit(ctx, repo, nil, nil, "cat-file", "-e", tip+"^{commit}"); err != nil {
-		return errors.Errorf("%w: %s", ErrMissingCommit, tip)
+		return "", errors.Errorf("%w: %s", ErrMissingCommit, tip)
 	}
 	return PlaceBranch(ctx, repo, branch, tip)
 }
@@ -48,20 +49,10 @@ func CheckImportBranch(ctx context.Context, repo, branch string) error {
 	if err := FetchOrigin(ctx, repo); err != nil {
 		return err
 	}
-	ref := "refs/heads/" + branch
-	if _, err := runGit(ctx, repo, nil, nil, "check-ref-format", ref); err != nil {
-		return errors.Errorf("branch %q: %w", branch, err)
-	}
-	list, err := runGit(ctx, repo, nil, nil, "worktree", "list", "--porcelain")
-	if err != nil {
+	if err := RefuseCheckedOut(ctx, repo, branch); err != nil {
 		return err
 	}
-	for _, line := range strings.Split(list, "\n") {
-		if line == "branch "+ref {
-			return errors.Errorf("%w: %s", ErrBranchCheckedOut, branch)
-		}
-	}
-	local, ok := resolveRef(ctx, repo, ref)
+	local, ok := resolveRef(ctx, repo, "refs/heads/"+branch)
 	if !ok {
 		return nil
 	}
@@ -87,10 +78,55 @@ func resolveRef(ctx context.Context, repo, ref string) (string, bool) {
 	return id, err == nil
 }
 
-// PlaceBranch creates branch at tip, or fast-forwards it. It refuses a branch
-// with commits tip lacks, and one checked out in a worktree, whose files would
-// no longer match it.
-func PlaceBranch(ctx context.Context, repo, branch, tip string) error {
+// PlaceBranch creates branch at tip, or fast-forwards it from the commit it
+// returns. It refuses a branch with commits tip lacks, and one checked out in a
+// worktree, whose files would no longer match it.
+func PlaceBranch(ctx context.Context, repo, branch, tip string) (was string, err error) {
+	was, err = placeableFrom(ctx, repo, branch, tip)
+	if err != nil || was == tip {
+		return was, err
+	}
+	_, err = runGit(ctx, repo, nil, nil, "update-ref", "refs/heads/"+branch, tip, was)
+	return was, err
+}
+
+// UnplaceBranch puts branch back where PlaceBranch found it, unless it has
+// moved on since or a worktree has it checked out.
+func UnplaceBranch(ctx context.Context, repo, branch, tip, was string) error {
+	if was == tip {
+		return nil
+	}
+	if err := RefuseCheckedOut(ctx, repo, branch); err != nil {
+		return err
+	}
+	args := []string{"update-ref", "refs/heads/" + branch, was, tip}
+	if was == "" {
+		args = []string{"update-ref", "-d", "refs/heads/" + branch, tip}
+	}
+	_, err := runGit(ctx, repo, nil, nil, args...)
+	return err
+}
+
+func placeableFrom(ctx context.Context, repo, branch, tip string) (string, error) {
+	if err := RefuseCheckedOut(ctx, repo, branch); err != nil {
+		return "", err
+	}
+	cur, ok := resolveRef(ctx, repo, "refs/heads/"+branch)
+	if !ok || cur == tip {
+		return cur, nil
+	}
+	if _, err := runGit(ctx, repo, nil, nil, "merge-base", "--is-ancestor", cur, tip); err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			return "", errors.Errorf("%w: %s", ErrDiverged, branch)
+		}
+		return "", err
+	}
+	return cur, nil
+}
+
+// RefuseCheckedOut returns ErrBranchCheckedOut when a worktree of repo has branch checked out.
+func RefuseCheckedOut(ctx context.Context, repo, branch string) error {
 	ref := "refs/heads/" + branch
 	if _, err := runGit(ctx, repo, nil, nil, "check-ref-format", ref); err != nil {
 		return errors.Errorf("branch %q: %w", branch, err)
@@ -104,21 +140,5 @@ func PlaceBranch(ctx context.Context, repo, branch, tip string) error {
 			return errors.Errorf("%w: %s", ErrBranchCheckedOut, branch)
 		}
 	}
-	cur, err := gitLine(ctx, repo, "rev-parse", "-q", "--verify", ref)
-	if err != nil {
-		_, err = runGit(ctx, repo, nil, nil, "update-ref", ref, tip, "")
-		return err
-	}
-	if cur == tip {
-		return nil
-	}
-	if _, err := runGit(ctx, repo, nil, nil, "merge-base", "--is-ancestor", cur, tip); err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() == 1 {
-			return errors.Errorf("%w: %s", ErrDiverged, branch)
-		}
-		return err
-	}
-	_, err = runGit(ctx, repo, nil, nil, "update-ref", ref, tip, cur)
-	return err
+	return nil
 }

@@ -1,4 +1,3 @@
-import { LoaderCircle } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { removeProviderKey, type ProviderKey } from "../../../hooks/useProviderKeys";
@@ -77,8 +76,7 @@ function SavedKeyRow({ providerKey, hostId, onRemoved }: { providerKey: Provider
 		description={savedKeySummary(t, providerKey)}
 		secondary={error ? <p role="alert" className="w-full text-xs leading-4 text-error">{error}</p> : undefined}
 	>
-		<Button type="button" size="sm" variant="destructive-ghost" disabled={busy} onClick={() => void remove()}>
-			{busy ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
+		<Button type="button" size="sm" variant="destructive-ghost" loading={busy} loadingLabel={t("settings.agentAccounts.removing")} onClick={() => void remove()}>
 			{t(confirm ? "settings.apiKeys.confirmRemove" : "settings.apiKeys.remove")}
 		</Button>
 	</HarnessDetailRow>;

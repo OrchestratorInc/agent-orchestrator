@@ -12,6 +12,16 @@ describe("mergeConversationPages", () => {
 		expect(merged?.batchedDeliveries?.find((delivery) => delivery.turnId === "t1")?.steerActivityId).toBe("steer-new");
 	});
 
+	it("updates a turn that spans two pages when it finishes after a text delta", () => {
+		const turn = { id: "t", state: "running" as const, requestedAt: "2026-12-01T10:00:00Z" };
+		const older = { ...chatFixtureEmpty, turns: [turn] };
+		const live = { ...chatFixtureEmpty, turns: [turn] };
+		const first = mergeConversationPages([live, older]);
+		expect(mergeConversationPages([{ ...live }, older])?.turns).toBe(first?.turns);
+		const completed = { ...turn, state: "completed" as const };
+		expect(mergeConversationPages([{ ...live, turns: [completed] }, older])?.turns).toEqual([completed]);
+	});
+
 	it("preserves unchanged active-turn item and turn references in mergeRemoteConversationTail", () => {
 		const settledUser: ConversationMessage = {
 			kind: "message",
