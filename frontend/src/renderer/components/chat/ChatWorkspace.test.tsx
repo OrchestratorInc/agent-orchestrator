@@ -155,6 +155,7 @@ vi.mock("../../lib/bridge", () => ({
 			setCloseShellTerminalShortcutEnabled: (enabled: boolean) => {
 				closeShellTerminalShortcutStates.push(enabled);
 			},
+			onScrollPhase: () => () => undefined,
 		},
 		clipboard: { writeText: (text: string) => writeText(text) },
 		menu: { action: (action: string) => menuAction(action) },
