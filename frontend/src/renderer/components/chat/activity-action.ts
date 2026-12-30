@@ -2,7 +2,7 @@ import { appI18n } from "../../i18n/instance";
 import { isSessionLink } from "../../lib/session-links";
 import { isWebLink } from "../../lib/external-link-policy";
 import type { ActivityStatus, ConversationActivity, ConversationItem } from "../../types/conversation";
-import { aoKillShownBy, runsAOSpawn } from "./activity-step";
+import { aoClaimShownBy, aoKillShownBy, runsAOSpawn } from "./activity-step";
 
 export type ActivityDisplayState = "running" | "success" | "failed" | "cancelled" | "recovered" | "pending";
 
@@ -292,6 +292,40 @@ export function dropRepeatedTerminations<T extends ConversationItem>(items: T[],
 	const kept = items.filter((item) => {
 		const target = terminatedTarget(item);
 		return !target || !killed.has(target);
+	});
+	return kept.length === items.length ? items : kept;
+}
+
+/** A claim, as its pull request number and whether it failed: from an `ao session claim-pr` call's row. */
+export function claimShownBy(item: ConversationItem): string | undefined {
+	if (item.kind !== "activity" || item.activityKind !== "command") return undefined;
+	const outcome = claimOutcome(item.status);
+	const number = outcome && aoClaimShownBy(item);
+	return number ? `${outcome}:${number}` : undefined;
+}
+
+function claimRecorded(item: ConversationItem): string | undefined {
+	if (item.kind !== "activity" || item.activityKind !== "ao_action" || item.detail?.action !== "pull_request.claimed") return undefined;
+	const outcome = claimOutcome(item.status);
+	const number = item.detail.prNumber;
+	return outcome && typeof number === "number" && number > 0 ? `${outcome}:${number}` : undefined;
+}
+
+function claimOutcome(status: ActivityStatus): "claimed" | "failed" | undefined {
+	return status === "completed" ? "claimed" : status === "failed" ? "failed" : undefined;
+}
+
+export const isClaimRecord = (item: ConversationItem) => claimRecorded(item) !== undefined;
+
+/**
+ * An `ao session claim-pr` call already reads "Claimed PR #12", and a failed one opens onto
+ * the daemon's reason, so the daemon's record of the same claim would only repeat it.
+ * `shown` holds every claim a call's row in the chat shows, from {@link claimShownBy}.
+ */
+export function dropRepeatedClaims<T extends ConversationItem>(items: T[], shown: ReadonlySet<string>): T[] {
+	const kept = items.filter((item) => {
+		const claim = claimRecorded(item);
+		return !claim || !shown.has(claim);
 	});
 	return kept.length === items.length ? items : kept;
 }

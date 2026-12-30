@@ -582,6 +582,14 @@ export function aoKillShownBy(activity: StepActivity): string | undefined {
 	return aoKilledSessions(ranCommand(activity.detail) ?? activity.summary).includes(step.target) ? step.target : undefined;
 }
 
+const CLAIMED_PR = "Claimed PR";
+
+/** The pull request number a claim call's row names ("Claimed PR #12"). */
+export function aoClaimShownBy(activity: StepActivity): string | undefined {
+	const step = activityCommandStep(activity);
+	return step.done === CLAIMED_PR ? step.target?.slice(1) : undefined;
+}
+
 function killedBy(segment: Segment, depth: number): string[] {
 	if (segment.binary === "ao") {
 		// `ao session kill s-1 --help` only asks how the command works.
@@ -1495,8 +1503,8 @@ function aoStep(args: string[]): CommandStep {
 			return { done: "Checked code reviews", live: "Checking code reviews", icon: "pr" };
 		case "session":
 			if (action === "claim-pr") {
-				const number = issueNumber(values[2]);
-				return { done: "Took over PR", live: "Taking over PR", target: number ? `#${number}` : undefined, icon: "pr" };
+				const number = issueNumber(values.at(-1));
+				return { done: CLAIMED_PR, live: "Claiming PR", target: number ? `#${number}` : undefined, icon: "pr" };
 			}
 			if (action === "ls" || action === "list") return { done: "Listed sessions", live: "Listing sessions", icon: "list" };
 			if (action === "kill") return { done: "Terminated", live: "Terminating", target: values[2], icon: "tool" };

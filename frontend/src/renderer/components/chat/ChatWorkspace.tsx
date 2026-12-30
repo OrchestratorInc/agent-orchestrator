@@ -294,7 +294,7 @@ import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentsBubble, SubagentTeam } from "./SubagentTeam";
 import { isSubagentLaunch, isSubagentSpawn, isUnfinished, launchedSession, partitionSubagentSteps, readSubagent, subagentEntries, subagentEntryId, unloadedSubagents, withLaunchHarness, withSpawnedSessions, type SessionReport, type SubagentRef, type SubagentSession } from "./subagent-team";
-import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns } from "./activity-action";
+import { aoActionName, claimShownBy, dropRepeatedClaims, dropRepeatedTerminations, isClaimRecord, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns } from "./activity-action";
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
@@ -3881,15 +3881,21 @@ function owningSubagent(groups: readonly TimelineGroup[], activityId: string): {
  * A turn that ran `ao session kill` shows the call, not also the daemon's record of the
  * kill. A steer splits a turn into several groups, so the call and the record may sit
  * in different ones: each group is checked against every visible group of its turn.
+ * A claim's record may belong to no turn, so it is checked against every call in the chat.
  */
-function withoutRepeatedTerminations(groups: TimelineGroup[]): TimelineGroup[] {
+function withoutRepeatedRecords(groups: TimelineGroup[]): TimelineGroup[] {
 	const turns = new Map<string, ConversationItem[]>();
 	for (const group of groups) {
 		if (group.turnId) turns.set(group.turnId, [...(turns.get(group.turnId) ?? []), ...group.items]);
 	}
-	return groups.map((group) => {
-		const items = dropRepeatedTerminations(group.items, group.turnId ? turns.get(group.turnId) : group.items);
-		return items === group.items ? group : { ...group, items };
+	const claims = groups.some((group) => group.items.some(isClaimRecord))
+		? new Set(groups.flatMap((group) => group.items.flatMap((item) => claimShownBy(item) ?? [])))
+		: undefined;
+	return groups.flatMap((group) => {
+		const unkilled = dropRepeatedTerminations(group.items, group.turnId ? turns.get(group.turnId) : group.items);
+		const items = claims?.size ? dropRepeatedClaims(unkilled, claims) : unkilled;
+		if (items === group.items) return [group];
+		return items.length > 0 || group.turnId ? [{ ...group, items }] : [];
 	});
 }
 
@@ -5938,7 +5944,7 @@ export function Timeline({
 		const reports = workerUpdateIndex?.latest;
 		const items = withLaunchHarness(reports ? withSpawnedSessions(carried, reports, subagentSessions) : carried, find.gapBeforeSequence);
 		const pendingTurns = new Set(snapshot.turns.filter((turn) => turn.agentPending).map((turn) => turn.id));
-		const visible = withResponseSwitches(withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped, movedReports: batchedReports.moved })
+		const visible = withResponseSwitches(withoutRepeatedRecords(groupByTurn({ ...snapshot, items }, { controllerStopped, movedReports: batchedReports.moved })
 			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId))), snapshot);
 		// The user's own queued prompts sit in the dock, so feedback queued around one still merges.
 		// After the live labels are set, since a label takes the live row a compaction would show on.
