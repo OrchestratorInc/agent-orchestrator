@@ -757,27 +757,33 @@ const SlideRail = memo(function SlideRail({ docked, index, onChange, onHistory, 
 		}, RAIL_CLOSE_DELAY_MS);
 	}, [remeasure]);
 	useEffect(() => () => window.clearTimeout(closeTimer.current), []);
-	// Only opening and closing move: a new layout or size takes effect at once, until two frames after it.
+	// Only opening and closing move: a new layout or size shows at once, from its first render until two frames after the last change.
 	const [still, setStill] = useState(true);
-	const stillFrames = useRef<number[]>([]);
-	const holdStill = useCallback(() => {
-		stillFrames.current.forEach(cancelAnimationFrame);
+	const [layout, setLayout] = useState(docked);
+	if (layout !== docked) {
+		setLayout(docked);
 		setStill(true);
-		stillFrames.current = [requestAnimationFrame(() => { stillFrames.current = [requestAnimationFrame(() => setStill(false))]; })];
-	}, []);
-	useEffect(() => () => stillFrames.current.forEach(cancelAnimationFrame), []);
+	}
+	useEffect(() => {
+		if (!still) return;
+		let next = 0;
+		const first = requestAnimationFrame(() => { next = requestAnimationFrame(() => setStill(false)); });
+		return () => {
+			cancelAnimationFrame(first);
+			cancelAnimationFrame(next);
+		};
+	}, [geometry, layout, still]);
 	useLayoutEffect(() => {
-		holdStill();
 		const nav = navRef.current;
 		if (docked || !nav) return;
 		remeasure();
 		const observer = new ResizeObserver(() => {
-			holdStill();
+			setStill(true);
 			remeasure();
 		});
 		observer.observe(nav);
 		return () => observer.disconnect();
-	}, [docked, holdStill, remeasure]);
+	}, [docked, remeasure]);
 	const shown = docked || open;
 	const moving = (property: string) => (still ? undefined : cn(property, "motion-reduce:transition-none duration-(--duration-fast)", open ? "ease-out" : "ease-in-out"));
 	// The card's pictures, numbers and surface fade in place, over the marks spreading under it.
