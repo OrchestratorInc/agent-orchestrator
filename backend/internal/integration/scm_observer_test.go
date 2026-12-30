@@ -11,7 +11,9 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -46,14 +48,15 @@ type scmMessengerSpy struct {
 }
 
 type scmCapturedNudge struct {
-	session domain.SessionID
-	body    string
+	session  domain.SessionID
+	body     string
+	clientID string
 }
 
-func (s *scmMessengerSpy) Send(_ context.Context, id domain.SessionID, msg string) error {
+func (s *scmMessengerSpy) Send(ctx context.Context, id domain.SessionID, msg string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sent = append(s.sent, scmCapturedNudge{session: id, body: msg})
+	s.sent = append(s.sent, scmCapturedNudge{session: id, body: msg, clientID: ports.ClientMessageIDFromContext(ctx)})
 	return nil
 }
 
@@ -495,6 +498,55 @@ func TestSCMObserverEndToEnd(t *testing.T) {
 			t.Fatalf("quiet branch must not nudge, got %d msgs: %+v", got, f.spy.snapshot())
 		}
 	})
+}
+
+func TestSCMObserverUnchangedConflictUpgradesLegacyNudgeOnce(t *testing.T) {
+	ctx := t.Context()
+	f := newSCMFixture(t, "feat/x")
+	const url = "https://github.com/octocat/hello/pull/42"
+	const key = "merge-conflict:" + url
+	f.provider.detected["feat/x"] = detectedPR(url, 42, "feat/x", "main", "deadbeef")
+	obs := openSCMObservation(url, 42, "deadbeef", "feat/x", "main", domain.MergeConflicting)
+	obs.PR.ProviderMergeable = "CONFLICTING"
+	obs.PR.ProviderMergeStateStatus = "DIRTY"
+	f.provider.observations[42] = obs
+	if err := f.observer.Poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	legacy := fmt.Sprintf(`{"seen":{%q:"conflicting"},"attempts":{%q:1}}`, key, key)
+	if err := f.store.UpdatePRLastNudgeSignature(ctx, url, legacy); err != nil {
+		t.Fatal(err)
+	}
+
+	spy := &scmMessengerSpy{}
+	for restart := range 2 {
+		manager := lifecycle.New(f.store, spy)
+		observer := scmobserve.New(f.provider, f.store, manager, scmobserve.Config{Clock: func() time.Time { return f.now }})
+		for poll := range 2 {
+			f.now = f.now.Add(scmobserve.DefaultPRMaxAge + time.Second)
+			if err := observer.Poll(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := spy.count(); got != 1 {
+				t.Fatalf("restart %d poll %d: got %d notices, want 1 total", restart, poll, got)
+			}
+		}
+		msg := spy.snapshot()[0]
+		if got, ok := domain.PRNudgeKeyFromClientID(msg.clientID); !ok || got != key {
+			t.Fatalf("notice key = %q, want %q", got, key)
+		}
+		if stale, reason, err := manager.QueuedNudgeStale(ctx, f.session.ID, msg.clientID); err != nil || stale {
+			t.Fatalf("conflict notice rejected: %s, err=%v", reason, err)
+		}
+	}
+	raw, err := f.store.GetPRLastNudgeSignature(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved struct{ Seen map[string]string }
+	if err := json.Unmarshal([]byte(raw), &saved); err != nil || saved.Seen[key] != "conflicting:"+obs.PR.HeadSHA {
+		t.Fatalf("persisted conflict marker = %s, err=%v", raw, err)
+	}
 }
 
 // openSCMObservation builds an open-PR observation with caller-chosen branches

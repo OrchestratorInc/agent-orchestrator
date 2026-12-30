@@ -590,6 +590,11 @@ func commentNudgeKey(prURL string, comment ports.PRCommentObservation) string {
 // The send path and the re-arm path share it so the two cannot drift.
 func mergeConflictKey(prURL string) string { return "merge-conflict:" + prURL }
 
+func (m *Manager) HasLegacyConflictNudge(ctx context.Context, prURL string) (bool, error) {
+	seen, _, err := m.nudgeState(ctx, prURL, mergeConflictKey(prURL))
+	return seen == string(domain.MergeConflicting), err
+}
+
 // mergeabilityClearsConflict reports whether an observation positively
 // establishes that a PR is no longer conflicting, which is what re-arms its
 // merge-conflict nudge (#4528).
@@ -1393,17 +1398,23 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 // nudgeDue reports whether key still owes a send of sig, and the attempts
 // already spent on it, after loading prURL's persisted dedup state.
 func (m *Manager) nudgeDue(ctx context.Context, prURL, key, sig string, maxAttempts int) (bool, int, error) {
+	seen, attempts, err := m.nudgeState(ctx, prURL, key)
+	if err != nil {
+		return false, 0, err
+	}
+	return seen != sig && (maxAttempts <= 0 || attempts < maxAttempts), attempts, nil
+}
+
+func (m *Manager) nudgeState(ctx context.Context, prURL, key string) (string, int, error) {
 	m.react.mu.Lock()
 	defer m.react.mu.Unlock()
 	if prURL != "" && !m.react.loaded[prURL] {
 		if err := m.loadPRSignaturesLocked(ctx, prURL); err != nil {
-			return false, 0, err
+			return "", 0, err
 		}
 		m.react.loaded[prURL] = true
 	}
-	attempts := m.react.attempts[key]
-	due := m.react.seen[key] != sig && (maxAttempts <= 0 || attempts < maxAttempts)
-	return due, attempts, nil
+	return m.react.seen[key], m.react.attempts[key], nil
 }
 
 // loadPRSignaturesLocked merges any previously persisted reaction-dedup state
