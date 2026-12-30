@@ -1200,7 +1200,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	})
 	reportCoordinator.SetWakeComposer(wakeOutcomes)
 	botMentions := botmention.New(botmention.Deps{Store: store, Chat: chatSvc, Mode: settingsSvc.OrchestratorMode, Logger: log})
-	chatSvc.SetOrchestratorUserMessage(joinUserMessageNotes(wakeOutcomes.UserMessage, botMentions.UserMessage))
 	chatSvc.SetOrchestratorReply(wakeOutcomes.TurnReplied)
 	botMentionsDone := botMentions.Start(ctx)
 	healthLoop.SetDigestDelivery(wakeOutcomes.DeliverDigest)
@@ -1208,6 +1207,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	connectorSvc := connectors.New(cfg.DataDir, fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port))
 	needsYou := orchestratorevent.NewNeedsYou(store, settingsSvc.OrchestratorMode, nil)
 	needsYou.SetConnectorRequests(connectorSvc.OpenProposals)
+	chatSvc.SetOrchestratorUserMessage(joinUserMessageNotes(wakeOutcomes.UserMessage, botMentions.UserMessage, needsYou.UserMessage))
 	workerQuestions := orchestratorevent.NewWorkerQuestions(orchestratorevent.WorkerQuestionDeps{
 		Store: store, NeedsYou: needsYou, Report: reportSvc.FileForSubagent, Notify: notificationWriter.Notify, AskReport: chatSvc.AskReport, Poke: healthLoop.Poke,
 	})

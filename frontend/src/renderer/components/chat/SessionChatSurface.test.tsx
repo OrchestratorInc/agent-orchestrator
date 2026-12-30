@@ -1898,7 +1898,7 @@ describe("SessionChatSurface link routing", () => {
 			<Wrapper client={queryClient}><SessionChatSurface session={{ ...orchestrator, provisionState }} /></Wrapper>;
 		const view = render(tree());
 		const mounted = screen.getByText(`Mounted ${session.id}`);
-		expect(screen.queryByText("Loading conversation…")).not.toBeInTheDocument();
+		expect(screen.queryByText("Loading conversation")).not.toBeInTheDocument();
 		view.rerender(tree("ready"));
 		expect(useUiStore.getState().provisioningProjectIds.has(session.workspaceId)).toBe(true);
 		conversationState.snapshot = snapshotFor(session.id);

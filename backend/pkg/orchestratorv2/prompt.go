@@ -36,12 +36,15 @@ type PromptInput struct {
 	// ExactReviews says this Cloud host's `ao review trigger` reviews only the PR and agent it is given, or refuses.
 	// While it is false the prompt never starts a review. The local daemon always does this.
 	ExactReviews bool
+	// Questions is set by a Cloud control plane that asks the orchestrator its workers' questions first. Local always does.
+	Questions bool
 }
 
 // SystemPrompt is the V2 orchestrator's standing prompt, before its identity, rules and objective.
 func SystemPrompt(in PromptInput) string {
 	in.ExactReviews = in.ExactReviews || in.Host == Local
 	var b strings.Builder
+	in.Questions = in.Questions || in.Host == Local
 	data := struct {
 		PromptInput
 		Cloud       bool
