@@ -586,13 +586,16 @@ const CLAIMED_PR = "Claimed PR";
 
 export type ClaimedPullRequest = { number: string; repo?: string };
 
-/** The pull request a claim call's row names ("Claimed PR #12"), when the call made that claim. */
-export function aoClaimShownBy(activity: StepActivity): ClaimedPullRequest | undefined {
+/**
+ * Every claim the call made of the pull request its row names ("Claimed PR #12"). A call
+ * may claim that number in two repositories, and its row names the number alone.
+ */
+export function aoClaimsShownBy(activity: StepActivity): ClaimedPullRequest[] {
 	const step = activityCommandStep(activity);
-	if (step.done !== CLAIMED_PR || !step.target) return undefined;
+	if (step.done !== CLAIMED_PR || !step.target) return [];
 	return everyStage(ranCommand(activity.detail) ?? activity.summary)
 		.flatMap((segment) => claimedBy(segment, 0))
-		.find((claim) => `#${claim.number}` === step.target);
+		.filter((claim) => `#${claim.number}` === step.target);
 }
 
 /** The host and repository of a pull request URL, to tell `o/app#12` from `o/lib#12`. */

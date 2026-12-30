@@ -294,7 +294,7 @@ import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentsBubble, SubagentTeam } from "./SubagentTeam";
 import { isSubagentLaunch, isSubagentSpawn, isUnfinished, launchedSession, partitionSubagentSteps, readSubagent, subagentEntries, subagentEntryId, unloadedSubagents, withLaunchHarness, withSpawnedSessions, type SessionReport, type SubagentRef, type SubagentSession } from "./subagent-team";
-import { aoActionName, claimShownBy, dropRepeatedClaims, dropRepeatedTerminations, isClaimRecord, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns } from "./activity-action";
+import { aoActionName, claimsShownBy, dropRepeatedClaims, dropRepeatedTerminations, isClaimRecord, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns } from "./activity-action";
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
@@ -3889,7 +3889,7 @@ function withoutRepeatedRecords(groups: TimelineGroup[]): TimelineGroup[] {
 		if (group.turnId) turns.set(group.turnId, [...(turns.get(group.turnId) ?? []), ...group.items]);
 	}
 	const claims = groups.some((group) => group.items.some(isClaimRecord))
-		? new Set(groups.flatMap((group) => group.items.flatMap((item) => claimShownBy(item) ?? [])))
+		? new Set(groups.flatMap((group) => group.items.flatMap(claimsShownBy)))
 		: undefined;
 	return groups.flatMap((group) => {
 		const unkilled = dropRepeatedTerminations(group.items, group.turnId ? turns.get(group.turnId) : group.items);

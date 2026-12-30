@@ -2,7 +2,7 @@ import { appI18n } from "../../i18n/instance";
 import { isSessionLink } from "../../lib/session-links";
 import { isWebLink } from "../../lib/external-link-policy";
 import type { ActivityStatus, ConversationActivity, ConversationItem } from "../../types/conversation";
-import { aoClaimShownBy, aoKillShownBy, pullRequestRepo, runsAOSpawn } from "./activity-step";
+import { aoClaimsShownBy, aoKillShownBy, pullRequestRepo, runsAOSpawn } from "./activity-step";
 
 export type ActivityDisplayState = "running" | "success" | "failed" | "cancelled" | "recovered" | "pending";
 
@@ -297,14 +297,13 @@ export function dropRepeatedTerminations<T extends ConversationItem>(items: T[],
 }
 
 /**
- * A claim an `ao session claim-pr` call's row shows: its outcome, its pull request number
- * and, when the call gave a URL, that pull request's repository.
+ * The claims an `ao session claim-pr` call's row shows: each one's outcome, pull request
+ * number and, when the call gave a URL, that pull request's repository.
  */
-export function claimShownBy(item: ConversationItem): string | undefined {
-	if (item.kind !== "activity" || item.activityKind !== "command") return undefined;
+export function claimsShownBy(item: ConversationItem): string[] {
+	if (item.kind !== "activity" || item.activityKind !== "command") return [];
 	const outcome = claimOutcome(item.status);
-	const claim = outcome && aoClaimShownBy(item);
-	return claim ? `${outcome}:${claim.repo ?? ""}#${claim.number}` : undefined;
+	return outcome ? aoClaimsShownBy(item).map((claim) => `${outcome}:${claim.repo ?? ""}#${claim.number}`) : [];
 }
 
 /** What a call's row must show to repeat this record: its repository's claim, or one by bare number. */
@@ -326,7 +325,7 @@ export const isClaimRecord = (item: ConversationItem) => claimRecorded(item) !==
 /**
  * An `ao session claim-pr` call already reads "Claimed PR #12", and a failed one opens onto
  * the daemon's reason, so the daemon's record of the same claim would only repeat it.
- * `shown` holds every claim a call's row in the chat shows, from {@link claimShownBy}.
+ * `shown` holds every claim a call's row in the chat shows, from {@link claimsShownBy}.
  */
 export function dropRepeatedClaims<T extends ConversationItem>(items: T[], shown: ReadonlySet<string>): T[] {
 	const kept = items.filter((item) => {
