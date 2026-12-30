@@ -7795,6 +7795,7 @@
 	"automations.hook.addressAfterCreate": "Affichée après la création.",
 	"automations.hook.copyAddress": "Copier l'adresse",
 	"automations.hook.copied": "Copié",
+	"bots.repoSetup.uncommittedFiles": "Les fichiers de {{name}} sans commit resteront dans le dossier d’origine et seront absents des sessions. Pour les inclure, faites un commit local avant d’ajouter le dépôt. Aucun push n’est nécessaire.",
 	"bots.repoSetup.notGitQuestion": "{{name}} n'est pas encore un dépôt Git et n'est pas sur GitHub.",
 	"bots.repoSetup.noRemoteQuestion": "{{name}} n'est pas encore sur GitHub.",
 	"bots.repoSetup.createGitHub": "Créer un dépôt GitHub et pousser",

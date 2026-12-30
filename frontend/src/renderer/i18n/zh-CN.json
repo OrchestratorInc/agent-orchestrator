@@ -7516,6 +7516,7 @@
 	"automations.hook.addressAfterCreate": "创建后显示。",
 	"automations.hook.copyAddress": "复制地址",
 	"automations.hook.copied": "已复制",
+	"bots.repoSetup.uncommittedFiles": "{{name}} 中尚未提交的文件会保留在原文件夹中，不会出现在会话里。如需包含这些文件，请在添加仓库前在本地提交。无需推送。",
 	"bots.repoSetup.notGitQuestion": "{{name}} 还不是 Git 仓库，也不在 GitHub 上。",
 	"bots.repoSetup.noRemoteQuestion": "{{name}} 还不在 GitHub 上。",
 	"bots.repoSetup.createGitHub": "创建 GitHub 仓库并推送",

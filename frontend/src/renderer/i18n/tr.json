@@ -7514,6 +7514,7 @@
 	"automations.hook.addressAfterCreate": "Oluşturduktan sonra gösterilir.",
 	"automations.hook.copyAddress": "Adresi kopyala",
 	"automations.hook.copied": "Kopyalandı",
+	"bots.repoSetup.uncommittedFiles": "{{name}} içindeki commit edilmemiş dosyalar asıl klasörde kalır ve oturumlara dahil edilmez. Dosyaları dahil etmek için depoyu eklemeden önce yerel bir commit oluşturun. Push yapmanız gerekmez.",
 	"bots.repoSetup.notGitQuestion": "{{name}} henüz bir Git deposu değil ve GitHub'da da yok.",
 	"bots.repoSetup.noRemoteQuestion": "{{name}} henüz GitHub'da değil.",
 	"bots.repoSetup.createGitHub": "GitHub deposu oluştur ve gönder",
