@@ -8745,6 +8745,9 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		if note := m.forkBoundaryPrompt(ctx, sessionID); note != "" {
 			cfg.AdditionalSections = append(cfg.AdditionalSections, note)
 		}
+		if hasVerifyRecipe(project.Path, cfg.RepoNames) {
+			cfg.AdditionalSections = append(cfg.AdditionalSections, verifyPrompt())
+		}
 	}
 	// A V2 orchestrator only coordinates: it gets its own short command list (with the Browser
 	// panel) and computer use, but none of the other hands-on guidance (devices, privacy prompts,

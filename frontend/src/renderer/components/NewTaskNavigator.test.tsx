@@ -85,12 +85,14 @@ describe("NewTaskNavigator", () => {
 		act(() => useUiStore.getState().requestNewTask("proj-1"));
 		act(() => useUiStore.getState().requestNewTask("proj-1"));
 		act(() => useUiStore.getState().requestNewTask("proj-2", "box-a"));
+		act(() => useUiStore.getState().requestNewTask("cloud-1", "local"));
 		act(() => useUiStore.getState().requestNewTask(STANDALONE_WORKSPACE_ID));
 
 		expect(navigateMock.mock.calls.map(([target]) => target)).toEqual([
 			{ to: "/new", search: { project: "proj-1", host: undefined }, replace: false },
 			{ to: "/new", search: { project: "proj-1", host: undefined }, replace: false },
 			{ to: "/new", search: { project: "proj-2", host: "box-a" }, replace: false },
+			{ to: "/new", search: { project: "cloud-1", host: "local" }, replace: false },
 			{ to: "/new", search: { project: undefined, host: undefined }, replace: false },
 		]);
 	});

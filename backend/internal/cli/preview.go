@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/verify"
 )
 
 // previewAPIRequest mirrors the daemon's body for
@@ -27,6 +29,10 @@ type previewServerStartRequest struct {
 }
 
 const previewCapabilityHeader = "X-AO-Preview-Capability"
+
+// previewStartTimeout leaves the limit to the app's own configuration: a first
+// start may build container images.
+const previewStartTimeout = 30 * time.Minute
 
 type previewServerStatusDTO struct {
 	SessionID     string    `json:"sessionId"`
@@ -58,6 +64,7 @@ func newPreviewCommand(ctx *commandContext) *cobra.Command {
   ao preview start web
   ao preview status
   ao preview stop
+  ao preview forward shop-12 --host build-box
   ao preview clear`,
 		Args: atMostOneArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -86,8 +93,16 @@ func newPreviewCommand(ctx *commandContext) *cobra.Command {
 	var startJSON bool
 	startCmd := &cobra.Command{
 		Use:   "start [configuration]",
-		Short: "Start a session-owned dev server from .ao/launch.json and open its preview",
-		Args:  atMostOneArg,
+		Short: "Keep this session's app running and open it in the browser panel",
+		Long: "Start this session's app, wait until it answers and open it in the browser panel. It\n" +
+			"keeps running after the command ends. Run it again to show newer code.\n\n" +
+			"It starts a dev server of the repository's .ao/launch.json. Without that file it starts\n" +
+			"the app the way `ao verify` does, from " + verify.RecipePath + ", with a port and a Docker\n" +
+			"Compose project of its own. That app stops when the session ends, and when its pull\n" +
+			"requests are merged or closed. In a workspace where several repos have the file, give\n" +
+			"the folder of one.\n\n" +
+			"`ao preview forward` opens it from another computer.",
+		Args: atMostOneArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			configuration := ""
 			if len(args) == 1 {
@@ -133,7 +148,7 @@ func newPreviewCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	ctx.bindJSON(stopCmd, &stopJSON)
-	cmd.AddCommand(stopCmd)
+	cmd.AddCommand(stopCmd, newPreviewForwardCommand(ctx))
 	return cmd
 }
 
@@ -186,13 +201,14 @@ func (c *commandContext) startPreviewServer(
 	if err != nil {
 		return previewServerStatusDTO{}, err
 	}
-	err = c.doJSONPathWithHeaders(
+	err = c.doJSONPathWithHeadersAndTimeout(
 		ctx,
 		http.MethodPost,
 		"/api/v1/"+path,
 		previewServerStartRequest{Configuration: configuration},
 		&out,
 		headers,
+		previewStartTimeout,
 	)
 	return out, err
 }

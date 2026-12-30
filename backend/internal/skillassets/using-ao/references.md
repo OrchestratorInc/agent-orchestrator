@@ -5,7 +5,8 @@ Natural-language-to-command mappings for common Orchestrator tasks.
 | You want to... | Command |
 |---|---|
 | Show me this webpage / open this page | `ao preview "<url>"` |
-| Start an existing configured dev app | `ao preview start [configuration]` |
+| Start an existing configured dev app, or keep a pull request's version running | `ao preview start [configuration]` |
+| Open a session's app from another computer | `ao preview forward <session> --host NAME` |
 | Check or stop the worker's managed dev app | `ao preview status` / `ao preview stop` |
 | Show this Markdown or HTML file without a server | `ao preview "<workspace-path>"` |
 | Hand off a newly created artifact (any file type) | `ao artifact add "<path>"`; it renders in the Artifacts tab, so do not `ao preview` it |
@@ -32,7 +33,8 @@ Natural-language-to-command mappings for common Orchestrator tasks.
 | Clean up terminated sessions | `ao session cleanup` |
 | Make a Docker container this session starts survive Orchestrator cleanup | `docker run --label ao.session=$AO_SESSION_ID --label ao.spare=true ...` |
 | See a session's details | `ao session get <id>` |
-| Set up a VM or headless machine so it shows up on the user's devices | Read [commands/hosts.md](commands/hosts.md); install over SSH, then `ao remote on` |
+| Set up a VM or headless machine so it shows up on the user's devices | Read [commands/hosts.md](commands/hosts.md), then `ao remote setup USER@HOST -i KEYFILE` |
+| Copy this machine's settings to another machine | `ao config export FILE`, then `ao config import FILE` there |
 | Open the desktop app | `ao start` |
 | Check the daemon is up | `ao status` |
 | Run health checks | `ao doctor` |

@@ -6,7 +6,7 @@ import { create } from "zustand";
 import { aoBridge } from "../lib/bridge";
 import { developerModeStorageKey, readStoredWindowTranslucency, windowTranslucencyStorageKey } from "../lib/window-translucency";
 import { applyPointerCursor, pointerCursorStorageKey, readStoredPointerCursor } from "../lib/pointer-cursor";
-import { sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionUiKey, type HostId } from "../lib/hosts";
 import { markCloudTried } from "../lib/cloud-tried";
 import { skipIntroScreens } from "../lib/skip-intro-screens";
 import type { ProjectSettingsSection as ProjectFormSection } from "../components/ProjectSettingsForm";
@@ -353,6 +353,8 @@ export type UiState = {
 	autoUpdateRemoteHosts: boolean;
 	/** Updating a harness from the update notice also updates it on connected hosts that have it. Default off. */
 	syncHarnessUpdates: boolean;
+	/** The computer new chats start on: this one, or a saved host. */
+	defaultHost: HostId;
 	/** Memory and CPU monitoring (card chips, memory light, Diagnostics page). Only takes effect in Developer mode. Default off. */
 	diagnostics: boolean;
 	/** Voice dictation in the chat composer and Settings; off is the kill switch. Default on. */
@@ -485,6 +487,7 @@ export type UiState = {
 	setRemoteHosts: (enabled: boolean) => void;
 	setAutoUpdateRemoteHosts: (enabled: boolean) => void;
 	setSyncHarnessUpdates: (enabled: boolean) => void;
+	setDefaultHost: (hostId: HostId) => void;
 	setDiagnostics: (enabled: boolean) => void;
 	setDictation: (enabled: boolean) => void;
 	setSplitPanes: (enabled: boolean) => void;
@@ -633,6 +636,7 @@ const quickDetailsStorageKey = "ao.quickDetails.open";
 const remoteHostsStorageKey = "ao.remoteHosts";
 const autoUpdateRemoteHostsStorageKey = "ao.autoUpdateRemoteHosts";
 const syncHarnessUpdatesStorageKey = "ao.syncHarnessUpdates";
+const defaultHostStorageKey = "ao.defaultHost";
 const diagnosticsStorageKey = "ao.diagnostics";
 const dictationStorageKey = "ao.dictation";
 const splitPanesStorageKey = "ao.splitPanes";
@@ -872,6 +876,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	remoteHosts: initialRemoteHosts(),
 	autoUpdateRemoteHosts: getLocalStorage()?.getItem(autoUpdateRemoteHostsStorageKey) === "true",
 	syncHarnessUpdates: getLocalStorage()?.getItem(syncHarnessUpdatesStorageKey) === "true",
+	defaultHost: getLocalStorage()?.getItem(defaultHostStorageKey) || LOCAL_HOST,
 	diagnostics: initialDiagnostics(),
 	dictation: getLocalStorage()?.getItem(dictationStorageKey) !== "false",
 	splitPanes: getLocalStorage()?.getItem(splitPanesStorageKey) === "true",
@@ -1036,6 +1041,10 @@ export const useUiStore = create<UiState>((set, get) => ({
 			// Best effort: the choice still applies for this run.
 		}
 		set({ syncHarnessUpdates });
+	},
+	setDefaultHost: (defaultHost) => {
+		getLocalStorage()?.setItem(defaultHostStorageKey, defaultHost);
+		set({ defaultHost });
 	},
 	setDiagnostics: (diagnostics) => {
 		getLocalStorage()?.setItem(diagnosticsStorageKey, String(diagnostics));

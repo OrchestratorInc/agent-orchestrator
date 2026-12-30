@@ -125,6 +125,7 @@ type serverRun struct {
 	done      chan struct{}
 	logs      *lineBuffer
 	stopping  bool
+	host      *host // set for the app of .ao/verify.json
 }
 
 type sessionOperation struct {
@@ -161,6 +162,8 @@ type Manager struct {
 	operationsMu sync.Mutex
 	operations   map[domain.SessionID]*sessionOperation
 	registryPath string
+	dataDir      string
+	executable   func() (string, error)
 
 	onExitMu sync.Mutex
 	onExit   OnExitFunc
@@ -180,10 +183,13 @@ func New(log *slog.Logger, dataDir ...string) *Manager {
 		log:        log,
 		runs:       make(map[domain.SessionID]*serverRun),
 		operations: make(map[domain.SessionID]*sessionOperation),
+		executable: os.Executable,
 	}
 	if len(dataDir) > 0 && strings.TrimSpace(dataDir[0]) != "" {
+		manager.dataDir = dataDir[0]
 		manager.registryPath = filepath.Join(dataDir[0], processRegistryFile)
 		manager.reapPersistedProcesses()
+		go manager.stopUnfinished()
 	}
 	manager.client = &http.Client{
 		Transport: transport,
@@ -218,7 +224,8 @@ func (m *Manager) onExitCallback() OnExitFunc {
 }
 
 // Start loads a named configuration, replaces any existing managed server for
-// the session, and waits until the configured loopback URL responds.
+// the session, and waits until the configured loopback URL responds. Without
+// .ao/launch.json it starts the app of .ao/verify.json.
 func (m *Manager) Start(
 	ctx context.Context,
 	sessionID domain.SessionID,
@@ -236,6 +243,15 @@ func (m *Manager) Start(
 
 	if ports.InRemovedCloudSandbox(workspacePath) {
 		return stoppedStatus(sessionID), Error{Code: "CLOUD_SANDBOX_REMOVED", Message: ports.ErrCloudSandboxRemoved.Error()}
+	}
+	if workspacePath != "" {
+		if _, err := os.Stat(filepath.Join(workspacePath, filepath.FromSlash(ConfigPath))); errors.Is(err, os.ErrNotExist) {
+			root, err := recipeRoot(workspacePath, strings.TrimSpace(configurationName))
+			if err != nil {
+				return stoppedStatus(sessionID), err
+			}
+			return m.startRecipe(ctx, sessionID, root, projectEnv, releaseOperation)
+		}
 	}
 	cfg, err := loadConfiguration(workspacePath, configurationName)
 	if err != nil {
@@ -312,27 +328,9 @@ func (m *Manager) Start(
 		return stoppedStatus(sessionID), serviceError("PREVIEW_PORT_UNAVAILABLE", fmt.Sprintf("release selected preview port: %v", err))
 	}
 	reservation = nil
-	if err := cmd.Start(); err != nil {
-		run.cmd = nil
-		run.status.State = StateFailed
-		run.status.Error = agentlaunch.RedactValues(fmt.Sprintf("start preview server: %v", err), projectEnv)
-		return m.statusFor(run), serviceError("PREVIEW_START_FAILED", run.status.Error)
+	if err := m.launch(ctx, sessionID, run); err != nil {
+		return m.statusFor(run), err
 	}
-	run.startTime = previewProcessStartTime(cmd.Process.Pid)
-	if run.startTime == "" {
-		m.log.Warn("could not capture preview process start time; teardown will only signal the direct child",
-			"session", sessionID, "pid", cmd.Process.Pid)
-	}
-
-	m.mu.Lock()
-	m.runs[sessionID] = run
-	m.persistProcessesLocked()
-	m.mu.Unlock()
-	// Pass the request-scoped context into the wait goroutine so OnExit
-	// callbacks (issue #4500) inherit a context the gosec G118 check accepts.
-	// The wait goroutine detaches cancellation with context.WithoutCancel so a
-	// caller request ending after launch does not cancel the OnExit call.
-	go m.waitForExit(context.WithoutCancel(ctx), sessionID, run)
 	releaseOperation()
 	operationLocked = false
 
@@ -340,20 +338,7 @@ func (m *Manager) Start(
 	deadline := time.Now().Add(timeout)
 	for {
 		if err := m.probe(ctx, targetURL); err == nil {
-			m.mu.Lock()
-			ready := false
-			if m.runs[sessionID] == run && run.cmd != nil && !run.stopping {
-				run.status.State = StateReady
-				run.status.Error = ""
-				ready = true
-			}
-			status := m.statusForLocked(run)
-			m.mu.Unlock()
-			if !ready {
-				return status, serviceError("PREVIEW_START_CANCELED", "preview server was stopped before becoming ready")
-			}
-			m.log.Info("preview server ready", "session", sessionID, "configuration", cfg.Name, "url", targetURL)
-			return status, nil
+			return m.markReady(sessionID, run)
 		}
 
 		select {
@@ -390,6 +375,50 @@ func (m *Manager) Start(
 	}
 }
 
+// launch starts the run's process and makes it the session's preview.
+func (m *Manager) launch(ctx context.Context, sessionID domain.SessionID, run *serverRun) error {
+	if err := run.cmd.Start(); err != nil {
+		run.cmd = nil
+		run.status.State = StateFailed
+		run.status.Error = agentlaunch.RedactValues(fmt.Sprintf("start preview server: %v", err), run.projectEnv)
+		return serviceError("PREVIEW_START_FAILED", run.status.Error)
+	}
+	run.startTime = previewProcessStartTime(run.cmd.Process.Pid)
+	if run.startTime == "" {
+		m.log.Warn("could not capture preview process start time; teardown will only signal the direct child",
+			"session", sessionID, "pid", run.cmd.Process.Pid)
+	}
+
+	m.mu.Lock()
+	m.runs[sessionID] = run
+	m.persistProcessesLocked()
+	m.mu.Unlock()
+	// Pass the request-scoped context into the wait goroutine so OnExit
+	// callbacks (issue #4500) inherit a context the gosec G118 check accepts.
+	// The wait goroutine detaches cancellation with context.WithoutCancel so a
+	// caller request ending after launch does not cancel the OnExit call.
+	go m.waitForExit(context.WithoutCancel(ctx), sessionID, run)
+	return nil
+}
+
+// markReady records that the run answers.
+func (m *Manager) markReady(sessionID domain.SessionID, run *serverRun) (Status, error) {
+	m.mu.Lock()
+	ready := false
+	if m.runs[sessionID] == run && run.cmd != nil && !run.stopping {
+		run.status.State = StateReady
+		run.status.Error = ""
+		ready = true
+	}
+	status := m.statusForLocked(run)
+	m.mu.Unlock()
+	if !ready {
+		return status, serviceError("PREVIEW_START_CANCELED", "preview server was stopped before becoming ready")
+	}
+	m.log.Info("preview server ready", "session", sessionID, "configuration", status.Configuration, "url", status.URL)
+	return status, nil
+}
+
 // Stop terminates the exact process tree AO launched for the session.
 func (m *Manager) Stop(ctx context.Context, sessionID domain.SessionID) (Status, error) {
 	releaseOperation := m.acquireOperation(sessionID)
@@ -420,7 +449,7 @@ func (m *Manager) stop(ctx context.Context, sessionID domain.SessionID) (Status,
 	done := run.done
 	m.mu.Unlock()
 
-	if err := terminatePreviewProcess(cmd, startTime); err != nil {
+	if err := run.terminate(cmd); err != nil {
 		m.log.Warn("stop preview process tree", "session", sessionID, "err", err)
 	}
 	select {
@@ -432,7 +461,7 @@ func (m *Manager) stop(ctx context.Context, sessionID domain.SessionID) (Status,
 	case <-ctx.Done():
 		go m.forceStopAfterGrace(sessionID, run, cmd, startTime, done)
 		return m.Status(sessionID), ctx.Err()
-	case <-time.After(5 * time.Second):
+	case <-time.After(run.grace(5 * time.Second)):
 		_ = forceKillPreviewProcess(cmd, startTime)
 		select {
 		case <-done:
@@ -507,10 +536,17 @@ func (m *Manager) StopSession(ctx context.Context, sessionID domain.SessionID) e
 }
 
 // Close stops every server owned by the daemon. It is safe to call repeatedly.
+// It does not wait for the apps of recipes: their hosts stop them by themselves,
+// also after the daemon has ended.
 func (m *Manager) Close() {
 	m.mu.Lock()
 	ids := make([]domain.SessionID, 0, len(m.runs))
-	for id := range m.runs {
+	for id, run := range m.runs {
+		if run.host != nil {
+			run.stopping = true
+			_ = run.terminate(run.cmd)
+			continue
+		}
 		ids = append(ids, id)
 	}
 	m.mu.Unlock()
@@ -542,6 +578,9 @@ func (m *Manager) waitForExit(ctx context.Context, sessionID domain.SessionID, r
 				run.status.Error = fmt.Sprintf("preview server exited: %v", err)
 			} else {
 				run.status.Error = "preview server exited"
+			}
+			if run.host != nil && run.host.failure != "" {
+				run.status.Error = run.host.failure
 			}
 			crashed = true
 		}
@@ -591,11 +630,11 @@ func (m *Manager) failAndStop(
 	startTime := run.startTime
 	m.mu.Unlock()
 	if cmd != nil {
-		_ = terminatePreviewProcess(cmd, startTime)
+		_ = run.terminate(cmd)
 		select {
 		case <-run.done:
 			// Reaped: the PID is no longer provably AO's, nothing to escalate.
-		case <-time.After(3 * time.Second):
+		case <-time.After(run.grace(3 * time.Second)):
 			_ = forceKillPreviewProcess(cmd, startTime)
 		}
 	}
@@ -845,6 +884,7 @@ func previewEnvironment(
 		"PATH": {}, "HOME": {}, "USERPROFILE": {}, "SYSTEMROOT": {}, "COMSPEC": {},
 		"PATHEXT": {}, "TEMP": {}, "TMP": {}, "TMPDIR": {}, "SHELL": {}, "LANG": {},
 		"LC_ALL": {}, "APPDATA": {}, "LOCALAPPDATA": {},
+		"DOCKER_HOST": {}, "DOCKER_CONTEXT": {}, "DOCKER_CONFIG": {},
 	}
 	env := make([]string, 0, len(allowed)+len(projectEnv)+len(configured)+3)
 	for _, item := range base {
@@ -860,12 +900,10 @@ func previewEnvironment(
 	for key, value := range agentlaunch.MergeEnv(projectEnv, interpolated) {
 		env = append(env, key+"="+value)
 	}
-	env = append(env,
-		"PORT="+strconv.Itoa(port),
-		"AO_PREVIEW_PORT="+strconv.Itoa(port),
-		"AO_SESSION_ID="+string(sessionID),
-	)
-	return env
+	if port > 0 {
+		env = append(env, "PORT="+strconv.Itoa(port), "AO_PREVIEW_PORT="+strconv.Itoa(port))
+	}
+	return append(env, "AO_SESSION_ID="+string(sessionID))
 }
 
 func (m *Manager) forceStopAfterGrace(
@@ -878,7 +916,7 @@ func (m *Manager) forceStopAfterGrace(
 	select {
 	case <-done:
 		// Reaped: the PID is no longer provably AO's, nothing to escalate.
-	case <-time.After(5 * time.Second):
+	case <-time.After(run.grace(5 * time.Second)):
 		_ = forceKillPreviewProcess(cmd, startTime)
 		select {
 		case <-done:
@@ -935,7 +973,8 @@ func (m *Manager) persistProcessesLocked() {
 	}
 	processes := make([]persistedProcess, 0, len(m.runs))
 	for id, run := range m.runs {
-		if run.cmd == nil || run.cmd.Process == nil {
+		// A recipe's host outlives a daemon only to stop its app.
+		if run.cmd == nil || run.cmd.Process == nil || run.host != nil {
 			continue
 		}
 		processes = append(processes, persistedProcess{

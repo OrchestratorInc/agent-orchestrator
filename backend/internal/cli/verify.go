@@ -1,0 +1,260 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
+	"github.com/aoagents/agent-orchestrator/backend/internal/verify"
+)
+
+// envSessionArtifactsDir is the folder a Cloud session's deliverables go in.
+const envSessionArtifactsDir = "AO_SESSION_ARTIFACTS_DIR"
+
+func newVerifyCommand(ctx *commandContext) *cobra.Command {
+	var with []string
+	var outDir, runningURL string
+	cmd := &cobra.Command{
+		Use:   "verify [-- <test command>]",
+		Short: "Start this project's app, test it, and keep a video and a report as proof",
+		Long: "Start the project's app, wait until it answers, run its test while the browser is\n" +
+			"recorded, stop the app, and write a report with the video, the steps and the test's\n" +
+			"output. The command fails when the app does not start or the test fails.\n\n" +
+			"The repository's " + verify.RecipePath + " says how to start and test the app. A command after --\n" +
+			"replaces its test, for example a script of `ao browser` steps for the change at hand.\n" +
+			"The test gets the app's address in AO_VERIFY_URL and a folder for more files in\n" +
+			"AO_VERIFY_DIR.\n\n" +
+			"Several sessions can test on one machine at once. A recipe whose url has\n" +
+			"${AO_VERIFY_PORT} gets a free port for each run; runs on a fixed port take turns.\n" +
+			"Each checkout has its own Docker Compose project.\n\n" +
+			"--with merges other branches into a throwaway checkout of the current commit and tests\n" +
+			"them together. It changes no branch and no file of this checkout. Changes that are not\n" +
+			"committed are left out.\n\n" +
+			"--url tests an app that already runs at that address, such as a preview of the branch\n" +
+			"on another machine. Nothing is started or stopped.\n\n" +
+			"In a Cloud session the report and the video are added to the session's artifacts.\n" +
+			"Elsewhere the video needs agent-browser, Google Chrome and ffmpeg on the machine. The\n" +
+			"run then has a browser of its own, which the test's `ao browser` commands use.",
+		Example: `  ao verify
+  ao verify -- ./e2e/checkout-flow.sh
+  ao verify --with feature/cart --with feature/search
+  ao verify --url http://127.0.0.1:41234/`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 && cmd.ArgsLenAtDash() != 0 {
+				return usageError{errors.New("put the test command after --")}
+			}
+			if target, err := url.Parse(runningURL); runningURL != "" && (err != nil || target.Host == "" || target.Scheme != "http" && target.Scheme != "https") {
+				return usageError{errors.New("--url must be an http address")}
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			// SIGHUP is a closed terminal, such as an ended session's: the app stops then too.
+			runCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+			defer stop()
+			return ctx.verify(runCtx, cmd, with, outDir, runningURL, args)
+		},
+	}
+	cmd.Flags().StringArrayVar(&with, "with", nil, "also merge this branch before testing (repeatable)")
+	cmd.Flags().StringVar(&outDir, "out", "", "folder for the report, video and logs (default: the session's artifacts, or a temporary folder)")
+	cmd.Flags().StringVar(&runningURL, "url", "", "test the app that already runs at this address")
+	cmd.MarkFlagsMutuallyExclusive("url", "with")
+	return markJSON(cmd)
+}
+
+func (c *commandContext) verify(ctx context.Context, cmd *cobra.Command, with []string, outDir, runningURL string, test []string) error {
+	root, err := verify.Git(ctx, ".", "rev-parse", "--show-toplevel")
+	if err != nil {
+		return errors.New("ao verify runs in a Git checkout")
+	}
+	result := &verify.Result{With: with}
+	if result.Commit, err = verify.Git(ctx, root, "rev-parse", "HEAD"); err != nil {
+		return err
+	}
+	result.Branch, _ = verify.Git(ctx, root, "branch", "--show-current")
+	changes, err := verify.Git(ctx, root, "status", "--porcelain")
+	if err != nil {
+		return err
+	}
+	// Progress goes to standard error with --json, whose output is the result.
+	log := cmd.OutOrStdout()
+	if c.json {
+		log = cmd.ErrOrStderr()
+	}
+	title := "Test of " + filepath.Base(root)
+	_, dataDir, _, err := config.ResolvePaths()
+	if err != nil {
+		return err
+	}
+	artifacts, name := verifyArtifactsDir(dataDir), "verify"
+	checkout := root
+	if len(with) > 0 {
+		title, name = "Combined test of "+filepath.Base(root), "verify-together"
+		if changes != "" {
+			_, _ = fmt.Fprintln(log, "Changes that are not committed are left out of a combined test.")
+		}
+	} else {
+		result.Dirty = changes != ""
+	}
+	switch {
+	case outDir != "":
+		outDir, err = filepath.Abs(outDir)
+	case artifacts != "":
+		outDir = filepath.Join(artifacts, name)
+	default:
+		outDir, err = os.MkdirTemp("", "ao-verify-report-")
+	}
+	if err != nil {
+		return err
+	}
+	register := artifacts != "" && inFolder(artifacts, outDir)
+	if err := os.MkdirAll(outDir, 0o755); err != nil { //nolint:gosec // the session's deliverables
+		return err
+	}
+	var recipe verify.Recipe
+	if len(with) > 0 {
+		combined, remove, err := verify.Combine(ctx, root, with)
+		if err != nil {
+			result.Steps = append(result.Steps, verify.Step{Name: "Merge " + strings.Join(with, ", "), Detail: err.Error()})
+			return c.finishVerify(ctx, cmd, log, outDir, title, recipe, result, register)
+		}
+		defer remove()
+		checkout = combined
+		result.Steps = append(result.Steps, verify.Step{Name: "Merge " + strings.Join(with, ", "), OK: true})
+	}
+	// A running app and a test of its own need no recipe.
+	if recipe, err = verify.LoadRecipe(checkout); err != nil && (runningURL == "" || len(test) == 0) {
+		return usageError{err}
+	}
+	if runningURL != "" {
+		recipe.Start, recipe.Stop, recipe.URL = "", "", runningURL
+	}
+	if len(test) > 0 {
+		recipe.Test = shellCommandLine(test)
+	}
+	browserProgram, err := c.deps.LookPath("agent-browser")
+	if err != nil {
+		browserProgram = ""
+	}
+	opts := verify.Options{Root: checkout, Checkout: root, OutDir: outDir, LockDir: verify.LockDir(dataDir),
+		Recipe: recipe, Browser: c.verifyBrowser(), BrowserProgram: browserProgram, Log: log}
+	if err := verify.Run(ctx, opts, result); err != nil {
+		return err
+	}
+	return c.finishVerify(ctx, cmd, log, outDir, title, recipe, result, register)
+}
+
+// verifyArtifactsDir is the folder of the session this runs in, or "". Cloud names it in the environment; the daemon of
+// a person's own machine keeps it in the data directory.
+func verifyArtifactsDir(dataDir string) string {
+	if dir := strings.TrimSpace(os.Getenv(envSessionArtifactsDir)); dir != "" {
+		return dir
+	}
+	id := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+	if id == "" {
+		return ""
+	}
+	dir := sessionartifacts.Dir(dataDir, domain.SessionID(id))
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return ""
+	}
+	return dir
+}
+
+// inFolder is whether path is folder or something in it.
+func inFolder(folder, path string) bool {
+	rel, err := filepath.Rel(folder, path)
+	return err == nil && filepath.IsLocal(rel)
+}
+
+// shellCommandLine is args as one shell command. A single argument is already
+// one, as in `ao verify -- 'npm run a && npm run b'`.
+func shellCommandLine(args []string) string {
+	if len(args) == 1 {
+		return args[0]
+	}
+	quoted := make([]string, len(args))
+	for i, arg := range args {
+		quoted[i] = "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+	}
+	return strings.Join(quoted, " ")
+}
+
+// verifyBrowser is the browser service of a Cloud session or a remote host,
+// which can record. The desktop's own browser cannot.
+func (c *commandContext) verifyBrowser() verify.Browser {
+	remote, _, err := remoteBrowserForward(os.Getenv, []string{"browser", "status"})
+	if err != nil || remote == nil {
+		return nil
+	}
+	return func(ctx context.Context, args ...string) error {
+		var out bytes.Buffer
+		deps := c.deps
+		deps.Out = &out
+		err := runRemoteBrowserCommand(ctx, deps, *remote, args)
+		return browserFailure(out.String(), err)
+	}
+}
+
+// browserFailure adds the last line the browser printed to err: the error of
+// a failed command is only its exit status, and the reason is in its output.
+func browserFailure(output string, err error) error {
+	if err == nil {
+		return nil
+	}
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	reason := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(lines[len(lines)-1]), "✗"))
+	if reason == "" {
+		return err
+	}
+	return fmt.Errorf("%s (%w)", reason, err)
+}
+
+func (c *commandContext) finishVerify(ctx context.Context, cmd *cobra.Command, log io.Writer, outDir, title string, recipe verify.Recipe, result *verify.Result, register bool) error {
+	result.Finished = time.Now().UTC().Format("2006-01-02 15:04 UTC")
+	if err := verify.WriteReport(outDir, title, recipe, result); err != nil {
+		return err
+	}
+	if register {
+		files := []string{filepath.Join(outDir, result.Report)}
+		if result.Video != "" {
+			files = append(files, filepath.Join(outDir, result.Video))
+		}
+		if err := c.artifactAdd(ctx, log, files, false); err != nil {
+			_, _ = fmt.Fprintln(log, "The report was not added to the session's artifacts:", err)
+		}
+	}
+	if c.json {
+		if err := writeJSON(cmd.OutOrStdout(), map[string]any{"result": result, "dir": outDir}); err != nil {
+			return err
+		}
+	} else {
+		_, _ = fmt.Fprintf(log, "\nReport: %s\n", filepath.Join(outDir, result.Report))
+		if result.Video != "" {
+			_, _ = fmt.Fprintf(log, "Video:  %s\n", filepath.Join(outDir, result.Video))
+		} else if result.NoVideo != "" {
+			_, _ = fmt.Fprintf(log, "No video: %s\n", result.NoVideo)
+		}
+	}
+	if !result.OK {
+		return errors.New("verify failed")
+	}
+	if !c.json {
+		_, _ = fmt.Fprintln(log, "Verified.")
+	}
+	return nil
+}

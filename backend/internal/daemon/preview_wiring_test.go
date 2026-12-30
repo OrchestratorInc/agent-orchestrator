@@ -122,3 +122,23 @@ func TestManagedPreviewExitLogsSetPreviewFailure(t *testing.T) {
 		t.Fatalf("log output %q does not mention the SetPreview failure", out)
 	}
 }
+
+type fakeRecipeStopper map[domain.SessionID]string
+
+func (f fakeRecipeStopper) StopRecipe(_ context.Context, id domain.SessionID) (previewserver.Status, error) {
+	return previewserver.Status{SessionID: id, State: previewserver.StateStopped, URL: f[id]}, nil
+}
+
+func TestSessionAppStopperClearsOnlyTheAppItStopped(t *testing.T) {
+	const address = "http://127.0.0.1:20001/"
+	fake := &fakePreviewExitSessions{sessions: map[domain.SessionID]domain.Session{
+		"ao-1": fakePreviewSession("ao-1", address),
+		"ao-2": fakePreviewSession("ao-2", "http://127.0.0.1:4173/"),
+	}}
+	stop := sessionAppStopper(fakeRecipeStopper{"ao-1": address}, fake, testLogger(&bytes.Buffer{}))
+	stop(context.Background(), "ao-1")
+	stop(context.Background(), "ao-2")
+	if len(fake.clearedIDs) != 1 || fake.clearedIDs[0] != "ao-1" {
+		t.Fatalf("cleared = %v, want [ao-1]", fake.clearedIDs)
+	}
+}

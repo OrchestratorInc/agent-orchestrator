@@ -407,6 +407,8 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	root.AddCommand(newRoutineCommand(ctx))
 	root.AddCommand(newArtifactCommand(ctx))
 	root.AddCommand(newPreviewCommand(ctx))
+	root.AddCommand(newPreviewHostCommand())
+	root.AddCommand(newVerifyCommand(ctx))
 	root.AddCommand(newPaneCommand(ctx))
 	root.AddCommand(newCloudCommand(ctx))
 	root.AddCommand(newRenderCommand(ctx))
@@ -440,6 +442,7 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	root.AddCommand(newReviewCommand(ctx))
 	root.AddCommand(newAutomationCommand(ctx))
 	root.AddCommand(newConnectorCommand(ctx))
+	root.AddCommand(newConfigCommand(ctx))
 	root.AddCommand(newSearchCommand(ctx))
 	root.AddCommand(newTokenCommand(ctx))
 	root.AddCommand(newWhoamiCommand(ctx))
@@ -487,9 +490,9 @@ func shouldEmitCLIInvocation(cmd *cobra.Command) bool {
 	switch commandPath {
 	// "ao daemon"/"ao start"/"ao serve" are supervisor-driven bootstrapping, and
 	// "ao completion"/"ao help" are shell setup and self-documentation.
-	// "ao pty-host", "ao browser-host", "ao agent-process", and "ao mcp" are internal runtime
+	// "ao pty-host", "ao browser-host", "ao preview-host", "ao agent-process", and "ao mcp" are internal runtime
 	// processes. None reflect user activity.
-	case "ao triage", "ao daemon", "ao start", "ao serve", "ao completion", "ao help", "ao pty-host", "ao chat-host", "ao browser-host", "ao unreal-provider", "ao chat-bridge", "ao codex-login", "ao claude-login", "ao opencode-v2-auth", "ao agent-process", "ao agent-process supervise", "ao mcp":
+	case "ao triage", "ao daemon", "ao start", "ao serve", "ao completion", "ao help", "ao pty-host", "ao chat-host", "ao browser-host", "ao preview-host", "ao unreal-provider", "ao chat-bridge", "ao codex-login", "ao claude-login", "ao opencode-v2-auth", "ao agent-process", "ao agent-process supervise", "ao mcp":
 		return false
 	default:
 		return true

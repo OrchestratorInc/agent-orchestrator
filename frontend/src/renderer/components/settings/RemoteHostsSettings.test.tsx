@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { useUiStore } from "../../stores/ui-store";
@@ -166,6 +167,25 @@ it("requires confirmation before forgetting a host", async () => {
 	fireEvent.click(screen.getByRole("button", { name: "Remove" }));
 	await waitFor(() => expect(remotes.remove).toHaveBeenCalledWith("http://box-a:3001"));
 	expect(await screen.findByText("No hosts yet. Add one below.")).toBeVisible();
+});
+
+it("offers the saved hosts as the place new agents start, and forgets a removed one", async () => {
+	saved.entries = [{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }, { hostId: "", label: "Old Box", url: "http://old-box:3001" }];
+	renderSettings();
+	const user = userEvent.setup();
+	const row = () => screen.findByRole("button", { name: "New agents start on" });
+	expect(await row()).toHaveTextContent("This computer");
+	await user.click(await row());
+	expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["This computer", "Box A"]);
+	await user.click(screen.getByRole("menuitem", { name: "Box A" }));
+	expect(await row()).toHaveTextContent("Box A");
+	expect(localStorage.getItem("ao.defaultHost")).toBe("box-a");
+	remotes.remove.mockImplementationOnce(async () => { saved.entries = []; });
+	fireEvent.click(screen.getByRole("button", { name: "Remove Box A" }));
+	fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+	await screen.findByText("No hosts yet. Add one below.");
+	expect(screen.queryByRole("button", { name: "New agents start on" })).toBeNull();
+	expect(localStorage.getItem("ao.defaultHost")).toBe("local");
 });
 
 it("shows each saved host's version with its update button and the auto-update switch", async () => {

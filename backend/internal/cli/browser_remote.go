@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/verify"
 )
 
 const (
@@ -28,11 +30,13 @@ const (
 
 // remoteBrowserConfig carries the self-hosted agent-browser service endpoint.
 // viaDaemon means the command goes to this host's daemon, which holds the
-// service token; AO sessions get only the URL.
+// service token; AO sessions get only the URL. program is instead the
+// agent-browser on this machine that drives the browser of an `ao verify` run.
 type remoteBrowserConfig struct {
 	baseURL   string
 	token     string
 	viaDaemon bool
+	program   string
 }
 
 // remoteBrowserForward reports whether args select `ao browser` while a
@@ -58,6 +62,9 @@ func remoteBrowserForward(getenv func(string) string, args []string) (*remoteBro
 			}
 			break
 		}
+	}
+	if program := getenv(verify.BrowserProgramVariable); program != "" {
+		return &remoteBrowserConfig{program: program}, args[1:], nil
 	}
 	baseURL := strings.TrimSpace(getenv(envAgentBrowserURL))
 	if baseURL == "" {
@@ -93,6 +100,9 @@ type remoteBrowserResponse struct {
 // self-hosted remote host gets the remote command interface everywhere,
 // including inside AO agent sessions whose PATH resolves to this binary first.
 func runRemoteBrowserCommand(ctx context.Context, deps Deps, cfg remoteBrowserConfig, args []string) error {
+	if cfg.program != "" {
+		return verify.RunBrowserProgram(ctx, os.Environ(), cfg.program, deps.In, deps.Out, args)
+	}
 	files, err := remoteBrowserUploadArgs(args)
 	if err != nil {
 		return err

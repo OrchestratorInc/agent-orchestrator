@@ -54,7 +54,14 @@ fi
 
 if [[ "$pm" == apt ]]; then
 	sudo apt-get update
-	sudo apt-get install -y ca-certificates curl gh git python3
+	sudo apt-get install -y ca-certificates curl git python3
+	# Ubuntu's own GitHub CLI is too old to put a file on a pull request (gh pr edit --attach).
+	sudo install -d -m 0755 /etc/apt/keyrings
+	curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg >/dev/null
+	printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' "$(dpkg --print-architecture)" |
+		sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null
+	sudo apt-get update
+	sudo apt-get install -y gh
 else
 	# Installing curl over curl-minimal conflicts, so only add it when missing.
 	command -v curl >/dev/null || sudo dnf install -y curl

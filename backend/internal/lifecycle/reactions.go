@@ -147,6 +147,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// PR row before calling lifecycle, so the store already reflects this
 	// transition when sessionComplete reads it.
 	if o.Merged || o.Closed {
+		m.endAppWithoutOpenPR(ctx, id)
 		if len(ownerSubNudges) > 0 {
 			if err := m.queueFeedback(ctx, id, o.URL, ident, ownerSubNudges); err != nil {
 				return errors.Join(err, subErr, otherSubErr)

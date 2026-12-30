@@ -1,0 +1,373 @@
+package cli
+
+import (
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// remoteMachineScript stands in for ssh and for every tool that remote_setup.sh uses on the machine, so the real script runs
+// against a home directory of the test. Files in $MACHINE are the machine's state.
+const remoteMachineScript = `#!/bin/bash
+say() { printf '%s\n' "$*"; }
+has() { [[ -e "$MACHINE/$1" ]]; }
+args=" $* "
+case "${0##*/}" in
+ssh)
+	say "$*" >>"$MACHINE/ssh.log"
+	while [[ $# -gt 0 && "$1" != -- ]]; do [[ "$1" != -O ]] || exit 0; shift; done
+	has unreachable && { cat "$MACHINE/unreachable" >&2; exit 255; }
+	say "${3//$'\n'/ }" >>"$MACHINE/commands"
+	cd "$MACHINE/home" && HOME="$MACHINE/home" exec bash -c "$3" ;;
+id) [[ "$1" == -u ]] && say 1000 || say dev ;;
+sudo)
+	if has sudo-asks && [[ "$1" == -n ]]; then exit 1; fi
+	[[ "$1" != -n ]] || shift
+	exec "$@" ;;
+usermod) touch "$MACHINE/docker-group" ;;
+systemctl)
+	unit="${*: -1}"
+	case "$args" in
+	*" is-active ao-self-hosted"*) [[ -d "$HOME/.ao/host" ]] ;;
+	*" is-active "* | *" show "*)
+		pid="$(cat "$MACHINE/$unit.pid" 2>/dev/null)" && kill -0 "$pid" 2>/dev/null || pid=0
+		[[ "$args" != *" show "* ]] || say "$pid"
+		[[ "$args" == *" show "* || "$pid" != 0 ]] ;;
+	*" restart user@1000.service "*) touch "$MACHINE/manager-restarted" ;;
+	esac ;;
+systemd-run)
+	if [[ "$args" == *" --pipe "* ]]; then
+		has docker-group && has manager-restarted || exit 1
+		while [[ "$1" == --* ]]; do shift; done
+		exec "$@"
+	fi
+	while [[ "$1" == -* ]]; do
+		[[ "$1" == --unit=* ]] && unit="${1#--unit=}"
+		[[ "$1" == -p ]] && { shift; out="${1#*append:}"; }
+		shift
+	done
+	"$@" >>"$out" 2>&1 </dev/null 3>&- 4>&- 9>&- &
+	echo $! >"$MACHINE/$unit.pid" ;;
+docker) has docker-installed || exit 1; [[ "$1" == info ]] && say 29.1.3 || say 5.8.1 ;;
+curl)
+	has no-network && { say "curl: (6) Could not resolve host" >&2; exit 6; }
+	out="${*: -1}"
+	case "$args" in
+	*get.docker.com*) say 'ln -sf ssh "$MACHINE/bin/docker"; touch "$MACHINE/docker-installed"' >"$out" ;;
+	*bootstrap-self-hosted*) say 'mkdir -p "$HOME/.ao/host/current/resources/daemon"; ln -s "$MACHINE/bin/ssh" "$HOME/.ao/host/current/resources/daemon/ao"
+		echo "Pairing code: PAIR-SECRET"; echo "Password: pass-secret"' >"$out" ;;
+	esac ;;
+google-chrome-stable)
+	has no-browser && exit 1
+	[[ "$args" == *" --version "* ]] && say "Google Chrome 150.0" || say '<html></html>' ;;
+agent-browser) say "agent-browser 0.45.1" ;;
+gh)
+	case "$args" in
+	*" auth status "*) has github ;;
+	*" auth login "*)
+		say "! First copy your one-time code: GHUB-1234"
+		say "Open this URL to continue in your web browser: https://github.com/login/device"
+		read -r <"$MACHINE/approve-github" && touch "$MACHINE/github" ;;
+	*" auth setup-git "*) git config --global credential.https://github.com.helper '!gh auth git-credential' ;;
+	*" api user "*) say octo ;;
+	esac ;;
+ao)
+	case "$args" in
+	" status --json ") say '{ "state": "ready" }' ;;
+	" version ") say 1.2.3 ;;
+	" session ls --json ") has idle && say '{"data": [], "meta": {"hiddenOrchestratorCount": 0}}' || say '{"data": [{"id": "calc-1"}], "meta": {"hiddenOrchestratorCount": 0}}' ;;
+	" remote --json ") has account && say '{ "enabled": true, "accountLinked": true }' || say '{ "enabled": true, "accountLinked": false }' ;;
+	" remote on --no-qr ")
+		printf 'To sign in, open this link:\n\n  https://example.com/device?user_code=ACCT-1234\n\nCheck that the page shows the code ACCT-1234.\n'
+		read -r <"$MACHINE/approve-account" && touch "$MACHINE/account"
+		say "Pairing code: PAIR-SECRET" ;;
+	" call project.list ") has project && say '{"projects":[{"id":"calc","repoKey":"github.com/example/calc"}]}' || say '{"projects":[]}' ;;
+	" project add "*)
+		has registered && { say "already registered (PATH_ALREADY_REGISTERED)" >&2; exit 1; }
+		git -C "${*: -1}" rev-parse && touch "$MACHINE/project" ;;
+	" config import --help ") ;;
+	" config import - --json ")
+		cat >"$MACHINE/imported"
+		has settings && changed='' || changed='"skillSharing"'
+		touch "$MACHINE/settings"
+		say "{\"changed\":[$changed],\"notCopied\":[\"Connectors, which hold sign-ins: tracker\"]}" ;;
+	" agent ls --refresh --json ") say '{"installed":[]}' ;;
+	esac ;;
+esac
+`
+
+type remoteMachine struct {
+	t   *testing.T
+	dir string
+}
+
+// newRemoteMachine puts the machine's tools first in PATH and makes a repository on this computer to work in.
+func newRemoteMachine(t *testing.T) *remoteMachine {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("remote_setup.sh runs on Linux machines only")
+	}
+	m := &remoteMachine{t: t, dir: t.TempDir()}
+	bin := filepath.Join(m.dir, "bin")
+	for _, dir := range []string{bin, filepath.Join(m.dir, "home")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tool := filepath.Join(bin, "ssh")
+	if err := os.WriteFile(tool, []byte(remoteMachineScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"id", "sudo", "usermod", "systemctl", "systemd-run", "curl", "gh", "agent-browser", "ffmpeg", "google-chrome-stable"} {
+		if err := os.Symlink("ssh", filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"approve-account", "approve-github"} {
+		if out, err := exec.Command("mkfifo", filepath.Join(m.dir, name)).CombinedOutput(); err != nil {
+			t.Fatalf("mkfifo: %v %s", err, out)
+		}
+	}
+	daemon := configDaemon{settings: map[string]any{"skillSharing": true}, config: map[string]any{"env": map[string]any{"KEY": "env-secret"}}}
+	daemon.serve(t)
+
+	home, repo := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MACHINE", m.dir)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	source := filepath.Join(t.TempDir(), "Example", "Calc.git")
+	for _, args := range [][]string{
+		{"config", "--global", "user.name", "Dev"}, {"config", "--global", "user.email", "dev@example.com"},
+		{"init", "-q", "--bare", source}, {"init", "-q", repo}, {"-C", repo, "remote", "add", "origin", "git@github.com:Example/Calc.git"},
+		{"config", "--file", filepath.Join(m.dir, "home", ".gitconfig"), "url." + filepath.Dir(filepath.Dir(source)) + "/.insteadOf", "https://github.com/"},
+	} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	t.Chdir(repo)
+	return m
+}
+
+func (m *remoteMachine) set(name, content string) {
+	m.t.Helper()
+	if err := os.WriteFile(filepath.Join(m.dir, name), []byte(content), 0o600); err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+func (m *remoteMachine) unset(name string) {
+	m.t.Helper()
+	if err := os.Remove(filepath.Join(m.dir, name)); err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+func (m *remoteMachine) read(name string) string {
+	data, _ := os.ReadFile(filepath.Join(m.dir, name))
+	return string(data)
+}
+
+func (m *remoteMachine) setup(args ...string) (string, error) {
+	m.t.Helper()
+	_ = os.Remove(filepath.Join(m.dir, "commands"))
+	out, _, err := executeCLI(m.t, Deps{In: strings.NewReader(""), ProcessAlive: func(int) bool { return true }}, append([]string{"remote", "setup", "dev@machine"}, args...)...)
+	if err != nil {
+		out += err.Error()
+	}
+	for _, secret := range []string{"PAIR-SECRET", "pass-secret", "env-secret"} {
+		if strings.Contains(out+m.read("imported")+m.read("commands"), secret) {
+			m.t.Errorf("%s left its machine:\n%s", secret, out)
+		}
+	}
+	return out, err
+}
+
+func (m *remoteMachine) wants(out string, parts ...string) {
+	m.t.Helper()
+	for _, part := range parts {
+		if !strings.Contains(out, part) {
+			m.t.Errorf("output does not say %q:\n%s", part, out)
+		}
+	}
+}
+
+func TestRemoteSetupOfFreshMachineWithoutTerminal(t *testing.T) {
+	m := newRemoteMachine(t)
+	key := filepath.Join(m.dir, "key.pem")
+	m.set("key.pem", "key-content")
+	out, err := m.setup("-i", key, "--port", "2222")
+	if ExitCode(err) != setupExitNeedsHuman {
+		t.Fatalf("exit code = %d, want %d: %v\n%s", ExitCode(err), setupExitNeedsHuman, err, out)
+	}
+	m.wants(out, "equals root on that machine", "Docker: 29.1.3, with Compose 5.8.1", "Orchestrator: 1.2.3",
+		"https://example.com/device?user_code=ACCT-1234", "https://github.com/login/device", "GHUB-1234", "run the same command again")
+	m.wants(m.read("ssh.log"), "BatchMode=yes", "-i "+key, "-p 2222", "-- dev@machine")
+
+	// The sign-ins still wait: the same links come back instead of new sign-ins.
+	pid := m.read("ao-setup-github.pid")
+	if out, err := m.setup(); ExitCode(err) != setupExitNeedsHuman || !strings.Contains(out, "GHUB-1234") || m.read("ao-setup-github.pid") != pid {
+		t.Errorf("a second run while the sign-ins wait: %v\n%s", err, out)
+	}
+
+	m.set("approve-account", "\n")
+	m.set("approve-github", "\n")
+	for _, unit := range []string{"account", "github"} {
+		if out, err := exec.Command("tail", "--pid="+strings.TrimSpace(m.read("ao-setup-"+unit+".pid")), "-f", "/dev/null").CombinedOutput(); err != nil {
+			t.Fatalf("wait for %s: %v %s", unit, err, out)
+		}
+	}
+	out, err = m.setup()
+	if err != nil {
+		t.Fatalf("after the sign-ins: %v\n%s", err, out)
+	}
+	m.wants(out, "GitHub: signed in as octo", "Project Calc: cloned to ~/ao/projects/Calc", "Settings: copied, 1 changed", "Sign in to a coding agent", "tracker")
+	m.wants(m.read("imported"), `"skillSharing":true`, "github.com/example/calc")
+	m.wants(m.read("home/.gitconfig"), "dev@example.com", "gh auth git-credential")
+	if _, err := os.Stat(filepath.Join(m.dir, "home", ".ao", "setup")); !os.IsNotExist(err) {
+		t.Errorf("the setup folder is still on the machine: %v", err)
+	}
+
+	out, err = m.setup("--json")
+	if err != nil {
+		t.Fatalf("a run on a finished machine: %v\n%s", err, out)
+	}
+	m.wants(out, `"machine": "dev@machine"`, "Settings: the same")
+	if commands := m.read("commands"); strings.Contains(commands, "'do'") {
+		t.Errorf("a finished machine was changed:\n%s", commands)
+	}
+}
+
+func TestRemoteSetupNamesTheStepThatFailed(t *testing.T) {
+	m := newRemoteMachine(t)
+	m.set("no-network", "")
+	if out, err := m.setup(); ExitCode(err) != 1 || !strings.Contains(out, "Docker failed: curl: (6) Could not resolve host") || !strings.Contains(out, "same command again") {
+		t.Errorf("without a network: %v\n%s", err, out)
+	}
+	m.unset("no-network")
+	m.set("account", "")
+	m.set("github", "")
+	if out, err := m.setup(); err != nil {
+		t.Errorf("the run after the failure: %v\n%s", err, out)
+	}
+	// The connection dropped after the machine added the project.
+	m.unset("project")
+	m.set("registered", "")
+	if out, err := m.setup(); err != nil || !strings.Contains(out, "Project Calc: cloned") {
+		t.Errorf("a project that was added meanwhile: %v\n%s", err, out)
+	}
+
+	m.set("unreachable", "Host key verification failed.\n")
+	out, err := m.setup()
+	if ExitCode(err) != 1 {
+		t.Errorf("an unknown host key: %v", err)
+	}
+	m.wants(out, "Connecting to dev@machine failed", "`ssh dev@machine` once in a terminal")
+}
+
+func TestRemoteSetupGoesOnWithoutABrowser(t *testing.T) {
+	m := newRemoteMachine(t)
+	for _, name := range []string{"account", "github"} {
+		m.set(name, "")
+	}
+	out, err := m.setup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.wants(out, "Browser for test videos: Google Chrome 150.0, with agent-browser 0.45.1")
+	for _, name := range []string{"no-browser", "no-network"} {
+		m.set(name, "")
+	}
+	if out, err = m.setup(); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	m.wants(out, "Tests there make no video yet", "Settings:")
+}
+
+func TestRemoteSetupKeepsRunningAgentsWhenDockerIsNew(t *testing.T) {
+	m := newRemoteMachine(t)
+	for _, name := range []string{"account", "github"} {
+		m.set(name, "")
+	}
+	if _, err := m.setup(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"docker-installed", "docker-group", "manager-restarted", "bin/docker"} {
+		m.unset(name)
+	}
+	out, err := m.setup()
+	if err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	m.wants(out, "until the machine restarts", "That stops the agents", "Settings:")
+	if _, err := os.Stat(filepath.Join(m.dir, "manager-restarted")); err == nil {
+		t.Error("the service manager was restarted under running agents")
+	}
+
+	m.set("idle", "")
+	out, err = m.setup()
+	if err != nil {
+		t.Fatalf("setup with no agent running: %v\n%s", err, out)
+	}
+	m.wants(out, "Docker: 29.1.3")
+	if strings.Contains(out, "until the machine restarts") {
+		t.Errorf("asks for a restart with no agent running:\n%s", out)
+	}
+}
+
+func TestRemoteSetupAtATerminal(t *testing.T) {
+	m := newRemoteMachine(t)
+	m.set("sudo-asks", "")
+	if out, err := m.setup(); ExitCode(err) != setupExitNeedsHuman || !strings.Contains(out, "sudo asks for a password") || strings.Contains(m.read("commands"), "'do'") {
+		t.Errorf("a password without a terminal: %v\n%s", err, out)
+	}
+
+	saved := remoteSetupTerminal
+	t.Cleanup(func() { remoteSetupTerminal = saved })
+	remoteSetupTerminal = func(io.Reader) bool { return true }
+	browser := func(script string) {
+		cmd := exec.Command("sh", "-c", script)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Wait() })
+	}
+	browser(`: >"$MACHINE/approve-account"`)
+	if out, err := m.setup(); ExitCode(err) != 1 || !strings.Contains(out, "GHUB-1234") || !strings.Contains(out, "Orchestrator account failed: the sign-in was declined or its link expired") {
+		t.Errorf("a declined sign-in: %v\n%s", err, out)
+	}
+	browser(`echo >"$MACHINE/approve-account"; echo >"$MACHINE/approve-github"`)
+	out, err := m.setup()
+	if err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	m.wants(out, "ACCT-1234", "Waiting for you", "Orchestrator account: linked", "GitHub: signed in as octo", "Project Calc: cloned")
+	calls := strings.Split(m.read("ssh.log"), "\n")
+	if !slices.ContainsFunc(calls, func(call string) bool {
+		return strings.Contains(call, " -t -- dev@machine") && strings.Contains(call, "'do' 'docker'")
+	}) {
+		t.Errorf("sudo cannot ask for the password:\n%s", strings.Join(calls, "\n"))
+	}
+	if last := calls[len(calls)-2]; strings.Contains(last, "BatchMode") {
+		t.Errorf("ssh may not ask at a terminal: %s", last)
+	}
+}
+
+func TestRemoteSetupRefusesMisuseBeforeItConnects(t *testing.T) {
+	m := newRemoteMachine(t)
+	for _, args := range [][]string{
+		{"--", "-oProxyCommand=x"}, {"dev@machine", "-i", filepath.Join(m.dir, "missing.pem")}, {"dev@machine", "--project", t.TempDir()}, {},
+	} {
+		if _, _, err := executeCLI(t, Deps{}, append([]string{"remote", "setup"}, args...)...); ExitCode(err) != 2 {
+			t.Errorf("%v: exit code %d, want 2: %v", args, ExitCode(err), err)
+		}
+	}
+	if calls := m.read("ssh.log"); calls != "" {
+		t.Errorf("it connected:\n%s", calls)
+	}
+}

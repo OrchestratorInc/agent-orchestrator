@@ -1,0 +1,275 @@
+package cli
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+)
+
+// TestConfigCopyDecidesEverySetting fails when a setting is added and nobody decided whether another machine gets it. Add a
+// safe one to copiedSettings or copiedProjectConfig, and any other, with the reason, to the list of what is not copied.
+func TestConfigCopyDecidesEverySetting(t *testing.T) {
+	keys := func(v any) map[string]bool {
+		out := map[string]bool{}
+		jsonKeyPaths(reflect.TypeOf(v), "", out)
+		return out
+	}
+	topLevel := func(paths map[string]bool) map[string]bool {
+		out := map[string]bool{}
+		for path := range paths {
+			if !strings.Contains(path, ".") {
+				out[path] = true
+			}
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name      string
+		all, copy map[string]bool
+		notCopied map[string]string
+	}{
+		{"settings", topLevel(keys(controllers.SettingsResponse{})), topLevel(keys(copiedSettings{})), settingsNotCopied},
+		{"project config", topLevel(keys(domain.ProjectConfig{})), topLevel(keys(copiedProjectConfig{})), projectConfigNotCopied},
+	} {
+		for key := range tc.all {
+			if _, left := tc.notCopied[key]; tc.copy[key] == left {
+				t.Errorf("%s: decide whether %q is copied to another machine", tc.name, key)
+			}
+		}
+		for key := range tc.copy {
+			if !tc.all[key] {
+				t.Errorf("%s: %q is copied but does not exist", tc.name, key)
+			}
+		}
+	}
+
+	// What a copied object holds is copied with it, so each new part of one is a decision too.
+	nested := map[string]bool{}
+	for _, v := range []any{copiedSettings{}, copiedProjectConfig{}} {
+		for path := range keys(v) {
+			if _, part, ok := strings.Cut(path, "."); ok {
+				nested[part] = true
+			}
+		}
+	}
+	agent := []string{"agent", "agentConfig", "effort", "harness", "mode", "model", "permissions", "terminateOnPrMerge"}
+	decided := slices.Concat(agent, []string{"disableCommitTrailer", "disablePRFooter", "disabled", "enabled", "needsYou", "routines"})
+	for path := range nested {
+		for _, key := range strings.Split(path, ".") {
+			if !slices.Contains(decided, key) {
+				t.Errorf("decide whether %q is copied to another machine", path)
+			}
+		}
+	}
+	if got, want := keys(copiedHarnessDefault{}), keys(domain.HarnessDefault{}); !reflect.DeepEqual(got, want) {
+		t.Errorf("defaults of an agent: copied %v, have %v", got, want)
+	}
+	routed := map[string]bool{"harnessDefaults": true}
+	for _, route := range settingRoutes {
+		routed[route.key] = true
+	}
+	if got := topLevel(keys(copiedSettings{})); !reflect.DeepEqual(got, routed) {
+		t.Errorf("copied settings %v, but settings that can be saved are %v", got, routed)
+	}
+}
+
+// configDaemon is a daemon that keeps the settings and the project it is sent.
+type configDaemon struct {
+	settings, config map[string]any
+	writes           []string
+}
+
+func (d *configDaemon) serve(t *testing.T) {
+	t.Helper()
+	reply := func(w http.ResponseWriter, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/api/v1/")
+		if r.Method != http.MethodGet {
+			raw, _ := io.ReadAll(r.Body)
+			if strings.HasPrefix(r.URL.Path, "/api/") {
+				d.writes = append(d.writes, r.Method+" "+path+" "+string(raw))
+			}
+			var body map[string]any
+			_ = json.Unmarshal(raw, &body)
+			switch path {
+			case "projects/calc/config":
+				identity := d.config["identity"]
+				d.config, _ = body["config"].(map[string]any)
+				d.config["identity"] = identity
+			case "projects/calc/identity":
+				d.config["identity"] = body
+			case "settings/skill-sharing":
+				d.settings["skillSharing"] = body["enabled"]
+			case "settings/harness-defaults/codex":
+				d.settings["harnessDefaults"] = map[string]any{"codex": body}
+			case "settings/archive-on-merge":
+				w.WriteHeader(http.StatusInternalServerError)
+				reply(w, map[string]any{"code": "BROKEN", "message": "cannot save"})
+				return
+			}
+			reply(w, map[string]any{})
+			return
+		}
+		switch path {
+		case "settings":
+			reply(w, d.settings)
+		case "projects":
+			reply(w, map[string]any{"projects": []any{
+				map[string]any{"id": "calc", "name": "Calc", "path": "/work/calc", "repoKey": "github.com/example/calc"},
+				map[string]any{"id": "notes", "name": "Notes", "path": "/work/notes"},
+			}})
+		case "projects/calc":
+			reply(w, map[string]any{"status": "ok", "configRevision": "1", "project": map[string]any{"id": "calc", "config": d.config}})
+		case "connectors":
+			reply(w, map[string]any{"connectors": []any{map[string]any{"key": "tracker", "headers": map[string]any{"X": "connector-secret"}}}})
+		case "webhook":
+			reply(w, map[string]any{"set": true, "host": "private.example.com", "hasKey": true})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, setConfigEnv(t), srv)
+}
+
+func TestConfigExportLeavesSecretsOut(t *testing.T) {
+	token := "ghp_" + strings.Repeat("a1B2", 9)
+	d := configDaemon{
+		settings: map[string]any{"skillSharing": true, "sessionRetentionDays": 7, "cloudControlPlaneUrl": "https://private.example.com",
+			"harnessDefaults": map[string]any{"codex": map[string]any{"defaultModel": "gpt-5", "permissions": "auto"}}},
+		config: map[string]any{
+			"defaultBranch": "main", "agentRules": "Keep it small.", "env": map[string]any{"PAYMENTS_KEY": "env-secret"},
+			"postCreate": []any{"npm ci", "curl -H 'Authorization: Bearer " + token + "' https://example.com"},
+			"preRemove":  []any{"/Users/someone/clean.sh"}, "reviewerRules": "Sign in with pass" + "word: hunter2",
+			"canonicalRepoURL": "https://user:" + "pass-secret@example.com/calc.git",
+			"trackerIntake":    map[string]any{"enabled": true, "moveHostId": "host-secret"},
+			"identity":         map[string]any{"name": "Ada", "objective": "objective-text"},
+		},
+	}
+	d.serve(t)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	out, errOut, err := executeCLI(t, deps, "config", "export")
+	if err != nil {
+		t.Fatalf("export: %v %s", err, errOut)
+	}
+	for _, private := range []string{token, "env-secret", "hunter2", "pass-secret", "host-secret", "connector-secret", "private.example.com", "someone", "/work/calc", "objective-text"} {
+		if strings.Contains(out, private) {
+			t.Errorf("the export holds %q:\n%s", private, out)
+		}
+	}
+	var file configCopy
+	if err := json.Unmarshal([]byte(out), &file); err != nil {
+		t.Fatal(err)
+	}
+	if len(file.Projects) != 1 || file.Projects[0].Repo != "github.com/example/calc" || file.Projects[0].Identity.Name != "Ada" ||
+		file.Projects[0].Config.DefaultBranch != "main" || file.Projects[0].Config.AgentRules != "Keep it small." ||
+		file.Settings.HarnessDefaults["codex"].Permissions != "auto" || !*file.Settings.SkillSharing {
+		t.Errorf("plain settings are missing:\n%s", out)
+	}
+	left := strings.Join(file.NotCopied, "\n")
+	for _, name := range []string{"PAYMENTS_KEY", "postCreate", "preRemove", "reviewerRules", "canonicalRepoURL", "issue intake", "objective", "tracker", "webhook", "Notes", "7 days", "Sign-ins"} {
+		if !strings.Contains(left, name) {
+			t.Errorf("the export does not say that it left out %q:\n%s", name, left)
+		}
+	}
+
+	path := filepath.Join(t.TempDir(), "copy.json")
+	if _, errOut, err := executeCLI(t, deps, "config", "export", path); err != nil {
+		t.Fatalf("export to a file: %v %s", err, errOut)
+	}
+	if saved, err := os.ReadFile(path); err != nil || string(saved) != out {
+		t.Errorf("the file differs from standard output: %v\n%s", err, saved)
+	}
+}
+
+func TestUnsafeToCopy(t *testing.T) {
+	// Put together here, so that a secret scanner does not take the source for real ones.
+	for _, private := range []string{
+		"DB=postgres://app:" + "pw1@db/x", "export API_KEY=abc", "tool --pass" + "word hunter2", `{"client_secret":"abc"}`, "Authorization: Basic " + strings.Repeat("A1", 8),
+		"AKIA" + strings.Repeat("A1", 8), "https://hooks.slack.com" + "/services/T0/B0/abc", "-----BEGIN " + "PRIVATE KEY-----", "/home/dev/run.sh", "sh ~/x && cp /Users/dev/.env .",
+	} {
+		if unsafeToCopy(private) == "" {
+			t.Errorf("%q would be copied", private)
+		}
+	}
+	for _, plain := range []string{
+		"A token must never reach the log. Ask before auth changes.", "npm ci && npm run build", "echo $GITHUB_TOKEN | wc -c", "TOKEN=$TOKEN ./x", "docs/rules.md",
+		"git@github.com:example/calc.git", "https://github.com/example/calc.git", "claude-opus-5",
+	} {
+		if reason := unsafeToCopy(plain); reason != "" {
+			t.Errorf("%q would stay behind: %s", plain, reason)
+		}
+	}
+}
+
+func TestConfigImportSetsOnlyWhatDiffers(t *testing.T) {
+	d := configDaemon{
+		settings: map[string]any{"skillSharing": false, "backgroundCi": true},
+		config:   map[string]any{"env": map[string]any{"KEEP": "mine"}, "defaultBranch": "main", "identity": map[string]any{"color": "blue"}},
+	}
+	d.serve(t)
+	path := filepath.Join(t.TempDir(), "copy.json")
+	if err := os.WriteFile(path, []byte(`{"version":1,"settings":{"skillSharing":true,"backgroundCi":true,"futureSetting":1,"harnessDefaults":{"codex":{"defaultModel":"gpt-5"}}},
+		"projects":[{"name":"Calc","repo":"github.com/example/calc","config":{"defaultBranch":"main","agentRules":"Keep it small."},"identity":{"name":"Ada"}},
+			{"name":"Other","repo":"github.com/example/other","config":{}}],"notCopied":["Calc: environment variables API_KEY"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	run := func(args ...string) string {
+		t.Helper()
+		out, errOut, err := executeCLI(t, deps, append([]string{"config", "import", path}, args...)...)
+		if err != nil {
+			t.Fatalf("import %v: %v %s", args, err, errOut)
+		}
+		return out
+	}
+
+	out := run("--dry-run")
+	if len(d.writes) != 0 {
+		t.Fatalf("a dry run wrote %v", d.writes)
+	}
+	for _, want := range []string{"Would change:", "skillSharing: false to true", `codex defaultModel: not set to "gpt-5"`, "Calc: agentRules", "Calc: identity", "Already the same: 2", "Other", "API_KEY", "futureSetting"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the dry run does not mention %q:\n%s", want, out)
+		}
+	}
+
+	run()
+	if len(d.writes) != 4 {
+		t.Errorf("writes = %v, want one for each of the 4 changes", d.writes)
+	}
+	if env, _ := d.config["env"].(map[string]any); env["KEEP"] != "mine" || d.config["agentRules"] != "Keep it small." {
+		t.Errorf("project config after the import = %v", d.config)
+	}
+	d.config["identity"] = map[string]any{"name": "Ada", "color": "blue"}
+	d.writes = nil
+	if out := run(); len(d.writes) != 0 || !strings.Contains(out, "Nothing to change.") {
+		t.Errorf("a second import wrote %v:\n%s", d.writes, out)
+	}
+
+	if err := os.WriteFile(path, []byte(`{"version":1,"settings":{"archiveOnMerge":true},"projects":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := executeCLI(t, deps, "config", "import", path); err == nil || !strings.Contains(out, "archiveOnMerge: cannot save") {
+		t.Errorf("a setting that was not saved: %v\n%s", err, out)
+	}
+	if err := os.WriteFile(path, []byte(`{"version":2}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeCLI(t, deps, "config", "import", path); err == nil || !strings.Contains(err.Error(), "update Orchestrator") {
+		t.Errorf("a newer file: %v", err)
+	}
+}

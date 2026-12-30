@@ -8,6 +8,7 @@ import { useCloudSession } from "../lib/cloud-session";
 import { useCloudProjectsQuery, useSharedCloudWorkspacesQuery, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { CODER_PROVIDER, projectSandboxProvider } from "../lib/cloud-offering";
 import { refreshAfterCreate } from "../lib/created-session";
+import { LOCAL_HOST } from "../lib/hosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { useUiStore } from "../stores/ui-store";
 import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
@@ -92,7 +93,8 @@ export function NewTaskNavigator() {
 			return;
 		}
 		if (newTaskRequest.nonce === lastNonce.current) return;
-		const { projectId, hostId, report } = newTaskRequest;
+		const { projectId, hostId: namedHost, report } = newTaskRequest;
+		const hostId = namedHost === LOCAL_HOST ? undefined : namedHost;
 		const cloudProject = hostId || newTaskRequest.cloudProject === false ? undefined : cloudProjects?.find((project) => project.id === projectId);
 		// A request for a project the lists can't place yet waits for them, so it
 		// never opens a new task in an agent (the shortcut on an agent's session
@@ -135,7 +137,7 @@ export function NewTaskNavigator() {
 			to: "/new",
 			search: {
 				project: target === STANDALONE_WORKSPACE_ID ? undefined : target,
-				host: hostId,
+				host: namedHost,
 				report,
 			},
 			replace: onNewChat,

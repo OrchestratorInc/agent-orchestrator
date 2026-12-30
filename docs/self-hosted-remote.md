@@ -8,7 +8,58 @@ AO account sign-in is required for desktop remote hosts; Cloud sandbox execution
 You need a fresh Ubuntu 24.04 or Amazon Linux 2023 machine, x64 or arm64 (for
 example an AWS Graviton instance), with outbound internet and a non-root user
 with `sudo`. Other Linux works too with glibc 2.34 or newer and `apt-get` or
-`dnf`. No inbound ports: devices reach the VM through a Cloudflare tunnel.
+`dnf`. No inbound ports except SSH: devices reach the VM through a Cloudflare tunnel.
+
+On your own computer, with the Orchestrator app open, go to the repository you
+want to work on there and run:
+
+```bash
+ao remote setup USER@HOST_ADDRESS -i /path/to/private-key
+```
+
+It connects with your system's `ssh`, then:
+
+1. checks the machine
+2. installs Docker with Compose, and lets the user there run it. That user joins
+   the `docker` group, which equals root on that machine.
+3. installs Google Chrome, ffmpeg and agent-browser on Ubuntu and Debian, so that
+   `ao verify` can record its tests there. Without them the tests still run.
+4. installs Orchestrator as a service, stable or nightly like yours
+5. links the machine to your account and signs in the GitHub CLI there. It shows
+   a link and a code for each; approve both in a browser.
+6. clones and adds the project; `--project PATH`, once per repository, chooses
+   others
+7. copies your settings and the project's (see [Copy your settings](#copy-your-settings))
+8. lists what is left for you, such as signing in to a coding agent
+
+No token, key or password leaves your computer. If a step fails, run the same
+command again: it skips what is done. Each run copies your settings again, so a
+setting you changed on the machine goes back to yours. Without a terminal, for example when an
+agent runs it, it prints the links and exits with code 10; run it again after you
+approved them.
+
+### Copy your settings
+
+`ao remote setup` does this for you. To copy them to any other machine yourself:
+
+```bash
+ao config export settings.json
+ao config import settings.json --dry-run   # on the other machine
+ao config import settings.json
+```
+
+The file holds how sessions start, default agents, models and permission modes,
+notifications, and each project's branch, rules, agents, reviewers and setup
+commands. It never holds sign-ins, tokens, keys, the values of environment
+variables, connectors, automations or routines, nor text that looks like a secret
+or names a folder of your computer. It lists what it left out, so that you can
+set it by hand. A project's settings go to the project with the same repository,
+so add the project first. Import only a file you made yourself: a project's setup
+commands in it run on that machine.
+
+Orchestrator Cloud does not read this file.
+
+### Set up a VM by hand
 
 1. SSH in:
 
@@ -110,6 +161,11 @@ arguments (`bash -s -- --lan`, or `bash -s -- --nightly --lan`). This uses plain
 by hand; never expose the port publicly. The VM must stay powered on.
 
 ## Set up a VM as an agent
+
+Run `ao remote setup USER@HOST_ADDRESS` on the user's own computer, as in
+[Set up a VM](#set-up-a-vm). Without a terminal it prints the sign-in links for
+the user and exits with code 10; run it again once they approved them. The steps
+below do the same by hand.
 
 An agent that runs commands over SSH has no terminal, so the installer skips
 the sign-in step and prints pairing details instead. The sign-in link needs

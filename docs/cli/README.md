@@ -414,6 +414,8 @@ in. A message sent from inside a session is labelled `[from <session-id>]`.
 | `ao logout` | Forget the sign-in. A machine on your account stays there. |
 | `ao hosts` | List your account's machines: name, id, `online` or `offline`, and address. |
 | `--host NAME` | Run a command on one of those machines, by name or id. Works on `task`, `spawn`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` and `search`. |
+| `ao remote setup USER@HOST` | Set up a Linux machine over SSH in one command: Docker, Orchestrator, both sign-ins, the project and your settings. See [Set up a VM](../self-hosted-remote.md#set-up-a-vm). |
+| `ao config export`, `ao config import` | Copy this machine's settings to another one, without any secret. See [Copy your settings](../self-hosted-remote.md#copy-your-settings). |
 | `ao remote` | Show whether other devices can reach this machine. `ao remote on` turns remote access on and adds this machine to your account, signing in first when needed. `ao remote off` turns it off. See [remote access](#remote-access). |
 
 ```console
@@ -617,6 +619,8 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 | `ao login` / `ao logout` | Sign in to your Orchestrator account from this machine, or forget that sign-in. |
 | `ao hosts` | List your account's machines and whether each is online; `--host NAME` runs `task`, `spawn`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `search` or `artifact` on one of them. `--host cloud` runs some of them on Orchestrator Cloud (see below). |
 | `ao remote`, `ao remote on\|off` | Show, turn on, or turn off this machine's authenticated remote access through the local daemon. |
+| `ao remote setup <user@host>` / `--json` | No daemon route of its own: run the embedded `remote_setup.sh` on a Linux machine through the system `ssh`, one checked step at a time (Docker, `scripts/bootstrap-self-hosted.sh`, `ao remote on`, `gh auth login`, `git clone` and `ao project add`), then pipe `ao config export` into `ao config import` there. Exit 0 set up, 10 needs a person, 1 failed, 2 usage. |
+| `ao config export [file]`, `ao config import <file\|->` | Read or save an allow list of `GET /api/v1/settings` and of each project's config through their own routes. `--dry-run` writes nothing. |
 | `ao mcp` | Serve Orchestrator's tools over stdio MCP to an agent you start outside the app. The agent's MCP client starts it. |
 | `ao skills install` | Install the `using-ao` skill, the guide to these commands, for an agent you start outside the app. |
 
@@ -747,6 +751,8 @@ the report. Re-running skips rows that already exist.
 | `ao preview [url]`                  | `POST /api/v1/sessions/{id}/preview`           |
 | `ao preview clear`                  | `DELETE /api/v1/sessions/{id}/preview`         |
 | `ao preview start/status/stop`      | `POST/GET/DELETE /api/v1/sessions/{id}/preview/server` |
+| `ao preview forward <session> [--host <name>]` | `GET /api/v1/sessions/{id}`; with `--host` then one `GET /api/v1/loopback-tunnel?port=` WebSocket on that machine for each connection to the printed address, until interrupted |
+| `ao verify [--with <branch>] [--url <address>] [-- <test>]` | runs locally; adds its report to the session's artifacts |
 | `ao artifact add <path>...`         | `POST /api/v1/sessions/{id}/artifact-registrations` |
 | `ao artifact ls <session>`          | `GET /api/v1/sessions/{id}`; lists its `artifactFiles` |
 | `ao artifact get <session> <path>`  | `GET /api/v1/sessions/{id}/artifact-files/{path}?source=1`; saves the file under its own name in the current folder (refused if that file exists), `-o FILE` elsewhere, `-o -` to standard output. Up to 64 MiB. |
@@ -886,6 +892,16 @@ This is an optional, reusable project configuration, not a prerequisite for
 preview. Agents must not create it automatically. Static HTML and Markdown use
 the direct file preview and must not cause package-manager scaffolding,
 dependency installation, or a development server to be introduced.
+
+Without `.ao/launch.json`, `ao preview start` keeps the app of `.ao/verify.json`
+running, for people who look at a pull request. A hidden `ao preview-host`
+process holds it, with a port and a Docker Compose project apart from those of
+`ao verify`. It stops the app when the daemon closes its standard input: on
+`ao preview stop`, when the session ends, when the session's last open pull
+request is merged or closed, and when the daemon quits or crashes. After a
+restart of the machine the next daemon runs the stop command that was cut off;
+neither case starts the app again. `ao preview forward` runs on the developer's
+own computer and gives the app an address there.
 
 Agents do not open artifacts with `ao preview`. A deliverable registered with
 `ao artifact add` appears in the session's Artifacts tab whatever its file type.

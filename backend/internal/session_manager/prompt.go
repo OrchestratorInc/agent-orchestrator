@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/verify"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
@@ -735,6 +737,26 @@ func workerContainerLabelPrompt() string {
 	return `## Docker Containers
 
 Label every container you start with ` + "`" + `--label ao.session=$AO_SESSION_ID` + "`" + `, so Orchestrator removes it when this session ends. Add ` + "`" + `--label ao.spare=true` + "`" + ` to shared substrate that must outlive the session.`
+}
+
+// verifyPrompt has a worker prove its change with `ao verify`, and then keep the
+// app running for the people who look at the pull request. Cloud workers get
+// the first part, but for the video: a person's own computer records none.
+func verifyPrompt() string {
+	return `## Proving a Change
+
+When the repository has ` + "`" + `.ao/verify.json` + "`" + `, run ` + "`" + `ao verify` + "`" + ` before you open a pull request, and before you push to one again, unless the change cannot affect the running app. It starts the app from your commit, runs its test, and keeps a report, with a video where the browser can record. For a change a person can see, pass a script of your own steps after ` + "`" + `--` + "`" + `. When it fails, fix the cause and run it again. If you cannot, say in the pull request what fails. State the result in the pull request. Details: ` + "`" + `commands/verify.md` + "`" + ` or ` + "`" + `ao verify --help` + "`" + `.
+
+Once the pull request is open, run ` + "`" + `ao preview start` + "`" + `, and again after each push. It keeps your version of the app running on this machine until the pull request is merged or closed. Say in the pull request how to open it: the Browser tab of this session in Orchestrator, or ` + "`" + `ao preview forward <session> --host <machine>` + "`" + ` on another computer. Fill in your session's ID from ` + "`" + `$AO_SESSION_ID` + "`" + ` and leave ` + "`" + `<machine>` + "`" + ` as it is: never write a machine's name or address, or the app's own address, in a pull request. When the app does not start this way, leave this out.`
+}
+
+// hasVerifyRecipe is whether the project, or one of a workspace's repos, says
+// how to start and test its app.
+func hasVerifyRecipe(projectPath string, repos []string) bool {
+	return projectPath != "" && slices.ContainsFunc(append([]string{"."}, repos...), func(repo string) bool {
+		_, err := os.Stat(filepath.Join(projectPath, repo, filepath.FromSlash(verify.RecipePath)))
+		return err == nil
+	})
 }
 
 func projectContextSection(project promptProject) string {

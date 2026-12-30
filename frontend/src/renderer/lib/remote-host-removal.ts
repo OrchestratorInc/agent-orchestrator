@@ -2,7 +2,9 @@ import { AccountHostSyncError, deleteAccountRemoteHost } from "./account-remote-
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { aoBridge } from "./bridge";
 import { disconnectHost } from "./host-clients";
+import { LOCAL_HOST } from "./hosts";
 import { requestRemoteHostsRefresh } from "../hooks/useRemoteHosts";
+import { useUiStore } from "../stores/ui-store";
 
 type RemovableHost = { hostId: string; url: string };
 
@@ -44,6 +46,8 @@ export async function removeRemoteHost(host: RemovableHost, cloudBaseUrl: string
 			throw error;
 		}
 	}
+	const { defaultHost, setDefaultHost } = useUiStore.getState();
+	if (host.hostId && defaultHost === host.hostId) setDefaultHost(LOCAL_HOST);
 	if (host.hostId) await disconnectHost(host.hostId);
 	requestRemoteHostsRefresh();
 }

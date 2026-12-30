@@ -1041,6 +1041,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 
 	// servers isn't clobbered. See preview_wiring.go (issue #4500).
 	wireManagedPreviewExit(managedPreview, sessionSvc, log)
+	lcStack.LCM.SetAppStopper(sessionAppStopper(managedPreview, sessionSvc, log))
 	sessMgr.SetTerminalInputGate(termMgr)
 	sessionImportSvc := sessionimport.New(store, cfg.DataDir, chatDrivers.SupportsChat)
 	sessionImportSvc.SetImportVersionCheck(func(ctx context.Context, harness domain.AgentHarness) error {

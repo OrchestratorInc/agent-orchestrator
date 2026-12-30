@@ -1,0 +1,197 @@
+//go:build !windows
+
+package cli
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/verify"
+)
+
+// noBrowserProgram keeps an agent-browser installed on this machine out of a test.
+var noBrowserProgram = Deps{LookPath: func(string) (string, error) { return "", exec.ErrNotFound }}
+
+func verifyTestRepo(t *testing.T, recipe string) {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".ao"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".ao", "verify.json"), []byte(recipe), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "-m", "x"}} {
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	t.Chdir(root)
+	t.Setenv("AO_AGENT_BROWSER_URL", "")
+	t.Setenv("AO_SESSION_ARTIFACTS_DIR", "")
+	t.Setenv("AO_SESSION_ID", "")
+	t.Setenv("AO_DATA_DIR", t.TempDir())
+}
+
+// A run that fails still leaves its report, and the command fails.
+func TestVerifyReportsAFailure(t *testing.T) {
+	verifyTestRepo(t, `{"version":1,"start":"echo no database; exit 3","url":"http://127.0.0.1:9/"}`)
+	dir := t.TempDir()
+	out, _, err := executeCLI(t, noBrowserProgram, "verify", "--out", dir)
+	if err == nil || !strings.Contains(out, "the start command failed") {
+		t.Fatalf("err = %v, output %q", err, out)
+	}
+	page, readErr := os.ReadFile(filepath.Join(dir, "report.html"))
+	if readErr != nil || !strings.Contains(string(page), "Failed") {
+		t.Fatalf("report: %v", readErr)
+	}
+}
+
+// An app that already runs needs no recipe when the test is given.
+func TestVerifyARunningApp(t *testing.T) {
+	app := httptest.NewServer(http.NotFoundHandler())
+	defer app.Close()
+	verifyTestRepo(t, `{"version":1,"start":"exit 3","url":"http://127.0.0.1:9/","test":"exit 4"}`)
+	if out, _, err := executeCLI(t, noBrowserProgram, "verify", "--out", t.TempDir(), "--url", app.URL, "--", `test "$AO_VERIFY_URL" = "`+app.URL+`"`); err != nil {
+		t.Fatalf("err = %v, output %q", err, out)
+	}
+	if out, _, err := executeCLI(t, noBrowserProgram, "verify", "--out", t.TempDir(), "--url", app.URL); err == nil || !strings.Contains(out, "exit status 4") {
+		t.Fatalf("the recipe's own test did not run: err = %v, output %q", err, out)
+	}
+	if err := os.Remove(filepath.Join(".ao", "verify.json")); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := executeCLI(t, noBrowserProgram, "verify", "--out", t.TempDir(), "--url", app.URL, "--", "true"); err != nil {
+		t.Fatalf("without a recipe: err = %v, output %q", err, out)
+	}
+}
+
+func TestVerifyArtifactsDir(t *testing.T) {
+	data := t.TempDir()
+	own := filepath.Join(data, "artifacts", "shop-1")
+	if err := os.MkdirAll(own, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ cloud, session, want string }{
+		{"/cloud/artifacts", "shop-1", "/cloud/artifacts"},
+		{"", "shop-1", own},
+		{"", "shop-2", ""},
+		{"", "", ""},
+	} {
+		t.Setenv("AO_SESSION_ARTIFACTS_DIR", test.cloud)
+		t.Setenv("AO_SESSION_ID", test.session)
+		if got := verifyArtifactsDir(data); got != test.want {
+			t.Errorf("%+v: got %q", test, got)
+		}
+	}
+}
+
+func TestInFolder(t *testing.T) {
+	for path, want := range map[string]bool{"/a/files/verify": true, "/a/files": true, "/a/files2": false, "/a": false} {
+		if got := inFolder("/a/files", path); got != want {
+			t.Errorf("inFolder(%s) = %v, want %v", path, got, want)
+		}
+	}
+}
+
+func TestVerifyArguments(t *testing.T) {
+	verifyTestRepo(t, `{"version":1,"start":"true","url":"http://127.0.0.1:9/"}`)
+	if _, _, err := executeCLI(t, noBrowserProgram, "verify", "npm", "test"); err == nil || !strings.Contains(err.Error(), "after --") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, _, err := executeCLI(t, noBrowserProgram, "verify", "--url", "127.0.0.1:80"); err == nil || !strings.Contains(err.Error(), "http address") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, _, err := executeCLI(t, noBrowserProgram, "verify", "--url", "http://127.0.0.1:9/", "--with", "main"); err == nil {
+		t.Fatal("--url and --with were accepted together")
+	}
+	if got := shellCommandLine([]string{"npm run a && npm run b"}); got != "npm run a && npm run b" {
+		t.Fatalf("one argument = %q", got)
+	}
+	if got := shellCommandLine([]string{"./flow.sh", "it's here"}); got != `'./flow.sh' 'it'\''s here'` {
+		t.Fatalf("arguments = %q", got)
+	}
+}
+
+// A recording that fails names the browser's reason, not only its exit status.
+func TestVerifySaysWhyThereIsNoVideo(t *testing.T) {
+	browser := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req remoteBrowserRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		var out remoteBrowserResponse
+		if strings.HasPrefix(strings.Join(req.Args, " "), "record stop") {
+			out = remoteBrowserResponse{Output: "✗ Recording encoder fell behind\n", Error: "exit status 1"}
+		}
+		if err := json.NewEncoder(w).Encode(out); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer browser.Close()
+	app := httptest.NewServer(http.NotFoundHandler())
+	defer app.Close()
+	verifyTestRepo(t, `{"version":1,"start":"exit 3","url":"http://127.0.0.1:9/"}`)
+	t.Setenv("AO_AGENT_BROWSER_URL", browser.URL)
+	t.Setenv("AO_AGENT_BROWSER_TOKEN", "test")
+	t.Setenv("AO_BROWSER_CAPABILITY", "")
+	out, _, err := executeCLI(t, noBrowserProgram, "verify", "--out", t.TempDir(), "--url", app.URL, "--", "true")
+	if err != nil || !strings.Contains(out, "could not save the video: Recording encoder fell behind (exit status 1)") {
+		t.Fatalf("err = %v, output %q", err, out)
+	}
+}
+
+// Without a browser service, agent-browser gives the run a browser that the
+// test's own `ao browser` reaches, also in a session of the desktop app.
+func TestVerifyWithABrowserOfItsOwn(t *testing.T) {
+	app := httptest.NewServer(http.NotFoundHandler())
+	defer app.Close()
+	verifyTestRepo(t, `{"version":1,"start":"exit 3","url":"http://127.0.0.1:9/"}`)
+	t.Setenv("AO_BROWSER_CAPABILITY", "the desktop's")
+	dir, out := t.TempDir(), t.TempDir()
+	program, calls, env := filepath.Join(dir, "agent-browser"), filepath.Join(dir, "calls"), filepath.Join(dir, "env")
+	script := `#!/bin/sh
+echo "$AGENT_BROWSER_SESSION $*" >>'` + calls + `'
+[ "$1 $2" != "record start" ] || echo mp4 >"$3"
+[ "$1" != fail ] || { echo "✗ No such button" >&2; exit 1; }
+`
+	if err := os.WriteFile(program, []byte(script), 0o700); err != nil { //nolint:gosec // it is run
+		t.Fatal(err)
+	}
+	deps := Deps{LookPath: func(string) (string, error) { return program, nil }}
+	got, _, err := executeCLI(t, deps, "verify", "--out", out, "--url", app.URL, "--", "env >'"+env+"'")
+	if err != nil || !strings.Contains(got, "Video:") {
+		t.Fatalf("err = %v, output %q", err, got)
+	}
+	// Now as the test's own commands.
+	testEnv, err := os.ReadFile(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(testEnv), "\n") {
+		if name, value, _ := strings.Cut(line, "="); strings.HasPrefix(name, "AGENT_BROWSER_") || name == verify.BrowserProgramVariable {
+			t.Setenv(name, value)
+		}
+	}
+	if _, _, err := executeCLIRoot(t, Deps{}, "browser", "click", "#add"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeCLIRoot(t, Deps{}, "browser", "fail"); err == nil || err.Error() != "No such button (exit status 1)" {
+		t.Fatalf("err = %v", err)
+	}
+	log, _ := os.ReadFile(calls)
+	session, _, _ := strings.Cut(string(log), " ")
+	want := []string{"close", "open " + app.URL, "record start " + filepath.Join(out, "video.mp4") + " --cursor", "record stop", "close", "click #add", "fail", ""}
+	if got := strings.Split(strings.ReplaceAll(string(log), session+" ", ""), "\n"); session == "" || !slices.Equal(got, want) {
+		t.Fatalf("session %q, calls %q, want %q", session, got, want)
+	}
+}

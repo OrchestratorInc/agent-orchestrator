@@ -136,7 +136,7 @@ import { useCloudAccountSwitchReset } from "../hooks/useCloudAccountSwitchReset"
 import { openRemoteOrchestrator } from "../lib/remote-orchestrator";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { openNewTask } from "../lib/open-new-task";
-import { sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { pageHasTopbar } from "../lib/shell-topbar";
 import { forgetRemoteHost, syncRemoteCache } from "../lib/remote-chat-cache";
 import { watchRemoteUnpins } from "../lib/remote-session-unpins";
@@ -245,7 +245,7 @@ async function readWorkspacesForShell(queryClient: QueryClient) {
 function useRoutedProjectIsCloud(): boolean {
 	const params = useParams({ strict: false }) as { hostId?: string; projectId?: string; sessionId?: string };
 	const search = useRouterState({ select: (state) => state.location.search as { project?: unknown; host?: unknown } });
-	const hostId = params.hostId ?? (typeof search.host === "string" ? search.host : undefined);
+	const hostId = params.hostId ?? (typeof search.host === "string" && search.host !== LOCAL_HOST ? search.host : undefined);
 	const projectId = params.projectId ?? (typeof search.project === "string" ? search.project : undefined);
 	const scope = useWorkspaceScope(projectId, params.sessionId, hostId);
 	// The scope shows Cloud records only once the local list has loaded, so a

@@ -43,3 +43,23 @@ func managedPreviewExitFunc(sessions previewExitSessions, log *slog.Logger) prev
 		}
 	}
 }
+
+type recipeStopper interface {
+	StopRecipe(context.Context, domain.SessionID) (previewserver.Status, error)
+}
+
+// sessionAppStopper stops the app of .ao/verify.json that a session keeps
+// running, and clears it from the session's Browser panel. A dev server of
+// .ao/launch.json is left to the session.
+func sessionAppStopper(managedPreview recipeStopper, sessions previewExitSessions, log *slog.Logger) func(context.Context, domain.SessionID) {
+	clearURL := managedPreviewExitFunc(sessions, log)
+	return func(ctx context.Context, id domain.SessionID) {
+		stopped, err := managedPreview.StopRecipe(ctx, id)
+		if err != nil {
+			log.Warn("stop a session's app", "session", id, "err", err)
+		}
+		if stopped.URL != "" {
+			clearURL(ctx, id, stopped)
+		}
+	}
+}

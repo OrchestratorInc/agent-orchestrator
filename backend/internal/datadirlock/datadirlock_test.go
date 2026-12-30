@@ -109,9 +109,23 @@ func TestLockReleasedWhenHolderKilled(t *testing.T) {
 	if _, err := Acquire(context.Background(), dir, 0); !errors.Is(err, ErrLocked) {
 		t.Fatalf("Acquire while the holder is alive = %v, want ErrLocked", err)
 	}
-	if err := cmd.Process.Kill(); err != nil { // SIGKILL; TerminateProcess on Windows
-		t.Fatalf("kill holder: %v", err)
+	gaveUp, giveUp := context.WithCancel(context.Background())
+	if _, err := WaitNamed(gaveUp, dir, lockFileName, func(int) { giveUp() }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("WaitNamed that is cancelled = %v, want context.Canceled", err)
 	}
+	// A waiter gets its turn from the OS when the holder dies.
+	waiter, err := WaitNamed(context.Background(), dir, lockFileName, func(pid int) {
+		if pid != cmd.Process.Pid {
+			t.Errorf("WaitNamed names holder %d, want %d", pid, cmd.Process.Pid)
+		}
+		if err := cmd.Process.Kill(); err != nil { // SIGKILL; TerminateProcess on Windows
+			t.Errorf("kill holder: %v", err)
+		}
+	})
+	if err != nil {
+		t.Fatalf("WaitNamed after the holder was killed: %v", err)
+	}
+	_ = waiter.Release()
 	lock, err := Acquire(context.Background(), dir, 5*time.Second)
 	if err != nil {
 		t.Fatalf("Acquire after the holder was killed: %v", err)
