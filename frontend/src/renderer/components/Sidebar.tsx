@@ -2142,10 +2142,10 @@ const ProjectItem = memo(function ProjectItem({
 	// is open, so the archive count costs a closed row nothing.
 	const buildMenuEntries = (): MenuEntry[] => {
 		// The project's archived sessions: every project row has the entry, the
-		// Scratchpad's is its own section's row. A noun, not "Archive", so it never
+		// local Scratchpad's is its own section's row. A noun, not "Archive", so it never
 		// reads as archiving the project. Hidden while empty, as the board's button
 		// and the Cmd+K command are.
-		const archivedCount = isStandalone ? 0 : workerSessions(workspace.sessions).filter(isArchivedSession).length;
+		const archivedCount = isStandalone && !workspace.hostId ? 0 : workerSessions(workspace.sessions).filter(isArchivedSession).length;
 		return [
 			// A new task in someone else's agent is a dead end: it takes no session but its own.
 			...(!isAgent && !workspace.shared

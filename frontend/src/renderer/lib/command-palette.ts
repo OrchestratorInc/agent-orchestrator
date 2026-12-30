@@ -199,6 +199,7 @@ export type CommandPaletteContext = {
 	currentProjectId?: string;
 	currentSessionId?: string;
 	currentHostId?: string;
+	archiveWorkspaces?: WorkspaceSummary[];
 	restartingProjectIds?: ReadonlySet<string>;
 	/**
 	 * Live review states per session, injected by the palette's queries. Omitting the
@@ -804,7 +805,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 		keywords: ["deliverables", "outputs", "documents"],
 		action: { kind: "navigate", target: { to: "/artifacts" } },
 	});
-	const archivedTotal = workspaces.reduce((sum, workspace) => sum + workerSessions(workspace.sessions).filter(isArchivedSession).length, 0);
+	const archivedTotal = (ctx.archiveWorkspaces ?? workspaces).reduce((sum, workspace) => sum + workerSessions(workspace.sessions).filter(isArchivedSession).length, 0);
 	if (archivedTotal > 0) {
 		items.push({
 			id: "global-archived-sessions",
