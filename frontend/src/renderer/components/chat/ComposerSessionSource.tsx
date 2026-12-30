@@ -44,6 +44,8 @@ export function sessionCandidates(
 		.flatMap((workspace) => {
 			const place = workspacePlace(workspace);
 			const here = place === chatPlace;
+			// Without this computer's ID, the link would name a session on the chat's machine.
+			if (!here && place === LOCAL_HOST && !machineId) return [];
 			const ownProject = here && workspace.id === chat.projectId;
 			const orchestrator = newestActiveOrchestrator(workspace.sessions);
 			const linkHost = here ? undefined : place === LOCAL_HOST ? machineId : place;
