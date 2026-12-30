@@ -31,11 +31,12 @@ export function cloudRenderUrl(client: CloudClient, target: CloudRenderTarget): 
 	const asked = pending.get(key);
 	if (asked) return asked;
 	const request = client.createRenderAccess(target.orgId, target.sessionId, target.renderId).then((answer) => {
+		if (pending.get(key) !== request) throw new Error("Cloud render access expired.");
 		const expiresAt = Date.parse(answer.expiresAt);
 		const url = `${client.baseUrl}${answer.url}`;
 		held.set(key, { url, expiresAt: Number.isFinite(expiresAt) ? expiresAt : Date.now() + 9 * 60_000 });
 		return url;
-	}).finally(() => pending.delete(key));
+	}).finally(() => { if (pending.get(key) === request) pending.delete(key); });
 	pending.set(key, request);
 	return request;
 }

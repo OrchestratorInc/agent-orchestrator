@@ -49,3 +49,21 @@ it("reads a session's pull requests afresh once their states change, and reuses 
 	expect(listSessionPullRequests).toHaveBeenCalledTimes(2);
 	expect(lookup.summaryFor("s1", 1)?.state).toBe("merged");
 });
+
+it("drops local and pending summaries when the account cache resets", async () => {
+	const pending = Promise.withResolvers<{ pullRequests: CloudPullRequestSummary[] }>();
+	const listSessionPullRequests = vi.fn().mockResolvedValueOnce({ pullRequests: [pr("open")] }).mockReturnValueOnce(pending.promise)
+		.mockResolvedValue({ pullRequests: [pr("merged")] });
+	fixtures.cloud = { client: { baseUrl: "https://cloud", listSessionPullRequests }, org: { id: "org" }, status: "ready", shared: [] };
+	act(() => { renderer = create(<Probe targets={["s1"]} />); });
+	await flush();
+	expect(lookup.summaryFor("s1", 1)?.state).toBe("open");
+	act(() => lookup.reload());
+	clearCloudPRSummaries();
+	pending.resolve({ pullRequests: [pr("closed")] });
+	await flush();
+	expect(lookup.summaryFor("s1", 1)).toBeUndefined();
+	act(() => renderer!.update(<Probe targets={["s1"]} />));
+	await flush();
+	expect(lookup.summaryFor("s1", 1)?.state).toBe("merged");
+});
