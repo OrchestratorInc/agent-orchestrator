@@ -20,6 +20,7 @@ const REPLIES_REMEMBERED = 20;
 const OPEN_THE_CHAT = "Open the chat to answer.";
 /** iOS lets a closed app run for about 30 s. A reply not on its way by then must not go out when the app next opens. */
 const SEND_WITHIN_MS = 25_000;
+const REDRAW_MS = 1_000;
 const UNCONFIRMED = "REPLY_UNCONFIRMED";
 
 type ReplyData = { type?: string; hostId?: string; sessionId?: string; notificationId?: string; questionId?: string };
@@ -111,6 +112,12 @@ function remember(reply: TakenReply): Promise<void> {
 	return remembering;
 }
 
+/** Android keeps a replied-to notification on screen when it is only dismissed, so a silent copy without the reply box takes its place first. */
+async function dropReplyBox(identifier: string, { title, body }: Notifications.NotificationContent, data: Record<string, unknown>): Promise<void> {
+	await Notifications.scheduleNotificationAsync({ identifier, content: { title, body, data: { ...data, replySent: true }, sound: false }, trigger: { channelId: "default" } }).catch(() => {});
+	await new Promise((redrawn) => setTimeout(redrawn, REDRAW_MS));
+}
+
 async function reply(response: Notifications.NotificationResponse, key: string): Promise<void> {
 	const now = Date.now();
 	const taken = (await takenReplies()).find((earlier) => earlier.key === key);
@@ -129,7 +136,10 @@ async function reply(response: Notifications.NotificationResponse, key: string):
 		const connected = await connectToHost(data.hostId, { refreshEndpoints: false });
 		if (!connected.ok) throw new AoError("MACHINE_UNREACHABLE", connected.reason === "unknown-host" ? "This phone is no longer paired with that machine." : "Your machine didn't answer.");
 		await deliver(connected.config, { ...data, sessionId: data.sessionId }, text, `notification-${data.notificationId ?? identifier}-${contentHash(text)}`, sendBy);
+		await remember({ key });
+		if (Platform.OS === "android") await dropReplyBox(identifier, content, raw);
 		await Notifications.dismissNotificationAsync(identifier).catch(() => {});
+		return;
 	} catch (cause) {
 		// It speaks for the app, so it drops the name an orchestrator's own notification is shown under.
 		const { orchestratorName: _, ...rest } = raw;

@@ -41,6 +41,7 @@ const typed = (userText: string, type: string, questionId = type === "needs_inpu
 const page = (items: unknown[], state = "ready") => ({ items, harness: "claude-code", controller: { state } });
 
 beforeEach(() => {
+	vi.useFakeTimers({ toFake: ["setTimeout"] }).setTimerTickMode("nextTimerAsync");
 	vi.clearAllMocks();
 	vi.resetModules();
 	mocks.storage.clear();
@@ -59,7 +60,8 @@ describe("a reply typed in a notification", () => {
 		await (await load()).replyFromNotification(response);
 		expect(mocks.send).toHaveBeenCalledTimes(1);
 		expect(mocks.send).toHaveBeenCalledWith(config, "s1", { text: "ship it", clientMessageId: expect.stringContaining(`notification-r${id}-`) }, expect.any(Number));
-		expect(mocks.notify).not.toHaveBeenCalled();
+		expect(mocks.notify).toHaveBeenCalledTimes(1);
+		expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ content: expect.objectContaining({ sound: false, data: expect.objectContaining({ replySent: true }) }) }));
 	});
 
 	it("reads the data as Android's background task gets it, and sends a second reply to the same notification", async () => {
