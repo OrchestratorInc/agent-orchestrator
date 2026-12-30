@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/providerenv"
@@ -179,7 +180,9 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 		// Pin this launch's count, never the last session to install shared hooks.
 		cfg.Env[instructionChunkCountEnv] = strconv.Itoa(len(chunks))
 	}
-	return nil
+	server := browsertool.ProjectServer{Stdio: browsertool.Server(cfg.BrowserRunCommand), Env: map[string]string{"AO_MCP_CLIENT": string(domain.HarnessMemcode)}}
+	server.Timeout = 630_000
+	return server.InstallIgnoredRoot(ctx, cfg.WorkspacePath)
 }
 
 // UninstallHooks removes AO commands without affecting another session's private context.

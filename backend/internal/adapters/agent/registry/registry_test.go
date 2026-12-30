@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -108,6 +109,52 @@ func TestGetAgentHooksFootprintIsGitignored(t *testing.T) {
 				if entry := "/" + filepath.Base(rel); !hasLine(content, entry) {
 					t.Errorf(".gitignore next to %q does not list %q", rel, entry)
 				}
+			}
+		})
+	}
+}
+
+func TestRootBrowserRegistryOnlyInIgnoredWorkspaces(t *testing.T) {
+	for _, ha := range Harnessed() {
+		if ha.Harness != domain.HarnessFX && ha.Harness != domain.HarnessMemcode {
+			continue
+		}
+		t.Run(string(ha.Harness), func(t *testing.T) {
+			dir := t.TempDir()
+			if err := exec.CommandContext(t.Context(), "git", "init", "-q", dir).Run(); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, ".mcp.json")
+			cfg := ports.WorkspaceHookConfig{SessionID: "proj-1", WorkspacePath: dir, DataDir: t.TempDir(), SystemPrompt: "test",
+				Env: map[string]string{"AO_BROWSER_CAPABILITY": "fixture-only"}, BrowserRunCommand: filepath.Join(t.TempDir(), "ao")}
+			install := func() {
+				t.Helper()
+				if err := ha.Agent.GetAgentHooks(t.Context(), cfg); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("!.mcp.json\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			install()
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Fatal("left an untracked root configuration")
+			}
+			if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("/.mcp.json\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			install()
+			raw, err := os.ReadFile(path)
+			if err != nil || !strings.Contains(string(raw), "--browser-run-only") || strings.Contains(string(raw), "fixture-only") {
+				t.Fatalf("missing or unsafe browser server: %v", err)
+			}
+			if ha.Harness == domain.HarnessFX && (!strings.Contains(string(raw), `"shared": false`) || !strings.Contains(string(raw), "${AO_BROWSER_CAPABILITY}")) {
+				t.Fatal("fx must use the current session only")
+			}
+			cfg.BrowserRunCommand = ""
+			install()
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Fatal("left an inactive server")
 			}
 		})
 	}

@@ -301,10 +301,12 @@ func TestMCPBrowserRunForwardsCapabilityTimeoutFencesOutputAndAttachesImages(t *
 		t.Fatalf("image block = %+v", got.Content[2])
 	}
 
-	t.Setenv("AO_MCP_CLIENT", "stakpak")
-	result := runMCPWithDaemon(t, daemon, mcpCall("browser_run", map[string]any{"code": "display(await page.screenshot())"}))[0].Result
-	if len(result.Content) != 3 || result.Content[2].Type != "text" || result.Content[2].Text != "data:image/png;base64,"+pngB64 {
-		t.Fatal("display result lost on a client that drops non-text content")
+	for _, client := range []string{"stakpak", "memcode"} {
+		t.Setenv("AO_MCP_CLIENT", client)
+		result := runMCPWithDaemon(t, daemon, mcpCall("browser_run", map[string]any{"code": "display(await page.screenshot())"}))[0].Result
+		if len(result.Content) != 3 || result.Content[2].Type != "text" || result.Content[2].Text != "data:image/png;base64,"+pngB64 {
+			t.Fatalf("display result lost on %s", client)
+		}
 	}
 }
 

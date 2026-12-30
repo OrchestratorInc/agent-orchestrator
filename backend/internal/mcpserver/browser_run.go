@@ -277,9 +277,10 @@ func (s *server) callBrowserRun(ctx context.Context, req *mcp.CallToolRequest) (
 	}
 
 	result := formatBrowserRunMCPResult(resp.Result, args.Code, args.Reset)
-	// Stakpak's ACP and terminal loops discard all non-text blocks. Preserve
-	// the validated display bytes as a data URL on this transport only.
-	if s.cfg.MCPClient == string(domain.HarnessStakpak) {
+	// These clients discard all non-text blocks. Preserve the validated
+	// display bytes as data URLs on their transports only.
+	switch domain.AgentHarness(s.cfg.MCPClient) {
+	case domain.HarnessStakpak, domain.HarnessMemcode:
 		for i, block := range result.Content {
 			if img, ok := block.(*mcp.ImageContent); ok {
 				result.Content[i] = mcpText("data:" + img.MIMEType + ";base64," + base64.StdEncoding.EncodeToString(img.Data))

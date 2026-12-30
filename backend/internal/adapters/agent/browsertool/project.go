@@ -1,8 +1,10 @@
 package browsertool
 
 import (
+	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -33,6 +35,7 @@ func InstallBeside(hooksPath, registryName, exe string) error {
 // references to the launch environment. Never serialize its values.
 type ProjectServer struct {
 	Stdio
+	Shared         *bool             `json:"shared,omitempty"`
 	ToolTimeoutMS  int               `json:"toolTimeoutMs,omitempty"`
 	TimeoutSeconds int               `json:"timeoutSeconds,omitempty"`
 	ExecuteTimeout int               `json:"execute_timeout,omitempty"`
@@ -52,6 +55,33 @@ func FilteredServer(exe string) ProjectServer {
 // Write writes a launch-owned registry outside the project.
 func (s ProjectServer) Write(path string) error {
 	return hookutil.AtomicWriteFile(path, []byte(s.contents(path, s.Command)), 0o600)
+}
+
+// fx and Memcode read a shared, project-root .mcp.json only after trust.
+// Never change a project's ignore rules, create an untracked change or
+// replace a tracked registry. Keep the ACP server named "ao" separate.
+func (s ProjectServer) InstallIgnoredRoot(ctx context.Context, dir string) error {
+	if dir == "" {
+		return nil
+	}
+	const name = ".mcp.json"
+	path := filepath.Join(dir, name)
+	if s.Command == "" {
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+	}
+	if err := exec.CommandContext(ctx, "git", "-C", dir, "check-ignore", "-q", "--", name).Run(); err != nil {
+		return ctx.Err()
+	}
+	return s.install(path, false, nil)
+}
+
+func registryKey(path string) string {
+	if filepath.Base(path) == ".mcp.json" {
+		return "ao-browser"
+	}
+	return "ao"
 }
 
 func (s ProjectServer) contents(path, exe string) string {
@@ -75,7 +105,7 @@ func (s ProjectServer) contents(path, exe string) string {
 		data, _ := json.MarshalIndent(settings, "", "  ")
 		return string(data) + "\n"
 	}
-	data, _ := json.MarshalIndent(map[string]map[string]ProjectServer{"mcpServers": {"ao": s}}, "", "  ")
+	data, _ := json.MarshalIndent(map[string]map[string]ProjectServer{"mcpServers": {registryKey(path): s}}, "", "  ")
 	return string(data) + "\n"
 }
 
@@ -131,7 +161,7 @@ func (s ProjectServer) install(path string, workspace bool, managed []string) er
 		if !ok || decode([]byte(raw), &existing) != nil {
 			return nil
 		}
-		prev = existing.Servers["ao"].Command
+		prev = existing.Servers[registryKey(path)].Command
 		if len(existing.MCP.Servers) == 1 {
 			prev = existing.MCP.Servers[0].Command
 		}
