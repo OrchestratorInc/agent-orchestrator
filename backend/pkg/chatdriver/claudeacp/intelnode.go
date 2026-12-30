@@ -181,8 +181,12 @@ func nodeCrashesOnJIT(ctx context.Context, node string) (bool, error) {
 	if exitCode == 0 {
 		return false, nil
 	}
+	return isNodeJITCrash(exitCode, stderr), nil
+}
+
+func isNodeJITCrash(exitCode int, stderr string) bool {
 	// 133 is 128+SIGTRAP, how V8's fatal check ends the process.
-	return exitCode == 133 || strings.Contains(stderr, nodeJITCrashMarker), nil
+	return exitCode == 133 || strings.Contains(stderr, nodeJITCrashMarker)
 }
 
 // nodeRunsJIT requires a successful smoke run. The bundled Node is judged by
@@ -218,7 +222,11 @@ func repairNodeJIT(ctx context.Context, node string) (string, error) {
 	finalDir := filepath.Join(root, sum[:16])
 	finalNode := filepath.Join(finalDir, "node")
 	if _, statErr := os.Stat(finalNode); statErr == nil {
-		if nodeRunsJIT(ctx, finalNode) == nil {
+		exitCode, _, smokeErr := runNodeSmoke(ctx, finalNode)
+		if smokeErr != nil {
+			return "", errors.Errorf("check installed re-signed Node: %w", smokeErr)
+		}
+		if exitCode == 0 {
 			return finalNode, nil
 		}
 		if err := ctx.Err(); err != nil {
@@ -333,6 +341,9 @@ func defaultRunNodeSmoke(ctx context.Context, node string) (int, string, error) 
 		if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
 			// Match the signal number: darwin also names SIGABRT "abort trap".
 			code = 128 + int(ws.Signal())
+			if !isNodeJITCrash(code, stderr.String()) {
+				return code, stderr.String(), errors.Errorf("run Node JIT smoke test: %w", exitErr)
+			}
 		}
 		return code, stderr.String(), nil
 	}

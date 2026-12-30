@@ -183,6 +183,66 @@ func TestJITCapableNodeRebuildsUnusableInstalledCopy(t *testing.T) {
 	}
 }
 
+func TestJITCapableNodePreservesInstalledCopyOnSmokeTimeout(t *testing.T) {
+	_, calls := withIntelMac(t, fixingCodesign)
+	node := writeFakeNode(t, crashingNodeScript)
+	installed, err := repairNodeJIT(t.Context(), node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(installed)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	oldSmoke := runNodeSmoke
+	t.Cleanup(func() { runNodeSmoke = oldSmoke })
+	checks := 0
+	runNodeSmoke = func(ctx context.Context, path string) (int, string, error) {
+		if path != installed {
+			return oldSmoke(ctx, path)
+		}
+		checks++
+		if checks > 1 {
+			return oldSmoke(ctx, path)
+		}
+		smokeCtx, cancel := context.WithTimeout(ctx, 0)
+		defer cancel()
+		if ctx.Err() != nil {
+			t.Errorf("parent context is already done: %v", ctx.Err())
+		}
+		return oldSmoke(smokeCtx, path)
+	}
+
+	if got, err := jitCapableNode(t.Context(), node); got != "" || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("timed-out check = %q, %v; want no path and a deadline error", got, err)
+	}
+	if after, err := os.Stat(installed); err != nil || !os.SameFile(before, after) || *calls != 1 {
+		t.Fatalf("installed copy removed or replaced after timeout: stat = %v, codesign calls = %d", err, *calls)
+	}
+	if got, err := jitCapableNode(t.Context(), node); err != nil || got != installed || checks != 2 || *calls != 1 {
+		t.Fatalf("retry = %q, %v after %d checks and %d codesign calls; want the original copy rechecked and reused", got, err, checks, *calls)
+	}
+}
+
+func TestJITCapableNodePreservesInstalledCopyOnSignal(t *testing.T) {
+	_, calls := withIntelMac(t, fixingCodesign)
+	node := writeFakeNode(t, crashingNodeScript)
+	installed, err := repairNodeJIT(t.Context(), node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(installed, []byte("#!/bin/sh\nkill -s TERM $$\n"), 0o755); err != nil { //nolint:gosec // Test executable.
+		t.Fatal(err)
+	}
+	if _, err := jitCapableNode(t.Context(), node); err == nil || *calls != 1 {
+		t.Fatalf("interrupted check = %v with %d codesign calls; want an error without re-signing", err, *calls)
+	}
+	if _, err := os.Stat(installed); err != nil {
+		t.Fatalf("interrupted check removed the installed copy: %v", err)
+	}
+}
+
 func TestJITCapableNodeRetriesInconclusiveSmokeTest(t *testing.T) {
 	_, calls := withIntelMac(t, fixingCodesign)
 	oldSmoke := runNodeSmoke
