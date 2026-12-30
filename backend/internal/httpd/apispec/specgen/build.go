@@ -25,6 +25,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentmcp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/cloudmove"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
@@ -240,6 +241,12 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSettingsResponse":                          "SettingsResponse",
 	"ControllersDesktopWorkspaceLocationResponse":          "DesktopWorkspaceLocationResponse",
 	"ControllersDesktopArtifactLocationResponse":           "DesktopArtifactLocationResponse",
+	"ControllersStartCloudMoveRequest":                     "StartCloudMoveRequest",
+	"ControllersCloudMoveResponse":                         "CloudMoveResponse",
+	"CloudmoveRequest":                                     "CloudMoveRequest",
+	"CloudmoveStatus":                                      "CloudMoveStatus",
+	"CloudmoveApp":                                         "CloudMoveApp",
+	"CloudmoveWork":                                        "CloudMoveWork",
 	"ControllersCloudSuggestionSignals":                    "CloudSuggestionSignals",
 	"ControllersCloudSuggestionConfig":                     "CloudSuggestionConfig",
 	"ControllersCloudSuggestionSessionState":               "CloudSuggestionSessionState",
@@ -813,6 +820,11 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListNeedsYouResponse":             "ListNeedsYouResponse",
 	"ControllersRoutineResponse":                  "RoutineResponse",
 	"ControllersListRoutinesResponse":             "ListRoutinesResponse",
+	"DomainOrchestratorState":                     "OrchestratorState",
+	"DomainCarriedRoutine":                        "CarriedRoutine",
+	"DomainCarriedFollowUp":                       "CarriedFollowUp",
+	"DomainCarriedSettings":                       "CarriedOrchestratorSettings",
+	"DomainCarriedDigest":                         "CarriedDigest",
 	"ControllersSessionFolderResponse":            "SessionFolderResponse",
 	"ControllersListSessionFoldersResponse":       "ListSessionFoldersResponse",
 	"ControllersCreateSessionFolderRequest":       "CreateSessionFolderRequest",
@@ -1206,6 +1218,7 @@ func operations() []operation {
 	ops = append(ops, reportOperations()...)
 	ops = append(ops, followUpOperations()...)
 	ops = append(ops, routineOperations()...)
+	ops = append(ops, orchestratorStateOperations()...)
 	ops = append(ops, sessionFolderOperations()...)
 	ops = append(ops, usageOperations()...)
 	ops = append(ops, pushOperations()...)
@@ -1222,6 +1235,7 @@ func operations() []operation {
 	ops = append(ops, storageOperations()...)
 	ops = append(ops, paneOperations()...)
 	ops = append(ops, cloudSuggestionOperations()...)
+	ops = append(ops, cloudMoveOperations()...)
 	ops = append(ops, shellTerminalOperations()...)
 	ops = append(ops, repoSetupOperations()...)
 	ops = append(ops, connectorOperations()...)
@@ -1551,6 +1565,30 @@ func routineOperations() []operation {
 			{http.StatusInternalServerError, envelope.APIError{}},
 			{http.StatusNotImplemented, envelope.APIError{}},
 		},
+	}}
+}
+
+func orchestratorStateOperations() []operation {
+	path := "/api/v1/projects/{id}/orchestrator/state"
+	resps := []respUnit{
+		{http.StatusOK, domain.OrchestratorState{}},
+		{http.StatusBadRequest, envelope.APIError{}},
+		{http.StatusNotFound, envelope.APIError{}},
+		{http.StatusConflict, envelope.APIError{}},
+		{http.StatusInternalServerError, envelope.APIError{}},
+		{http.StatusNotImplemented, envelope.APIError{}},
+	}
+	return []operation{{
+		method: http.MethodGet, path: path, id: "getOrchestratorState", tag: "projects",
+		summary:    "Read what moves with a project's orchestrator: its routines, open follow-ups and settings (V2)",
+		pathParams: []any{controllers.ProjectIDParam{}},
+		resps:      resps,
+	}, {
+		method: http.MethodPut, path: path, id: "replaceOrchestratorState", tag: "projects",
+		summary:    "Replace what moves with a project's orchestrator, in a project without a running one (V2)",
+		pathParams: []any{controllers.ProjectIDParam{}},
+		reqBody:    domain.OrchestratorState{},
+		resps:      resps,
 	}}
 }
 
@@ -1928,6 +1966,65 @@ func paneOperations() []operation {
 			},
 		},
 	}
+}
+
+// cloudMoveOperations are the CLI's moves to and from Orchestrator Cloud, which the desktop app runs.
+// They sit under /api/v1/desktop, which the mobile LAN listener never serves.
+func cloudMoveOperations() []operation {
+	errs := func(ok respUnit) []respUnit {
+		return []respUnit{
+			ok,
+			{http.StatusBadRequest, envelope.APIError{}},
+			{http.StatusForbidden, envelope.APIError{}},
+			{http.StatusNotFound, envelope.APIError{}},
+			{http.StatusConflict, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		}
+	}
+	ops := []operation{
+		{
+			method: http.MethodPost, path: "/api/v1/desktop/cloud-moves/next", id: "nextCloudMove", tag: "sessions",
+			summary: "Wait for a move to or from Orchestrator Cloud to run; the desktop app counts as open while it asks",
+			reqBody: cloudmove.App{},
+			resps:   errs(respUnit{http.StatusOK, cloudmove.Work{}}),
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/desktop/cloud-moves/{moveId}/status", id: "reportCloudMove", tag: "sessions",
+			summary:    "Record where a move the desktop app runs stands",
+			pathParams: []any{controllers.CloudMoveIDParam{}},
+			reqBody:    cloudmove.Status{},
+			resps:      errs(respUnit{http.StatusNoContent, nil}),
+		},
+	}
+	for _, subject := range []struct {
+		path, name, what string
+		param            any
+	}{
+		{"/api/v1/desktop/cloud-moves/sessions/{sessionId}", "SessionCloudMove", "a session", controllers.SessionIDParam{}},
+		{"/api/v1/desktop/cloud-moves/projects/{id}", "ProjectCloudMove", "a project's orchestrator and workers", controllers.ProjectIDParam{}},
+	} {
+		ops = append(ops,
+			operation{
+				method: http.MethodPost, path: subject.path, id: "start" + subject.name, tag: "sessions",
+				summary:    "Have the desktop app move " + subject.what + " to or from Orchestrator Cloud",
+				pathParams: []any{subject.param},
+				reqBody:    controllers.StartCloudMoveRequest{},
+				resps:      errs(respUnit{http.StatusAccepted, controllers.CloudMoveResponse{}}),
+			},
+			operation{
+				method: http.MethodGet, path: subject.path, id: "get" + subject.name, tag: "sessions",
+				summary:    "Where the last move of " + subject.what + " to or from Orchestrator Cloud stands",
+				pathParams: []any{subject.param},
+				resps:      errs(respUnit{http.StatusOK, controllers.CloudMoveResponse{}}),
+			},
+			operation{
+				method: http.MethodDelete, path: subject.path, id: "cancel" + subject.name, tag: "sessions",
+				summary:    "Cancel the running move of " + subject.what + " to or from Orchestrator Cloud",
+				pathParams: []any{subject.param},
+				resps:      errs(respUnit{http.StatusNoContent, nil}),
+			})
+	}
+	return ops
 }
 
 // cloudSuggestionOperations serve `ao cloud advise` and `ao cloud suggest`

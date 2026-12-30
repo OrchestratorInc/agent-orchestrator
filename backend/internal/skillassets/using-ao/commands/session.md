@@ -570,6 +570,11 @@ repository is used; `-p` picks one when there are several. This machine runs
 the move, so it finishes even if the command stops. It is not available in a
 Cloud session.
 
+`--to cloud` moves it to Orchestrator Cloud. With `--host cloud`, `<id>` is a
+Cloud session and it moves to this machine. The Orchestrator app on this machine
+runs both, so it must be open and signed in to Cloud; otherwise the command
+refuses at once and nothing changes.
+
 Moving the session you run in waits for your turn to end and returns at once:
 end your turn after the command. The session continues on the other machine
 as a new session, and this one stops.
@@ -586,15 +591,16 @@ again to finish it, or `--cancel` to keep the session here.
 
 **Syntax:**
 ```
-ao session move <id> --to <machine> [flags]
+ao session move <id> --to <machine|cloud> [flags]
+ao session move <id> --host cloud [flags]
 ```
 
 **Flags:**
 
 | Flag | Description | Default |
 |---|---|---|
-| `--to string` | Machine to move to, by name or ID from `ao hosts` | - |
-| `-p, --project string` | Project on that machine, when several have this repository | - |
+| `--to string` | Machine to move to, by name or ID from `ao hosts`, or `cloud` | - |
+| `-p, --project string` | Project on the destination machine, when several have this repository | - |
 | `--after-turn` | Wait for a turn in progress to end, then move | - |
 | `--stop-turn` | End a turn in progress and move now | - |
 | `--no-wait` | Return once the move starts | - |

@@ -155,20 +155,28 @@ so it finishes even if the command stops. It stops at the first session that
 does not move, and issue intake runs here again. A `warning:` line names what a
 session could not take along, such as a message to send again.
 
+`--to cloud` moves them to Orchestrator Cloud. With `--host cloud`, `<project>` is
+a Cloud project and its sessions move to this machine. The orchestrator takes its
+routines, reminders and settings along. The Orchestrator app on this machine runs
+both, so it must be open and signed in to Cloud. The move is refused when the
+other side already runs an orchestrator for the project. After a move that
+stopped, run the same command again to go on with it.
+
 Run from one of the project's own sessions, that session moves when its turn
 ends and the command returns at once: end your turn after it.
 
 **Syntax:**
 ```
-ao project move <project> --to <machine> [flags]
+ao project move <project> --to <machine|cloud> [flags]
+ao project move <project> --host cloud [flags]
 ```
 
 **Flags:**
 
 | Flag | Description | Default |
 |---|---|---|
-| `--to string` | Machine to move to, by name or ID from `ao hosts` | - |
-| `--to-project string` | Project on that machine, when several have this repository | - |
+| `--to string` | Machine to move to, by name or ID from `ao hosts`, or `cloud` | - |
+| `--to-project string` | Project on the destination machine, when several have this repository | - |
 | `--no-wait` | Return once the move starts | - |
 | `--status` | Show where the last move of this project stands | - |
 | `--json` | Output as JSON | - |

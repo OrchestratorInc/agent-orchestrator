@@ -6335,6 +6335,416 @@ paths:
       summary: Search visible chat messages across conversations
       tags:
       - conversations
+  /api/v1/desktop/cloud-moves/{moveId}/status:
+    put:
+      operationId: reportCloudMove
+      parameters:
+      - in: path
+        name: moveId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloudMoveStatus'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Record where a move the desktop app runs stands
+      tags:
+      - sessions
+  /api/v1/desktop/cloud-moves/next:
+    post:
+      operationId: nextCloudMove
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloudMoveApp'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudMoveWork'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Wait for a move to or from Orchestrator Cloud to run; the desktop app
+        counts as open while it asks
+      tags:
+      - sessions
+  /api/v1/desktop/cloud-moves/projects/{id}:
+    delete:
+      operationId: cancelProjectCloudMove
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Cancel the running move of a project's orchestrator and workers to
+        or from Orchestrator Cloud
+      tags:
+      - sessions
+    get:
+      operationId: getProjectCloudMove
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudMoveResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Where the last move of a project's orchestrator and workers to or from
+        Orchestrator Cloud stands
+      tags:
+      - sessions
+    post:
+      operationId: startProjectCloudMove
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartCloudMoveRequest'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudMoveResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Have the desktop app move a project's orchestrator and workers to or
+        from Orchestrator Cloud
+      tags:
+      - sessions
+  /api/v1/desktop/cloud-moves/sessions/{sessionId}:
+    delete:
+      operationId: cancelSessionCloudMove
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Cancel the running move of a session to or from Orchestrator Cloud
+      tags:
+      - sessions
+    get:
+      operationId: getSessionCloudMove
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudMoveResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Where the last move of a session to or from Orchestrator Cloud stands
+      tags:
+      - sessions
+    post:
+      operationId: startSessionCloudMove
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartCloudMoveRequest'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudMoveResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Have the desktop app move a session to or from Orchestrator Cloud
+      tags:
+      - sessions
   /api/v1/desktop/cloud-suggestions/requests:
     get:
       operationId: listCloudSuggestionRequests
@@ -8930,6 +9340,115 @@ paths:
         starting or switching it as needed
       tags:
       - sessions
+  /api/v1/projects/{id}/orchestrator/state:
+    get:
+      operationId: getOrchestratorState
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrchestratorState'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Read what moves with a project''s orchestrator: its routines, open
+        follow-ups and settings (V2)'
+      tags:
+      - projects
+    put:
+      operationId: replaceOrchestratorState
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrchestratorState'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrchestratorState'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Replace what moves with a project's orchestrator, in a project without
+        a running one (V2)
+      tags:
+      - projects
   /api/v1/projects/{id}/permissions:
     delete:
       operationId: forgetProjectPermissions
@@ -28563,6 +29082,115 @@ components:
       - frames
       - comments
       type: object
+    CarriedDigest:
+      properties:
+        enabled:
+          type: boolean
+      required:
+      - enabled
+      type: object
+    CarriedFollowUp:
+      properties:
+        attempts:
+          type: integer
+        createdAt:
+          format: date-time
+          type: string
+        dueAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        instruction:
+          type: string
+        kind:
+          type: string
+        match:
+          type: string
+        maxAttempts:
+          type: integer
+        pr:
+          type: string
+        requestedBy:
+          type: string
+        user:
+          type: boolean
+      required:
+      - kind
+      - instruction
+      - createdAt
+      type: object
+    CarriedOrchestratorSettings:
+      properties:
+        digest:
+          $ref: '#/components/schemas/CarriedDigest'
+        doneReports:
+          type: string
+        objective:
+          type: string
+        objectiveRules:
+          type: string
+        objectiveTemplate:
+          type: string
+        orchestratorRules:
+          type: string
+        paused:
+          type: boolean
+        prWatch:
+          type: boolean
+        prWatchLimit:
+          type: integer
+        silentWorkers:
+          type: string
+      required:
+      - objective
+      - objectiveTemplate
+      - objectiveRules
+      - prWatch
+      - prWatchLimit
+      - orchestratorRules
+      - doneReports
+      - silentWorkers
+      - digest
+      - paused
+      type: object
+    CarriedRoutine:
+      properties:
+        deliversDigest:
+          type: boolean
+        instruction:
+          type: string
+        lastRunAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        name:
+          type: string
+        nextRunAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        objectiveManaged:
+          type: boolean
+        onlyIfChanged:
+          type: boolean
+        paused:
+          type: boolean
+        runAs:
+          type: string
+        schedule:
+          type: string
+        timezone:
+          type: string
+      required:
+      - name
+      - schedule
+      - timezone
+      - instruction
+      - runAs
+      type: object
     CatalogProvider:
       properties:
         env:
@@ -29077,6 +29705,94 @@ components:
       - reasons
       - wouldShow
       type: object
+    CloudMoveApp:
+      properties:
+        running:
+          description: ID of the move the app runs now.
+          type: string
+        signedIn:
+          description: Signed in to Orchestrator Cloud.
+          type: boolean
+      required:
+      - signedIn
+      type: object
+    CloudMoveRequest:
+      properties:
+        cloudOrgId:
+          description: The Cloud organization the subject is in, when it moves to
+            this computer. Absent moves it to Orchestrator Cloud.
+          type: string
+        id:
+          type: string
+        projectId:
+          description: This computer's project, for a move here.
+          type: string
+        subject:
+          $ref: '#/components/schemas/CloudmoveSubject'
+        waitForSessionId:
+          description: The session whose turn ends before it moves.
+          type: string
+      required:
+      - id
+      - subject
+      type: object
+    CloudMoveResponse:
+      properties:
+        move:
+          $ref: '#/components/schemas/CloudMoveStatus'
+      required:
+      - move
+      type: object
+    CloudMoveStatus:
+      properties:
+        code:
+          type: string
+        current:
+          description: Title of the session moving now.
+          type: string
+        error:
+          type: string
+        intake:
+          description: What became of the project's issue intake.
+          enum:
+          - moved
+          - failed
+          type: string
+        moved:
+          type: integer
+        projectId:
+          description: The project it moved to.
+          type: string
+        sessionId:
+          description: The first session that moved, as it is named there.
+          type: string
+        state:
+          enum:
+          - waiting
+          - moving
+          - done
+          - failed
+          type: string
+        total:
+          type: integer
+        warnings:
+          items:
+            type: string
+          type: array
+      required:
+      - state
+      - moved
+      - total
+      type: object
+    CloudMoveWork:
+      properties:
+        cancel:
+          description: ID of the running move to cancel.
+          type: string
+        move:
+          $ref: '#/components/schemas/CloudMoveRequest'
+          description: A move to start.
+      type: object
     CloudSpawnOrigin:
       properties:
         name:
@@ -29385,6 +30101,19 @@ components:
       required:
       - request
       - wouldShow
+      type: object
+    CloudmoveSubject:
+      properties:
+        id:
+          type: string
+        kind:
+          enum:
+          - session
+          - project
+          type: string
+      required:
+      - kind
+      - id
       type: object
     CodewhaleLifecycleEvent:
       properties:
@@ -36729,6 +37458,11 @@ components:
           type: string
         issueId:
           type: string
+        kind:
+          enum:
+          - worker
+          - orchestrator
+          type: string
         mode:
           type: string
         model:
@@ -37236,6 +37970,28 @@ components:
       - name
       - schedule
       - instruction
+      type: object
+    OrchestratorState:
+      properties:
+        followUps:
+          items:
+            $ref: '#/components/schemas/CarriedFollowUp'
+          type: array
+        leftOut:
+          items:
+            type: string
+          type: array
+        routines:
+          items:
+            $ref: '#/components/schemas/CarriedRoutine'
+          type: array
+        settings:
+          $ref: '#/components/schemas/CarriedOrchestratorSettings'
+      required:
+      - routines
+      - followUps
+      - settings
+      - leftOut
       type: object
     PRAttachmentAccessResponse:
       properties:
@@ -42924,6 +43680,19 @@ components:
       - scope
       - mode
       - lidClosed
+      type: object
+    StartCloudMoveRequest:
+      properties:
+        cloudOrgId:
+          description: The Cloud organization the subject is in, when it moves to
+            this computer. Absent moves it to Orchestrator Cloud.
+          type: string
+        projectId:
+          description: This computer's project, for a move here.
+          type: string
+        waitForSessionId:
+          description: The session whose turn ends before it moves.
+          type: string
       type: object
     StartCodexAccountSwitchRequest:
       properties:

@@ -89,6 +89,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/botmention"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/cloudmove"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/cloudsuggest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/codexplugins"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
@@ -1765,6 +1766,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			return out, nil
 		},
 
+		OrchestratorState: orchestratorevent.NewStates(store, settingsSvc.OrchestratorMode, func(ctx context.Context) string {
+			return sessionmanager.MachineZoneName(ctx, cfg.DataDir)
+		}),
+
 		SessionForks:       sessionForkSvc,
 		Awake:              awakeSvc,
 		Projects:           projectSvc,
@@ -1889,6 +1894,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		BrowserChrome:            browserChrome,
 		Panes:                    paneBroker,
 		CloudSuggestions:         cloudsuggest.NewBroker(),
+		CloudMoves:               cloudmove.NewBroker(),
 		LinkPreview:              linkpreviewsvc.New(nil),
 		PRPreview:                prPreview,
 		SessionSearch:            sessionSearchSvc,

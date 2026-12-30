@@ -1540,6 +1540,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/orchestrator/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description What the project's Orchestrator V2 orchestrator takes along when it moves to a computer, besides its conversation and branch. 403 PROJECT_SHARED when other people can write in the project; 409 ORCHESTRATOR_V2_REQUIRED in Orchestrator V1. Only on a control plane whose offering lists orchestrator.move. */
+        get: operations["getOrchestratorState"];
+        /** @description Give the project the state of an orchestrator that is about to arrive, before its session is created. It replaces the routines, open reminders and settings the project had. Refused as the read is, and with 409 ORCHESTRATOR_RUNNING while the project has a running orchestrator. leftOut in the answer lists the instructions of the PR watches that could not be kept. */
+        put: operations["replaceOrchestratorState"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos": {
         parameters: {
             query?: never;
@@ -7998,6 +8019,64 @@ export interface components {
              * @description The orchestrator chat turn its last firing woke, so that reply can say what woke it.
              */
             firedTurnId?: string;
+        };
+        OrchestratorState: {
+            routines: components["schemas"]["CarriedRoutine"][];
+            followUps: components["schemas"]["CarriedFollowUp"][];
+            settings: components["schemas"]["CarriedOrchestratorSettings"];
+            /** @description The instructions of the reminders that stay behind. */
+            leftOut?: string[];
+        };
+        CarriedRoutine: {
+            name: string;
+            schedule: string;
+            timezone: string;
+            instruction: string;
+            onlyIfChanged?: boolean;
+            /** @enum {string} */
+            runAs: "worker" | "orchestrator";
+            deliversDigest?: boolean;
+            paused?: boolean;
+            objectiveManaged?: boolean;
+            /** Format: date-time */
+            lastRunAt?: string;
+            /**
+             * Format: date-time
+             * @description One in the past runs once on arrival.
+             */
+            nextRunAt?: string;
+        };
+        CarriedFollowUp: {
+            /** @enum {string} */
+            kind: "timer" | "event_watch";
+            user?: boolean;
+            requestedBy?: string;
+            pr?: string;
+            match?: string;
+            instruction: string;
+            /** Format: date-time */
+            dueAt?: string;
+            attempts?: number;
+            maxAttempts?: number;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        CarriedOrchestratorSettings: {
+            objective: string;
+            objectiveTemplate: string;
+            objectiveRules: string;
+            prWatch: boolean;
+            /** @description 0 for the default. */
+            prWatchLimit: number;
+            orchestratorRules: string;
+            /** @enum {string} */
+            doneReports: "wake" | "log";
+            /** @enum {string} */
+            silentWorkers: "log" | "wake" | "off";
+            digest: {
+                enabled: boolean;
+            };
+            paused: boolean;
         };
         ProjectFollowUpList: {
             followUps: components["schemas"]["ProjectFollowUp"][];
@@ -15957,6 +16036,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectFollowUpList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrchestratorState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The orchestrator's state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestratorState"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    replaceOrchestratorState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrchestratorState"];
+            };
+        };
+        responses: {
+            /** @description The state as it was stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestratorState"];
                 };
             };
             default: components["responses"]["Error"];

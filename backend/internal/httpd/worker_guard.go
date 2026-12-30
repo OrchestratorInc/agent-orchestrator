@@ -55,6 +55,9 @@ var projectAdminRoutes = map[string]string{
 	"DELETE /api/v1/projects/{id}/permissions":   "changing the permission mode",
 	"POST /api/v1/repo-setup/apply":              "setting up a repo",
 	"POST /api/v1/repo-setup/apply/stream":       "setting up a repo",
+
+	"PUT /api/v1/projects/{id}/orchestrator/state":   "moving a project",
+	"POST /api/v1/desktop/cloud-moves/projects/{id}": "moving a project",
 }
 
 // userSettingRoutes decide what agents may do on this machine: the app-wide

@@ -54,6 +54,15 @@ func (d *moveDaemons) start(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&d.started)
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = io.WriteString(w, `{"move":{"state":"moving","total":3}}`)
+		case "GET /api/v1/projects/web":
+			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"web"}}`)
+		case "POST /api/v1/desktop/cloud-moves/projects/web":
+			_ = json.NewDecoder(r.Body).Decode(&d.started)
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"move":{"state":"moving","total":3}}`)
+		case "GET /api/v1/desktop/cloud-moves/projects/web":
+			d.polls++
+			_, _ = io.WriteString(w, `{"move":{"state":"failed","moved":1,"total":3,"error":"`+d.failWith+`"}}`)
 		case "GET /api/v1/projects/web/move":
 			d.polls++
 			if d.polls <= d.moving {
@@ -189,4 +198,17 @@ func TestProjectMoveFromOneOfItsSessionsReturnsAtOnce(t *testing.T) {
 		t.Fatalf("started = %v after %d reads, want the caller named and no waiting", d.started, d.polls)
 	}
 	wantOutput(t, out, "moving web to Build Box")
+}
+
+func TestProjectMoveToCloudGoesThroughTheApp(t *testing.T) {
+	d := &moveDaemons{failWith: "Your Cloud plan has no free sandbox"}
+	d.start(t)
+
+	_, err := d.exec(t, "project", "move", "web", "--to", "cloud")
+	if err == nil || !strings.Contains(err.Error(), "1 of 3") || !strings.Contains(err.Error(), d.failWith) {
+		t.Fatalf("err = %v, want how far it got and why it stopped", err)
+	}
+	if d.started == nil || d.started["cloudOrgId"] != nil || d.polls != 1 {
+		t.Fatalf("started = %v after %d reads", d.started, d.polls)
+	}
 }
