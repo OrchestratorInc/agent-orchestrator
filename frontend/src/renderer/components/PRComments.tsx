@@ -342,7 +342,9 @@ function useAttachmentConsent(location: string) {
 	return { confirm, dialog };
 }
 
-export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewInDiff, pr, session }: {
+export type PRCommentFilter = "all" | "unresolved";
+
+export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewInDiff, pr, session, unresolvedRequest }: {
 	/** The reads of a PR's missing details failed (see usePRDetailsLoad). */
 	detailsFailed?: boolean;
 	/** No details are read for this PR (an AO Cloud control plane without pull-request-actions). */
@@ -352,9 +354,29 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 	onViewInDiff?: (target: { line?: number; path: string; threadId?: string }) => void;
 	pr: SessionPRSummary;
 	session: WorkspaceSession;
+	/** A new key shows only the unresolved threads and focuses the filter. */
+	unresolvedRequest?: number;
 }) {
 	const { t } = useTranslation();
 	const detailsStatus = prDetailsStatus(pr, { failed: detailsFailed, unsupported: detailsUnsupported });
+	// The filter belongs to the PR it was set on; another PR in the same pane opens on All.
+	const [filterState, setFilterState] = useState<{ url: string; value: PRCommentFilter }>({ url: pr.url, value: "all" });
+	const filter: PRCommentFilter = filterState.url === pr.url ? filterState.value : "all";
+	const setFilter = (value: PRCommentFilter) => setFilterState({ url: pr.url, value });
+	const unresolvedButtonRef = useRef<HTMLButtonElement>(null);
+	const handledUnresolvedRequest = useRef<number | undefined>(undefined);
+	const focusFilter = useRef(false);
+	useEffect(() => {
+		if (unresolvedRequest === undefined || handledUnresolvedRequest.current === unresolvedRequest) return;
+		handledUnresolvedRequest.current = unresolvedRequest;
+		setFilterState({ url: pr.url, value: "unresolved" });
+		focusFilter.current = true;
+	}, [pr.url, unresolvedRequest]);
+	useEffect(() => {
+		if (!focusFilter.current || !unresolvedButtonRef.current) return;
+		focusFilter.current = false;
+		unresolvedButtonRef.current.focus({ preventScroll: true });
+	});
 	// Only the PR view's review draws threads on their lines; without it View in diff opens the file at the line.
 	const [replying, setReplying] = useState<string | null>(null);
 	// Threads resolved from here, shown as resolved at once rather than after the next summary.
@@ -526,6 +548,10 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 	items.sort((a, b) => b.at - a.at);
 	const resolved = items.filter((item) => item.kind === "thread" && item.thread.resolved);
 	const main = items.filter((item) => !nested.has(item.key) && !(item.kind === "thread" && item.thread.resolved));
+	const unresolvedThreads = main.filter((item) => item.kind === "thread");
+	const unresolvedOnly = filter === "unresolved";
+	const shown = unresolvedOnly ? unresolvedThreads : main;
+	const hasThreads = items.some((item) => item.kind === "thread");
 
 	const myAvatar = login ? <PRAvatar name={login} size="lg" /> : undefined;
 	// Each box shows its own post's state: the open reply's, or the new comment's.
@@ -693,9 +719,26 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 			{items.length === 0 ? (
 				<p className="m-0 px-0.5 text-xs text-passive">{detailsStatus ? t(prDetailsStatusMessage[detailsStatus]) : t("pr.comments.none")}</p>
 			) : null}
-			{main.length > 0 ? <div className="flex min-w-0 flex-col gap-3" data-testid="pr-comments-main">{[...main].reverse().map(card)}</div> : null}
-			<Fold count={resolved.length} defaultOpen={false} label={t("pr.comments.resolvedThreads")} testId="pr-comments-resolved">{resolved.map(card)}</Fold>
-			{canWrite ? newComment : null}
+			{hasThreads || unresolvedOnly ? (
+				<div aria-label={t("pr.comments.filter.label")} className="flex min-w-0 items-center gap-1" data-testid="pr-comments-filter" role="group">
+					<Button aria-pressed={!unresolvedOnly} onClick={() => setFilter("all")} size="sm" type="button" variant="ghost">
+						{t("pr.comments.filter.all")}
+					</Button>
+					<Button aria-pressed={unresolvedOnly} onClick={() => setFilter("unresolved")} ref={unresolvedButtonRef} size="sm" type="button" variant="ghost">
+						{t("pr.comments.filter.unresolved")}{" "}
+						<span className="text-caption tabular-nums text-passive">{unresolvedThreads.length}</span>
+					</Button>
+				</div>
+			) : null}
+			{unresolvedOnly && items.length > 0 && unresolvedThreads.length === 0 ? (
+				<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-0.5 text-xs" data-testid="pr-comments-none-unresolved" role="status">
+					<span className="text-passive">{t("pr.comments.filter.noneUnresolved")}</span>
+					<Button onClick={() => setFilter("all")} size="xs" type="button" variant="quiet">{t("pr.comments.filter.showAll")}</Button>
+				</div>
+			) : null}
+			{shown.length > 0 ? <div className="flex min-w-0 flex-col gap-3" data-testid="pr-comments-main">{[...shown].reverse().map(card)}</div> : null}
+			{unresolvedOnly ? null : <Fold count={resolved.length} defaultOpen={false} label={t("pr.comments.resolvedThreads")} testId="pr-comments-resolved">{resolved.map(card)}</Fold>}
+			{canWrite ? <div className="min-w-0" hidden={unresolvedOnly}>{newComment}</div> : null}
 		</div>
 	);
 }

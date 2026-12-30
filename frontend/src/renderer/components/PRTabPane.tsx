@@ -25,6 +25,7 @@ import { blockReasonLabel, PRActionButton, PRMergeOutsideAO, PRStateMenu, stackB
 import { AppLink } from "./AppLink";
 import { checkKeys, checkTone, listedChecks, PR_CHECKS_SHOWN, sortedChecks } from "./PRCardDetails";
 import { Button } from "./ui/button";
+import { Pressable } from "./ui/pressable";
 import { PRAvatar, PRComments, prCommentCount } from "./PRComments";
 import { PRDescriptionBody } from "./PRDescriptionBody";
 import { PRFiles } from "./PRFiles";
@@ -203,7 +204,7 @@ function PRTabMergeAction({ access, hostId, pr, session }: { access: { writes: b
 	);
 }
 
-function PRTabSide({ detailsFailed, detailsUnsupported, hostId, pr, session, sidebar = false }: { detailsFailed: boolean; detailsUnsupported: boolean; hostId?: string; pr: SessionPRSummary; session: WorkspaceSession; sidebar?: boolean }) {
+function PRTabSide({ detailsFailed, detailsUnsupported, hostId, onShowUnresolved, pr, session, sidebar = false }: { detailsFailed: boolean; detailsUnsupported: boolean; hostId?: string; onShowUnresolved?: () => void; pr: SessionPRSummary; session: WorkspaceSession; sidebar?: boolean }) {
 	const { t } = useTranslation();
 	const stackRead = usePRStack(pr, hostId, !session.cloud).data;
 	const stack = session.cloud ? undefined : stackRead;
@@ -235,7 +236,7 @@ function PRTabSide({ detailsFailed, detailsUnsupported, hostId, pr, session, sid
 	const landing = stackLayersToLand(stack?.stack, pr.number);
 	const lowerBlock = landing ? stackBlocker(landing, pr.number) : undefined;
 	const blockReason = prSummaryBlockReason(pr);
-	const merge: { state?: PRCheckState; icon?: AppIcon; className?: string; label: string } | undefined = pr.state !== "open" && pr.state !== "draft" ? undefined
+	const merge: { state?: PRCheckState; icon?: AppIcon; className?: string; label: string; threads?: boolean } | undefined = pr.state !== "open" && pr.state !== "draft" ? undefined
 		// Queued is on its way to merging, not blocked, whatever the provider says of a direct merge.
 		: prMergeQueueEntry(pr) ? { state: "pending", label: t("pr.queue.card") }
 		: pr.mergeability.state === "conflicting" ? { state: "failed", label: t("pr.card.mergeConflict") }
@@ -243,7 +244,7 @@ function PRTabSide({ detailsFailed, detailsUnsupported, hostId, pr, session, sid
 				: lowerBlock ? { ...(lowerBlock.reason === "rebase" ? undefined : blockMark[lowerBlock.reason]), label: t("pr.stack.blocked", { number: lowerBlock.number, reason: t(stackBlockReasonLabel[lowerBlock.reason]) }) }
 					// Ready, but only a maintainer can merge it: no pass mark, and not "Ready to merge".
 					: prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) ? (prMergeRoute(pr) === "maintainer" ? { label: t("pr.card.readyForMaintainer") } : { state: "passed", label: t("pr.card.readyToMerge") })
-						: { ...(blockReason ? blockMark[blockReason] : undefined), label: blockReason === "checks" && failedChecks(checks) > 0 ? t("pr.blocker.checksFailing", { count: failedChecks(checks) }) : t(blockReason ? blockReasonLabel[blockReason] : "pr.card.mergeBlocked") };
+						: { ...(blockReason ? blockMark[blockReason] : undefined), threads: blockReason === "threads", label: blockReason === "checks" && failedChecks(checks) > 0 ? t("pr.blocker.checksFailing", { count: failedChecks(checks) }) : t(blockReason ? blockReasonLabel[blockReason] : "pr.card.mergeBlocked") };
 	const stackGroup = stackSection ? (
 		<SideGroup label={stackSection.label}>
 			<PRStackSection hostId={hostId} pr={pr} section={stackSection} session={session} />
@@ -303,7 +304,9 @@ function PRTabSide({ detailsFailed, detailsUnsupported, hostId, pr, session, sid
 					<SideGroup>
 						<span className={sideRowClass}>
 							{merge.state || merge.icon ? <SideMark className={merge.className} icon={merge.icon} state={merge.state} /> : <CircleAlert aria-hidden="true" className={cn(markClass, "text-warning")} />}
-							<span className="min-w-0 truncate" title={merge.label}>{merge.label}</span>
+							{merge.threads && onShowUnresolved ? (
+								<Pressable className={cn(sideLinkClass, "text-left")} data-testid="pr-tab-show-unresolved" onClick={onShowUnresolved} title={t("pr.comments.filter.showUnresolved")} type="button">{merge.label}</Pressable>
+							) : <span className="min-w-0 truncate" title={merge.label}>{merge.label}</span>}
 						</span>
 					</SideGroup>
 				) : null}
@@ -395,6 +398,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const detailsFailed = session.cloud ? cloudDetails.failed || access.failed : localDetailsFailed;
 	usePRNoChecksClock([pr]);
 	const [section, setSection] = useState<PRTabSection>(request?.section ?? "summary");
+	const [unresolvedRequest, setUnresolvedRequest] = useState<{ url: string; key: number }>();
 	const scrollerRef = useRef<HTMLDivElement>(null);
 	const stripRef = useRef<HTMLDivElement>(null);
 	const bodyRef = useRef<HTMLDivElement>(null);
@@ -509,6 +513,10 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const prSource: FilesSource = { kind: "snapshot", view: { prNumber: pr.number, sourceUrl: pr.url, expectedTipSha: pr.headSha || undefined }, label: `PR #${pr.number}` };
 	const viewInDiff = session.cloud && onViewInDiff ? (target: { line?: number; path: string; threadId?: string }) => onViewInDiff({ ...target, source: prSource }) : onViewInDiff;
 	const comments = prCommentCount(pr);
+	const showUnresolved = () => {
+		show("comments");
+		setUnresolvedRequest((current) => ({ url, key: (current?.key ?? 0) + 1 }));
+	};
 	// The PR's own commits as the provider counts them, once its details are read.
 	const commitCount = prCommitCount(pr);
 
@@ -562,7 +570,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 						</div>
 					</header>
 					{/* The files take the whole width, as a provider's Files tab does. */}
-					{filesShown ? null : <PRTabSide detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} pr={pr} session={session} sidebar={sidebar} />}
+					{filesShown ? null : <PRTabSide detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} onShowUnresolved={showUnresolved} pr={pr} session={session} sidebar={sidebar} />}
 					<div className="sticky top-0 z-10 border-b border-border bg-background" ref={stripRef}>
 						<TabsList aria-label={t("pr.tab.label", { number: pr.number })} className="flex h-auto w-full justify-start gap-5 rounded-none bg-transparent p-0">
 							<TabsTrigger className={tabClass} value="summary">
@@ -591,7 +599,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 						</TabsContent>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="comments">
 							<MainViewVisibleContext.Provider value={onScreen && shownSection === "comments"}>
-								<PRComments detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} onViewInDiff={viewInDiff} pr={pr} session={session} />
+								<PRComments detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} onViewInDiff={viewInDiff} pr={pr} session={session} unresolvedRequest={unresolvedRequest?.url === url ? unresolvedRequest.key : undefined} />
 							</MainViewVisibleContext.Provider>
 						</TabsContent>
 						{hasFiles ? (

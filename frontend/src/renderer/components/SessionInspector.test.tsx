@@ -2476,6 +2476,79 @@ describe("SessionInspector PR section", () => {
     await waitFor(() => expect(thread()).toBeInTheDocument());
   });
 
+  const threadsBlockedPR = (): SessionPRSummary => ({
+    ...conversationPR(),
+    ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [] },
+    mergeability: { state: "mergeable", reasons: [], prUrl: "", conflictFiles: [] },
+    review: { decision: "approved", hasUnresolvedHumanComments: true, unresolvedBy: [] },
+  });
+
+  it("opens the PR's unresolved threads from the Unresolved threads warning, and All brings every comment back", async () => {
+    servePRTab(threadsBlockedPR());
+    const comments = within(await screen.findByTestId("pr-comments"));
+    const filter = within(comments.getByRole("group", { name: "Filter comments" }));
+    expect(filter.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+    expect(comments.getByRole("article", { name: "grace" })).toBeInTheDocument();
+
+    await userEvent.click(within(await screen.findByTestId("pr-tab-side")).getByRole("button", { name: "Unresolved threads" }));
+    expect(screen.getByRole("tab", { name: /Comments/ })).toHaveAttribute("aria-selected", "true");
+    const unresolved = filter.getByRole("button", { name: "Unresolved 1" });
+    expect(unresolved).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(unresolved).toHaveFocus());
+    const cards = within(comments.getByTestId("pr-comments-main")).getAllByRole("article");
+    expect(cards.map((card) => card.getAttribute("aria-label"))).toEqual(["src/search.ts:12"]);
+    // The thread keeps its context: file, first comment and replies.
+    expect(within(cards[0]).getByText("Debounce this.")).toBeInTheDocument();
+    expect(within(cards[0]).getByText("Will do.")).toBeInTheDocument();
+    expect(comments.queryByTestId("pr-comments-resolved")).not.toBeInTheDocument();
+    expect(comments.getByTestId("pr-comment-composer")).not.toBeVisible();
+
+    await userEvent.click(filter.getByRole("button", { name: "All" }));
+    expect(within(comments.getByTestId("pr-comments-main")).getAllByRole("article").map((card) => card.getAttribute("aria-label"))).toEqual(["grace", "ci-bot", "src/search.ts:12"]);
+    expect(comments.getByTestId("pr-comments-resolved")).toBeInTheDocument();
+    expect(comments.getByTestId("pr-comment-composer")).toBeVisible();
+  });
+
+  it("says when the last unresolved thread is resolved from the filter, with a way back to all comments", async () => {
+    servePRTab(threadsBlockedPR());
+    const comments = within(await screen.findByTestId("pr-comments"));
+    await userEvent.click(within(await screen.findByTestId("pr-tab-side")).getByRole("button", { name: "Unresolved threads" }));
+    const thread = comments.getByRole("article", { name: "src/search.ts:12" });
+    await userEvent.click(within(thread).getByRole("button", { name: "Actions for src/search.ts:12" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Resolve" }));
+
+    const empty = within(await comments.findByTestId("pr-comments-none-unresolved"));
+    expect(empty.getByText("No unresolved threads.")).toBeInTheDocument();
+    expect(comments.getByRole("button", { name: "Unresolved 0" })).toHaveAttribute("aria-pressed", "true");
+    expect(comments.queryByTestId("pr-comments-main")).not.toBeInTheDocument();
+
+    await userEvent.click(empty.getByRole("button", { name: "Show all comments" }));
+    expect(comments.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(comments.getByTestId("pr-comments-resolved")).getByRole("button", { name: "Resolved · 2" })).toBeInTheDocument();
+  });
+
+  it("opens another PR shown in the same pane on all its comments", async () => {
+    const first = threadsBlockedPR();
+    const second = { ...conversationPR(), number: 8, url: "https://example.com/pr/8", title: "Second" };
+    const respond = commonGetsResponder();
+    getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/pr"
+      ? { data: { prs: [first, second], linkedPrs: [] } }
+      : respond(path));
+    const tabSession = session([pr(7, "open", { url: first.url }), pr(8, "open", { url: second.url })]);
+    function Switcher() {
+      const [url, setUrl] = useState(first.url);
+      return <><button onClick={() => setUrl(second.url)} type="button">Next PR</button><PRTabPane session={tabSession} url={url} variant="sidebar" /></>;
+    }
+    renderWithQuery(<Switcher />, undefined, (client) => seedPRSummaries(client, [first, second]));
+    await userEvent.click(within(await screen.findByTestId("pr-tab-side")).getByRole("button", { name: "Unresolved threads" }));
+    expect(screen.getByRole("button", { name: "Unresolved 1" })).toHaveAttribute("aria-pressed", "true");
+
+    await userEvent.click(screen.getByRole("button", { name: "Next PR" }));
+    await screen.findByRole("heading", { name: "Second" });
+    expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(screen.getByTestId("pr-comments-main")).getByRole("article", { name: "grace" })).toBeInTheDocument();
+  });
+
   it("offers Reply on other people's comments, as on GitHub, and not on your own", async () => {
     const summary = conversationPR();
     summary.threads = [...(summary.threads ?? []), {
