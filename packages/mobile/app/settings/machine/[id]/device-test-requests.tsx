@@ -12,7 +12,7 @@ import { SettingsButtonRow, SettingsForm, SettingsPickerRow, SettingsSection, Se
 import { Spinner } from "../../../../lib/Spinner";
 import { useApp } from "../../../../lib/store";
 import { useTheme } from "../../../../lib/ThemeProvider";
-import { EmptyState } from "../../../../lib/ui";
+import { Button, EmptyState } from "../../../../lib/ui";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../../lib/RouteErrorBoundary";
 
@@ -153,13 +153,13 @@ export default function DeviceTestRequestsScreen() {
 				<EmptyState
 					title="Load failed"
 					message={loadError}
-					action={<SettingsButtonRow icon="refresh" label="Retry" onPress={() => void refresh()} />}
+					action={<Button title="Retry" icon="refresh" onPress={() => void refresh()} />}
 				/>
 			) : !requests?.length ? (
 				<EmptyState
 					title="No pending requests"
 					message="Device test requests from Cloud sessions will appear here."
-					action={<SettingsButtonRow icon="refresh" label="Refresh" onPress={() => void refresh()} />}
+					action={<Button title="Refresh" icon="refresh" onPress={() => void refresh()} />}
 				/>
 			) : (
 				<SettingsForm>
