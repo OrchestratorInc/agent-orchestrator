@@ -318,6 +318,10 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, repositories
 		const timeout = window.setTimeout(() => setSavedAt(false), 1800);
 		return () => window.clearTimeout(timeout);
 	}, [savedAt]);
+	const resetSave = mutation.reset;
+	useEffect(() => {
+		if (!dirty && mutation.isError) resetSave();
+	}, [dirty, mutation.isError, resetSave]);
 	const locked = retry.isPending || cloud?.readOnly === true;
 	const submit = () => {
 		if (cloud?.readOnly || timeoutError) return;
@@ -338,7 +342,6 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, repositories
 	const updateSteps = (kind: ScriptKind, steps: ScriptStepDraft[], saveNow = false) => {
 		setDrafts((current) => ({ ...current, [kind]: steps }));
 		setSavedAt(false);
-		if (mutation.isError) mutation.reset();
 		if (saveNow) saveQueued.current = true;
 	};
 	const hint = "space-y-1 text-pretty px-(--settings-row-inset) text-xs leading-4 text-settings-muted";

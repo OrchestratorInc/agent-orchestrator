@@ -32,12 +32,12 @@ export function OrchestratorLookSettings({ projectId, target, look, nameField, o
 	const [shown, setShown] = useState(stored);
 	const [error, setError] = useState<string>();
 	const seenStored = useRef(stored);
-	const confirmed = useRef(stored);
 	const latestEdit = useRef(0);
+	const confirmed = useRef({ look: stored, edit: 0 });
 	useEffect(() => {
 		if (write.isPending || seenStored.current === stored) return;
 		seenStored.current = stored;
-		confirmed.current = stored;
+		confirmed.current = { look: stored, edit: latestEdit.current };
 		setShown(stored);
 	}, [stored, write.isPending]);
 
@@ -49,13 +49,13 @@ export function OrchestratorLookSettings({ projectId, target, look, nameField, o
 		setError(undefined);
 		reportSave("saving");
 		write.mutateAsync({ color: next }).then((result) => {
-			confirmed.current = next;
+			if (edit > confirmed.current.edit) confirmed.current = { look: next, edit };
 			reportSave("saved");
 			onSaved?.((result as { project?: unknown } | undefined)?.project);
 		}, (cause) => {
 			reportSave("idle");
 			if (edit !== latestEdit.current) return;
-			setShown(confirmed.current);
+			setShown(confirmed.current.look);
 			setError(apiErrorMessage(cause, t("settings.project.saveFailed")));
 		});
 	};
