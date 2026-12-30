@@ -14572,6 +14572,14 @@ components:
             a control plane that cannot switch a session's agent.
           items:
             $ref: "#/components/schemas/CloudAgentHarness"
+        claudePlanLogin:
+          type: string
+          enum: [allowed, existing_only, off]
+          description: >-
+            Whether Claude plan sign-in is available for all accounts, only
+            for saved plan logins, or for none. Treat an absent field as
+            allowed and an unrecognized value as existing_only. API keys
+            remain available. A refusal carries CLAUDE_PLAN_LOGIN_UNSUPPORTED.
         agentAccounts:
           type: boolean
           description: >-

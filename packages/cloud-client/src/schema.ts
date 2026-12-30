@@ -7115,6 +7115,11 @@ export interface components {
             chatHarnesses?: string[];
             /** @description Harnesses a running session can switch its coding agent to (startSessionInterfaceTransition with targetHarness). Absent from a control plane that cannot switch a session's agent. */
             agentSwitchHarnesses?: components["schemas"]["CloudAgentHarness"][];
+            /**
+             * @description Whether Claude plan sign-in is available for all accounts, only for saved plan logins, or for none. Treat an absent field as allowed and an unrecognized value as existing_only. API keys remain available. A refusal carries CLAUDE_PLAN_LOGIN_UNSUPPORTED.
+             * @enum {string}
+             */
+            claudePlanLogin?: "allowed" | "existing_only" | "off";
             /** @description The control plane keeps several accounts per coding agent (listAgentAccounts) and moves a session between them (switchSessionAgentAccount). Absent or false otherwise. */
             agentAccounts?: boolean;
             /** @description The service key the request authenticated with; absent or null for a person. user is then the key's creator, and organizations lists only the key's organization. */
