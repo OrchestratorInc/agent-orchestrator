@@ -116,7 +116,11 @@ func launchEnv(env map[string]string) func(string) string {
 // including isolated CLI profiles. Relative overrides resolve against the
 // provider's working dir when one is known.
 func providerSettingsPath(workspacePath string, getenv func(string) string) (string, error) {
-	path := getenv("CLINE_PROVIDER_SETTINGS_PATH")
+	return settingsPath(workspacePath, getenv, "CLINE_PROVIDER_SETTINGS_PATH", "providers.json")
+}
+
+func settingsPath(workspacePath string, getenv func(string) string, override, filename string) (string, error) {
+	path := getenv(override)
 	if path == "" {
 		dataDir := getenv("CLINE_DATA_DIR")
 		if dataDir == "" {
@@ -138,7 +142,7 @@ func providerSettingsPath(workspacePath string, getenv func(string) string) (str
 			}
 			dataDir = filepath.Join(root, "data")
 		}
-		path = filepath.Join(dataDir, "settings", "providers.json")
+		path = filepath.Join(dataDir, "settings", filename)
 	}
 	if !filepath.IsAbs(path) && workspacePath != "" {
 		path = filepath.Join(workspacePath, path)

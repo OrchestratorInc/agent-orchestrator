@@ -401,7 +401,7 @@ func TestPromptNamesBrowserRunOnlyWhenAvailable(t *testing.T) {
 			t.Fatalf("%s filters inherited credentials from ACP servers", harness)
 		}
 	}
-	for _, h := range []domain.AgentHarness{domain.HarnessCodewhale, domain.HarnessVibe} {
+	for _, h := range []domain.AgentHarness{domain.HarnessCodewhale, domain.HarnessVibe, domain.HarnessCline} {
 		for _, chat := range []bool{true, false} {
 			p := promptFor(h, chat)
 			if !strings.Contains(p, "if listed") || !strings.Contains(p, "ao browser run") {
