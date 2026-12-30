@@ -30,6 +30,7 @@ import { agentAccountProviderFor, useSessionAgentAccounts } from "../../hooks/us
 import { useLatestCallback, useStableSet } from "../../hooks/useStable";
 import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { useEdgeFadeRef } from "../../hooks/useEdgeFade";
+import { SwipeReplyIcon, useSwipeToReply } from "../../hooks/useSwipeToReply";
 import { useTabListTabStop } from "../../hooks/useTabListTabStop";
 /**
  * The Chat surface for a session whose persisted mode is `chat`.
@@ -4829,10 +4830,14 @@ export function Timeline({
 	// scroller is not rendered while the chat is empty, and an effect that ran
 	// then never attached once it was.
 	const edgeFadeRef = useEdgeFadeRef<HTMLDivElement>();
+	const swipesToReply = Boolean(useContext(BubbleReplies));
+	const swipeToReply = useSwipeToReply(swipesToReply);
+	const swipeToReplyRef = swipeToReply.ref;
 	const scrollerRef = useCallback((node: HTMLDivElement | null) => {
 		scroller.current = node;
 		edgeFadeRef(node);
-	}, [edgeFadeRef]);
+		swipeToReplyRef(node);
+	}, [edgeFadeRef, swipeToReplyRef]);
 	const scrollContent = useRef<HTMLDivElement>(null);
 	// A shared Cloud session with comments: the composer's column, with room beside it for their icons.
 	const commentColumn = Boolean(useContext(CommentMarkersContext));
@@ -7887,6 +7892,7 @@ export function Timeline({
 					contentRef={scrollContent} viewportRef={scroller} activeId={editingAnnotation?.excerpt.id} onOpen={openAnnotation} onActiveRemoved={closeEditingAnnotation} />
 			)}
 			<TurnEndAnnouncement quiet={hideWakeTurns} turns={groups} viewportRef={scroller} />
+			{swipesToReply ? <SwipeReplyIcon iconRef={swipeToReply.iconRef} /> : null}
 			<div
 				ref={scrollerRef}
 				tabIndex={-1}

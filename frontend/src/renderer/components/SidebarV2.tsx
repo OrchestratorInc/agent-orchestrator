@@ -27,7 +27,7 @@ import {
 	type UniqueIdentifier,
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { Archive, CalendarClock, ChevronDown, Copy, FolderPlus, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Pencil, Plus, RotateCw, Search, Settings, Settings2, Trash2, User, WandSparkles, ArrowLeft, MessagesSquare, MoreHorizontal, WifiOff } from "@/components/app-icons";
+import { Archive, CalendarClock, ChevronDown, Copy, FolderPlus, GitPullRequest, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Pencil, Plus, RotateCw, Search, Settings, Settings2, Trash2, User, WandSparkles, ArrowLeft, MessagesSquare, MoreHorizontal, WifiOff } from "@/components/app-icons";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, memo, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../lib/artifacts";
@@ -83,7 +83,6 @@ import {
 	DropdownMenuSegment,
 	DropdownMenuSegmentedRow,
 	DropdownMenuSeparator,
-	DropdownMenuShortcut,
 	DropdownMenuSub,
 	DropdownMenuSubContent,
 	DropdownMenuSubTrigger,
@@ -505,6 +504,7 @@ function useSelection() {
 	const goHome = useCallback(() => void navigate({ to: "/" }), [navigate]);
 	const goAutomations = useCallback(() => void navigate({ to: "/automations" }), [navigate]);
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
+	const goPullRequests = useCallback(() => void navigate({ to: "/pull-requests" }), [navigate]);
 	const goWrapped = useCallback(() => void navigate({ to: "/wrapped" }), [navigate]);
 	const goThreads = useCallback(() => void navigate({ to: "/threads" }), [navigate]);
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
@@ -533,17 +533,18 @@ function useSelection() {
 		isHome: pathname === "/",
 		isAutomations: pathname === "/automations",
 		isArtifacts: pathname === "/artifacts",
+		isPullRequests: pathname === "/pull-requests",
 		isWrapped: pathname === "/wrapped",
 		isThreads: pathname === "/threads",
 		isUsage: pathname === "/usage",
 		activeRemoteHostId: params.hostId,
 		activeRemoteProjectId: params.hostId ? params.projectId : undefined,
 		activeRemoteSessionId: params.hostId ? params.sessionId : undefined,
-		activeProjectId: params.hostId ? undefined : params.projectId,
 		activeSessionId: params.hostId ? undefined : params.sessionId,
 		goHome,
 		goAutomations,
 		goArtifacts,
+		goPullRequests,
 		goWrapped,
 		goThreads,
 		goUsage,
@@ -554,7 +555,7 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goWrapped, goAutomations, goThreads, goUsage, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goPullRequests, goWrapped, goAutomations, goThreads, goUsage, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -586,7 +587,6 @@ export const SidebarV2 = memo(function SidebarV2({
 	remoteHosts = [],
 	onCreateRemoteProject,
 	onInitializeRemoteProject,
-	onOpenRemoteProject = () => undefined,
 	onConfigureRemoteProject = () => undefined,
 	onRemoveRemoteProject = () => undefined,
 	remoteWorkspaces = [],
@@ -1094,13 +1094,6 @@ export const SidebarV2 = memo(function SidebarV2({
 			connected: Boolean(workspace.hostId && connected.has(workspace.hostId)),
 		}));
 	}, [remoteHosts, remoteWorkspaces]);
-	// A Cloud standalone agent shared with the person has no board: it opens its one session.
-	const openProjectFromMenu = (projectId: string) => {
-		const workspace = projectWorkspaces.find((candidate) => candidate.id === projectId);
-		const agentSession = workspace?.standaloneAgent ? workerSessions(workspace.sessions)[0] : undefined;
-		if (agentSession) selection.goSession(projectId, agentSession.id);
-		else selection.goProject(projectId);
-	};
 
 	return (
 		// Pinned sidebars start below shell chrome.
@@ -1136,6 +1129,9 @@ export const SidebarV2 = memo(function SidebarV2({
 								</SidebarStripButton>
 								<SidebarStripButton active={selection.isArtifacts} label={t("artifacts.title")} onClick={selection.goArtifacts}>
 									<Package aria-hidden="true" />
+								</SidebarStripButton>
+								<SidebarStripButton active={selection.isPullRequests} label={t("pullRequests.title")} onClick={selection.goPullRequests}>
+									<GitPullRequest aria-hidden="true" />
 								</SidebarStripButton>
 								{threads.supported ? (
 									<SidebarStripButton
@@ -1233,6 +1229,15 @@ export const SidebarV2 = memo(function SidebarV2({
 							trailing={artifactTotal > 0 ? String(artifactTotal) : undefined}
 						/>
 					</SidebarMenuItem>
+					<SidebarMenuItem>
+						<SidebarTopNavRow
+							active={selection.isPullRequests}
+							icon={<GitPullRequest aria-hidden="true" />}
+							label={t("pullRequests.title")}
+							onClick={selection.goPullRequests}
+							tooltip={isCollapsed ? t("pullRequests.title") : undefined}
+						/>
+					</SidebarMenuItem>
 					{wrappedInSeason() ? (
 						<SidebarMenuItem>
 							<SidebarTopNavRow
@@ -1284,18 +1289,6 @@ export const SidebarV2 = memo(function SidebarV2({
 							<TooltipContent side="right">{t("usage.title")}</TooltipContent>
 						</Tooltip>
 					</SidebarMenuItem>
-					{!workspaceError ? (
-						<SidebarMenuItem>
-							<ProjectsNavMenu
-								active={Boolean(selection.activeProjectId && !selection.activeSessionId)}
-								avatars={projectAvatars}
-								onOpenProject={openProjectFromMenu}
-								onOpenRemoteProject={onOpenRemoteProject}
-								projects={projectWorkspaces}
-								remoteProjects={remoteProjects}
-							/>
-						</SidebarMenuItem>
-					) : null}
 				</SidebarMenu>
 				</>
 				) : wrappedInSeason() ? (
@@ -2524,8 +2517,8 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	reorder?: SessionReorder;
 }) {
 	const { t } = useTranslation();
-	const { hostId, id: projectId, kind } = project;
-	const folderScope = useMemo(() => folderScopeOf({ hostId, id: projectId, kind }), [hostId, kind, projectId]);
+	const { cloudOrgId, hostId, id: projectId, kind, shared, standaloneAgent } = project;
+	const folderScope = useMemo(() => folderScopeOf({ cloudOrgId, hostId, id: projectId, kind, shared, standaloneAgent }), [cloudOrgId, hostId, kind, projectId, shared, standaloneAgent]);
 	const folders = useProjectFolders(folderScope);
 	const setFolderDraft = useSidebarViewStore((state) => state.setFolderDraft);
 	const namingFolder = useSidebarViewStore((state) => folderScope !== null && state.folderDraft?.scopeKey === folderScope.key);
@@ -3136,7 +3129,7 @@ function OrchestratorPreviewCard({
 			</div>
 			{question ? <OrchestratorPreviewQuestion question={question} /> : null}
 			{needsYou.length > 0 ? (
-				<div className="-mx-2">
+				<div className="-mx-2 -mb-2">
 					<NeedsYouSection items={needsYou} onOpen={openItem} onOpenPR={openItemPR} tooltipSide="right" />
 				</div>
 			) : null}
@@ -3150,7 +3143,7 @@ function questionPreview({ activity, harness }: BotOpenQuestion, bubbleChat: boo
 	const questions = cardQuestions(activity, harness, "show");
 	return {
 		id: activity.id,
-		prompt: questions?.[0]?.prompt ?? activity.detail?.message ?? activity.summary,
+		prompt: questions?.[0]?.asked.title ?? activity.detail?.message ?? activity.summary,
 		total: questions?.length ?? 0,
 		inTimeline: asksInTimeline(activity, harness, bubbleChat),
 	};
@@ -3414,136 +3407,6 @@ function SessionsViewMenu({
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);
-}
-
-function ProjectsNavMenu({
-	projects,
-	remoteProjects,
-	avatars,
-	active,
-	onOpenProject,
-	onOpenRemoteProject,
-}: {
-	projects: readonly WorkspaceSummary[];
-	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string; connected: boolean }[];
-	avatars: ReadonlyMap<string, string>;
-	active: boolean;
-	onOpenProject: (projectId: string) => void;
-	onOpenRemoteProject: (hostId: string, projectId: string) => void;
-}) {
-	const { t } = useTranslation();
-	const openNewOrchestrator = useUiStore((state) => state.openNewOrchestrator);
-	const count = projects.length + remoteProjects.length;
-	const [opening, setOpening] = useState<{ workspace: WorkspaceSummary; nonce: number } | null>(null);
-	const openOrchestrator = (workspace: WorkspaceSummary) =>
-		setOpening((current) => ({ workspace, nonce: (current?.nonce ?? 0) + 1 }));
-	return (
-		<>
-		{opening ? <ProjectOrchestratorOpener key={opening.nonce} workspace={opening.workspace} /> : null}
-		<DropdownMenu>
-			<DropdownMenuTrigger asChild>
-				<SidebarTopNavRow
-					active={active}
-					icon={<LayoutGrid aria-hidden="true" />}
-					label={t("shell.orchestrators")}
-					trailing={count > 0 ? String(count) : undefined}
-				/>
-			</DropdownMenuTrigger>
-			<DropdownMenuContent align="start" side="right" className="max-h-96 min-w-56 overflow-y-auto" data-projects-nav-menu="">
-				{projects.map((workspace) => (
-					<ProjectsNavMenuItem
-						key={workspace.id}
-						avatarUrl={avatars.get(projectAvatarKey(workspace))}
-						onOpen={() => onOpenProject(workspace.id)}
-						onOpenOrchestrator={openOrchestrator}
-						workspace={workspace}
-					/>
-				))}
-				{remoteProjects.map(({ workspace, hostLabel, connected }) => (
-					<ProjectsNavMenuItem
-						key={sessionUiKey(workspace.id, workspace.hostId)}
-						avatarUrl={avatars.get(projectAvatarKey(workspace))}
-						connected={connected}
-						hostLabel={hostLabel}
-						onOpen={() => workspace.hostId && onOpenRemoteProject(workspace.hostId, workspace.id)}
-						onOpenOrchestrator={openOrchestrator}
-						workspace={workspace}
-					/>
-				))}
-				{count > 0 ? <DropdownMenuSeparator /> : null}
-				<DropdownMenuItem onSelect={openNewOrchestrator}>
-					<Plus aria-hidden="true" />
-					{t("projectBots.create.title")}
-				</DropdownMenuItem>
-			</DropdownMenuContent>
-		</DropdownMenu>
-		</>
-	);
-}
-
-function ProjectsNavMenuItem({
-	workspace,
-	avatarUrl,
-	hostLabel,
-	connected = true,
-	onOpen,
-	onOpenOrchestrator,
-}: {
-	workspace: WorkspaceSummary;
-	avatarUrl?: string;
-	hostLabel?: string;
-	connected?: boolean;
-	onOpen: () => void;
-	onOpenOrchestrator: (workspace: WorkspaceSummary) => void;
-}) {
-	const bot = isProjectBotWorkspace(workspace) ? workspace.identity : undefined;
-	const openBotView = useOpenProjectBotView(workspace);
-	const openOrchestratorOnProjectClick = useUiStore((state) => state.openOrchestratorOnProjectClick);
-	const projectKey = sessionUiKey(workspace.id, workspace.hostId);
-	const busy = useUiStore((state) => state.restartingProjectIds.has(projectKey) || state.provisioningProjectIds.has(projectKey));
-	// A guest may open a shared orchestrator but never start one.
-	const opensOrchestrator = openOrchestratorOnProjectClick
-		&& connected
-		&& !busy
-		&& workspace.id !== STANDALONE_WORKSPACE_ID
-		&& !workspace.standaloneAgent
-		&& (!workspace.shared || Boolean(newestActiveOrchestrator(workspace.sessions)));
-	return (
-		<DropdownMenuItem onSelect={() => {
-			if (bot && connected && !busy) openBotView();
-			else if (opensOrchestrator) onOpenOrchestrator(workspace);
-			else onOpen();
-		}}>
-			{bot ? (
-				<BotMascot color={bot.color} size="xs" />
-			) : (
-				<ProjectIcon avatarUrl={avatarUrl} className="size-icon-md" expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />
-			)}
-			<span className="min-w-0 flex-1 truncate">{bot?.name ?? workspace.name}</span>
-			{hostLabel ? <DropdownMenuShortcut className="max-w-1/3 truncate tracking-normal">{hostLabel}</DropdownMenuShortcut> : null}
-		</DropdownMenuItem>
-	);
-}
-
-/**
- * Opens (or starts) a project's orchestrator once, on mount. It lives beside the
- * Projects menu, not in it: a start outlasts the menu, and the action only
- * follows its session while its owner is still mounted.
- */
-function ProjectOrchestratorOpener({ workspace }: { workspace: WorkspaceSummary }) {
-	const action = useProjectOrchestratorAction({
-		projectId: workspace.id,
-		project: workspace,
-		orchestrator: newestActiveOrchestrator(workspace.sessions),
-		source: "sidebar",
-		hostId: workspace.hostId,
-	});
-	const openRef = useRef(action.openOrchestrator);
-	openRef.current = action.openOrchestrator;
-	useEffect(() => {
-		openRef.current();
-	}, []);
-	return null;
 }
 
 const FLAT_LIST_CLASS = "mx-0 ml-0 translate-x-0 gap-0.5 border-l-0 px-0 py-0.5";

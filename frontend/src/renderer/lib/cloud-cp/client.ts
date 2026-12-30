@@ -190,6 +190,7 @@ import type { CloudCpCreditLedger,
 	CloudCpTeamMemberAccess,
 	CloudCpTeamMemberInput,
 	CloudCpSession,
+	CloudCpSessionFolder,
 	CloudCpSessionChildrenResponse,
 	CloudCpHarnessInspectResponse,
 	CloudCpHarnessStatus,
@@ -206,6 +207,7 @@ import type { CloudCpCreditLedger,
 	CloudCpSessionMoveCancelled,
 	CloudCpSessionStartResponse,
 	CloudCpSessionPinResponse,
+	CloudCpSessionReadResponse,
 	CloudCpSessionAgentUsageLimitResponse,
 	CloudCpArtifactAccessResponse,
 	CloudCpRenderAccessResponse,
@@ -220,13 +222,6 @@ import type { CloudCpCreditLedger,
 	CloudCpSavedTerminal,
 	CloudCpStartInterfaceTransitionRequest,
 	CloudCpStartInterfaceTransitionResponse,
-	CloudCpWorkspaceDiff,
-	CloudCpWorkspaceDiffFileDetail,
-	CloudCpWorkspaceReviewRevisionQuery,
-	CloudCpWorkspaceReviewRevisionResponse,
-	CloudCpWorkspaceReviewSearchQuery,
-	CloudCpWorkspaceReviewSearchResponse,
-	CloudCpWorkspaceReviewTreeResponse,
 	CloudCpFileReferenceResolveRequest,
 	CloudCpFileReferenceResolution,
 	CloudCpTerminalTicketRequest,
@@ -425,6 +420,15 @@ export interface CloudCpClient {
 	renameSession(orgId: string, sessionId: string, displayName: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionResponse>;
 	/** Pin or unpin a session in the caller's own sidebar. */
 	setSessionPinned(orgId: string, sessionId: string, pinned: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionPinResponse>;
+	/** Make a folder and file sessions in it; a folder that already has the name is used. */
+	createSessionFolder(orgId: string, projectId: string, name: string, sessionIds: string[]): Promise<{ folder: CloudCpSessionFolder; created: boolean }>;
+	renameSessionFolder(orgId: string, projectId: string, folderId: string, name: string): Promise<void>;
+	/** Delete a folder; its sessions stay. */
+	deleteSessionFolder(orgId: string, projectId: string, folderId: string): Promise<void>;
+	/** File sessions in a folder, or with null take them out of theirs. */
+	assignSessionFolder(orgId: string, projectId: string, folderId: string | null, sessionIds: string[]): Promise<void>;
+	/** Record how far the caller read a session's chat, for all their devices. */
+	markSessionRead(orgId: string, sessionId: string, upTo: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionReadResponse>;
 	/** Stop or turn back on the run of a turn its agent's usage limit holds, at the reset. */
 	setSessionAgentUsageLimitAutoResume(orgId: string, sessionId: string, turnId: string, enabled: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionAgentUsageLimitResponse>;
 	/** Run a turn its agent's usage limit holds again now, ahead of the queue. */
@@ -732,18 +736,6 @@ export interface CloudCpClient {
 		options?: CloudCpRequestOptions,
 	): Promise<{ sessionId: string; autoResume: boolean }>;
 	requestWorkspaceCheckout(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<{ requested: boolean }>;
-	/** Docker-only changed-file summary for a cloud session. */
-	getWorkspaceDiff(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpWorkspaceDiff>;
-	/** Docker-only selected-file review details for a cloud session. */
-	readWorkspaceDiffFile(
-		orgId: string,
-		sessionId: string,
-		path: string,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpWorkspaceDiffFileDetail>;
-	getWorkspaceReviewTree(orgId: string, sessionId: string, path?: string, options?: CloudCpRequestOptions): Promise<CloudCpWorkspaceReviewTreeResponse>;
-	searchWorkspaceReview(orgId: string, sessionId: string, query: CloudCpWorkspaceReviewSearchQuery, options?: CloudCpRequestOptions): Promise<CloudCpWorkspaceReviewSearchResponse>;
-	getWorkspaceReviewRevision(orgId: string, sessionId: string, query: CloudCpWorkspaceReviewRevisionQuery, options?: CloudCpRequestOptions): Promise<CloudCpWorkspaceReviewRevisionResponse>;
 	/** Where a sent chat file reference's lines are now. A sibling repository's reference names it in the body. */
 	resolveFileReference(orgId: string, sessionId: string, body: CloudCpFileReferenceResolveRequest, options?: CloudCpRequestOptions): Promise<CloudCpFileReferenceResolution>;
 	/** Re-provision a deleted session, keeping its conversation and work intact. */
@@ -1551,6 +1543,16 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PATCH", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}`, { body: { displayName }, signal: o?.signal }),
 		setSessionPinned: (orgId, sessionId, pinned, o) =>
 			requestJson(pinned ? "POST" : "DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pin`, { signal: o?.signal }),
+		createSessionFolder: (orgId, projectId, name, sessionIds) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/session-folders`, { body: { name, sessionIds } }),
+		renameSessionFolder: (orgId, projectId, folderId, name) =>
+			requestVoid("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/session-folders/${seg(folderId)}`, { body: { name } }),
+		deleteSessionFolder: (orgId, projectId, folderId) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/session-folders/${seg(folderId)}`),
+		assignSessionFolder: (orgId, projectId, folderId, sessionIds) =>
+			requestVoid("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/session-folders/assign`, { body: { ...(folderId ? { folderId } : {}), sessionIds } }),
+		markSessionRead: (orgId, sessionId, upTo, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/read`, { body: { upTo }, signal: o?.signal }),
 		setSessionAgentUsageLimitAutoResume: (orgId, sessionId, turnId, enabled, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-usage-limit/auto-resume`, { body: { turnId, enabled }, signal: o?.signal }),
 		resumeSessionAgentUsageLimit: (orgId, sessionId, turnId, o) =>
@@ -1780,27 +1782,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		requestWorkspaceCheckout: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/checkout`, {
 				signal: o?.signal,
-			}),
-		getWorkspaceDiff: (orgId, sessionId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/diff`, {
-				signal: o?.signal,
-			}),
-		readWorkspaceDiffFile: (orgId, sessionId, path, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/file/diff`, {
-				query: { path },
-				signal: o?.signal,
-			}),
-		getWorkspaceReviewTree: (orgId, sessionId, path, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/tree`, {
-				query: { path }, signal: o?.signal,
-			}),
-		searchWorkspaceReview: (orgId, sessionId, query, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/search`, {
-				query: { query: query.query, cursor: query.cursor, limit: query.limit, mode: query.mode }, signal: o?.signal,
-			}),
-		getWorkspaceReviewRevision: (orgId, sessionId, query, o) =>
-			requestView("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/revision`, {
-				query: { path: query.path, scope: query.scope, side: query.side }, signal: o?.signal,
 			}),
 		resolveFileReference: (orgId, sessionId, body, o) =>
 			requestView("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/conversation/file-references/resolve`, {

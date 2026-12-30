@@ -10,7 +10,7 @@ func TestCloudPromptNamesOnlyWhatCloudHas(t *testing.T) {
 	local := SystemPrompt(in)
 	in.Host = Cloud
 	cloud := SystemPrompt(in)
-	for _, localOnly := range []string{"ao subagent", "ao cloud advise", "ao pr merge", "REPOS.md", "pending_respond", "project_instructions_update", "session get|history", "ao review ls", "ao agent ls", "ao session claim-pr <worker-id>", "ao folder", "run `ao folder` yourself now, not a worker", "end with `[silent]`"} {
+	for _, localOnly := range []string{"ao subagent", "ao cloud advise", "ao pr merge", "REPOS.md", "pending_respond", "project_instructions_update", "session get|history", "ao review ls", "ao agent ls", "ao session claim-pr <worker-id>", "end with `[silent]`"} {
 		if !strings.Contains(local, localOnly) {
 			t.Errorf("local prompt lost %q", localOnly)
 		}
