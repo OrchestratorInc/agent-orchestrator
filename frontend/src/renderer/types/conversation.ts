@@ -665,7 +665,8 @@ export interface BotReplyDetail {
 	text: string;
 	/** Ties the notices of one mention together. */
 	mention?: string;
-	reason?: "not_delivered" | "unconfirmed";
+	reason?: "not_delivered" | "unconfirmed" | "awaiting_user";
+	cloudOrgId?: string;
 	/** AO Cloud: it answered in its own chat, which someone who can open this one can't. */
 	private?: boolean;
 }

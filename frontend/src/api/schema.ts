@@ -1634,6 +1634,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cloud-bot-mentions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List messages to orchestrators in Cloud that still wait for an answer */
+        get: operations["listCloudBotMentions"];
+        put?: never;
+        /** Record what became of a message sent to an orchestrator in Cloud */
+        post: operations["recordCloudBotMention"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cloud-spawns": {
         parameters: {
             query?: never;
@@ -9686,6 +9704,17 @@ export interface components {
             /** @description A suggestion would show if asked now. */
             wouldShow: boolean;
         };
+        CloudBotMentionView: {
+            clientMessageId: string;
+            cloudOrgId: string;
+            cloudSessionId: string;
+            /** Format: date-time */
+            createdAt: string;
+            projectId: string;
+            /** Format: int64 */
+            sequence: number;
+            sessionId: string;
+        };
         CloudSpawnOrigin: {
             name: string;
             orgId?: string;
@@ -11107,6 +11136,8 @@ export interface components {
             turnId?: string;
         };
         ConversationBotMentionRequest: {
+            cloudOrgId?: string;
+            cloudSessionId?: string;
             host?: string;
             name?: string;
             projectId: string;
@@ -12330,6 +12361,9 @@ export interface components {
         ListCatalogProvidersResponse: {
             providers: components["schemas"]["CatalogProvider"][];
         };
+        ListCloudBotMentionsResponse: {
+            mentions: components["schemas"]["CloudBotMentionView"][];
+        };
         ListCompactSessionUsageResponse: {
             sessions: components["schemas"]["CompactSessionUsageResponse"][];
         };
@@ -13342,6 +13376,18 @@ export interface components {
         };
         RecordAgentSignInResponse: {
             releasedKey?: string;
+        };
+        RecordCloudBotMentionRequest: {
+            clientMessageId: string;
+            projectId: string;
+            /** @enum {string} */
+            reason?: "not_delivered" | "unconfirmed" | "awaiting_user";
+            /** Format: int64 */
+            sequence?: number;
+            sessionId: string;
+            /** @enum {string} */
+            status: "working" | "needs_input" | "answered" | "failed";
+            text?: string;
         };
         RecordSnapshotShareRequest: {
             /** @enum {string} */
@@ -22184,6 +22230,102 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listCloudBotMentions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListCloudBotMentionsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    recordCloudBotMention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordCloudBotMentionRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

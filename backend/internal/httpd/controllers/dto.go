@@ -4417,7 +4417,36 @@ type ConversationBotMentionRequest struct {
 	Name string `json:"name,omitempty"`
 	// Host is the name of the user's other machine the orchestrator runs on.
 	// The desktop delivers to it; the daemon only tells this chat's orchestrator.
-	Host string `json:"host,omitempty" maxLength:"200"`
+	Host           string           `json:"host,omitempty" maxLength:"200"`
+	CloudOrgID     string           `json:"cloudOrgId,omitempty"`
+	CloudSessionID domain.SessionID `json:"cloudSessionId,omitempty"`
+}
+
+// ListCloudBotMentionsResponse lists the mentions of orchestrators in Cloud that still wait for an answer.
+type ListCloudBotMentionsResponse struct {
+	Mentions []CloudBotMentionView `json:"mentions"`
+}
+
+// CloudBotMentionView is one of them.
+type CloudBotMentionView struct {
+	SessionID       domain.SessionID `json:"sessionId"`
+	ClientMessageID string           `json:"clientMessageId"`
+	ProjectID       domain.ProjectID `json:"projectId"`
+	CloudOrgID      string           `json:"cloudOrgId"`
+	CloudSessionID  domain.SessionID `json:"cloudSessionId"`
+	Sequence        int64            `json:"sequence"`
+	CreatedAt       time.Time        `json:"createdAt"`
+}
+
+// RecordCloudBotMentionRequest is what became of a message sent to an orchestrator in Cloud.
+type RecordCloudBotMentionRequest struct {
+	SessionID       domain.SessionID      `json:"sessionId"`
+	ClientMessageID string                `json:"clientMessageId"`
+	ProjectID       domain.ProjectID      `json:"projectId"`
+	Status          domain.BotReplyStatus `json:"status" enum:"working,needs_input,answered,failed"`
+	Reason          domain.BotReplyReason `json:"reason,omitempty" enum:"not_delivered,unconfirmed,awaiting_user"`
+	Text            string                `json:"text,omitempty"`
+	Sequence        int64                 `json:"sequence,omitempty"`
 }
 
 // ResolveFileReferenceResponse describes the current availability of captured source.

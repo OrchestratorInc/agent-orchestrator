@@ -280,6 +280,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersConversationActivityResponse":              "ConversationActivityResponse",
 	"ControllersSendConversationMessageRequest":            "SendConversationMessageRequest",
 	"ControllersConversationBotMentionRequest":             "ConversationBotMentionRequest",
+	"ControllersListCloudBotMentionsResponse":              "ListCloudBotMentionsResponse",
+	"ControllersCloudBotMentionView":                       "CloudBotMentionView",
+	"ControllersRecordCloudBotMentionRequest":              "RecordCloudBotMentionRequest",
 	"ControllersSetChatViewRequest":                        "SetChatViewRequest",
 	"ControllersConversationPromptSuggestionRequest":       "ConversationPromptSuggestionRequest",
 	"ControllersConversationPromptSuggestionResponse":      "ConversationPromptSuggestionResponse",
@@ -2674,6 +2677,27 @@ func shellTerminalOperations() []operation {
 				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/cloud-bot-mentions", id: "listCloudBotMentions", tag: "conversations",
+			summary: "List messages to orchestrators in Cloud that still wait for an answer",
+			resps: []respUnit{
+				{http.StatusOK, controllers.ListCloudBotMentionsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/cloud-bot-mentions", id: "recordCloudBotMention", tag: "conversations",
+			summary: "Record what became of a message sent to an orchestrator in Cloud",
+			reqBody: controllers.RecordCloudBotMentionRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
 			},
 		},
 		{

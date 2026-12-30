@@ -35,6 +35,7 @@ import { useSettings } from "../../hooks/useSettings";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
 import { useHostConnection } from "../../hooks/useHostConnection";
 import { cachedRemoteOrchestrator, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { cloudBotTarget, cloudMentionTooLong, sendToCloudBots } from "../../lib/cloud-bot-mentions";
 import { relayToRemoteBots, remoteRelay, type RemoteBotTarget } from "../../lib/remote-bot-mentions";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
 import { useChatMessageFocus, useChatNavigationRequest } from "../../hooks/useChatMessageFocus";
@@ -1515,7 +1516,21 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				fileReferencesEnabled={Boolean(renderSnapshot.supportsFileReferences)}
 				freshSessionEnabled
 				onSend={async (text, attachments, clientMessageId, excerpts, fileReferences, _displayText, mentions, resetContext) => {
-					const botMentions = (mentions ?? []).filter((mention) => mention.kind === "bot").map((mention) => ({ projectId: mention.id, name: mention.name, ...(mention.hostId ? { host: mention.host || mention.hostId } : {}) }));
+					const cloudBots = (mentions ?? []).flatMap((mention) => {
+						if (mention.kind !== "bot" || !mention.cloudOrgId) return [];
+						const bot = { name: mention.name, host: mention.host ?? "" };
+						const target = cloudBotTarget(queryClient, mention.cloudOrgId, mention.id);
+						if (target?.paused) throw new AoError("BOT_PAUSED", t("mention.refused.orchestratorPaused"));
+						if (!target) throw new AoError("BOT_UNAVAILABLE", t("mention.bot.remoteUnavailable", bot));
+						if (cloudMentionTooLong(text)) throw new AoError("BOT_MESSAGE_TOO_LONG", t("mention.bot.remoteTooLong", bot));
+						return [target];
+					});
+					const botMentions = (mentions ?? []).filter((mention) => mention.kind === "bot").map((mention) => ({
+						projectId: mention.id,
+						name: mention.name,
+						...(mention.hostId ? { host: mention.host || mention.hostId } : {}),
+						...(mention.cloudOrgId ? { cloudOrgId: mention.cloudOrgId, cloudSessionId: cloudBots.find((bot) => bot.projectId === mention.id)?.sessionId } : {}),
+					}));
 					const remoteBots = (mentions ?? []).flatMap((mention): RemoteBotTarget[] => {
 						if (mention.kind !== "bot" || !mention.hostId) return [];
 						const host = mention.host || mention.hostId;
@@ -1573,6 +1588,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					const relay = remoteBot ? await remoteRelay(text, { name: orchestratorProject?.identity?.name || session.workspaceId, sessionId: session.id, projectId: session.workspaceId }) : undefined;
 					if (remoteBot && !relay) throw new AoError("BOT_MESSAGE_TOO_LONG", t("mention.bot.remoteTooLong", { name: remoteBot.name, host: remoteBot.host }));
 					const sent = await sendThroughPick(message);
+					if (cloudBots.length && clientMessageId) void sendToCloudBots(queryClient, session.id, cloudBots, text, clientMessageId);
 					if (relay) {
 						void relayToRemoteBots(remoteBots, relay, clientMessageId).then((missed) => {
 							for (const bot of missed) useUiStore.getState().showGlobalToast(t("mention.bot.remoteNotDelivered", { name: bot.name, host: bot.host }), undefined, "error");

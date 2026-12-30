@@ -1,7 +1,7 @@
 import type { ComposerMention } from "../../lib/cloud-mentions";
 import { MAX_SUGGESTIONS, type Suggestion } from "./composerSuggest";
 
-export type ComposerBot = Pick<ComposerMention, "id" | "name" | "look" | "hostId" | "host">;
+export type ComposerBot = Pick<ComposerMention, "id" | "name" | "look" | "hostId" | "host" | "cloudOrgId">;
 
 export function botSuggestions(bots: readonly ComposerBot[], query: string, section: string): Suggestion[] {
 	const needle = query.trim().toLowerCase();

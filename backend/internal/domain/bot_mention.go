@@ -27,6 +27,8 @@ type BotMention struct {
 	NeedsInputTold  bool
 	Reply           string
 	CreatedAt       time.Time
+	CloudOrgID      string
+	CloudSequence   int64
 }
 
 // BotReplyStatus is what a chat hears about an orchestrator it mentioned.
@@ -47,6 +49,7 @@ type BotReplyReason string
 const (
 	BotReplyNotDelivered BotReplyReason = "not_delivered"
 	BotReplyUnconfirmed  BotReplyReason = "unconfirmed"
+	BotReplyAwaitingUser BotReplyReason = "awaiting_user"
 )
 
 // BotReply is what a chat shows about one orchestrator it mentioned.
@@ -57,6 +60,7 @@ type BotReply struct {
 	Status    BotReplyStatus `json:"status"`
 	Text      string         `json:"text"`
 	// Mention ties the notices of one mention together: a final one replaces the others.
-	Mention string         `json:"mention"`
-	Reason  BotReplyReason `json:"reason,omitempty"`
+	Mention    string         `json:"mention"`
+	Reason     BotReplyReason `json:"reason,omitempty"`
+	CloudOrgID string         `json:"cloudOrgId,omitempty"`
 }

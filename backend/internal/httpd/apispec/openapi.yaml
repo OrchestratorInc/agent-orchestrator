@@ -4731,6 +4731,69 @@ paths:
       summary: Let a Cloud session use this computer, or not
       tags:
       - sessions
+  /api/v1/cloud-bot-mentions:
+    get:
+      operationId: listCloudBotMentions
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListCloudBotMentionsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: List messages to orchestrators in Cloud that still wait for an answer
+      tags:
+      - conversations
+    post:
+      operationId: recordCloudBotMention
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordCloudBotMentionRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Record what became of a message sent to an orchestrator in Cloud
+      tags:
+      - conversations
   /api/v1/cloud-spawns:
     post:
       operationId: cloudSpawnSession
@@ -29077,6 +29140,33 @@ components:
       - reasons
       - wouldShow
       type: object
+    CloudBotMentionView:
+      properties:
+        clientMessageId:
+          type: string
+        cloudOrgId:
+          type: string
+        cloudSessionId:
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        projectId:
+          type: string
+        sequence:
+          format: int64
+          type: integer
+        sessionId:
+          type: string
+      required:
+      - sessionId
+      - clientMessageId
+      - projectId
+      - cloudOrgId
+      - cloudSessionId
+      - sequence
+      - createdAt
+      type: object
     CloudSpawnOrigin:
       properties:
         name:
@@ -32582,6 +32672,10 @@ components:
       type: object
     ConversationBotMentionRequest:
       properties:
+        cloudOrgId:
+          type: string
+        cloudSessionId:
+          type: string
         host:
           maxLength: 200
           type: string
@@ -35740,6 +35834,15 @@ components:
       required:
       - providers
       type: object
+    ListCloudBotMentionsResponse:
+      properties:
+        mentions:
+          items:
+            $ref: '#/components/schemas/CloudBotMentionView'
+          type: array
+      required:
+      - mentions
+      type: object
     ListCompactSessionUsageResponse:
       properties:
         sessions:
@@ -38306,6 +38409,38 @@ components:
       properties:
         releasedKey:
           type: string
+      type: object
+    RecordCloudBotMentionRequest:
+      properties:
+        clientMessageId:
+          type: string
+        projectId:
+          type: string
+        reason:
+          enum:
+          - not_delivered
+          - unconfirmed
+          - awaiting_user
+          type: string
+        sequence:
+          format: int64
+          type: integer
+        sessionId:
+          type: string
+        status:
+          enum:
+          - working
+          - needs_input
+          - answered
+          - failed
+          type: string
+        text:
+          type: string
+      required:
+      - sessionId
+      - clientMessageId
+      - projectId
+      - status
       type: object
     RecordSnapshotShareRequest:
       properties:
