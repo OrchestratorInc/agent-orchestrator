@@ -384,6 +384,9 @@ func TestPromptNamesBrowserRunOnlyWhenAvailable(t *testing.T) {
 	if !strings.Contains(promptFor(domain.HarnessClaudeCode, true), "tool `browser_run` directly") {
 		t.Fatal("missing managed MCP tool")
 	}
+	if p := promptFor(domain.HarnessCodex, false); !strings.Contains(p, "tool `browser_run` directly") || strings.Contains(p, "tool `browser` runs") {
+		t.Fatal("terminal should name just the script tool")
+	}
 	for _, chat := range []bool{true, false} {
 		prompt := promptFor(domain.HarnessAider, chat)
 		if !strings.Contains(prompt, "ao browser run") || strings.Contains(prompt, "tool `browser_run` directly") {

@@ -34,6 +34,7 @@ type browserRoute uint8
 const (
 	browserCommands browserRoute = iota
 	browserManagedMCP
+	browserToolOnly
 	browserStdin
 )
 
@@ -48,6 +49,9 @@ func (m *Manager) browserRoute(ctx context.Context, chat bool) browserRoute {
 	}
 	harness, _ := ctx.Value(promptHarnessKey{}).(domain.AgentHarness)
 	if !chat {
+		if harness == domain.HarnessClaudeCode || harness == domain.HarnessCodex {
+			return browserToolOnly
+		}
 		return browserStdin
 	}
 	switch harness {

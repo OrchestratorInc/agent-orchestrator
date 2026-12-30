@@ -8944,10 +8944,12 @@ func (m *Manager) browserSection(browserRun browserRoute) string {
 		"Pass `--show` when the user asks to open or switch to a tab in front; read `commands/browser.md` only for Chrome mode, saved credentials, network capture, waits, or errors. " + sameActions + ownBrowser
 	if browserRun != browserCommands {
 		invoke := "call Orchestrator's `ao` tool `browser_run` directly"
-		actions := "The `ao` tool `browser` runs single `ao browser` actions: use it"
-		if browserRun == browserStdin {
+		actions := "Use `ao browser` in the shell"
+		switch browserRun {
+		case browserManagedMCP:
+			actions = "The `ao` tool `browser` runs single `ao browser` actions: use it"
+		case browserStdin:
 			invoke = "run `ao browser run` in the shell with the `browser_run` arguments from `ao browser run --schema` as JSON on stdin"
-			actions = "Use `ao browser` in the shell"
 		}
 		browserSection = "## Orchestrator desktop Browser panel\n\n" +
 			"To inspect or control the live page the user sees, " + invoke + " (use `display()` for screenshots). Read `commands/browser-run.md` first. " +

@@ -82,6 +82,15 @@ func (m *Manager) terminalConnectors(ctx context.Context, agent ports.Agent, har
 		return argv
 	}
 	servers := m.connectorServers(ctx, harness, projectID, workspace, env)
+	// Terminal sessions do not get the full AO tool catalog. The child reads
+	// its capability from the environment, never from the connector config.
+	if env[EnvSessionID] == string(id) && env[EnvBrowserCapability] != "" && m.browserScriptsAvailable(ctx) {
+		if exe, err := m.executable(); err == nil && filepath.IsAbs(exe) {
+			servers = append([]ports.ChatMCPServerConfig{{
+				Name: "ao", Type: "stdio", Command: exe, Args: []string{"mcp", "--browser-run-only"},
+			}}, servers...)
+		}
+	}
 	if len(servers) == 0 {
 		return argv
 	}
