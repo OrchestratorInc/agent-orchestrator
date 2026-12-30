@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/commandcode"
@@ -946,6 +947,44 @@ func TestWakeHibernatedChatClearsMarkerBeforeNativeResume(t *testing.T) {
 	}
 	if store.sessions[rec.ID].HibernatedAt != nil {
 		t.Fatal("successful wake left durable hibernation marker set")
+	}
+}
+
+func TestJoiningARunningResumeOutlastsItsSetup(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		wake func(*Manager, context.Context, domain.SessionID) error
+		want error
+	}{
+		{"retry", (*Manager).JoinOrResumeChat, nil},
+		{"other wake", (*Manager).WakeHibernatedChat, context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			launcher := &recordingLauncher{}
+			mgr, store, _ := newChatManager(t, launcher)
+			seedChatResumeSession(store, domain.ActivityExited)
+			project := store.projects["mer"]
+			project.Config.PostCreate = []string{"# ao-timeout: 90m\nmake"}
+			store.projects["mer"] = project
+			synctest.Test(t, func(t *testing.T) {
+				if err := mgr.beginAgentResume(t.Context(), "mer-1"); err != nil {
+					t.Fatal(err)
+				}
+				ctx, _, release := ports.NewSpawnRequestContext(t.Context(), ports.AgentResumeRequestBudget)
+				defer release()
+				result := make(chan error, 1)
+				go func() { result <- tc.wake(mgr, ctx, "mer-1") }()
+				time.Sleep(80 * time.Minute)
+				launcher.live = true
+				mgr.endAgentResume("mer-1")
+				if err := <-result; !errors.Is(err, tc.want) {
+					t.Fatalf("joined resume = %v, want %v", err, tc.want)
+				}
+			})
+			if len(launcher.started) != 0 {
+				t.Fatalf("joining started %d more agents", len(launcher.started))
+			}
+		})
 	}
 }
 

@@ -1012,14 +1012,14 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		ResumeAgentWithMode(context.Context, domain.SessionID) (sessionmanager.RestoreResult, error)
 	}); ok {
 		join, joins := sessMgr.(interface {
-			WakeHibernatedChat(context.Context, domain.SessionID) error
+			JoinOrResumeChat(context.Context, domain.SessionID) error
 		})
 		chatSvc.SetResumeAgentCallback(chatLifecycleCallback(ctx, func(resumeCtx context.Context, id domain.SessionID) error {
 			if joins {
 				// Waits for a resume the user already started (Resume clicked while
 				// the switch runs) and resumes only if that left no controller, so
 				// the two never refuse each other as "already in progress".
-				return join.WakeHibernatedChat(resumeCtx, id)
+				return join.JoinOrResumeChat(resumeCtx, id)
 			}
 			_, err := resume.ResumeAgentWithMode(resumeCtx, id)
 			return err
