@@ -45,6 +45,7 @@ don't send to another place instead.
 | `SLACK_CHANNEL_NOT_ALLOWED` | The bot's settings leave that channel out |
 | `SLACK_NOT_ALLOWED` | Someone who asked may not use this bot |
 | `SLACK_OWNER_DM_ONLY` | `me` is the bot owner's direct messages, and someone else asked |
+| `SLACK_OTHER_WORKSPACE` | Orchestrator may not be used in the bot's Slack workspace any more |
 | `SLACK_COMPUTER_NOT_LINKED` | This computer is not linked to their account |
 | `SLACK_NOT_SENT` | It failed before reaching Slack. You may try again |
 | `SLACK_UNCONFIRMED` | It may be there already. Ask the user to look before sending again |

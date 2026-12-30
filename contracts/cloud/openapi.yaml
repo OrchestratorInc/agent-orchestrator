@@ -3714,7 +3714,8 @@ paths:
         SLACK_LINK_EXPIRED for any other state or code, 409
         SLACK_GRANT_INCOMPLETE when they did not allow everything asked for in
         one workspace, 409 SLACK_HAS_BOTS when they pick another workspace or
-        Slack account while they still have bots.
+        Slack account while they still have bots, 403 SLACK_OTHER_WORKSPACE
+        for a workspace the deployment does not allow.
       requestBody:
         required: true
         content:
@@ -3776,7 +3777,8 @@ paths:
         the caller's connected workspace, named after the orchestrator. It can
         take a minute or two. Only the orchestrator's owner can (403
         NOT_ORCHESTRATOR_OWNER), and only in Orchestrator V2 (409
-        SLACK_NEEDS_V2). 409 SLACK_NOT_CONNECTED, SLACK_RECONNECT,
+        SLACK_NEEDS_V2). 403 SLACK_OTHER_WORKSPACE when the deployment no
+        longer allows their workspace. 409 SLACK_NOT_CONNECTED, SLACK_RECONNECT,
         SLACK_BOT_EXISTS, SLACK_ADMIN_APPROVAL, SLACK_APP_LIMIT,
         SLACK_NAME_REFUSED and SLACK_BUSY say what to do first. 502 SLACK_CREATE_UNKNOWN when Slack did not confirm the app
         and SLACK_REFUSED for any other refusal; both carry a message to show.
@@ -11928,7 +11930,7 @@ paths:
           description: "`unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired."
           $ref: "#/components/responses/Error"
         "409":
-          description: "Not sent, and `message` says why: `SLACK_NO_BOT`, `SLACK_SEVERAL_BOTS`, `SLACK_NOT_IN_CHANNEL`, `SLACK_CHANNEL_NOT_ALLOWED` or another `SLACK_` code. `SLACK_UNCONFIRMED` means Slack may have it."
+          description: "Not sent, and `message` says why: `SLACK_NO_BOT`, `SLACK_SEVERAL_BOTS`, `SLACK_NOT_IN_CHANNEL`, `SLACK_CHANNEL_NOT_ALLOWED`, `SLACK_OTHER_WORKSPACE` or another `SLACK_` code. `SLACK_UNCONFIRMED` means Slack may have it."
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"

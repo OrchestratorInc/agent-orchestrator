@@ -1792,7 +1792,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Finishes connecting Slack with the state and code Slack returned. Only the person who started it can, in the same organization, once. 400 SLACK_LINK_EXPIRED for any other state or code, 409 SLACK_GRANT_INCOMPLETE when they did not allow everything asked for in one workspace, 409 SLACK_HAS_BOTS when they pick another workspace or Slack account while they still have bots. */
+        /** @description Finishes connecting Slack with the state and code Slack returned. Only the person who started it can, in the same organization, once. 400 SLACK_LINK_EXPIRED for any other state or code, 409 SLACK_GRANT_INCOMPLETE when they did not allow everything asked for in one workspace, 409 SLACK_HAS_BOTS when they pick another workspace or Slack account while they still have bots, 403 SLACK_OTHER_WORKSPACE for a workspace the deployment does not allow. */
         post: operations["connectSlack"];
         delete?: never;
         options?: never;
@@ -1832,7 +1832,7 @@ export interface paths {
         /** @description The Slack bot the caller has for this project's orchestrator, null when they have none. */
         get: operations["getSlackBot"];
         put?: never;
-        /** @description Makes a Slack app for this project's orchestrator and installs it in the caller's connected workspace, named after the orchestrator. It can take a minute or two. Only the orchestrator's owner can (403 NOT_ORCHESTRATOR_OWNER), and only in Orchestrator V2 (409 SLACK_NEEDS_V2). 409 SLACK_NOT_CONNECTED, SLACK_RECONNECT, SLACK_BOT_EXISTS, SLACK_ADMIN_APPROVAL, SLACK_APP_LIMIT, SLACK_NAME_REFUSED and SLACK_BUSY say what to do first. 502 SLACK_CREATE_UNKNOWN when Slack did not confirm the app and SLACK_REFUSED for any other refusal; both carry a message to show. */
+        /** @description Makes a Slack app for this project's orchestrator and installs it in the caller's connected workspace, named after the orchestrator. It can take a minute or two. Only the orchestrator's owner can (403 NOT_ORCHESTRATOR_OWNER), and only in Orchestrator V2 (409 SLACK_NEEDS_V2). 403 SLACK_OTHER_WORKSPACE when the deployment no longer allows their workspace. 409 SLACK_NOT_CONNECTED, SLACK_RECONNECT, SLACK_BOT_EXISTS, SLACK_ADMIN_APPROVAL, SLACK_APP_LIMIT, SLACK_NAME_REFUSED and SLACK_BUSY say what to do first. 502 SLACK_CREATE_UNKNOWN when Slack did not confirm the app and SLACK_REFUSED for any other refusal; both carry a message to show. */
         post: operations["createSlackBot"];
         /** @description Deletes the bot's Slack app, then the bot. When Slack fails the bot stays in state deleting and the control plane tries again. 409 SLACK_BOT_BUSY while it is still being made. */
         delete: operations["deleteSlackBot"];
@@ -24387,7 +24387,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             /** @description `unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired. */
             401: components["responses"]["Error"];
-            /** @description Not sent, and `message` says why: `SLACK_NO_BOT`, `SLACK_SEVERAL_BOTS`, `SLACK_NOT_IN_CHANNEL`, `SLACK_CHANNEL_NOT_ALLOWED` or another `SLACK_` code. `SLACK_UNCONFIRMED` means Slack may have it. */
+            /** @description Not sent, and `message` says why: `SLACK_NO_BOT`, `SLACK_SEVERAL_BOTS`, `SLACK_NOT_IN_CHANNEL`, `SLACK_CHANNEL_NOT_ALLOWED`, `SLACK_OTHER_WORKSPACE` or another `SLACK_` code. `SLACK_UNCONFIRMED` means Slack may have it. */
             409: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
