@@ -99,6 +99,10 @@ export type CloudState = {
 
 const CloudContext = createContext<CloudState | null>(null);
 
+function withSession(current: CloudSession[], session: CloudSession): CloudSession[] {
+	return [session, ...current.filter((item) => item.id !== session.id)];
+}
+
 export function useCloud(): CloudState {
 	const value = useContext(CloudContext);
 	if (!value) throw new Error("useCloud must be used within <CloudProvider>");
@@ -144,6 +148,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const [projectsError, setProjectsError] = useState<string | null>(null);
 	const [sessions, setSessions] = useState<CloudSession[]>([]);
 	const sessionsRef = useRef<CloudSession[]>([]);
+	const sessionRead = useRef<{ controller: AbortController; updates: CloudSession[] } | null>(null);
 	const [sessionsLoaded, setSessionsLoaded] = useState(false);
 	const [sessionsError, setSessionsError] = useState<string | null>(null);
 	const [connections, setConnections] = useState<CloudProviderConnection[]>([]);
@@ -239,10 +244,13 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	}, [client]);
 	useEffect(() => () => {
 		if (pushRun.current) pushRun.current.cancelled = true;
+		sessionRead.current?.controller.abort();
 	}, []);
 
 	const reset = useCallback(() => {
 		generation.current++;
+		sessionRead.current?.controller.abort();
+		sessionRead.current = null;
 		forgetCloudAccountCaches();
 		upsertedProjects.current.clear();
 		projectsRef.current = null;
@@ -323,9 +331,15 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		const current = orgRef.current;
 		const own = generation.current;
 		if (!current) return;
+		sessionRead.current?.controller.abort();
+		const controller = new AbortController();
+		const updates: CloudSession[] = [];
+		const read = { controller, updates };
+		sessionRead.current = read;
 		try {
-			const items = await collectPages((cursor) => client.listSessions(current.id, { cursor }), 5);
-			if (own !== generation.current) return;
+			const listedSessions = await collectPages((cursor) => client.listSessions(current.id, { cursor, signal: controller.signal }), 5);
+			if (controller.signal.aborted || own !== generation.current) return;
+			const items = updates.reduce(withSession, listedSessions);
 			live.current.sessions = true;
 			sessionsRef.current = items;
 			setSessions(items);
@@ -339,7 +353,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 					unread.forEach((id) => projectsReadFor.current.add(id));
 					// A failed read is tried again on a later poll.
 					void readProjects().then((read) => {
-						if (!read) unread.forEach((id) => projectsReadFor.current.delete(id));
+						if (!read && own === generation.current) unread.forEach((id) => projectsReadFor.current.delete(id));
 					});
 				}
 			}
@@ -347,8 +361,11 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			setSessionsError(null);
 			setError(null);
 		} catch (cause) {
-			if (own === generation.current) setSessionsError(cloudErrorMessage(cause));
+			if (controller.signal.aborted || own !== generation.current) return;
+			setSessionsError(cloudErrorMessage(cause));
 			fail(cause, own);
+		} finally {
+			if (sessionRead.current === read) sessionRead.current = null;
 		}
 	}, [client, fail, readProjects]);
 
@@ -441,6 +458,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 				live.current = { projects: false, sessions: false };
 				setProjects([]);
 				setProjectsLoaded(false);
+				sessionsRef.current = [];
 				setSessions([]);
 				setSessionsLoaded(false);
 				setNotificationsUnread(0);
@@ -477,6 +495,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		if (!board || own !== generation.current || orgRef.current) return;
 		orgRef.current = board.org;
 		projectsRef.current = board.projects;
+		sessionsRef.current = board.sessions;
 		setMe(board.me);
 		setOrg(board.org);
 		setProjects(board.projects);
@@ -571,7 +590,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		let timer: ReturnType<typeof setInterval> | undefined;
 		const tick = () => {
 			if (!shouldPoll(AppState.currentState)) return;
-			void refreshSessions();
+			if (!sessionRead.current) void refreshSessions();
 			void refreshNotifications();
 			void refreshPeople();
 			if (Date.now() - sharedReadAt.current >= SHARED_POLL_MS) void refreshShared();
@@ -595,7 +614,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	refreshSessionsRef.current = refreshSessions;
 	const watch = useCallback(() => {
 		setWatchers((count) => count + 1);
-		void refreshSessionsRef.current();
+		if (!sessionRead.current) void refreshSessionsRef.current();
 		let released = false;
 		return () => {
 			if (released) return;
@@ -659,7 +678,9 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	}, [refreshConnections, refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, resolve, syncCloudPush]);
 
 	const upsertSession = useCallback((session: CloudSession) => {
-		setSessions((current) => [session, ...current.filter((item) => item.id !== session.id)]);
+		sessionRead.current?.updates.push(session);
+		sessionsRef.current = withSession(sessionsRef.current, session);
+		setSessions(sessionsRef.current);
 	}, []);
 
 	const upsertProject = useCallback((project: CloudProject) => {

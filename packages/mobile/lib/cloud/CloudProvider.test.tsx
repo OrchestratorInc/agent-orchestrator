@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import type { CloudMe, CloudOrganization, CloudProject } from "./types";
+import type { CloudMe, CloudOrganization, CloudProject, CloudSession } from "./types";
 
 type Fn = Mock<(...args: any[]) => any>;
 const fixtures = vi.hoisted(() => ({
@@ -154,12 +154,53 @@ describe("CloudProvider", () => {
 		let finishOld!: (value: unknown) => void;
 		fixtures.client.listProjects.mockImplementationOnce(() => new Promise((resolve) => { finishOld = resolve; }));
 		const stale = latest!.refreshProjects();
+		let finishSessions!: (value: unknown) => void;
+		fixtures.client.listSessions.mockImplementationOnce(() => new Promise((resolve) => { finishSessions = resolve; }));
+		const pending = latest!.refreshSessions();
+		act(() => latest!.upsertSession({ id: "only-a" } as CloudSession));
 		fixtures.client.getMe.mockImplementation(async () => me("b"));
 		await reResolve();
 		expect(latest).toMatchObject({ org: { id: "b" }, projects: [{ id: "b-p" }] });
 
 		await act(async () => { finishOld(page([project("a-p", "a")])); await stale; await flush(); });
+		await act(async () => { finishSessions(page([{ id: "stale" }])); await pending; });
 		expect(latest?.projects).toEqual([project("b-p", "b")]);
+		expect(latest?.sessions).toEqual([]);
+	});
+
+	it("shares a board read through pagination and preserves newer edits when the last page lands", async () => {
+		await mount();
+		let finish!: (value: unknown) => void;
+		fixtures.client.listSessions.mockClear()
+			.mockResolvedValueOnce({ items: [{ id: "old" }], page: { hasMore: true, nextCursor: "next" } })
+			.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+		const pending = latest!.refreshSessions();
+		await act(flush);
+		const current = { id: "s1", displayName: "new" } as CloudSession;
+		await act(async () => {
+			const leave = latest!.watch();
+			latest!.upsertSession(current);
+			finish(page([{ id: "s1", displayName: "stale" }]));
+			await pending;
+			leave();
+		});
+		expect(latest?.sessions).toEqual([current, { id: "old" }]);
+		expect(fixtures.client.listSessions).toHaveBeenCalledTimes(2);
+		await act(async () => { await latest!.refreshSessions(); });
+		expect(latest?.sessions).toEqual([]);
+	});
+
+	it("cancels a superseded session read and ignores a late response even when the transport completes it", async () => {
+		await mount();
+		let finish!: (value: unknown) => void;
+		fixtures.client.listSessions.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+			.mockResolvedValueOnce(page([{ id: "fresh" }]));
+		const pending = latest!.refreshSessions();
+		const signal = fixtures.client.listSessions.mock.lastCall![1].signal;
+		await act(async () => { await latest!.refreshSessions(); });
+		expect(signal.aborted).toBe(true);
+		await act(async () => { finish(page([{ id: "old" }])); await pending; });
+		expect(latest?.sessions).toEqual([{ id: "fresh" }]);
 	});
 
 	it("reads the projects and the caller's standalone agents apart, and keeps each project once", async () => {
