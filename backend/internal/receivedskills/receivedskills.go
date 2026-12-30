@@ -255,19 +255,35 @@ func (s *Store) DeleteAll(device string) error {
 func (s *Store) read(device string) (manifest, error) {
 	stored := manifest{Skills: map[string]Skill{}}
 	data, err := os.ReadFile(filepath.Join(s.root, device, manifestName))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return stored, err
+	}
+	var saved manifest
+	if err != nil || json.Unmarshal(data, &saved) != nil {
+		return s.recovered(device)
+	}
+	for folder, skill := range saved.Skills {
+		if validFolder(folder) {
+			stored.Skills[folder] = skill
+		}
+	}
+	return stored, nil
+}
+
+// recovered stands in for a missing or damaged manifest: it lists the folders
+// on disk without a hash, so their computer sends each again or removes it.
+func (s *Store) recovered(device string) (manifest, error) {
+	stored := manifest{Skills: map[string]Skill{}}
+	entries, err := os.ReadDir(filepath.Join(s.root, device))
 	if errors.Is(err, fs.ErrNotExist) {
 		return stored, nil
 	}
 	if err != nil {
 		return stored, err
 	}
-	var saved manifest
-	if json.Unmarshal(data, &saved) != nil {
-		return stored, nil //nolint:nilerr // unreadable records nothing, so its computer sends every skill again
-	}
-	for folder, skill := range saved.Skills {
-		if validFolder(folder) {
-			stored.Skills[folder] = skill
+	for _, entry := range entries {
+		if entry.IsDir() && validFolder(entry.Name()) {
+			stored.Skills[entry.Name()] = Skill{}
 		}
 	}
 	return stored, nil

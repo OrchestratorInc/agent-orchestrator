@@ -172,6 +172,24 @@ func TestAnUploadCannotLandAfterItsComputerTookItsSkillsBack(t *testing.T) {
 	put(t, store, laptop, "deploy", packed)
 }
 
+func TestADamagedManifestStillListsItsSkillsForRemoval(t *testing.T) {
+	store, dataDir, _ := newStore(t)
+	put(t, store, laptop, "deploy", bundle(t, skillDoc("deploy")))
+	dir := filepath.Join(dataDir, rootName, laptop)
+	if err := os.WriteFile(filepath.Join(dir, manifestName), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if skill, found := folders(t, store, laptop)["deploy"]; !found || skill.Hash != "" {
+		t.Fatalf("got %+v, found %v; want it listed without a hash", skill, found)
+	}
+	if err := store.Delete(laptop, "deploy"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "deploy")); !os.IsNotExist(err) {
+		t.Fatalf("the skill is still on disk: %v", err)
+	}
+}
+
 func TestARenameInCaseOnlySurvivesDeletingTheOldName(t *testing.T) {
 	store, dataDir, _ := newStore(t)
 	packed := bundle(t, skillDoc("deploy"))

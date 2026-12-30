@@ -201,11 +201,11 @@ export function takeSkillsBackFromHost(hostId: HostId, readLocal: () => Promise<
  * again: without its connection nothing here can reach it.
  */
 export async function takeSkillsBackBeforeRemoval(hostId: HostId, remove: () => Promise<void>): Promise<void> {
-	if (!hostMayHoldSkills(hostId) && !sending.has(hostId)) return remove();
+	const mayHold = hostMayHoldSkills(hostId) || sending.has(hostId);
 	leaving.add(hostId);
 	sending.get(hostId)?.abort();
 	try {
-		if (connectedHost(hostId)) {
+		if (mayHold && connectedHost(hostId)) {
 			const deadline = AbortSignal.timeout(TAKE_BACK_TIMEOUT_MS);
 			// Waiting for this host's earlier work does not end with the signal.
 			const expired = new Promise<void>((resolve) => deadline.addEventListener("abort", () => resolve(), { once: true }));
