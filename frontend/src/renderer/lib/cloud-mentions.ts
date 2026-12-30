@@ -204,7 +204,7 @@ export function isPathQuery(query: string): boolean {
 }
 
 function nameMatch(name: string, query: string): number | null {
-	const needle = query.trim().toLowerCase();
+	const needle = query.trimStart().toLowerCase();
 	const haystack = name.toLowerCase();
 	if (needle === "") return 0;
 	if (haystack.startsWith(needle)) return 1;
