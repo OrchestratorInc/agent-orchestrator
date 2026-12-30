@@ -2,7 +2,6 @@ import { useMemo } from "react";
 import { csvPreviewRows, tabularDelimiter } from "../lib/csv-preview";
 import { languageForPath } from "../lib/diff-highlight";
 import { HighlightedCode } from "./chat/HighlightedCode";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 
 const MARKDOWN_CHARS = 1_500;
 const CODE_LINES = 16;
@@ -31,21 +30,21 @@ export function CodeExcerpt({ content, path }: { content: string; path: string }
 export function TableExcerpt({ content, path }: { content: string; path: string }) {
 	const [header = [], ...rows] = useMemo(() => csvPreviewRows(content, tabularDelimiter(path) ?? ",", TABLE_ROWS, TABLE_COLUMNS), [content, path]);
 	return (
-		<div className="h-full overflow-hidden *:data-[slot=table-container]:overflow-hidden">
-			<Table className="text-xs tabular-nums">
-				<TableHeader>
-					<TableRow className="border-border">
-						{header.map((cell, column) => <TableHead key={column} className="max-w-40 truncate pr-5 pl-0 first:pl-3">{cell}</TableHead>)}
-					</TableRow>
-				</TableHeader>
-				<TableBody>
+		<div className="h-full overflow-hidden">
+			<table className="w-full text-xs tabular-nums">
+				<thead>
+					<tr className="border-b border-border">
+						{header.map((cell, column) => <th key={column} className="h-table-head max-w-40 truncate pr-5 text-left font-medium first:pl-3">{cell}</th>)}
+					</tr>
+				</thead>
+				<tbody>
 					{rows.map((row, index) => (
-						<TableRow key={index} className="border-border">
-							{header.map((_, column) => <TableCell key={column} className="h-8 max-w-40 truncate py-0 pr-5 pl-0 first:pl-3">{row[column] ?? ""}</TableCell>)}
-						</TableRow>
+						<tr key={index} className="border-b border-border">
+							{header.map((_, column) => <td key={column} className="h-8 max-w-40 truncate pr-5 first:pl-3">{row[column] ?? ""}</td>)}
+						</tr>
 					))}
-				</TableBody>
-			</Table>
+				</tbody>
+			</table>
 		</div>
 	);
 }
