@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { isAppActive } from "../appStatePoll";
 import { machineIdentity, type ServerConfig } from "../config";
+import { untilAborted } from "../request";
 import { sessionUpdateRefreshesChat } from "../../../shared/chat/conversation-refresh";
 import {
 	cancelQueuedConversationTurn,
@@ -898,12 +899,13 @@ export function useMobileConversation(
 	const deliver = useCallback(
 		async (pending: PendingSend, via?: ServerConfig) => {
 			let route = via ?? cfg;
+			const signal = reviewerSend.current?.signal;
 			if (!route) {
 				// A Retry while the connection is re-established: the record is
 				// already reserved, so it stays, waiting, and fails as before.
 				setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "waiting", error: undefined }));
 				try {
-					route = await connection(pending.kind === "steer" ? "steer" : "send");
+					route = await untilAborted(connection(pending.kind === "steer" ? "steer" : "send"), signal);
 				} catch (cause) {
 					const message = conversationActionError(cause);
 					setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "failed", error: message }));
@@ -950,7 +952,7 @@ export function useMobileConversation(
 						? pending.providerSwitch
 						: undefined;
 					if (providerSwitch) await switchProviderAndSend(route, sessionId, providerSwitch, message);
-					else if (options?.reviewId) await sendReviewerConversationMessage(route, options.reviewId, message, reviewerSend.current?.signal);
+					else if (options?.reviewId) await sendReviewerConversationMessage(route, options.reviewId, message, signal);
 					else await sendConversationMessage(route, sessionId, message);
 				}
 			};
@@ -988,10 +990,10 @@ export function useMobileConversation(
 					for (;;) {
 						const delay = LOST_SEND_RESEND_DELAYS_MS[Math.min(tries++, LOST_SEND_RESEND_DELAYS_MS.length - 1)];
 						if (Date.now() + delay - firstTryAt > LOST_SEND_RESEND_WINDOW_MS) throw lost;
-						await new Promise((resolve) => setTimeout(resolve, delay));
+						await untilAborted(new Promise((resolve) => setTimeout(resolve, delay)), signal);
 						if (!here()) throw lost;
 						try {
-							route = cfgRef.current ?? await connectionRef.current(pending.kind === "steer" ? "steer" : "send");
+							route = cfgRef.current ?? await untilAborted(connectionRef.current(pending.kind === "steer" ? "steer" : "send"), signal);
 						} catch (cause) {
 							// Only "no route answered" waits on; an answer (another version,
 							// another machine selected) ends the send.
@@ -1078,7 +1080,7 @@ export function useMobileConversation(
 		waitingForRoute.current = current;
 		let found: ServerConfig;
 		try {
-			found = await connection(waiting.kind === "steer" ? "steer" : "send");
+			found = await untilAborted(connection(waiting.kind === "steer" ? "steer" : "send"), reviewerSend.current?.signal);
 		} catch (cause) {
 			restore();
 			throw cause;
@@ -1216,6 +1218,7 @@ export function useMobileConversation(
 			return await action();
 		} finally {
 			sends.delete(controller);
+			if (reviewerSend.current === controller) reviewerSend.current = undefined;
 		}
 	}, [pendingKey]);
 	const cancelReviewerSend = useCallback(() => reviewerSend.current?.abort(), []);

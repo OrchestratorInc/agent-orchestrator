@@ -36,6 +36,16 @@ export function isAbortError(error: unknown): boolean {
 	return (error as { name?: unknown } | null)?.name === "AbortError";
 }
 
+/** `work`, or an AbortError as soon as `signal` fires. The work itself keeps running for its other callers. */
+export function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+	if (!signal) return work;
+	return new Promise((resolve, reject) => {
+		if (signal.aborted) reject(abortError());
+		signal.addEventListener("abort", () => reject(abortError()), { once: true });
+		work.then(resolve, reject);
+	});
+}
+
 export type RequestOptions = RequestInit & {
 	/** The whole request, reading its answer included. Defaults to DEFAULT_REQUEST_TIMEOUT_MS. */
 	timeoutMs?: number;
