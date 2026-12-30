@@ -247,8 +247,7 @@ func (s *Store) read(device string) (manifest, error) {
 	}
 	var saved manifest
 	if json.Unmarshal(data, &saved) != nil {
-		// Unreadable records nothing, so its computer sends every skill again.
-		return stored, nil
+		return stored, nil //nolint:nilerr // unreadable records nothing, so its computer sends every skill again
 	}
 	for folder, skill := range saved.Skills {
 		if validFolder(folder) {
