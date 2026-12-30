@@ -2627,6 +2627,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		session !== undefined &&
 		(renderedSessionMode === "chat" || session.needsResume || (session.cloud && session.isTerminated)) &&
 		(chatTargetKind === "worker" || chatTargetKind === "reviewer" || chatTargetKind === "shell");
+	// In Chat, a failed checkout or Setup shows in the conversation, as a failed local start does.
+	const coveringFailure = startupFailure && session?.cloud && !(showChatSurface && isWorkspaceFailure(startupFailure)) ? startupFailure : undefined;
 	const chatViewActive =
 		session?.mode === "chat" &&
 		!session.cloud &&
@@ -4607,9 +4609,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 								style={shownLayout?.vars as CSSProperties | undefined}
 							>
 							{freeCloudReason ? null : isCloudPausedStage(cloudStage) ? <CloudPausedStatus stage={cloudStage} /> : chatStartingInPlace && waitingOnProvider ? <CloudPausedStatus stage="waiting_on_provider" /> : chatWaking ? <CloudPausedStatus stage="paused" /> : null}
-							{/* In Chat, a failed checkout or Setup shows in the conversation, as a failed local start does. */}
-							{startupFailure && session?.cloud && !(showChatSurface && isWorkspaceFailure(startupFailure)) ? (
-								<CloudSessionStartupError coderWorkspaceUrl={session.cloud.coderWorkspaceUrl} compute={session.cloud.compute} startupError={session.cloud.startupError} ended={terminated} orgId={session.cloud.orgId} problem={startupFailure} sessionId={session.id} />
+							{coveringFailure && session?.cloud ? (
+								<CloudSessionStartupError coderWorkspaceUrl={session.cloud.coderWorkspaceUrl} compute={session.cloud.compute} startupError={session.cloud.startupError} ended={terminated} orgId={session.cloud.orgId} problem={coveringFailure} sessionId={session.id} />
 							) : null}
 							{/* The committed mode owns the agent surface. Auxiliary shell and
 							    reviewer targets remain terminal surfaces in either mode. */}
@@ -4629,6 +4630,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 							{showChatSurface && session?.cloud ? (
 								<ChatPROwners.Provider value={chatPROwners}>
 								<CloudSessionChatSurface
+									reportsRead={session.kind === "orchestrator" && !(sessionPaneHidden || activePRUrl || interfaceUi.cloudLoader || showLifecycleLoader || showCompletedLoader || coveringFailure)}
 									sideChatContainer={sideChatContainer}
 									onSideChatsChange={onSideChatsChange}
 									onSideChatTabsChange={onSideChatTabsChange}

@@ -10,6 +10,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@te
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_TEXT_PREVIEW_BYTES } from "../../../../packages/shared/files/file-formats";
 import { aoBridge } from "../lib/bridge";
 import { artifactDraft, artifactDraftKeys, keepArtifactDraft, useArtifactDraftsStore } from "../stores/artifact-drafts-store";
 import { ArtifactFileView } from "./ArtifactFileView";
@@ -48,6 +49,7 @@ vi.mock("../hooks/usePierreFileHighlight", () => ({ usePierreFileHighlightReady:
 vi.mock("./office/OfficePreview", () => ({ OfficePreview: ({ kind, version }: { kind: string; version: string }) => <span data-testid="office-preview">{`${kind} ${version}`}</span> }));
 vi.mock("./ReadOnlyFileView", () => ({
 	BinaryArtifactPreview: () => null,
+	formatBytes: (bytes: number) => `${bytes} B`,
 	ReadOnlyFileView: ({ detail }: { detail: { binary: boolean; content: string; contentTruncated: boolean; size: number } }) => (
 		<div>
 			<code>{detail.content}</code>
@@ -330,13 +332,14 @@ describe("ArtifactFileView", () => {
 	});
 
 	it("bounds oversized artifact reads and marks the content truncated", async () => {
-		fetchMock.mockResolvedValue(new Response("a".repeat(256 * 1024 + 1), { status: 200 }));
+		fetchMock.mockResolvedValue(new Response("a".repeat(MAX_TEXT_PREVIEW_BYTES + 1), { status: 200 }));
 
 		renderWithQuery(<ArtifactFileView artifactName="large.txt" path="large.txt" rawUrl={RAW_URL} sessionId="sess-1" />);
 
 		await waitFor(() => expect(screen.getByTestId("artifact-truncated")).toHaveTextContent("true"));
 		expect(screen.getByTestId("artifact-binary")).toHaveTextContent("false");
-		expect(screen.getByTestId("artifact-size")).toHaveTextContent(String(256 * 1024 + 1));
+		expect(screen.getByText(`Showing only the first ${MAX_TEXT_PREVIEW_BYTES} B.`)).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Edit file" })).not.toBeInTheDocument();
 	});
 
 	it("shows one view of a markdown artifact, with no file/rendered switch", async () => {
@@ -433,12 +436,12 @@ describe("ArtifactFileView", () => {
 		expect(postMock).not.toHaveBeenCalled();
 	});
 
-	it("does not offer editing for a truncated artifact", async () => {
+	it("shows an artifact too large to save in full, without offering editing", async () => {
 		fetchMock.mockResolvedValue(new Response("a".repeat(256 * 1024 + 1), { status: 200 }));
 
 		renderWithQuery(<ArtifactFileView artifactName="large.txt" path="large.txt" rawUrl={RAW_URL} sessionId="sess-1" />);
 
-		await waitFor(() => expect(screen.getByTestId("artifact-truncated")).toHaveTextContent("true"));
+		await waitFor(() => expect(screen.getByTestId("artifact-truncated")).toHaveTextContent("false"));
 		expect(screen.queryByRole("button", { name: "Edit file" })).not.toBeInTheDocument();
 	});
 
