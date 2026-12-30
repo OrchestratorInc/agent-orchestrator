@@ -4469,7 +4469,7 @@ export const ChatComposer = memo(function ChatComposer({
 							type="button"
 							variant="quiet"
 							size="xs"
-							disabled={controlsDisabled || queuedEditRecovery}
+							disabled={submitting || queuedEditRecovery}
 							onClick={onCancelQueuedEdit}
 						>
 							Cancel edit

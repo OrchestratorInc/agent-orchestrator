@@ -374,6 +374,7 @@ import {
 const NO_SKILLS: ChatSkill[] = [];
 
 const CHAT_FONT_SIZE_DEFAULT = 14;
+const SAVED_QUEUE_EDIT_HOLD_MS = 3000;
 
 /**
  * What a surface's onSend resolves to when the message went somewhere other
@@ -1752,6 +1753,12 @@ function ChatWorkspaceContent({
 	);
 	const queueEditRef = useRef(queueEdit);
 	const [queueDraftError, setQueueDraftError] = useState<string>();
+	const [savedQueueEdit, setSavedQueueEdit] = useState<{ turnId: string; revision: number }>();
+	useEffect(() => {
+		if (!savedQueueEdit) return;
+		const timer = window.setTimeout(() => setSavedQueueEdit(undefined), SAVED_QUEUE_EDIT_HOLD_MS);
+		return () => window.clearTimeout(timer);
+	}, [savedQueueEdit]);
 	const unprovenQueueWrite = useRef<{ expectedRevision?: string; written: { revisions: (string | undefined)[] } } | undefined>(undefined);
 	const updateQueueDraft = useCallback((edit: Omit<ChatDraftQueuedEdit, "revision"> | undefined, expectedRevision?: string) => {
 		const previous = unprovenQueueWrite.current;
@@ -2000,6 +2007,7 @@ function ChatWorkspaceContent({
 					throw error;
 				}
 				if (queueEditRef.current?.ownerId === capturedQueueEdit.ownerId) {
+					if (capturedQueueEdit.expectedRevision !== undefined) setSavedQueueEdit({ turnId: capturedQueueEdit.turnId, revision: capturedQueueEdit.expectedRevision });
 					if (!updateQueueDraft(undefined, prepared.draft.queuedEdit.revision).ok) throw new Error("chat.draft.queueClearFailed");
 				}
 				return;
@@ -2760,10 +2768,16 @@ function ChatWorkspaceContent({
 		}]));
 	}, [canSteerQueuedMessage, maySteerQueuedMessage, promoteQueuedTurn, promoteQueuedTurnPendingTurnId, waitsInChat, queuedSteerFailures, steerHint, steeringQueuedTurnIds, beginQueuedEdit, canCancelQueuedMessage, canEditQueuedMessage, cancelQueuedTurnPendingTurnId, draftPersistenceAvailable, handleCancelQueuedTurn, newWorkDisabled, onCancelQueuedTurn, onEditQueuedTurn, queueEdit?.clientMessageId, pendingQueuedMessages, queuedInline, queuedMessages]);
 	const focusComposer = useCallback(() => composerFocusRef.current?.focus(), [composerFocusRef]);
-	const editedInComposerTurnId = composerApproval || composerReader ? undefined : queueEdit?.turnId;
+	const queuedRevision = (turnId: string | undefined) => queuedMessages.find((entry) => entry.turnId === turnId)?.message.revision;
+	const editedRevision = queuedRevision(queueEdit?.turnId);
+	const editedElsewhere = Boolean(queueEdit && !queueEdit.clientMessageId && queueEdit.expectedRevision !== undefined &&
+		editedRevision !== undefined && editedRevision !== queueEdit.expectedRevision);
+	const editedInComposerTurnId = composerApproval || composerReader || editedElsewhere ? undefined : queueEdit?.turnId;
+	const hiddenQueuedTurnId = editedInComposerTurnId ??
+		(savedQueueEdit && queuedRevision(savedQueueEdit.turnId) === savedQueueEdit.revision ? savedQueueEdit.turnId : undefined);
 	const dockQueuedMessages = useMemo(
-		() => (editedInComposerTurnId ? visibleQueuedMessages.filter((message) => message.turnId !== editedInComposerTurnId) : visibleQueuedMessages),
-		[editedInComposerTurnId, visibleQueuedMessages],
+		() => (hiddenQueuedTurnId ? visibleQueuedMessages.filter((message) => message.turnId !== hiddenQueuedTurnId) : visibleQueuedMessages),
+		[hiddenQueuedTurnId, visibleQueuedMessages],
 	);
 	const composerQueuedDock = useMemo(
 		() =>
@@ -2775,7 +2789,7 @@ function ChatWorkspaceContent({
 					disabled={Boolean(queueEdit?.clientMessageId)}
 					canSteer={canSteerQueuedMessage}
 					canSteerMessage={maySteerQueuedMessage}
-					canSendNow={canSendQueuedMessageNow && editedInComposerTurnId !== queueHeadTurnId}
+					canSendNow={canSendQueuedMessageNow && hiddenQueuedTurnId !== queueHeadTurnId}
 					onPromoteQueuedTurn={newWorkDisabled || !onPromoteQueuedTurn ? undefined : promoteQueuedTurn}
 					onBeginQueuedEdit={
 						newWorkDisabled || !draftPersistenceAvailable || !onEditQueuedTurn ? undefined : beginQueuedEdit
@@ -2813,6 +2827,7 @@ function ChatWorkspaceContent({
 			queueEdit?.clientMessageId,
 			queueEdit?.turnId,
 			editedInComposerTurnId,
+			hiddenQueuedTurnId,
 			queueHeadTurnId,
 			queuedAttachmentSource,
 			queuedSteerFailures,
@@ -3292,7 +3307,7 @@ function ChatWorkspaceContent({
 									hideWakeTurns={quietWork}
 									queuedInline={queuedInline}
 									queuedWaits={waitsInChat}
-									editingQueuedTurnId={editedInComposerTurnId}
+									editingQueuedTurnId={hiddenQueuedTurnId}
 									wakeTurnIds={wakeTurnIds}
 									annotationNavigationRef={annotationNavigationRef}
 									composerReserveRef={composerReserveRef}

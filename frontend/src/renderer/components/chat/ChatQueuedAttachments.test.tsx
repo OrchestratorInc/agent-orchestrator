@@ -324,7 +324,6 @@ describe("queued message attachments", () => {
 				item.kind === "message" ? { ...item, text: "newer edit", revision: 1, content: [] } : item,
 			),
 		});
-		await userEvent.click(screen.getByRole("button", { name: "Cancel edit" }));
 		await beginEdit();
 		await waitFor(() => expect(screen.getByRole("combobox")).toHaveTextContent("newer edit"));
 		expect(screen.queryByLabelText("Remove attachment-shot.png")).not.toBeInTheDocument();
