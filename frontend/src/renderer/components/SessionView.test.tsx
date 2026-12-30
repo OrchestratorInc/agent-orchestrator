@@ -24,6 +24,7 @@ import { conversationQueryKey } from "../hooks/useConversation";
 import type { BrowserTabsState } from "../../main/browser-view-host";
 import type { ObservedBrowserAgentActivity } from "../hooks/useBrowserView";
 import { inspectorIsOpen, rememberedFileDisplayMode, useUiStore, type InspectorView } from "../stores/ui-store";
+import { publishSavedRows, type SidebarSnapshot } from "../lib/sidebar-snapshot";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { setChatDraftBoundary } from "../lib/chat-draft-boundary";
@@ -39,6 +40,7 @@ import { unsavedFileQuitGuard } from "../lib/unsaved-file-guard";
 const navigateMock = vi.hoisted(() => vi.fn());
 const annotationOpen = vi.hoisted(() => ({ current: undefined as import("../../shared/chat-file-reference").OpenFileAnnotation | undefined }));
 const openShellTerminalMock = vi.hoisted(() => vi.fn());
+const cloudChatComesForward = vi.hoisted(() => ({ current: false }));
 const adoptedShellHandles = vi.hoisted(() => new Map<string, string>());
 const closeShellTerminalMock = vi.hoisted(() => vi.fn());
 const cloudReviewGetMock = vi.hoisted(() => vi.fn());
@@ -544,6 +546,11 @@ vi.mock("./chat/SessionChatSurface", async () => {
 	};
 });
 
+function RunOnMount({ run }: { run?: () => void }) {
+	useEffect(() => run?.(), [run]);
+	return null;
+}
+
 vi.mock("./chat/CloudSessionChatSurface", async (importOriginal) => ({
 	...await importOriginal<typeof import("./chat/CloudSessionChatSurface")>(),
 	CloudSessionChatSurface: ({ headerActions, sessionTabAction, controllerTransitioning, newWorkDisabled, accountMoving, accountMoveQueues, onConversationWorkChange, onOpenFileAnnotation, reviewerTerminal, reviewerTarget, onOpenReviewerTerminal, onSelectChat, shellTarget }: { onOpenFileAnnotation?: (reference: ChatFileReference, resolution: FileAnnotationResolution) => void; sessionTabAction?: ReactNode; controllerTransitioning?: boolean; newWorkDisabled?: boolean; accountMoving?: boolean; accountMoveQueues?: boolean; onConversationWorkChange?: (state: typeof chatSurfaceWorkState) => void; reviewerTerminal?: { handleId: string; harness: string }; reviewerTarget?: { handleId: string; harness: string }; onOpenReviewerTerminal?: (target: { handleId: string; harness: string }) => void; onSelectChat?: () => void; shellTarget?: { handleId: string }; headerActions?: ReactNode }) => (
@@ -552,6 +559,7 @@ vi.mock("./chat/CloudSessionChatSurface", async (importOriginal) => ({
 			{sessionTabAction}
 			<button type="button" onClick={() => onConversationWorkChange?.({ ...chatSurfaceWorkState })}>report cloud chat work</button>
 			<button type="button" onClick={() => onSelectChat?.()}>cloud chat tab</button>
+			{cloudChatComesForward.current ? <RunOnMount run={onSelectChat} /> : null}
 			<button type="button" onClick={() => onOpenFileAnnotation?.(cloudChip.reference, cloudChip.resolution)}>open cloud chip</button>
 			{reviewerTerminal ? <button type="button" onClick={() => onOpenReviewerTerminal?.(reviewerTerminal)}>cloud reviewer tab</button> : null}
 			<span data-testid="cloud-chat-target">{reviewerTarget ? `reviewer:${reviewerTarget.handleId}:${reviewerTarget.harness}` : shellTarget ? `shell:${shellTarget.handleId}` : "chat"}</span>
@@ -1965,6 +1973,21 @@ describe("SessionView", () => {
 		expect(screen.getByText("This session is no longer shared with you. Pick another from the sidebar.")).toBeInTheDocument();
 	});
 
+	it("waits for the source of a saved sidebar row, then leaves for Home with a toast once the row is gone", () => {
+		workspaceQueryState.data = [];
+		const saved = { workspaces: [{ id: "proj-1", name: "Growth", path: "", kind: "cloud", sessions: [{ id: "deleted" }] }], remoteWorkspaces: [], hosts: [] } as unknown as SidebarSnapshot;
+		const none = { workspaces: [], remoteWorkspaces: [] };
+		publishSavedRows("account", saved, none, () => "pending");
+		render(<SessionView projectId="proj-1" sessionId="deleted" />);
+		expect(screen.queryByTestId("session-missing")).not.toBeInTheDocument();
+		expect(navigateMock).not.toHaveBeenCalled();
+		act(() => publishSavedRows("account", saved, none, () => "ready"));
+		expect(screen.queryByTestId("session-missing")).not.toBeInTheDocument();
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/", replace: true });
+		expect(useUiStore.getState().globalToast?.title).toMatch(/Session not found/);
+		publishSavedRows(undefined, undefined, none, () => "ready");
+	});
+
 	it("still says not found for a missing session that was never shared, or shared with another account", () => {
 		rememberSharedSessions("https://cloud.example.test", "another-account", ["was-shared"]);
 		workspaceQueryState.data = [];
@@ -2376,6 +2399,23 @@ describe("SessionView", () => {
 		expect(openShellTerminalMock).toHaveBeenCalledWith(
 			{ projectId: "proj-1", sessionId: "sess-2", cloud: { orgId: "cloud-org" } },
 		);
+	});
+
+	it("keeps a Cloud chat that comes forward as it opens in front of the active shell", async () => {
+		const session = workerSession("sess-2");
+		session.mode = "chat";
+		session.cloud = { orgId: "cloud-org" };
+		shellTerminalsState.data = [{ handleId: "sh-1", sessionId: "sess-2", title: "shell", workingDir: "/p", createdAt: "2026-08-04T00:00:00Z" }];
+		useUiStore.setState({ activeShellTerminalHandleId: "sh-1" });
+		cloudChatComesForward.current = true;
+		try {
+			render(<SessionView sessionId="sess-2" />);
+			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+			expect(screen.getByTestId("cloud-chat-target")).toHaveTextContent("chat");
+			expect(useUiStore.getState().activeShellTerminalHandleId).toBeNull();
+		} finally {
+			cloudChatComesForward.current = false;
+		}
 	});
 
 	it("opens a newly running Cloud reviewer terminal in the session view", async () => {
@@ -6922,7 +6962,7 @@ describe("SessionView", () => {
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.artifactsUnseen).toBe(true);
 			// The toast reaches a maximized Browser and screen readers; Open shows the file.
 			const toast = useUiStore.getState().globalToasts.find((entry) => entry.dedupeKey === "artifact-registered:sess-1");
-			expect(toast?.title).toContain("shot.png");
+			expect(toast?.title).toContain("Shot");
 			expect(toast?.action).toBeDefined();
 			act(() => toast?.action?.run());
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("artifacts");

@@ -33,7 +33,7 @@ These rules are mechanical, apply to every file under `frontend/src/renderer` an
 
 Alongside the guard, `npm run lint:design` (in `frontend/`, run in CI) checks every class against the real theme with `@shadcn/lint`. A raw colour or a class that generates no CSS fails outright. Off-scale values (`p-[13px]`), restyling a shared primitive through `className`, inline styles and dynamic class strings are ratcheted per file against `frontend/design-lint-baseline.json`: a file may not gain one, and the baseline only goes down. Its messages name the fix from our own tokens, sizes and variants. A real exception is a disable comment with a reason (`// oxlint-disable-next-line shadcn/no-raw-colors -- Finder's own brand colours`), never a new baseline entry.
 
-The same command runs Orchestrator's own rules (`frontend/oxlint-plugin-ao`). Each is an error, with no ratchet:
+The same command runs Orchestrator's own rules (`frontend/oxlint-plugin-ao`). Each is an error, with no ratchet, except ellipses in copy, which are ratcheted like the off-scale values above:
 
 | Rule | Never write | Write |
 | --- | --- | --- |
@@ -45,6 +45,7 @@ The same command runs Orchestrator's own rules (`frontend/oxlint-plugin-ao`). Ea
 | Nested row actions | a compact sidebar icon `Button` (`size="icon-xs"`, or `size="none"` with `size-5`/`size-6`/`size-control-xs`/`size-control-sm`) without `sidebar-icon-action`, or a `Button` inside a `NavRowHighlight` row using the default `--radius-control` | `sidebar-icon-action` in the sidebar (concentric `calc(var(--radius-control) - var(--space-1))`), or a nested radius smaller than the row's `rounded-lg` |
 | Icons and recipes | an import from `lucide-react` or `@mynaui/icons-react`; importing `buttonVariants`, `badgeVariants` or `toggleVariants` | `@/components/app-icons`; render the `components/ui` export (`<Button asChild>`) |
 | `:has()` | a `:has()` anchored to nothing below the root (`[body:has(…)_&]`) | Anchor it to a class, attribute or tag, or use a `has-*` variant |
+| Ellipses in copy (ratcheted) | `…` or `...` in a locale string (`frontend/src/renderer/i18n/*.json`), JSX text, a string prop or a `t()` default: "Loading pull request…", "Rename…" | The plain words: "Loading pull request", "Rename". Text cut to fit is CSS `truncate`; a string that must keep one takes `oxlint-disable-next-line ao/no-ellipsis-copy -- <why>` |
 | Suppressions | `oxlint-disable-next-line <rule>`, an `eslint-disable` that names a design rule or none (Oxlint honours both), or `@ts-expect-error`, with no reason | `oxlint-disable-next-line <rule> -- <why>`; a deliberate exception always says why |
 
 Files not yet moved onto a rule are listed by name in `frontend/.oxlintrc.json` (direct icon imports, ALL CAPS labels). A follow-up fixes a file and removes it from the list; never add a file to it.

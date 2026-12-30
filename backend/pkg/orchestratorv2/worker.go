@@ -9,10 +9,14 @@ func WorkerReports(reportsTo string, usersOwn bool) string {
 }
 
 // WorkerReportsAndQuestions is WorkerReports for a host that shows the orchestrator a worker's question card before the user.
-func WorkerReportsAndQuestions(reportsTo string) string {
+func WorkerReportsAndQuestions(reportsTo string, host Host) string {
+	wakesBlocked := " It wakes the orchestrator, unless the user asked you for this work in this chat: then they are asked here."
+	if host == Cloud {
+		wakesBlocked = " It wakes the orchestrator."
+	}
 	return workerReports(reportsTo, false, "When you have a question or need a decision, ask it with your ask-the-user question tool (ao's ask_user, else your own). "+
 		"The user answers it in this chat; unless it is about work they asked you for here themselves, your orchestrator sees it first and answers what it can. Give every question a header of a few words that names the problem or decision, such as \"Disk is full: clear old build files?\". "+
-		"When you cannot proceed for another reason, or have no such tool, run", " It wakes the orchestrator, unless the user asked you for this work in this chat: then they are asked here.")
+		"When you cannot proceed for another reason, or have no such tool, run", wakesBlocked)
 }
 
 func workerReports(reportsTo string, usersOwn bool, blocked, wakesBlocked string) string {
