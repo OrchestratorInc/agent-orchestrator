@@ -115,11 +115,10 @@ func TestGetAgentHooksFootprintIsGitignored(t *testing.T) {
 
 func TestTerminalProjectMCPServers(t *testing.T) {
 	paths := map[domain.AgentHarness]string{
-		domain.HarnessCursor:   ".cursor/mcp.json",
-		domain.HarnessDevin:    ".devin/mcp_config.local.json",
-		domain.HarnessDroid:    ".factory/mcp.json",
-		domain.HarnessFreebuff: ".agents/mcp.json",
-		domain.HarnessKimchi:   ".kimchi/mcp.json",
+		domain.HarnessCursor: ".cursor/mcp.json",
+		domain.HarnessDevin:  ".devin/mcp_config.local.json",
+		domain.HarnessDroid:  ".factory/mcp.json",
+		domain.HarnessKimchi: ".kimchi/mcp.json",
 	}
 	for _, ha := range Harnessed() {
 		rel, ok := paths[ha.Harness]
@@ -150,11 +149,7 @@ func TestTerminalProjectMCPServers(t *testing.T) {
 			if server.Command != cfg.BrowserRunCommand || strings.Join(server.Args, " ") != "mcp --browser-run-only" {
 				t.Fatal("expected only the browser server")
 			}
-			if ha.Harness == domain.HarnessFreebuff {
-				cfg.BrowserRunCommand = ""
-			} else {
-				cfg.ChatMode = true
-			}
+			cfg.ChatMode = true
 			if err := ha.Agent.GetAgentHooks(t.Context(), cfg); err != nil {
 				t.Fatal(err)
 			}

@@ -13,7 +13,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -128,13 +127,9 @@ func refuseStandingInstructions(systemPrompt, systemPromptFile string) error {
 	return nil
 }
 
-// Freebuff has no hook system, but reads project MCP servers from .agents.
-func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
-	if err := ctx.Err(); err != nil || cfg.WorkspacePath == "" {
-		return err
-	}
-	server := browsertool.ProjectServer{Stdio: browsertool.Server(cfg.BrowserRunCommand)}
-	return server.Install(filepath.Join(cfg.WorkspacePath, ".agents"))
+// GetAgentHooks is a no-op: Freebuff has no hook system.
+func (p *Plugin) GetAgentHooks(ctx context.Context, _ ports.WorkspaceHookConfig) error {
+	return ctx.Err()
 }
 
 // GetRestoreCommand continues the session's exact Freebuff chat.

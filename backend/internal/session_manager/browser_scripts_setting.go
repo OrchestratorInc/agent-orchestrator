@@ -63,7 +63,7 @@ func (m *Manager) browserRoute(ctx context.Context, chat bool) browserRoute {
 	// these clients from loading the optional entry.
 	case domain.HarnessMiMoCode, domain.HarnessMiniMaxCode, domain.HarnessCrush, domain.HarnessGemini, domain.HarnessKimi,
 		domain.HarnessMastraCode, domain.HarnessCodewhale, domain.HarnessVibe, domain.HarnessKiro, domain.HarnessGrok,
-		domain.HarnessKimchi, domain.HarnessCursor, domain.HarnessDevin, domain.HarnessDroid, domain.HarnessFreebuff, domain.HarnessAuggie,
+		domain.HarnessKimchi, domain.HarnessCursor, domain.HarnessDevin, domain.HarnessDroid, domain.HarnessAuggie,
 		domain.HarnessCommandCode, domain.HarnessStakpak, domain.HarnessAutohand, domain.HarnessCline:
 		return browserOptional
 	}
