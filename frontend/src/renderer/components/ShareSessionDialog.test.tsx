@@ -6,11 +6,16 @@ import { aoBridge } from "../lib/bridge";
 import { CloudCpError, type CloudCpShareLink } from "../lib/cloud-cp";
 import { createdShareLinkUrl } from "../lib/share-links";
 import { broadestLink, forgetUrlsMadeHere, isPersonalWorkspace, remainingHours, shareLinkRequest, urlForBroadest } from "./share/linkAccess";
+import { LinkNoAccessDialog } from "./LinkNoAccessDialog";
 import { ShareSessionDialog } from "./ShareSessionDialog";
 import { TooltipProvider } from "./ui/tooltip";
 
 const mocks = vi.hoisted(() => ({
 	client: {
+		listSessionAccessRequests: vi.fn(),
+		decideSessionAccessRequest: vi.fn(),
+		getSessionAccessRequest: vi.fn(),
+		requestSessionAccess: vi.fn(),
 		listShareLinks: vi.fn(),
 		createShareLink: vi.fn(),
 		revokeShareLink: vi.fn(),
@@ -85,11 +90,74 @@ describe("general access", () => {
 	});
 	beforeEach(() => {
 		mocks.org = { id: ORG, displayName: "Northwind", offering: { kind: "b2b" } };
+		mocks.client.listSessionAccessRequests.mockReset().mockResolvedValue({ requests: [], maxMode: "standard" });
+		mocks.client.decideSessionAccessRequest.mockReset();
+		mocks.client.getSessionAccessRequest.mockReset();
+		mocks.client.requestSessionAccess.mockReset();
 		mocks.client.listShareLinks.mockReset().mockResolvedValue({ links: [] });
 		mocks.client.createShareLink.mockReset().mockResolvedValue({ link: shareLink({ id: NEW_LINK, sessionId: "s1", code: CODE, shortUrl: SHORT }) });
 		mocks.client.revokeShareLink.mockReset().mockResolvedValue({});
 		mocks.client.getShareAccess.mockReset().mockImplementation(async () => ({ entries: [] }));
 		forgetUrlsMadeHere();
+	});
+
+	it("requires an explicit write mode for each person and clears a rejected request", async () => {
+		const requests = [
+			{ id: LINK_A, name: "Alex", email: "alex@example.test" },
+			{ id: LINK_B, name: "Bo", email: "bo@example.test" },
+		];
+		const inbox = () => ({ maxMode: "trusted", requests: [...requests] });
+		mocks.client.listSessionAccessRequests.mockImplementation(async () => inbox());
+		mocks.client.decideSessionAccessRequest.mockImplementation(async () => {
+			requests.shift();
+			return inbox();
+		});
+		renderDialog();
+		await userEvent.click(await screen.findByRole("button", { name: "Access requests, 2 pending" }));
+		const alex = within(await screen.findByRole("group", { name: "alex@example.test" }));
+		await userEvent.click(alex.getByRole("button", { name: "Grant" }));
+		expect(alex.getByRole("button", { name: "Read" })).toHaveAttribute("aria-pressed", "true");
+		await userEvent.click(alex.getByRole("button", { name: "Write" }));
+		expect(alex.getByRole("button", { name: "Grant" })).toBeDisabled();
+		expect(alex.getByRole("button", { name: "Trusted" })).toHaveAttribute("aria-pressed", "false");
+		await userEvent.click(alex.getByRole("button", { name: "Trusted" }));
+		await userEvent.click(alex.getByRole("button", { name: "Grant" }));
+		expect(mocks.client.decideSessionAccessRequest).toHaveBeenCalledWith(ORG, "s1", {
+			requestId: LINK_A, decision: "write", mode: "trusted", confirmWrite: true,
+		});
+		await waitFor(() => expect(screen.queryByText("alex@example.test")).toBeNull());
+		const bo = within(screen.getByRole("group", { name: "bo@example.test" }));
+		await userEvent.click(bo.getByRole("button", { name: "Grant" }));
+		await userEvent.click(bo.getByRole("button", { name: "Write" }));
+		expect(bo.getByRole("button", { name: "Grant" })).toBeDisabled();
+		await userEvent.click(bo.getByRole("button", { name: "Back" }));
+		await userEvent.click(bo.getByRole("button", { name: "Reject" }));
+		expect(await screen.findByText("No pending requests")).toBeInTheDocument();
+		expect(mocks.client.decideSessionAccessRequest).toHaveBeenLastCalledWith(ORG, "s1", { requestId: LINK_B, decision: "reject" });
+	});
+
+	it("only requests on a click, follows a pending decision and falls back safely on an unavailable link", async () => {
+		const queryClient = new QueryClient();
+		const onGranted = vi.fn();
+		mocks.client.getSessionAccessRequest.mockResolvedValueOnce({ state: "available" })
+			.mockResolvedValueOnce({ state: "rejected" })
+			.mockRejectedValue(new CloudCpError("not found", { status: 404 }));
+		mocks.client.requestSessionAccess.mockResolvedValue({ state: "pending" });
+		render(<QueryClientProvider client={queryClient}>
+			<LinkNoAccessDialog noAccess={{ kind: "session", signedOut: false, projectId: "project", sessionId: "s1", rawUrl: "ao-app://sessions/project/s1", email: "bo@example.test" }}
+				onSignIn={vi.fn()} onOpenChange={vi.fn()} onGranted={onGranted} />
+		</QueryClientProvider>);
+		const ask = await screen.findByRole("button", { name: "Request access" });
+		expect(mocks.client.requestSessionAccess).not.toHaveBeenCalled();
+		await userEvent.click(ask);
+		expect(await screen.findByText("Request pending")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Request access" })).toBeNull();
+		await queryClient.invalidateQueries();
+		expect(await screen.findByText(/owner declined/)).toBeInTheDocument();
+		await queryClient.invalidateQueries();
+		expect(await screen.findByText(/hasn't been shared/)).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Request access" })).toBeNull();
+		expect(onGranted).not.toHaveBeenCalled();
 	});
 
 	it("names the session and its project, and starts at Only people with access, copying the session's plain link", async () => {
