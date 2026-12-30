@@ -79,6 +79,7 @@ function layoutScript(slides: SlidePdfRequest["slides"]): string {
 	const style = document.createElement("style");
 	style.textContent = "@page{size:${WIDTH}px ${HEIGHT}px;margin:0}" +
 		"html,body{margin:0!important;padding:0!important;border:0!important;width:${WIDTH}px!important;max-width:none!important;height:auto!important;min-height:0!important;overflow:visible!important;background:transparent!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}" +
+		"html{background:#fff!important}" +
 		"body{display:flex!important;flex-flow:column!important;align-items:flex-start!important;gap:0!important;position:static!important}" +
 		"body>:not([data-ao-print]){display:none!important}" +
 		"body>[data-ao-print]{flex:none!important}" +
