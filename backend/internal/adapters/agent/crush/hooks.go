@@ -58,11 +58,8 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if err := applyCrushModelOverride(cfg.WorkspacePath, cfg.Config.Model); err != nil {
 		return errors.Errorf("crush.GetAgentHooks: %w", err)
 	}
-	if err := syncCrushBrowser(crushConfigFile(cfg.WorkspacePath), cfg.BrowserRunCommand); err != nil {
-		return errors.Errorf("crush.GetAgentHooks: merge browser: %w", err)
-	}
 	if strings.TrimSpace(prompt) == "" {
-		return nil
+		return syncCrushBrowser(crushConfigFile(cfg.WorkspacePath), cfg.BrowserRunCommand)
 	}
 
 	promptPath := crushSystemPromptFile(cfg.WorkspacePath)
@@ -91,7 +88,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(promptPath), crushSystemPromptName); err != nil {
 		return errors.Errorf("crush.GetAgentHooks: gitignore: %w", err)
 	}
-	return nil
+	return syncCrushBrowser(crushConfigFile(cfg.WorkspacePath), cfg.BrowserRunCommand)
 }
 
 // UninstallHooks removes AO's Crush context file and context_paths entry. User
@@ -121,6 +118,13 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 }
 
 func syncCrushBrowser(path, exe string) error {
+	// A project-root .crush.json has no AO-managed ignore. Only add the
+	// server when a user, model selection or standing prompt needs it anyway.
+	if info, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
+		return nil
+	} else if err != nil {
+		return err
+	}
 	cfg, err := readCrushConfig(path)
 	if err != nil {
 		return err

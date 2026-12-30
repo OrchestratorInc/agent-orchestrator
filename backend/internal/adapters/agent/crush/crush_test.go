@@ -328,6 +328,12 @@ func TestCrushBrowserServerIsScopedAndLeavesUserMCPAlone(t *testing.T) {
 	path := crushConfigFile(workspace)
 	exe := filepath.Join(workspace, "test bin", "ao")
 	cfg := ports.WorkspaceHookConfig{WorkspacePath: workspace, BrowserRunCommand: exe, Env: map[string]string{"AO_BROWSER_CAPABILITY": "sensitive"}}
+	if err := (&Plugin{}).GetAgentHooks(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatal("the browser server alone must not leave an untracked root config")
+	}
 	for _, existing := range []string{"other", "ao"} {
 		if err := os.WriteFile(path, []byte(`{"mcp":{"`+existing+`":{"command":"theirs"}}}`), 0o600); err != nil {
 			t.Fatal(err)
