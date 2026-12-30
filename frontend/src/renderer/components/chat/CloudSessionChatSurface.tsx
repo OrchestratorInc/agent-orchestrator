@@ -44,7 +44,7 @@ import { cloudFileReferenceQueryKey, resolveCloudFileReference, useCloudFileRefe
 import { useComposerLease } from "../../hooks/useComposerLease";
 import { cloudSessionsQueryKey, refreshCloudSessionLifecycle, retryCloudArtifactFiles, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { inspectorIsOpen, useUiStore } from "../../stores/ui-store";
-import { parseArtifactLink, sessionArtifactPath } from "../../lib/session-links";
+import { CLOUD_LINK_HOST, parseArtifactLink, sessionArtifactPath } from "../../lib/session-links";
 import { readCloudRenderRef } from "../../lib/render-frame";
 import { appI18n } from "../../i18n";
 import { SendsDirectly } from "./chatBubble";
@@ -120,6 +120,7 @@ import { cloudInboxQueryKey, mentionMetadata, probeCloudInbox } from "../../lib/
 import { clearMentionFocus, mentionFallbackEvents, mentionMessageId, useMentionFocus } from "../../lib/cloud-mention-open";
 import { useCloudInboxSupport } from "../../hooks/useCloudNotifications";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
+import { useStopTurn } from "../../hooks/useStopTurn";
 import { useWindowAttention } from "../../hooks/useWindowAttention";
 import type { CloudCpAside, CloudCpAsideListResponse, CloudCpMentionCandidates, CloudCpNotificationListResponse } from "../../lib/cloud-cp/types";
 import {
@@ -2838,18 +2839,19 @@ export function CloudSessionChatSurface({
 	const promptSuggestion = useCloudPromptSuggestion(session, snapshot,
 		chatInFront && !send.isPending && !sendAwaitingTurn && !activeTurn && !startFailed && !readOnly && !lease.locked && !newWorkDisabled && !controllerTransitioning);
 	const queuedTurnCount = snapshot.turns.filter((turn) => turn.state === "queued").length;
-	const [stoppedTurnId, setStoppedTurnId] = useState<string>();
+	const { stopTurn, stoppingTurn } = useStopTurn(workerTurn && `${session.id}\u0000${workerTurn.id}`);
 	const openPullRequestLink = usePullRequestLinkOpen(session);
 	const interrupt = useMutation({
-		mutationFn: async () => {
-			if (!cloud || !workerTurn) return;
-			const held = heldSequence(session.id);
+		mutationFn: async ({ orgId, sessionId, turnId }: { orgId: string; sessionId: string; turnId: string }) => {
+			const held = heldSequence(sessionId);
 			try {
-				await client.cancelTurn(cloud.orgId, session.id, workerTurn.id);
+				await client.cancelTurn(orgId, sessionId, turnId);
+				return true;
 			} catch (error) {
 				// The turn ended before the Stop landed: that answers the Stop.
 				if (!cloudTurnEnded(error)) throw error;
-				markTurnEnded(session.id, workerTurn.id, held);
+				markTurnEnded(sessionId, turnId, held);
+				return false;
 			}
 		},
 		onSettled: () => void invalidate(),
@@ -3114,7 +3116,7 @@ export function CloudSessionChatSurface({
 	}, [cloud, onOpenArtifact, onOpenFile, openArtifactFromChat, session.id]);
 	const openChatSessionLink = useCallback((url: string, options?: SessionOpenOptions) => {
 		const target = parseArtifactLink(url);
-		if (onOpenArtifact && target?.sessionId === session.id && target.projectId === session.workspaceId) {
+		if (onOpenArtifact && target && (!target.hostId || target.hostId === CLOUD_LINK_HOST) && target.sessionId === session.id && target.projectId === session.workspaceId) {
 			openArtifactFromChat(target.path);
 			return;
 		}
@@ -3530,7 +3532,7 @@ export function CloudSessionChatSurface({
 	const failedCommand =
 		shareSettings.error instanceof Error
 			? shareSettings.error
-			: interrupt.error instanceof Error
+			: interrupt.error instanceof Error && interrupt.variables?.sessionId === session.id && interrupt.variables.turnId === workerTurn?.id
 			? interrupt.error
 			: decide.error instanceof Error
 				? decide.error
@@ -3759,10 +3761,9 @@ export function CloudSessionChatSurface({
 			fileAnnotationResolver={fileAnnotationResolver}
 			canInterrupt={Boolean(canInterrupt)}
 			onInterrupt={canInterrupt ? () => {
-				setStoppedTurnId(workerTurn.id);
-				interrupt.mutate(undefined, { onError: () => setStoppedTurnId(undefined) });
+				if (cloud) stopTurn(() => interrupt.mutateAsync({ orgId: cloud.orgId, sessionId: session.id, turnId: workerTurn.id }));
 			} : undefined}
-			stoppingTurn={workerTurn !== undefined && stoppedTurnId === workerTurn.id}
+			stoppingTurn={stoppingTurn}
 			// A picked agent takes the next message, which a Continue to the running agent would leave pending.
 			onContinueTurn={continueOffered && !pendingSwitch && !botPlanHeld ? () => {
 				const turnId = `${session.id}:${snapshot.continueTurnId ?? ""}`;

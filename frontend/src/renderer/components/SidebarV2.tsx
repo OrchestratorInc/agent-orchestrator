@@ -34,7 +34,7 @@ import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../li
 import { useKeptArtifacts } from "../hooks/useKeptArtifacts";
 import { folderScope as folderScopeOf, foldersOf, useListedFolders, useProjectFolders, type FolderScope, type ListedFolder } from "../hooks/useSessionFolders";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
-import { newestActiveOrchestrator, openPRs, type WorkspaceSession, type WorkspaceSummary, sessionLastMessageTimestamp, workerSessions, CLOUD_PROJECT_KIND, ownScratchpadWorkspaces, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../types/workspace";
+import { newestActiveOrchestrator, openPRs, type WorkspaceSession, type WorkspaceSummary, sessionLastMessageTimestamp, workerSessions, CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, ownScratchpadWorkspaces, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { getSessionRowIndicator, getSessionRowMarker, isSessionRowWorkingIndicator } from "../lib/session-presentation";
 import { useCopyToClipboard } from "./SessionContextMenuItems";
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
@@ -106,7 +106,6 @@ import {
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { menuFocusReturnTarget } from "./ui/menu-focus";
-import { lastProjectId } from "../lib/last-project";
 import { Tooltip, TooltipContent, TooltipTrigger, openOnKeyboardFocusOnly } from "./ui/tooltip";
 import { CloudMark } from "./CloudMark";
 import { AgentAvatar } from "./AgentAvatar";
@@ -142,6 +141,7 @@ import { isUrgentMarker } from "../hooks/useSidebarGroup";
 import { applyOrder, arrangeProjectSessions, coverGroupOrder, EMPTY_GROUP_ORDER, FLAT_ATTENTION_ORDER_KEY, FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects, pinnedFolderId, placeInGroupOrder, slotAmong, type GroupOrder, type PlaceSession, type SessionPlace } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { useConfirmedCloudSignOut } from "./useConfirmedCloudSignOut";
 import { useSettings } from "../hooks/useSettings";
 import { removeRemoteHost } from "../lib/remote-host-removal";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
@@ -160,12 +160,11 @@ import { NeedsYouSection } from "./SessionQuickDetails";
 import { isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
-import type { SidebarSourceNotice } from "../hooks/useSidebarLists";
-import { SidebarListsSkeleton, SidebarSourceNotices } from "./SidebarSourceNotices";
+import { SidebarListsSkeleton } from "./SidebarListsSkeleton";
 import { renameRemoteHost, type RemoteHost } from "../hooks/useRemoteHosts";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { isNewChatLocation, isNewChatPathname, openNewTask } from "../lib/open-new-task";
-import { runAppShortcut } from "../hooks/useAppShortcut";
+import { savedRemoteHosts } from "../lib/saved-remote-hosts";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { openPR } from "../lib/pr-tabs";
 import { requestSessionSearchReveal } from "../lib/session-search-reveal";
@@ -462,7 +461,6 @@ type SidebarProps = {
 	workspaceError?: string;
 	/** Nothing is known of the lists yet. */
 	loading?: boolean;
-	sourceNotices?: readonly SidebarSourceNotice[];
 	workspaces: WorkspaceSummary[];
 	remoteHosts?: RemoteHost[];
 	onCreateRemoteProject: (hostId: string, input: CreateProjectInput) => Promise<void>;
@@ -574,15 +572,12 @@ type SessionRowMutations = {
 
 const SessionRowMutationsContext = createContext<SessionRowMutations | null>(null);
 
-const NO_SOURCE_NOTICES: readonly SidebarSourceNotice[] = [];
-
 export const SidebarV2 = memo(function SidebarV2({
 	inlineSidebarToggle = false,
 	underTopbar = true,
 	topbarOffset = "toolbar",
 	workspaceError,
 	loading = false,
-	sourceNotices = NO_SOURCE_NOTICES,
 	workspaces,
 	remoteHosts = [],
 	onCreateRemoteProject,
@@ -749,11 +744,6 @@ export const SidebarV2 = memo(function SidebarV2({
 	);
 	const placeOrder = useSidebarViewStore((state) => state.placeOrder);
 	const orchestratorLayout = useMemo(() => orchestratorSidebarLayout(sortedBots, pinnedOrchestratorIds, remoteHosts, placeOrder), [sortedBots, pinnedOrchestratorIds, remoteHosts, placeOrder]);
-	// A machine's own heading says that it is away, not that its lists are missing.
-	const unshownNotices = useMemo(() => {
-		const headed = new Set(orchestratorPlacesLabelled(orchestratorLayout) ? orchestratorLayout.places.map((place) => place.hostId) : []);
-		return sourceNotices.filter((notice) => !notice.hostId || !headed.has(notice.hostId) || remoteHosts.some((host) => host.hostId === notice.hostId && host.status === "connected" && !host.missedCheck));
-	}, [orchestratorLayout, remoteHosts, sourceNotices]);
 	const rowsHidden = Boolean(workspaceError) && workspaces.length === 0 && remoteWorkspaces.length === 0;
 	const listedBots = useMemo(() => [...orchestratorLayout.pinned, ...orchestratorLayout.places.flatMap((place) => place.projects)], [orchestratorLayout]);
 	const localAvatars = useProjectAvatars(projectWorkspaces);
@@ -1366,7 +1356,7 @@ export const SidebarV2 = memo(function SidebarV2({
 							/>
 							) : null}
 						>
-							{!isIconRail ? <SessionsSectionHeader dropOver={standaloneRootOver} headerRef={sessionsHeaderRef} onMarkAllRead={markAllRead} onSortChange={changeSessionSort} projects={projectWorkspaces} remoteProjects={remoteProjects} /> : null}
+							{!isIconRail ? <SessionsSectionHeader dropOver={standaloneRootOver} headerRef={sessionsHeaderRef} onMarkAllRead={markAllRead} onSortChange={changeSessionSort} remoteProjects={remoteProjects} workspaces={orderedWorkspaces} /> : null}
 							{workspaceError ? (
 								<div className="sidebar-expanded-chrome px-2.5 py-3 group-data-[collapsible=icon]:hidden">
 									<p className="text-sm text-foreground">{t("shell.couldNotLoadOrchestrators")}</p>
@@ -1422,7 +1412,6 @@ export const SidebarV2 = memo(function SidebarV2({
 					</SidebarGroupContent>
 				</SidebarGroup>
 			</SidebarContent>
-			{isCollapsed ? null : <SidebarSourceNotices notices={unshownNotices} />}
 			</>
 			)}
 
@@ -2160,7 +2149,9 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, consumeDragCl
 	const [removing, setRemoving] = useState(false);
 	const [removeBusy, setRemoveBusy] = useState(false);
 	const [removeError, setRemoveError] = useState("");
-	const cloudBaseUrl = useSettings().settings?.cloudControlPlaneUrl ?? "";
+	const signedIn = useCloudSession().status === "authenticated";
+	const { settings } = useSettings();
+	const cloudBaseUrl = signedIn ? settings?.cloudControlPlaneUrl ?? "" : "";
 	const actions = labelled && remote && host ? host : undefined;
 	const placeId = placeSortableId(place.key);
 	const sortable = useSortable({ animateLayoutChanges: noLayoutAnimation, data: PLACE_SORTABLE_DATA, disabled: !labelled || editing || Boolean(fold), id: placeId });
@@ -2372,14 +2363,14 @@ function SidebarSectionHeader({ label, disclosure, dropOver = false, children, r
 
 /** The Sessions header: a new session, and the ⋯ menu of density and the archive. */
 function SessionsSectionHeader({
-	projects,
+	workspaces,
 	remoteProjects,
 	dropOver,
 	headerRef,
 	onMarkAllRead,
 	onSortChange,
 }: {
-	projects: readonly WorkspaceSummary[];
+	workspaces: readonly WorkspaceSummary[];
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string; connected: boolean }[];
 	dropOver: boolean;
 	headerRef: RefObject<HTMLDivElement | null>;
@@ -2401,9 +2392,17 @@ function SessionsSectionHeader({
 		}
 		return [...hosts].map(([hostId, label]) => ({ hostId, label }));
 	}, [remoteProjects]);
-	// A project shared with this person belongs to its organization, and a Cloud
-	// standalone agent is one session, so neither takes a new one.
-	const takesNewSession = (project: WorkspaceSummary) => !project.shared && !project.standaloneAgent;
+	const params = useParams({ strict: false }) as { hostId?: string; projectId?: string; sessionId?: string };
+	const standaloneTarget = (): { projectId: string; hostId?: string } => {
+		const { hostId, projectId, sessionId } = params;
+		if (hostId && sessionId && !projectId && savedRemoteHosts().some((host) => host.hostId === hostId && host.status === "connected")) {
+			return { projectId: STANDALONE_WORKSPACE_ID, hostId };
+		}
+		if (!hostId && ownScratchpadWorkspaces(workspaces).some((workspace) => workspace.id === projectId && workspace.standaloneAgent)) {
+			return { projectId: CLOUD_STANDALONE_WORKSPACE_ID };
+		}
+		return { projectId: STANDALONE_WORKSPACE_ID };
+	};
 	return (
 		<SidebarSectionHeader
 			data-sessions-header=""
@@ -2412,8 +2411,6 @@ function SessionsSectionHeader({
 			disclosure={{ open: sessionsOpen, toggle: () => setSessionsOpen(!sessionsOpen) }}
 			dropOver={dropOver}
 		>
-			{/* A new chat with the open orchestrator, else in the project last worked in
-			    (Projectless when there is none); the chat page's picker changes it before the first message. */}
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<Button
@@ -2421,14 +2418,9 @@ function SessionsSectionHeader({
 						className={SECTION_HEADER_BUTTON_CLASS}
 						data-telemetry-id="sidebar.new_session"
 						onClick={() => {
-							if (router?.state?.location.pathname.startsWith("/orchestrators/")) {
-								runAppShortcut({ id: "new-session" });
-								return;
-							}
 							openNewTask({
-								projectId: lastProjectId(projects.filter(takesNewSession)) ?? STANDALONE_WORKSPACE_ID,
+								...standaloneTarget(),
 								isNewChatRoute: router?.state ? isNewChatPathname(router.state.location.pathname) : isNewChatLocation(),
-								localWorkspaces: projects,
 								navigate,
 								requestNewTask,
 							});
@@ -4671,43 +4663,6 @@ function CloudAccountMenuContent({ side, onSignOut }: { side: "top" | "right"; o
 			</DropdownMenuItem>
 		</DropdownMenuContent>
 	);
-}
-
-/**
- * Sign out of Orchestrator Cloud after a confirmation, as logging out of an
- * agent asks first. The dialog sits in the account menu's root, not its
- * content: the content unmounts as soon as the menu closes.
- */
-function useConfirmedCloudSignOut() {
-	const { t } = useTranslation();
-	const { signOut } = useCloudSession();
-	const [open, setOpen] = useState(false);
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
-	const confirm = () => {
-		setBusy(true);
-		setError(null);
-		void signOut()
-			.then(() => setOpen(false), (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)))
-			.finally(() => setBusy(false));
-	};
-	const dialog = (
-		<ConfirmDialog
-			open={open}
-			title={t("shell.signOutConfirmTitle")}
-			description={t("shell.signOutConfirmDescription")}
-			confirmLabel={t("shell.signOut")}
-			destructive
-			busy={busy}
-			error={error}
-			onConfirm={confirm}
-			onOpenChange={(next) => {
-				setOpen(next);
-				if (!next) setError(null);
-			}}
-		/>
-	);
-	return { requestSignOut: () => setOpen(true), signOutDialog: dialog };
 }
 
 /** The signed-in person's name, falling back to their email. */
