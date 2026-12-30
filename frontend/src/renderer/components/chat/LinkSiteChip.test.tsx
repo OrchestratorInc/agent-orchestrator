@@ -112,6 +112,13 @@ describe("inline links", () => {
 		expect(link.querySelector("[data-chip-label]")?.textContent ?? link.textContent).toBe(label ?? words);
 	});
 
+	it("keeps a name that reads as an address in the tooltip", () => {
+		render(<ChatMarkdown text="[socket.io](https://github.com/socketio/socket.io)" />);
+		const link = screen.getByRole("link");
+		expect(link.querySelector("[data-chip-label]")).toHaveTextContent(/^github\.com$/);
+		expect(link).toHaveAttribute("title", "socket.io\nhttps://github.com/socketio/socket.io");
+	});
+
 	it("leaves web links underlined outside a bot's chat, except a GitHub issue", () => {
 		const { container } = render(<ChatMarkdown text={REPLY} />, false);
 		const links = screen.getAllByRole("link");

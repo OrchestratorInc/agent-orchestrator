@@ -969,6 +969,7 @@ describe("ChatMarkdown", () => {
 		["the full migration guide for context isolation and sandboxed preloads", "https://example.com/x", "\nhttps://example.com/x"],
 		["the pull request that fixes the crash when a window closes early", "https://github.com/o/r/pull/12", ""],
 		["the worker that is fixing the broken links in the CLI guide", "ao://sessions/project/worker-1", ""],
+		["the plan for moving every setting into one page", "ao://sessions/project/worker-1/artifacts/plan.md", ""],
 		["the page where you connect GitHub, Slack and other tools", "ao://settings/connectors", ""],
 	])("keeps the words a bot's chip may cut off in its tooltip: %s", (words, href, address) => {
 		renderWithQueries(<BubbleReplies.Provider value><ChatMarkdown text={`[${words}](${href})`} /></BubbleReplies.Provider>);

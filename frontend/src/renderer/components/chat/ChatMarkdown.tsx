@@ -1039,8 +1039,10 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	const place = chippable && placeLink && (bareSession || fitsChip);
 	const linkChip = Boolean(site || worded || sessionChip || artifact || place);
 	const ownWords = linkChip && !site && !bareSession && !bareArtifact ? words?.trim() : undefined;
+	// A name such as `socket.io` reads as an address, so the chip shows the site in its place.
+	const replacedWords = site && addressText && !isWebLink(text!.trim()) ? text!.trim() : undefined;
 	const chipTitle = [
-		ownWords && ownWords.length > LINK_CHIP_UNCUT_WORDS_LENGTH ? ownWords : undefined,
+		replacedWords ?? (ownWords && ownWords.length > LINK_CHIP_UNCUT_WORDS_LENGTH ? ownWords : undefined),
 		// A web chip hides the address, so it is one hover away.
 		pullRequestPage || ((site || worded) && !(pullRequest && linkPreviews)) ? href : undefined,
 	].filter(Boolean).join("\n");
