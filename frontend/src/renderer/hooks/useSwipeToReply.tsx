@@ -156,6 +156,9 @@ function attachSwipeToReply(scroller: HTMLElement, template: () => HTMLElement |
 		}, () => undefined);
 	};
 
+	// A mouse wheel notch arrives in one or a few large steps; a trackpad swipe ramps up over many.
+	const armed = (s: Swipe) => s.steps >= MIN_ARM_EVENTS && s.pull >= SWIPE_REPLY_PX;
+
 	const finish = () => {
 		window.clearTimeout(idleTimer);
 		idleTimer = undefined;
@@ -163,19 +166,17 @@ function attachSwipeToReply(scroller: HTMLElement, template: () => HTMLElement |
 		swipe = null;
 		if (!ended || ended.mode !== "tracking" || !ended.row) return;
 		lastEndAt = performance.now();
-		if (!ended.reduced && ended.pull >= SWIPE_REPLY_PX) reply(ended.row);
+		if (!ended.reduced && armed(ended)) reply(ended.row);
 		springBack(ended);
 	};
 
 	const track = (s: Swipe, pull: number, timeStamp: number) => {
-		// A mouse wheel notch arrives in one or a few large steps; a trackpad swipe ramps up over many.
-		if (s.steps < MIN_ARM_EVENTS) pull = Math.min(pull, SWIPE_REPLY_PX - 1);
-		const shown = resist(Math.max(0, pull));
+		s.pull = Math.max(0, pull);
+		const shown = resist(s.steps < MIN_ARM_EVENTS ? Math.min(s.pull, SWIPE_REPLY_PX - 1) : s.pull);
 		s.velocity = ((shown - s.shown) / Math.max(1, timeStamp - s.at)) * 1000;
 		s.at = timeStamp;
-		s.pull = Math.max(0, pull);
 		s.shown = shown;
-		if (s.reduced && s.row && s.pull >= SWIPE_REPLY_PX) {
+		if (s.reduced && s.row && armed(s)) {
 			reply(s.row);
 			s.mode = "done";
 			return;
@@ -243,7 +244,7 @@ function attachSwipeToReply(scroller: HTMLElement, template: () => HTMLElement |
 			} else s.sincePeak += 1;
 		}
 		// Chromium holds the scroll end until momentum stops, up to a second; momentum is a fast swipe that keeps slowing, in repeated steps.
-		if (s.mode === "tracking" && s.sincePeak >= MOMENTUM_DECAY_EVENTS && s.peak >= FLICK_PX_PER_MS && s.speed <= s.peak * MOMENTUM_SLOWDOWN && s.pull >= SWIPE_REPLY_PX) {
+		if (s.mode === "tracking" && s.sincePeak >= MOMENTUM_DECAY_EVENTS && s.peak >= FLICK_PX_PER_MS && s.speed <= s.peak * MOMENTUM_SLOWDOWN && armed(s)) {
 			finish();
 			swipe = { ...s, mode: "done", row: undefined, icon: undefined };
 			if (!nativePhases) idleTimer = window.setTimeout(finish, IDLE_MS);

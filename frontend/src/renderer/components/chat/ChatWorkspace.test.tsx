@@ -2447,7 +2447,7 @@ describe("ChatWorkspace timeline", () => {
 			expect(excerpts()).toEqual([expect.objectContaining({ messageId: "ask", text: "When?" })]);
 		});
 
-		it("leaves vertical scrolling alone, and a swipe away from the middle of the chat to swipe navigation", async () => {
+		it("leaves vertical scrolling, a swipe away from the middle of the chat and a mouse wheel notch alone", async () => {
 			const excerpts = swipeChat("swipe-vertical");
 			const bubble = screen.getByText("Then rest");
 			resetSwipeClaim();
@@ -2475,6 +2475,11 @@ describe("ChatWorkspace timeline", () => {
 			expect(row("Then rest").querySelector("[data-swipe-reply-icon]")).not.toHaveAttribute("data-armed");
 			await lift();
 			expect(excerpts()).toHaveLength(0);
+
+			// Held short of the threshold for its first events, a swipe keeps the distance it travelled.
+			for (const deltaX of [-30, -30, -30, -0.5]) wheel(bubble, deltaX);
+			await lift();
+			expect(excerpts()).toEqual([expect.objectContaining({ messageId: "answer", text: "Then rest" })]);
 		});
 
 		it("moves only the bubble the swipe started on, wherever its later events land", async () => {
