@@ -22,9 +22,10 @@ func TestGetLaunchCommandBuildsArgv(t *testing.T) {
 	plugin := &Plugin{resolvedBinary: "qwen"}
 
 	cmd, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{
-		Permissions:  ports.PermissionModeBypassPermissions,
-		Prompt:       "-fix this",
-		SystemPrompt: "be terse",
+		BrowserRunCommand: "/test path/ao",
+		Permissions:       ports.PermissionModeBypassPermissions,
+		Prompt:            "-fix this",
+		SystemPrompt:      "be terse",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -32,6 +33,7 @@ func TestGetLaunchCommandBuildsArgv(t *testing.T) {
 
 	want := []string{
 		"qwen",
+		"--mcp-config", `{"mcpServers":{"ao":{"command":"/test path/ao","args":["mcp","--browser-run-only"],"timeout":630000}}}`,
 		"--approval-mode", "yolo",
 		"--append-system-prompt", "be terse",
 		"-p", "-fix this",

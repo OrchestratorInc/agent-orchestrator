@@ -27,6 +27,8 @@ func TestRecipeArgv(t *testing.T) {
 		want    []string
 	}{
 		{domain.HarnessAmp, Turn{Prompt: "hi"}, []string{"--no-notifications", "--no-ide", "--stream-json", "--no-archive-after-execute", "-x"}},
+		{domain.HarnessAmp, Turn{Prompt: "hi", Env: map[string]string{"AO_BROWSER_RUN_COMMAND": "/test path/ao", "AO_BROWSER_CAPABILITY": "private"}},
+			[]string{"--mcp-config", `{"ao":{"command":"/test path/ao","args":["mcp","--browser-run-only"]}}`, "--no-notifications", "--no-ide", "--stream-json", "--no-archive-after-execute", "-x"}},
 		{domain.HarnessAmp, Turn{Prompt: "hi", NativeID: "T-1", Mode: ports.PermissionModeBypassPermissions, Model: "m"},
 			[]string{"threads", "continue", "T-1", "--no-notifications", "--no-ide", "--stream-json", "--no-archive-after-execute", "--dangerously-allow-all", "--model", "m", "-x"}},
 		{domain.HarnessCrush, Turn{Prompt: "hi", Cwd: "/w", StateDir: state},

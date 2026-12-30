@@ -33,6 +33,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -108,6 +109,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 
 	// Keep the release immutable while AO owns refresh and retention.
 	cmd = append(cmd, binary, "--no-auto-update")
+	cmd = append(cmd, browsertool.InlineArgs("--additional-mcp-config", cfg.BrowserRunCommand)...)
 	appendApprovalFlags(&cmd, cfg.Permissions)
 	appendModelFlag(&cmd, cfg.Config)
 	if agentName := copilotAgentName(cfg.WorkspacePath, cfg.SessionID, cfg.SystemPrompt, cfg.SystemPromptFile); agentName != "" {
@@ -154,6 +156,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 
 	// Keep the release immutable while AO owns refresh and retention.
 	cmd = append(cmd, binary, "--no-auto-update")
+	cmd = append(cmd, browsertool.InlineArgs("--additional-mcp-config", cfg.BrowserRunCommand)...)
 	appendApprovalFlags(&cmd, cfg.Permissions)
 	// Deliberately does not forward cfg.Config.Model: --model + --resume
 	// composition is unverified against a real copilot install (see #2895

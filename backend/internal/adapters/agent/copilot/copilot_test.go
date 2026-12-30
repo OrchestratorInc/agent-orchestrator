@@ -31,14 +31,16 @@ func TestGetLaunchCommandBuildsArgv(t *testing.T) {
 	plugin := &Plugin{resolvedBinary: "copilot"}
 
 	cmd, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{
-		Permissions: ports.PermissionModeBypassPermissions,
-		Prompt:      "-fix this",
+		BrowserRunCommand: "/test path/ao",
+		Permissions:       ports.PermissionModeBypassPermissions,
+		Prompt:            "-fix this",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	want := []string{"copilot", "--no-auto-update", "--allow-all", "--interactive", "-fix this"}
+	want := []string{"copilot", "--no-auto-update",
+		"--additional-mcp-config", `{"mcpServers":{"ao":{"command":"/test path/ao","args":["mcp","--browser-run-only"],"timeout":630000}}}`, "--allow-all", "--interactive", "-fix this"}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("unexpected command\nwant: %#v\n got: %#v", want, cmd)
 	}

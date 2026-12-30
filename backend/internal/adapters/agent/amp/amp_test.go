@@ -215,6 +215,7 @@ func TestGetLaunchCommandPromptlessOmitsPluginReadyTimeout(t *testing.T) {
 func TestGetRestoreCommand(t *testing.T) {
 	p := &Plugin{resolvedBinary: "amp"}
 	cmd, ok, err := p.GetRestoreCommand(context.Background(), ports.RestoreConfig{
+		BrowserRunCommand: "/test path/ao",
 		Session: ports.SessionRef{
 			Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "T-abc123"},
 		},
@@ -229,7 +230,7 @@ func TestGetRestoreCommand(t *testing.T) {
 		t.Fatal("ok=false, want true")
 	}
 
-	want := []string{"amp", "threads", "continue", "T-abc123"}
+	want := []string{"amp", "--mcp-config", `{"ao":{"command":"/test path/ao","args":["mcp","--browser-run-only"]}}`, "threads", "continue", "T-abc123"}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("cmd = %#v, want %#v", cmd, want)
 	}

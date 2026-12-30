@@ -14,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -91,6 +92,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	}
 
 	cmd = []string{binary}
+	cmd = append(cmd, browsertool.AmpArgs(cfg.BrowserRunCommand)...)
 	if mode := strings.TrimSpace(cfg.Config.Mode); mode != "" {
 		cmd = append(cmd, "--mode", mode)
 	}
@@ -145,6 +147,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	// Capacity fits binary + --resume + sessionID.
 	cmd = make([]string, 0, 3)
 	cmd = append(cmd, binary)
+	cmd = append(cmd, browsertool.AmpArgs(cfg.BrowserRunCommand)...)
 	if mode := strings.TrimSpace(cfg.Config.Mode); mode != "" {
 		cmd = append(cmd, "--mode", mode)
 	}

@@ -134,7 +134,7 @@ var ampRecipe = Recipe{
 	Format:       FormatJSONLines,
 	AutoApproves: true,
 	Build: func(t Turn) (Invocation, error) {
-		var args []string
+		args := browsertool.AmpArgs(t.Env[config.EnvBrowserRunCommand])
 		if t.NativeID != "" {
 			args = append(args, "threads", "continue", t.NativeID)
 		}
