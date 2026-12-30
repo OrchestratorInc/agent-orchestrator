@@ -18,6 +18,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -84,6 +85,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	cmd, err := command(ctx, binary, ports.LaunchConfig{
 		Config: cfg.Config, SessionID: cfg.Session.ID, Permissions: cfg.Permissions, Prompt: cfg.Prompt,
 		SystemPrompt: cfg.SystemPrompt, SystemPromptFile: cfg.SystemPromptFile, WorkspacePath: cfg.Session.WorkspacePath, Env: cfg.Env,
+		BrowserRunCommand: cfg.BrowserRunCommand,
 	}, nativeID)
 	return cmd, err == nil, err
 }
@@ -225,7 +227,7 @@ func command(ctx context.Context, binary string, cfg ports.LaunchConfig, nativeI
 	if err != nil {
 		return nil, err
 	}
-	content, err := prepareConfigContent(launchEnv(cfg.Env, "OPENCODE_CONFIG_CONTENT"), cfg.SessionID, prompt, cfg.Config.Model, cfg.Permissions)
+	content, err := prepareConfigContent(launchEnv(cfg.Env, "OPENCODE_CONFIG_CONTENT"), cfg.SessionID, prompt, cfg.Config.Model, cfg.Permissions, cfg.BrowserRunCommand)
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +282,7 @@ type permissionRule struct {
 // credentials, other agents, provider settings, and top-level permission rules
 // remain intact. Native v2 applies inline config after project config and
 // appends agent rules after global rules (last matching permission wins).
-func prepareConfigContent(existing, sessionID, prompt, model string, mode ports.PermissionMode) (string, error) {
+func prepareConfigContent(existing, sessionID, prompt, model string, mode ports.PermissionMode, browserRunCommand string) (string, error) {
 	model = strings.TrimSpace(model)
 	mode = ports.NormalizePermissionMode(mode)
 	if prompt == "" && model == "" && mode != ports.PermissionModeAcceptEdits && mode != ports.PermissionModeBypassPermissions {
@@ -290,6 +292,30 @@ func prepareConfigContent(existing, sessionID, prompt, model string, mode ports.
 	if strings.TrimSpace(existing) != "" {
 		if err := json.Unmarshal([]byte(existing), &config); err != nil || config == nil {
 			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT must be a JSON object")
+		}
+	}
+	if browserRunCommand != "" {
+		// V2 nests local servers under mcp.servers. Preserve sibling
+		// servers, other MCP settings and any explicit ao override.
+		mcp := map[string]any{}
+		if raw, ok := config["mcp"]; ok && (json.Unmarshal(raw, &mcp) != nil || mcp == nil) {
+			return "", errors.New("opencode-v2: OPENCODE_CONFIG_CONTENT mcp must be an object")
+		}
+		servers, ok := mcp["servers"].(map[string]any)
+		if mcp["servers"] != nil && !ok {
+			return "", errors.New("opencode-v2: OPENCODE_CONFIG_CONTENT mcp.servers must be an object")
+		}
+		if servers == nil {
+			servers = map[string]any{}
+			mcp["servers"] = servers
+		}
+		if _, exists := servers["ao"]; !exists {
+			servers["ao"] = browsertool.OpenCodeServers(browserRunCommand)["ao"]
+			var err error
+			config["mcp"], err = json.Marshal(mcp)
+			if err != nil {
+				return "", err
+			}
 		}
 	}
 	agents := map[string]json.RawMessage{}

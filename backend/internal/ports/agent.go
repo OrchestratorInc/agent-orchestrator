@@ -1040,6 +1040,10 @@ const (
 
 // LaunchConfig carries inputs needed to build a new agent launch command.
 type LaunchConfig struct {
+	// BrowserRunCommand is the absolute path to ao for a session with
+	// browser scripts. The credential stays in the launch environment.
+	BrowserRunCommand string
+
 	Config      AgentConfig
 	DataDir     string
 	IssueID     string
@@ -1097,6 +1101,9 @@ type WorkspaceHookConfig struct {
 
 // RestoreConfig carries inputs needed to continue an existing native agent session.
 type RestoreConfig struct {
+	// See LaunchConfig.BrowserRunCommand.
+	BrowserRunCommand string
+
 	Config          AgentConfig
 	DataDir         string
 	Kind            domain.SessionKind

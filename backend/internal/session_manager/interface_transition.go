@@ -1243,7 +1243,7 @@ func (m *Manager) preflightTerminalLaunch(
 	var cmd []string
 	if nativeConversationID == "" {
 		cmd, _, _, err = freshLaunchArgv(ctx, agent, rec.ID, launchPath,
-			rec.Metadata, systemPrompt, "", config, rec.Kind, m.dataDir, true, "", env)
+			rec.Metadata, systemPrompt, "", config, rec.Kind, m.dataDir, "", true, "", env)
 	} else {
 		var resumable bool
 		restoreRec := rec

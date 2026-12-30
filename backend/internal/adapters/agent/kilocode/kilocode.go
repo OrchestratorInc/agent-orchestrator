@@ -30,6 +30,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -107,7 +108,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		return nil, err
 	}
 
-	envPrefix, agentName, err := kilocodeConfigEnvPrefix(cfg.Permissions, cfg.SystemPrompt, cfg.SystemPromptFile, cfg.SessionID, cfg.Config.Model)
+	envPrefix, agentName, err := kilocodeConfigEnvPrefix(cfg.Permissions, cfg.SystemPrompt, cfg.SystemPromptFile, cfg.SessionID, cfg.Config.Model, cfg.BrowserRunCommand)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +147,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, err
 	}
 
-	envPrefix, agentName, err := kilocodeConfigEnvPrefix(cfg.Permissions, cfg.SystemPrompt, cfg.SystemPromptFile, cfg.Session.ID, cfg.Config.Model)
+	envPrefix, agentName, err := kilocodeConfigEnvPrefix(cfg.Permissions, cfg.SystemPrompt, cfg.SystemPromptFile, cfg.Session.ID, cfg.Config.Model, cfg.BrowserRunCommand)
 	if err != nil {
 		return nil, false, err
 	}
@@ -211,6 +212,7 @@ func kilocodePermissionConfig(mode ports.PermissionMode) map[string]string {
 type kilocodeInlineConfig struct {
 	Permission map[string]string                `json:"permission,omitempty"`
 	Agent      map[string]kilocodeAgentSettings `json:"agent,omitempty"`
+	MCP        map[string]browsertool.Local     `json:"mcp,omitempty"`
 }
 
 type kilocodeAgentSettings struct {
@@ -229,8 +231,8 @@ type kilocodeAgentSettings struct {
 // The var must reach Kilo as a process env var, not an argv flag. The runtime
 // execs `env`, which sets the var and execs kilocode. A bare
 // `KILO_CONFIG_CONTENT=...` argv element would be run as a command.
-func kilocodeConfigEnvPrefix(mode ports.PermissionMode, inlinePrompt, promptFile, sessionID, model string) ([]string, string, error) {
-	config := kilocodeInlineConfig{Permission: kilocodePermissionConfig(mode)}
+func kilocodeConfigEnvPrefix(mode ports.PermissionMode, inlinePrompt, promptFile, sessionID, model, browserRunCommand string) ([]string, string, error) {
+	config := kilocodeInlineConfig{Permission: kilocodePermissionConfig(mode), MCP: browsertool.OpenCodeServers(browserRunCommand)}
 	agentName := ""
 	systemPrompt, err := kilocodeSystemPromptText(inlinePrompt, promptFile)
 	if err != nil {
@@ -247,7 +249,7 @@ func kilocodeConfigEnvPrefix(mode ports.PermissionMode, inlinePrompt, promptFile
 			agentName: {Prompt: systemPrompt, Model: model},
 		}
 	}
-	if len(config.Permission) == 0 && len(config.Agent) == 0 {
+	if len(config.Permission) == 0 && len(config.Agent) == 0 && len(config.MCP) == 0 {
 		return nil, "", nil
 	}
 	blob, err := json.Marshal(config)
