@@ -179,7 +179,7 @@ export function useStayAwake(enabled = true) {
 		active,
 		attention: on && !active && !busy,
 		reason,
-		stopBatteryPercent: awake.state?.settings?.stopBatteryPercent ?? 10,
+		stopBatteryPercent: (desktopOn ? awake.state?.settings?.stopBatteryPercent : undefined) ?? 10,
 		lidOn: intent ? intent.on && (intent.lidClosed ?? false) : desktopLid || !!(mobile.data?.keepAwake?.enabled && mobile.data.keepAwake.lidClosed),
 		toggle: () => {
 			const current = currentState();

@@ -66,6 +66,28 @@ describe("useStayAwake", () => {
 		expect(hook.state?.on).toBe(false);
 	});
 
+	it("does not let a refresh started during a save undo it", async () => {
+		let on = false;
+		let settle!: () => void;
+		mocks.apiRequest.mockImplementation(async (_cfg, _path, init) => {
+			const read = on;
+			if (init?.method !== "PUT") return answer({ on: read });
+			await new Promise<void>((resolve) => { settle = resolve; });
+			on = JSON.parse(init.body).on;
+			return answer({ on, active: on });
+		});
+		await render(config());
+		await act(async () => hook.toggle(true));
+		mocks.foreground = false;
+		await render(config());
+		mocks.foreground = true;
+		await render(config());
+		expect(mocks.apiRequest).toHaveBeenCalledTimes(2);
+		await act(async () => settle());
+		expect(mocks.apiRequest).toHaveBeenCalledTimes(3);
+		expect(hook.state?.on).toBe(true);
+	});
+
 	it("puts the switch back and says why when the machine refuses", async () => {
 		mocks.apiRequest.mockResolvedValueOnce(answer({}));
 		await render(config());

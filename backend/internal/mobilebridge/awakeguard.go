@@ -46,6 +46,7 @@ type AwakeGuard struct {
 	mu   sync.Mutex
 
 	wanted, lidWanted bool
+	lidRetry          bool
 	pause             string
 	checks            int
 	cancel            context.CancelFunc
@@ -95,7 +96,7 @@ func (g *AwakeGuard) Stop() {
 	if g.cancel != nil {
 		g.cancel()
 	}
-	g.wanted, g.lidWanted, g.pause, g.cancel = false, false, "", nil
+	g.wanted, g.lidWanted, g.lidRetry, g.pause, g.cancel = false, false, false, "", nil
 	g.mu.Unlock()
 	g.hold.Stop()
 }
@@ -118,7 +119,7 @@ func (g *AwakeGuard) ConfigureLid(on, allowSetup bool) error {
 	g.opMu.Lock()
 	defer g.opMu.Unlock()
 	g.mu.Lock()
-	g.lidWanted = on
+	g.lidWanted, g.lidRetry = on, false
 	paused := g.pause != ""
 	g.mu.Unlock()
 	return g.hold.ConfigureLid(on && !paused, allowSetup)
@@ -161,7 +162,7 @@ func (g *AwakeGuard) checkIn(ctx context.Context) {
 		return
 	}
 	g.mu.Lock()
-	wanted, lidWanted, pause := g.wanted, g.lidWanted, g.pause
+	wanted, lidWanted, lidRetry, pause := g.wanted, g.lidWanted, g.lidRetry, g.pause
 	readNow := g.checks%awakeGuardBatteryEvery == 0
 	g.checks++
 	g.mu.Unlock()
@@ -177,7 +178,7 @@ func (g *AwakeGuard) checkIn(ctx context.Context) {
 			return
 		}
 		g.setPause("")
-		_ = g.hold.ConfigureLid(lidWanted, false)
+		g.restoreLid(lidWanted)
 		return
 	}
 	next := ""
@@ -195,15 +196,25 @@ func (g *AwakeGuard) checkIn(ctx context.Context) {
 		}
 	}
 	if next == "" {
+		if lidRetry {
+			g.restoreLid(lidWanted)
+		}
 		return
 	}
 	g.setPause(next)
 	g.hold.Stop()
 }
 
+func (g *AwakeGuard) restoreLid(on bool) {
+	failed := g.hold.ConfigureLid(on, false) != nil
+	g.mu.Lock()
+	g.lidRetry = failed
+	g.mu.Unlock()
+}
+
 func (g *AwakeGuard) setPause(reason string) {
 	g.mu.Lock()
-	g.pause = reason
+	g.pause, g.lidRetry = reason, false
 	g.mu.Unlock()
 }
 

@@ -56,6 +56,7 @@ type fakeHold struct {
 	idle, lid  bool
 	lidReason  string
 	lidStarts  int
+	lidErr     error
 	hasBattery bool
 }
 
@@ -66,6 +67,9 @@ func (f *fakeHold) HasBattery() bool {
 	return f.hasBattery
 }
 func (f *fakeHold) ConfigureLid(on, _ bool) error {
+	if on && f.lidErr != nil {
+		return f.lidErr
+	}
 	if on && !f.lid {
 		f.lidStarts++
 		f.lidReason = ""
@@ -119,6 +123,39 @@ func TestAwakeGuardReleasesEveryHoldAtTheBatteryStop(t *testing.T) {
 	g.check()
 	if !hold.idle || !hold.lid || hold.lidStarts != 2 || g.PauseReason() != "" {
 		t.Fatalf("not restored with a new lid lease after charging: %+v, pause %q", hold, g.PauseReason())
+	}
+}
+
+func TestAwakeGuardRetriesAFailedLidRestore(t *testing.T) {
+	battery := Battery{OnBattery: true, Percent: 5}
+	hold := &fakeHold{hasBattery: true}
+	g := newTestGuard(hold, &battery)
+	defer g.Stop()
+	holdAwake(t, g, true)
+
+	battery.OnBattery, hold.lidErr = false, errors.New("lease write failed")
+	g.check()
+	g.check()
+	if !hold.idle || hold.lid {
+		t.Fatalf("want idle only while the lid hold fails: %+v", hold)
+	}
+	hold.lidErr = nil
+	g.check()
+	if !hold.lid {
+		t.Fatal("lid hold not restored once it could be")
+	}
+
+	battery.OnBattery, hold.lidReason = true, "low_battery"
+	g.check()
+	battery.OnBattery, hold.lidErr = false, errors.New("lease write failed")
+	g.check()
+	if err := g.ConfigureLid(false, false); err != nil {
+		t.Fatal(err)
+	}
+	hold.lidErr = nil
+	g.check()
+	if hold.lid {
+		t.Fatal("retried after closed-lid wake was turned off")
 	}
 }
 

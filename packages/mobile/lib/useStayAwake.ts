@@ -26,7 +26,7 @@ export function useStayAwake(cfg: ServerConfig | null, notify: (text: string) =>
 		if (!connected || !foreground || !target) return;
 		let live = true;
 		const run = latest.current;
-		getStayAwake(target).then((next) => {
+		saves.current.then(() => getStayAwake(target)).then((next) => {
 			if (!live || run !== latest.current) return;
 			saved.current = next;
 			setState(next);
