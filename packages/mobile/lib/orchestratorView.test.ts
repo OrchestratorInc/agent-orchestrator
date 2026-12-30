@@ -406,6 +406,30 @@ describe("orchestratorProjectSections", () => {
 		});
 	});
 
+	it("keeps interleaved workers in session order and tied attention rows in project order", () => {
+		const projects = [project("first"), project("second"), project("unlinked")];
+		const sessions = [
+			session({ id: "b", projectId: "second", status: "needs_input" }),
+			session({ id: "a2", projectId: "first", status: "needs_input" }),
+			session({ id: "first-orch", projectId: "first" }),
+			session({ id: "c", projectId: "unlinked" }),
+			session({ id: "old", projectId: "second", status: "terminated" }),
+			session({ id: "a1", projectId: "first" }),
+		];
+		const sections = orchestratorProjectSections(projects, sessions, [
+			link({ id: "first-orch", projectId: "first", status: "working" }),
+			link({ id: "second-orch", projectId: "second", status: "working" }),
+		]);
+
+		expect(sections.map((section) => section.key)).toEqual(["attention", "not-running"]);
+		const rows = sections.flatMap((section) => section.data);
+		expect(rows.map((row) => [row.project.id, row.workers.map((worker) => worker.id)])).toEqual([
+			["first", ["a2", "a1"]],
+			["second", ["b"]],
+			["unlinked", ["c"]],
+		]);
+	});
+
 	it("orders attention by urgency then oldest unresolved activity", () => {
 		const projects = [project("merge"), project("new-input"), project("old-input"), project("crashed")];
 		const orchestrators = projects.map((p) =>
