@@ -103,6 +103,8 @@ export const MENTIONS_FEATURE = "mentions";
  * Without it the Desktop tab doesn't show and nothing polls the desktop.
  */
 export const CLOUD_DESKTOP_FEATURE = "cloud-desktop";
+/** Offering feature of a control plane whose Cloud sessions can ask to use the person's own computers (ADR 0010). */
+export const LOCAL_HANDS_FEATURE = "local_hands";
 export const REPOSITORY_REQUESTS_FEATURE = "repository-requests";
 /**
  * Offering feature the control plane sends when the org may run sessions on

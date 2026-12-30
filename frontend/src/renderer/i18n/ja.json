@@ -5216,6 +5216,8 @@
 	"computerRequest.getLink": "サインインリンクを取得",
 	"computerRequest.openLink": "サインインページを開く",
 	"computerRequest.copyLink": "リンクをコピー",
+	"computerRequest.answerFailed": "回答を確認できませんでした",
+	"computerRequest.readToEnd": "許可するには、タスクを最後までスクロールしてください。",
 	"computerRequest.allowOnce": "1 回だけ許可",
 	"computerRequest.withdraw": "取り消す",
 	"computerRequest.hide": "隠す",

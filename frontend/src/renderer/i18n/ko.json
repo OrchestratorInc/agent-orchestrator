@@ -5216,6 +5216,8 @@
 	"computerRequest.getLink": "로그인 링크 받기",
 	"computerRequest.openLink": "로그인 페이지 열기",
 	"computerRequest.copyLink": "링크 복사",
+	"computerRequest.answerFailed": "답변을 확인하지 못했습니다",
+	"computerRequest.readToEnd": "허용하려면 작업을 끝까지 스크롤하세요.",
 	"computerRequest.allowOnce": "한 번 허용",
 	"computerRequest.withdraw": "허용 취소",
 	"computerRequest.hide": "숨기기",

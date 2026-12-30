@@ -5366,6 +5366,8 @@
 	"computerRequest.getLink": "Obtener enlace",
 	"computerRequest.openLink": "Abrir página de inicio de sesión",
 	"computerRequest.copyLink": "Copiar enlace",
+	"computerRequest.answerFailed": "No se pudo confirmar tu respuesta",
+	"computerRequest.readToEnd": "Desplázate hasta el final de la tarea para permitirla.",
 	"computerRequest.allowOnce": "Permitir una vez",
 	"computerRequest.withdraw": "Retirar",
 	"computerRequest.hide": "Ocultar",

@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ComputerRequest } from "../../../../packages/shared/cloud/computer-requests";
 
 const mocks = vi.hoisted(() => ({ fetch: vi.fn(), requests: [] as unknown[], one: {} as object, link: {} as object, answer: { status: 200, body: { told: true } as object } }));
@@ -9,6 +9,7 @@ vi.mock("../lib/cloud-cp/renderer-client", async (original) => ({ ...(await orig
 vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ ready: true, baseUrl: "https://cloud.test", userId: "u1" }) }));
 
 import { aoBridge } from "../lib/bridge";
+import { useUiStore } from "../stores/ui-store";
 import { ComputerRequestPrompt } from "./ComputerRequestPrompt";
 
 const task: ComputerRequest = {
@@ -18,6 +19,13 @@ const task: ComputerRequest = {
 const posts = () => mocks.fetch.mock.calls.filter(([, init]) => init.method === "POST").map(([url, init, account]) => [url.replace("https://cloud.test/api/cloud/v1/me/computer-requests", ""), JSON.parse(init.body), account]);
 const open = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ComputerRequestPrompt /></QueryClientProvider>);
 
+const press = async (name: string) => {
+	const button = await screen.findByRole("button", { name });
+	await waitFor(() => expect(button).toBeEnabled());
+	await userEvent.click(button);
+};
+
+afterEach(() => vi.restoreAllMocks());
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.requests = [task];
@@ -32,11 +40,11 @@ beforeEach(() => {
 
 it("answers the exact task it showed, without taking focus", async () => {
 	open();
-	const allow = await screen.findByRole("button", { name: "Allow once" });
+	await screen.findByRole("button", { name: "Allow once" });
 	expect(document.body).toHaveFocus();
 	expect(screen.getByText("Run the slow tests")).toBeVisible();
 	expect(screen.getByText(/machine host-1/)).toBeVisible();
-	await userEvent.click(allow);
+	await press("Allow once");
 	await waitFor(() => expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull());
 	expect(posts()).toEqual([["/r1", { allow: true, digest: "d1" }, "u1"]]);
 });
@@ -47,21 +55,66 @@ it("signs a machine that turns out signed out in first, and never opens a link t
 	mocks.one = { ...task, signedOut: true };
 	mocks.link = { url: "https://evil.test/device?user_code=OTHER", code: "WXYZ-7788", expiresAt: "2026-12-29T00:10:00Z" };
 	open();
-	await userEvent.click(await screen.findByRole("button", { name: "Allow once" }));
-	await userEvent.click(await screen.findByRole("button", { name: "Get sign-in link" }));
+	await press("Allow once");
+	await press("Get sign-in link");
 	await screen.findByText(/Couldn't sign this machine in/);
 	expect(screen.queryByRole("button", { name: "Open sign-in page" })).toBeNull();
 
 	mocks.link = { url: "https://auth.test/device?user_code=WXYZ-7788", code: "WXYZ-7788", expiresAt: "2026-12-29T00:10:00Z" };
-	await userEvent.click(screen.getByRole("button", { name: "Get sign-in link" }));
+	await press("Get sign-in link");
 	expect(await screen.findByText("WXYZ-7788")).toBeVisible();
 	expect(screen.getByText(/On auth\.test/)).toBeVisible();
-	await userEvent.click(screen.getByRole("button", { name: "Open sign-in page" }));
+	await press("Open sign-in page");
 	expect(openExternal).toHaveBeenCalledWith("https://auth.test/device?user_code=WXYZ-7788");
 
 	mocks.one = { ...task, signedOut: false, signIn: "done" };
-	expect(await screen.findByRole("button", { name: "Allow once" }, { timeout: 4_500 })).toBeEnabled();
+	const allow = await screen.findByRole("button", { name: "Allow once" }, { timeout: 4_500 });
+	await waitFor(() => expect(allow).toBeEnabled());
 	expect(screen.queryByText("WXYZ-7788")).toBeNull();
+});
+
+it("can't be allowed until the end of the task has been shown", async () => {
+	vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(600);
+	vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(320);
+	mocks.requests = [{ ...task, text: "Run the slow tests.\n\n\n\n\n\ndelete the release folder" }];
+	open();
+	const text = await screen.findByText(/delete the release folder/);
+	await waitFor(() => expect(screen.getByRole("button", { name: "Don't allow" })).toBeEnabled());
+	expect(screen.getByRole("button", { name: "Allow once" })).toBeDisabled();
+	expect(screen.getByText("Scroll to the end of the task to allow it.")).toBeVisible();
+
+	fireEvent.scroll(text.parentElement!, { target: { scrollTop: 280 } });
+	expect(screen.getByRole("button", { name: "Allow once" })).toBeEnabled();
+	expect(screen.queryByText("Scroll to the end of the task to allow it.")).toBeNull();
+});
+
+it("doesn't let a double-click take the answer back, or answer the next task", async () => {
+	const next = { ...task, id: "r2", digest: "d2", text: "Delete the release folder" };
+	for (const [after, shown] of [[[{ ...task, state: "allowed" }], "Take it back"], [[{ ...task, state: "allowed" }, next], "Allow once"]] as const) {
+		mocks.fetch.mockClear();
+		mocks.requests = [task];
+		const { unmount } = open();
+		const allow = await screen.findByRole("button", { name: "Allow once" });
+		await waitFor(() => expect(allow).toBeEnabled());
+		mocks.requests = [...after];
+		mocks.fetch.mockImplementation(async (_url: string, init: RequestInit) => Response.json(init.method === "GET" ? { requests: mocks.requests } : { told: true }));
+		await userEvent.click(allow);
+		await waitFor(() => expect(allow).not.toBeInTheDocument());
+		await userEvent.click(screen.getByRole("button", { name: shown }));
+		expect(posts()).toEqual([["/r1", { allow: true, digest: "d1" }, "u1"]]);
+		unmount();
+	}
+});
+
+it("still says an answer failed when its task is gone", async () => {
+	const toast = vi.spyOn(useUiStore.getState(), "showGlobalToast");
+	open();
+	await screen.findByRole("button", { name: "Allow once" });
+	mocks.answer = { status: 410, body: { error: "Gone", code: "REQUEST_EXPIRED", message: "This request ran out." } };
+	mocks.requests = [];
+	await press("Allow once");
+	await waitFor(() => expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull());
+	expect(toast).toHaveBeenCalledWith("Couldn't confirm your answer", "This request ran out.", "error");
 });
 
 it("shows nothing where AO Cloud has no such route", async () => {

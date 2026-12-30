@@ -4,10 +4,12 @@ import { useTranslation } from "react-i18next";
 import type { components } from "../../../api/schema";
 import type { RemoteHostView } from "../../../main/remotes-ipc";
 import type { CloudLendView } from "../../../shared/cloud-lend";
+import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { useLendHosts } from "../../hooks/useLendHosts";
 import { apiClient } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { aoBridge } from "../../lib/bridge";
+import { LOCAL_HANDS_FEATURE } from "../../lib/cloud-offering";
 import { computerUseRemoteQueryKey, fetchComputerUseRemote } from "../../lib/computer-use-remote";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
@@ -24,6 +26,7 @@ const shortTime = (at: string) => new Date(at).toLocaleTimeString(undefined, { h
 // (ADR 0010). Off by default; each session asks on this computer first.
 function CloudLendRow() {
 	const { t } = useTranslation();
+	const { features } = useCloudOffering();
 	const [view, setView] = useState<CloudLendView | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -37,6 +40,8 @@ function CloudLendRow() {
 			off();
 		};
 	}, []);
+	// A row that is already on stays, so it can be switched off.
+	if (!features.includes(LOCAL_HANDS_FEATURE) && !view?.screen) return null;
 	const toggle = async (on: boolean) => {
 		setBusy(true);
 		setError(null);

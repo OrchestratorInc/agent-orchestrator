@@ -5216,6 +5216,8 @@
 	"computerRequest.getLink": "Anmeldelink holen",
 	"computerRequest.openLink": "Anmeldeseite öffnen",
 	"computerRequest.copyLink": "Link kopieren",
+	"computerRequest.answerFailed": "Ihre Antwort konnte nicht bestätigt werden",
+	"computerRequest.readToEnd": "Scrollen Sie bis zum Ende der Aufgabe, um sie zu erlauben.",
 	"computerRequest.allowOnce": "Einmal erlauben",
 	"computerRequest.withdraw": "Zurücknehmen",
 	"computerRequest.hide": "Ausblenden",

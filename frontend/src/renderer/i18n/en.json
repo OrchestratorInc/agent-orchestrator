@@ -5275,6 +5275,8 @@
 	"computerRequest.getLink": "Get sign-in link",
 	"computerRequest.openLink": "Open sign-in page",
 	"computerRequest.copyLink": "Copy link",
+	"computerRequest.answerFailed": "Couldn't confirm your answer",
+	"computerRequest.readToEnd": "Scroll to the end of the task to allow it.",
 	"computerRequest.allowOnce": "Allow once",
 	"computerRequest.withdraw": "Take it back",
 	"computerRequest.hide": "Hide",

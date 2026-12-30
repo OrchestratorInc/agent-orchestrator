@@ -760,7 +760,10 @@ export function startCloudLend(deps: CloudLendDeps) {
 				return;
 			}
 			// Another copy of the app took over this computer's socket.
-			if (code === CLOSE_REPLACED) return;
+			if (code === CLOSE_REPLACED) {
+				stopAll("Another copy of Orchestrator is lending this computer's screen.");
+				return;
+			}
 			scheduleReconnect();
 		});
 	};

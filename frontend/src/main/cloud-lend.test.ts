@@ -384,7 +384,10 @@ describe("cloud lend", () => {
 
 		const replaced = setup();
 		socket = await replaced.open();
+		await replaced.step(socket, "c1", "scroll", { pid: 7 });
+		expect(replaced.deps.inUse).toHaveBeenLastCalledWith([expect.objectContaining({ id: expect.any(String) })]);
 		socket.emit("close", 4001, Buffer.from("replaced"));
+		expect(replaced.deps.inUse).toHaveBeenLastCalledWith([]);
 		await new Promise((resolve) => setTimeout(resolve, 1_200));
 		expect(replaced.sockets).toHaveLength(1);
 	});

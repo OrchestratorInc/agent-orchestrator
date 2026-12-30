@@ -5156,6 +5156,8 @@
 	"computerRequest.getLink": "Oturum açma bağlantısı al",
 	"computerRequest.openLink": "Oturum açma sayfasını aç",
 	"computerRequest.copyLink": "Bağlantıyı kopyala",
+	"computerRequest.answerFailed": "Yanıtınız doğrulanamadı",
+	"computerRequest.readToEnd": "İzin vermek için görevi sonuna kadar kaydırın.",
 	"computerRequest.allowOnce": "Bir kez izin ver",
 	"computerRequest.withdraw": "Geri al",
 	"computerRequest.hide": "Gizle",

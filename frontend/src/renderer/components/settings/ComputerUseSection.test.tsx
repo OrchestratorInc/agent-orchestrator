@@ -33,6 +33,8 @@ vi.mock("../../lib/bridge", () => ({
 	},
 }));
 
+vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ features: [] }) }));
+
 const settingsMocks = vi.hoisted(() => ({ computerUse: false, update: vi.fn(), error: undefined as string | undefined }));
 
 vi.mock("../../hooks/useSettings", () => ({

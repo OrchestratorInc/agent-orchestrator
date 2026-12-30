@@ -5198,6 +5198,8 @@
 	"computerRequest.getLink": "获取登录链接",
 	"computerRequest.openLink": "打开登录页面",
 	"computerRequest.copyLink": "复制链接",
+	"computerRequest.answerFailed": "无法确认你的回答",
+	"computerRequest.readToEnd": "请将任务滚动到末尾，然后才能允许。",
 	"computerRequest.allowOnce": "允许一次",
 	"computerRequest.withdraw": "撤回",
 	"computerRequest.hide": "隐藏",

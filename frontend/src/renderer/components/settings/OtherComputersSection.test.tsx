@@ -24,6 +24,8 @@ const lendMocks = vi.hoisted(() => ({
 	setScreen: vi.fn(),
 	onChanged: vi.fn(() => () => undefined),
 }));
+const offering = vi.hoisted(() => ({ features: ["local_hands"] }));
+vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => offering }));
 vi.mock("../../lib/bridge", () => ({ aoBridge: { remotes: bridgeMocks, cloudLend: lendMocks } }));
 
 import { OtherComputersSection } from "./OtherComputersSection";
@@ -40,6 +42,7 @@ function renderSection(kind: "browser" | "screen") {
 }
 
 beforeEach(() => {
+	offering.features = ["local_hands"];
 	lendMocks.view = { screen: false, signedIn: true, state: "off" };
 	lendMocks.status.mockReset().mockImplementation(async () => lendMocks.view);
 	lendMocks.setScreen.mockReset();
@@ -146,6 +149,18 @@ describe("OtherComputersSection", () => {
 		await waitFor(() => expect(row).toBeEnabled());
 		await userEvent.click(row);
 		expect(await screen.findByRole("alert")).toHaveTextContent("This computer can't store the lending key securely.");
+	});
+
+	it("shows the Cloud row only where the organization offers it, or while it is on", async () => {
+		offering.features = [];
+		const { unmount } = renderSection("screen");
+		await screen.findByRole("switch", { name: "MacBook Air" });
+		await waitFor(() => expect(lendMocks.status).toHaveBeenCalled());
+		expect(screen.queryByRole("switch", { name: "My Cloud sessions" })).toBeNull();
+		unmount();
+		lendMocks.view = { screen: true, signedIn: true, state: "unreachable" };
+		renderSection("screen");
+		expect(await screen.findByRole("switch", { name: "My Cloud sessions" })).toBeChecked();
 	});
 
 	it("shows no Cloud row for the browser", async () => {

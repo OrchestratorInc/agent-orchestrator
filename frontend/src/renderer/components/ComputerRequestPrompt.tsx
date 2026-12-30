@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	COMPUTER_REQUESTS_ABSENT_POLL_MS, COMPUTER_REQUESTS_POLL_MS, computerRequestDetails, nextComputerRequest, signInLinkSite,
@@ -7,17 +7,18 @@ import {
 } from "../../../../packages/shared/cloud/computer-requests";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { useEdgeFadeRef } from "../hooks/useEdgeFade";
+import { useEdgeFade } from "../hooks/useEdgeFade";
 import { aoBridge } from "../lib/bridge";
 import { answerComputerRequest, computerSignInLink, getComputerRequest, listComputerRequests } from "../lib/computer-requests";
 import { openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { useUiStore } from "../stores/ui-store";
 import { CloudMark } from "./CloudMark";
-import { Folded } from "./chat/WorkerUpdates";
 import { Button } from "./ui/button";
 
 const NOTIFICATION_CHARS = 500;
 const SIGN_IN_POLL_MS = 3_000;
+/** Longer than a double-click, so its second click never answers what the first one brought up. */
+const SETTLE_MS = 700;
 
 /**
  * Asks the owner to allow one exact task a Cloud session wants to run on one of
@@ -75,7 +76,20 @@ function ComputerRequestCard({ request: listed, baseUrl, account, onChanged, onH
 	onHide: () => void;
 }) {
 	const { t } = useTranslation();
-	const fadeText = useEdgeFadeRef<HTMLDivElement>();
+	const text = useRef<HTMLDivElement>(null);
+	useEdgeFade(text);
+	const [readToEnd, setReadToEnd] = useState(false);
+	const checkRead = () => {
+		const element = text.current;
+		if (element && element.scrollHeight - element.clientHeight - element.scrollTop <= 2) setReadToEnd(true);
+	};
+	useLayoutEffect(() => {
+		if (!text.current) return;
+		checkRead();
+		const observer = new ResizeObserver(checkRead);
+		observer.observe(text.current);
+		return () => observer.disconnect();
+	}, []);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const [link, setLink] = useState<ComputerSignInLink>();
 	const [refusedSignedOut, setRefusedSignedOut] = useState(false);
@@ -95,7 +109,10 @@ function ComputerRequestCard({ request: listed, baseUrl, account, onChanged, onH
 		onSuccess: ({ told }) => {
 			if (!told) showGlobalToast(t("cloudAccess.notTold"), t("cloudAccess.notToldBody"), "error");
 		},
-		onError: (error) => { if (error instanceof AoError && error.code === "HOST_SIGNED_OUT") setRefusedSignedOut(true); },
+		onError: (error) => {
+			if (error instanceof AoError && error.code === "HOST_SIGNED_OUT") setRefusedSignedOut(true);
+			else showGlobalToast(t("computerRequest.answerFailed"), error.message, "error");
+		},
 		onSettled: onChanged,
 	});
 	const signIn = useMutation({
@@ -111,14 +128,20 @@ function ComputerRequestCard({ request: listed, baseUrl, account, onChanged, onH
 		: outcome === "expired" ? t("computerRequest.linkExpired")
 			: outcome === "failed" ? t("computerRequest.signInFailed") : undefined;
 	const waitingForSignIn = link && site && signedOut && !failed;
-	const error = answer.error ?? signIn.error;
+	const step = `${listed.state}:${signedOut}:${Boolean(waitingForSignIn)}`;
+	const [settledStep, setSettledStep] = useState<string>();
+	useEffect(() => {
+		const timer = setTimeout(() => setSettledStep(step), SETTLE_MS);
+		return () => clearTimeout(timer);
+	}, [step]);
+	const settling = settledStep !== step;
 	return (
 		<section
 			data-browser-native-overlay="true"
 			data-state="open"
 			aria-label={title}
-			// oxlint-disable-next-line shadcn/no-arbitrary-values -- the toasts' layer, above dialogs
-			className="animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate fixed bottom-3 left-3 z-[calc(var(--z-overlay)+1)] flex w-96 flex-col gap-3 rounded-panel border border-border-strong bg-settings-menu p-3 text-sm shadow-lg"
+			// oxlint-disable-next-line shadcn/no-arbitrary-values -- the toasts' layer, above dialogs, and never taller than the window
+			className="animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate fixed bottom-3 left-3 z-[calc(var(--z-overlay)+1)] flex max-h-[calc(100dvh-1.5rem)] w-96 flex-col gap-3 overflow-y-auto rounded-panel border border-border-strong bg-settings-menu p-3 text-sm shadow-lg"
 		>
 			<div role="status" className="flex items-start gap-2.5">
 				<CloudMark />
@@ -127,16 +150,17 @@ function ComputerRequestCard({ request: listed, baseUrl, account, onChanged, onH
 					<p className="truncate text-xs text-muted-foreground" title={listed.hostId}>{t("computerRequest.where", { project: listed.projectName, host: listed.hostId })}</p>
 				</div>
 			</div>
-			<div className="flex flex-col gap-1">
+			<div className="flex min-h-24 flex-col gap-1">
 				<p className="text-xs text-muted-foreground">
 					{t(listed.action === "start" ? "computerRequest.start" : "computerRequest.message", { target: listed.target })}
 				</p>
 				{details ? <p className="break-words text-xs text-muted-foreground">{details}</p> : null}
-				<blockquote className="border-l-2 border-border-strong pl-2.5">
-					<div ref={fadeText} className="edge-fade harness-list-scrollbar max-h-80 overflow-y-auto overscroll-contain pr-2">
-						<Folded watch={listed.text}><p className="whitespace-pre-wrap break-words text-foreground">{listed.text}</p></Folded>
+				<blockquote className="flex min-h-0 flex-col border-l-2 border-border-strong pl-2.5">
+					<div ref={text} onScroll={checkRead} className="edge-fade harness-list-scrollbar max-h-80 min-h-0 overflow-y-auto overscroll-contain pr-2">
+						<p className="whitespace-pre-wrap break-words text-foreground">{listed.text}</p>
 					</div>
 				</blockquote>
+				{readToEnd || allowed ? null : <p className="text-xs leading-snug text-warning">{t("computerRequest.readToEnd")}</p>}
 			</div>
 			{listed.outsideFeedback ? <p className="text-xs leading-snug text-warning">{t("cloudAccess.outsideFeedback")}</p> : null}
 			{waitingForSignIn ? (
@@ -152,21 +176,21 @@ function ComputerRequestCard({ request: listed, baseUrl, account, onChanged, onH
 			)}
 			{failed ? <p role="alert" className="text-xs leading-snug text-error">{failed}</p> : null}
 			{link && !site ? <p role="alert" className="text-xs leading-snug text-error">{t("computerRequest.signInFailed")}</p> : null}
-			{error ? <p role="alert" className="text-xs leading-snug text-error">{error.message}</p> : null}
+			{signIn.error ? <p role="alert" className="text-xs leading-snug text-error">{signIn.error.message}</p> : null}
 			<div className="flex flex-wrap justify-end gap-2">
-				{allowed ? <Button type="button" size="sm" variant="ghost" onClick={onHide}>{t("computerRequest.hide")}</Button> : null}
-				<Button type="button" size="sm" variant={allowed ? "secondary" : "ghost"} disabled={answer.isPending} onClick={() => answer.mutate(false)}>
+				{allowed ? <Button type="button" size="sm" variant="ghost" disabled={settling} onClick={onHide}>{t("computerRequest.hide")}</Button> : null}
+				<Button type="button" size="sm" variant={allowed ? "secondary" : "ghost"} disabled={settling || answer.isPending} onClick={() => answer.mutate(false)}>
 					{t(allowed ? "computerRequest.withdraw" : "cloudAccess.deny")}
 				</Button>
 				{waitingForSignIn ? (
 					<>
-						<Button type="button" size="sm" variant="secondary" onClick={() => void aoBridge.clipboard.writeText(link.url)}>{t("computerRequest.copyLink")}</Button>
-						<Button type="button" size="sm" variant="accent" onClick={() => openLinkInSystemBrowser(link.url)}>{t("computerRequest.openLink")}</Button>
+						<Button type="button" size="sm" variant="secondary" disabled={settling} onClick={() => void aoBridge.clipboard.writeText(link.url)}>{t("computerRequest.copyLink")}</Button>
+						<Button type="button" size="sm" variant="accent" disabled={settling} onClick={() => openLinkInSystemBrowser(link.url)}>{t("computerRequest.openLink")}</Button>
 					</>
 				) : signedOut ? (
-					<Button type="button" size="sm" variant="accent" disabled={signIn.isPending} onClick={() => signIn.mutate()}>{t("computerRequest.getLink")}</Button>
+					<Button type="button" size="sm" variant="accent" disabled={settling || signIn.isPending} onClick={() => signIn.mutate()}>{t("computerRequest.getLink")}</Button>
 				) : allowed ? null : (
-					<Button type="button" size="sm" variant="accent" disabled={answer.isPending} onClick={() => answer.mutate(true)}>{t("computerRequest.allowOnce")}</Button>
+					<Button type="button" size="sm" variant="accent" disabled={settling || !readToEnd || answer.isPending} onClick={() => answer.mutate(true)}>{t("computerRequest.allowOnce")}</Button>
 				)}
 			</div>
 		</section>
