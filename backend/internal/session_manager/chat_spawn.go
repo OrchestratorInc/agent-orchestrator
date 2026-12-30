@@ -342,8 +342,8 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			if prepareErr != nil {
 				return nil, errors.Errorf("%w: %w", ErrSpawnBrowser, prepareErr)
 			}
-			if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
-				m.augmentAgentRuntimeEnv(agent, launchEnv)
+			if err := m.prepareChatAgentEnv(launchCtx, prepared, in.workspace.Path, launchEnv); err != nil {
+				return nil, errors.Errorf("%w: %w", ErrSpawnBrowser, err)
 			}
 			routeTracker.update(launchCtx, in.cfg.Harness, launchEnv)
 			in.record = prepared
@@ -900,8 +900,8 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 			if prepareErr != nil {
 				return nil, prepareErr
 			}
-			if agent, ok := m.agents.Agent(rec.Harness); ok {
-				m.augmentAgentRuntimeEnv(agent, launchEnv)
+			if err := m.prepareChatAgentEnv(launchCtx, prepared, launchPath, launchEnv); err != nil {
+				return nil, err
 			}
 			m.applyImportedConfigEnv(launchCtx, rec, launchEnv)
 			routeTracker.update(launchCtx, rec.Harness, launchEnv)

@@ -1762,6 +1762,33 @@ func TestChatSpawnPersistsBrowserCapabilityBeforeControllerStart(t *testing.T) {
 	}
 }
 
+type browserRegistryAgent struct{ fakeAgent }
+
+func (browserRegistryAgent) PrepareBrowserLaunch(_ context.Context, cfg ports.WorkspaceHookConfig) error {
+	if cfg.ChatMode && cfg.BrowserRunCommand != "" && cfg.Env[EnvBrowserCapability] != "" {
+		cfg.Env["CODEWHALE_MCP_CONFIG"] = filepath.Join(cfg.DataDir, cfg.SessionID, "mcp.json")
+	}
+	return nil
+}
+
+func TestChatBrowserRegistrySurvivesControllerEnvironmentRebuild(t *testing.T) {
+	launcher := &recordingLauncher{}
+	mgr, _, _ := newChatManager(t, launcher)
+	mgr.agents = singleAgent{agent: browserRegistryAgent{}}
+	mgr.browserCapabilities = &recordingBrowserAuthority{authority: browsersvc.NewAuthority()}
+	mgr.SetBrowserScripts(func(context.Context) bool { return true }, func() bool { return true })
+	rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+		ProjectID: chatTestProject, Kind: domain.KindWorker,
+		Harness: domain.HarnessCodewhale, RequestedMode: domain.SessionModeChat,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := launcher.started[0].Env["CODEWHALE_MCP_CONFIG"]; got != filepath.Join(mgr.dataDir, string(rec.ID), "mcp.json") {
+		t.Fatal("missing the session's MCP registry at actual process launch")
+	}
+}
+
 func TestChatExtensionGetsOnlyTheDaemonExecutableForTheCurrentCapability(t *testing.T) {
 	mgr, store, _ := newChatManager(t, &recordingLauncher{})
 	seedChatResumeSession(store, domain.ActivityExited)

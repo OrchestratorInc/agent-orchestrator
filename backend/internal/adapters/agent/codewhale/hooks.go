@@ -106,13 +106,16 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if err := hookutil.EnsureWorkspaceGitignore(dir, standingInstructionsName); err != nil {
 		return errors.Errorf("codewhale.GetAgentHooks: gitignore: %w", err)
 	}
-	return p.installBrowserServer(ctx, cfg)
+	if cfg.ChatMode {
+		return nil // The controller prepares its own launch environment.
+	}
+	return p.PrepareBrowserLaunch(ctx, cfg)
 }
 
 // CODEWHALE_MCP_CONFIG selects a registry rather than adding one. Leave
 // any existing selection or default registry intact. Project MCP files are
 // separately reviewed by the user and must stay under their control.
-func (p *Plugin) installBrowserServer(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
+func (p *Plugin) PrepareBrowserLaunch(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
 	if cfg.BrowserRunCommand == "" || cfg.Env == nil || !filepath.IsAbs(cfg.DataDir) {
 		return nil
 	}

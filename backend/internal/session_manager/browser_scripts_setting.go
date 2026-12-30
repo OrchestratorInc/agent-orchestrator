@@ -36,6 +36,7 @@ const (
 	browserManagedMCP
 	browserToolOnly
 	browserNative
+	browserOptional
 	browserStdin
 )
 
@@ -53,28 +54,34 @@ func (m *Manager) browserRoute(ctx context.Context, chat bool) browserRoute {
 		return chatBrowserRoute(harness)
 	}
 	switch harness {
-	case domain.HarnessPi, domain.HarnessOMP, domain.HarnessTau, domain.HarnessVibe:
+	case domain.HarnessPi, domain.HarnessOMP, domain.HarnessTau:
 		return browserNative
 	case domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessKilocode, domain.HarnessOpenInterpreter,
-		domain.HarnessAmp, domain.HarnessQwen, domain.HarnessCopilot, domain.HarnessGoose, domain.HarnessMiMoCode, domain.HarnessCrush, domain.HarnessGemini,
-		domain.HarnessKimi, domain.HarnessMastraCode, domain.HarnessCodewhale:
+		domain.HarnessAmp, domain.HarnessQwen, domain.HarnessCopilot, domain.HarnessGoose:
 		return browserToolOnly
+	// Project trust, an existing registry or a user-owned tool can prevent
+	// these clients from loading the optional entry.
+	case domain.HarnessMiMoCode, domain.HarnessCrush, domain.HarnessGemini, domain.HarnessKimi,
+		domain.HarnessMastraCode, domain.HarnessCodewhale, domain.HarnessVibe:
+		return browserOptional
 	}
 	return browserStdin
 }
 
 func chatBrowserRoute(harness domain.AgentHarness) browserRoute {
 	switch harness {
-	case domain.HarnessPi, domain.HarnessOMP, domain.HarnessTau, domain.HarnessUnreal, domain.HarnessVibe:
+	case domain.HarnessPi, domain.HarnessOMP, domain.HarnessTau, domain.HarnessUnreal:
 		return browserNative
-	case domain.HarnessAmp, domain.HarnessCrush, domain.HarnessMastraCode, domain.HarnessCodewhale:
+	case domain.HarnessAmp:
 		return browserToolOnly
+	case domain.HarnessCrush, domain.HarnessMastraCode, domain.HarnessCodewhale, domain.HarnessVibe:
+		return browserOptional
 	// Bridges don't forward ACP servers. These native clients either ignore
 	// session servers or don't pass the browser capability to stdio children.
 	case domain.HarnessAider, domain.HarnessContinue, domain.HarnessMemcode,
 		domain.HarnessPerplexity,
 		domain.HarnessStakpak, domain.HarnessOpenInterpreter,
-		domain.HarnessOpenHands:
+		domain.HarnessOpenHands, domain.HarnessPrimeAgent:
 		return browserStdin
 	}
 	return browserManagedMCP

@@ -81,7 +81,7 @@ func TestBrowserMCPUsesPrivateOverlayOnlyWhenUserSlotIsFree(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.ChatMode = true
-	if err := p.GetAgentHooks(context.Background(), cfg); err != nil || env["CODEWHALE_MCP_CONFIG"] != "" {
+	if err := p.PrepareBrowserLaunch(context.Background(), cfg); err != nil || env["CODEWHALE_MCP_CONFIG"] != "" {
 		t.Fatalf("shadowed an existing server registry: %v", err)
 	}
 }

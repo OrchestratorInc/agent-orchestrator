@@ -349,8 +349,8 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 			if prepareErr != nil {
 				return nil, errors.Errorf("%w: %w", ErrSpawnBrowser, prepareErr)
 			}
-			if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
-				m.augmentAgentRuntimeEnv(agent, launchEnv)
+			if err := m.prepareChatAgentEnv(launchCtx, prepared, ws.Path, launchEnv); err != nil {
+				return nil, errors.Errorf("%w: %w", ErrSpawnBrowser, err)
 			}
 			routeTracker.update(launchCtx, in.cfg.Harness, launchEnv)
 			in.record = prepared

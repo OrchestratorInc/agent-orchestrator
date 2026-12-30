@@ -8950,13 +8950,16 @@ func (m *Manager) browserSection(browserRun browserRoute) string {
 	if browserRun != browserCommands {
 		invoke := "call Orchestrator's `ao` tool `browser_run` directly"
 		actions := "Use `ao browser` in the shell"
+		const stdin = "run `ao browser run` in the shell with the `browser_run` arguments from `ao browser run --schema` as JSON on stdin"
 		switch browserRun {
 		case browserNative:
 			invoke = "call `browser_run` directly"
 		case browserManagedMCP:
 			actions = "The `ao` tool `browser` runs single `ao browser` actions: use it"
 		case browserStdin:
-			invoke = "run `ao browser run` in the shell with the `browser_run` arguments from `ao browser run --schema` as JSON on stdin"
+			invoke = stdin
+		case browserOptional:
+			invoke = "call `browser_run` directly if listed, otherwise " + stdin
 		}
 		browserSection = "## Orchestrator desktop Browser panel\n\n" +
 			"To inspect or control the live page the user sees, " + invoke + " (use `display()` for screenshots). Read `commands/browser-run.md` first. " +
@@ -9555,6 +9558,26 @@ func (m *Manager) prepareWorkerLaunchEnv(
 	return rec, env, nil
 }
 
+// A controller rebuilds its environment after workspace hooks run. Prepare
+// any launch-only registry against that fresh environment, including on
+// resume. Never copy a previous controller's environment or its capability.
+func (m *Manager) prepareChatAgentEnv(ctx context.Context, rec domain.SessionRecord, workspace string, env map[string]string) error {
+	agent, ok := m.agents.Agent(rec.Harness)
+	if !ok {
+		return nil
+	}
+	m.augmentAgentRuntimeEnv(agent, env)
+	if prep, ok := agent.(interface {
+		PrepareBrowserLaunch(context.Context, ports.WorkspaceHookConfig) error
+	}); ok && env[config.EnvBrowserRunCommand] != "" {
+		return prep.PrepareBrowserLaunch(ctx, ports.WorkspaceHookConfig{
+			SessionID: string(rec.ID), WorkspacePath: workspace, DataDir: m.dataDir, Env: env,
+			ChatMode: true, BrowserRunCommand: env[config.EnvBrowserRunCommand],
+		})
+	}
+	return nil
+}
+
 // prepareChatControllerEnv is the Chat launch variant: the service supplies the
 // exact durable owner selected under its controller gate, while Session Manager
 // retains responsibility for issuing and persisting the split credential.
@@ -9573,7 +9596,7 @@ func (m *Manager) prepareChatControllerEnv(
 		return rec, nil, errors.Errorf("persist browser capability verifier: %w", err)
 	}
 	switch chatBrowserRoute(rec.Harness) {
-	case browserNative, browserToolOnly:
+	case browserNative, browserToolOnly, browserOptional:
 		env[config.EnvBrowserRunCommand] = m.browserRunCommand(ctx, rec.ID, env)
 	case browserManagedMCP:
 		// ACP cannot specify a per-server timeout. Kimi Code's default
