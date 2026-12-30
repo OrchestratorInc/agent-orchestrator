@@ -3268,6 +3268,23 @@ export interface paths {
         patch: operations["updateProjectRepo"];
         trace?: never;
     };
+    "/api/v1/projects/{id}/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Review every pull request of the project with one reviewer, or turn the question about them on or off */
+        patch: operations["setProjectReviews"];
+        trace?: never;
+    };
     "/api/v1/projects/{id}/routines": {
         parameters: {
             query?: never;
@@ -9120,6 +9137,10 @@ export interface components {
             multiSelect?: boolean;
             options?: components["schemas"]["AskConversationQuestionOption"][];
             question: string;
+            /** @description With reviewPr: the user already asked for the review, so the card is always shown. */
+            reviewAsked?: boolean;
+            /** @description Makes this the question whether to review that pull request. The card offers the agents and models, and is shown only to users who usually review their pull requests. */
+            reviewPr?: string;
         };
         AskConversationQuestionAnswer: {
             answers: string[];
@@ -9136,7 +9157,7 @@ export interface components {
             answers?: components["schemas"]["AskConversationQuestionAnswer"][];
             requestId?: string;
             /** @enum {string} */
-            status: "answered" | "skipped" | "pending";
+            status: "answered" | "skipped" | "pending" | "not_asked";
         };
         AssignSessionFolderRequest: {
             /** @description Folder to move them into. Omit to take them out of any folder. */
@@ -11024,6 +11045,11 @@ export interface components {
             upgraded: string[];
         };
         ControllersUsageCloudHour: {
+            /**
+             * Format: int64
+             * @description The part of cacheCreationInputTokens written with a one-hour lifetime.
+             */
+            cacheCreation1hInputTokens?: number;
             /** Format: int64 */
             cacheCreationInputTokens: number;
             /** Format: int64 */
@@ -11040,8 +11066,15 @@ export interface components {
             /** Format: int64 */
             outputTokens: number;
             projectId?: string;
+            /**
+             * Format: int64
+             * @description A size every request's whole input was larger than, for long-context prices.
+             */
+            requestInputAboveTokens?: number;
             /** Format: int64 */
             requests: number;
+            /** @description The speed tier the requests ran at, such as fast or priority; empty is standard. */
+            serviceTier?: string;
             sessionId: string;
             sessionTitle?: string;
             /** @description The model API: anthropic, openai, chatgpt, openrouter or opencode. */
@@ -13109,6 +13142,7 @@ export interface components {
             postCreate?: string[];
             preRemove?: string[];
             retention?: components["schemas"]["DomainRetentionConfig"];
+            reviewQuestionOff?: boolean;
             reviewerRules?: string;
             reviewerRulesFile?: string;
             reviewers?: components["schemas"]["DomainReviewerConfig"][];
@@ -13528,6 +13562,7 @@ export interface components {
         };
         ReposetupRepoCheck: {
             gaps?: components["schemas"]["ReposetupRepoGap"][];
+            hasUncommittedFiles?: boolean;
             name: string;
             owners?: string[];
             path: string;
@@ -14643,6 +14678,12 @@ export interface components {
             /** @enum {string} */
             permissions: "default" | "accept-edits" | "auto" | "bypass-permissions";
             sourceHarness?: string;
+        };
+        SetProjectReviewsInput: {
+            ask: boolean;
+            /** @description The open pull requests the user agreed to. A running worker with any other open one keeps its own review settings. */
+            prUrls?: string[];
+            reviewer?: components["schemas"]["DomainReviewerConfig"];
         };
         SetReviewActivityRequest: {
             /** @description Native reviewer session identifier used to resume its transcript. */
@@ -28020,6 +28061,60 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateProjectRepoInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setProjectReviews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetProjectReviewsInput"];
             };
         };
         responses: {

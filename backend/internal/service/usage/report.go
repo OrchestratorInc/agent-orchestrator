@@ -62,7 +62,7 @@ func (r *ReportReader) Report(ctx context.Context, days, offset int, timeZone st
 		}
 		events = kept
 	}
-	return r.build(report, periodOf, events), nil
+	return r.build(report, periodOf, events, r.prices()), nil
 }
 
 // window is the report's empty shell for the last days, offset whole windows
@@ -111,12 +111,15 @@ func (r *ReportReader) window(days, offset int, timeZone string) (domain.UsageRe
 	return report, periodOf, nil
 }
 
-// build fills the report's rows and sessions from the window's events.
-func (r *ReportReader) build(report domain.UsageReport, periodOf func(time.Time) string, events []domain.UsageReportEvent) domain.UsageReport {
-	var snapshot *pricing.Snapshot
-	if r.pricing != nil {
-		snapshot = r.pricing.Snapshot()
+func (r *ReportReader) prices() *pricing.Snapshot {
+	if r.pricing == nil {
+		return nil
 	}
+	return r.pricing.Snapshot()
+}
+
+// build fills the report's rows and sessions from the window's events.
+func (r *ReportReader) build(report domain.UsageReport, periodOf func(time.Time) string, events []domain.UsageReportEvent, snapshot *pricing.Snapshot) domain.UsageReport {
 	splits := costSplits(snapshot, events)
 
 	type rowKey struct {
@@ -166,6 +169,9 @@ func (r *ReportReader) build(report domain.UsageReport, periodOf func(time.Time)
 		if costs.InputCostNanos != nil && costs.CachedInputCostNanos != nil && costs.OutputCostNanos != nil {
 			input := *costs.InputCostNanos
 			writeCost := min(roundNanos(float64(input)*split.writeShare), input)
+			if event.CacheWriteCostNanos != nil {
+				writeCost = min(max(*event.CacheWriteCostNanos, 0), input)
+			}
 			row.InputCostNanos += input - writeCost
 			row.CacheWriteCostNanos += writeCost
 			row.CacheReadCostNanos += *costs.CachedInputCostNanos
@@ -218,14 +224,15 @@ func eventCount(event domain.UsageReportEvent) int64 {
 }
 
 type priceKey struct {
-	provider domain.UsageProviderID
-	billing  string
-	model    string
-	tier     string
+	provider   domain.UsageProviderID
+	billing    string
+	model      string
+	tier       string
+	inputAbove int64
 }
 
 func priceKeyOf(event domain.UsageReportEvent) priceKey {
-	return priceKey{provider: event.ProviderID, billing: event.BillingProviderID, model: event.ModelID, tier: event.ServiceTier}
+	return priceKey{provider: event.ProviderID, billing: event.BillingProviderID, model: event.ModelID, tier: event.ServiceTier, inputAbove: event.RequestInputAbove}
 }
 
 type costSplit struct {
@@ -264,7 +271,7 @@ func costSplits(snapshot *pricing.Snapshot, events []domain.UsageReportEvent) ma
 			return domain.ModelUsageEvent{
 				ProviderID: key.provider, BillingProviderID: key.billing, ModelID: key.model, ServiceTier: tier,
 				Tokens: domain.UsageTokenMetrics{
-					CachedInputTokens: &cached, UncachedInputTokens: &uncached, OutputTokens: &sum.output,
+					InputTokens: longContextInput(key.inputAbove), CachedInputTokens: &cached, UncachedInputTokens: &uncached, OutputTokens: &sum.output,
 				},
 				ProviderUsageJSON: syntheticProviderUsage(sum.write, sum.write1h),
 			}

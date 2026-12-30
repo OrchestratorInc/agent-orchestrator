@@ -291,6 +291,7 @@ export type ActivityDetail = {
 		type?: "object";
 		required?: string[];
 		properties?: Record<string, InputProperty>;
+		_meta?: Record<string, unknown>;
 	};
 	url?: string;
 	elicitationId?: string;

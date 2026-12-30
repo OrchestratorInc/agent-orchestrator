@@ -603,6 +603,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		TurnsDispatched:     lcStack.LCM.ChatTurnsDispatched,
 		Store:               store,
 		Sessions:            store,
+		Reviews:             store,
 		Renders:             attachmentstore.New(cfg.DataDir),
 		DataDir:             cfg.DataDir,
 		SkillSharingEnabled: settingsSvc.SkillSharingEnabled,

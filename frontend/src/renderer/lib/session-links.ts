@@ -2,7 +2,8 @@ import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverabl
 import { isAppLink } from "./app-links";
 import { decodePath } from "./workspace-file-path";
 
-export type SessionLinkTarget = { projectId: string; sessionId: string };
+/** `hostId` is set when the session is not on the machine its chat runs on: that machine's ID, or `cloud`. */
+export type SessionLinkTarget = { projectId: string; sessionId: string; hostId?: string };
 export type ArtifactLinkTarget = SessionLinkTarget & { path: string };
 export type ResolvedSessionLink = SessionLinkTarget & { isTerminated: boolean };
 export type SessionLinkWorkspace = {
@@ -14,6 +15,9 @@ const SESSION_LINK_PREFIX = "ao://sessions/";
 const WEB_SESSION_LINK_PREFIX = "https://orchestrator.inc/open/session/";
 const WEB_PROJECT_LINK_PREFIX = "https://orchestrator.inc/open/project/";
 const ARTIFACT_SEGMENT = "artifacts";
+const LINK_HOST = /\?host=([^?#&/\s]+)$/;
+/** The `host` of a link to a Cloud session, as in its web link. */
+export const CLOUD_LINK_HOST = "cloud";
 // Session and artifact links, and in-app place links (app-links.ts).
 const RAW_SESSION_LINK = /ao:\/\/(?:sessions|settings|artifacts|automations|projects)\b\S*/g;
 const TRAILING_PUNCTUATION = /[.,;:!?]+$/;
@@ -31,11 +35,15 @@ const TRAILING_DELIMITERS = [
 	["‹", "›"],
 ] as const;
 
-/** Strictly parse the in-app session route, `ao://sessions/{project}/{session}`. */
+/** Strictly parse the in-app session route, `ao://sessions/{project}/{session}`, with `?host={machine}` for one elsewhere. */
 export function parseSessionLink(value: string): SessionLinkTarget | undefined {
-	const segments = linkSegments(value);
+	const host = LINK_HOST.exec(value);
+	const segments = linkSegments(host ? value.slice(0, host.index) : value);
 	if (segments?.length !== 2) return undefined;
-	return sessionTarget(segments);
+	const target = sessionTarget(segments);
+	if (!target || !host) return target;
+	const hostId = decodeSegment(host[1]!)?.trim();
+	return hostId ? { ...target, hostId } : undefined;
 }
 
 /** Strictly parse the in-app artifact route, `ao://sessions/{project}/{session}/artifacts/{path}`. */
@@ -54,8 +62,8 @@ export function parseArtifactLink(value: string): ArtifactLinkTarget | undefined
 }
 
 /** The canonical session route, `ao://sessions/{project}/{session}`, with each id percent-encoded. */
-export function sessionLink(projectId: string, sessionId: string): string {
-	return `${SESSION_LINK_PREFIX}${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}`;
+export function sessionLink(projectId: string, sessionId: string, hostId?: string): string {
+	return `${SESSION_LINK_PREFIX}${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}${hostId ? `?host=${encodeURIComponent(hostId)}` : ""}`;
 }
 
 export function cloudSessionWebLink(projectId: string, sessionId: string, orgId: string): string {
@@ -212,7 +220,7 @@ export function isSessionLink(value: string): boolean {
 
 export function resolveSessionLink(value: string, workspaces: SessionLinkWorkspace[]): ResolvedSessionLink | undefined {
 	const target = parseSessionLink(value) ?? parseArtifactLink(value);
-	if (!target) return undefined;
+	if (!target || target.hostId) return undefined;
 	// Remote hosts merge into one list and each contributes its own standalone
 	// entry, so several workspaces can share an id; the first id match is not
 	// necessarily the one holding the session.
@@ -233,6 +241,36 @@ export function findSessionLinks(text: string): Array<{ start: number; end: numb
 		matches.push({ start: match.index, end: match.index + candidate.length, text: candidate });
 	}
 	return matches;
+}
+
+// A bare session link in raw Markdown, where emphasis, quotes, brackets and table bars can follow it.
+const MARKDOWN_SESSION_LINK = /ao:\/\/sessions\/[^\s<>()[\]{}*`'"|“”‘’«»‹›「」『』（）【】《》〈〉。，、！？；：…]+/g;
+const PRIVATE_USE = /[\ue000-\uf8ff]/;
+
+/**
+ * Markdown with each bare session link as a private-use character, and the `restore` that puts the sessions' titles there
+ * once the Markdown is cleaned up, so the cleanup changes no title. A link nobody can name stays as written.
+ */
+export function markSessionLinks(markdown: string, titleOf: (target: SessionLinkTarget) => string | undefined): { text: string; restore: (cleaned: string) => string } {
+	const titles: string[] = [];
+	// Text with private-use characters of its own gets the titles at once, so none of its characters turns into a title.
+	const direct = PRIVATE_USE.test(markdown);
+	let text = "";
+	let cursor = 0;
+	for (const match of markdown.matchAll(MARKDOWN_SESSION_LINK)) {
+		const link = match[0].replace(/[_~.,;:!?]+$/, "");
+		const target = markdown.slice(0, match.index).endsWith("](") ? undefined : parseSessionLink(link);
+		const title = target && titleOf(target)?.trim();
+		if (!title) continue;
+		const end = match.index + link.length;
+		const autolink = markdown[match.index - 1] === "<" && markdown[end] === ">";
+		text += markdown.slice(cursor, autolink ? match.index - 1 : match.index) + (direct ? title : String.fromCharCode(0xe000 + titles.push(title) - 1));
+		cursor = autolink ? end + 1 : end;
+	}
+	return {
+		text: text + markdown.slice(cursor),
+		restore: (cleaned) => direct ? cleaned : cleaned.replace(/[\ue000-\uf8ff]/g, (mark) => titles[mark.charCodeAt(0) - 0xe000] ?? mark),
+	};
 }
 
 function trimSessionLinkCandidate(value: string, precedingText: string): string {

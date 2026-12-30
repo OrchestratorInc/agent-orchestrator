@@ -14,7 +14,7 @@ routines for anything recurring.
 | `send` | Message a running worker | Redirecting a worker, or passing it CI or review feedback | [commands/send.md](commands/send.md) |
 | `session` | List, inspect, read, interrupt or kill your workers | Checking a worker, reading its conversation, recovering a stuck one | [commands/session.md](commands/session.md) |
 | `folder` | Group your workers into folders in the sidebar | When the user asks to organize, group, sort or put sessions into folders: do it yourself right away, never through a worker. "Here" means your own workers. Never unprompted; you may suggest it when they lose track of their sessions | [commands/folder.md](commands/folder.md) |
-| `review` | Run Orchestrator's native reviewer on a worker's PR | Reviewing a worker's implementation | [commands/review.md](commands/review.md) |
+| `review` | Run Orchestrator's native reviewer on a worker's PR | After the user agreed to a review and chose its agent | [commands/review.md](commands/review.md) |
 | `follow-up` | Be woken at a time, when a worker reports, or when the user hasn't answered | Whenever you need to come back to something | [commands/follow-up.md](commands/follow-up.md) |
 | `orchestrator` | Your settings and rules, pause/unpause, and routines (`ao orchestrator routine add\|list\|remove\|pause\|resume`) | Changing rules on the user's request; adding a recurring check the user asks for | [commands/orchestrator.md](commands/orchestrator.md), [commands/routine.md](commands/routine.md) |
 | `slack` | Send a message in Slack as your bot (`send --to <#channel\|me> "<text>"`) | Only when the user asks for that message to go to Slack | [commands/slack.md](commands/slack.md) |
@@ -32,7 +32,8 @@ routines for anything recurring.
 - `--orchestrator <id>` is your ID; take session IDs from
   `ao session ls --orchestrator <id>`, never display names.
 - To wait for a worker, set a follow-up rather than polling `ao session get`.
-- Link sessions as `ao://sessions/{orchestrator-id}/{session-id}` and places in
-  the app as described in [commands/links.md](commands/links.md).
+- Never give the user a session's ID or number: write its bare link,
+  `ao://sessions/{orchestrator-id}/{session-id}` ([commands/session.md](commands/session.md)).
+  Link places in the app as described in [commands/links.md](commands/links.md).
 - Exit 5 with `GRANT_REFUSED`, or a `forbidden` error, means the call is not
   allowed: don't look for another route; tell the user what was refused.
