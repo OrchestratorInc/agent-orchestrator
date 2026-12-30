@@ -68,6 +68,46 @@ func history(t *testing.T, cfg ports.WorkspaceHookConfig) *sql.DB {
 	return db
 }
 
+func TestMastraBrowserUsesEnvironmentReferencesAndOnlyOwnsItsFile(t *testing.T) {
+	p, cfg := prepared(t)
+	ctx := context.Background()
+	cfg.BrowserRunCommand = filepath.Join(t.TempDir(), "bin", "ao")
+	cfg.ChatMode = true
+	cfg.Env["AO_BROWSER_CAPABILITY"] = "sensitive"
+	path := configPath(cfg.WorkspacePath, "mcp.json")
+	if err := p.GetAgentHooks(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || strings.Contains(string(data), "sensitive") {
+		t.Fatalf("missing or unsafe browser configuration: %v", err)
+	}
+	for _, want := range []string{"--browser-run-only", "${AO_SESSION_ID}", "${AO_BROWSER_CAPABILITY}", "${AO_RUN_FILE}", "${AO_DATA_DIR}"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	exe := cfg.BrowserRunCommand
+	cfg.BrowserRunCommand = ""
+	if err := p.GetAgentHooks(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("failed to remove disabled browser server: %v", err)
+	}
+	const custom = `{"mcpServers":{"other":{"command":"user-tool"}}}`
+	if err := os.WriteFile(path, []byte(custom), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ChatMode, cfg.BrowserRunCommand = false, exe
+	if err := p.GetAgentHooks(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != custom {
+		t.Fatal("changed the user's MCP file")
+	}
+}
+
 func TestPrivatePluginPreservesNativeConfigurationAndInstructions(t *testing.T) {
 	p, cfg := prepared(t)
 	agents := filepath.Join(cfg.WorkspacePath, "AGENTS.md")

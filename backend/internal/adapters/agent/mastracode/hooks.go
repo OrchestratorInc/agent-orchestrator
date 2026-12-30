@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -111,6 +112,7 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 		return errors.New("mastra-code requires an absolute native database path")
 	}
 	// Refuse before writing anything: ignored files may already be tracked.
+	var projectMCP bool
 	git := aoprocess.CommandContext(ctx, "git", "-C", cfg.WorkspacePath, "rev-parse", "--is-inside-work-tree")
 	if out, err := git.Output(); err == nil && strings.TrimSpace(string(out)) == "true" {
 		tracked, err := aoprocess.CommandContext(ctx, "git", "-C", cfg.WorkspacePath, "ls-files", "-z", "--", ".mastracode").Output()
@@ -119,6 +121,8 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 		}
 		for _, name := range strings.Split(string(tracked), "\x00") {
 			switch filepath.ToSlash(name) {
+			case ".mastracode/mcp.json":
+				projectMCP = true
 			case ".mastracode", ".mastracode/plugins", ".mastracode/plugins/ao-runtime", ".mastracode/hooks.json", ".mastracode/plugins/plugins.json", ".mastracode/ao-hook.cjs", ".mastracode/ao-runtime.json", ".mastracode/.gitignore", ".mastracode/plugins/.gitignore", ".mastracode/plugins/ao-runtime/index.ts", ".mastracode/plugins/ao-runtime/.gitignore":
 				return errors.Errorf("mastra-code cannot modify tracked configuration %s; untrack it before enabling AO hooks", name)
 			}
@@ -259,8 +263,20 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 	if err := writeObject(hooksPath, hooks); err != nil {
 		return err
 	}
-	if err := hookutil.EnsureWorkspaceGitignore(root, "hooks.json", "ao-hook.cjs", "ao-runtime.json"); err != nil {
+	managed := []string{"hooks.json", "ao-hook.cjs", "ao-runtime.json"}
+	if err := hookutil.EnsureWorkspaceGitignore(root, managed...); err != nil {
 		return err
+	}
+	if !projectMCP {
+		// Mastra's MCP SDK filters inherited environment variables. Its
+		// config loader expands references in the child environment.
+		server := browsertool.ProjectServer{Stdio: browsertool.Server(cfg.BrowserRunCommand), Env: map[string]string{}}
+		for _, key := range []string{"AO_SESSION_ID", "AO_DATA_DIR", "AO_RUN_FILE", "AO_BROWSER_CAPABILITY"} {
+			server.Env[key] = "${" + key + "}"
+		}
+		if err := server.Install(root, managed...); err != nil {
+			return err
+		}
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(registryPath), "plugins.json", managedID+"/"); err != nil {
 		return err

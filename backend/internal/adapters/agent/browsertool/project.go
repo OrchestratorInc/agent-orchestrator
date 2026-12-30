@@ -1,0 +1,67 @@
+package browsertool
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+)
+
+// ProjectServer is a dedicated mcp.json entry. Filtered clients can expand
+// references to the launch environment. Never serialize its values.
+type ProjectServer struct {
+	Stdio
+	ToolTimeoutMS int               `json:"toolTimeoutMs,omitempty"`
+	Env           map[string]string `json:"env,omitempty"`
+}
+
+func (s ProjectServer) contents(exe string) string {
+	s.Command = exe
+	data, _ := json.MarshalIndent(map[string]map[string]ProjectServer{"mcpServers": {"ao": s}}, "", "  ")
+	return string(data) + "\n"
+}
+
+// Install manages only a complete file that we created, unlike settings
+// shared with existing hooks. Do not overwrite, hide, or delete a project's
+// own MCP configuration, even if it contains an "ao" entry.
+func (s ProjectServer) Install(dir string, managed ...string) error {
+	if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
+		return nil
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	const name = "mcp.json"
+	path := filepath.Join(dir, name)
+	var prev string
+	if _, err := os.Lstat(path); err == nil {
+		raw, ok := hookutil.ReadMarkerFile(path)
+		var existing map[string]map[string]ProjectServer
+		if !ok || json.Unmarshal([]byte(raw), &existing) != nil {
+			return nil
+		}
+		prev = existing["mcpServers"]["ao"].Command
+		if !filepath.IsAbs(prev) || raw != s.contents(prev) {
+			return nil
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if s.Command == "" {
+		if prev == "" {
+			return nil
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return hookutil.EnsureWorkspaceGitignore(dir, managed...)
+	}
+	if err := hookutil.EnsureWorkspaceGitignore(dir, append(managed, name)...); err != nil {
+		return err
+	}
+	if prev == s.Command {
+		return nil
+	}
+	return hookutil.AtomicWriteFile(path, []byte(s.contents(s.Command)), 0o600)
+}
