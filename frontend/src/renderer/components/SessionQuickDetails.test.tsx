@@ -3,11 +3,13 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@te
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sessionCanvasQueryKey, type SessionCanvas } from "../hooks/useSessionCanvas";
+import type { NeedsYouItem } from "../hooks/useNeedsYou";
 import { sessionWorkspaceFilesQueryKey, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
 import { markCloudTried, resetCloudTried, useCloudTriedStore } from "../lib/cloud-tried";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useUiStore } from "../stores/ui-store";
+import type { SubagentEntry } from "./chat/subagent-team";
 import { resetPRMergeMethods } from "./PRActions";
 import type { WorkspaceSession } from "../types/workspace";
 import {
@@ -560,15 +562,12 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(onOpenInspectorView).toHaveBeenCalledWith("artifacts");
 	});
 
-	it("heads a bot's card with its face and name and lists its sessions under a row that opens Summary", () => {
-		const onOpenInspectorView = vi.fn();
-		const onOpenSession = vi.fn();
+	it("heads a bot's card with its face and name, and has no Workers list, View all or empty Needs you section", () => {
 		renderWithProviders(
 			<SessionQuickDetailsPanel
-				botSessions={[makeSession({ id: "w1", title: "Review the page" }), makeSession({ id: "w2", title: "Scaffold the page" })]}
 				heading={{ icon: <span data-testid="bot-face" />, label: "Juno" }}
-				onOpenInspectorView={onOpenInspectorView}
-				onOpenSession={onOpenSession}
+				needsYou={[]}
+				onOpenInspectorView={vi.fn()}
 				orchestrator
 				session={makeSession({ kind: "orchestrator", prs: [], artifactFiles: [] })}
 				subagentsAvailable={false}
@@ -580,24 +579,80 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(screen.queryByText("agent-orchestrator")).not.toBeInTheDocument();
 		// No "..." menu: its items act on the bot's home session.
 		expect(screen.queryByTestId("quick-details-actions-trigger")).not.toBeInTheDocument();
-		// The Sessions row opens Summary, so the card has no View all.
 		expect(screen.queryByTestId("quick-details-link-summary")).not.toBeInTheDocument();
-		const row = screen.getByTestId("quick-details-link-sessions");
-		expect(row).toHaveTextContent("Workers");
-		expect(row).not.toHaveTextContent("2");
-		fireEvent.click(row);
-		expect(onOpenInspectorView).toHaveBeenLastCalledWith("summary");
-		const sessions = screen.getAllByTestId("quick-details-bot-session");
-		expect(sessions.map((entry) => entry.textContent)).toEqual(["Review the page", "Scaffold the page"]);
-		fireEvent.click(sessions[1]!);
-		expect(onOpenSession).toHaveBeenLastCalledWith("w2");
+		expect(screen.queryByText("Workers")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("quick-details-needs-you")).not.toBeInTheDocument();
+	});
+
+	it("lists what needs the user, never hiding a permission request, and only opens what a row names", () => {
+		const onOpenNeedsYou = vi.fn();
+		const item = (id: string, kind: NeedsYouItem["kind"], more: Partial<NeedsYouItem> = {}): NeedsYouItem => ({ id, kind, title: id, text: `${id} in full`, sessionId: `s-${id}`, sessionName: `Worker ${id}`, ...more });
+		const needsYou = [
+			...["p1", "p2", "p3", "p4"].map((id) => item(id, "permission")),
+			item("ask", "question", { since: new Date(Date.now() - 2 * 3_600_000).toISOString() }),
+			item("ready", "merge", { prUrl: "https://github.com/o/r/pull/7" }),
+			item("broken", "failed", { title: undefined }),
+			item("late", "stuck"),
+		];
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				heading={{ icon: <span />, label: "Juno" }}
+				needsYou={needsYou}
+				onOpenInspectorView={vi.fn()}
+				onOpenNeedsYou={onOpenNeedsYou}
+				orchestrator
+				session={makeSession({ kind: "orchestrator", prs: [], artifactFiles: [] })}
+				subagentsAvailable={false}
+			/>,
+		);
+
+		const section = screen.getByTestId("quick-details-needs-you");
+		expect(section).toHaveTextContent("Needs you8");
+		const rows = () => within(section).getAllByTestId("quick-details-needs-you-row");
+		expect(rows()).toHaveLength(7);
+		expect(rows()[4]).toHaveTextContent("askWorker ask · 2h agoAnswer");
+		expect(rows()[5]).toHaveTextContent("ready#7 · Worker readyMerge");
+		expect(rows()[6]).toHaveTextContent("Worker failedWorker brokenLook");
+		expect(section).not.toHaveTextContent("in full");
+		fireEvent.click(within(section).getByTestId("quick-details-needs-you-overflow-toggle"));
+		expect(rows()).toHaveLength(8);
+
+		fireEvent.click(within(rows()[5]!).getByText("ready"));
+		expect(onOpenNeedsYou).toHaveBeenLastCalledWith(needsYou[5]);
+		fireEvent.click(within(rows()[0]!).getByText("p1"), { metaKey: true, ctrlKey: true });
+		expect(onOpenNeedsYou).toHaveBeenLastCalledWith(needsYou[0], { mainView: true });
+		fireEvent.click(within(rows()[5]!).getByRole("button", { name: "Merge: open the pull request ready" }));
+		expect(onOpenNeedsYou).toHaveBeenCalledTimes(2);
+		expect(postMock).not.toHaveBeenCalled();
+	});
+
+	it("lists only a bot's subagents still at work, and no group when none is", () => {
+		const agent = (id: string, state: SubagentEntry["state"]) => ({ id, title: id, state, startedAt: 1 }) as SubagentEntry;
+		const card = (botSubagents: SubagentEntry[]) => (
+			<SessionQuickDetailsPanel
+				botSubagents={botSubagents}
+				heading={{ icon: <span />, label: "Juno" }}
+				needsYou={[]}
+				onOpenInspectorView={vi.fn()}
+				orchestrator
+				session={makeSession({ kind: "orchestrator", prs: [], artifactFiles: [] })}
+				subagentsAvailable={false}
+			/>
+		);
+		const settled = [agent("done", "done"), agent("failed", "failed")];
+		const { unmount } = renderWithProviders(card([agent("running", "working"), ...settled]));
+		expect(screen.getAllByTestId("quick-details-bot-subagent").map((row) => row.textContent)).toEqual(["running"]);
+		unmount();
+		renderWithProviders(card(settled));
+		expect(screen.queryByTestId("quick-details-bot-subagent")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("quick-details-link-bot-subagents")).not.toBeInTheDocument();
 	});
 
 	it("holds no room for a connectors row the chat has not filled on a bot's card", () => {
 		let slot: HTMLDivElement | null = null;
 		renderWithProviders(
 			<SessionQuickDetailsPanel
-				botSessions={[{ id: "w1", title: "Fix login", provider: "claude-code" } as never]}
+				needsYou={[]}
 				connectorsRef={(node) => { slot = node; }}
 				heading={{ icon: <span />, label: "Juno" }}
 				onOpenInspectorView={vi.fn()}
@@ -610,10 +665,10 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(slot!.parentElement!.querySelector('[data-testid="quick-details-row-skeleton"]')).toBeNull();
 	});
 
-	it("folds a bot's extra artifacts under the same Show more row as its sessions", () => {
+	it("folds a bot's extra artifacts under the same Show more row as its other lists", () => {
 		renderWithProviders(
 			<SessionQuickDetailsPanel
-				botSessions={[]}
+				needsYou={[]}
 				heading={{ icon: <span />, label: "Juno" }}
 				onOpenInspectorView={vi.fn()}
 				orchestrator
@@ -662,10 +717,10 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(screen.queryByRole("switch")).toBeNull();
 	});
 
-	it("lists three of a bot's sessions and three of its routines until Show more is pressed", () => {
+	it("lists three of a bot's routines until Show more is pressed", () => {
 		renderWithProviders(
 			<SessionQuickDetailsPanel
-				botSessions={Array.from({ length: 7 }, (_, index) => makeSession({ id: `w${index}`, title: `Session ${index}` }))}
+				needsYou={[]}
 				botRoutines={Array.from({ length: 5 }, (_, index) => ({ id: `r${index}`, name: `Routine ${index}`, scheduleText: "Every day at 9:00 am" }))}
 				heading={{ icon: <span />, label: "Juno" }}
 				onOpenInspectorView={vi.fn()}
@@ -675,30 +730,9 @@ describe("SessionQuickDetailsPanel", () => {
 			/>,
 		);
 
-		expect(screen.getAllByTestId("quick-details-bot-session")).toHaveLength(3);
-		fireEvent.click(screen.getByTestId("quick-details-session-overflow-toggle"));
-		expect(screen.getAllByTestId("quick-details-bot-session")).toHaveLength(7);
-
 		expect(screen.getAllByTestId("quick-details-bot-routine")).toHaveLength(3);
 		fireEvent.click(screen.getByTestId("quick-details-routine-overflow-toggle"));
 		expect(screen.getAllByTestId("quick-details-bot-routine")).toHaveLength(5);
-	});
-
-	it("leaves the sessions out while a bot has started none", () => {
-		renderWithProviders(
-			<SessionQuickDetailsPanel
-				botSessions={[]}
-				heading={{ icon: <span />, label: "Juno" }}
-				onOpenInspectorView={vi.fn()}
-				orchestrator
-				session={makeSession({ kind: "orchestrator", prs: [], artifactFiles: [] })}
-				subagentsAvailable
-			/>,
-		);
-
-		expect(screen.queryByTestId("quick-details-link-sessions")).not.toBeInTheDocument();
-		expect(screen.queryByTestId("quick-details-link-summary")).not.toBeInTheDocument();
-		expect(screen.getByTestId("quick-details-link-subagents")).toBeInTheDocument();
 	});
 
 	it("jumps to the target inspector tab or opens clicked artifact preview without dismissing quick details state", () => {

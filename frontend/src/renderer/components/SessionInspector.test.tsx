@@ -517,8 +517,8 @@ describe("SessionInspector tabs", () => {
 
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
     await openPanel("artifacts");
-    expect(screen.getByText("direct.html")).toBeInTheDocument();
-    expect(screen.getByText("chart.html")).toBeInTheDocument();
+    expect(screen.getByText("Direct")).toBeInTheDocument();
+    expect(screen.getByText("Chart")).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Files" })).not.toBeInTheDocument();
   });
 
@@ -3195,8 +3195,8 @@ describe("SessionInspector Artifacts section", () => {
     );
 
     expect(screen.getByText("Artifacts (2)")).toBeInTheDocument();
-    expect(screen.getByText("notes.md")).toBeInTheDocument();
-    expect(screen.getByText("report.html")).toBeInTheDocument();
+    expect(screen.getByText("Notes")).toBeInTheDocument();
+    expect(screen.getByText("Report")).toBeInTheDocument();
     expect(
       screen.queryByText("No pull request opened yet."),
     ).not.toBeInTheDocument();
@@ -3222,7 +3222,7 @@ describe("SessionInspector Artifacts section", () => {
     expect(screen.getByText("Pull request")).toBeInTheDocument();
     expect(screen.getByText("Artifact")).toBeInTheDocument();
     expect(screen.getAllByText("PR #7").length).toBeGreaterThan(0);
-    expect(screen.getByText("notes.md")).toBeInTheDocument();
+    expect(screen.getByText("Notes")).toBeInTheDocument();
   });
 
   it("opens an html artifact in the Artifacts tab", async () => {
@@ -3244,7 +3244,7 @@ describe("SessionInspector Artifacts section", () => {
       />,
     );
 
-    fireEvent.click(screen.getByText("report.html"));
+    fireEvent.click(screen.getByText("Report"));
 
     expect(onOpenArtifact).toHaveBeenCalledWith({ path: "report.html" });
     expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/preview", expect.anything());
@@ -3271,7 +3271,7 @@ describe("SessionInspector Artifacts section", () => {
       />,
     );
 
-    fireEvent.click(screen.getByText("report.html"));
+    fireEvent.click(screen.getByText("Report"));
 
     expect(onOpenArtifact).toHaveBeenCalledWith({ path: "report.html" });
     expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/preview", expect.anything());
@@ -3289,7 +3289,7 @@ describe("SessionInspector Artifacts section", () => {
       />,
     );
 
-    fireEvent.click(screen.getByText("notes.md"));
+    fireEvent.click(screen.getByText("Notes"));
 
     expect(onOpenArtifact).toHaveBeenCalledWith({ path: "notes.md" });
     expect(postMock).not.toHaveBeenCalledWith(
@@ -4971,7 +4971,7 @@ describe("SessionInspector summary reviews", () => {
   });
 
   it("shows an empty Comments list for a PR nobody has reviewed", async () => {
-    mockCommonGets([], "", [reviewState(3, "needs_review", "abc123")]);
+    serveProviderPR(prSummary(3, "open", { detailsObservedAt: "2026-06-15T12:00:00Z" }), [reviewState(3, "needs_review", "abc123")]);
 
     renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
     await openReviewsSection();
@@ -7315,7 +7315,7 @@ describe("SessionInspector summary reviews", () => {
     expect(screen.queryByText(/Reviewing #3/)).not.toBeInTheDocument();
   });
 
-  it("opens a PR's comments by default and keeps a PR with none to one row", async () => {
+  it("opens a PR's comments by default and keeps a PR awaiting details to one loading row", async () => {
     serveProviderPR(
       prSummary(3, "open", { threads: [mayaThread("t1", "src/search.ts", 12, "Rename this.")] }),
       [reviewState(3, "needs_review", "sha-a"), reviewState(4, "needs_review", "sha-b")],
@@ -7325,10 +7325,10 @@ describe("SessionInspector summary reviews", () => {
     await openPanel("reviews");
 
     await waitFor(() => expect(screen.getAllByTestId("review-pr-row")[0]).toHaveAttribute("aria-expanded", "true"));
-    const [withComments, empty] = screen.getAllByTestId("review-pr-row");
+    const [withComments, pending] = screen.getAllByTestId("review-pr-row");
     expect(withComments).not.toHaveTextContent("No comments yet");
-    expect(empty).toHaveTextContent("No comments yet");
-    expect(empty).not.toHaveAttribute("aria-expanded");
+    expect(pending).toHaveTextContent("#4 · Loading reviews...");
+    expect(pending).not.toHaveAttribute("aria-expanded");
   });
 
   it("locks the reviewer choice while one is running", async () => {
@@ -9929,14 +9929,17 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("opens a PR from a closed V2 sidebar without a Files tab, and still opens on Files by itself", () => {
+  it("opens a PR from a closed V2 sidebar without a Files tab, and still opens on Files by itself", async () => {
     const key = sessionUiKey("sess-1");
     const row = pr(7, "open");
     function Host() {
       const state = useUiStore((ui) => ui.inspectorSessions[key]);
+      // Closed, the panel stays visible while it slides shut.
+      const [shown, setShown] = useState(false);
+      if (state?.isOpen && !shown) setShown(true);
       return (
         <SessionInspector
-          isInspectorVisible={state?.isOpen ?? false}
+          isInspectorVisible={shown}
           onViewChange={(view) => useUiStore.getState().setInspectorView(key, view)}
           session={session([row], { outputType: "pr" })}
           view={state?.view ?? "summary"}
@@ -9945,11 +9948,47 @@ describe("SessionInspector modular sidebar", () => {
     }
     const show = () => renderWithQuery(<Host />, undefined, (client) => client.setQueryData(settingsQueryKey, { orchestratorMode: "v2" }));
     const openTabs = () => useUiStore.getState().inspectorSessions[key]?.openTabs ?? [];
+    let listed: SessionPRSummary[] = [];
+    let held = Promise.resolve();
+    const respond = commonGetsResponder();
+    getMock.mockImplementation((path: string) => {
+      const prs = listed;
+      if (path === "/api/v1/sessions/{sessionId}/pr") return held.then(() => ({ data: { prs, linkedPrs: [] } }));
+      return path === "/api/v1/settings" ? Promise.resolve({ data: { orchestratorMode: "v2" } }) : respond(path);
+    });
 
     const first = show();
     act(() => openPR(key, row.url));
     expect(openTabs()).toEqual([`pr:${row.url}`]);
+
+    // Closing that last tab leaves no Files tab for the next PR to join.
+    await userEvent.click(screen.getByRole("button", { name: /^Close Pull request #7,/ }));
+    expect(useUiStore.getState().inspectorSessions[key]?.isOpen).toBe(false);
+    act(() => openPR(key, row.url));
+    expect(openTabs()).toEqual([`pr:${row.url}`]);
     first.unmount();
+
+    // A PR newer than the list this page last read, or is reading, is looked up, not swapped for Files.
+    useUiStore.setState({ inspectorSessions: {} });
+    const late = { ...prSummary(15, "open"), url: "https://github.com/acme/repo/pull/15" };
+    let queries: QueryClient | undefined;
+    const second = renderWithQuery(<Host />, undefined, (client) => {
+      queries = client;
+      client.setQueryData(settingsQueryKey, { orchestratorMode: "v2" });
+      seedPRSummaries(client, []);
+    });
+    await act(async () => {});
+    let answer = () => {};
+    held = new Promise<void>((resolve) => { answer = resolve; });
+    await act(async () => { void queries?.invalidateQueries({ queryKey: sessionScmSummaryQueryKey("sess-1") }); });
+    listed = [late];
+    act(() => openPR(key, late.url));
+    expect(screen.getByRole("tab", { name: "Loading pull request…" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("pr-tab-pane")).toHaveTextContent("Loading pull request…");
+    answer();
+    expect(await screen.findByRole("tab", { name: /^Pull request #15,/ })).toHaveAttribute("aria-selected", "true");
+    expect(openTabs()).toEqual([`pr:${late.url}`]);
+    second.unmount();
 
     useUiStore.setState({ inspectorSessions: {} });
     show();
@@ -10306,6 +10345,85 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByRole("tab", { name: /^Pull request #12,/ })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("lists the session's PRs in a Pull requests submenu that → opens and ← closes, and opens the PR picked", async () => {
+    useUiStore.setState({ developerMode: true });
+    const key = sessionUiKey("sess-1");
+    const Inspector = () => {
+      const view = useUiStore((state) => state.inspectorSessions[key]?.view);
+      return <SessionInspector onViewChange={(next) => useUiStore.getState().setInspectorView(key, next)} session={session([pr(12, "open"), pr(13, "merged")])} view={view} />;
+    };
+    renderWithQuery(<Inspector />);
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    const trigger = screen.getByTestId("inspector-launcher-item-pullRequests");
+    expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+    expect(trigger).toHaveTextContent("Pull requests2");
+    expect(screen.queryByTestId("inspector-pull-requests-menu")).not.toBeInTheDocument();
+
+    act(() => trigger.focus());
+    await userEvent.keyboard("{ArrowRight}");
+    const submenu = await screen.findByTestId("inspector-pull-requests-menu");
+    const rows = within(submenu).getAllByRole("menuitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent(/^Merged.+#13$/);
+    expect(rows[1]).toHaveTextContent(/^Open.+#12$/);
+    expect(rows[0]!.querySelector('[data-pr-state="merged"]')).toHaveClass("text-status-merged!");
+
+    await userEvent.keyboard("{ArrowLeft}");
+    await waitFor(() => expect(screen.queryByTestId("inspector-pull-requests-menu")).not.toBeInTheDocument());
+    expect(trigger).toHaveFocus();
+    expect(screen.getByTestId("inspector-tab-menu")).toBeInTheDocument();
+
+    await userEvent.keyboard("{ArrowRight}");
+    await screen.findByTestId("inspector-pull-requests-menu");
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    expect(screen.queryByTestId("inspector-tab-menu")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^Pull request #12,/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByTestId("pull-request-list-row")).not.toBeInTheDocument();
+  });
+
+  it("keeps Enter on the Pull requests row opening its list tab", async () => {
+    useUiStore.setState({ developerMode: true });
+    renderWithQuery(<SessionInspector session={session([pr(12, "open")])} />);
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    act(() => screen.getByTestId("inspector-launcher-item-pullRequests").focus());
+    await userEvent.keyboard("{Enter}");
+    expect(screen.queryByTestId("inspector-tab-menu")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("inspector-pull-requests-menu")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId("pull-request-list-row")).toHaveLength(1);
+  });
+
+  it("lists changed files in a Files submenu that filters as you type and opens the file picked", async () => {
+    const files = [
+      { path: "src/App.tsx", status: "modified", additions: 2, deletions: 1, size: 120, binary: false },
+      { path: "src/lib/util.ts", status: "added", additions: 4, deletions: 0, size: 60, binary: false },
+      { path: "README.md", status: "unmodified", additions: 0, deletions: 0, size: 80, binary: false },
+    ];
+    const respond = commonGetsResponder();
+    getMock.mockImplementation((path: string) => path === "/api/v1/sessions/{sessionId}/workspace/manifest"
+      ? Promise.resolve({ data: { sessionId: "sess-1", files, truncated: false }, error: undefined })
+      : respond(path));
+    const onOpenReviewFile = vi.fn();
+    renderWithQuery(
+      <SessionInspector onOpenReviewFile={onOpenReviewFile} session={session([])} />,
+      undefined,
+      (client) => client.setQueryData(sessionWorkspaceFilesQueryKey("sess-1"), { sessionId: "sess-1", truncated: false, files }),
+    );
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    act(() => screen.getByTestId("inspector-launcher-item-files").focus());
+    await userEvent.keyboard("{ArrowRight}");
+    const submenu = await screen.findByTestId("inspector-files-menu");
+    expect(within(submenu).getAllByRole("menuitem").map((row) => row.getAttribute("data-changed-file"))).toEqual(["src/App.tsx", "src/lib/util.ts"]);
+
+    await userEvent.keyboard("util");
+    expect(within(submenu).getByRole("searchbox", { name: "Filter files" })).toHaveValue("util");
+    expect(within(submenu).getAllByRole("menuitem").map((row) => row.getAttribute("data-changed-file"))).toEqual(["src/lib/util.ts"]);
+    await userEvent.keyboard("{Enter}");
+    expect(onOpenReviewFile).toHaveBeenCalledWith({ path: "src/lib/util.ts" });
+    expect(screen.queryByTestId("inspector-tab-menu")).not.toBeInTheDocument();
+  });
+
   it("closes the + menu when a PR is asked for while its tab is showing", async () => {
     useUiStore.setState({ developerMode: true });
     renderWithQuery(<SessionInspector session={session([pr(12, "open")])} view="pr" />);
@@ -10416,7 +10534,10 @@ describe("SessionInspector modular sidebar", () => {
     useUiStore.getState().setInspectorOpen(key, true);
     useUiStore.getState().setInspectorView(key, "browser");
 
+    let setActivity!: (activity: BrowserViewProp["agentBrowserActivity"]) => void;
     function Controlled() {
+      const [activity, setActivityState] = useState<BrowserViewProp["agentBrowserActivity"]>(null);
+      setActivity = setActivityState;
       const view = useUiStore((state) => state.inspectorSessions[key]?.view ?? "summary");
       const [browserTabs, setBrowserTabs] = useState(initialTabs);
       const [activeId, setActiveId] = useState("t1");
@@ -10443,7 +10564,7 @@ describe("SessionInspector modular sidebar", () => {
       return (
         <SessionInspector
           browserAnnotationQueue={annotationQueue}
-          browserView={makeBrowserView(browserTabs, activeId)}
+          browserView={{ ...makeBrowserView(browserTabs, activeId), agentBrowserActivity: activity }}
           isInspectorVisible
           onViewChange={(next) => useUiStore.getState().setInspectorView(key, next)}
           session={session([], { outputType: "pr" })}
@@ -10494,6 +10615,18 @@ describe("SessionInspector modular sidebar", () => {
       "Sign in - Google",
       "Docs",
     ]);
+
+    // The agent's tab is ringed: turning while a command runs, steady between commands, gone after the turn.
+    const rings = () => [...document.querySelectorAll(".browser-panel__tab-agent-ring")].map((ring) => [
+      ring.closest("[data-testid]")?.getAttribute("data-testid"),
+      ring.classList.contains("browser-panel__tab-agent-ring--steady"),
+    ]);
+    act(() => setActivity({ startObserved: true, viewId: "view-1", active: true, action: "run", tabId: "t2", turnTabId: "t1" }));
+    expect(rings()).toEqual([["inspector-tab-browser:t2", false]]);
+    act(() => setActivity({ startObserved: true, viewId: "view-1", active: false, action: "run", turnTabId: "t2" }));
+    expect(rings()).toEqual([["inspector-tab-browser:t2", true]]);
+    act(() => setActivity({ startObserved: true, viewId: "view-1", active: false, action: "turn" }));
+    expect(rings()).toEqual([]);
 
     // Switching away to Summary and back to a browser tab does not steal focus back to the URL input.
     await userEvent.click(screen.getByRole("tab", { name: "Summary" }));

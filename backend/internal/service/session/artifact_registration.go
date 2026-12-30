@@ -95,6 +95,22 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, wo
 	return result, nil
 }
 
+// KeepSavedArtifact keeps a file the user saved from chat listed once the agent registers others.
+func (s *Service) KeepSavedArtifact(ctx context.Context, id domain.SessionID, path string) error {
+	rec, err := s.GetRecord(ctx, id)
+	if err != nil {
+		return err
+	}
+	saved, err := sessionartifacts.Registrable(s.artifactDirOf(rec), path)
+	if err != nil {
+		return errors.Errorf("saved artifact of %s: %w", id, err)
+	}
+	if err := s.scanArtifacts(ctx, rec); err != nil {
+		return errors.Errorf("scan artifacts of %s: %w", id, err)
+	}
+	return s.store.MarkSessionArtifactSaved(ctx, id, saved, s.clock())
+}
+
 func (s *Service) scanArtifacts(ctx context.Context, rec domain.SessionRecord) error {
 	if s.artifactTracker == nil {
 		return nil

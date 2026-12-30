@@ -109,6 +109,7 @@ func (m *Service) SetIdentity(ctx context.Context, id domain.ProjectID, in SetId
 	if in.MorningBrief != nil && *in.MorningBrief && identity.Objective == "" {
 		return Project{}, apierr.Invalid("OBJECTIVE_REQUIRED", "A morning brief needs an objective first", nil)
 	}
+	firstSetUp := in.SetUp != nil && *in.SetUp && !identity.SetUp
 	if in.SetUp != nil {
 		identity.SetUp = *in.SetUp
 	}
@@ -132,6 +133,9 @@ func (m *Service) SetIdentity(ctx context.Context, id domain.ProjectID, in SetId
 	// The name, objective and its rules are in orchestrator.yaml and the prompt, so the orchestrator restarts with them once idle.
 	if in.Name != nil || in.Objective != nil || in.ObjectiveRules != nil || in.PRWatch != nil || in.PRWatchLimit != nil || in.MorningBrief != nil {
 		m.refreshProjectFiles(ctx, row)
+	}
+	if firstSetUp && m.greeter != nil {
+		m.greeter.GreetSetUpOrchestrator(ctx, id)
 	}
 	return m.projectWithRepos(ctx, row)
 }

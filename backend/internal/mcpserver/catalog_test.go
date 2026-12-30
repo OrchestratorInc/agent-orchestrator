@@ -373,6 +373,9 @@ func TestASessionCanStartAndSteerItsOwnSubagentsInAnyModeButPlan(t *testing.T) {
 		{"message another's subagent", auto, "session_send", map[string]any{"sessionId": "ao-8", "message": "x"}, ""},
 		{"message a worker it started", auto, "session_send", map[string]any{"sessionId": "ao-7", "message": "x"}, ""},
 		{"answer its subagent's question", auto, "pending_respond", map[string]any{"sessionId": "ao-9", "requestId": "r", "action": "decline"}, "POST /api/v1/sessions/ao-9/conversation/inputs/r/resolve"},
+		{"answer its worker's question", auto, "pending_respond", map[string]any{"sessionId": "ao-7", "requestId": "r", "action": "accept"}, "POST /api/v1/sessions/ao-7/conversation/inputs/r/resolve"},
+		{"approve for its worker", auto, "pending_respond", map[string]any{"sessionId": "ao-7", "requestId": "r", "decisionId": "allow"}, ""},
+		{"answer another project's worker", auto, "pending_respond", map[string]any{"sessionId": "ao-6", "requestId": "r", "action": "accept"}, ""},
 		{"approve for its subagent", auto, "pending_respond", map[string]any{"sessionId": "ao-9", "requestId": "r", "decisionId": "allow"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -380,7 +383,10 @@ func TestASessionCanStartAndSteerItsOwnSubagentsInAnyModeButPlan(t *testing.T) {
 				"GET /api/v1/sessions/ao-1/conversation":                      fixed(200, tc.conversation),
 				"GET /api/v1/sessions/ao-9":                                   fixed(200, `{"session":{"id":"ao-9","kind":"subagent","parentSessionId":"ao-1"}}`),
 				"GET /api/v1/sessions/ao-8":                                   fixed(200, `{"session":{"id":"ao-8","kind":"subagent","parentSessionId":"ao-2"}}`),
-				"GET /api/v1/sessions/ao-7":                                   fixed(200, `{"session":{"id":"ao-7","kind":"worker","parentSessionId":"ao-1"}}`),
+				"GET /api/v1/sessions/ao-7":                                   fixed(200, `{"session":{"id":"ao-7","kind":"worker","parentSessionId":"ao-1","projectId":"proj"}}`),
+				"GET /api/v1/sessions/ao-6":                                   fixed(200, `{"session":{"id":"ao-6","kind":"worker","projectId":"other"}}`),
+				"GET /api/v1/sessions/ao-1":                                   fixed(200, `{"session":{"id":"ao-1","kind":"orchestrator","projectId":"proj"}}`),
+				"POST /api/v1/sessions/ao-7/conversation/inputs/r/resolve":    fixed(200, `{"ok":true}`),
 				"POST /api/v1/sessions":                                       fixed(201, `{"session":{"id":"ao-9","harness":"codex","displayName":"Review"}}`),
 				"POST /api/v1/sessions/ao-9/send":                             fixed(200, `{"ok":true}`),
 				"POST /api/v1/sessions/ao-9/stop-turn":                        fixed(200, `{"ok":true}`),
