@@ -284,7 +284,7 @@ export function CloudHarnessLoginPanel({ agent, account, keyOnly, endpoint, onCl
 			</p>
 			<p className={cn(hintClass, "pl-5.5")}>{browserHint}</p>
 		</div> : <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-			{keyOnly ? <p className={hintClass}>{t("cloudCredential.planUnavailable")}</p> : null}
+			{keyOnly ? <p className="text-xs leading-4 text-muted-foreground">{t("cloudCredential.planUnavailable")}</p> : null}
 			{agent === "agy" && agyLoginAvailable === false ? <p className={hintClass}>{t("cloudCredential.googleLoginUnavailable")}</p> : null}
 			{/* Antigravity offers its sign-in only once this build says it has one. */}
 			{agent === "agy" && agyLoginAvailable === null ? <p role="status" className={cn(hintClass, "flex items-center gap-2")}>
