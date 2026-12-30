@@ -79,8 +79,8 @@ function inTurn<T>(hostId: HostId, work: () => Promise<T>): Promise<T> {
 }
 
 /** This computer's own skills, as its daemon would pack them, and its id. */
-export async function readLocalSkills(): Promise<LocalSkills> {
-	const { data, error } = await apiClient.GET("/api/v1/settings/cloud-skills/local");
+export async function readLocalSkills(signal: AbortSignal): Promise<LocalSkills> {
+	const { data, error } = await apiClient.GET("/api/v1/settings/cloud-skills/local", { signal });
 	if (!data) throw apiErrorException(error, "This computer's skills could not be read.");
 	return data;
 }
@@ -152,7 +152,7 @@ async function sendSkills(hostId: HostId, local: LocalSkills, signal: AbortSigna
 		const sent = await client.PUT("/api/v1/received-skills/{device}/{folder}", {
 			params: { path: { device, folder }, header: { "X-AO-Skill-SHA256": hash } },
 			// A Blob reaches Electron's request hooks by reference; a byte array is copied into the main process.
-			body: bundle.data as never,
+			body: bundle.data,
 			bodySerializer: (body: unknown) => body as BodyInit,
 			headers: { "Content-Type": "application/gzip" },
 			signal,
@@ -176,9 +176,9 @@ async function sendSkills(hostId: HostId, local: LocalSkills, signal: AbortSigna
 }
 
 /**
- * Removes this computer's skills from the host. The record goes only once the
- * host answers that it has none, so a send that lands late is removed on the
- * next pass.
+ * Removes this computer's skills from the host. The host is told even when it
+ * has none: that also stops a send it is still storing. The record goes only
+ * once it answers that it has none.
  */
 export function takeSkillsBackFromHost(hostId: HostId, readLocal: () => Promise<LocalSkills>, signal: AbortSignal): Promise<void> {
 	return inTurn(hostId, async () => {
@@ -188,12 +188,10 @@ export function takeSkillsBackFromHost(hostId: HostId, readLocal: () => Promise<
 		const client = clientForHost(hostId);
 		const listed = await client.GET("/api/v1/received-skills/{device}", { params: { path: { device } }, signal });
 		if (!listed.data) throw apiErrorException(listed.error, "The host's skills could not be read.");
-		if (listed.data.skills.length === 0) {
-			noteHolder(hostId, false);
-			return;
-		}
 		const { error, response } = await client.DELETE("/api/v1/received-skills/{device}", { params: { path: { device } }, signal });
-		if (!response.ok) throw apiErrorException(error, "The skills could not be removed from the host.");
+		const none = listed.data.skills.length === 0;
+		if (!response.ok && !(none && apiErrorCode(error) === "VIEW_ONLY")) throw apiErrorException(error, "The skills could not be removed from the host.");
+		if (none) noteHolder(hostId, false);
 	});
 }
 
@@ -208,7 +206,10 @@ export async function takeSkillsBackBeforeRemoval(hostId: HostId, remove: () => 
 	sending.get(hostId)?.abort();
 	try {
 		if (connectedHost(hostId)) {
-			await takeSkillsBackFromHost(hostId, readLocalSkills, AbortSignal.timeout(TAKE_BACK_TIMEOUT_MS)).catch(() => undefined);
+			const deadline = AbortSignal.timeout(TAKE_BACK_TIMEOUT_MS);
+			// Waiting for this host's earlier work does not end with the signal.
+			const expired = new Promise<void>((resolve) => deadline.addEventListener("abort", () => resolve(), { once: true }));
+			await Promise.race([takeSkillsBackFromHost(hostId, () => readLocalSkills(deadline), deadline).catch(() => undefined), expired]);
 		}
 		await remove();
 	} finally {

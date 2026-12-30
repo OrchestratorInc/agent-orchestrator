@@ -24,7 +24,7 @@ export function useShareSkillsWithHosts(): HostSkillSharing[] {
 	const connected = useConnectedHosts();
 	const queryClient = useQueryClient();
 	// One reading of this computer's skills serves every host.
-	const readLocal = () => queryClient.fetchQuery({ queryKey: ["local-skills"], queryFn: readLocalSkills, staleTime: LOCAL_SKILLS_FRESH_MS, retry: false });
+	const readLocal = () => queryClient.fetchQuery({ queryKey: ["local-skills"], queryFn: ({ signal }) => readLocalSkills(signal), staleTime: LOCAL_SKILLS_FRESH_MS, retry: false });
 	const hosts = connected.filter((hostId) => sharing || hostMayHoldSkills(hostId));
 	const results = useQueries({
 		queries: hosts.map((hostId) => ({

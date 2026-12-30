@@ -338,7 +338,7 @@ describe("normalizeApiOperation", () => {
 		);
 		expect(normalizeApiOperation("DELETE", "/api/v1/shell-terminals/shellterm-60e83cc6a8c245d9")).toBe("DELETE /api/v1/shell-terminals/:id");
 		expect(normalizeApiOperation("GET", "/api/v1/health")).toBe("GET /api/v1/health");
-		expect(normalizeApiOperation("PUT", "/0123456789abcdef0123456789abcdef/api/v1/received-skills/fedcba9876543210fedcba9876543210/acme-deploy")).toBe(
+		expect(normalizeApiOperation("PUT", "/abcdefabcdefabcdefabcdefabcdefab/api/v1/received-skills/fedcba9876543210fedcba9876543210/acme-deploy")).toBe(
 			"PUT /:id/api/v1/received-skills/:id/:id",
 		);
 	});

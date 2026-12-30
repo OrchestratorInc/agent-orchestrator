@@ -1063,15 +1063,16 @@ func setRawRequestBody(spec *openapi31.Spec, method, path, contentType string) e
 	if spec.Paths != nil {
 		item = spec.Paths.MapOfPathItemValues[path]
 	}
-	if method != http.MethodPost || item.Post == nil {
-		return fmt.Errorf("raw request body for %s %s: only a POST operation is supported", method, path)
+	operation := map[string]*openapi31.Operation{http.MethodPost: item.Post, http.MethodPut: item.Put}[method]
+	if operation == nil {
+		return fmt.Errorf("raw request body for %s %s: only a POST or PUT operation is supported", method, path)
 	}
 	// OpenAPI 3.1 describes raw bytes by the media type with no schema;
 	// "type: string, format: binary" would type the body as a string, which a
 	// typed client cannot fill from a File or Blob without reading it whole.
 	body := openapi31.RequestBody{Content: map[string]openapi31.MediaType{contentType: {}}}
 	body.WithRequired(true)
-	item.Post.RequestBody = &openapi31.RequestBodyOrReference{RequestBody: &body}
+	operation.RequestBody = &openapi31.RequestBodyOrReference{RequestBody: &body}
 	return nil
 }
 
@@ -2512,6 +2513,7 @@ func shellTerminalOperations() []operation {
 			// The body is the skill's gzipped tar, as the local bundle route packs it.
 			method: http.MethodPut, path: "/api/v1/received-skills/{device}/{folder}", id: "putReceivedSkill", tag: "settings",
 			summary:    "Store one skill from another of the user's computers, sent as a gzipped tar in the body",
+			rawReqBody: "application/gzip",
 			pathParams: []any{controllers.ReceivedSkillParam{}, controllers.ReceivedSkillHashParam{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.ReceivedSkillResponse{}},

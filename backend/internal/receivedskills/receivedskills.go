@@ -37,6 +37,7 @@ var (
 	ErrReserved      = errors.New("this name belongs to one of Orchestrator's own skills")
 	ErrHashMismatch  = errors.New("the skill's contents do not match its hash")
 	ErrFull          = errors.New("this computer keeps no more skills from that computer")
+	ErrWithdrawn     = errors.New("the sending computer stopped before the skill was stored")
 )
 
 var (
@@ -67,6 +68,8 @@ type Store struct {
 	root  string
 	total int64
 	mu    sync.Mutex
+	// removals counts DeleteAll calls for each device.
+	removals map[string]uint64
 }
 
 // NewStore keeps received skills under dataDir. Without one there is no store.
@@ -74,7 +77,7 @@ func NewStore(dataDir string) *Store {
 	if strings.TrimSpace(dataDir) == "" {
 		return nil
 	}
-	return &Store{root: filepath.Join(dataDir, rootName), total: skillbridge.DefaultLimits.TotalBytes}
+	return &Store{root: filepath.Join(dataDir, rootName), total: skillbridge.DefaultLimits.TotalBytes, removals: map[string]uint64{}}
 }
 
 // Roots are the folders of received skills, one for each sending computer.
@@ -126,9 +129,18 @@ func (s *Store) List(ctx context.Context, device string) ([]Skill, error) {
 	return skills, nil
 }
 
+// Removals is how often device took all its skills back. Read it before an
+// upload's body arrives and pass it to Put.
+func (s *Store) Removals(device string) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.removals[device]
+}
+
 // Put stores one packed skill from device, replacing the one in its folder.
-// The whole bundle is checked before anything is written.
-func (s *Store) Put(ctx context.Context, device, folder, hash string, bundle []byte) (Skill, error) {
+// The whole bundle is checked before anything is written. An upload that has
+// ended, or began before device took its skills back, is not stored.
+func (s *Store) Put(ctx context.Context, device, folder, hash string, bundle []byte, removals uint64) (Skill, error) {
 	if !devicePattern.MatchString(device) {
 		return Skill{}, ErrInvalidDevice
 	}
@@ -146,16 +158,19 @@ func (s *Store) Put(ctx context.Context, device, folder, hash string, bundle []b
 		return Skill{}, ErrReserved
 	}
 	skill := Skill{Folder: folder, Name: info.Name, Description: info.Description, Hash: info.Hash, Bytes: info.Bytes, Files: info.Files}
-	if err := s.store(device, skill, bundle); err != nil {
+	if err := s.store(ctx, device, skill, bundle, removals); err != nil {
 		return Skill{}, err
 	}
 	skill.Overridden = installedSkills(ctx).overrides(ctx, skill)
 	return skill, nil
 }
 
-func (s *Store) store(device string, skill Skill, bundle []byte) error {
+func (s *Store) store(ctx context.Context, device string, skill Skill, bundle []byte, removals uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if ctx.Err() != nil || s.removals[device] != removals {
+		return ErrWithdrawn
+	}
 	stored, err := s.read(device)
 	if err != nil {
 		return err
@@ -233,6 +248,7 @@ func (s *Store) DeleteAll(device string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.removals[device]++
 	return os.RemoveAll(filepath.Join(s.root, device))
 }
 

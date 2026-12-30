@@ -24,15 +24,19 @@ async function savedUrl(hostId: string): Promise<string | undefined> {
  * shared with the machine are taken back first, while it can be reached.
  */
 export async function removeRemoteHost(host: RemovableHost, cloudBaseUrl: string): Promise<void> {
-	if (host.hostId && cloudBaseUrl) {
-		try {
-			await deleteAccountRemoteHost(cloudBaseUrl, host.hostId);
-		} catch (error) {
-			if (!(error instanceof AccountHostSyncError && error.status === 404)) throw error;
+	const remove = async () => {
+		// Leaving the account can close the tunnel the skills are taken back through.
+		if (host.hostId && cloudBaseUrl) {
+			try {
+				await deleteAccountRemoteHost(cloudBaseUrl, host.hostId);
+			} catch (error) {
+				if (!(error instanceof AccountHostSyncError && error.status === 404)) throw error;
+			}
 		}
-	}
-	if (host.hostId) await takeSkillsBackBeforeRemoval(host.hostId, () => forgetHost(host));
-	else await forgetHost(host);
+		await forgetHost(host);
+	};
+	if (host.hostId) await takeSkillsBackBeforeRemoval(host.hostId, remove);
+	else await remove();
 	requestRemoteHostsRefresh();
 }
 

@@ -67,7 +67,7 @@ func newStore(t *testing.T) (store *Store, dataDir, home string) {
 
 func put(t *testing.T, store *Store, device, folder string, packed []byte) Skill {
 	t.Helper()
-	skill, err := store.Put(context.Background(), device, folder, hashOf(t, packed), packed)
+	skill, err := store.Put(context.Background(), device, folder, hashOf(t, packed), packed, store.Removals(device))
 	if err != nil {
 		t.Fatalf("put %s: %v", folder, err)
 	}
@@ -112,7 +112,7 @@ func TestPutRefusesWhatItCannotTrustAndWritesNothing(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			store, dataDir, _ := newStore(t)
-			if _, err := store.Put(context.Background(), tc.device, tc.folder, tc.hash, tc.packed); !errors.Is(err, tc.want) {
+			if _, err := store.Put(context.Background(), tc.device, tc.folder, tc.hash, tc.packed, store.Removals(tc.device)); !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
 			}
 			if entries, err := os.ReadDir(dataDir); err != nil || len(entries) != 0 {
@@ -151,6 +151,27 @@ func TestAComputerChangesOnlyItsOwnSkills(t *testing.T) {
 	}
 }
 
+func TestAnUploadCannotLandAfterItsComputerTookItsSkillsBack(t *testing.T) {
+	store, _, _ := newStore(t)
+	packed := bundle(t, skillDoc("deploy"))
+	begun := store.Removals(laptop)
+	if err := store.DeleteAll(laptop); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Put(context.Background(), laptop, "deploy", hashOf(t, packed), packed, begun); !errors.Is(err, ErrWithdrawn) {
+		t.Fatalf("late upload: got %v, want %v", err, ErrWithdrawn)
+	}
+	ended, end := context.WithCancel(context.Background())
+	end()
+	if _, err := store.Put(ended, laptop, "deploy", hashOf(t, packed), packed, store.Removals(laptop)); !errors.Is(err, ErrWithdrawn) {
+		t.Fatalf("ended upload: got %v, want %v", err, ErrWithdrawn)
+	}
+	if left := folders(t, store, laptop); len(left) != 0 {
+		t.Fatalf("stored anyway: %v", left)
+	}
+	put(t, store, laptop, "deploy", packed)
+}
+
 func TestARenameInCaseOnlySurvivesDeletingTheOldName(t *testing.T) {
 	store, dataDir, _ := newStore(t)
 	packed := bundle(t, skillDoc("deploy"))
@@ -173,7 +194,7 @@ func TestLimitsHoldForOneComputersSkillsTogether(t *testing.T) {
 	store.total = 1000
 	put(t, store, laptop, "deploy", packed)
 	put(t, store, laptop, "deploy", packed)
-	if _, err := store.Put(context.Background(), laptop, "second", hashOf(t, packed), packed); !errors.Is(err, ErrFull) {
+	if _, err := store.Put(context.Background(), laptop, "second", hashOf(t, packed), packed, store.Removals(laptop)); !errors.Is(err, ErrFull) {
 		t.Fatalf("err = %v, want ErrFull", err)
 	}
 	if got := folders(t, store, laptop); len(got) != 1 {

@@ -29861,7 +29861,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/gzip": unknown;
+            };
+        };
         responses: {
             /** @description OK */
             200: {

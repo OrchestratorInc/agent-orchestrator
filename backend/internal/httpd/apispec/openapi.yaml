@@ -10640,6 +10640,10 @@ paths:
         schema:
           description: SHA-256 over the skill's files, as its bundle route gives it.
           type: string
+      requestBody:
+        content:
+          application/gzip: {}
+        required: true
       responses:
         "200":
           content:

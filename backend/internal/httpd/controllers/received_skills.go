@@ -57,6 +57,8 @@ func (c *ReceivedSkillsController) put(w http.ResponseWriter, r *http.Request) {
 		writeReceivedSkillError(w, r, err)
 		return
 	}
+	device := chi.URLParam(r, "device")
+	removals := c.Store.Removals(device)
 	bundle, err := io.ReadAll(http.MaxBytesReader(w, r.Body, receivedskills.MaxBundleBytes))
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
@@ -67,7 +69,7 @@ func (c *ReceivedSkillsController) put(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "SKILL_UNREADABLE", "the skill did not arrive whole", nil)
 		return
 	}
-	skill, err := c.Store.Put(r.Context(), chi.URLParam(r, "device"), folder, r.Header.Get(localSkillHashHeader), bundle)
+	skill, err := c.Store.Put(r.Context(), device, folder, r.Header.Get(localSkillHashHeader), bundle, removals)
 	if err != nil {
 		writeReceivedSkillError(w, r, err)
 		return
@@ -130,6 +132,7 @@ func writeReceivedSkillError(w http.ResponseWriter, r *http.Request, err error) 
 		{receivedskills.ErrInvalidDevice, http.StatusBadRequest, "validation", "SKILL_DEVICE_INVALID"},
 		{receivedskills.ErrInvalidFolder, http.StatusBadRequest, "validation", "SKILL_FOLDER_INVALID"},
 		{receivedskills.ErrReserved, http.StatusConflict, "conflict", "SKILL_NAME_RESERVED"},
+		{receivedskills.ErrWithdrawn, http.StatusConflict, "conflict", "SKILL_WITHDRAWN"},
 		{receivedskills.ErrFull, http.StatusRequestEntityTooLarge, "payload_too_large", "SKILL_LIBRARY_FULL"},
 		{receivedskills.ErrHashMismatch, http.StatusUnprocessableEntity, "unprocessable", "SKILL_HASH_MISMATCH"},
 		{skillbridge.ErrInvalidBundle, http.StatusUnprocessableEntity, "unprocessable", "SKILL_INVALID"},
