@@ -30,6 +30,7 @@ import { agentAccountProviderFor, useSessionAgentAccounts } from "../../hooks/us
 import { useLatestCallback, useStableSet } from "../../hooks/useStable";
 import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { useEdgeFadeRef } from "../../hooks/useEdgeFade";
+import { SwipeReplyIcon, useSwipeToReply } from "../../hooks/useSwipeToReply";
 import { useTabListTabStop } from "../../hooks/useTabListTabStop";
 /**
  * The Chat surface for a session whose persisted mode is `chat`.
@@ -137,15 +138,15 @@ import { aoBridge } from "../../lib/bridge";
 import { isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { clampTerminalFontSize, initialTerminalFontSize, terminalFontSizeStorageKey } from "../../lib/terminal-font-size";
 import { createTerminalMux, muxUrlFromApiBase } from "../../lib/terminal-mux";
-import { isLinuxPlatform, isMacPlatform } from "../../lib/platform";
+import { isMacPlatform } from "../../lib/platform";
 import { handleTerminalTabListKeyDown } from "../../lib/terminal-tabs";
 import { agentLabel } from "../../lib/agent-options";
 import { labelForHost } from "../../lib/host-clients";
-import { sessionHostId } from "../../lib/hosts";
+import { LOCAL_HOST, sessionHostId } from "../../lib/hosts";
 import type { ApprovalMode } from "../../types/conversation";
 import type { ConversationLocalEcho, UpdateAttachmentLeases } from "../../hooks/useConversation";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
-import { sidebarOccupiesLayout, useUiStore } from "../../stores/ui-store";
+import { useUiStore } from "../../stores/ui-store";
 import type { TerminalTarget } from "../../types/terminal";
 import {
 	isOrchestratorSession,
@@ -274,7 +275,7 @@ import { samePullRequest } from "../../../../../packages/shared/chat/pull-reques
 import { indexSplitReplies } from "../../../../../packages/shared/chat/split-replies";
 import { accountFailure, daemonTurnIds, drawnText, isHumanSteer, joiningAnswer, replacedBotNotices, saidAfter, shownWakeItems, turnFacts, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
-import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
+import { ChatLinkProvider, ChatSubagentLinks, ComposerLinkProvider } from "./ChatMarkdown";
 import { admitArrivals, ChatEntrance, createChatEntranceGate, isChatQuiet } from "./chat-entrance";
 import { notRendered, pageHidden } from "../../lib/page-hidden";
 import { ChatImageSourceProvider } from "./chat-image-source";
@@ -284,6 +285,7 @@ import { ChatTokenSkills } from "./sentComposerTokens";
 import { ComposerChipSourcesContext, type ComposerChipSources } from "./ComposerChip";
 import { ChatComposer, type ChatComposerHandle, type ComposerMentionSource, type StoredComposerAttachment } from "./ChatComposer";
 import type { ComposerReferenceSource } from "./composerSuggest";
+import type { ComposerChatPlace } from "./ComposerSessionSource";
 import type { ComposerMention } from "../../lib/cloud-mentions";
 import { ContextMeter } from "./ContextMeter";
 import { stagedAttachmentParts, attachmentName } from "./messageAttachments";
@@ -295,7 +297,7 @@ import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentsBubble, SubagentTeam } from "./SubagentTeam";
 import { isSubagentLaunch, isSubagentSpawn, isUnfinished, launchedSession, partitionSubagentSteps, readSubagent, subagentEntries, subagentEntryId, unloadedSubagents, withLaunchHarness, withSpawnedSessions, type SessionReport, type SubagentRef, type SubagentSession } from "./subagent-team";
-import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns } from "./activity-action";
+import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, repeatedClaims } from "./activity-action";
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
@@ -459,7 +461,6 @@ const ShellTerminalTabEntry = memo(function ShellTerminalTabEntry({
 });
 
 const isMac = isMacPlatform();
-const isLinux = isLinuxPlatform();
 
 type MessageEditDraft = ChatDraftInlineEdit;
 
@@ -653,6 +654,10 @@ export interface ChatWorkspaceProps {
 	composerMentions?: ComposerMentionSource;
 	/** Sessions, pull requests and changed files in the composer's @ menu (a local session). */
 	composerReferences?: ComposerReferenceSource;
+	/** A chat with no session yet that will start in Cloud. */
+	startsInCloud?: boolean;
+	/** The project a chat with no session yet will start in. */
+	startsInProjectId?: string;
 	composerBots?: readonly ComposerBot[];
 	/** Shown beside the conversation, under the tabs: a shared Cloud chat's open aside. */
 	sidePane?: ReactNode;
@@ -1201,6 +1206,8 @@ function ChatWorkspaceContent({
 	onComposerInput,
 	composerMentions,
 	composerReferences,
+	startsInCloud,
+	startsInProjectId,
 	composerBots,
 	sidePane,
 	focusMessage,
@@ -2718,20 +2725,24 @@ function ChatWorkspaceContent({
 	const composerApproval = useMemo(
 		() =>
 			stablePendingApproval ? (
-				<ApprovalCard
-					activity={stablePendingApproval}
-					onDecide={onDecide}
-					busy={busy || !onDecide}
-					lockedReason={onDecide ? undefined : composerLockedPlaceholder}
-					embedded
-				/>
+				<ComposerLinkProvider>
+					<ApprovalCard
+						activity={stablePendingApproval}
+						onDecide={onDecide}
+						busy={busy || !onDecide}
+						lockedReason={onDecide ? undefined : composerLockedPlaceholder}
+						embedded
+					/>
+				</ComposerLinkProvider>
 			) : undefined,
 		[busy, composerLockedPlaceholder, onDecide, stablePendingApproval],
 	);
 	const composerElicitation = useMemo(
 		() =>
 			stablePendingUserInput && !questionInChat ? (
-				<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} onResolve={onResolveInput} />
+				<ComposerLinkProvider>
+					<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} onResolve={onResolveInput} />
+				</ComposerLinkProvider>
 			) : undefined,
 		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
 	);
@@ -3003,6 +3014,15 @@ function ChatWorkspaceContent({
 	const chipSources = useMemo<ComposerChipSources>(
 		() => ({ skills: skills ?? NO_SKILLS, sessionHostId: activeRemoteHostId, sessionSourceKind: chipSessionSourceKind, openSession: onSessionLinkOpen, markdownFileSource }),
 		[skills, activeRemoteHostId, chipSessionSourceKind, onSessionLinkOpen, markdownFileSource],
+	);
+
+	const mentionProjectId = session?.workspaceId ?? startsInProjectId;
+	const mentionSessionId = session?.id;
+	const mentionsFromCloud = startsInCloud || chipSessionSourceKind === "cloud";
+	const mentionHostId = activeRemoteHostId === LOCAL_HOST ? undefined : activeRemoteHostId;
+	const sessionMentions = useMemo<ComposerChatPlace>(
+		() => ({ sessionId: mentionSessionId, projectId: mentionProjectId, hostId: mentionHostId, cloud: mentionsFromCloud }),
+		[mentionHostId, mentionProjectId, mentionSessionId, mentionsFromCloud],
 	);
 
 	const controllerInput: ControllerNoticeInput = {
@@ -3496,6 +3516,7 @@ function ChatWorkspaceContent({
 										freshSessionEnabled={freshSessionEnabled}
 										mentions={composerMentions}
 										references={composerReferences}
+										sessionMentions={sessionMentions}
 										bots={composerBots}
 						fileReferencesEnabled={fileReferencesEnabled && Boolean(snapshot.supportsFileReferences)}
 						fileReferenceDelivery={fileReferenceDelivery}
@@ -3900,15 +3921,22 @@ function owningSubagent(groups: readonly TimelineGroup[], activityId: string): {
  * A turn that ran `ao session kill` shows the call, not also the daemon's record of the
  * kill. A steer splits a turn into several groups, so the call and the record may sit
  * in different ones: each group is checked against every visible group of its turn.
+ * A claim's record may belong to no turn, so it is checked against every call the chat draws:
+ * a bubbles chat draws no calls, and a subagent's calls sit in its own panel.
  */
-function withoutRepeatedTerminations(groups: TimelineGroup[]): TimelineGroup[] {
+function withoutRepeatedRecords(groups: TimelineGroup[], drawsCalls: boolean): TimelineGroup[] {
 	const turns = new Map<string, ConversationItem[]>();
 	for (const group of groups) {
 		if (group.turnId) turns.set(group.turnId, [...(turns.get(group.turnId) ?? []), ...group.items]);
 	}
-	return groups.map((group) => {
-		const items = dropRepeatedTerminations(group.items, group.turnId ? turns.get(group.turnId) : group.items);
-		return items === group.items ? group : { ...group, items };
+	const claims = drawsCalls
+		? repeatedClaims(groups.flatMap((group) => group.items), groups.flatMap((group) => group.items.filter((item) => !group.subagents?.stepIds.has(item.id))))
+		: new Set<ConversationItem>();
+	return groups.flatMap((group) => {
+		const unkilled = dropRepeatedTerminations(group.items, group.turnId ? turns.get(group.turnId) : group.items);
+		const items = claims.size > 0 && unkilled.some((item) => claims.has(item)) ? unkilled.filter((item) => !claims.has(item)) : unkilled;
+		if (items === group.items) return [group];
+		return items.length > 0 || group.turnId ? [{ ...group, items }] : [];
 	});
 }
 
@@ -3969,7 +3997,8 @@ function runsOf(items: ConversationItem[]): TimelineRun[] {
 		// Approvals, user input, errors, reasoning, and stamped system events stay
 		// boundaries. Confirmed AO actions have no event stamp, so they batch.
 		const runnable = isOrdinaryActivity(item);
-		if (runnable && last?.kind === "activities") {
+		// A claim with no turn is a run of its own, so a chat with no fold can draw it without the steps beside it.
+		if (runnable && last?.kind === "activities" && !isTurnlessClaim(item) && !isTurnlessClaim(last.items[0])) {
 			last.items.push(item);
 			continue;
 		}
@@ -4169,7 +4198,6 @@ function ChatHeader({
 	// Match CenterPane: when the sidebar is off-canvas, the fixed TitlebarNav
 	// cluster sits over the session tab strip. Terminal already reserves that
 	// space; chat must too or the back/forward buttons land on the tab label.
-	const isSidebarOpen = useUiStore(sidebarOccupiesLayout);
 	const clearanceRef = useSidebarChromeClearanceRef<HTMLDivElement>(isMac);
 	const tabListRef = useTabListTabStop<HTMLDivElement>();
 	const header = (
@@ -4177,10 +4205,7 @@ function ChatHeader({
 			leading={<SessionOwnerCrumb ownerName={session?.ownerName} />}
 			fullscreen={fullscreen}
 			actions={headerActions}
-			clearanceClassName={cn(
-				isMac && "session-topbar-titlebar-clearance-mac",
-				!isSidebarOpen && isLinux && "session-topbar-titlebar-clearance-linux",
-			)}
+			clearanceClassName={cn(isMac && "session-topbar-titlebar-clearance-mac")}
 			clearanceRef={clearanceRef}
 			tabsTrailing={tabStripAction}
 			tabs={
@@ -4825,10 +4850,14 @@ export function Timeline({
 	// scroller is not rendered while the chat is empty, and an effect that ran
 	// then never attached once it was.
 	const edgeFadeRef = useEdgeFadeRef<HTMLDivElement>();
+	const swipesToReply = Boolean(useContext(BubbleReplies));
+	const swipeToReply = useSwipeToReply(swipesToReply);
+	const swipeToReplyRef = swipeToReply.ref;
 	const scrollerRef = useCallback((node: HTMLDivElement | null) => {
 		scroller.current = node;
 		edgeFadeRef(node);
-	}, [edgeFadeRef]);
+		swipeToReplyRef(node);
+	}, [edgeFadeRef, swipeToReplyRef]);
 	const scrollContent = useRef<HTMLDivElement>(null);
 	// A shared Cloud session with comments: the composer's column, with room beside it for their icons.
 	const commentColumn = Boolean(useContext(CommentMarkersContext));
@@ -5064,6 +5093,7 @@ export function Timeline({
 	}, []);
 	const hoveredMarkerRef = useRef<number | null>(null);
 	hoveredMarkerRef.current = hoveredMarker;
+	const minimapKeyboardFocus = useRef(false);
 	const [messageEdit, setMessageEdit] = useState<MessageEditDraft | undefined>(
 		() => (draftPersistenceAvailable ? readChatSessionDraft(draftScope).inlineEdit : undefined),
 	);
@@ -5956,8 +5986,8 @@ export function Timeline({
 		const reports = workerUpdateIndex?.latest;
 		const items = withLaunchHarness(reports ? withSpawnedSessions(carried, reports, subagentSessions) : carried, find.gapBeforeSequence);
 		const pendingTurns = new Set(snapshot.turns.filter((turn) => turn.agentPending).map((turn) => turn.id));
-		const visible = withResponseSwitches(withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped, movedReports: batchedReports.moved })
-			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId))), snapshot);
+		const visible = withResponseSwitches(withoutRepeatedRecords(groupByTurn({ ...snapshot, items }, { controllerStopped, movedReports: batchedReports.moved, undrawnTurns: new Set([...hiddenTurns, ...(daemonTurns ?? wakeTurnIds ?? [])]) })
+			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId)), !drawsBubbles), snapshot);
 		// The user's own queued prompts sit in the dock, so feedback queued around one still merges.
 		// After the live labels are set, since a label takes the live row a compaction would show on.
 		const groups = withTurnCompactions(mergeQueuedPullRequestFeedback(visible, queuedTurnIds(snapshot))
@@ -6042,7 +6072,7 @@ export function Timeline({
 		const folded = foldBackground(cleaned, workerUpdateIndex, endedSpawns, new Set(snapshot.turns.map((turn) => turn.id)), runKeys.current, batchedReports.under, find.gapBeforeSequence, queued);
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
 		return { listed: folded, every };
-	}, [batchedReports, collapseEmptyTurns, controllerStopped, editingQueuedTurnId, endedSpawns, find.gapBeforeSequence, hideWakeTurns, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, queuedInline, queuedWaits, snapshot, wakeTurnIds, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates]);
+	}, [batchedReports, collapseEmptyTurns, drawsBubbles, controllerStopped, editingQueuedTurnId, endedSpawns, find.gapBeforeSequence, hideWakeTurns, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, queuedInline, queuedWaits, snapshot, wakeTurnIds, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates]);
 	const { visibleGroups, tailBot } = useMemo(() => {
 		const collapsed = collapseEmptyModeSwitches(grouped.listed);
 		const sharing = drawsBubbles ? collapsed.visibleGroups : withOneLiveRow(collapsed.visibleGroups, hideWakeTurns);
@@ -7728,6 +7758,7 @@ export function Timeline({
 		// -Infinity, not 0: early in a page's life performance.now() is under 400ms.
 		clearRelatch();
 		readerIntentAt.current = Number.NEGATIVE_INFINITY;
+		minimapKeyboardFocus.current = false;
 		setHoveredMarker(index);
 		// The jump waits for the release: a press between two ticks that turns into a
 		// drag scrubs from where it was pressed, not from the nearest tick's prompt.
@@ -7792,6 +7823,7 @@ export function Timeline({
 	}
 
 	function onScrollbarKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+		minimapKeyboardFocus.current = true;
 		readerInputAt.current = performance.now();
 		cancelScrollFollow();
 		cancelMarkerReaim();
@@ -7880,6 +7912,7 @@ export function Timeline({
 					contentRef={scrollContent} viewportRef={scroller} activeId={editingAnnotation?.excerpt.id} onOpen={openAnnotation} onActiveRemoved={closeEditingAnnotation} />
 			)}
 			<TurnEndAnnouncement quiet={hideWakeTurns} turns={groups} viewportRef={scroller} />
+			{swipesToReply ? <SwipeReplyIcon iconRef={swipeToReply.iconRef} /> : null}
 			<div
 				ref={scrollerRef}
 				tabIndex={-1}
@@ -8140,9 +8173,13 @@ export function Timeline({
 				onFocus={() => {
 					// A press focuses the track too: keep the tick under the pointer.
 					if (drag.current || !minimapEnabled || minimapCrowdedRef.current || scrollbar.current < 0) return;
+					minimapKeyboardFocus.current = true;
 					setHoveredMarker(scrollbar.current);
 				}}
-				onBlur={() => setHoveredMarker(null)}
+				onBlur={() => {
+					// A click hands focus to the composer with the pointer still on the tick.
+					if (minimapKeyboardFocus.current) setHoveredMarker(null);
+				}}
 				onPointerLeave={() => setHoveredMarker(null)}
 					className={cn(
 						"group/scroll absolute inset-y-3 left-1 z-10 w-6 touch-none rounded-full outline-none focus-visible:ring-1 focus-visible:ring-logo-accent/60",
@@ -8593,9 +8630,16 @@ const TurnGroup = memo(function TurnGroup({
 	// So does a subagent team, which says who did the work and opens each of them.
 	const keepReply = (run: TimelineRun) => isReplyRun(run) && !rendersNothing(run) &&
 		(bubbleReplies || group.splitBySteer || (replyStart !== undefined && run.items[0]!.sequence >= replyStart));
+	const folds: FoldRules = {
+		bubbles: bubbleReplies,
+		noFold: bubbleReplies || Boolean(loginNoteMessageId),
+		noReply: !finalRun,
+		// The card under the reply shows only what a completed turn that replied created or changed.
+		carded: group.outcome?.state === "completed" && copyableMessageId ? group.artifacts : undefined,
+	};
 	const noticeRuns = group.outcome
 		// A bubbles chat has no "Worked for" to unfold, so what the agent said mid-turn stays out of the fold too.
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || keepReply(run) || isPendingQuestionRun(run, bubbleReplies))
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, folds) || run.kind === "subagents" || keepReply(run) || isPendingQuestionRun(run, bubbleReplies))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
@@ -9003,7 +9047,7 @@ const TurnGroup = memo(function TurnGroup({
 	// A bubbles chat keeps the steps out of it: the live row names the one under way,
 	// and only what is said (replies, steers, questions and errors) and the subagents it starts show while it works.
 	if (!outcome) body.push(...renderRunsWithCards(
-		bubbleReplies ? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || isReplyRun(run) || isPendingQuestionRun(run, true) || run.kind === "subagents") : workedRuns,
+		bubbleReplies ? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, LIVE_BUBBLES) || isReplyRun(run) || isPendingQuestionRun(run, true) || run.kind === "subagents") : workedRuns,
 		{ joinedBelowLast: joinedBelowTurn && !finalRun && botRuns.length === 0 },
 	));
 	// Settled steers still carry the reports they delivered.
@@ -10596,13 +10640,16 @@ const sentEcho = (item: ConversationItem) =>
  * daemon refuses to roll back a turn it still holds open; the stopped banner's
  * Resume and Open shell are the way on.
  */
-function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false, movedReports }: { controllerStopped?: boolean; movedReports?: ReadonlySet<string> } = {}): TimelineGroup[] {
+function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false, movedReports, undrawnTurns }: { controllerStopped?: boolean; movedReports?: ReadonlySet<string>; undrawnTurns?: ReadonlySet<string> } = {}): TimelineGroup[] {
 	const byTurn = new Map(snapshot.turns.map((turn) => [turn.id, turn]));
 	const groups: TimelineGroup[] = [];
 	const groupForTurn = new Map<string, TimelineGroup>();
 
+	let previousTurnId: string | undefined;
 	for (const item of snapshot.items) {
-		const turnId = carriedInto.get(item) ?? item.turnId;
+		const ownTurnId = carriedInto.get(item) ?? item.turnId;
+		const turnId = ownTurnId ?? (previousTurnId && !undrawnTurns?.has(previousTurnId) && landedInTurn(item, byTurn.get(previousTurnId)) ? previousTurnId : undefined);
+		previousTurnId = turnId;
 		if (turnId === undefined) {
 			// Consecutive turn-less items share one group rather than getting one each.
 			// A provider can run a turn AO never dispatched — a compaction, or a turn
@@ -11200,6 +11247,18 @@ function splitTurn(
 	});
 }
 
+function isTurnlessClaim(item: ConversationItem | undefined): boolean {
+	return item?.kind === "activity" && item.activityKind === "ao_action" && !item.turnId && aoActionName(item) === "pull_request.claimed";
+}
+
+/** A claim the daemon recorded itself names no turn: it is a step of the turn it landed in. */
+function landedInTurn(item: ConversationItem, turn: Pick<ConversationTurn, "state" | "startedAt" | "completedAt"> | undefined): boolean {
+	if (!turn || !isTurnlessClaim(item) || outlived.has(item)) return false;
+	const at = Date.parse(item.createdAt);
+	if (!turn.startedAt || !(at >= Date.parse(turn.startedAt))) return false;
+	return turn.state === "running" || (turn.completedAt !== undefined && at <= Date.parse(turn.completedAt));
+}
+
 function isHumanRun(item: ConversationItem | undefined): boolean {
 	return (item?.kind === "message" && item.role === "user") || (item?.kind === "activity" && isSteer(item));
 }
@@ -11216,22 +11275,24 @@ function isReplyRun(run: TimelineRun): boolean {
 	return run.kind === "single" && item?.kind === "message" && item.role === "assistant";
 }
 
-function isNoticeRun(run: TimelineRun, quietFailedCalls = false): boolean {
-	// Read as the run draws them: a failed spawn's call carries the daemon's reason once merged.
-	const items: readonly ConversationItem[] = run.items;
-	return mergeFailedSpawns(items.filter((item) => item.kind === "activity")).some((item) => isNoticeItem(item, quietFailedCalls));
+/** `noFold`: no "Worked for" is drawn. `carded`: the artifacts the card under the reply shows. */
+type FoldRules = { bubbles: boolean; noFold: boolean; noReply: boolean; carded?: readonly TurnArtifactChange[] };
+const LIVE_BUBBLES: FoldRules = { bubbles: true, noFold: true, noReply: false };
+
+function isNoticeRun(run: TimelineRun, rules: FoldRules): boolean {
+	return run.items.some((item) => isNoticeItem(item, rules));
 }
 
-/** `quietFailedCalls`: a bubbles chat shows no steps, so a failed call is no notice there; the reply says what went wrong. */
-function isNoticeItem(item: ConversationItem | undefined, quietFailedCalls = false): boolean {
+function isNoticeItem(item: ConversationItem | undefined, { bubbles, noFold, noReply, carded }: FoldRules): boolean {
 	if (item?.kind !== "activity") return false;
 	if (item.activityKind === "error") return true;
-	// A run holding a failed call stays out of the fold, so the failure shows under it.
-	// A spawn that failed folds into Worked for with the rest of the work: its step
-	// says why there, and the reply above the fold already tells the reader. One the
-	// daemon gave no reason for stays out like any failed call.
-	if (isOrdinaryActivity(item) && isFailedCall(item) && !isFailedSpawn(item)) return !quietFailedCalls;
+	// With no reply to say what went wrong, a failed call is all that tells the reader.
+	if (noReply && !bubbles && isOrdinaryActivity(item) && isFailedCall(item) && !isFailedSpawn(item)) return true;
 	if (item.activityKind === "user_input") return item.status !== "pending";
+	// An artifact's line folds only when the card under the reply shows that artifact.
+	if (item.detail?.event === "artifact") return noFold || !carded?.some((artifact) => artifact.path === item.detail?.artifact?.path);
+	// A claim that joined this turn has no other place to be drawn.
+	if (isTurnlessClaim(item)) return noFold;
 	// A compaction stays too: it is where the agent's earlier history was summarized.
 	return item.detail?.event !== undefined && !isSteer(item) && item.activityKind !== "plan";
 }

@@ -729,6 +729,8 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 				assetBaseUrl={remoteBase}
 				assetSessionId={preparedId ?? ""}
 				remoteHostId={hostId}
+				startsInCloud={task.isCloudProject}
+				startsInProjectId={projectId}
 				// The pending launch below tracks its own unanswered send.
 				parkUnsentSends={false}
 				// The session is titled after its brief, so the tab already reads that way.
@@ -1050,7 +1052,7 @@ function NewChatProjectPicker({ orchestrators, projectId, hostId, disabled, onCh
 	const current = selected?.project ?? projects.find((project) => project.id === projectId && project.hostId === hostId);
 	const selectedProjectName = selected?.label ?? current?.name ?? t(orchestrators ? "newTask.selectOrchestrator" : "newTask.selectProject");
 	const machineLabel = (id: string) => labelForHost(id) ?? savedHost(id)?.label ?? id;
-	const hostLabel = hostId ? machineLabel(hostId) : undefined;
+	const hostLabel = hostId ? machineLabel(hostId) : savedHosts.length > 0 && selected?.machine === LOCAL_HOST ? t("remote.thisComputer") : undefined;
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
 	const requestCreateProjectOn = useUiStore((state) => state.requestCreateProjectOn);
 	const projectAvatars = useProjectAvatars(orchestrators ? [] : projects);
@@ -1166,14 +1168,14 @@ function useNewChatFolder(projectId: string, hostId: string | undefined, enabled
 	const remote = useRemoteWorkspaces().data;
 	const project = (hostId ? remote : local)?.find((workspace) => workspace.id === projectId && workspace.hostId === hostId);
 	const projectFound = Boolean(project);
-	const projectKind = project?.kind;
+	const { cloudOrgId, kind: projectKind, shared, standaloneAgent } = project ?? {};
 	const sidebarShowsFolders = useLeftSidebarV2Enabled() && enabled;
 	const scope = useMemo((): FolderScope | null => {
 		if (!sidebarShowsFolders) return null;
 		if (projectId === STANDALONE_WORKSPACE_ID) return { key: sessionUiKey(STANDALONE_WORKSPACE_ID, hostId), projectId: STANDALONE_WORKSPACE_ID, hostId };
 		if (!projectFound) return null;
-		return folderScope({ id: projectId, hostId, kind: projectKind });
-	}, [hostId, projectFound, projectId, projectKind, sidebarShowsFolders]);
+		return folderScope({ cloudOrgId, id: projectId, hostId, kind: projectKind, shared, standaloneAgent });
+	}, [cloudOrgId, hostId, projectFound, projectId, projectKind, shared, sidebarShowsFolders, standaloneAgent]);
 	const folders = useProjectFolders(scope);
 	const lastOpenSessionKey = useUiStore((state) => state.lastOpenSessionKey);
 	const [pick, setPick] = useState<{ scopeKey: string; choice: FolderChoice }>();

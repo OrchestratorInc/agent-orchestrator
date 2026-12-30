@@ -3712,6 +3712,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/received-skills/{device}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the skills one of the user's other computers shares with this one */
+        get: operations["listReceivedSkills"];
+        put?: never;
+        post?: never;
+        /** Remove every skill one of the user's other computers shared with this one */
+        delete: operations["deleteReceivedSkills"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/received-skills/{device}/{folder}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Store one skill from another of the user's computers, sent as a gzipped tar in the body */
+        put: operations["putReceivedSkill"];
+        post?: never;
+        /** Remove one skill another of the user's computers shared with this one */
+        delete: operations["deleteReceivedSkill"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/remote-computer-use/agent-tools": {
         parameters: {
             query?: never;
@@ -8568,6 +8604,7 @@ export interface components {
             source?: string;
             /** @enum {string} */
             sourceKind?: "environment" | "file" | "command" | "keychain";
+            usage?: string;
         };
         AgentAccountLimitWindow: {
             durationMinutes?: number;
@@ -9116,6 +9153,8 @@ export interface components {
             version: number;
         };
         AskConversationQuestion: {
+            /** @description A sentence or two of background, shown quieter under the question. */
+            context?: string;
             header?: string;
             multiSelect?: boolean;
             options?: components["schemas"]["AskConversationQuestionOption"][];
@@ -11028,6 +11067,11 @@ export interface components {
             upgraded: string[];
         };
         ControllersUsageCloudHour: {
+            /**
+             * Format: int64
+             * @description The part of cacheCreationInputTokens written with a one-hour lifetime.
+             */
+            cacheCreation1hInputTokens?: number;
             /** Format: int64 */
             cacheCreationInputTokens: number;
             /** Format: int64 */
@@ -11044,8 +11088,15 @@ export interface components {
             /** Format: int64 */
             outputTokens: number;
             projectId?: string;
+            /**
+             * Format: int64
+             * @description A size every request's whole input was larger than, for long-context prices.
+             */
+            requestInputAboveTokens?: number;
             /** Format: int64 */
             requests: number;
+            /** @description The speed tier the requests ran at, such as fast or priority; empty is standard. */
+            serviceTier?: string;
             sessionId: string;
             sessionTitle?: string;
             /** @description The model API: anthropic, openai, chatgpt, openrouter or opencode. */
@@ -13328,6 +13379,19 @@ export interface components {
             session: components["schemas"]["ControllersSessionView"];
             warnings: string[];
         };
+        ReceivedSkillResponse: {
+            /** Format: int64 */
+            bytes: number;
+            folder: string;
+            /** @description Empty when the last write did not finish; send the skill again. */
+            hash: string;
+            name: string;
+            /** @description A different skill of this name is installed on this computer, and its sessions use that one. */
+            overridden: boolean;
+        };
+        ReceivedSkillsResponse: {
+            skills: components["schemas"]["ReceivedSkillResponse"][];
+        };
         RecordAgentSignInResponse: {
             releasedKey?: string;
         };
@@ -13533,6 +13597,7 @@ export interface components {
         };
         ReposetupRepoCheck: {
             gaps?: components["schemas"]["ReposetupRepoGap"][];
+            hasUncommittedFiles?: boolean;
             name: string;
             owners?: string[];
             path: string;
@@ -29663,6 +29728,240 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listReceivedSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sending computer's id, as /settings/cloud-skills/local gives it. */
+                device: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceivedSkillsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    deleteReceivedSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sending computer's id, as /settings/cloud-skills/local gives it. */
+                device: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    putReceivedSkill: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description SHA-256 over the skill's files, as its bundle route gives it. */
+                "X-AO-Skill-SHA256": string;
+            };
+            path: {
+                /** @description The sending computer's id, as /settings/cloud-skills/local gives it. */
+                device: string;
+                /** @description The skill's folder name. */
+                folder: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/gzip": unknown;
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceivedSkillResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    deleteReceivedSkill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sending computer's id, as /settings/cloud-skills/local gives it. */
+                device: string;
+                /** @description The skill's folder name. */
+                folder: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
             };
             /** @description Internal Server Error */
             500: {

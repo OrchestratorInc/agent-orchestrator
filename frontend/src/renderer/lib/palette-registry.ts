@@ -137,7 +137,7 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "remote-hosts", section: "remoteHosts", label: "settings.remoteHosts", keywords: [] },
 	{ id: "remote-enable", section: "remoteHosts", label: "remote.enable", keywords: ["remote access"] },
 	{ id: "saved-hosts", section: "remoteHosts", label: "remote.savedHosts", keywords: ["servers", "ssh"] },
-	{ id: "connection-password", section: "remoteHosts", label: "remote.connectionPassword", keywords: ["password"] },
+	{ id: "add-host", section: "remoteHosts", label: "remote.addHost", keywords: ["password", "code", "pairing link"] },
 	{ id: "mobile", section: "mobile", label: "settings.mobile", keywords: [] },
 	{ id: "mobile-devices", section: "mobile", label: "mobile.devices.title", keywords: ["phones", "paired devices"] },
 	{ id: "keep-awake", section: "mobile", label: "mobile.keepAwake.label", keywords: ["sleep", "caffeinate", "lid closed", "clamshell"] },

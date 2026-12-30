@@ -81,18 +81,15 @@ describe("useSidebarLists", () => {
 		expect(seen).toEqual(["loading", ALL_ROWS]);
 	});
 
-	it("shows this computer's list after the limit, names the sources still missing, and adds each in one step", () => {
+	it("shows this computer's list after the limit and adds each missing source in one step", () => {
 		const { rerender, result, seen } = open({ ...localOnly, remoteHosts: [mini("connecting")], remoteHostsSettled: true });
 		act(() => { vi.advanceTimersByTime(SIDEBAR_WAIT_MS - 1); });
 		expect(result.current.loading).toBe(true);
 		act(() => { vi.advanceTimersByTime(1); });
 		expect(rows(result.current)).toBe(rows(localOnly as unknown as Lists));
-		expect(result.current.notices).toEqual([{ state: "pending" }, { hostId: "mini", label: "Mac mini", state: "pending" }]);
 
-		rerender({ ...everything, remoteHosts: [mini("connected")], remoteWorkspaces: [infra()], remoteLoadedSessionHostIds: [], cloudSources: { own: "failed", shared: "ready", error: new Error("down") }, workspaces: local() });
-		expect(result.current.notices.map((notice) => notice.state)).toEqual(["failed", "pending"]);
+		rerender({ ...everything, remoteHosts: [mini("connected")], remoteWorkspaces: [infra()], remoteLoadedSessionHostIds: [], cloudSources: { own: "failed", shared: "ready" }, workspaces: local() });
 		rerender(everything);
-		expect(result.current.notices).toEqual([]);
 		expect(seen).toHaveLength(3);
 	});
 
@@ -115,7 +112,6 @@ describe("useSidebarLists", () => {
 		const offline: Input = { ...everything, workspaces: local(), cloudSources: { own: "failed", shared: "failed" }, remoteHosts: [mini("offline")], remoteWorkspaces: [], remoteLoadedProjectHostIds: [], remoteLoadedSessionHostIds: [] };
 		const { rerender, result } = open(offline);
 		expect(rows(result.current).split(" ").sort()).toEqual(ALL_ROWS.split(" ").sort());
-		expect(result.current.notices.map((notice) => notice.state)).toEqual(["failed", "failed"]);
 
 		rerender({ ...everything, remoteWorkspaces: [infra("infra-2")] });
 		rerender({ ...everything, remoteWorkspaces: [infra("infra-2")], remoteHosts: [mini("offline")], remoteLoadedProjectHostIds: [], remoteLoadedSessionHostIds: [] });

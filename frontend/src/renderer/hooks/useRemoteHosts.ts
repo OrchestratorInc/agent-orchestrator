@@ -189,8 +189,8 @@ type RefreshOptions = {
 
 /**
  * listed: hosts holds the saved list, not the empty one before the first read.
- * settled: the host-list attempt has concluded — disabled, signed out, or
- * listed. Consumers that must wait for remote workspace data (the session
+ * settled: the host-list attempt has concluded — disabled, listed, or failed
+ * while signed out. Consumers that must wait for remote workspace data (the session
  * deep-link gate) settle on this instead of restating the enable rule, so the
  * two can never drift apart.
  */
@@ -200,7 +200,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 	const accountId = session?.user.id ?? "";
 	const { settings } = useSettings();
 	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
-	const enabled = remoteHostsEnabled && status === "authenticated" && Boolean(accountId);
+	const enabled = remoteHostsEnabled && status !== "loading";
 	const enabledRef = useRef(enabled);
 	enabledRef.current = enabled;
 	const accountRef = useRef(accountId);
@@ -210,6 +210,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 	const [listed, setListed] = useState(false);
 	const listedRef = useRef(listed);
 	listedRef.current = listed;
+	const [listFailed, setListFailed] = useState(false);
 	const hostsRef = useRef(hosts);
 	hostsRef.current = hosts;
 	const retries = useRef<RetrySchedule>(new Map());
@@ -367,9 +368,15 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 			if (under?.url === host.url && await under.connected) return true;
 			return current() && attempt(host, accountId);
 		};
-		let saved = await listRemoteHosts();
+		let saved: Awaited<ReturnType<typeof listRemoteHosts>>;
+		try { saved = await listRemoteHosts(); }
+		catch (error) {
+			if (accountId) throw error;
+			if (current()) setListFailed(true);
+			return;
+		}
 		const early = new Map<string, { url: string; connected: Promise<boolean> }>();
-		if (cloudBaseUrl) {
+		if (cloudBaseUrl && accountId) {
 			if (!listedRef.current && current()) {
 				// The machines saved here connect while the account's list is read.
 				show(saved);
@@ -407,6 +414,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 			connectEpoch.current++;
 			setHosts([]);
 			setListed(false);
+			setListFailed(false);
 			failedChecks.current.clear();
 			refusals.current.clear();
 			everConnected.current.clear();
@@ -420,6 +428,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		connectEpoch.current++;
 		setHosts([]);
 		setListed(false);
+		setListFailed(false);
 		retries.current.clear();
 		failedChecks.current.clear();
 		refusals.current.clear();
@@ -464,10 +473,10 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		return () => window.removeEventListener(HOSTS_CHANGED_EVENT, onChanged);
 	}, [enabled, refresh]);
 	useEffect(() => {
-		if (!enabled || !cloudBaseUrl) return;
+		if (!enabled || !cloudBaseUrl || !accountId) return;
 		const timer = setInterval(() => { if (!document.hidden) void refresh({ quiet: true }); }, ACCOUNT_SYNC_MS);
 		return () => clearInterval(timer);
-	}, [enabled, cloudBaseUrl, refresh]);
+	}, [enabled, cloudBaseUrl, accountId, refresh]);
 
 	const shownLabels = useSyncExternalStore(subscribeConnectedHosts, shownHostLabels);
 	const named = useMemo(() => {
@@ -502,9 +511,8 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 	return {
 		hosts: visible,
 		listed: enabled && listed,
-		// Concluded, per the doc comment above. Deliberately mirrors the
-		// `enabled` computation's inputs so the two cannot drift.
-		settled: !remoteHostsEnabled || status === "unauthenticated" || listed,
+		// Concluded, per the doc comment above.
+		settled: !remoteHostsEnabled || listed || (status === "unauthenticated" && listFailed),
 		refresh,
 		retryNow,
 	};
