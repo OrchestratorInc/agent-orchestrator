@@ -304,7 +304,7 @@ describe("Cloud coding agent: Grok", () => {
 		await act(async () => { row(tree, "cloud-agent-secret").props.onChangeText(" grok_key "); });
 		await act(async () => { row(tree, "cloud-agent-secret").props.onSubmitEditing(); });
 		await settle();
-		expect(fixtures.client.putProviderConnection).toHaveBeenCalledWith("grok", "api_key", "grok_key");
+		expect(fixtures.client.putProviderConnection).toHaveBeenCalledWith("grok", "api_key", "grok_key", undefined, expect.any(AbortSignal));
 	});
 
 	it("only lets a saved login be removed once Cloud stops offering Grok", async () => {
