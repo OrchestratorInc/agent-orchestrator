@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyArtifactTextChanges } from "./artifact-text-edits";
-import { changeSlide, readSlideDeck } from "./slide-deck";
+import { changeSlide, drawnDeck, readSlideDeck } from "./slide-deck";
+import { cleanNotes, slideNotes } from "./slide-notes";
 
 const page = `<!doctype html>
 <html><head><title>a > b</title><style>p > b { content: "<p>Hi</p>" }</style></head>
@@ -60,6 +61,22 @@ describe("changeSlide", () => {
 		expect(changeSlide(deckOf(one, three), 1, two, { kind: "delete" })).toBeNull();
 		expect(changeSlide(deckOf(one, two, two), 0, two, { kind: "delete" })).toBeNull();
 		expect(changeSlide(deckOf(one), 0, one, { kind: "delete" })).toBeNull();
+	});
+
+	it("keeps a slide's notes with it and finds the slide by what it draws", () => {
+		const noted = changeSlide(deck, 1, two, { kind: "notes", html: "<p>Say <b>hi</b></p>" })!.source;
+		const slide = readSlideDeck(noted)!.slides[1]!;
+		expect(slide).toBe("<section data-slide><h1>Two</h1>\n    <template data-notes>\n      <p>Say <b>hi</b></p>\n    </template>\n  </section>");
+		expect(drawnDeck(noted)).toBe(drawnDeck(deck));
+		const moved = changeSlide(noted, 1, two, { kind: "move", by: 1 })!.source;
+		expect(readSlideDeck(moved)!.slides.map(slideNotes)).toEqual(["", "", "<p>Say <b>hi</b></p>"]);
+		expect(readSlideDeck(changeSlide(moved, 2, two, { kind: "duplicate" })!.source)!.slides[3]).toBe(slide);
+		expect(slideNotes(readSlideDeck(changeSlide(moved, 2, two, { kind: "notes", html: "<p><br></p>" })!.source)!.slides[2]!)).toBe("");
+	});
+
+	it("lets only text, bold, italic and lists out of notes an agent wrote", () => {
+		expect(cleanNotes('<p onclick="x()">A <em style="color:red">b</em><img src=x onerror="x()"></p><script>x()</script><h2>C &lt;i&gt;</h2><ol><li>1<ul><li><a href="javascript:x()">2</a></li></ul></li></ol>'))
+			.toBe("<p>A <i>b</i></p><p>C &lt;i&gt;</p><ol><li>1<ul><li>2</li></ul></li></ol>");
 	});
 
 	it("refuses a page whose slides are not where the source has them", () => {

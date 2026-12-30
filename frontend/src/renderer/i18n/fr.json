@@ -8529,5 +8529,11 @@
 	"editControls.color.names.lightPurple": "Violet clair",
 	"editControls.color.names.darkPink": "Rose foncé",
 	"editControls.color.names.pink": "Rose",
-	"editControls.color.names.lightPink": "Rose clair"
+	"editControls.color.names.lightPink": "Rose clair",
+	"artifacts.slides.notes.title": "Notes de l’orateur",
+	"artifacts.slides.notes.item": "Notes de l’orateur de la diapositive {{number}}",
+	"artifacts.slides.notes.placeholder": "Écrivez ce que vous direz sur cette diapositive",
+	"artifacts.slides.notes.tools": "Mise en forme des notes",
+	"artifacts.slides.notes.bullets": "Liste à puces",
+	"artifacts.slides.notes.numbers": "Liste numérotée"
 }

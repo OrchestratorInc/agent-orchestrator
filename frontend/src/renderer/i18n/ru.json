@@ -8802,5 +8802,11 @@
 	"editControls.color.names.lightPurple": "Светло-фиолетовый",
 	"editControls.color.names.darkPink": "Тёмно-розовый",
 	"editControls.color.names.pink": "Розовый",
-	"editControls.color.names.lightPink": "Светло-розовый"
+	"editControls.color.names.lightPink": "Светло-розовый",
+	"artifacts.slides.notes.title": "Заметки докладчика",
+	"artifacts.slides.notes.item": "Заметки докладчика к слайду {{number}}",
+	"artifacts.slides.notes.placeholder": "Напишите, что сказать на этом слайде",
+	"artifacts.slides.notes.tools": "Форматирование заметок",
+	"artifacts.slides.notes.bullets": "Маркированный список",
+	"artifacts.slides.notes.numbers": "Нумерованный список"
 }

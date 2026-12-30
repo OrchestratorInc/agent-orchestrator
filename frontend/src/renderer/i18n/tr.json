@@ -8228,5 +8228,11 @@
 	"editControls.color.names.lightPurple": "Açık mor",
 	"editControls.color.names.darkPink": "Koyu pembe",
 	"editControls.color.names.pink": "Pembe",
-	"editControls.color.names.lightPink": "Açık pembe"
+	"editControls.color.names.lightPink": "Açık pembe",
+	"artifacts.slides.notes.title": "Konuşmacı notları",
+	"artifacts.slides.notes.item": "{{number}}. slaytın konuşmacı notları",
+	"artifacts.slides.notes.placeholder": "Bu slaytta ne söyleyeceğini yaz",
+	"artifacts.slides.notes.tools": "Not biçimlendirme",
+	"artifacts.slides.notes.bullets": "Madde işaretli liste",
+	"artifacts.slides.notes.numbers": "Numaralı liste"
 }

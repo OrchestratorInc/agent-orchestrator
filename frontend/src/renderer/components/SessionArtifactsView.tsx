@@ -870,9 +870,10 @@ export function SessionArtifactsView({
 	// The zoom bar's slots on either side, where the open file's comment threads put their controls.
 	const [barStart, setBarStart] = useState<HTMLElement | null>(null);
 	const [barEnd, setBarEnd] = useState<HTMLElement | null>(null);
+	const [barBelow, setBarBelow] = useState<HTMLElement | null>(null);
 	const [barThreads, setBarThreads] = useState(false);
 	const [barSlides, setBarSlides] = useState(false);
-	const bar = useMemo(() => ({ start: barStart, end: barEnd, setThreads: setBarThreads, setSlides: setBarSlides }), [barEnd, barStart]);
+	const bar = useMemo(() => ({ start: barStart, end: barEnd, below: barBelow, setThreads: setBarThreads, setSlides: setBarSlides }), [barBelow, barEnd, barStart]);
 	const [htmlSourcePath, setHtmlSourcePath] = useState<string | null>(initial.htmlSource ? initial.path : null);
 	const [toolbarHost, setToolbarHost] = useState<HTMLElement | null>(null);
 	const [fullscreen, setFullscreen] = useState(Boolean(onClose));
@@ -1363,6 +1364,7 @@ export function SessionArtifactsView({
 						</div>
 					)) : null}
 				</div>
+				<div className="shrink-0" ref={setBarBelow} />
 				{/* Full screen hides the session's chat, and a session in a terminal has none: its notes
 				    and a line to the agent come along. */}
 				{(fullscreen || !hasChatSurface) && owner && !archived ? (

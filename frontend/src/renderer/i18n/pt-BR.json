@@ -8529,5 +8529,11 @@
 	"editControls.color.names.lightPurple": "Roxo-claro",
 	"editControls.color.names.darkPink": "Rosa-escuro",
 	"editControls.color.names.pink": "Rosa",
-	"editControls.color.names.lightPink": "Rosa-claro"
+	"editControls.color.names.lightPink": "Rosa-claro",
+	"artifacts.slides.notes.title": "Anotações do orador",
+	"artifacts.slides.notes.item": "Anotações do orador do slide {{number}}",
+	"artifacts.slides.notes.placeholder": "Escreva o que dizer neste slide",
+	"artifacts.slides.notes.tools": "Formatação das anotações",
+	"artifacts.slides.notes.bullets": "Lista com marcadores",
+	"artifacts.slides.notes.numbers": "Lista numerada"
 }

@@ -8248,5 +8248,11 @@
 	"editControls.color.names.lightPurple": "연한 보라",
 	"editControls.color.names.darkPink": "진한 분홍",
 	"editControls.color.names.pink": "분홍",
-	"editControls.color.names.lightPink": "연한 분홍"
+	"editControls.color.names.lightPink": "연한 분홍",
+	"artifacts.slides.notes.title": "발표자 노트",
+	"artifacts.slides.notes.item": "슬라이드 {{number}}의 발표자 노트",
+	"artifacts.slides.notes.placeholder": "이 슬라이드에서 할 말을 적으세요",
+	"artifacts.slides.notes.tools": "노트 서식",
+	"artifacts.slides.notes.bullets": "글머리 기호 목록",
+	"artifacts.slides.notes.numbers": "번호 매기기 목록"
 }

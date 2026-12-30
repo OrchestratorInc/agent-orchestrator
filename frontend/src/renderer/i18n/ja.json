@@ -8248,5 +8248,11 @@
 	"editControls.color.names.lightPurple": "薄い紫",
 	"editControls.color.names.darkPink": "濃いピンク",
 	"editControls.color.names.pink": "ピンク",
-	"editControls.color.names.lightPink": "薄いピンク"
+	"editControls.color.names.lightPink": "薄いピンク",
+	"artifacts.slides.notes.title": "発表者ノート",
+	"artifacts.slides.notes.item": "スライド {{number}} の発表者ノート",
+	"artifacts.slides.notes.placeholder": "このスライドで話すことを書く",
+	"artifacts.slides.notes.tools": "ノートの書式",
+	"artifacts.slides.notes.bullets": "箇条書き",
+	"artifacts.slides.notes.numbers": "番号付きリスト"
 }

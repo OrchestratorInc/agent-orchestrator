@@ -8248,5 +8248,11 @@
 	"editControls.color.names.lightPurple": "Hellviolett",
 	"editControls.color.names.darkPink": "Dunkelrosa",
 	"editControls.color.names.pink": "Rosa",
-	"editControls.color.names.lightPink": "Hellrosa"
+	"editControls.color.names.lightPink": "Hellrosa",
+	"artifacts.slides.notes.title": "Sprechernotizen",
+	"artifacts.slides.notes.item": "Sprechernotizen für Folie {{number}}",
+	"artifacts.slides.notes.placeholder": "Schreibe, was du zu dieser Folie sagst",
+	"artifacts.slides.notes.tools": "Notizen formatieren",
+	"artifacts.slides.notes.bullets": "Aufzählung",
+	"artifacts.slides.notes.numbers": "Nummerierte Liste"
 }

@@ -8529,5 +8529,11 @@
 	"editControls.color.names.lightPurple": "Morado claro",
 	"editControls.color.names.darkPink": "Rosa oscuro",
 	"editControls.color.names.pink": "Rosa",
-	"editControls.color.names.lightPink": "Rosa claro"
+	"editControls.color.names.lightPink": "Rosa claro",
+	"artifacts.slides.notes.title": "Notas del orador",
+	"artifacts.slides.notes.item": "Notas del orador de la diapositiva {{number}}",
+	"artifacts.slides.notes.placeholder": "Escribe qué decir en esta diapositiva",
+	"artifacts.slides.notes.tools": "Formato de las notas",
+	"artifacts.slides.notes.bullets": "Lista con viñetas",
+	"artifacts.slides.notes.numbers": "Lista numerada"
 }

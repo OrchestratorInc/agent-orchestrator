@@ -8228,5 +8228,11 @@
 	"editControls.color.names.lightPurple": "Light purple",
 	"editControls.color.names.darkPink": "Dark pink",
 	"editControls.color.names.pink": "Pink",
-	"editControls.color.names.lightPink": "Light pink"
+	"editControls.color.names.lightPink": "Light pink",
+	"artifacts.slides.notes.title": "Speaker notes",
+	"artifacts.slides.notes.item": "Speaker notes for slide {{number}}",
+	"artifacts.slides.notes.placeholder": "Write what to say on this slide",
+	"artifacts.slides.notes.tools": "Notes formatting",
+	"artifacts.slides.notes.bullets": "Bulleted list",
+	"artifacts.slides.notes.numbers": "Numbered list"
 }

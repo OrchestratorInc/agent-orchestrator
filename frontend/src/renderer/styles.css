@@ -11092,6 +11092,31 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .session-inspector__toolbar 
 	color: var(--color-foreground);
 }
 
+/* A slide's speaker notes, in their field under the stage and in the presenter view. */
+.slide-notes__text {
+	overflow-wrap: break-word;
+	white-space: break-spaces;
+}
+
+.slide-notes__text p:not(:last-child),
+.slide-notes__text > :is(ul, ol):not(:last-child) {
+	margin-block-end: 0.5em;
+}
+
+.slide-notes__text ul {
+	list-style: disc;
+	padding-inline-start: 1.5em;
+}
+
+.slide-notes__text ol {
+	list-style: decimal;
+	padding-inline-start: 1.5em;
+}
+
+.slide-notes__text b {
+	font-weight: 600;
+}
+
 /* The design canvas fills the rail panel, whose top edge runs just under the
  * tab bar: inside its 1px edge on every side, with corners at the panel's
  * radius less that edge, so the two run parallel and the board clips to it. */

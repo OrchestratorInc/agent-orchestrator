@@ -36,7 +36,7 @@ import { colorBehind } from "../lib/color";
 import { removeSourceElement, setSourceAttributes, type SourceStyle } from "../lib/artifact-source-edits";
 import { type DesignEdit, mergeDesignEdits, pxNumber } from "../lib/canvas-design";
 import { documentFonts } from "../lib/local-fonts";
-import { changeSlide, insertOnSlide, readSlideDeck, slideAfter, type SlideChange, type SlideInsert } from "../lib/slide-deck";
+import { changeSlide, drawnDeck, insertOnSlide, readSlideDeck, slideAfter, type SlideChange, type SlideInsert } from "../lib/slide-deck";
 import { cn } from "../lib/utils";
 import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { useUiStore } from "../stores/ui-store";
@@ -51,6 +51,7 @@ import { FontPicker } from "./editor/FontPicker";
 import { IconChoice } from "./editor/IconChoice";
 import { SelectionBox, type Edge, type Handle } from "./editor/SelectionBox";
 import { NumberField } from "./editor/NumberField";
+import { SlideNotes } from "./SlideNotes";
 import { SortableDropLine } from "./SortableDropLine";
 import { Button } from "./ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "./ui/context-menu";
@@ -249,6 +250,16 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 		});
 	}, [change, refused, slides, withRaised]);
 
+	const saveNotes = useCallback((at: number, slide: string, html: string, onLost: () => void) => change({
+		apply: (source) => changeSlide(source, at, slide, { kind: "notes", html })?.source ?? null,
+		shown: () => true,
+		onRefused: () => {
+			onLost();
+			refused();
+		},
+		onFailed: onLost,
+	}), [change, refused]);
+
 	const insert = useCallback((kind: SlideInsert) => {
 		const shown = slides;
 		if (shown?.[index] === undefined) return;
@@ -292,6 +303,8 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 	const selected = useCallback(() => setSelecting(null), []);
 	const swatches = useColorSwatches(content);
 	const fonts = useMemo(() => (content === null ? [] : documentFonts(content)), [content]);
+	// Notes are not drawn, so a change to them only leaves the pictures alone.
+	const pictured = useMemo(() => (content === null ? null : drawnDeck(content)), [content]);
 	const add = !readOnly ? () => onChange(index, { kind: "add", title: t("artifacts.slides.sampleTitle"), text: t("artifacts.slides.sampleText") }) : undefined;
 	const addLast = !readOnly ? () => onChange(count - 1, { kind: "add", title: t("artifacts.slides.sampleTitle"), text: t("artifacts.slides.sampleText") }) : undefined;
 	const deckRef = useRef<HTMLDivElement>(null);
@@ -306,7 +319,7 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 		observer.observe(deck);
 		return () => observer.disconnect();
 	}, [hasSlides]);
-	const pictures = useMemo(() => content === null ? null : <SlidePictures docked={docked} height={count * (THUMB_HEIGHT + THUMB_GAP)} page={page} source={content} />, [content, count, docked, page]);
+	const pictures = useMemo(() => pictured === null ? null : <SlidePictures docked={docked} height={count * (THUMB_HEIGHT + THUMB_GAP)} page={page} source={pictured} />, [count, docked, page, pictured]);
 
 	// The viewer's bar holds the slide tools while slides are shown, or still loading; a page whose slides can't be found keeps its zoom bar.
 	const setBarSlides = useArtifactBar()?.setSlides;
@@ -361,6 +374,7 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 				/>
 				{readOnly ? null : <InsertTools onInsert={insert} />}
 			</div>
+			<SlideNotes index={index} onSave={readOnly ? undefined : saveNotes} slide={slides[index]!} />
 			{toolbarHost ? createPortal(<DeckBar onAdd={add} onPresent={present} />, toolbarHost) : <DeckBar inline onAdd={add} onPresent={present} />}
 		</div>
 	);

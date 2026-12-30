@@ -1,5 +1,6 @@
 import { escapeText, sourceTags } from "./artifact-text-edits";
 import { framePathOf } from "./canvas-frame-document";
+import { withoutNotes, writeSlideNotes } from "./slide-notes";
 
 /** A deck's source cut at its slides: `gaps[i]` comes before `slides[i]`, and the last gap after the last slide. */
 export type SlideDeck = { gaps: string[]; slides: string[] };
@@ -50,11 +51,26 @@ function sourceOf({ gaps, slides }: SlideDeck): string {
 	return gaps.map((gap, i) => gap + (slides[i] ?? "")).join("");
 }
 
-/** Where the slide seen at `index` as `slide` is now, or -1 when the file changed too much to tell. */
-function findSlide({ slides }: SlideDeck, index: number, slide: string): number {
-	if (slides[index] === slide) return index;
-	const found = slides.indexOf(slide);
-	return found >= 0 && slides.indexOf(slide, found + 1) < 0 ? found : -1;
+/** A slide by what it draws: not its notes, nor the space where they were. */
+function drawn(slide: string): string {
+	const bare = withoutNotes(slide);
+	const close = bare.search(/<\/section\s*>$/i);
+	return close < 0 ? bare : bare.slice(0, close).trimEnd() + bare.slice(close);
+}
+
+/** The deck by what it draws, the same before and after a change to its notes only. */
+export function drawnDeck(source: string): string {
+	const deck = readSlideDeck(source);
+	return deck ? sourceOf({ gaps: deck.gaps, slides: deck.slides.map(drawn) }) : source;
+}
+
+/** Where the slide seen at `index` as `slide` is now, or -1 when the file changed too much to tell. Notes saved since then do not matter. */
+function findSlide(deck: SlideDeck, index: number, slide: string): number {
+	const slides = deck.slides.map(drawn);
+	const wanted = drawn(slide);
+	if (slides[index] === wanted) return index;
+	const found = slides.indexOf(wanted);
+	return found >= 0 && slides.indexOf(wanted, found + 1) < 0 ? found : -1;
 }
 
 /**
@@ -80,6 +96,7 @@ export type SlideChange =
 	| { kind: "add"; title: string; text: string }
 	| { kind: "duplicate" }
 	| { kind: "delete" }
+	| { kind: "notes"; html: string }
 	| { kind: "move"; by: number };
 
 /** The source with the change made and the slide to show after it, or null when it cannot be made. */
@@ -103,8 +120,15 @@ export function changeSlide(source: string, index: number, slide: string, change
 		return { source: sourceOf({ gaps, slides }), index: Math.min(at, slides.length - 1) };
 	}
 	const line = /\r?\n[ \t]*$/.exec(gaps[at]!)?.[0] ?? "\n";
+	if (change.kind === "notes") {
+		const written = writeSlideNotes(slides[at]!, change.html, line);
+		if (written === null) return null;
+		slides[at] = written;
+		const next = sourceOf({ gaps, slides });
+		return readSlideDeck(next)?.slides.length === slides.length ? { source: next, index: at } : null;
+	}
 	gaps.splice(at + 1, 0, line);
-	slides.splice(at + 1, 0, change.kind === "duplicate" ? slide : blankSlide(slide, line, change));
+	slides.splice(at + 1, 0, change.kind === "duplicate" ? slides[at]! : blankSlide(slides[at]!, line, change));
 	return { source: sourceOf({ gaps, slides }), index: at + 1 };
 }
 
@@ -151,11 +175,12 @@ export function insertOnSlide(source: string, index: number, slide: string, kind
 	const deck = readSlideDeck(source);
 	const at = deck ? findSlide(deck, index, slide) : -1;
 	if (!deck || at < 0) return null;
-	const close = slide.search(/<\/section\s*>$/i);
+	const current = deck.slides[at]!;
+	const close = current.search(/<\/section\s*>$/i);
 	if (close < 0) return null;
 	const line = /\r?\n[ \t]*$/.exec(deck.gaps[at]!)?.[0] ?? "\n";
 	const slides = [...deck.slides];
-	slides[at] = `${slide.slice(0, close).trimEnd()}${line}  ${onTop(insertMarkup(kind, text, line), slide)}${line}${slide.slice(close)}`;
+	slides[at] = `${current.slice(0, close).trimEnd()}${line}  ${onTop(insertMarkup(kind, text, line), current)}${line}${current.slice(close)}`;
 	const next = sourceOf({ gaps: deck.gaps, slides });
 	const { body } = new DOMParser().parseFromString(next, "text/html");
 	const added = Array.from(body.children).filter((element) => element.matches("section[data-slide]"))[at]?.lastElementChild;
