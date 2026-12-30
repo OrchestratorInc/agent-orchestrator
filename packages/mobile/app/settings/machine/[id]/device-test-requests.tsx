@@ -4,6 +4,7 @@ import { Alert, StyleSheet, TextInput, View } from "react-native";
 import { getDeviceStatus, type DeviceSummary } from "../../../../lib/api";
 import { decideDeviceTestRequest, listHostDeviceTestRequests, type DeviceTestRequest } from "../../../../lib/deviceTestRequests";
 import { defaultPerRequest, deviceOptionsFor, updateRequestState, type PerRequestState } from "../../../../lib/deviceTestApproval";
+import { DeviceTestInputRow } from "../../../../lib/deviceTestInputRow";
 import { RefreshSequencer, executeRefresh, submitApproval } from "../../../../lib/deviceTestRefresh";
 import { haptics } from "../../../../lib/haptics";
 import { hostIdFromMachineRoute } from "../../../../lib/machineRoute";
@@ -186,7 +187,7 @@ export default function DeviceTestRequestsScreen() {
 												onValueChange={(v) => updateState(req.id, { selectedDevice: v, manualDeviceId: "", autoSelectDisabled: false })}
 											/>
 										)}
-										<View style={styles.inputRow}>
+										<DeviceTestInputRow style={styles.inputRow}>
 											<TextInput
 												style={[styles.input, { color: t.textPrimary, borderColor: t.borderDefault }]}
 												{...textSelectionColors(t)}
@@ -197,7 +198,7 @@ export default function DeviceTestRequestsScreen() {
 												autoCapitalize="none"
 												autoCorrect={false}
 											/>
-										</View>
+										</DeviceTestInputRow>
 										<SettingsPickerRow
 											icon="waiting"
 											label="Duration"
