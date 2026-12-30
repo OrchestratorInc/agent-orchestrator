@@ -7513,7 +7513,8 @@ paths:
         Make a link to the control plane's own page for this sign-in, which
         works in any phone or computer browser: there the person signs in to
         Orchestrator, opens the private window and finishes without the
-        desktop app. Offered with sign-in-links in Offering.features. The link
+        desktop app. Offered with sign-in-links in Offering.features, and 404
+        SAVED_SIGN_INS_DISABLED without it. The link
         alone opens nothing: only the person who started the session gets
         past its page, for this one sign-in, once, and before expiresAt.
         Reading the page, as a link preview does, uses nothing up. A new link
@@ -15883,7 +15884,8 @@ components:
             opening, open, saving and checking). Each openSessionSignIn makes a
             new one. finish, check and allow name the window the person
             answered for, and are a conflict for any other, so that a late
-            answer never counts for a later window.
+            answer never counts for a later window. close and decline name
+            none, and close whichever is open.
         warnings:
           type: array
           description: >-
@@ -15916,7 +15918,8 @@ components:
             the person first (allowSessionSignIn). too_big: it is over 10 MB. failed: AO
             could not store it, or does not save such a sign-in, as for the
             warning untrusted_program or when another saved sign-in keeps its
-            login in the same place.
+            login in the same place. A client takes a value it does not know
+            for failed.
         problem:
           type: string
           description: >-
@@ -15928,7 +15931,8 @@ components:
             timed_out: nobody used it.
             own_orchestrator_account: the person signed in with their own
             Orchestrator account, which the agent must not hold. load_failed:
-            it could not be put on the agent's desktop.
+            it could not be put on the agent's desktop. A client takes a value
+            it does not know for window_failed.
         endedReason:
           type: string
           description: >-
@@ -15937,7 +15941,8 @@ components:
             reviewer: a reviewer agent started on the machine. removed: the
             person deleted the saved copy. expired: its 30 days are over. signed_out: it did not work
             any more. new_machine: it was for this session only, and the
-            session got a new machine.
+            session got a new machine. A client gives no reason for a value it
+            does not know.
         replacesSaved:
           type: boolean
           description: >-
