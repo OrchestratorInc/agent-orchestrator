@@ -908,6 +908,7 @@ func TestWakeOutcomeCountsOnlyWhatStoredStateProves(t *testing.T) {
 		want error
 	}{
 		"queued":                         {domain.ConversationTurn{State: domain.TurnStateQueued}, nil},
+		"queued again, not started":      {domain.ConversationTurn{State: domain.TurnStateQueued, QueueEnd: domain.ConversationQueueEndUnconfirmed}, nil},
 		"cancelled in the queue":         {domain.ConversationTurn{State: domain.TurnStateCancelled}, reportsvc.ErrDeliveryWithdrawn},
 		"stopped in the queue":           {domain.ConversationTurn{State: domain.TurnStateInterrupted, QueueEnd: domain.ConversationQueueEndWithdrawn}, reportsvc.ErrDeliveryWithdrawn},
 		"cancelled by a quit":            {domain.ConversationTurn{State: domain.TurnStateCancelled, QueueEnd: domain.ConversationQueueEndNeverSent}, errWakeNeverSent},

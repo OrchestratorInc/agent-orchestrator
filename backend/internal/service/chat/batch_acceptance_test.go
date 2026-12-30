@@ -22,7 +22,7 @@ type batchAcceptanceStore struct {
 }
 
 func (s *batchAcceptanceStore) BindTurnToProvider(ctx context.Context, turnID, providerID string, now time.Time) error {
-	if providerID == "provider-turn-2" && s.mode == "bind_failure" {
+	if providerID == "provider-turn-2" && strings.HasSuffix(s.mode, "bind_failure") {
 		return syscall.ENOSPC
 	}
 	if err := s.Store.BindTurnToProvider(ctx, turnID, providerID, now); err != nil {
@@ -52,12 +52,12 @@ func (*failedBatchAcceptanceStore) MarkQueuedBatchStarted(_ context.Context, _ s
 }
 
 func TestBatchFollowerRetainsProviderAcceptance(t *testing.T) {
-	for _, mode := range []string{"completion_failure", "live_reconnect", "bind_failure", "acceptance_write_failure", "never_sent", "deferred_prompt_rejected", "deferred_never_sent"} {
+	for _, mode := range []string{"completion_failure", "live_reconnect", "bind_failure", "acceptance_write_failure", "never_sent", "deferred_prompt_rejected", "deferred_never_sent", "deferred_bind_failure"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
 			provider := newFakeConversation()
 			var conv ports.ChatConversation = provider
-			if mode == "deferred_prompt_rejected" || mode == "deferred_never_sent" {
+			if strings.HasPrefix(mode, "deferred_") {
 				conv = &deferredConversation{fakeConversation: provider, start: func(id string) error {
 					if id != "provider-turn-2" {
 						return nil
@@ -97,12 +97,12 @@ func TestBatchFollowerRetainsProviderAcceptance(t *testing.T) {
 					(mode != "deferred_prompt_rejected" || states["leader"] == domain.TurnStateFailed)
 			})
 			state, _, started, found, err := h.st.ReviewNoticeChatDelivery(ctx, testSession, "review-done:run-1:0")
-			want := mode != "never_sent" && mode != "deferred_never_sent" && mode != "deferred_prompt_rejected"
+			want := mode != "never_sent" && !strings.HasPrefix(mode, "deferred_")
 			if err != nil || !found || state != domain.TurnStateFailed || started != want {
 				t.Fatalf("follower: state=%s started=%v, want failed started=%v; found=%v err=%v", state, started, want, found, err)
 			}
 			turn, _, err := h.svc.TurnByClientMessageID(ctx, testSession, "review-done:run-1:0")
-			if err != nil || (turn.QueueEnd == domain.ConversationQueueEndNeverSent) != (mode == "deferred_never_sent") {
+			if err != nil || (turn.QueueEnd == domain.ConversationQueueEndNeverSent) != (mode == "deferred_never_sent" || mode == "deferred_bind_failure") {
 				t.Fatalf("follower = %+v, err = %v", turn, err)
 			}
 		})

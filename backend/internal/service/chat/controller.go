@@ -2740,7 +2740,14 @@ func (c *Controller) dispatch(
 	if err := bindErr; err != nil {
 		c.cancelSnapshot()
 		waitBaseline()
-		failFollowers("batch provider binding is uncertain: " + err.Error())
+		uncertain := "batch provider binding is uncertain: " + err.Error()
+		if hasDeferredStart && len(followers) > 0 {
+			if failErr := c.store.FailUnsentTurn(context.WithoutCancel(ctx), followers[0], followers[1:], uncertain, uncertain, c.now()); failErr != nil {
+				c.log.Error("failed to settle queued batch", "error", failErr)
+			}
+		} else {
+			failFollowers(uncertain)
+		}
 		c.mu.Lock()
 		if c.dispatchingTurnID == turnID {
 			c.dispatchingTurnID = ""

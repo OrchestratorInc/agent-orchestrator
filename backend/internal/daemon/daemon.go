@@ -2481,6 +2481,8 @@ func (d reportSemanticDelivery) recordedTurn(ctx context.Context, id domain.Sess
 // wakeOutcome says why a recorded wake did not reach the agent; nil means it did or will.
 func wakeOutcome(turn domain.ConversationTurn) error {
 	switch {
+	case turn.State == domain.TurnStateQueued:
+		return nil
 	case turn.QueueEnd == domain.ConversationQueueEndNeverSent:
 		return errWakeNeverSent
 	case turn.QueueEnd == domain.ConversationQueueEndUnconfirmed && turn.State != domain.TurnStateRunning:
