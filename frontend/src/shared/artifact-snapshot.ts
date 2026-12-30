@@ -69,7 +69,7 @@ export type ArtifactSnapshotJob = {
 	styleTheme: string;
 	/** The shape the snapshot is rendered in; absent for 16:9. */
 	size?: ArtifactSnapshotSize;
-	/** The view of its own the artifact is drawn in, such as "slides"; absent for the page or file it is. */
+	/** The view of its own the artifact is drawn in, such as "sheet"; absent for the page or file it is. */
 	view?: string;
 };
 
