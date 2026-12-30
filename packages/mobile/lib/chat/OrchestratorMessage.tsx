@@ -73,7 +73,7 @@ function makeStyles(t: Theme) {
 		plain: { alignSelf: "stretch" },
 		marker: { alignSelf: "center", marginVertical: space.sm, paddingHorizontal: space.sm, paddingVertical: space.xs, borderRadius: radius.pill, backgroundColor: t.bgSubtle },
 		sent: { alignSelf: "stretch", marginVertical: space.sm, gap: space.xs },
-		sentText: { borderLeftWidth: 2, borderLeftColor: t.border, paddingLeft: space.md },
+		sentText: { borderLeftWidth: 2, borderLeftColor: t.borderStrong, paddingLeft: space.md },
 		sentClip: { maxHeight: SENT_TEXT_HEIGHT, overflow: "hidden" },
 		// Keeps its own height inside the clip, so that can be measured.
 		sentWhole: { flexShrink: 0 },
