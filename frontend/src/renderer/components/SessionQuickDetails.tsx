@@ -1594,12 +1594,12 @@ export function SessionQuickDetailsTrigger({
 }
 
 /** The last row of a capped list, shaped like the rows above it: the chevron sits in their icon column. */
-function QuickShowMore({ className, expanded, onToggle, testId }: { className?: string; expanded: boolean; onToggle: () => void; testId: string }) {
+function QuickShowMore({ grouped = false, expanded, onToggle, testId }: { grouped?: boolean; expanded: boolean; onToggle: () => void; testId: string }) {
 	const { t } = useTranslation();
 	return (
 		<Pressable
 			aria-expanded={expanded}
-			className={cn("group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60", className)}
+			className={cn("group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60", grouped && "rounded-t-none px-2.5 py-2 focus-visible:ring-inset")}
 			data-testid={testId}
 			onClick={onToggle}
 		>
@@ -1642,7 +1642,7 @@ export function NeedsYouSection({ items, onOpen, onOpenPR, tooltipSide = "left" 
 						<NeedsYouRow item={item} key={item.id} onOpen={onOpen} onOpenPR={onOpenPR} tooltipSide={tooltipSide} />
 					))}
 					{items.length > limit ? (
-						<QuickShowMore className="rounded-t-none px-2.5 py-2 focus-visible:ring-inset" expanded={expanded} onToggle={() => setExpanded((current) => !current)} testId="quick-details-needs-you-overflow-toggle" />
+						<QuickShowMore grouped expanded={expanded} onToggle={() => setExpanded((current) => !current)} testId="quick-details-needs-you-overflow-toggle" />
 					) : null}
 				</div>
 			</div>
