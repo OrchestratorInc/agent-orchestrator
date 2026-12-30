@@ -105,6 +105,7 @@ vi.mock("./useToast", () => ({ useToast: () => ({ show: vi.fn() }) }));
 vi.mock("./backNavigation", () => ({ backOr: vi.fn() }));
 vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
 
+import { Alert } from "react-native";
 import CloudAgentScreen from "../app/settings/cloud/agent/[agent]";
 import { BrowserSignInUnavailable } from "./cloud/browserSignIn";
 
@@ -171,6 +172,35 @@ describe("Cloud coding agent: browser sign-in", () => {
 			await act(async () => tree.update(<CloudAgentScreen />));
 			expect(row(tree, "cloud-agent-secret").props.value).toBe("example");
 		}
+	});
+
+	it.each(["failure", "success"])("ignores a blocked plan save %s while an API key is saving", async (result) => {
+		fixtures.agent = "claude-code";
+		let finishPlan!: () => void;
+		vi.mocked(Alert.alert).mockClear();
+		fixtures.client.putProviderConnection
+			.mockImplementationOnce(() => new Promise((resolve, reject) => {
+				finishPlan = () => result === "failure"
+					? reject(new Error("Plan unavailable"))
+					: resolve({ providerConnection: { validationState: "valid" } });
+			}))
+			.mockImplementationOnce(() => new Promise(() => {}));
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		const submit = async (method: string) => {
+			await act(async () => { row(tree, "cloud-agent-method-" + method).props.onPress(); });
+			await act(async () => { row(tree, "cloud-agent-secret").props.onChangeText("example"); });
+			await act(async () => { row(tree, "cloud-agent-secret").props.onSubmitEditing(); });
+		};
+		await submit("claude-setup-token");
+		fixtures.me = { claudePlanLogin: "off" };
+		await act(async () => tree.update(<CloudAgentScreen />));
+		await submit("anthropic-api-key");
+		await act(async () => { finishPlan(); });
+		expect(Alert.alert).not.toHaveBeenCalled();
+		const field = row(tree, "cloud-agent-secret");
+		expect(field.props.error).toBeUndefined();
+		expect(field.props.editable).toBe(false);
+		expect(field.props.value).toBe("example");
 	});
 
 	it("cancels a waiting Claude sign-in when Cloud stops offering it", async () => {

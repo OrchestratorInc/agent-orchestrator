@@ -263,8 +263,10 @@ function CloudAgentForm({ agent, keyOnly }: { agent: string; keyOnly: boolean })
 	const provider = signInPage.account;
 
 	const save = async (credentialType: string, value: string) => {
+		const mine = attempt.current;
 		const { providerConnection } = await client.putProviderConnection(agent, credentialType, value);
 		await refreshConnections();
+		if (!owns(mine)) return;
 		if (providerConnection.validationState === "invalid") throw new Error(`${label} didn't accept that credential.`);
 		haptics.success();
 		Alert.alert(`${label} connected`, providerConnection.validationState === "valid"
@@ -497,7 +499,7 @@ function CloudAgentForm({ agent, keyOnly }: { agent: string; keyOnly: boolean })
 		const { method } = current;
 		submitRef.current = () => {
 			if (!secret.trim() || busy) return;
-			void run(() => save(method.credentialType, method.multiline ? secret : secret.trim()));
+			void run(() => save(method.credentialType, method.multiline ? secret : secret.trim()), beginAttempt());
 		};
 	} else if (current.kind === "claude") {
 		const { method, login, attempt: claudeAttempt } = current;
