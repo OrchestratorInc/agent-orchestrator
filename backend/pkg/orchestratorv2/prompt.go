@@ -33,11 +33,14 @@ type PromptInput struct {
 	Repo   string
 	Branch string
 	Path   string
+	// Questions is set by a Cloud control plane that asks the orchestrator its workers' questions first. Local always does.
+	Questions bool
 }
 
 // SystemPrompt is the V2 orchestrator's standing prompt, before its identity, rules and objective.
 func SystemPrompt(in PromptInput) string {
 	var b strings.Builder
+	in.Questions = in.Questions || in.Host == Local
 	data := struct {
 		PromptInput
 		Cloud     bool

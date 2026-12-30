@@ -33,7 +33,9 @@ type catalogTool struct {
 	// backgroundCI lists the tool only while Background CI is on.
 	backgroundCI bool
 	// ownSubagent lets the tool act on a subagent this session started, in any permission mode but plan.
-	ownSubagent   func(args map[string]any) bool
+	ownSubagent func(args map[string]any) bool
+	// projectWorker lets an orchestrator do the same to a worker of its project.
+	projectWorker bool
 	gate          func(*server, context.Context) error
 	props         map[string]any
 	required      []string
@@ -211,10 +213,18 @@ func (s *server) actsOnOwnSubagent(ctx context.Context, t catalogTool, args map[
 			Kind            string `json:"kind"`
 			ParentSessionID string `json:"parentSessionId"`
 			StartedByUser   bool   `json:"startedByUser"`
+			ProjectID       string `json:"projectId"`
 		} `json:"session"`
 	}
-	err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(id, ""), nil, &target)
-	return err == nil && target.Session.Kind == string(domain.KindSubagent) && target.Session.ParentSessionID == caller && !target.Session.StartedByUser
+	if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(id, ""), nil, &target); err != nil {
+		return false
+	}
+	if t.projectWorker && target.Session.Kind == string(domain.KindWorker) && target.Session.ProjectID != "" {
+		worker := target.Session
+		err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(caller, ""), nil, &target)
+		return err == nil && target.Session.Kind == string(domain.KindOrchestrator) && target.Session.ProjectID == worker.ProjectID
+	}
+	return target.Session.Kind == string(domain.KindSubagent) && target.Session.ParentSessionID == caller && !target.Session.StartedByUser
 }
 
 type callerSettings struct {
@@ -778,7 +788,8 @@ var catalog = []catalogTool{
 			"action":     enumProp("For a question.", "accept", "decline", "cancel"),
 			"content":    map[string]any{"type": "object", "description": "For a question with action accept: the answer, in the shape its schema asks for."},
 		},
-		required: []string{"sessionId", "requestId"},
+		required:      []string{"sessionId", "requestId"},
+		projectWorker: true,
 		// Approvals keep needing full access.
 		ownSubagent: func(args map[string]any) bool { return stringArg(args, "decisionId") == "" },
 		call:        callPendingRespond,

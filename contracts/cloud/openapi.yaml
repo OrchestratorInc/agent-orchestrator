@@ -3139,6 +3139,28 @@ paths:
                 $ref: "#/components/schemas/ProjectRoutineList"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/needs-you:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listNeedsYou
+      tags: [Projects]
+      description: >-
+        What an orchestrator's workers wait on the user for: permission
+        requests first, then the longest wait first. It holds only what is in
+        sessions the caller can open, and leaves out a question the
+        orchestrator still has.
+        Only on a control plane whose offering lists orchestrator.needs-you.
+      responses:
+        "200":
+          description: What waits for the user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NeedsYouList"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/follow-ups:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -13804,7 +13826,9 @@ components:
             setOrchestratorIdentity also takes objectiveTemplate; without it a
             client sends none. orchestrator.follow-ups when
             listProjectFollowUps and cancelProjectFollowUp answer; without it a
-            client lists no reminders or watches.
+            client lists no reminders or watches. orchestrator.needs-you when
+            listNeedsYou answers; without it a client shows what the session
+            list says.
             shared-composers when everyone who can write in a shared Chat
             session writes at the same time (SessionLiveState.collaboration,
             sessionPublishDraft, sessionReadDraft, sessionPublishSelection,
@@ -16615,6 +16639,46 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ProjectFollowUp"
+    NeedsYouItem:
+      type: object
+      required: [id, kind, sessionId, sessionName]
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum: [permission, question, review, merge, failed, stuck]
+        title:
+          type: string
+          description: One short line. Absent when nothing says more than the kind.
+        more:
+          type: integer
+          description: How many further questions the question card has.
+        text:
+          type: string
+          description: The whole text the title is taken from.
+        sessionId:
+          type: string
+          format: uuid
+        sessionName:
+          type: string
+        requestId:
+          type: string
+          description: The question or permission request in the session's chat.
+        prUrl:
+          type: string
+        since:
+          type: string
+          format: date-time
+          description: When it began to wait for the user. Absent when that is not known.
+    NeedsYouList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/NeedsYouItem"
     PauseProjectRoutineInput:
       type: object
       additionalProperties: false

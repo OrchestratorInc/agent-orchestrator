@@ -29,6 +29,7 @@ import type {
   RepositoryRequest,
   OrchestratorMode,
   ProjectRoutineList,
+  NeedsYouList,
   ProjectFollowUpList,
   SetOrchestratorIdentityInput,
   CreateProjectInput,
@@ -298,6 +299,11 @@ export class CloudClient {
     return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/routines/${encodeURIComponent(routineId)}/pause`), {
       method: "POST", body: { paused }, signal: options.signal,
     });
+  }
+
+  /** What an orchestrator's workers wait on the user for, with orchestrator.needs-you. */
+  listNeedsYou(orgId: string, projectId: string, options: RequestOptions = {}): Promise<NeedsYouList> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/needs-you`), options);
   }
 
   /** The reminders and watches the project's orchestrator set up, with orchestrator.follow-ups. */

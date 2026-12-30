@@ -2,8 +2,9 @@ package domain
 
 import (
 	"encoding/json"
-	"slices"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/needsyou"
 )
 
 // NeedsYouKind is why a project's work waits for the user.
@@ -53,51 +54,7 @@ type OpenInteraction struct {
 }
 
 // SettledInteraction is when an approval or question that no longer waits opened and settled.
-type SettledInteraction struct {
-	CreatedAt time.Time
-	SettledAt time.Time
-}
-
-// ChatWork is what a worker's chat says about who its work is for.
-type ChatWork struct {
-	// Turns are the turns that began, in order.
-	Turns []ChatWorkTurn
-	// UserWrote is when the user last wrote, or when that reached the worker if later. UserWaits is set while a message of theirs is queued.
-	UserWrote time.Time
-	UserWaits bool
-	// LastWrote is the same for the user or an orchestrator.
-	LastWrote time.Time
-}
-
-// ChatWorkTurn is who a turn's messages are from. A turn without any goes on with earlier work, as when a background command finishes.
-type ChatWorkTurn struct {
-	StartedAt    time.Time
-	User         bool
-	Orchestrator bool
-	Automatic    bool
-}
-
-// ForOrchestrator reports whether what the worker did at a time was not for the user, who has not written to it since. It is
-// false when nothing says so. A turn that goes on with earlier work is for whoever last asked for some.
-func (w ChatWork) ForOrchestrator(at time.Time) bool {
-	if w.UserWaits || w.UserWrote.After(at) {
-		return false
-	}
-	current := true
-	for _, turn := range slices.Backward(w.Turns) {
-		if turn.StartedAt.After(at) {
-			continue
-		}
-		if turn.User {
-			return false
-		}
-		if turn.Orchestrator || (turn.Automatic && current) {
-			return true
-		}
-		current = false
-	}
-	return false
-}
+type SettledInteraction = needsyou.SettledInteraction
 
 // FailedTurn is a session's latest chat turn, when it failed.
 type FailedTurn struct {
@@ -108,32 +65,10 @@ type FailedTurn struct {
 }
 
 // ChatEntry is a message in a chat, as far as telling what the user replied or reacted to needs it.
-type ChatEntry struct {
-	ID string
-	// TurnID is the turn that answers it. QueuedTurnID is the one it was sent in, when that joined another.
-	TurnID       string
-	QueuedTurnID string
-	Running      bool
-	// OffBranch is set for one that an edit or a branch switch took out of the chat.
-	OffBranch bool
-	Sequence  int64
-	CreatedAt time.Time
-	Author    ChatEntryAuthor
-	// ClientID names one message of the user in every place it is stored.
-	ClientID string
-	// Links is an orchestrator's text when it may hold a link.
-	Links string
-	// Quotes are the messages a user's message replies or reacts to.
-	Quotes []string
-}
+type ChatEntry = needsyou.ChatEntry
 
-// ChatEntryAuthor is who a chat entry is from.
-type ChatEntryAuthor string
+// ChatWork is what a worker's chat says about who its work is for.
+type ChatWork = needsyou.ChatWork
 
-// Chat entry authors. A told entry is one an orchestrator's wake left for the user; Orchestrator's own prompts are system.
-const (
-	ChatEntryUser   ChatEntryAuthor = "user"
-	ChatEntryAgent  ChatEntryAuthor = "agent"
-	ChatEntryTold   ChatEntryAuthor = "told"
-	ChatEntrySystem ChatEntryAuthor = "system"
-)
+// ChatWorkTurn is who a turn's messages are from.
+type ChatWorkTurn = needsyou.ChatWorkTurn

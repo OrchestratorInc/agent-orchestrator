@@ -3096,7 +3096,7 @@ function OrchestratorPreviewCard({
 	const openItem = (item: NeedsYouItem, options?: SessionOpenOptions) => {
 		const worker = project.sessions.find((session) => session.id === item.sessionId);
 		if (item.activityId) requestSessionSearchReveal(sessionUiKey(item.sessionId, hostId), { messageId: item.activityId, text: "", docked: true });
-		if (homeKey && worker && opensInPanel(worker) && !options?.mainView) {
+		if (homeKey && worker && worker.id !== orchestrator?.id && opensInPanel(worker) && !options?.mainView) {
 			useUiStore.getState().setInspectorView(homeKey, sessionTabView(worker.id));
 			openPanel();
 		} else {
