@@ -231,26 +231,31 @@ type TimelineRow =
  * reuseUnchangedRows). A memoized turn then skips its render.
  */
 function useStableGroups(groups: ConversationGroup[]): ConversationGroup[] {
-	const previous = useRef(new Map<string, ConversationGroup>());
-	const next = new Map<string, ConversationGroup>();
-	const stable = groups.map((group) => {
-		const old = previous.current.get(group.key);
-		const kept = old && old.turn === group.turn && old.sourceTurn === group.sourceTurn && old.plan === group.plan && old.turnId === group.turnId && old.anchor === group.anchor && old.replyStart === group.replyStart &&
-			old.items.length === group.items.length && old.items.every((item, index) => item === group.items[index])
-			? old
-			: group;
-		next.set(group.key, kept);
-		return kept;
-	});
-	previous.current = next;
+	const previous = useRef<Map<string, ConversationGroup>>(null);
+	const { stable, byKey } = useMemo(() => {
+		const byKey = new Map<string, ConversationGroup>();
+		const stable = groups.map((group) => {
+			const old = previous.current?.get(group.key);
+			const kept = old && old.turn === group.turn && old.sourceTurn === group.sourceTurn && old.plan === group.plan && old.turnId === group.turnId && old.anchor === group.anchor && old.replyStart === group.replyStart &&
+				old.continuesTurn === group.continuesTurn && old.endsTurn === group.endsTurn &&
+				old.items.length === group.items.length && old.items.every((item, index) => item === group.items[index])
+				? old
+				: group;
+			byKey.set(group.key, kept);
+			return kept;
+		});
+		return { stable, byKey };
+	}, [groups]);
+	useLayoutEffect(() => { previous.current = byKey; }, [byKey]);
 	return stable;
 }
 
 /** The item ids older pages joined above (see nextPageSeams), for this list's life. */
 function usePageSeams(items: readonly ConversationItem[], snapshot: ConversationSnapshot): ReadonlySet<string> {
-	const seams = useRef<PageSeams>({ seams: new Set() });
-	seams.current = nextPageSeams(seams.current, items, carriedTurns(snapshot));
-	return seams.current.seams;
+	const previous = useRef<PageSeams>({ seams: new Set() });
+	const page = useMemo(() => nextPageSeams(previous.current, items, carriedTurns(snapshot)), [items, snapshot]);
+	useLayoutEffect(() => { previous.current = page; }, [page]);
+	return page.seams;
 }
 
 /** The conversation's rows; its user rows share one width (see `MenuRowWidthScope`). */
