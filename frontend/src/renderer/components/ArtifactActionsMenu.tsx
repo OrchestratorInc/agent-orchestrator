@@ -25,6 +25,8 @@ import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { captureRendererEvent } from "../lib/telemetry";
 import { deleteTargets, prepareUnpublish, publishedCheck, warnLinksStillLive } from "../lib/unpublish-artifacts";
 import { usePublishedLinkCount } from "../hooks/usePublishedLinkCount";
+import { useMoreArtifacts } from "../hooks/useMoreArtifacts";
+import { isSlideDeckPath } from "../lib/slide-deck";
 import { cn } from "../lib/utils";
 import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
@@ -150,6 +152,9 @@ export function ArtifactActionsMenu({
 	const sharing = useRef(false);
 	const shareAvailable = useShareAvailable();
 	const canShare = Boolean(share) && iconOnly && shareAvailable && !isUnplayableShareVideo(artifact.path);
+	// Slides are not published yet; one already published can still be unpublished.
+	const moreArtifacts = useMoreArtifacts();
+	const canPublish = canShare && !(moreArtifacts && isSlideDeckPath(artifact.path));
 	const actionClassName = cn(className, (menuOpen || shareOpen) && "opacity-100 [@media(hover:hover)]:opacity-100");
 	// The artifact directory is on this machine only for a local session.
 	const local = !hostId && !session.cloud;
@@ -399,7 +404,7 @@ export function ArtifactActionsMenu({
 					{children}
 					{onTogglePin || onOpenInSession || canShare || published || canAddToIssue ? (
 						<>
-							{canShare && !published ? (
+							{canPublish && !published ? (
 								<DropdownMenuItem onSelect={() => { sharing.current = true; setShareIntent("publish"); setShareOpen(true); }}>
 									<Share aria-hidden="true" />
 									{t("artifacts.share.publish")}

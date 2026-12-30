@@ -72,6 +72,8 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedF
 	const pinned = useArtifactsViewStore((state) => state.pinnedArtifactIds.includes(id));
 	const togglePinnedArtifact = useArtifactsViewStore((state) => state.togglePinnedArtifact);
 	const share = useArtifactShareFile(artifact);
+	// Slides are not published yet.
+	const slides = useMoreArtifacts() && Boolean(artifact && isSlideDeckPath(artifact.path));
 	const startSession = useStartSessionFromArtifact();
 	const cloudUserId = useCloudMeUserId(Boolean(artifact?.cloud));
 	const own = Boolean(artifact && !artifact.shared && canChangeSessionArtifacts(artifact.cloud, cloudUserId));
@@ -143,7 +145,7 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedF
 							</div>
 						) : <div className="relative z-10 flex shrink-0 items-center gap-0.5">
 							{takesNotes && notesPlaceable(artifact) && localCommentsPickable(artifact.path) ? <LocalArtifactCommentsButton queueKey={notesKey} slug={publishedSlug} /> : null}
-							{share ? <ShareArtifactButton className="transition-none" file={share} iconOnly name={artifact.name} published={Boolean(artifact.shareUrl)} revision={artifact.updatedAt} /> : null}
+							{share && !slides ? <ShareArtifactButton className="transition-none" file={share} iconOnly name={artifact.name} published={Boolean(artifact.shareUrl)} revision={artifact.updatedAt} /> : null}
 							<ArtifactActionsMenu
 								artifact={artifact}
 								hostId={artifact.hostId}
