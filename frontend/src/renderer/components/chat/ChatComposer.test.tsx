@@ -183,6 +183,14 @@ it("never saves what follows /secret in the draft or shares it with others in th
 	expect(JSON.stringify(readChatSessionDraft("secret-draft"))).not.toContain("sk-live-1");
 });
 
+it("never searches for what follows /secret or completes it", async () => {
+	const onFileQuery = vi.fn();
+	const { field } = renderComposer({ secretHostId: "local", filePaths: FILES, onFileQuery });
+	await typeAndPressInLexicalEditor(field, "/secret @AGENTS", "Enter");
+	expect(within(await screen.findByRole("dialog")).getByLabelText("Value")).toHaveValue("@AGENTS");
+	expect(onFileQuery).not.toHaveBeenCalled();
+});
+
 describe("send key preference", () => {
 	it("inserts a newline on Enter in the Cmd/Ctrl+Enter mode", async () => {
 		useUiStore.getState().setChatSendKeyMode("mod-enter");
