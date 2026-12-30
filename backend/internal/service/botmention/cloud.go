@@ -70,9 +70,6 @@ func cloudFailure(m domain.BotMention, reason domain.BotReplyReason) domain.BotR
 		return unconfirmed(m)
 	case domain.BotReplyNotDelivered:
 		return domain.BotReply{Status: domain.BotReplyFailed, Reason: reason, Text: notDelivered(m)}
-	case domain.BotReplyAwaitingUser:
-		return domain.BotReply{Status: domain.BotReplyFailed, Reason: reason,
-			Text: "Your message was not sent to " + m.TargetName + ", because it is waiting for an answer from you in its chat. Answer it, then send your message again."}
 	}
 	return domain.BotReply{Status: domain.BotReplyFailed, Text: m.TargetName + " did not answer. Open its chat to see what it did."}
 }

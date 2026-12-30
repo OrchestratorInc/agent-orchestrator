@@ -38423,7 +38423,6 @@ components:
           enum:
           - not_delivered
           - unconfirmed
-          - awaiting_user
           type: string
         sequence:
           format: int64

@@ -48,6 +48,15 @@ it("reports an open question, a stopped turn, and work that goes on", async () =
 	await expect(outcome([asked, [11, "chat.turn_interrupted", { turnId: "t1" }]])).resolves.toEqual({ status: "failed" });
 });
 
+it("does not take another turn's open question for its own", async () => {
+	const question: Entry = [11, "chat.input_requested", { turnId: "busy", requestId: "q" }];
+	const steered: Entry = [12, "chat.turn_steered", { turnId: "busy", queuedTurnId: "t1" }];
+	await expect(outcome([asked, question])).resolves.toEqual({ status: "working" });
+	await expect(outcome([asked, question, said(12, "Answer."), done(13)])).resolves.toEqual({ status: "answered", text: "Answer." });
+	await expect(outcome([asked, question, steered])).resolves.toEqual({ status: "working" });
+	await expect(outcome([asked, question, steered, [13, "chat.input_requested", { turnId: "busy", requestId: "q2" }]])).resolves.toEqual({ status: "needs_input" });
+});
+
 it("shows the Cloud chat only the user's own words, and leaves every other message as it was", () => {
 	const shown = (payload: Record<string, unknown>, steered: Record<string, unknown> = {}) => {
 		const event = (sequence: number, type: string, body: Record<string, unknown>) => ({ sequence, type, payload: body, createdAt: mention.createdAt }) as unknown as CloudCpClientEvent;

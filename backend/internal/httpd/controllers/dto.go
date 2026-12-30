@@ -4444,7 +4444,7 @@ type RecordCloudBotMentionRequest struct {
 	ClientMessageID string                `json:"clientMessageId"`
 	ProjectID       domain.ProjectID      `json:"projectId"`
 	Status          domain.BotReplyStatus `json:"status" enum:"working,needs_input,answered,failed"`
-	Reason          domain.BotReplyReason `json:"reason,omitempty" enum:"not_delivered,unconfirmed,awaiting_user"`
+	Reason          domain.BotReplyReason `json:"reason,omitempty" enum:"not_delivered,unconfirmed"`
 	Text            string                `json:"text,omitempty"`
 	Sequence        int64                 `json:"sequence,omitempty"`
 }

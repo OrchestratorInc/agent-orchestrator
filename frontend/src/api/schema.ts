@@ -13383,7 +13383,7 @@ export interface components {
             clientMessageId: string;
             projectId: string;
             /** @enum {string} */
-            reason?: "not_delivered" | "unconfirmed" | "awaiting_user";
+            reason?: "not_delivered" | "unconfirmed";
             /** Format: int64 */
             sequence?: number;
             sessionId: string;

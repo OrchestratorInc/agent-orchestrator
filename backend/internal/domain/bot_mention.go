@@ -49,7 +49,6 @@ type BotReplyReason string
 const (
 	BotReplyNotDelivered BotReplyReason = "not_delivered"
 	BotReplyUnconfirmed  BotReplyReason = "unconfirmed"
-	BotReplyAwaitingUser BotReplyReason = "awaiting_user"
 )
 
 // BotReply is what a chat shows about one orchestrator it mentioned.

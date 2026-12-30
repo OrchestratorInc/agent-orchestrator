@@ -27,7 +27,7 @@ export function BotReplyRow({ reply, createdAt }: { reply: BotReplyDetail; creat
 	const href = (workspace || reply.cloudOrgId) && reply.sessionId ? sessionLink(reply.projectId, reply.sessionId, reply.cloudOrgId && CLOUD_LINK_HOST) : undefined;
 	if (reply.status === "failed" || reply.private) {
 		const line = reply.private ? "chat.botReply.private"
-			: reply.reason === "not_delivered" || reply.reason === "awaiting_user" ? "chat.botReply.notDelivered"
+			: reply.reason === "not_delivered" ? "chat.botReply.notDelivered"
 			: reply.reason === "unconfirmed" ? "chat.botReply.unconfirmed"
 			: "chat.botReply.noAnswer";
 		return (
@@ -36,17 +36,11 @@ export function BotReplyRow({ reply, createdAt }: { reply: BotReplyDetail; creat
 				<div className="flex min-w-0 items-center gap-1.5">
 					<ReplyMascot reply={reply} color={look} size="xs" />
 					<span className="truncate">{t(line, { name: reply.name })}</span>
-					{reply.reason === "awaiting_user" ? (
-						<>
-							<span aria-hidden="true">·</span>
-							<span className="shrink-0 text-warning">{t("chat.botReply.needsInput")}</span>
-						</>
-					) : null}
 					{href ? (
 						<>
 							<span aria-hidden="true">·</span>
 							<SessionLabelLink href={href} className="shrink-0 text-foreground underline underline-offset-2">
-								{t(reply.reason && reply.reason !== "awaiting_user" ? "chat.botReply.checkChat" : "chat.botReply.openChat")}
+								{t(reply.reason ? "chat.botReply.checkChat" : "chat.botReply.openChat")}
 							</SessionLabelLink>
 						</>
 					) : null}

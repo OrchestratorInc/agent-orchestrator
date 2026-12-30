@@ -1,6 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { isPlaceholderText, withoutWakeTag } from "../../../../packages/shared/chat/wake-tags";
-import { CLOUD_CHAT_NEWEST } from "../../../../packages/shared/cloud/chat-history";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
 import { liveCloudOrchestrator } from "../hooks/useCloudOrchestratorModel";
@@ -48,35 +47,12 @@ export function cloudBotTarget(queryClient: QueryClient, orgId: string, projectI
 	return undefined;
 }
 
-function openRequests(events: readonly CloudCpClientEvent[]): CloudCpClientEvent[] {
-	const open = new Map<unknown, CloudCpClientEvent>();
-	for (const event of events) {
-		const { requestId, turnId } = payloadOf(event);
-		if (event.type === "chat.input_requested" || event.type === "chat.approval_requested") open.set(requestId, event);
-		else if (event.type === "chat.input_resolved" || event.type === "chat.approval_decided") open.delete(requestId);
-		else if (TURN_ENDS.includes(event.type)) {
-			for (const [id, request] of open) if (payloadOf(request).turnId === turnId && !payloadOf(request).async) open.delete(id);
-		}
-	}
-	return [...open.values()];
-}
-
-async function awaitsUser(client: EventsClient, { orgId, sessionId }: CloudBotTarget, signal: AbortSignal): Promise<boolean> {
-	const page = await client.listChatEvents(orgId, sessionId, { before: CLOUD_CHAT_NEWEST, limit: PAGE, types: PROGRESS_EVENTS }, { signal });
-	return openRequests(page.events).some((event) => event.type === "chat.input_requested");
-}
-
 async function send(target: CloudBotTarget, text: string, clientMessageId: string): Promise<Outcome> {
+	if (!navigator.onLine) return { status: "failed", reason: "not_delivered" };
 	const client = createRendererCloudCpClient(target.baseUrl);
-	const signal = AbortSignal.timeout(SEND_DEADLINE_MS);
-	try {
-		if (await awaitsUser(client, target, signal)) return { status: "failed", reason: "awaiting_user" };
-	} catch {
-		return { status: "failed", reason: "not_delivered" };
-	}
 	try {
 		const { event } = await client.sendSessionMessage(target.orgId, target.sessionId, { text: cloudMentionText(text), displayText: text },
-			{ idempotencyKey: `${clientMessageId}:${target.projectId}`, signal });
+			{ idempotencyKey: `${clientMessageId}:${target.projectId}`, keepQuestionsOpen: true, signal: AbortSignal.timeout(SEND_DEADLINE_MS) });
 		return { status: "working", sequence: event.sequence };
 	} catch (error) {
 		const refused = error instanceof CloudCpError && error.status >= 400 && error.status < 500 && error.status !== 408;
@@ -130,6 +106,7 @@ export async function cloudMentionOutcome(client: EventsClient, mention: Pending
 	let turnId = events[0]?.sequence === mention.sequence ? payloadOf(events[0]).turnId : undefined;
 	if (!turnId) return { status: "failed" };
 	let after = mention.sequence;
+	const open = new Set<unknown>();
 	for (const event of events) {
 		const payload = payloadOf(event);
 		if (event.type === "chat.turn_steered" && payload.queuedTurnId === turnId) {
@@ -138,9 +115,10 @@ export async function cloudMentionOutcome(client: EventsClient, mention: Pending
 		} else if (payload.turnId === turnId && TURN_ENDS.includes(event.type) && payload.reason !== "steered") {
 			if (event.type !== "chat.turn_completed") return { status: "failed" };
 			return { status: "answered", text: await finalReply(client, mention, event, after) };
-		}
+		} else if (event.type === "chat.input_resolved" || event.type === "chat.approval_decided") open.delete(payload.requestId);
+		else if (payload.turnId === turnId && (event.type === "chat.input_requested" || event.type === "chat.approval_requested")) open.add(payload.requestId);
 	}
-	return { status: openRequests(events).length > 0 ? "needs_input" : "working" };
+	return { status: open.size > 0 ? "needs_input" : "working" };
 }
 
 export async function followCloudMentions(client: EventsClient): Promise<PendingMention[]> {
