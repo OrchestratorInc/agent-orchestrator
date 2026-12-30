@@ -66,7 +66,7 @@ export function pendingSwitchChoices(pending: PendingSwitchPermissions, chatMode
 }
 
 // The mode the daemon restores on the next switch (switchPermissionsFrom).
-export function switchBackMode(snapshot: Pick<ConversationSnapshot, "harness" | "items">, mode: ApprovalMode | "ask"): ApprovalMode | "ask" | undefined {
+export function switchBackMode(snapshot: Pick<ConversationSnapshot, "harness" | "items">, mode: ApprovalMode | "ask"): ApprovalMode | undefined {
 	let detail: ActivityDetail | undefined;
 	for (let index = snapshot.items.length - 1; index >= 0 && !detail; index--) {
 		const item = snapshot.items[index];

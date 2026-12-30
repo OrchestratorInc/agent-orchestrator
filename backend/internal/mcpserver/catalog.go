@@ -231,6 +231,7 @@ type callerSettings struct {
 	Harness  string `json:"harness"`
 	Settings struct {
 		ApprovalMode string `json:"approvalMode"`
+		ReadOnly     bool   `json:"readOnly"`
 		PlanMode     bool   `json:"planMode"`
 	} `json:"settings"`
 }
@@ -264,6 +265,10 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 	conversation, session, err := s.callerSettings(ctx)
 	if err != nil || !session {
 		return err
+	}
+	if conversation.Settings.ReadOnly {
+		return errors.New("this session is read only and stays so. Tools that start or change sessions need full access. " +
+			"Ask the user to do this step in Orchestrator, or to start a new session with more access")
 	}
 	harness := domain.AgentHarness(conversation.Harness)
 	mode := conversation.Settings.ApprovalMode

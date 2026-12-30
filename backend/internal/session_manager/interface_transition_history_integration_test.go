@@ -603,6 +603,20 @@ func TestReadOnlyCodexStaysReadOnlyAfterSwitchingAgentsInChatThenTerminal(t *tes
 	}
 }
 
+func TestClaudeOpenedInChatAfterAReadOnlyCodexSavesItsOwnMode(t *testing.T) {
+	f := newReadOnlyCodexFixture(t, domain.SessionModeChat)
+	f.moveTo(domain.SessionModeTUI)
+	f.switchTerminal(domain.HarnessClaudeCode, domain.PermissionModeDefault)
+	f.finishTerminalTurn()
+	f.moveTo(domain.SessionModeChat)
+	f.assertChatMode(domain.PermissionModeDefault)
+	if got := f.session().Metadata.Permissions; got != domain.PermissionModeAsk {
+		t.Fatalf("session's saved mode = %q, want ask", got)
+	}
+	f.switchChat(domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex})
+	f.assertChatMode(domain.PermissionModeAsk)
+}
+
 func TestReadOnlyCodexIsNeverRaisedInChat(t *testing.T) {
 	ctx := context.Background()
 	f := newReadOnlyCodexFixture(t, domain.SessionModeChat)

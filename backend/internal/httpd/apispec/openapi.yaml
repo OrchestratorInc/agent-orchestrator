@@ -33428,7 +33428,6 @@ components:
           - accept-edits
           - auto
           - bypass-permissions
-          - ask
           type: string
         autoCompactWindow:
           enum:
@@ -33442,6 +33441,8 @@ components:
         model:
           type: string
         planMode:
+          type: boolean
+        readOnly:
           type: boolean
         reasoningEffort:
           type: string

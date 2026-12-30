@@ -620,6 +620,48 @@ func TestSwitchAndContinuePreservesExplicitPermissionOverStaleModeCatalog(t *tes
 	}
 }
 
+func TestSwitchAndContinueKeepsAPermissionPickedWithANativeMode(t *testing.T) {
+	for _, tc := range []struct {
+		native string
+		want   domain.PermissionMode
+	}{
+		{"build", domain.PermissionModeDefault},
+		{"ao-accept-edits", domain.PermissionModeAcceptEdits},
+	} {
+		t.Run(tc.native, func(t *testing.T) {
+			ctx := context.Background()
+			conv := newSwitchContinueFakeConversation()
+			conv.options = append(conv.options, ports.ChatConfigOption{
+				ID: "mode", Category: "mode", Name: "Mode", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "ao-auto"},
+				Choices: []ports.ChatConfigOptionChoice{{Value: "build"}, {Value: "ao-default"}, {Value: "ao-accept-edits"}, {Value: "ao-auto"}},
+			})
+			h := newHarnessWithConversationAndStoreForHarness(t, conv, func(st *store.Store) chatsvc.Store { return st }, domain.HarnessOpenCode)
+			if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{ApprovalMode: domain.PermissionModeAuto}); err != nil {
+				t.Fatal(err)
+			}
+			turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "go", Origin: domain.MessageOriginHuman})
+			if err != nil {
+				t.Fatal(err)
+			}
+			conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.ProviderTurnID})
+			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+			})
+			res, err := h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+				ExpectedTurnID: turn.ID, IdempotencyKey: tc.native, PermissionMode: domain.PermissionModeDefault,
+				ConfigOptions: map[string]ports.ChatConfigOptionValue{"mode": {Select: tc.native}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Settings.ApprovalMode != tc.want || res.Settings.OpenCodeMode != tc.native {
+				t.Fatalf("settings = %+v, want %s in %s", res.Settings, tc.want, tc.native)
+			}
+		})
+	}
+}
+
 func TestFailedSwitchAndContinueRestoresTheProviderMode(t *testing.T) {
 	ctx := context.Background()
 	sessions := openStore(t)

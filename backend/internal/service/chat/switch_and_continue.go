@@ -605,6 +605,7 @@ func (s *Service) applySameAgentSwitchSettings(
 	modelOptionSpecified := false
 	effortOptionSpecified := false
 	modeOptionSpecified := false
+	modeOptionSetsApproval := false
 	if configurer, ok := controller.conv.(ports.ChatConfigOptionController); ok {
 		listed, listErr := configurer.ListConfigOptions(ctx)
 		if listErr == nil {
@@ -623,6 +624,13 @@ func (s *Service) applySameAgentSwitchSettings(
 						modeOptionSpecified = true
 					}
 					break
+				}
+			}
+			for _, opt := range permissionConfigOptions(record.Harness, listed) {
+				if opt.ID == "mode" && modeOptionSpecified {
+					modeOptionSetsApproval = slices.ContainsFunc(opt.Choices, func(choice ports.ChatConfigOptionChoice) bool {
+						return choice.Value == req.ConfigOptions["mode"].Select && choice.PermissionMode != ""
+					})
 				}
 			}
 			// Sync native model before dependent config options (such as reasoning
@@ -719,7 +727,7 @@ func (s *Service) applySameAgentSwitchSettings(
 	} else if len(req.ConfigOptions) > 0 {
 		return nil, ErrConfigOptionsUnsupported
 	}
-	if current := controller.Settings(); !modeOptionSpecified && req.PermissionMode != "" && current.ApprovalMode != req.PermissionMode {
+	if current := controller.Settings(); !modeOptionSetsApproval && req.PermissionMode != "" && current.ApprovalMode != req.PermissionMode {
 		current.ApprovalMode = req.PermissionMode
 		if _, err := s.setTurnSettingsLocked(ctx, controller, owner, current); err != nil {
 			return nil, err

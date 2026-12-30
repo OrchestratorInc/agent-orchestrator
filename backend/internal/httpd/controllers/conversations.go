@@ -1010,7 +1010,7 @@ func (c *ConversationsController) setSettings(w http.ResponseWriter, r *http.Req
 	// downgrading a permission choice is the one direction that must never happen
 	// by accident.
 	approval := domain.PermissionMode(req.ApprovalMode)
-	if approval != domain.PermissionModeAsk && !approval.Valid() {
+	if req.ApprovalMode != "" && !approval.Valid() {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_APPROVAL_MODE_INVALID",
 			fmt.Sprintf("unknown approval mode %q", req.ApprovalMode), nil)
@@ -1189,7 +1189,7 @@ func (c *ConversationsController) switchAndContinue(w http.ResponseWriter, r *ht
 }
 
 func turnSettingsPayload(settings domain.ConversationSettings) ConversationTurnSettingsPayload {
-	return ConversationTurnSettingsPayload{
+	payload := ConversationTurnSettingsPayload{
 		Model:           settings.Model,
 		ReasoningEffort: settings.ReasoningEffort,
 		ApprovalMode:    string(settings.ApprovalMode),
@@ -1198,6 +1198,11 @@ func turnSettingsPayload(settings domain.ConversationSettings) ConversationTurnS
 		PlanMode:          settings.PlanMode,
 		AutoCompactWindow: settings.AutoCompactWindow,
 	}
+	// Released clients crash on a mode they do not know.
+	if settings.ApprovalMode == domain.PermissionModeAsk {
+		payload.ApprovalMode, payload.ReadOnly = "", true
+	}
+	return payload
 }
 
 func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Request) {
@@ -2467,6 +2472,9 @@ func mcpServersPayload(servers []domain.ConversationMCPServer) []ConversationMCP
 // explain WHY it is partial instead of hedging identically about both.
 func activityDetailPayload(activity domain.ConversationActivity) map[string]any {
 	detail := decodeDetail(activity.Detail)
+	if detail["chatPermissionMode"] == string(domain.PermissionModeAsk) {
+		detail["chatPermissionMode"] = string(domain.PermissionModeDefault)
+	}
 	if activity.CommandOutput != "" {
 		if detail == nil {
 			detail = map[string]any{}

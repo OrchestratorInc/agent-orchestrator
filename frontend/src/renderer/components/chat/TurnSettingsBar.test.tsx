@@ -2309,10 +2309,7 @@ describe("permissions for the agent picked for the next message", () => {
 		expect(screen.getByRole("button", { name: "Approval policy for Claude Code" })).toHaveTextContent("Accept edits");
 	});
 
-	it.each([
-		["the chat goes back to asking", { chatPermissionMode: "ask" as const }],
-		["the session keeps Codex read-only", { codexReadOnly: true }],
-	])("offers Codex only Read only when %s", async (_, limit) => {
+	it("offers Codex only Read only when the session keeps it read-only", async () => {
 		const user = userEvent.setup();
 		const onPendingChange = vi.fn();
 		render(
@@ -2321,7 +2318,7 @@ describe("permissions for the agent picked for the next message", () => {
 				models={[]}
 				settings={{ approvalMode: "bypass-permissions" }}
 				onChange={vi.fn()}
-				agentSwitch={{ projectId: "p", pending: { harness: "codex" }, ...limit, onPendingChange }}
+				agentSwitch={{ projectId: "p", pending: { harness: "codex" }, codexReadOnly: true, onPendingChange }}
 			/>,
 		);
 		const trigger = screen.getByRole("button", { name: "Approval policy for Codex" });

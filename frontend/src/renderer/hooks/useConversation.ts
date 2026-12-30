@@ -3471,7 +3471,7 @@ export function useConversationCommands(
 			if (context?.write !== settingsWrites.current.latest) return;
 			const queryKey = conversationQueryKey(targetSessionId, hostId);
 			await queryClient.cancelQueries({ queryKey });
-			if (settings) setSnapshotSettings(targetSessionId, { ...settings, ...wireApproval(settings.approvalMode) } as TurnSettings);
+			if (settings) setSnapshotSettings(targetSessionId, settings as TurnSettings);
 			refreshSessionInBackground(targetSessionId);
 		},
 	});
@@ -4682,11 +4682,6 @@ export function useAttachmentLeases(sessionId: string | undefined, hostId?: stri
 
 /* -------------------------------------------------------------------------- */
 
-/** The daemon's "ask" is not a mode anyone can pick, so it shows as readOnly. */
-function wireApproval(mode: ApprovalMode | "ask" | "" | undefined): Pick<TurnSettings, "approvalMode" | "readOnly"> {
-	return mode === "ask" ? { approvalMode: undefined, readOnly: true } : { approvalMode: mode || undefined };
-}
-
 /**
  * Merge messages and activities into one ordered timeline.
  *
@@ -4717,7 +4712,8 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		settings: {
 			model: wire.settings?.model || undefined,
 			reasoningEffort: wire.settings?.reasoningEffort || undefined,
-			...wireApproval(wire.settings?.approvalMode),
+			approvalMode: (wire.settings?.approvalMode as ApprovalMode | undefined) || undefined,
+			readOnly: wire.settings?.readOnly || undefined,
 			fastMode: wire.settings?.fastMode || undefined,
 			planMode: wire.settings?.planMode || undefined,
 			autoCompactWindow: wire.settings?.autoCompactWindow || undefined,

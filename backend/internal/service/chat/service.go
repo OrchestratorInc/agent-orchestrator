@@ -810,7 +810,8 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		if limitMode, limited, err = s.permissionLimit(ctx, cfg.SessionID, cfg.Harness); err != nil {
 			return nil, err
 		}
-		cfg.Permissions, chosenPermissions = limitMode(cfg.Permissions), limitMode(chosenPermissions)
+		cfg.Permissions = domain.AgentPermissionMode(cfg.Harness, limitMode(cfg.Permissions))
+		chosenPermissions = domain.AgentPermissionMode(cfg.Harness, limitMode(chosenPermissions))
 	}
 	if cfg.HistoryMode > ports.ChatHistoryDeferred {
 		return nil, errors.New("invalid Chat history mode")
@@ -1267,8 +1268,8 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 				return nil, errors.Errorf("%w: %w", ports.ErrChatHostNotRunning, ports.ErrChatLaunchChanged)
 			}
 		}
-		cfg.Permissions = limitMode(cfg.Permissions)
-		if limited && conversation.Settings.ApprovalMode != cfg.Permissions {
+		cfg.Permissions = domain.AgentPermissionMode(cfg.Harness, limitMode(cfg.Permissions))
+		if (limited || conversation.Settings.ApprovalMode == domain.PermissionModeAsk) && conversation.Settings.ApprovalMode != cfg.Permissions {
 			conversation.Settings.ApprovalMode = cfg.Permissions
 			if err := s.store.SetConversationSettings(ctx, conversation.ID, conversation.Settings, s.now()); err != nil {
 				return nil, errors.Errorf("record resumed conversation permissions: %w", err)
