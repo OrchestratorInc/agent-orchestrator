@@ -1145,11 +1145,12 @@ func backgroundWakeHarness(t *testing.T, attempt func(ctx context.Context, n int
 	}
 	resumed := newFakeConversation()
 	resumed.turnSeq = 1
+	var nextID atomic.Int32
 	wakeService := chatsvc.New(chatsvc.Options{
 		Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st,
 		Drivers:  fakeRegistry{driver: fakeDriver{conv: resumed}},
 		Activity: h.activity, Log: slog.New(slog.DiscardHandler), Now: h.now,
-		NewID: func() string { return "wake-retry" },
+		NewID: func() string { return fmt.Sprintf("wake-retry-%d", nextID.Add(1)) },
 	})
 	t.Cleanup(func() { _ = wakeService.Stop(context.Background(), testSession) })
 	var calls atomic.Int32
@@ -2941,7 +2942,7 @@ func TestReleaseAfterLoginPreservesQueueOnRestart(t *testing.T) {
 }
 
 func TestCancelQueuedTurnWhileSleepingForLogin(t *testing.T) {
-	h, svc, _, calls := backgroundWakeHarness(t, func(context.Context, int32) error { return nil })
+	h, svc, resumed, calls := backgroundWakeHarness(t, func(context.Context, int32) error { return nil })
 	ctx := t.Context()
 	turn, err := svc.QueueUserMessage(ctx, testSession, ports.ChatUserMessage{Text: "cancel me", ClientMessageID: "cancel"})
 	if err != nil {
@@ -2950,11 +2951,27 @@ func TestCancelQueuedTurnWhileSleepingForLogin(t *testing.T) {
 	if err := h.st.RequireSessionLogin(ctx, testSession, domain.NeedsSignIn, h.now()); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := svc.QueueUserMessage(ctx, testSession, ports.ChatUserMessage{Text: "keep me", ClientMessageID: "keep"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := svc.CancelQueuedTurn(ctx, testSession, turn.ID); err != nil {
 		t.Fatal(err)
 	}
 	got, err := h.st.TurnByID(ctx, turn.ID)
 	if err != nil || got.State != domain.TurnStateCancelled || calls.Load() != 0 {
 		t.Fatalf("turn %v, wakes %d, err %v", got.State, calls.Load(), err)
+	}
+	at := h.now().Add(time.Second)
+	if cleared, err := h.st.ConfirmConversationLogin(ctx, h.ctrl.ConversationID(), at, at); err != nil || !cleared {
+		t.Fatal("login", err)
+	}
+	if err := svc.ReleaseAfterLogin(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline) && len(resumed.sentTexts()) == 0; {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if sent := resumed.sentTexts(); len(sent) != 1 || sent[0] != "keep me" {
+		t.Fatalf("sent after login: %v", sent)
 	}
 }

@@ -18,6 +18,8 @@ import (
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
+var errOrchestratorMoved = errors.New("Waiting for the project orchestrator to close or return to the original account")
+
 const (
 	dueScanLimit      = 100
 	dispatchScanLimit = 100
@@ -127,6 +129,9 @@ func (s *Service) StartTick(ctx context.Context, at time.Time) (wait func() erro
 			defer sentryobs.RecoverBackground()
 			err := s.dispatchWhenFree(ctx, store, run, now)
 			s.markLaunching(run.ID, -1)
+			if errors.Is(err, errOrchestratorMoved) {
+				return
+			}
 			if err != nil {
 				launchErrs[i] = errors.Errorf("automation run %s: %w", run.ID, err)
 				return
@@ -315,7 +320,14 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 			return park()
 		}
 	}
-	if definition.Kind == domain.KindOrchestrator && !accountMoved {
+	if definition.Kind == domain.KindOrchestrator {
+		if accountMoved {
+			_, err := store.ReleaseAutomationRun(context.WithoutCancel(ctx), run.ID, errOrchestratorMoved.Error(), now)
+			if err != nil {
+				return err
+			}
+			return errOrchestratorMoved
+		}
 		if err := s.closeLastRunOrchestrator(launchCtx, store, definition); err != nil {
 			if (run.Manual || timedOut()) && ctx.Err() == nil {
 				_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)

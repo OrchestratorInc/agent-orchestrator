@@ -1250,30 +1250,46 @@ func TestRunWaitsOnFreshLaunchAfterResumeFailure(t *testing.T) {
 
 func TestRunWaitsForOriginalAccountAfterSessionMoves(t *testing.T) {
 	now := time.Now().UTC()
-	session := domain.SessionRecord{ID: "previous", Mode: domain.SessionModeChat, Harness: domain.HarnessClaudeCode, Kind: domain.KindOrchestrator, Activity: domain.Activity{State: domain.ActivityIdle}}
-	store := continuedRunStore(now, session)
-	def := store.automations["automation-1"]
-	def.Kind = domain.KindOrchestrator
-	store.automations[def.ID] = def
-	run := store.runs["run-2"]
-	run.LoginAccountID = "original"
-	store.runs[run.ID] = run
-	spawner := &recordingSpawner{store: store}
-	waiting := true
-	svc := New(Deps{Store: store, Spawner: spawner, Login: func(_ context.Context, id domain.SessionID, _ domain.AgentHarness, pinned string) (string, bool) {
-		if id != "" {
-			return "other", false
-		}
-		return pinned, waiting
-	}})
-	if err := svc.Tick(t.Context(), now); err != nil || len(spawner.calls) != 0 || store.runs[run.ID].Status != domain.AutomationRunPending {
-		t.Fatal("did not wait", err)
-	}
-	waiting = false
-	if err := svc.Tick(t.Context(), now); err != nil {
-		t.Fatal(err)
-	}
-	if len(spawner.calls) != 1 || spawner.calls[0].AgentAccountID != "original" || len(spawner.kills)+len(spawner.resumed)+len(spawner.sent) != 0 {
-		t.Fatalf("launches %d, kills %v, resumes %v, sends %v", len(spawner.calls), spawner.kills, spawner.resumed, spawner.sent)
+	for _, kind := range []domain.SessionKind{domain.KindWorker, domain.KindOrchestrator} {
+		t.Run(string(kind), func(t *testing.T) {
+			session := domain.SessionRecord{ID: "previous", Mode: domain.SessionModeChat, Harness: domain.HarnessClaudeCode, Kind: kind, Activity: domain.Activity{State: domain.ActivityIdle}}
+			store := continuedRunStore(now, session)
+			def := store.automations["automation-1"]
+			def.Kind = kind
+			store.automations[def.ID] = def
+			run := store.runs["run-2"]
+			run.LoginAccountID = "original"
+			run.Manual = true
+			store.runs[run.ID] = run
+			spawner := &recordingSpawner{store: store}
+			waiting := true
+			svc := New(Deps{Store: store, Spawner: spawner, Login: func(_ context.Context, id domain.SessionID, _ domain.AgentHarness, pinned string) (string, bool) {
+				if id != "" {
+					return "other", false
+				}
+				return pinned, waiting
+			}})
+			if err := svc.Tick(t.Context(), now); err != nil || len(spawner.calls) != 0 || store.runs[run.ID].Status != domain.AutomationRunPending {
+				t.Fatal("did not wait", err)
+			}
+			waiting = false
+			if err := svc.Tick(t.Context(), now); err != nil {
+				t.Fatal(err)
+			}
+			if kind == domain.KindOrchestrator {
+				held := store.runs[run.ID]
+				if held.Status != domain.AutomationRunPending || held.ErrorMessage != errOrchestratorMoved.Error() || held.LoginAccountID != "original" || len(spawner.calls)+len(spawner.kills) != 0 {
+					t.Fatalf("moved orchestrator: %+v", held)
+				}
+				session.IsTerminated = true
+				store.sessions[session.ID] = session
+				if err := svc.Tick(t.Context(), now.Add(time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(spawner.calls) != 1 || spawner.calls[0].AgentAccountID != "original" || len(spawner.kills)+len(spawner.resumed)+len(spawner.sent) != 0 {
+				t.Fatalf("launches %d, kills %v, resumes %v, sends %v", len(spawner.calls), spawner.kills, spawner.resumed, spawner.sent)
+			}
+		})
 	}
 }
