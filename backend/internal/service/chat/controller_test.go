@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -961,6 +964,55 @@ func TestReviewerChatUsesItsOwnProviderHost(t *testing.T) {
 	svc.StopAll(context.Background())
 	if !closed.Load() {
 		t.Fatal("StopAll did not close the review-owned controller")
+	}
+}
+
+func TestReviewerInNestedCheckoutGetsAttachedFiles(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	now := time.Now().UTC()
+	if err := st.UpsertReview(context.Background(), domain.Review{
+		ID: "review-1", SessionID: testSession, ProjectID: testProject,
+		Harness: domain.ReviewerCodex, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("UpsertReview: %v", err)
+	}
+	dataDir, workspace := t.TempDir(), t.TempDir()
+	checkout := filepath.Join(workspace, "api")
+	if out, err := exec.Command("git", "init", "-q", checkout).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	name := "attachment-report.pdf"
+	if err := attachmentstore.New(dataDir).Put(ctx, testSession, workspace, name, []byte("%PDF")); err != nil {
+		t.Fatal(err)
+	}
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Sessions: st, DataDir: dataDir,
+		Drivers: fakeRegistry{driver: fakeDriver{conv: newFakeConversation()}},
+		Log:     slog.New(slog.DiscardHandler),
+		NewID:   func() string { return "review-files" },
+	})
+	owner := domain.ReviewConversationOwner("review-1")
+	t.Cleanup(func() { _ = svc.StopForOwner(context.Background(), owner) })
+	if _, err := svc.Start(ctx, chatsvc.StartConfig{
+		Owner: owner, SessionID: testSession, ProjectID: testProject,
+		Harness: domain.HarnessCodex, WorkspacePath: checkout,
+	}); err != nil {
+		t.Fatalf("Start reviewer chat: %v", err)
+	}
+
+	ref := ".ao/attachments/" + name
+	if _, err := svc.SendForOwner(ctx, owner, ports.ChatUserMessage{
+		Text:   "Check this\n\nAttached files (read these files in the workspace):\n- " + ref + "\n- .ao/attachments/attachment-gone.txt",
+		Origin: domain.MessageOriginHuman, ClientMessageID: "review-files-1",
+	}); err != nil {
+		t.Fatalf("SendForOwner: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(checkout, ref)); err != nil || string(data) != "%PDF" {
+		t.Fatalf("reviewer's copy = %q, %v", data, err)
+	}
+	if out, err := exec.Command("git", "-C", checkout, "status", "--porcelain").CombinedOutput(); err != nil || len(out) != 0 {
+		t.Fatalf("attached file shows as a change: %q, %v", out, err)
 	}
 }
 
