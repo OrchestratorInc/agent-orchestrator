@@ -6,13 +6,15 @@ import { cloudProjectsQueryKey, sharedCloudWorkspacesQueryKey, useCloudProjectsQ
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useUiStore } from "../stores/ui-store";
+import { machineIdQueryOptions } from "../hooks/useHostMove";
+import { connectedHost } from "./host-clients";
 import { LOCAL_HOST } from "./hosts";
 import { appI18n } from "../i18n/instance";
 import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
 import { anchorSpells, currentSettingsNavigation, missingAnchorNotice, parseAppLink, planAppLink, revealAnchor, type AppLinkProject, type AppLinkTarget } from "./app-links";
 import { OpenSessionInPanel } from "./bot-navigation";
 import { projectNavigateTarget, useNavigateToSession } from "./navigate-to-session";
-import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "./session-links";
+import { CLOUD_LINK_HOST, parseArtifactLink, parseSessionLink, resolveSessionLink, sessionLink } from "./session-links";
 import type { SessionOpenOptions } from "./session-panel";
 
 export const SessionLinkFallbackContext = createContext<{ open: (url: string, cloudProject: boolean) => void; cancel: () => void } | null>(null);
@@ -96,6 +98,23 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 				dedupeKey: "session-link:error",
 			});
 			return false;
+		}
+		if (target.hostId) {
+			const { projectId, sessionId, hostId } = target;
+			if (hostId === CLOUD_LINK_HOST && fallback) {
+				fallback.open(sessionLink(projectId, sessionId), true);
+				return true;
+			}
+			fallback?.cancel();
+			if (connectedHost(hostId)) {
+				navigateToSession(projectId, sessionId, hostId);
+				return true;
+			}
+			void queryClient.fetchQuery(machineIdQueryOptions).catch(() => undefined).then((machineId) => {
+				if (machineId === hostId) navigateToSession(projectId, sessionId);
+				else showGlobalToast(appI18n.t("deepLink.sessionHostUnavailable"), undefined, { tone: "error", placement: "top-center", dismissible: true, dedupeKey: "session-link:error" });
+			});
+			return true;
 		}
 		if (!source.ready) {
 			showGlobalToast(`Orchestrator could not verify that session. Check the ${remoteHostId ? "host" : sourceKind === "cloud" ? "Cloud" : "daemon"} connection and try again.`, undefined, {

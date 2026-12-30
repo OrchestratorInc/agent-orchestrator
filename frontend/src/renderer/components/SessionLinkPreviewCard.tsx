@@ -3,8 +3,8 @@ import { BrowserIcon } from "./icons";
 import { artifactTitle } from "../lib/artifacts";
 import { artifactTypeLabel } from "./artifact-file-icon";
 import { mediaCrossOrigin } from "../lib/file-media";
-import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useContext, useMemo, useState } from "react";
+import { QueryClientContext, useQuery } from "@tanstack/react-query";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useTranslation } from "react-i18next";
@@ -17,10 +17,11 @@ import { clampPreviewText, parseMarkdownFrontmatter, stripMarkdownFrontmatter } 
 import { IMAGE_CHECKERBOARD, isRasterImagePath, isSvgPath } from "../lib/image-files";
 import { cn } from "../lib/utils";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
-import { parseArtifactLink, parseSessionLink } from "../lib/session-links";
+import { useListedSession, type ListedSession } from "../lib/listed-session";
+import { parseArtifactLink, parseSessionLink, type SessionLinkTarget } from "../lib/session-links";
 import { getSessionStatusDotView, getSessionStatusView } from "../lib/session-presentation";
 import { prCanMerge, prCardPresentation, prMergeRoute, sessionPRDisplaySummaries, type PRDisplayTone } from "../lib/pr-display";
-import { useSessionLinkSource } from "../lib/use-session-link-navigation";
+import { useSessionLinkSource, type SessionLinkSource } from "../lib/use-session-link-navigation";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { LOCAL_HOST } from "../lib/hosts";
 import { isOrchestratorSession, isProjectBotWorkspace, worksOutOfSight, type SessionArtifact, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
@@ -182,27 +183,32 @@ function SessionCardBody({ session, workspace, detail }: { session: WorkspaceSes
 	);
 }
 
-export function SessionLinkPreviewCard({
-	href,
-	sourceHostId,
-	sourceKind,
-	onOpen,
-	side,
-	align,
-	detail,
-}: {
+type SessionCardProps = {
+	/** Opens the session through the same path as clicking the link itself. */
+	onOpen?: (event: { metaKey: boolean; ctrlKey: boolean }) => void;
+} & SessionLinkPreview;
+
+export function SessionLinkPreviewCard({ href, sourceHostId, sourceKind, ...card }: {
 	href: string;
 	sourceHostId?: string;
 	sourceKind?: "cloud";
-	/** Opens the session through the same path as clicking the link itself. */
-	onOpen?: (event: { metaKey: boolean; ctrlKey: boolean }) => void;
-} & SessionLinkPreview) {
+} & SessionCardProps) {
+	const canRead = useContext(QueryClientContext) !== undefined;
 	const target = parseSessionLink(href);
 	const source = useSessionLinkSource(sourceHostId, sourceKind);
-	const workspace = target ? source.workspaces.find((candidate) => candidate.id === target.projectId) : undefined;
+	const workspace = target && !target.hostId ? source.workspaces.find((candidate) => candidate.id === target.projectId) : undefined;
 	const session = workspace?.sessions.find((candidate) => candidate.id === target?.sessionId);
+	if (target && !session && canRead) return <SessionElsewhereCard target={target} source={source} {...card} />;
+	return <SessionCard found={workspace && session ? { workspace, session } : undefined} source={source} {...card} />;
+}
+
+function SessionElsewhereCard({ target, ...card }: { target: SessionLinkTarget; source: SessionLinkSource } & SessionCardProps) {
+	return <SessionCard found={useListedSession(target)} {...card} />;
+}
+
+function SessionCard({ found, source, onOpen, side, align, detail }: { found?: ListedSession; source: SessionLinkSource } & SessionCardProps) {
 	const dismiss = useHoverCardDismiss();
-	if (session) {
+	if (found) {
 		// Pointer only: the card is portaled and closes when the link blurs, so the link is the keyboard path.
 		return (
 			<HoverCardContent
@@ -217,7 +223,7 @@ export function SessionLinkPreviewCard({
 					onOpen(event);
 				} : undefined}
 			>
-				<SessionCardBody session={session} workspace={workspace} detail={detail} />
+				<SessionCardBody session={found.session} workspace={found.workspace} detail={detail} />
 			</HoverCardContent>
 		);
 	}

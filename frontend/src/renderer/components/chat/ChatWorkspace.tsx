@@ -140,7 +140,7 @@ import { isLinuxPlatform, isMacPlatform } from "../../lib/platform";
 import { handleTerminalTabListKeyDown } from "../../lib/terminal-tabs";
 import { agentLabel } from "../../lib/agent-options";
 import { labelForHost } from "../../lib/host-clients";
-import { sessionHostId } from "../../lib/hosts";
+import { LOCAL_HOST, sessionHostId } from "../../lib/hosts";
 import type { ApprovalMode } from "../../types/conversation";
 import type { ConversationLocalEcho, UpdateAttachmentLeases } from "../../hooks/useConversation";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
@@ -283,6 +283,7 @@ import { ChatTokenSkills } from "./sentComposerTokens";
 import { ComposerChipSourcesContext, type ComposerChipSources } from "./ComposerChip";
 import { ChatComposer, type ChatComposerHandle, type ComposerMentionSource, type StoredComposerAttachment } from "./ChatComposer";
 import type { ComposerReferenceSource } from "./composerSuggest";
+import type { ComposerChatPlace } from "./ComposerSessionSource";
 import type { ComposerMention } from "../../lib/cloud-mentions";
 import { ContextMeter } from "./ContextMeter";
 import { stagedAttachmentParts, attachmentName } from "./messageAttachments";
@@ -651,6 +652,8 @@ export interface ChatWorkspaceProps {
 	composerMentions?: ComposerMentionSource;
 	/** Sessions, pull requests and changed files in the composer's @ menu (a local session). */
 	composerReferences?: ComposerReferenceSource;
+	/** A chat with no session yet that will start in Cloud. */
+	startsInCloud?: boolean;
 	composerBots?: readonly ComposerBot[];
 	/** Shown beside the conversation, under the tabs: a shared Cloud chat's open aside. */
 	sidePane?: ReactNode;
@@ -1197,6 +1200,7 @@ function ChatWorkspaceContent({
 	onComposerInput,
 	composerMentions,
 	composerReferences,
+	startsInCloud,
 	composerBots,
 	sidePane,
 	focusMessage,
@@ -2987,6 +2991,15 @@ function ChatWorkspaceContent({
 		[skills, activeRemoteHostId, chipSessionSourceKind, onSessionLinkOpen, markdownFileSource],
 	);
 
+	const mentionProjectId = session?.workspaceId;
+	const mentionSessionId = session?.id;
+	const mentionsFromCloud = startsInCloud || chipSessionSourceKind === "cloud";
+	const mentionHostId = activeRemoteHostId === LOCAL_HOST ? undefined : activeRemoteHostId;
+	const sessionMentions = useMemo<ComposerChatPlace>(
+		() => ({ sessionId: mentionSessionId, projectId: mentionProjectId, hostId: mentionHostId, cloud: mentionsFromCloud }),
+		[mentionHostId, mentionProjectId, mentionSessionId, mentionsFromCloud],
+	);
+
 	const controllerInput: ControllerNoticeInput = {
 		controller: snapshot.controller,
 		quietConnect: Boolean(openingStartedAt) && !firstTurnSettled(snapshot),
@@ -3478,6 +3491,7 @@ function ChatWorkspaceContent({
 										freshSessionEnabled={freshSessionEnabled}
 										mentions={composerMentions}
 										references={composerReferences}
+										sessionMentions={sessionMentions}
 										bots={composerBots}
 						fileReferencesEnabled={fileReferencesEnabled && Boolean(snapshot.supportsFileReferences)}
 						fileReferenceDelivery={fileReferenceDelivery}

@@ -1,6 +1,7 @@
 import { QueryClientContext } from "@tanstack/react-query";
 import { useContext, useMemo, type ReactNode } from "react";
-import { parseSessionLink } from "../../lib/session-links";
+import { useListedSession, type ListedSession } from "../../lib/listed-session";
+import { parseSessionLink, type SessionLinkTarget } from "../../lib/session-links";
 import { useSessionLinkSource } from "../../lib/use-session-link-navigation";
 import { isOrchestratorSession, isProjectBotWorkspace, type WorkspaceSummary } from "../../types/workspace";
 import { AgentAvatar } from "../AgentAvatar";
@@ -12,13 +13,26 @@ export type NamedSession = { title?: string; mark?: ReactNode };
 
 type Render = (named: NamedSession) => ReactNode;
 
+/** Looks in the chat's own list first, then in every other list the sidebar keeps. */
 export function LinkedSession({ href, workspaces, children }: { href: string; workspaces: readonly WorkspaceSummary[]; children: Render }) {
+	const canRead = useContext(QueryClientContext) !== undefined;
+	const target = useMemo(() => parseSessionLink(href), [href]);
 	const found = useMemo(() => {
-		const target = parseSessionLink(href);
-		const workspace = target && workspaces.find((candidate) => candidate.id === target.projectId);
-		const session = workspace?.sessions.find((candidate) => candidate.id === target?.sessionId);
+		if (!target || target.hostId) return undefined;
+		const workspace = workspaces.find((candidate) => candidate.id === target.projectId);
+		const session = workspace?.sessions.find((candidate) => candidate.id === target.sessionId);
 		return workspace && session ? { workspace, session } : undefined;
-	}, [href, workspaces]);
+	}, [target, workspaces]);
+	return target && !found && canRead
+		? <SessionElsewhere target={target}>{children}</SessionElsewhere>
+		: <FoundSession found={found}>{children}</FoundSession>;
+}
+
+function SessionElsewhere({ target, children }: { target: SessionLinkTarget; children: Render }) {
+	return <FoundSession found={useListedSession(target)}>{children}</FoundSession>;
+}
+
+function FoundSession({ found, children }: { found?: ListedSession; children: Render }) {
 	const named: NamedSession = {
 		title: found?.session.title?.trim(),
 		mark: found?.session.provider ? <AgentAvatar provider={found.session.provider} decorative className="size-icon-sm! shrink-0 self-center" /> : undefined,

@@ -64,7 +64,8 @@ type DropTarget = { composer?: ComposerDropTarget; split?: PaneDropResolution };
 function dropTargetAt(node: EventTarget | null, x: number, y: number, reference: DraggedReference): DropTarget {
 	const composer = composerReferenceTargetFor(node, reference);
 	if (composer && node instanceof Node && composer.element()?.contains(node)) return { composer };
-	const sessionId = reference.kind === "session" ? parseSessionLink(reference.href)?.sessionId : undefined;
+	const target = reference.kind === "session" ? parseSessionLink(reference.href) : undefined;
+	const sessionId = target?.hostId ? undefined : target?.sessionId;
 	const split = sessionId ? sessionPaneTargetFor(sessionId)?.dropAt(sessionId, x, y) ?? undefined : undefined;
 	return split ? { split } : { composer };
 }

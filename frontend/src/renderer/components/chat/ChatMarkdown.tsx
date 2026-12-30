@@ -277,7 +277,7 @@ export function ChatSubagentLinks({ open, children }: { open: (sessionId: string
 			...parent,
 			openSession: (url: string, options?: SessionOpenOptions) => {
 				const target = parseSessionLink(url);
-				if (target && !options?.mainView && open(target.sessionId)) return;
+				if (target && !target.hostId && !options?.mainView && open(target.sessionId)) return;
 				if (options) parent.openSession?.(url, options);
 				else parent.openSession?.(url);
 			},
