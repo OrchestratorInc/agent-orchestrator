@@ -14,6 +14,7 @@ import { hasCodeSelection } from "../diffs/SelectionStableContent";
 import { asideReplyBoxHasFocus, isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { artifactFindEngaged } from "../../lib/artifact-find-focus";
 import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
+import { takeEarlyTyping } from "../../hooks/useSessionSwitchSnap";
 import { useLatestCallback } from "../../hooks/useStable";
 /**
  * The Chat composer.
@@ -2442,6 +2443,13 @@ export const ChatComposer = memo(function ChatComposer({
 		flushPendingDraftPersist,
 		parkUnsentSends,
 	]);
+
+	// Runs after the effect above, so early typing joins the restored draft instead of replacing it.
+	useEffect(() => {
+		if (!autoFocusKey || !autoFocus || !takesFocus || disabled) return;
+		const typed = takeEarlyTyping(autoFocusKey);
+		if (typed) editor.current?.appendText(typed);
+	}, [autoFocus, autoFocusKey, disabled, takesFocus]);
 
 	useEffect(() => {
 		if (!durableDelivery || !draftScope) return;

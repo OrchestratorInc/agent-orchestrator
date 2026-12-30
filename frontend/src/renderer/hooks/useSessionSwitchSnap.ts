@@ -1,5 +1,6 @@
 import { useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { isDialogOrMenuOpen } from "../lib/dom-selectors";
 
 // Local, scratchpad, and remote session routes.
 const SESSION_PATH = /\/sessions?\/[^/]+\/?$/;
@@ -15,6 +16,30 @@ export const SESSION_WORKSPACE_ID = "session-workspace";
 export function blurSessionWorkspace(workspace = document.getElementById(SESSION_WORKSPACE_ID)) {
 	const active = document.activeElement;
 	if (workspace && active instanceof HTMLElement && workspace.contains(active)) active.blur();
+}
+
+let early: { sessionId: string; text: string } | undefined;
+
+/** What was typed since the switch to this session began, handed over once. */
+export function takeEarlyTyping(sessionId: string): string {
+	if (early?.sessionId !== sessionId) return "";
+	const { text } = early;
+	early = undefined;
+	return text;
+}
+
+/**
+ * Keeps keys typed before the destination's composer takes over. They would go
+ * to the clicked sidebar row, or to a chat still opening from an earlier click.
+ */
+function keepEarlyKey(event: KeyboardEvent) {
+	if (!early || event.metaKey || event.ctrlKey || isDialogOrMenuOpen()) return;
+	const field = document.activeElement?.closest("input, textarea, [contenteditable]");
+	if (field && !document.getElementById(SESSION_WORKSPACE_ID)?.contains(field)) return;
+	if (event.key === "Backspace") early.text = early.text.slice(0, -1);
+	else if (event.key.length === 1) early.text += event.key;
+	else return;
+	event.preventDefault();
 }
 
 let switchHeld = false;
@@ -51,6 +76,7 @@ export function useSessionSwitchSnap() {
 		const clear = () => {
 			cancel();
 			target = undefined;
+			early = undefined;
 			root.removeAttribute(SESSION_SWITCHING_ATTR);
 		};
 		const clearAfterTwoFrames = () => {
@@ -75,6 +101,7 @@ export function useSessionSwitchSnap() {
 			// keystrokes typed in between would still reach the old composer.
 			blurSessionWorkspace();
 			target = event.toLocation.href;
+			early = { sessionId: decodeURIComponent(event.toLocation.pathname.replace(/\/$/, "").split("/").pop()!), text: "" };
 			root.setAttribute(SESSION_SWITCHING_ATTR, "");
 			timer = window.setTimeout(clear, SNAP_TIMEOUT_MS);
 		});
@@ -82,7 +109,9 @@ export function useSessionSwitchSnap() {
 			if (target === undefined || event.toLocation.href !== target) return;
 			clearAfterTwoFrames();
 		});
+		window.addEventListener("keydown", keepEarlyKey, true);
 		return () => {
+			window.removeEventListener("keydown", keepEarlyKey, true);
 			offBeforeNavigate();
 			offRendered();
 			clear();

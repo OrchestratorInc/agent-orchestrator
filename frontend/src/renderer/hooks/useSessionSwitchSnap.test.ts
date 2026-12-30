@@ -1,6 +1,6 @@
-import { renderHook } from "@testing-library/react";
+import { fireEvent, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SESSION_SWITCHING_ATTR, SESSION_WORKSPACE_ID, setSessionSwitchHeld, useSessionSwitchSnap } from "./useSessionSwitchSnap";
+import { SESSION_SWITCHING_ATTR, SESSION_WORKSPACE_ID, setSessionSwitchHeld, takeEarlyTyping, useSessionSwitchSnap } from "./useSessionSwitchSnap";
 
 const listeners = new Map<string, (event: unknown) => void>();
 vi.mock("@tanstack/react-router", () => ({
@@ -114,5 +114,36 @@ describe("useSessionSwitchSnap", () => {
 			workspace.remove();
 			outside.remove();
 		}
+	});
+
+	it("keeps keys typed during a switch for the session it goes to, and for no other", () => {
+		renderHook(() => useSessionSwitchSnap());
+		const type = (key: string, init = {}) => fireEvent.keyDown(document.activeElement!, { key, ...init });
+		expect(type("z")).toBe(true);
+
+		navigate("/projects/p1/sessions/s1");
+		expect(type("h")).toBe(false);
+		for (const key of ["i", " ", "x", "Backspace", "Shift"]) type(key);
+		type("k", { metaKey: true });
+		expect(takeEarlyTyping("s2")).toBe("");
+		expect(takeEarlyTyping("s1")).toBe("hi ");
+		expect(takeEarlyTyping("s1")).toBe("");
+
+		expect(type("z")).toBe(true);
+
+		navigate("/projects/p1/sessions/s1");
+		const search = document.createElement("input");
+		const workspace = document.createElement("div");
+		workspace.id = SESSION_WORKSPACE_ID;
+		workspace.innerHTML = "<textarea></textarea>";
+		document.body.append(search, workspace);
+		search.focus();
+		expect(type("q")).toBe(true);
+		workspace.querySelector("textarea")!.focus();
+		expect(type("a")).toBe(false);
+		search.remove();
+		workspace.remove();
+		navigate("/projects/p1/sessions/s3");
+		expect(takeEarlyTyping("s1") + takeEarlyTyping("s3")).toBe("");
 	});
 });

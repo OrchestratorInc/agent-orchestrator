@@ -1,6 +1,7 @@
 import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
 import { claimArtifactFind, registerArtifactFindRoot } from "../../lib/artifact-find-focus";
 import { CLOUD_CHAT_MESSAGE_BYTES } from "../../../shared/chat-excerpt";
+import * as sessionSwitch from "../../hooks/useSessionSwitchSnap";
 import * as dictationUpgrade from "./DictationUpgradeDialog";
 import { dictationClient } from "../../lib/dictation-client";
 import type { DictationEvent } from "../../../shared/dictation";
@@ -544,6 +545,14 @@ describe("send keys", () => {
 			undefined,
 			excerpts.map(upgradeExcerpt),
 		));
+	});
+
+	it("adds what was typed while its session was opening to the saved draft", () => {
+		writeChatComposerText("session-1", "draft ");
+		vi.spyOn(sessionSwitch, "takeEarlyTyping").mockImplementationOnce((sessionId) => (sessionId === "session-1" ? "hel" : ""));
+		const { field } = renderComposer({ autoFocusKey: "session-1", draftSessionId: "session-1" });
+		expect(document.activeElement).toBe(field);
+		expect(composerWireText(field)).toBe("draft hel");
 	});
 
 	it("focuses the message field when the chat composer opens", () => {
