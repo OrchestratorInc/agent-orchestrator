@@ -116,16 +116,24 @@ describe("SwipeNavigation", () => {
 				configurable: true,
 				value: () => ({ left, right, width: right - left, top: 0, bottom: 900, height: 900, x: left, y: 0 }) as DOMRect,
 			});
-		const sidebarGap = document.createElement("div");
-		sidebarGap.dataset.slot = "sidebar-gap";
-		document.body.prepend(sidebarGap);
+		// Another layout's sidebar, as the shell's sits behind a settings dialog.
+		const otherSidebarGap = document.createElement("div");
+		otherSidebarGap.dataset.slot = "sidebar-gap";
+		document.body.prepend(otherSidebarGap);
+		place(otherSidebarGap, 0, 240);
 		try {
-			const { getByTestId } = render(<Harness><div data-slot="inspector-gap" /></Harness>);
+			const { container, getByTestId } = render(
+				<div data-slot="sidebar-wrapper">
+					<div data-slot="sidebar-gap" />
+					<Harness><div data-slot="inspector-gap" /></Harness>
+				</div>,
+			);
 			const pane = getByTestId("pane");
 			const box = pane.querySelector<HTMLElement>("[data-swipe-pucks]");
 			const back = pane.querySelector<HTMLElement>('[data-swipe-puck="back"]');
+			const sidebarGap = container.querySelector('[data-slot="sidebar-gap"]');
 			const inspectorGap = pane.querySelector('[data-slot="inspector-gap"]');
-			if (!box || !back || !inspectorGap) throw new Error("missing swipe pucks");
+			if (!box || !back || !sidebarGap || !inspectorGap) throw new Error("missing swipe pucks");
 			// macOS: the pane starts 8px under the expanded sidebar's edge.
 			place(pane, 232, 1440);
 			place(sidebarGap, 0, 240);
@@ -147,7 +155,7 @@ describe("SwipeNavigation", () => {
 			expect(box.style.left).toBe("0px");
 			expect(box.style.right).toBe("0px");
 		} finally {
-			sidebarGap.remove();
+			otherSidebarGap.remove();
 		}
 	});
 

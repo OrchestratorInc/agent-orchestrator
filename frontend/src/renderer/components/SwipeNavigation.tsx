@@ -100,10 +100,12 @@ function horizontalScrollers(path: EventTarget[], boundary: HTMLElement): Array<
 
 // The pucks come out from under the panels that cover the pane's edges: the
 // left sidebar (on macOS the pane starts beneath its edge) and an open inspector.
+// Only the pane's own sidebar counts, not the shell's behind a settings dialog.
 function clipToPanels(box: HTMLElement, pane: HTMLElement) {
 	const bounds = pane.getBoundingClientRect();
 	let left = bounds.left;
-	for (const gap of document.querySelectorAll('[data-slot="sidebar-gap"]')) {
+	const layout = pane.closest('[data-slot="sidebar-wrapper"]');
+	for (const gap of layout?.querySelectorAll('[data-slot="sidebar-gap"]') ?? []) {
 		const rect = gap.getBoundingClientRect();
 		if (rect.left <= bounds.left && rect.right > left) left = Math.min(rect.right, bounds.right);
 	}
