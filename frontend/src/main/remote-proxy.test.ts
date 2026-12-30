@@ -173,6 +173,17 @@ describe("startRemoteProxy", () => {
 		expect(seen[0].origin).toBeUndefined();
 	});
 
+	it("refuses desktop upgrades over HTTP before sending the device token or checking identity", async () => {
+		const { port, seen } = await startUpstream(() => ({ status: 200, body: "{}" }));
+		proxy = await startRemoteProxy({ label: "box", hostId: "h_fixture", url: `http://127.0.0.1:${port}`, password: "fixture" });
+		const socket = new WebSocket(`${proxy.base.replace(/^http/, "ws")}/api/v1/session-desktop?session=a`, { origin: "app://renderer" });
+		await new Promise<void>((resolve, reject) => {
+			socket.on("open", () => reject(new Error("desktop upgrade over plaintext")));
+			socket.on("error", () => resolve());
+		});
+		expect(seen).toHaveLength(0);
+	});
+
 	it("refuses hostile mux upgrades without opening an upstream socket", async () => {
 		const { port, seen } = await startUpstream(() => ({ status: 200, body: "{}" }));
 		const upgrades = vi.fn();

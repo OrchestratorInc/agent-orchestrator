@@ -9,6 +9,7 @@ import { artifactFileIcon, artifactTypeLabel } from "./artifact-file-icon";
 import { ArtifactShareMark } from "./ArtifactShareMark";
 import { useReconciledShareLinks, type ShareAccessByUrl } from "./ShareArtifactPopover";
 import { Chat, CheckWaves, Folder, Frame, List, Monitor, MousePointerClick, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
+import { LinuxDesktopPanel } from "./LinuxDesktopPanel";
 import { CloudDesktopPanel } from "./CloudDesktopPanel";
 import { useCloudDesktopStats } from "./CloudDesktopRevealWatcher";
 import { SessionCanvasView } from "./SessionCanvasView";
@@ -69,7 +70,7 @@ import { interfaceTransitionIsActive, useSessionInterfaceTransitionStatus } from
 import { reviewerConversationQueryKey } from "../hooks/useReviewerConversation";
 import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
-import { LOCAL_HOST, sessionHostId, sessionUiKey } from "../lib/hosts";
+import { cloudHostOrg, LOCAL_HOST, sessionHostId, sessionUiKey } from "../lib/hosts";
 import { useBackgroundTasks, useReleaseTaskOutputs } from "../hooks/useBackgroundTasks";
 import { BackgroundTasksPanel } from "./BackgroundTaskPanel";
 import { supportsBackgroundTasks } from "./BackgroundTasks";
@@ -691,7 +692,7 @@ export const SessionInspector = memo(function SessionInspector({
 	// Simulators and emulators run on this machine: the Device tab serves
 	// local worker sessions only until remote and cloud providers exist.
 	const deviceAvailable = session !== undefined && !session.cloud && !hostId && !orchestrator;
-	// Isolated Linux virtual desktop runs inside Cloud sandboxes only; local and remote sessions stay untouched.
+	const remoteDesktop = session && !session.cloud && !session.isTerminated && hostId && hostId !== LOCAL_HOST && !cloudHostOrg(hostId) ? hostId : undefined;
 	const cloudDesktopAvailable = Boolean(session?.cloud && cloudReady && cloudBaseUrl && cloudDesktopOffered);
 	const cloudDesktopOn = useCloudDesktopStats(
 		session?.cloud && cloudDesktopAvailable && cloudBaseUrl ? { baseUrl: cloudBaseUrl, orgId: session.cloud.orgId, sessionId: session.id } : undefined,
@@ -709,7 +710,7 @@ export const SessionInspector = memo(function SessionInspector({
 		entry.id === "summary" || entry.id === "browser"
 		// A bot's rail brings its own Files, which its chat's Changes card opens.
 		|| (entry.id === "files" && Boolean(filesView))
-		|| (entry.id === "desktop" && cloudDesktopAvailable)
+		|| (entry.id === "desktop" && (cloudDesktopAvailable || remoteDesktop))
 		|| (entry.id === "computerUse" && hasComputerUse)
 		|| (entry.id === "sideChat" && sideChatView !== undefined)
 		|| (entry.id === "subagents" && subagentsView !== undefined)
@@ -720,7 +721,7 @@ export const SessionInspector = memo(function SessionInspector({
 			// The host passes a side chat view only where side chats can run.
 			&& (entry.id !== "sideChat" || sideChatView !== undefined)
 			&& (entry.id !== "subagents" || subagentsView !== undefined)
-			&& (entry.id !== "desktop" || cloudDesktopAvailable)
+			&& (entry.id !== "desktop" || cloudDesktopAvailable || remoteDesktop)
 			&& (entry.id !== "device" || deviceAvailable)
 			&& (entry.id !== "computerUse" || hasComputerUse)
 			&& ((entry.id !== "pr" && entry.id !== "pullRequests") || sidebarPRs.length > 0)
@@ -1371,7 +1372,9 @@ export const SessionInspector = memo(function SessionInspector({
 				browserPoppedOut={browserPoppedOut}
 				canvasView={dockedSet.has("canvas") ? undefined : panelNodes.canvas}
 				desktopView={
-					session?.cloud && cloudDesktopAvailable && cloudBaseUrl ? (
+					session && remoteDesktop ? (
+						<LinuxDesktopPanel active={isInspectorVisible && view === "desktop"} hostId={remoteDesktop} key={uiKey} sessionId={session.id} />
+					) : session?.cloud && cloudDesktopAvailable && cloudBaseUrl ? (
 						<CloudDesktopPanel
 							baseUrl={cloudBaseUrl}
 							detectedRunning={cloudDesktopOn}

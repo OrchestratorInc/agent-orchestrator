@@ -43,6 +43,7 @@ import (
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessiondesktop"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 	"github.com/aoagents/agent-orchestrator/backend/internal/termtheme"
@@ -8854,6 +8855,9 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	if skills := m.skillIndexPrompt(ctx, sessionID, chat); skills != "" && !v2Orchestrator {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, skills)
 	}
+	if !v2Orchestrator && sessiondesktop.AgentKey(sessionID) != "" {
+		cfg.AdditionalSections = append(cfg.AdditionalSections, "For this session’s Linux Desktop, ask the person to start Desktop and allow the agent. Use ao desktop launch /absolute/path [args], browser, screenshot (JPEG stdout), click X Y, key KEY or type TEXT. Only use these commands for that display. If unavailable or held by the person, pause. Never switch screens or copy credentials.")
+	}
 	if chat && m.computerUseEnabled(ctx) {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, computerUsePrompt(skillassets.Dir(m.dataDir), m.computerUseRemoteLabel(ctx, sessionID)))
 	} else if chat {
@@ -9369,6 +9373,10 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 		env[EnvDesktopApp] = "1"
 	}
 	setProtectedEnv(env, EnvBrowserCapability, "", caseInsensitive)
+	deleteProtectedEnv(env, sessiondesktop.AgentEnv, caseInsensitive)
+	if key := sessiondesktop.AgentKey(id); key != "" {
+		setProtectedEnv(env, sessiondesktop.AgentEnv, key, caseInsensitive)
+	}
 	setProtectedEnv(env, EnvBrowserRuntimeToken, "", caseInsensitive)
 	setProtectedEnv(env, EnvBrowserRuntimeTokenStdin, "", caseInsensitive)
 	// On a self-hosted host, sessions learn the agent browser's URL so `ao

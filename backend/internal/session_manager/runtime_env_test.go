@@ -1,6 +1,7 @@
 package sessionmanager
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -53,6 +54,33 @@ func TestRuntimeLaunchEnvironmentAugmentedAfterGeneration(t *testing.T) {
 		}
 		if env["augmentation"] != "/ao-data:mer-1:launch-new:launch-new" {
 			t.Fatalf("force=%v: augmentation = %q; optional capability must run with the assigned generation", force, env["augmentation"])
+		}
+	}
+}
+
+func TestDesktopKeepsAgentLoginEnvironment(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux only")
+	}
+	dir := t.TempDir()
+	m := New(Deps{DataDir: dir, Executable: func() (string, error) { return "/opt/ao", nil }})
+	project := map[string]string{"HOME": dir, "CLAUDE_CONFIG_DIR": dir + "/fake-claude", "CODEX_HOME": dir + "/fake-codex", "GH_CONFIG_DIR": dir + "/fake-gh", "GH_TOKEN": "example-only"}
+	t.Setenv("AO_LINUX_DESKTOP_DEVICE", "")
+	before := m.runtimeEnv("one", "p", "", project)
+	t.Setenv("AO_LINUX_DESKTOP_DEVICE", "fixture")
+	first := m.runtimeEnv("one", "p", "", project)
+	second := m.runtimeEnv("two", "p", "", project)
+	if first["AO_SESSION_DESKTOP"] == "" || first["AO_SESSION_DESKTOP"] == second["AO_SESSION_DESKTOP"] {
+		t.Fatal("missing or shared session capability")
+	}
+	for key, want := range project {
+		if first[key] != want || first[key] != before[key] {
+			t.Errorf("changed agent login variable %s", key)
+		}
+	}
+	for _, key := range []string{"DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR"} {
+		if first[key] != before[key] {
+			t.Errorf("redirected agent environment %s", key)
 		}
 	}
 }

@@ -857,7 +857,9 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			return;
 		}
 		const path = preview ? preview.path : stripToken(req.url);
-		if (path === null) {
+		if (path === null || (path.split("?")[0] === `${prefix}/api/v1/session-desktop` &&
+			(preview || !secure || upstreamPort !== 443 || prefix || !hostname.endsWith(".ts.net") ||
+				process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0" || !entry.hostId || req.headers.origin !== rendererOrigin))) {
 			socket.destroy();
 			return;
 		}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -50,6 +51,10 @@ func TestEveryCommandIsAllowedOrRefusedForAnOrchestrator(t *testing.T) {
 	}
 	slices.Sort(refused)
 	want := slices.Sorted(slices.Values(orchestratorRefusedCommands))
+	if runtime.GOOS == "linux" {
+		want = append(want, "desktop")
+		slices.Sort(want)
+	}
 	if !slices.Equal(refused, want) {
 		t.Errorf("commands refused to an orchestrator =\n%s\nwant\n%s", strings.Join(refused, "\n"), strings.Join(want, "\n"))
 	}

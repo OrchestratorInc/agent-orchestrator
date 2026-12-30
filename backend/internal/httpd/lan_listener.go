@@ -31,6 +31,7 @@ type LANManager struct {
 	hooks       http.Handler
 	loopback    http.Handler // loopbackTunnelPath, behind the same auth
 	lend        http.Handler
+	desktop     http.Handler
 	auth        func(http.Handler) http.Handler
 	guard       func(http.Handler) http.Handler
 	defaultPort int
@@ -443,6 +444,17 @@ func (m *LANManager) dispatch() http.Handler {
 		}
 		if r.URL.Path == loopbackTunnelPath {
 			m.loopback.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path == sessionDesktopPath {
+			m.mu.Lock()
+			h := m.desktop
+			m.mu.Unlock()
+			if h == nil {
+				notFoundJSON(w, r)
+				return
+			}
+			h.ServeHTTP(w, r)
 			return
 		}
 		if r.URL.Path == lendPath {

@@ -418,6 +418,9 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	root.AddCommand(newWorkerCommand(ctx))
 	root.AddCommand(newBrowserCommand(ctx))
 	root.AddCommand(newComputerCommand(ctx))
+	if runtime.GOOS == "linux" {
+		root.AddCommand(newDesktopCommand(ctx))
+	}
 	root.AddCommand(newBrowserHostCommand())
 	root.AddCommand(newDeviceCommand(ctx))
 	root.AddCommand(newHooksCommand(ctx))

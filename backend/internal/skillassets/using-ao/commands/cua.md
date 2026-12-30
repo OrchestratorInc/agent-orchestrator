@@ -1,5 +1,7 @@
 # Computer use (Cua Driver)
 
+For a **Linux session Desktop** on a saved host, use only `ao desktop` from that session after the viewer chooses Allow agent. Use `ao desktop launch /absolute/path [args]` (insert `--` before app flags), `ao desktop browser`, `ao desktop screenshot > frame.jpg`, `ao desktop click X Y`, `ao desktop type TEXT` and `ao desktop key Return`. Coordinates are 1280×720. Its browser starts signed out. Keep host credentials out of GUI apps. On denial, disconnection or takeover, pause. Never fall back to another display or the computer-use commands below.
+
 In an Orchestrator session, `ao computer tools` lists the same names and input schemas as MCP. Use `ao computer list_windows` or `ao computer get_window_state --input '{"pid":123,"window_id":456}'` with the returned IDs. The JSON result includes screenshot paths. Use `--input -` to read arguments from stdin. The same permissions and safety rules apply.
 
 Drive native desktop apps (read the screen, click, type) through
