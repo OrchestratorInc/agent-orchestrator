@@ -12311,7 +12311,7 @@ export interface components {
         DictationStatus: {
             /** @description Whether the caller can start a recording, apart from consent and capacity. */
             available: boolean;
-            /** @description Why available is false: plan_required or limit_reached. A client treats a value it does not know as unavailable. */
+            /** @description Why available is false: plan_required, limit_reached, or provider_unavailable while the provider refuses the service. A client treats a value it does not know as unavailable. */
             unavailableReason?: string;
             /** @description The company that transcribes the audio, as the consent notice names it. */
             provider: string;
@@ -12369,7 +12369,7 @@ export interface components {
             type: "end";
             /** @description The final text of the whole recording. Empty when no speech was heard. */
             text: string;
-            /** @description Why the recording ended: stopped by the client, max_duration, or server_restart. A client treats a value it does not know as stopped. */
+            /** @description Why the recording ended: stopped by the client, max_duration, server_restart, no_audio when audio stopped arriving, or provider_ended when the provider closed it normally. A client treats a value it does not know as stopped. */
             reason: string;
         };
         DictationErrorMessage: {

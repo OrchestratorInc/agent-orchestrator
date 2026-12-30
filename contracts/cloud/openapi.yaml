@@ -25699,8 +25699,9 @@ components:
         unavailableReason:
           type: string
           description: >-
-            Why available is false: plan_required or limit_reached. A client
-            treats a value it does not know as unavailable.
+            Why available is false: plan_required, limit_reached, or
+            provider_unavailable while the provider refuses the service. A
+            client treats a value it does not know as unavailable.
         provider:
           type: string
           description: The company that transcribes the audio, as the consent notice names it.
@@ -25802,8 +25803,10 @@ components:
         reason:
           type: string
           description: >-
-            Why the recording ended: stopped by the client, max_duration, or
-            server_restart. A client treats a value it does not know as stopped.
+            Why the recording ended: stopped by the client, max_duration,
+            server_restart, no_audio when audio stopped arriving, or
+            provider_ended when the provider closed it normally. A client
+            treats a value it does not know as stopped.
     DictationErrorMessage:
       type: object
       required: [type, code, message, text]
