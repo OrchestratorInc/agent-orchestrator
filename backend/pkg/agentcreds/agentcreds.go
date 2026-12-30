@@ -33,6 +33,7 @@ package agentcreds
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -121,25 +122,18 @@ func (c Credential) ExpiredButRenewable(now time.Time) bool {
 // validation result. The scope fields prevent a verdict from one endpoint or
 // cloud account being reused for another that happens to share the secret.
 func (c Credential) Fingerprint() string {
-	identity := c.credentialIdentity()
-	if identity == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(identity))
-	return hex.EncodeToString(sum[:])[:12]
-}
-
-func (c Credential) credentialIdentity() string {
 	secret := strings.TrimSpace(c.Secret)
 	if secret == "" {
 		return ""
 	}
-	return strings.Join([]string{
+	identity := strings.Join([]string{
 		secret,
 		string(c.Kind),
 		string(c.Provider),
 		strings.TrimSpace(c.BaseURL),
 	}, "\x00")
+	sum := sha256.Sum256([]byte(identity))
+	return hex.EncodeToString(sum[:])[:12]
 }
 
 // Model is one model a provider reported, with the capabilities that differ
@@ -409,12 +403,14 @@ func IsResolverBug(detail string) bool {
 	return false
 }
 
-// LoginRevision is an opaque equality tag for a model selection, independent of expiry.
+// LoginRevision is a stable equality tag across daemon restarts. It identifies
+// a model selection, independent of expiry, and never authorizes a request.
 func (c Credential) LoginRevision() string {
-	identity := c.credentialIdentity()
-	if identity == "" {
+	secret := strings.TrimSpace(c.Secret)
+	if secret == "" {
 		return ""
 	}
-	sum := sha256.Sum256([]byte("model-login\x00" + identity))
-	return hex.EncodeToString(sum[:16])
+	tag := hmac.New(sha256.New, []byte(secret))
+	_, _ = fmt.Fprintf(tag, "ao/model-login/v1\x00%s\x00%s\x00%s", c.Kind, c.Provider, strings.TrimSpace(c.BaseURL))
+	return hex.EncodeToString(tag.Sum(nil)[:16])
 }
