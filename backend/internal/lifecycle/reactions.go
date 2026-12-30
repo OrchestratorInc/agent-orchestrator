@@ -590,6 +590,7 @@ func commentNudgeKey(prURL string, comment ports.PRCommentObservation) string {
 // The send path and the re-arm path share it so the two cannot drift.
 func mergeConflictKey(prURL string) string { return "merge-conflict:" + prURL }
 
+// HasLegacyConflictNudge reports whether the saved conflict notice lacks a PR head.
 func (m *Manager) HasLegacyConflictNudge(ctx context.Context, prURL string) (bool, error) {
 	seen, _, err := m.nudgeState(ctx, prURL, mergeConflictKey(prURL))
 	return seen == string(domain.MergeConflicting), err
