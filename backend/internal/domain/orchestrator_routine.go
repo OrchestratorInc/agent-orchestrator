@@ -7,15 +7,18 @@ import (
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/cron"
 )
 
-// OrchestratorRoutine wakes a V2 orchestrator on a cron schedule in the machine's local time zone.
+// OrchestratorRoutine wakes a V2 orchestrator on a cron schedule in its time zone, or the machine's when it names none.
 type OrchestratorRoutine struct {
 	ObjectiveManaged bool   `json:"objectiveManaged,omitempty"`
 	ID               string `json:"id"`
 	Name             string `json:"name"`
 	Schedule         string `json:"schedule"`
-	Instruction      string `json:"instruction"`
+	// Timezone is the IANA zone the schedule is read in, such as Asia/Kolkata; empty is the machine's zone.
+	Timezone    string `json:"timezone,omitempty"`
+	Instruction string `json:"instruction"`
 	// OnlyIfChanged skips a run when the project has not changed since the last one; nil means false, so a routine runs every time.
 	OnlyIfChanged *bool `json:"onlyIfChanged,omitempty"`
 	// RunAs says who does the work: a hidden worker the daemon starts (the default) or the orchestrator itself.
@@ -81,14 +84,30 @@ func (r OrchestratorRoutine) ChangesOnly() bool {
 	return r.OnlyIfChanged != nil && *r.OnlyIfChanged
 }
 
+// Location is the routine's time zone, or fallback when it names none.
+func (r OrchestratorRoutine) Location(fallback *time.Location) *time.Location {
+	if loc, err := time.LoadLocation(r.Timezone); r.Timezone != "" && err == nil {
+		return loc
+	}
+	return fallback
+}
+
 // Cron parses the routine's schedule.
-func (r OrchestratorRoutine) Cron() (CronSchedule, error) {
-	return ParseCron(r.Schedule)
+func (r OrchestratorRoutine) Cron() (cron.Schedule, error) {
+	return cron.Parse(r.Schedule)
+}
+
+// ValidateRoutineTimezone checks that name is an IANA time zone.
+func ValidateRoutineTimezone(name string) error {
+	if _, err := time.LoadLocation(name); err != nil || name == "Local" {
+		return errors.Errorf("%q is not a time zone name, such as Asia/Kolkata", name)
+	}
+	return nil
 }
 
 // ValidateRoutineSchedule checks a cron expression and that it runs at most once every MinRoutineInterval.
 func ValidateRoutineSchedule(expr string) error {
-	schedule, err := ParseCron(expr)
+	schedule, err := cron.Parse(expr)
 	if err != nil {
 		return err
 	}
@@ -121,6 +140,9 @@ func ValidateRoutines(routines []OrchestratorRoutine) error {
 		}
 		if runAs := r.RunAs; runAs != "" && runAs != RoutineRunAsWorker && runAs != RoutineRunAsOrchestrator {
 			return errors.Errorf("routines[%d].runAs: must be %q or %q, not %q", i, RoutineRunAsWorker, RoutineRunAsOrchestrator, runAs)
+		}
+		if err := ValidateRoutineTimezone(r.Timezone); err != nil {
+			return errors.Errorf("routines[%d].timezone: %w", i, err)
 		}
 		if err := ValidateRoutineSchedule(r.Schedule); err != nil {
 			return errors.Errorf("routines[%d].schedule: %w", i, err)

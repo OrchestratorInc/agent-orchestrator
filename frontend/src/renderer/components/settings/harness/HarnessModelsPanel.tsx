@@ -8,6 +8,7 @@ import { useSettings, useUpdateHarnessDefault } from "../../../hooks/useSettings
 import { acceptsLocalModelID, agentModelDisplayLabel, isConcreteModelID, splitClaudeModels } from "../../../lib/agent-model-choices";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { LOCAL_HOST } from "../../../lib/hosts";
+import { normalizeModelSearch } from "../../../lib/model-search";
 import { groupModelProviders } from "../../../lib/model-providers";
 import { collapseModelVariants, listsModelVariants } from "../../../lib/model-variants";
 import { cn } from "../../../lib/utils";
@@ -188,9 +189,9 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 	const providerModels = families
 		? families.map((family) => ({ ...catalogModels.find((model) => model.id === family.defaultVariant.id)!, id: family.id, label: family.label, efforts: family.efforts }))
 		: claude ? [...claude.current, ...claude.other] : catalogModels;
-	const normalizedModelSearch = modelSearch.trim().toLocaleLowerCase();
+	const normalizedModelSearch = normalizeModelSearch(modelSearch);
 	const models = normalizedModelSearch
-		? providerModels.filter((model) => `${model.label} ${model.id}`.toLocaleLowerCase().includes(normalizedModelSearch))
+		? providerModels.filter((model) => normalizeModelSearch(`${model.label} ${model.id}`).includes(normalizedModelSearch))
 		: providerModels;
 	const switchableModels = models.filter((model) => isConcreteModelID(model.id));
 	// Enable all and Disable all cover every provider's models, or only the search results.
@@ -264,7 +265,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 		{defaultError ? <p role="alert" className="text-xs text-error">{defaultError}</p> : null}
 		{providerModels.length > MODELS_PAGE_SIZE ? <label data-field="search" className="flex h-8 shrink-0 items-center gap-2 rounded-md border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-2.5">
 			<Search aria-hidden="true" className="size-icon-sm shrink-0 text-settings-muted" />
-			<input type="search" aria-label={t("settings.models.searchAria", { label: t("settings.harness.models.title").toLocaleLowerCase() })}
+			<input type="search" dir="auto" aria-label={t("settings.models.searchAria", { label: t("settings.harness.models.title").toLocaleLowerCase() })}
 				className="min-w-0 flex-1 bg-transparent text-sm text-settings-label outline-none placeholder:text-settings-muted"
 				placeholder={t("settings.models.searchPlaceholder")} value={modelSearch} onChange={(event) => { setModelSearch(event.target.value); setPage(0); }}
 				{...modelFilterEscapeProps(modelSearch, () => { setModelSearch(""); setPage(0); })} />
@@ -277,7 +278,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 				{visibleModels.map((model) => <li key={model.id} className={cn(HARNESS_CARD_ROW_CLASS, "shrink-0 gap-4")}>
 					<span className="min-w-0 flex-1">
 						<span className="flex flex-wrap items-center gap-2 text-sm leading-5 text-settings-label">
-							{agentModelDisplayLabel(agentId, model.label)}
+							<span dir="auto">{agentModelDisplayLabel(agentId, model.label)}</span>
 							{model.isDefault ? <span className="rounded-sm bg-(--color-bg-settings-input) px-1.5 py-0.5 text-caption text-settings-muted">{t("settings.harness.models.default")}</span> : null}
 						</span>
 						{/* Only facts the harness reports; nothing is shown in place of a missing value. */}

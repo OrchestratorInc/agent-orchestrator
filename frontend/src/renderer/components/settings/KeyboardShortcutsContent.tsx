@@ -2,7 +2,7 @@ import { AlertCircle, Check, Keyboard, MoreHorizontal, Pencil, Plus, RotateCcw, 
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { shortcutCategoryLabelKeys, shortcutLabelKey } from "../../i18n/key-maps";
-import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
+import { useLeftSidebarV2Enabled } from "../../lib/left-sidebar-v2";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
 	APP_SHORTCUTS,
@@ -112,8 +112,8 @@ export function KeyboardShortcutsContent({
 	isMac?: boolean;
 }) {
 	const { t } = useTranslation();
-	const orchestratorV2 = useOrchestratorMode() === "v2";
-	const shortcutLabel = useCallback((id: AppShortcutId) => t(shortcutLabelKey(id, orchestratorV2)), [orchestratorV2, t]);
+	const sidebarV2 = useLeftSidebarV2Enabled();
+	const shortcutLabel = useCallback((id: AppShortcutId) => t(shortcutLabelKey(id, sidebarV2)), [sidebarV2, t]);
 	const reduceMotion = useReducedMotion();
 	const overrides = useKeybindingsStore((state) => state.overrides);
 	const setOverrides = useKeybindingsStore((state) => state.setOverrides);

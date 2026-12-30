@@ -1,10 +1,10 @@
-import { render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { resetBotSetupCache } from "../../lib/bot-setup";
+import { readBotSetup, resetBotSetupCache } from "../../lib/bot-setup";
 import type { BotView } from "./bot-ops";
 
-const state = vi.hoisted(() => ({ cloud: undefined as object | undefined, presence: vi.fn(), hold: "none" as "none" | "blank" | "loading", held: [] as (string | undefined)[] }));
+const state = vi.hoisted(() => ({ cloud: undefined as object | undefined, presence: vi.fn(), hold: "none" as "none" | "blank" | "loading", held: [] as (string | undefined)[], last: null as { fromUser: boolean } | null, dictate: vi.fn(), pickModel: vi.fn() }));
 
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceSession: (id: string) => ({ data: { id, cloud: state.cloud }, isLoading: false }),
@@ -16,7 +16,7 @@ vi.mock("../../hooks/useSwitchHistoryRead", () => ({
 		return state.hold;
 	},
 }));
-vi.mock("../../hooks/useBotLastMessage", () => ({ useBotLastMessage: () => ({ isSuccess: true, isPending: false, data: null }) }));
+vi.mock("../../hooks/useBotLastMessage", () => ({ useBotLastMessage: () => ({ isSuccess: true, isPending: false, data: state.last }) }));
 vi.mock("../../hooks/useCloudSessionPresence", () => ({ useCloudSessionPresence: state.presence }));
 vi.mock("../PageTopbar", () => ({
 	noDragStyle: undefined,
@@ -30,8 +30,17 @@ vi.mock("../SessionInspectorRail", async (importOriginal) => ({
 vi.mock("./BotInspector", () => ({ useBotInspector: () => ({ enabled: false }) }));
 vi.mock("./BotPanel", () => ({ BotPanel: () => null }));
 vi.mock("./BotChatReader", () => ({
-	BotChatReader: ({ timelineStart, hideStartup }: { timelineStart?: ReactNode; hideStartup?: boolean }) => (
-		<div data-testid="chat" data-hide-startup={String(Boolean(hideStartup))}>{timelineStart}</div>
+	BotChatReader: ({ timelineStart, hideStartup, onSetUp }: { timelineStart?: ReactNode; hideStartup?: boolean; onSetUp?: (quiet?: boolean) => void }) => (
+		<>
+			<div data-testid="chat" data-hide-startup={String(Boolean(hideStartup))}>{timelineStart}</div>
+			{onSetUp ? <button type="button" onClick={() => onSetUp()}>chat has something to read</button> : null}
+			{onSetUp ? <button type="button" onClick={() => onSetUp(true)}>chat is up with nothing coming</button> : null}
+			{onSetUp ? <button type="button" onClick={() => onSetUp(false)}>chat has its hello</button> : null}
+			<form>
+				<button type="button" data-shortcut-target="model-picker" onKeyDown={state.pickModel}>model</button>
+				<button type="button" data-shortcut-target="dictate" onClick={state.dictate}>dictate</button>
+			</form>
+		</>
 	),
 }));
 vi.mock("./BotSetup", () => ({
@@ -42,13 +51,15 @@ vi.mock("./BotSetup", () => ({
 	BotSetupStack: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 
+import { runAppShortcut } from "../../hooks/useAppShortcut";
+import { STALLED_SETUP_MS } from "../chat/ChatTimelineItems";
 import { BotChatSurface } from "./BotChatSurface";
 
 const orchestrator: BotView = { id: "p1", name: "Web", color: "teal", homeSessionId: "home-1", repos: [], orchestrator: true };
 
-function show(record?: object) {
+function show(record?: object, bot = orchestrator) {
 	if (record) window.localStorage.setItem("ao.bots.setup.p1", JSON.stringify(record));
-	render(<BotChatSurface bot={orchestrator} panelOpen={false} onPanelOpenChange={vi.fn()} />);
+	render(<BotChatSurface bot={bot} panelOpen={false} onPanelOpenChange={vi.fn()} />);
 	return screen.getByTestId("chat");
 }
 
@@ -57,12 +68,24 @@ describe("BotChatSurface", () => {
 		state.cloud = undefined;
 		state.hold = "none";
 		state.held = [];
+		state.last = null;
+		state.dictate.mockClear();
+		state.pickModel.mockClear();
 		window.localStorage.clear();
 		resetBotSetupCache();
 	});
 
 	it("asks a new orchestrator's setup inside its chat", () => {
 		expect(show()).toContainElement(screen.getByTestId("setup"));
+	});
+
+	it("asks a project that came with its own repo nothing, even where an earlier load left the question open", () => {
+		show(undefined, { ...orchestrator, reposPending: true });
+		expect(window.localStorage.getItem("ao.bots.setup.p1")).toBeNull();
+		cleanup();
+		resetBotSetupCache();
+		show({}, { ...orchestrator, repos: [{ id: "web", name: "web", path: "/src/web", fixed: true }] });
+		expect(screen.queryByTestId("setup")).toBeNull();
 	});
 
 	it("leaves the opening of a chat made in the onboarding on this computer to the orchestrator itself", () => {
@@ -115,5 +138,82 @@ describe("BotChatSurface", () => {
 		const chat = show({ repos: { names: ["web"] }, done: true });
 		expect(chat).toContainElement(screen.getByTestId("records"));
 		expect(screen.getByTestId("greeting")).not.toHaveAttribute("data-plain");
+	});
+
+	const made = { page: true, repos: { names: ["web"] }, done: true, starting: true };
+
+	it("covers a new orchestrator's chat with its loader until the chat has something to read", () => {
+		show(made);
+		expect(screen.getByRole("status")).toHaveTextContent("Setting up Web");
+		fireEvent.click(screen.getByRole("button", { name: "chat has something to read" }));
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
+		expect(readBotSetup("p1")?.starting).toBe(false);
+	});
+
+	it("stands in a plain hello on a host that never says one, until a late one arrives", () => {
+		show(made);
+		fireEvent.click(screen.getByRole("button", { name: "chat is up with nothing coming" }));
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
+		expect(screen.getByTestId("greeting")).toHaveAttribute("data-plain");
+		fireEvent.click(screen.getByRole("button", { name: "chat has something to read" }));
+		expect(screen.getByTestId("greeting")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "chat has its hello" }));
+		expect(screen.queryByTestId("greeting")).not.toBeInTheDocument();
+	});
+
+	it("keeps the loader until the chat reports, whatever the last-message poll read", () => {
+		state.last = { fromUser: false };
+		show(made);
+		expect(screen.getByRole("status")).toBeInTheDocument();
+		expect(readBotSetup("p1")?.starting).toBe(true);
+	});
+
+	it("releases the loader when the history read never answers", () => {
+		vi.useFakeTimers();
+		state.hold = "loading";
+		window.localStorage.setItem("ao.bots.setup.p1", JSON.stringify(made));
+		render(<BotChatSurface bot={orchestrator} panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.getByText("Setting up Web")).toBeInTheDocument();
+		act(() => vi.advanceTimersByTime(STALLED_SETUP_MS));
+		expect(screen.queryByText("Setting up Web")).not.toBeInTheDocument();
+		expect(screen.getByRole("status")).toBeInTheDocument();
+		expect(readBotSetup("p1")?.starting).toBe(true);
+		vi.useRealTimers();
+	});
+
+	it("gives a replacement home session its own wait", () => {
+		vi.useFakeTimers();
+		state.hold = "loading";
+		window.localStorage.setItem("ao.bots.setup.p1", JSON.stringify(made));
+		const page = (homeSessionId: string) => <BotChatSurface bot={{ ...orchestrator, homeSessionId }} panelOpen={false} onPanelOpenChange={vi.fn()} />;
+		const { rerender } = render(page("home-1"));
+		act(() => vi.advanceTimersByTime(STALLED_SETUP_MS - 1));
+		rerender(page("home-2"));
+		act(() => vi.advanceTimersByTime(1));
+		expect(screen.getByText("Setting up Web")).toBeInTheDocument();
+		act(() => vi.advanceTimersByTime(STALLED_SETUP_MS));
+		expect(screen.queryByText("Setting up Web")).not.toBeInTheDocument();
+		rerender(page("home-3"));
+		expect(screen.getByText("Setting up Web")).toBeInTheDocument();
+		vi.useRealTimers();
+	});
+
+	it("runs the chat shortcuts a session's page has: Dictate, Choose model and Toggle inspector", () => {
+		window.localStorage.setItem("ao.bots.setup.p1", JSON.stringify({ repos: { names: ["web"] }, done: true }));
+		const onPanelOpenChange = vi.fn();
+		render(<BotChatSurface bot={orchestrator} panelOpen={false} onPanelOpenChange={onPanelOpenChange} />);
+		act(() => runAppShortcut({ id: "dictate" }));
+		expect(state.dictate).toHaveBeenCalledTimes(1);
+		act(() => runAppShortcut({ id: "model-picker" }));
+		expect(state.pickModel).toHaveBeenCalledWith(expect.objectContaining({ key: "Enter" }));
+		act(() => runAppShortcut({ id: "toggle-inspector" }));
+		expect(onPanelOpenChange).toHaveBeenCalledWith(true);
+	});
+
+	it("does not cover a start that failed", () => {
+		window.localStorage.setItem("ao.bots.setup.p1", JSON.stringify(made));
+		render(<BotChatSurface bot={{ ...orchestrator, homeSessionId: undefined }} noHome={<p>no agent</p>} noHomeFailed panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.getByText("no agent")).toBeInTheDocument();
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 	});
 });

@@ -232,6 +232,7 @@ if (typeof window !== "undefined") {
 	document.elementFromPoint = (() => null) as typeof document.elementFromPoint;
 
 	window.ao = {
+		wrapped: { stats: async () => null, prefetch: () => undefined },
 		triage: { launch: async () => ({ ok: true }) },
 		awake: {
 			pushes: false,
@@ -246,7 +247,9 @@ if (typeof window !== "undefined") {
 		},
 		app: {
 			getVersion: async () => "0.0.0-test",
+			flushStorage: () => undefined,
 			chooseDirectory: async () => null,
+			chooseDirectories: async () => [],
 			chooseZipFile: async () => null,
 			checkGitRepository: async () => true,
 			openExternal: async () => undefined,
@@ -340,6 +343,7 @@ if (typeof window !== "undefined") {
 			fetch: async () => ({ bytes: new Uint8Array(), mimeType: "image/png" }),
 			save: async () => true,
 		},
+		artifactMedia: { save: async () => null },
 		sessionShareUrls: {
 			remember: async () => undefined,
 			recall: async () => ({}),
@@ -361,6 +365,12 @@ if (typeof window !== "undefined") {
 			removeGrant: async () => undefined,
 			onProgress: () => () => undefined,
 		},
+		cloudMove: {
+			uploadArtifacts: async () => ({ left: [] }),
+			downloadArtifacts: async () => ({ files: [], left: [] }),
+			cancelArtifacts: () => undefined,
+			onArtifactsProgress: () => () => undefined,
+		},
 		cloudArtifact: {
 			fetch: async () => new Uint8Array(),
 			fetchShared: async () => ({ bytes: new Uint8Array(), name: "", contentType: "" }),
@@ -368,6 +378,7 @@ if (typeof window !== "undefined") {
 			onFrameNavigated: () => () => undefined,
 		},
 		artifactSnapshot: {
+			paint: async () => null,
 			request: async () => false,
 		},
 		daemon: {
@@ -438,6 +449,8 @@ if (typeof window !== "undefined") {
 		browser: {
 			nativeCompositionEnabled: true,
 			reconnectRuntime: async () => undefined,
+			giveBack: async () => undefined,
+			setAgentTurns: async () => undefined,
 			getRuntimeState: async () => ({ connected: false, connecting: false, rejected: false }),
 			ensure: async (sessionId: string) => ({
 				viewId: `test:${sessionId}`,
@@ -530,6 +543,8 @@ if (typeof window !== "undefined") {
 			notifyPanelUsed: () => undefined,
 			notifyPanelBlur: () => undefined,
 			onUsage: () => () => undefined,
+			setNewTabsInCloud: () => undefined,
+			onNewTab: () => () => undefined,
 			onFocusLocation: () => () => undefined,
 			onFindOpen: () => () => undefined,
 			onReopenClosedTab: () => () => undefined,
@@ -602,10 +617,11 @@ if (typeof window !== "undefined") {
 		},
 		tray: {
 			setAttentionState: () => undefined,
-			onOpenSession: () => () => undefined,
+			onOpenOrchestrator: () => () => undefined,
 		},
 		appState: {
 			firstRunLaunch: () => false,
+			sideBySide: () => false,
 			getMigration: async () => ({ status: "pending" }),
 			setMigration: async () => undefined,
 			getExperimentCohort: async () => null,
@@ -660,6 +676,7 @@ if (typeof window !== "undefined") {
 		remotes: {
 			list: async () => [],
 			syncAccountHosts: async () => undefined,
+			rename: async () => false,
 			linkAccountHost: async () => undefined,
 			add: async () => "offline" as const,
 			update: async () => "offline" as const,
@@ -669,6 +686,7 @@ if (typeof window !== "undefined") {
 			hostUpdate: async () => null,
 			checkHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
 			startHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
+			logHarnessSync: async () => undefined,
 			computerName: async () => "Test computer",
 			setLend: async () => undefined,
 			startMove: async () => ({ ok: false, status: 501, body: {} }),
@@ -721,6 +739,7 @@ if (typeof window !== "undefined") {
 			closeStream: () => undefined,
 			onStreamEvent: () => () => undefined,
 			agentBrowserUrl: async () => "",
+			desktopEndpoint: async () => null,
 		},
 	};
 } // end if (typeof window !== "undefined")

@@ -419,6 +419,54 @@ describe("moveSession", () => {
 			start.mockRestore();
 		});
 
+		it("follows a move someone else started, and says a restart lost one that only waited", async () => {
+			vi.useFakeTimers();
+			try {
+				let activity = "exited";
+				const recorded: unknown[] = [{ data: {} }, { data: {} }, { error: { code: "INTERNAL" } }];
+				const lost = () => ({ error: { code: "NO_MOVE", message: "This session has no move run by this computer." } });
+				const follow = { state: "waiting", transferId: "tr1", destination } as const;
+				const reads: (() => unknown)[] = [
+					() => { throw new TypeError("Failed to fetch"); },
+					() => ({ data: { move: { state: "waiting", transferId: "tr1", destination } } }),
+					lost,
+				];
+				const source = fakeClient({ "GET /api/v1/sessions/{sessionId}/move": () => reads.shift()!() as never, "GET /api/v1/sessions/{sessionId}/transfer": () => recorded.shift() as never, "GET /api/v1/sessions/{sessionId}": () => ({ data: { session: { activity: { state: activity } } } }) as never });
+				const states: string[] = [];
+				const failed = moveSession({
+					source: { client: source.client, hostId: "local", sessionId: "web-3", label: "This computer" },
+					target: { client: source.client, hostId: "host-b", label: "MacBook B", projectId: "web" },
+					follow,
+					onDaemonMove: (move) => states.push(move.state),
+				}).catch((error: unknown) => error);
+				await vi.advanceTimersByTimeAsync(3000);
+				expect(await failed).toMatchObject({ resumedSource: false, message: "Orchestrator restarted before the turn ended" });
+				expect(states).toEqual(["waiting", "waiting"]);
+
+				const again = () => moveSession({
+					source: { client: source.client, hostId: "local", sessionId: "web-3", label: "This computer" },
+					target: { client: source.client, hostId: "host-b", label: "MacBook B", projectId: "web" },
+					follow,
+				}).catch((error: unknown) => error);
+				activity = "idle";
+				reads.push(lost);
+				const running = again();
+				await vi.advanceTimersByTimeAsync(1000);
+				expect(await running).toMatchObject({ resumedSource: true });
+				reads.push(lost);
+				const unsure = again();
+				await vi.advanceTimersByTimeAsync(1000);
+				expect(await unsure).toMatchObject({ resumedSource: false, code: "RECEIVE_UNCONFIRMED" });
+
+				reads.push(() => ({ data: { move: { state: "moving", transferId: "tr2", destination: { ...destination, hostId: "host-c", label: "Studio" } } } }));
+				const replaced = again();
+				await vi.advanceTimersByTimeAsync(1000);
+				expect(await replaced).toMatchObject({ code: "MOVE_CANCELLED", transferId: "tr1" });
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
 		it("reports the daemon's refusal with its code and whether the agent still runs here", async () => {
 			const { moved, start } = run([{ state: "failed", step: "prepare", code: "AGENT_AUTH_REQUIRED", error: "Claude Code isn't signed in on MacBook B.", sourceRunning: true }]);
 			const error = (await moved.catch((e: unknown) => e)) as MoveError;
@@ -435,7 +483,7 @@ describe("hostsWithRepo", () => {
 	it("lists this computer first, then each remote host once", () => {
 		const local = [project("web", "github.com/acme/web"), project("api", "github.com/acme/api")];
 		const remote = [project("web", "github.com/acme/web", "a"), project("web-2", "github.com/acme/web", "a"), project("site", "github.com/acme/web", "b")];
-		expect(hostsWithRepo(local, remote, "github.com/acme/web")).toEqual([
+		expect(hostsWithRepo(local, remote, local[0])).toEqual([
 			{ hostId: "local", projectId: "web", projectName: "web" },
 			{ hostId: "a", projectId: "web", projectName: "web" },
 			{ hostId: "b", projectId: "site", projectName: "site" },

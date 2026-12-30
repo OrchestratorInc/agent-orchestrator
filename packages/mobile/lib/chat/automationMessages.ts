@@ -71,6 +71,19 @@ export function humanVisibleText(text: string): string {
 	return reportStart < 0 ? text : text.slice(0, reportStart);
 }
 
+const VIA_PREFIX = /^\[via ([^\]#\n]{1,60}?)(?: #[^\]\n]*)?\]\s*/;
+
+/** The user's own message shared from their chat with another orchestrator, and that orchestrator's name. */
+export const sharedFrom = cachedBy((item): { name: string; body: string } | null => {
+	const [raw, sender] = item.kind === "message"
+		? item.role === "user" && item.origin === "automation" && item.authoredByUser && !item.senderSessionId ? [item.text, item.senderDisplayName] : []
+		: item.detail?.event === "steer" && !item.detail.senderSessionId ? [item.detail.text ?? item.summary, item.detail.senderDisplayName] : [];
+	if (raw === undefined || !sender?.trim()) return null;
+	const text = humanVisibleText(raw);
+	const via = VIA_PREFIX.exec(text);
+	return via ? { name: sender.trim(), body: text.slice(via[0].length) } : null;
+});
+
 export function stripSenderPrefix(text: string, senderSessionId: string): string {
 	const escaped = senderSessionId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	return text.replace(new RegExp(`^\\[from (?:worker\\s+)?${escaped}(?:\\s+"[^"]*")?\\]\\s*`), "");
@@ -83,6 +96,11 @@ function cachedBy<T>(read: (item: ConversationItem) => T): (item: ConversationIt
 		if (!cache.has(item)) cache.set(item, read(item));
 		return cache.get(item)!;
 	};
+}
+
+/** AO Cloud's copy of a message that mentioned this orchestrator in another chat. Someone waits for its answer, so it and the reply show. */
+export function isRelayedMention(item: ConversationItem): boolean {
+	return item.kind === "message" && item.role === "user" && item.origin === "automation" && Boolean(item.clientMessageId?.startsWith("orchestrator-mention:"));
 }
 
 /** What a worker sent, when this message is one: a direct `ao send` or a batch of reports. */
@@ -100,7 +118,8 @@ export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
 			createdAt: item.createdAt,
 		}];
 	}
-	if (item.role !== "user" || item.origin === "human") return [];
+	// A relayed mention names the chat it came from, but a person wrote it, not that chat's agent.
+	if (item.role !== "user" || item.origin === "human" || isRelayedMention(item)) return [];
 	const prefix = SENDER_PREFIX.exec(item.text);
 	const sender = item.senderSessionId?.trim() || prefix?.[1];
 	if (sender) {
@@ -436,6 +455,14 @@ export const automationOf = cachedBy((item): Automation | null =>
 		: item.pullRequestEvent ?? (/^\s*\[from /.test(item.text) ? null : readAutomation(item.text)),
 );
 
+/** What an automation steer is, read as `automationOf` reads a message: null for a person's or an agent's steer. */
+export const steeredAutomationOf = cachedBy((item): Automation | null => {
+	const detail = item.kind === "activity" ? item.detail : undefined;
+	if (detail?.origin !== "automation" || detail.senderSessionId) return null;
+	const text = detail.text ?? "";
+	return detail.pullRequestEvent ?? (/^\s*\[from /.test(text) ? null : readAutomation(text));
+});
+
 /* -------------------------------------------------------------------------- */
 /* pull request feedback                                                       */
 /* -------------------------------------------------------------------------- */
@@ -609,6 +636,9 @@ export function inlineRuns(text: string): InlineRun[] {
 	if (at < text.length) runs.push({ text: text.slice(at) });
 	return runs;
 }
+
+/** A session linked under a title. An escaped bracket matches alone, so a title never starts at one and the search stays linear. */
+export const SESSION_LINK = /\\[[\]\\]|\[((?:\\.|[^[\]\\\n])+)\]\((ao:\/\/sessions\/[^\s()]+)\)/g;
 
 /** The project and session an `ao://sessions/<project>/<session>` link names. */
 export function sessionLink(href: string): { projectId: string; sessionId: string } | undefined {

@@ -601,3 +601,26 @@ func TestUpdateAdvisoryTimeoutRecordsWhereTheWaitGaveUp(t *testing.T) {
 	}
 	errorstest.RequireOriginStack(t, err, "service/systeminstall")
 }
+
+func TestGrokReleaseFeedFollowsInstalledChannel(t *testing.T) {
+	for _, tc := range []struct{ banner, version, url string }{
+		{"grok 1.0.116 (d45bc0d81417)", "1.0.116", "https://x.ai/cli/stable"},
+		{"grok 2.0.25 (d45bc0d81417, public 1.0.116) [unified]", "2.0.25", "https://x.ai/cli/unified/latest"},
+	} {
+		s := newTestService("linux", "bash")
+		s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+			return VerifyResult{ResolvedPath: "/opt/bin/grok", Output: tc.banner}, nil
+		})
+		s.officialVersion = func(_ context.Context, feed Target) (string, error) {
+			source, _ := officialSourceFor(feed, "linux", "amd64")
+			if source.ref != tc.url {
+				t.Errorf("feed = %s want %s", source.ref, tc.url)
+			}
+			return tc.version, nil
+		}
+		got, err := s.UpdateAdvisory(t.Context(), TargetGrok, false)
+		if err != nil || got.CurrentVersion != tc.version || got.Status != UpdateStatusCurrent {
+			t.Fatalf("advisory = %+v, %v", got, err)
+		}
+	}
+}

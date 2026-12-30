@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	base64ToBytes,
 	bytesToBase64,
@@ -276,6 +276,27 @@ describe("createTerminalMux client", () => {
 		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "error", error: "no such pane" }));
 		expect(errors).toEqual(["no such pane"]);
 		expect(otherErrors).toEqual([]);
+	});
+
+	it("keeps a pane attached when the daemon refuses one write", () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		const mux = createTerminalMux("ws://x/mux", FakeSocket as unknown as typeof WebSocket);
+		const socket = FakeSocket.instances.at(-1)!;
+		socket.emitOpen();
+		const errors: string[] = [];
+		mux.onError("s", (message) => errors.push(message));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "error", error: "input refused", inputRefused: true }));
+		socket.emitMessage(
+			JSON.stringify({
+				ch: "terminal",
+				id: "s",
+				type: "error",
+				error: "session input is disabled while an exclusive session operation is in progress",
+			}),
+		);
+		expect(errors).toEqual([]);
+		expect(warn).toHaveBeenCalledTimes(2);
+		warn.mockRestore();
 	});
 
 	it("broadcasts an id-less error frame to every error listener", () => {

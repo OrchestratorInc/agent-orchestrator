@@ -36,7 +36,7 @@ async function storeOn(phone: Phone = {}) {
 		setItem: phone.setItem ?? (async () => {}),
 	} }));
 	vi.doMock("react-native", () => ({ NativeModules: {}, Platform: { OS: phone.os ?? "android" } }));
-	vi.doMock("expo-modules-core", () => ({
+	vi.doMock("expo", () => ({
 		requireOptionalNativeModule: (name: string) => (phone.nativeModules?.includes(name) ? {} : null),
 	}));
 	const experiments = [A, B, IOS_ONLY, NATIVE, DEV];

@@ -69,6 +69,7 @@ export function PageTopbarSurface({ children, notifications = false }: { childre
 	return (
 		<TopbarTrailingActionsContext.Provider value={notifications && !settingsOpen ? actionsHost : null}>
 			<div className={cn("center-panel-surface relative", (revamp ? hasControls : notifications) && "has-topbar-controls")} ref={surfaceRef}>
+				{dragStyle ? <div aria-hidden="true" className="panel-topbar-drag-band" data-testid="panel-topbar-drag-band" style={dragStyle} /> : null}
 				{children}
 				{/* MUST follow the page in the DOM: Electron builds the macOS window-drag
 				    region in document order, so a no-drag group placed before the page
@@ -88,6 +89,35 @@ export function PageTopbarSurface({ children, notifications = false }: { childre
 export function PageTopbarTrailingAction({ children }: { children: ReactNode }) {
 	const host = useContext(TopbarTrailingActionsContext);
 	return host ? createPortal(children, host) : null;
+}
+
+/**
+ * Gives a view kept alive by KeepRecentAlive its own place in the trailing
+ * group, attached only while the view is shown: a hidden Activity hides the
+ * view's DOM but not what it portals.
+ */
+export function PageTopbarTrailingScope({ children }: { children: ReactNode }) {
+	const host = useContext(TopbarTrailingActionsContext);
+	const [container] = useState(() => {
+		const element = document.createElement("div");
+		element.style.display = "contents";
+		return element;
+	});
+	return (
+		<TopbarTrailingActionsContext.Provider value={host ? container : null}>
+			<AttachTrailingScope container={container} host={host} />
+			{children}
+		</TopbarTrailingActionsContext.Provider>
+	);
+}
+
+function AttachTrailingScope({ container, host }: { container: HTMLDivElement; host: HTMLDivElement | null }) {
+	useLayoutEffect(() => {
+		if (!host) return;
+		host.append(container);
+		return () => container.remove();
+	}, [container, host]);
+	return null;
 }
 
 // Linux's fixed navigation cluster extends beyond the collapsed sidebar.

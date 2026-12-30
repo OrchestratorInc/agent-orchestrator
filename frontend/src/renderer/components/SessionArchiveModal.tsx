@@ -15,9 +15,10 @@ import {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
+import { WorkerLabelContext } from "./WorkerLabelContext";
 import { useTranslation } from "react-i18next";
 import { Search } from "@/components/app-icons";
-import type { WorkspaceSession } from "../types/workspace";
+import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { agentLabel } from "../lib/agent-options";
 import {
 	boundedListTarget,
@@ -93,6 +94,8 @@ function searchText(session: WorkspaceSession): string {
  * is a combobox pointing at the selected row (aria-activedescendant).
  */
 export function SessionArchiveModal({
+	scope,
+	workspaces,
 	connected,
 	hostId,
 	initialQuery,
@@ -107,6 +110,8 @@ export function SessionArchiveModal({
 	resetKey,
 	sessions,
 }: {
+	scope?: "workers" | "all";
+	workspaces?: readonly WorkspaceSummary[];
 	connected: boolean;
 	hostId?: string;
 	/** The search each request starts from. */
@@ -130,6 +135,8 @@ export function SessionArchiveModal({
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const restoreSessionById = useRestoreSession();
+	const title = t(scope === "workers" ? "worker.archived" : scope === "all" ? "column.archive" : "shell.archivedSessions");
+	const searchLabel = t(scope === "workers" ? "worker.searchArchive" : scope === "all" ? "archive.searchAll" : "archiveModal.searchPlaceholder");
 	const baseId = useId();
 	const listboxId = `${baseId}-rows`;
 	const rowId = (session: WorkspaceSession) => `${baseId}-row-${session.id}`;
@@ -491,14 +498,14 @@ export function SessionArchiveModal({
 	};
 
 	return (
-		<>
+		<WorkerLabelContext.Provider value={scope === "workers" || workspaces || false}>
 			<CommandDialog
 				telemetrySurface="archive_modal"
 				plain
 				open={open}
 				onOpenChange={onOpenChange}
-				title={t("shell.archivedSessions")}
-				description={t("archiveModal.searchPlaceholder")}
+				title={title}
+				description={searchLabel}
 				contentProps={onCloseAutoFocus ? { onCloseAutoFocus } : undefined}
 			>
 				<div className="contents" onKeyDown={onBodyKeyDown} ref={bodyRef}>
@@ -510,7 +517,7 @@ export function SessionArchiveModal({
 							aria-controls={listboxId}
 							aria-expanded={true}
 							aria-haspopup="grid"
-							aria-label={t("archiveModal.searchPlaceholder")}
+							aria-label={searchLabel}
 							autoComplete="off"
 							autoCorrect="off"
 							autoFocus
@@ -522,7 +529,7 @@ export function SessionArchiveModal({
 								setActive({ index: 0 });
 								scrollToActiveRef.current = true;
 							}}
-							placeholder={t("archiveModal.searchPlaceholder")}
+							placeholder={searchLabel}
 							ref={inputRef}
 							role="combobox"
 							spellCheck={false}
@@ -551,16 +558,16 @@ export function SessionArchiveModal({
 								actions={onRetry ? <Button onClick={onRetry} size="sm" type="button" variant="secondary">{t("archiveModal.retry")}</Button> : undefined}
 								className="flex-1 justify-center px-[var(--size-command-pad-x)] pb-empty-offset-y"
 								role="alert"
-								title={t("archiveModal.loadFailed")}
+								title={t(scope === "workers" ? "worker.loadArchive" : scope === "all" ? "archive.loadAllFailed" : "archiveModal.loadFailed")}
 							/>
 						) : sessions.length === 0 && loading ? (
 							<p className="flex flex-1 items-center justify-center pb-empty-offset-y text-control text-muted-foreground" role="status">{t("common.loading")}</p>
 						) : sessions.length === 0 ? (
 							<EmptyState
 								className="flex-1 justify-center px-[var(--size-command-pad-x)] pb-empty-offset-y"
-								description={t("archiveModal.emptyDescription")}
+								description={scope ? undefined : t("archiveModal.emptyDescription")}
 								scene="archive"
-								title={t("archiveModal.empty")}
+								title={t(scope === "workers" ? "worker.emptyArchive" : scope === "all" ? "archive.emptyAll" : "archiveModal.empty")}
 							/>
 						) : shown.length === 0 ? (
 							<div className="px-[var(--size-command-pad-x)] py-8 text-center text-control text-muted-foreground" role="status">
@@ -573,7 +580,7 @@ export function SessionArchiveModal({
 						<ContextMenu>
 							<ContextMenuTrigger asChild onContextMenu={onListContextMenu}>
 								<div
-									aria-label={t("shell.archivedSessions")}
+									aria-label={title}
 									id={listboxId}
 									onFocusCapture={(event: FocusEvent<HTMLDivElement>) => prefetchMenu(rowSessionAt(event.target, event.currentTarget))}
 									onMouseDown={onListMouseDown}
@@ -650,7 +657,7 @@ export function SessionArchiveModal({
 					}}
 				/>
 			) : null}
-		</>
+		</WorkerLabelContext.Provider>
 	);
 }
 

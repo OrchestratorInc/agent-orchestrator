@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // ReportInterruptWindow is the durable per-worker urgent interruption limit.
@@ -108,8 +109,9 @@ type DueEvent struct {
 	Key  string
 	Text string
 	// Why says in one line why this event woke the orchestrator.
-	Why    string
-	Commit func(context.Context) error
+	Why string
+	// Commit runs once the event's message is accepted into turnID.
+	Commit func(ctx context.Context, turnID string) error
 }
 
 // WakeTrigger is what opened a wake that is not a report batch.
@@ -132,6 +134,8 @@ type WakeInput struct {
 	Batch     PreparedBatch
 	Events    []DueEvent
 	UserTurn  bool
+	// DeliveryID is the delivery's idempotency key; a retry of the same delivery keeps its wake key.
+	DeliveryID string
 }
 
 // Wake is a rendered V2 wake.
@@ -147,8 +151,6 @@ type Wake struct {
 type WakeComposer interface {
 	// ComposeWake renders a wake; false leaves the coordinator's own text, as in V1.
 	ComposeWake(ctx context.Context, in WakeInput) (Wake, bool)
-	// SubagentNote says how to answer an orchestrator's subagent results; it is empty in V1.
-	SubagentNote(ctx context.Context) string
 	// WakeDelivered records a wake the orchestrator accepted. It must not call the coordinator.
 	WakeDelivered(ctx context.Context, w Wake, target domain.SessionID, turnID string)
 }
@@ -237,10 +239,10 @@ func validDeliveryKey(key string) bool {
 	return true
 }
 
-func commitDueEvents(ctx context.Context, events []DueEvent) {
+func commitDueEvents(ctx context.Context, events []DueEvent, turnID string) {
 	for _, e := range events {
 		if e.Commit != nil {
-			_ = e.Commit(ctx)
+			_ = e.Commit(ctx, turnID)
 		}
 	}
 }
@@ -575,7 +577,7 @@ func (c *Coordinator) earlyFlushAt(ctx context.Context, lane domain.ReportLane, 
 	}
 	subagentsOnly := fromSubagents == len(reporters)
 	for _, rec := range recs {
-		if rec.IsTaskPreparation || (rec.Kind != domain.KindWorker || subagentsOnly) && rec.Kind != domain.KindSubagent {
+		if rec.IsTaskPreparation || rec.IsTabChat() || (rec.Kind != domain.KindWorker || subagentsOnly) && rec.Kind != domain.KindSubagent {
 			continue
 		}
 		if rec.ParentSessionID != lane.Target && (lane.Target != "" || rec.Kind == domain.KindSubagent) {
@@ -636,9 +638,11 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 				return c.release(ctx, batch, acquireErr)
 			}
 			if acquired {
-				interrupted = true
-				if interruptErr := c.delivery.Interrupt(ctx, target.ID); interruptErr != nil {
-					return c.release(ctx, batch, interruptErr)
+				if !interrupted {
+					if interruptErr := c.delivery.Interrupt(ctx, target.ID); interruptErr != nil {
+						return c.release(ctx, batch, interruptErr)
+					}
+					interrupted = true
 				}
 			} else if nextInterrupt.IsZero() || next.Before(nextInterrupt) {
 				nextInterrupt = next
@@ -656,16 +660,18 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 	message, keys := withDueEvents(events, batch.Render())
 	var wake Wake
 	composed := false
-	if lane.Target == "" {
-		if wake, composed = c.composeWake(ctx, WakeInput{ProjectID: lane.ProjectID, Trigger: WakeTrigger{Kind: domain.WakeTriggerWorkerReport}, Batch: batch, Events: events}); composed {
+	delivery := deliveryKey(append(keys, batch.IdempotencyKey())...)
+	rerouted := lane.Target != "" && target.ID != lane.Target && target.Kind == domain.KindOrchestrator && !batch.fromSubagent()
+	if lane.Target == "" || rerouted {
+		if wake, composed = c.composeWake(ctx, WakeInput{ProjectID: lane.ProjectID, Trigger: WakeTrigger{Kind: domain.WakeTriggerWorkerReport}, Batch: batch, Events: events, DeliveryID: delivery}); composed {
 			message = wake.Text
 		}
-	} else if target.Kind == domain.KindOrchestrator && batch.fromSubagent() && c.composer != nil {
-		if note := c.composer.SubagentNote(ctx); note != "" {
-			message += "\n\n" + note
+	} else if target.Kind == domain.KindOrchestrator && batch.fromSubagent() {
+		if wake, composed = c.composeWake(ctx, WakeInput{ProjectID: lane.ProjectID, Trigger: WakeTrigger{Kind: domain.WakeTriggerSubagent}, Batch: batch, Events: events, DeliveryID: delivery}); composed {
+			message = wake.Text
 		}
 	}
-	turnID, err := c.delivery.Submit(ctx, target.ID, message, deliveryKey(append(keys, batch.IdempotencyKey())...))
+	turnID, err := c.delivery.Submit(ctx, target.ID, message, delivery)
 	if errors.Is(err, ErrReportDeliveryModeUnsupported) && target.ID == lane.Target {
 		if batch.fromSubagent() {
 			return c.awaitRecipient(ctx, lane, batch)
@@ -692,7 +698,7 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 		}
 		return c.retryLater(ctx, batch, err)
 	}
-	commitDueEvents(ctx, events)
+	commitDueEvents(ctx, events, turnID)
 	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID)
 	if err != nil {
 		return err
@@ -861,11 +867,12 @@ func (c *Coordinator) DeliverWake(ctx context.Context, projectID domain.ProjectI
 	if text == "" {
 		return nil
 	}
-	wake, composed := c.composeWake(ctx, WakeInput{ProjectID: projectID, Trigger: trigger, Batch: batch, Events: events})
+	delivery := deliveryKey(keys...)
+	wake, composed := c.composeWake(ctx, WakeInput{ProjectID: projectID, Trigger: trigger, Batch: batch, Events: events, DeliveryID: delivery})
 	if composed {
 		text = wake.Text
 	}
-	turnID, err := c.delivery.Submit(ctx, target.ID, text, deliveryKey(keys...))
+	turnID, err := c.delivery.Submit(ctx, target.ID, text, delivery)
 	if err != nil {
 		if len(batch.Reports) == 0 {
 			return err
@@ -873,7 +880,7 @@ func (c *Coordinator) DeliverWake(ctx context.Context, projectID domain.ProjectI
 		_, deferErr := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), err.Error())
 		return errors.Join(err, deferErr)
 	}
-	commitDueEvents(ctx, events)
+	commitDueEvents(ctx, events, turnID)
 	if len(batch.Reports) > 0 {
 		if _, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID); err != nil {
 			return err
@@ -932,6 +939,7 @@ func (c *Coordinator) AcceptPiggyback(ctx context.Context, batch PreparedBatch, 
 	if len(batch.Reports) == 0 {
 		return nil
 	}
+	ctx = context.WithoutCancel(ctx)
 	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID)
 	if err == nil {
 		c.mu.Lock()
@@ -946,14 +954,20 @@ func (c *Coordinator) AcceptPiggyback(ctx context.Context, batch PreparedBatch, 
 	return err
 }
 
-// ReleasePiggyback makes a batch retryable when the combined turn was refused.
+// ReleasePiggyback makes a batch retryable when the combined turn was refused,
+// also when the refusal was the caller's cancelled request. It returns an
+// error only when the batch could not be released.
 func (c *Coordinator) ReleasePiggyback(ctx context.Context, batch PreparedBatch, cause error) error {
 	if len(batch.Reports) == 0 {
 		return nil
 	}
+	ctx = context.WithoutCancel(ctx)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.release(ctx, batch, cause)
+	if err := c.release(ctx, batch, cause); err != nil && !errors.Is(cause, err) {
+		return err
+	}
+	return nil
 }
 
 func (c *Coordinator) release(ctx context.Context, batch PreparedBatch, cause error) error {
@@ -1101,7 +1115,7 @@ func (b PreparedBatch) IdempotencyKey() string {
 }
 
 // userStartedLead heads the reports of tasks the user started themselves: context for the orchestrator only.
-const userStartedLead = "Context only: tasks the user started themselves. The user already knows about these; do not tell them about these tasks or reply about them unless they ask."
+const userStartedLead = orchestratorv2.UserStartedLead
 
 // Render formats compact attributed report context for an orchestrator. Reports of tasks the user started
 // themselves come last, under their own lead, so the orchestrator reads them as context and not as news to pass on.
@@ -1109,7 +1123,7 @@ func (b PreparedBatch) Render() string {
 	var out strings.Builder
 	var own, users []domain.ReportRecord
 	for _, report := range coalesceReports(b.Reports) {
-		if report.FilterReason == domain.ReportReasonUserStarted {
+		if report.UserKnows() {
 			users = append(users, report)
 		} else {
 			own = append(own, report)
@@ -1180,17 +1194,41 @@ func (c *Coordinator) sessionArtifactDir(session domain.SessionRecord) string {
 	return c.artifactDir(session.ID)
 }
 
-// RenderByWorker lists the batch's reports grouped by worker, in the order each worker first reported.
+// RenderByWorker lists the batch's reports grouped by worker, in the order each worker first reported. Reports of
+// tasks the user started themselves come last, under their own lead, as in Render.
 func (b PreparedBatch) RenderByWorker() string {
+	var own, users []domain.ReportRecord
+	for _, report := range coalesceReports(b.Reports) {
+		if report.UserKnows() {
+			users = append(users, report)
+		} else {
+			own = append(own, report)
+		}
+	}
+	var out strings.Builder
+	b.renderByWorker(&out, own)
+	if len(users) > 0 {
+		if out.Len() > 0 {
+			out.WriteString("\n\n")
+		}
+		out.WriteString(userStartedLead + "\n\n")
+		b.renderByWorker(&out, users)
+	}
+	if b.UndeliveredReports > 0 {
+		fmt.Fprintf(&out, "\n\nNote: %d report(s) could not be delivered.", b.UndeliveredReports)
+	}
+	return out.String()
+}
+
+func (b PreparedBatch) renderByWorker(out *strings.Builder, reports []domain.ReportRecord) {
 	var order []domain.SessionID
 	byWorker := map[domain.SessionID][]domain.ReportRecord{}
-	for _, report := range coalesceReports(b.Reports) {
+	for _, report := range reports {
 		if _, seen := byWorker[report.SessionID]; !seen {
 			order = append(order, report.SessionID)
 		}
 		byWorker[report.SessionID] = append(byWorker[report.SessionID], report)
 	}
-	var out strings.Builder
 	for i, worker := range order {
 		if i > 0 {
 			out.WriteString("\n\n")
@@ -1202,32 +1240,28 @@ func (b PreparedBatch) RenderByWorker() string {
 			if state == "" {
 				state = "information"
 			}
-			fmt.Fprintf(&out, "\n- [%s]", state)
+			fmt.Fprintf(out, "\n- [%s]", state)
 			if report.RepeatCount > 1 {
-				fmt.Fprintf(&out, " (repeated %d times)", report.RepeatCount)
+				fmt.Fprintf(out, " (repeated %d times)", report.RepeatCount)
 			}
 			if text := cmp.Or(report.Note, report.Message); text != "" {
 				out.WriteString(" " + strings.ReplaceAll(text, "\n", "\n  "))
 			}
 			for _, output := range report.Outputs {
-				fmt.Fprintf(&out, "\n  %s: %s", output.Kind, output.Reference)
+				fmt.Fprintf(out, "\n  %s: %s", output.Kind, output.Reference)
 			}
 			if report.RoutineResult != "" {
 				out.WriteString("\n  " + routineResultLead + "\n" + report.RoutineResult)
 			}
 			for _, f := range b.FollowUps[report.ID] {
 				if f.Conditional() {
-					fmt.Fprintf(&out, "\n  You asked to be woken when: %s", f.Instruction)
+					fmt.Fprintf(out, "\n  You asked to be woken when: %s", f.Instruction)
 				} else {
-					fmt.Fprintf(&out, "\n  Your follow-up for this: %s", f.Instruction)
+					fmt.Fprintf(out, "\n  Your follow-up for this: %s", f.Instruction)
 				}
 			}
 		}
 	}
-	if b.UndeliveredReports > 0 {
-		fmt.Fprintf(&out, "\n\nNote: %d report(s) could not be delivered.", b.UndeliveredReports)
-	}
-	return out.String()
 }
 
 func reportDisplayNameOrID(r domain.ReportRecord) string {

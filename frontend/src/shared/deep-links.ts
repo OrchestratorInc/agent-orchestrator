@@ -39,3 +39,24 @@ export function normalizeSessionDeepLink(raw: string): string | null {
 	url.pathname = url.pathname.replace(/\/+$/, "") || "/";
 	return url.toString();
 }
+
+// ao-app://projects/{projectId}, opened by orchestrator.inc/open/project; it grants nothing.
+export function isProjectDeepLink(raw: string): boolean {
+	let url: URL;
+	try {
+		url = new URL(raw);
+	} catch {
+		return false;
+	}
+	if (url.protocol !== "ao-app:" || url.hostname !== "projects") return false;
+	return url.pathname.split("/").filter((segment) => segment.length > 0).length === 1;
+}
+
+export function normalizeProjectDeepLink(raw: string): string | null {
+	if (!isProjectDeepLink(raw)) return null;
+	const url = new URL(raw);
+	url.search = "";
+	url.hash = "";
+	url.pathname = url.pathname.replace(/\/+$/, "");
+	return url.toString();
+}

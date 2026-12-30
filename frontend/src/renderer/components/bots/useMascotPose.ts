@@ -1,98 +1,12 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
-import { type Pose, rest, turnFrames } from "../../lib/bot-figure";
+import { type Frame, hop, idleFrames, loopPosition, play, previewFrames } from "../../../../../packages/shared/orchestrator/bot-idle";
+import { type Pose, rest } from "../../lib/bot-figure";
 
 export const WorkingMascot = createContext<"working" | "paused" | null>(null);
 
 export type MascotAnimation = "choice" | "preview";
-export type Frame = [duration: number, pose: Pose];
-const blink: Frame[] = [
-	[50, { eyes: "half" }],
-	[100, { eyes: "blink" }],
-	[50, { eyes: "half" }],
-];
-function phrase(interval: number): Frame[] {
-	return Array.from({ length: 47 }, (_, i): Frame => [interval, { play: (i + 1) / 48 }]);
-}
-const play = phrase(37.5);
-const hop: Frame[] = [
-	[110, { hop: 0 }],
-	[210, { hop: 1 }],
-	[60, { hop: 2 }],
-];
-const spin: Frame[] = [
-	[300, { spin: 0 }],
-	[1200, { spin: 1 }],
-	[1400, { spin: 2 }],
-	[500, { spin: 3 }],
-];
-function standby(duration: number): Frame[] {
-	return [[480, rest], [140, { eyes: "blink" }], [duration - 620, rest]];
-}
-const previewSequence: Frame[] = [
-	...standby(1800),
-	[220, rest],
-	...phrase(50),
-	[330, rest],
-	...standby(2400),
-	[500, rest],
-	[500, { dx: -1, dy: 0.2 }],
-	[500, { dx: 0.2, dy: -1 }],
-	[500, { dx: 1, dy: 0.1 }],
-	[500, rest],
-	...standby(2200),
-	...hop,
-	[620, rest],
-	...standby(2200),
-	[400, rest],
-	[1060, { eyes: "smile" }],
-	[140, rest],
-	...standby(2200),
-	...spin,
-	...standby(2200),
-	[400, rest],
-	[1060, { eyes: "squint" }],
-	[140, rest],
-	...standby(2000),
-];
 /** A face at work thinks for as long as the turn runs; `BotMascot` moves it on the wall clock. */
 const thinking: Pose = { think: true };
-const sequence: Frame[] = [
-	[480, rest],
-	...blink,
-	[940, rest],
-	...play,
-	[520, rest],
-	[500, { dx: -1 }],
-	[500, { dy: -1 }],
-	[500, { dx: 1 }],
-	[960, rest],
-	...hop,
-	[620, rest],
-	[1060, { eyes: "smile" }],
-	[660, rest],
-	...blink,
-	[960, rest],
-	[1060, { eyes: "squint" }],
-	[540, rest],
-	...turnFrames.map<Frame>((turn) => [140, { turn }]),
-	[560, rest],
-	...spin,
-	[560, rest],
-	...play,
-	[440, rest],
-];
-
-export function loopPosition(frames: readonly Frame[], now: number): { index: number; left: number } {
-	const total = frames.reduce((sum, [duration]) => sum + duration, 0);
-	let at = ((now % total) + total) % total;
-	for (let index = 0; index < frames.length; index++) {
-		const duration = frames[index][0];
-		if (at < duration) return { index, left: duration - at };
-		at -= duration;
-	}
-	return { index: 0, left: frames[0][0] };
-}
-
 type Pointer = { clientX: number; clientY: number } | null;
 const trackers = new Set<(pointer: Pointer) => void>();
 let pointer: Pointer = null;
@@ -211,7 +125,7 @@ export function useMascotPose(sidebar: boolean, large: boolean, busy: boolean, a
 				};
 				next(at.left);
 			};
-			const idle = () => run(preview ? previewSequence : sequence, true);
+			const idle = () => run(preview ? previewFrames : idleFrames, true);
 			if (working) {
 				setPose(thinking);
 				return;

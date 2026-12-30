@@ -450,3 +450,69 @@ func TestABriefDueWhileTheProjectWasPausedDeliversTheDigestBeforeTheUnpauseWake(
 		t.Fatalf("digest deliveries = %v, want one, before the unpause wake", sentBeforeDigest)
 	}
 }
+
+func TestABriefWhoseDigestFailedWaitsForItWhileOtherRoutinesRun(t *testing.T) {
+	f := newFlow(t)
+	f.addCatchUpRoutine("rt_brief", "Morning brief", "0 9 * * *", "")
+	f.addCatchUpRoutine("rt_other", "Inbox", "0 9 * * *", "")
+	f.editConfig(func(c *domain.ProjectConfig) { c.Routines[0].DeliversDigest = true })
+	h := f.routineLoop()
+	failing := true
+	var sentBeforeDigest []int
+	h.SetDigestDelivery(func(context.Context, domain.ProjectID, string) error {
+		if failing {
+			return errors.New("digest write failed")
+		}
+		sentBeforeDigest = append(sentBeforeDigest, len(f.delivery.sent))
+		return nil
+	})
+	for _, minute := range []int{0, 1} {
+		f.now = time.Date(2026, 12, 14, 9, minute, 30, 0, time.UTC)
+		_ = h.Tick(f.ctx)
+	}
+	if len(f.delivery.sent) != 1 || strings.Contains(f.delivery.sent[0].message, "Morning brief") ||
+		!strings.Contains(f.delivery.sent[0].message, "Routine 'Inbox' is due") {
+		t.Fatalf("wakes = %+v, want only the other routine", f.delivery.sent)
+	}
+	if got := f.routineRun("rt_brief"); got.LastResult != "" {
+		t.Fatalf("the brief was recorded without its digest: %+v", got)
+	}
+	failing = false
+	f.at(h, 14, 9, 2)
+	if len(f.delivery.sent) != 2 || !strings.Contains(f.delivery.sent[1].message, "Routine 'Morning brief' is due") {
+		t.Fatalf("wakes = %+v, want the brief next", f.delivery.sent)
+	}
+	if len(sentBeforeDigest) != 1 || sentBeforeDigest[0] != 1 {
+		t.Fatalf("digest deliveries = %v, want one, before the brief", sentBeforeDigest)
+	}
+}
+
+func TestRoutineRunsInItsOwnTimeZoneAcrossADaylightSavingChange(t *testing.T) {
+	f := newFlow(t)
+	f.now = time.Date(2026, 3, 7, 12, 0, 0, 0, time.UTC)
+	f.addRoutine("rt_brief", "Morning brief", "0 9 * * *", false)
+	f.editConfig(func(c *domain.ProjectConfig) { c.Routines[0].Timezone = "America/New_York" })
+	h := f.routineLoop()
+	tickAt := func(day, hour, minute int) int {
+		f.now = time.Date(2026, 3, day, hour, minute, 30, 0, time.UTC)
+		f.tick(h)
+		return len(f.routineWakes())
+	}
+	if n := tickAt(7, 13, 59); n != 0 {
+		t.Fatalf("woke at 8:59 am in New York: %+v", f.delivery.sent)
+	}
+	if n := tickAt(7, 14, 0); n != 1 {
+		t.Fatalf("wakes at 9:00 am EST = %d, want 1", n)
+	}
+	statuses, err := NewRoutineStatuses(f.store, func() time.Time { return f.now }, time.UTC).List(f.ctx, "proj")
+	if err != nil || len(statuses) != 1 || !statuses[0].NextRunAt.Equal(time.Date(2026, 3, 8, 13, 0, 0, 0, time.UTC)) ||
+		statuses[0].ScheduleText != "Every day at 9:00 am (America/New_York)" {
+		t.Fatalf("statuses = %+v, %v; want the next run at 9:00 am EDT", statuses, err)
+	}
+	if n := tickAt(8, 13, 0); n != 2 {
+		t.Fatalf("wakes after the clocks moved = %d, want 2", n)
+	}
+	if n := tickAt(9, 13, 40); n != 3 || !strings.Contains(f.routineWakes()[2].message, "it was due at 9:00 am") {
+		t.Fatalf("late wake = %+v, want it due at 9:00 am New York time", f.routineWakes())
+	}
+}

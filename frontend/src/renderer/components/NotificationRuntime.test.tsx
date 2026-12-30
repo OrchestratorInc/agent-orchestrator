@@ -40,7 +40,7 @@ const unreadCache: NotificationsCache = {
 
 const { setBadge, show, clickListeners, navigateToSession, cloud } = vi.hoisted(() => ({
 	setBadge: vi.fn(),
-	show: vi.fn(),
+	show: vi.fn(async () => undefined),
 	clickListeners: new Set<(id: string) => void>(),
 	navigateToSession: vi.fn(),
 	// The Cloud inbox CloudNotificationRuntime keeps live; absent until a test loads one.
@@ -49,7 +49,7 @@ const { setBadge, show, clickListeners, navigateToSession, cloud } = vi.hoisted(
 
 // Reporting attention to daemons is covered by desktop-attention-reporter.test.ts.
 vi.mock("../hooks/useDesktopAttentionReporter", () => ({ useDesktopAttentionReporter: () => undefined }));
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn(), useParams: () => ({}) }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn(), useParams: () => ({}), useSearch: () => ({}) }));
 vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => navigateToSession }));
 vi.mock("../hooks/useCloudNotifications", () => ({
 	useCloudNotifications: () => ({ data: cloud.data, items: cloud.data?.items, unreadCount: cloud.data?.unreadCount ?? 0 }),
@@ -171,7 +171,7 @@ describe("NotificationRuntime Cloud notifications", () => {
 				</QueryClientProvider>,
 			);
 			expect(show).toHaveBeenCalledTimes(1);
-			expect(show).toHaveBeenCalledWith({ id: "cloud-notification:new", title: "Cloud new", body: "Waiting on you", type: "needs_input", watched: false });
+			expect(show).toHaveBeenCalledWith({ id: "cloud-notification:new", title: "Cloud new", body: "Waiting on you", type: "needs_input", watched: false, alertWhenFocused: false });
 
 			act(() => { for (const listener of clickListeners) listener("cloud-notification:new"); });
 			expect(navigateToSession).toHaveBeenCalledWith("cloud-proj", "cloud-sess");

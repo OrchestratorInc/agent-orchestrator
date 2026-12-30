@@ -25,12 +25,16 @@ type QueuedDeliveryCheck func(ctx context.Context, sessionID domain.SessionID, c
 // counted the message as sent: it never reached the agent.
 type QueuedDeliveryDropped func(ctx context.Context, sessionID domain.SessionID, clientMessageID string) error
 
+// CISteerTurnEndedHook is told the client message ids of CI nudges steered into a turn once that turn completes.
+type CISteerTurnEndedHook func(ctx context.Context, sessionID domain.SessionID, clientMessageIDs []string)
+
 // queuedDeliveryCheckSlot holds the hooks late-bound by the daemon, read by
 // controllers that may already exist when they are set.
 type queuedDeliveryCheckSlot struct {
-	mu      sync.RWMutex
-	check   QueuedDeliveryCheck
-	dropped QueuedDeliveryDropped
+	mu               sync.RWMutex
+	check            QueuedDeliveryCheck
+	dropped          QueuedDeliveryDropped
+	ciSteerTurnEnded CISteerTurnEndedHook
 }
 
 func (s *queuedDeliveryCheckSlot) get() (QueuedDeliveryCheck, QueuedDeliveryDropped) {
@@ -40,6 +44,22 @@ func (s *queuedDeliveryCheckSlot) get() (QueuedDeliveryCheck, QueuedDeliveryDrop
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.check, s.dropped
+}
+
+func (s *queuedDeliveryCheckSlot) getCISteerTurnEnded() CISteerTurnEndedHook {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.ciSteerTurnEnded
+}
+
+// SetCISteerTurnEndedHook late-binds the post-turn verification hook for steered CI nudges.
+func (s *Service) SetCISteerTurnEndedHook(hook CISteerTurnEndedHook) {
+	s.queuedDeliveryCheck.mu.Lock()
+	defer s.queuedDeliveryCheck.mu.Unlock()
+	s.queuedDeliveryCheck.ciSteerTurnEnded = hook
 }
 
 // SetQueuedDeliveryCheck late-binds the check every session's queue consults

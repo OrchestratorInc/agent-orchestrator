@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as rtlRender, screen, waitFor, type RenderOptions } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useContext, type ReactElement, type ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as appLinks from "../AppLink";
 import { captureExcerptSnapshot } from "../../lib/chat-excerpt-snapshot";
 import { aoBridge } from "../../lib/bridge";
@@ -27,12 +27,14 @@ import {
 	ChatLinkSessionScope,
 	ChatMarkdown,
 	getSettledMarkdownCacheStatsForTests,
+	ReplyArtifactCards,
 	resetSettledMarkdownCacheForTests,
 	SETTLED_MARKDOWN_CACHE_MAX_CHARS,
 	UserMarkdown,
 } from "./ChatMarkdown";
 import { ChatPathMenuContext } from "../ChatPathMenu";
 import { ChatEntrance, createChatEntranceGate, STREAM_OPEN_QUIET_MS } from "./chat-entrance";
+import { TurnResults } from "./ChatTimelineItems";
 import { WorkerUpdateRows } from "./WorkerUpdates";
 import { ChatImageSourceProvider } from "./chat-image-source";
 
@@ -63,6 +65,7 @@ vi.mock("../../lib/use-session-link-navigation", async () => {
 // Mermaid needs real SVG layout APIs jsdom lacks; pin the routing boundary and
 // let MermaidBlock.test.tsx own the block's states.
 vi.mock("../../lib/mermaid-diagram", () => ({
+	getCachedMermaidDiagram: () => undefined,
 	isRenderableDiagram: (code: string) => code.trim().length > 0 && code.length <= 20_000,
 	renderMermaidDiagram: vi.fn(async () => '<svg xmlns="http://www.w3.org/2000/svg"><g>diagram</g></svg>'),
 }));
@@ -111,6 +114,43 @@ describe("ChatMarkdown", () => {
 		}
 		await userEvent.click(screen.getByRole("link", { name: "the app" }));
 		expect(onFileOpen).toHaveBeenCalledWith("src/app.ts");
+	});
+
+	it("opens a case-only file link on a Windows workspace, with its line", async () => {
+		const onFileOpen = vi.fn();
+		render(
+			<ChatLinkProvider onFileOpen={onFileOpen} workspacePaths={["packages/server/src/cloud/http.ts"]} filePathsCaseInsensitive>
+				<ChatMarkdown text="See [Cloud/HTTP.ts](Cloud/HTTP.ts#L12)." />
+			</ChatLinkProvider>,
+		);
+		await userEvent.click(screen.getByRole("link", { name: "Cloud/HTTP.ts" }));
+		expect(onFileOpen).toHaveBeenCalledWith("packages/server/src/cloud/http.ts", 12);
+	});
+
+	it("keeps bare inline words as code while case-insensitive file references still open", async () => {
+		const onFileOpen = vi.fn();
+		render(
+			<ChatLinkProvider onFileOpen={onFileOpen} workspacePaths={["LICENSE", "docs/VERSION", "README.md", "docs/README.md"]} filePathsCaseInsensitive>
+				<ChatMarkdown text={'Set the `license` and `version` fields. Read [the license](license), `./license` or [the docs](Docs/README.md#L12).'} />
+			</ChatLinkProvider>,
+		);
+		expect(screen.getByText("license", { selector: "code" }).closest("button")).toBeNull();
+		expect(screen.getByText("version", { selector: "code" }).closest("button")).toBeNull();
+		await userEvent.click(screen.getByRole("link", { name: "the license" }));
+		await userEvent.click(screen.getByRole("button", { name: "Open LICENSE in Files" }));
+		await userEvent.click(screen.getByRole("link", { name: "the docs" }));
+		expect(onFileOpen.mock.calls).toEqual([["LICENSE"], ["LICENSE"], ["docs/README.md", 12]]);
+	});
+
+	it("keeps a case-only file link exact on a case-sensitive workspace", async () => {
+		const onFileOpen = vi.fn();
+		render(
+			<ChatLinkProvider onFileOpen={onFileOpen} workspacePaths={["packages/server/src/cloud/http.ts"]} filePathsCaseInsensitive={false}>
+				<ChatMarkdown text="See [Cloud/HTTP.ts](Cloud/HTTP.ts)." />
+			</ChatLinkProvider>,
+		);
+		await userEvent.click(screen.getByRole("link", { name: "Cloud/HTTP.ts" }));
+		expect(onFileOpen).toHaveBeenCalledWith("Cloud/HTTP.ts");
 	});
 
 	it("draws inline code in a file chip on the chip's own surface", () => {
@@ -237,6 +277,13 @@ describe("ChatMarkdown", () => {
 		expect(screen.getByRole("cell", { name: "a.ts" })).toBeInTheDocument();
 		const scroller = table.closest("div");
 		expect(scroller?.className).toContain("overflow-x-auto");
+	});
+
+	it.each([false, true])("wraps long cells and keeps short ones whole (streaming=%s)", (streaming) => {
+		const text = "| n | date | page | note |\n| --- | --- | --- | --- |\n| 1,200 | 2026-01-14 | https://example.com/guides/linux-server/ | two words |\n| `v1.2` | **ok** | `sha256:9f86d081884c7d65` | 12345678<br>abcdefgh |\n| ![build-status-badge](https://example.com/badge.svg) | ![](https://example.com/a.svg) ok | ![a-very-long-image-name](https://example.com/b.svg) done | x |\n\nend";
+		const { container } = renderWithQueries(<ChatMarkdown text={text} streaming={streaming} />);
+		expect([...container.querySelectorAll("td")].map((cell) => cell.getAttribute("data-cell-wrap"))).toEqual(["never", "never", "anywhere", null, "never", "never", "anywhere", null, null, null, null, "never"]);
+		expect(container.querySelector("table")?.closest("[data-no-swipe-nav]")).not.toBeNull();
 	});
 
 	it("renders <br> in a table cell as a line break, not literal text", () => {
@@ -431,18 +478,68 @@ describe("ChatMarkdown", () => {
 		expect(onFileOpen).toHaveBeenNthCalledWith(2, "/other-repo/README.md", 3);
 	});
 
-	it("opens an explicit relative file link before the workspace catalog catches up", async () => {
+	it("opens a top-level file link or inline path with a line suffix in Files", async () => {
 		const onFileOpen = vi.fn();
 		renderWithLinkHandler(
-			"See [the new file](src/generated/new-file.ts#L8).",
+			"See [README.md:5](README.md:5) and `main.go:42:3`.",
 			vi.fn(),
+			["README.md", "main.go"],
+			onFileOpen,
+		);
+
+		await userEvent.click(screen.getByRole("link", { name: "README.md:5" }));
+		await userEvent.click(screen.getByRole("button", { name: "Open main.go in Files" }));
+
+		expect(onFileOpen).toHaveBeenNthCalledWith(1, "README.md", 5);
+		expect(onFileOpen).toHaveBeenNthCalledWith(2, "main.go", 42);
+	});
+
+	it("opens an HTML file link with a line in Files instead of the Browser", async () => {
+		const onFileOpen = vi.fn();
+		const onLinkOpen = vi.fn();
+		renderWithLinkHandler("See [index.html:5](index.html:5).", onLinkOpen, ["index.html"], onFileOpen);
+
+		await userEvent.click(screen.getByRole("link", { name: "index.html:5" }));
+
+		expect(onFileOpen).toHaveBeenCalledExactlyOnceWith("index.html", 5);
+		expect(onLinkOpen).not.toHaveBeenCalled();
+	});
+
+	it("routes HTML links by their file location while preserving the preview query", async () => {
+		const onFileOpen = vi.fn();
+		const onLinkOpen = vi.fn();
+		renderWithLinkHandler(
+			"[preview](docs/index.html?server=http://localhost:3000) and [source](docs/index.html?time=12:30#L5)",
+			onLinkOpen,
+			["docs/index.html"],
+			onFileOpen,
+		);
+
+		await userEvent.click(screen.getByRole("link", { name: "preview" }));
+		await userEvent.click(screen.getByRole("link", { name: "source" }));
+
+		expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith("docs/index.html?server=http://localhost:3000");
+		expect(onFileOpen).toHaveBeenCalledExactlyOnceWith("docs/index.html", 5);
+	});
+
+	it("opens an explicit relative file link before the workspace catalog catches up", async () => {
+		const onFileOpen = vi.fn();
+		const onLinkOpen = vi.fn();
+		renderWithLinkHandler(
+			"See [the new file](src/generated/new-file.ts#L8), [NEW.md:5](NEW.md:5), and [notes](./notes.foo:5).",
+			onLinkOpen,
 			[],
 			onFileOpen,
 		);
 
 		await userEvent.click(screen.getByRole("link", { name: "the new file" }));
+		await userEvent.click(screen.getByRole("link", { name: "NEW.md:5" }));
+		await userEvent.click(screen.getByRole("link", { name: "notes" }));
 
-		expect(onFileOpen).toHaveBeenCalledWith("src/generated/new-file.ts", 8);
+		expect(onFileOpen).toHaveBeenNthCalledWith(1, "src/generated/new-file.ts", 8);
+		expect(onFileOpen).toHaveBeenNthCalledWith(2, "NEW.md", 5);
+		expect(onFileOpen).toHaveBeenNthCalledWith(3, "notes.foo", 5);
+		expect(onLinkOpen).not.toHaveBeenCalled();
 	});
 
 	it("escapes raw HTML instead of rendering it", () => {
@@ -818,6 +915,16 @@ describe("ChatMarkdown", () => {
 		expect(container.querySelectorAll("[data-link-favicon]")).toHaveLength(1);
 	});
 
+	it("keeps a web link's icon in one unbreakable unit that adds no text to the link", () => {
+		renderWithQueries(<ChatMarkdown text="take a look at https://auth.orchestrator.inc/" />);
+		const link = screen.getByRole("link", { name: "https://auth.orchestrator.inc/" });
+		const favicon = link.querySelector("[data-link-favicon]")!;
+		expect(favicon).toHaveClass("whitespace-nowrap");
+		expect(favicon).toHaveAttribute("aria-hidden", "true");
+		expect(favicon.firstElementChild).toHaveClass("inline-flex");
+		expect(link.textContent).toBe("https://auth.orchestrator.inc/");
+	});
+
 	it("opens links while streaming, as once settled", async () => {
 		const onSessionLinkOpen = vi.fn();
 		const onLinkOpen = vi.fn();
@@ -1087,7 +1194,7 @@ describe("ChatMarkdown", () => {
 		renderWithQueries(
 			<ChatLinkProvider
 				sessionId="s1"
-				markdownFileSource={{ kind: "workspace", sessionId: "s1" }}
+				markdownFileSource={{ sessionId: "s1" }}
 				onFileOpen={onFileOpen}
 				workspacePaths={["notes/doc.md"]}
 			>
@@ -1165,6 +1272,54 @@ describe("ChatMarkdown", () => {
 		view.rerender(path());
 		expect(screen.queryByRole("link")).not.toBeInTheDocument();
 		expect(screen.getByText("plan.md")).toBeInTheDocument();
+	});
+
+	it("shows a linked turn artifact once and keeps a worker’s same-named preview clickable", async () => {
+		const artifact = { kind: "markdown" as const, path: "plan.md", name: "plan.md", size: 10, updatedAt: "2026-11-10T10:00:00Z" };
+		linkSource.workspaces = [{ id: "project", sessions: ["home", "worker"].map((id) => ({ id, artifactFiles: [artifact] })) }];
+		const openSession = vi.fn();
+		const openArtifact = vi.fn();
+		const workerLink = "ao://sessions/project/worker/artifacts/plan.md";
+		vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+		try {
+			renderWithQueries(
+				<ChatLinkProvider onSessionLinkOpen={openSession}>
+					<ChatImageSourceProvider sessionId="home" artifacts={[artifact]}>
+						<TurnResults reportedArtifacts={[{ path: "plan.md", status: "added" }]} onOpenArtifact={openArtifact}>
+							<ReplyArtifactCards hrefs={["ao://sessions/project/home/artifacts/plan.md", workerLink]} />
+						</TurnResults>
+					</ChatImageSourceProvider>
+				</ChatLinkProvider>,
+			);
+			await userEvent.click(screen.getByRole("button", { name: /^Plan/ }));
+			expect(openSession).toHaveBeenCalledWith(workerLink);
+			await userEvent.click(screen.getByRole("button", { name: "Open Plan, created in this turn" }));
+			expect(openArtifact).toHaveBeenCalledWith({ path: "plan.md" });
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("reads the list again, once, for a linked worker artifact it does not list yet, then draws its card", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", artifactFiles: [] }] }];
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const reread = vi.spyOn(client, "invalidateQueries");
+		const cards = () => <QueryClientProvider client={client}><ChatLinkProvider onSessionLinkOpen={vi.fn()}>
+			<ReplyArtifactCards hrefs={["ao://sessions/project/worker-1/artifacts/shot.png"]} />
+		</ChatLinkProvider></QueryClientProvider>;
+		const view = render(cards());
+		expect(screen.queryByRole("button", { name: /^Shot/ })).not.toBeInTheDocument();
+		view.rerender(cards());
+		expect(reread).toHaveBeenCalledTimes(1);
+		expect(reread).toHaveBeenCalledWith({ queryKey: ["workspaces"] });
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", artifactFiles: [{ path: "shot.png", name: "shot.png" } as { path: string }] }] }];
+		vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+		try {
+			view.rerender(cards());
+			expect(screen.getByRole("button", { name: /^Shot/ })).toBeInTheDocument();
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 
 	it("keeps a worker report renderable when its artifact is removed from the catalog", async () => {
@@ -1729,7 +1884,17 @@ describe("ActivityTitle", () => {
 
 
 describe("ChatMarkdown math", () => {
+	beforeAll(async () => {
+		await import("../../lib/katex");
+	});
 	afterEach(() => useUiStore.setState({ renderMath: false }));
+
+	it.each([false, true])("reads a formula in a cell as its source (streaming=%s)", async (streaming) => {
+		useUiStore.setState({ renderMath: true });
+		const { container } = render(<ChatMarkdown text={"| a | b |\n| --- | --- |\n| $\\frac{a+b}{c+d}$ | $a+b=c$ |\n\nend"} streaming={streaming} />);
+		await waitFor(() => expect(container.querySelectorAll("td .katex")).toHaveLength(2));
+		expect([...container.querySelectorAll("td")].map((cell) => cell.getAttribute("data-cell-wrap"))).toEqual([null, "never"]);
+	});
 
 	it("stops repairing a paused stream's prose once math turns it into a formula", async () => {
 		const { container } = render(<ChatMarkdown text="Paused at $a~b$" streaming />);

@@ -159,9 +159,9 @@ func TestBuildSuffixSchemeAcceptsHashedRegistryRelease(t *testing.T) {
 	}
 }
 
-func TestInstalledVersionTextSelectsGrokPublicRelease(t *testing.T) {
+func TestInstalledVersionTextSelectsGrokChannelRelease(t *testing.T) {
 	for output, want := range map[string]string{
-		"grok 2.0.21 (87734434fd21, public 1.0.112) [unified]\n": "1.0.112",
+		"grok 2.0.21 (87734434fd21, public 1.0.112) [unified]\n": "2.0.21",
 		"grok 1.0.116 (d45bc0d81417)\n":                          "1.0.116",
 	} {
 		if got, ok := versionSemver.find(installedVersionText(TargetGrok, "/missing/grok", output)); !ok || got.display != want {

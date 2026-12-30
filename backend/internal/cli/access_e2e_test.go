@@ -563,6 +563,9 @@ func TestSendWaitIgnoresTheStateFromBeforeTheMessage(t *testing.T) {
 	if err != nil || !sent || !strings.Contains(out, "api-1: idle after 6s") {
 		t.Errorf("send --wait must wait for the turn the message starts: sent %v, out %q, err %v", sent, out, err)
 	}
+	if !strings.HasPrefix(out, "Orchestrator accepted the message for api-1; delivery to the agent is not confirmed.\n") {
+		t.Errorf("send --wait must report acceptance before the wait result: out %q", out)
+	}
 	if polls != len(afterSend) {
 		t.Errorf("polls after the send = %d, want %d: the idle state from before the message must not count", polls, len(afterSend))
 	}
