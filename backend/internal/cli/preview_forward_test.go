@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -72,7 +71,7 @@ func TestPreviewForwardServesTheAppOfAnotherMachine(t *testing.T) {
 	forwardHost(t, shown)
 
 	out, stdout := io.Pipe()
-	var stderr bytes.Buffer
+	var stderr lockedBuffer // a refused connection is reported while the test runs
 	deps := (&fakeClock{}).deps()
 	deps.Out, deps.Err = stdout, &stderr
 	cmd := NewRootCommand(deps)

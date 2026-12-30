@@ -71,6 +71,8 @@ export interface Settings {
 	/** Days an archived session with a released worktree is kept before the daemon deletes it; 0 keeps it. */
 	sessionRetentionDays?: number;
 	accountHandoff?: boolean;
+	/** The daemon's copy of the machine that new agents start on; empty is this one. Absent on a daemon that predates it. */
+	newAgentsHost?: string;
 }
 
 const settingsReadTimeoutMs = 10_000;
@@ -139,6 +141,8 @@ export function settingsQueryOptions(hostId?: string) {
 				// Absent on a daemon that predates retention, which keeps every session.
 				sessionRetentionDays: data?.sessionRetentionDays,
 				accountHandoff: data?.accountHandoff ?? false,
+				// Absent on a daemon that predates it, which has nothing to sync.
+				newAgentsHost: data?.newAgentsHost,
 			};
 		},
 	};

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { beginChatComposerMutation, cancelChatComposerMutation, prepareChatComposerDelivery, readChatSessionDraft, writeChatAttachments, writeChatComposerText } from "../lib/chat-drafts";
@@ -114,9 +114,12 @@ vi.mock("./TaskComposer", () => ({
 }));
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => h.offering }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
-	useWorkspaceQuery: () => ({ data: h.workspaces }),
+	useWorkspaceQuery: () => ({ data: h.workspaces, cloudSources: { own: "ready", shared: "ready" } }),
 	useCloudProjectsQuery: () => ({ data: [], isPending: false }),
-	useRemoteWorkspaces: () => ({ data: h.remoteWorkspaces, loadedProjectHostIds: [...new Set(h.remoteWorkspaces.map((workspace) => workspace.hostId))] }),
+	useRemoteWorkspaces: () => {
+		const hostIds = [...new Set(h.remoteWorkspaces.flatMap((workspace: { hostId?: string }) => workspace.hostId ?? []))];
+		return { data: h.remoteWorkspaces, pendingHostIds: [], failedHostIds: [], loadedProjectHostIds: hostIds, loadedSessionHostIds: hostIds };
+	},
 	useRemoteHostWorkspacesQuery: (_hostId: string, options: { enabled?: boolean }) => {
 		h.remoteHostWorkspaceQuery(options);
 		return { data: h.remoteWorkspaces };
@@ -1016,12 +1019,14 @@ describe("New chats on the host chosen in Settings", () => {
 	it("changes nothing while this computer is the choice, or once the chosen host is gone", () => {
 		useUiStore.setState({ defaultHost: "local" });
 		const page = openAt({ project: "proj-1" });
-		expect(page.tray()).not.toHaveTextContent("This computer");
+		expect(within(page.tray()).queryByRole("button", { name: /^Run on/ })).toBeNull();
+		expect(within(page.tray()).queryByRole("status")).toBeNull();
 		act(() => {
 			publishSavedRemoteHosts([]);
 			useUiStore.setState({ defaultHost: "box" });
 		});
-		expect(page.tray()).not.toHaveTextContent("This computer");
+		expect(within(page.tray()).queryByRole("button", { name: /^Run on/ })).toBeNull();
+		expect(within(page.tray()).queryByRole("status")).toBeNull();
 		expect(h.navigate).not.toHaveBeenCalled();
 	});
 

@@ -199,6 +199,7 @@ export function buildSampleApiFixtures(now = new Date(), { sample = "v1" } = {})
 			defaultSessionMode: "chat",
 			harnessDefaults: {},
 			localEnabled: true,
+			newAgentsHost: "",
 			notificationsRevamp: false,
 			orchestratorMode: sample === "v2" ? "v2" : "v1",
 			orchestratorNotifications: { needsYou: true, routines: false },

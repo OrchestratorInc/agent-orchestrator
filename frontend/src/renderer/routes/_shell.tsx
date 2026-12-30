@@ -2241,7 +2241,6 @@ function ShellLayout() {
 							resizeAuxiliaryTargetRef={sidebarDragStripRef}
 							workspaceError={shellReady && workspaceQuery.isError ? errorMessage(workspaceQuery.error) : undefined}
 							loading={sidebarLists.loading}
-							sourceNotices={sidebarLists.notices}
 							workspaces={sidebarLists.workspaces}
 							remoteHosts={sidebarLists.remoteHosts}
 							onCreateRemoteProject={createRemoteProject}
