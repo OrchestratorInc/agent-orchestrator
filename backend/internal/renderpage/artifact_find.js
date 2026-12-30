@@ -38,10 +38,9 @@ export function createArtifactSearchEngine(exceptions) {
     }
     return { text: text, starts: starts, ends: ends };
   }
-  function* occurrenceSteps(source, query) {
-    var needle = (yield* fold(query)).text.trim(), found = [], count = 0;
+  function* matchFoldedSteps(folded, needle) {
+    var found = [], count = 0;
     if (!needle) return found;
-    var folded = yield* fold(source);
     for (var from = 0; from < folded.text.length;) {
       var start = folded.text.indexOf(needle, from);
       if (start < 0) break;
@@ -53,6 +52,16 @@ export function createArtifactSearchEngine(exceptions) {
       if (++count % 128 === 0) yield;
     }
     return found;
+  }
+  function* occurrenceSteps(source, query) {
+    var needle = (yield* fold(query)).text.trim();
+    if (!needle) return [];
+    return yield* matchFoldedSteps(yield* fold(source), needle);
+  }
+  function* preparedOccurrenceSteps(prepared, query) {
+    var needle = (yield* fold(query)).text.trim();
+    if (!needle) return [];
+    return yield* matchFoldedSteps(prepared, needle);
   }
   // Never searched: code, controls, hidden or excluded content, the page's own fields and editors.
   var excluded = "script,style,noscript,template,iframe,svg title,svg desc,svg defs,[hidden],[aria-hidden='true'],[data-artifact-find-exclude],[data-excerpt-exclude],[data-selection-toolbar-header],[data-line-annotation],[data-annotation-slot],[data-column-number],[data-gutter-utility-slot],[role='search'],[role='status'],[role='alert']," +
@@ -293,7 +302,9 @@ export function createArtifactSearchEngine(exceptions) {
     };
   }
   return {
+    prepareText: function (source, signal) { return cooperate(fold(source), signal); },
     occurrencesAsync: function (source, query, signal) { return cooperate(occurrenceSteps(source, query), signal); },
+    occurrencesPreparedAsync: function (prepared, query, signal) { return cooperate(preparedOccurrenceSteps(prepared, query), signal); },
     search: function (root, query, signal) { return cooperate(searchSteps(root, query), signal); },
     anchor: anchor, retained: retained, paint: paint, clear: clear, reveal: reveal, observe: observe
   };
