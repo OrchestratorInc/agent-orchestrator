@@ -3138,7 +3138,7 @@ function OrchestratorPreviewCard({
 			</div>
 			{question ? <OrchestratorPreviewQuestion question={question} /> : null}
 			{needsYou.length > 0 ? (
-				<div className="-mx-2">
+				<div className="-mx-2 -mb-2">
 					<NeedsYouSection items={needsYou} onOpen={openItem} onOpenPR={openItemPR} tooltipSide="right" />
 				</div>
 			) : null}
@@ -3152,7 +3152,7 @@ function questionPreview({ activity, harness }: BotOpenQuestion, bubbleChat: boo
 	const questions = cardQuestions(activity, harness, "show");
 	return {
 		id: activity.id,
-		prompt: questions?.[0]?.prompt ?? activity.detail?.message ?? activity.summary,
+		prompt: questions?.[0]?.asked.title ?? activity.detail?.message ?? activity.summary,
 		total: questions?.length ?? 0,
 		inTimeline: asksInTimeline(activity, harness, bubbleChat),
 	};
