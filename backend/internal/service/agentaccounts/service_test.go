@@ -698,6 +698,13 @@ func TestRecheckSessionAccountSeesALoginThatDied(t *testing.T) {
 	if err := svc.BindSession(ctx, "s2", domain.HarnessClaudeCode, ""); err != nil || store.bindings["s2"] != "device-claude" {
 		t.Fatalf("new task after the default's login died: %q %v", store.bindings["s2"], err)
 	}
+	svc.SetCustomEndpoint(func(p domain.AgentAccountProvider) bool { return p == domain.AgentAccountProviderClaude })
+	if id, waiting := svc.LaunchLogin(ctx, "s1", domain.HarnessClaudeCode, start.OperationID); waiting || id != start.OperationID {
+		t.Fatalf("endpoint change looked like an account move: %q, waiting %v", id, waiting)
+	}
+	if id, waiting := svc.LaunchLogin(ctx, "s2", domain.HarnessClaudeCode, start.OperationID); waiting || id != "device-claude" {
+		t.Fatalf("endpoint hid a different account: %q, waiting %v", id, waiting)
+	}
 	// A harness without accounts has nothing to read.
 	svc.RecheckSessionAccount(ctx, "s1", domain.HarnessGemini)
 }

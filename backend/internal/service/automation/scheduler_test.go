@@ -1264,6 +1264,9 @@ func TestRunWaitsForOriginalAccountAfterSessionMoves(t *testing.T) {
 			spawner := &recordingSpawner{store: store}
 			waiting := true
 			svc := New(Deps{Store: store, Spawner: spawner, Login: func(_ context.Context, id domain.SessionID, _ domain.AgentHarness, pinned string) (string, bool) {
+				if pinned != "original" {
+					t.Fatal("missing original account")
+				}
 				if id != "" {
 					return "other", false
 				}
