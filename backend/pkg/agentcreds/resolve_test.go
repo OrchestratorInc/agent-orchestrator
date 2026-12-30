@@ -74,8 +74,9 @@ func TestCredentialsFileIsSourceFive(t *testing.T) {
 	if !ok {
 		t.Fatal("expected the credentials file to resolve")
 	}
-	if cred.Kind != KindOAuthToken || cred.Secret != "" || fingerprint != planFingerprint("sk-ant-oat01-from-file") {
-		t.Fatalf("credential = %+v", cred)
+	const savedCatalogFingerprint = "d637f17ba8fd"
+	if cred.Kind != KindOAuthToken || cred.Secret != "" || fingerprint != savedCatalogFingerprint {
+		t.Fatal("expected a redacted login matching its saved model catalog")
 	}
 	if cred.Source != "credentials-file" {
 		t.Fatalf("source = %q, want credentials-file", cred.Source)

@@ -32,6 +32,7 @@
 package agentcreds
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -128,13 +129,15 @@ func (c Credential) fingerprint(secret []byte) string {
 	if len(secret) == 0 {
 		return ""
 	}
-	h := sha256.New()
-	h.Write(secret)
-	for _, part := range []string{string(c.Kind), string(c.Provider), strings.TrimSpace(c.BaseURL)} {
-		h.Write([]byte{0})
-		h.Write([]byte(part))
-	}
-	return hex.EncodeToString(h.Sum(nil))[:12]
+	identity := bytes.Join([][]byte{
+		secret,
+		[]byte(c.Kind),
+		[]byte(c.Provider),
+		[]byte(strings.TrimSpace(c.BaseURL)),
+	}, []byte{0})
+	sum := sha256.Sum256(identity)
+	clear(identity)
+	return hex.EncodeToString(sum[:6])
 }
 
 // Model is one model a provider reported, with the capabilities that differ
