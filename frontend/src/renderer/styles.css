@@ -392,6 +392,22 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	background: var(--color-bg-primary);
 }
 
+/* Trims a line box to its capitals and baseline, so gaps measure from the ink. The padding keeps descenders inside a clipped box. */
+@utility ink-trim {
+	text-box: trim-both cap alphabetic;
+	padding-block: 0.3em;
+	margin-block: -0.3em;
+}
+
+/* Two lines at most. Chromium leaves the end untrimmed when the text fills exactly the clamped lines, so the height is capped too. */
+@utility ink-clamp-2 {
+	display: -webkit-box;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	max-height: calc(1lh + 1cap + 0.6em);
+}
+
 /* Full-viewport modal/sheet scrim — dim + blur everything behind pop panels. */
 @utility dialog-overlay {
 	position: fixed;
@@ -11093,7 +11109,7 @@ html[data-window-hidden="true"] *::after {
 
 [data-working-offscreen] .session-spinner,
 html[data-window-inactive="true"] .session-spinner,
-[data-working-offscreen] :is(.sidebar-title-shimmer, .sidebar-title-shimmer > span),
+[data-working-offscreen] :is(.sidebar-title-shimmer, .sidebar-title-shimmer > span, .chat-working-sweep, .chat-working-sweep > span),
 html[data-window-inactive="true"] :is(
 	.multi-step-loader__dot,
 	.chat-working-shimmer,

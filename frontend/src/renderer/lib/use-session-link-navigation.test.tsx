@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import { noteSettingsNavigation } from "./app-links";
-import { useSessionLinkNavigation } from "./use-session-link-navigation";
+import { SessionLinkFallbackContext, useSessionLinkNavigation } from "./use-session-link-navigation";
 
 const mocks = vi.hoisted(() => ({ navigate: vi.fn(), restore: vi.fn(), workspace: vi.fn(), cloudProjects: vi.fn(), cloudSessions: vi.fn(), routerNavigate: vi.fn(), location: { pathname: "/" } }));
 vi.mock("./navigate-to-session", async (original) => ({ ...await original<typeof import("./navigate-to-session")>(), useNavigateToSession: () => mocks.navigate }));
@@ -74,6 +74,18 @@ describe("useSessionLinkNavigation", () => {
 		expect(mocks.workspace).not.toHaveBeenCalled();
 		expect(mocks.cloudProjects).not.toHaveBeenCalled();
 		expect(mocks.cloudSessions).not.toHaveBeenCalled();
+	});
+
+	it("hands the shell a remote chat's link its host does not have, artifacts included", () => {
+		queryClient.setQueryData(["remote-workspaces", "box-a"], [{ id: "project", sessions: [] }]);
+		const open = vi.fn();
+		const withShell = ({ children }: { children: ReactNode }) => wrapper({ children: <SessionLinkFallbackContext.Provider value={{ open, cancel: vi.fn() }}>{children}</SessionLinkFallbackContext.Provider> });
+		const { result } = renderHook(() => useSessionLinkNavigation("box-a"), { wrapper: withShell });
+		for (const url of ["ao://sessions/project/session", "ao://sessions/project/session/artifacts/plan.md"]) {
+			act(() => expect(result.current(url)).toBe(true));
+			expect(open).toHaveBeenLastCalledWith(url, false);
+		}
+		expect(mocks.navigate).not.toHaveBeenCalled();
 	});
 
 	it("resolves a Cloud chat link without querying local or remote workspaces", () => {

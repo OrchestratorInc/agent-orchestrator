@@ -24,6 +24,7 @@ import { orchestratorSidebarLayout, sidebarOrchestrators } from "./projectbots/P
 import { SettingsProvider } from "./SettingsDialog";
 import {
 	STANDALONE_PROJECT_KIND,
+	CLOUD_STANDALONE_WORKSPACE_ID,
 	STANDALONE_WORKSPACE_ID,
 	type WorkspaceSession,
 	type WorkspaceSummary,
@@ -39,6 +40,7 @@ import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
+import { publishSavedRemoteHosts } from "../lib/saved-remote-hosts";
 import { resetPRTabs } from "../lib/pr-tabs";
 import { resetSessionPreviewWarmth } from "../hooks/useSessionPreviewHover";
 import { FOLDER_HOME_DROP_ID } from "./SidebarProjectFolders";
@@ -864,31 +866,45 @@ describe("Sessions and orchestrators", () => {
 		expect(detail?.querySelector("[data-session-where]")).toBeNull();
 	});
 
-	it("opens a new chat in the last project from the Sessions +", async () => {
+	it.each(["/", "/automations", "/orchestrators/proj-1", "/projects/proj-1/sessions/sess-1"])("opens a standalone chat from the Standalone sessions + at %s, whatever project was last used", async (pathname) => {
 		const user = userEvent.setup();
 		window.localStorage.setItem("ao.newTask.lastProject", "proj-1");
+		mockLocation.pathname = pathname;
+		if (pathname.startsWith("/projects/")) Object.assign(mockParams, { projectId: "proj-1", sessionId: "sess-1" });
 		renderSidebar({ workspaces: [project, adhoc] });
 
 		await user.click(screen.getByRole("button", { name: "New chat" }));
-		// No menu to choose from: the chat page's picker changes the project.
 		expect(screen.queryByRole("menu")).toBeNull();
-		expect(navigateMock).toHaveBeenCalledWith({
-			to: "/new",
-			search: { project: "proj-1", host: undefined, report: undefined },
-			replace: false,
-		});
-	});
-
-	it("opens a projectless new chat from the Sessions + when no project was last used", async () => {
-		const user = userEvent.setup();
-		renderSidebar({ workspaces: [project, adhoc] });
-
-		await user.click(screen.getByRole("button", { name: "New chat" }));
 		expect(navigateMock).toHaveBeenCalledWith({
 			to: "/new",
 			search: { project: undefined, host: undefined, report: undefined },
 			replace: false,
 		});
+	});
+
+	it.each([
+		{ open: "a connected computer's standalone session", params: { hostId: "box-b", sessionId: "s" }, status: "connected" as const, target: { projectId: STANDALONE_WORKSPACE_ID, hostId: "box-b" } },
+		{ open: "an offline computer's standalone session", params: { hostId: "box-b", sessionId: "s" }, status: "offline" as const, target: null },
+		{ open: "a connected computer's worker", params: { hostId: "box-b", projectId: "proj-1", sessionId: "s" }, status: "connected" as const, target: null },
+		{ open: "the user's own Cloud standalone session", params: { projectId: "cloud-agent", sessionId: "s" }, status: "connected" as const, target: { projectId: CLOUD_STANDALONE_WORKSPACE_ID } },
+		{ open: "a Cloud standalone session shared with the user", params: { projectId: "shared-agent", sessionId: "s" }, status: "connected" as const, target: null },
+	])("picks the computer of the Standalone sessions + from $open", async ({ params, status, target }) => {
+		const user = userEvent.setup();
+		const agent: WorkspaceSummary = { ...workspace, id: "cloud-agent", kind: "cloud", standaloneAgent: true, sessions: [] };
+		publishSavedRemoteHosts([{ hostId: "box-b", label: "Box B", status }]);
+		Object.assign(mockParams, params);
+		renderSidebar({ workspaces: [project, adhoc, agent, { ...agent, id: "shared-agent", shared: { source: "link" } as WorkspaceSummary["shared"] }] });
+		useUiStore.setState({ newTaskRequest: null });
+
+		await user.click(screen.getByRole("button", { name: "New chat" }));
+		publishSavedRemoteHosts([]);
+		if (target) {
+			expect(useUiStore.getState().newTaskRequest).toMatchObject(target);
+			expect(navigateMock).not.toHaveBeenCalled();
+			return;
+		}
+		expect(useUiStore.getState().newTaskRequest).toBeNull();
+		expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ to: "/new", search: { project: undefined, host: undefined, report: undefined } }));
 	});
 
 	it("lists every orchestrator in Orchestrator V2, opens the new bot dialog directly, and warns before deletion from the context menu", async () => {

@@ -253,6 +253,8 @@ export type CloudConversation = {
 	retryStartup(): Promise<void>;
 	/** An older page of the history is being read. */
 	loadingOlder: boolean;
+	/** No older page is on its way: until then a wake can lack the prompt that marks it. */
+	historySettled: boolean;
 	olderError?: string;
 	/** Reads the page before the oldest loaded event (the chat opens on its newest page). */
 	loadOlder(): Promise<void>;
@@ -1201,6 +1203,7 @@ export function useCloudConversation(input: {
 		refresh,
 		retryStartup,
 		loadingOlder,
+		historySettled: !recentPending && !loadingOlder,
 		olderError: olderFailure?.chatKey !== undefined && olderFailure.chatKey === chatKey ? olderFailure.message : undefined,
 		loadOlder: loadOlderPage,
 	};
