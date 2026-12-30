@@ -5359,6 +5359,7 @@
 	"remote.removeHost": "Remover {{label}}",
 	"remote.setupHint": "Execute ao remote pair na outra máquina para obter o endereço e um código de pareamento de uso único. Se o acesso remoto estiver desativado, execute antes ao remote on nela.",
 	"remote.filledFromLink": "Preenchido a partir de um link aberto por outro app. Confira o nome e o endereço antes de adicionar o host.",
+	"remote.linkPlainHttp": "Este endereço usa HTTP sem criptografia, então outras pessoas na rede podem ler o código de pareamento. Adicione-o apenas em uma rede confiável.",
 	"remote.linkOffered": "Outro app abriu um link para adicionar um host",
 	"remote.linkOfferedDescription": "{{name}} em {{address}}. Substituir sobrescreve o que está neste formulário agora.",
 	"remote.linkReplace": "Substituir",

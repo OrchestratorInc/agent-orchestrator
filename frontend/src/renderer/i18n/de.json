@@ -5209,6 +5209,7 @@
 	"remote.removeHost": "{{label}} entfernen",
 	"remote.setupHint": "Führen Sie ao remote pair auf dem anderen Computer aus, um die Adresse und einen einmaligen Kopplungscode zu erhalten. Ist der Fernzugriff aus, führen Sie dort zuerst ao remote on aus.",
 	"remote.filledFromLink": "Aus einem Link einer anderen App ausgefüllt. Prüfen Sie Name und Adresse, bevor Sie den Host hinzufügen.",
+	"remote.linkPlainHttp": "Diese Adresse nutzt unverschlüsseltes HTTP, daher können andere im Netzwerk den Kopplungscode mitlesen. Fügen Sie sie nur in einem vertrauenswürdigen Netzwerk hinzu.",
 	"remote.linkOffered": "Eine andere App hat einen Link zum Hinzufügen eines Hosts geöffnet",
 	"remote.linkOfferedDescription": "{{name}} unter {{address}}. „Ersetzen“ überschreibt, was jetzt in diesem Formular steht.",
 	"remote.linkReplace": "Ersetzen",

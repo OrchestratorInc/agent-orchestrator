@@ -5359,6 +5359,7 @@
 	"remote.removeHost": "Supprimer {{label}}",
 	"remote.setupHint": "Exécutez ao remote pair sur l’autre machine pour obtenir son adresse et un code d’appairage à usage unique. Si l’accès à distance est désactivé, exécutez d’abord ao remote on sur cette machine.",
 	"remote.filledFromLink": "Rempli à partir d’un lien ouvert par une autre app. Vérifiez le nom et l’adresse avant d’ajouter l’hôte.",
+	"remote.linkPlainHttp": "Cette adresse utilise HTTP sans chiffrement : d’autres personnes sur le réseau peuvent lire le code d’appairage. Ne l’ajoutez que sur un réseau de confiance.",
 	"remote.linkOffered": "Une autre app a ouvert un lien pour ajouter un hôte",
 	"remote.linkOfferedDescription": "{{name}} à l’adresse {{address}}. Remplacer écrase le contenu actuel de ce formulaire.",
 	"remote.linkReplace": "Remplacer",

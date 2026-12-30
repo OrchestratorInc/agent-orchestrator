@@ -16,6 +16,7 @@ import { useSettings } from "../../hooks/useSettings";
 import { useShareSkillsWithHosts, type HostSkillSharing } from "../../hooks/useShareSkillsWithHosts";
 import { useLocalSignInDialogStore } from "../../stores/local-signin-dialog-store";
 import { useUiStore } from "../../stores/ui-store";
+import { isLoopbackHost } from "../../../shared/browser-site-block";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -29,6 +30,11 @@ type AddLink = { label: string; url: string; code: string };
 
 // A link main handed over after this page had already closed, for its next mount.
 let undeliveredLink: AddLink | null = null;
+
+function sendsCodeUnencrypted(address: string): boolean {
+	const parsed = URL.parse(address.trim());
+	return parsed?.protocol === "http:" && !isLoopbackHost(parsed.hostname);
+}
 
 function SkillSharingNote({ sharing }: { sharing: HostSkillSharing | undefined }) {
 	const { t } = useTranslation();
@@ -350,7 +356,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		<form className="flex w-full flex-col" onSubmit={(event) => void save(event)} ref={formRef}>
 			<SettingsSection title={editing ? t("remote.editHost", { label: editing.label }) : t("remote.addHost")} grouped>
 				<p className="settings-content-row text-pretty text-control leading-4 text-settings-muted">{t("remote.setupHint")}</p>
-				{fromLink && !editing ? <p className="settings-content-row text-pretty text-control leading-4 text-warning" role="status">{t("remote.filledFromLink")}</p> : null}
+				{fromLink && !editing ? <p className="settings-content-row text-pretty text-control leading-4 text-warning" role="status">{t("remote.filledFromLink")}{sendsCodeUnencrypted(url) ? <span className="mt-1 block">{t("remote.linkPlainHttp")}</span> : null}</p> : null}
 				{offeredLink ? (
 					<SettingsRow label={t("remote.linkOffered")} description={<span className="wrap-anywhere" role="status">{t("remote.linkOfferedDescription", { name: offeredLink.label, address: offeredLink.url })}</span>}>
 						<div className="flex items-center gap-1">

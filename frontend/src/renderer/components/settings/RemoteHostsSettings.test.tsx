@@ -61,6 +61,17 @@ afterEach(() => {
 	remotes.onAddLink.mockClear();
 });
 
+it("warns that a link's pairing code is readable on the network only for a plain HTTP address", async () => {
+	remotes.takePendingAddLink.mockResolvedValueOnce({ label: "dev-box", url: "http://192.0.2.10:3011", code: "ABCD-1234" });
+	renderSettings();
+	expect(await screen.findByText(/uses plain HTTP/)).toBeVisible();
+	const address = screen.getByRole("textbox", { name: "Address" });
+	for (const safe of ["https://dev-box.example.dev", "http://127.0.0.1:3011"]) {
+		fireEvent.change(address, { target: { value: safe } });
+		expect(screen.queryByText(/uses plain HTTP/)).toBeNull();
+	}
+});
+
 it("fills in Add host from a link another app opened, and adds nothing until the user does", async () => {
 	remotes.takePendingAddLink.mockResolvedValueOnce({ label: "dev-box", url: "https://3011-m1.example.dev", code: "ABCD-1234" });
 	renderSettings();
