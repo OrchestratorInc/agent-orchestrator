@@ -156,6 +156,40 @@ describe("NewOrchestratorFlow", () => {
 		expect(cloud.create).toHaveBeenCalledWith(expect.objectContaining({ agent: { id: "codex", model: "deep", effort: "high" } }));
 	});
 
+	it("reads Cloud's agents again on every return to it, and makes nothing until they are in", async () => {
+		await toRepos();
+		await pickPlace("cloud");
+		await pickPlace("machines");
+		let read = () => {};
+		account.refreshConnections.mockImplementationOnce(() => new Promise<void>((resolve) => { read = resolve; }));
+		await pickPlace("cloud");
+		expect(row("agent")).toBe("Agent: Codex");
+		expect(button("Add repos later").props.disabled).toBe(true);
+		await act(async () => { read(); });
+		expect(button("Add repos later").props.disabled).toBe(false);
+	});
+
+	it("sends no level when Cloud names its default model but not the level it starts at", async () => {
+		account.connections = connected("claude-code");
+		account.client.listAgentModels.mockResolvedValueOnce({ source: "worker", newSessionDefault: { model: "fast" }, models: [{ id: "fast", displayName: "Fast", default: true, efforts: ["low", "high"] }] } as never);
+		await toRepos();
+		await pickPlace("cloud");
+		expect(texts()).toContain("Default");
+		await tap(/^Add repos later/);
+		expect(cloud.create).toHaveBeenCalledWith(expect.objectContaining({ agent: { id: "claude-code" } }));
+	});
+
+	it("reads the models again once one is picked, when the first read failed", async () => {
+		account.connections = connected("cursor");
+		account.client.listAgentModels.mockRejectedValueOnce(new Error("offline"));
+		await toRepos();
+		await pickPlace("cloud");
+		expect(texts()).not.toContain("Effort");
+		await press("orchestrator-model");
+		await act(async () => { push.mock.lastCall![0].onSelect("deep"); });
+		expect([row("model"), texts().includes("Effort")]).toEqual(["Model: Deep", true]);
+	});
+
 	it("leaves the model and level to Cloud when neither is picked", async () => {
 		await toRepos();
 		await pickPlace("cloud");

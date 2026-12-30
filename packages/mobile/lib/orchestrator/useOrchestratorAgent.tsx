@@ -42,7 +42,7 @@ function useCloudOffer(chosen: boolean): { orgId: string; offer?: Offer; start: 
 		if (!orgId) return;
 		let cancelled = false;
 		void refreshConnections().finally(() => { if (!cancelled) setReadFor(orgId); });
-		return () => { cancelled = true; };
+		return () => { cancelled = true; setReadFor(""); };
 	}, [orgId, refreshConnections]);
 	return useMemo(() => {
 		if (!orgId || readFor !== orgId || !connectionsLoaded) return { orgId, start: null };
@@ -111,6 +111,10 @@ export function useOrchestratorAgent(machine: { id: string; config?: ServerConfi
 			.catch(() => {});
 		return () => { cancelled = true; polling.abort(); };
 	}, [agentId, config, connected, machineId]);
+	const catalog = loaded && loaded.machineId === machineId && loaded.agent === agentId ? loaded.catalog : undefined;
+	const model = pick?.model ?? "";
+	// The model sheet can read a list that failed here.
+	const unreadModel = catalog ? "" : model;
 	useEffect(() => {
 		if (!agentId || !orgId || !connected) return;
 		let cancelled = false;
@@ -118,12 +122,10 @@ export function useOrchestratorAgent(machine: { id: string; config?: ServerConfi
 			.then((models) => { if (!cancelled) setLoaded({ machineId, agent: agentId, catalog: cloudNewTaskCatalog(agentId, models), release: isReleaseCatalog(models) }); })
 			.catch(() => {});
 		return () => { cancelled = true; };
-	}, [agentId, client, connected, machineId, orgId, rereads]);
-	const catalog = loaded && loaded.machineId === machineId && loaded.agent === agentId ? loaded.catalog : undefined;
-	const model = pick?.model ?? "";
+	}, [agentId, client, connected, machineId, orgId, rereads, unreadModel]);
 	const runningModel = model ? catalog?.models.find((item) => item.id === model) : catalog?.models.find((item) => item.isDefault);
 	// Cloud's list doesn't say what level a default model starts at, unless Cloud starts it itself.
-	const levelUnknown = cloud && !model && !pick?.effort && !catalog?.cloudAppliesDefault;
+	const levelUnknown = cloud && !model && !pick?.effort && !(catalog?.cloudAppliesDefault && runningModel?.defaultEffort);
 	const effortChoices = useMemo(() => {
 		const choices = spawnEffortChoices(runningModel, pick?.effort);
 		return levelUnknown ? choices.map((choice) => ({ ...choice, selected: false })) : choices;
@@ -147,7 +149,7 @@ export function useOrchestratorAgent(machine: { id: string; config?: ServerConfi
 		hostId: machine?.id,
 		onSelect: (id) => change((current) => (!current || (current.model ?? "") === id ? current : { agent: current.agent, ...(id ? { model: id } : {}) })),
 	})); };
-	const agentLabel = offer?.agents.find((agent) => agent.id === agentId)?.label ?? agentId;
+	const agentLabel = offer?.agents.find((agent) => agent.id === agentId)?.label ?? (cloud && agentId ? cloudAgentLabel(agentId) : agentId);
 	const modelLabel = model ? spawnModelLabel(agentId ?? "", catalog?.models ?? [], model) : "Default model";
 	const shownEffort = effortChoices.find((choice) => choice.selected)?.value;
 	const loading = cloud ? !pick && (!offer || offer.agents.length > 0) : !offer && !error && connected;
@@ -157,7 +159,7 @@ export function useOrchestratorAgent(machine: { id: string; config?: ServerConfi
 			...(model ? (catalog?.selectionMode === "mode" ? { mode: model } : { model }) : {}),
 			...(effort ? { effort } : {}),
 		} : undefined,
-		unsettled: cloud && (gone || !pick),
+		unsettled: cloud && (!offer || gone || !pick),
 		rows: (
 			<View style={styles.list}>
 				<SettingRow title="Agent" value={loading ? "Loading…" : offer && !offer.agents.length ? "None available" : agentLabel ?? "Choose an agent"} mark={agentId ? <AgentLogo harness={agentId} size={iconSize.lg} /> : undefined} onPress={chooseAgent} disabled={disabled || !offer?.agents.length} styles={styles} testID="orchestrator-agent" />
