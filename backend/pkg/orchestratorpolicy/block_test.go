@@ -72,7 +72,7 @@ func TestOrchestratorCommandsThatRun(t *testing.T) {
 		"ao pr merge 42", "ao spawn --prompt \"$(cat <<'EOF'\ngit push and rm -rf /REPO\nEOF\n)\"", "ao --json session ls",
 		// Writing outside every repo.
 		"echo hi > /tmp/ao9-a.md", "echo hi > /NOTES/a.md", "cat <<'EOF' > /ART/plan.md\n# git push\nEOF", "mkdir -p /ART/shots && cp /REPO/a.png /ART/shots/",
-		"D=$(mktemp -d); echo x > \"$D/a\"; rm -rf \"$D\"", "echo x > \"$TMPDIR/a\"", "for n in 1 2; do gh pr view $n > /tmp/pr-$n.json; done",
+		"D=$(mktemp -d); echo x > \"$D/a\"; rm -rf \"$D\"", "echo x > \"$TMPDIR/a\"", "cat > \"$AO_ARTIFACT_DIR/report.html\"", "for n in 1 2; do gh pr view $n > /tmp/pr-$n.json; done",
 		"cd /tmp && echo x > a.txt && sed -i '' s/a/b/ a.txt", "chmod 644 /NOTES/a.md", "tee /tmp/a /tmp/b < /REPO/a", "cp -R /REPO/src /tmp/src",
 		"(cd /tmp && echo x > a); echo done", "bash -lc 'git status'",
 		// Options with values, scripts a shell reads, looked-up programs and GitLab.
@@ -114,6 +114,7 @@ func TestOrchestratorCommandsThatAreBlocked(t *testing.T) {
 		"(cd /tmp); echo x > a": "files in a repo", "bash -c 'echo x > /REPO/a'": "files in a repo", "echo $(rm -rf /REPO)": "files in a repo",
 		"echo x > /REPO/.git/config": "files in a repo", "tar xzf /tmp/a.tgz -C /REPO": "files in a repo", "timeout 5 rm /REPO/a": "files in a repo",
 		"cat > /ART/../../src/escape.md": "files in a repo", "cat <(touch /REPO/x)": "files in a repo",
+		"cat > \"$AO_ARTIFACT_DIR/../../src/escape.md\"": "files in a repo", "AO_ARTIFACT_DIR=/REPO; echo x > \"$AO_ARTIFACT_DIR/main.go\"": "files in a repo", "unset AO_ARTIFACT_DIR; echo x > \"$AO_ARTIFACT_DIR/report.html\"": "can't tell",
 		"cd \"$X\" && echo x > a": "can't tell", "echo x > \"$OUT\"": "can't tell", "git ls-files | xargs rm": "can't tell",
 		"ao artifact get ao-2 main.go -o /REPO/main.go": "files in a repo", "ao render /ART/p.html --check --out=/REPO/logo.png": "files in a repo",
 		// Folders the shell may still be in, and links along a path.
@@ -190,6 +191,10 @@ func TestOrchestratorCommandsThatAreBlocked(t *testing.T) {
 		if !strings.Contains(reason, want) {
 			t.Errorf("Command(%q) = %q, want a reason with %q", command, reason, want)
 		}
+	}
+	policy.Artifacts = ""
+	if reason := policy.Command(`cat > "$AO_ARTIFACT_DIR/report.html"`, ""); !strings.Contains(reason, "can't tell") {
+		t.Errorf("Command with empty Artifacts = %q, want a reason with %q", reason, "can't tell")
 	}
 }
 
