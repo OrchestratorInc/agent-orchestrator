@@ -273,7 +273,7 @@ import { samePullRequest } from "../../../../../packages/shared/chat/pull-reques
 import { indexSplitReplies } from "../../../../../packages/shared/chat/split-replies";
 import { accountFailure, daemonTurnIds, drawnText, isHumanSteer, joiningAnswer, replacedBotNotices, saidAfter, shownWakeItems, turnFacts, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
-import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
+import { ChatLinkProvider, ChatSubagentLinks, ComposerLinkProvider } from "./ChatMarkdown";
 import { admitArrivals, ChatEntrance, createChatEntranceGate, isChatQuiet } from "./chat-entrance";
 import { notRendered, pageHidden } from "../../lib/page-hidden";
 import { ChatImageSourceProvider } from "./chat-image-source";
@@ -2697,20 +2697,24 @@ function ChatWorkspaceContent({
 	const composerApproval = useMemo(
 		() =>
 			stablePendingApproval ? (
-				<ApprovalCard
-					activity={stablePendingApproval}
-					onDecide={onDecide}
-					busy={busy || !onDecide}
-					lockedReason={onDecide ? undefined : composerLockedPlaceholder}
-					embedded
-				/>
+				<ComposerLinkProvider>
+					<ApprovalCard
+						activity={stablePendingApproval}
+						onDecide={onDecide}
+						busy={busy || !onDecide}
+						lockedReason={onDecide ? undefined : composerLockedPlaceholder}
+						embedded
+					/>
+				</ComposerLinkProvider>
 			) : undefined,
 		[busy, composerLockedPlaceholder, onDecide, stablePendingApproval],
 	);
 	const composerElicitation = useMemo(
 		() =>
 			stablePendingUserInput && !questionInChat ? (
-				<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} onResolve={onResolveInput} />
+				<ComposerLinkProvider>
+					<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} onResolve={onResolveInput} />
+				</ComposerLinkProvider>
 			) : undefined,
 		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
 	);
@@ -5041,6 +5045,7 @@ export function Timeline({
 	}, []);
 	const hoveredMarkerRef = useRef<number | null>(null);
 	hoveredMarkerRef.current = hoveredMarker;
+	const minimapKeyboardFocus = useRef(false);
 	const [messageEdit, setMessageEdit] = useState<MessageEditDraft | undefined>(
 		() => (draftPersistenceAvailable ? readChatSessionDraft(draftScope).inlineEdit : undefined),
 	);
@@ -7705,6 +7710,7 @@ export function Timeline({
 		// -Infinity, not 0: early in a page's life performance.now() is under 400ms.
 		clearRelatch();
 		readerIntentAt.current = Number.NEGATIVE_INFINITY;
+		minimapKeyboardFocus.current = false;
 		setHoveredMarker(index);
 		// The jump waits for the release: a press between two ticks that turns into a
 		// drag scrubs from where it was pressed, not from the nearest tick's prompt.
@@ -7769,6 +7775,7 @@ export function Timeline({
 	}
 
 	function onScrollbarKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+		minimapKeyboardFocus.current = true;
 		readerInputAt.current = performance.now();
 		cancelScrollFollow();
 		cancelMarkerReaim();
@@ -8117,9 +8124,13 @@ export function Timeline({
 				onFocus={() => {
 					// A press focuses the track too: keep the tick under the pointer.
 					if (drag.current || !minimapEnabled || minimapCrowdedRef.current || scrollbar.current < 0) return;
+					minimapKeyboardFocus.current = true;
 					setHoveredMarker(scrollbar.current);
 				}}
-				onBlur={() => setHoveredMarker(null)}
+				onBlur={() => {
+					// A click hands focus to the composer with the pointer still on the tick.
+					if (minimapKeyboardFocus.current) setHoveredMarker(null);
+				}}
 				onPointerLeave={() => setHoveredMarker(null)}
 					className={cn(
 						"group/scroll absolute inset-y-3 left-1 z-10 w-6 touch-none rounded-full outline-none focus-visible:ring-1 focus-visible:ring-logo-accent/60",

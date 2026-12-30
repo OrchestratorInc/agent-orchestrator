@@ -8352,7 +8352,7 @@ func TestSystemPrompt_OrchestratorGetsArtifactGuidance(t *testing.T) {
 			"Do not copy a worker's file into your own artifact directory",
 			"Only link a local artifact if a worker attached it to a report or `ao artifact ls <session> --json`",
 			"Link the worker's original deliverable when it exists locally",
-			"name the cloud session and file",
+			"link the cloud session and name the file",
 		} {
 			if !strings.Contains(sp, want) {
 				t.Fatalf("orchestrator prompt (chat=%v) missing %q:\n%s", chat, want, sp)

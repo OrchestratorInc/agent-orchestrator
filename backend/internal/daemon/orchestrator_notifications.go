@@ -6,6 +6,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/orchestratorevent"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 type orchestratorNotificationStore interface {
@@ -37,15 +38,14 @@ func (o orchestratorNotifications) waiting(ctx context.Context, id, source domai
 	own := o.v2(ctx, rec)
 	if pending, err := o.store.PendingInteractions(ctx, source); err == nil && len(pending) > 0 {
 		last := pending[len(pending)-1]
-		question = last.Summary
 		if last.Kind != domain.ActivityKindUserInput {
-			if !own {
-				question = ""
+			if own {
+				question = domain.NameSessionLinks(ctx, last.Summary, o.store.GetSession)
 			}
 		} else if own || o.v2Worker(ctx, rec) {
-			question = orchestratorevent.QuestionLine(last)
+			question = orchestratorevent.QuestionLine(ctx, last, o.store.GetSession)
 		} else {
-			question = domain.PlainText(last.Summary)
+			question = orchestratorv2.CleanAndNameSessionLinks(last.Summary, domain.SessionTitles(ctx, o.store.GetSession), domain.PlainText)
 		}
 	}
 	if !own {

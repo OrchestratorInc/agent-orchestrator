@@ -115,7 +115,8 @@ describe.each([false, true])("shared settings page, Cloud=%s", (cloud) => {
 		fireEvent.submit(document.getElementById("project-settings-form")!);
 		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed", error: "Save rejected" })));
 		expect(save).toHaveBeenCalledWith(expect.objectContaining({ attributionCommitTrailer: false }), expect.any(Object));
-		expect(within(screen.getByTestId("setting-attribution")).getByText(/Unsaved changes.*Save rejected/)).toHaveAttribute("aria-live", "polite");
+		expect(within(screen.getByTestId("setting-attributionCommitTrailer")).getByText(/Unsaved changes.*Save rejected/)).toHaveAttribute("aria-live", "polite");
+		expect(within(screen.getByTestId("setting-attributionPRFooter")).queryByText(/Unsaved changes/)).not.toBeInTheDocument();
 		expect(within(screen.getByTestId("setting-autoReview")).queryByText(/Unsaved changes/)).not.toBeInTheDocument();
 	});
 
