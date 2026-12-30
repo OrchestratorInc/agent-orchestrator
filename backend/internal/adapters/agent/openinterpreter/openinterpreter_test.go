@@ -37,6 +37,7 @@ func TestLaunchPreservesNativeConfigurationAndPromptBoundary(t *testing.T) {
 	}
 	joined := strings.Join(cmd[:len(cmd)-2], " ")
 	if !strings.Contains(joined, `mcp_servers.ao.command="/opt/Orchestrator App/ao"`) ||
+		!strings.Contains(joined, "features.shell_snapshot=false") ||
 		!strings.Contains(joined, `mcp_servers.ao.args=["mcp","--browser-run-only"]`) ||
 		!strings.Contains(joined, "AO_BROWSER_CAPABILITY") || strings.Contains(joined, "keep-out") {
 		t.Fatal("Open Interpreter must pass the browser credential by name only")

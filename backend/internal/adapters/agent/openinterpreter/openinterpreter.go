@@ -101,6 +101,11 @@ func (p *Plugin) command(ctx context.Context, resume, workspace, prompt string, 
 	}
 	// --no-daemon disables both shared-server reuse and automatic startup.
 	cmd = append(cmd, "--no-daemon", "-c", "check_for_update_on_startup=false")
+	// The Rust CLI snapshots exported shell variables to disk by default.
+	// Keep the capability in the live process environment only.
+	if browserRunCommand != "" {
+		cmd = append(cmd, "-c", "features.shell_snapshot=false", "-c", "features.shell_snapshot_v2=false")
+	}
 	cmd = append(cmd, browsertool.CodexArgs(browserRunCommand)...)
 	cmd = append(cmd, flags...)
 	if workspace != "" {
