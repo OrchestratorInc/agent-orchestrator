@@ -123,8 +123,10 @@ async function sendSkills(hostId: HostId, local: LocalSkills, signal: AbortSigna
 		if (apiErrorCode(error) === "VIEW_ONLY") return { state: "viewOnly", skipped: [] };
 		if (!response.ok) throw apiErrorException(error, "A skill could not be removed from the host.");
 	}
-	let full = false;
-	for (const skill of local.skills) {
+	let refusedBytes = Number.POSITIVE_INFINITY;
+	// Updates go first, so a new skill cannot take the room they need.
+	const updatesFirst = [...local.skills].sort((a, b) => Number(held.has(b.folder)) - Number(held.has(a.folder)));
+	for (const skill of updatesFirst) {
 		const { folder } = skill;
 		const current = held.get(folder);
 		if (current?.hash === skill.hash) {
@@ -135,7 +137,7 @@ async function sendSkills(hostId: HostId, local: LocalSkills, signal: AbortSigna
 			skipped.push({ folder, reason: "folder" });
 			continue;
 		}
-		if (full) {
+		if (!current && skill.bytes >= refusedBytes) {
 			skipped.push({ folder, reason: "full" });
 			continue;
 		}
@@ -162,7 +164,7 @@ async function sendSkills(hostId: HostId, local: LocalSkills, signal: AbortSigna
 		const code = apiErrorCode(sent.error);
 		if (code === "VIEW_ONLY") return { state: "viewOnly", skipped: [] };
 		if (code === "SKILL_LIBRARY_FULL") {
-			full = true;
+			refusedBytes = Math.min(refusedBytes, skill.bytes);
 			skipped.push({ folder, reason: "full" });
 		} else if (code?.startsWith("SKILL_")) {
 			skipped.push({ folder, reason: "refused", message: apiErrorMessage(sent.error) });
