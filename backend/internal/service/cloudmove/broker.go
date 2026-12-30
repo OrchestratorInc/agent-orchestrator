@@ -33,12 +33,11 @@ type Subject struct {
 
 // Request is one move for the app to run.
 type Request struct {
-	ID      string  `json:"id"`
-	Subject Subject `json:"subject"`
-	// CloudOrgID is the Cloud organization the subject is in, when it moves here. Empty moves it to Cloud.
-	CloudOrgID       string `json:"cloudOrgId,omitempty" description:"The Cloud organization the subject is in, when it moves to this computer. Absent moves it to Orchestrator Cloud."`
-	ProjectID        string `json:"projectId,omitempty" description:"This computer's project, for a move here."`
-	WaitForSessionID string `json:"waitForSessionId,omitempty" description:"The session whose turn ends before it moves."`
+	ID               string  `json:"id"`
+	Subject          Subject `json:"subject"`
+	CloudOrgID       string  `json:"cloudOrgId,omitempty" description:"The Cloud organization the subject is in, when it moves to this computer. Absent moves it to Orchestrator Cloud."`
+	ProjectID        string  `json:"projectId,omitempty" description:"This computer's project, for a move here."`
+	WaitForSessionID string  `json:"waitForSessionId,omitempty" description:"The session whose turn ends before it moves."`
 }
 
 // Status is where a move stands.

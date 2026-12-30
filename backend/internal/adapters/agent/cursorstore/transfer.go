@@ -142,7 +142,7 @@ func Unpack(ctx context.Context, root string, r io.Reader, cwd, backupDir string
 		}
 	}
 	if _, err := CopySelectedIn(ctx, LayoutTerminal, root, filepath.Join(source, "store.db"), cwd, ""); err != nil {
-		_ = os.Rename(before, here) // does nothing without an older one
+		_ = os.Rename(before, here)
 		return "", err
 	}
 	return id, nil

@@ -225,7 +225,6 @@ type ClaudeImportOptions struct {
 	ConfigDir string
 	// LaunchCwd is the working directory Claude Code will run in. It must exist.
 	LaunchCwd string
-	// BackupDir is where files already in place are copied before they are replaced. Empty keeps them in place.
 	BackupDir string
 }
 

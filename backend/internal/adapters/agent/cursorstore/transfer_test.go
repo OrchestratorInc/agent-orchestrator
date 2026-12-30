@@ -71,8 +71,6 @@ func TestUnpackAppliesTheWAL(t *testing.T) {
 	assertResumable(t, root, cwd, "Renamed in Cloud")
 }
 
-// An orchestrator that moves away and back has the same directory again, with
-// its chat from before it left.
 func TestUnpackReplacesAnOlderChatItBacksUp(t *testing.T) {
 	pack := func(title string) []byte {
 		source := fixture(t, t.TempDir(), t.TempDir())

@@ -51,7 +51,6 @@ func MachineZoneName(ctx context.Context, dataDir string) string {
 		}
 	}
 	if offset != 0 && offset%3600 == 0 {
-		// These names count hours behind UTC.
 		return fmt.Sprintf("Etc/GMT%+d", -offset/3600)
 	}
 	return "UTC"

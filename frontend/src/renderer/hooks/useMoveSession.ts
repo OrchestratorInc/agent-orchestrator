@@ -317,7 +317,6 @@ export async function restoreIntake(from: ProjectRef, to: ProjectRef, intake: In
 
 export async function handOverIntake(from: ProjectRef, to: ProjectRef, intake: Intake | undefined): Promise<boolean> {
 	if (!intake) return true;
-	// A lost answer may hide a write that landed, so the destination is asked before intake turns back on at the source.
 	const there = await setIntake(to, intake).then(
 		() => true,
 		() => readIntake(to).then((saved) => saved?.enabled === true, () => undefined),

@@ -344,7 +344,6 @@ export async function moveSession(input: MoveSessionInput, deps: MoveDeps): Prom
 	}
 }
 
-/** Kept while it is refused: the destination still runs the orchestrator that a cancel deletes. */
 export async function undoCarried(state: MoveCloudRequest): Promise<void> {
 	await state.carried?.undo().then(() => {
 		state.carried = undefined;

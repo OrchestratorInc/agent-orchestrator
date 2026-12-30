@@ -247,8 +247,7 @@ type SpawnTransfer struct {
 	NativeArchive string
 	// FallbackPrompt starts the agent on a new conversation when the moved
 	// one cannot be resumed here.
-	FallbackPrompt string
-	// ConversationRequired refuses the start with ErrTransferConversation instead of falling back.
+	FallbackPrompt       string
 	ConversationRequired bool
 	// SystemNote is added to the launch's system prompt: what the agent must
 	// know about the move, such as the WIP commit it made, without a turn

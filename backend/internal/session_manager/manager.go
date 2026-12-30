@@ -1705,7 +1705,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// A V2 orchestrator never falls back to TUI: it runs in Chat or does not start.
 	modeExplicitlyRequested := cfg.RequestedMode.Valid() || m.chatOnlyOrchestrator(ctx, cfg.Kind)
 	mode := m.resolveSessionMode(ctx, cfg.Kind, cfg.RequestedMode)
-	if cfg.Transfer != nil && cfg.Transfer.NativeArchive != "" {
+	if cfg.Kind == domain.KindOrchestrator && cfg.Transfer != nil && cfg.Transfer.NativeArchive != "" {
 		mode = domain.SessionModeTUI
 	}
 	if mode == domain.SessionModeChat && m.chat != nil && cfg.AgentConfig.Permissions == "" &&

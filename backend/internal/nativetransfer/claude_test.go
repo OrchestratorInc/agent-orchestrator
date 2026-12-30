@@ -179,8 +179,6 @@ func TestImportClaudeKeepsExistingTranscript(t *testing.T) {
 	}
 }
 
-// An orchestrator that moves away and back has the same folder again, with its
-// chat from before it left.
 func TestImportClaudeReplacesAnOlderTranscriptItBacksUp(t *testing.T) {
 	f := newClaudeFixture(t)
 	buf, _ := exportFixture(t, f)

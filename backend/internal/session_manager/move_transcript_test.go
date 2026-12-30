@@ -161,7 +161,6 @@ func TestSpawnTransferResumesOrFallsBackToTheNote(t *testing.T) {
 	}
 }
 
-// A start that needs its conversation leaves nothing behind without it.
 func TestSpawnTransferNeedsItsConversation(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}

@@ -45,7 +45,6 @@ export function useCliMoves() {
 		const poll = async () => {
 			while (!signal.aborted) {
 				const work = !hasTrustedApiBaseUrl() ? undefined : await apiClient.POST("/api/v1/desktop/cloud-moves/next", {
-					// Waits on the daemon for up to 25 s, so it stays off the connections other requests share.
 					baseUrl: mediaBaseUrl(getApiBaseUrl()),
 					fetch: reportingFetch,
 					body: { signedIn, running: useCloudSuggestionsStore.getState().cliMove?.cli?.id },
