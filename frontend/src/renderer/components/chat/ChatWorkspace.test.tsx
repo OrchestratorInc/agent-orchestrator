@@ -6331,11 +6331,11 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByText("The controller is not connected")).not.toBeInTheDocument();
 	});
 
-	it("localizes the startup composer queue hint", async () => {
+	it("localizes the startup composer queue hint using the session agent before the harness arrives", async () => {
 		await appI18n.changeLanguage("zh-CN");
 		render(
 			<ChatWorkspace
-				snapshot={startingSnapshot("queued")}
+				snapshot={{ ...startingSnapshot("queued"), harness: "" }}
 				session={{ ...chatSession, provisionState: "provisioning", provisionSteps: startingSteps("running") }}
 				onResumeAgent={vi.fn()}
 			/>,
