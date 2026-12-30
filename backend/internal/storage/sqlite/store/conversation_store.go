@@ -2207,6 +2207,9 @@ func heldQueueForSettlement(ctx context.Context, q *gen.Queries, session domain.
 	}
 	held, err := conversationQueueHeld(ctx, q, conversationID, now)
 	if err == nil && !held {
+		held, err = q.HasChatLoginRelease(ctx, conversationID)
+	}
+	if err == nil && !held {
 		held, err = queueWaitsForAccountMove(ctx, q, session, conversationID, true)
 	}
 	if err != nil || !held {
@@ -2808,8 +2811,7 @@ type ConversationAwaitingLogin struct {
 	Harness        domain.AgentHarness
 }
 
-// ConversationsAwaitingLogin lists session conversations with an unanswered
-// credential demand.
+// ConversationsAwaitingLogin includes releases interrupted before dispatch.
 func (s *Store) ConversationsAwaitingLogin(ctx context.Context) ([]ConversationAwaitingLogin, error) {
 	rows, err := s.qr.SelectConversationsAwaitingLogin(ctx)
 	if err != nil {
@@ -2822,10 +2824,7 @@ func (s *Store) ConversationsAwaitingLogin(ctx context.Context) ([]ConversationA
 	return out, nil
 }
 
-// ConfirmConversationLogin clears a credential demand that a later check of the
-// session's account answered: at is when a check began that found the account
-// signed in and read its limits from the provider with that login. A demand
-// recorded at or after at stays, since that check cannot speak for it.
+// ConfirmConversationLogin records which queued turns still need release when a later check clears the demand.
 func (s *Store) ConfirmConversationLogin(ctx context.Context, conversationID string, at, now time.Time) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -2836,8 +2835,15 @@ func (s *Store) ConfirmConversationLogin(ctx context.Context, conversationID str
 			return err
 		}
 		account := conversationToDomain(row).Account
-		if account == nil || account.ReauthRequiredAt == nil || !account.ReauthRequiredAt.Before(at) {
+		if account == nil || account.ReauthRequiredAt == nil {
+			cleared, err = q.HasChatLoginRelease(ctx, conversationID)
+			return err
+		}
+		if !account.ReauthRequiredAt.Before(at) {
 			return nil
+		}
+		if err := q.RecordChatLoginRelease(ctx, conversationID); err != nil {
+			return err
 		}
 		markAuthenticated(account, at)
 		cleared = true

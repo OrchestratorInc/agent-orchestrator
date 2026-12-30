@@ -310,6 +310,10 @@ type ChatAttachmentLease struct {
 	Accepting      int64
 }
 
+type ChatLoginRelease struct {
+	TurnID string
+}
+
 type CloudSessionAccess struct {
 	CloudSessionID  string
 	OrgID           string

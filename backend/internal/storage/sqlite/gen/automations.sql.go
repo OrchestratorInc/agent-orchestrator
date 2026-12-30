@@ -163,6 +163,25 @@ func (q *Queries) AutomationSessionReadyToComplete(ctx context.Context, arg Auto
 	return exists, err
 }
 
+const cancelRemovedAccountRuns = `-- name: CancelRemovedAccountRuns :exec
+UPDATE automation_runs
+SET status = 'failed', finished_at = ?1, updated_at = ?1,
+    error_message = 'The account for this run was removed'
+WHERE status = 'pending' AND id IN (
+    SELECT run_id FROM automation_run_logins WHERE account_id = ?2
+)
+`
+
+type CancelRemovedAccountRunsParams struct {
+	Now       sql.NullTime
+	AccountID string
+}
+
+func (q *Queries) CancelRemovedAccountRuns(ctx context.Context, arg CancelRemovedAccountRunsParams) error {
+	_, err := q.db.ExecContext(ctx, cancelRemovedAccountRuns, arg.Now, arg.AccountID)
+	return err
+}
+
 const claimAutomationRun = `-- name: ClaimAutomationRun :execrows
 UPDATE automation_runs
 SET status = 'spawning', attempt_count = attempt_count + 1,

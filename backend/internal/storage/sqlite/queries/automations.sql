@@ -341,3 +341,11 @@ WHERE l.waiting_since IS NOT NULL AND r.status = 'pending';
 -- name: DetachIncompleteAutomationLaunch :exec
 UPDATE sessions SET automation_run_id = NULL
 WHERE automation_run_id = ? AND is_terminated = 1 AND automation_launch_completed = 0;
+
+-- name: CancelRemovedAccountRuns :exec
+UPDATE automation_runs
+SET status = 'failed', finished_at = sqlc.arg(now), updated_at = sqlc.arg(now),
+    error_message = 'The account for this run was removed'
+WHERE status = 'pending' AND id IN (
+    SELECT run_id FROM automation_run_logins WHERE account_id = sqlc.arg(account_id)
+);

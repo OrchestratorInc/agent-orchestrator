@@ -1140,6 +1140,20 @@ func (q *Queries) GetSwitchContinueOutcome(ctx context.Context, arg GetSwitchCon
 	return result_json, err
 }
 
+const hasChatLoginRelease = `-- name: HasChatLoginRelease :one
+SELECT EXISTS (
+    SELECT 1 FROM chat_login_releases l JOIN conversation_turns t ON t.id = l.turn_id
+    WHERE t.conversation_id = ? AND t.state = 'queued' AND t.promotion_started_at IS NULL AND t.rolled_back_at IS NULL
+)
+`
+
+func (q *Queries) HasChatLoginRelease(ctx context.Context, conversationID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasChatLoginRelease, conversationID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const hasConversationTurns = `-- name: HasConversationTurns :one
 SELECT EXISTS (SELECT 1 FROM conversation_turns WHERE conversation_id = ?)
 `
@@ -3195,6 +3209,17 @@ type RecomputeConversationCompactedAtParams struct {
 // provider history after rollback, not the latest one AO ever observed.
 func (q *Queries) RecomputeConversationCompactedAt(ctx context.Context, arg RecomputeConversationCompactedAtParams) error {
 	_, err := q.db.ExecContext(ctx, recomputeConversationCompactedAt, arg.UpdatedAt, arg.TargetConversationID)
+	return err
+}
+
+const recordChatLoginRelease = `-- name: RecordChatLoginRelease :exec
+INSERT OR IGNORE INTO chat_login_releases (turn_id)
+SELECT id FROM conversation_turns
+WHERE conversation_id = ? AND state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL
+`
+
+func (q *Queries) RecordChatLoginRelease(ctx context.Context, conversationID string) error {
+	_, err := q.db.ExecContext(ctx, recordChatLoginRelease, conversationID)
 	return err
 }
 
@@ -5840,6 +5865,10 @@ SELECT conversations.id AS conversation_id, sessions.id AS session_id, sessions.
 FROM conversations
 JOIN sessions ON sessions.id = conversations.current_session_id
 WHERE json_extract(conversations.account_json, '$.reauthRequiredAt') IS NOT NULL
+   OR conversations.id IN (
+       SELECT t.conversation_id FROM chat_login_releases l JOIN conversation_turns t ON t.id = l.turn_id
+       WHERE t.state = 'queued' AND t.promotion_started_at IS NULL AND t.rolled_back_at IS NULL
+   )
 `
 
 type SelectConversationsAwaitingLoginRow struct {
@@ -7664,7 +7693,7 @@ SET state = 'failed',
 WHERE handled_by_session_id = ?2
   AND state IN ('queued', 'running')
   AND NOT (state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL
-           AND conversation_id = ?3
+           AND (conversation_id = ?3 OR id IN (SELECT turn_id FROM chat_login_releases))
            AND EXISTS (SELECT 1 FROM conversations
                        WHERE id = conversation_turns.conversation_id
                          AND current_session_id = conversation_turns.handled_by_session_id))

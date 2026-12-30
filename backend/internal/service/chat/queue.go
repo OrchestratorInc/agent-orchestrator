@@ -48,6 +48,13 @@ func (s *Service) CancelQueuedTurn(
 		return err
 	}
 	controller, err := s.Controller(id)
+	if errors.Is(err, ErrNoController) {
+		conversation, err := s.store.ConversationForSession(ctx, id)
+		if err != nil {
+			return err
+		}
+		return s.store.CancelQueuedTurnByID(ctx, conversation.ID, turnID, s.now())
+	}
 	if err != nil {
 		return err
 	}

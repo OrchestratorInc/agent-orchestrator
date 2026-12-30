@@ -956,7 +956,7 @@ SET state = 'failed',
 WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
   AND state IN ('queued', 'running')
   AND NOT (state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL
-           AND conversation_id = sqlc.arg(held_conversation_id)
+           AND (conversation_id = sqlc.arg(held_conversation_id) OR id IN (SELECT turn_id FROM chat_login_releases))
            AND EXISTS (SELECT 1 FROM conversations
                        WHERE id = conversation_turns.conversation_id
                          AND current_session_id = conversation_turns.handled_by_session_id));
@@ -2795,7 +2795,22 @@ ORDER BY t.completed_at DESC LIMIT 1;
 SELECT conversations.id AS conversation_id, sessions.id AS session_id, sessions.harness
 FROM conversations
 JOIN sessions ON sessions.id = conversations.current_session_id
-WHERE json_extract(conversations.account_json, '$.reauthRequiredAt') IS NOT NULL;
+WHERE json_extract(conversations.account_json, '$.reauthRequiredAt') IS NOT NULL
+   OR conversations.id IN (
+       SELECT t.conversation_id FROM chat_login_releases l JOIN conversation_turns t ON t.id = l.turn_id
+       WHERE t.state = 'queued' AND t.promotion_started_at IS NULL AND t.rolled_back_at IS NULL
+   );
+
+-- name: RecordChatLoginRelease :exec
+INSERT OR IGNORE INTO chat_login_releases (turn_id)
+SELECT id FROM conversation_turns
+WHERE conversation_id = ? AND state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL;
+
+-- name: HasChatLoginRelease :one
+SELECT EXISTS (
+    SELECT 1 FROM chat_login_releases l JOIN conversation_turns t ON t.id = l.turn_id
+    WHERE t.conversation_id = ? AND t.state = 'queued' AND t.promotion_started_at IS NULL AND t.rolled_back_at IS NULL
+);
 
 
 -- Queued work stays held behind a failed source until its retry succeeds.

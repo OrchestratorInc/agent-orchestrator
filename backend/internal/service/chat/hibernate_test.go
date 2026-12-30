@@ -2908,8 +2908,25 @@ func TestReleaseAfterLoginReportsRestartFailure(t *testing.T) {
 
 func TestReleaseAfterLoginPreservesQueueOnRestart(t *testing.T) {
 	h, svc, resumed, calls := backgroundWakeHarness(t, func(context.Context, int32) error { return nil })
-	queueBeforeLoginRestart(t, h, svc)
+	turn := queueBeforeLoginRestart(t, h, svc)
 	ctx := t.Context()
+	if err := h.st.RequireSessionLogin(ctx, testSession, domain.NeedsSignIn, h.now()); err != nil {
+		t.Fatal(err)
+	}
+	at := h.now().Add(time.Second)
+	if cleared, err := h.st.ConfirmConversationLogin(ctx, h.ctrl.ConversationID(), at, at); err != nil || !cleared {
+		t.Fatal("login", err)
+	}
+	if err := h.st.SettleOrphanedTurns(ctx, testSession, "", at); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := h.st.ConversationsAwaitingLogin(ctx)
+	if err != nil || len(waiting) != 1 {
+		t.Fatalf("interrupted release for %s: %v %v", turn.ID, waiting, err)
+	}
+	if cleared, err := h.st.ConfirmConversationLogin(ctx, waiting[0].ConversationID, at, at); err != nil || !cleared {
+		t.Fatal("recover", err)
+	}
 	for range 2 {
 		if err := svc.ReleaseAfterLogin(ctx, testSession); err != nil {
 			t.Fatal(err)
@@ -2917,5 +2934,27 @@ func TestReleaseAfterLoginPreservesQueueOnRestart(t *testing.T) {
 	}
 	if calls.Load() != 1 || len(resumed.sentTexts()) != 1 {
 		t.Fatalf("restarts %d sends %v", calls.Load(), resumed.sentTexts())
+	}
+	if waiting, err := h.st.ConversationsAwaitingLogin(ctx); err != nil || len(waiting) != 0 {
+		t.Fatal("still pending", waiting, err)
+	}
+}
+
+func TestCancelQueuedTurnWhileSleepingForLogin(t *testing.T) {
+	h, svc, _, calls := backgroundWakeHarness(t, func(context.Context, int32) error { return nil })
+	ctx := t.Context()
+	turn, err := svc.QueueUserMessage(ctx, testSession, ports.ChatUserMessage{Text: "cancel me", ClientMessageID: "cancel"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.RequireSessionLogin(ctx, testSession, domain.NeedsSignIn, h.now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.CancelQueuedTurn(ctx, testSession, turn.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.st.TurnByID(ctx, turn.ID)
+	if err != nil || got.State != domain.TurnStateCancelled || calls.Load() != 0 {
+		t.Fatalf("turn %v, wakes %d, err %v", got.State, calls.Load(), err)
 	}
 }

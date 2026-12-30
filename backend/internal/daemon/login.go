@@ -87,15 +87,17 @@ func resumeWaiting(ctx context.Context, store *sqlite.Store, accounts *agentacco
 		if at.IsZero() {
 			continue
 		}
-		_, queueErr := store.NextQueuedTurn(ctx, conversation.ConversationID)
-		if queueErr != nil && !errors.Is(queueErr, domain.ErrNoQueuedTurn) {
-			return queueErr
-		}
 		cleared, err := store.ConfirmConversationLogin(ctx, conversation.ConversationID, at, time.Now().UTC())
 		if err != nil {
 			return err
 		}
-		if !cleared || queueErr != nil {
+		if !cleared {
+			continue
+		}
+		if _, err := store.NextQueuedTurn(ctx, conversation.ConversationID); err != nil {
+			if !errors.Is(err, domain.ErrNoQueuedTurn) {
+				return err
+			}
 			continue
 		}
 		if err := chats.ReleaseAfterLogin(ctx, id); err != nil {
