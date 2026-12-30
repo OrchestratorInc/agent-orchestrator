@@ -50,6 +50,8 @@ export function useLinkedPlaceState({ hostId }: SessionLinkTarget): { isLoading:
 	const machine = useQuery({ ...machineIdQueryOptions, enabled: Boolean(hostId) && hostId !== CLOUD_LINK_HOST });
 	if (!hostId) return { isLoading: false, isError: false };
 	if (hostId === CLOUD_LINK_HOST) {
+		// Cloud projects are listed only once this computer's own list is.
+		if (local.data === undefined && (local.isLoading || local.isError)) return { isLoading: local.isLoading, isError: local.isError };
 		const { own, shared } = local.cloudSources;
 		return { isLoading: own === "pending" || shared === "pending", isError: own === "failed" || shared === "failed" };
 	}
