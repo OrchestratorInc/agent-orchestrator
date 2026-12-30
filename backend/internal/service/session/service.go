@@ -2966,6 +2966,10 @@ func mapSpawnError(err error) error {
 	if errors.As(err, &already) {
 		return already
 	}
+	if errors.Is(err, ports.ErrChatUsageLimited) {
+		return apierr.Conflict("CHAT_USAGE_LIMITED",
+			"The agent's account reached its usage limit, so the session could not start. Try again after the limit resets, or use another model, account or agent.", nil)
+	}
 	if mapped := toAPIError(err); errors.As(mapped, new(*apierr.Error)) {
 		return mapped
 	}

@@ -34,6 +34,10 @@ export function isDefaultBranchUnresolvedError(error: string | undefined): boole
 	return error.includes("DEFAULT_BRANCH_UNRESOLVED") || error.toLowerCase().includes("default branch is unresolved");
 }
 
+export function isUsageLimitedStartError(error: string | undefined): boolean {
+	return Boolean(error?.includes("account reached its usage limit"));
+}
+
 /**
  * The quiet step list and failure details shown under LiveResponseStatus:
  * revealed on click while starting, and shown immediately if startup fails.

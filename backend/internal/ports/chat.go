@@ -55,7 +55,7 @@ var (
 	ErrChatResumeFailed = errors.New("chat conversation resume failed")
 	// ErrSessionOpenElsewhere means another writer owns the native conversation.
 	ErrSessionOpenElsewhere = errors.New("this is open elsewhere; close it there to continue here")
-	// ErrChatUsageLimited means a usage limit refused resuming the conversation.
+	// ErrChatUsageLimited means a usage limit refused starting or resuming the conversation.
 	ErrChatUsageLimited = errors.New("the agent's account is at its usage limit")
 	// ErrChatRecoveryInconclusive means a detached provider host may still own
 	// live work, but this daemon could not safely attach to it. Startup recovery

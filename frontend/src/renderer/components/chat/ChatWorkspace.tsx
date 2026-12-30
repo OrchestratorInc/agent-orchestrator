@@ -293,7 +293,7 @@ import { stagedAttachmentParts, attachmentName } from "./messageAttachments";
 import type { QueuedMessageEditOptions } from "../../types/conversation";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
 import { LOCAL_TURN_PREFIX, type CloudSteerOutcomes, type PreparedSend } from "../../lib/cloud-sent-messages";
-import { isDefaultBranchUnresolvedError, SessionStartup, StartupErrorDetail, startupStatusLabel } from "./SessionStartup";
+import { isDefaultBranchUnresolvedError, isUsageLimitedStartError, SessionStartup, StartupErrorDetail, startupStatusLabel } from "./SessionStartup";
 import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentsBubble, SubagentTeam } from "./SubagentTeam";
@@ -3857,7 +3857,9 @@ function OrchestratorStartupStatus({ error, errorDetail, onRetry, onOpenProjectS
 					})}
 				</p>
 			) : null}
-			{error ? (
+			{isUsageLimitedStartError(error) ? (
+				<p className="mt-1.5 text-xs leading-snug">{error}</p>
+			) : error ? (
 				<details className="mt-2">
 					<summary>Error details</summary>
 					<p className="mt-1 break-words">{error}</p>
