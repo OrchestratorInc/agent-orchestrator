@@ -682,6 +682,12 @@ describe("drawing PR feedback", () => {
 			"https://github.com/o/r/pull/12",
 		);
 
+		const referenced = await open("Same fix as [the earlier PR][prior].\n\n[prior]: https://github.com/o/r/pull/12");
+		expect(within(referenced).getByRole("link", { name: "the earlier PR" })).toHaveAttribute(
+			"href",
+			"https://github.com/o/r/pull/12",
+		);
+
 		const listed = await open("Fix these:\n- First\n- Second");
 		expect(within(listed).getAllByRole("listitem")).toHaveLength(2);
 
