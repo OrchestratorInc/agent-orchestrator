@@ -204,10 +204,10 @@ const maxAgentDefaultsPeek = 1 << 20
 
 // agentDefaultsChange names the one agent default a request changes, or the defaults as a whole.
 func agentDefaultsChange(r *http.Request) string {
-	body, err := peekBodyUpTo(r, maxAgentDefaultsPeek)
+	body, err := peekBodyUpTo(r, maxAgentDefaultsPeek+1)
 	var req controllers.UpdateHarnessDefaultRequest
 	var changes []string
-	if err == nil && len(body) < maxAgentDefaultsPeek && json.Unmarshal(body, &req) == nil {
+	if err == nil && len(body) <= maxAgentDefaultsPeek && json.Unmarshal(body, &req) == nil {
 		if req.DefaultModel != nil {
 			changes = append(changes, "default model")
 		}
