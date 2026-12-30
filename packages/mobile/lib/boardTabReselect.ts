@@ -17,12 +17,12 @@ export function reselectBoardTab(tab: BoardTabName): void {
 }
 
 /** Scrolls `list` to its top when `tab` is tapped while it is selected. */
-export function useScrollToTopOnReselect(tab: BoardTabName, list: RefObject<ScrollableList | null>): void {
+export function useScrollToTopOnReselect(tab: BoardTabName, list: RefObject<ScrollableList | null>, animated?: RefObject<boolean>): void {
 	useEffect(() => {
-		const scroll = () => list.current?.scrollToOffset({ offset: 0, animated: true });
+		const scroll = () => list.current?.scrollToOffset({ offset: 0, animated: animated?.current ?? true });
 		handlers.set(tab, scroll);
 		return () => {
 			if (handlers.get(tab) === scroll) handlers.delete(tab);
 		};
-	}, [list, tab]);
+	}, [animated, list, tab]);
 }

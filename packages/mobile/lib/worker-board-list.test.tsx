@@ -83,6 +83,7 @@ vi.mock("./pressFeedback", () => ({ usePressFeedback: () => ({ android_ripple: u
 vi.mock("./refreshControlColors", () => ({ refreshControlColors: () => ({}) }));
 
 import { WorkerBoardList } from "./worker-board-list";
+import { reselectBoardTab, useScrollToTopOnReselect } from "./boardTabReselect";
 import { setSectionFolded } from "./boardSectionsStore";
 import { LatticeActiveContext } from "./chat/latticeActivity";
 import { fontScaleCap } from "./tokens";
@@ -204,6 +205,67 @@ it("keeps a held Android drag active but recovers from a fling without momentum 
 	act(() => { vi.advanceTimersByTime(500); });
 	expect(renderer.root.findAllByProps({ testID: "playing" })).toHaveLength(1);
 	expect(list().maxToRenderPerBatch).toBe(initial);
+});
+
+describe("Workers tab reselect", () => {
+	const list = () => renderer.root.findByType("FlatList" as never).props;
+	const scroll = (y: number, event = "onScroll") => act(() => {
+		list()[event]({ nativeEvent: { contentOffset: { y }, layoutMeasurement: { height: 600 } } });
+	});
+	const reselect = () => act(() => reselectBoardTab("(workers)"));
+
+	it("jumps over a deep gap, catches up only on landing and lets the next drag take over", () => {
+		fixtures.platform = "android";
+		const listRef = { current: null };
+		const animateReselect = { current: true };
+		const sessions = Array.from({ length: 64 }, (_, index) => ({ ...older, id: String(index) }));
+		function Workers({ rows }: { rows: DashboardSession[] }) {
+			useScrollToTopOnReselect("(workers)", listRef, animateReselect);
+			return board(rows, { listRef, animateReselect, keepWarmOnBlur: true });
+		}
+		act(() => { renderer = create(<Workers rows={sessions} />); });
+		const original = shownOrder();
+		const retained = list().initialNumToRender;
+		scroll(1800);
+		const dragBatch = list().maxToRenderPerBatch;
+		reselect();
+		expect(fixtures.scrollToOffset).toHaveBeenLastCalledWith({ offset: 0, animated: true });
+		scroll(1801, "onMomentumScrollEnd");
+		fixtures.focused = false;
+		act(() => { renderer.update(<Workers rows={[newer, ...sessions]} />); });
+		fixtures.focused = true;
+		act(() => { renderer.update(<Workers rows={[newer, ...sessions]} />); });
+		reselect();
+		expect(fixtures.scrollToOffset).toHaveBeenLastCalledWith({ offset: 0, animated: false });
+		expect(shownOrder()).toEqual(original);
+		scroll(0);
+		expect(shownOrder()).toEqual(["newer", ...original]);
+		expect(list().initialNumToRender).toBe(retained);
+		expect(list().maxToRenderPerBatch).toBe(8);
+		act(() => { list().onScrollBeginDrag(); });
+		scroll(45);
+		expect(list().maxToRenderPerBatch).toBe(dragBatch);
+		reselect();
+		expect(fixtures.scrollToOffset).toHaveBeenLastCalledWith({ offset: 0, animated: true });
+		expect(fixtures.scrollToOffset).toHaveBeenCalledTimes(3);
+	});
+
+	it("forgets the previous board's offset", () => {
+		fixtures.platform = "android";
+		const animateReselect = { current: true };
+		act(() => { renderer = create(board([older], { animateReselect, identityKey: "all" })); });
+		scroll(6000);
+		expect(animateReselect.current).toBe(false);
+		act(() => { renderer.update(board([newer], { animateReselect, identityKey: "other" })); });
+		expect(animateReselect.current).toBe(true);
+	});
+
+	it("leaves deep iOS returns alone", () => {
+		const animateReselect = { current: true };
+		act(() => { renderer = create(board([older], { animateReselect })); });
+		scroll(6000);
+		expect(animateReselect.current).toBe(true);
+	});
 });
 
 describe("WorkerBoardList's order", () => {

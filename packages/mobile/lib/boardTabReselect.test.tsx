@@ -38,6 +38,18 @@ describe("board tab reselect", () => {
 		expect(workers.scrollToOffset).not.toHaveBeenCalled();
 	});
 
+	it("keeps the replacement page's handler when the old page unmounts", () => {
+		const previous = { scrollToOffset: vi.fn() };
+		const current = { scrollToOffset: vi.fn() };
+		let oldPage: ReactTestRenderer;
+		act(() => { oldPage = create(<Page tab="(workers)" list={previous} />); });
+		act(() => { renderer = create(<Page tab="(workers)" list={current} />); });
+		act(() => oldPage.unmount());
+		reselectBoardTab("(workers)");
+		expect(current.scrollToOffset).toHaveBeenCalledOnce();
+		expect(previous.scrollToOffset).not.toHaveBeenCalled();
+	});
+
 	it("does nothing once the page has gone", () => {
 		const workers = { scrollToOffset: vi.fn() };
 		act(() => { renderer = create(<Page tab="(workers)" list={workers} />); });
