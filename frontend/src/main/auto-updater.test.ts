@@ -4950,6 +4950,65 @@ describe("channel downgrade safety", () => {
     expect(h.autoUpdater.allowDowngrade).toBe(false);
   });
 
+  describe("leaving a feature build for Nightly", () => {
+    const featureBuild = "0.16.4-pr13645.202612291252";
+    const olderNightly = "0.16.4-nightly.202612292027";
+
+    let resourcesPath = "";
+    let originalResourcesPath: PropertyDescriptor | undefined;
+    beforeEach(() => {
+      resourcesPath = mkdtempSync(nodePath.join(os.tmpdir(), "ao-feature-feed-"));
+      writeFileSync(nodePath.join(resourcesPath, "app-update.yml"), "provider: github\nowner: OrchestratorInc\nrepo: agent-orchestrator\n");
+      originalResourcesPath = Object.getOwnPropertyDescriptor(process, "resourcesPath");
+      Object.defineProperty(process, "resourcesPath", { configurable: true, value: resourcesPath });
+    });
+    afterEach(() => {
+      if (originalResourcesPath) Object.defineProperty(process, "resourcesPath", originalResourcesPath);
+      else Reflect.deleteProperty(process, "resourcesPath");
+      rmSync(resourcesPath, { recursive: true, force: true });
+      vi.unstubAllGlobals();
+    });
+
+    async function checkNightly(compare: () => Response) {
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/compare/")
+        ? compare()
+        : new Response(JSON.stringify([{
+          tag_name: `v${olderNightly}`,
+          draft: false,
+          prerelease: true,
+          assets: ["", "-mac", "-linux"].map((suffix) => ({ name: `nightly${suffix}.yml` })),
+        }]))));
+      const h = await importAutoUpdater(nightly, { version: featureBuild });
+      serveVersion(h, olderNightly, featureBuild);
+      await h.module.checkForUpdatesNow(stateDir);
+      return h;
+    }
+
+    it("offers a lower-numbered Nightly when the build adds no database migration", async () => {
+      const h = await checkNightly(() => new Response(JSON.stringify({ files: [{ filename: "frontend/src/main.ts" }] })));
+      expect(fetch).toHaveBeenCalledWith(
+        expect.stringContaining(`/compare/v${olderNightly}...v${featureBuild}`),
+        expect.anything(),
+      );
+      expect(h.module.getUpdateStatus()).toMatchObject({ state: "available", version: olderNightly });
+      expect(h.autoUpdater.allowDowngrade).toBe(false);
+    });
+
+    it.each([
+      ["the build adds a migration", () => new Response(JSON.stringify({
+        files: [{ filename: "backend/internal/storage/sqlite/migrations/20261229000000000_new.sql" }],
+      }))],
+      ["the file list is cut off", () => new Response(JSON.stringify({
+        files: Array.from({ length: 300 }, (_, index) => ({ filename: `frontend/${index}.ts` })),
+      }))],
+      ["the comparison fails", () => new Response("rate limited", { status: 403 })],
+    ])("waits for a newer build when %s", async (_reason, compare) => {
+      const h = await checkNightly(compare);
+      expect(h.module.getUpdateStatus()).toMatchObject({ state: "unsupported" });
+      expect(h.autoUpdater.downloadUpdate).not.toHaveBeenCalled();
+    });
+  });
+
   it.each([false, true])("waits for a newer Stable on startup and later checks (automatic download %s)", async (enabled) => {
     const h = await importAutoUpdater({ ...stable, enabled }, { version: running });
     serveVersion(h, "0.12.10");

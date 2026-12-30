@@ -225,7 +225,8 @@ async function reconcileAndPersist(
 // When settings.feature is set, the feed tracks the pr<N> prerelease channel
 // (e.g. "pr2270") with allowPrerelease enabled. Otherwise it uses the home
 // channel (latest, nightly or rc). An older binary cannot safely read a database
-// already migrated by this one, so a channel switch must wait for a newer build.
+// already migrated by this one, so a channel switch must wait for a newer build,
+// except the feature-build case in configureDirectPrereleaseFeed.
 // The Release Candidate channel never reads releases.atom: only the strict
 // discovery in configureDirectPrereleaseFeed can offer a build on it.
 export function configureFeed(
@@ -1083,6 +1084,37 @@ async function fetchLatestCompletedPrereleaseTag(
   }
 }
 
+const MIGRATIONS_DIR = "backend/internal/storage/sqlite/migrations/";
+const COMPARE_FILES_LIMIT = 300;
+
+async function canLeaveFeatureBuildFor(
+  owner: string,
+  repo: string,
+  tag: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (!/^pr\d+$/.test(installedUpdateChannel())) return false;
+  try {
+    const response = await fetch(
+      `https://api.github.com/repos/${owner}/${repo}/compare/${tag}...v${app.getVersion()}`,
+      {
+        headers: {
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+          "User-Agent": `ao-desktop/${app.getVersion()}`,
+        },
+        signal: signal ?? AbortSignal.timeout(10000),
+      },
+    );
+    if (!response.ok) return false;
+    const { files } = (await response.json()) as { files?: { filename: string }[] };
+    return Array.isArray(files) && files.length < COMPARE_FILES_LIMIT &&
+      !files.some((file) => file.filename.startsWith(MIGRATIONS_DIR));
+  } catch {
+    return false;
+  }
+}
+
 function directPrereleaseChannel(
   settings: Pick<UpdateSettings, "channel" | "feature">,
 ): string | undefined {
@@ -1134,16 +1166,20 @@ async function configureDirectPrereleaseFeed(
     return undefined;
   }
 
+  const allowOlder = semver.valid(runningVersion) !== null && semver.lt(tag, runningVersion) &&
+    await canLeaveFeatureBuildFor(coordinates.owner, coordinates.repo, tag, signal);
+  if (signal?.aborted) return undefined;
+
   // Stand in for what the generic provider cannot supply. Overwritten by the
   // real thing if a later event does carry notes.
   directFeedReleaseNotes = normalizeReleaseNotes(release.body);
-  // Record the discovered build when it is strictly newer than what is running,
+  // Record the discovered build when it may replace what is running,
   // so the automatic check can still show it if the manifest fetch stalls. An
   // unparseable running version is treated as "older" so the discovered build
   // still surfaces rather than being silently dropped.
   if (
     semver.valid(tag) !== null &&
-    (semver.valid(runningVersion) === null || semver.gt(tag, runningVersion))
+    (allowOlder || semver.valid(runningVersion) === null || semver.gt(tag, runningVersion))
   ) {
     directFeedDiscoveredAvailable = {
       // Release tags carry a "v" prefix; status versions are bare (electron-updater's
@@ -1165,6 +1201,7 @@ async function configureDirectPrereleaseFeed(
     // Assigning channel turns downgrades back on inside electron-updater.
     autoUpdater.allowDowngrade = false;
   }
+  if (allowOlder) autoUpdater.allowDowngrade = true;
   return () => configureFeed(settings);
 }
 
