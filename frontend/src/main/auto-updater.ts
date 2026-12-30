@@ -3466,12 +3466,12 @@ export function installPendingAppImageUpdate(): boolean {
   const renamed = (destination: string) => { installed = destination; };
   try {
     const blocker = getAppImageInstallBlocker(pending.image);
-    if (blocker) throw new Error(blocker);
+    if (blocker) throw new AoError("UPDATE_NOT_READY", blocker);
     requireAppImageInstaller(pending.image, pending.installerIdentity);
     if (appImagePath() !== pending.image || !stagedInCurrentProcess || stagedVersion !== pending.version ||
         (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings)) ||
         (configuredFeedSettings && stagedBuildIsStale(configuredFeedSettings))) {
-      throw new Error("The update is no longer ready to install. Check for updates again.");
+      throw new AoError("UPDATE_NOT_READY", "The update is no longer ready to install. Check for updates again.");
     }
     const sha512 = (autoUpdater as unknown as {
       downloadedUpdateHelper?: { downloadedFileInfo?: { sha512?: string } | null } | null;
