@@ -9,7 +9,7 @@ How to set up, build, run, and test Agent Orchestrator locally.
 | Go         | 1.27.5          | `go version` to check; install via [go.dev](https://go.dev/dl/)        |
 | Node.js    | 24              | `node --version`; install via [nodejs.org](https://nodejs.org/)        |
 | npm        | 10              | Ships with Node.js                                                     |
-| Rust (opt.) | 1.85           | Builds the TinyASR dictation engine; without it the app runs and only TinyASR is unavailable. Install via [rustup.rs](https://rustup.rs) |
+| Rust (opt.) | 1.89           | Builds the TinyASR dictation engine; without it the app runs and only TinyASR is unavailable. Install via [rustup.rs](https://rustup.rs) |
 | Nix (opt.) | -               | `nix develop` drops you into a shell with all deps; see [flake.nix](../flake.nix) |
 
 Additional runtime dependencies for the daemon:

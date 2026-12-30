@@ -60,12 +60,10 @@ const hasCargo = spawnSync("cargo", ["--version"], { stdio: "ignore", windowsHid
 
 mkdirSync(output, { recursive: true });
 copyFileSync(path.join(crate, "NOTICE"), path.join(output, "NOTICE"));
-if (!hasCargo && !published) {
-	console.warn("Rust is not installed, so this build leaves out the TinyASR speech engine. Install it from https://rustup.rs to include it.");
-	process.exit(0);
-}
 try {
-	build();
+	for (const name of ["LICENSE", binary]) rmSync(path.join(output, name), { force: true });
+	if (hasCargo || published) build();
+	else console.warn("Rust is not installed, so this build leaves out the TinyASR speech engine. Install it from https://rustup.rs to include it.");
 } catch (error) {
 	console.error(`TinyASR speech engine build failed: ${error.message}`);
 	if (args[0] !== "--if-supported") process.exit(1);
