@@ -984,3 +984,22 @@ func TestSpawnCarryingAskModeLaunchesClaudeInItsDefault(t *testing.T) {
 		t.Fatalf("saved mode = %q, want ask", kept)
 	}
 }
+
+func TestReadOnlySessionNeverLaunchesATerminalAgentThatCannotAsk(t *testing.T) {
+	m, st, rt, _ := newManager()
+	m.agents = singleAgent{agent: &recordingAgent{}}
+	_, _, _, err := m.Spawn(context.Background(), ports.SpawnConfig{
+		ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessPi, RequestedMode: domain.SessionModeTUI,
+		AgentConfig: ports.AgentConfig{Permissions: domain.PermissionModeAsk},
+	})
+	if !errors.Is(err, ErrTerminalUnsupported) || len(st.sessions) != 0 || rt.created != 0 {
+		t.Fatalf("spawn: %v, sessions = %d, terminals = %d; want refusal before anything is created", err, len(st.sessions), rt.created)
+	}
+	seedTerminal(st, "mer-1", domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "ao/mer-1", AgentSessionID: "native-1", Permissions: domain.PermissionModeAsk})
+	rec := st.sessions["mer-1"]
+	rec.Harness = domain.HarnessPi
+	st.sessions["mer-1"] = rec
+	if _, err := m.RestoreWithMode(context.Background(), "mer-1"); !errors.Is(err, ErrTerminalUnsupported) || rt.created != 0 {
+		t.Fatalf("restore: %v, terminals = %d; want refusal", err, rt.created)
+	}
+}

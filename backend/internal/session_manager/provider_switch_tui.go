@@ -17,6 +17,13 @@ func readOnlyTerminalRefusal(harness domain.AgentHarness) string {
 	return fmt.Sprintf("this session started read only, and %s can act in Terminal without asking; start a new session to use it there", harness)
 }
 
+func refuseReadOnlyTerminal(harness domain.AgentHarness, saved domain.PermissionMode) error {
+	if saved != ports.PermissionModeAsk || harness.AsksInTerminal() {
+		return nil
+	}
+	return errors.Errorf("%w: %s", ErrTerminalUnsupported, readOnlyTerminalRefusal(harness))
+}
+
 // SwitchTUIProvider replaces one terminal provider with another in the same AO
 // session and terminal. The target starts a fresh native thread seeded with the
 // handoff note: native histories cannot be merged across harnesses.
