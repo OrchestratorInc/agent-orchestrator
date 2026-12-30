@@ -1,4 +1,5 @@
 import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, orchestratorMessageText, orchestratorModeMarker, orchestratorTellText, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot, type ConversationTurn } from "../../types/conversation";
+import { SLACK_NEEDED_EVENT } from "../../../../../packages/shared/chat/slack";
 import { digestLines, isEmptyTell, isPlaceholderText, openQuestionAt, opensWithHiddenTag } from "../../../../../packages/shared/chat/wake-tags";
 import { botEras, withoutTag } from "../../lib/bot-chat";
 import { automationOf } from "./AutomationMessage";
@@ -49,8 +50,9 @@ export function turnStanding(items: readonly ConversationItem[], outcome: Outcom
 export const isOrchestratorMessage = (item: ConversationItem) =>
 	item.kind === "activity" && item.activityKind === "system" && (item.detail?.event === "orchestrator_message" || item.detail?.event === "bot_reply");
 
-/** A message the orchestrator sent in Slack. The user always sees that, but it is not said to them here. */
-export const isSlackSent = (item: ConversationItem) => item.kind === "activity" && item.detail?.event === "slack_sent";
+/** A message the orchestrator sent in Slack, or could not send before Slack is set up. The user always sees that, but it is not said to them here. */
+export const isSlackRecord = (item: ConversationItem) =>
+	item.kind === "activity" && (item.detail?.event === "slack_sent" || item.detail?.event === SLACK_NEEDED_EVENT);
 
 /** Orchestrator V2: a reply tagged for the digest or as silent. The daemon digests, tells or logs it; the chat never shows it. */
 export const isDigestReply = (item: ConversationItem) =>
@@ -268,7 +270,7 @@ export function shownWakeItems(items: readonly ConversationItem[], outcome: Outc
 	const said = visible.length === items.length && visible.every((item, index) => item === items[index]) ? items : visible;
 	const turnId = items.find((item) => item.turnId)?.turnId;
 	if (!turnId || !daemonTurns.has(turnId)) return said;
-	if (!said.some(isYours) && !(outcome && accountFailure(outcome))) return said.filter((item) => isOrchestratorMessage(item) || isSlackSent(item));
+	if (!said.some(isYours) && !(outcome && accountFailure(outcome))) return said.filter((item) => isOrchestratorMessage(item) || isSlackRecord(item));
 	const answer = fromUserSteer(withoutRepeatedQuestion(said, answered), items, outcome);
 	const replies = answer.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [oneSpaced(item.text)] : []));
 	const shown = answer.flatMap((item) => tellBeyondReplies(item, replies) ?? []);

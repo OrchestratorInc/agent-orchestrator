@@ -2290,7 +2290,6 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, armVers
 	if prompt.ProviderInputText != "" {
 		prompt.Text = prompt.ProviderInputText
 	}
-	prompt.Text = domain.WithoutSlackReply(prompt.Text)
 	if err := c.restoreOverflow(ctx, prompt.Text+"\n"+prompt.DeliveryContentJSON); err != nil {
 		return domain.ConversationTurn{}, err
 	}

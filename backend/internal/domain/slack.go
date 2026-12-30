@@ -1,6 +1,9 @@
 package domain
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // SlackToOwner is where a message for the user's own direct messages goes.
 const SlackToOwner = "me"
@@ -46,11 +49,20 @@ const (
 	slackReplyPosted   = ". Your reply to it is posted there."
 )
 
-// WithoutSlackReply is the text of a message sent again, whose reply no longer
-// goes to Slack: its note from SlackMessageNote says only where it came from.
+// slackNotes finds notes, up to the next edge of a hidden block: its end when
+// the note is generated, its start when a user's message quotes one. Several
+// messages sent as one are JSON-encoded, once or more.
+var slackNotes = regexp.MustCompile(`(?s)((?:\n|\\+n)` + slackSentNote + `(?:` + slackDirectMessage + `|` + slackChannel + `))` +
+	regexp.QuoteMeta(slackReplyPosted) + `(.*?(?:<|\\+u003c))(/?)ao-worker-reports`)
+
+// WithoutSlackReply is the text of messages sent again, whose reply no longer
+// goes to Slack: their notes from SlackMessageNote say only where they came from.
 func WithoutSlackReply(text string) string {
-	for _, place := range []string{slackDirectMessage, slackChannel} {
-		text = strings.Replace(text, slackSentNote+place+slackReplyPosted, slackSentNote+place+".", 1)
-	}
-	return text
+	return slackNotes.ReplaceAllStringFunc(text, func(match string) string {
+		note := slackNotes.FindStringSubmatch(match)
+		if note[3] == "" {
+			return match
+		}
+		return note[1] + "." + note[2] + "/ao-worker-reports"
+	})
 }

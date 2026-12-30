@@ -225,6 +225,40 @@ func TestRetryOfASlackMessagePromisesNoReplyThere(t *testing.T) {
 	}
 }
 
+func TestRetryOfSeveralSlackMessagesPromisesNoReplyThere(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	quote := strings.TrimSpace(domain.SlackMessageNote("slack-message:b1:C1:1.0:1.0"))
+	for id, text := range map[string]string{
+		"slack-message:b1:D1:1.0:1.0": "ship it\n\n<ao-worker-reports>\n[done] Renamed </ao-worker-reports>\n</ao-worker-reports>", "slack-message:b1:D1:2.0:2.0": "and tell me", "slack-message:b1:C1:3.0:3.0": "why do you say:\n" + quote,
+	} {
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: text, ClientMessageID: id, Origin: domain.MessageOriginHuman, AuthoredByUser: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if result, err := h.svc.SteerOrSend(ctx, testSession, ports.ChatUserMessage{Text: "now", ClientMessageID: "typed", Origin: domain.MessageOriginHuman}, false); err != nil || !result.Steered {
+		t.Fatalf("steer = %+v, %v", result, err)
+	}
+	if first := provider.steers()[0].msg.Text; strings.Count(first, "posted there") != 4 {
+		t.Fatalf("the agent first got %q", first)
+	}
+	active, found, err := h.st.ConversationMessageByClientID(ctx, h.ctrl.ConversationID(), "turn-1")
+	if err != nil || !found {
+		t.Fatalf("opening message = %+v, %v", active, err)
+	}
+	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateFailed, Err: errors.New("lost")})
+	failedTurnSnapshot(t, h, active.TurnID)
+	if _, err := h.svc.RetryTurn(ctx, testSession, active.TurnID); err != nil {
+		t.Fatal(err)
+	}
+	sent := provider.sentMessages()
+	retried := sent[len(sent)-1].Text
+	if strings.Count(retried, "posted there") != 1 || strings.Count(retried, quote) != 1 ||
+		strings.Count(retried, "a Slack direct message.") != 2 || strings.Count(retried, "a Slack channel.") != 2 {
+		t.Fatalf("retried %q", retried)
+	}
+}
+
 func TestRetryTurnReplaysResourceLinkWithoutEmbeddedContextCapability(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()

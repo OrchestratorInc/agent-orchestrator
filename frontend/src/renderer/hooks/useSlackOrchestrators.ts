@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { fetchMobileStatus, heldByAnotherAccount, mobileStatusQueryKey } from "../components/settings/ConnectMobileContent";
+import { fetchMobileStatus, heldByAnotherAccount, type MobileStatus, mobileStatusQueryKey } from "../components/settings/ConnectMobileContent";
 import { accountHostsQuery } from "../lib/account-hosts-query";
 import type { CloudCpSlackBotPlace } from "../lib/cloud-cp";
 import { useCloudSession } from "../lib/cloud-session";
@@ -17,6 +17,12 @@ export type SlackComputer = { label: string; here: boolean; linked: boolean };
 /** An orchestrator that can have a Slack bot. place is missing when this computer has no id yet. */
 export type SlackOrchestrator = { name: string; place?: CloudCpSlackBotPlace; computer?: SlackComputer };
 
+const REFUSED_POLL_MS = 3_000;
+
+/** Whether this computer's own word is that accountId's listing of it no longer works. An older daemon leaves the fields out. */
+const saysUnlinked = (status: MobileStatus, accountId: string) =>
+	status.accountLinked === false || status.accountLinkRefused === true || heldByAnotherAccount(status, accountId);
+
 /** The person's own V2 orchestrators: Cloud ones of the organization, their other machines' and, once it says which computer it is, this one's. */
 export function useSlackOrchestrators(orgId: string) {
 	const { t } = useTranslation();
@@ -27,7 +33,12 @@ export function useSlackOrchestrators(orgId: string) {
 	const meUserId = useCloudMeUserId();
 	const local = useWorkspaceQuery();
 	const remote = useRemoteWorkspaces();
-	const thisComputer = useQuery({ queryKey: mobileStatusQueryKey, queryFn: fetchMobileStatus });
+	const thisComputer = useQuery({
+		queryKey: mobileStatusQueryKey,
+		queryFn: fetchMobileStatus,
+		// A computer linked again counts as refused until its next address publish.
+		refetchInterval: ({ state }) => (state.data?.accountLinkRefused ? REFUSED_POLL_MS : false),
+	});
 	const accountHosts = useQuery({ ...accountHostsQuery(cloudBaseUrl, accountId), enabled: Boolean(cloudBaseUrl && accountId), refetchOnMount: "always" });
 
 	const hereId = thisComputer.data?.hostId || undefined;
@@ -36,7 +47,7 @@ export function useSlackOrchestrators(orgId: string) {
 		const listed = accountHosts.data?.find((host) => host.hostId === (hostId ?? hereId));
 		return {
 			here,
-			linked: (listed !== undefined || accountHosts.data === undefined) && !(here && thisComputer.data && heldByAnotherAccount(thisComputer.data, accountId)),
+			linked: (listed !== undefined || accountHosts.data === undefined) && !(here && thisComputer.data && saysUnlinked(thisComputer.data, accountId)),
 			label: here ? t("remote.thisComputer") : (hostId && labelForHost(hostId)) || listed?.label || t("settings.slack.unlinkedComputer"),
 		};
 	};

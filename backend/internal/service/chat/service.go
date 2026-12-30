@@ -2272,7 +2272,7 @@ func (t *excerptTranscript) pairTurn(ctx context.Context, turnID string) excerpt
 	if user.Len() == 0 || assistant.Len() == 0 {
 		return excerptTurn{err: errors.Errorf("%w: source turn has no complete user and assistant messages", ErrExcerptStale)}
 	}
-	return excerptTurn{user: truncateExcerptContext(user.String()), assistant: truncateExcerptContext(assistant.String())}
+	return excerptTurn{user: truncateExcerptContext(domain.WithoutSlackReply(user.String())), assistant: truncateExcerptContext(assistant.String())}
 }
 
 // validateExcerptReferences checks what can be checked without the transcript,

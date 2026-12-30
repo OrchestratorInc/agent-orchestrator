@@ -204,10 +204,11 @@ describe("a wake's reply tags", () => {
 		expect(shown([lead("wake"), answer("The user answered:\n- Merge now? No"), card, say("r", 4, "[silent] Nothing else.")])).toEqual(["wake-lead", "ask", "card"]);
 	});
 
-	it("keep what the orchestrator sent in Slack, which is no answer to the user here", () => {
+	it("keep what the orchestrator sent in Slack, or could not before it is set up, which is no answer to the user here", () => {
 		const sent = act("sent", 5, { summary: "Sent to #dev", detail: { event: "slack_sent", slackSent: { to: "#dev", text: "It works" } } });
-		expect(shown([lead("wake"), say("r", 4, "Posted it."), sent])).toEqual(["sent"]);
-		expect(saidAfter([lead("wake"), sent], 0)).toBe(false);
+		const needed = act("needed", 6, { summary: "Not in Slack yet", detail: { event: "slack_needed" } });
+		expect(shown([lead("wake"), say("r", 4, "Posted it."), sent, needed])).toEqual(["sent", "needed"]);
+		expect(saidAfter([lead("wake"), sent, needed], 0)).toBe(false);
 	});
 
 	it("leave a question left open to its card, even once it is answered, and still show what the daemon told", () => {
