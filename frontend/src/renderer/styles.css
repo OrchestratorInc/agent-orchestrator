@@ -10537,6 +10537,12 @@ html[data-new-desktop-ui] :where([data-slot="input"], [data-slot="textarea"], .s
 	outline: none;
 }
 
+/* A typed own answer reads as the picked row, so its field keeps only the focus edge. */
+html[data-new-desktop-ui] [data-own-answer-picked] {
+	--field-fill: transparent;
+	--field-edge: transparent;
+}
+
 /* Heights: 32px fields, 28px compact and search fields. */
 html[data-new-desktop-ui] :is(.settings-field-control:not(textarea), [data-slot="select-trigger"]:not([data-size="auto"], [data-size="wrap"], [data-field]), [data-field="field"]) {
 	height: var(--size-control-form);
