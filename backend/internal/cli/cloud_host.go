@@ -953,7 +953,7 @@ func (c *commandContext) cloudStartSession(ctx context.Context, payload []byte) 
 	case req.BrowserTemporary:
 		return nil, cloudRefusal("--temporary-browser is not available on Orchestrator Cloud")
 	case req.ApprovalMode == "auto" && req.Mode == "tui":
-		return nil, cloudRefusal("--permission auto needs --mode chat on Orchestrator Cloud")
+		return nil, usageError{errors.New("--permission auto needs --mode chat on Orchestrator Cloud")}
 	case req.Folder != "" && c.fromSession != "":
 		return nil, errCloudFolderAgent
 	}
@@ -978,7 +978,7 @@ func (c *commandContext) cloudStartSession(ctx context.Context, payload []byte) 
 	}
 	dto := session.dto(c.cloud.orgID)
 	return spawnResult{Session: spawnedSession{ID: dto.ID, URL: dto.URL, Harness: dto.Harness, Model: dto.Model, Effort: dto.Effort,
-		Status: dto.Status, DisplayName: dto.DisplayName}}, nil
+		Status: dto.Status, DisplayName: dto.DisplayName, ProvisionState: dto.ProvisionState, ProvisionError: dto.ProvisionError, IsTerminated: dto.IsTerminated}}, nil
 }
 
 var errCloudFolderAgent = cloudRefusal("an agent can change only the folders of its own project; ask that Cloud project's orchestrator, or change them in the app")

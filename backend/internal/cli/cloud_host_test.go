@@ -939,6 +939,9 @@ func TestCloudFolders(t *testing.T) {
 	if sent := f.find(http.MethodPost, "/orgs/org_team/sessions"); len(sent) != 1 || sent[0].key == "" || sent[0].body["folder"] != "Bugs" || sent[0].body["approvalMode"] != "auto" || sent[0].body["kind"] != "worker" || sent[0].body["harness"] != "claude-code" {
 		t.Fatalf("spawned = %+v", sent)
 	}
+	if _, err := f.run(t, "spawn", "--name", "Fix", "--project", "p1", "--permission", "auto", "--mode", "tui"); ExitCode(err) != 2 {
+		t.Fatalf("a terminal worker took --permission auto: %v", err)
+	}
 
 	f.requests = nil
 	t.Setenv("AO_SESSION_ID", "shop-1")
