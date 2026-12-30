@@ -3150,7 +3150,7 @@ function questionPreview({ activity, harness }: BotOpenQuestion, bubbleChat: boo
 	const questions = cardQuestions(activity, harness, "show");
 	return {
 		id: activity.id,
-		prompt: questions?.[0]?.prompt ?? activity.detail?.message ?? activity.summary,
+		prompt: questions?.[0]?.asked.title ?? activity.detail?.message ?? activity.summary,
 		total: questions?.length ?? 0,
 		inTimeline: asksInTimeline(activity, harness, bubbleChat),
 	};

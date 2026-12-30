@@ -82,9 +82,9 @@ export function SecretRequestForm({ activity, hostId, cloud, submitting, disable
 				))}
 				<p id={`${id}-privacy`} className="text-caption leading-snug text-muted-foreground">{t(single ? "secret.privacy" : "secret.privacyMany")}</p>
 			</div>
-			<div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 px-4 pb-3 pt-1.5">
-				<Button type="button" size="sm" shape="pill" variant="quiet" disabled={disabled} onClick={() => void onResolve("decline")}>{t("chat.connectorProposal.decline")}</Button>
-				<Button type="submit" size="sm" shape="pill" variant="primary" disabled={disabled || !complete} loading={submitting} loadingLabel={t("settings.agentAccounts.saving")}>{t("secret.save")}</Button>
+			<div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 px-2 pb-2 pt-1">
+				<Button type="button" size="sm" variant="quiet" disabled={disabled} onClick={() => void onResolve("decline")}>{t("chat.connectorProposal.decline")}</Button>
+				<Button type="submit" size="sm" variant="primary" disabled={disabled || !complete} loading={submitting} loadingLabel={t("settings.agentAccounts.saving")}>{t("secret.save")}</Button>
 			</div>
 		</form>
 	);
