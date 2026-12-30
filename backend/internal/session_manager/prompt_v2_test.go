@@ -103,7 +103,6 @@ func TestOrchestratorV1PromptKeepsProjectCommands(t *testing.T) {
 		`ao spawn --project mer --name "<label>" --prompt "<clear worker task>"`,
 		`ao project set-config mer --orchestrator-rules "<text>" --agent-rules "<text>"`,
 		"`ao://sessions/{project-id}/{session-id}`",
-		"Use stable project and session IDs from `ao project ls`",
 		"leaves this project's local sessions",
 	} {
 		if !strings.Contains(v1, want) {

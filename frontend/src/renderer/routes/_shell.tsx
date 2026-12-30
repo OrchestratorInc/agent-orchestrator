@@ -2213,10 +2213,9 @@ function ShellLayout() {
 				)}
 				inert={onboardingCoversShell}
 			>
-				{/* Windows-only custom title bar (sidebar toggle + File/Edit/View/…
-            menu); paints the chrome the frameless window drops. Renders null on
-            macOS/Linux. */}
-				<WindowTitlebar onBack={settingsPage?.close} sidebarV2={sidebarV2} />
+				{/* App menu, sidebar toggle and history. Windows merges it with the native
+            caption buttons; Linux shows it under the system title bar. Null on macOS. */}
+				<WindowTitlebar onBack={settingsPage?.close} />
 				{/* Controlled by the ui-store inside ShellSidebarFrame so toggling the
 			    sidebar does not re-render AppShell, Outlet, or dialogs. */}
 				<ShellSidebarFrame
@@ -2230,7 +2229,7 @@ function ShellLayout() {
 						<LeftSidebar
 							inlineSidebarToggle={inlineSidebarToggle}
 							underTopbar={isMac || isWindows || isLinux}
-							topbarOffset={isWindows ? "titlebar" : trafficLightBand ? "trafficLights" : "toolbar"}
+							topbarOffset={isWindows || isLinux ? "titlebar" : trafficLightBand ? "trafficLights" : "toolbar"}
 							onCloneProject={cloneProject}
 							onCreateProject={createProject}
 							onInitializeProject={initializeProjectRepository}

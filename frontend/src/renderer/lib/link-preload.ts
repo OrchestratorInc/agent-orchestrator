@@ -46,6 +46,25 @@ export function isPullRequestLink(href: string): boolean {
 		&& hasValidPullRequestNumber(url.pathname);
 }
 
+/**
+ * The pull request a github.com link points into, as its plain URL: the link
+ * itself, or a page under it (`/files`, `/commits/...`, `?w=1`).
+ */
+export function pullRequestUrl(href: string): string | undefined {
+	if (isPullRequestLink(href)) return href;
+	try {
+		const url = new URL(href);
+		const page = /^\/[^/]+\/[^/]+\/pull\/\d+(?=\/|$)/.exec(url.pathname)?.[0];
+		url.search = "";
+		url.hash = "";
+		if (!page) return undefined;
+		url.pathname = page;
+		return isPullRequestLink(url.href) ? url.href : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 function warmImage(src: string, crossOrigin?: "anonymous") {
 	const image = new Image();
 	image.referrerPolicy = "no-referrer";
@@ -85,11 +104,10 @@ async function preloadArtifact(href: string, target: ArtifactLinkTarget) {
 }
 
 function preloadTask(href: string, prCard: boolean): Watcher | undefined {
-	if (isPullRequestLink(href)) {
-		return prCard
-			? { href: `pr:${pullRequestPreviewQueryKey(href)[1]}`, run: () => preloadPullRequestPreview(href) }
-			: { href, run: () => preloadPage(href) };
-	}
+	// A page under a pull request reads the pull request; the page itself is never contacted.
+	const pullRequest = prCard ? pullRequestUrl(href) : undefined;
+	if (pullRequest) return { href: `pr:${pullRequestPreviewQueryKey(pullRequest)[1]}`, run: () => preloadPullRequestPreview(pullRequest) };
+	if (isPullRequestLink(href)) return { href, run: () => preloadPage(href) };
 	const artifact = parseArtifactLink(href);
 	return artifact ? { href, run: () => preloadArtifact(href, artifact) } : undefined;
 }

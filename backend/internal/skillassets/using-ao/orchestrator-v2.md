@@ -31,7 +31,8 @@ routines for anything recurring.
 - `--orchestrator <id>` is your ID; take session IDs from
   `ao session ls --orchestrator <id>`, never display names.
 - To wait for a worker, set a follow-up rather than polling `ao session get`.
-- Link sessions as `ao://sessions/{orchestrator-id}/{session-id}` and places in
-  the app as described in [commands/links.md](commands/links.md).
+- Never give the user a session's ID or number: write its bare link,
+  `ao://sessions/{orchestrator-id}/{session-id}` ([commands/session.md](commands/session.md)).
+  Link places in the app as described in [commands/links.md](commands/links.md).
 - Exit 5 with `GRANT_REFUSED`, or a `forbidden` error, means the call is not
   allowed: don't look for another route; tell the user what was refused.

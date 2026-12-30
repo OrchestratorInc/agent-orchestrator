@@ -154,7 +154,7 @@ function CloudSettingsAdapter({ project, readAt, section, onSaveState, asOrchest
 		]}
 		workspaceRepos={workspace ? projectRepositoryUrls(project).map((url) => ({ name: repoDirName(url), relativePath: repoDirName(url), repo: url })) : undefined}
 		generalExtra={extra} orchestratorExtra={extra}
-		look={asOrchestrator ? (nameField) => <OrchestratorLookSettings nameField={nameField} projectId={project.id} target={{ cloudOrgId: project.orgId }} name={project.identity?.name ?? project.displayName} look={project.identity?.color}
+		look={asOrchestrator ? (nameField) => <OrchestratorLookSettings nameField={nameField} projectId={project.id} target={{ cloudOrgId: project.orgId }} look={project.identity?.color}
 			onSaved={(updated) => { if (updated) void publish(updated as CloudCpProject); }} /> : undefined}
 		objective={asOrchestrator ? <OrchestratorObjectiveSettings projectId={project.id} target={{ cloudOrgId: project.orgId }} identity={project.identity}
 			editsRules={offering.features.includes(ORCHESTRATOR_OBJECTIVES_FEATURE)}
