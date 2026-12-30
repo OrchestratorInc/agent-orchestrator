@@ -9,7 +9,7 @@ import { BotColorPicker } from "../bots/BotColorPicker";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 
-/** Tells the General page that an identity save (look, objective) started or finished, for its save status. */
+/** Tells the General page that a look save started ("saving") or settled, for its save status. */
 export const OrchestratorIdentitySaveContext = createContext<(phase: "idle" | "saving" | "saved") => void>(() => {});
 
 /**
@@ -45,16 +45,13 @@ export function OrchestratorLookSettings({ projectId, target, look, nameField, o
 		setShown(next);
 		setError(undefined);
 		reportSave("saving");
-		write.mutate({ color: next }, {
-			onSuccess: (result) => {
-				reportSave("saved");
-				onSaved?.((result as { project?: unknown } | undefined)?.project);
-			},
-			onError: (cause) => {
-				reportSave("idle");
-				setShown(before);
-				setError(apiErrorMessage(cause, t("settings.project.saveFailed")));
-			},
+		write.mutateAsync({ color: next }).then((result) => {
+			reportSave("saved");
+			onSaved?.((result as { project?: unknown } | undefined)?.project);
+		}, (cause) => {
+			reportSave("idle");
+			setShown(before);
+			setError(apiErrorMessage(cause, t("settings.project.saveFailed")));
 		});
 	};
 

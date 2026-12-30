@@ -265,6 +265,7 @@ function useSettingsLayer(
 			if (closeWhenSavedRef.current) return;
 			if (projectSaveState.requestPending) {
 				closeWhenSavedRef.current = finish;
+				if (projectSaveState.dirty && !projectSaveState.unsaveable) (document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
 				return;
 			}
 			// A draft that cannot be saved is dropped; waiting for a save would hang the close.

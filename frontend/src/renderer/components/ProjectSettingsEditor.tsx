@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { MAX_PROJECT_DISPLAY_NAME_LEN, ProjectSettingsFormView, ProjectSettingsInputRow, ProjectSettingsRow, ProjectSettingsSection, ProjectSettingsValueRow } from "@aoagents/product-ui";
 import { Pencil } from "@/components/app-icons";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { OrchestratorIdentitySaveContext, OrchestratorNameField } from "./projectbots/OrchestratorLookSettings";
 import type { ProjectSettingsSaveState, ProjectSettingsSection as SettingsSection } from "./ProjectSettingsForm";
@@ -198,6 +198,11 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const [didSave, setDidSave] = useState(false);
 	const [showSaving, setShowSaving] = useState(false);
 	const [identitySave, setIdentitySave] = useState<"idle" | "saving" | "saved">("idle");
+	const identitySaves = useRef(0);
+	const reportIdentitySave = useCallback((phase: "idle" | "saving" | "saved") => {
+		identitySaves.current += phase === "saving" ? 1 : -1;
+		setIdentitySave(identitySaves.current > 0 ? "saving" : phase);
+	}, []);
 	const [validity, setValidity] = useState({ worker: true, orchestrator: true, reviewer: true });
 	const mutation = useMutation({
 		mutationFn: (values: ProjectSettingsDraft) => save(values, JSON.parse(saved.current) as ProjectSettingsDraft),
@@ -291,7 +296,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		return () => window.clearTimeout(timeout);
 	}, [mutation.isPending]);
 	useEffect(() => {
-		onSaveState?.({ phase: error ? "failed" : mutation.isPending ? showSaving ? "saving" : "pending" : dirty && !intakeIncomplete ? "pending" : didSave ? "saved" : identitySave, dirty: dirty && !intakeIncomplete, requestPending: mutation.isPending || identitySave === "saving", error, replacementError });
+		onSaveState?.({ phase: error ? "failed" : mutation.isPending ? showSaving ? "saving" : "pending" : dirty && !intakeIncomplete ? "pending" : identitySave === "saving" ? "saving" : didSave ? "saved" : identitySave, dirty: dirty && !intakeIncomplete, requestPending: mutation.isPending || identitySave === "saving", error, replacementError });
 	}, [dirty, didSave, error, identitySave, intakeIncomplete, mutation.isPending, onSaveState, replacementError, showSaving]);
 	useEffect(() => {
 		if (identitySave !== "saved") return;
@@ -322,7 +327,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	</>;
 	return <ProjectSettingsFormView id="project-settings-form" className={`project-settings-form${capabilities.runtimeDefaults ? " cloud-project-settings-form" : ""}`} onSubmit={submit}>
 		<fieldset disabled={disabled || mutation.isPending} className="flex min-w-0 flex-col gap-(--size-settings-section-gap)">
-			{section === "general" && capabilities.orchestrator ? <OrchestratorIdentitySaveContext.Provider value={setIdentitySave}>
+			{section === "general" && capabilities.orchestrator ? <OrchestratorIdentitySaveContext.Provider value={reportIdentitySave}>
 				{look
 					? <ProjectSettingsSection title={t("settings.orchestrator.details")} titleHidden>
 						{look(settingRow("displayName", ["displayName"], <OrchestratorNameField id="projectName" label={nameLabel} value={draft.displayName} describedBy={inlineError && draft.displayName !== savedValues.displayName ? "setting-displayName-feedback" : undefined} invalid={nameInvalid} onChange={(displayName) => patch({ displayName })} />))}

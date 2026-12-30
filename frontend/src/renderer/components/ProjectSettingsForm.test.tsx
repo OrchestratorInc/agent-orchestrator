@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
@@ -455,41 +455,38 @@ describe("ProjectSettingsForm", () => {
 
 		renderSettings("shop", undefined, undefined, true);
 
-		const objective = await screen.findByLabelText("Objective");
-		const rules = screen.getByLabelText("How it works toward it");
-		expect(objective).toHaveValue("Keep CI green.");
-		expect(rules).toHaveValue("- Fix red builds first");
-		expect(screen.queryByRole("button", { name: "Edit objective" })).toBeNull();
+		expect(await screen.findByText("Keep CI green.")).toBeInTheDocument();
+		expect(screen.getByText("- Fix red builds first")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Edit objective" }));
 		expect(screen.queryByRole("button", { name: "Template" })).toBeNull();
-		await userEvent.type(rules, "\n- Then flaky tests");
-		await userEvent.tab();
+		await userEvent.type(screen.getByLabelText("How it works toward it"), "\n- Then flaky tests");
+		await userEvent.click(screen.getByRole("button", { name: "Save objective" }));
 
 		await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/api/v1/projects/{id}/identity", {
 			params: { path: { id: "shop" } },
 			body: { objectiveRules: "- Fix red builds first\n- Then flaky tests" },
 		}));
-		await waitFor(() => expect(rules).toHaveValue("- Fix red builds first\n- Then flaky tests"));
+		await screen.findByRole("button", { name: "Edit objective" });
+		expect(screen.getByText(/- Then flaky tests/)).toBeInTheDocument();
 		expect(putMock).not.toHaveBeenCalled();
 
 		patchMock.mockResolvedValue({ data: { project: { identity: { name: "Release Bot", color: "violet", setUp: true, nameSet: true } } }, error: undefined });
-		await userEvent.clear(objective);
-		await userEvent.type(objective, "   ");
-		await userEvent.tab();
+		await userEvent.click(screen.getByRole("button", { name: "Edit objective" }));
+		await userEvent.clear(screen.getByLabelText("Objective"));
+		await userEvent.type(screen.getByLabelText("Objective"), "   ");
+		await userEvent.click(screen.getByRole("button", { name: "Save objective" }));
 		await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		expect(patchMock).toHaveBeenCalledTimes(1);
-		expect(objective).toHaveValue("Keep CI green.");
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(screen.getByText("Keep CI green.")).toBeInTheDocument();
 
-		await userEvent.clear(objective);
-		await userEvent.tab();
+		await userEvent.click(screen.getByRole("button", { name: "Edit objective" }));
+		await userEvent.clear(screen.getByLabelText("Objective"));
+		await userEvent.click(screen.getByRole("button", { name: "Save objective" }));
 		await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear objective" }));
 		await waitFor(() => expect(patchMock).toHaveBeenLastCalledWith("/api/v1/projects/{id}/identity", { params: { path: { id: "shop" } }, body: { objective: "" } }));
-		await waitFor(() => expect(screen.queryByLabelText("How it works toward it")).toBeNull());
-		expect(screen.getByLabelText("Objective")).toHaveValue("");
-
-		await userEvent.type(screen.getByLabelText("Objective"), "Ship weekly.");
-		cleanup();
-		await waitFor(() => expect(patchMock).toHaveBeenLastCalledWith("/api/v1/projects/{id}/identity", { params: { path: { id: "shop" } }, body: { objective: "Ship weekly." } }));
+		expect(await screen.findByRole("button", { name: "Set objective" })).toBeInTheDocument();
 	});
 
 	it("in Orchestrator V2 turns on background updates, off by default", async () => {
@@ -526,6 +523,29 @@ describe("ProjectSettingsForm", () => {
 			expect(screen.queryByText(gone)).not.toBeInTheDocument();
 		}
 		expect(screen.queryByRole("switch", { name: "Auto review PRs" })).not.toBeInTheDocument();
+	});
+
+	it("in Orchestrator V2 settles a look save that finishes after leaving General", async () => {
+		mockProject({
+			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+			identity: { name: "Release Bot", nameSet: true, color: "violet.drummer", setUp: true },
+		} as unknown as Parameters<typeof mockProject>[0]);
+		let finish = () => {};
+		patchMock.mockReturnValueOnce(new Promise((resolve) => {
+			finish = () => resolve({ data: { project: { identity: { name: "Release Bot", color: "teal.drummer", setUp: true, nameSet: true } } }, error: undefined });
+		}));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		const page = (section: ProjectSettingsSection) => <QueryClientProvider client={queryClient}>
+			<TestProjectSettings projectId="shop" section={section} asOrchestrator />
+		</QueryClientProvider>;
+		const view = render(page("general"));
+		await userEvent.click(await screen.findByRole("radio", { name: "Teal" }));
+		view.rerender(<TooltipProvider>{page("pullRequests")}</TooltipProvider>);
+		await waitFor(() => expect(screen.queryByRole("radio", { name: "Teal" })).not.toBeInTheDocument());
+		await act(async () => finish());
+		expect(await screen.findByText("Saved")).toBeInTheDocument();
 	});
 
 	it("in Orchestrator V2 changes the orchestrator's look at once, and puts it back when the save fails", async () => {

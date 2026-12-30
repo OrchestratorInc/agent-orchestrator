@@ -524,6 +524,7 @@ describe("Cloud project settings", () => {
 		project.identity = { name: "Nova", color: "blue", objective: "Keep CI green.", objectiveRules: "- Fix flaky tests" } as CloudCpProject["identity"];
 		mocks.workspaces = [{ id: "project", cloudOrgId: "org" }];
 		mount("general", vi.fn(), true);
+		await userEvent.click(await screen.findByRole("button", { name: "Edit objective" }));
 		expect(await screen.findByRole("textbox", { name: "How it works toward it" })).toHaveValue("- Fix flaky tests");
 	});
 

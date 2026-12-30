@@ -51,7 +51,7 @@ it("edits a Cloud project's Setup and Cleanup and saves only the two lists", asy
 	await userEvent.click(screen.getByRole("tab", { name: "Cleanup" }));
 	expect(screen.getByLabelText("Step 1")).toHaveValue("docker compose -p \"ao-$AO_SESSION_ID\" down");
 	// The local daemon's retry has no Cloud equivalent, and Coder runs Cleanup.
-	expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Retry cleanup" })).toBeNull();
 	expect(screen.queryByText(/deleted without it/)).toBeNull();
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());

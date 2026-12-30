@@ -320,11 +320,12 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, repositories
 	}, [savedAt]);
 	const locked = retry.isPending || cloud?.readOnly === true;
 	const submit = () => {
-		if (cloud?.readOnly || timeoutError || !dirty) return;
+		if (cloud?.readOnly || timeoutError) return;
 		if (saving.current) {
 			saveQueued.current = true;
 			return;
 		}
+		if (!dirty) return;
 		saving.current = true;
 		mutation.mutate(commands, { onSettled: () => { saving.current = false; } });
 	};
@@ -349,7 +350,7 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, repositories
 		{ name: "AO_WORKTREE_PATH", description: t(`settings.project.${kind}WorktreePath`) },
 	];
 	return <form id="project-settings-form" className="flex shrink-0 flex-col gap-3"
-		onBlur={(event) => { if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) submit(); }}
+		onBlur={(event) => { if ((event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) && document.activeElement !== event.target) submit(); }}
 		onSubmit={(event) => { event.preventDefault(); submit(); }}>
 		<Tabs className="flex flex-col gap-3" value={activeTab} onValueChange={(value) => setActiveTab(value as ScriptKind)}>
 			<TabsList aria-label={t("settings.project.scripts")} variant="segmented" className="shrink-0 self-start">
@@ -390,7 +391,7 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, repositories
 										<Button aria-label={t(kind === "setup" ? "settings.project.removeSetupStep" : "settings.project.removeCleanupStep", { number: index + 1 })} disabled={locked} size="icon-xs" variant="destructive-ghost" onClick={() => updateSteps(kind, drafts[kind].length === 1 ? [emptyStep()] : drafts[kind].filter((_, i) => i !== index), true)} type="button"><Trash2 aria-hidden="true" /></Button>
 									</div>
 								</div>
-								<textarea className="-mx-1 resize-none rounded-sm bg-transparent px-1 py-0.5 font-mono text-xs leading-5 text-foreground outline-none field-sizing-content placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50" disabled={locked} id={`${kind}-step-${index}`} placeholder={t("settings.project.stepCommand")} rows={1} spellCheck={false} value={step.command} onChange={(event) => updateSteps(kind, drafts[kind].map((item, i) => i === index ? { ...item, command: event.target.value } : item))} />
+								<textarea data-field="inline" className="-mx-1 resize-none rounded-sm bg-transparent px-1 py-0.5 font-mono text-xs leading-5 text-foreground outline-none field-sizing-content placeholder:text-muted-foreground focus-visible:ring-1 disabled:opacity-50" disabled={locked} id={`${kind}-step-${index}`} placeholder={t("settings.project.stepCommand")} rows={1} spellCheck={false} value={step.command} onChange={(event) => updateSteps(kind, drafts[kind].map((item, i) => i === index ? { ...item, command: event.target.value } : item))} />
 							</div>)}
 							{cloud && showRepositoryMenu ? <p className="px-(--settings-row-inset) py-2.5 text-xs text-settings-muted">{t("settings.project.stepRepositoryHint", { defaultValue: "Each step runs in the repository chosen for it, after every repository is checked out." })}</p> : null}
 							<Button className="flex min-h-10 w-full items-center justify-start gap-3 rounded-none px-(--settings-row-inset) text-sm text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60" disabled={locked} onClick={() => updateSteps(kind, [...drafts[kind], emptyStep()])} size="none" type="button" variant="ghost"><Plus aria-hidden="true" className="size-icon-sm shrink-0" />{t(kind === "setup" ? "settings.project.addSetupStep" : "settings.project.addCleanupStep")}</Button>
@@ -410,7 +411,7 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, repositories
 					</div>
 					{kind === "cleanup" && !cloud && <div className="settings-grouped-rows flex w-full flex-col">
 						<SettingsRow label={t("settings.project.retryCleanup")} description={t("settings.project.cleanupRetryHint")}>
-							<Button disabled={dirty || mutation.isPending || retry.isPending} onClick={() => retry.mutate()} type="button" variant="secondary" size="sm">{t("settings.project.retry")}</Button>
+							<Button aria-label={t("settings.project.retryCleanup")} disabled={dirty || mutation.isPending || retry.isPending} onClick={() => retry.mutate()} type="button" variant="secondary" size="sm">{t("settings.project.retry")}</Button>
 						</SettingsRow>
 						{retry.isError && <p role="alert" className="settings-content-row text-sm text-error">{retry.error instanceof Error ? retry.error.message : t("settings.project.cleanupRetryFailed")}</p>}
 						{retry.data && <div role="status" className="settings-content-row space-y-1.5">
