@@ -2,8 +2,10 @@ package botmention
 
 import (
 	"context"
+	"slices"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
 // CloudOutcome is what the desktop app saw become of a message it took to an orchestrator in Cloud.
@@ -31,6 +33,9 @@ func (s *Service) PendingCloud(ctx context.Context) ([]domain.BotMention, error)
 
 // RecordCloud shows a Cloud mention's outcome in the chat that made it. One that already ended keeps its first outcome.
 func (s *Service) RecordCloud(ctx context.Context, origin domain.SessionID, clientMessageID string, project domain.ProjectID, outcome CloudOutcome) error {
+	if !slices.Contains([]domain.BotReplyStatus{domain.BotReplyWorking, domain.BotReplyNeedsInput, domain.BotReplyAnswered, domain.BotReplyFailed}, outcome.Status) {
+		return apierr.Invalid("INVALID_BOT_MENTION_STATUS", "status must be working, needs_input, answered or failed", nil)
+	}
 	pending, err := s.PendingCloud(ctx)
 	if err != nil {
 		return err

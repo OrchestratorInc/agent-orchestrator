@@ -307,8 +307,11 @@ func noWrittenReply(m domain.BotMention) string {
 }
 
 func unconfirmed(m domain.BotMention) domain.BotReply {
-	return domain.BotReply{Status: domain.BotReplyFailed, Reason: domain.BotReplyUnconfirmed,
-		Text: "Your message is not in " + m.TargetName + "'s chat, so it will not answer. Check its chat before sending it again."}
+	text := "Your message is not in " + m.TargetName + "'s chat, so it will not answer. Check its chat before sending it again."
+	if m.CloudOrgID != "" {
+		text = "Orchestrator could not confirm that your message reached " + m.TargetName + ". Check its chat before sending it again."
+	}
+	return domain.BotReply{Status: domain.BotReplyFailed, Reason: domain.BotReplyUnconfirmed, Text: text}
 }
 
 func gaveUp(m domain.BotMention) string {

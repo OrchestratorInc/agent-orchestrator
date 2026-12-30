@@ -1341,7 +1341,7 @@ export function cloudConversationSnapshot(
 							? typeof payload.displayText === "string"
 								? payload.displayText
 								: ""
-							: payload.displayText && typeof payload.displayText === "string"
+							: payload.content === undefined && payload.displayText && typeof payload.displayText === "string"
 								? payload.displayText
 								: (text ?? ""),
 				...(content ? { content } : {}),
