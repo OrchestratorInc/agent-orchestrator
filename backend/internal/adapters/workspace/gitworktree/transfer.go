@@ -57,12 +57,15 @@ func (w *Workspace) checkMovable(ctx context.Context, path string) error {
 			return errors.Errorf("%w: %s", ports.ErrTransferNestedRepo, strings.TrimSuffix(dir, "/"))
 		}
 	}
-	return w.checkSubmodules(ctx, path)
+	return w.checkSubmodules(ctx, path, gitDir)
 }
 
 // checkSubmodules refuses a submodule whose uncommitted changes or commits
 // exist only in this checkout: the moved work records no more than its commit.
-func (w *Workspace) checkSubmodules(ctx context.Context, path string) error {
+func (w *Workspace) checkSubmodules(ctx context.Context, path, gitDir string) error {
+	if err := w.checkStoredSubmodules(ctx, filepath.Join(gitDir, "modules"), ""); err != nil {
+		return err
+	}
 	entries, err := w.run(ctx, w.binary, "-C", path, "ls-files", "--stage", "-z")
 	if err != nil {
 		return err
@@ -72,10 +75,11 @@ func (w *Workspace) checkSubmodules(ctx context.Context, path string) error {
 		if !ok {
 			continue
 		}
-		link, name, _ := strings.Cut(name, "\t")
-		staged, _, _ := strings.Cut(link, " ")
+		object, name, _ := strings.Cut(name, "\t")
+		staged, _, _ := strings.Cut(object, " ")
 		dir := filepath.Join(path, filepath.FromSlash(name))
-		if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
+		link, err := os.Lstat(filepath.Join(dir, ".git"))
+		if err != nil {
 			// Without its git link, git reports nothing about the files in it.
 			if files, err := os.ReadDir(dir); len(files) > 0 || (err != nil && !errors.Is(err, os.ErrNotExist)) {
 				return errors.Errorf("%w: %s", ports.ErrTransferSubmodule, name)
@@ -86,31 +90,74 @@ func (w *Workspace) checkSubmodules(ctx context.Context, path string) error {
 		if err != nil {
 			return err
 		}
-		gitDir, err := w.run(ctx, w.binary, "-C", dir, "rev-parse", "--absolute-git-dir")
+		out, err := w.run(ctx, w.binary, "-C", dir, "rev-parse", "--absolute-git-dir")
 		if err != nil {
 			return err
 		}
-		// A shallow clone lists the commits it fetched, which no remote branch here may hold.
-		fetched, _ := os.ReadFile(filepath.Join(strings.TrimSpace(string(gitDir)), "shallow"))
-		if len(status) > 0 {
+		subGitDir := strings.TrimSpace(string(out))
+		hidden, err := w.hasHiddenEdits(ctx, dir)
+		if err != nil {
+			return err
+		}
+		if hidden || len(status) > 0 {
 			return errors.Errorf("%w: %s", ports.ErrTransferSubmodule, name)
 		}
-		tips := []string{"HEAD"}
+		var tips []string
 		// A staged commit that the submodule does not have was not made here.
 		if _, err := w.run(ctx, w.binary, "-C", dir, "cat-file", "-e", staged+"^{commit}"); err == nil {
 			tips = append(tips, staged)
 		}
-		for _, tip := range tips {
-			unpushed, err := w.run(ctx, w.binary, "-C", dir, "rev-list", "--max-count=1", tip, "--not", "--remotes")
-			if err != nil || (len(unpushed) > 0 && !bytes.Contains(fetched, bytes.TrimSpace(unpushed))) {
-				return errors.Errorf("%w: %s", ports.ErrTransferSubmodule, name)
-			}
+		if link.IsDir() {
+			tips = append(tips, branchesAndStash...)
 		}
-		if err := w.checkSubmodules(ctx, dir); err != nil {
+		if w.hasUnpushed(ctx, subGitDir, tips...) {
+			return errors.Errorf("%w: %s", ports.ErrTransferSubmodule, name)
+		}
+		if err := w.checkSubmodules(ctx, dir, subGitDir); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+var branchesAndStash = []string{"--branches", "--glob=refs/stas[h]"}
+
+func (w *Workspace) checkStoredSubmodules(ctx context.Context, dir, parent string) error {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name, stored := filepath.ToSlash(filepath.Join(parent, entry.Name())), filepath.Join(dir, entry.Name())
+		if !entry.IsDir() {
+			return errors.Errorf("%w: %s", ports.ErrTransferSubmodule, name)
+		}
+		if _, err := os.Lstat(filepath.Join(stored, "HEAD")); err == nil {
+			if w.hasUnpushed(ctx, stored, branchesAndStash...) {
+				return errors.Errorf("%w: %s", ports.ErrTransferSubmodule, name)
+			}
+			stored = filepath.Join(stored, "modules")
+		}
+		if err := w.checkStoredSubmodules(ctx, stored, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *Workspace) hasUnpushed(ctx context.Context, gitDir string, tips ...string) bool {
+	// A shallow clone lists the commits it fetched, which no remote branch here may hold.
+	shallow, _ := os.ReadFile(filepath.Join(gitDir, "shallow"))
+	var fetched bytes.Buffer
+	for _, commit := range strings.Fields(string(shallow)) {
+		fetched.WriteString("^" + commit + "\n")
+	}
+	args := append([]string{"-C", gitDir, "--git-dir=.", "--work-tree=.", "rev-list", "--max-count=1", "--stdin", "HEAD"}, tips...)
+	unpushed, err := w.runInput(ctx, fetched.Bytes(), append(args, "--not", "--remotes", "--")...)
+	return err != nil || len(unpushed) > 0
 }
 
 // stagedCommit records the index as a commit when it differs from HEAD, or "".
