@@ -271,7 +271,7 @@ func (c *Controller) preemptLocked(ctx context.Context, lead domain.TurnStart, m
 		return fail(err)
 	}
 	c.bgWG.Go(func() {
-		err := c.interruptTurn(c.bgCtx, lead.TurnID, true, func() bool { return wanted() && !c.stopLosesWork(c.bgCtx) })
+		err := c.interruptTurn(c.bgCtx, lead.TurnID, true, func() bool { return !c.stopLosesWork(c.bgCtx) && wanted() })
 		if err == nil || c.bgCtx.Err() != nil {
 			return
 		}
