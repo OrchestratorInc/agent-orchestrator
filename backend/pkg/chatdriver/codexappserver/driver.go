@@ -695,9 +695,9 @@ func codexThreadMissing(err error) bool {
 		(strings.Contains(message, "rollout") && strings.Contains(message, "is empty"))
 }
 
-// aoToolTimeoutSec is past the daemon's two-minute computer-use call budget,
-// so the daemon's own answer reaches the agent first.
-const aoToolTimeoutSec = 210
+// aoToolTimeoutSec is past browser_run's 10-minute deadline, the longest of
+// the ao tools, so the daemon's own answer reaches the agent first.
+const aoToolTimeoutSec = 630
 
 // threadConfig is the config override sent with thread/start and
 // thread/resume. Codex layers it above config.toml for this thread only.

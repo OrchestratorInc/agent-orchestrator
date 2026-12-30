@@ -22,9 +22,19 @@ const tailscaleTimeout = 3 * time.Second
 // tests never invoke the real binary.
 type TailscaleRunner func(ctx context.Context, args ...string) ([]byte, error)
 
+const tailscaleMacApp = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+
 // execTailscale is the production TailscaleRunner.
 func execTailscale(ctx context.Context, args ...string) ([]byte, error) {
-	out, err := tailscaleCommand(ctx, args...).Output()
+	name := "tailscale"
+	if _, err := exec.LookPath(name); err != nil && runtime.GOOS == "darwin" {
+		if _, err := os.Stat(tailscaleMacApp); err == nil {
+			name = tailscaleMacApp
+		}
+	}
+	cmd := aoprocess.CommandContext(ctx, name, args...)
+	cmd.Env = append(os.Environ(), "TAILSCALE_BE_CLI=1")
+	out, err := cmd.Output()
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
 		if msg := strings.TrimSpace(string(exitErr.Stderr)); msg != "" {
@@ -32,29 +42,6 @@ func execTailscale(ctx context.Context, args ...string) ([]byte, error) {
 		}
 	}
 	return out, err
-}
-
-func tailscaleCommand(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := aoprocess.CommandContext(ctx, "tailscale", args...)
-	if env := tailscaleChildEnv(os.Environ()); env != nil {
-		cmd.Env = env
-	}
-	return cmd
-}
-
-func tailscaleChildEnv(inherited []string) []string {
-	if runtime.GOOS != "darwin" {
-		return nil
-	}
-	const key = "TAILSCALE_BE_CLI="
-	out := make([]string, 0, len(inherited)+1)
-	for _, entry := range inherited {
-		if strings.HasPrefix(entry, key) {
-			continue
-		}
-		out = append(out, entry)
-	}
-	return append(out, key+"1")
 }
 
 // TailscaleInfo is what the local daemon can tell us about this node.

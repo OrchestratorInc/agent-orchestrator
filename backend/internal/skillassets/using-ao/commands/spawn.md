@@ -42,7 +42,7 @@ ao spawn [flags]
 | `--review` | Claim the PR to review it, not work on it: turn off automatic CI and review-comment fixing and native auto-review before the claim. Implies `--no-takeover` | Requires `--claim-pr` |
 | `--no-takeover` | Refuse if another active session owns the claimed PR (requires `--claim-pr`) | - |
 | `-p, --project string` | Project id to spawn the session in | Optional when `--standalone` is used; defaults to `AO_PROJECT_ID` or the current repo's registered project. With `--host`, give it or `AO_PROJECT_ID`: the current folder names no project on that machine |
-| `--host NAME` | Start the session on another machine signed in to your account. Takes `--dry-run` to check the spawn without starting it. Refuses `--review`. `--org` works only with `--host cloud` | This machine |
+| `--host NAME` | Start the session on another machine signed in to your account. Takes `--dry-run` to check the spawn without starting it. Refuses `--review`. `--org` works only with `--host cloud`; see [On Orchestrator Cloud](#on-orchestrator-cloud) for what differs there | This machine |
 | `--standalone` | Spawn a projectless worker session in an Orchestrator-managed directory | Disabled when `--project` is set |
 | `--prompt string` | Initial prompt for the agent | - |
 | `--temporary-browser` | Start the session's browser signed out and separate from every other session; its data is cleared when the session ends. See [Which browser a worker gets](#which-browser-a-worker-gets) | The project's browser setting, otherwise the user's shared, signed-in profile |
@@ -67,6 +67,18 @@ Available harnesses: `claude-code`, `codex`, `aider`, `opencode`, `opencode-v2`,
 `fx` is experimental.
 
 `freebuff` is Terminal UI only, and its sessions cannot start yet: Freebuff has no private channel for standing instructions, so spawn and restore fail with `STANDING_INSTRUCTIONS_UNSUPPORTED`.
+
+## On Orchestrator Cloud
+
+`ao spawn --host cloud` starts a worker in a Cloud project. Give `--project` with
+an id from `ao project ls --host cloud`.
+
+- Not available: `--dry-run`, `--kind orchestrator`, `--standalone`, `--base`,
+  `--account`, `--issue`, `--claim-pr`, `--attach` and `--temporary-browser`.
+- `--permission auto` needs `--mode chat`, the default there.
+- `--folder` files the worker in the project's folders, which everyone in the
+  project sees. An agent on a computer cannot use it: only that Cloud project's
+  own orchestrator, or a person, changes its folders.
 
 ## Which browser a worker gets
 
