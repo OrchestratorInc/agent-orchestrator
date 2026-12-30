@@ -2919,6 +2919,11 @@ export interface CloudCpSessionDraft {
 	hidden: boolean;
 }
 
+type AccessSchemas = import("../../../../../packages/cloud-client/src/schema").components["schemas"];
+export type CloudCpSessionAccessInbox = AccessSchemas["SessionAccessInbox"];
+export type CloudCpSessionAccessDecision = AccessSchemas["SessionAccessDecision"];
+export type CloudCpSessionAccessState = AccessSchemas["SessionAccessState"];
+
 export interface CloudCpWriteRequest {
 	id: string;
 	sessionId: string;

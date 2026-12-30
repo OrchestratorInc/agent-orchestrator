@@ -18,6 +18,7 @@ export type CloudProjectSettingsDraft = {
 	workersRequestReview: boolean;
 	/** Agent commits name the AO GitHub App as a co-author; on unless turned off. */
 	coAuthorCommits: boolean;
+	includeSessionLink: boolean;
 	/** Orchestrator V2: the chat shows a "While you were away" summary. */
 	digestEnabled: boolean;
 	intake: { enabled: boolean; repo: string; assignee: string; label: string };
@@ -57,6 +58,7 @@ export function cloudProjectSettingsDraft(project: CloudCpProject): CloudProject
 		autoReview: config.autoReview ?? false,
 		workersRequestReview: config.workersRequestReview ?? false,
 		coAuthorCommits: config.coAuthorCommits ?? true,
+		includeSessionLink: config.includeSessionLink ?? false,
 		digestEnabled: config.digest?.enabled ?? false,
 		intake: { enabled: intake.enabled ?? false, repo: intake.repo ?? "", assignee: intake.assignee ?? "", label: intake.label ?? "" },
 	};
@@ -81,6 +83,7 @@ export function cloudProjectSettingsPatch(before: CloudProjectSettingsDraft, aft
 	}
 	if (before.autoReview !== after.autoReview) config.autoReview = after.autoReview;
 	if (before.workersRequestReview !== after.workersRequestReview) config.workersRequestReview = after.workersRequestReview;
+	if (before.includeSessionLink !== after.includeSessionLink) config.includeSessionLink = after.includeSessionLink;
 	if (before.coAuthorCommits !== after.coAuthorCommits) config.coAuthorCommits = after.coAuthorCommits;
 	if (before.digestEnabled !== after.digestEnabled) config.digest = { enabled: after.digestEnabled };
 	const intake: NonNullable<typeof config.trackerIntake> = {};

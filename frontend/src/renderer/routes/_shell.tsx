@@ -121,6 +121,7 @@ import type { components } from "../../api/schema";
 import { SessionLinkFallbackContext } from "../lib/use-session-link-navigation";
 import { parseArtifactLink, parseSessionLink } from "../lib/session-links";
 import { parseAppLink } from "../lib/app-links";
+import { useLocalSignInDialogStore } from "../stores/local-signin-dialog-store";
 import { LinkNoAccessDialog, type LinkNoAccess } from "../components/LinkNoAccessDialog";
 import { useAgentInventoryTelemetry, useSetupCheckedTelemetry } from "../hooks/useAgentInventoryTelemetry";
 import { useSessionSwitchSnap } from "../hooks/useSessionSwitchSnap";
@@ -1773,6 +1774,7 @@ function ShellLayout() {
 	const externalLink = useRef<LinkDelivery | null>(null);
 	const chatLink = useRef<LinkDelivery | null>(null);
 	const chatSequence = useRef(0);
+	const signInLink = useRef<string | null>(null);
 	const [linkNoAccess, setLinkNoAccess] = useState<LinkNoAccess | null>(null);
 	// Another account's lookup must not answer for this one.
 	useEffect(() => {
@@ -1863,6 +1865,7 @@ function ShellLayout() {
 		[cloudAccount, cloudBaseUrl, cloudClient, cloudEnabled, cloudUserId, cloudLookupPending, cloudOrg, cloudReady, navigate, queryClient, readForLink, sharedListHas, t],
 	);
 	const cancelSessionLink = useCallback(() => {
+		signInLink.current = null;
 		chatLink.current = null;
 		externalLink.current = null;
 	}, []);
@@ -1907,7 +1910,7 @@ function ShellLayout() {
 			&& (!sessionId || entry.sessions.some((session) => session.id === sessionId)));
 	});
 	const handleSessionDeepLink = useCallback(
-		(rawUrl: string, source: "external" | "chat" | "pendingExternal" = "external", destination?: LinkDelivery["destination"]) => {
+		(rawUrl: string, source: "external" | "chat" | "pendingExternal" = "external", destination?: LinkDelivery["destination"], afterGrant = false) => {
 			// Main hands over ao-app://sessions/… (ao:// links arrive in that form too).
 			const link = rawUrl.replace(/^ao(?:-app)?:\/\//i, "ao://");
 			const artifact = parseArtifactLink(link);
@@ -1917,6 +1920,7 @@ function ShellLayout() {
 				useUiStore.getState().showGlobalToast(t("deepLink.sessionNotFound"));
 				return;
 			}
+			signInLink.current = null;
 			if (source === "external") chatLink.current = null;
 			const fromChat = source === "chat";
 			if (fromChat) chatSequence.current++;
@@ -1996,7 +2000,8 @@ function ShellLayout() {
 					&& entry.sessions.some((session) => session.id === target.sessionId)), (shared) => {
 					if (shared === undefined) return showMiss(true);
 					if (shared) open(target.projectId, target.sessionId);
-					else finish(() => setLinkNoAccess({ kind: "session", signedOut: false, email: cloudAccount?.user.email }));
+					else if (afterGrant) showMiss(true);
+					else finish(() => setLinkNoAccess({ kind: "session", signedOut: false, email: cloudAccount?.user.email, projectId: target.projectId, sessionId: target.sessionId, rawUrl }));
 				});
 			};
 			// A share can be revoked while the last successful list is still visible.
@@ -2018,7 +2023,7 @@ function ShellLayout() {
 				// Signing in can't bring back a session of a project known to live on this computer or a paired one.
 				const knownElsewhere = workspacesRef.current.some((entry) => entry.id === target.projectId && entry.kind !== CLOUD_PROJECT_KIND)
 					|| remoteWorkspacesRef.current.some((entry) => entry.id === target.projectId);
-				if (!cloudReady && cloudEnabled && !missOnFailedHost && !knownElsewhere) return finish(() => setLinkNoAccess({ kind: "session", signedOut: true }));
+				if (!cloudReady && cloudEnabled && !missOnFailedHost && !knownElsewhere) return finish(() => setLinkNoAccess({ kind: "session", signedOut: true, rawUrl }));
 				if (!cloudReady) return showMiss(missOnFailedHost);
 				if (!cloudOrg) return showMiss(true);
 				delivery.destination = "cloud";
@@ -2039,6 +2044,9 @@ function ShellLayout() {
 	const openSessionLinkFallback = useLatestCallback((url: string, cloudProject: boolean) => handleSessionDeepLink(url, "chat", cloudProject ? "cloud" : undefined));
 	const sessionLinkFallback = useMemo(() => ({ open: openSessionLinkFallback, cancel: cancelSessionLink }), [openSessionLinkFallback, cancelSessionLink]);
 	const deliverSessionDeepLink = useLatestCallback(handleSessionDeepLink);
+	useEffect(() => {
+		if (cloudReady && cloudOrg && signInLink.current) deliverSessionDeepLink(signInLink.current);
+	}, [cloudReady, cloudOrg, deliverSessionDeepLink]);
 	useEffect(() => aoBridge.app.onOpenSessionDeepLink(deliverSessionDeepLink), [deliverSessionDeepLink]);
 	useEffect(() => {
 		if (!sessionDeepLinksReady) return;
@@ -2166,8 +2174,19 @@ function ShellLayout() {
 						if (!next) setLinkNoAccess(null);
 					}}
 					onSignIn={() => {
+						signInLink.current = linkNoAccess?.rawUrl ?? null;
 						setLinkNoAccess(null);
-						void aoBridge.cloud.signIn();
+						void aoBridge.cloud.localAuthAvailable(cloudBaseUrl).then((local) => {
+							if (local) useLocalSignInDialogStore.getState().openDialog();
+							else return aoBridge.cloud.signIn();
+						}).catch(() => {
+							signInLink.current = null;
+							useUiStore.getState().showGlobalToast(t("deepLink.sessionHostUnavailable"));
+						});
+					}}
+					onGranted={(url) => {
+						setLinkNoAccess(null);
+						deliverSessionDeepLink(url, "external", "cloud", true);
 					}}
 				/>
 				</>) : null}
