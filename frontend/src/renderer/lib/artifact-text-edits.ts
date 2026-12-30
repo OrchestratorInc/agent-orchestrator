@@ -43,7 +43,8 @@ type SourceTag = { start: number; end: number; name: string; closing: boolean };
 
 /** The source's tags, comments and declarations in order. One whose content is not markup, such as a script, runs to the end of its closing tag. */
 export function* sourceTags(source: string): Generator<SourceTag> {
-	const lower = source.toLowerCase();
+	// ASCII only, as HTML names are: `İ` in lower case is longer, and would shift every place after it.
+	const lower = source.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
 	let at = source.indexOf("<");
 	while (at >= 0) {
 		const next = source[at + 1] ?? "";
