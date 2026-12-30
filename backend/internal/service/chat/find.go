@@ -417,5 +417,20 @@ func (s *Service) FindConversationWindow(ctx context.Context, id string, sequenc
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return Snapshot{Conversation: rows.Conversation, SessionID: rows.Conversation.SessionID, Mode: domain.SessionModeChat, ActiveBranch: rows.ActiveBranch, Turns: rows.Turns, Messages: rows.Messages, Activities: rows.Activities, OldestSequence: rows.OldestSequence, HasMoreBefore: rows.HasMoreBefore, BranchPoints: rows.BranchPoints}, nil
+	turns := rows.Turns
+	if s.sessions != nil && rows.Conversation.SessionID != "" && turnsHaveDiff(turns) {
+		if record, found, recErr := s.sessions.GetSession(ctx, rows.Conversation.SessionID); recErr == nil && found {
+			turns = s.deriveTurnDiffOutside(ctx, record, turns)
+		}
+	}
+	return Snapshot{Conversation: rows.Conversation, SessionID: rows.Conversation.SessionID, Mode: domain.SessionModeChat, ActiveBranch: rows.ActiveBranch, Turns: turns, Messages: rows.Messages, Activities: rows.Activities, OldestSequence: rows.OldestSequence, HasMoreBefore: rows.HasMoreBefore, BranchPoints: rows.BranchPoints}, nil
+}
+
+func turnsHaveDiff(turns []domain.ConversationTurn) bool {
+	for i := range turns {
+		if turns[i].Diff != nil && len(turns[i].Diff.Files) > 0 {
+			return true
+		}
+	}
+	return false
 }

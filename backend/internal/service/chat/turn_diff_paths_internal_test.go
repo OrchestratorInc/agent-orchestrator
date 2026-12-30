@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -131,5 +132,61 @@ func TestDeriveTurnDiffOutsideWorkspace(t *testing.T) {
 	})
 	if loads != 0 {
 		t.Errorf("memory root loader called %d times for in-session files, want 0", loads)
+	}
+}
+
+type fakeSessionMap map[domain.SessionID]domain.SessionRecord
+
+func (f fakeSessionMap) GetSession(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	rec, ok := f[id]
+	return rec, ok, nil
+}
+
+func TestDeriveTurnDiffOutsideBorrowedSession(t *testing.T) {
+	parentWorkspace := t.TempDir()
+	parentArtifacts := t.TempDir()
+	memory := t.TempDir()
+	elsewhere := t.TempDir()
+	memFile := filepath.Join(memory, "MEMORY.md")
+	outsideFile := filepath.Join(elsewhere, "secret.md")
+
+	parent := domain.SessionRecord{
+		ID:       "parent-1",
+		Metadata: domain.SessionMetadata{WorkspacePath: parentWorkspace, ArtifactDir: parentArtifacts},
+	}
+	child := domain.SessionRecord{
+		ID:              "child-1",
+		Kind:            domain.KindSubagent,
+		ParentSessionID: parent.ID,
+	}
+	svc := &Service{sessions: fakeSessionMap{parent.ID: parent, child.ID: child}}
+	svc.SetMemoryRoots(func(_ context.Context, id domain.SessionID) ([]string, error) {
+		if id != child.ID {
+			t.Errorf("memory roots queried for %q, want %q", id, child.ID)
+		}
+		return []string{memory}, nil
+	})
+
+	turns := []domain.ConversationTurn{{
+		ID: "turn-1",
+		Diff: &domain.ConversationTurnDiff{
+			Files: []domain.ConversationDiffFile{
+				{Path: filepath.Join(parentWorkspace, "a.go"), Status: "modified", OutsideWorkspace: true},
+				{Path: memFile, Status: "modified", OutsideWorkspace: true},
+				{Path: outsideFile, Status: "added", OutsideWorkspace: true},
+			},
+		},
+	}}
+
+	got := svc.deriveTurnDiffOutside(context.Background(), child, turns)
+	files := got[0].Diff.Files
+	if files[0].OutsideWorkspace {
+		t.Errorf("parent workspace file stayed marked outside for borrowed session")
+	}
+	if files[1].OutsideWorkspace {
+		t.Errorf("allowed memory file stayed marked outside for borrowed session")
+	}
+	if !files[2].OutsideWorkspace {
+		t.Errorf("unrelated outside file was not kept outside for borrowed session")
 	}
 }

@@ -215,15 +215,32 @@ type mcpOriginsEntry struct {
 
 const mcpOriginsCacheTTL = 30 * time.Second
 
+// SetMemoryRoots installs the lookup for a session's allowed memory directories.
 func (s *Service) SetMemoryRoots(lookup func(context.Context, domain.SessionID) ([]string, error)) {
 	s.mu.Lock()
 	s.memoryRoots = lookup
 	s.mu.Unlock()
 }
 
+func (s *Service) effectiveWorkspaceRecord(ctx context.Context, record domain.SessionRecord) domain.SessionRecord {
+	if s.sessions == nil {
+		return record
+	}
+	for seen := map[domain.SessionID]bool{}; record.BorrowsWorkspace() && record.ParentSessionID != "" && !seen[record.ID]; {
+		seen[record.ID] = true
+		parent, found, err := s.sessions.GetSession(ctx, record.ParentSessionID)
+		if err != nil || !found {
+			break
+		}
+		record = parent
+	}
+	return record
+}
+
 func (s *Service) deriveTurnDiffOutside(ctx context.Context, record domain.SessionRecord, turns []domain.ConversationTurn) []domain.ConversationTurn {
-	artifactDir := cmp.Or(record.Metadata.ArtifactDir, sessionartifacts.Dir(s.dataDir, record.ID))
-	return deriveTurnDiffOutsideWorkspace(turns, record.Metadata.WorkspacePath, artifactDir, func() []string {
+	workspaceRec := s.effectiveWorkspaceRecord(ctx, record)
+	artifactDir := cmp.Or(workspaceRec.Metadata.ArtifactDir, sessionartifacts.Dir(s.dataDir, workspaceRec.ID))
+	return deriveTurnDiffOutsideWorkspace(turns, workspaceRec.Metadata.WorkspacePath, artifactDir, func() []string {
 		s.mu.RLock()
 		lookup := s.memoryRoots
 		s.mu.RUnlock()
