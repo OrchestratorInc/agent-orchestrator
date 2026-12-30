@@ -11,6 +11,8 @@ import { DEVICE_TOKEN_PREFIX, type RemoteEntry } from "./remotes-store";
 // network that is working.
 export type RemoteHealth = "online" | "unauthorized" | "offline" | "not-a-daemon" | "incompatible";
 
+export type SavedElsewhere = { savedElsewhere: { label: string; url: string; lent: boolean } };
+
 export class IncompatibleRemoteVersionError extends Error {
 	readonly code: string = "INCOMPATIBLE_REMOTE_VERSION_ERROR";
 	constructor(readonly hostId?: string) {

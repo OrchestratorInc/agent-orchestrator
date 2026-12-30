@@ -287,6 +287,60 @@ func TestUseTailscaleWorksOnATunnelOnlyHost(t *testing.T) {
 	}
 }
 
+func TestUseTailscaleClosesTheLANPortAndOffOpensIt(t *testing.T) {
+	bind := func(lab *tailscaleLab) string { return lab.bridge.LAN.(*fakeLAN).bindHost }
+	hasLAN := func(res MobileStatusResponse) bool {
+		for _, e := range res.Endpoints {
+			if e.Kind == mobilebridge.KindLAN {
+				return true
+			}
+		}
+		return false
+	}
+
+	lab := newTailscaleLab(t)
+	if _, err := lab.bridge.Enable(); err != nil {
+		t.Fatal(err)
+	}
+	password := lab.state(t).Password
+	res, err := lab.bridge.SetUseTailscale(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bind(lab) != "127.0.0.1" || !res.Enabled || res.Port != 3011 || hasLAN(res) || lab.state(t).Password != password {
+		t.Fatalf("on while running: bound %s, %+v", bind(lab), res)
+	}
+	if _, err := lab.bridge.EnableLANOnly(); err == nil {
+		t.Fatal("LAN setup opened a Tailscale-only computer")
+	}
+	if err := lab.bridge.Disable(); err != nil {
+		t.Fatal(err)
+	}
+	if res, err = lab.bridge.Enable(); err != nil || bind(lab) != "127.0.0.1" || hasLAN(res) {
+		t.Fatalf("access off and on: bound %s, %+v, %v", bind(lab), res, err)
+	}
+	st := lab.state(t)
+	lab.bridge.LAN = &fakeLAN{}
+	if err := lab.bridge.RestoreOnBoot(st); err != nil || bind(lab) != "127.0.0.1" {
+		t.Fatalf("restart: bound %s, %v", bind(lab), err)
+	}
+	if res, err = lab.bridge.SetUseTailscale(false); err != nil || bind(lab) != "0.0.0.0" || !hasLAN(res) {
+		t.Fatalf("off: bound %s, %+v, %v", bind(lab), res, err)
+	}
+
+	st.TailscaleOnly = false
+	if err := mobilebridge.Save(lab.bridge.ConfigPath, st); err != nil {
+		t.Fatal(err)
+	}
+	lab.bridge.LAN = &fakeLAN{}
+	if err := lab.bridge.RestoreOnBoot(st); err != nil {
+		t.Fatal(err)
+	}
+	if res, err = lab.bridge.SetUseTailscale(true); err != nil || bind(lab) != "0.0.0.0" || !hasLAN(res) {
+		t.Fatalf("a choice saved before the LAN port closed: bound %s, %+v, %v", bind(lab), res, err)
+	}
+}
+
 func TestStartRemoteAccessKeepsUseTailscale(t *testing.T) {
 	lab := newTailscaleLab(t)
 	if _, err := lab.bridge.Enable(); err != nil {
