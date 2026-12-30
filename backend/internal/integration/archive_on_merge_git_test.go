@@ -299,11 +299,17 @@ func TestKillKeepsEditsToFilesMarkedUnchanged(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				writeFile(t, file, string(original))
+				runGit(t, s.git, worktree, "add", "README.md")
 				runGit(t, s.git, worktree, "update-index", "--"+flag, "README.md")
 				edited := strings.HasPrefix(state, "edited")
 				switch {
 				case edited:
 					writeFile(t, file, "work\n")
+					if state == "edited" {
+						time.Sleep(1100 * time.Millisecond)
+						runGit(t, s.git, worktree, "status")
+					}
 				case state == "absent":
 					if err := os.Remove(file); err != nil {
 						t.Fatal(err)

@@ -1209,64 +1209,49 @@ func (w *Workspace) copyIndex(ctx context.Context, path, dst string) error {
 	if err != nil {
 		return err
 	}
-	index := filepath.Join(strings.TrimSpace(string(gitDir)), "index")
-	info, err := os.Stat(index)
+	data, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(gitDir)), "index"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	data, err := os.ReadFile(index)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(dst, data, 0o600); err != nil {
-		return err
-	}
-	// Git rereads files as new as the index, so a newer copy would hide their edits.
-	return os.Chtimes(dst, info.ModTime(), info.ModTime())
+	return os.WriteFile(dst, data, 0o600)
 }
 
-func (w *Workspace) hiddenFiles(ctx context.Context, path string) (map[string]*bytes.Buffer, error) {
-	entries, err := w.run(ctx, w.binary, "-C", path, "ls-files", "-v", "-z")
+func (w *Workspace) hiddenFiles(ctx context.Context, path string) ([]byte, error) {
+	entries, err := w.run(ctx, w.binary, "-C", path, "ls-files", "-v", "--stage", "-z")
 	if err != nil {
 		return nil, errors.Errorf("gitworktree: list index flags: %w", err)
 	}
-	hidden := map[string]*bytes.Buffer{}
-	add := func(flag string, name []byte) {
-		if hidden[flag] == nil {
-			hidden[flag] = &bytes.Buffer{}
-		}
-		hidden[flag].Write(name)
-		hidden[flag].WriteByte(0)
-	}
+	var hidden bytes.Buffer
 	for entry := range bytes.SplitSeq(entries, []byte{0}) {
-		if len(entry) <= 2 {
+		if len(entry) <= 2 || (entry[0] != 'S' && (entry[0] < 'a' || entry[0] > 'z')) {
 			continue
 		}
-		if entry[0] >= 'a' && entry[0] <= 'z' {
-			add("--no-assume-unchanged", entry[2:])
-		}
 		if entry[0] == 'S' || entry[0] == 's' {
-			if _, err := os.Lstat(filepath.Join(path, string(entry[2:]))); errors.Is(err, os.ErrNotExist) {
+			_, name, _ := bytes.Cut(entry, []byte{'\t'})
+			if _, err := os.Lstat(filepath.Join(path, string(name))); errors.Is(err, os.ErrNotExist) {
 				continue
 			} else if err != nil {
 				return nil, errors.Errorf("gitworktree: check skipped path: %w", err)
 			}
-			add("--no-skip-worktree", entry[2:])
 		}
+		hidden.Write(entry[2:])
+		hidden.WriteByte(0)
 	}
-	return hidden, nil
+	return hidden.Bytes(), nil
 }
 
-func (w *Workspace) unhideFiles(ctx context.Context, path, index string, hidden map[string]*bytes.Buffer) error {
-	for flag, names := range hidden {
-		clearFlags := aoprocess.CommandContext(ctx, w.binary, "-C", path, "update-index", flag, "-z", "--stdin")
-		clearFlags.Env, clearFlags.Stdin = append(os.Environ(), "GIT_INDEX_FILE="+index), names
-		if err := clearFlags.Run(); err != nil {
-			return errors.Errorf("gitworktree: clear index flags: %w", err)
-		}
+func (w *Workspace) unhideFiles(ctx context.Context, path, index string, hidden []byte) error {
+	if len(hidden) == 0 {
+		return nil
+	}
+	// Entries added this way have no flags and no file times, so git compares the contents.
+	update := aoprocess.CommandContext(ctx, w.binary, "-C", path, "update-index", "-z", "--index-info")
+	update.Env, update.Stdin = append(os.Environ(), "GIT_INDEX_FILE="+index), bytes.NewReader(hidden)
+	if err := update.Run(); err != nil {
+		return errors.Errorf("gitworktree: clear index flags: %w", err)
 	}
 	return nil
 }
