@@ -294,7 +294,8 @@ import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentsBubble, SubagentTeam } from "./SubagentTeam";
 import { isSubagentLaunch, isSubagentSpawn, isUnfinished, launchedSession, partitionSubagentSteps, readSubagent, subagentEntries, subagentEntryId, unloadedSubagents, withLaunchHarness, withSpawnedSessions, type SessionReport, type SubagentRef, type SubagentSession } from "./subagent-team";
-import { aoActionName, dropRepeatedTerminations, isOrdinaryActivity, isStandaloneSessionRename } from "./activity-action";
+import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename } from "./activity-action";
+import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
 import { ElicitationDock, ElicitationHistory, questionAnnouncement, QueuedAnswers } from "./ElicitationDock";
@@ -8570,9 +8571,16 @@ const TurnGroup = memo(function TurnGroup({
 	// So does a subagent team, which says who did the work and opens each of them.
 	const keepReply = (run: TimelineRun) => isReplyRun(run) && !rendersNothing(run) &&
 		(bubbleReplies || group.splitBySteer || (replyStart !== undefined && run.items[0]!.sequence >= replyStart));
+	const folds: FoldRules = {
+		bubbles: bubbleReplies,
+		noFold: bubbleReplies || Boolean(loginNoteMessageId),
+		noReply: !finalRun,
+		// The card under the reply shows only what a completed turn that replied created or changed.
+		carded: group.outcome?.state === "completed" && copyableMessageId ? group.artifacts : undefined,
+	};
 	const noticeRuns = group.outcome
 		// A bubbles chat has no "Worked for" to unfold, so what the agent said mid-turn stays out of the fold too.
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies || Boolean(loginNoteMessageId)) || run.kind === "subagents" || keepReply(run) || isPendingQuestionRun(run, bubbleReplies))
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, folds) || run.kind === "subagents" || keepReply(run) || isPendingQuestionRun(run, bubbleReplies))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
@@ -8980,7 +8988,7 @@ const TurnGroup = memo(function TurnGroup({
 	// A bubbles chat keeps the steps out of it: the live row names the one under way,
 	// and only what is said (replies, steers, questions and errors) and the subagents it starts show while it works.
 	if (!outcome) body.push(...renderRunsWithCards(
-		bubbleReplies ? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || isReplyRun(run) || isPendingQuestionRun(run, true) || run.kind === "subagents") : workedRuns,
+		bubbleReplies ? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, LIVE_BUBBLES) || isReplyRun(run) || isPendingQuestionRun(run, true) || run.kind === "subagents") : workedRuns,
 		{ joinedBelowLast: joinedBelowTurn && !finalRun && botRuns.length === 0 },
 	));
 	// Settled steers still carry the reports they delivered.
@@ -11208,17 +11216,22 @@ function isReplyRun(run: TimelineRun): boolean {
 	return run.kind === "single" && item?.kind === "message" && item.role === "assistant";
 }
 
-function isNoticeRun(run: TimelineRun, noFold = false): boolean {
-	return run.items.some((item) => isNoticeItem(item, noFold));
+/** `noFold`: no "Worked for" is drawn. `carded`: the artifacts the card under the reply shows. */
+type FoldRules = { bubbles: boolean; noFold: boolean; noReply: boolean; carded?: readonly TurnArtifactChange[] };
+const LIVE_BUBBLES: FoldRules = { bubbles: true, noFold: true, noReply: false };
+
+function isNoticeRun(run: TimelineRun, rules: FoldRules): boolean {
+	return run.items.some((item) => isNoticeItem(item, rules));
 }
 
-/** `noFold`: a bubbles chat or a login-refused turn has no "Worked for" to hold an artifact's line or a joined claim, so they stay in the conversation. */
-function isNoticeItem(item: ConversationItem | undefined, noFold = false): boolean {
+function isNoticeItem(item: ConversationItem | undefined, { bubbles, noFold, noReply, carded }: FoldRules): boolean {
 	if (item?.kind !== "activity") return false;
 	if (item.activityKind === "error") return true;
+	// With no reply to say what went wrong, a failed call is all that tells the reader.
+	if (noReply && !bubbles && isOrdinaryActivity(item) && isFailedCall(item) && !isFailedSpawn(item)) return true;
 	if (item.activityKind === "user_input") return item.status !== "pending";
-	// The card under the reply already shows the artifact, so its line folds with the work.
-	if (item.detail?.event === "artifact") return noFold;
+	// An artifact's line folds only when the card under the reply shows that artifact.
+	if (item.detail?.event === "artifact") return noFold || !carded?.some((artifact) => artifact.path === item.detail?.artifact?.path);
 	// A claim that joined this turn has no other place to be drawn.
 	if (isTurnlessClaim(item)) return noFold;
 	// A compaction stays too: it is where the agent's earlier history was summarized.
