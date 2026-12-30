@@ -728,7 +728,7 @@ export interface ChatWorkspaceProps {
 	hostAway?: boolean;
 	importBlock?: AgentBlock;
 	/** Every edit of the chat box's draft text or move of its caret. */
-	onComposerInput?: (text: string, caret?: number) => void;
+	onComposerInput?: (text: string, caret?: number, hadText?: boolean) => void;
 	/** Text pasted into the chat box, told just before it lands in the draft. */
 	onComposerPaste?: (text: string) => void;
 	onComposerCleared?: () => void;
@@ -2769,6 +2769,7 @@ function ChatWorkspaceContent({
 					editingTurnId={queueEdit?.turnId}
 					disabled={Boolean(queueEdit?.clientMessageId)}
 					canSteer={canSteerQueuedMessage}
+					canSteerMessage={maySteerQueuedMessage}
 					canSendNow={canSendQueuedMessageNow}
 					onPromoteQueuedTurn={newWorkDisabled || !onPromoteQueuedTurn ? undefined : promoteQueuedTurn}
 					onBeginQueuedEdit={
@@ -2791,6 +2792,7 @@ function ChatWorkspaceContent({
 			canCancelQueuedMessage,
 			canEditQueuedMessage,
 			canSteerQueuedMessage,
+			maySteerQueuedMessage,
 			canSendQueuedMessageNow,
 			cancelQueuedTurnPendingTurnId,
 			draftPersistenceAvailable,

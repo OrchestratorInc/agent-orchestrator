@@ -2229,6 +2229,31 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("All 12 tests passed.")).toBeVisible();
 	});
 
+	it("keeps a long answer visible when a command and a short closing line follow it", () => {
+		const turnId = "answer-then-report";
+		const prompt = { ...humanMessage("Write the prompt"), turnId };
+		const answer = { ...prompt, role: "assistant", origin: "provider" } as const;
+		const command = { kind: "activity", turnId, activityKind: "command", status: "completed", revision: 1, createdAt: prompt.createdAt } as const;
+		const long = "Review the pagination change. ".repeat(20).trim();
+		render(<ChatWorkspace snapshot={{
+			...chatFixtureEmpty,
+			latestSequence: 6,
+			turns: [{ id: turnId, state: "completed", requestedAt: prompt.createdAt }],
+			items: [
+				prompt,
+				{ ...answer, id: "note", sequence: 2, text: "Reading the code." },
+				{ ...command, id: "read", sequence: 3, summary: "cat pagination.ts" },
+				{ ...answer, id: "answer", sequence: 4, text: long },
+				{ ...command, id: "report", sequence: 5, summary: "ao report --done" },
+				{ ...answer, id: "closing", sequence: 6, text: "The prompt above is ready to send." },
+			],
+		}} />);
+		expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
+		expect(screen.queryByText("Reading the code.")).not.toBeInTheDocument();
+		expect(screen.getByText(long)).toBeVisible();
+		expect(screen.getByText("The prompt above is ready to send.")).toBeVisible();
+	});
+
 	it("draws a bubbles chat's settled turn as its reply in a bubble, with no Worked for", () => {
 		const turnId = "turn-bubbles";
 		const snapshot: ConversationSnapshot = {
