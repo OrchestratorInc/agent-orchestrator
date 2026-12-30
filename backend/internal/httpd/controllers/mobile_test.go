@@ -293,11 +293,7 @@ func TestMobileStatusTailscaleHostEmptyWhenAbsent(t *testing.T) {
 	}
 }
 
-// Unset pickers must fall back to the real autopickers rather than panicking on
-// a nil func — production wiring in daemon.go leaves them unset. This also
-// proves the call actually completed (not just "didn't panic"): the real
-// AutopickLANIP/AutopickTailscaleIP paths run, and Port still comes through
-// from the LAN controller untouched by that fallback.
+// Unset pickers must fall back to real interfaces and preserve the LAN port.
 func TestMobileStatusHostPickersDefaultWhenUnset(t *testing.T) {
 	b := &BridgeService{
 		LAN:         &fakeLAN{running: true},
@@ -1248,5 +1244,28 @@ func TestStatusReportsAnAccountLinkAOCloudRefuses(t *testing.T) {
 	bridge.NoteAccountListing("hash-a", true)
 	if bridge.Status().AccountLinkRefused {
 		t.Fatal("an accepted publish left the link refused")
+	}
+}
+
+// Status names the account holding the token, so a desktop signed in to
+// another account that still lists the machine can tell its listing is stale.
+func TestStatusNamesTheAccountHoldingTheToken(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mobile.json")
+	bridge := &BridgeService{LAN: &fakeLAN{running: true}, ConfigPath: path, HostID: "h_test"}
+	for _, tc := range []struct {
+		name  string
+		state mobilebridge.State
+		want  string
+	}{
+		{"held", mobilebridge.State{Enabled: true, Password: "secret12", AccountTokenHash: "hash-a", AccountTokenOwner: "user-b"}, "user-b"},
+		{"issued without an account", mobilebridge.State{Enabled: true, Password: "secret12", AccountTokenHash: "hash-a"}, ""},
+		{"no token", mobilebridge.State{Enabled: true, Password: "secret12", AccountTokenOwner: "user-b"}, ""},
+	} {
+		if err := mobilebridge.Save(path, tc.state); err != nil {
+			t.Fatal(err)
+		}
+		if got := bridge.Status().AccountOwner; got != tc.want {
+			t.Errorf("%s: accountOwner = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

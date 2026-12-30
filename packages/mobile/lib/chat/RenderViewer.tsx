@@ -1,12 +1,10 @@
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { useApp } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { space } from "../tokens";
 import { Button, EmptyState } from "../ui";
-import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
-import { RenderDocument, SKELETON_DELAY_MS, useRenderPage } from "./RenderFrame";
+import { RenderDocument, SKELETON_DELAY_MS, useRenderPage, useRenderSource } from "./RenderFrame";
 import { RenderSkeleton } from "./RenderSkeleton";
 
 /**
@@ -17,21 +15,22 @@ import { RenderSkeleton } from "./RenderSkeleton";
 export function RenderViewer({ path, title }: { path: string; title: string }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const { config: verified, machine } = useApp();
+	const [failed, setFailed] = useState(false);
+	const [attempt, setAttempt] = useState(0);
 	// The page stays up through an app switch instead of saying the machine
 	// isn't connected; its document keeps what it loaded with (RenderDocument).
-	const config = useLastVerifiedConfig(verified, machine);
-	const [failed, setFailed] = useState(false);
+	const { available, cloud } = useRenderSource(path, attempt);
 	const page = useRenderPage();
-	if (!config || failed) {
+	if (!available || failed) {
+		const retryable = available || cloud;
 		return (
 			<View accessibilityRole="alert" style={styles.center}>
 				<EmptyState
 					icon="warning"
 					iconColor={t.red}
 					title="Couldn't load this page"
-					message={config ? undefined : "This machine isn't connected."}
-					action={config ? <Button title="Retry" icon="refresh" onPress={() => { setFailed(false); page.reset(); }} /> : undefined}
+					message={available ? undefined : cloud ? "Orchestrator Cloud didn't open this page." : "This machine isn't connected."}
+					action={retryable ? <Button title="Retry" icon="refresh" onPress={() => { setFailed(false); setAttempt((value) => value + 1); page.reset(); }} /> : undefined}
 				/>
 			</View>
 		);

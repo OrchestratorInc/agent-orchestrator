@@ -9,18 +9,21 @@ import (
 	"path"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/artifactversions"
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
+	"github.com/aoagents/agent-orchestrator/backend/internal/renderpage"
 )
 
 const (
@@ -50,8 +53,8 @@ type ArtifactVersionService interface {
 	// Snapshot keeps the file's current content as a version and returns its
 	// sha256, failing when it cannot be kept.
 	Snapshot(ctx context.Context, sess domain.SessionRecord, relPath string) (string, error)
-	// DeleteVersions deletes the kept versions of a file the user deleted.
-	DeleteVersions(ctx context.Context, sess domain.SessionRecord, relPath string) error
+	// DeleteArtifact forgets a file the user deleted, with its kept versions.
+	DeleteArtifact(ctx context.Context, sess domain.SessionRecord, relPath string) error
 }
 
 func artifactVersionSummary(v domain.SessionArtifactVersion) ArtifactVersionSummary {
@@ -205,6 +208,34 @@ func (c *SessionsController) serveArtifactVersionFile(w http.ResponseWriter, r *
 	http.ServeContent(w, r, path.Base(clean), time.Time{}, bytes.NewReader(data))
 }
 
+func (c *SessionsController) serveInlineArtifactVersion(w http.ResponseWriter, r *http.Request, id domain.SessionID, rawVersion string) {
+	sess, _, err := c.artifactSession(r.Context(), id)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	version, err := strconv.ParseInt(rawVersion, 10, 64)
+	clean, listed := previewutil.CleanWorkspacePath(strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/"))
+	ext := strings.ToLower(path.Ext(clean))
+	if c.ArtifactVersions == nil || err != nil || version < 1 || !listed || (ext != ".html" && ext != ".htm") || !listsArtifactFile(sess.ArtifactFiles, clean) {
+		writeArtifactVersionNotFound(w, r)
+		return
+	}
+	v, ok := c.findArtifactVersion(w, r, sess, clean, version)
+	if !ok {
+		return
+	}
+	data, ok := c.readArtifactVersionContent(w, r, sess, v)
+	if !ok {
+		return
+	}
+	if len(data) > attachmentstore.MaxFileBytes {
+		writeArtifactVersionNotFound(w, r)
+		return
+	}
+	serveSandboxedPage(w, r, inlineArtifactContentSecurityPolicy, data, renderpage.Version+"-"+v.SHA256)
+}
+
 // truncateText cuts valid UTF-8 text to at most limit bytes without splitting
 // a character, reporting whether it cut anything.
 func truncateText(data []byte, limit int) ([]byte, bool) {
@@ -316,6 +347,9 @@ func (c *SessionsController) restoreArtifactContent(ctx context.Context, sess do
 	defer artifactEditMu.Unlock()
 	kept, err := c.ArtifactVersions.Snapshot(ctx, sess, relPath)
 	switch {
+	case errors.Is(err, artifactversions.ErrScanFailed):
+		slog.Default().Warn("artifact versions: restore refused", "session", sess.ID, "path", relPath, "err", err)
+		return apierr.Conflict("ARTIFACT_SCAN_FAILED", "Couldn't check the artifact folder; try again in a moment", nil)
 	case errors.Is(err, fs.ErrNotExist):
 		return err
 	case errors.Is(err, artifactversions.ErrUnsettled):

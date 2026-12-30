@@ -10,7 +10,7 @@ import {
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { shortcutCategoryLabelKeys, shortcutLabelKeys } from "../i18n/key-maps";
+import { shortcutCategoryLabelKeys, shortcutLabelKey } from "../i18n/key-maps";
 import type { MessageKey } from "../i18n/messages";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { useKeybindingsStore } from "../stores/keybindings-store";
@@ -66,6 +66,7 @@ type KeyboardShortcutsDialogProps = {
 	onOpenChange: (open: boolean) => void;
 	onCustomize?: () => void;
 	isMac?: boolean;
+	orchestratorV2?: boolean;
 };
 
 function isMacPlatform(): boolean {
@@ -110,13 +111,14 @@ function buildSections(
 	include: (id: AppShortcutId) => boolean,
 	chatSendKeyMode: ChatSendKeyMode,
 	chatFollowUpMode: ChatFollowUpMode,
+	orchestratorV2: boolean,
 ): ShortcutSection[] {
 	const sections: ShortcutSection[] = SHORTCUT_CATEGORIES.map((category: ShortcutCategory) => ({
 		id: category,
 		title: t(shortcutCategoryLabelKeys[category]),
 		rows: APP_SHORTCUTS.filter((shortcut) => shortcut.category === category && include(shortcut.id)).map((shortcut) => ({
 			id: shortcut.id,
-			label: t(shortcutLabelKeys[shortcut.id]),
+			label: t(shortcutLabelKey(shortcut.id, orchestratorV2)),
 			bindings: effectiveShortcutBindings(shortcut.id, isMac, overrides).map((binding) => shortcutBindingKeys(binding, isMac)),
 		})),
 	}));
@@ -169,6 +171,7 @@ export const KeyboardShortcutsDialog = memo(function KeyboardShortcutsDialog({
 	onOpenChange,
 	onCustomize,
 	isMac = isMacPlatform(),
+	orchestratorV2 = false,
 }: KeyboardShortcutsDialogProps) {
 	const { t } = useTranslation();
 	const restoreFocusOnClose = useRestoreFocusOnClose(open);
@@ -178,8 +181,7 @@ export const KeyboardShortcutsDialog = memo(function KeyboardShortcutsDialog({
 	// (Esc, the ✕, Customize, or the shortcut pressed again).
 	useEffect(() => { if (!open) setQuery(""); }, [open]);
 	const overrides = useKeybindingsStore((state) => state.overrides);
-	// Dictation is in preview behind Developer mode.
-	const developerMode = useUiStore((state) => state.developerMode);
+	const dictation = useUiStore((state) => state.dictation);
 	const chatSendKeyMode = useUiStore((state) => state.chatSendKeyMode);
 	const chatFollowUpMode = useUiStore((state) => state.chatFollowUpMode);
 	const splitPanes = useSplitPanesEnabled();
@@ -189,9 +191,9 @@ export const KeyboardShortcutsDialog = memo(function KeyboardShortcutsDialog({
 		return buildSections(t, isMac, overrides, (id) =>
 			// The dialog's own chord sits in the footer, so it is not repeated as a row.
 			id !== "keyboard-shortcuts" &&
-			(id !== "dictate" || developerMode) &&
-			(!isSplitPaneShortcut(id) || splitPanes), chatSendKeyMode, chatFollowUpMode);
-	}, [chatFollowUpMode, chatSendKeyMode, developerMode, isMac, overrides, splitPanes, t]);
+			(id !== "dictate" || dictation) &&
+			(!isSplitPaneShortcut(id) || splitPanes), chatSendKeyMode, chatFollowUpMode, orchestratorV2);
+	}, [chatFollowUpMode, chatSendKeyMode, dictation, isMac, orchestratorV2, overrides, splitPanes, t]);
 
 	const shownSections = useMemo(() => {
 		const needles = searchText(query).split(/\s+/).filter(Boolean);

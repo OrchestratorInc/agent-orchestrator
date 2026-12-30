@@ -2,12 +2,12 @@ package filesnapshot
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // DetachedStores names the git directory that keeps a plain folder's
@@ -172,22 +172,22 @@ func ensureStore(ctx context.Context, store string) error {
 		return err
 	}
 	if err := os.RemoveAll(store); err != nil {
-		return fmt.Errorf("remove incomplete snapshot store: %w", err)
+		return errors.Errorf("remove incomplete snapshot store: %w", err)
 	}
 	parent := filepath.Dir(store)
 	if err := os.MkdirAll(parent, 0o700); err != nil {
-		return fmt.Errorf("create snapshot store folder: %w", err)
+		return errors.Errorf("create snapshot store folder: %w", err)
 	}
 	tmp, err := os.MkdirTemp(parent, ".new-store-*")
 	if err != nil {
-		return fmt.Errorf("create snapshot store: %w", err)
+		return errors.Errorf("create snapshot store: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 	if _, err := git(ctx, parent, nil, nil, "init", "--quiet", "--bare", tmp); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(tmp, "info", "exclude"), []byte(detachedExcludes), 0o600); err != nil {
-		return fmt.Errorf("write snapshot store excludes: %w", err)
+		return errors.Errorf("write snapshot store excludes: %w", err)
 	}
 	gitDir, index := "GIT_DIR="+tmp, "GIT_INDEX_FILE="+filepath.Join(tmp, "index")
 	env := []string{gitDir, index}
@@ -211,7 +211,7 @@ func ensureStore(ctx context.Context, store string) error {
 		return err
 	}
 	if err := os.Rename(tmp, store); err != nil {
-		return fmt.Errorf("place snapshot store: %w", err)
+		return errors.Errorf("place snapshot store: %w", err)
 	}
 	return nil
 }
@@ -243,7 +243,7 @@ func Export(ctx context.Context, workspace, ref, dst string) (err error) {
 	if err != nil {
 		var exit *commandError
 		if errors.As(err, &exit) && exit.code == 1 {
-			return fmt.Errorf("%w: %s", ErrNotFound, ref)
+			return errors.Errorf("%w: %s", ErrNotFound, ref)
 		}
 		return err
 	}
@@ -254,13 +254,13 @@ func Export(ctx context.Context, workspace, ref, dst string) (err error) {
 		return err
 	}
 	if nested != "" {
-		return fmt.Errorf("%w: %s", ErrNestedRepository, nested)
+		return errors.Errorf("%w: %s", ErrNestedRepository, nested)
 	}
 	if _, err := os.Lstat(dst); err == nil {
-		return fmt.Errorf("export snapshot: %s already exists", dst)
+		return errors.Errorf("export snapshot: %s already exists", dst)
 	}
 	if err := os.MkdirAll(dst, 0o750); err != nil {
-		return fmt.Errorf("export snapshot: %w", err)
+		return errors.Errorf("export snapshot: %w", err)
 	}
 	defer func() {
 		if err != nil {
@@ -269,7 +269,7 @@ func Export(ctx context.Context, workspace, ref, dst string) (err error) {
 	}()
 	dir, err := os.MkdirTemp("", "ao-file-snapshot-*")
 	if err != nil {
-		return fmt.Errorf("create temporary index directory: %w", err)
+		return errors.Errorf("create temporary index directory: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	env := []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index")}

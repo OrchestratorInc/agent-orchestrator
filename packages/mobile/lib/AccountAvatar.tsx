@@ -1,5 +1,6 @@
+import { Image } from "expo-image";
 import { useState } from "react";
-import { Image, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { useTheme } from "./ThemeProvider";
 
 /** What the account is called on screen: the person's name, else their email. */
@@ -31,7 +32,7 @@ export function AccountAvatar({ account, size }: { account: { name?: string; ema
 				{accountInitials(account)}
 			</Text>
 			{account.avatarUrl && !broken ? (
-				<Image source={{ uri: account.avatarUrl }} style={[StyleSheet.absoluteFill, shape]} onError={() => setBroken(true)} />
+				<Image source={{ uri: account.avatarUrl }} contentFit="cover" cachePolicy="memory" recyclingKey={account.avatarUrl} style={[StyleSheet.absoluteFill, shape]} onError={() => setBroken(true)} />
 			) : null}
 		</View>
 	);

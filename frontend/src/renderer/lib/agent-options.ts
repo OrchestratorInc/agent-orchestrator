@@ -3,6 +3,7 @@ export {
 	AGENT_OPTIONS,
 	agentLabel,
 	hasAgentCapability,
+	otherOpenCode,
 } from "@aoagents/product-ui";
 export type {
 	AgentAvailability,

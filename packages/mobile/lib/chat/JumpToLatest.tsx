@@ -1,4 +1,3 @@
-import { Host } from "@expo/ui";
 import { Button, Image } from "@expo/ui/swift-ui";
 import { accessibilityLabel, buttonBorderShape, buttonStyle, controlSize, font, tint } from "@expo/ui/swift-ui/modifiers";
 import { Platform, StyleSheet, View } from "react-native";
@@ -6,6 +5,7 @@ import { useTheme, useThemeState } from "../ThemeProvider";
 import { space } from "../tokens";
 import { jumpToLatestColors } from "./chatChrome";
 import { JUMP_TO_LATEST_LABEL, type JumpToLatestProps } from "./JumpToLatest.types";
+import { InlineHost } from "../native-host";
 
 export type { JumpToLatestProps } from "./JumpToLatest.types";
 
@@ -25,7 +25,7 @@ export function JumpToLatest({ onPress }: JumpToLatestProps) {
 	const colors = jumpToLatestColors(t);
 	return (
 		<View pointerEvents="box-none" style={styles.anchor}>
-			<Host matchContents colorScheme={scheme}>
+			<InlineHost matchContents colorScheme={scheme}>
 				<Button
 					onPress={onPress}
 					modifiers={[
@@ -39,7 +39,7 @@ export function JumpToLatest({ onPress }: JumpToLatestProps) {
 				>
 					<Image systemName="arrow.down" color={colors.foregroundColor} modifiers={[font({ textStyle: "footnote", weight: "semibold" })]} />
 				</Button>
-			</Host>
+			</InlineHost>
 		</View>
 	);
 }

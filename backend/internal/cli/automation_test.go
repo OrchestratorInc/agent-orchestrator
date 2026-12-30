@@ -243,7 +243,7 @@ func TestAutomationCreateWhenCalledPostsHookSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v stderr=%s", err, stderr)
 	}
-	if !strings.Contains(out, "POST /hooks/k1") {
+	if out != "created automation automation-1 (Triage), runs on POST /hooks/k1 at this machine's Remote access address\n" {
 		t.Fatalf("output=%s", out)
 	}
 	var body map[string]any

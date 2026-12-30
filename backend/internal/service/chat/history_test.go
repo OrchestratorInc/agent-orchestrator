@@ -143,7 +143,20 @@ func completeTurn(t *testing.T, h *harness, text, providerTurn string) string {
 			TurnState: domain.TurnStateCompleted,
 		},
 	)
+	awaitTurnSettled(t, h, turn.ID)
 	return turn.ID
+}
+
+func awaitTurnSettled(t *testing.T, h *harness, turnID string) {
+	t.Helper()
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		for _, turn := range s.Turns {
+			if turn.ID == turnID {
+				return turn.State == domain.TurnStateCompleted && h.ctrl.State() == ports.ChatControllerReady
+			}
+		}
+		return false
+	})
 }
 
 func requireMessageTexts(t *testing.T, messages []domain.ConversationMessage, want []string) {
@@ -867,6 +880,44 @@ func TestEditAndBranchActivationRotateControllerCredentialsAfterStoppingSource(t
 	mu.Unlock()
 	if gotCalls != 3 {
 		t.Fatalf("credential rotations = %d, want initial start + edit + activation", gotCalls)
+	}
+}
+
+func TestBranchReplacementReportsTaskChanges(t *testing.T) {
+	h, _, driver := newEditHarness(t, true)
+	var replacement *watchedConversation
+	driver.mu.Lock()
+	driver.target = func(fresh *fakeConversation) ports.ChatConversation {
+		replacement = &watchedConversation{backgroundConversation: &backgroundConversation{fakeConversation: fresh}}
+		return replacement
+	}
+	driver.mu.Unlock()
+	first := completeTurn(t, h, "A", "provider-turn-1")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	if _, err := h.svc.EditMessage(t.Context(), testSession, first, ports.ChatUserMessage{
+		Text: "A edited", ClientMessageID: "task-edit", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatalf("EditMessage: %v", err)
+	}
+	if replacement == nil || replacement.changed == nil {
+		t.Fatal("the replacement controller does not receive task changes")
+	}
+	read := func() int {
+		t.Helper()
+		got, err := h.svc.BackgroundTasks(t.Context(), testSession)
+		if err != nil || !got.Watching {
+			t.Fatalf("reading=%+v err=%v", got, err)
+		}
+		return len(got.Tasks)
+	}
+	read()
+	replacement.tasks = []ports.ChatBackgroundTask{{ID: "shell", State: "running"}}
+	if read() != 0 {
+		t.Fatal("a watched reading changed without a change")
+	}
+	replacement.changed()
+	if read() != 1 {
+		t.Fatal("the replacement's change did not reach the reading")
 	}
 }
 

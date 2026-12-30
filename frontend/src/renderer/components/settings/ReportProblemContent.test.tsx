@@ -76,7 +76,7 @@ describe("Report a problem", () => {
 		let reject!: (error: Error) => void;
 		vi.spyOn(aoBridge.triage, "launch").mockReturnValue(new Promise((_, fail) => { reject = fail; }));
 		renderReport(); fireEvent.click(screen.getByRole("button", { name: "Report a problem" }));
-		expect(screen.getByRole("button", { name: "Opening..." })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Opening", busy: true })).toBeDisabled();
 		reject(new Error("IPC unavailable"));
 		expect(await screen.findByRole("alert")).toHaveTextContent("Could not start the report. Try again.");
 		expect(screen.getByRole("button", { name: "Report a problem" })).toBeEnabled();

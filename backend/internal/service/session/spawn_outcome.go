@@ -82,6 +82,8 @@ type spawnFacts struct {
 	requestID   string
 	// trace is the start's step timings and launch facts; nil for a retry.
 	trace *sessionmanager.SpawnTrace
+	// harnessDefaulted: the request named no harness, so the daemon chose it.
+	harnessDefaulted bool
 }
 
 type asyncSpawnAttempt struct {
@@ -109,6 +111,7 @@ type provisionObserverSetter interface {
 // the exporter, which stamps the login the daemon already resolved.
 func (s *Service) spawnFactsFromRequest(ctx context.Context, createdBy domain.SessionCreator, withActor bool) spawnFacts {
 	facts := spawnFacts{createdBy: createdBy, requestID: reqid.FromContext(ctx), trace: sessionmanager.SpawnTraceFrom(ctx)}
+	facts.harnessDefaulted, _ = ctx.Value(harnessDefaultedKey{}).(bool)
 	if surface, ok := telemetrymeta.SurfaceFromContext(ctx); ok {
 		facts.surface = surface
 	}
