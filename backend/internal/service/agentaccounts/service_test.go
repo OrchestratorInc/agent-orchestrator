@@ -1056,9 +1056,19 @@ func TestAReadingThatReachesTheProviderConfirmsTheLogin(t *testing.T) {
 	claude.failing[""] = false
 	claude.signedInAs[""] = "a@example.com"
 	read()
+	read()
 	if len(confirmed) != 1 || confirmed[0] != domain.DeviceAgentAccountID(domain.AgentAccountProviderClaude) {
 		t.Fatalf("confirmed = %v", confirmed)
 	}
+	delete(claude.signedInAs, "")
+	read()
+	claude.apiKey = map[string]bool{"": true}
+	read()
+	read()
+	if len(confirmed) != 2 {
+		t.Fatalf("expected one confirmation per login, got %v", confirmed)
+	}
+
 }
 
 func TestFailedLimitsRefreshDoesNotFollowADeviceLoginAcrossOrganizations(t *testing.T) {

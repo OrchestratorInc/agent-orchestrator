@@ -276,19 +276,29 @@ func (s *Service) readAPIKeyAccount(ctx context.Context, account domain.AgentAcc
 	s.readSeq++
 	seq := s.readSeq
 	s.mu.Unlock()
+	at := s.now()
 	_, err := readAPIKey(account.Home)
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	r := &reading{at: s.now(), seq: seq, identity: domain.AgentAccountIdentityCheck{LoggedIn: err == nil}}
+
+	r := &reading{at: at, seq: seq, identity: domain.AgentAccountIdentityCheck{LoggedIn: err == nil}}
 	confirmed := r.identity
 	r.confirmed, r.confirmedSeq = &confirmed, r.seq
-	if prev := s.readings[account.ID]; prev != nil && prev.seq > seq {
+	prev := s.readings[account.ID]
+	if prev != nil && prev.seq > seq {
+		s.mu.Unlock()
 		return prev
 	}
 	if ctx.Err() == nil && !s.removing[account.ID] && !s.removed[account.ID] {
+		if err == nil && s.loginConfirmed != nil {
+			r.loginReported = true
+			if prev == nil || !prev.loginReported {
+				defer s.loginConfirmed(account, at)
+			}
+		}
 		s.readings[account.ID] = r
 		s.bumpDefaultRevision()
 	}
+	s.mu.Unlock()
 	return r
 }
 

@@ -157,12 +157,13 @@ type reading struct {
 	limitsConflict error
 	limitsProblem  domain.AgentAccountProblemKind
 	// failures counts checks in a row that failed on their own.
-	failures     int
-	at           time.Time
-	seq          uint64
-	confirmed    *domain.AgentAccountIdentityCheck
-	confirmedSeq uint64
-	limitsSeq    uint64
+	failures      int
+	at            time.Time
+	seq           uint64
+	confirmed     *domain.AgentAccountIdentityCheck
+	confirmedSeq  uint64
+	loginReported bool
+	limitsSeq     uint64
 	// renewalPending: the check was skipped for a login waiting on its token's
 	// renewal (ports.ErrAgentAccountRenewalPending). It is still signed in.
 	renewalPending     bool
@@ -223,7 +224,7 @@ func problemKind(err error) domain.AgentAccountProblemKind {
 // API key is not a subscription, but the CLI launches with it, so it passes. A
 // failed probe shows nothing, and no reading yet is not known.
 func (r *reading) knownUnusable() bool {
-	return r != nil && (r.mismatch || (r.identityErr == "" && !r.identity.LoggedIn))
+	return r != nil && (r.mismatch || r.limitsProblem == domain.AgentAccountProblemSignInExpired || r.identityProblem == domain.AgentAccountProblemSignInExpired || (r.identityErr == "" && !r.identity.LoggedIn))
 }
 
 type login struct {
@@ -873,7 +874,8 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 				updated.limitsConflict = nil
 				if prev.identityErr == "" && prev.limitsProblem != "" {
 					updated.limits = r.limits
-					if s.loginConfirmed != nil {
+					if !prev.loginReported && s.loginConfirmed != nil {
+						updated.loginReported = true
 						defer s.loginConfirmed(account, r.at)
 					}
 				}
@@ -918,12 +920,14 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		s.lastOrg[account.ID] = seenOrg{id: r.identity.OrgID, name: r.identity.OrgName}
 	}
 	confirmed := s.loginConfirmed
-	s.mu.Unlock()
-	// The limits come from the provider's API under this login, so a reading
-	// that has them shows the login worked when the reading began.
-	if confirmed != nil && err == nil && r.identity.SignedIn && r.limits != nil && r.limitsErr == "" {
-		confirmed(account, r.at)
+	r.loginReported = prev != nil && prev.loginReported && (err != nil || (prev.identity.Email == r.identity.Email && prev.identity.OrgID == r.identity.OrgID))
+	if r.knownUnusable() || r.limitsProblem == domain.AgentAccountProblemSignInExpired || r.identityProblem == domain.AgentAccountProblemSignInExpired {
+		r.loginReported = false
+	} else if confirmed != nil && !r.loginReported && err == nil && (r.identity.LoggedIn || r.identity.SignedIn) && (r.limitsErr == "" || !r.identity.SignedIn || account.PerToken()) {
+		r.loginReported = true
+		defer confirmed(account, r.at)
 	}
+	s.mu.Unlock()
 	return r
 }
 
