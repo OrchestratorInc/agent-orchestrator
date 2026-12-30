@@ -89,25 +89,36 @@ export function replyFromNotification(response: Notifications.NotificationRespon
 	return run;
 }
 
-async function settledReplies(): Promise<string[]> {
+/** A reply the phone took. `sendBy` stays until it is settled, so a later launch can't give it more time. */
+type TakenReply = { key: string; sendBy?: number };
+
+async function takenReplies(): Promise<TakenReply[]> {
 	try {
-		return JSON.parse(await AsyncStorage.getItem(REPLIED_KEY) ?? "[]") as string[];
+		return JSON.parse(await AsyncStorage.getItem(REPLIED_KEY) ?? "[]") as TakenReply[];
 	} catch {
 		return [];
 	}
 }
 
+async function remember(reply: TakenReply): Promise<void> {
+	const others = (await takenReplies()).filter(({ key }) => key !== reply.key);
+	await AsyncStorage.setItem(REPLIED_KEY, JSON.stringify([...others, reply].slice(-REPLIES_REMEMBERED))).catch(() => {});
+}
+
 async function reply(response: Notifications.NotificationResponse, key: string): Promise<void> {
-	const sendBy = Date.now() + SEND_WITHIN_MS;
-	const settled = await settledReplies();
-	if (settled.includes(key)) return;
+	const now = Date.now();
+	const taken = (await takenReplies()).find((earlier) => earlier.key === key);
+	if (taken && taken.sendBy === undefined) return;
+	const sendBy = taken?.sendBy ?? now + SEND_WITHIN_MS;
 	const { identifier, content } = response.notification.request;
 	const text = response.userText?.trim();
 	if (!text) return;
+	if (!taken) await remember({ key, sendBy });
 	let raw: Record<string, unknown> = {};
 	try {
 		raw = replyData(content);
 		const data = raw as ReplyData;
+		if (now > sendBy) throw new AoError(UNCONFIRMED, "Check the chat.");
 		if (!data.hostId || !data.sessionId) throw new AoError("REPLY_NEEDS_CHAT", OPEN_THE_CHAT);
 		const connected = await connectToHost(data.hostId, { refreshEndpoints: false });
 		if (!connected.ok) throw new AoError("MACHINE_UNREACHABLE", connected.reason === "unknown-host" ? "This phone is no longer paired with that machine." : "Your machine didn't answer.");
@@ -127,5 +138,5 @@ async function reply(response: Notifications.NotificationResponse, key: string):
 			trigger: Platform.OS === "android" ? { channelId: "default" } : null,
 		}).catch(() => {});
 	}
-	await AsyncStorage.setItem(REPLIED_KEY, JSON.stringify([...settled, key].slice(-REPLIES_REMEMBERED))).catch(() => {});
+	await remember({ key });
 }

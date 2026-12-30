@@ -120,6 +120,20 @@ describe("a reply typed in a notification", () => {
 		expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ content: expect.objectContaining({ title: "Reply may not have been sent", body: "Check the chat.\n“ship it”" }) }));
 	});
 
+	it("does not send a reply late when the phone stopped the app before it went", async () => {
+		const response = typed("ship it", "turn_finished");
+		const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+		mocks.connect.mockReturnValueOnce(new Promise(() => {}));
+		void (await load()).replyFromNotification(response);
+		await vi.waitFor(() => expect(mocks.connect).toHaveBeenCalled());
+		vi.resetModules();
+		now.mockReturnValue(60_000);
+		await (await load()).replyFromNotification(response);
+		now.mockRestore();
+		expect(mocks.send).not.toHaveBeenCalled();
+		expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ content: expect.objectContaining({ title: "Reply may not have been sent" }) }));
+	});
+
 	it("says so when the machine doesn't answer", async () => {
 		mocks.connect.mockResolvedValue({ ok: false, reason: "unreachable" });
 		await (await load()).replyFromNotification(typed("hello", "turn_finished"));
