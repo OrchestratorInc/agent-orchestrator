@@ -531,6 +531,7 @@ func (s *Service) validateSameAgentSwitch(
 		}
 	}
 
+	effective := next
 	if len(req.ConfigOptions) > 0 {
 		lister, ok := controller.conv.(ports.ChatConfigOptionController)
 		if !ok {
@@ -539,6 +540,9 @@ func (s *Service) validateSameAgentSwitch(
 		options, err := lister.ListConfigOptions(ctx)
 		if err != nil {
 			return domain.ConversationSettings{}, err
+		}
+		if native := nativeModeApproval(record.Harness, options, req.ConfigOptions); native != "" {
+			effective.ApprovalMode = native
 		}
 		for configID, val := range req.ConfigOptions {
 			if record.Harness == domain.HarnessCopilot {
@@ -583,8 +587,25 @@ func (s *Service) validateSameAgentSwitch(
 			}
 		}
 	}
-	_ = owner
+	if err := validateChangedSettings(controller.conv, previous, effective); err != nil {
+		return domain.ConversationSettings{}, err
+	}
 	return next, nil
+}
+
+// nativeModeApproval is the permission mode a picked native mode stands for, or "" when it stands for none.
+func nativeModeApproval(harness domain.AgentHarness, options []ports.ChatConfigOption, picks map[string]ports.ChatConfigOptionValue) domain.PermissionMode {
+	for _, opt := range permissionConfigOptions(harness, options) {
+		if opt.ID != "mode" {
+			continue
+		}
+		for _, choice := range opt.Choices {
+			if choice.Value == picks["mode"].Select {
+				return choice.PermissionMode
+			}
+		}
+	}
+	return ""
 }
 
 func (s *Service) applySameAgentSwitchSettings(
@@ -626,13 +647,7 @@ func (s *Service) applySameAgentSwitchSettings(
 					break
 				}
 			}
-			for _, opt := range permissionConfigOptions(record.Harness, listed) {
-				if opt.ID == "mode" && modeOptionSpecified {
-					modeOptionSetsApproval = slices.ContainsFunc(opt.Choices, func(choice ports.ChatConfigOptionChoice) bool {
-						return choice.Value == req.ConfigOptions["mode"].Select && choice.PermissionMode != ""
-					})
-				}
-			}
+			modeOptionSetsApproval = nativeModeApproval(record.Harness, listed, req.ConfigOptions) != ""
 			// Sync native model before dependent config options (such as reasoning
 			// effort) so later option writes read the new model from the catalog.
 			if !modelOptionSpecified && req.Model != "" {

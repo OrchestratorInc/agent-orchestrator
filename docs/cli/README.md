@@ -799,7 +799,8 @@ because Codex's own `default` is full access. Naming a looser mode is refused.
 Codex stays read-only in that session for good: through mode picks, agent
 switches, Chat and Terminal, forks, resumes and restarts. A looser mode for it is
 refused, and the session cannot be moved to another computer. In Terminal this
-covers every agent in the session. Start a new session for more access.
+covers every agent in the session, and an agent not known to ask there by
+default, such as Pi, cannot run in it. Start a new session for more access.
 Other spawns without a permission setting default to `auto`. An Unreal Agent
 spawn with no permission set at any level defaults to `bypass-permissions`;
 an implicit Unreal spawn is refused if the project or parent ceiling is stricter.

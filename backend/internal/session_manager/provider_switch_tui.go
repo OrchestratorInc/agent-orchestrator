@@ -13,6 +13,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 )
 
+func readOnlyTerminalRefusal(harness domain.AgentHarness) string {
+	return fmt.Sprintf("this session started read only, and %s can act in Terminal without asking; start a new session to use it there", harness)
+}
+
 // SwitchTUIProvider replaces one terminal provider with another in the same AO
 // session and terminal. The target starts a fresh native thread seeded with the
 // handoff note: native histories cannot be merged across harnesses.
@@ -50,6 +54,9 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: fmt.Sprintf("%s has no conversation to resume on new settings yet; try again once it has replied", target)}
 	}
 	limited := rec.Metadata.Permissions == ports.PermissionModeAsk
+	if limited && !target.AsksInTerminal() {
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: readOnlyTerminalRefusal(target)}
+	}
 	if limited && request.PermissionMode != "" && domain.PortablePermissionMode(target, request.PermissionMode) != ports.PermissionModeDefault {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "this session started read only, so its agents must ask in Terminal; start a new session to give them more access"}
 	}

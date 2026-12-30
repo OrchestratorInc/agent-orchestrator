@@ -122,6 +122,9 @@ func (m *Manager) InterfaceTransitionStatus(
 	} else if rec.NeedsImportResume() {
 		status.ReasonCode = "WORKSPACE_UNAVAILABLE"
 		status.Reason = "Open this imported chat once before switching interfaces."
+	} else if target == domain.SessionModeTUI && rec.Metadata.Permissions == ports.PermissionModeAsk && !rec.Harness.AsksInTerminal() {
+		status.ReasonCode = "READ_ONLY_SESSION"
+		status.Reason = readOnlyTerminalRefusal(rec.Harness)
 	} else if target == domain.SessionModeChat && (m.chat == nil || !m.chat.SupportsChat(rec.Harness)) {
 		status.ReasonCode = "CHAT_UNSUPPORTED"
 		status.Reason = fmt.Sprintf("%s does not support Chat UI.", rec.Harness)
@@ -226,6 +229,9 @@ func (m *Manager) startInterfaceTransition(
 	}
 	if target == domain.SessionModeTUI && m.chatOnlyOrchestrator(ctx, rec.Kind) {
 		return domain.SessionInterfaceTransition{}, ErrOrchestratorChatOnly
+	}
+	if target == domain.SessionModeTUI && rec.Metadata.Permissions == ports.PermissionModeAsk && !rec.Harness.AsksInTerminal() {
+		return domain.SessionInterfaceTransition{}, errors.Errorf("%w: %s", ErrInterfaceHandoffUnsupported, readOnlyTerminalRefusal(rec.Harness))
 	}
 	if rec.Kind == domain.KindSubagent {
 		return domain.SessionInterfaceTransition{}, errors.Errorf("%w: a subagent runs in Chat only", ErrSubagentInvalid)

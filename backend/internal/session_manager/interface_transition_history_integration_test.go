@@ -421,7 +421,7 @@ func newReadOnlyCodexFixture(t *testing.T, mode domain.SessionMode) *readOnlyCod
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, harness := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessQwen} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessQwen, domain.HarnessPi} {
 		if err := os.WriteFile(f.transcript(harness), []byte("{}\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -470,6 +470,7 @@ func (f *readOnlyCodexFixture) open() {
 			domain.HarnessCodex:      nativeOwnershipAgent{configDir: f.configDir},
 			domain.HarnessClaudeCode: nativeOwnershipAgent{configDir: f.configDir},
 			domain.HarnessQwen:       nativeOwnershipAgent{configDir: f.configDir},
+			domain.HarnessPi:         nativeOwnershipAgent{configDir: f.configDir},
 		},
 		Workspace: &fakeWorkspace{path: filepath.Join(f.dir, "workspace")}, Messenger: &fakeMessenger{}, DataDir: f.dir,
 		LookPath:   func(string) (string, error) { return "/bin/true", nil },
@@ -715,12 +716,17 @@ func TestReadOnlyCodexIsNeverRaisedInTerminal(t *testing.T) {
 		{TargetHarness: domain.HarnessCodex, PermissionMode: domain.PermissionModeAcceptEdits},
 		{TargetHarness: domain.HarnessCodex, PermissionMode: domain.PermissionModeBypassPermissions},
 		{TargetHarness: domain.HarnessClaudeCode, PermissionMode: domain.PermissionModeBypassPermissions},
+		{TargetHarness: domain.HarnessPi},
+		{TargetHarness: domain.HarnessPi, PermissionMode: domain.PermissionModeDefault},
 	} {
 		request.Force = true
 		var refusal *domain.ProviderSwitchError
 		err := f.m.SwitchTUIProvider(ctx, f.id, request)
 		if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalUnsupported || !strings.Contains(refusal.Detail, "start a new session") {
 			t.Fatalf("%s in %s: %v, want refusal", request.TargetHarness, request.PermissionMode, err)
+		}
+		if got := f.session().Harness; got != domain.HarnessCodex || f.runtime.destroyed != 0 {
+			t.Fatalf("after refusing %s: agent = %s, stopped terminals = %d; want Codex untouched", request.TargetHarness, got, f.runtime.destroyed)
 		}
 	}
 	if err := f.m.SwitchTUIProvider(ctx, f.id, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, PermissionMode: domain.PermissionModeDefault, Force: true}); err != nil {
@@ -738,4 +744,19 @@ func TestReadOnlyCodexTerminalSavesItsModeWhenFirstOpenedInChat(t *testing.T) {
 	f.finishTerminalTurn()
 	f.moveTo(domain.SessionModeChat)
 	f.assertChatMode(domain.PermissionModeAsk)
+}
+
+func TestReadOnlySessionRefusesTerminalForAnAgentThatCannotAsk(t *testing.T) {
+	f := newReadOnlyCodexFixture(t, domain.SessionModeChat)
+	f.switchChat(domain.ProviderSwitchRequest{TargetHarness: domain.HarnessPi})
+	_, err := f.m.StartInterfaceTransition(context.Background(), f.id, domain.SessionModeTUI, domain.SessionInterfaceTransitionInterrupt, domain.SessionInterfaceTransitionHistoryStrict)
+	if !errors.Is(err, ErrInterfaceHandoffUnsupported) || !strings.Contains(err.Error(), "started read only") {
+		t.Fatalf("move Pi to Terminal: %v, want refusal", err)
+	}
+	if status, err := f.m.InterfaceTransitionStatus(context.Background(), f.id); err != nil || status.Supported || status.ReasonCode != "READ_ONLY_SESSION" {
+		t.Fatalf("status = %+v, err = %v; want the switch unavailable", status, err)
+	}
+	if rec := f.session(); rec.Mode != domain.SessionModeChat || rec.Harness != domain.HarnessPi {
+		t.Fatalf("session = %s in %s, want Pi still in Chat", rec.Harness, rec.Mode)
+	}
 }

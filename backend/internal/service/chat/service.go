@@ -4168,6 +4168,24 @@ func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, o
 	return s.setTurnSettingsLocked(ctx, controller, owner, settings)
 }
 
+func validateChangedSettings(conv ports.ChatConversation, previous, settings domain.ConversationSettings) error {
+	validator, ok := conv.(ports.ChatTurnSettingsValidator)
+	if !ok {
+		return nil
+	}
+	changed := ports.ChatTurnSettings{Fast: settings.FastMode, Plan: settings.PlanMode}
+	if settings.Model != previous.Model {
+		changed.Model = settings.Model
+	}
+	if settings.ReasoningEffort != previous.ReasoningEffort {
+		changed.Effort = settings.ReasoningEffort
+	}
+	if settings.ApprovalMode != previous.ApprovalMode {
+		changed.Approval = settings.ApprovalMode
+	}
+	return validator.ValidateTurnSettings(changed)
+}
+
 func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
 	// The turn-settings endpoint does not own provider session mode choices.
 	previous := controller.Settings()
@@ -4200,20 +4218,8 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 	if settings.FastMode && !previous.FastMode && !domain.CanUseFastMode(controller.harness) {
 		return domain.ConversationSettings{}, apierr.Invalid("FAST_MODE_UNSUPPORTED", fmt.Sprintf("%s has no Fast mode", controller.harness), nil)
 	}
-	if validator, ok := controller.conv.(ports.ChatTurnSettingsValidator); ok {
-		changed := ports.ChatTurnSettings{Fast: settings.FastMode, Plan: settings.PlanMode}
-		if settings.Model != previous.Model {
-			changed.Model = settings.Model
-		}
-		if settings.ReasoningEffort != previous.ReasoningEffort {
-			changed.Effort = settings.ReasoningEffort
-		}
-		if settings.ApprovalMode != previous.ApprovalMode {
-			changed.Approval = settings.ApprovalMode
-		}
-		if err := validator.ValidateTurnSettings(changed); err != nil {
-			return domain.ConversationSettings{}, err
-		}
+	if err := validateChangedSettings(controller.conv, previous, settings); err != nil {
+		return domain.ConversationSettings{}, err
 	}
 	if owner.Kind == domain.ConversationOwnerSession && settings.ApprovalMode != previous.ApprovalMode {
 		limitMode, _, err := s.permissionLimit(ctx, controller.sessionID, controller.harness)
