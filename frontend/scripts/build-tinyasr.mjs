@@ -12,6 +12,7 @@ const upstream = path.join(crate, "upstream");
 const stamp = path.join(upstream, ".revision");
 const output = path.join(frontend, "tinyasr");
 const binary = process.platform === "win32" ? "ao-tinyasr.exe" : "ao-tinyasr";
+const retired = path.join(crate, "target", "retired");
 
 function run(command, args, options = {}) {
 	const result = spawnSync(command, args, { stdio: "inherit", windowsHide: true, ...options });
@@ -39,6 +40,20 @@ function fetchUpstream() {
 	}
 }
 
+// Windows cannot delete a running engine but can move it, so an old one never stays in the packaged folder.
+function retireEngine() {
+	const engine = path.join(output, binary);
+	if (existsSync(engine)) {
+		mkdirSync(retired, { recursive: true });
+		renameSync(engine, path.join(retired, `${Date.now()}-${process.pid}-${binary}`));
+	}
+	try {
+		rmSync(retired, { recursive: true, force: true });
+	} catch {
+		console.warn("The previous TinyASR engine is still running; a later build will delete it.");
+	}
+}
+
 function build() {
 	fetchUpstream();
 	const target = path.resolve(crate, process.env.CARGO_TARGET_DIR || "target");
@@ -61,7 +76,13 @@ const hasCargo = spawnSync("cargo", ["--version"], { stdio: "ignore", windowsHid
 mkdirSync(output, { recursive: true });
 copyFileSync(path.join(crate, "NOTICE"), path.join(output, "NOTICE"));
 try {
-	for (const name of ["LICENSE", binary]) rmSync(path.join(output, name), { force: true });
+	retireEngine();
+} catch (error) {
+	console.error(`Could not move the previous TinyASR engine (${error.code}). Close any program using it, then build again: ${path.join(output, binary)}`);
+	process.exit(1);
+}
+try {
+	rmSync(path.join(output, "LICENSE"), { force: true });
 	if (hasCargo || published) build();
 	else console.warn("Rust is not installed, so this build leaves out the TinyASR speech engine. Install it from https://rustup.rs to include it.");
 } catch (error) {
