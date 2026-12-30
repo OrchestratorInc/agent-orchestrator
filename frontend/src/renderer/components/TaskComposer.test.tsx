@@ -4643,6 +4643,25 @@ describe("TaskComposer Cloud orchestrator model", () => {
 		expect(await startWithDefaults(1)).toMatchObject({ reasoningEffort: "low" });
 	});
 
+	it("starts a task on Persistent only when it is picked for that task", async () => {
+		const queryClient = cloudFixture("claude-code");
+		seedSessions(queryClient, { currentReasoningEffort: "persistent" });
+		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([
+			{ id: "claude-opus-test", displayName: "Opus", default: true, efforts: ["low", "medium", "high", "persistent"], defaultEffort: "medium" },
+		]));
+		const { unmount } = render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		const effort = await screen.findByRole("button", { name: "Effort" });
+		await waitFor(() => expect(effort).toHaveTextContent("Medium"));
+		await userEvent.click(effort);
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Persistent" }));
+		expect(await startWithDefaults()).toMatchObject({ reasoningEffort: "persistent" });
+		unmount();
+
+		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		await waitFor(() => expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("Medium"));
+		expect((await startWithDefaults(1)).reasoningEffort).not.toBe("persistent");
+	});
+
 	it("lets an effort saved before choices were marked give way to the orchestrator's, and apply where none is named", async () => {
 		window.localStorage.setItem(PREFERENCES, JSON.stringify({
 			"cloud-1": { lastAgent: "claude-code", agents: { "claude-code": { model: "", mode: "", effort: "low" } } },

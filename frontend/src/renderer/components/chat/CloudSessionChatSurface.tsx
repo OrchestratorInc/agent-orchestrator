@@ -65,7 +65,7 @@ import { cloudSessionScriptsEnded, groupScriptRuns, type ScriptRun } from "../..
 import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, CLOUD_CHAT_READ_BACK_PAGES, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
-import type { ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationSnapshot, SystemEventDetail, TurnSettings } from "../../types/conversation";
+import type { ApprovalMode, ChatConfigOption, ChatModel, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationSnapshot, SystemEventDetail, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
 import { isOrchestratorSession, type SessionProvisionStep, type WorkspaceSession } from "../../types/workspace";
 import { daemonTurnIds } from "./background-turns";
@@ -74,6 +74,7 @@ import { CLOUD_STARTUP_STEPS, cloudDelivery, cloudFailedStartupStep, cloudWorker
 import { scriptRunStatusText, scriptRunTitle } from "../ScriptRunPanel";
 import { agentLabel } from "../../lib/agent-options";
 import { cloudCatalogModel, cloudCatalogOffers, sameCloudModel } from "../../lib/cloud-model-catalog";
+import { PERSISTENT_EFFORT, withoutPersistentEffort } from "../../lib/effort";
 import { formatEffortLabel } from "../settings/EffortPicker";
 import { cloudModelLabel } from "../../lib/agent-model-choices";
 import { useCloudSessionAccountSwitch } from "../SessionAccountSummary";
@@ -1998,6 +1999,13 @@ export function CloudSessionChatSurface({
 		});
 		return () => clearTimeout(retry);
 	}, [fastShareAttempt, fastShareKey, settingsKey, shareSettingsNow]);
+	// Cloud can stop offering Persistent, and older apps kept one read from the terminal; sending it would be refused.
+	const persistentWithdrawn = !settingsLocked && settings.reasoningEffort === PERSISTENT_EFFORT && Boolean(modelsQuery.data) &&
+		cloudCatalogModel(listedModels, shownSettings.model)?.efforts?.includes(PERSISTENT_EFFORT) === false;
+	useEffect(() => {
+		if (persistentWithdrawn) updateSettings({ ...settingsRef.current.settings, reasoningEffort: undefined });
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- once per withdrawal, on the settings of that moment
+	}, [persistentWithdrawn]);
 	// Offered without an entry of its own ("opusplan" where opus is listed).
 	const unnamedPick = !unavailablePick && modelsQuery.data && !awaitingAgyCatalog && listedModels.length > 0 && settings.model &&
 		!cloudCatalogModel(listedModels, settings.model) ? settings.model : undefined;
@@ -3200,8 +3208,9 @@ export function CloudSessionChatSurface({
 		},
 		configOptions,
 	}), [cloud?.orgId, configOptions, filesQuery.data?.paths, session.provider, session.workspaceId]);
+	const sideModels = useMemo(() => withoutPersistentEffort<ChatModel>(models), [models]);
 	const sideChats = useIndependentSideChats(
-		session.id, models, [], stageSideAttachments, false, Boolean(sideEnabled && sideBackend),
+		session.id, sideModels, [], stageSideAttachments, false, Boolean(sideEnabled && sideBackend),
 		(annotation) => {
 			onSelectChat?.();
 			navigateToMessage({ ...annotation, id: crypto.randomUUID() });
@@ -3211,7 +3220,7 @@ export function CloudSessionChatSurface({
 		undefined,
 		sideBackend,
 		sideComposerOptions,
-		shownSettings,
+		shownSettings.reasoningEffort === PERSISTENT_EFFORT ? { ...shownSettings, reasoningEffort: undefined } : shownSettings,
 		sideChatShown,
 		onSideChatTabsChange,
 		Boolean(sideChatContainer && !sideChatContainer.closest('[data-tab-dock-body="sidebar"]')),

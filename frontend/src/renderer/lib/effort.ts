@@ -2,6 +2,15 @@ import { useEffect, useRef } from "react";
 
 const KNOWN_LEVEL_ORDER = ["none", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
+/** Codex's level that works on one message for hours. A Cloud session runs it only when a person picks it there. */
+export const PERSISTENT_EFFORT = "persistent";
+
+export function withoutPersistentEffort<T extends { efforts?: string[] }>(models: readonly T[]): T[] {
+	return models.map((model) => model.efforts?.includes(PERSISTENT_EFFORT)
+		? { ...model, efforts: model.efforts.filter((effort) => effort !== PERSISTENT_EFFORT) }
+		: model);
+}
+
 /**
  * The concrete level AO selects when a model reports effort levels but no
  * usable default for them. It is the middle level, so the picker never shows an

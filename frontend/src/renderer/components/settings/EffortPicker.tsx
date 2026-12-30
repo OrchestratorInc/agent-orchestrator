@@ -28,6 +28,7 @@ const EFFORT_LEVEL_KEYS = {
 	high: "settings.models.effortLevel.high",
 	xhigh: "settings.models.effortLevel.xhigh",
 	max: "settings.models.effortLevel.max",
+	persistent: "settings.models.effortLevel.persistent",
 } as const;
 
 function effortLevelKey(value: string): (typeof EFFORT_LEVEL_KEYS)[keyof typeof EFFORT_LEVEL_KEYS] | undefined {

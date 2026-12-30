@@ -3326,6 +3326,29 @@ describe("CloudSessionChatSurface", () => {
 		expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).not.toHaveProperty("model");
 	});
 
+	it.each([
+		{ name: "sends Persistent while Cloud offers it", efforts: ["low", "medium", "persistent"], sent: "persistent" },
+		{ name: "stops sending a saved Persistent that Cloud no longer offers", efforts: ["low", "medium"], sent: undefined },
+	])("$name", async ({ efforts, sent }) => {
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:codex`, JSON.stringify({ model: "codex-test", reasoningEffort: "persistent" }));
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ model: "codex-test", models: [
+			{ id: "codex-test", displayName: "Codex Test", default: true, efforts, defaultEffort: "medium" },
+		] });
+		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: {} });
+		cloudMocks.chatProps.mockClear();
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<CloudSessionChatSurface session={{ ...session, provider: "codex", runtimeConnected: true, cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		await waitFor(() => expect(props().models).toHaveLength(1));
+		await waitFor(() => expect(props().snapshot.settings.reasoningEffort).toBe(sent));
+		await props().onSend("go", [], "persistent-1");
+		expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2].reasoningEffort).toBe(sent);
+	});
+
 	it("names no model while the catalog stands in until the session's messages have loaded", async () => {
 		cloudMocks.listChatEvents.mockReset().mockReturnValue(new Promise(() => {}));
 		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });

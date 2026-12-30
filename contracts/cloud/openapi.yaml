@@ -14769,8 +14769,7 @@ components:
           description: Cursor CLI mode. Omit or use an empty string for the agent default.
         effort:
           type: string
-          enum: ["", none, minimal, low, medium, high, xhigh, max, ultra]
-          description: Reasoning effort for Codex, Claude Code, agy or Grok. Only Codex and agy accept ultra; only Grok accepts none and minimal. The model must offer the level.
+          description: Reasoning effort for Codex, Claude Code, agy or Grok, as ReasoningEffort; an empty string is the model's default. Only Codex and agy accept ultra; only Grok accepts none and minimal; none accepts persistent as a project default. The model must offer the level.
         permissions:
           type: string
           enum: ["", default, auto, accept-edits, bypass-permissions]
@@ -16143,8 +16142,8 @@ components:
           type: string
           maxLength: 200
         reasoningEffort:
-          type: string
-          enum: [default, none, minimal, low, medium, high, xhigh, max, ultra]
+          $ref: "#/components/schemas/ReasoningEffort"
+          description: The effort every run starts at, as ReasoningEffort; `persistent` is refused, since nobody is there to stop a run.
         mode:
           allOf:
             - $ref: "#/components/schemas/AutomationMode"
@@ -16218,8 +16217,8 @@ components:
           type: string
           maxLength: 200
         reasoningEffort:
-          type: string
-          enum: [default, none, minimal, low, medium, high, xhigh, max, ultra]
+          $ref: "#/components/schemas/ReasoningEffort"
+          description: The effort every run starts at, as ReasoningEffort; `persistent` is refused, since nobody is there to stop a run.
         mode:
           $ref: "#/components/schemas/AutomationMode"
         requestedOutput:
@@ -18313,11 +18312,11 @@ components:
             organization's offering.features (its entry in /me organizations)
             lists custom-model-sessions.
         reasoningEffort:
-          type: string
-          enum: [default, none, minimal, low, medium, high, xhigh, max, ultra]
+          $ref: "#/components/schemas/ReasoningEffort"
           description: >-
             Reasoning effort the worker's opening prompt runs with. Optional;
-            empty uses the model's default.
+            empty uses the model's default. `persistent` is refused, since only
+            a person chooses it.
         interfaceMode:
           $ref: "#/components/schemas/SessionInterfaceMode"
           description: >-
@@ -18381,8 +18380,7 @@ components:
           type: string
           pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$'
         reasoningEffort:
-          type: string
-          enum: [none, minimal, low, medium, high, xhigh, max, ultra]
+          $ref: "#/components/schemas/ReasoningEffort"
         fastMode:
           type: boolean
           description: >-
@@ -18529,6 +18527,17 @@ components:
             action:
               type: string
               enum: [decline, cancel]
+    ReasoningEffort:
+      type: string
+      description: >-
+        How hard the agent reasons. Common levels are none, minimal, low,
+        medium, high, xhigh, max and ultra; `default`, or leaving it out, is
+        the model's own. Which levels a model offers is said by the model
+        list (ChatModel.efforts), where new ones appear without a change
+        here: offer and send only those, and show one you do not know by its
+        name. `persistent` (Codex) keeps working on one message for hours and
+        uses the plan's session hours the whole time; it is for chat messages
+        and new sessions only.
     ChatModel:
       type: object
       additionalProperties: false
@@ -20019,8 +20028,7 @@ components:
             With targetHarness, the model the new agent starts with (any
             target mode); its default model when omitted.
         reasoningEffort:
-          type: string
-          enum: [none, minimal, low, medium, high, xhigh, max, ultra]
+          $ref: "#/components/schemas/ReasoningEffort"
           description: >-
             The effort the terminal agent starts at, as the Chat ran it. Chat
             to terminal handoff only; validated as a Chat turn's effort. With
@@ -20098,8 +20106,7 @@ components:
             empty string means the harness default. Absent only from older
             control planes, which predate it; read `model` then.
         currentReasoningEffort:
-          type: string
-          enum: [none, minimal, low, medium, high, xhigh, max, ultra]
+          $ref: "#/components/schemas/ReasoningEffort"
           description: >-
             Reasoning effort the session's turns run with now: its owner's Chat
             pick, else the effort it launched with. Omitted when that is the
@@ -22168,8 +22175,7 @@ components:
             organization's offering.features (its entry in /me organizations)
             lists custom-model-sessions.
         reasoningEffort:
-          type: string
-          enum: [default, none, minimal, low, medium, high, xhigh, max, ultra]
+          $ref: "#/components/schemas/ReasoningEffort"
           description: >-
             Reasoning effort the opening prompt runs with. Optional; empty uses
             the model's default.
@@ -22341,8 +22347,7 @@ components:
             organization's offering.features (its entry in /me organizations)
             lists custom-model-sessions.
         reasoningEffort:
-          type: string
-          enum: [default, none, minimal, low, medium, high, xhigh, max, ultra]
+          $ref: "#/components/schemas/ReasoningEffort"
           description: >-
             Reasoning effort the opening prompt runs with. Optional; empty uses
             the model's default.
@@ -23333,9 +23338,8 @@ components:
           description: Empty resets to the session's model.
           pattern: '^([A-Za-z0-9][A-Za-z0-9._:/-]{0,127})?$'
         reasoningEffort:
-          type: string
-          description: Omitted alongside model, the side chat uses the model's default effort.
-          enum: [none, minimal, low, medium, high, xhigh, max, ultra]
+          $ref: "#/components/schemas/ReasoningEffort"
+          description: Omitted alongside model, the side chat uses the model's default effort. A side chat does not run `persistent`; it uses the model's default instead.
     SideChatMessageInput:
       type: object
       additionalProperties: false
@@ -24004,8 +24008,7 @@ components:
               format: uuid
             - type: "null"
         reasoningEffort:
-          type: string
-          enum: [default, none, minimal, low, medium, high, xhigh, max, ultra]
+          $ref: "#/components/schemas/ReasoningEffort"
         fastMode:
           type: boolean
           description: >-

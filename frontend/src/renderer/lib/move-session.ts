@@ -188,7 +188,7 @@ async function unanswered<T>(call: () => Promise<T>, step: MoveStep, noAnswer: s
 	}
 }
 
-/** The reasoning efforts Orchestrator Cloud's createSession accepts. */
+/** The reasoning efforts a moved session keeps. Persistent is not one: it is picked in Cloud, where it uses the plan's hours. */
 const CLOUD_EFFORTS = new Set(["default", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
 
 /** The Cloud reasoning effort for a local one, or undefined to leave Cloud's default. */

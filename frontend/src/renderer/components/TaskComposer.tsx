@@ -59,7 +59,7 @@ import { rememberStandaloneAgent } from "../lib/cloud-standalone-agents";
 import { cloudDefaultModel, cloudModelLabel, isConcreteModelID, isModelSelectable, modelChoiceLabel, splitClaudeModels, withoutLocalAvailability } from "../lib/agent-model-choices";
 import { collapseModelVariants, findModelVariant, listsModelVariants, pickModelVariant } from "../lib/model-variants";
 import { autoCompactKind, ToggleRow } from "./chat/AgentSwitchPicker";
-import { fallbackEffort } from "../lib/effort";
+import { fallbackEffort, PERSISTENT_EFFORT } from "../lib/effort";
 import {
 	buildRankedAgentOptions,
 	listedAgentId,
@@ -1300,11 +1300,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// when Settings names an effort alone. A project's own effort or model wins.
 	const settingsEffortApplies = settingsDefault.effort !== "" && !projectNamesModel && !projectEffortForSelectedAgent &&
 		(settingsDefault.model ? settingsModelShown : !modelTouched);
-	const defaultEffortForSelectedAgent = settingsEffortApplies
+	const savedEffortForSelectedAgent = settingsEffortApplies
 		? settingsDefault.effort
 		: rememberedEffortIsExplicit
 		? (rememberedConfigForSelectedAgent?.effort ?? "")
 		: effortWithSelectedModel || unmarkedRememberedEffort;
+	// Persistent uses the plan's hours the whole time it works, so a Cloud task runs it only when picked for that task.
+	const defaultEffortForSelectedAgent = isCloudProject && savedEffortForSelectedAgent === PERSISTENT_EFFORT ? "" : savedEffortForSelectedAgent;
 	// The effort shown comes from Settings or what this project remembers, so a launch sends it as a choice.
 	const effortFromPreference = settingsEffortApplies || rememberedEffortIsExplicit || (!effortWithSelectedModel && unmarkedRememberedEffort !== "");
 	// A model Cloud's catalog lists takes only the levels it reports: Claude

@@ -7165,11 +7165,8 @@ export interface components {
              * @enum {string}
              */
             mode?: "" | "plan" | "ask";
-            /**
-             * @description Reasoning effort for Codex, Claude Code, agy or Grok. Only Codex and agy accept ultra; only Grok accepts none and minimal. The model must offer the level.
-             * @enum {string}
-             */
-            effort?: "" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description Reasoning effort for Codex, Claude Code, agy or Grok, as ReasoningEffort; an empty string is the model's default. Only Codex and agy accept ultra; only Grok accepts none and minimal; none accepts persistent as a project default. The model must offer the level. */
+            effort?: string;
             /**
              * @description Native approval policy. OpenCode does not accept accept-edits. Empty uses the session execution policy.
              * @enum {string}
@@ -7738,8 +7735,8 @@ export interface components {
             prompt: string;
             harness: components["schemas"]["AutomationHarness"];
             model?: string;
-            /** @enum {string} */
-            reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description The effort every run starts at, as ReasoningEffort; `persistent` is refused, since nobody is there to stop a run. */
+            reasoningEffort?: components["schemas"]["ReasoningEffort"];
             /** @default trusted */
             mode: components["schemas"]["AutomationMode"];
             requestedOutput?: components["schemas"]["RequestedOutput"];
@@ -7768,8 +7765,8 @@ export interface components {
             prompt?: string;
             harness?: components["schemas"]["AutomationHarness"];
             model?: string;
-            /** @enum {string} */
-            reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description The effort every run starts at, as ReasoningEffort; `persistent` is refused, since nobody is there to stop a run. */
+            reasoningEffort?: components["schemas"]["ReasoningEffort"];
             mode?: components["schemas"]["AutomationMode"];
             /** @enum {string} */
             requestedOutput?: "" | "artifact";
@@ -8779,11 +8776,8 @@ export interface components {
              * @description One of the orchestrator's creator's custom model connections the worker runs on, as modelConnectionId on a session create: with model one of its models, and without model its defaultModelId (422 CUSTOM_MODEL_NO_DEFAULT when it has none). It takes precedence over the orchestrator's connection, the project's worker model and any harness default. Send it only when the organization's offering.features (its entry in /me organizations) lists custom-model-sessions.
              */
             modelConnectionId?: string;
-            /**
-             * @description Reasoning effort the worker's opening prompt runs with. Optional; empty uses the model's default.
-             * @enum {string}
-             */
-            reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description Reasoning effort the worker's opening prompt runs with. Optional; empty uses the model's default. `persistent` is refused, since only a person chooses it. */
+            reasoningEffort?: components["schemas"]["ReasoningEffort"];
             /** @description Interface the worker starts in (ao spawn --interface). Optional: omitted, the worker follows its owner's current default session interface. A harness not listed in chatHarnesses starts in tui either way, without an error. A value other than tui or chat is refused with 422 validation_error. No capability advertises this field to a worker: a control plane that predates it rejects the whole create with 400 invalid_request, so a client sends it only when its caller asked for an interface, and reports that error rather than retrying without the field. */
             interfaceMode?: components["schemas"]["SessionInterfaceMode"];
             /**
@@ -8800,8 +8794,7 @@ export interface components {
             /** @description Files uploaded to the session that the message carries. The worker places them in the session's workspace before the agent reads the message. */
             attachmentIds?: string[];
             model?: string;
-            /** @enum {string} */
-            reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            reasoningEffort?: components["schemas"]["ReasoningEffort"];
             /** @description Run the turn on the model's faster tier (Claude Code's Fast mode). Send it only for a model whose ChatModel.supportsFast is true; a control plane that predates it refuses the field. Omitted or false, the owner's turn runs at standard speed. Like the model, everyone else's turn runs with the owner's choice (SessionChatSettings), whatever they send. */
             fastMode?: boolean;
             mode?: components["schemas"]["SessionMode"];
@@ -8859,6 +8852,8 @@ export interface components {
             /** @enum {string} */
             action: "decline" | "cancel";
         };
+        /** @description How hard the agent reasons. Common levels are none, minimal, low, medium, high, xhigh, max and ultra; `default`, or leaving it out, is the model's own. Which levels a model offers is said by the model list (ChatModel.efforts), where new ones appear without a change here: offer and send only those, and show one you do not know by its name. `persistent` (Codex) keeps working on one message for hours and uses the plan's session hours the whole time; it is for chat messages and new sessions only. */
+        ReasoningEffort: string;
         ChatModel: {
             id: string;
             displayName: string;
@@ -9583,11 +9578,8 @@ export interface components {
             targetHarness?: components["schemas"]["CloudAgentHarness"];
             /** @description The model the terminal agent starts with, as the Chat ran it. Chat to terminal handoff only; validated as a Chat turn's model. With targetHarness, the model the new agent starts with (any target mode); its default model when omitted. */
             model?: string;
-            /**
-             * @description The effort the terminal agent starts at, as the Chat ran it. Chat to terminal handoff only; validated as a Chat turn's effort. With targetHarness, the effort the new agent starts at.
-             * @enum {string}
-             */
-            reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description The effort the terminal agent starts at, as the Chat ran it. Chat to terminal handoff only; validated as a Chat turn's effort. With targetHarness, the effort the new agent starts at. */
+            reasoningEffort?: components["schemas"]["ReasoningEffort"];
         };
         Session: {
             /** Format: uuid */
@@ -9614,11 +9606,8 @@ export interface components {
             model?: string;
             /** @description Coding-agent model the session runs now: its owner's Chat pick, else the model it launched with. The control plane always sends it; an empty string means the harness default. Absent only from older control planes, which predate it; read `model` then. */
             currentModel?: string;
-            /**
-             * @description Reasoning effort the session's turns run with now: its owner's Chat pick, else the effort it launched with. Omitted when that is the model's default.
-             * @enum {string}
-             */
-            currentReasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description Reasoning effort the session's turns run with now: its owner's Chat pick, else the effort it launched with. Omitted when that is the model's default. */
+            currentReasoningEffort?: components["schemas"]["ReasoningEffort"];
             /**
              * @description Approval mode a Chat turn sent without one runs with: the session owner's Chat pick, else the one its project's settings chose for its role when it started. Omitted when the project chose none; the session's mode then decides. An orchestrator in Orchestrator V2 always runs without approvals, whatever this says.
              * @enum {string}
@@ -10515,11 +10504,8 @@ export interface components {
              * @description One of the caller's custom model connections (listCustomModelConnections) the session runs on: model is then one of its models, and empty runs its defaultModelId; a connection with no defaultModelId needs model, else 422 CUSTOM_MODEL_NO_DEFAULT. The harness must be in the connection's harnesses (422 CUSTOM_MODEL_HARNESS_UNSUPPORTED) and needs no login of its own; a model in neither its models nor its manualModels is refused with MODEL_UNAVAILABLE, and a connection that is not the caller's with 404 CUSTOM_MODEL_CONNECTION_NOT_FOUND. The session's model requests go through the control plane's model proxy, which holds the key and contacts only public https addresses: the sandbox gets a proxy credential scoped to the session, never the key, so collaborators on a shared session cannot read it. It is never sent with agentAccountId (400 invalid_request). With none of it, model and agentAccountId, the session runs the harness's custom default (setCustomModelHarnessDefault) when it has one and the project sets no model for the session's role. Send it only when the organization's offering.features (its entry in /me organizations) lists custom-model-sessions.
              */
             modelConnectionId?: string;
-            /**
-             * @description Reasoning effort the opening prompt runs with. Optional; empty uses the model's default.
-             * @enum {string}
-             */
-            reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description Reasoning effort the opening prompt runs with. Optional; empty uses the model's default. */
+            reasoningEffort?: components["schemas"]["ReasoningEffort"];
             /**
              * @description Approval mode the opening prompt's turn runs with in a session that starts in chat. Optional; empty lets the worker derive it from the session's mode, as for any turn sent without one.
              * @enum {string}
@@ -10570,11 +10556,8 @@ export interface components {
              * @description One of the caller's custom model connections (listCustomModelConnections) the session runs on: model is then one of its models, and empty runs its defaultModelId; a connection with no defaultModelId needs model, else 422 CUSTOM_MODEL_NO_DEFAULT. The harness must be in the connection's harnesses (422 CUSTOM_MODEL_HARNESS_UNSUPPORTED) and needs no login of its own; a model in neither its models nor its manualModels is refused with MODEL_UNAVAILABLE, and a connection that is not the caller's with 404 CUSTOM_MODEL_CONNECTION_NOT_FOUND. The session's model requests go through the control plane's model proxy, which holds the key and contacts only public https addresses: the sandbox gets a proxy credential scoped to the session, never the key, so collaborators on a shared session cannot read it. Without it, and without model, the session runs the harness's custom default (setCustomModelHarnessDefault) when it has one and the project sets no model for the session's role. Send it only when the organization's offering.features (its entry in /me organizations) lists custom-model-sessions.
              */
             modelConnectionId?: string;
-            /**
-             * @description Reasoning effort the opening prompt runs with. Optional; empty uses the model's default.
-             * @enum {string}
-             */
-            reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description Reasoning effort the opening prompt runs with. Optional; empty uses the model's default. */
+            reasoningEffort?: components["schemas"]["ReasoningEffort"];
             /**
              * @description Approval mode the opening prompt's turn runs with in a session that starts in chat. Optional; empty lets the worker derive it from the session's mode, as for any turn sent without one.
              * @enum {string}
@@ -11047,11 +11030,8 @@ export interface components {
             label?: string;
             /** @description Empty resets to the session's model. */
             model?: string;
-            /**
-             * @description Omitted alongside model, the side chat uses the model's default effort.
-             * @enum {string}
-             */
-            reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description Omitted alongside model, the side chat uses the model's default effort. A side chat does not run `persistent`; it uses the model's default instead. */
+            reasoningEffort?: components["schemas"]["ReasoningEffort"];
         };
         SideChatMessageInput: {
             /** @description What the agent receives. It may be empty only when attachmentIds names at least one file. */
@@ -11395,8 +11375,7 @@ export interface components {
             model?: string;
             /** @description In an answer or a session.live frame, the custom model connection the session runs on now; null when it runs on the harness's own models, and absent from a control plane without custom-model-sessions. The connection is personal, so only its owner (the session's creator) gets its ID here; for everyone else it is absent while the session runs on a connection, and Session.customModel names the connection and model. In a request it is read on its own, whatever else the request changes: absent keeps the connection the session runs on, so a model change then names one of its models, and an effort, mode or approval change keeps both; null moves to the harness's own models, with model one of them; a connection ID moves to that connection, with model one of its models. Moving an opencode session onto, between or off connections takes effect from its next turn; a claude-code or codex session answers 409 CUSTOM_MODEL_RESTART_REQUIRED, and changes model only within the connection it runs on. Send it only when the organization's offering.features (its entry in /me organizations) lists custom-model-sessions. */
             modelConnectionId?: string | null;
-            /** @enum {string} */
-            reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            reasoningEffort?: components["schemas"]["ReasoningEffort"];
             /** @description Turns run on the model's faster tier (Claude Code's Fast mode), where the model offers one (ChatModel.supportsFast). Send it only when true: a control plane that predates it refuses the field. */
             fastMode?: boolean;
             mode?: components["schemas"]["SessionMode"];
