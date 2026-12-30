@@ -98,7 +98,7 @@ func (m *Manager) syncSkills(ctx context.Context, agent ports.Agent, id domain.S
 	native := append(slices.Clone(support.Native), project...)
 	installed, sources := skillbridge.UserRoots(home), received
 	if sharing {
-		sources = append(installed, received...)
+		sources = slices.Concat(installed, received)
 	} else {
 		// A received skill gives way to one installed here, whichever agent it is for.
 		native = append(native, installed...)
