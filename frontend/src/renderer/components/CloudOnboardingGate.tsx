@@ -12,6 +12,7 @@ import { cloudAgentAccountsQueryKey } from "../hooks/useCloudAgentAccounts";
 import { cloudCustomModelsQueryKey } from "../hooks/useCloudCustomModels";
 import { CloudLocalSignInDialog } from "./CloudLocalSignInDialog";
 import { clearCloudChatCaches } from "../lib/cloud-chat-history";
+import { clearCloudFolders } from "../lib/cloud-session-folders";
 
 // Mounted once at the app root. Clears cached cloud data on sign-out and renders
 // the local sign-in dialog. Signing in never prompts for a harness login: that
@@ -27,6 +28,7 @@ export function CloudOnboardingGate() {
 	// the board (or flash another account's data on the next sign-in).
 	useEffect(() => {
 		if (status !== "unauthenticated") return;
+		clearCloudFolders(queryClient);
 		queryClient.removeQueries({ queryKey: cloudProjectsQueryKey });
 		queryClient.removeQueries({ queryKey: cloudSessionsQueryKey });
 		queryClient.removeQueries({ queryKey: sharedCloudWorkspacesQueryKey });
@@ -51,6 +53,7 @@ export function CloudOnboardingGate() {
 		const switched = lastUserId.current !== "" && userId !== "" && lastUserId.current !== userId;
 		lastUserId.current = userId;
 		if (!switched) return;
+		clearCloudFolders(queryClient);
 		void queryClient.resetQueries({ queryKey: cloudProjectsQueryKey });
 		void queryClient.resetQueries({ queryKey: cloudSessionsQueryKey });
 	}, [queryClient, userId]);

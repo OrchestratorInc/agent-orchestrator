@@ -11,7 +11,7 @@ ao login [--no-qr]
 ao logout
 ao hosts
 ao <task|session|project|send|orchestrator|pr|review|automation|search|artifact> ... --host NAME
-ao <session|send|task|project|artifact> ... --host cloud [--org ORG]
+ao <session|spawn|send|task|project|folder|artifact> ... --host cloud [--org ORG]
 ao remote [--show-password]
 ao remote on [--lan | --lan-only] [--label NAME] [--no-qr]
 ao remote off
@@ -29,7 +29,7 @@ ao remote view-only on|off
 | `logout` | Forget this machine's sign-in. The machine stays on the account. |
 | `hosts` | List the account's machines with `online` or `offline`. Needs `login` first. |
 | `--host NAME` | Run the command on one of the account's machines, by name or ID from `hosts`. |
-| `--host cloud` | Run the command on Orchestrator Cloud with the `login` sign-in: session `ls`, `get` (with `--transcript`), `history`, `wait`, `interrupt`, `answer` and `kill`; subagent `start` (with `--session`), `ls` and `wait`; `send` without `--steer`; task `start` (`--project` required, no `--base`), `status` and `wait`; project `ls` and `get`; artifact `ls` and `get`. Other actions fail with "not available on Orchestrator Cloud yet". `artifact add` runs only on this machine, with any `--host` it fails with "AO_SESSION_ID is required". `--org` picks the organization by ID, slug or name; the default is the one the desktop uses. |
+| `--host cloud` | Run the command on Orchestrator Cloud with the `login` sign-in: session `ls`, `get` (with `--transcript`), `history`, `wait`, `interrupt`, `answer` and `kill`; subagent `start` (with `--session`), `ls` and `wait`; `send` without `--steer`; `spawn` for a worker (`--project` required; no `--base`, `--account`, `--issue`, `--claim-pr`, `--attach` or `--standalone`); folder `list` and, outside an agent session, its changes; task `start` (`--project` required, no `--base`), `status` and `wait`; project `ls` and `get`; artifact `ls` and `get`. Other actions fail with "not available on Orchestrator Cloud yet". `artifact add` runs only on this machine, with any `--host` it fails with "AO_SESSION_ID is required". `--org` picks the organization by ID, slug or name; the default is the one the desktop uses. |
 | `remote` | Show whether remote access is on, this machine's host ID and addresses, and whether the address is fixed. `--show-password` also prints the pairing password. |
 | `remote on` | Serve this machine through a Cloudflare tunnel and add it to the account with a fixed `https://h-….useao.dev` address. Signs in first when needed, like `login`. `--lan` also opens it on the local network; `--lan-only` opens only the local network and needs no account. `--label` names the machine on the user's devices. Prints a one-time pairing code. Safe to run again. |
 | `remote off` | Turn off remote access. Sessions keep running, and the sign-in stays. |
