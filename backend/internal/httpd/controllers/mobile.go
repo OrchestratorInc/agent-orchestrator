@@ -1675,7 +1675,12 @@ func (b *BridgeService) rebindLocked(st mobilebridge.State) error {
 	if err != nil || port == was || !st.SecurePairing {
 		return err
 	}
-	return b.applyServe(&st, port)
+	err = b.applyServe(&st, port)
+	b.setServeError(err)
+	if err != nil && st.UseTailscale {
+		return serveFailure(err)
+	}
+	return nil
 }
 
 func (b *BridgeService) dropNewServeLocked(st mobilebridge.State) {
