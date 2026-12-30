@@ -899,6 +899,7 @@ function FormField({
 		return (
 			<>
 				<div
+					data-own-answer-picked={picked || undefined}
 					className={cn(
 						"mx-2 mt-0.5 flex min-w-0 items-center gap-3 rounded-lg px-2 py-1 transition-colors",
 						picked && "bg-logo-accent/[0.1]",
