@@ -2,6 +2,7 @@ import { AccountHostSyncError, deleteAccountRemoteHost } from "./account-remote-
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { aoBridge } from "./bridge";
 import { disconnectHost } from "./host-clients";
+import { takeSkillsBackBeforeRemoval } from "./shared-host-skills";
 import { requestRemoteHostsRefresh } from "../hooks/useRemoteHosts";
 
 type RemovableHost = { hostId: string; url: string };
@@ -19,7 +20,8 @@ async function savedUrl(hostId: string): Promise<string | undefined> {
  * takes it off the account too: an account machine only removed here comes
  * back with the next account sync. A machine the account or this computer
  * no longer lists counts as removed, so a removal that raced a sync, or a
- * second click after a partial failure, still finishes.
+ * second click after a partial failure, still finishes. Skills this computer
+ * shared with the machine are taken back first, while it can be reached.
  */
 export async function removeRemoteHost(host: RemovableHost, cloudBaseUrl: string): Promise<void> {
 	if (host.hostId && cloudBaseUrl) {
@@ -29,6 +31,12 @@ export async function removeRemoteHost(host: RemovableHost, cloudBaseUrl: string
 			if (!(error instanceof AccountHostSyncError && error.status === 404)) throw error;
 		}
 	}
+	if (host.hostId) await takeSkillsBackBeforeRemoval(host.hostId, () => forgetHost(host));
+	else await forgetHost(host);
+	requestRemoteHostsRefresh();
+}
+
+async function forgetHost(host: RemovableHost): Promise<void> {
 	try {
 		await aoBridge.remotes.remove(host.url);
 	} catch (error) {
@@ -45,5 +53,4 @@ export async function removeRemoteHost(host: RemovableHost, cloudBaseUrl: string
 		}
 	}
 	if (host.hostId) await disconnectHost(host.hostId);
-	requestRemoteHostsRefresh();
 }

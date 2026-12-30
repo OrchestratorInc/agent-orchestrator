@@ -260,6 +260,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersLocalSkillResponse":                        "LocalSkillResponse",
 	"ControllersLocalSkillsResponse":                       "LocalSkillsResponse",
 	"ControllersPackSkillRequest":                          "PackSkillRequest",
+	"ControllersReceivedSkillResponse":                     "ReceivedSkillResponse",
+	"ControllersReceivedSkillsResponse":                    "ReceivedSkillsResponse",
 	"ControllersUnreadableLocalSkill":                      "UnreadableLocalSkill",
 	"ControllersUpdateBackgroundCIRequest":                 "UpdateBackgroundCIRequest",
 	"ControllersUpdateNotificationsRevampRequest":          "UpdateNotificationsRevampRequest",
@@ -2483,6 +2485,54 @@ func shellTerminalOperations() []operation {
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 			contentTypes: map[int]string{http.StatusOK: "application/gzip"},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/received-skills/{device}", id: "listReceivedSkills", tag: "settings",
+			summary:    "List the skills one of the user's other computers shares with this one",
+			pathParams: []any{controllers.ReceivedSkillsDeviceParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ReceivedSkillsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/received-skills/{device}", id: "deleteReceivedSkills", tag: "settings",
+			summary:    "Remove every skill one of the user's other computers shared with this one",
+			pathParams: []any{controllers.ReceivedSkillsDeviceParam{}},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			// The body is the skill's gzipped tar, as the local bundle route packs it.
+			method: http.MethodPut, path: "/api/v1/received-skills/{device}/{folder}", id: "putReceivedSkill", tag: "settings",
+			summary:    "Store one skill from another of the user's computers, sent as a gzipped tar in the body",
+			pathParams: []any{controllers.ReceivedSkillParam{}, controllers.ReceivedSkillHashParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ReceivedSkillResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusRequestEntityTooLarge, envelope.APIError{}},
+				{http.StatusUnprocessableEntity, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/received-skills/{device}/{folder}", id: "deleteReceivedSkill", tag: "settings",
+			summary:    "Remove one skill another of the user's computers shared with this one",
+			pathParams: []any{controllers.ReceivedSkillParam{}},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
 		},
 		{
 			method: http.MethodPatch, path: "/api/v1/settings/notifications-revamp", id: "updateNotificationsRevamp", tag: "settings",
