@@ -831,7 +831,9 @@ describe("editor handoff (win32 fallback discovery)", () => {
 		const dirMap: Record<string, string[] | null | undefined> = {
 			"C:\\shim-dir": ["cursor.cmd", "Code.cmd", "code.CmD"],
 			"C:\\case-dir": ["code", "code.CmD", "cursor.CMD", "unrelated.txt"],
+			"C:\\CASE-DIR": ["fleet.cmd"],
 			"C:\\exact-dir": ["zed.CMD", "zed.cmd", "windsurf.EXE", "windsurf.cmd"],
+			"C:\\": ["subl.cmd"],
 			"C:\\restricted": undefined,
 			[antigravityDir]: ["antigravity.cmd"],
 		};
@@ -841,12 +843,14 @@ describe("editor handoff (win32 fallback discovery)", () => {
 		const isExecutable = vi.fn(installedExecutables(
 			"C:\\shim-dir\\cursor.cmd", "C:\\shim-dir\\Code.cmd", "C:\\shim-dir\\code.CmD",
 			"C:\\case-dir\\code", "C:\\case-dir\\code.CmD", "C:\\case-dir\\cursor.CMD",
+			"C:\\CASE-DIR\\fleet.cmd",
 			"C:\\exact-dir\\zed.CMD", "C:\\exact-dir\\zed.cmd", "C:\\exact-dir\\windsurf.EXE", "C:\\exact-dir\\windsurf.cmd",
+			"C:\\subl.cmd",
 			"C:\\restricted\\wt.exe",
 			path.win32.join(antigravityDir, "antigravity.cmd"),
 		));
 		const env: NodeJS.ProcessEnv = {
-			PATH: "C:\\missing;C:\\shim-dir;C:\\case-dir;C:\\CASE-DIR\\;c:/case-dir/;C:\\foo\\\\bar;C:\\foo\\bar\\;C:\\exact-dir;C:\\;C:\\\\;C:;\\;\\\\;\\\\server\\share;\\\\SERVER\\SHARE\\;\\\\?\\C:\\;\\\\?\\C:;C:\\restricted",
+			PATH: "C:\\missing;C:\\shim-dir;C:\\case-dir;c:/case-dir/;C:\\case-dir\\;C:\\CASE-DIR;C:\\foo\\\\bar;C:\\foo\\bar\\;C:\\exact-dir;C:;C:\\\\;\\;\\\\;\\\\server\\share;//server/share/;\\\\?\\C:\\;\\\\?\\C:;C:\\restricted",
 			LOCALAPPDATA: path.win32.join("C:", "Users", "tester", "AppData", "Local"),
 			PATHEXT: ".COM;.EXE;.BAT;.CMD",
 			ComSpec: "C:\\Windows\\System32\\cmd.exe",
@@ -859,15 +863,15 @@ describe("editor handoff (win32 fallback discovery)", () => {
 		});
 		const handoff = createEditorHandoff(input);
 		expect((await handoff.getState("ao-1")).targets.map(({ id }) => id)).toEqual([
-			"cursor", "vscode", "windsurf", "zed", "antigravity", "file-manager", "terminal", "windows-terminal",
+			"cursor", "vscode", "windsurf", "zed", "sublime", "fleet", "antigravity", "file-manager", "terminal", "windows-terminal",
 		]);
 		const scanned = readDir.mock.calls.map(([dir]) => dir);
-		for (const uniqueDir of ["C:\\missing", "C:\\case-dir", "C:\\foo\\\\bar", "C:\\", "C:", "\\", "\\\\", "\\\\server\\share", "\\\\?\\C:\\", "\\\\?\\C:", "C:\\restricted", antigravityDir]) {
+		for (const uniqueDir of ["C:\\missing", "C:\\case-dir", "C:\\CASE-DIR", "C:\\foo\\\\bar", "C:\\", "\\", "\\\\", "\\\\server\\share", "\\\\?\\C:\\", "\\\\?\\C:", "C:\\restricted", antigravityDir]) {
 			expect(scanned.filter((dir) => dir === uniqueDir)).toHaveLength(1);
 		}
-		expect(scanned).not.toContain("C:\\\\");
-		expect(scanned).not.toContain("\\\\SERVER\\SHARE\\");
-		expect(scanned.filter((dir) => dir.toLowerCase().startsWith("c:\\case-dir") || dir.toLowerCase().startsWith("c:/case-dir"))).toHaveLength(1);
+		for (const skippedDir of ["C:", "C:\\\\", "c:/case-dir/", "C:\\case-dir\\", "//server/share/"]) {
+			expect(scanned).not.toContain(skippedDir);
+		}
 		expect(scanned.filter((dir) => dir.toLowerCase().startsWith("c:\\foo"))).toHaveLength(1);
 		expect(isExecutable.mock.calls.some(([p]) => p.startsWith("C:\\missing") || p.endsWith("unrelated.txt"))).toBe(false);
 
@@ -879,11 +883,15 @@ describe("editor handoff (win32 fallback discovery)", () => {
 		expect(input.launch).toHaveBeenLastCalledWith("C:\\exact-dir\\windsurf.EXE", ["/worktrees/ao-1"], "/worktrees/ao-1");
 		await handoff.open({ sessionId: "ao-1", targetId: "zed" });
 		expect(input.launch).toHaveBeenLastCalledWith("C:\\exact-dir\\zed.cmd", ["/worktrees/ao-1"], "/worktrees/ao-1");
+		await handoff.open({ sessionId: "ao-1", targetId: "sublime" });
+		expect(input.launch).toHaveBeenLastCalledWith("C:\\subl.cmd", ["/worktrees/ao-1"], "/worktrees/ao-1");
+		await handoff.open({ sessionId: "ao-1", targetId: "fleet" });
+		expect(input.launch).toHaveBeenLastCalledWith("C:\\CASE-DIR\\fleet.cmd", ["/worktrees/ao-1"], "/worktrees/ao-1");
 		await handoff.open({ sessionId: "ao-1", targetId: "windows-terminal" });
 		expect(input.launch).toHaveBeenLastCalledWith("C:\\restricted\\wt.exe", ["-d", "/worktrees/ao-1"], "/worktrees/ao-1");
 
 		readDir.mockClear();
-		expect((await handoff.getEditors()).editors.map(({ id }) => id)).toEqual(["cursor", "vscode", "windsurf", "zed", "antigravity"]);
+		expect((await handoff.getEditors()).editors.map(({ id }) => id)).toEqual(["cursor", "vscode", "windsurf", "zed", "sublime", "fleet", "antigravity"]);
 		expect(readDir.mock.calls.filter(([dir]) => dir === "C:\\case-dir")).toHaveLength(1);
 		expect(readDir.mock.calls.filter(([dir]) => dir === antigravityDir)).toHaveLength(1);
 	});

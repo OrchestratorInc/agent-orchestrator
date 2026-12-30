@@ -237,17 +237,19 @@ function commandSearchDirs(platform: Platform, env: NodeJS.ProcessEnv): string[]
 }
 
 function normalizeWinDirKey(directory: string): string {
-	const slashed = directory.replace(/\//g, "\\").toLowerCase();
+	const slashed = directory.replace(/\//g, "\\");
 	if (slashed === "\\") return "\\";
 	if (/^\\{2,}$/.test(slashed)) return "\\\\";
 	if (slashed.startsWith("\\\\")) {
 		const rest = slashed.slice(2).replace(/\\+/g, "\\");
-		if (/^[?.]\\[a-z]:\\$/.test(rest)) return `\\\\${rest}`;
+		if (/^[?.]\\[a-z]:\\$/i.test(rest)) return `\\\\${rest[0]}\\${rest[2].toLowerCase()}:\\`;
+		if (/^[?.]\\[a-z]:/i.test(rest)) return `\\\\${rest[0]}\\${rest[2].toLowerCase()}${rest.slice(3).replace(/\\+$/, "")}`;
 		return `\\\\${rest.replace(/\\+$/, "")}`;
 	}
 	const collapsed = slashed.replace(/\\+/g, "\\");
-	if (/^[a-z]:\\$/.test(collapsed)) return collapsed;
-	return collapsed.replace(/\\+$/, "");
+	const drive = /^[a-z]:/i.test(collapsed) ? `${collapsed[0].toLowerCase()}${collapsed.slice(1)}` : collapsed;
+	if (/^[a-z]:\\$/.test(drive)) return drive;
+	return drive.replace(/\\+$/, "");
 }
 
 function getDirEntries(
@@ -314,12 +316,14 @@ function resolveInDirs(
 	const seenDirs = platform === "win32" && readDir ? new Set<string>() : undefined;
 	for (const directory of dirs) {
 		let dirKey: string | undefined;
+		let listDir = directory;
 		if (seenDirs) {
-			dirKey = normalizeWinDirKey(directory);
+			listDir = /^[a-z]:$/i.test(directory) ? `${directory}\\` : directory;
+			dirKey = normalizeWinDirKey(listDir);
 			if (seenDirs.has(dirKey)) continue;
 			seenDirs.add(dirKey);
 		}
-		const entries = dirKey !== undefined ? getDirEntries(directory, dirKey, readDir, dirIndex) : undefined;
+		const entries = dirKey !== undefined ? getDirEntries(listDir, dirKey, readDir, dirIndex) : undefined;
 		if (entries === null) continue;
 		const resolved = entries
 			? resolveInEntries(directory, names, entries, api, isValid)
