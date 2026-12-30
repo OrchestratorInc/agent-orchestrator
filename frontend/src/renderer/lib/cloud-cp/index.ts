@@ -8,8 +8,6 @@ export type {
 	CloudCpArtifactCommentsListOptions,
 	CloudCpMutationOptions,
 	CloudCpRequestOptions,
-	CloudCpSessionEventsOptions,
-	CloudCpNotificationEventsOptions,
 } from "./client";
 export { CloudCpAuthError, CloudCpError, isCloudCpBusy, isCoderGatewayRefusal } from "./errors";
 export { joinWorkspaceRepositoryPath, splitWorkspaceRepositoryPath } from "./workspace-repository";

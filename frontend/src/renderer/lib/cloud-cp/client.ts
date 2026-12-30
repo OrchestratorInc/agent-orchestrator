@@ -9,8 +9,7 @@
 
 import { CloudCpAuthError, CloudCpError, statusOnlyCloudCpMessage } from "./errors";
 import { CLOUD_AGENT_PROVIDERS } from "../cloud-agents";
-import { createSseFrameParser } from "./sse";
-import type { CloudCpCreditLedger,
+import type {
 	CloudCpSideChat,
 	CloudCpSubagent,
 	CloudCpSideChatEventPage,
@@ -32,7 +31,6 @@ import type { CloudCpCreditLedger,
 	CloudCpUpdateAgentAccountRequest,
 	CloudCpAgentAccountResponse,
 	CloudCpAgentAccountsResponse,
-	CloudCpAgentAccountTokenUsageResponse,
 	CloudCpTokenUsageHoursResponse,
 	CloudCpAgentAccountLimitsResponse,
 	CloudCpSessionAgentAccount,
@@ -74,11 +72,9 @@ import type { CloudCpCreditLedger,
 	CloudCpCreateProjectRequest,
 	CloudCpCreateSessionRequest,
 	CloudCpErrorEnvelope,
-	CloudCpInvitationsResponse,
 	CloudCpListQuery,
 	CloudCpListSessionsQuery,
 	CloudCpMeResponse,
-	CloudCpNotificationEventsResponse,
 	CloudCpNotificationListQuery,
 	CloudCpNotificationListResponse,
 	CloudCpOrgCoderConfigResponse,
@@ -134,8 +130,6 @@ import type { CloudCpCreditLedger,
 	CloudCpCustomModelConnectionList,
 	CloudCpCustomModelConnectionResponse,
 	CloudCpUpdateCustomModelConnectionRequest,
-	CloudCpVerifyCustomModelRequest,
-	CloudCpVerifyCustomModelResponse,
 	CloudCpProviderConnectionResponse,
 	CloudCpProviderConnectionsResponse,
 	CloudCpGitHubReposResponse,
@@ -194,7 +188,6 @@ import type { CloudCpCreditLedger,
 	CloudCpSessionChildrenResponse,
 	CloudCpHarnessInspectResponse,
 	CloudCpHarnessStatus,
-	CloudCpHarnessVersion,
 	CloudCpHarnessVersionsResponse,
 	CloudCpSessionDeletedResponse,
 	CloudCpSessionListResponse,
@@ -226,7 +219,6 @@ import type { CloudCpCreditLedger,
 	CloudCpFileReferenceResolution,
 	CloudCpTerminalTicketRequest,
 	CloudCpTerminalTicketResponse,
-	CloudCpUpdateProjectRequest,
 	CloudCpUpdateSessionPreferencesRequest,
 	CloudCpMovePreviewResponse,
 	CloudCpMoveExportResponse,
@@ -286,26 +278,11 @@ export interface CloudCpArtifactCommentsListOptions extends CloudCpRequestOption
 	etag?: string;
 }
 
-export interface CloudCpSessionEventsOptions {
-	/** Invoked once per parsed event, in stream order. */
-	onEvent: (event: CloudCpClientEvent) => void;
-	/** Invoked on setup or mid-stream failure. Aborts via `signal` are silent. */
-	onError?: (error: CloudCpError) => void;
-	/** Aborting closes the stream and resolves the subscription promise. */
-	signal?: AbortSignal;
-	/** Resume strictly after this sequence; omit to replay from the beginning. */
-	after?: number;
-}
-
-export interface CloudCpNotificationEventsOptions {
-	onEvent: (event: import("./types").CloudCpNotificationEvent) => void;
-	onError?: (error: CloudCpError) => void;
-	signal?: AbortSignal;
-	after?: number;
-}
-
-export interface CloudCpSideChatEventsOptions extends Omit<CloudCpNotificationEventsOptions, "onEvent"> {
+export interface CloudCpSideChatEventsOptions {
 	onEvent: (event: CloudCpSideChatEvent) => void;
+	onError?: (error: CloudCpError) => void;
+	signal?: AbortSignal;
+	after?: number;
 	/** Invoked once the control plane accepted the stream, before any event. */
 	onOpen?: () => void;
 }
@@ -316,7 +293,6 @@ export interface CloudCpClient {
 		body: CloudCpCreateOrganizationRequest,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpCreateOrganizationResponse>;
-	listMyInvitations(options?: CloudCpRequestOptions): Promise<CloudCpInvitationsResponse>;
 	/** The organization's active members; any member may read them. */
 	listOrgMembers(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpOrgMembersResponse>;
 
@@ -363,8 +339,6 @@ export interface CloudCpClient {
 	deleteCustomModelConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions): Promise<void>;
 	/** Lists the endpoint's models again now. */
 	refreshCustomModelConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions): Promise<CloudCpCustomModelConnectionResponse>;
-	/** Sends the endpoint one minimal request for the model and records the outcome; costs the endpoint's owner a few tokens. */
-	verifyCustomModel(orgId: string, connectionId: string, body: CloudCpVerifyCustomModelRequest, options?: CloudCpRequestOptions): Promise<CloudCpVerifyCustomModelResponse>;
 	listAutomationRuns(orgId: string, automationId: string, query?: { limit?: number; cursor?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAutomationRunList>;
 	/** Runs an automation now, as the caller. */
 	runAutomationNow(orgId: string, automationId: string, options?: CloudCpMutationOptions): Promise<{ run: CloudCpAutomationRun }>;
@@ -393,12 +367,6 @@ export interface CloudCpClient {
 	listSlackBotChannels(orgId: string, place: CloudCpSlackBotPlace, options?: CloudCpRequestOptions): Promise<CloudCpSlackChannelList>;
 	/** forget also drops a bot whose app Slack does not let the caller delete. */
 	deleteSlackBot(orgId: string, place: CloudCpSlackBotPlace, options?: CloudCpRequestOptions & { forget?: boolean }): Promise<void>;
-	updateProject(
-		orgId: string,
-		projectId: string,
-		body: CloudCpUpdateProjectRequest,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpProjectResponse>;
 	deleteProject(
 		orgId: string,
 		projectId: string,
@@ -523,10 +491,6 @@ export interface CloudCpClient {
 	 * looks the newest releases up again. An older control plane answers 404.
 	 */
 	listOrgHarnessVersions(orgId: string, query?: { refresh?: boolean }, options?: CloudCpRequestOptions): Promise<CloudCpHarnessVersionsResponse>;
-	/** Have the org's new sessions run `expectedVersion` of a harness (org admins). */
-	installOrgHarnessVersion(orgId: string, agent: string, expectedVersion: string, options?: CloudCpRequestOptions): Promise<CloudCpHarnessVersion>;
-	/** Have the org's new sessions run the AO-tested release of a harness again (org admins). */
-	resetOrgHarnessVersion(orgId: string, agent: string, options?: CloudCpRequestOptions): Promise<CloudCpHarnessVersion>;
 	/** The terminal chat a session had before it moved to Chat, with its output when asked for. */
 	getSavedTerminal(orgId: string, sessionId: string, output: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSavedTerminal>;
 	getInterfaceTransition(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpInterfaceTransitionStatusResponse>;
@@ -576,8 +540,6 @@ export interface CloudCpClient {
 	getOrgCoderConfig(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpOrgCoderConfigResponse>;
 	/** The org's plan, its limits, and usage against them. */
 	getBilling(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpBillingSummary>;
-	/** The account's usage credits and its ledger (404 CREDITS_DISABLED on a control plane without credits). */
-	getCredits(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpCreditLedger>;
 	/** A Stripe Checkout URL that buys `credits` whole credits at the current price. */
 	createCreditCheckout(orgId: string, credits: number, options?: CloudCpRequestOptions): Promise<CloudCpBillingLinkResponse>;
 	/** Turns running on credits past the plan's usage limits on or off (owners and admins; 403 otherwise). */
@@ -942,16 +904,8 @@ export interface CloudCpClient {
 		query?: CloudCpChatEventsQuery,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpChatEventsResponse>;
-	/**
-	 * Subscribe to the session's live SSE stream. Resolves when the stream ends
-	 * (server close or abort); failures are reported through `onError`, never as
-	 * a rejection, so fire-and-forget callers cannot leak unhandled rejections.
-	 */
-	subscribeSessionEvents(orgId: string, sessionId: string, options: CloudCpSessionEventsOptions): Promise<void>;
 	listNotifications(orgId: string, query?: CloudCpNotificationListQuery, options?: CloudCpRequestOptions): Promise<CloudCpNotificationListResponse>;
-	listNotificationEvents(orgId: string, after?: number, options?: CloudCpRequestOptions): Promise<CloudCpNotificationEventsResponse>;
 	markNotificationsRead(orgId: string, notificationIds?: string[], options?: CloudCpRequestOptions): Promise<{ updated: number }>;
-	subscribeNotificationEvents(orgId: string, options: CloudCpNotificationEventsOptions): Promise<void>;
 	/** The caller's notifications from every organization, a mentioned guest's included. */
 	listMyNotifications(query?: CloudCpNotificationListQuery, options?: CloudCpRequestOptions): Promise<CloudCpNotificationListResponse>;
 	/** Marks some of the caller's notifications read, in any organization: ids, all, or one session's mentions. */
@@ -1007,8 +961,6 @@ export interface CloudCpClient {
 	deleteUserAgentConnection(agent: string, options?: CloudCpRequestOptions): Promise<void>;
 	/** The caller's accounts for every coding agent (when /me reports agentAccounts). */
 	listAgentAccounts(options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountsResponse>;
-	/** Model tokens each of the caller's accounts used in a window (when /me reports agentAccounts). Cursor accounts never appear. */
-	getAgentAccountTokenUsage(query: { since?: string; until?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountTokenUsageResponse>;
 	/** Every hourly row of the model tokens the caller's accounts used in a window, per session and model. Cursor sessions never appear. */
 	listTokenUsageHours(query: { since?: string; until?: string }, options?: CloudCpRequestOptions): Promise<CloudCpTokenUsageHoursResponse>;
 	/** Each account's latest plan-usage reading; refresh asks the vendor first where it can (Codex). */
@@ -1218,16 +1170,6 @@ export async function errorFromResponse(response: Response): Promise<CloudCpErro
 	return response.status === 401 ? new CloudCpAuthError(message, options) : new CloudCpError(message, options);
 }
 
-function toCloudCpError(error: unknown): CloudCpError {
-	if (error instanceof CloudCpError) return error;
-	const message = error instanceof Error ? error.message : String(error);
-	return new CloudCpError(message, { status: 0, cause: error });
-}
-
-function isAbortError(error: unknown): boolean {
-	return error instanceof Error && error.name === "AbortError";
-}
-
 function newIdempotencyKey(): string {
 	return crypto.randomUUID();
 }
@@ -1325,96 +1267,9 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		await send(method, path, init);
 	}
 
-	async function subscribeSessionEvents(
-		orgId: string,
-		sessionId: string,
-		subscribeOptions: CloudCpSessionEventsOptions,
-	): Promise<void> {
-		const { onEvent, onError, signal, after } = subscribeOptions;
-		const fail = (error: unknown): void => {
-			if (signal?.aborted === true || isAbortError(error)) return;
-			onError?.(toCloudCpError(error));
-		};
-
-		let response: Response;
-		try {
-			response = await send("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/events`, {
-				query: { after },
-				signal,
-				accept: "text/event-stream",
-			});
-		} catch (error) {
-			fail(error);
-			return;
-		}
-		if (response.body === null) {
-			fail(
-				new CloudCpError("The event stream response has no body.", {
-					status: response.status,
-				}),
-			);
-			return;
-		}
-
-		const reader = response.body.getReader();
-		const decoder = new TextDecoder();
-		const parser = createSseFrameParser();
-		const deliver = (data: string): void => {
-			let event: CloudCpClientEvent;
-			try {
-				event = JSON.parse(data) as CloudCpClientEvent;
-			} catch {
-				fail(new CloudCpError("The event stream sent a frame with malformed JSON.", { status: 200 }));
-				return;
-			}
-			onEvent(event);
-		};
-		try {
-			for (;;) {
-				const { done, value } = await reader.read();
-				if (value !== undefined) {
-					for (const frame of parser.push(decoder.decode(value, { stream: true }))) deliver(frame.data);
-				}
-				if (done) break;
-			}
-			for (const frame of parser.push(decoder.decode())) deliver(frame.data);
-			for (const frame of parser.flush()) deliver(frame.data);
-		} catch (error) {
-			fail(error);
-		} finally {
-			reader.releaseLock();
-		}
-	}
-
-	async function subscribeNotificationEvents(orgId: string, subscribeOptions: CloudCpNotificationEventsOptions): Promise<void> {
-		const { onEvent, onError, signal, after } = subscribeOptions;
-		const fail = (error: unknown): void => {
-			if (signal?.aborted === true || isAbortError(error)) return;
-			onError?.(toCloudCpError(error));
-		};
-		let response: Response;
-		try {
-			response = await send("GET", `/orgs/${seg(orgId)}/notification-events`, { query: { after }, signal, accept: "text/event-stream" });
-		} catch (error) { fail(error); return; }
-		if (response.body === null) { fail(new CloudCpError("The notification stream response has no body.", { status: response.status })); return; }
-		const reader = response.body.getReader();
-		const decoder = new TextDecoder();
-		const parser = createSseFrameParser();
-		try {
-			for (;;) {
-				const { done, value } = await reader.read();
-				if (value !== undefined) for (const frame of parser.push(decoder.decode(value, { stream: true }))) {
-					try { onEvent(JSON.parse(frame.data)); } catch { fail(new CloudCpError("The notification stream sent a frame with malformed JSON.", { status: 200 })); }
-				}
-				if (done) break;
-			}
-		} catch (error) { fail(error); } finally { reader.releaseLock(); }
-	}
-
 	return {
 		me: (o) => requestJson("GET", "/me", { signal: o?.signal }),
 		createOrganization: (body, o) => requestJson("POST", "/orgs", { body, signal: o?.signal }),
-		listMyInvitations: (o) => requestJson("GET", "/invitations", { signal: o?.signal }),
 		listOrgMembers: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/members`, { signal: o?.signal }),
 
 		listProjects: (orgId, query, o) =>
@@ -1427,11 +1282,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				body,
 				signal: o?.signal,
 				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
-			}),
-		updateProject: (orgId, projectId, body, o) =>
-			requestJson("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}`, {
-				body,
-				signal: o?.signal,
 			}),
 		getProject: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}`, { signal: o?.signal }),
@@ -1486,8 +1336,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestVoid("DELETE", `/orgs/${seg(orgId)}/custom-model-connections/${seg(connectionId)}`, { signal: o?.signal }),
 		refreshCustomModelConnection: (orgId, connectionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/custom-model-connections/${seg(connectionId)}/refresh`, { signal: o?.signal }),
-		verifyCustomModel: (orgId, connectionId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/custom-model-connections/${seg(connectionId)}/models/verify`, { body, signal: o?.signal }),
 		listAutomationRuns: (orgId, automationId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/automations/${seg(automationId)}/runs`, {
 				query: { limit: query?.limit, cursor: query?.cursor },
@@ -1653,13 +1501,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				query: { refresh: query?.refresh ? "true" : undefined },
 				signal: o?.signal,
 			}),
-		installOrgHarnessVersion: (orgId, agent, expectedVersion, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/harness-versions/${seg(agent)}/install`, {
-				body: { method: "ao-cloud", operation: "update", expectedVersion },
-				signal: o?.signal,
-			}),
-		resetOrgHarnessVersion: (orgId, agent, o) =>
-			requestJson("DELETE", `/orgs/${seg(orgId)}/harness-versions/${seg(agent)}`, { signal: o?.signal }),
 		listCoderTemplates: (orgId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sandbox/coder/templates`, { signal: o?.signal }),
 		getCoderTemplateParameters: (orgId, templateId, o) =>
@@ -1672,7 +1513,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		getOrgCoderConfig: (orgId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/coder-config`, { signal: o?.signal }),
 		getBilling: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/billing`, { signal: o?.signal }),
-		getCredits: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/billing/credits`, { signal: o?.signal }),
 		createCreditCheckout: (orgId, credits, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/billing/credits/checkout`, { body: { credits }, signal: o?.signal }),
 		// A 403 here is the role's refusal (owners and admins change it), not a
@@ -2025,13 +1865,10 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				query: { after: query?.after, limit: query?.limit, types: query?.types?.length ? query.types.join(",") : undefined, before: query?.before, since: query?.since },
 				signal: o?.signal,
 			}),
-		subscribeSessionEvents,
 		listNotifications: (orgId, query, o) => requestJson("GET", `/orgs/${seg(orgId)}/notifications`, { query: { status: query?.status, limit: query?.limit, cursor: query?.cursor }, signal: o?.signal }),
-		listNotificationEvents: (orgId, after, o) => requestJson("GET", `/orgs/${seg(orgId)}/notification-events`, { query: { after }, signal: o?.signal }),
 		markNotificationsRead: (orgId, notificationIds, o) => notificationIds === undefined || notificationIds.length === 0
 			? requestJson("POST", `/orgs/${seg(orgId)}/notifications/read-all`, { signal: o?.signal })
 			: Promise.all(notificationIds.map((id) => requestJson<{ updated: number }>("PATCH", `/orgs/${seg(orgId)}/notifications/${seg(id)}`, { body: { status: "read" }, signal: o?.signal }))).then((rows) => ({ updated: rows.reduce((total, row) => total + row.updated, 0) })),
-		subscribeNotificationEvents,
 		listMyNotifications: (query, o) => requestJson("GET", "/me/notifications", { query: { status: query?.status, limit: query?.limit, cursor: query?.cursor }, signal: o?.signal }),
 		changeMyNotificationState: (change, o) => requestJson("POST", "/me/notifications/state", { body: change, signal: o?.signal }),
 		getMyNotificationPreferences: (o) => requestJson("GET", "/me/notification-preferences", { signal: o?.signal }),
@@ -2087,8 +1924,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PUT", `/me/providers/${seg(agent)}`, { body, signal: o?.signal }),
 		deleteUserAgentConnection: (agent, o) => requestVoid("DELETE", `/me/providers/${seg(agent)}`, { signal: o?.signal }),
 		listAgentAccounts: (o) => requestJson("GET", "/me/agent-accounts", { signal: o?.signal }),
-		getAgentAccountTokenUsage: (query, o) =>
-			requestJson("GET", "/me/agent-accounts/token-usage", { query: { since: query.since, until: query.until }, signal: o?.signal }),
 		listTokenUsageHours: (query, o) =>
 			requestJson("GET", "/me/token-usage/hours", { query: { since: query.since, until: query.until }, signal: o?.signal }),
 		listAgentAccountLimits: (query, o) =>
