@@ -888,27 +888,33 @@ func cloudReply(deltas []cloudEvent, whole bool) string {
 	return reply.String()
 }
 
-func (c *commandContext) cloudOpenQuestion(ctx context.Context, id string) error {
+func (c *commandContext) cloudOpenQuestions(ctx context.Context, id string) ([]*cloudEntry, error) {
 	page, err := c.cloudEvents(ctx, id, url.Values{"before": {cloudMaxSequence}, "types": {"chat.input_requested,chat.input_resolved"}})
 	if err != nil {
-		return c.cloudSessionFailure(ctx, id, err)
+		return nil, c.cloudSessionFailure(ctx, id, err)
 	}
-	open := map[string]bool{}
-	for _, e := range page.Events {
-		if p := e.payload(); e.Type == "chat.input_requested" && p.Async {
-			open[p.RequestID] = true
-		} else {
-			delete(open, p.RequestID)
-		}
-	}
-	if len(open) == 0 {
+	entries, _, _ := cloudConversationOf(slices.DeleteFunc(page.Events, func(e cloudEvent) bool {
+		return e.Type != "chat.input_resolved" && (e.Type != "chat.input_requested" || !e.payload().Async)
+	}))
+	return slices.DeleteFunc(entries, func(entry *cloudEntry) bool { return entry.Status != "pending" }), nil
+}
+
+func (c *commandContext) refuseOverOpenQuestion(ctx context.Context, id, retried string) error {
+	if !c.onCloud() || c.daemonHosted() {
 		return nil
+	}
+	if open, err := c.cloudOpenQuestions(ctx, id); err != nil || len(open) == 0 {
+		return err
 	}
 	if session, err := c.cloudSession(ctx, id); err != nil || session.Session.IsTerminated {
 		return err
 	}
+	sent := "The message was not sent"
+	if retried != "" {
+		sent = "This attempt was not sent, but an earlier one may have arrived: keep --client-message-id " + retried + " if you send it again"
+	}
 	return exitError{code: exitNeedsInput, err: errors.New(c.onHost(fmt.Sprintf(
-		"%[1]s has an open question for its user, and a message can close it. The message was not sent; `ao session answer %[1]s` shows the question and takes the answer", id)))}
+		"%[1]s has an open question for its user, and a message can close it. %[2]s; `ao session answer %[1]s` shows the question and takes the answer", id, sent)))}
 }
 
 func (c *commandContext) cloudMessage(ctx context.Context, id string, payload []byte) (any, error) {

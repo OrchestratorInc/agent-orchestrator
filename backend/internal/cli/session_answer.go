@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -118,6 +119,23 @@ func (c *commandContext) pendingRequests(cmd *cobra.Command, id string) ([]pendi
 	}
 	if err := c.getJSON(cmd.Context(), "sessions/"+url.PathEscape(id)+"/conversation", &conversation); err != nil {
 		return nil, err
+	}
+	if c.onCloud() && !c.daemonHosted() {
+		open, err := c.cloudOpenQuestions(cmd.Context(), id)
+		if err != nil {
+			return nil, err
+		}
+		for _, question := range open {
+			if slices.ContainsFunc(conversation.Activities, func(shown pendingRequest) bool { return shown.RequestID == question.RequestID }) {
+				continue
+			}
+			var older pendingRequest
+			data, _ := json.Marshal(question)
+			if err := json.Unmarshal(data, &older); err != nil {
+				return nil, err
+			}
+			conversation.Activities = append(conversation.Activities, older)
+		}
 	}
 	pending := []pendingRequest{}
 	for _, activity := range conversation.Activities {

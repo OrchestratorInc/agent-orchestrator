@@ -953,6 +953,21 @@ func TestCloudSendKeepsAnOpenQuestion(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantOutput(t, out, "s1 asks: What first?")
+	f.sessions["s1"]["activityState"] = "active"
+	if _, err := f.run(t, "send", "s1", "hi", "--wait"); ExitCode(err) != exitNeedsInput {
+		t.Fatalf("a busy session's question comes before its turn: %v", err)
+	}
+	f.sessions["s1"]["activityState"] = "idle"
+	if _, err := f.run(t, "send", "s1", "hi", "--steer", "--client-message-id", "m1"); err == nil || strings.Contains(err.Error(), "The message was not sent") || !strings.Contains(err.Error(), "--client-message-id m1") {
+		t.Fatalf("a repeated send may have arrived before: %v", err)
+	}
+	for i := range 600 {
+		f.events["s1"] = append(f.events["s1"], cloudFakeEvent{int64(3 + i), "chat.assistant_delta", map[string]any{"turnId": "t2", "itemId": "a", "text": "x"}, "2026-12-05T09:00:03Z"})
+	}
+	if out, err = f.run(t, "session", "answer", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	wantOutput(t, out, "s1 asks: What first?")
 	for name, events := range map[string][]cloudFakeEvent{
 		"answered":            append(asked(true), cloudFakeEvent{3, "chat.input_resolved", map[string]any{"turnId": "t1", "requestId": "q1", "action": "accept"}, "2026-12-05T09:00:02Z"}),
 		"ended with its turn": asked(false),
