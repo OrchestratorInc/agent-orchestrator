@@ -12,6 +12,8 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
   // The host's DESIGN_PROPS (canvas-comments.ts).
   var PROPS = ["color", "background-color", "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align", "text-decoration-line", "border-radius", "translate", "width", "height", "border-color", "border-width", "border-style", "opacity", "object-fit"];
   var HOVER = "data-ao-deck-hover";
+  // Strong enough to beat a deck's own cursor rules: on a slide the pointer is an arrow, and a text cursor only in the text being edited.
+  var SHOWN = "body>[data-ao-slide-shown]:not(#ao-deck-arrow):not(#ao-deck-arrow)";
   var ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   var state = null, style = null, canvas = "", observer = null, picked = null, hovered = null, scale = 1, press = null, sizing = null, wanted = null, queued = false, previewed = null, nudged = null, drawn = false, raised = [];
 
@@ -224,7 +226,8 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
     el.style.setProperty("translate", s.from[0] + "px " + s.from[1] + "px");
     var now = el.getBoundingClientRect();
     var tx = s.from[0] + ((west ? s.rect.right - now.right : s.rect.left - now.left) / scale);
-    var ty = s.from[1] + ((north ? s.rect.bottom - now.bottom : s.rect.top - now.top) / scale);
+    // Text keeps its place in the page's own layout as it grows; moving it down would run it into what follows.
+    var ty = s.kind === "text" ? s.from[1] : s.from[1] + ((north ? s.rect.bottom - now.bottom : s.rect.top - now.top) / scale);
     values.translate = round(tx) + "px " + round(ty) + "px";
     el.style.setProperty("translate", values.translate);
     reportPicked();
@@ -258,7 +261,8 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
       "body>[data-ao-slide-shown]{position:absolute!important;inset:" + (rail ? "var(--ao-slide-top)" : "0") + " auto auto 0!important;margin:0!important;box-sizing:border-box!important;" +
       "width:" + WIDTH + "px!important;height:" + HEIGHT + "px!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;overflow:hidden!important;border-radius:" + state.radius / scale + "px!important;" +
       "transform-origin:0 0!important;transform:translate(" + x + "px," + y + "px) scale(" + scale + ")!important}" +
-      (editing() ? ":where(body>[data-ao-slide-shown],body>[data-ao-slide-shown] *){-webkit-user-select:none!important;user-select:none!important;cursor:default!important}" +
+      (rail || picking() ? "" : SHOWN + "," + SHOWN + " *{cursor:default!important}" + SHOWN + " [data-ao-text-editing]," + SHOWN + " [data-ao-text-editing] *{cursor:text!important}") +
+      (editing() ? ":where(body>[data-ao-slide-shown],body>[data-ao-slide-shown] *){-webkit-user-select:none!important;user-select:none!important}" +
         "[" + HOVER + "]{outline:" + 1 / scale + "px solid " + accent + "!important;outline-offset:0!important}" : "");
     if (style.textContent !== css) style.textContent = css;
     if (picked) reportPicked();

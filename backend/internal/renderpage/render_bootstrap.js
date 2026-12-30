@@ -720,7 +720,8 @@
     // The artifact viewer's comments (see commentMode below); only a framed page has them.
     if (p.comments && framed) commentMode.apply(p.comments);
     if (p.textEdit && framed) textEditMode.apply(p.textEdit);
-    if (p.deck && framed) deckMode.apply(p.deck);
+    // A slide redraws when picking a comment starts or stops, which can come apart from its own state.
+    if ((p.deck || p.comments) && framed) deckMode.apply(p.deck || {});
     var to = p.scrollTo;
     if (to && typeof to.x === "number" && typeof to.y === "number" && isFinite(to.x) && isFinite(to.y)) {
       window.clearTimeout(restoreTimer);
