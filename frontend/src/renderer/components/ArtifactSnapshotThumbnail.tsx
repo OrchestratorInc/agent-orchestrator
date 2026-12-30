@@ -2,6 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useReducer, us
 import { useQueryClient } from "@tanstack/react-query";
 import { cloudArtifactAccessQueryKey, cloudArtifactFileUrl, useCloudArtifactAccess } from "../hooks/useCloudArtifacts";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { useArtifactCardType } from "../hooks/useArtifactCardType";
 import { artifactContentUrl } from "../lib/artifact-content-url";
 import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
 import { invalidatePaints, readPaint, refreshPaint, subscribePaint } from "../lib/chat-artifact-paints";
@@ -94,7 +95,7 @@ export function ArtifactSnapshotThumbnail({ row, previewLive = true, size, panel
 	panelVisible?: boolean;
 }) {
 	const appearance = useSyncExternalStore(subscribeToSnapshotTheme, snapshotThemeKey);
-	const job = artifactSnapshotJob(row, appearance, size);
+	const job = artifactSnapshotJob(row, appearance, size, useArtifactCardType(row) !== undefined);
 	const url = artifactSnapshotUrl(job);
 	const subscribe = useCallback((listener: () => void) => subscribeSnapshotStatus(url, listener), [url]);
 	const status = useSyncExternalStore(subscribe, () => getSnapshotStatus(url));
@@ -209,7 +210,7 @@ const tileSize = artifactSnapshotDimensions({ size: "5:4" });
 
 function ChatThumbnail({ row }: { row: ArtifactRow }) {
 	const appearance = useSyncExternalStore(subscribeToSnapshotTheme, snapshotThemeKey);
-	const job = artifactSnapshotJob(row, appearance, "5:4");
+	const job = artifactSnapshotJob(row, appearance, "5:4", useArtifactCardType(row) !== undefined);
 	const bound = isAccountBoundSnapshot(job);
 	const { baseUrl, userId, ready } = useCloudCp(bound);
 	const client = useQueryClient();

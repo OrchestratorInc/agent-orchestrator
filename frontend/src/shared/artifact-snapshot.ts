@@ -69,10 +69,12 @@ export type ArtifactSnapshotJob = {
 	styleTheme: string;
 	/** The shape the snapshot is rendered in; absent for 16:9. */
 	size?: ArtifactSnapshotSize;
+	/** Drawn as its own viewer in the More Artifacts preview draws it, not as the bare file. */
+	typed?: true;
 };
 
-/** What names a snapshot: the file, its version, the theme and the shape. Its URLs are not part of it. */
-export type ArtifactSnapshotIdentity = Pick<ArtifactSnapshotJob, "hostId" | "cloud" | "sessionId" | "path" | "updatedAt" | "theme" | "styleTheme" | "size">;
+/** What names a snapshot: the file, its version, the theme, the shape and how it is drawn. Its URLs are not part of it. */
+export type ArtifactSnapshotIdentity = Pick<ArtifactSnapshotJob, "hostId" | "cloud" | "sessionId" | "path" | "updatedAt" | "theme" | "styleTheme" | "size" | "typed">;
 
 const MAX_FIELD = 4_096;
 
@@ -120,6 +122,7 @@ export function parseArtifactSnapshotJob(value: unknown): ArtifactSnapshotJob | 
 		theme: input.theme,
 		styleTheme: input.styleTheme as string,
 		size: size === DEFAULT_ARTIFACT_SNAPSHOT_SIZE ? undefined : size,
+		typed: input.typed === true ? true : undefined,
 	};
 }
 
@@ -130,6 +133,7 @@ export function artifactSnapshotUrl(identity: ArtifactSnapshotIdentity): string 
 	if (identity.cloud) params.set("o", identity.cloud.orgId);
 	// A 16:9 snapshot's URL names no shape, as it did before there were others.
 	if (identity.size && identity.size !== DEFAULT_ARTIFACT_SNAPSHOT_SIZE) params.set("z", identity.size);
+	if (identity.typed) params.set("m", "1");
 	return `${ARTIFACT_SNAPSHOT_SCHEME}://${SNAPSHOT_URL_HOST}/?${params}`;
 }
 
@@ -158,5 +162,6 @@ export function parseArtifactSnapshotUrl(value: string): ArtifactSnapshotIdentit
 		hostId: hostId || undefined,
 		cloud: orgId !== undefined ? { orgId } : undefined,
 		size: size === DEFAULT_ARTIFACT_SNAPSHOT_SIZE ? undefined : size,
+		typed: field("m") === "1" ? true : undefined,
 	};
 }

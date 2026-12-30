@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { cloudArtifactFileUrl, useCloudArtifactAccess, usePinnedArtifactUrl } from "../hooks/useCloudArtifacts";
 import { CLOUD_TEXT_ARTIFACT, CloudArtifactAccessError, sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
+import { useArtifactCardType } from "../hooks/useArtifactCardType";
 import { artifactContentUrl } from "../lib/artifact-content-url";
 import { fileMediaKind, mediaCrossOrigin } from "../lib/file-media";
 import { MAX_ARTIFACT_TEXT_BYTES, type ArtifactRow } from "../lib/artifacts";
@@ -18,6 +19,7 @@ import { cn } from "../lib/utils";
 import { CodeExcerpt, markdownExcerpt, TableExcerpt } from "./ArtifactExcerpt";
 import { MarkdownFileView } from "./markdown/MarkdownFileView";
 import { PdfPreview } from "./PdfPreview";
+import { SlideDeckThumbnail } from "./SlideDeckThumbnail";
 import { TableFileView } from "./TableFileView";
 import { CloudArtifactFrame } from "./CloudArtifactFrame";
 import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
@@ -45,8 +47,19 @@ function versionedUrl(url: string, version: string): string {
 	return `${url}${url.includes("?") ? "&" : "?"}v=${encodeURIComponent(version)}`;
 }
 
+type ArtifactThumbnailProps = { row: ArtifactRow; previewLive?: boolean; /** Draws a text file's first lines at reading size, for a hover card, instead of a shrunken page. */ excerpt?: boolean; /** Layout height of an HTML page, for tiles taller than 16:10. */ pageHeight?: number; panelVisible?: boolean };
+
+/** An artifact's card preview, drawn as the viewer that opens it draws it. */
+export function ArtifactThumbnail(props: ArtifactThumbnailProps) {
+	const { row, previewLive = true } = props;
+	const type = useArtifactCardType(row);
+	const file = <FileThumbnail {...props} />;
+	if (type === "slides" && previewLive) return <SlideDeckThumbnail fallback={file} row={row} />;
+	return file;
+}
+
 /** Gallery previews load near the viewport; local pages keep the isolated inline origin, Cloud and remote pages an opaque sandbox. */
-export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pageHeight = PAGE_HEIGHT, panelVisible = true }: { row: ArtifactRow; previewLive?: boolean; /** Draws a text file's first lines at reading size, for a hover card, instead of a shrunken page. */ excerpt?: boolean; /** Layout height of an HTML page, for tiles taller than 16:10. */ pageHeight?: number; panelVisible?: boolean }) {
+function FileThumbnail({ row, previewLive = true, excerpt = false, pageHeight = PAGE_HEIGHT, panelVisible = true }: ArtifactThumbnailProps) {
 	const nameOf = useArtifactName();
 	const { t } = useTranslation();
 	const container = useRef<HTMLSpanElement>(null);

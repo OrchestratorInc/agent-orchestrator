@@ -13,6 +13,7 @@ import "./styles.css";
 import { ArtifactThumbnail } from "./components/ArtifactThumbnail";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { preloadMarkdownFonts } from "./hooks/useMarkdownFontsReady";
+import { MoreArtifactsContext } from "./hooks/useMoreArtifacts";
 import { appI18n } from "./i18n";
 import { refreshDaemonStatus } from "./lib/daemon-status";
 import { applyDocumentTheme, applyDocumentThemeStyle } from "./lib/theme";
@@ -99,7 +100,9 @@ async function start(job: ArtifactSnapshotJob): Promise<void> {
 					{/* The window's size, not the snapshot's in CSS pixels: the app's zoom reaches this window too,
 					    and a fixed box would then cover only part of the frame, or run past it. */}
 					<div className="relative h-screen w-screen overflow-hidden bg-[var(--solid-muted,var(--muted))]">
-						<ArtifactThumbnail pageHeight={pageHeight} row={row} />
+						<MoreArtifactsContext.Provider value={job.typed === true}>
+							<ArtifactThumbnail pageHeight={pageHeight} row={row} />
+						</MoreArtifactsContext.Provider>
 					</div>
 				</TooltipProvider>
 			</QueryClientProvider>
@@ -137,7 +140,11 @@ document.getElementById("root")?.addEventListener("load", (event) => {
 		bump();
 		// The size reaches the frame with a painted frame of this page; two later, it has it.
 		requestAnimationFrame(() => requestAnimationFrame(() => {
-			if (frame.isConnected) frame.src = frame.src;
+			if (!frame.isConnected) return;
+			// An address with a fragment, as a deck's, loads again only when the rest of it changes.
+			const url = new URL(frame.src);
+			if (url.hash) url.searchParams.set("sized", "1");
+			frame.src = url.href;
 		}));
 		return;
 	}

@@ -64,6 +64,7 @@ export type ArtifactSnapshotStore = ReturnType<typeof createArtifactSnapshotStor
 export function artifactSnapshotKey(snapshot: ArtifactSnapshotIdentity): string {
 	const identity: Array<number | string> = [ARTIFACT_SNAPSHOT_VERSION, snapshot.hostId ?? "", snapshot.cloud?.orgId ?? "", snapshot.sessionId, snapshot.path, snapshot.updatedAt, snapshot.theme, snapshot.styleTheme];
 	if (snapshot.size && snapshot.size !== DEFAULT_ARTIFACT_SNAPSHOT_SIZE) identity.push(snapshot.size);
+	if (snapshot.typed) identity.push("typed");
 	return createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 40);
 }
 
