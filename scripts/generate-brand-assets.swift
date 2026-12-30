@@ -608,3 +608,17 @@ for (mark, suffix) in [(colourOnLight, ""), (colourOnDark, "-on-dark")] {
     writePNG(fitted(rendered(svg(mark)), width: 256, height: 200, box: CGSize(width: 256, height: 200), threshold: 128), "packages/mobile/assets/mascot-tight\(suffix).png")
     writePNG(resized(rendered(svg(mark, viewBox: crop(fill: mascotFill))), 256, 256), "packages/mobile/assets/mascot\(suffix).png")
 }
+
+// MARK: - Social
+
+// Profile picture: the app icon's Ruto on its tile, full-bleed, for a round
+// crop. The baton's tip, the farthest point from the middle, sits at 80% of
+// the circle's radius.
+do {
+    let side = 1254, whole = CGRect(x: 0, y: 0, width: 1254, height: 1254)
+    let reach = hypot(baton.x2 - Double(markBounds.midX), baton.y2 - bodyMiddle.y) + baton.width / 2
+    let context = canvas(side, side, opaque: true)
+    draw(background(side), in: context, rect: whole)
+    draw(svg: svg(batonMarkup(white) + iconRuto, viewBox: crop(fill: Double(markBounds.width) * 0.8 / (2 * reach))), in: context, rect: whole)
+    writePNG(context.makeImage()!, "assets/social/ruto-twitter-avatar.png")
+}

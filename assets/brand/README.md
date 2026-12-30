@@ -112,6 +112,7 @@ Ruto is the logo. The files are in this folder:
 | `packages/mobile/assets/notification-icon.png` | Android notification icon (white silhouette). |
 | `packages/mobile/assets/splash-icon.png`, `favicon.png` | Splash screen and web favicon. |
 | `packages/mobile/assets/mascot.png`, `mascot-on-dark.png` | Mobile, where Ruto sits in a row or a tile (onboarding, the notification picture), by theme (`useMascot` in `lib/ui.tsx`). A square with the body in the middle. |
+| `assets/social/ruto-twitter-avatar.png` | Profile picture for social accounts: the app icon's Ruto on its tile, full-bleed, inside a round crop. Uploaded by hand (see [`assets/social`](../social/README.md)). |
 | `packages/mobile/assets/mascot-tight.png`, `mascot-tight-on-dark.png` | Mobile, where text sits right under Ruto's feet (the connection lamp in empty states, the device screen): cropped to Ruto, so not for use beside text. |
 
 To see the iOS icon in every appearance, as a device draws it, run
@@ -130,8 +131,7 @@ These still show the previous artwork and need a manual update from the
 outputs above:
 
 - orchestrator.inc: `/favicon.svg` (docs favicon), from `assets/ao-logo.svg`.
-- The X and GitHub organization avatars
-  ([`assets/social/ruto-twitter-avatar.png`](../social/ruto-twitter-avatar.png)
-  is a separate, hand-made upload asset).
+- The X and GitHub organization avatars, from
+  [`assets/social/ruto-twitter-avatar.png`](../social/ruto-twitter-avatar.png).
 - App Store and Google Play listing icons and screenshots, which come from the
   next mobile build.
