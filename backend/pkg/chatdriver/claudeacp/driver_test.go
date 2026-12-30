@@ -723,6 +723,38 @@ func TestClaudePromptResponseFailureIgnoresAssistantAuthProse(t *testing.T) {
 	}
 }
 
+func TestClaudePromptResponseFailureKeepsItsTypedReason(t *testing.T) {
+	for _, tc := range []struct {
+		name, failure string
+		want          ports.ChatProviderReason
+	}{
+		{"overloaded", `"category":"service","title":"API Error: 529 overloaded","actions":["retry"]`, ports.ChatProviderReason{Code: "provider_error", HTTPStatus: 529}},
+		{"internal error", `"category":"service","title":"Claude Agent encountered an internal error.","actions":["retry","new_session"]`, ports.ChatProviderReason{Code: "agent_internal_error"}},
+		{"refused by a proxy", `"category":"service","reason":"forbidden","title":"API Error: 403 private text","actions":["retry"]`, ports.ChatProviderReason{Code: "forbidden", HTTPStatus: 403}},
+		{"rate limit", `"category":"limit","title":"API Error: 429 private text","actions":["retry"]`, ports.ChatProviderReason{Code: "rate_limited", HTTPStatus: 429}},
+		{"budget", `"category":"limit","title":"This Claude session reached its configured budget.","actions":["new_session"]`, ports.ChatProviderReason{Code: "session_limit_reached"}},
+		{"quota", `"category":"limit","title":"Credit balance is too low","actions":[]`, ports.ChatProviderReason{Code: "quota_exhausted"}},
+		{"bad request", `"category":"request","title":"API Error: 400 private text","actions":[]`, ports.ChatProviderReason{Code: "bad_request", HTTPStatus: 400}},
+		{"process ended", `"category":"connection","title":"The connection to Claude was lost.","actions":["new_session"]`, ports.ChatProviderReason{Code: "connection_lost"}},
+		{"kind from a newer bridge", `"category":"private text","title":"Something else","actions":[]`, ports.ChatProviderReason{Code: "provider_unrecognized"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var response acpsdk.PromptResponse
+			if err := json.Unmarshal([]byte(`{"stopReason":"end_turn","_meta":{"jetbrains":{"air":{"version":1,"sessionFailure":{"id":"native-prompt:error","severity":"error",`+tc.failure+`}}}}}`), &response); err != nil {
+				t.Fatal(err)
+			}
+			err := claudePromptResponseFailure(response, "")
+			if got, _ := ports.ChatProviderReasonOf(err); got != tc.want {
+				t.Fatalf("reason = %+v, want %+v", got, tc.want)
+			}
+			title := claudeNestedMap(claudeNestedMap(claudeNestedMap(response.Meta, "jetbrains"), "air"), "sessionFailure")["title"]
+			if err.Error() != title {
+				t.Fatalf("shown error = %q, want %q", err, title)
+			}
+		})
+	}
+}
+
 func TestClaudeAuthRejectionNotifiesDaemon(t *testing.T) {
 	called := 0
 	callback := claudeAuthRejected(func() { called++ })

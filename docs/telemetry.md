@@ -1066,7 +1066,7 @@ is no longer running sends nothing.
 | Event | When it is sent | Properties |
 | --- | --- | --- |
 | `ao.chat.turn_failed` | A Chat turn, event projection, provider error or hibernation wake fails. The same failures go to Sentry | `harness`, `operation`, `reason`, `error_code` |
-| `ao.acp.failed` | An ACP agent fails a start stage or a prompt | `harness`, `stage`, `error_code`, `rpc_code` |
+| `ao.acp.failed` | An ACP agent fails a start stage or a prompt | `harness`, `stage`, `error_code`, `rpc_code`, `http_status` |
 | `ao.agents.login_failed` | A sign-in started from AO ends failed or timed out | `harness`, `method`, `outcome`, `account` |
 | `ao.agents.check_failed` | An agent's installation or sign-in check could not finish, or the agent's CLI is signed in but its provider rejected the login | `harness`, `check`, `error_code` |
 | `ao.models.failed` | An agent's model list could not be loaded | `harness`, `error_code`, `stale_fallback`, `explicit_refresh` |
@@ -1080,6 +1080,17 @@ is no longer running sends nothing.
   `initialize_retry`, `session_new`, `session_load`, `session_resume`,
   `initial_settings` or `session_prompt`. `rpc_code` is the JSON-RPC error code
   the agent answered with, when it answered with one.
+- On a Claude Code `session_prompt`, a failure Claude Code reported itself has no
+  `rpc_code`, and `error_code` is the kind its bridge gave: `provider_error` (an
+  overloaded or failing API, or cloud credentials that could not load),
+  `bad_request`, `rate_limited`, `quota_exhausted` (a limit AO did not recognize
+  as a usage limit), `session_limit_reached` (a turn, output or budget limit),
+  `forbidden` (a 403 that signing in again does not fix), `connection_lost` (the
+  Claude Code process or its stream ended), `agent_internal_error`,
+  `agent_version_too_old`, or `provider_unrecognized` for a kind AO does not know
+  yet. `http_status` is the API's HTTP status, when Claude Code gave one.
+  `compaction_failed` is a compaction the user asked for that failed, on any
+  agent. Builds before this reported all of these as `unknown`.
 - `error_code` on the Chat, ACP and model events is `prompt_stalled`,
   `history_load_failed`, `resume_failed`, `timeout`, `auth_required`,
   `auth_expired`, `config_missing` (an agent that lists models only from its

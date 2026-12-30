@@ -1639,7 +1639,8 @@ func (c *conversation) finishPrompt(
 		}
 		if isCompaction && compactionFailure != "" && turnErr == nil && state == domain.TurnStateCompleted && !interruptedLocally {
 			state = domain.TurnStateFailed
-			turnErr = errors.New(compactionFailure)
+			turnErr = ports.WithChatProviderReason(ports.NewChatProviderFailure(compactionFailure, "", nil),
+				ports.ChatProviderReason{Code: "compaction_failed"})
 		}
 		if resp.Usage != nil {
 			cached := 0
