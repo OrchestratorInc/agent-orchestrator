@@ -101,69 +101,68 @@ type workerGuard struct {
 
 func (g *workerGuard) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id := caller.From(r.Context())
-		if id == "" || g.mode == nil {
-			next.ServeHTTP(w, r)
+		if err := g.refusal(r); err != nil {
+			envelope.WriteError(w, r, err)
 			return
 		}
-		rctx := chi.NewRouteContext()
-		if !g.routes.Match(rctx, r.Method, routePath(r)) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if code, message := userOnly(r, r.Method+" "+rctx.RoutePattern()); code != "" {
-			mode, err := g.currentMode(r.Context())
-			if err != nil {
-				envelope.WriteError(w, r, err)
-				return
-			}
-			if mode == domain.OrchestratorModeV2 {
-				envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", code, message, nil)
-				return
-			}
-		}
-		if g.maySwitch != nil && switchRoutes[r.Method+" "+rctx.RoutePattern()] {
-			mode, err := g.currentMode(r.Context())
-			allowed := true
-			if err == nil && mode == domain.OrchestratorModeV2 {
-				target := rctx.URLParam("sessionId")
-				if unescaped, unescapeErr := url.PathUnescape(target); unescapeErr == nil {
-					target = unescaped
-				}
-				// The account route trims the id too.
-				allowed, err = g.maySwitch(r.Context(), domain.SessionID(id), domain.SessionID(strings.TrimSpace(target)))
-			}
-			if err != nil {
-				envelope.WriteError(w, r, err)
-				return
-			}
-			if !allowed {
-				envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "NOT_YOUR_WORKER",
-					"That session is not one of your workers. An agent can switch only itself and the sessions it started. Ask the user to switch this one.", nil)
-				return
-			}
-		}
-		if g.orchestratedWorker == nil || r.Method != http.MethodPost {
-			next.ServeHTTP(w, r)
-			return
-		}
-		command, guarded := orchestratorOnlyRoutes[r.Method+" "+rctx.RoutePattern()]
-		if !guarded || g.mode(r.Context()).WithDefault() != domain.OrchestratorModeV2 {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if !g.orchestratedWorker(r.Context(), domain.SessionID(id)) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if rctx.RoutePattern() == "/api/v1/sessions" && subagentSpawn(r) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "ORCHESTRATOR_ONLY",
-			command+" is for the orchestrator, not a worker. Only the orchestrator starts workers and sets follow-ups. "+
-				"If the work needs another worker, report --blocked with what is needed. For help inside this task, use ao subagent start.", nil)
+		next.ServeHTTP(w, r)
 	})
+}
+
+// refusal says why this caller may not make the request, or nil. The access check asks it too.
+func (g *workerGuard) refusal(r *http.Request) error {
+	id := caller.From(r.Context())
+	if id == "" || g.mode == nil {
+		return nil
+	}
+	rctx := chi.NewRouteContext()
+	if !g.routes.Match(rctx, r.Method, routePath(r)) {
+		return nil
+	}
+	if code, message := userOnly(r, r.Method+" "+rctx.RoutePattern()); code != "" {
+		mode, err := g.currentMode(r.Context())
+		if err != nil {
+			return err
+		}
+		if mode == domain.OrchestratorModeV2 {
+			return apierr.Forbidden(code, message)
+		}
+	}
+	if g.maySwitch != nil && switchRoutes[r.Method+" "+rctx.RoutePattern()] {
+		mode, err := g.currentMode(r.Context())
+		allowed := true
+		if err == nil && mode == domain.OrchestratorModeV2 {
+			target := rctx.URLParam("sessionId")
+			if unescaped, unescapeErr := url.PathUnescape(target); unescapeErr == nil {
+				target = unescaped
+			}
+			// The account route trims the id too.
+			allowed, err = g.maySwitch(r.Context(), domain.SessionID(id), domain.SessionID(strings.TrimSpace(target)))
+		}
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return apierr.Forbidden("NOT_YOUR_WORKER",
+				"That session is not one of your workers. An agent can switch only itself and the sessions it started. Ask the user to switch this one.")
+		}
+	}
+	if g.orchestratedWorker == nil || r.Method != http.MethodPost {
+		return nil
+	}
+	command, guarded := orchestratorOnlyRoutes[r.Method+" "+rctx.RoutePattern()]
+	if !guarded || g.mode(r.Context()).WithDefault() != domain.OrchestratorModeV2 {
+		return nil
+	}
+	if !g.orchestratedWorker(r.Context(), domain.SessionID(id)) {
+		return nil
+	}
+	if rctx.RoutePattern() == "/api/v1/sessions" && subagentSpawn(r) {
+		return nil
+	}
+	return apierr.Forbidden("ORCHESTRATOR_ONLY",
+		command+" is for the orchestrator, not a worker. Only the orchestrator starts workers and sets follow-ups. "+
+			"If the work needs another worker, report --blocked with what is needed. For help inside this task, use ao subagent start.")
 }
 
 func (g *workerGuard) currentMode(ctx context.Context) (domain.OrchestratorMode, error) {

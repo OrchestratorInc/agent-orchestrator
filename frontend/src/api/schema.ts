@@ -8473,7 +8473,7 @@ export interface components {
             summary?: string;
         };
         AccessCheckRequest: {
-            /** @description JSON body of the call. Only the field that names its project or session is read. */
+            /** @description JSON body of the call. Read only to judge it: some refusals depend on what it asks for. */
             body?: {
                 [key: string]: unknown;
             };
@@ -8486,6 +8486,8 @@ export interface components {
             /** @description Catalog action id. Empty for a route outside the catalog. */
             action?: string;
             allowed: boolean;
+            /** @description Error code the call itself would be refused with. */
+            code?: string;
             /**
              * @description Level of the caller's grant. Empty when the caller has no limit.
              * @enum {string}
@@ -8498,10 +8500,10 @@ export interface components {
             level?: "read" | "operate" | "manage";
             message?: string;
             /**
-             * @description Why the call is refused.
+             * @description Why the call is refused. caller means a rule about who asks, not a grant.
              * @enum {string}
              */
-            reason?: "not_in_catalog" | "level" | "project";
+            reason?: "not_in_catalog" | "level" | "project" | "caller";
             target?: components["schemas"]["AccessCheckTarget"];
         };
         AccessCheckTarget: {

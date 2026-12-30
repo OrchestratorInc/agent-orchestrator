@@ -32,13 +32,28 @@ type BotMentioner interface {
 	Deliver(ctx context.Context, plan botmention.Plan, text string)
 }
 
+var errBotMentionsUserOnly = apierr.Forbidden("BOT_MENTIONS_USER_ONLY", "Only the user can mention another orchestrator. Use ao send.")
+
+// CallerRefusal says why this caller may not make the request, or nil, without running it.
+func (c *ConversationsController) CallerRefusal(r *http.Request) error {
+	if r.Method+" "+chi.RouteContext(r.Context()).RoutePattern() != "POST /api/v1/sessions/{sessionId}/conversation/messages" || c.BotMentions == nil {
+		return nil
+	}
+	kind := access.CallerFrom(r.Context()).Kind
+	var req SendConversationMessageRequest
+	if (kind == access.CallerToken || kind == access.CallerSession) && decodeJSON(r, &req) == nil && len(req.BotMentions) > 0 {
+		return errBotMentionsUserOnly
+	}
+	return nil
+}
+
 func (c *ConversationsController) prepareBotMentions(r *http.Request, req SendConversationMessageRequest) (botmention.Plan, error) {
 	kind := access.CallerFrom(r.Context()).Kind
 	switch {
 	case c.BotMentions == nil:
 		return botmention.Plan{}, apierr.Invalid("BOT_MENTIONS_UNSUPPORTED", "This Orchestrator cannot mention other orchestrators.", nil)
 	case kind == access.CallerToken || kind == access.CallerSession:
-		return botmention.Plan{}, apierr.Forbidden("BOT_MENTIONS_USER_ONLY", "Only the user can mention another orchestrator. Use ao send.")
+		return botmention.Plan{}, errBotMentionsUserOnly
 	case len(req.Attachments)+len(req.Resources)+len(req.FileReferences)+len(req.Excerpts) > 0:
 		return botmention.Plan{}, apierr.Invalid("BOT_MENTION_ATTACHMENTS", "Attachments cannot be shared with another orchestrator yet. Remove them, or remove the mention.", nil)
 	}

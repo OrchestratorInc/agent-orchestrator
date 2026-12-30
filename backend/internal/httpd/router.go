@@ -77,7 +77,7 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	r.Use(requestLogger(log, deps.Telemetry))
 	r.Use(recoverTelemetry(log, deps.Telemetry))
 	gate := newAccessGate(deps.Access, r, deps.Sessions)
-	api.access.Check = gate.check
+	api.access.Check, api.access.Refuses = gate.check, gate.refusesAction
 	api.conversations.Root = r
 	api.conversations.Sessions = api.sessions
 	r.Use(gate.middleware)
@@ -114,6 +114,10 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 		v2Guard.orchestrator = orchestratorSessionCheck(deps.Sessions)
 	}
 	r.Use(v2Guard.middleware)
+	gate.callerRules = []func(*http.Request) error{
+		guard.refusal, v2Guard.refusal,
+		api.webhook.CallerRefusal, api.projects.CallerRefusal, api.folders.CallerRefusal, api.conversations.CallerRefusal,
+	}
 	// Account-management and computer-use routes retain their exact
 	// renderer-only boundary, even for authenticated LAN callers, and so do
 	// mobile controls. Check before CORS can answer a preflight.

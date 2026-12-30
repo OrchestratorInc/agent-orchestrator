@@ -66,6 +66,30 @@ func (m *Service) refuseAgentReviewerReplacement(ctx context.Context, id domain.
 	return nil
 }
 
+func (m *Service) refuseAgentReviews(ctx context.Context, id domain.ProjectID, current domain.ProjectConfig, in SetReviewsInput) error {
+	if err := m.refuseAgentAccessChange(ctx, string(id), current.WithReviews(in.Reviewer, in.Ask || in.Reviewer != nil)); err != nil {
+		return err
+	}
+	if in.Reviewer == nil {
+		return nil
+	}
+	return m.refuseAgentReviewerReplacement(ctx, id, in.PRURLs)
+}
+
+// CheckConfig refuses a config the caller may not save, without saving it.
+func (m *Service) CheckConfig(ctx context.Context, id domain.ProjectID, next domain.ProjectConfig) error {
+	return m.refuseAgentAccessChange(ctx, string(id), next)
+}
+
+// CheckReviews refuses a SetReviews call the caller may not make, without making it.
+func (m *Service) CheckReviews(ctx context.Context, id domain.ProjectID, in SetReviewsInput) error {
+	current, _, err := m.store.GetProject(ctx, string(id))
+	if err != nil {
+		return apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+	}
+	return m.refuseAgentReviews(ctx, id, current.Config, in)
+}
+
 func sameAccess(a, b domain.ProjectConfig) bool {
 	return maps.Equal(a.Env, b.Env) &&
 		slices.Equal(a.PostCreate, b.PostCreate) &&

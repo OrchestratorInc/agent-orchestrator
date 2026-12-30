@@ -59,6 +59,9 @@ type Manager interface {
 	UpdateSettings(ctx context.Context, id domain.ProjectID, in UpdateSettingsInput) (Project, error)
 	SetPermissions(ctx context.Context, id domain.ProjectID, in SetPermissionsInput) (Project, error)
 	SetReviews(ctx context.Context, id domain.ProjectID, in SetReviewsInput) (Project, error)
+	// CheckConfig and CheckReviews refuse what the caller may not save, and save nothing.
+	CheckConfig(ctx context.Context, id domain.ProjectID, next domain.ProjectConfig) error
+	CheckReviews(ctx context.Context, id domain.ProjectID, in SetReviewsInput) error
 	// ForgetPermissions clears the remembered policy, so new sessions use the agent's own default.
 	ForgetPermissions(ctx context.Context, id domain.ProjectID) (Project, error)
 	// SetInstructions atomically updates standing worker and/or orchestrator
@@ -1579,13 +1582,8 @@ func (m *Service) SetReviews(ctx context.Context, id domain.ProjectID, in SetRev
 	if err != nil {
 		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
 	}
-	if err := m.refuseAgentAccessChange(ctx, string(id), current.Config.WithReviews(in.Reviewer, ask)); err != nil {
+	if err := m.refuseAgentReviews(ctx, id, current.Config, in); err != nil {
 		return Project{}, err
-	}
-	if in.Reviewer != nil {
-		if err := m.refuseAgentReviewerReplacement(ctx, id, in.PRURLs); err != nil {
-			return Project{}, err
-		}
 	}
 	row, ok, err := m.store.SetProjectReviews(ctx, string(id), in.Reviewer, ask, in.PRURLs, m.clock())
 	if err != nil {

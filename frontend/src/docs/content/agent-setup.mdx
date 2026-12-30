@@ -99,7 +99,7 @@ If the person adds the desktop app later, it uses the same projects and sessions
 | `2` | Wrong usage or an unknown action. Fix the command; nothing ran. |
 | `3` | A person must act, for example approve something in a session. Don't start the task again. |
 | `4` | Submitted, but the wait ended before it was confirmed. **Don't start it again**; follow it with `ao task wait <task-id>`. |
-| `5` | Refused by the caller's token limit or an invalid token (`GRANT_REFUSED`, `AGENT_TOKEN_INVALID`, `SERVICE_KEY_FORBIDDEN`). Don't retry or look for another route; tell the person. `ao whoami` shows the limit. |
+| `5` | Refused by the caller's token limit or an invalid token (`GRANT_REFUSED`, `AGENT_TOKEN_INVALID`, `SERVICE_KEY_FORBIDDEN`), or a command agents may not run (such as `PROJECT_ADMIN_USER_ONLY`). Don't retry or look for another route; tell the person. `ao whoami` shows the limit. |
 | `10` | `ao setup` only: a person must act first. Read `next_actions` and show the person each command. |
 | `65` | A newer Orchestrator already migrated the database (from the daemon or `ao import`). Update `ao`; retrying cannot succeed. |
 | `75` | Another Orchestrator process holds the data directory lock (from the daemon). Retry once that process exits. |

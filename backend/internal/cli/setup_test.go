@@ -518,6 +518,25 @@ func TestSetupUnbornAndNonGitRepos(t *testing.T) {
 	}
 }
 
+func TestSetupAsAV2AgentAsksForTheUser(t *testing.T) {
+	const refusal = `"code":"PROJECT_ADMIN_USER_ONLY","message":"ask the user"}`
+	for _, args := range [][]string{nil, {"--check"}, {"--dry-run"}} {
+		d := newSetupDaemon(t)
+		repo := gitRepo(t, false)
+		d.set("POST /api/v1/projects", 403, `{`+refusal)
+		d.set("POST /api/v1/access/check", 200, `{"allowed":false,"reason":"caller",`+refusal)
+		out, _, err := executeCLI(t, fakeClockDeps(), append([]string{"setup", "--path", repo, "--json"}, args...)...)
+		if got := ExitCode(err); got != setupExitNeedsHuman {
+			t.Fatalf("%v: exit = %d (%v)", args, got, err)
+		}
+		res := decodeSetup(t, out)
+		step := stepNamed(t, res, "project")
+		if step.Status != setupNeedsHuman || !strings.Contains(step.Fix, repo) || !slices.Contains(res.NextActions, step.Fix) {
+			t.Fatalf("%v: project step = %+v, next_actions = %q", args, step, res.NextActions)
+		}
+	}
+}
+
 func TestSetupOutsideAGitRepoNeedsPath(t *testing.T) {
 	newSetupDaemon(t)
 	t.Chdir(t.TempDir())

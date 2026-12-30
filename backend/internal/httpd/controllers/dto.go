@@ -6321,7 +6321,7 @@ type AccessActionIDParam struct {
 type AccessCheckRequest struct {
 	Method string         `json:"method" description:"HTTP method of the call."`
 	Path   string         `json:"path" description:"Path of the call, with its query string when it has one."`
-	Body   map[string]any `json:"body,omitempty" description:"JSON body of the call. Only the field that names its project or session is read."`
+	Body   map[string]any `json:"body,omitempty" description:"JSON body of the call. Read only to judge it: some refusals depend on what it asks for."`
 }
 
 // AccessCheckTarget is what a checked call would act on.
@@ -6337,7 +6337,8 @@ type AccessCheckResponse struct {
 	Grant   string             `json:"grant,omitempty" enum:"read,operate,manage" description:"Level of the caller's grant. Empty when the caller has no limit."`
 	Target  *AccessCheckTarget `json:"target,omitempty"`
 	Allowed bool               `json:"allowed"`
-	Reason  string             `json:"reason,omitempty" enum:"not_in_catalog,level,project" description:"Why the call is refused."`
+	Reason  string             `json:"reason,omitempty" enum:"not_in_catalog,level,project,caller" description:"Why the call is refused. caller means a rule about who asks, not a grant."`
+	Code    string             `json:"code,omitempty" description:"Error code the call itself would be refused with."`
 	Message string             `json:"message,omitempty"`
 }
 

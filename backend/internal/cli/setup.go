@@ -1297,6 +1297,17 @@ func remoteHost(remote string) (string, bool) {
 	return strings.ToLower(host), true
 }
 
+const projectAdminUserOnly = "PROJECT_ADMIN_USER_ONLY"
+
+func setupUserAddsProject(path string) setupStep {
+	return setupStep{
+		Step:   setupStepProject,
+		Status: setupNeedsHuman,
+		Detail: path + " is not registered, and in Orchestrator V2 only the user can add a project",
+		Fix:    fmt.Sprintf("ask the user to add %s in the Orchestrator app: press + next to Orchestrators in the sidebar", path),
+	}
+}
+
 // setupProjectStep registers the repository, or reuses its registration, and
 // gives a repository with no remote a default branch.
 func (c *commandContext) setupProjectStep(ctx context.Context, opts setupOptions, res *setupResult) setupStep {
@@ -1337,6 +1348,10 @@ func (c *commandContext) setupProjectStep(ctx context.Context, opts setupOptions
 				step.Detail += fmt.Sprintf(" with worker %s and orchestrator %s", res.Agent.Worker, res.Agent.Orchestrator)
 			}
 			res.Project = &setupProject{Path: path}
+			// A machine that cannot answer the check leaves the real run to find out.
+			if verdict, err := c.accessVerdict(ctx, http.MethodPost, "/api/v1/projects", addProjectRequest{Path: path}, nil); err == nil && !verdict.Allowed && verdict.Code == projectAdminUserOnly {
+				return setupUserAddsProject(path)
+			}
 			// Preview the base-branch rule the real run applies when
 			// registering, so the preview needs the same person the run does.
 			if plan := c.setupNewProjectBranch(ctx, path); plan.why != "" {
@@ -1386,6 +1401,8 @@ func (c *commandContext) setupProjectStep(ctx context.Context, opts setupOptions
 				return step
 			}
 			project, reused = existing, true
+		case errors.As(err, &apiErr) && apiErr.ErrorBody.Code == projectAdminUserOnly:
+			return setupUserAddsProject(path)
 		case errors.As(err, &apiErr) && apiErr.ErrorBody.Code == "NOT_A_GIT_REPO":
 			step.Status = setupNeedsHuman
 			step.Detail = fmt.Sprintf("%s is not a git repository", path)

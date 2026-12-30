@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
@@ -195,10 +196,23 @@ func (c *WebhookController) removeOwner(w http.ResponseWriter, r *http.Request) 
 	envelope.WriteJSON(w, http.StatusOK, SessionOwnerResponse{OK: true, SessionID: sessionID(r)})
 }
 
+var errWebhookRequiresUser = apierr.Forbidden("WEBHOOK_REQUIRES_USER",
+	"Only the user or a paired remote can read or change the notification webhook")
+
+// CallerRefusal says why this caller may not make the request, or nil, without running it.
+func (c *WebhookController) CallerRefusal(r *http.Request) error {
+	switch chi.RouteContext(r.Context()).RoutePattern() {
+	case "/api/v1/webhook", "/api/v1/webhook/test", "/api/v1/sessions/{sessionId}/owner":
+		if fromAgent(r) {
+			return errWebhookRequiresUser
+		}
+	}
+	return nil
+}
+
 func (c *WebhookController) allowed(w http.ResponseWriter, r *http.Request, method, path string) bool {
 	if fromAgent(r) {
-		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "WEBHOOK_REQUIRES_USER",
-			"Only the user or a paired remote can read or change the notification webhook", nil)
+		envelope.WriteError(w, r, errWebhookRequiresUser)
 		return false
 	}
 	if c.Svc == nil {

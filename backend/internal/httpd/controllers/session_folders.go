@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -20,6 +21,7 @@ type SessionFolderService interface {
 	Rename(ctx context.Context, projectID domain.ProjectID, id, name string) (domain.SessionFolder, error)
 	Delete(ctx context.Context, projectID domain.ProjectID, id string) error
 	File(ctx context.Context, projectID domain.ProjectID, folderID string, sessions []domain.SessionID) error
+	CheckCaller(ctx context.Context, projectID domain.ProjectID) error
 }
 
 // SessionFoldersController owns the session folder routes.
@@ -34,6 +36,14 @@ func (c *SessionFoldersController) Register(r chi.Router) {
 	r.Post("/projects/{id}/session-folders/assign", c.assign)
 	r.Patch("/projects/{id}/session-folders/{folderId}", c.rename)
 	r.Delete("/projects/{id}/session-folders/{folderId}", c.remove)
+}
+
+// CallerRefusal says why this caller may not make the request, or nil, without running it.
+func (c *SessionFoldersController) CallerRefusal(r *http.Request) error {
+	if c.Svc == nil || !strings.HasPrefix(chi.RouteContext(r.Context()).RoutePattern(), "/api/v1/projects/{id}/session-folders") {
+		return nil
+	}
+	return c.Svc.CheckCaller(r.Context(), projectParam(r))
 }
 
 // SessionFolderIDParam names a session folder in the path.
