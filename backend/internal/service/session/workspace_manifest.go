@@ -102,6 +102,9 @@ func (s *Service) gitWorkspaceManifest(
 			if errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
 				return WorkspaceManifest{}, err
 			}
+			if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+				return WorkspaceManifest{}, err
+			}
 			manifest.Degraded = true
 			manifest.DegradedCode = workspaceDegradedCode(err)
 			return finalizeWorkspaceManifest(manifest), nil
@@ -112,6 +115,9 @@ func (s *Service) gitWorkspaceManifest(
 	sections, err := workspaceGitSections(ctx, root, compare.gitBase())
 	if err != nil {
 		if errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+			return WorkspaceManifest{}, err
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
 			return WorkspaceManifest{}, err
 		}
 		manifest.Degraded = true
@@ -194,6 +200,9 @@ func (s *Service) workspaceProjectManifest(ctx context.Context, rec domain.Sessi
 	// /files keep one workspaceVersion.
 	if uncommittedErr != nil {
 		if errors.Is(uncommittedErr, ports.ErrWorkspaceRepoUnavailable) {
+			return WorkspaceManifest{}, uncommittedErr
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(uncommittedErr, ctxErr) {
 			return WorkspaceManifest{}, uncommittedErr
 		}
 		manifest.Degraded = true
