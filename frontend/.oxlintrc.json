@@ -27,6 +27,7 @@
 		"ao/no-hover-motion": "error",
 		"ao/no-misaligned-inline-chip": "error",
 		"ao/no-decorative-gradient": "error",
+		"ao/no-ellipsis-copy": "warn",
 		"ao/motion-tokens": "error",
 		"ao/no-uppercase-labels": "error",
 		"ao/no-raw-button": "error",

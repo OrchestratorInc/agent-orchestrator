@@ -83,7 +83,7 @@ import { OptionMenu, OptionMenuContent, OptionMenuLabel, OptionMenuTrigger } fro
 import { ComposerMenuRow } from "./TurnSettingsBar";
 import { ArtifactMenuEntry, ArtifactMenuLoading, type ArtifactFileReader } from "./ComposerArtifactEntry";
 import { LazyChunkBoundary } from "../LazyChunkBoundary";
-import type { ArtifactRow } from "../../lib/artifacts";
+import { artifactTitle, type ArtifactRow } from "../../lib/artifacts";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { formatCapturedFileReferences, type ChatFileReference } from "../../../shared/chat-file-reference";
@@ -804,7 +804,7 @@ export const ChatComposer = memo(function ChatComposer({
 	/** Called when the draft turns empty or non-empty, including after a restore. */
 	onDraftEmptyChange?: (empty: boolean) => void;
 	/** Every edit of the draft text or move of its caret, with the text and caret after it. */
-	onDraftInput?: (text: string, caret?: number) => void;
+	onDraftInput?: (text: string, caret?: number, hadText?: boolean) => void;
 	/** Text pasted into the draft, before the draft reports it. */
 	onDraftPaste?: (text: string) => void;
 	/** The box emptied itself: its message was sent or put away. */
@@ -2892,7 +2892,7 @@ export const ChatComposer = memo(function ChatComposer({
 		}
 		if (snapshot.text !== previousText || snapshot.caret !== draftCaretRef.current) {
 			draftCaretRef.current = snapshot.caret;
-			onDraftInput?.(snapshot.text, snapshot.caret);
+			onDraftInput?.(snapshot.text, snapshot.caret, previousText !== "");
 		}
 		if (hasTextRef.current !== snapshot.hasText) {
 			hasTextRef.current = snapshot.hasText;
@@ -3156,6 +3156,8 @@ export const ChatComposer = memo(function ChatComposer({
 		if (offersClearCommand && textRef.current.trim() === "/clear") {
 			clearEditorView();
 			persistComposerText("");
+			draftCaretRef.current = 0;
+			onDraftInput?.("", 0);
 			stageReset();
 			return Promise.resolve();
 		}
@@ -4553,7 +4555,7 @@ export const ChatComposer = memo(function ChatComposer({
 									const artifact = artifactAttachmentRows.get(file.id);
 									if (artifact) {
 										return (
-											<ComposerArtifactTile key={file.id} row={artifact} name={file.name} bytes={bytes} onOpen={artifactOpener(artifact)}>
+											<ComposerArtifactTile key={file.id} row={artifact} name={artifactTitle(file.name)} bytes={bytes} onOpen={artifactOpener(artifact)}>
 												<ComposerTileRemove label={removeLabel} disabled={removeDisabled} busy={removeBusy} onRemove={onRemove} />
 											</ComposerArtifactTile>
 										);
@@ -4589,7 +4591,7 @@ export const ChatComposer = memo(function ChatComposer({
 									const artifact = artifactAttachmentRows.get(file.id);
 									if (artifact) {
 										return (
-											<ComposerArtifactTile key={file.id} row={artifact} name={file.name} status={statusLabel}>
+											<ComposerArtifactTile key={file.id} row={artifact} name={artifactTitle(file.name)} status={statusLabel}>
 												<ComposerTileRemove label={cancelLabel} onRemove={onCancel} />
 											</ComposerArtifactTile>
 										);
