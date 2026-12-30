@@ -2,7 +2,7 @@ import { FieldGroup, ListItem } from "@expo/ui";
 import { ListItem as ComposeListItem, RadioButton, RNHostView, Surface, Text as ComposeText } from "@expo/ui/jetpack-compose";
 import { alpha, fillMaxWidth, selectable } from "@expo/ui/jetpack-compose/modifiers";
 import { Text as SwiftUIText } from "@expo/ui/swift-ui";
-import { accessibilityAddTraits, disabled as disabledModifier, font, foregroundStyle, refreshable, scrollContentBackground } from "@expo/ui/swift-ui/modifiers";
+import { accessibilityAddTraits, disabled as disabledModifier, font, foregroundStyle, refreshable, scrollContentBackground, scrollIndicators } from "@expo/ui/swift-ui/modifiers";
 import { type ReactElement, type ReactNode } from "react";
 import { FlatList, Platform, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { AppSymbol } from "./AppSymbol";
@@ -69,7 +69,7 @@ export function NativePickerList({ header, options, selected, onSelect, refreshi
 			<View style={styles.screen}>
 				<View style={styles.header}>{header}</View>
 				<ScreenHost style={styles.form} colorScheme={scheme}>
-					<FieldGroup modifiers={[scrollContentBackground("hidden"), refreshable(onRefresh), keyboardClearance()]}>
+					<FieldGroup modifiers={[scrollContentBackground("hidden"), scrollIndicators("hidden"), refreshable(onRefresh), keyboardClearance()]}>
 						{options.length === 0 ? (
 							<FieldGroup.Section>
 								{empty ? <SwiftUIText modifiers={[secondaryForeground]}>{empty}</SwiftUIText> : null}

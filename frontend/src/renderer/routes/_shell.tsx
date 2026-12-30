@@ -129,6 +129,7 @@ import { useSwitchHistoryRead } from "../hooks/useSwitchHistoryRead";
 import { useLinkThisComputerOnSignIn } from "../hooks/useLinkThisComputerOnSignIn";
 import { useSyncPersonalSkillsToCloud } from "../hooks/useSyncPersonalSkillsToCloud";
 import { useOrchestratorModeHostSync } from "../hooks/useOrchestratorModeHostSync";
+import { useShareSkillsWithHosts } from "../hooks/useShareSkillsWithHosts";
 import { remoteWorkspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { clientForHost } from "../lib/host-clients";
 import { useCloudSession } from "../lib/cloud-session";
@@ -515,6 +516,7 @@ function ShellLayout() {
 	const { hosts: remoteHosts, listed: remoteHostsListed, settled: remoteHostsSettled, retryNow: retryRemoteHostsNow } = useRemoteHosts();
 	useHostUpdatePolling(remoteHosts);
 	useOrchestratorModeHostSync();
+	useShareSkillsWithHosts();
 	const remoteHostIdsKey = remoteHosts.map((host) => host.hostId).join("\0");
 	const remoteHostIds = useMemo(() => remoteHostIdsKey ? remoteHostIdsKey.split("\0") : [], [remoteHostIdsKey]);
 	// What each host showed last stays only for the hosts still saved, and shows
@@ -2239,7 +2241,6 @@ function ShellLayout() {
 							resizeAuxiliaryTargetRef={sidebarDragStripRef}
 							workspaceError={shellReady && workspaceQuery.isError ? errorMessage(workspaceQuery.error) : undefined}
 							loading={sidebarLists.loading}
-							sourceNotices={sidebarLists.notices}
 							workspaces={sidebarLists.workspaces}
 							remoteHosts={sidebarLists.remoteHosts}
 							onCreateRemoteProject={createRemoteProject}
