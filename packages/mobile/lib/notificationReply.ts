@@ -112,6 +112,9 @@ function remember(reply: TakenReply): Promise<void> {
 	return remembering;
 }
 
+/** Notifications that now say a reply was not sent. Another reply that went must not clear them. */
+const saysNotSent = new Set<string>();
+
 /** Android keeps a replied-to notification on screen when it is only dismissed, so a silent copy without the reply box takes its place first. */
 async function dropReplyBox(identifier: string, { title, body }: Notifications.NotificationContent, data: Record<string, unknown>): Promise<void> {
 	await Notifications.scheduleNotificationAsync({ identifier, content: { title, body, data: { ...data, replySent: true }, sound: false }, trigger: { channelId: "default" } }).catch(() => {});
@@ -137,10 +140,11 @@ async function reply(response: Notifications.NotificationResponse, key: string):
 		if (!connected.ok) throw new AoError("MACHINE_UNREACHABLE", connected.reason === "unknown-host" ? "This phone is no longer paired with that machine." : "Your machine didn't answer.");
 		await deliver(connected.config, { ...data, sessionId: data.sessionId }, text, `notification-${data.notificationId ?? identifier}-${contentHash(text)}`, sendBy);
 		await remember({ key });
-		if (Platform.OS === "android") await dropReplyBox(identifier, content, raw);
-		await Notifications.dismissNotificationAsync(identifier).catch(() => {});
+		if (Platform.OS === "android" && !saysNotSent.has(identifier)) await dropReplyBox(identifier, content, raw);
+		if (!saysNotSent.has(identifier)) await Notifications.dismissNotificationAsync(identifier).catch(() => {});
 		return;
 	} catch (cause) {
+		saysNotSent.add(identifier);
 		// It speaks for the app, so it drops the name an orchestrator's own notification is shown under.
 		const { orchestratorName: _, ...rest } = raw;
 		// In the same notification's place: Android keeps showing one that was replied to, as if the reply had gone.

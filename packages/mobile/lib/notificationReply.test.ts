@@ -133,6 +133,16 @@ describe("a reply typed in a notification", () => {
 		expect(mocks.send).toHaveBeenCalledTimes(2);
 	});
 
+	it("keeps saying a reply was not sent when another to the same notification was", async () => {
+		const [went, failed] = [typed("yes", "turn_finished"), typed("no", "turn_finished")];
+		failed.notification.request.identifier = went.notification.request.identifier;
+		mocks.send.mockImplementationOnce(async () => {}).mockImplementationOnce(async () => { throw new Error("Refused."); });
+		const { replyFromNotification } = await load();
+		await Promise.all([replyFromNotification(went), replyFromNotification(failed)]);
+		expect(mocks.notify).toHaveBeenLastCalledWith(expect.objectContaining({ content: expect.objectContaining({ title: "Reply not sent" }) }));
+		expect(mocks.dismiss).not.toHaveBeenCalled();
+	});
+
 	it("does not send a reply late when the phone stopped the app before it went", async () => {
 		const response = typed("ship it", "turn_finished");
 		const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
