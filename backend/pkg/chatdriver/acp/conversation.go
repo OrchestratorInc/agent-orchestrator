@@ -369,6 +369,7 @@ type conversation struct {
 	compactionMessage func(string, map[string]any) (CompactionReport, bool)
 	// promptErrorFailure: see Config.PromptErrorFailure.
 	promptErrorFailure func(error, bool) error
+	promptErrorTracker PromptErrorTracker
 	// sessionCloseWait: see Config.SessionCloseWait.
 	sessionCloseWait time.Duration
 	// historyUserChunkIsMessage: see Config.HistoryUserChunkIsMessage.
@@ -769,6 +770,9 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 		c.followRecordsOnReattachLocked()
 	}
 	c.mu.Unlock()
+	if durableBusy && c.liveState.ActivePrompt && c.liveState.PendingResultEventID == "" && c.promptErrorTracker != nil {
+		c.promptErrorTracker.PromptStarted()
+	}
 	c.pollSubagentRecords()
 	for _, event := range c.reopenRestoredRuns() {
 		c.emit(event)
@@ -1486,6 +1490,9 @@ func (c *conversation) runTurn(ctx context.Context, sessionID string, turn prepa
 	}
 	unsent := &unsentPrompt{turnID: turn.id, reported: make(chan struct{})}
 	c.unsentPrompt.Store(unsent)
+	if c.promptErrorTracker != nil {
+		c.promptErrorTracker.PromptStarted()
+	}
 	resp, err := c.conn.Prompt(ctx, acpsdk.PromptRequest{
 		SessionId: acpsdk.SessionId(sessionID),
 		MessageId: &messageID,
@@ -1632,9 +1639,15 @@ func (c *conversation) finishPrompt(
 		} else {
 			state = domain.TurnStateFailed
 			turnErr = normalizeACPError("ACP session/prompt", err)
-			if c.promptErrorFailure != nil && !errors.Is(turnErr, ports.ErrChatAuthRequired) && !errors.Is(turnErr, ports.ErrChatPromptStalled) {
-				if failure := c.promptErrorFailure(err, answered); failure != nil {
-					turnErr = failure
+			if !errors.Is(turnErr, ports.ErrChatAuthRequired) && !errors.Is(turnErr, ports.ErrChatPromptStalled) {
+				if c.promptErrorTracker != nil {
+					if failure := c.promptErrorTracker.PromptFailed(err, answered); failure != nil {
+						turnErr = failure
+					}
+				} else if c.promptErrorFailure != nil {
+					if failure := c.promptErrorFailure(err, answered); failure != nil {
+						turnErr = failure
+					}
 				}
 			}
 			if c.promptFailureCode != nil {
@@ -1901,6 +1914,9 @@ func (c *conversation) runCompactionTurn(ctx context.Context, sessionID, turnID 
 	messageID := uuid.NewString()
 	prompt := []acpsdk.ContentBlock{
 		acpsdk.TextBlock("/compact"),
+	}
+	if c.promptErrorTracker != nil {
+		c.promptErrorTracker.PromptStarted()
 	}
 	resp, err := c.conn.Prompt(ctx, acpsdk.PromptRequest{
 		SessionId: acpsdk.SessionId(sessionID),

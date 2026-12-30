@@ -851,7 +851,7 @@ describe("artifact activity", () => {
 	const sessionArtifact = (path: string): SessionArtifact => ({ kind: "html", name: "Q3 (final).html", path, previewUrl, inlineUrl, size: 9, updatedAt: "2026-10-08T10:00:00Z" });
 	// What a local session lists for the row's file.
 	const listed = [sessionArtifact("q3/Q3 (final).html")];
-	const openButton = () => screen.getByRole("button", { name: "Artifact Q3 (final).html" });
+	const openButton = () => screen.getByRole("button", { name: "Artifact Q3 (final) Page" });
 
 	function renderArtifact(artifacts: SessionArtifact[] | undefined = listed, hostId?: string) {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -875,7 +875,7 @@ describe("artifact activity", () => {
 		expect(document.querySelector("iframe")).toBeNull();
 		const row = screen.getByTestId("reported-artifact-row");
 		expect(row).toHaveTextContent("Artifact");
-		expect(row).toHaveTextContent("Q3 (final).html");
+		expect(row).toHaveTextContent("Q3 (final)");
 	});
 
 	it("opens the artifact in the Artifacts tab from the row", async () => {
@@ -923,7 +923,7 @@ describe("artifact activity", () => {
 	it("mutes a row whose file the session does not list, and says why instead of offering a dead click", () => {
 		renderArtifact([sessionArtifact("other.html")]);
 		const row = screen.getByTestId("reported-artifact-row");
-		expect(row).toHaveTextContent("Q3 (final).html");
+		expect(row).toHaveTextContent("Q3 (final)");
 		expect(row).toHaveTextContent("This page is no longer in the session's artifacts.");
 		expect(row).toHaveAttribute("title", "This page is no longer in the session's artifacts.");
 		expect(screen.queryByRole("button")).toBeNull();
@@ -940,7 +940,7 @@ describe("artifact activity", () => {
 			</QueryClientProvider>,
 		);
 		const row = screen.getByTestId("reported-artifact-row");
-		expect(row).toHaveTextContent("Q3 (final).html");
+		expect(row).toHaveTextContent("Q3 (final)");
 		expect(row).not.toHaveTextContent("This page is no longer in the session's artifacts.");
 		expect(row).not.toHaveAttribute("title");
 		expect(screen.queryByRole("button")).toBeNull();
@@ -1255,7 +1255,8 @@ describe("saving to artifacts with the session's Artifacts tab open", () => {
 
 	function names(tab: string): string[] {
 		const panel = screen.getByRole("region", { name: tab, hidden: true });
-		return within(panel).queryAllByRole("listitem", { hidden: true }).flatMap((item) => /Shot\.png|Page\.html|draft\.md/.exec(item.textContent ?? "") ?? []);
+		const files: Record<string, string> = { Shot: "Shot.png", Page: "Page.html", Draft: "draft.md" };
+		return within(panel).queryAllByRole("listitem", { hidden: true }).flatMap((item) => (/Shot|Page|Draft/.exec(item.textContent ?? "") ?? []).map((title) => files[title]!));
 	}
 
 	beforeEach(() => {

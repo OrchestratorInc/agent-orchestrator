@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/needsyou"
 )
 
 // The Chat controller contract.
@@ -1259,7 +1260,7 @@ func (m *ChatInputAnswerMessage) Error() string {
 
 // ChatInputAnswerPrefix starts the client message ID of an answer sent as the
 // user's next message.
-const ChatInputAnswerPrefix = "input-answer:"
+const ChatInputAnswerPrefix = needsyou.AnswerPrefix
 
 // UserMessage is the answer as the user's next message, once per submission.
 func (m *ChatInputAnswerMessage) UserMessage(requestID string) ChatUserMessage {

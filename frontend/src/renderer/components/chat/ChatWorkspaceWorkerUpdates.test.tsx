@@ -2225,6 +2225,10 @@ describe("Orchestrator V2 chat", () => {
 		const busy: ConversationActivity = { ...command("t3", 3, "gh pr checks"), status: "running" };
 		const typed = (turnId: string, text: string): ConversationMessage => ({ ...reply(turnId, 4, text), id: `${turnId}-typing`, streaming: true });
 		const workingRows = () => [...screen.queryAllByTestId("bot-working-bubble"), ...screen.queryAllByTestId("live-working-label")];
+		const cloudSession = {
+			id: "session-1", workspaceId: "project-1", workspaceName: "agent-orchestrator", title: "Orchestrator", provider: "claude-code", kind: "orchestrator",
+			mode: "chat", status: "working", updatedAt: at(4), activity: { state: "active", lastActivityAt: at(4) }, prs: [], cloud: { orgId: "org-1" },
+		} satisfies WorkspaceSession;
 
 		const joinedBy = (sequence: number): ConversationActivity => ({
 			kind: "activity", id: "steer-1", turnId: "t3", sequence, revision: 0, activityKind: "system", status: "completed",
@@ -2353,6 +2357,42 @@ describe("Orchestrator V2 chat", () => {
 			expect(screen.getByText("What is the status?").closest("[data-chat-turn]")).not.toBeNull();
 			expect(screen.queryByText(/Queued/)).not.toBeInTheDocument();
 			waiting.unmount();
+
+			const cloud = show(running("t3", [wake, busy, ask], ["t4"]), { session: cloudSession });
+			expect(screen.getByText("What is the status?").closest("[data-chat-turn]")).not.toBeNull();
+			expect(screen.queryByText(/Queued/)).not.toBeInTheDocument();
+			expect(screen.getByText("after this turn")).toBeInTheDocument();
+			expect(workingRows()).toHaveLength(1);
+			cloud.unmount();
+			const own = show(running("t3", [human("t3", 3, "Check CI"), busy, typed("t3", "Reading the log."), ask], ["t4"]), { session: cloudSession });
+			expect(screen.getByText("after this turn")).toBeInTheDocument();
+			expect(workingRows()).toHaveLength(1);
+			own.unmount();
+			const quiet = show(running("t3", [human("t3", 3, "Check CI"), busy, ask], ["t4"]), { session: cloudSession });
+			expect(workingRows()).toHaveLength(1);
+			quiet.unmount();
+			const joined = show(running("t3", [wake, busy, joinedBy(50), later(60, reply("t3", 6, "All green.")), { ...typed("t3", "One more thing."), sequence: 70 }, later(80, ask)], ["t4"]), { session: cloudSession });
+			expect(workingRows()).toHaveLength(1);
+			joined.unmount();
+			const hidden = show(running("t3", [wake, busy, typed("t3", "Noted privately."), later(80, ask)], ["t4"]), { session: cloudSession });
+			expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
+			expect(workingRows()).toHaveLength(1);
+			hidden.unmount();
+			const sending = { ...human("local:ask-2", 9, "And the open PRs?"), id: "local:ask-2", delivery: "sending" as const };
+			const unsent = show(running("t3", [human("t3", 3, "Check CI"), busy, sending], ["local:ask-2"]), { session: cloudSession });
+			expect(screen.getByText("after this turn")).toBeInTheDocument();
+			expect(workingRows()).toHaveLength(1);
+			unsent.unmount();
+			const twice = show(running("t3", [wake, busy, sending, { ...sending, ...human("local:ask-3", 10, "And the failing ones?"), id: "local:ask-3" }], ["local:ask-2", "local:ask-3"]), { session: cloudSession });
+			expect(workingRows()).toHaveLength(1);
+			twice.unmount();
+			const retry: ConversationActivity = { ...busy, id: "t3-retry", activityKind: "system", summary: "Reconnecting", detail: { event: "provider.failure" } };
+			const retrying = show(running("t3", [wake, busy, joinedBy(50), later(60, reply("t3", 6, "All green.")), later(70, retry), later(80, ask)], ["t4"]), { session: cloudSession });
+			expect(workingRows()).toHaveLength(1);
+			retrying.unmount();
+			const unjoined = show(running("t3", [wake, busy, later(70, retry), later(80, ask)], ["t4"]), { session: cloudSession });
+			expect(workingRows()).toHaveLength(1);
+			unjoined.unmount();
 
 			const steer: ConversationActivity = {
 				kind: "activity", id: "steer-1", turnId: "t3", sequence: 50, revision: 0, activityKind: "system", status: "completed",
@@ -2500,8 +2540,15 @@ describe("Orchestrator V2 chat", () => {
 		it("keeps the queue dock for a message a failed turn of the user's own holds", () => {
 			const value = snapshot([human("t3", 3, "Check CI"), { ...human("t4", 4, "What is the status?"), delivery: "queued" }]);
 			value.turns = value.turns.map((turn) => turn.id === "t3" ? { ...turn, state: "failed", error: "boom" } : { ...turn, state: "queued", completedAt: undefined });
-			show(value);
+			const local = show(value);
 			expect(screen.getByText("What is the status?").closest("[data-chat-turn]")).toBeNull();
+			local.unmount();
+
+			value.turns = value.turns.map((turn) => turn.id === "t3" ? { ...turn, errorMessage: "You've hit your usage limit.", usageLimit: { autoResume: false } } : turn);
+			show(value, { session: cloudSession });
+			expect(screen.getByText("What is the status?").closest("[data-chat-turn]")).toBeNull();
+			expect(screen.getByText("1 Queued Message")).toBeInTheDocument();
+			expect(workingRows()).toHaveLength(0);
 		});
 	});
 

@@ -66,6 +66,7 @@ import { Image as ImageIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { continuesMentionName, countMentionText, mentionSplitter, mentionText, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import { cn } from "../../lib/utils";
+import type { DictationStage } from "./useDictation";
 import { createDraftFaviconWarmer } from "../../lib/link-preload";
 import { AppLink } from "../AppLink";
 import { InlineLinkFavicon, MARKDOWN_LINK_CLASS, useChatBrowserOpen } from "./ChatMarkdown";
@@ -275,6 +276,14 @@ type SerializedComposerTokenNode = Spread<
 
 /** Reserves the scrollbar edge so classic scrollbars do not reflow text or push the left edge past the toolbar. */
 const COMPOSER_SCROLL_GUTTER = "chat-composer-scrollbar [scrollbar-gutter:stable]";
+
+const DICTATION_PLACEHOLDERS = {
+	idle: "chat.dictation.placeholder",
+	starting: "chat.dictation.starting",
+	listening: "chat.dictation.placeholder",
+	loading: "chat.dictation.loading",
+	finishing: "chat.dictation.transcribing",
+} as const satisfies Record<DictationStage, string>;
 
 /**
  * One letter of a dictation in progress, kept apart from the draft's own text
@@ -1999,8 +2008,7 @@ export const ComposerEditor = memo(forwardRef<
 		concealed?: boolean;
 		/** While dictating, the words arrive on their own: no caret or suggestion, and a placeholder says what is happening. */
 		dictating?: boolean;
-		/** Dictation has stopped listening and the final words are still being worked out. */
-		finishing?: boolean;
+		dictationStage?: DictationStage;
 		label: string;
 		placeholder: string;
 		promptSuggestion?: ComposerPromptSuggestion;
@@ -2029,7 +2037,7 @@ export const ComposerEditor = memo(forwardRef<
 		enterSends,
 		concealed,
 		dictating,
-		finishing,
+		dictationStage = "listening",
 		label,
 		placeholder,
 		promptSuggestion,
@@ -2101,13 +2109,13 @@ export const ComposerEditor = memo(forwardRef<
 				{suggestion ? (
 					<span data-testid="prompt-suggestion">{suggestion.text}</span>
 				) : dictating ? (
-					<span>{t(finishing ? "chat.dictation.transcribing" : "chat.dictation.placeholder")}</span>
+					<span>{t(DICTATION_PLACEHOLDERS[dictationStage])}</span>
 				) : (
 					<FadingPlaceholder text={placeholder} />
 				)}
 			</div>
 		),
-		[composerText, dictating, finishing, placeholder, restingHeight, suggestion, t],
+		[composerText, dictating, dictationStage, placeholder, restingHeight, suggestion, t],
 	);
 
 	return (
