@@ -4458,6 +4458,8 @@
 	"chat.startup.startingSession": "Iniciando a sessão",
 	"chat.startup.settingUpProject": "Configurando o projeto",
 	"chat.startup.failed": "Falha na configuração da sessão",
+	"chat.startup.usageLimited": "A conta do agente atingiu o limite de uso, então esta sessão não pôde ser iniciada. As mensagens que você enviou estão salvas. Tente novamente depois que o limite for redefinido ou inicie uma nova sessão com outro modelo, conta ou agente.",
+	"chat.startup.usageLimitedNoRetry": "A conta do agente atingiu o limite de uso, então esta sessão não pôde ser iniciada. Inicie uma nova depois que o limite for redefinido ou use outro modelo, conta ou agente.",
 	"chat.background.count_one": "{{count}} atualização em segundo plano",
 	"chat.background.count_many": "{{count}} atualizações em segundo plano",
 	"chat.background.count_other": "{{count}} atualizações em segundo plano",

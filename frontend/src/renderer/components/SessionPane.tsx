@@ -6,6 +6,7 @@ import type { Theme } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import { ComposerTakesFocusContext } from "./chat/ChatComposer";
 import { SessionChatSurface } from "./chat/SessionChatSurface";
+import { usageLimitedStartText } from "./chat/SessionStartup";
 import { SessionTopbarOmit } from "./SessionTopbarPortal";
 import { SplitPaneTerminal } from "./SplitView";
 import { Button } from "./ui/button";
@@ -60,7 +61,7 @@ export function SessionPane({
 			<div className="flex h-full flex-col items-center justify-center gap-2 bg-background px-6">
 				<AlertTriangle aria-hidden="true" className="size-icon-md text-destructive" />
 				<strong className="text-xs text-foreground">{t("terminal.startupFailed")}</strong>
-				{session.provisionError ? <p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">{session.provisionError}</p> : null}
+				{session.provisionError ? <p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">{usageLimitedStartText(session.provisionError, t) ?? session.provisionError}</p> : null}
 				{onOpenTerminal ? <Button onClick={onOpenTerminal} size="sm" type="button" variant="secondary">{t("inspector.openTerminal")}</Button> : null}
 			</div>
 		);

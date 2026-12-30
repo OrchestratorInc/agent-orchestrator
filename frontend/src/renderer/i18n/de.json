@@ -4355,6 +4355,8 @@
 	"chat.startup.startingSession": "Sitzung wird gestartet",
 	"chat.startup.settingUpProject": "Projekt wird eingerichtet",
 	"chat.startup.failed": "Einrichtung der Sitzung fehlgeschlagen",
+	"chat.startup.usageLimited": "Das Konto des Agenten hat sein Nutzungslimit erreicht, daher konnte diese Sitzung nicht gestartet werden. Bereits gesendete Nachrichten sind gespeichert. Versuche es erneut, sobald das Limit zurückgesetzt wurde, oder starte eine neue Sitzung mit einem anderen Modell, Konto oder Agenten.",
+	"chat.startup.usageLimitedNoRetry": "Das Konto des Agenten hat sein Nutzungslimit erreicht, daher konnte diese Sitzung nicht gestartet werden. Starte eine neue, sobald das Limit zurückgesetzt wurde, oder verwende ein anderes Modell, Konto oder einen anderen Agenten.",
 	"chat.background.count_one": "{{count}} Hintergrund-Update",
 	"chat.background.count_other": "{{count}} Hintergrund-Updates",
 	"chat.background.waiting_one": "{{count}} Update wartet",

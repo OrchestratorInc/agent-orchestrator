@@ -4355,6 +4355,8 @@
 	"chat.startup.startingSession": "セッションを開始しています",
 	"chat.startup.settingUpProject": "プロジェクトを準備しています",
 	"chat.startup.failed": "セッションのセットアップに失敗しました",
+	"chat.startup.usageLimited": "エージェントのアカウントが利用上限に達したため、このセッションを開始できませんでした。送信したメッセージは保存されています。上限がリセットされてから再試行するか、別のモデル、アカウント、またはエージェントで新しいセッションを開始してください。",
+	"chat.startup.usageLimitedNoRetry": "エージェントのアカウントが利用上限に達したため、このセッションを開始できませんでした。上限がリセットされてから新しいセッションを開始するか、別のモデル、アカウント、またはエージェントを使用してください。",
 	"chat.background.count_one": "バックグラウンド更新 {{count}} 件",
 	"chat.background.count_other": "バックグラウンド更新 {{count}} 件",
 	"chat.background.waiting_one": "待機中の更新 {{count}} 件",

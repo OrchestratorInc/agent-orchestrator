@@ -197,7 +197,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 			progress.publish(cleanupCtx)
 			cancel()
 		}
-		m.failAsyncChatSpawn(ctx, id, cause)
+		m.failAsyncChatSpawn(ctx, id, in.record.Kind, cause)
 		m.saveRequestedBranch(ctx, id, in.cfg)
 	}
 	if reusePublishedWorkspace {
@@ -550,7 +550,7 @@ func savedRequestedBranch(rec domain.SessionRecord, generated string) string {
 }
 
 // failAsyncChatSpawn preserves the visible row and queue for retry.
-func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, cause error) {
+func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, kind domain.SessionKind, cause error) {
 	// ctx is the start's own budget: a stage it killed is a timeout.
 	cause = classifySpawnError(ctx, RelabelSpawnTimeout(cause, ctx))
 	m.logger.Error("spawn: asynchronous chat start failed", "sessionID", id, "error", cause)
@@ -560,10 +560,9 @@ func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, c
 	// blocked store cannot spend the budget that the
 	// stop and failure-state writes below need.
 	var agent domain.AgentHarness
-	var kind domain.SessionKind
 	lookupCtx, cancelLookup := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	if rec, ok, err := m.store.GetSession(lookupCtx, id); err == nil && ok {
-		agent, kind = rec.Harness, rec.Kind
+		agent = rec.Harness
 	}
 	cancelLookup()
 	// Started after the lookup so recovery keeps its full rollback budget.
