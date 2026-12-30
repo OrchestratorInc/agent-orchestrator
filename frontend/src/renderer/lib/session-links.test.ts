@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { artifactLinkForPath, artifactLinkForTarget, cloudSessionWebLink, findPlainReferences, findSessionLinks, hasArtifactDirectorySegment, isAoLink, parseArtifactLink, parseSessionLink, resolveSessionLink, sessionArtifactPath, sessionLinkForWebLink } from "./session-links";
+import { artifactLinkForPath, artifactLinkForTarget, cloudSessionWebLink, findPlainReferences, findSessionLinks, hasArtifactDirectorySegment, isAoLink, parseArtifactLink, parseSessionLink, resolveSessionLink, sessionArtifactPath, sessionLink, sessionLinkForWebLink } from "./session-links";
 
 describe("session links", () => {
 	it.each([
@@ -8,10 +8,17 @@ describe("session links", () => {
 		["ao://sessions/project%20one/session%2Done", { projectId: "project one", sessionId: "session-one" }],
 	])("parses %s", (url, expected) => expect(parseSessionLink(url)).toEqual(expected));
 
+	it("names the machine of a session elsewhere, and never resolves it to a session here with the same ID", () => {
+		const link = sessionLink("project", "session", "h 1");
+		expect(link).toBe("ao://sessions/project/session?host=h%201");
+		expect(parseSessionLink(link)).toEqual({ projectId: "project", sessionId: "session", hostId: "h 1" });
+		expect(resolveSessionLink(link, [{ id: "project", sessions: [{ id: "session" }] }])).toBeUndefined();
+	});
+
 	it.each([
 		"AO://sessions/project/session", "a0://sessions/project/session", "ao://session/project/session",
 		"ao://sessions/project", "ao://sessions/project/session/extra", "ao://sessions//session",
-		"ao://sessions/project/session?kill=true", "ao://sessions/project/session#chat",
+		"ao://sessions/project/session?kill=true", "ao://sessions/project/session?host=", "ao://sessions/project/session?host=a&kill=true", "ao://sessions/project/session#chat",
 		"ao://user@sessions/project/session", "ao://sessions/project/%ZZ", "ao://sessions/project/%2Faction",
 		"ao://sessions/project/session/kill", "ao://sessions/%20/%20", "ao://sessions/project/%09",
 	])("rejects unsupported value %s", (url) => expect(parseSessionLink(url)).toBeUndefined());
