@@ -320,6 +320,11 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 	if toCloud && handle == "" {
 		handle = uuid.NewString()
 	}
+	if toCloud && !opts.recoverOnly {
+		if err := c.cloudOpenQuestion(ctx, session); err != nil {
+			return "", err
+		}
+	}
 	name, sender, host := c.sender(ctx)
 	message := domain.WithoutSenderHeader(opts.message, name, c.fromSession)
 	prefix := "[from " + sender + "] "

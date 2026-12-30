@@ -123,6 +123,9 @@ With `--host cloud`, a message to a session in the middle of a turn joins that
 turn, with or without `--steer`. If the connection drops during a send, the
 error gives a `--client-message-id`; the same command with it and `--steer`
 cannot deliver the message twice. `--recover-only` is not available there.
+A message can close a question that a Cloud session asked its user, so while
+one is open `ao send` sends nothing and exits 3: ask the user, or read and
+answer it with `ao session answer <id> --host cloud`.
 
 ## Steering and recovery
 

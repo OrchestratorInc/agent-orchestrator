@@ -932,6 +932,39 @@ func TestCloudSendToABusySession(t *testing.T) {
 	}
 }
 
+func TestCloudSendKeepsAnOpenQuestion(t *testing.T) {
+	f := newCloudFake(t)
+	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "orchestrator", nil)
+	asked := func(async bool) []cloudFakeEvent {
+		return []cloudFakeEvent{
+			{1, "chat.input_requested", map[string]any{"turnId": "t1", "requestId": "q1", "async": async, "message": "What first?"}, "2026-12-05T09:00:00Z"},
+			{2, "chat.turn_completed", map[string]any{"turnId": "t1"}, "2026-12-05T09:00:01Z"},
+		}
+	}
+	messages := "/orgs/org_team/sessions/s1/messages"
+	f.events["s1"] = asked(true)
+	for _, args := range [][]string{{"send", "s1", "hi"}, {"send", "s1", "hi", "--steer"}, {"send", "s1", "hi", "--wait"}} {
+		if _, err := f.run(t, args...); ExitCode(err) != exitNeedsInput || !strings.Contains(err.Error(), "`ao session answer s1 --host cloud --org org_team`") || f.find(http.MethodPost, messages) != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	out, err := f.run(t, "session", "answer", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOutput(t, out, "s1 asks: What first?")
+	for name, events := range map[string][]cloudFakeEvent{
+		"answered":            append(asked(true), cloudFakeEvent{3, "chat.input_resolved", map[string]any{"turnId": "t1", "requestId": "q1", "action": "accept"}, "2026-12-05T09:00:02Z"}),
+		"ended with its turn": asked(false),
+	} {
+		before := len(f.find(http.MethodPost, messages))
+		f.events["s1"] = events
+		if _, err := f.run(t, "send", "s1", "hi"); err != nil || len(f.find(http.MethodPost, messages)) != before+1 {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestCloudSendNamesASafeRetryAfterALostReply(t *testing.T) {
 	f := newCloudFake(t)
 	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "orchestrator", nil)

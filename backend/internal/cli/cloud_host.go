@@ -472,6 +472,7 @@ type cloudEventPayload struct {
 	Summary           string            `json:"summary"`
 	Message           string            `json:"message"`
 	URL               string            `json:"url"`
+	Async             bool              `json:"async"`
 	Schema            json.RawMessage   `json:"schema"`
 	Error             string            `json:"error"`
 	QueuedTurnID      string            `json:"queuedTurnId"`
@@ -566,6 +567,7 @@ func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn, []ta
 	replies := map[string]*cloudEntry{}
 	activities := map[string]*cloudEntry{}
 	withdrawn := map[string]bool{}
+	outlivesTurn := map[string]bool{}
 	for _, e := range events {
 		p := e.payload()
 		turn := byTurn[p.TurnID]
@@ -651,7 +653,7 @@ func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn, []ta
 			if p.URL != "" {
 				question.Detail["url"] = p.URL
 			}
-			approvals[p.RequestID] = question
+			approvals[p.RequestID], outlivesTurn[p.RequestID] = question, p.Async
 			entries = append(entries, question)
 		case "chat.approval_decided", "chat.input_resolved":
 			if approval := approvals[p.RequestID]; approval != nil {
@@ -686,7 +688,7 @@ func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn, []ta
 		reply.Streaming = byTurn[reply.TurnID] != nil && byTurn[reply.TurnID].State == "running"
 	}
 	for _, approval := range approvals {
-		if turn := byTurn[approval.TurnID]; approval.Status == "pending" && turn != nil && cloudTurnEnded(turn.State) {
+		if turn := byTurn[approval.TurnID]; approval.Status == "pending" && !outlivesTurn[approval.RequestID] && turn != nil && cloudTurnEnded(turn.State) {
 			approval.Status = "cancelled"
 			approval.Revision++
 		}
@@ -884,6 +886,29 @@ func cloudReply(deltas []cloudEvent, whole bool) string {
 		reply.WriteString(p.Text)
 	}
 	return reply.String()
+}
+
+func (c *commandContext) cloudOpenQuestion(ctx context.Context, id string) error {
+	page, err := c.cloudEvents(ctx, id, url.Values{"before": {cloudMaxSequence}, "types": {"chat.input_requested,chat.input_resolved"}})
+	if err != nil {
+		return c.cloudSessionFailure(ctx, id, err)
+	}
+	open := map[string]bool{}
+	for _, e := range page.Events {
+		if p := e.payload(); e.Type == "chat.input_requested" && p.Async {
+			open[p.RequestID] = true
+		} else {
+			delete(open, p.RequestID)
+		}
+	}
+	if len(open) == 0 {
+		return nil
+	}
+	if session, err := c.cloudSession(ctx, id); err != nil || session.Session.IsTerminated {
+		return err
+	}
+	return exitError{code: exitNeedsInput, err: errors.New(c.onHost(fmt.Sprintf(
+		"%[1]s has an open question for its user, and a message can close it. The message was not sent; `ao session answer %[1]s` shows the question and takes the answer", id)))}
 }
 
 func (c *commandContext) cloudMessage(ctx context.Context, id string, payload []byte) (any, error) {
