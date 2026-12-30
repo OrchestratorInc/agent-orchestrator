@@ -187,7 +187,7 @@ import { AttachmentStrip } from "./StagedAttachmentItems";
 import { rememberAttachmentName } from "../../lib/chat-attachment-names";
 import { noteComposerDropTargetFocus, registerComposerDropTarget, type ComposerDropTarget } from "../../lib/composer-drop-targets";
 import type { DraggedReference } from "../../lib/reference-drag";
-import { artifactLink, parseSessionLink, sessionLink } from "../../lib/session-links";
+import { artifactLink, CLOUD_LINK_HOST, parseSessionLink, sessionLink } from "../../lib/session-links";
 import { ComposerChipSourcesContext } from "./ComposerChip";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { machineIdQueryOptions } from "../../hooks/useHostMove";
@@ -4151,7 +4151,10 @@ export const ChatComposer = memo(function ChatComposer({
 		if (reference.kind === "session") {
 			if (reference.local && chatRunsElsewhere) return thisMachineId() !== undefined;
 			const target = parseSessionLink(reference.href);
-			return !artifactSessionId || Boolean(target?.hostId) || target?.sessionId !== artifactSessionId;
+			if (!artifactSessionId || target?.sessionId !== artifactSessionId) return true;
+			if (!target.hostId) return false;
+			const chatPlace = sessionMentions?.cloud ? CLOUD_LINK_HOST : sessionMentions?.hostId ?? thisMachineId();
+			return chatPlace !== undefined && target.hostId !== chatPlace;
 		}
 		if (reference.kind === "bot") return droppedBot(reference) !== undefined;
 		return true;
@@ -4186,7 +4189,7 @@ export const ChatComposer = memo(function ChatComposer({
 		editor.current?.focus();
 	}
 
-	// Read once a drag needs it: a chat that runs elsewhere asks this computer for nothing on its own.
+	// Read only once a drag needs it: a chat that runs elsewhere asks this computer for nothing on its own.
 	function thisMachineId(): string | undefined {
 		const state = queryClient.getQueryState(machineIdQueryOptions.queryKey);
 		// A drag asks on every move, so a failed read waits a second before the next.

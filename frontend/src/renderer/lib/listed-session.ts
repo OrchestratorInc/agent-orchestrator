@@ -1,5 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { useMachineId } from "../hooks/useHostMove";
+import { machineIdQueryOptions, useMachineId } from "../hooks/useHostMove";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { CLOUD_PROJECT_KIND, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { LOCAL_HOST, type HostId } from "./hosts";
@@ -40,4 +41,21 @@ export function useListedSession(target: SessionLinkTarget): ListedSession | und
 	const { projectId, sessionId, hostId } = target;
 	const machineId = useMachineId(Boolean(hostId) && hostId !== CLOUD_LINK_HOST);
 	return useMemo(() => findListedSession({ projectId, sessionId, hostId }, workspaces, machineId), [hostId, machineId, projectId, sessionId, workspaces]);
+}
+
+/** Whether the place a link names is still being read, or could not be. */
+export function useLinkedPlaceState({ hostId }: SessionLinkTarget): { isLoading: boolean; isError: boolean } {
+	const local = useWorkspaceQuery({ enabled: false });
+	const remote = useRemoteWorkspaces({ enabled: false });
+	const machine = useQuery({ ...machineIdQueryOptions, enabled: Boolean(hostId) && hostId !== CLOUD_LINK_HOST });
+	if (!hostId) return { isLoading: false, isError: false };
+	if (hostId === CLOUD_LINK_HOST) {
+		const { own, shared } = local.cloudSources;
+		return { isLoading: own === "pending" || shared === "pending", isError: own === "failed" || shared === "failed" };
+	}
+	if (remote.pendingHostIds.includes(hostId)) return { isLoading: true, isError: false };
+	if (remote.failedHostIds.includes(hostId)) return { isLoading: false, isError: true };
+	if (remote.loadedSessionHostIds.includes(hostId)) return { isLoading: false, isError: false };
+	if (machine.data === hostId) return { isLoading: local.isLoading, isError: local.isError };
+	return { isLoading: machine.isLoading, isError: machine.isError };
 }

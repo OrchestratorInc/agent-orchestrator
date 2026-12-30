@@ -17,7 +17,7 @@ import { clampPreviewText, parseMarkdownFrontmatter, stripMarkdownFrontmatter } 
 import { IMAGE_CHECKERBOARD, isRasterImagePath, isSvgPath } from "../lib/image-files";
 import { cn } from "../lib/utils";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
-import { linkReachesElsewhere, useListedSession, type ListedSession } from "../lib/listed-session";
+import { linkReachesElsewhere, useLinkedPlaceState, useListedSession, type ListedSession } from "../lib/listed-session";
 import { parseArtifactLink, parseSessionLink, type SessionLinkTarget } from "../lib/session-links";
 import { getSessionStatusDotView, getSessionStatusView } from "../lib/session-presentation";
 import { prCanMerge, prCardPresentation, prMergeRoute, sessionPRDisplaySummaries, type PRDisplayTone } from "../lib/pr-display";
@@ -202,11 +202,13 @@ export function SessionLinkPreviewCard({ href, sourceHostId, sourceKind, ...card
 	return <SessionCard found={workspace && session ? { workspace, session } : undefined} source={source} {...card} />;
 }
 
-function SessionElsewhereCard({ target, ...card }: { target: SessionLinkTarget; source: SessionLinkSource } & SessionCardProps) {
-	return <SessionCard found={useListedSession(target)} {...card} />;
+function SessionElsewhereCard({ target, source, ...card }: { target: SessionLinkTarget; source: SessionLinkSource } & SessionCardProps) {
+	const found = useListedSession(target);
+	const place = useLinkedPlaceState(target);
+	return <SessionCard found={found} source={target.hostId ? place : source} {...card} />;
 }
 
-function SessionCard({ found, source, onOpen, side, align, detail }: { found?: ListedSession; source: SessionLinkSource } & SessionCardProps) {
+function SessionCard({ found, source, onOpen, side, align, detail }: { found?: ListedSession; source: Pick<SessionLinkSource, "isLoading" | "isError"> } & SessionCardProps) {
 	const dismiss = useHoverCardDismiss();
 	if (found) {
 		// Pointer only: the card is portaled and closes when the link blurs, so the link is the keyboard path.
