@@ -3055,6 +3055,8 @@ func (f *fakeCommander) RetireForReplacement(ctx context.Context, id domain.Sess
 	f.retired = append(f.retired, id)
 	return nil
 }
+func (f *fakeCommander) SessionEnding(domain.SessionID) bool { return false }
+
 func (f *fakeCommander) WaitForMessageDeliveryReady(_ context.Context, id domain.SessionID) error {
 	f.ready = append(f.ready, id)
 	return f.readyErr
@@ -7178,6 +7180,8 @@ type archivingCommander struct {
 	busy  int
 }
 
+func (c *archivingCommander) SessionEnding(domain.SessionID) bool { return c.busy > 0 }
+
 func (c *archivingCommander) RestoreWithSettings(ctx context.Context, id domain.SessionID, picks sessionmanager.RestoreSettings) (sessionmanager.RestoreResult, error) {
 	if err := ctx.Err(); err != nil {
 		return sessionmanager.RestoreResult{}, err
@@ -7197,26 +7201,30 @@ func TestSendRestoringDeliversOnceToAnArchivedWorker(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		kind         domain.SessionKind
+		archived     bool
+		archiving    int
 		refusal      error
 		wantRestores int
 		wantSends    int
 	}{
-		{"chat refused during the archive", domain.KindWorker, chatsvc.ErrNoController, 1, 2},
-		{"already archived", domain.KindWorker, sessionmanagerAPIError("SESSION_TERMINATED", "Session is terminated"), 1, 2},
-		{"unclear failure is not sent again", domain.KindWorker, errors.New("connection lost"), 0, 1},
-		{"orchestrator stays archived", domain.KindOrchestrator, chatsvc.ErrNoController, 0, 1},
+		{"agent stopped, not marked archived yet", domain.KindWorker, false, 1, chatsvc.ErrNoController, 1, 2},
+		{"terminal refused during the archive", domain.KindWorker, false, 1, sessionmanagerAPIError("SESSION_OPERATION_IN_PROGRESS", "busy"), 1, 2},
+		{"already archived", domain.KindWorker, true, 0, sessionmanagerAPIError("SESSION_TERMINATED", "Session is terminated"), 1, 2},
+		{"stopped agent outside an archive", domain.KindWorker, false, 0, chatsvc.ErrNoController, 0, 1},
+		{"unclear failure is not sent again", domain.KindWorker, true, 1, errors.New("connection lost"), 0, 1},
+		{"orchestrator stays archived", domain.KindOrchestrator, true, 1, chatsvc.ErrNoController, 0, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newFakeStore()
-			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: tc.kind, Mode: domain.SessionModeChat, IsTerminated: true}
-			fc := &archivingCommander{fakeCommander: &fakeCommander{}, store: st, busy: 1}
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: tc.kind, Mode: domain.SessionModeChat, IsTerminated: tc.archived}
+			fc := &archivingCommander{fakeCommander: &fakeCommander{}, store: st, busy: tc.archiving}
 			svc := NewWithDeps(Deps{Manager: fc, Store: st})
 			ctx, hangUp := context.WithCancel(context.Background())
 			sends := 0
 			err := svc.SendRestoring(ctx, "mer-1", func(sendCtx context.Context) error {
 				sends++
 				hangUp()
-				if st.sessions["mer-1"].IsTerminated {
+				if len(fc.restoredIDs) == 0 {
 					return tc.refusal
 				}
 				return sendCtx.Err()

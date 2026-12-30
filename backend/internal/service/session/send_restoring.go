@@ -23,8 +23,10 @@ func (s *Service) SendRestoring(ctx context.Context, id domain.SessionID, send f
 	if !refusedAsStopped(err) {
 		return err
 	}
+	// Read before the record: an archive that ends in between is then seen there.
+	archiving := s.manager.SessionEnding(id)
 	rec, ok, readErr := s.store.GetSession(ctx, id)
-	if readErr != nil || !ok || !rec.IsTerminated || rec.Kind != domain.KindWorker {
+	if readErr != nil || !ok || (!rec.IsTerminated && !archiving) || rec.Kind != domain.KindWorker {
 		return err
 	}
 	// A client that stops waiting must not leave the worker half restored or lose the message.
@@ -47,6 +49,9 @@ func refusedAsStopped(err error) bool {
 	if errors.Is(err, chatsvc.ErrNoController) || errors.Is(err, chatsvc.ErrNotProvisioning) {
 		return true
 	}
-	code := apiCode(err)
-	return code == "SESSION_TERMINATED" || code == "CHAT_CONTROLLER_NOT_READY"
+	switch apiCode(err) {
+	case "SESSION_TERMINATED", "CHAT_CONTROLLER_NOT_READY", "SESSION_OPERATION_IN_PROGRESS":
+		return true
+	}
+	return false
 }
