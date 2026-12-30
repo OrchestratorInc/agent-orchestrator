@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 
 const [, , platform, session, output] = process.argv;
 const ios = platform === "ios";
@@ -36,6 +37,7 @@ const appId = ios ? "host.exp.Exponent" : "host.exp.exponent";
 const act = (...steps) => tool("phone_ui_act", { steps });
 const find = (s, re) => s.elements.find(e => re.test(e.label));
 const rows = s => s.elements.filter(e => e.kind === "button" && /^W\d{4} /.test(e.label));
+const messages = s => s.elements.filter(e => /^C\d{4} /.test(e.label));
 const projects = s => find(s, /Atlas P0, orchestrator.*27 workers/i) && find(s, /Beacon P1, orchestrator.*27 workers/i);
 const workers = s => rows(s).length >= 3 && !projects(s);
 const field = s => s.elements.find(e => e.kind === "textview");
@@ -48,18 +50,18 @@ function tap(e) {
 }
 const draft = "Keep draft 427";
 
-async function until(phase, matches, capture = true) {
+async function until(phase, matches, { capture = true, track } = {}) {
 	const deadline = AbortSignal.timeout(15000);
-	let confirmed = false;
+	let previous;
 	do {
-		const result = await tool("phone_ui_look", { screenshot: capture && confirmed }, deadline);
+		const result = await tool("phone_ui_look", { screenshot: capture && previous !== undefined }, deadline);
 		const s = result.structuredContent;
 		if (capture && s.app?.bundle_id !== appId) throw new Error("Left Expo Go before " + phase);
-		if (matches(s)) {
-			if (capture && !confirmed) {
-				confirmed = true;
-				continue;
-			}
+		const visible = matches(s);
+		const frames = visible && track
+			? track(s).map(e => [e.label.slice(0, 5), e.frame])
+			: [];
+		if (visible && ((!capture && !track) || isDeepStrictEqual(previous, frames))) {
 			if (capture) {
 				const image = result.content.find(c => c.type === "image");
 				assert(image, "Missing " + phase + " screenshot");
@@ -68,7 +70,7 @@ async function until(phase, matches, capture = true) {
 			console.log("PASS", phase);
 			return s;
 		}
-		confirmed = false;
+		previous = visible ? frames : undefined;
 		await delay(200);
 	} while (!deadline.aborted);
 	throw new Error("Missing " + phase);
@@ -100,20 +102,20 @@ async function back(s) {
 	await act(ios ? swipe(s, [0.003, 0.49], [0.9, 0.49], 0.4) : "back");
 	if (!ios && s.keyboard) {
 		const next = await until("keyboard-hidden", screen => screen.app?.bundle_id === appId
-			&& (workers(screen) || (!screen.keyboard && field(screen))), false);
+			&& (workers(screen) || (!screen.keyboard && field(screen))), { capture: false });
 		if (!workers(next)) await act("back");
 	}
-	return until("back-to-board", screen => screen.app?.bundle_id === appId && workers(screen), false);
+	return until("back-to-board", screen => screen.app?.bundle_id === appId && workers(screen), { capture: false, track: rows });
 }
 
-const start = await until("synthetic-workers", s => workers(s) && find(s, /^W0000 Fix retry on reconnect/) && find(s, /^W0001 Check the offline cache/), false);
+const start = await until("synthetic-workers", s => workers(s) && find(s, /^W0000 Fix retry on reconnect/) && find(s, /^W0001 Check the offline cache/), { capture: false });
 assert(start.app?.bundle_id === appId, "Use a fresh synthetic install of Expo Go");
-const initial = await until("start", workers);
+const initial = await until("start", workers, { track: rows });
 await act(swipe(initial, [0.45, 0.73], [0.45, 0.25], 0.45), swipe(initial, [0.45, 0.74], [0.45, 0.2], 0.15));
-let deep = await until("scrolled", s => workers(s) && !find(s, /^W0000 /));
+let deep = await until("scrolled", s => workers(s) && !find(s, /^W0000 /), { track: rows });
 if (ios && !tab(deep, "Projects")) {
 	await act(tap(tab(deep, "Workers")));
-	deep = await until("expanded-tabs", s => tab(s, "Projects") && workers(s));
+	deep = await until("expanded-tabs", s => tab(s, "Projects") && workers(s), { track: rows });
 }
 const worker = center(deep, rows(deep));
 const id = worker.label.slice(0, 5);
@@ -121,48 +123,47 @@ assert(Number(id.slice(1)) > 8, "Board did not move far enough");
 await act(tap(tab(deep, "Projects")));
 const cards = await until("projects", s => projects(s) && !rows(s).length);
 await act(tap(tab(cards, "Workers")));
-const returned = await until("returned", workers);
+const returned = await until("returned", workers, { track: rows });
 compare("workers-projects-return", worker, returned);
 
 const owned = s => field(s) && s.elements.some(e => e.label?.startsWith(id)) && !workers(s);
 await act(tap(find(returned, new RegExp("^" + id))));
-const tail = await until("tail", s => owned(s) && find(s, /^C0599 /));
+const tail = await until("tail", s => owned(s) && find(s, /^C0599 /), { track: messages });
 await act(swipe(tail, [0.48, 0.23], [0.48, 0.74], 0.18), swipe(tail, [0.48, 0.23], [0.48, 0.74], 0.2));
-const messages = s => s.elements.filter(e => /^C\d{4} /.test(e.label));
 const reading = s => owned(s) && messages(s).length >= 2 && !find(s, /^C0599 /);
-const history = await until("reading", reading);
+const history = await until("reading", reading, { track: messages });
 const message = center(history, messages(history));
 await act("home");
-const home = await until("background", s => s.app?.bundle_id !== appId && !field(s), false);
+const home = await until("background", s => s.app?.bundle_id !== appId && !field(s), { capture: false });
 if (ios) {
 	await act(tap(find(home, /^Expo Go$/)));
 } else {
 	assert.equal(home.app.bundle_id, "com.android.launcher3");
 	assert.deepEqual([history.screenshot.width, history.screenshot.height], [412, 916]);
 	await act("tap @324,892");
-	await until("recent-apps", s => find(s, /Expo Go/), false);
+	await until("recent-apps", s => find(s, /Expo Go/), { capture: false });
 	await act("tap @206,450");
 }
-await until("returned-to-chat", s => s.app?.bundle_id === appId && reading(s), false);
-const resumed = await until("resumed", reading);
+await until("returned-to-chat", s => s.app?.bundle_id === appId && reading(s), { capture: false });
+const resumed = await until("resumed", reading, { track: messages });
 compare("chat-background-return", message, resumed);
 
 assert(!field(resumed).value, "Use a fresh synthetic install");
 await act(tap(field(resumed)));
-await until("composer", s => s.app?.bundle_id === appId && owned(s) && !field(s).value, false);
+await until("composer", s => s.app?.bundle_id === appId && owned(s) && !field(s).value, { capture: false });
 await act("type " + draft);
 const typed = await until("focused-draft", s => owned(s) && field(s).value === draft);
 console.log(JSON.stringify({ journey: "draft-return", raw: { anchor: id, inputFocused: true, draftTextMatches: true } }));
 const board = await back(typed);
 compare("chat-back", worker, board);
 await act(tap(find(board, new RegExp("^" + id))));
-const restored = await until("restored", s => owned(s) && field(s).value === draft && find(s, /^C0599 /));
+const restored = await until("restored", s => owned(s) && field(s).value === draft && find(s, /^C0599 /), { track: messages });
 console.log(JSON.stringify({ journey: "draft-return", raw: { anchor: id, destinationVisible: true, draftTextMatches: true } }));
 const again = await back(restored);
 await act(tap(tab(again, "Workers")));
-const top = await until("reselected", s => workers(s) && find(s, /^W0001 /));
+const top = await until("reselected", s => workers(s) && find(s, /^W0001 /), { track: rows });
 await act(tap(find(top, /^W0001 /)));
 const failure = await until("offline", s => find(s, /load the conversation/) && find(s, /^Retry$/) && !field(s) && !messages(s).length);
 const recovered = await back(failure);
 await act(tap(find(recovered, /^W0001 /)));
-await until("recovered", s => field(s) && find(s, /^W0001 /) && find(s, /^C0599 /) && !field(s).value && !find(s, /^Retry$/));
+await until("recovered", s => field(s) && find(s, /^W0001 /) && find(s, /^C0599 /) && !field(s).value && !find(s, /^Retry$/), { track: messages });
