@@ -99,10 +99,10 @@ func TestStrictCallsNeedAPlatformAndViewersGetTheNewest(t *testing.T) {
 	clock.advance(time.Second)
 	android := openOn(t, svc, p, "s-1", OpenRequest{Platform: ports.DevicePlatformAndroid})
 
-	if _, err := svc.Install(ctx, "s-1", "", "/tmp/app.apk"); apiCode(err) != "DEVICE_PLATFORM_REQUIRED" {
+	if _, err := svc.Install(ctx, "s-1", "", InstallRequest{Path: "/tmp/app.apk"}); apiCode(err) != "DEVICE_PLATFORM_REQUIRED" {
 		t.Fatalf("install without a platform = %v, want DEVICE_PLATFORM_REQUIRED", err)
 	}
-	if _, err := svc.Launch(ctx, "s-1", "", "com.example"); apiCode(err) != "DEVICE_PLATFORM_REQUIRED" {
+	if _, err := svc.Launch(ctx, "s-1", "", LaunchRequest{AppID: "com.example"}); apiCode(err) != "DEVICE_PLATFORM_REQUIRED" {
 		t.Fatalf("launch without a platform = %v, want DEVICE_PLATFORM_REQUIRED", err)
 	}
 	if _, err := svc.Screenshot(ctx, "s-1", ""); apiCode(err) != "DEVICE_PLATFORM_REQUIRED" {
@@ -447,7 +447,7 @@ func TestDualNamedDeviceIgnoresUnavailableProjectPreference(t *testing.T) {
 		p.mu.Lock()
 		p.listHook = func() { lists.Add(1) }
 		p.mu.Unlock()
-		got, err := svc.Open(context.Background(), "s-1", OpenRequest{DeviceID: "69101XEA33V537"})
+		got, err := svc.Open(AsViewer(context.Background()), "s-1", OpenRequest{DeviceID: "69101XEA33V537"})
 		if err != nil {
 			t.Fatalf("open named phone: %v (apiCode=%s)", err, apiCode(err))
 		}

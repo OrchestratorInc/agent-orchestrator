@@ -14,7 +14,10 @@ function bootCloudPage({ framed = true } = {}) {
 	const postMessage = vi.fn();
 	const host = { postMessage };
 	const view: Record<string, unknown> = {
-		addEventListener: (name: string, callback: (event: unknown) => void) => windowEvents.set(name, callback),
+		addEventListener: (name: string, callback: (event: unknown) => void) => {
+			const before = windowEvents.get(name);
+			windowEvents.set(name, before ? (event) => { before(event); callback(event); } : callback);
+		},
 		requestAnimationFrame: (callback: () => void) => callback(),
 		setTimeout: vi.fn(),
 		getComputedStyle: (element: Element) => page.defaultView!.getComputedStyle(element),
@@ -205,7 +208,7 @@ describe("comment mode on a cloud page (pagecomments.Script)", () => {
 			const { path, signature } = sent(cloud, "ao/commentPick")[0]!.params;
 			return { path, signature };
 		};
-		const placedAt = (html: string, mark: { path?: string; signature?: string }) => {
+		const placedAt = (html: string, mark: { path?: string; signature?: string; where?: string }) => {
 			const cloud = loaded(html);
 			cloud.context({ comments: { on: true, picking: false, marks: [{ id: "c1", n: 1, ...mark }], reveal: "c1" } });
 			const rect = sent(cloud, "ao/commentRect").at(-1)!.params.rect as { y: number } | null;
@@ -233,6 +236,67 @@ describe("comment mode on a cloud page (pagecomments.Script)", () => {
 			expect(placedAt(twins, alone)).toBeNull();
 			// Saved before a pick told more than its path.
 			expect(placedAt(twins, { path: alone.path })).toBeNull();
+		});
+
+		it("finds a published comment's element by its path after a reload of the page it was picked on, which its host vouches for", () => {
+			const charts = '<main><img alt="Orders"><canvas data-top="40"></canvas><section><canvas data-top="240" aria-label="Costs"></canvas></section></main>';
+			const { path } = pickOf(charts, 240);
+			expect(placedAt(charts, { path, where: 'the picked canvas "Costs"' })).toBe(240);
+			// Picked on the web, which names no element.
+			expect(placedAt(charts, { path, where: "the picked canvas" })).toBe(240);
+			expect(placedAt(charts, { path, where: 'the picked canvas "Refunds"' })).toBeNull();
+			expect(placedAt(charts, { path })).toBeNull();
+		});
+
+		it("finds a published comment's chart on an edited page by its signature, and none for a twin or a removed one", () => {
+			const chart = (name: string, top: number) => `<section><h2>${name}</h2><canvas data-top="${top}"></canvas></section>`;
+			const mark = pickOf(chart("Orders", 40), 40);
+			expect(placedAt(chart("Refunds", 40) + chart("Orders", 240), mark)).toBe(240);
+			expect(placedAt(chart("Orders", 40) + chart("Orders", 240), mark)).toBeNull();
+			expect(placedAt(chart("Refunds", 40), mark)).toBeNull();
+		});
+
+		it("keeps a published comment's pin while the page redraws its chart, and never moves it to one that was beside it", () => {
+			const cloud = loaded('<main><canvas data-top="40"></canvas><canvas data-top="240"></canvas></main>');
+			const main = cloud.page.querySelector("main")!;
+			cloud.context({ comments: { on: true, picking: false, marks: [{ id: "c1", n: 1, path: "body>main:1>canvas:1", where: "the picked canvas" }], reveal: "c1" } });
+			const top = () => {
+				redraw(cloud);
+				return pins(cloud).map((pin) => pin.style.top);
+			};
+			const drawn = (at: number) => {
+				const canvas = cloud.page.createElement("canvas");
+				canvas.getBoundingClientRect = () => new DOMRect(10, at, 300, 150);
+				return canvas;
+			};
+			expect(top()).toEqual(["40px"]);
+			// Taken out and drawn again a moment later, as a charting library does.
+			main.firstElementChild!.remove();
+			expect(top()).toEqual(["40px"]);
+			main.prepend(drawn(60));
+			expect(top()).toEqual(["60px"]);
+			// The whole page is drawn again.
+			main.replaceChildren(drawn(80), drawn(280));
+			expect(top()).toEqual(["80px"]);
+			// Removed for good, and another chart added after the one that was beside it: the pin stays where its chart was.
+			main.firstElementChild!.remove();
+			expect(top()).toEqual(["80px"]);
+			main.append(drawn(480));
+			expect(top()).toEqual(["80px"]);
+		});
+
+		it("tells what a published link's page takes for a graphic's text", () => {
+			const cloud = bootCloudPage();
+			cloud.page.body.innerHTML = "<svg><style>.a { fill: red }</style><rect></rect></svg>";
+			const svg = cloud.page.querySelector("svg")!;
+			svg.getBoundingClientRect = () => new DOMRect(10, 40, 300, 150);
+			cloud.context({ comments: { on: true, picking: true, marks: [] } });
+			cloud.click(svg as unknown as HTMLElement);
+			expect(sent(cloud, "ao/commentPick")[0]?.params).toMatchObject({ text: "", path: "body>svg:1", linkText: ".a { fill: red }" });
+			// Cut one past what the link's page hashes, or a space there would be trimmed and the hash another.
+			svg.querySelector("style")!.textContent = `${"x".repeat(199)} .a{}`;
+			cloud.click(svg as unknown as HTMLElement);
+			expect(sent(cloud, "ao/commentPick").at(-1)?.params).toMatchObject({ linkText: `${"x".repeat(199)} .` });
 		});
 
 		it("does not pin a saved comment to another element later picked at the same place", () => {
@@ -564,5 +628,35 @@ describe("comment mode on a cloud page (pagecomments.Script)", () => {
 		top = 140;
 		cloud.windowEvents.get("resize")?.({});
 		expect(cloud.postMessage).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "ao/commentPickRect", params: { rect: { x: 10, y: 140, w: 200, h: 24 } } }, "*");
+	});
+
+	it("reports which match of the text its reader selected, and nothing before the host asks", () => {
+		const cloud = bootCloudPage();
+		cloud.page.body.innerHTML = "<p>Total 40</p><p>Order <b>total</b></p><p>Total 40</p>";
+		(cloud.view as { setTimeout: unknown }).setTimeout = (callback: () => void) => { callback(); return 1; };
+		const second = cloud.page.body.children[2]!.firstChild!;
+		const select = () => {
+			cloud.page.getSelection()!.setBaseAndExtent(second, 0, second, 8);
+			cloud.emitDocument("selectionchange", { target: cloud.page });
+		};
+		select();
+		expect(cloud.postMessage).not.toHaveBeenCalled();
+		cloud.context({ selections: { on: true, own: "rgb(1, 2, 3)", others: [] } });
+		expect(cloud.postMessage).toHaveBeenLastCalledWith({ jsonrpc: "2.0", method: "ao/selection", params: { quote: "Total 40", occurrence: 1 } }, "*");
+		cloud.context({ selections: { on: false } });
+		cloud.postMessage.mockClear();
+		cloud.context({ selections: { on: true, own: "rgb(1, 2, 3)", others: [] } });
+		expect(cloud.postMessage).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "ao/selection", params: { quote: "Total 40", occurrence: 1 } }, "*");
+	});
+
+	it("says where the text someone else selected is, by the host's own id for them", () => {
+		const cloud = bootCloudPage();
+		cloud.page.body.innerHTML = "<p>Total 40</p>";
+		cloud.rangeBox(new DOMRect(4, 8, 60, 12));
+		cloud.context({ selections: { on: true, own: "rgb(1, 2, 3)", others: [
+			{ id: "0", color: "rgb(4, 5, 6)", quote: "Total 40", occurrence: 0 },
+			{ id: "1", color: "rgb(4, 5, 6)", quote: "Gone since", occurrence: 0 },
+		] } });
+		expect(cloud.postMessage).toHaveBeenLastCalledWith({ jsonrpc: "2.0", method: "ao/selectionRects", params: { rects: [{ id: "0", rect: { x: 4, y: 8, w: 60, h: 12 } }] } }, "*");
 	});
 });

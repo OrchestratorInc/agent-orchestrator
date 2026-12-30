@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -21,10 +22,9 @@ const defaultSQLiteChunkRows = 1000
 type sqliteUsageReader func(ctx context.Context, db *sql.DB, nativeSessionID string, after int64, limit int) ([]jsonlRecord, error)
 
 var sqliteUsageReaders = map[domain.UsageSourceKind]sqliteUsageReader{
-	domain.UsageSourceGooseLedger:     readGooseLedgerRows,
-	domain.UsageSourceOpenCodeDB:      readOpenCodeSteps,
-	domain.UsageSourceKiloDB:          readOpenCodeSteps,
-	domain.UsageSourceAgyConversation: readAgyGenerations,
+	domain.UsageSourceGooseLedger: readGooseLedgerRows,
+	domain.UsageSourceOpenCodeDB:  readOpenCodeSteps,
+	domain.UsageSourceKiloDB:      readOpenCodeSteps,
 }
 
 type snapshotUsageReader func(ctx context.Context, path, nativeSessionID string, after int64, limit int) ([]jsonlRecord, error)
@@ -39,7 +39,7 @@ func sqliteUsageSource(kind domain.UsageSourceKind) bool {
 	if !ok {
 		_, ok = snapshotUsageReaders[kind]
 	}
-	return ok
+	return ok || kind == domain.UsageSourceAgyConversation
 }
 
 func openSQLiteUsageDB(ctx context.Context, path string) (*sql.DB, error) {
@@ -70,6 +70,7 @@ func (i *Ingestor) ingestSQLite(
 	path := source.Source.ArtifactPath
 	limit := i.sqliteChunkRows
 	var records []jsonlRecord
+	var learnedModel bool
 	if readSnapshot, snapshot := snapshotUsageReaders[source.Source.Kind]; snapshot {
 		var err error
 		records, err = readSnapshot(ctx, path, source.Source.NativeSessionID, source.Source.ByteOffset, limit)
@@ -102,7 +103,16 @@ func (i *Ingestor) ingestSQLite(
 			return i.retrySource(ctx, source.Source, domain.UsageErrorSourceReadFailed, now, errors.Errorf("open usage database: %w", err))
 		}
 		defer func() { _ = db.Close() }()
-		records, err = read(ctx, db, source.Source.NativeSessionID, source.Source.ByteOffset, limit)
+		if source.Source.Kind == domain.UsageSourceAgyConversation {
+			previous := 0
+			if parserState.Agy != nil {
+				previous = len(parserState.Agy.Names)
+			}
+			records, err = readAgyGenerations(ctx, db, parserState, source.Source.ByteOffset, limit)
+			learnedModel = parserState.Agy != nil && len(parserState.Agy.Names) > previous
+		} else {
+			records, err = read(ctx, db, source.Source.NativeSessionID, source.Source.ByteOffset, limit)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return result, ctx.Err()
@@ -168,7 +178,17 @@ func (i *Ingestor) ingestSQLite(
 		if done, err := i.applyParsedChunk(ctx, source, &parsed, nil, &result, now); err != nil || done {
 			return result, err
 		}
-		i.notifyLateRouteEvidence(ctx, source.Source.ID)
+		mayRehome := source.Source.Kind == domain.UsageSourceAgyConversation && source.Source.Generation > 0 &&
+			slices.ContainsFunc(parsed.Events, func(event domain.ModelUsageEvent) bool {
+				return event.BillingProviderID != ""
+			})
+		if (learnedModel || mayRehome) && i.requestRepair != nil {
+			if open, err := i.store.HasOpenUsageAttribution(ctx, source.Source.ID); err != nil || open {
+				i.requestRepair()
+			}
+		} else {
+			i.notifyLateRouteEvidence(ctx, source.Source.ID)
+		}
 	}
 	if parsed.Cursor.State == domain.UsageSourceComplete {
 		return result, i.completeBinding(ctx, source.Source.BindingID, now)

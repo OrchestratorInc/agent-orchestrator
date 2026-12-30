@@ -56,9 +56,6 @@ export function cssEase(curve: readonly [number, number, number, number]): strin
 // so a sweep is 98% of the way there (ωt ≈ 5.8) at about 200ms.
 export const SHELL_SPRING = { stiffness: 850, damping: 58.3, mass: 1 } as const;
 
-/** The classic layout's inspector sweep: critically damped, settling in about MOTION_MS.panel. */
-export const CLASSIC_INSPECTOR_SPRING = { stiffness: 430, damping: 41.5, mass: 1 } as const;
-
 export type SpringState = { x: number; v: number };
 
 /** Advances `state` toward `target` by `dt` seconds. Returns true once it has landed (and snaps it there). */
@@ -90,6 +87,14 @@ export function stepSpring(state: SpringState, target: number, dt: number, sprin
 export const BELL_RING_SPRING = { stiffness: 400, damping: 8, mass: 1 } as const;
 /** The kick, in degrees a second: the first swing reaches about 15°. */
 export const BELL_RING_VELOCITY = 400;
+
+/**
+ * A floating card let go after a drag, or moving out of another panel's way:
+ * just underdamped, so it carries its weight a hair past the spot and settles
+ * back, in about 350ms.
+ */
+// ω = sqrt(380 / 1.1) ≈ 18.6/s, damping ratio 34 / (2 * sqrt(380 * 1.1)) ≈ 0.83: about 0.5% overshoot.
+export const FLOATING_CARD_SPRING = { stiffness: 380, damping: 34, mass: 1.1 } as const;
 
 /**
  * Samples a spring let go at rest from 0 with `velocity`, one value a frame at

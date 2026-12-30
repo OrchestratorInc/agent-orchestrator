@@ -41,6 +41,7 @@ vi.mock("./store", () => ({
 	useAppSelector: (selector: (s: { allSessions: typeof fixtures.sessions }) => unknown) => selector({ allSessions: fixtures.sessions }),
 }));
 vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme }));
+vi.mock("./orchestrator/useOrchestratorIntro", () => ({ useOrchestratorIntro: () => {} }));
 
 import BoardTabsLayout from "../app/(tabs)/_layout";
 

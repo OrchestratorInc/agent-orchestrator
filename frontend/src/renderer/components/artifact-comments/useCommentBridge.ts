@@ -11,7 +11,7 @@ import {
 } from "../../../shared/artifact-comments";
 
 
-export type CommentBridgeHandlers = {
+type CommentBridgeHandlers = {
 	onPick?: (anchor: BridgePickedAnchor) => void;
 	onMarker?: (path: string) => void;
 	/** Where the selected element is in the frame's viewport; path null when nothing is. */
@@ -20,7 +20,7 @@ export type CommentBridgeHandlers = {
 };
 
 /** A CSS colour resolved to rgb(), since the frame is another origin and can't read our variables. */
-function resolveColor(value: string): string {
+export function resolveColor(value: string): string {
 	const probe = document.createElement("span");
 	probe.style.color = value;
 	probe.style.display = "none";

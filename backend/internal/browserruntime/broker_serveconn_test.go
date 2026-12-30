@@ -94,6 +94,7 @@ func TestServeConnReplacesPreviousConn(t *testing.T) {
 	defer firstClient.Close()
 	go broker.ServeConn(context.Background(), firstServer)
 	_, firstDec := lentHello(t, firstClient, []string{"browser"})
+	waitConnected(t, broker) // hello-ok is sent before the connection registers
 
 	secondServer, secondClient := net.Pipe()
 	defer secondClient.Close()

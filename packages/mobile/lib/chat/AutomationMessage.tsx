@@ -24,11 +24,13 @@ import { AccountAvatar } from "../AccountAvatar";
 import { AgentLogo } from "../AgentLogo";
 import { AppSymbol } from "../AppSymbol";
 import type { DashboardSession } from "../api";
+import { CLOUD_HOST_ID } from "../cloud/mapping";
 import type { ServerConfig } from "../config";
 import { haptics } from "../haptics";
 import { sessionHostId } from "../hostedRows";
 import { Feather, type FeatherIconName } from "../icons";
 import { openGitHub } from "../openGitHub";
+import { useOrchestratorSessions, useWorkerOwners } from "../orchestrator/useWorkerOwners";
 import { useAppSelector } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
@@ -36,11 +38,13 @@ import { font, iconSize, prose, radius, space, type } from "../tokens";
 import { useFilesNavigation } from "../files/navigation";
 import { userMessageSurfaceStyle } from "./chatChrome";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { useCloudChat } from "./cloudRenderSource";
 import { githubSegments, type GitHubSegment } from "./githubHtml";
 import { formatReplyTime } from "./replyTime";
 import { readSession, sessionReadKey } from "./sessionLookup";
 import {
 	artifactEntry,
+	artifactLink,
 	automationOf,
 	forgeURL,
 	GIT_ACTION_LABELS,
@@ -52,6 +56,7 @@ import {
 	reportBlocks,
 	safeLink,
 	safeMarkdown,
+	sessionLink,
 	splitArtifacts,
 	splitHeadline,
 	workerUpdatesOf,
@@ -64,7 +69,8 @@ import {
 	type ReviewComment,
 	type WorkerUpdate,
 } from "./automationMessages";
-import type { ConversationItem } from "./types";
+import { OrchestratorBubble } from "./OrchestratorBubble";
+import type { ConversationItem, ConversationMessage, SenderHost } from "./types";
 
 /** `HH:MM` in the device's zone, written by hand: Hermes' Intl is partial. */
 export function clockTime(iso: string): string {
@@ -93,8 +99,13 @@ export function OriginMessageView({ message, fallback }: { message: Conversation
 	}
 	const automation = automationOf(message);
 	if (!automation) return <>{fallback}</>;
+	return <AutomationView automation={automation} createdAt={message.createdAt} />;
+}
+
+/** An automation drawn as what it is: a notice line, a PR's event, or the user's own action. */
+export function AutomationView({ automation, createdAt }: { automation: Automation; createdAt: string }) {
 	if (automation.kind === "notice") return <NoticeLine label={NOTICE_LABELS[automation.notice]} />;
-	if ("pr" in automation) return <PullRequestEvent automation={automation} createdAt={message.createdAt} />;
+	if ("pr" in automation) return <PullRequestEvent automation={automation} createdAt={createdAt} />;
 	return <YourAction action={automation} />;
 }
 
@@ -108,7 +119,9 @@ const STATES: Record<string, { label: string; attention?: boolean }> = {
 	done: { label: "done" },
 };
 
-type WorkerDirectory = { sessions: ReadonlyMap<string, DashboardSession>; config: ServerConfig | null };
+const BARE_SESSION_LINK = /<?(ao:\/\/sessions\/[^\s<>()*`|'"「」『』（）。，、！？；：…]*[^\s<>()*`|'"「」『』（）。，、！？；：…_~.,;:!?])>?/g;
+
+type WorkerDirectory = { sessions: ReadonlyMap<string, DashboardSession>; config: ServerConfig | null; hostId?: string };
 const WorkerSessions = createContext<WorkerDirectory | null>(null);
 
 // What a row reads from a session; a poll that changes nothing here changes no row.
@@ -123,11 +136,14 @@ const directoryEntry = (session: DashboardSession) =>
  */
 export function WorkerSessionsProvider({ children }: { children: ReactNode }) {
 	const sessions = useAppSelector((state) => state.sessions);
-	const config = useAppSelector((state) => state.config);
+	const machine = useAppSelector((state) => state.config);
+	const cloud = useCloudChat();
+	const config = cloud ? null : machine;
+	const hostId = cloud ? CLOUD_HOST_ID : machine?.hostId;
 	const signature = sessions.map(directoryEntry).join("\n");
 	// Keyed on the signature, not the array: a poll returns a new array with the same sessions.
 	const directory = useMemo(() => new Map(sessions.map((session) => [session.id, session])), [signature]);
-	const value = useMemo(() => ({ sessions: directory, config }), [directory, config]);
+	const value = useMemo(() => ({ sessions: directory, config, hostId }), [directory, config, hostId]);
 	return <WorkerSessions.Provider value={value}>{children}</WorkerSessions.Provider>;
 }
 
@@ -146,7 +162,7 @@ export const ConversationHarness = createContext<string | undefined>(undefined);
  * board leaves it out (a daemon that pages its archive omits finished workers,
  * and those are most of the workers that report).
  */
-function useSession(sessionId: string | undefined): DashboardSession | undefined {
+export function useSession(sessionId: string | undefined): DashboardSession | undefined {
 	const { sessions, config } = useWorkerDirectory();
 	const live = sessionId ? sessions.get(sessionId) : undefined;
 	const key = config && sessionId && !live ? sessionReadKey(config, sessionId) : undefined;
@@ -161,20 +177,20 @@ function useSession(sessionId: string | undefined): DashboardSession | undefined
 }
 
 /** The worker's harness mark; until its session is read, or if it cannot be, the chat's own agent. */
-function WorkerLogo({ session }: { session: DashboardSession | undefined }) {
+export function WorkerLogo({ session, harness }: { session: DashboardSession | undefined; harness?: string }) {
 	const fallback = useContext(ConversationHarness);
-	return <AgentLogo harness={session?.harness || fallback} size={16} />;
+	return <AgentLogo harness={session?.harness || harness || fallback} size={16} />;
 }
 
-function useOpenSession(update: Pick<WorkerUpdate, "sessionId" | "projectId">) {
-	const { config } = useWorkerDirectory();
+export function useOpenSession(update: Pick<WorkerUpdate, "sessionId" | "projectId">) {
+	const { hostId } = useWorkerDirectory();
 	const session = useSession(update.sessionId);
 	const projectId = update.projectId ?? session?.projectId;
 	if (!update.sessionId || !projectId) return undefined;
 	const id = update.sessionId;
 	return () => {
 		haptics.tap();
-		router.push({ pathname: "/session/[id]", params: { id, projectId, hostId: (session && sessionHostId(session)) ?? config?.hostId } });
+		router.push({ pathname: "/session/[id]", params: { id, projectId, hostId: (session && sessionHostId(session)) ?? hostId } });
 	};
 }
 
@@ -183,7 +199,7 @@ function useOpenSession(update: Pick<WorkerUpdate, "sessionId" | "projectId">) {
  * session's chat for `ao://sessions/…`, the in-app browser for a forge page.
  */
 function useOpenSafeLink() {
-	const { config, sessions } = useWorkerDirectory();
+	const { hostId, sessions } = useWorkerDirectory();
 	return (href: string) => {
 		const target = safeLink(href);
 		if (!target) return;
@@ -193,7 +209,7 @@ function useOpenSafeLink() {
 			return;
 		}
 		const session = sessions.get(target.sessionId);
-		router.push({ pathname: "/session/[id]", params: { id: target.sessionId, projectId: target.projectId, hostId: (session && sessionHostId(session)) ?? config?.hostId } });
+		router.push({ pathname: "/session/[id]", params: { id: target.sessionId, projectId: target.projectId, hostId: (session && sessionHostId(session)) ?? hostId } });
 	};
 }
 
@@ -201,6 +217,7 @@ function useOpenSafeLink() {
 function ReportInline({ text, style }: { text: string; style: StyleProp<TextStyle> }) {
 	const styles = useThemedStyles(makeStyles);
 	const openSafeLink = useOpenSafeLink();
+	const { sessions } = useWorkerDirectory();
 	return (
 		<Text style={style}>
 			{inlineRuns(text).map((run, index) => {
@@ -208,10 +225,12 @@ function ReportInline({ text, style }: { text: string; style: StyleProp<TextStyl
 				if (target) {
 					// A label that is not its own URL could name any page; the host says where it goes.
 					const host = target.kind === "web" && run.text !== run.href ? <Text style={styles.linkHost}>{` (${target.host})`}</Text> : null;
-					return <Text key={index}><Text accessibilityRole="link" onPress={() => openSafeLink(run.href!)} suppressHighlighting style={styles.link}>{run.text}</Text>{host}</Text>;
+					// A bare session link reads as the session it names, never as its address.
+					const label = target.kind === "session" && run.text === run.href ? sessions.get(target.sessionId)?.displayName || "a session" : run.text;
+					return <Text key={index}><Text accessibilityRole="link" onPress={() => openSafeLink(run.href!)} suppressHighlighting style={styles.link}>{label}</Text>{host}</Text>;
 				}
 				if (run.code) return <Text key={index} style={styles.inlineCode}>{run.text}</Text>;
-				if (run.strong) return <Text key={index} style={styles.strong}>{run.text}</Text>;
+				if (run.strong) return <ReportInline key={index} text={run.text} style={styles.strong} />;
 				return run.text;
 			})}
 		</Text>
@@ -266,7 +285,13 @@ const WorkerUpdateRow = memo(function WorkerUpdateRow({ update }: { update: Work
 	const openSession = useOpenSession(update);
 	const latest = useContext(LatestWorkerUpdates);
 	const { text, artifacts } = splitArtifacts(update.body);
-	const { headline, detail } = splitHeadline(text);
+	const { sessions } = useWorkerDirectory();
+	const split = splitHeadline(text);
+	const headline = split.headline.replace(BARE_SESSION_LINK, (_match, href: string) => {
+		const target = sessionLink(href);
+		return (target ? sessions.get(target.sessionId)?.displayName : artifactLink(href)?.path.split("/").pop()) || "a session";
+	});
+	const detail = split.detail;
 	const state = update.state ? STATES[update.state] : undefined;
 	const attention = state?.attention && (!latest || latest.has(update.key));
 	// An older report names its sender only by session id; the session supplies its title.
@@ -316,7 +341,7 @@ const WorkerUpdateRow = memo(function WorkerUpdateRow({ update }: { update: Work
 function ArtifactLine({ path, update, hostId }: { path: string; update: WorkerUpdate; hostId?: string }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const { config } = useWorkerDirectory();
+	const directory = useWorkerDirectory();
 	const entry = artifactEntry(path, update.sessionId);
 	const name = path.split("/").at(-1);
 	const content = (
@@ -331,11 +356,31 @@ function ArtifactLine({ path, update, hostId }: { path: string; update: WorkerUp
 		<Pressable
 			accessibilityRole="link"
 			accessibilityLabel={`Open ${name}`}
-			onPress={() => { haptics.tap(); router.push({ pathname: "/artifact/[sessionId]", params: { sessionId, path: entry, hostId: hostId ?? config?.hostId } }); }}
+			onPress={() => { haptics.tap(); router.push({ pathname: "/artifact/[sessionId]", params: { sessionId, path: entry, hostId: hostId ?? directory.hostId } }); }}
 			style={({ pressed }) => [styles.artifact, pressed && styles.pressed]}
 		>
 			{content}
 		</Pressable>
+	);
+}
+
+/** The name and look of the V2 orchestrator that sent something, when the app shows it as one. */
+function useOrchestratorSender(session: DashboardSession | undefined, sessionId: string | undefined) {
+	const { hostId } = useWorkerDirectory();
+	const orchestratorOf = useOrchestratorSessions();
+	return orchestratorOf((session && sessionHostId(session)) ?? hostId ?? "", sessionId);
+}
+
+/** The task an orchestrator opened this worker's chat with, as its message. `children`, the user's bubble, stays for any other sender. */
+export function OpeningBrief({ message, text, note, children }: { message: ConversationMessage; text: string; note?: string; children: ReactNode }) {
+	const session = useSession(message.senderSessionId);
+	const open = useOpenSession({ sessionId: message.senderSessionId, projectId: message.senderProjectId });
+	const orchestrator = useOrchestratorSender(session, message.senderSessionId);
+	if (!orchestrator) return <>{children}</>;
+	return (
+		<OrchestratorBubble testID="opening-brief" {...orchestrator} note={note ?? formatReplyTime(message.createdAt)} onOpen={open}>
+			<Folded><ChatMarkdown text={safeMarkdown(text)} fitsText /></Folded>
+		</OrchestratorBubble>
 	);
 }
 
@@ -344,6 +389,14 @@ function FromAgent({ update }: { update: WorkerUpdate }) {
 	const styles = useThemedStyles(makeStyles);
 	const session = useSession(update.sessionId);
 	const openSession = useOpenSession(update);
+	const orchestrator = useOrchestratorSender(session, update.sessionId);
+	if (orchestrator) {
+		return (
+			<OrchestratorBubble testID="agent-message" {...orchestrator} note={formatReplyTime(update.createdAt)} onOpen={openSession}>
+				<Folded><ChatMarkdown text={safeMarkdown(update.body)} fitsText /></Folded>
+			</OrchestratorBubble>
+		);
+	}
 	const name = session?.kind === "orchestrator" ? "Orchestrator" : session?.displayName || update.name;
 	return (
 		<View style={styles.event} testID="agent-message">
@@ -354,6 +407,49 @@ function FromAgent({ update }: { update: WorkerUpdate }) {
 					<Text style={styles.time}>{clockTime(update.createdAt)}</Text>
 				</View>
 				<Folded><ChatMarkdown text={safeMarkdown(update.body)} /></Folded>
+			</View>
+		</View>
+	);
+}
+
+/**
+ * What a session on another of the user's machines sent here, named by that
+ * machine's host id: its orchestrator's face and name (a worker's is its
+ * orchestrator's face), with the machine's current name, opening it there.
+ * A machine this phone is not paired with keeps `fallback`.
+ */
+export function HostSenderMessage({ sender, body, createdAt, fallback }: { sender: SenderHost; body: string; createdAt: string; fallback: ReactNode }) {
+	const styles = useThemedStyles(makeStyles);
+	const hostName = useAppSelector((state) => state.hostStates.find((host) => host.hostId === sender.hostId)?.name);
+	const session = useAppSelector((state) => state.allSessions.find((entry) => entry.hostId === sender.hostId && entry.id === sender.sessionId));
+	const orchestratorOf = useOrchestratorSessions();
+	const ownerOf = useWorkerOwners(sender.hostId);
+	if (hostName === undefined) return <>{fallback}</>;
+	const projectId = sender.projectId || session?.projectId;
+	const open = () => {
+		haptics.tap();
+		router.push({ pathname: "/session/[id]", params: { id: sender.sessionId, hostId: sender.hostId, ...(projectId ? { projectId } : {}) } });
+	};
+	const orchestrator = orchestratorOf(sender.hostId, sender.sessionId);
+	const face = orchestrator ?? (session ? ownerOf(session) : undefined);
+	const name = orchestrator?.name || session?.displayName || sender.sessionId;
+	const place = [hostName, formatReplyTime(createdAt)].filter(Boolean).join(" · ");
+	if (face) {
+		return (
+			<OrchestratorBubble testID="agent-message" look={face.look} name={name} note={place} onOpen={open}>
+				<Folded><ChatMarkdown text={safeMarkdown(body)} fitsText /></Folded>
+			</OrchestratorBubble>
+		);
+	}
+	return (
+		<View style={styles.event} testID="agent-message">
+			<View style={styles.lead}><WorkerLogo session={session} /></View>
+			<View style={styles.eventBody}>
+				<View style={styles.eventHeading}>
+					<Text numberOfLines={1} onPress={open} suppressHighlighting style={[styles.headingText, styles.strong]}>{name}</Text>
+					<Text numberOfLines={1} style={styles.time}>{[hostName, clockTime(createdAt)].filter(Boolean).join(" · ")}</Text>
+				</View>
+				<Folded><ChatMarkdown text={safeMarkdown(body)} /></Folded>
 			</View>
 		</View>
 	);

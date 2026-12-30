@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 // ServeConfig starts one bridge process.
@@ -84,8 +86,15 @@ type session struct {
 	state   sessionState
 	cwd     string
 	mode    ports.PermissionMode
+	model   string
+	effort  string
+	models  []ports.AgentModelInfo
 	cancel  context.CancelFunc
 	running bool
+	// settled closes once the running turn has stopped its provider.
+	settled chan struct{}
+	// stopErr is set when the last turn's provider did not confirm it stopped.
+	stopErr error
 	// live is the session's provider process for Recipe.Live harnesses; closed stops a starting one from attaching.
 	live   *liveProcess
 	closed bool
@@ -93,10 +102,16 @@ type session struct {
 
 // sessionState is the durable record behind session/load.
 type sessionState struct {
-	ID         string          `json:"id"`
-	Cwd        string          `json:"cwd"`
-	NativeID   string          `json:"nativeId,omitempty"`
-	Transcript []transcriptRow `json:"transcript,omitempty"`
+	ID       string `json:"id"`
+	Cwd      string `json:"cwd"`
+	NativeID string `json:"nativeId,omitempty"`
+	// NativeModel is the model the provider session was started with.
+	NativeModel string `json:"nativeModel,omitempty"`
+	// NativeEffort is the reasoning effort the provider session was started with.
+	NativeEffort string `json:"nativeEffort,omitempty"`
+	// NativeDevice is this computer's device id when the provider session was last seen on a working device.
+	NativeDevice string          `json:"nativeDevice,omitempty"`
+	Transcript   []transcriptRow `json:"transcript,omitempty"`
 }
 
 type transcriptRow struct {
@@ -110,6 +125,14 @@ func newAgent(cfg ServeConfig) *agent {
 
 var _ acpsdk.Agent = (*agent)(nil)
 var _ acpsdk.AgentLoader = (*agent)(nil)
+
+const (
+	providerInterruptGrace = 3 * time.Second
+	providerStopTimeout    = 20 * time.Second
+)
+
+// errProviderStop reports a cancelled turn whose provider may still be working.
+var errProviderStop = errors.New("the provider did not confirm it stopped")
 
 const (
 	modeDefault     = "default"
@@ -189,16 +212,16 @@ func (a *agent) Logout(context.Context, acpsdk.LogoutRequest) (acpsdk.LogoutResp
 // NewSession ignores params.McpServers, as LoadSession does: no recipe passes
 // AO's tool server or the project's connectors to the provider CLI yet (see
 // "Bridge limitations" in docs/harnesses/acp-bindings.md).
-func (a *agent) NewSession(_ context.Context, params acpsdk.NewSessionRequest) (acpsdk.NewSessionResponse, error) {
+func (a *agent) NewSession(ctx context.Context, params acpsdk.NewSessionRequest) (acpsdk.NewSessionResponse, error) {
 	id := uuid.NewString()
-	s := &session{state: sessionState{ID: id, Cwd: params.Cwd}, cwd: params.Cwd, mode: a.cfg.Mode}
+	s := &session{state: sessionState{ID: id, Cwd: params.Cwd}, cwd: params.Cwd, mode: a.cfg.Mode, model: a.cfg.Model, models: a.listModels(ctx)}
 	if err := a.save(s); err != nil {
 		return acpsdk.NewSessionResponse{}, err
 	}
 	a.mu.Lock()
 	a.sessions[acpsdk.SessionId(id)] = s
 	a.mu.Unlock()
-	return acpsdk.NewSessionResponse{SessionId: acpsdk.SessionId(id), Modes: a.modes(s.mode)}, nil
+	return acpsdk.NewSessionResponse{SessionId: acpsdk.SessionId(id), Modes: a.modes(s.mode), ConfigOptions: s.configOptions()}, nil
 }
 
 func (a *agent) LoadSession(ctx context.Context, params acpsdk.LoadSessionRequest) (acpsdk.LoadSessionResponse, error) {
@@ -210,17 +233,19 @@ func (a *agent) LoadSession(ctx context.Context, params acpsdk.LoadSessionReques
 	if cwd == "" {
 		cwd = state.Cwd
 	}
+	models := a.listModels(ctx)
 	a.mu.Lock()
 	s := a.sessions[params.SessionId]
 	if s == nil {
 		// A reload of a session this process already serves keeps its object, so a running turn's save is not overwritten.
-		s = &session{state: state, cwd: cwd, mode: a.cfg.Mode}
+		s = &session{state: state, cwd: cwd, mode: a.cfg.Mode, model: firstNonEmpty(a.cfg.Model, state.NativeModel), effort: state.NativeEffort, models: models}
 		a.sessions[params.SessionId] = s
 	}
 	a.mu.Unlock()
 	s.mu.Lock()
 	state = s.state
 	mode := s.mode
+	options := s.configOptions()
 	s.mu.Unlock()
 	for _, row := range state.Transcript {
 		update := acpsdk.UpdateAgentMessageText(row.Text)
@@ -231,7 +256,7 @@ func (a *agent) LoadSession(ctx context.Context, params acpsdk.LoadSessionReques
 			return acpsdk.LoadSessionResponse{}, err
 		}
 	}
-	return acpsdk.LoadSessionResponse{Modes: a.modes(mode)}, nil
+	return acpsdk.LoadSessionResponse{Modes: a.modes(mode), ConfigOptions: options}, nil
 }
 
 func (a *agent) ResumeSession(context.Context, acpsdk.ResumeSessionRequest) (acpsdk.ResumeSessionResponse, error) {
@@ -242,7 +267,7 @@ func (a *agent) ListSessions(context.Context, acpsdk.ListSessionsRequest) (acpsd
 	return acpsdk.ListSessionsResponse{}, nil
 }
 
-func (a *agent) CloseSession(_ context.Context, params acpsdk.CloseSessionRequest) (acpsdk.CloseSessionResponse, error) {
+func (a *agent) CloseSession(ctx context.Context, params acpsdk.CloseSessionRequest) (acpsdk.CloseSessionResponse, error) {
 	a.mu.Lock()
 	s := a.sessions[params.SessionId]
 	delete(a.sessions, params.SessionId)
@@ -250,11 +275,29 @@ func (a *agent) CloseSession(_ context.Context, params acpsdk.CloseSessionReques
 	if s != nil {
 		s.mu.Lock()
 		s.closed = true
+		settled := s.settled
 		s.mu.Unlock()
 		s.stop()
+		if a.cfg.Recipe.Stop != nil && settled != nil {
+			select {
+			case <-settled:
+			case <-ctx.Done():
+				return acpsdk.CloseSessionResponse{}, ctx.Err()
+			}
+			s.mu.Lock()
+			stopErr := s.stopErr
+			s.mu.Unlock()
+			if stopErr != nil {
+				return acpsdk.CloseSessionResponse{}, stopUnconfirmed(stopErr)
+			}
+		}
 		s.closeLive()
 	}
 	return acpsdk.CloseSessionResponse{}, nil
+}
+
+func stopUnconfirmed(err error) error {
+	return acpsdk.NewInternalError(map[string]any{"error": err.Error(), "details": acpdriver.StopUnconfirmedDetail})
 }
 
 func (a *agent) SetSessionMode(_ context.Context, params acpsdk.SetSessionModeRequest) (acpsdk.SetSessionModeResponse, error) {
@@ -272,8 +315,123 @@ func (a *agent) SetSessionMode(_ context.Context, params acpsdk.SetSessionModeRe
 	return acpsdk.SetSessionModeResponse{}, nil
 }
 
-func (a *agent) SetSessionConfigOption(context.Context, acpsdk.SetSessionConfigOptionRequest) (acpsdk.SetSessionConfigOptionResponse, error) {
-	return acpsdk.SetSessionConfigOptionResponse{}, acpsdk.NewMethodNotFound("session/set_config_option")
+func (a *agent) SetSessionConfigOption(_ context.Context, params acpsdk.SetSessionConfigOptionRequest) (acpsdk.SetSessionConfigOptionResponse, error) {
+	if a.cfg.Recipe.Models == nil {
+		return acpsdk.SetSessionConfigOptionResponse{}, acpsdk.NewMethodNotFound("session/set_config_option")
+	}
+	if params.ValueId == nil {
+		return acpsdk.SetSessionConfigOptionResponse{}, acpsdk.NewInvalidParams(map[string]any{"error": "a value is required"})
+	}
+	s, err := a.session(params.ValueId.SessionId)
+	if err != nil {
+		return acpsdk.SetSessionConfigOptionResponse{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	value := string(params.ValueId.Value)
+	known := len(s.models) > 0
+	switch params.ValueId.ConfigId {
+	case modelOptionID:
+		if _, listed := s.modelInfo(value); known && !listed {
+			return acpsdk.SetSessionConfigOptionResponse{}, acpsdk.NewInvalidParams(map[string]any{"value": value})
+		}
+		s.model = value
+	case effortOptionID:
+		info, _ := s.modelInfo(s.currentModel())
+		if known && !slices.Contains(info.Efforts, value) {
+			return acpsdk.SetSessionConfigOptionResponse{}, acpsdk.NewInvalidParams(map[string]any{"value": value})
+		}
+		s.model, s.effort = s.currentModel(), value
+	default:
+		return acpsdk.SetSessionConfigOptionResponse{}, acpsdk.NewInvalidParams(map[string]any{"configId": params.ValueId.ConfigId})
+	}
+	return acpsdk.SetSessionConfigOptionResponse{ConfigOptions: s.configOptions()}, nil
+}
+
+const (
+	modelOptionID  = "model"
+	effortOptionID = "effort"
+)
+
+// listModels returns nothing when the provider cannot list them: the Chat still works on its launch model.
+func (a *agent) listModels(ctx context.Context) []ports.AgentModelInfo {
+	if a.cfg.Recipe.Models == nil {
+		return nil
+	}
+	models, err := a.cfg.Recipe.Models(ctx, a.cfg.Provider)
+	if err != nil {
+		return nil
+	}
+	return models
+}
+
+func (s *session) modelInfo(id string) (ports.AgentModelInfo, bool) {
+	i := slices.IndexFunc(s.models, func(item ports.AgentModelInfo) bool { return item.ID == id })
+	if i < 0 {
+		return ports.AgentModelInfo{}, false
+	}
+	return s.models[i], true
+}
+
+// currentModel is the model the menu shows: the chosen one, else the provider's default.
+func (s *session) currentModel() string {
+	if s.model != "" || len(s.models) == 0 {
+		return s.model
+	}
+	if i := slices.IndexFunc(s.models, func(item ports.AgentModelInfo) bool { return item.IsDefault }); i >= 0 {
+		return s.models[i].ID
+	}
+	return s.models[0].ID
+}
+
+// turnEffort is the effort the menu shows, so the turn runs on exactly that. A model without efforts takes none.
+func (s *session) turnEffort() string {
+	info, listed := s.modelInfo(s.currentModel())
+	switch {
+	case !listed || slices.Contains(info.Efforts, s.effort):
+		return s.effort
+	case len(info.Efforts) == 0:
+		return ""
+	}
+	return firstNonEmpty(info.DefaultEffort, info.Efforts[0])
+}
+
+func (s *session) configOptions() []acpsdk.SessionConfigOption {
+	options := []acpsdk.SessionConfigOption{}
+	if len(s.models) == 0 {
+		return options
+	}
+	models := make(acpsdk.SessionConfigSelectOptionsUngrouped, 0, len(s.models))
+	for _, model := range s.models {
+		models = append(models, acpsdk.SessionConfigSelectOption{Value: acpsdk.SessionConfigValueId(model.ID), Name: firstNonEmpty(model.Label, model.ID)})
+	}
+	options = append(options, selectOption(modelOptionID, "Model", acpsdk.SessionConfigOptionCategoryModel, s.currentModel(), models))
+	info, _ := s.modelInfo(s.currentModel())
+	if len(info.Efforts) > 0 {
+		efforts := make(acpsdk.SessionConfigSelectOptionsUngrouped, 0, len(info.Efforts))
+		for _, effort := range info.Efforts {
+			efforts = append(efforts, acpsdk.SessionConfigSelectOption{Value: acpsdk.SessionConfigValueId(effort), Name: effortName(effort)})
+		}
+		options = append(options, selectOption(effortOptionID, "Effort", acpsdk.SessionConfigOptionCategoryThoughtLevel, s.turnEffort(), efforts))
+	}
+	return options
+}
+
+func effortName(effort string) string {
+	if effort == "" {
+		return effort
+	}
+	if effort == "xhigh" {
+		return "Extra high"
+	}
+	return strings.ToUpper(effort[:1]) + effort[1:]
+}
+
+func selectOption(id acpsdk.SessionConfigId, name string, category acpsdk.SessionConfigOptionCategory, current string, choices acpsdk.SessionConfigSelectOptionsUngrouped) acpsdk.SessionConfigOption {
+	return acpsdk.SessionConfigOption{Select: &acpsdk.SessionConfigOptionSelect{
+		Id: id, Name: name, Type: "select", Category: ptr(category),
+		CurrentValue: acpsdk.SessionConfigValueId(current), Options: acpsdk.SessionConfigSelectOptions{Ungrouped: &choices},
+	}}
 }
 
 func (a *agent) Cancel(_ context.Context, params acpsdk.CancelNotification) error {
@@ -308,9 +466,13 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 		return acpsdk.PromptResponse{}, acpsdk.NewInvalidRequest(map[string]any{"error": "a turn is already running"})
 	}
 	s.running = true
+	settled := make(chan struct{})
+	s.settled = settled
 	s.cancel = cancel
 	turn := Turn{
-		Prompt: text, NativeID: s.state.NativeID, Model: a.cfg.Model, Mode: s.mode,
+		Prompt: text, NativeID: s.state.NativeID, NativeModel: s.state.NativeModel, NativeEffort: s.state.NativeEffort,
+		NativeDevice: s.state.NativeDevice,
+		Model:        s.model, Effort: s.turnEffort(), Mode: s.mode,
 		Cwd: s.cwd, StateDir: a.sessionDir(s.state.ID), Env: environMap(),
 	}
 	turn.PromptFile = filepath.Join(turn.StateDir, "prompt.md")
@@ -329,8 +491,12 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 		s.running = false
 		s.cancel = nil
 		s.mu.Unlock()
+		close(settled)
 	}()
 
+	if a.cfg.Recipe.Device != nil {
+		turn.Device = a.cfg.Recipe.Device(turnCtx, a.cfg.Provider, turn)
+	}
 	sink := &notifySink{ctx: turnCtx, conn: a.conn, sessionID: params.SessionId}
 	var runErr error
 	if a.cfg.Recipe.Live {
@@ -341,6 +507,10 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 	succeeded := runErr == nil && sink.failure == ""
 
 	s.mu.Lock()
+	s.stopErr = nil
+	if errors.Is(runErr, errProviderStop) {
+		s.stopErr = runErr
+	}
 	s.state.Transcript = append(s.state.Transcript, transcriptRow{Role: "user", Text: text})
 	if reply := sink.reply.String(); reply != "" {
 		s.state.Transcript = append(s.state.Transcript, transcriptRow{Role: "agent", Text: reply})
@@ -350,11 +520,20 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 	} else if sink.mintedID != "" && (succeeded || (a.cfg.Recipe.Exists != nil && a.cfg.Recipe.Exists(turn, sink.mintedID))) {
 		s.state.NativeID = sink.mintedID
 	}
+	if s.state.NativeID != turn.NativeID {
+		s.state.NativeModel, s.state.NativeEffort = turn.Model, turn.Effort
+	}
+	if turn.Device != "" && (sink.deviceReached || (succeeded && turn.NativeID == "")) {
+		s.state.NativeDevice = turn.Device
+	}
 	saveErr := a.save(s)
 	s.mu.Unlock()
 
-	if turnCtx.Err() != nil && ctx.Err() == nil {
+	if turnCtx.Err() != nil && ctx.Err() == nil && !errors.Is(runErr, errProviderStop) {
 		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonCancelled}, nil
+	}
+	if errors.Is(runErr, errProviderStop) {
+		return acpsdk.PromptResponse{}, stopUnconfirmed(runErr)
 	}
 	if runErr != nil {
 		return acpsdk.PromptResponse{}, acpsdk.NewInternalError(map[string]any{"error": runErr.Error()})
@@ -397,6 +576,9 @@ func (a *agent) run(ctx context.Context, turn Turn, sink *notifySink) error {
 	// A process the provider leaves behind can hold inherited output pipes open after the provider exits. stdout
 	// is an os.Pipe AO owns, so the turn settles outputGrace after exit instead of waiting for that process.
 	cmd.WaitDelay = outputGrace
+	if a.cfg.Recipe.Stop != nil {
+		aoprocess.InterruptOnCancel(cmd, providerInterruptGrace)
+	}
 	stdout, stdoutWriter, err := os.Pipe()
 	if err != nil {
 		return err
@@ -431,6 +613,10 @@ func (a *agent) run(ctx context.Context, turn Turn, sink *notifySink) error {
 	if errors.Is(waitErr, exec.ErrWaitDelay) {
 		waitErr = nil // the provider exited cleanly; only a leftover process still held stderr
 	}
+	var exit *exec.ExitError
+	if code := a.cfg.Recipe.QuestionExitCode; code != 0 && errors.As(waitErr, &exit) && exit.ExitCode() == code {
+		waitErr = nil
+	}
 	var parseErr error
 	select {
 	case parseErr = <-parsed:
@@ -440,6 +626,13 @@ func (a *agent) run(ctx context.Context, turn Turn, sink *notifySink) error {
 		<-parsed
 	}
 	if ctx.Err() != nil {
+		if id := firstNonEmpty(sink.nativeID, turn.NativeID); a.cfg.Recipe.Stop != nil && id != "" {
+			stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), providerStopTimeout)
+			defer cancel()
+			if err := a.cfg.Recipe.Stop(stopCtx, a.cfg.Provider, id, turn.Cwd); err != nil {
+				return errors.Errorf("%w: %w", errProviderStop, err)
+			}
+		}
 		return ctx.Err()
 	}
 	if parseErr != nil {
@@ -591,6 +784,9 @@ type notifySink struct {
 	nativeID  string
 	mintedID  string
 	failure   string
+	commands  map[string]bool
+
+	deviceReached bool
 }
 
 func (n *notifySink) send(update acpsdk.SessionUpdate) {
@@ -613,11 +809,25 @@ func (n *notifySink) Thought(text string) {
 }
 
 func (n *notifySink) ToolStarted(id, title string, input any) {
-	opts := []acpsdk.ToolCallStartOpt{acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress), acpsdk.WithStartKind(toolKind(title))}
+	kind := toolKind(title)
+	if args, ok := input.(map[string]any); ok && stringField(args, "command") != "" {
+		kind = acpsdk.ToolKindExecute
+	}
+	if kind == acpsdk.ToolKindExecute {
+		if n.commands == nil {
+			n.commands = map[string]bool{}
+		}
+		n.commands[id] = true
+	}
+	opts := []acpsdk.ToolCallStartOpt{acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress), acpsdk.WithStartKind(kind)}
 	if input != nil {
 		opts = append(opts, acpsdk.WithStartRawInput(input))
 	}
 	n.send(acpsdk.StartToolCall(acpsdk.ToolCallId(id), title, opts...))
+}
+
+func (n *notifySink) ToolRetitled(id, title string) {
+	n.send(acpsdk.UpdateToolCall(acpsdk.ToolCallId(id), acpsdk.WithUpdateTitle(title)))
 }
 
 func (n *notifySink) ToolFinished(id, output string, failed bool) {
@@ -626,7 +836,10 @@ func (n *notifySink) ToolFinished(id, output string, failed bool) {
 		status = acpsdk.ToolCallStatusFailed
 	}
 	opts := []acpsdk.ToolCallUpdateOpt{acpsdk.WithUpdateStatus(status)}
-	if output != "" {
+	if output != "" && n.commands[id] {
+		// Chat shows a command's output only from rawOutput.
+		opts = append(opts, acpsdk.WithUpdateRawOutput(output))
+	} else if output != "" {
 		opts = append(opts, acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock(output))}))
 	}
 	n.send(acpsdk.UpdateToolCall(acpsdk.ToolCallId(id), opts...))
@@ -637,6 +850,8 @@ func (n *notifySink) NativeSession(id string) {
 		n.nativeID = id
 	}
 }
+
+func (n *notifySink) DeviceReached() { n.deviceReached = true }
 
 func (n *notifySink) Failed(message string) {
 	if n.failure == "" {

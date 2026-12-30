@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { cloudCatalogAsAgentCatalog, REFRESHED_CATALOG_READS_AFTER_OPEN_MS, useCloudModelCatalog } from "../../../hooks/useCloudModelCatalog";
 import { agentModelDisplayLabel } from "../../../lib/agent-model-choices";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
+import { normalizeModelSearch } from "../../../lib/model-search";
 import { cn } from "../../../lib/utils";
 import { modelFilterEscapeProps } from "./modelFilterEscape";
 import { Button } from "../../ui/button";
@@ -45,9 +46,9 @@ export function CloudHarnessModelsPanel({ agentId, orgId, connected, multiAccoun
 	if (gap === "unavailable") {
 		return <p className="px-3 py-8 text-center text-sm text-settings-muted">{t("settings.harness.cloud.modelsUnavailable", { agent })}</p>;
 	}
-	const normalizedModelSearch = modelSearch.trim().toLocaleLowerCase();
+	const normalizedModelSearch = normalizeModelSearch(modelSearch);
 	const models = normalizedModelSearch
-		? allModels.filter((model) => `${model.label} ${model.id}`.toLocaleLowerCase().includes(normalizedModelSearch))
+		? allModels.filter((model) => normalizeModelSearch(`${model.label} ${model.id}`).includes(normalizedModelSearch))
 		: allModels;
 	const pageCount = Math.max(1, Math.ceil(models.length / MODELS_PAGE_SIZE));
 	const currentPage = Math.min(page, pageCount - 1);
@@ -62,7 +63,7 @@ export function CloudHarnessModelsPanel({ agentId, orgId, connected, multiAccoun
 		</div>
 		{allModels.length > MODELS_PAGE_SIZE ? <label className="flex h-8 shrink-0 items-center gap-2 rounded-md border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-2.5">
 			<Search aria-hidden="true" className="size-icon-sm shrink-0 text-settings-muted" />
-			<input type="search" aria-label={t("settings.models.searchAria", { label: t("settings.harness.models.title").toLocaleLowerCase() })}
+			<input type="search" dir="auto" aria-label={t("settings.models.searchAria", { label: t("settings.harness.models.title").toLocaleLowerCase() })}
 				className="min-w-0 flex-1 bg-transparent text-sm text-settings-label outline-none placeholder:text-settings-muted"
 				placeholder={t("settings.models.searchPlaceholder")} value={modelSearch} onChange={(event) => { setModelSearch(event.target.value); setPage(0); }}
 				{...modelFilterEscapeProps(modelSearch, () => { setModelSearch(""); setPage(0); })} />
@@ -76,7 +77,7 @@ export function CloudHarnessModelsPanel({ agentId, orgId, connected, multiAccoun
 			: <ul className={cn(HARNESS_CARD_CLASS, "settings-thin-scrollbar min-h-0 flex-initial overflow-y-auto overscroll-contain")} tabIndex={0} aria-label={t("settings.harness.models.title")}>
 				{visibleModels.map((model) => <li key={model.id} className={cn(HARNESS_CARD_ROW_CLASS, "shrink-0 gap-4")}>
 					<span className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-sm leading-5 text-settings-label">
-						{agentModelDisplayLabel(agentId, model.label)}
+						<span dir="auto">{agentModelDisplayLabel(agentId, model.label)}</span>
 						{model.isDefault ? <span className="rounded-sm bg-(--color-bg-settings-input) px-1.5 py-0.5 text-caption text-settings-muted">{t("settings.harness.models.default")}</span> : null}
 					</span>
 					{model.efforts?.length ? <span className="shrink-0 text-right text-xs text-settings-muted">

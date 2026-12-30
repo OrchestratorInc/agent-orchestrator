@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, focusManager, useQueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { appI18n } from "../i18n";
@@ -8,7 +8,7 @@ import type { WorkspaceSummary } from "../types/workspace";
 const { captureRendererEventMock, cloudState, getMock, getProjectMock, getSessionMock, hasTrustedApiBaseUrlMock, listProjectsMock, listStandaloneAgentsMock, listSessionArtifactsMock, listSessionsMock, listSharedProjectSessionsMock, listSharedProjectsMock, remoteGetMock } = vi.hoisted(
 	() => ({
 		captureRendererEventMock: vi.fn().mockResolvedValue(undefined),
-		cloudState: { ready: false, org: undefined as { id: string } | undefined },
+		cloudState: { userId: "guest-user", ready: false, org: undefined as { id: string } | undefined },
 		getMock: vi.fn(),
 		getSessionMock: vi.fn(),
 		hasTrustedApiBaseUrlMock: vi.fn(() => true),
@@ -46,7 +46,7 @@ vi.mock("./useCloudCp", () => ({
 		},
 		ready: cloudState.ready,
 		baseUrl: "https://cp.example.com",
-		userId: "guest-user",
+		userId: cloudState.userId,
 	}),
 }));
 
@@ -55,7 +55,7 @@ vi.mock("./useCloudOrg", () => ({
 }));
 
 import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
-import { forgetLinkedCloudProjects, retainLinkedCloudProject, SHARED_ARTIFACT_RETRY_MS, UNKNOWN_CLOUD_PROJECT_REFETCH_DEBOUNCE_MS, cloudProjectsQueryKey, cloudSessionsQueryKey, refetchCloudProjectsForUnknownSessions, refreshCloudSessionLifecycle, seedCreatedFreestyleSession, toCloudWorkspace, sharedCloudWorkspacesQueryKey, useCloudSessionQuery, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, useWorkspaceSession, useWorkspaceTraySessions, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { forgetLinkedCloudProjects, retainLinkedCloudProject, SHARED_ARTIFACT_RETRY_MS, UNKNOWN_CLOUD_PROJECT_REFETCH_DEBOUNCE_MS, cloudProjectsQueryKey, cloudSessionsQueryKey, refetchCloudProjectsForUnknownSessions, refreshCloudSessionLifecycle, retryCloudArtifactFiles, seedCreatedFreestyleSession, toCloudWorkspace, sharedCloudWorkspacesQueryKey, useCloudSessionQuery, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, useWorkspaceSession, useWorkspaceTraySessions, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { forgetSharedSessions, sessionWasSharedWithYou } from "../lib/shared-session-memory";
 
 it("preserves the existing local and remote workspace cache keys", () => {
@@ -85,6 +85,7 @@ beforeEach(() => {
 	getMock.mockReset();
 	hasTrustedApiBaseUrlMock.mockReset().mockReturnValue(true);
 	cloudState.ready = false;
+	cloudState.userId = "guest-user";
 	cloudState.org = undefined;
 	listProjectsMock.mockReset();
 	getProjectMock.mockReset();
@@ -122,12 +123,47 @@ describe("cloud sessions shared with this person", () => {
 		const { result } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
 
 		await waitFor(() => expect(result.current.data).toBeDefined());
+		await waitFor(() => expect(result.current.data![0]!.sessions.find((session) => session.id === "with-files")?.artifactFiles?.map((file) => file.path)).toEqual(["plan.md"]));
 		const sessions = result.current.data![0]!.sessions;
-		expect(sessions.find((session) => session.id === "with-files")?.artifactFiles?.map((file) => file.path)).toEqual(["plan.md"]);
 		expect(sessions.find((session) => session.id === "with-files")?.cloud?.shared).toBe(true);
 		expect(sessions.find((session) => session.id === "no-files")?.artifactFiles).toBeUndefined();
 		expect(listSessionArtifactsMock).toHaveBeenCalledTimes(1);
 		expect(listSessionArtifactsMock).toHaveBeenCalledWith("org-owner", "with-files", expect.anything());
+	});
+
+	it("lists shared projects without waiting for their artifact files, and adds the files once read", async () => {
+		listSharedProjectSessionsMock.mockResolvedValue({ sessions: [sharedSession("with-files", 1)] });
+		let answer: (value: unknown) => void = () => undefined;
+		listSessionArtifactsMock.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+		const { result } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+		await waitFor(() => expect(result.current.data?.[0]?.sessions).toHaveLength(1));
+		expect(result.current.data![0]!.sessions[0]!.artifactFiles).toBeUndefined();
+		answer({ artifacts: [artifact("plan.md")] });
+		await waitFor(() => expect(result.current.data![0]!.sessions[0]!.artifactFiles).toHaveLength(1));
+	});
+
+	it("reads a missing shared list as nothing shared, but one project's 404 as a failure", async () => {
+		const missing = new CloudCpError("Not found", { status: 404, code: "not_found" });
+		listSharedProjectsMock.mockRejectedValueOnce(missing);
+		const none = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+		await waitFor(() => expect(none.result.current.data).toEqual([]));
+		none.unmount();
+		listSharedProjectSessionsMock.mockRejectedValue(missing);
+		const { result } = renderHook(() => ({ query: useSharedCloudWorkspacesQuery(), client: useQueryClient() }), { wrapper });
+		await act(() => result.current.client.resetQueries({ queryKey: sharedCloudWorkspacesQueryKey }));
+		await waitFor(() => expect(result.current.query.isError).toBe(true), { timeout: 5_000 });
+		expect(result.current.query.data).toBeUndefined();
+	});
+
+	it("does not expose the previous user's shared sessions while the next account loads", async () => {
+		listSharedProjectSessionsMock.mockResolvedValue({ sessions: [sharedSession("previous")] });
+		const { result, rerender } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+		await waitFor(() => expect(result.current.data?.[0]?.sessions[0]?.id).toBe("previous"));
+		cloudState.userId = "another-user";
+		listSharedProjectsMock.mockResolvedValue({ shared: [] });
+		rerender();
+		expect(result.current.data).toBeUndefined();
+		await waitFor(() => expect(result.current.data).toEqual([]));
 	});
 
 	it("remembers each session it listed as shared, for this account only", async () => {
@@ -148,7 +184,7 @@ describe("cloud sessions shared with this person", () => {
 		const now = vi.spyOn(Date, "now");
 		const start = Date.now();
 		try {
-			const { result } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+			const { result } = renderHook(() => ({ ...useSharedCloudWorkspacesQuery(), client: useQueryClient() }), { wrapper });
 			await waitFor(() => expect(result.current.data).toBeDefined());
 			const firstRead = listSessionArtifactsMock.mock.calls.length;
 			expect(firstRead).toBeGreaterThan(0);
@@ -158,6 +194,12 @@ describe("cloud sessions shared with this person", () => {
 			now.mockReturnValue(start + SHARED_ARTIFACT_RETRY_MS + 10_000);
 			await act(async () => { await result.current.refetch(); });
 			expect(listSessionArtifactsMock.mock.calls.length).toBeGreaterThan(firstRead);
+
+			listSessionArtifactsMock.mockResolvedValue({ artifacts: [artifact("plan.md")] });
+			await act(async () => {
+				await retryCloudArtifactFiles(result.current.client, "https://cp.example.com", "org-owner", "with-files", true);
+			});
+			await waitFor(() => expect(result.current.data?.[0]?.sessions[0]?.artifactFiles?.[0]?.path).toBe("plan.md"));
 		} finally {
 			now.mockRestore();
 		}
@@ -1152,6 +1194,21 @@ describe("cloud projects made elsewhere", () => {
 		const far = queryClient.getQueryData<Array<{ id: string; config?: unknown }>>(key)?.find((project) => project.id === "cp-far");
 		expect(far?.config).toEqual({ defaultHarness: "codex" });
 		forgetLinkedCloudProjects();
+	});
+
+	it("isolates a linked session from a previous user's late create in the same organization", async () => {
+		const { queryClient, Wrapper } = clientWrapper();
+		listProjectsMock.mockResolvedValue({ items: [cloudProject("cp-1", "known")], page: { hasMore: false } });
+		const worker = { ...cloudSession("s-new", "cp-1"), sandboxProvider: "boat" } as unknown as CloudCpSession;
+		getSessionMock.mockResolvedValueOnce({ session: worker }).mockImplementationOnce(() => new Promise(() => {}));
+		const { result, rerender } = renderHook(() => useCloudSessionQuery("org-1", "s-new", true, false, true), { wrapper: Wrapper });
+		await waitFor(() => expect(result.current.data?.id).toBe("s-new"));
+		cloudState.userId = "another-user";
+		rerender();
+		seedCreatedFreestyleSession(queryClient, "https://cp.example.com", "org-1", worker);
+		expect(queryClient.getQueryData(["cloud-session", "https://cp.example.com", "org-1", "s-new"])).toBeDefined();
+		expect(result.current.data).toBeUndefined();
+		expect(result.current.isPending).toBe(true);
 	});
 
 	it("refetches the project list when a session lookup finds a session of an unknown project", async () => {

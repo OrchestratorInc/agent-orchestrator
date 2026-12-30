@@ -54,6 +54,17 @@ describe("DefaultCloudSandboxRow", () => {
 		mocks.connections = [];
 	});
 
+	it("lets an org whose plan ended move from its own Coder to the Cloud VM", async () => {
+		Object.assign(mocks.offering, { providers: ["freestyle"], defaultProvider: "coder", offersProviderChoice: false });
+		mocks.client.putOrgSandboxProvider.mockResolvedValue({ providers: ["freestyle"], defaultProvider: "freestyle" });
+		renderRow();
+		const trigger = screen.getByRole("button", { name: "Default cloud sandbox" });
+		expect(trigger).toHaveTextContent("Coder");
+		await userEvent.click(trigger);
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Orchestrator VM" }));
+		expect(mocks.client.putOrgSandboxProvider).toHaveBeenCalledWith("org-1", "freestyle");
+	});
+
 	it("shows the org's default and saves a new one", async () => {
 		mocks.client.putOrgSandboxProvider.mockResolvedValue({ providers: ["coder", "freestyle"], defaultProvider: "freestyle" });
 		const { invalidate } = renderRow();

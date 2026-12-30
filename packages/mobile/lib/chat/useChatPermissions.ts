@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef } from "react";
 import { isDontAskChoice } from "../../../shared/chat/config-options";
 import type { PermissionChoice } from "../permission-picker";
+import { useOrchestratorChat } from "./orchestratorChatContext";
 import { useEffortSliderSwitch } from "../useEffortSlider";
 import { approvalChoiceCopy, approvalLook, approvalOrder } from "./approvalCopy";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
@@ -28,6 +29,11 @@ export function permissionChoices(snapshot: Pick<ConversationSnapshot, "harness"
 }
 
 const NO_CHOICES: PermissionChoice[] = [];
+
+/** A V2 orchestrator's chat runs with permissions bypassed, when its agent can run so. */
+export function permissionsFixed(orchestratorV2: boolean, harness: string | undefined): boolean {
+	return orchestratorV2 && (!harness || approvalOrder(harness).includes("bypass-permissions"));
+}
 
 export type PendingSwitchPermissions = {
 	harness: string;
@@ -75,11 +81,13 @@ export function useChatPermissions({ snapshot, models, options, disabled, onSett
 	const runningMode = chat.choices.find((choice) => choice.selected)?.permissionMode ?? snapshot.settings.approvalMode ?? "default";
 	const chatMode = useMemo(() => switchBackMode(snapshot, runningMode) ?? runningMode, [snapshot, runningMode]);
 	const pending = useMemo(() => (pendingSwitch ? pendingSwitchChoices(pendingSwitch, chatMode) : undefined), [pendingSwitch, chatMode]);
-	const choices = pendingSwitch === null ? NO_CHOICES : pending?.choices ?? chat.choices;
+	// A V2 orchestrator runs with permissions bypassed when its agent can, so it offers no mode.
+	const fixed = permissionsFixed(useOrchestratorChat().v2, pendingSwitch?.harness ?? snapshot.harness);
+	const choices = pendingSwitch === null || fixed ? NO_CHOICES : pending?.choices ?? chat.choices;
 	const latest = useRef<(value: string) => void>(() => {});
 	latest.current = (value) => {
 		// With another agent picked, a mode is the switch's own, saved with it.
-		if (pendingSwitch === null) return;
+		if (pendingSwitch === null || fixed) return;
 		if (pendingSwitch) {
 			const picked = pending?.choices.find((choice) => choice.value === value);
 			if (picked && !picked.disabled) pendingSwitch.onPick(value as ApprovalMode);
