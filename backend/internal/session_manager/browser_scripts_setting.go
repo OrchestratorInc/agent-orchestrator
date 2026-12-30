@@ -66,7 +66,7 @@ func (m *Manager) browserRoute(ctx context.Context, chat bool) browserRoute {
 		domain.HarnessMastraCode, domain.HarnessCodewhale, domain.HarnessVibe, domain.HarnessKiro, domain.HarnessGrok,
 		domain.HarnessKimchi, domain.HarnessCursor, domain.HarnessDevin, domain.HarnessDroid, domain.HarnessAuggie,
 		domain.HarnessCommandCode, domain.HarnessStakpak, domain.HarnessAutohand, domain.HarnessCline, domain.HarnessAgy,
-		domain.HarnessFX, domain.HarnessMemcode:
+		domain.HarnessFX, domain.HarnessMemcode, domain.HarnessMuse:
 		return browserOptional
 	}
 	// The separate Perplexity device service has no terminal session credential.

@@ -116,7 +116,7 @@ func TestGetAgentHooksFootprintIsGitignored(t *testing.T) {
 
 func TestRootBrowserRegistryOnlyInIgnoredWorkspaces(t *testing.T) {
 	for _, ha := range Harnessed() {
-		if ha.Harness != domain.HarnessFX && ha.Harness != domain.HarnessMemcode {
+		if ha.Harness != domain.HarnessFX && ha.Harness != domain.HarnessMemcode && ha.Harness != domain.HarnessMuse {
 			continue
 		}
 		t.Run(string(ha.Harness), func(t *testing.T) {
@@ -151,8 +151,11 @@ func TestRootBrowserRegistryOnlyInIgnoredWorkspaces(t *testing.T) {
 			if ha.Harness == domain.HarnessFX && (!strings.Contains(string(raw), `"shared": false`) || !strings.Contains(string(raw), "${AO_BROWSER_CAPABILITY}")) {
 				t.Fatal("fx must use the current session only")
 			}
-			if ha.Harness == domain.HarnessFX {
-				cfg.ChatMode = true // Chat uses HTTP.
+			if ha.Harness == domain.HarnessMuse && (!strings.Contains(string(raw), `"transport": "stdio"`) || !strings.Contains(string(raw), `"mode": "optional"`)) {
+				t.Fatal("a missing local server must not block Muse startup")
+			}
+			if ha.Harness == domain.HarnessFX || ha.Harness == domain.HarnessMuse {
+				cfg.ChatMode = true // Chat already receives an ACP server.
 			} else {
 				cfg.BrowserRunCommand = ""
 			}

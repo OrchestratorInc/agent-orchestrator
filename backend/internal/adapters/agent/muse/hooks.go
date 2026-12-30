@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -85,11 +86,13 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if err := hookutil.AtomicWriteFile(path, append(data, '\n'), 0o600); err != nil {
 		return errors.Errorf("muse.GetAgentHooks: write hooks: %w", err)
 	}
-	return nil
+	// Muse aborts the entire launch if a required server fails to start.
+	server := browsertool.FilteredServer(browsertool.TerminalCommand(cfg))
+	server.Transport, server.Mode = "stdio", "optional"
+	return server.InstallIgnoredRoot(ctx, cfg.WorkspacePath)
 }
 
-// CleanupWorkspace removes the AO-owned managed-hook file. The method name is
-// part of the shared agent lifecycle; Muse's project workspace stays untouched.
+// CleanupWorkspace removes the AO-owned managed-hook file.
 func (p *Plugin) CleanupWorkspace(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
 	if err := ctx.Err(); err != nil {
 		return err

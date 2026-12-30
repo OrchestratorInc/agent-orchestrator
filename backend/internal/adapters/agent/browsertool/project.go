@@ -35,6 +35,8 @@ func InstallBeside(hooksPath, registryName, exe string) error {
 // references to the launch environment. Never serialize its values.
 type ProjectServer struct {
 	Stdio
+	Transport      string            `json:"transport,omitempty"`
+	Mode           string            `json:"mode,omitempty"`
 	Shared         *bool             `json:"shared,omitempty"`
 	ToolTimeoutMS  int               `json:"toolTimeoutMs,omitempty"`
 	TimeoutSeconds int               `json:"timeoutSeconds,omitempty"`
@@ -57,7 +59,7 @@ func (s ProjectServer) Write(path string) error {
 	return hookutil.AtomicWriteFile(path, []byte(s.contents(path, s.Command)), 0o600)
 }
 
-// fx and Memcode read a shared, project-root .mcp.json only after trust.
+// fx, Memcode and Muse read a project-root .mcp.json only after trust.
 // Never change a project's ignore rules, create an untracked change or
 // replace a tracked registry. Keep the ACP server named "ao" separate.
 func (s ProjectServer) InstallIgnoredRoot(ctx context.Context, dir string) error {
