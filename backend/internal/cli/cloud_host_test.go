@@ -979,8 +979,9 @@ func TestCloudSteerMovesAQueuedMessageIntoTheRunningTurn(t *testing.T) {
 			if err != nil || !strings.Contains(out, tc.want) {
 				t.Fatalf("send = %q, %v", out, err)
 			}
-			if asked := len(f.find(http.MethodPost, steer)); asked != map[string]int{"active": 1}[tc.activity] {
-				t.Fatalf("asked for the steer %d times", asked)
+			asked := f.find(http.MethodPost, steer)
+			if len(asked) != map[string]int{"active": 1}[tc.activity] || len(asked) == 1 && asked[0].query != "keepQuestionsOpen=true" {
+				t.Fatalf("asked for the steer with %+v", asked)
 			}
 			if tc.outcome != "queued" {
 				return

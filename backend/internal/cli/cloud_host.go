@@ -942,7 +942,7 @@ func (c *commandContext) cloudSteerQueued(ctx context.Context, id, turn string) 
 	var asked struct {
 		Event cloudEvent `json:"event"`
 	}
-	err := c.cloudSessionRequest(ctx, http.MethodPost, id, "/turns/"+url.PathEscape(turn)+"/steer-queued", nil, uuid.NewString(), &asked)
+	err := c.cloudSessionRequest(ctx, http.MethodPost, id, "/turns/"+url.PathEscape(turn)+"/steer-queued?keepQuestionsOpen=true", nil, uuid.NewString(), &asked)
 	var refused apiResponseError
 	switch {
 	case errors.As(err, &refused) && (refused.ErrorBody.Code == "TURN_NOT_QUEUED" || refused.ErrorBody.Code == "STEER_IN_PROGRESS"):

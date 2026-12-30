@@ -6397,8 +6397,10 @@ paths:
           description: >-
             Questions the agent asked without waiting stay open and can still
             be answered after this message. Without it, a person's message
-            closes the ones its sender may answer. A control plane that does
-            not know it ignores it.
+            closes the ones its sender may answer. While the running turn
+            waits on a question that is not async, the message stays queued:
+            steering it into that turn would cancel the question. A control
+            plane that does not know it ignores it.
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/UserTimezone"
       requestBody:
@@ -8045,6 +8047,16 @@ paths:
         message is never both steered and run. Offered when offering.features
         lists queued-steer.
       parameters:
+        - name: keepQuestionsOpen
+          in: query
+          required: false
+          schema:
+            type: boolean
+          description: >-
+            A running turn that waits on a question that is not async is not
+            steered, which would cancel the question (TURN_NOT_STEERABLE; the
+            message stays queued). A control plane that does not know it
+            ignores it.
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: false

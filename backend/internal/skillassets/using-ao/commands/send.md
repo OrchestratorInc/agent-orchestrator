@@ -128,7 +128,9 @@ without waiting. If the connection drops during a send, the error gives a
 the message twice. With `--attach`, repeat the same files and
 `--client-message-id` without `--steer`. `--recover-only` is not available
 there. A question that a Cloud session asked its user stays open after a
-message; read or answer it with `ao session answer <id> --host cloud`.
+message; read or answer it with `ao session answer <id> --host cloud`. If the
+running turn waits for that answer, the message may be read only when the turn
+ends.
 
 ## Steering and recovery
 
