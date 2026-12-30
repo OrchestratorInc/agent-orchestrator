@@ -96,11 +96,12 @@ func newServer(daemon Daemon, cfg SessionConfig, version string) *server {
 		s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
 		s.mcp.AddTool(mediaPostTool, s.callMediaPost)
 		if s.cfg.callerSession() != "" && strings.TrimSpace(s.cfg.SideConversationID) == "" {
-			s.mcp.AddTool(askUserTool, s.callAskUser)
+			s.mcp.AddTool(askUserReviewTool, s.callAskUser)
 		}
 		if strings.TrimSpace(s.cfg.BrowserCapability) != "" {
 			mcp.AddTool(s.mcp, browserTool, s.callBrowser)
 		}
+		s.addBrowserRunTool()
 	}
 	s.addCatalogTools()
 	s.addCanvasTools()
@@ -124,7 +125,7 @@ func newServer(daemon Daemon, cfg SessionConfig, version string) *server {
 }
 
 func (s *server) reportedToolName(name string) string {
-	if IsFixedTool(name) {
+	if IsFixedTool(name) && (s.browserRunAvailable() || name != browserRunToolName) {
 		return name
 	}
 	s.cuaMu.Lock()
@@ -137,12 +138,12 @@ func (s *server) reportedToolName(name string) string {
 
 // IsFixedTool reports whether name is one of the MCP server's built-in tools.
 func IsFixedTool(name string) bool {
-	return name == browserTool.Name || name == htmlPreviewTool.Name || name == htmlRenderTool.Name || name == mediaPostTool.Name || name == askUserTool.Name || isCatalogTool(name) || isCanvasTool(name)
+	return name == browserTool.Name || name == browserRunToolName || name == htmlPreviewTool.Name || name == htmlRenderTool.Name || name == mediaPostTool.Name || name == askUserTool.Name || isCatalogTool(name) || isCanvasTool(name)
 }
 
 // needsCuaTools reports whether a request may need the computer-use tools:
-// a tools/list, or a tools/call of a tool that is not an HTML, catalog or
-// canvas tool.
+// a tools/list, or a tools/call of a tool that is not an HTML, browser,
+// catalog or canvas tool.
 func needsCuaTools(method string, req mcp.Request) bool {
 	switch method {
 	case "tools/list":

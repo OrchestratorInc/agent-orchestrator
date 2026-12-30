@@ -193,6 +193,7 @@ type Store interface {
 	ReconcileSpanningPlans(ctx context.Context, conversationID string, now time.Time) error
 	MarkCompacted(ctx context.Context, conversationID string, at time.Time) error
 	ResolveApproval(ctx context.Context, conversationID, requestID, detailJSON string, now time.Time) error
+	UpdatePendingInput(ctx context.Context, conversationID, requestID, summary, detailJSON string, now time.Time) (bool, error)
 	RecordSessionEngaged(ctx context.Context, id domain.SessionID, at time.Time) error
 	HasPendingConversationInteractions(ctx context.Context, conversationID string) (bool, error)
 	FailPendingApprovals(ctx context.Context, conversationID string, now time.Time) error
@@ -284,6 +285,7 @@ type Controller struct {
 	onAccountChanged   func(domain.SessionID, string, domain.AgentHarness)
 	recheckAccount     func(domain.SessionID, domain.AgentHarness)
 	prChanged          func(domain.SessionID)
+	onInterrupt        func(domain.SessionID)
 	prCreated          func(domain.SessionID, []string)
 	// turnsDispatched is Options.TurnsDispatched; set after construction.
 	turnsDispatched        func(domain.SessionID, []string)
@@ -352,6 +354,7 @@ type Controller struct {
 	compactionPending bool
 	providerCycle     bool
 	askQuestions      map[string]*askQuestion
+	reviewAskMu       sync.Mutex
 	// Provider calls keep automatic hibernation out without blocking explicit Kill.
 	operations              int
 	opsIdle                 chan struct{}
@@ -649,6 +652,7 @@ func newController(
 	onAccountChanged func(domain.SessionID, string, domain.AgentHarness),
 	recheckAccount func(domain.SessionID, domain.AgentHarness),
 	prChanged func(domain.SessionID),
+	onInterrupt func(domain.SessionID),
 	prCreated func(domain.SessionID, []string),
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation),
 	queuedSwitch func(domain.SessionID),
@@ -673,6 +677,7 @@ func newController(
 		onAccountChanged:       onAccountChanged,
 		recheckAccount:         recheckAccount,
 		prChanged:              prChanged,
+		onInterrupt:            onInterrupt,
 		prCreated:              prCreated,
 		onCodexCapacityChanged: onCodexCapacityChanged,
 		queuedSwitch:           queuedSwitch,
@@ -937,12 +942,18 @@ func (p *nativeHistoryCheckpoint) captureAOHighWater(
 	if latest == nil {
 		return
 	}
-	p.retireSupersededLegacyFacts(sessionID, turnsByID, messages, latest)
+	p.retireSupersededLegacyFacts(sessionID, turnsByID, messages, activities, latest)
 	p.aoHighWater = evidence(latest)
 	p.replayIndex = indexNativeHistoryTurnsForHarness(p.harness, turns, messages, activities)
 }
 
-func (p *nativeHistoryCheckpoint) retireSupersededLegacyFacts(sessionID domain.SessionID, turns map[string]*domain.ConversationTurn, messages []domain.ConversationMessage, latest *domain.ConversationTurn) {
+func (p *nativeHistoryCheckpoint) retireSupersededLegacyFacts(
+	sessionID domain.SessionID,
+	turns map[string]*domain.ConversationTurn,
+	messages []domain.ConversationMessage,
+	activities []domain.ConversationActivity,
+	latest *domain.ConversationTurn,
+) {
 	retire := func(text *string, observedAt time.Time, role domain.MessageRole, trust ports.ChatHistoryMismatchDimension) {
 		if *text == "" || observedAt.IsZero() || (trust != ports.ChatHistoryMismatchUntrustedUserText && trust != ports.ChatHistoryMismatchUntrustedAssistantText) {
 			return
@@ -957,6 +968,13 @@ func (p *nativeHistoryCheckpoint) retireSupersededLegacyFacts(sessionID domain.S
 				newest = turn
 			}
 		}
+		before := latest.RequestedAt
+		if newest == nil && role == domain.MessageRoleUser {
+			if latest.StartedAt != nil && !latest.StartedAt.IsZero() {
+				before = *latest.StartedAt
+			}
+			newest = priorSteerTurn(sessionID, turns, activities, *text, observedAt, before)
+		}
 		if newest == nil || newest.State != domain.TurnStateCompleted {
 			return
 		}
@@ -964,12 +982,39 @@ func (p *nativeHistoryCheckpoint) retireSupersededLegacyFacts(sessionID domain.S
 			p.requireNewerTurn = true
 			return
 		}
-		if observedAt.Before(latest.RequestedAt) && newest.RequestedAt.Before(latest.RequestedAt) {
+		if observedAt.Before(before) && newest.RequestedAt.Before(latest.RequestedAt) {
 			*text = ""
 		}
 	}
 	retire(&p.latestUserPrompt, p.latestUserPromptAt, domain.MessageRoleUser, p.userMismatch)
 	retire(&p.latestAssistantUpdate, p.latestAssistantUpdateAt, domain.MessageRoleAssistant, p.assistantMismatch)
+}
+
+// A queued prompt promoted into a running turn disappears from the message
+// snapshot. Its steer records delivery. A delivery before the hook cannot
+// prove that a later submission of the same text reached the provider.
+func priorSteerTurn(
+	sessionID domain.SessionID,
+	turns map[string]*domain.ConversationTurn,
+	activities []domain.ConversationActivity,
+	text string,
+	observedAt, before time.Time,
+) *domain.ConversationTurn {
+	for _, activity := range activities {
+		if activity.Kind != domain.ActivityKindSystem || activity.Status != domain.ActivityStatusCompleted ||
+			activity.CreatedAt.Before(observedAt) || !activity.CreatedAt.Before(before) {
+			continue
+		}
+		turn := turns[activity.TurnID]
+		if turn == nil || turn.HandledBySessionID != sessionID || turn.RolledBackAt != nil ||
+			turn.State != domain.TurnStateCompleted || turn.ProviderTurnID == "" || !turn.RequestedAt.Before(before) {
+			continue
+		}
+		if input, ok := steerInput(activity); ok && (nativeHistoryTextMatches(text, input.text) || nativeHistoryTextMatches(text, input.rawText)) {
+			return turn
+		}
+	}
+	return nil
 }
 
 func (p nativeHistoryCheckpoint) mismatches(
@@ -4068,6 +4113,7 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, p
 			}
 			providerTurnID = target.ProviderTurnID
 		}
+		c.notifyInterrupt()
 		if err := c.conv.Interrupt(ctx, providerTurnID); err != nil &&
 			!errors.Is(err, ports.ErrChatNoActiveTurn) {
 			c.log.Warn("provider interrupt during reconciliation failed",
@@ -4090,6 +4136,7 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, p
 		return errStopNotWanted
 	}
 
+	c.notifyInterrupt()
 	if err := c.conv.Interrupt(ctx, turn); err != nil {
 		if errors.Is(err, ports.ErrChatNoActiveTurn) {
 			// Serialize durable settlement, memory cleanup, and queue promotion so
@@ -4119,6 +4166,13 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, p
 		return errors.Errorf("interrupt turn %s: %w", turn, err)
 	}
 	return nil
+}
+
+func (c *Controller) notifyInterrupt() {
+	if c.onInterrupt == nil || c.reviewID != "" {
+		return
+	}
+	c.onInterrupt(c.sessionID)
 }
 
 // stopTarget reads the turn a Stop was aimed at. stopped reports a turn that
@@ -5248,20 +5302,13 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		if event.Input == nil {
 			return nil
 		}
-		detail, _ := json.Marshal(map[string]any{
-			"inputMode":     event.Input.Mode,
-			"message":       event.Input.Message,
-			"schema":        event.Input.Schema,
-			"url":           event.Input.URL,
-			"elicitationId": event.Input.ElicitationID,
-		})
 		return c.store.UpsertActivity(ctx, c.conversation.ID, event.ProviderTurnID,
 			domain.ConversationActivity{
 				ID:             c.newID(),
 				Kind:           domain.ActivityKindUserInput,
 				Status:         domain.ActivityStatusPending,
 				Summary:        firstNonEmpty(event.Input.Message, "The agent needs more information"),
-				Detail:         detail,
+				Detail:         inputDetail(event.Input),
 				RequestID:      event.RequestID,
 				ProviderItemID: event.ProviderItemID,
 			}, now)
@@ -6261,4 +6308,15 @@ func commandDetailCreatedPRs(detail []byte) []string {
 		return nil
 	}
 	return domain.CreatedPRURLs(d.Command, d.Output)
+}
+
+func inputDetail(input *ports.ChatInputRequest) json.RawMessage {
+	detail, _ := json.Marshal(map[string]any{
+		"inputMode":     input.Mode,
+		"message":       input.Message,
+		"schema":        input.Schema,
+		"url":           input.URL,
+		"elicitationId": input.ElicitationID,
+	})
+	return detail
 }

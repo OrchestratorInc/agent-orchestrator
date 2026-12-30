@@ -7,6 +7,7 @@ import {
 	type WorkspaceSession,
 } from "../types/workspace";
 import { deliverableArtifacts, type ArtifactBundle } from "../../../../packages/shared/artifacts/deliverables";
+export { artifactTitle } from "../../../../packages/shared/artifacts/artifact-names";
 import type { KeptArtifactSet } from "../hooks/useKeptArtifacts";
 import type { TFunction } from "i18next";
 import type { CloudShareAccess, HostShareLink } from "../../shared/cloud-share";
@@ -19,6 +20,8 @@ import { isArchivedSession } from "./standalone-archive";
 
 /** The largest artifact read as text, so also the largest one that can be edited. */
 export const MAX_ARTIFACT_TEXT_BYTES = 256 * 1024;
+/** The largest page whose text can be edited in place. */
+export const MAX_ARTIFACT_SOURCE_BYTES = 8 * 1024 * 1024;
 
 /** One artifact file in the Artifacts list, with the session that wrote it. */
 export type ArtifactRow = {

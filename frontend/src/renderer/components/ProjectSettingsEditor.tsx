@@ -7,7 +7,7 @@ import { OrchestratorNameField } from "./projectbots/OrchestratorLookSettings";
 import type { ProjectSettingsSaveState, ProjectSettingsSection as SettingsSection } from "./ProjectSettingsForm";
 import { deriveRepoHost, deriveRepoPath, IntakeFields, intakeNeedsRule } from "./IntakeFields";
 import { ProductExternalLink } from "./ProductExternalLink";
-import { AgentModelField, ProjectAttributionToggles, ProjectAutoReviewToggle, ProjectBrowserStartSelect, OrchestratorSummaryToggle, ProjectCoAuthorCommitsToggle, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
+import { AgentModelField, ProjectAttributionToggles, ProjectAutoReviewToggle, ProjectBrowserStartSelect, OrchestratorSummaryToggle, ProjectCoAuthorCommitsToggle, ProjectReviewQuestionToggle, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { Button } from "./ui/button";
 
@@ -31,6 +31,8 @@ export type ProjectSettingsDraft = {
 	orchestratorPermissions: string;
 	reviewerPermissions: string;
 	autoReview: boolean;
+	/** Orchestrator V2: ask in the chat whether to review a ready PR. */
+	reviewQuestion?: boolean;
 	/** Local-only: workers may ask AO to review their own PRs. */
 	workersRequestReview?: boolean;
 	/** Local-only: sessions open their desktop browser in a temporary profile. */
@@ -50,6 +52,15 @@ export type ProjectSettingsDraft = {
 };
 
 const roles = ["worker", "orchestrator", "reviewer"] as const;
+/** What a review card in the chat can change while settings are open. */
+const REVIEWER_FIELDS = ["reviewerHarness", "reviewerModel", "reviewerMode", "reviewerEffort", "reviewerPermissions"] as const;
+const REVIEW_FIELDS = ["autoReview", "reviewQuestion", ...REVIEWER_FIELDS] as const;
+const isReviewerField = (field: string) => REVIEWER_FIELDS.some((name) => name === field);
+const changedReviewFields = (previous: ProjectSettingsDraft, next: ProjectSettingsDraft) => {
+	const reviewerChanged = REVIEWER_FIELDS.some((field) => previous[field] !== next[field]);
+	return REVIEW_FIELDS.filter((field) => isReviewerField(field) ? reviewerChanged : previous[field] !== next[field]);
+};
+const pickFields = (values: ProjectSettingsDraft, fields: readonly (keyof ProjectSettingsDraft)[]) => Object.fromEntries(fields.map((field) => [field, values[field]]));
 export type ProjectSettingsRole = typeof roles[number];
 export type ProjectAgentPickerProps = {
 	role: ProjectSettingsRole;
@@ -165,6 +176,22 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 			? { ...current, orchestratorAgent: next.agent, orchestratorModel: next.model }
 			: current);
 	}, [initialValues.orchestratorAgent, initialValues.orchestratorModel, refreshOrchestratorDefaults]);
+	const upstreamReviews = useRef(initialValues);
+	const upstreamReviewsKey = JSON.stringify(REVIEW_FIELDS.map((field) => initialValues[field]));
+	useEffect(() => {
+		const previous = upstreamReviews.current;
+		upstreamReviews.current = initialValues;
+		const changed = changedReviewFields(previous, initialValues);
+		if (!refreshOrchestratorDefaults || changed.length === 0) return;
+		const baseline = JSON.parse(saved.current) as ProjectSettingsDraft;
+		const refreshed = (values: ProjectSettingsDraft, fields: typeof changed) => ({ ...values, ...pickFields(initialValues, fields) });
+		saved.current = JSON.stringify(refreshed(baseline, changed));
+		setDraft((current) => {
+			const reviewerEdited = REVIEWER_FIELDS.some((field) => current[field] !== baseline[field]);
+			return refreshed(current, changed.filter((field) => isReviewerField(field) ? !reviewerEdited : current[field] === baseline[field]));
+		});
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- the key covers every field read here.
+	}, [upstreamReviewsKey, refreshOrchestratorDefaults]);
 	const failedKey = useRef<{ draft: string; validity?: string; section?: SettingsSection; field?: ValidationField } | undefined>(undefined);
 	const [error, setError] = useState<string>();
 	const [replacementError, setReplacementError] = useState<string>();
@@ -173,17 +200,20 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const [validity, setValidity] = useState({ worker: true, orchestrator: true, reviewer: true });
 	const mutation = useMutation({
 		mutationFn: (values: ProjectSettingsDraft) => save(values, JSON.parse(saved.current) as ProjectSettingsDraft),
-		onMutate: () => orchestratorRefreshVersion.current,
-		onSuccess: (result, values, startedAtVersion) => {
-			const newerRefresh = refreshOrchestratorDefaults && startedAtVersion !== undefined && startedAtVersion !== orchestratorRefreshVersion.current;
+		onMutate: () => ({ version: orchestratorRefreshVersion.current, reviews: upstreamReviews.current }),
+		onSuccess: (result, values, started) => {
+			const newerRefresh = refreshOrchestratorDefaults && started !== undefined && started.version !== orchestratorRefreshVersion.current;
 			const latest = upstreamOrchestrator.current;
-			const normalized = newerRefresh
-				? { ...(result.values ?? values), orchestratorAgent: latest.agent, orchestratorModel: latest.model }
-				: result.values ?? values;
+			const newerReviews = refreshOrchestratorDefaults && started ? changedReviewFields(started.reviews, upstreamReviews.current) : [];
+			const normalized = {
+				...(result.values ?? values),
+				...(newerRefresh ? { orchestratorAgent: latest.agent, orchestratorModel: latest.model } : {}),
+				...pickFields(upstreamReviews.current, newerReviews),
+			};
 			saved.current = JSON.stringify(normalized);
 			failedKey.current = undefined;
 			setDraft((current) => {
-				if (JSON.stringify(current) === JSON.stringify(values)) return normalized;
+				if (JSON.stringify(current) === JSON.stringify(values)) return { ...normalized, ...pickFields(current, newerReviews) };
 				if (!newerRefresh && normalized.orchestratorAgent !== values.orchestratorAgent && current.orchestratorAgent === values.orchestratorAgent && current.orchestratorModel === values.orchestratorModel) {
 					return { ...current, orchestratorAgent: normalized.orchestratorAgent, orchestratorModel: normalized.orchestratorModel, orchestratorMode: normalized.orchestratorMode, orchestratorEffort: normalized.orchestratorEffort, orchestratorPermissions: normalized.orchestratorPermissions };
 				}
@@ -275,6 +305,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const pullRequests = <>
 		<ProjectSettingsSection title={t("settings.project.pullRequests")} titleHidden={section === "pullRequests"} grouped>
 			{settingRow("autoReview", ["autoReview"], <ProjectAutoReviewToggle description={autoReviewDescription} checked={draft.autoReview} onCheckedChange={(autoReview) => patch({ autoReview })} />)}
+			{capabilities.orchestrator && draft.reviewQuestion !== undefined && settingRow("reviewQuestion", ["reviewQuestion"], <ProjectReviewQuestionToggle checked={draft.reviewQuestion} onCheckedChange={(reviewQuestion) => patch({ reviewQuestion })} />)}
 			{capabilities.workersRequestReview && settingRow("workersRequestReview", ["workersRequestReview"], <ProjectWorkersRequestReviewToggle checked={draft.workersRequestReview ?? false} onCheckedChange={(workersRequestReview) => patch({ workersRequestReview })} />)}
 			{capabilities.coAuthorCommits && settingRow("coAuthorCommits", ["coAuthorCommits"], <ProjectCoAuthorCommitsToggle checked={draft.coAuthorCommits ?? true} onCheckedChange={(coAuthorCommits) => patch({ coAuthorCommits })} />)}
 		</ProjectSettingsSection>

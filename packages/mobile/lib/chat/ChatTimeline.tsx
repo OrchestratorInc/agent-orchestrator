@@ -105,6 +105,7 @@ import { OrchestratorQuestionCard, OrchestratorQuestionContext, OrchestratorQues
 import { askedAndAnswered, givenAnswers, questionEnding, questionInChat } from "./orchestratorQuestion";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
 import { ReplyPacingContext, usePacedReply, type ReplyPacing } from "./usePacedReply";
+import { withoutWakeTag } from "../../../shared/chat/wake-tags";
 import { LiveRepliesContext, useLiveReplyText, type LiveReplies } from "./liveReplies";
 import { useContentFloor } from "./contentFloor";
 import { FollowScrollView, glideStyles, useCardFollow, useFollowGlide } from "./followGlide";
@@ -204,8 +205,8 @@ import { AccountHandoffRow, UsageLimitNotice } from "./UsageLimitNotice";
 import { accountHandoffNote } from "./usageLimit";
 import { TurnArtifacts, useTurnArtifactSource } from "./TurnArtifacts";
 import { turnResults } from "./turnArtifactsModel";
-import { ConversationHarness, HostSenderMessage, LatestWorkerUpdates, OpeningBrief, OriginMessageView, PullRequestEvent, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
-import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, sharedFrom, stripSenderPrefix, type PullRequestRef } from "./automationMessages";
+import { AutomationView, ConversationHarness, HostSenderMessage, LatestWorkerUpdates, OpeningBrief, OriginMessageView, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
+import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, sharedFrom, steeredAutomationOf, stripSenderPrefix, type PullRequestRef } from "./automationMessages";
 import { samePullRequest } from "../../../shared/chat/pull-request-automation";
 import { isAutomationSteer, SteerNote } from "./SteerMessage";
 import { SessionStartupStatus } from "./SessionStartup";
@@ -662,14 +663,14 @@ function Timeline({
 	// Matched against every item: a send the daemon queued sits in the queue, not the list.
 	const orchestrator = useOrchestratorChat();
 	const items = useMemo(() => {
-		const all = readableConversationItems(snapshot, sentTurnId, orchestrator.on);
+		const all = readableConversationItems(snapshot, sentTurnId, orchestrator.on || orchestrator.botReplies);
 		const said = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns, true, snapshot.items) : orchestrator.hadOrchestrator ? orchestratorV2Items(all, snapshot.turns, false, snapshot.items) : all;
 		// A reaction shows on its message's bubble; one that brought worker reports stays for those.
 		const readable = orchestrator.v2 || orchestrator.hadOrchestrator ? said.filter((item) => !reactionOf(item) || (item.kind === "message" && piggybackedUpdates(item).length > 0)) : said;
 		if (!anchor?.text || snapshot.items.some((item) => matchesSend(item, anchor))) return readable;
 		const optimistic = optimisticSentItem(anchor, newestSequence(snapshot.items));
 		return optimistic ? [...readable, optimistic] : readable;
-	}, [anchor, orchestrator.on, orchestrator.v2, orchestrator.hadOrchestrator, sentTurnId, snapshot]);
+	}, [anchor, orchestrator.on, orchestrator.botReplies, orchestrator.v2, orchestrator.hadOrchestrator, sentTurnId, snapshot]);
 	// What its chat held before it became an orchestrator keeps the look it had.
 	const eras = useMemo(() => orchestrator.face || orchestrator.hadOrchestrator ? orchestratorEras(items, Boolean(orchestrator.face)) : undefined, [items, orchestrator.face, orchestrator.hadOrchestrator]);
 	const beforeOrchestrator = useMemo(() => eras && new Set(items.filter((_, index) => !eras[index]).map((item) => item.id)), [eras, items]);
@@ -1766,7 +1767,8 @@ function StartupStatus({ startup }: { startup: TimelineStartup }) {
  */
 function AssistantReply({ message, conversationId, completed, above, below }: { message: ConversationMessage; conversationId: string; completed: boolean } & Joins) {
 	// What the agent has written so far, newer than `message` while only its text grows.
-	const written = useLiveReplyText(message);
+	const live = useLiveReplyText(message);
+	const written = useOrchestratorChat().v2 && live !== message.text ? withoutWakeTag(live) : live;
 	const text = usePacedReply(message.id, written, message.streaming);
 	const revealing = text.length < written.length;
 	const quotable = completed && !message.streaming && !revealing;
@@ -1819,7 +1821,7 @@ const TimelineItem = memo(function TimelineItem({
 	const userRow = useMenuRowWidth(rowEstimate);
 	const bubbleWidth = Math.floor((userRow.width ?? rowEstimate) * 0.88);
 	// In a V2 orchestrator's turns the person's bubbles take its colour, under white text.
-	const { on: orchestratorOn, tint: orchestratorTint } = useOrchestratorChat();
+	const { on: orchestratorOn, botReplies, tint: orchestratorTint } = useOrchestratorChat();
 	const inOrchestratorTurn = useContext(OrchestratorTurnContext);
 	const tint = inOrchestratorTurn ? orchestratorTint : undefined;
 	const question = useContext(OrchestratorQuestionContext);
@@ -1910,7 +1912,7 @@ const TimelineItem = memo(function TimelineItem({
 		return <ProviderSwitchMarker activity={item} />;
 	}
 	if (orchestratorOn && orchestratorMessageOf(item)) return <OrchestratorMessageRow activity={item} conversationId={conversationId} above={above} below={below} />;
-	const botReply = orchestratorOn ? botReplyOf(item) : undefined;
+	const botReply = orchestratorOn || botReplies ? botReplyOf(item) : undefined;
 	if (botReply) return <BotReplyRow reply={botReply} createdAt={item.createdAt} />;
 	const era = orchestratorOn ? orchestratorEraMarker(item) : undefined;
 	if (era) return <OrchestratorEraMarker era={era} />;
@@ -1925,12 +1927,13 @@ const TimelineItem = memo(function TimelineItem({
 			const card = <SharedMessage {...shared} bubble={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]} text={[styles.userText, tintedText]} />;
 			return detail.senderHost ? <HostSenderMessage sender={detail.senderHost} body={shared.body} createdAt={item.createdAt} fallback={card} /> : card;
 		}
+		// AO's own message (a PR nudge, a notice, the user's action) steered into the turn: drawn as it reads between turns.
+		const automation = steeredAutomationOf(item);
+		if (automation) {
+			return <View style={styles.steerRow} testID="steered-automation"><AutomationView automation={automation} createdAt={item.createdAt} />{files(true)}<SteerNote detail={detail} /></View>;
+		}
 		if (isAutomationSteer(detail)) {
 			const sender = detail.senderSessionId?.trim();
-			// AO Cloud's pull request feedback, queued then steered: its event, as it read while queued.
-			if (detail.pullRequestEvent && !sender) {
-				return <View style={styles.steerRow} testID="steered-pull-request-event"><PullRequestEvent automation={detail.pullRequestEvent} createdAt={item.createdAt} />{files(true)}<SteerNote detail={detail} /></View>;
-			}
 			const card = <OriginMessage label={detail.senderDisplayName?.trim() || sender || "Automation"} text={sender ? stripSenderPrefix(text, sender).trim() : text} />;
 			return <View style={styles.steerRow}>{sender ? <OriginMessageView message={item} fallback={card} /> : card}{files(true)}<SteerNote detail={detail} /></View>;
 		}

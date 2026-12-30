@@ -96,6 +96,24 @@ func SessionInterfaceTransitionBoundaryMessageID(transitionID string) string {
 	return "interface-transition:" + transitionID + ":context-boundary"
 }
 
+// OrchestratorMoveNoteKind says why an orchestrator's agent gets a hidden note first in the chat it moved to.
+type OrchestratorMoveNoteKind string
+
+// The move stopped a task, or closed a question the user had not answered.
+const (
+	OrchestratorMoveContinues OrchestratorMoveNoteKind = "continue"
+	OrchestratorMoveAsksAgain OrchestratorMoveNoteKind = "ask"
+)
+
+// OrchestratorGreetingMessagePrefix starts the client message id of the notes that have an orchestrator write first.
+// The chat hides them, so its reply is what the user sees.
+const OrchestratorGreetingMessagePrefix = "orchestrator-greeting:"
+
+// OrchestratorMoveNoteMessageID is the client message id of a move's note. Clients read the kind from it.
+func OrchestratorMoveNoteMessageID(kind OrchestratorMoveNoteKind, moveID string) string {
+	return OrchestratorGreetingMessagePrefix + string(kind) + ":" + moveID
+}
+
 // SessionInterfaceTransition is the durable controller-handoff record, for a
 // move between interfaces or between provider accounts. The session row (and
 // its account binding) remains the authority for what is committed; this row

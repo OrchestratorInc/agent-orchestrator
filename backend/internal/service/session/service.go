@@ -246,6 +246,19 @@ type terminalTitleSource interface {
 type Service struct {
 	backgroundCI     func(context.Context) bool
 	orchestratorMode func(context.Context) domain.OrchestratorMode
+	// greetedInV2 holds the projects greeted since V2 was last turned on, so a move to V2 greets once.
+	greetedInV2 sync.Map
+	// v2MarkMu keeps a move that ends and a page that opens from both writing the "V1 → V2" line.
+	v2MarkMu sync.Mutex
+	// firstFocusFollowed holds the projects whose first question is being followed until it is shown.
+	firstFocusFollowed sync.Map
+	// movedWork holds, for each project whose orchestrator took unfinished work to Chat, the move its note belongs to.
+	movedWork sync.Map
+	// resumingWork holds the projects whose new orchestrator is being handed its predecessor's unfinished request.
+	resumingWork sync.Map
+	// userResumes counts the user's resumes under way by session id: each greets once it succeeds.
+	userResumes   map[domain.SessionID]int
+	userResumesMu sync.Mutex
 	// preferredAgent picks the agent for a project role that names none.
 	preferredAgent func(context.Context) domain.AgentHarness
 	// standaloneAgent is the Settings default agent for a session without a
@@ -1558,6 +1571,8 @@ func (s *Service) ExitAgent(ctx context.Context, id domain.SessionID) (ExitAgent
 // session or recreating its workspace. It is the user's resume: an
 // orchestrator coming back this way tells the user what it does.
 func (s *Service) ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error) {
+	s.countUserResume(id, 1)
+	defer s.countUserResume(id, -1)
 	out, err := s.ResumeAgentQuietly(ctx, id)
 	if err == nil {
 		s.greetReturningOrchestrator(ctx, out.Session)

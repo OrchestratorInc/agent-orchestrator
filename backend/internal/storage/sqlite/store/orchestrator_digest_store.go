@@ -158,7 +158,7 @@ func (s *Store) WakeTurnReply(ctx context.Context, turnID string) (domain.TurnSt
 	}
 	var parts []string
 	for _, text := range texts {
-		if text = strings.TrimSpace(text); text != "" {
+		if text = strings.TrimSpace(domain.KeepDotsInCode(text)); text != "" {
 			parts = append(parts, text)
 		}
 	}

@@ -13,12 +13,14 @@ const { api, cloud } = vi.hoisted(() => ({
 		pauses: new Map<string, (reply: Reply) => void>(),
 		repos: [] as { name: string; sourcePath: string; origin: string }[],
 		removed: [] as string[],
+		needsYou: [] as { id: string }[] | undefined,
 	},
 }));
 
 vi.mock("../../lib/host-clients", () => ({
 	clientForSessionHost: () => ({
-		GET: async () => {
+		GET: async (path: string) => {
+			if (path.endsWith("/needs-you")) return api.needsYou ? { data: { items: api.needsYou } } : { error: { code: "ROUTE_NOT_FOUND" } };
 			api.reads += 1;
 			return { data: { routines: api.routines.map((routine) => ({ ...routine })) } };
 		},
@@ -95,6 +97,36 @@ it("keeps the repo the daemon matches to a wanted folder spelled another way, an
 	await act(async () => { await result.current.saveRepos(["/src/API"]); });
 	expect(api.removed).toEqual(["web"]);
 	api.repos = [];
+});
+
+describe("useProjectBotOps: what needs the user", () => {
+	const session = (id: string, more = {}) => ({ id, title: id, status: "working", prs: [], ...more });
+	const pr = (number: number, more = {}) => ({ url: `https://github.com/o/r/pull/${number}`, number, state: "open", ci: "passing", mergeability: "mergeable", review: "approved", reviewComments: false, ...more });
+	const project = { ...workspace, sessions: [
+		session("home", { kind: "orchestrator", status: "needs_input" }),
+		session("asks", { status: "needs_input" }),
+		session("ended", { status: "needs_input", isTerminated: true }),
+		session("prs", { prs: [pr(1), pr(2, { review: "review_required", mergeability: "blocked" }), pr(3, { ci: "failing" }), pr(4, { reviewComments: true }), pr(5, { state: "merged" })] }),
+	] } as unknown as WorkspaceSummary;
+	const read = (target: object) => {
+		const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={newClient()}>{children}</QueryClientProvider>;
+		return renderHook(() => useProjectBotOps(project, target, "home").needsYou, { wrapper }).result;
+	};
+	const derived = [["question", "asks"], ["merge", "prs"], ["review", "prs"]];
+
+	it("shows the daemon's list as it is", async () => {
+		api.needsYou = [{ id: "b" }, { id: "a" }];
+		const result = read({});
+		await waitFor(() => expect(result.current).toEqual([{ id: "b" }, { id: "a" }]));
+	});
+
+	it("falls back to the session list on a host without the list, and in Cloud", async () => {
+		api.needsYou = undefined;
+		const older = read({ hostId: "old" });
+		await waitFor(() => expect(older.current?.map((item) => [item.kind, item.sessionId])).toEqual(derived));
+		expect(read({ cloudOrgId: "org-1" }).current?.map((item) => [item.kind, item.sessionId])).toEqual(derived);
+		api.needsYou = [];
+	});
 });
 
 describe("useProjectBotOps: a Cloud orchestrator's routines", () => {
