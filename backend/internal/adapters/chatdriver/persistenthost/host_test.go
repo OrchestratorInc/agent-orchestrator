@@ -1616,3 +1616,19 @@ func TestCodexHistoryReplyDoesNotCloseBusySession(t *testing.T) {
 		t.Fatal("overlapping read did not receive its own RPC error")
 	}
 }
+
+func TestCodexHistoryReplyExceedsRemainingQueueBudget(t *testing.T) {
+	h := &host{shutdown: make(chan struct{})}
+	s := &pooledSession{host: h, ready: make(chan struct{}, 1)}
+	p := &providerPool{calls: map[int64]codexCall{1: {session: s, method: "thread/turns/list", id: json.RawMessage("5")}}}
+	s.send(make([]byte, maxDetachedBytes-8))
+	p.dispatchCodex([]byte(`{"id":1,"result":{"data":[]}}`))
+	select {
+	case <-h.shutdown:
+		t.Fatal("read closed the session when the notification queue was nearly full")
+	default:
+	}
+	if len(s.queue) != 2 || !bytes.Contains(s.queue[1].data, []byte(`"id":5`)) {
+		t.Fatal("history response lost")
+	}
+}
