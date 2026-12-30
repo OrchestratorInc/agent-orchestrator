@@ -116,7 +116,7 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	r.Use(v2Guard.middleware)
 	gate.callerRules = []func(*http.Request) error{
 		guard.refusal, v2Guard.refusal,
-		api.webhook.CallerRefusal, api.projects.CallerRefusal, api.folders.CallerRefusal, api.conversations.CallerRefusal,
+		api.webhook.CallerRefusal, api.projects.CallerRefusal, api.folders.CallerRefusal, api.sessions.CallerRefusal, api.conversations.CallerRefusal,
 	}
 	// Account-management and computer-use routes retain their exact
 	// renderer-only boundary, even for authenticated LAN callers, and so do

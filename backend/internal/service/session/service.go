@@ -722,25 +722,51 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	return s.spawnUnlessAutoPaused(ctx, cfg, func(spawnCtx context.Context) (domain.Session, int, int, error) { return s.spawn(spawnCtx, cfg) })
 }
 
-// placeInFolder resolves cfg.Folder in the list that will show the worker: its orchestrator's project when an
-// orchestrator starts it, else its own project or the standalone sessions.
+// placeInFolder resolves cfg.Folder in the list that will show the worker.
 func (s *Service) placeInFolder(ctx context.Context, cfg *ports.SpawnConfig) error {
+	list, err := s.folderList(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	folder, err := s.folders.Placement(ctx, list, cfg.Folder)
+	if err != nil {
+		return err
+	}
+	cfg.FileIn = &folder
+	return nil
+}
+
+// CheckFolder refuses a caller that may not file a new session in cfg.Folder. It changes nothing.
+func (s *Service) CheckFolder(ctx context.Context, cfg ports.SpawnConfig) error {
+	if strings.TrimSpace(cfg.Folder) == "" {
+		return nil
+	}
+	list, err := s.folderList(ctx, &cfg)
+	if err != nil {
+		return err
+	}
+	return s.folders.CheckCaller(ctx, list)
+}
+
+// folderList is the list that will show the worker: its orchestrator's project when an orchestrator starts it,
+// else its own project or the standalone sessions.
+func (s *Service) folderList(ctx context.Context, cfg *ports.SpawnConfig) (domain.ProjectID, error) {
 	if cfg.Kind != domain.KindWorker {
-		return apierr.Invalid("SESSION_FOLDER_WORKERS_ONLY", "Only worker sessions go in folders.", nil)
+		return "", apierr.Invalid("SESSION_FOLDER_WORKERS_ONLY", "Only worker sessions go in folders.", nil)
 	}
 	if s.folders == nil {
-		return apierr.Invalid("SESSION_FOLDERS_UNAVAILABLE", "Folders are not available here.", nil)
+		return "", apierr.Invalid("SESSION_FOLDERS_UNAVAILABLE", "Folders are not available here.", nil)
 	}
 	list := cmp.Or(cfg.ProjectID, domain.StandaloneLinkProject)
 	parentID, err := s.recordedParent(ctx, cfg.ParentSessionID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	cfg.ParentSessionID = parentID
 	if parentID != "" {
 		parent, found, err := s.store.GetSession(ctx, parentID)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if found && parent.Kind == domain.KindOrchestrator && parent.ProjectID != "" {
 			list = parent.ProjectID
@@ -749,18 +775,13 @@ func (s *Service) placeInFolder(ctx context.Context, cfg *ports.SpawnConfig) err
 	if grant := access.CallerFrom(ctx).Grant; grant != nil {
 		action, ok := access.ActionByID("session-folder.create")
 		if !ok {
-			return errors.Errorf("session-folder.create is not in the access catalog")
+			return "", errors.Errorf("session-folder.create is not in the access catalog")
 		}
 		if refusal := grant.Check(action, string(list), true); refusal != nil {
-			return apierr.Forbidden("GRANT_REFUSED", refusal.Message)
+			return "", apierr.Forbidden("GRANT_REFUSED", refusal.Message)
 		}
 	}
-	folder, err := s.folders.Placement(ctx, list, cfg.Folder)
-	if err != nil {
-		return err
-	}
-	cfg.FileIn = &folder
-	return nil
+	return list, nil
 }
 
 // recordedParent is the parent the manager will record: the calling session

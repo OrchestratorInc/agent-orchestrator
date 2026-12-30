@@ -852,6 +852,24 @@ func (s readOnlySessions) List(ctx context.Context, filter sessionsvc.ListFilter
 	return s.reads.List(ctx, filter)
 }
 
+func (s readOnlySessions) CheckFolder(ctx context.Context, cfg ports.SpawnConfig) error {
+	return s.reads.CheckFolder(ctx, cfg)
+}
+
+func (s readOnlySessions) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
+	if cfg.Folder == "" {
+		return s.SessionService.Spawn(ctx, cfg)
+	}
+	return s.reads.Spawn(ctx, cfg)
+}
+
+func (s readOnlySessions) DelegateTask(ctx context.Context, in sessionsvc.DelegateTaskInput) (sessionsvc.DelegateTaskOutcome, error) {
+	if in.Folder == "" {
+		return s.SessionService.DelegateTask(ctx, in)
+	}
+	return s.reads.DelegateTask(ctx, in)
+}
+
 func callerRulesRouter(t *testing.T, mode domain.OrchestratorMode) (http.Handler, *store.Store) {
 	t.Helper()
 	db, err := sqlitetest.Open(t.TempDir())
@@ -881,8 +899,10 @@ func callerRulesRouter(t *testing.T, mode domain.OrchestratorMode) (http.Handler
 		t.Fatal(err)
 	}
 	load := func(context.Context) (domain.OrchestratorMode, error) { return mode, nil }
+	sessions := sessionsvc.New(&sessionmanager.Manager{}, db)
+	sessions.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return mode })
 	return NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, APIDeps{
-		Access: registry, Sessions: readOnlySessions{reads: sessionsvc.New(&sessionmanager.Manager{}, db)}, SessionFolders: sessionfolder.New(db), Webhook: &fakeWebhooks{},
+		Access: registry, Sessions: readOnlySessions{reads: sessions}, SessionFolders: sessionfolder.New(db), Webhook: &fakeWebhooks{},
 		Projects:         projectsvc.NewWithDeps(projectsvc.Deps{Store: db, OrchestratorMode: load}),
 		OrchestratorMode: func(context.Context) domain.OrchestratorMode { return mode }, LoadOrchestratorMode: load,
 		Conversations: struct {
@@ -976,6 +996,8 @@ func TestCheckReadsWhatACallAsksForAndChangesNothing(t *testing.T) {
 		{"alpha-2", "PUT", "/api/v1/projects/alpha", `{"displayName":"alpha","config":{"postCreate":["true"]}}`, "ORCHESTRATOR_ACCESS_USER_ONLY"},
 		{"alpha-2", "PATCH", "/api/v1/projects/alpha/reviews", `{"reviewer":{"harness":"claude-code","agentConfig":{"permissions":"bypass-permissions"}}}`, "ORCHESTRATOR_ACCESS_USER_ONLY"},
 		{"alpha-2", "POST", "/api/v1/projects/beta/session-folders", `{"name":"mine"}`, "SESSION_FOLDER_OTHER_PROJECT"},
+		{"beta-1", "POST", "/api/v1/sessions", `{"projectId":"alpha","folder":"mine"}`, "SESSION_FOLDER_OTHER_PROJECT"},
+		{"beta-1", "POST", "/api/v1/orchestrators/delegate", `{"projectId":"alpha","brief":"hi","folder":"mine"}`, "SESSION_FOLDER_OTHER_PROJECT"},
 		{"alpha-2", "POST", "/api/v1/sessions/alpha-1/conversation/messages", `{"clientMessageId":"m1","text":"hi","botMentions":[{"projectId":"beta"}]}`, "BOT_MENTIONS_USER_ONLY"},
 	} {
 		verdict := checkAs(t, router, tc.method, tc.path, tc.session, tc.body)
@@ -989,6 +1011,9 @@ func TestCheckReadsWhatACallAsksForAndChangesNothing(t *testing.T) {
 		{"alpha-2", "POST", "/api/v1/sessions/alpha-2/provider-switch", `{"targetHarness":"claude-code","permissionMode":"auto"}`},
 		{"alpha-2", "PUT", "/api/v1/projects/alpha/config", `{"config":{"defaultBranch":"main"}}`},
 		{"alpha-2", "POST", "/api/v1/projects/alpha/session-folders", `{"name":"mine"}`},
+		{"beta-1", "POST", "/api/v1/sessions", `{"projectId":"beta","folder":"mine"}`},
+		{"alpha-1", "POST", "/api/v1/sessions", `{"projectId":"beta","folder":"mine"}`},
+		{"", "POST", "/api/v1/sessions", `{"projectId":"beta","folder":"mine"}`},
 		{"", "PUT", "/api/v1/projects/alpha/config", `{"config":{"env":{"A":"b"}}}`},
 		{"", "POST", "/api/v1/projects", `{"path":"/tmp/x"}`},
 	} {
