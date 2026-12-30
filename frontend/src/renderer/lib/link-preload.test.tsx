@@ -205,7 +205,7 @@ describe("observeLinkForPreload", () => {
 			readArtifact.mockResolvedValue({ content: "# Notes", binary: false });
 			await settleVisibleLink(artifactLink("notes.md"));
 			expect(readArtifact).toHaveBeenCalledExactlyOnceWith("notes.md");
-			expect(queryClient.getQueryData(["session-artifact-file", "http://127.0.0.1/raw/notes.md", "session", "notes.md"])).toMatchObject({ content: "# Notes" });
+			expect(queryClient.getQueryData(["session-artifact-file", "http://127.0.0.1/raw/notes.md", "session", "notes.md", artifactFile("notes.md").updatedAt])).toMatchObject({ content: "# Notes" });
 		});
 
 		it.each([

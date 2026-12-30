@@ -6872,6 +6872,7 @@
 	"chat.botReply.needsInput": "Braucht deine Antwort",
 	"mention.changed": "Geändert",
 	"composerMenu.skills": "Skills",
+	"composerMenu.skill": "Skill",
 	"composerMenu.skillCount_one": "{{count}} Skill",
 	"composerMenu.skillCount_other": "{{count}} Skills",
 	"composerMenu.sessionCount_one": "{{count}} Sitzung",
