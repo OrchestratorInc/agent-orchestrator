@@ -13,7 +13,7 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
   var PROPS = ["color", "background-color", "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align", "text-decoration-line", "border-radius", "translate", "width", "height", "border-color", "border-width", "border-style", "opacity", "object-fit"];
   var HOVER = "data-ao-deck-hover";
   var ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-  var state = null, style = null, canvas = "", observer = null, picked = null, hovered = null, scale = 1, press = null, sizing = null, wanted = null, queued = false, previewed = null, nudged = null, drawn = false;
+  var state = null, style = null, canvas = "", observer = null, picked = null, hovered = null, scale = 1, press = null, sizing = null, wanted = null, queued = false, previewed = null, nudged = null, drawn = false, raised = [];
 
   function slides() {
     return document.body ? Array.prototype.filter.call(document.body.children, function (el) { return el.matches("section[data-slide]"); }) : [];
@@ -78,6 +78,9 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
   function pick(el) {
     if (picked === el) return;
     picked = el;
+    if (el && editing()) raise(el);
+    else if (!el && raised.length && editing() && raised[0].el.isConnected) report(raised[0].el, {});
+    else if (!el) lower();
     reportPicked();
   }
   function hover(el) {
@@ -107,10 +110,56 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
     });
     return el;
   }
+  // A picked box comes to the top of its slide on the page; that is saved with the next change, or once nothing is picked.
   function report(el, values, extra) {
-    var edit = { path: pathOf(el), tag: el.localName, style: values };
+    var own = raised.find(function (each) { return each.el === el; }), style = {};
+    if (own) Object.keys(own.values).forEach(function (prop) { style[prop] = own.values[prop]; });
+    Object.keys(values).forEach(function (prop) { style[prop] = values[prop]; });
+    var edit = { path: pathOf(el), tag: el.localName, style: style };
     if (extra) Object.keys(extra).forEach(function (key) { edit[key] = extra[key]; });
+    var also = raised.filter(function (each) { return each.el !== el && each.el.isConnected; });
+    if (also.length) edit.also = also.map(function (each) { return { path: pathOf(each.el), tag: each.el.localName, style: each.values }; });
+    raised = [];
     notify("ao/deckEdit", edit);
+  }
+  // Editing ended with nothing saved: the page goes back to what the file has.
+  function lower() {
+    raised.forEach(function (each) {
+      Object.keys(each.before).forEach(function (prop) {
+        if (each.before[prop]) each.el.style.setProperty(prop, each.before[prop]);
+        else each.el.style.removeProperty(prop);
+      });
+    });
+    raised = [];
+  }
+  function zOf(el) {
+    var z = parseInt(window.getComputedStyle(el).zIndex, 10);
+    return isFinite(z) ? z : 0;
+  }
+  // Not a background or anything covering nearly all of the slide, and only over something it overlaps.
+  function raise(el) {
+    var slide = el.closest("[data-ao-slide-shown]"), parent = el.parentElement;
+    if (!slide || !parent) return;
+    var r = el.getBoundingClientRect(), s = slide.getBoundingClientRect();
+    if (r.width * r.height >= 0.9 * s.width * s.height) return;
+    var own = zOf(el), after = false, top = own, covered = false;
+    Array.prototype.forEach.call(parent.children, function (other) {
+      if (other === el) return void (after = true);
+      var z = zOf(other), o = other.getBoundingClientRect();
+      top = Math.max(top, z);
+      var above = z > own || (z === own && after);
+      if (above && o.width > 0 && o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top) covered = true;
+    });
+    if (!covered) return;
+    var values = { "z-index": String(top + 1) }, before = {};
+    if (window.getComputedStyle(el).position === "static") values.position = "relative";
+    var earlier = raised.find(function (each) { return each.el === el; });
+    Object.keys(values).forEach(function (prop) {
+      before[prop] = earlier && prop in earlier.before ? earlier.before[prop] : el.style.getPropertyValue(prop);
+      el.style.setProperty(prop, values[prop]);
+    });
+    raised = raised.filter(function (each) { return each !== earlier; }).concat([{ el: el, values: values, before: before }]);
+    if (picked === el) reportPicked();
   }
   // A preview keeps the box's own values to go back to; a kept change forgets them.
   function restyle(values, preview) {
@@ -146,14 +195,15 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
       if (!from) return;
       var r = el.getBoundingClientRect(), inner = css.boxSizing === "border-box" ? 0 : 1;
       sizing = {
-        el: el, from: from, rect: r, w: r.width / scale, h: r.height / scale, kind: kindOf(el),
+        el: el, from: from, rect: r, w: r.width / scale, h: r.height / scale, kind: kindOf(el), em: parseFloat(css.fontSize) || 8,
+        wrap: css.whiteSpace === "nowrap" ? "normal" : css.whiteSpace === "pre" ? "pre-wrap" : "",
         padX: inner * (parseFloat(css.paddingLeft) + parseFloat(css.paddingRight) + parseFloat(css.borderLeftWidth) + parseFloat(css.borderRightWidth)),
         padY: inner * (parseFloat(css.paddingTop) + parseFloat(css.paddingBottom) + parseFloat(css.borderTopWidth) + parseFloat(css.borderBottomWidth)),
       };
     }
     var handle = String(change.handle || ""), across = /[ew]/.test(handle), down = /[ns]/.test(handle);
     var s = sizing, west = /w/.test(handle), north = /^n/.test(handle);
-    var w = across ? Math.max(8, s.w + (west ? -1 : 1) * change.dx / scale) : s.w;
+    var w = across ? Math.max(s.kind === "text" ? s.em + s.padX : 8, s.w + (west ? -1 : 1) * change.dx / scale) : s.w;
     var h = down ? Math.max(8, s.h + (north ? -1 : 1) * change.dy / scale) : s.h;
     if (s.kind === "image") {
       if (across) h = w * s.h / s.w;
@@ -161,8 +211,16 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
     }
     var values = { width: round(w - s.padX) + "px" };
     if (s.kind !== "text") values.height = round(h - s.padY) + "px";
-    el.style.setProperty("width", values.width);
-    if (values.height) el.style.setProperty("height", values.height);
+    else {
+      // Text wraps at the new width, breaks a word wider than it, and grows to fit its lines.
+      values["overflow-wrap"] = "anywhere";
+      if (s.wrap) values["white-space"] = s.wrap;
+    }
+    Object.keys(values).forEach(function (prop) { el.style.setProperty(prop, values[prop]); });
+    if (s.kind === "text" && el.scrollHeight > el.clientHeight + 1) {
+      values.height = "auto";
+      el.style.setProperty("height", "auto");
+    }
     el.style.setProperty("translate", s.from[0] + "px " + s.from[1] + "px");
     var now = el.getBoundingClientRect();
     var tx = s.from[0] + ((west ? s.rect.right - now.right : s.rect.left - now.left) / scale);
@@ -234,8 +292,8 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
       if (e.key === "Backspace" || e.key === "Delete") {
         e.preventDefault();
         var gone = picked;
-        pick(null);
-        return report(gone, {}, { remove: true });
+        report(gone, {}, { remove: true });
+        return pick(null);
       }
       var arrow = ARROWS[e.key];
       if (arrow) {

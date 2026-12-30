@@ -32,7 +32,7 @@ import { useArtifactPageEdits } from "../hooks/useArtifactPageEdits";
 import { usePostDragClickGuard, useReorderSensors } from "../hooks/useRowReorder";
 import type { ArtifactFrameOwner } from "../lib/artifact-frame-cache";
 import { DESIGN_PROPS, readPickedElement, type DesignStyle, type PickedElement } from "../lib/canvas-comments";
-import { removeSourceElement, setSourceAttributes } from "../lib/artifact-source-edits";
+import { removeSourceElement, setSourceAttributes, type SourceStyle } from "../lib/artifact-source-edits";
 import { type DesignEdit, mergeDesignEdits, pxNumber } from "../lib/canvas-design";
 import { documentFonts } from "../lib/local-fonts";
 import { changeSlide, insertOnSlide, readSlideDeck, type SlideChange, type SlideInsert } from "../lib/slide-deck";
@@ -89,10 +89,21 @@ const TEXT_EDGES: readonly Edge[] = ["e", "w"];
 const floatingSurface = "editor-surface border shadow-(--shadow-popover)";
 const PATH = /^body(>[A-Za-z][A-Za-z0-9-]*:[1-9][0-9]*)+$/;
 const MOVED = /^-?\d+(\.\d+)?px( -?\d+(\.\d+)?px)?$/;
+const PAGE_EDIT_STYLE: Readonly<Record<string, RegExp>> = {
+	translate: MOVED,
+	width: MOVED,
+	height: /^(-?\d+(\.\d+)?px|auto)$/,
+	"overflow-wrap": /^anywhere$/,
+	"white-space": /^(normal|pre-wrap)$/,
+	"z-index": /^\d{1,6}$/,
+	position: /^relative$/,
+};
 
 type Picked = PickedElement & { kind: "text" | "image" | "box"; editing: boolean };
 /** A change the page made by hand: a box moved or resized, or removed. */
-type PageEdit = { edit: DesignEdit; remove: boolean };
+type StyleEdit = Omit<DesignEdit, "style"> & { style: SourceStyle };
+/** `also`: boxes brought to the top of their slide since the last save, saved with this edit. */
+type PageEdit = { edit: StyleEdit; remove: boolean; also?: StyleEdit[] };
 type Selecting = { path: string; typeIn: boolean };
 
 function readPicked(values: Record<string, unknown>): Picked | null {
@@ -103,17 +114,25 @@ function readPicked(values: Record<string, unknown>): Picked | null {
 }
 
 /** What the page reports it did to a box by hand. Only where it is and its size are taken. */
-function readPageEdit(values: Record<string, unknown>): PageEdit | null {
-	const { path, tag, style, remove } = values;
+function readStyleEdit(values: unknown): StyleEdit | null {
+	if (!values || typeof values !== "object") return null;
+	const { path, tag, style } = values as Record<string, unknown>;
 	if (typeof path !== "string" || path.length > 2048 || !PATH.test(path) || typeof tag !== "string" || !/^[a-z][a-z0-9-]{0,39}$/.test(tag)) return null;
-	const moved: DesignStyle = {};
+	const moved: Record<string, string> = {};
 	if (style && typeof style === "object") {
-		for (const prop of ["translate", "width", "height"] as const) {
+		for (const [prop, allowed] of Object.entries(PAGE_EDIT_STYLE)) {
 			const value = (style as Record<string, unknown>)[prop];
-			if (typeof value === "string" && MOVED.test(value)) moved[prop] = value;
+			if (typeof value === "string" && allowed.test(value)) moved[prop] = value;
 		}
 	}
-	return { edit: { path, tag, style: moved }, remove: remove === true };
+	return { path, tag, style: moved };
+}
+
+function readPageEdit(values: Record<string, unknown>): PageEdit | null {
+	const edit = readStyleEdit(values);
+	if (!edit) return null;
+	const also = Array.isArray(values.also) ? values.also.slice(0, 200).map(readStyleEdit).filter((each): each is StyleEdit => each !== null) : [];
+	return { edit, remove: values.remove === true, also };
 }
 
 const deckPage = (page: string, deck: object) => `${page}#${new URLSearchParams({ "ao-deck": JSON.stringify(deck) }).toString()}`;
@@ -186,12 +205,16 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 		});
 	}, [change, index, refused, slides, t]);
 
-	const save = useCallback(({ edit, remove }: PageEdit) => {
+	const save = useCallback(({ edit, remove, also = [] }: PageEdit) => {
 		const designRefused = () => useUiStore.getState().showGlobalToast(t("canvas.design.errorMissing"), undefined, "error");
 		change({
-			apply: (source) => remove
-				? removeSourceElement(source, edit)
-				: setSourceAttributes(source, edit, { style: edit.style, attributes: edit.src ? { src: edit.src, srcset: null } : undefined }),
+			apply: (source) => {
+				const raised = also.reduce<string | null>((next, each) => next === null ? null : setSourceAttributes(next, each, { style: each.style }), source);
+				if (raised === null) return null;
+				return remove
+					? removeSourceElement(raised, edit)
+					: setSourceAttributes(raised, edit, { style: edit.style, attributes: edit.src ? { src: edit.src, srcset: null } : undefined });
+			},
 			shown: () => !remove,
 			onPage: true,
 			onRefused: designRefused,
@@ -215,6 +238,7 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 	const fonts = useMemo(() => (content === null ? [] : documentFonts(content)), [content]);
 	const pictures = useMemo(() => content === null ? null : <SlidePictures height={count * (THUMB_HEIGHT + THUMB_GAP)} page={page} source={content} />, [content, count, page]);
 	const add = !readOnly ? () => onChange(index, { kind: "add", title: t("artifacts.slides.sampleTitle"), text: t("artifacts.slides.sampleText") }) : undefined;
+	const addLast = !readOnly ? () => onChange(count - 1, { kind: "add", title: t("artifacts.slides.sampleTitle"), text: t("artifacts.slides.sampleText") }) : undefined;
 	const deckRef = useRef<HTMLDivElement>(null);
 	const [docked, setDocked] = useState(true);
 	const hasSlides = Boolean(slides);
@@ -261,6 +285,7 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 				<SlideRail
 					docked={docked}
 					index={index}
+					onAdd={addLast}
 					onChange={readOnly ? undefined : onChange}
 					onHistory={readOnly ? undefined : stepHistory}
 					onPick={setPicked}
@@ -748,9 +773,11 @@ function SlidePictures({ height, page, source }: { height: number; page: string;
 
 const slideId = (index: number) => `slide-${index}`;
 
-const SlideRail = memo(function SlideRail({ docked, index, onChange, onHistory, onPick, pictures, slides }: {
+const SlideRail = memo(function SlideRail({ docked, index, onAdd, onChange, onHistory, onPick, pictures, slides }: {
 	docked: boolean;
 	index: number;
+	/** Adds a slide after the last; the rail scrolls to it and focuses it. */
+	onAdd?: () => void;
 	onChange?: (index: number, change: SlideChange) => void;
 	onHistory?: (redo: boolean) => void;
 	onPick: (index: number) => void;
@@ -759,6 +786,7 @@ const SlideRail = memo(function SlideRail({ docked, index, onChange, onHistory, 
 }) {
 	const { t } = useTranslation();
 	const listRef = useRef<HTMLOListElement>(null);
+	const addRef = useRef<HTMLButtonElement>(null);
 	const navRef = useRef<HTMLElement>(null);
 	const ticksRef = useRef<HTMLDivElement>(null);
 	const [open, setOpen] = useState(false);
@@ -847,7 +875,7 @@ const SlideRail = memo(function SlideRail({ docked, index, onChange, onHistory, 
 		const list = listRef.current;
 		const item = list?.children[index]?.querySelector<HTMLElement>("[data-slide-item]");
 		item?.scrollIntoView?.({ block: "nearest" });
-		if (item && item !== document.activeElement && list?.contains(document.activeElement)) item.focus({ preventScroll: true });
+		if (item && item !== document.activeElement && (list?.contains(document.activeElement) || document.activeElement === addRef.current)) item.focus({ preventScroll: true });
 	}, [index, slides.length]);
 
 	const onKeyDown = (event: KeyboardEvent, at: number) => {
@@ -933,6 +961,14 @@ const SlideRail = memo(function SlideRail({ docked, index, onChange, onHistory, 
 						</SortableContext>
 					</DndContext>
 				</div>
+				{onAdd ? (
+					<div className={cn("relative pr-3 pb-3 pl-9", fading)}>
+						<Button className="gap-1" onClick={onAdd} ref={addRef} size="sm" style={{ width: THUMB_WIDTH }} type="button" variant="ghost">
+							<Plus aria-hidden="true" className="size-icon-sm" />
+							{t("artifacts.slides.add")}
+						</Button>
+					</div>
+				) : null}
 			</div>
 		</nav>
 	);

@@ -121,6 +121,13 @@ function insertMarkup(kind: SlideInsert, text: string, line: string): string {
 	return `<div style="${placed((1920 - width) / 2, (1080 - height) / 2, width, height, `border: 4px solid ${LINE_FILL}; box-sizing: border-box`)}"></div>`;
 }
 
+/** New markup, last on its slide, above whatever on the slide was brought forward with a z-index. */
+function onTop(markup: string, slide: string): string {
+	const section = new DOMParser().parseFromString(slide, "text/html").body.firstElementChild;
+	const top = Math.max(0, ...Array.from(section?.children ?? [], (child) => Number.parseInt((child as HTMLElement).style?.zIndex ?? "", 10) || 0));
+	return top > 0 ? markup.replace(/^(<[a-z]+ style=")([^"]*)"/, `$1$2; z-index: ${top + 1}"`) : markup;
+}
+
 /** The source with something new at the end of the slide seen at `index`, and that element's path, or null when it cannot be put there. */
 export function insertOnSlide(source: string, index: number, slide: string, kind: SlideInsert, text: string): { source: string; path: string } | null {
 	const deck = readSlideDeck(source);
@@ -130,7 +137,7 @@ export function insertOnSlide(source: string, index: number, slide: string, kind
 	if (close < 0) return null;
 	const line = /\r?\n[ \t]*$/.exec(deck.gaps[at]!)?.[0] ?? "\n";
 	const slides = [...deck.slides];
-	slides[at] = `${slide.slice(0, close).trimEnd()}${line}  ${insertMarkup(kind, text, line)}${line}${slide.slice(close)}`;
+	slides[at] = `${slide.slice(0, close).trimEnd()}${line}  ${onTop(insertMarkup(kind, text, line), slide)}${line}${slide.slice(close)}`;
 	const next = sourceOf({ gaps: deck.gaps, slides });
 	const { body } = new DOMParser().parseFromString(next, "text/html");
 	const added = Array.from(body.children).filter((element) => element.matches("section[data-slide]"))[at]?.lastElementChild;
