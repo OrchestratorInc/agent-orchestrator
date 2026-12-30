@@ -29,13 +29,17 @@ import remarkGfm from "remark-gfm";
 import { rehypeGithubAlerts } from "rehype-github-alerts";
 import rehypeSlug from "rehype-slug";
 import rehypeAutolinkHeadings from "rehype-autolink-headings";
-import { useCallback, useMemo, useRef } from "react";
+import { memo, useCallback, useMemo, useRef, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
+import { DRAW_WHOLE_CHARS, useBlocksNearScreen, useCopyUndrawn } from "../../hooks/useBlocksNearScreen";
 import { useMarkdownFontsReady } from "../../hooks/useMarkdownFontsReady";
+import { usePartlyDrawnFind, type PartlyDrawnText } from "../../hooks/usePartlyDrawnFind";
+import { findBlocks } from "../../lib/chat-find";
 import { canonicalLanguage } from "../../lib/code-highlight";
 import { fenceOf } from "../../lib/markdown-fence";
 import { isWebLink } from "../../lib/external-link-policy";
 import { isInlineMath, remarkMath } from "../../lib/remark-math";
+import { estimatedChunkHeight, headingIndex, markdownDefinitions, rehypeWholeFile, splitMarkdown, withDefinitions, type MarkdownPart } from "../../lib/markdown-chunks";
 import { stripMarkdownFrontmatter } from "../../lib/markdown-frontmatter";
 import { useUiStore } from "../../stores/ui-store";
 import { cn } from "../../lib/utils";
@@ -58,9 +62,10 @@ const MATH_REMARK_PLUGINS = [remarkGfm, remarkMath];
 // the former just attached. The anchor mirrors GitHub's own markup exactly
 // (`.anchor` > `.octicon.octicon-link`) so github-markdown-css's own hover-
 // reveal CSS applies with no extra styling of our own.
-const REHYPE_PLUGINS: PluggableList = [
+const rehypePlugins = (headingIds?: ReadonlyMap<string, string>, listStart?: number): PluggableList => [
 	[rehypeGithubAlerts, {}],
 	rehypeSlug,
+	...(headingIds ? [[rehypeWholeFile, headingIds, listStart] satisfies PluggableList[number]] : []),
 	[
 		rehypeAutolinkHeadings,
 		{
@@ -69,7 +74,14 @@ const REHYPE_PLUGINS: PluggableList = [
 		},
 	],
 ];
+const REHYPE_PLUGINS = rehypePlugins();
 
+const NO_CHUNKS: MarkdownPart[] = [];
+
+const MarkdownChunk = memo(function MarkdownChunk({ components, definitions, headingIds, listStart, remarkPlugins, source }: { components: Components; definitions: ReadonlyMap<string, string>; headingIds: ReadonlyMap<string, string>; listStart?: number; remarkPlugins: PluggableList; source: string }) {
+	const plugins = useMemo(() => rehypePlugins(headingIds, listStart), [headingIds, listStart]);
+	return <Markdown remarkPlugins={remarkPlugins} rehypePlugins={plugins} components={components}>{withDefinitions(source, definitions)}</Markdown>;
+});
 
 export function MarkdownFileView({
 	sessionId,
@@ -86,7 +98,7 @@ export function MarkdownFileView({
 	hostId?: string;
 	filePath: string;
 	content: string;
-	/** The daemon capped the file it sent; what renders below is a prefix of it. */
+	/** `content` is only the first part of the file, so Find covers no more. */
 	truncated: boolean;
 	/** The file detail's load timestamp, for cache-busting relative images. */
 	version: number;
@@ -99,7 +111,12 @@ export function MarkdownFileView({
 	const { t } = useTranslation();
 	const fontsReady = useMarkdownFontsReady();
 	const thumbnail = presentation === "thumbnail";
-	const body = stripMarkdownFrontmatter(content);
+	const body = useMemo(() => stripMarkdownFrontmatter(content), [content]);
+	const long = !thumbnail && body.length > DRAW_WHOLE_CHARS;
+	const chunks = useMemo(() => long ? splitMarkdown(body) : NO_CHUNKS, [body, long]);
+	const definitions = useMemo(() => markdownDefinitions(long ? body : ""), [body, long]);
+	const headings = useMemo(() => headingIndex(chunks), [chunks]);
+	const estimates = useMemo(() => chunks.map(({ text }) => estimatedChunkHeight(text)), [chunks]);
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const renderMath = useUiStore((state) => state.renderMath);
 	const contextValue = useMemo(() => ({ sessionId, hostId, filePath, version, artifactOrigin, snapshotSource }), [sessionId, hostId, filePath, version, artifactOrigin,snapshotSource]);
@@ -111,13 +128,36 @@ export function MarkdownFileView({
 	// written in; `document.getElementById` would hand back whichever came first.
 	// It also leaves a hand-written `[x](#overview)` working, which prefixing the
 	// slugs would have broken.
+	const { drawn, height, show } = useBlocksNearScreen(bodyRef, chunks.length, chunks);
+	const findText = useMemo<PartlyDrawnText | null>(() => {
+		if (!long) return null;
+		const read = new Map<number, string[]>();
+		return {
+			count: chunks.length,
+			texts: (part) => {
+				const texts = read.get(part) ?? findBlocks(withDefinitions(chunks[part]!.text, definitions), true, renderMath);
+				read.set(part, texts);
+				return texts;
+			},
+			drawn: () => Array.from(bodyRef.current?.querySelectorAll<HTMLElement>("[data-drawn]") ?? [], (chunk) => [Number(chunk.dataset.block), chunk] as const),
+			show,
+		};
+	}, [chunks, definitions, long, renderMath, show]);
+	usePartlyDrawnFind(bodyRef, findText, truncated);
+	useCopyUndrawn(bodyRef, ({ first, last, partOf }) => chunks.slice(first, last + 1).map(({ source }, index) => (index === 0 || index === last - first ? partOf(first + index) : undefined) ?? source).join("\n"));
 	const onFragmentClick = useCallback((fragment: string) => {
 		const id = fragment.slice(1);
 		if (!id) return;
+		const chunk = headings.chunkOf.get(id);
+		if (chunk !== undefined) {
+			show(chunk);
+			bodyRef.current?.querySelector(`[id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start" });
+			return;
+		}
 		bodyRef.current
 			?.querySelector(`[id="${CSS.escape(id)}"]`)
 			?.scrollIntoView({ behavior: "smooth", block: "start" });
-	}, []);
+	}, [headings, show]);
 
 	const components = useMemo<Components>(
 		() => ({
@@ -195,28 +235,32 @@ export function MarkdownFileView({
 		}),
 		[onFragmentClick, t, thumbnail],
 	);
+	const remarkPlugins = renderMath ? MATH_REMARK_PLUGINS : REMARK_PLUGINS;
 	return (
 		<MarkdownFileContext.Provider value={contextValue}>
 			<div className={cn("ao-document-surface min-h-full select-text", thumbnail && "h-full")} inert={thumbnail || undefined}>
-				{truncated && !thumbnail ? (
-					<div className="shrink-0 border-b border-border bg-warning/10 px-3 py-1.5 text-xs text-warning">
-						{t("files.contentTruncated")}
-					</div>
-				) : null}
 				{/* github-markdown-css hangs each heading's `.anchor` link icon 20px
 				    into the left gutter (`margin-left: -20px`), so the inline padding
 				    must be wider than that or the scroll container clips the icon.
 				    Once the fonts are ready, inherit the surrounding pane's visibility. */}
-				<div className={cn("markdown-body ao-markdown", thumbnail && "min-h-full")} ref={bodyRef} style={fontsReady ? undefined : { visibility: "hidden" }}>
+				<div className={cn("markdown-body ao-markdown", thumbnail && "min-h-full")} data-drawn-in-part={long ? "" : undefined} ref={bodyRef} style={fontsReady ? undefined : { visibility: "hidden" }}>
 					{thumbnail ? (
-						<Markdown remarkPlugins={renderMath ? MATH_REMARK_PLUGINS : REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
+						<Markdown remarkPlugins={remarkPlugins} rehypePlugins={REHYPE_PLUGINS} components={components}>
 							{body.slice(0, 4000)}
 						</Markdown>
 					) : (
 						<MediaGalleryProvider>
-							<Markdown remarkPlugins={renderMath ? MATH_REMARK_PLUGINS : REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
-								{body}
-							</Markdown>
+							{long ? chunks.map((chunk, index) => (
+								<div data-block={index} data-drawn={drawn.has(index) ? "" : undefined} key={index}>
+									{drawn.has(index)
+										? <MarkdownChunk components={components} definitions={definitions} headingIds={headings.ids[index]!} listStart={chunk.start} remarkPlugins={remarkPlugins} source={chunk.text} />
+										: <div aria-hidden="true" className="h-(--undrawn-height)" style={{ "--undrawn-height": `${height(index, estimates[index]!)}px` } as CSSProperties} />}
+								</div>
+							)) : (
+								<Markdown remarkPlugins={remarkPlugins} rehypePlugins={REHYPE_PLUGINS} components={components}>
+									{body}
+								</Markdown>
+							)}
 						</MediaGalleryProvider>
 					)}
 				</div>

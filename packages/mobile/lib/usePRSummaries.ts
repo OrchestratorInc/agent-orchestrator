@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getSessionPR, type SessionPRSummary } from "./api";
 import { machineIdentity, type ServerConfig } from "./config";
 
@@ -70,7 +70,7 @@ function authorizedCacheKey(config: ServerConfig, sessionId: string): string {
 export function usePRSummaries(sessions: PRSummarySession[]): PRSummaryLookup {
 	const cache = useRef<Record<string, SessionPRSummary[]>>({});
 	const inFlight = useRef<Set<string>>(new Set());
-	const [, bump] = useState(0);
+	const [version, bump] = useState(0);
 	// Incremented by reload(). It is a dependency of the effect, which is what
 	// makes a refresh actually re-run the fetch — clearing the cache alone did
 	// nothing, because neither `key` nor `config` changes on a pull-to-refresh.
@@ -153,5 +153,7 @@ export function usePRSummaries(sessions: PRSummarySession[]): PRSummaryLookup {
 		[],
 	);
 
-	return { summaryFor, reload };
+	// A new lookup only when the details change, so rows drawn from it can stay as they are.
+	// eslint-disable-next-line react-hooks/exhaustive-deps -- version stands for the cache
+	return useMemo(() => ({ summaryFor, reload }), [summaryFor, reload, version]);
 }

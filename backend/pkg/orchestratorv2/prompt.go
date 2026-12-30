@@ -47,13 +47,14 @@ func SystemPrompt(in PromptInput) string {
 	in.Questions = in.Questions || in.Host == Local
 	data := struct {
 		PromptInput
-		Cloud       bool
-		ReplyRule   string
-		LinkRule    string
-		AskReview   string
-		ReviewYes   string
-		ReviewStart string
-	}{in, in.Host == Cloud, ReplyRule, SessionLinkRule("{orchestrator-id}"), askReview(in.Host), reviewYes, startReview(in.Host, in.ExactReviews, "ao review trigger <id>", "the task's")}
+		Cloud        bool
+		ReplyRule    string
+		QuestionRule string
+		LinkRule     string
+		AskReview    string
+		ReviewYes    string
+		ReviewStart  string
+	}{in, in.Host == Cloud, ReplyRule, QuestionRule, SessionLinkRule("{orchestrator-id}"), askReview(in.Host), reviewYes, startReview(in.Host, in.ExactReviews, "ao review trigger <id>", "the task's")}
 	if err := promptTemplate.Execute(&b, data); err != nil {
 		panic(err)
 	}

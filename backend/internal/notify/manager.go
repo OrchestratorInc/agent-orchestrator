@@ -98,8 +98,8 @@ func New(d Deps) *Manager {
 // already covers. It must not block. Set it before the first Notify.
 func (m *Manager) OnRepeatedQuestion(hear func(domain.NotificationRecord)) { m.onRepeat = hear }
 
-// OrchestratorWaiting says how the needs-input notification of a V2 orchestrator, or of its worker, reads: its name and the question source asks.
-// muted keeps it out of the app and the phone; ok is false for any other session.
+// OrchestratorWaiting says how a needs-input notification reads: its session's name and the question source asks.
+// muted keeps it out of the app and the phone; ok is false when the notification stays as it is.
 type OrchestratorWaiting func(ctx context.Context, id, source domain.SessionID) (name, question string, muted, ok bool)
 
 // SetOrchestratorWaiting sets what reads a V2 orchestrator's needs-input notifications.

@@ -1747,6 +1747,7 @@ async function createWindowInternal(): Promise<void> {
 		isAgentBrowserUrl: (url) => remoteRegistry.isAgentBrowserUrl(url) || cloudAgentProxy.isAgentBrowserUrl(url),
 		mainWindow,
 		shellWebContents,
+		emptyPageColor: () => (nativeTheme.shouldUseDarkColors ? NATIVE_WINDOW_BACKGROUND_DARK : NATIVE_WINDOW_BACKGROUND_LIGHT),
 		ipcMain,
 		shell,
 		WebContentsView,
@@ -4108,15 +4109,8 @@ ipcMain.handle("browser:runtime:state", (event): BrowserRuntimeState => {
 
 ipcMain.on("browser:overlay", (event, open: unknown) => {
 	if (event.sender !== getShellWebContents() || typeof open !== "boolean") return;
+	// Only the shell moves. Hiding the live page here, even for a tick, flashes it.
 	windowComposition?.setOverlayOpen(open);
-	// Refresh the live page's surface only on macOS: refreshLastFocusedPanelSurface
-	// is a macOS-specific compositor workaround (its own docstring says so). On
-	// Windows, hiding/restoring the native view under the raised shell causes a
-	// brief black flash, and window-composition.ts gates its equivalent nudge to
-	// darwin for the same reason.
-	if (open && process.platform === "darwin") {
-		browserViewHost?.refreshLastFocusedPanelSurface();
-	}
 });
 
 ipcMain.on(SET_CLOSE_SHELL_TERMINAL_SHORTCUT_ENABLED_CHANNEL, (_event, enabled: unknown) => {

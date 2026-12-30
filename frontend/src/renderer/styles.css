@@ -5001,6 +5001,11 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	animation: queue-dock-in var(--duration-moderate) var(--ease-out) both;
 }
 
+/* Every control in the question dock sits 8px inside its 1px edge, so its corner is the dock's less both. */
+.elicitation-dock {
+	--radius-control: calc(var(--composer-float-radius, var(--radius-chat-composer)) - 1px - var(--space-2));
+}
+
 /* A question already waiting when its chat opens is drawn in place (ChatComposer's useDockEntrance). */
 [data-dock-quiet] .elicitation-dock {
 	animation: none;
@@ -10530,6 +10535,12 @@ html[data-new-desktop-ui] :where([data-slot="input"], [data-slot="textarea"], [d
 html[data-new-desktop-ui] :where([data-slot="input"], [data-slot="textarea"], .settings-field-control, .settings-inline-input, .settings-inline-edit-input, .inspector-field-input, .menu-search-input, [data-field]:not([data-field="inline"])):where(:not(.cursor-chat-composer *, .browser-panel__url-input, [data-field="none"])):is(:focus-visible, :focus-within) {
 	border-color: var(--field-edge-focus);
 	outline: none;
+}
+
+/* A typed own answer reads as the picked row, so its field keeps only the focus edge. */
+html[data-new-desktop-ui] [data-own-answer-picked] {
+	--field-fill: transparent;
+	--field-edge: transparent;
 }
 
 /* Heights: 32px fields, 28px compact and search fields. */

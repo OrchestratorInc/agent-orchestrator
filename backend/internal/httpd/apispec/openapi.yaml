@@ -26279,6 +26279,8 @@ components:
           - command
           - keychain
           type: string
+        usage:
+          type: string
       type: object
     AgentAccountLimitWindow:
       properties:
@@ -27637,6 +27639,9 @@ components:
       type: object
     AskConversationQuestion:
       properties:
+        context:
+          description: A sentence or two of background, shown quieter under the question.
+          type: string
         header:
           type: string
         multiSelect:
