@@ -55,6 +55,10 @@ func (s ProjectServer) Write(path string) error {
 
 func (s ProjectServer) contents(path, exe string) string {
 	if filepath.Ext(path) == ".toml" {
+		if filepath.Base(filepath.Dir(path)) == ".openinterpreter" {
+			return "features.shell_snapshot=false\nfeatures.shell_snapshot_v2=false\n" +
+				strings.Join(codexSettings(exe), "\n") + "\n"
+		}
 		// Grok reads its project registry from [mcp_servers] in config.toml.
 		cmd, _ := json.Marshal(exe)
 		args, _ := json.Marshal(s.Args)
@@ -104,15 +108,17 @@ func (s ProjectServer) install(path string, workspace bool, managed []string) er
 	var prev string
 	if _, err := os.Lstat(path); err == nil {
 		raw, ok := hookutil.ReadMarkerFile(path)
-		var existing map[string]map[string]ProjectServer
-		decode, key := json.Unmarshal, "mcpServers"
+		var existing struct {
+			Servers map[string]ProjectServer `json:"mcpServers" toml:"mcp_servers"`
+		}
+		decode := json.Unmarshal
 		if filepath.Ext(path) == ".toml" {
-			decode, key = toml.Unmarshal, "mcp_servers"
+			decode = toml.Unmarshal
 		}
 		if !ok || decode([]byte(raw), &existing) != nil {
 			return nil
 		}
-		prev = existing[key]["ao"].Command
+		prev = existing.Servers["ao"].Command
 		if !filepath.IsAbs(prev) || raw != s.contents(path, prev) {
 			return nil
 		}

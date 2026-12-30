@@ -22,6 +22,39 @@ import (
 
 const nativeUserRecord = `{"timestamp":"2026-10-10T00:00:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"existing task"}]}}` + "\n"
 
+func TestChatBrowserConfigUsesOnlyEnvironmentNames(t *testing.T) {
+	ws := t.TempDir()
+	cfg := ports.WorkspaceHookConfig{
+		ChatMode: true, WorkspacePath: ws, BrowserRunCommand: filepath.Join(ws, "app folder", "ao"),
+		Env: map[string]string{"AO_BROWSER_CAPABILITY": "never-persist"},
+	}
+	p := New()
+	if err := p.GetAgentHooks(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(ws, ".openinterpreter", "config.toml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var conf struct {
+		Features map[string]bool
+		Servers  map[string]struct{ Command string } `toml:"mcp_servers"`
+	}
+	if err := toml.Unmarshal(data, &conf); err != nil || conf.Servers["ao"].Command != cfg.BrowserRunCommand ||
+		!reflect.DeepEqual(conf.Features, map[string]bool{"shell_snapshot": false, "shell_snapshot_v2": false}) ||
+		strings.Contains(string(data), "never-persist") || !strings.Contains(string(data), "AO_BROWSER_CAPABILITY") {
+		t.Fatal("invalid browser configuration")
+	}
+	cfg.ChatMode = false
+	if err := p.GetAgentHooks(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("Chat configuration left behind in Terminal")
+	}
+}
+
 func TestLaunchPreservesNativeConfigurationAndPromptBoundary(t *testing.T) {
 	p := &Plugin{resolvedBinary: "/bin/interpreter"}
 	cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{
@@ -49,6 +82,16 @@ func TestLaunchPreservesNativeConfigurationAndPromptBoundary(t *testing.T) {
 	}
 	if !strings.Contains(joined, "--no-daemon") || !strings.Contains(joined, "--model provider/model") {
 		t.Fatalf("launch: %q", cmd)
+	}
+	// A session still has a browser capability when scripts are disabled.
+	cmd, err = p.GetLaunchCommand(context.Background(), ports.LaunchConfig{Env: map[string]string{"AO_BROWSER_CAPABILITY": "keep-out"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined = strings.Join(cmd, " ")
+	if !strings.Contains(joined, "features.shell_snapshot=false") || !strings.Contains(joined, "features.shell_snapshot_v2=false") ||
+		strings.Contains(joined, "mcp_servers.ao") || strings.Contains(joined, "keep-out") {
+		t.Fatal("disabled scripts must still protect session credentials")
 	}
 	strategy, err := p.GetPromptDeliveryStrategy(context.Background(), ports.LaunchConfig{})
 	if err != nil || strategy != ports.PromptDeliveryInCommand {

@@ -7,6 +7,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"context"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +38,21 @@ type Plugin struct {
 // New returns an Open Interpreter adapter.
 func New() *Plugin { return &Plugin{} }
 
+// The ACP executable ignores -c and session/new servers. It reads the
+// project's TOML only when the user has trusted this workspace. Terminal
+// already gets the same settings via flags.
+func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
+	if err := ctx.Err(); err != nil || cfg.WorkspacePath == "" {
+		return err
+	}
+	var exe string
+	if cfg.ChatMode {
+		exe = cfg.BrowserRunCommand
+	}
+	server := browsertool.ProjectServer{Stdio: browsertool.Server(exe)}
+	return server.InstallAt(filepath.Join(cfg.WorkspacePath, ".openinterpreter", "config.toml"))
+}
+
 var _ ports.Agent = (*Plugin)(nil)
 
 // Manifest describes the terminal-only integration.
@@ -55,7 +71,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	if len(cfg.AllowedTools) != 0 || len(cfg.DisallowedTools) != 0 {
 		return nil, errors.Errorf("open-interpreter: tool allow/deny restrictions are not supported")
 	}
-	return p.command(ctx, "", cfg.WorkspacePath, cfg.Prompt, cfg.Config, cfg.Permissions, cfg.BrowserRunCommand)
+	return p.command(ctx, "", cfg.WorkspacePath, cfg.Prompt, cfg.Config, cfg.Permissions, cfg.BrowserRunCommand, cfg.Env["AO_BROWSER_CAPABILITY"] != "")
 }
 
 // GetRestoreCommand resumes only a verified provider UUID and workspace.
@@ -79,11 +95,11 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if !available {
 		return nil, false, nil
 	}
-	cmd, err := p.command(ctx, id, cfg.Session.WorkspacePath, cfg.Prompt, cfg.Config, cfg.Permissions, cfg.BrowserRunCommand)
+	cmd, err := p.command(ctx, id, cfg.Session.WorkspacePath, cfg.Prompt, cfg.Config, cfg.Permissions, cfg.BrowserRunCommand, cfg.Env["AO_BROWSER_CAPABILITY"] != "")
 	return cmd, err == nil, err
 }
 
-func (p *Plugin) command(ctx context.Context, resume, workspace, prompt string, config ports.AgentConfig, permission ports.PermissionMode, browserRunCommand string) ([]string, error) {
+func (p *Plugin) command(ctx context.Context, resume, workspace, prompt string, config ports.AgentConfig, permission ports.PermissionMode, browserRunCommand string, hasCapability bool) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -103,7 +119,7 @@ func (p *Plugin) command(ctx context.Context, resume, workspace, prompt string, 
 	cmd = append(cmd, "--no-daemon", "-c", "check_for_update_on_startup=false")
 	// The Rust CLI snapshots exported shell variables to disk by default.
 	// Keep the capability in the live process environment only.
-	if browserRunCommand != "" {
+	if hasCapability || browserRunCommand != "" {
 		cmd = append(cmd, "-c", "features.shell_snapshot=false", "-c", "features.shell_snapshot_v2=false")
 	}
 	cmd = append(cmd, browsertool.CodexArgs(browserRunCommand)...)
