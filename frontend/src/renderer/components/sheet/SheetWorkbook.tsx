@@ -78,6 +78,8 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 	const [editing, setEditing] = useState(false);
 	const [composing, setComposing] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
 	const [panel, setPanel] = useState(WIDE);
+	/** The colour of text that has none of its own. */
+	const [ink, setInk] = useState<string | null>(null);
 	/** The worksheets as they were when the cell was opened. */
 	const openedOn = useRef<readonly SheetTab[] | null>(null);
 	const refused = useRef(false);
@@ -182,6 +184,7 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 			const colors = sheetColors(root);
 			const hex = (name: keyof typeof colors) => hexOf(colors[name]);
 			model.paint(colors);
+			setInk(hex("ink"));
 			for (const [name, value] of Object.entries({
 				"--palette-common-black": hex("ink"),
 				"--palette-common-white": hex("paper"),
@@ -390,14 +393,16 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 				tryLook(tab.name, range, null);
 				refresh();
 			}}
-			onChange={(css: string, change: ColorChange) => {
+			onChange={(picked: string, change: ColorChange) => {
+				// Text in the theme's own colour goes on following the theme.
+				const css = name === "color" && picked === ink ? "" : picked;
 				const few = (range.bottom - range.top + 1) * (range.right - range.left + 1) <= TRY_LIMIT;
 				if (few) tryLook(tab.name, range, change.commit ? null : { [name]: css });
 				if (change.commit) setLook({ [name]: css });
 				refresh();
 			}}
 			swatches={swatches}
-			value={look?.[name] ?? null}
+			value={look?.[name] ?? (name === "color" ? ink : null)}
 		/>
 	);
 
