@@ -2,7 +2,7 @@
 // registration/unregistration with the daemon. Delivery + routing of taps lives
 // in PushManager.tsx; this module owns the "get a token and tell the daemon"
 // half. See docs/adr/0001-mobile-push-notifications.md (D1, D4, D7, D9).
-import { BROWSER_APPROVAL_CATEGORY, browserApprovalCategoryActions } from "./approvals/approvalPush";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
@@ -13,8 +13,9 @@ import { configForEndpoint } from "./connect";
 import { probeEndpoint } from "./connectRuntime";
 import { getInstallId } from "./installId";
 import type { ServerConfig } from "./config";
-import { findHost, type HostMetadata } from "./hosts";
+import { findHost, loadHosts, type HostMetadata } from "./hosts";
 import { classifyServerFailure, hasServer, type PushRegisterResult, type PushStatus } from "./pushStatus";
+import { loadNotificationPreferences, notificationPreferences, pushNotificationsFor } from "./notificationPreferences";
 import { withDeadline } from "./request";
 import { flushMachineUnpairs, queueMachineUnpair } from "./pendingUnpair";
 
@@ -41,6 +42,8 @@ const registrationKey = (hostId: string) => `${REGISTRATION_KEY}.${hostId}`;
 const PENDING_UNREG_KEY = "ao.pushPendingUnregister";
 // Bound the pending list so a permanently-dead daemon can't grow it forever.
 const MAX_PENDING_UNREG = 10;
+// Set once the OS notification prompt has been answered on this install.
+const PROMPT_SHOWN_KEY = "ao.push.promptShown";
 /** How long FCM/APNs and Expo get to hand over this phone's push token. */
 const PUSH_TOKEN_TIMEOUT_MS = 10_000;
 
@@ -50,6 +53,54 @@ let refreshConnectedPush: (() => void) | undefined;
 export function onManualPushRegistration(refresh: () => void): () => void {
 	refreshConnectedPush = refresh;
 	return () => { if (refreshConnectedPush === refresh) refreshConnectedPush = undefined; };
+}
+
+// Registrars other than the paired machines (Orchestrator Cloud) that only ever
+// register with permission already granted, so they hear when it arrives.
+const grantListeners = new Set<() => void>();
+export function onPushPermissionGranted(listener: () => void): () => void {
+	grantListeners.add(listener);
+	return () => { grantListeners.delete(listener); };
+}
+
+/**
+ * Whether the app may still show its own notification screen: a phone that can
+ * receive pushes and has not answered the OS prompt yet. Answered either way,
+ * the choice lives in system settings and the screen has nothing to offer.
+ */
+export async function shouldOfferPushPrompt(): Promise<boolean> {
+	if (!Device.isDevice) return false;
+	const current = await Notifications.getPermissionsAsync();
+	if (current.granted || current.canAskAgain === false) return false;
+	if (current.status === "undetermined") return true;
+	// Android 13+ reports "denied" before it ever asks, because notifications
+	// start off there, and the same again after one refusal. Only our own record
+	// of the prompt tells the two apart.
+	return Platform.OS === "android" && !promptShown && await AsyncStorage.getItem(PROMPT_SHOWN_KEY) === null;
+}
+
+// Covers this run if saving PROMPT_SHOWN_KEY fails.
+let promptShown = false;
+
+/** Every OS notification prompt goes through here, so shouldOfferPushPrompt knows it was answered. */
+async function showPermissionPrompt(): Promise<Notifications.NotificationPermissionsStatus> {
+	const answer = await Notifications.requestPermissionsAsync();
+	promptShown = true;
+	await AsyncStorage.setItem(PROMPT_SHOWN_KEY, "1").catch(() => {});
+	return answer;
+}
+
+/**
+ * Spends the one-shot OS prompt, for a screen where the person just chose to
+ * turn notifications on. Granted, every paired machine and Cloud register now.
+ */
+export async function askForPushPermission(): Promise<boolean> {
+	await ensureAndroidChannel();
+	const { status } = await showPermissionPrompt();
+	if (status !== "granted") return false;
+	refreshConnectedPush?.();
+	for (const listener of grantListeners) listener();
+	return true;
 }
 
 function orderedMutation<T>(action: () => Promise<T>): Promise<T> {
@@ -187,14 +238,6 @@ export function configurePushHandler(): void {
 	});
 }
 
-// The approval notification's buttons: Deny acts from the notification, the
-// other opens the app to the card (approvals/approvalPush.ts). Safe to repeat.
-export async function ensureApprovalCategory(): Promise<void> {
-	await Notifications.setNotificationCategoryAsync(BROWSER_APPROVAL_CATEGORY, browserApprovalCategoryActions.map((action) => ({
-		identifier: action.identifier, buttonTitle: action.buttonTitle, options: { ...action.options },
-	})));
-}
-
 // One high-importance Android channel so `needs_input` actually buzzes (D5).
 // No-op on iOS. Safe to call repeatedly.
 export async function ensureAndroidChannel(): Promise<void> {
@@ -215,24 +258,25 @@ function easProjectId(): string | undefined {
 
 /**
  * The Expo push token for this install, for a registrar other than a daemon
- * (Orchestrator Cloud). Null when this build or device cannot receive pushes, or when
- * permission is not granted and `ask` is false.
+ * (Orchestrator Cloud), or why there is none: this build or device cannot
+ * receive pushes, permission is not granted (and `ask` is false), or the token
+ * could not be minted this time ("token-failed", worth trying again).
  */
-export async function expoPushToken({ ask }: { ask: boolean }): Promise<string | null> {
-	if (!Device.isDevice) return null;
+export async function expoPushToken({ ask }: { ask: boolean }): Promise<{ token: string } | { reason: "unsupported" | "denied" | "no-project-id" | "token-failed" }> {
+	if (!Device.isDevice) return { reason: "unsupported" };
 	await ensureAndroidChannel();
 	const current = await Notifications.getPermissionsAsync();
 	let status = current.status;
-	if (status !== "granted" && ask && current.canAskAgain) status = (await Notifications.requestPermissionsAsync()).status;
-	if (status !== "granted") return null;
+	if (status !== "granted" && ask && current.canAskAgain) status = (await showPermissionPrompt()).status;
+	if (status !== "granted") return { reason: "denied" };
 	const projectId = easProjectId();
-	if (!projectId) return null;
+	if (!projectId) return { reason: "no-project-id" };
 	try {
 		// Not a request of ours, so bounded here: FCM/APNs or Expo's push service
 		// that never answers must not hold up whoever waits on a registration.
-		return (await withDeadline(Notifications.getExpoPushTokenAsync({ projectId }), PUSH_TOKEN_TIMEOUT_MS, "Push token")).data;
+		return { token: (await withDeadline(Notifications.getExpoPushTokenAsync({ projectId }), PUSH_TOKEN_TIMEOUT_MS, "Push token")).data };
 	} catch {
-		return null;
+		return { reason: "token-failed" };
 	}
 }
 
@@ -245,8 +289,9 @@ export async function expoPushToken({ ask }: { ask: boolean }): Promise<string |
 // `ask` decides whether this call may spend the user's one-shot OS permission
 // prompt. Automatic callers (post-connect, foreground refresh) pass false and
 // register only if permission was already granted. Only a call the user
-// deliberately initiated passes true: the Settings switch, and a successful QR
-// scan in the pair screen. Scanning a code is the user choosing to link this
+// deliberately initiated passes true: the Settings switch, a successful QR
+// scan in the pair screen, and a new pairing typed into Connect manually.
+// Pairing is the user choosing to link this
 // phone to a machine, and without asking there, a new device stays unregistered
 // until the user finds the Settings switch. Never pass true from the automatic
 // reconnect paths: there the prompt would fire on every fresh connect, unrelated
@@ -275,7 +320,7 @@ async function registerForPushNow(
 	const current = await Notifications.getPermissionsAsync();
 	let status = current.status;
 	if (status !== "granted" && ask && current.canAskAgain) {
-		status = (await Notifications.requestPermissionsAsync()).status;
+		status = (await showPermissionPrompt()).status;
 	}
 	if (status !== "granted") return { ok: false, reason: "denied" };
 
@@ -306,11 +351,15 @@ async function registerForPushNow(
 		const paired = cfg.hostId ? await findHost(cfg.hostId) : null;
 		if (cfg.hostId && (!paired || paired.token !== cfg.password)) return { ok: false, reason: "not-configured" };
 		const hostName = paired?.name;
+		// The phone's own settings decide which of this machine's notifications it gets.
+		await loadNotificationPreferences();
 		await registerPushDevice(cfg, {
 			token,
 			platform: Platform.OS,
 			deviceName: Device.deviceName ?? undefined,
 			hostName,
+			onlyHost: (await loadHosts()).length === 1,
+			notifications: pushNotificationsFor(notificationPreferences(), cfg.hostId),
 		});
 	} catch (e) {
 		const httpStatus = e instanceof ApiError ? e.status : undefined;

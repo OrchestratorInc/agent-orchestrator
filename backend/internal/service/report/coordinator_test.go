@@ -34,6 +34,11 @@ func TestCoordinatorFixedFallbackAndSettlementBatch(t *testing.T) {
 	if store.acked != 2 {
 		t.Fatalf("acknowledged = %d, want 2", store.acked)
 	}
+	for _, r := range store.reports {
+		if r.DeliveredTurnID != "turn-1" {
+			t.Fatalf("report %s delivered turn = %q, want the turn the batch was sent into", r.ID, r.DeliveredTurnID)
+		}
+	}
 
 	store.add(reportAt("done-1", "worker", now, now.Add(5*time.Minute), "done"))
 	store.add(reportAt("done-2", "worker", now.Add(2*time.Minute), now.Add(7*time.Minute), "later done"))
@@ -102,6 +107,28 @@ func TestCoordinatorStuckInterruptRateLimitAndCoalescing(t *testing.T) {
 	}
 	if len(delivery.submissions) != 1 {
 		t.Fatalf("throttled repeat created an extra wakeup: %#v", delivery.submissions)
+	}
+}
+
+func TestCoordinatorMultiWorkerStuckBatchInterruptsOnce(t *testing.T) {
+	now := time.Date(2026, 9, 14, 12, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	store.sessions = []domain.SessionRecord{{ID: "orch", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}}
+	first := reportAt("stuck-w1", "worker-1", now, now, "cannot continue")
+	first.State = domain.ReportStuck
+	second := reportAt("stuck-w2", "worker-2", now.Add(time.Second), now, "cannot continue")
+	second.State = domain.ReportStuck
+	store.add(first, second)
+	delivery := &coordinatorDelivery{}
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }})
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(delivery.interrupts) != 1 {
+		t.Fatalf("interrupts = %v, want 1", delivery.interrupts)
+	}
+	if len(store.interrupts) != 2 {
+		t.Fatalf("recorded interrupt windows = %v, want 2 workers", store.interrupts)
 	}
 }
 
@@ -259,14 +286,39 @@ func TestCoordinatorAcceptanceAndPiggybackFencing(t *testing.T) {
 	if store.acked != 0 {
 		t.Fatal("claimed report acknowledged before acceptance")
 	}
-	if err := c.AcceptPiggyback(context.Background(), batch); err != nil {
+	if err := c.AcceptPiggyback(context.Background(), batch, "turn-piggy"); err != nil {
 		t.Fatal(err)
 	}
 	if store.acked != 1 {
 		t.Fatalf("acknowledged = %d", store.acked)
 	}
-	if count, _ := store.AcknowledgeReportBatch(context.Background(), "p", "stale-token", now); count != 0 {
+	if got := store.reports[0].DeliveredTurnID; got != "turn-piggy" {
+		t.Fatalf("piggyback delivered turn = %q, want the accepted user turn", got)
+	}
+	if count, _ := store.AcknowledgeReportBatch(context.Background(), "p", "stale-token", now, ""); count != 0 {
 		t.Fatalf("stale token acknowledged %d reports", count)
+	}
+}
+
+// A user message whose request was cancelled still gives its claimed reports
+// back, so they do not stay claimed until the daemon restarts.
+func TestReleasePiggybackOutlivesACancelledRequest(t *testing.T) {
+	now := time.Date(2026, 9, 14, 13, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	store.sessions = []domain.SessionRecord{{ID: "orch", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}}
+	store.add(reportAt("info", "worker", now, now.Add(time.Hour), "context"))
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: &coordinatorDelivery{}, Now: func() time.Time { return now }, NewToken: func() string { return "piggyback-token" }})
+	batch, err := c.PreparePiggyback(context.Background(), "orch")
+	if err != nil || len(batch.Reports) != 1 {
+		t.Fatalf("prepare = %#v, err = %v", batch, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.ReleasePiggyback(ctx, batch, context.Canceled); err != nil {
+		t.Fatalf("release = %v, want nil once released", err)
+	}
+	if store.reports[0].DeliveryState != domain.ReportPending {
+		t.Fatalf("report = %s, want pending again", store.reports[0].DeliveryState)
 	}
 }
 
@@ -709,7 +761,7 @@ func TestCoordinatorClearsOnlyIncludedFailureCountOnAcknowledgment(t *testing.T)
 	}
 
 	// Accept batch A: must clear only batchA's captured count (1), retaining the 1 failure from batchB
-	if err := c.AcceptPiggyback(context.Background(), batchA); err != nil {
+	if err := c.AcceptPiggyback(context.Background(), batchA, ""); err != nil {
 		t.Fatalf("AcceptPiggyback batchA: %v", err)
 	}
 	if c.UndeliveredCount("p") != 1 {
@@ -825,7 +877,7 @@ func TestCoordinatorOverlappingBatchesFailureNoticeCheckpoint(t *testing.T) {
 	}
 
 	// Deliver and accept batch B
-	if err := c.AcceptPiggyback(context.Background(), batchB); err != nil {
+	if err := c.AcceptPiggyback(context.Background(), batchB, ""); err != nil {
 		t.Fatalf("AcceptPiggyback batchB: %v", err)
 	}
 	if c.UndeliveredCount("p") != 0 {
@@ -857,7 +909,7 @@ func TestCoordinatorOverlappingBatchesFailureNoticeCheckpoint(t *testing.T) {
 		UndeliveredReports: 1,
 		FailureCheckpoint:  2,
 	}
-	if err := c.AcceptPiggyback(context.Background(), staleBatch); err != nil {
+	if err := c.AcceptPiggyback(context.Background(), staleBatch, ""); err != nil {
 		t.Fatalf("AcceptPiggyback staleBatch: %v", err)
 	}
 	if c.UndeliveredCount("p") != 1 {
@@ -866,7 +918,7 @@ func TestCoordinatorOverlappingBatchesFailureNoticeCheckpoint(t *testing.T) {
 
 	// Accept batch A: batchA carries FailureCheckpoint = 1, but failureAckedSeq is already 1.
 	// Accepting A must not subtract its stale snapshot and must preserve rep-4's failure!
-	if err := c.AcceptPiggyback(context.Background(), batchA); err != nil {
+	if err := c.AcceptPiggyback(context.Background(), batchA, ""); err != nil {
 		t.Fatalf("AcceptPiggyback batchA: %v", err)
 	}
 	if c.UndeliveredCount("p") != 1 {
@@ -884,7 +936,7 @@ func TestCoordinatorOverlappingBatchesFailureNoticeCheckpoint(t *testing.T) {
 	}
 
 	// Deliver and accept batch C
-	if err := c.AcceptPiggyback(context.Background(), batchC); err != nil {
+	if err := c.AcceptPiggyback(context.Background(), batchC, ""); err != nil {
 		t.Fatalf("AcceptPiggyback batchC: %v", err)
 	}
 	if c.UndeliveredCount("p") != 0 {
@@ -1007,20 +1059,23 @@ func (s *coordinatorStore) ClaimPendingReportBatch(_ context.Context, lane domai
 	sortReports(claimed)
 	return claimed, nil
 }
-func (s *coordinatorStore) AcknowledgeReportBatch(_ context.Context, project domain.ProjectID, token string, at time.Time) (int, error) {
+func (s *coordinatorStore) AcknowledgeReportBatch(_ context.Context, project domain.ProjectID, token string, at time.Time, turnID string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	count := 0
 	for i := range s.reports {
 		if s.reports[i].ProjectID == project && s.reports[i].DeliveryState == domain.ReportClaimed && s.reports[i].ClaimToken == token {
-			s.reports[i].DeliveryState, s.reports[i].AcknowledgedAt = domain.ReportAcknowledged, at
+			s.reports[i].DeliveryState, s.reports[i].AcknowledgedAt, s.reports[i].DeliveredTurnID = domain.ReportAcknowledged, at, turnID
 			count++
 		}
 	}
 	s.acked += count
 	return count, nil
 }
-func (s *coordinatorStore) ReleaseReportBatch(_ context.Context, project domain.ProjectID, token string, _ time.Time, reason string) (int, error) {
+func (s *coordinatorStore) ReleaseReportBatch(ctx context.Context, project domain.ProjectID, token string, _ time.Time, reason string) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	count := 0
@@ -1112,18 +1167,18 @@ type coordinatorDelivery struct {
 	attempts     int
 }
 
-func (d *coordinatorDelivery) Submit(_ context.Context, target domain.SessionID, message, key string) error {
+func (d *coordinatorDelivery) Submit(_ context.Context, target domain.SessionID, message, key string) (string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.attempts++
 	if d.submitErr != nil {
-		return d.submitErr
+		return "", d.submitErr
 	}
 	if err := d.submitErrFor[target]; err != nil {
-		return err
+		return "", err
 	}
 	d.submissions = append(d.submissions, coordinatorSubmission{target, message, key})
-	return nil
+	return fmt.Sprintf("turn-%d", len(d.submissions)), nil
 }
 func (d *coordinatorDelivery) submitted() []coordinatorSubmission {
 	d.mu.Lock()

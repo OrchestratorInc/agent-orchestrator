@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Animated, Easing, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
+import { Animated, Easing, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle, type ViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SFSymbol } from "sf-symbols-typescript";
 import { haptics } from "./haptics";
@@ -7,7 +7,7 @@ import { Feather, type FeatherIconName } from "./icons";
 import { CROSSFADE_MS } from "./motion";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
-import { space, type } from "./tokens";
+import { font, space, type } from "./tokens";
 import { useReducedMotion } from "./useReducedMotion";
 
 export type LongPressMenuAction<Id extends string = string> = {
@@ -52,7 +52,7 @@ export function LongPressMenu<Id extends string>({ children, actions, onAction, 
 	const reduceMotion = useReducedMotion();
 	const window = useWindowDimensions();
 	const insets = useSafeAreaInsets();
-	const target = useRef<View>(null);
+	const target = useRef<ViewInstance>(null);
 	const [anchor, setAnchor] = useState<Anchor>();
 	const progress = useRef(new Animated.Value(0)).current;
 
@@ -144,5 +144,5 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	menu: { position: "absolute", width: MENU_WIDTH, borderRadius: 16, borderCurve: "continuous", overflow: "hidden", backgroundColor: t.bgElevated, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault, elevation: 16, shadowColor: "#000", shadowOpacity: 0.3, shadowRadius: 20, shadowOffset: { width: 0, height: 8 } },
 	row: { height: ROW_HEIGHT, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.lg },
 	divided: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.borderSubtle },
-	title: { fontFamily: "Geist_400Regular", color: t.textPrimary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight },
+	title: { fontFamily: font.regular, color: t.textPrimary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight },
 });

@@ -68,6 +68,13 @@ describe("spawnCloudOrchestrator", () => {
 		return queryClient;
 	}
 
+	it("does not start an agent the control plane stopped offering, configured or not", async () => {
+		const queryClient = primeClient({ id: "project-1", config: { orchestrator: { agent: "grok" } } });
+		cloudMocks.listUserProviderConnections.mockResolvedValue({ providerConnections: [connection("grok")] });
+		await expect(spawnCloudOrchestrator(queryClient, "project-1")).rejects.toThrow("Connect a Cloud coding agent");
+		expect(cloudMocks.createSession).not.toHaveBeenCalled();
+	});
+
 	it("starts without a user kickoff prompt so the role comes only from the system prompt", async () => {
 		const queryClient = primeClient({ id: "project-1" });
 		cloudMocks.listUserProviderConnections.mockResolvedValue({

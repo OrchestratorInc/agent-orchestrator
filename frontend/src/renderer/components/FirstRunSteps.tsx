@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import aoMascot from "../../../assets/ao-mascot.svg";
 import { useCloseShellTerminal } from "../hooks/useShellTerminals";
-import { useGitHubAuthRequirement, useGitHubAuthTerminal, useStartGitHubAuthTerminal, useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
+import { isConfirmedGitHubSignOut, useGitHubAuthRequirement, useGitHubAuthTerminal, useStartGitHubAuthTerminal, useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import type { TerminalSessionState } from "../hooks/useTerminalSession";
 import {
 	completeOnboardingStepIfViewed,
@@ -170,7 +170,7 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 		// The attempt this login belonged to, so a retry started before the check answers is left alone.
 		const attempt = ownAttempt.current;
 		void authRefetch.current().then((result) => {
-			if (attempt !== undefined && result.data && !result.data.satisfied) finishOnboardingAction("gh_sign_in", "failed", { target: "gh", reason: "not_signed_in", attempt });
+			if (attempt !== undefined && isConfirmedGitHubSignOut(result)) finishOnboardingAction("gh_sign_in", "failed", { target: "gh", reason: "not_signed_in", attempt });
 		});
 	}, [terminalState]);
 	const signIn = () => {
@@ -200,16 +200,17 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 			) : (
 				<>
 					<Button
+						loading={startLogin.isPending} loadingLabel={t("startup.githubLoginStarting")}
 						type="button"
 						variant="primary"
 						className="w-full"
-						disabled={startLogin.isPending || (loginRunning && !loginEnded)}
+						disabled={loginRunning && !loginEnded}
 						onClick={() => {
 							if (loginEnded && terminal) closeTerminal(terminal.handleId, { onSuccess: () => { terminalQuery.clear(); setTerminalState("idle"); signIn(); } });
 							else signIn();
 						}}
 					>
-						{startLogin.isPending ? t("startup.githubLoginStarting") : loginEnded ? t("startup.githubLoginTryAgain") : t("startup.githubLogin")}
+						{loginEnded ? t("startup.githubLoginTryAgain") : t("startup.githubLogin")}
 					</Button>
 					{startLogin.isError ? <p className="text-xs text-destructive" role="alert">{startLogin.error.message}</p> : null}
 					{terminal ? (
@@ -342,7 +343,7 @@ export function FirstRunImport({
 						<p className="min-w-0 text-pretty text-control leading-5 text-foreground">
 							{preview.isPending
 								? t("sessionImport.reading")
-								: t("firstRun.importFound", { count: chats.length, agents: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agents.map(agentLabel)) })}
+								: t("firstRun.importFound", { count: chats.length, agents: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agents.map((id) => agentLabel(id))) })}
 						</p>
 					</div>
 				</div>

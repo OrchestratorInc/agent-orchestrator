@@ -6,7 +6,7 @@ import { agentReadiness } from "../test/agent-readiness-fixtures";
 
 const capture = vi.hoisted(() => vi.fn(async (_event: string, _props?: unknown) => true));
 const state = vi.hoisted(() => ({
-	requirements: [{ id: "git", satisfied: true }, { id: "tmux", satisfied: true }, { id: "gh", satisfied: false }] as { id: string; satisfied: boolean }[],
+	requirements: [{ id: "git", satisfied: true }, { id: "gh", satisfied: false }] as { id: string; satisfied: boolean }[],
 	agents: [] as unknown[],
 }));
 
@@ -29,7 +29,7 @@ describe("useSetupCheckedTelemetry", () => {
 		capture.mockResolvedValue(true);
 		window.localStorage.clear();
 		state.agents = [agentReadiness("codex", "Codex", { installation: "installed", authentication: "authorized" })];
-		state.requirements = [{ id: "git", satisfied: true }, { id: "tmux", satisfied: true }, { id: "gh", satisfied: false }];
+		state.requirements = [{ id: "git", satisfied: true }, { id: "gh", satisfied: false }];
 	});
 
 	it("sends once at first open, not again for the same result, and again on change", async () => {
@@ -46,7 +46,7 @@ describe("useSetupCheckedTelemetry", () => {
 		relaunch.unmount();
 
 		// gh installed and the GitHub probe has answered: one more.
-		state.requirements = [{ id: "git", satisfied: true }, { id: "tmux", satisfied: true }, { id: "gh", satisfied: true }];
+		state.requirements = [{ id: "git", satisfied: true }, { id: "gh", satisfied: true }];
 		const changedClient = new QueryClient();
 		changedClient.setQueryData(["github-auth-requirement"], { id: "github-auth", satisfied: true });
 		renderHook(() => useSetupCheckedTelemetry(), { wrapper: wrapper(changedClient) });

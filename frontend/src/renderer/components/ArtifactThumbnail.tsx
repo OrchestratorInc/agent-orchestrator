@@ -76,7 +76,7 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 	// vector, and a Cloud image is shown as it is served.
 	const smallImage = useDownscaledImage(visible && !cloud && image && isRasterImagePath(row.path) ? image : undefined, row.updatedAt);
 	const downscaling = visible && !cloud && Boolean(image) && isRasterImagePath(row.path) && smallImage === undefined;
-	const imageSrc = smallImage && smallImage !== "failed" ? smallImage : image;
+	const imageSrc = smallImage && smallImage !== "failed" ? smallImage : image && !cloud && isSvgPath(row.path) ? versionedUrl(image, row.updatedAt) : image;
 	// A cross-origin iframe fires load even for a 404 JSON response, so the readable artifact
 	// route is checked before the page is framed, without keeping the HTML. The answer is kept
 	// for this version of the file: a card scrolling back into view does not ask again. Only a

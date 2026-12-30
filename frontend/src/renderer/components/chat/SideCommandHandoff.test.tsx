@@ -87,10 +87,11 @@ it("accepts a 70 KiB question and captured excerpt when opening another local si
 
 it("reports an oversized recovered draft outside the React state updater", async () => {
 	const hook = await setup();
-	const references = Array.from({ length: 8 }, (_, index): ChatDraftExcerptReference => ({ id: `ref-${index}`, conversationId: "main", messageId: "answer", revision: 1, text: `quote ${index}`, role: "assistant" }));
+	// The recovered draft already holds the whole 24 KiB of selected text.
+	const references = Array.from({ length: 8 }, (_, index): ChatDraftExcerptReference => ({ id: `ref-${index}`, conversationId: "main", messageId: "answer", revision: 1, text: `quote ${index} `.padEnd(3 * 1024, "q"), role: "assistant" }));
 	drafts.set("destination-1", JSON.stringify({ ...emptySideChatDraft(), references }));
 	await act(async () => {
-		await expect(hook.result.current.create({ ...references[0], id: "ninth", text: "another quote" })).rejects.toThrow("chat.draft.annotationLimit");
+		await expect(hook.result.current.create({ ...references[0], id: "ninth", text: "another quote" })).rejects.toThrow("chat.draft.excerptTextLimit");
 	});
 	expect(hook.result.current.activeId).toBe("source");
 	expect(JSON.parse(drafts.get("destination-1")!).references).toEqual(references);

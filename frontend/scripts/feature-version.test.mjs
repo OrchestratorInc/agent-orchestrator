@@ -2,6 +2,7 @@
 import { describe, it, expect } from "vitest";
 import semver from "semver";
 import { computeFeatureVersion, parseFeatureBuild } from "./feature-version.mjs";
+import { computeNightlyVersion } from "./nightly-version.mjs";
 
 const now = new Date("2025-07-06T12:00:00.000Z");
 const nowIso = now.toISOString();
@@ -11,17 +12,20 @@ const base = "0.2.0";
 
 describe("computeFeatureVersion", () => {
 	it("formats a UTC-timestamped feature prerelease with sha build metadata", () => {
-		expect(computeFeatureVersion(base, pr, sha, nowIso)).toBe("0.2.0-pr2270.202507061200+abc1234");
+		expect(computeFeatureVersion(base, pr, sha, nowIso)).toBe("0.2.1-pr2270.202507061200+abc1234");
 	});
 
-	it("does NOT bump the patch version (base used as-is)", () => {
+	it("is newer than the installed stable and nightly, which the updater requires", () => {
 		const version = computeFeatureVersion("0.2.3", pr, sha, nowIso);
-		expect(version.startsWith("0.2.3-")).toBe(true);
+		const laterNightly = computeNightlyVersion("0.2.3", new Date("2025-07-07T12:00:00.000Z"), sha);
+		expect(semver.gt(version, "0.2.3")).toBe(true);
+		expect(semver.gt(version, laterNightly)).toBe(true);
+		expect(semver.lt(version, "0.2.4")).toBe(true);
 	});
 
 	it("strips a v / desktop-v tag prefix from baseVersion", () => {
-		expect(computeFeatureVersion("v0.2.0", pr, sha, nowIso)).toBe("0.2.0-pr2270.202507061200+abc1234");
-		expect(computeFeatureVersion("desktop-v0.2.0", pr, sha, nowIso)).toBe("0.2.0-pr2270.202507061200+abc1234");
+		expect(computeFeatureVersion("v0.2.0", pr, sha, nowIso)).toBe("0.2.1-pr2270.202507061200+abc1234");
+		expect(computeFeatureVersion("desktop-v0.2.0", pr, sha, nowIso)).toBe("0.2.1-pr2270.202507061200+abc1234");
 	});
 
 	it("CRITICAL: semver.prerelease(version)[0] === 'pr<N>' (update channel filter depends on this)", () => {
@@ -59,7 +63,7 @@ describe("parseFeatureBuild", () => {
 		const result = parseFeatureBuild(version);
 		expect(result).not.toBeNull();
 		expect(result.pr).toBe(pr);
-		expect(result.base).toBe(base);
+		expect(result.base).toBe("0.2.1");
 	});
 
 	it("tolerates a leading v", () => {

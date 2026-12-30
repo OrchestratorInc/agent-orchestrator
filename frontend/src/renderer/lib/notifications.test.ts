@@ -1,4 +1,5 @@
 import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
+import { useUiStore } from "../stores/ui-store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 import type { NotificationDTO, NotificationsCache, NotificationsPage } from "./notifications";
@@ -381,9 +382,7 @@ describe("notification cache helpers", () => {
 		});
 	});
 
-	// Resolution is not acknowledgement: a resolved notification the user has not
-	// looked at yet must still show up as unseen, with unresolvedCount updated.
-	it("leaves the seen state alone when a notification resolves", () => {
+	it("takes a resolved notification off the unread count", () => {
 		const qc = queryClient();
 		mergeUnreadNotification(qc, notification());
 		qc.setQueryData<NotificationsCache>(recentNotificationsQueryKey, {
@@ -391,19 +390,18 @@ describe("notification cache helpers", () => {
 			pages: [{ notifications: [notification()], unreadCount: 1, unresolvedCount: 1 }],
 		});
 
-		expect(applyResolvedNotification(qc, notification({ resolvedAt: "2026-06-16T11:00:00Z" }))).toBe(true);
+		const resolved = notification({ resolvedAt: "2026-06-16T11:00:00Z", status: "read" });
+		expect(applyResolvedNotification(qc, resolved)).toBe(true);
 
 		const unread = qc.getQueryData<NotificationsCache>(unreadNotificationsQueryKey);
 		expect(getCachedNotifications(unread)).toEqual([
-			expect.objectContaining({ id: "ntf_1", status: "unread", resolvedAt: "2026-06-16T11:00:00Z" }),
+			expect.objectContaining({ id: "ntf_1", status: "read", resolvedAt: "2026-06-16T11:00:00Z" }),
 		]);
-		expect(getCachedUnreadCount(unread)).toBe(1);
+		expect(getCachedUnreadCount(unread)).toBe(0);
 		expect(unread?.pages[0]?.unresolvedCount).toBe(0);
 
 		const recent = qc.getQueryData<NotificationsCache>(recentNotificationsQueryKey);
-		expect(getCachedNotifications(recent)).toEqual([
-			expect.objectContaining({ id: "ntf_1", status: "unread", resolvedAt: "2026-06-16T11:00:00Z" }),
-		]);
+		expect(recent?.pages[0]?.unreadCount).toBe(0);
 		expect(recent?.pages[0]?.unresolvedCount).toBe(0);
 	});
 
@@ -633,6 +631,7 @@ describe("createNotificationsTransport", () => {
 			body: "The agent is waiting for your response.",
 			type: "needs_input",
 			watched: false,
+			alertWhenFocused: false,
 		});
 	});
 
@@ -672,6 +671,24 @@ describe("createNotificationsTransport", () => {
 		);
 
 		await vi.waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(2));
+	});
+
+	it("tells the app when the daemon deletes a notification or clears them all, once per clear", async () => {
+		const qc = queryClient();
+		const onRemoved = vi.fn();
+		createNotificationsTransport(qc, undefined, undefined, undefined, onRemoved).connect();
+		const source = EventSourceStub.instances[0];
+		source.dispatch("notification_created", notification());
+
+		source.dispatch("notification_deleted", notification());
+		await vi.waitFor(() => expect(onRemoved).toHaveBeenCalledWith({ kind: "deleted", id: "ntf_1" }));
+
+		source.dispatch("notification_cleared", { clearId: "clear-1", clearEpoch: "epoch-1", clearSequence: 1 });
+		await vi.waitFor(() => expect(onRemoved).toHaveBeenCalledWith({ kind: "cleared" }));
+		// The same clear again (this window's own clear, echoed back) is not a second one.
+		source.dispatch("notification_cleared", { clearId: "clear-1", clearEpoch: "epoch-1", clearSequence: 1 });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(onRemoved).toHaveBeenCalledTimes(2);
 	});
 
 	it("removes a deleted notification from every live cache", async () => {
@@ -770,7 +787,7 @@ describe("createNotificationsTransport", () => {
 				finishRefresh = resolve;
 			});
 			invalidateSpy.mockReturnValue(refresh);
-			createNotificationsTransport(qc, () => visibleSessionId).connect();
+			createNotificationsTransport(qc, (id) => id === visibleSessionId).connect();
 
 			const reconciliation = reconcileNotifications(qc);
 			EventSourceStub.instances[0].dispatch("notification_created", notification({ id: "buffered" }));
@@ -881,10 +898,21 @@ describe("createNotificationsTransport", () => {
 		});
 	});
 
+	it("asks to alert while focused only with the Notifications revamp preview on", () => {
+		createNotificationsTransport(queryClient()).connect();
+		EventSourceStub.instances[0].dispatch("notification_created", notification({ id: "off" }));
+		useUiStore.setState({ developerMode: true, notificationsRevamp: true });
+		EventSourceStub.instances[0].dispatch("notification_created", notification({ id: "on", sessionId: "mer-2" }));
+		useUiStore.setState({ developerMode: false, notificationsRevamp: false });
+
+		expect(showNotificationMock).toHaveBeenCalledWith(expect.objectContaining({ id: "off", alertWhenFocused: false }));
+		expect(showNotificationMock).toHaveBeenCalledWith(expect.objectContaining({ id: "on", alertWhenFocused: true }));
+	});
+
 	it("marks the needs_input notification watched for the session the user is already looking at", () => {
 		setWindowState({ focused: true, visible: true });
 		const qc = queryClient();
-		createNotificationsTransport(qc, () => "mer-1").connect();
+		createNotificationsTransport(qc, (id) => id === "mer-1").connect();
 
 		EventSourceStub.instances[0].dispatch("notification_created", notification());
 
@@ -905,7 +933,7 @@ describe("createNotificationsTransport", () => {
 		{ activeSessionId: undefined, focused: true, reason: "no session is open", visible: true },
 	])("leaves the needs_input notification unwatched when $reason", ({ activeSessionId, focused, visible }) => {
 		setWindowState({ focused, visible });
-		createNotificationsTransport(queryClient(), () => activeSessionId).connect();
+		createNotificationsTransport(queryClient(), (id) => id === activeSessionId).connect();
 
 		EventSourceStub.instances[0].dispatch("notification_created", notification());
 
@@ -913,16 +941,16 @@ describe("createNotificationsTransport", () => {
 		expect(showNotificationMock).toHaveBeenCalledWith(expect.objectContaining({ watched: false }));
 	});
 
-	it.each(["ready_to_merge", "pr_merged", "pr_closed_unmerged"] as const)(
-		"leaves the %s notification unwatched for the focused active session",
+	it.each(["turn_finished", "orchestrator_message", "ready_to_merge", "pr_merged", "pr_closed_unmerged"] as const)(
+		"marks %s watched for the focused open session",
 		(type) => {
 			setWindowState({ focused: true, visible: true });
-			createNotificationsTransport(queryClient(), () => "mer-1").connect();
+			createNotificationsTransport(queryClient(), (id) => id === "mer-1").connect();
 
 			EventSourceStub.instances[0].dispatch("notification_created", notification({ type }));
 
 			expect(showNotificationMock).toHaveBeenCalledTimes(1);
-			expect(showNotificationMock).toHaveBeenCalledWith(expect.objectContaining({ watched: false }));
+			expect(showNotificationMock).toHaveBeenCalledWith(expect.objectContaining({ watched: true }));
 		},
 	);
 

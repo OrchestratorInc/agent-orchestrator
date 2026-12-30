@@ -79,6 +79,9 @@ func (j *acpPromptJournal) reset(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if j.size == 0 {
+		return nil
+	}
 	if err := j.file.Truncate(0); err != nil {
 		return errors.Errorf("truncate persistent ACP prompt journal: %w", err)
 	}

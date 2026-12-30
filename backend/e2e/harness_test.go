@@ -150,7 +150,7 @@ func startDaemon(t *testing.T, dataDir string) *daemon {
 	}
 	t.Cleanup(d.kill)
 	d.waitReady()
-	// Kill this daemon's sessions before it goes away. A TUI session's tmux lives
+	// Kill this daemon's sessions before it goes away. A TUI session's host lives
 	// outside the data dir and outlives the daemon, so without this the machine
 	// accumulates panes that later collide by name. Best-effort: the crash
 	// scenarios kill the daemon on purpose and these calls simply fail.
@@ -338,9 +338,8 @@ func (d *daemon) callExpectingError(method, path string, body any) (int, apiErro
 // seedProject creates a real git repo and registers it, because a session's
 // workspace is a real worktree cut from a real branch.
 //
-// The project id is made unique per run because session ids derive from it and a
-// TUI session's tmux name is global to the machine, not scoped to the data dir. A
-// fixed fixture name collides with its own leftovers from an earlier run.
+// The project id is made unique per run because session ids derive from it and
+// a unique name tells this run's processes from an earlier run's leftovers.
 func seedProject(t *testing.T, d *daemon, name string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), fmt.Sprintf("%s%d", name, uniqueSuffix()))
