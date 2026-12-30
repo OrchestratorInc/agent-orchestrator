@@ -7246,8 +7246,10 @@ export interface components {
             inputTokens: number;
             /** @description Output tokens, reasoning included. */
             outputTokens: number;
-            /** @description Input tokens written to the prompt cache (Anthropic models). */
+            /** @description Input tokens written to the prompt cache, by vendors that report them. */
             cacheCreationInputTokens: number;
+            /** @description The part of cacheCreationInputTokens written with a one-hour lifetime, which costs more than the five-minute one. A control plane that does not count it leaves it out. */
+            cacheCreation1hInputTokens?: number;
             /** @description Input tokens read from the prompt cache. */
             cacheReadInputTokens: number;
             /** @description The part of outputTokens spent reasoning, where the vendor reports it. */
@@ -7265,6 +7267,7 @@ export interface components {
             inputTokens: number;
             outputTokens: number;
             cacheCreationInputTokens: number;
+            cacheCreation1hInputTokens?: number;
             cacheReadInputTokens: number;
             reasoningTokens: number;
             totalTokens: number;
@@ -7284,7 +7287,7 @@ export interface components {
             total: components["schemas"]["CloudTokenCounts"];
             byModel: components["schemas"]["CloudTokenUsageByModel"][];
         };
-        /** @description CloudTokenCounts for one hour of one session's use of one model, through one agent account. sessionId is always set: an hour goes with its session. sessionTitle, harness, projectId and projectName are empty strings when the caller can no longer see the session (they left its organization, say), and the project fields are empty for a session without a project. */
+        /** @description CloudTokenCounts for one hour of one session's use of one model, through one agent account. sessionId is always set: an hour goes with its session. sessionTitle, harness, projectId and projectName are empty strings when the caller can no longer see the session (they left its organization, say), and the project fields are empty for a session without a project. An hour whose requests are priced differently comes as several items, one per serviceTier and requestInputAboveTokens; their counts do not overlap. */
         CloudTokenUsageHour: {
             /**
              * Format: date-time
@@ -7312,9 +7315,14 @@ export interface components {
             inputTokens: number;
             outputTokens: number;
             cacheCreationInputTokens: number;
+            cacheCreation1hInputTokens?: number;
             cacheReadInputTokens: number;
             reasoningTokens: number;
             totalTokens: number;
+            /** @description The speed tier these requests ran at, as the vendor names it (such as fast, priority, flex or ultrafast). Left out for the standard tier, and by a control plane that does not count tiers. */
+            serviceTier?: string;
+            /** @description Each of these requests had more input tokens than this, cached and cache-written input included: vendors charge more for a request whose input is over a model's threshold, which an hour's total cannot show. Left out when no such size was passed, and by a control plane that does not count it. */
+            requestInputAboveTokens?: number;
         };
         /**
          * @description grok is Grok Unified (v2). A control plane that runs it lists grok in CurrentAccount chatHarnesses; a client offers Grok only then.
