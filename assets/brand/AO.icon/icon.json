@@ -1,42 +1,65 @@
 {
-  "fill" : {
-    "linear-gradient" : [
-      "srgb:0.10000,0.09800,0.09800,1.00000",
-      "srgb:0.01000,0.01000,0.01000,1.00000"
-    ],
-    "orientation" : {
-      "start" : {
-        "x" : 0.3,
-        "y" : 0
-      },
-      "stop" : {
-        "x" : 0.6,
-        "y" : 1
+  "fill-specializations" : [
+    {
+      "value" : {
+        "linear-gradient" : [
+          "srgb:0.98431,0.98039,0.97647,1.00000",
+          "srgb:0.94118,0.93725,0.92941,1.00000"
+        ],
+        "orientation" : {
+          "start" : {
+            "x" : 0.5,
+            "y" : 0
+          },
+          "stop" : {
+            "x" : 0.5,
+            "y" : 1
+          }
+        }
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : {
+        "linear-gradient" : [
+          "srgb:0.16863,0.16471,0.16078,1.00000",
+          "srgb:0.08627,0.08235,0.07843,1.00000"
+        ],
+        "orientation" : {
+          "start" : {
+            "x" : 0.5,
+            "y" : 0
+          },
+          "stop" : {
+            "x" : 0.5,
+            "y" : 1
+          }
+        }
       }
     }
-  },
+  ],
   "groups" : [
     {
       "layers" : [
         {
-          "glass" : true,
+          "glass" : false,
           "image-name" : "ruto.svg",
           "name" : "Ruto",
           "position" : {
-            "scale" : 1.258,
+            "scale" : 1.012,
             "translation-in-points" : [
-              1,
-              1
+              -15.4,
+              16.4
             ]
           }
         }
       ],
       "name" : "Ruto",
       "shadow" : {
-        "kind" : "layer-color",
+        "kind" : "none",
         "opacity" : 0.5
       },
-      "specular" : true,
+      "specular" : false,
       "translucency" : {
         "enabled" : false,
         "value" : 0.5
@@ -45,24 +68,32 @@
     {
       "layers" : [
         {
-          "glass" : true,
+          "fill-specializations" : [
+            {
+              "appearance" : "dark",
+              "value" : {
+                "solid" : "srgb:0.96471,0.96078,0.95686,1.00000"
+              }
+            }
+          ],
+          "glass" : false,
           "image-name" : "baton.svg",
           "name" : "Baton",
           "position" : {
-            "scale" : 1.258,
+            "scale" : 1.012,
             "translation-in-points" : [
-              1,
-              1
+              -15.4,
+              16.4
             ]
           }
         }
       ],
       "name" : "Baton",
       "shadow" : {
-        "kind" : "neutral",
+        "kind" : "none",
         "opacity" : 0.5
       },
-      "specular" : true,
+      "specular" : false,
       "translucency" : {
         "enabled" : false,
         "value" : 0.5
