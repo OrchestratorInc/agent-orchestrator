@@ -27,7 +27,7 @@ const bundle = await rolldown({
 	}],
 });
 const { output } = await bundle.generate({ format: "esm" });
-const { stillFigureFrame, figureParts, FIGURE_PAINTS, BOT_COLORS, BOT_CHARACTERS, botShades } = await import(`data:text/javascript,${encodeURIComponent(output[0].code)}`);
+const { stillFigureFrame, figureParts, FIGURE_PAINTS, BOT_COLORS, RETIRED_BOT_COLORS, BOT_CHARACTERS, botShades } = await import(`data:text/javascript,${encodeURIComponent(output[0].code)}`);
 
 const SIZE = 192;
 // Both systems crop the picture to a circle, so the figure's corners need room.
@@ -80,7 +80,7 @@ function faceSvg(color, character) {
 // An Android resource folder as it stands; the iOS config plugin copies the same files.
 const target = join(mobile, "assets", "notification-faces", "drawable-nodpi");
 mkdirSync(target, { recursive: true });
-for (const color of BOT_COLORS) {
+for (const color of [...BOT_COLORS, ...RETIRED_BOT_COLORS]) {
 	for (const character of BOT_CHARACTERS) {
 		const png = new Resvg(faceSvg(color, character), { fitTo: { mode: "width", value: SIZE } }).render().asPng();
 		writeFileSync(join(target, `orchestrator_face_${color}_${character}.png`), png);

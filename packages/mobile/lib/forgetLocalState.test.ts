@@ -25,6 +25,7 @@ vi.mock("expo-file-system", () => {
 	class Directory { exists = false; delete() {} }
 	return { Directory, File: class {}, Paths: { document: { path: "/docs" } } };
 });
+vi.mock("expo", () => ({ requireOptionalNativeModule: () => null }));
 vi.mock("react-native", () => ({}));
 vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn(), deleteItemAsync: vi.fn() }));
 vi.mock("./account", () => ({ loadAccount: async () => null }));

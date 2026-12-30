@@ -22,7 +22,8 @@ final class NotificationService: UNNotificationServiceExtension {
       let session = data["ownerSessionId"] as? String, !session.isEmpty,
       let face = face(data["orchestratorLook"] as? String ?? "")
     else { return nil }
-    let id = "orchestrator:\(data["hostId"] as? String ?? ""):\(session)"
+    let machine = "orchestrator:\(data["hostId"] as? String ?? "")"
+    let id = "\(machine):\(session)"
     let sender = INPerson(
       personHandle: INPersonHandle(value: id, type: .unknown),
       nameComponents: nil,
@@ -43,6 +44,7 @@ final class NotificationService: UNNotificationServiceExtension {
     )
     let interaction = INInteraction(intent: intent, response: nil)
     interaction.direction = .incoming
+    interaction.groupIdentifier = machine
     interaction.donate(completion: nil)
     return try? content.updating(from: intent)
   }

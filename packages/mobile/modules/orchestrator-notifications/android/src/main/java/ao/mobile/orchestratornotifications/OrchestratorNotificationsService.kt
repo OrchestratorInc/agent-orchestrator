@@ -17,6 +17,9 @@ import expo.modules.notifications.service.NotificationsService
 import expo.modules.notifications.service.delegates.ExpoPresentationDelegate
 import expo.modules.notifications.notifications.model.Notification as ExpoNotification
 
+/** What the ids of a machine's orchestrators start with. */
+internal fun machineSenders(hostId: String) = "orchestrator:$hostId:"
+
 /** Shows an orchestrator's push as a message from it, with its face. Every other push stays expo-notifications' own. */
 class OrchestratorNotificationsService : NotificationsService() {
   override fun getPresentationDelegate(context: Context) = OrchestratorPresentationDelegate(context)
@@ -60,11 +63,12 @@ private class Sender(val id: String, val name: String, val face: IconCompat, val
       val name = data.optString("orchestratorName")
       val session = data.optString("ownerSessionId")
       val host = data.optString("hostId")
-      if (name.isEmpty() || session.isEmpty()) return null
+      // "Reply not sent" carries the push's data, but it is the app's own notice.
+      if (name.isEmpty() || session.isEmpty() || data.optBoolean("replyNotSent")) return null
       val look = data.optString("orchestratorLook").split(".", limit = 2)
       val face = face(context, look[0], look.getOrNull(1)) ?: return null
       val chat = Uri.Builder().scheme("aomobile").authority("session").appendPath(session).appendQueryParameter("hostId", host).build()
-      return Sender("orchestrator:$host:$session", name, face, chat)
+      return Sender(machineSenders(host) + session, name, face, chat)
     }
 
     /** An unknown character is the conductor, as in packages/shared/orchestrator/bot-look.ts. An unknown colour has no face. */
