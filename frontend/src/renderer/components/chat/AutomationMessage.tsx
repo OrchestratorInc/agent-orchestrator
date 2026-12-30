@@ -456,6 +456,14 @@ export const automationOf = cachedBy((item) =>
 		: item.pullRequestEvent ?? (/^\s*\[from /.test(item.text) ? null : readAutomation(item.text)),
 );
 
+/** What an automation steer is, read as `automationOf` reads a message: null for a person's or an agent's steer. */
+export const steeredAutomationOf = cachedBy((item) => {
+	const detail = item.kind === "activity" ? item.detail : undefined;
+	if (detail?.origin !== "automation" || detail.senderSessionId) return null;
+	const text = detail.text ?? "";
+	return detail.pullRequestEvent ?? (/^\s*\[from /.test(text) ? null : readAutomation(text));
+});
+
 /**
  * What a PR asks the agent to fix (review comments, failing CI, changes
  * requested, merge conflicts). Only AO's own nudges count, so a human message
@@ -554,46 +562,46 @@ export function AutomationMessage({ message, queued, fallback, burst }: { messag
 	if (burst === null) return null;
 	const automation = automationOf(message);
 	if (!automation) return <>{fallback}</>;
+	const entries = (burst ?? [message]).flatMap((entry) => {
+		const parsed = automationOf(entry);
+		if (!parsed || !("pr" in parsed) || parsed.kind === "reviewDone") return [];
+		return [{ feedback: parsed, at: ("at" in parsed && parsed.at) || entry.createdAt }];
+	});
+	return <AutomationBody automation={automation} createdAt={message.createdAt} queued={queued} entries={entries} />;
+}
+
+function AutomationBody({ automation, createdAt, queued, entries }: { automation: Automation; createdAt: string; queued?: boolean; entries?: readonly PullRequestFeedbackEntry[] }) {
 	if (automation.kind === "notice") return <NoticeLine notice={automation.notice} />;
-	if (automation.kind === "reviewDone") return <ReviewDoneEvent automation={automation} createdAt={message.createdAt} queued={queued} />;
-	if ("pr" in automation) {
-		const entries = (burst ?? [message]).flatMap((entry) => {
-			const parsed = automationOf(entry);
-			if (!parsed || !("pr" in parsed) || parsed.kind === "reviewDone") return [];
-			return [{ feedback: parsed, at: ("at" in parsed && parsed.at) || entry.createdAt }];
-		});
-		return <PullRequestFeedbackLine entries={entries} queued={queued} />;
-	}
+	if (automation.kind === "reviewDone") return <ReviewDoneEvent automation={automation} createdAt={createdAt} queued={queued} />;
+	if ("pr" in automation) return <PullRequestFeedbackLine entries={entries ?? [{ feedback: automation, at: ("at" in automation && automation.at) || createdAt }]} queued={queued} />;
 	if (automation.kind === "artifactComments") {
-		if (!automation.more?.length) return <ArtifactCommentsLine batch={automation.batch} createdAt={message.createdAt} queued={queued} />;
+		if (!automation.more?.length) return <ArtifactCommentsLine batch={automation.batch} createdAt={createdAt} queued={queued} />;
 		return (
 			<div className="flex min-w-0 flex-col">
-				{[automation.batch, ...automation.more].map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={message.createdAt} key={`${index}:${batch.path}`} queued={queued} />)}
+				{[automation.batch, ...automation.more].map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={createdAt} key={`${index}:${batch.path}`} queued={queued} />)}
 			</div>
 		);
 	}
 	return (
-		<YourAction queued={queued} createdAt={message.createdAt}>
+		<YourAction queued={queued} createdAt={createdAt}>
 			<UserActionBody action={automation} />
 		</YourAction>
 	);
 }
 
 /**
- * AO Cloud's pull request feedback, queued and then steered into the running
- * turn: its line, as it read while queued, marked as steered. Null for any
- * other steer.
+ * AO's own message (a PR nudge, a notice, the user's action) steered into the
+ * running turn: drawn as it reads between turns, marked as steered.
  */
-export function SteeredPullRequestEvent({ activity }: { activity: ConversationActivity }) {
+export function SteeredAutomation({ activity, automation }: { activity: ConversationActivity; automation: Automation }) {
 	const { t } = useTranslation();
-	const automation = activity.detail?.origin === "automation" && !activity.detail.senderSessionId ? activity.detail.pullRequestEvent : undefined;
-	if (!automation) return null;
+	const pending = Boolean(activity.detail?.pending);
 	return (
-		<div className="flex min-w-0 flex-col gap-1" data-testid="steered-pull-request-event">
-			<PullRequestFeedbackLine entries={[{ feedback: automation, at: ("at" in automation && automation.at) || activity.createdAt }]} />
+		<div className="flex min-w-0 flex-col gap-1" data-chat-focus-id={activity.id} data-testid="steered-automation">
+			<AutomationBody automation={automation} createdAt={activity.createdAt} queued={pending} />
 			<span className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
 				<CornerDownRight aria-hidden="true" className="size-icon-xs" />
-				{t("chat.automation.steered")}
+				{t(pending ? "chat.steer.pending" : "chat.automation.steered")}
 			</span>
 		</div>
 	);

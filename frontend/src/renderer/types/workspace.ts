@@ -581,6 +581,20 @@ export function newestActiveOrchestrator(sessions: WorkspaceSession[]): Workspac
 	);
 }
 
+/** The terminal orchestrator that a Chat one took over from, kept so its conversation can still be opened. */
+export function earlierTerminalOrchestrator(sessions: WorkspaceSession[], current: WorkspaceSession): WorkspaceSession | undefined {
+	if (!isOrchestratorSession(current) || current.mode !== "chat") return undefined;
+	return sessions
+		.filter((session) => isOrchestratorSession(session) && session.mode === "tui" && sessionNewer(current, session))
+		.reduce<WorkspaceSession | undefined>((newest, session) => (!newest || sessionNewer(session, newest) ? session : newest), undefined);
+}
+
+/** The Chat orchestrator that took over from this terminal one. */
+export function newerChatOrchestrator(sessions: WorkspaceSession[], current: WorkspaceSession): WorkspaceSession | undefined {
+	if (!isOrchestratorSession(current) || current.mode !== "tui") return undefined;
+	return sessions.find((session) => earlierTerminalOrchestrator(sessions, session)?.id === current.id);
+}
+
 function sessionNewer(a: WorkspaceSession, b: WorkspaceSession): boolean {
 	const aCreated = timestamp(a.createdAt);
 	const bCreated = timestamp(b.createdAt);

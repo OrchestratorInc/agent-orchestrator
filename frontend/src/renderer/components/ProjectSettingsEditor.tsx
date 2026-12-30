@@ -1,13 +1,13 @@
 import { useMutation } from "@tanstack/react-query";
 import { MAX_PROJECT_DISPLAY_NAME_LEN, ProjectSettingsFormView, ProjectSettingsInputRow, ProjectSettingsRow, ProjectSettingsSection, ProjectSettingsValueRow } from "@aoagents/product-ui";
 import { Pencil } from "@/components/app-icons";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { OrchestratorNameField } from "./projectbots/OrchestratorLookSettings";
+import { OrchestratorIdentitySaveContext, OrchestratorNameField } from "./projectbots/OrchestratorLookSettings";
 import type { ProjectSettingsSaveState, ProjectSettingsSection as SettingsSection } from "./ProjectSettingsForm";
 import { deriveRepoHost, deriveRepoPath, IntakeFields, intakeNeedsRule } from "./IntakeFields";
 import { ProductExternalLink } from "./ProductExternalLink";
-import { AgentModelField, ProjectAttributionToggles, ProjectAutoReviewToggle, ProjectBrowserStartSelect, OrchestratorSummaryToggle, ProjectCoAuthorCommitsToggle, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
+import { AgentModelField, ProjectAttributionCommitTrailerToggle, ProjectAttributionPRFooterToggle, ProjectAutoReviewToggle, ProjectBrowserStartSelect, OrchestratorSummaryToggle, ProjectCoAuthorCommitsToggle, ProjectReviewQuestionToggle, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { Button } from "./ui/button";
 
@@ -31,6 +31,8 @@ export type ProjectSettingsDraft = {
 	orchestratorPermissions: string;
 	reviewerPermissions: string;
 	autoReview: boolean;
+	/** Orchestrator V2: ask in the chat whether to review a ready PR. */
+	reviewQuestion?: boolean;
 	/** Local-only: workers may ask AO to review their own PRs. */
 	workersRequestReview?: boolean;
 	/** Local-only: sessions open their desktop browser in a temporary profile. */
@@ -50,6 +52,15 @@ export type ProjectSettingsDraft = {
 };
 
 const roles = ["worker", "orchestrator", "reviewer"] as const;
+/** What a review card in the chat can change while settings are open. */
+const REVIEWER_FIELDS = ["reviewerHarness", "reviewerModel", "reviewerMode", "reviewerEffort", "reviewerPermissions"] as const;
+const REVIEW_FIELDS = ["autoReview", "reviewQuestion", ...REVIEWER_FIELDS] as const;
+const isReviewerField = (field: string) => REVIEWER_FIELDS.some((name) => name === field);
+const changedReviewFields = (previous: ProjectSettingsDraft, next: ProjectSettingsDraft) => {
+	const reviewerChanged = REVIEWER_FIELDS.some((field) => previous[field] !== next[field]);
+	return REVIEW_FIELDS.filter((field) => isReviewerField(field) ? reviewerChanged : previous[field] !== next[field]);
+};
+const pickFields = (values: ProjectSettingsDraft, fields: readonly (keyof ProjectSettingsDraft)[]) => Object.fromEntries(fields.map((field) => [field, values[field]]));
 export type ProjectSettingsRole = typeof roles[number];
 export type ProjectAgentPickerProps = {
 	role: ProjectSettingsRole;
@@ -165,25 +176,50 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 			? { ...current, orchestratorAgent: next.agent, orchestratorModel: next.model }
 			: current);
 	}, [initialValues.orchestratorAgent, initialValues.orchestratorModel, refreshOrchestratorDefaults]);
+	const upstreamReviews = useRef(initialValues);
+	const upstreamReviewsKey = JSON.stringify(REVIEW_FIELDS.map((field) => initialValues[field]));
+	useEffect(() => {
+		const previous = upstreamReviews.current;
+		upstreamReviews.current = initialValues;
+		const changed = changedReviewFields(previous, initialValues);
+		if (!refreshOrchestratorDefaults || changed.length === 0) return;
+		const baseline = JSON.parse(saved.current) as ProjectSettingsDraft;
+		const refreshed = (values: ProjectSettingsDraft, fields: typeof changed) => ({ ...values, ...pickFields(initialValues, fields) });
+		saved.current = JSON.stringify(refreshed(baseline, changed));
+		setDraft((current) => {
+			const reviewerEdited = REVIEWER_FIELDS.some((field) => current[field] !== baseline[field]);
+			return refreshed(current, changed.filter((field) => isReviewerField(field) ? !reviewerEdited : current[field] === baseline[field]));
+		});
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- the key covers every field read here.
+	}, [upstreamReviewsKey, refreshOrchestratorDefaults]);
 	const failedKey = useRef<{ draft: string; validity?: string; section?: SettingsSection; field?: ValidationField } | undefined>(undefined);
 	const [error, setError] = useState<string>();
 	const [replacementError, setReplacementError] = useState<string>();
 	const [didSave, setDidSave] = useState(false);
 	const [showSaving, setShowSaving] = useState(false);
+	const [identitySave, setIdentitySave] = useState<"idle" | "saving" | "saved">("idle");
+	const identitySaves = useRef(0);
+	const reportIdentitySave = useCallback((phase: "idle" | "saving" | "saved") => {
+		identitySaves.current += phase === "saving" ? 1 : -1;
+		setIdentitySave(identitySaves.current > 0 ? "saving" : phase);
+	}, []);
 	const [validity, setValidity] = useState({ worker: true, orchestrator: true, reviewer: true });
 	const mutation = useMutation({
 		mutationFn: (values: ProjectSettingsDraft) => save(values, JSON.parse(saved.current) as ProjectSettingsDraft),
-		onMutate: () => orchestratorRefreshVersion.current,
-		onSuccess: (result, values, startedAtVersion) => {
-			const newerRefresh = refreshOrchestratorDefaults && startedAtVersion !== undefined && startedAtVersion !== orchestratorRefreshVersion.current;
+		onMutate: () => ({ version: orchestratorRefreshVersion.current, reviews: upstreamReviews.current }),
+		onSuccess: (result, values, started) => {
+			const newerRefresh = refreshOrchestratorDefaults && started !== undefined && started.version !== orchestratorRefreshVersion.current;
 			const latest = upstreamOrchestrator.current;
-			const normalized = newerRefresh
-				? { ...(result.values ?? values), orchestratorAgent: latest.agent, orchestratorModel: latest.model }
-				: result.values ?? values;
+			const newerReviews = refreshOrchestratorDefaults && started ? changedReviewFields(started.reviews, upstreamReviews.current) : [];
+			const normalized = {
+				...(result.values ?? values),
+				...(newerRefresh ? { orchestratorAgent: latest.agent, orchestratorModel: latest.model } : {}),
+				...pickFields(upstreamReviews.current, newerReviews),
+			};
 			saved.current = JSON.stringify(normalized);
 			failedKey.current = undefined;
 			setDraft((current) => {
-				if (JSON.stringify(current) === JSON.stringify(values)) return normalized;
+				if (JSON.stringify(current) === JSON.stringify(values)) return { ...normalized, ...pickFields(current, newerReviews) };
 				if (!newerRefresh && normalized.orchestratorAgent !== values.orchestratorAgent && current.orchestratorAgent === values.orchestratorAgent && current.orchestratorModel === values.orchestratorModel) {
 					return { ...current, orchestratorAgent: normalized.orchestratorAgent, orchestratorModel: normalized.orchestratorModel, orchestratorMode: normalized.orchestratorMode, orchestratorEffort: normalized.orchestratorEffort, orchestratorPermissions: normalized.orchestratorPermissions };
 				}
@@ -260,8 +296,14 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		return () => window.clearTimeout(timeout);
 	}, [mutation.isPending]);
 	useEffect(() => {
-		onSaveState?.({ phase: error ? "failed" : mutation.isPending ? showSaving ? "saving" : "pending" : dirty && !intakeIncomplete ? "pending" : didSave ? "saved" : "idle", dirty: dirty && !intakeIncomplete, requestPending: mutation.isPending, error, replacementError });
-	}, [dirty, didSave, error, intakeIncomplete, mutation.isPending, onSaveState, replacementError, showSaving]);
+		onSaveState?.({ phase: error ? "failed" : mutation.isPending ? showSaving ? "saving" : "pending" : dirty && !intakeIncomplete ? "pending" : identitySave === "saving" ? "saving" : didSave ? "saved" : identitySave, dirty: dirty && !intakeIncomplete, requestPending: mutation.isPending || identitySave === "saving", error, replacementError });
+	}, [dirty, didSave, error, identitySave, intakeIncomplete, mutation.isPending, onSaveState, replacementError, showSaving]);
+	useEffect(() => () => onSaveState?.({ phase: "idle" }), [onSaveState]);
+	useEffect(() => {
+		if (identitySave !== "saved") return;
+		const timeout = window.setTimeout(() => setIdentitySave("idle"), 1800);
+		return () => window.clearTimeout(timeout);
+	}, [identitySave]);
 	useEffect(() => {
 		if (!didSave) return;
 		const timeout = window.setTimeout(() => setDidSave(false), 1800);
@@ -273,18 +315,20 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const nameRow = settingRow("displayName", ["displayName"], <ProjectSettingsInputRow id="projectName" label={nameLabel} editLabel={t("settings.field.edit", { label: nameLabel })} editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.displayName} describedBy={inlineError && draft.displayName !== savedValues.displayName ? "setting-displayName-feedback" : undefined} invalid={nameInvalid} onChange={(displayName) => patch({ displayName })} />);
 	const intakeSection = capabilities.intake && <ProjectSettingsSection title={t("settings.project.issues")} grouped>{settingRow("intake", ["intakeEnabled", "intakeRepo", "intakeAssignee", "intakeLabel"], <IntakeFields variant="settings" description={intakeDescription} form={intake} onChange={(values) => patch({ intakeEnabled: values.enabled ?? draft.intakeEnabled, intakeRepo: values.repo ?? draft.intakeRepo, intakeAssignee: values.assignee ?? draft.intakeAssignee, intakeLabel: values.label ?? draft.intakeLabel })} repoPreview={{ value: draft.intakeRepo.trim() || deriveRepoPath(repository ?? ""), host: deriveRepoHost(repository ?? "") }} />)}{draft.intakeEnabled && intakeWarning ? <p className="px-(--settings-row-inset) text-xs text-warning" role="status">{intakeWarning}</p> : null}</ProjectSettingsSection>;
 	const pullRequests = <>
-		<ProjectSettingsSection title={t("settings.project.pullRequests")} titleHidden={section === "pullRequests"} grouped>
+		<ProjectSettingsSection title={t(section === "pullRequests" && capabilities.attribution ? "settings.project.reviews" : "settings.project.pullRequests")} titleHidden={section === "pullRequests" && !capabilities.attribution} grouped>
 			{settingRow("autoReview", ["autoReview"], <ProjectAutoReviewToggle description={autoReviewDescription} checked={draft.autoReview} onCheckedChange={(autoReview) => patch({ autoReview })} />)}
+			{capabilities.orchestrator && draft.reviewQuestion !== undefined && settingRow("reviewQuestion", ["reviewQuestion"], <ProjectReviewQuestionToggle checked={draft.reviewQuestion} onCheckedChange={(reviewQuestion) => patch({ reviewQuestion })} />)}
 			{capabilities.workersRequestReview && settingRow("workersRequestReview", ["workersRequestReview"], <ProjectWorkersRequestReviewToggle checked={draft.workersRequestReview ?? false} onCheckedChange={(workersRequestReview) => patch({ workersRequestReview })} />)}
 			{capabilities.coAuthorCommits && settingRow("coAuthorCommits", ["coAuthorCommits"], <ProjectCoAuthorCommitsToggle checked={draft.coAuthorCommits ?? true} onCheckedChange={(coAuthorCommits) => patch({ coAuthorCommits })} />)}
 		</ProjectSettingsSection>
 		{capabilities.attribution && <ProjectSettingsSection title={t("settings.project.attribution")} grouped>
-			{settingRow("attribution", ["attributionCommitTrailer", "attributionPRFooter"], <ProjectAttributionToggles commitTrailer={draft.attributionCommitTrailer ?? true} prFooter={draft.attributionPRFooter ?? true} onChange={patch} />)}
+			{settingRow("attributionCommitTrailer", ["attributionCommitTrailer"], <ProjectAttributionCommitTrailerToggle checked={draft.attributionCommitTrailer ?? true} onCheckedChange={(attributionCommitTrailer) => patch({ attributionCommitTrailer })} />)}
+			{settingRow("attributionPRFooter", ["attributionPRFooter"], <ProjectAttributionPRFooterToggle checked={draft.attributionPRFooter ?? true} onCheckedChange={(attributionPRFooter) => patch({ attributionPRFooter })} />)}
 		</ProjectSettingsSection>}
 	</>;
 	return <ProjectSettingsFormView id="project-settings-form" className={`project-settings-form${capabilities.runtimeDefaults ? " cloud-project-settings-form" : ""}`} onSubmit={submit}>
 		<fieldset disabled={disabled || mutation.isPending} className="flex min-w-0 flex-col gap-(--size-settings-section-gap)">
-			{section === "general" && capabilities.orchestrator ? <>
+			{section === "general" && capabilities.orchestrator ? <OrchestratorIdentitySaveContext.Provider value={reportIdentitySave}>
 				{look
 					? <ProjectSettingsSection title={t("settings.orchestrator.details")} titleHidden>
 						{look(settingRow("displayName", ["displayName"], <OrchestratorNameField id="projectName" label={nameLabel} value={draft.displayName} describedBy={inlineError && draft.displayName !== savedValues.displayName ? "setting-displayName-feedback" : undefined} invalid={nameInvalid} onChange={(displayName) => patch({ displayName })} />))}
@@ -299,7 +343,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 					{settingRow("summary", ["digestEnabled"], <OrchestratorSummaryToggle checked={draft.digestEnabled ?? false} onCheckedChange={(digestEnabled) => patch({ digestEnabled })} />)}
 				</ProjectSettingsSection>
 				{orchestratorExtra}
-			</> : section === "pullRequests" ? <>
+			</OrchestratorIdentitySaveContext.Provider> : section === "pullRequests" ? <>
 				{capabilities.workflow ? pullRequests : <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.orchestrator.pullRequestsNoRepo")}</p>}
 			</> : section === "general" ? <>
 				<ProjectSettingsSection title={t("settings.project.details")} grouped>
