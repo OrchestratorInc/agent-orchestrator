@@ -4,6 +4,7 @@ import { Check, Copy, Plus, Trash2 } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ProjectSettingsSection } from "@aoagents/product-ui";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
 import { cloudProjectsQueryKey, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { clearTerminateSessionState } from "../hooks/useTerminateSession";
@@ -131,7 +132,7 @@ export function CloudProjectScriptsSettings({ projectId, cloudOrgId, onSaveState
 			const currentSetup = parseScriptSteps(latest.config?.postCreate, latest.repositoryUrl) ?? [];
 			if ((setupChanged && background !== baseline.setupSnapshot?.backgroundRepositories) ||
 				(enableBackground && scriptsDiffer(serializeScriptSteps(currentSetup), serializeScriptSteps(baseline.postCreate)))) {
-				throw new Error(t("settings.project.setupOrderChanged"));
+				throw new AoError("PROJECT_SETUP_ORDER_CHANGED", t("settings.project.setupOrderChanged"));
 			}
 		}
 		const response = await client.updateProjectSettings(project.orgId, project.id, {
