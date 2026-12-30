@@ -37,8 +37,7 @@ const (
 	// FolderFiles has files but no git. It is made a repo only after the user
 	// confirms, since every file in it goes into the initial commit.
 	FolderFiles FolderKind = "files"
-	// FolderUnborn is a git repo with no commit yet. It gets its initial
-	// commit after the user confirms, on the branch it already has.
+	// FolderUnborn is a Git repo without a commit on its current branch.
 	FolderUnborn FolderKind = "unborn"
 	// FolderInsideRepo is a folder inside a git repo. RepoRoot names the top,
 	// which is what should be added instead; it is never made a repo itself.
@@ -290,7 +289,10 @@ func (g folderGit) inspectFolder(ctx context.Context, raw string) (FolderFacts, 
 		return facts, nil
 	case topErr == nil:
 		if origin, err := gitOutput(ctx, path, "remote", "get-url", "origin"); err == nil {
-			facts.OriginURL = origin
+			facts.OriginURL = domain.CloneURL(origin)
+			if facts.OriginURL == "" {
+				return FolderFacts{}, ErrRemoteInvalid
+			}
 		}
 		if _, err := gitOutput(ctx, path, "rev-parse", "--verify", "--quiet", "HEAD"); err == nil {
 			facts.Kind = FolderRepo

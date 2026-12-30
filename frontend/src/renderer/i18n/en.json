@@ -7623,6 +7623,7 @@
 	"automations.hook.addressAfterCreate": "Shown after you create it.",
 	"automations.hook.copyAddress": "Copy address",
 	"automations.hook.copied": "Copied",
+	"bots.repoSetup.uncommittedFiles": "Sessions won’t include uncommitted files in {{name}}. Your files stay in the original folder. To include them, commit locally before adding the repo. No push is needed.",
 	"bots.repoSetup.notGitQuestion": "{{name}} isn't a Git repo yet, and it isn't on GitHub.",
 	"bots.repoSetup.noRemoteQuestion": "{{name}} isn't on GitHub yet.",
 	"bots.repoSetup.createGitHub": "Create a GitHub repo and push it",

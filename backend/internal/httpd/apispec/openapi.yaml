@@ -32397,6 +32397,12 @@ components:
       type: object
     ControllersUsageCloudHour:
       properties:
+        cacheCreation1hInputTokens:
+          description: The part of cacheCreationInputTokens written with a one-hour
+            lifetime.
+          format: int64
+          minimum: 0
+          type: integer
         cacheCreationInputTokens:
           format: int64
           minimum: 0
@@ -32423,10 +32429,20 @@ components:
           type: integer
         projectId:
           type: string
+        requestInputAboveTokens:
+          description: A size every request's whole input was larger than, for long-context
+            prices.
+          format: int64
+          minimum: 0
+          type: integer
         requests:
           format: int64
           minimum: 0
           type: integer
+        serviceTier:
+          description: The speed tier the requests ran at, such as fast or priority;
+            empty is standard.
+          type: string
         sessionId:
           type: string
         sessionTitle:
@@ -38768,6 +38784,8 @@ components:
           items:
             $ref: '#/components/schemas/ReposetupRepoGap'
           type: array
+        hasUncommittedFiles:
+          type: boolean
         name:
           type: string
         owners:
