@@ -28,7 +28,7 @@ export function collectPullRequests(workspaces: readonly WorkspaceSummary[] | un
 					key,
 					pr,
 					repository: prRepositoryFromUrl(pr.url),
-					title: session.title,
+					title: pr.title || session.title,
 					sessionId: session.id,
 					projectId: workspace.id,
 					projectName: workspace.name,
