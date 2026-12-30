@@ -1655,6 +1655,11 @@ type ChatLiveReconnector interface {
 	ReconnectedLive() bool
 }
 
+// ChatAsyncQuestionRestorer reclaims pending questions a live host does not replay.
+type ChatAsyncQuestionRestorer interface {
+	RestoreAsyncQuestion(requestID string, detail []byte)
+}
+
 // ChatLiveReconnectActivator releases provider replay only after the service
 // has restored the durable active-turn correlation for the same live process.
 type ChatLiveReconnectActivator interface {

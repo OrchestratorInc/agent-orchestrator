@@ -737,7 +737,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	if c.host != nil && c.host.RecoverMissedCompletions {
 		go c.watchTurn(ctx, resp.Turn.ID)
 	}
-	if msg.Origin == domain.MessageOriginHuman {
+	if msg.Origin == domain.MessageOriginHuman && !strings.HasPrefix(msg.ClientMessageID, ports.ChatInputAnswerPrefix) {
 		c.closeAsyncQuestions()
 	}
 	return ports.ChatTurnRef{ProviderTurnID: c.scopedID(resp.Turn.ID)}, nil

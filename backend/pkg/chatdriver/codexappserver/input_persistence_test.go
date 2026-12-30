@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
@@ -177,5 +178,81 @@ func TestUserInputPublishesTypedResolutionBeforeNativeAcknowledgement(t *testing
 		case <-time.After(3 * time.Second):
 			t.Fatal("native acknowledgement was not drained")
 		}
+	}
+}
+
+func TestLiveReconnectRestoresCodexAsyncQuestions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	st := sqlitetest.MustOpenAt(t, t.TempDir())
+	now := time.Now()
+	record, err := st.CreateSession(ctx, domain.SessionRecord{ID: "reconnect", Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Kind: domain.KindWorker, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := chatsvc.SnapshotReaderFunc(func(ctx context.Context, id string) (chatsvc.ConversationRows, error) {
+		rows, err := st.LoadConversationSnapshot(ctx, id)
+		return chatsvc.ConversationRows{Conversation: rows.Conversation, Turns: rows.Turns, Messages: rows.Messages, Activities: rows.Activities}, err
+	})
+	cfg := chatsvc.StartConfig{SessionID: record.ID, Harness: record.Harness, WorkspacePath: t.TempDir()}
+	start := func(reconnect bool) (*chatsvc.Service, *scriptedServer) {
+		t.Helper()
+		driver, server := newTestDriver(t)
+		driver.persistent = true
+		driver.onConversation = func(c *conversation) { c.proc.stop = server.toClient.Close }
+		driver.connectHost = func(ctx context.Context, _ persistenthost.Config) (*persistenthost.Transport, error) {
+			proc, err := driver.spawn(ctx, "codex", cfg.WorkspacePath, nil)
+			if err != nil {
+				return nil, err
+			}
+			return &persistenthost.Transport{Stdin: proc.stdin, Stdout: proc.stdout, Reconnected: reconnect}, nil
+		}
+		if reconnect {
+			cfg.ProviderConversationID = "thread-1"
+			server.replyError("initialize", -32600, "Already initialized")
+		}
+		svc := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Reader: reader, Drivers: handoffDriverRegistry{inputPersistenceDriver{driver}}, NewID: uuid.NewString})
+		t.Cleanup(func() { svc.StopAll(context.Background()) })
+		if _, err := svc.Start(ctx, cfg); err != nil {
+			t.Fatal(err)
+		}
+		return svc, server
+	}
+	first, server := start(false)
+	for _, id := range []string{"q1", "q2"} {
+		server.push(`{"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{"type":"agentMessage","id":"` + id + `","questions":[{"title":"Which format?","options":["CSV","JSON"]}]}}}`)
+	}
+	var before chatsvc.Snapshot
+	for {
+		before, err = first.Snapshot(ctx, record.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(before.Activities) == 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	first.StopAll(ctx)
+	second, _ := start(true)
+	err = second.ResolveInput(ctx, record.ID, before.Activities[0].RequestID, ports.ChatInputResponse{
+		Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0_custom": "YAML"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := st.PendingInteractions(ctx, record.ID); err != nil || len(pending) != 1 || pending[0].ID != before.Activities[1].ID {
+		t.Fatalf("pending after answering the first question = %+v, %v", pending, err)
+	}
+	if err := second.ResolveInput(ctx, record.ID, before.Activities[1].RequestID, ports.ChatInputResponse{Action: ports.ChatInputActionDecline}); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := st.PendingInteractions(ctx, record.ID); err != nil || len(pending) != 0 {
+		t.Fatalf("pending after skipping the second question = %+v, %v", pending, err)
+	}
+	after, err := second.Snapshot(ctx, record.ID)
+	if err != nil || len(after.Messages) != 1 || after.Messages[0].Text != "YAML" || len(after.Activities) != 2 ||
+		after.Activities[0].Status != domain.ActivityStatusResolved || after.Activities[1].Status != domain.ActivityStatusResolved {
+		t.Fatalf("messages = %+v, activities = %+v, err = %v", after.Messages, after.Activities, err)
 	}
 }
