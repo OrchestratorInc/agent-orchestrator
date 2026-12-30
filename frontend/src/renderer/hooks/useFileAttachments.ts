@@ -1,5 +1,6 @@
 import { isSupportedImageAttachment, useLocalImageUrls } from "./useLocalImageUrls";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { appI18n } from "../i18n";
 import { raceAbort } from "../lib/cloud-cp/transport";
 import { chatDraftScopeSessionId } from "../lib/chat-drafts";
 import { INLINE_ATTACHMENT_BYTES, type OutgoingAttachment } from "../lib/attachment-uploads";
@@ -570,7 +571,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 						const names = failed.map(({ name }) => name).join(", ");
 						const pending = initialKey ? sharedAttachmentEntries.get(initialKey)?.pending.size : localPending.current.size;
 						const otherFiles = attachmentsRef.current.length || (pending ?? 0) > (initialKey ? 1 : failed.length);
-						errors.add(otherFiles ? `Couldn’t attach ${names}.` : "Files couldn’t be saved. Nothing was attached.");
+						errors.add(otherFiles ? appI18n.t("chat.draft.attachFailed", { names }) : "Files couldn’t be saved. Nothing was attached.");
 					}
 					if (errors.size) reportError([...errors].join(" "));
 					return [];

@@ -5107,6 +5107,7 @@
 	"chat.draft.recordMessageFailed": "L’acceptation n’a pas pu être enregistrée localement. Réessayez avec le même identifiant de livraison pour la confirmer.",
 	"chat.draft.abandonFailed": "Impossible d’abandonner la récupération : son enregistrement local n’a pas pu être effacé. Aucun renvoi automatique n’aura lieu.",
 	"chat.draft.abandonedSteer": "La récupération a été abandonnée. Le contenu précédent a peut-être déjà été transmis ; un nouvel envoi peut créer un doublon.",
+	"chat.draft.attachFailed": "Impossible de joindre {{names}}.",
 	"chat.draft.readAttachmentFailed": "La pièce jointe enregistrée n’a pas pu être lue. Votre brouillon a été conservé.",
 	"chat.draft.queueSaveFailed": "La modification du message en attente n’a pas pu être enregistrée. Votre brouillon a été conservé.",
 	"chat.draft.sendAttachmentsFailed": "Message non envoyé. Votre brouillon et ses pièces jointes ont été conservés pour réessayer.",

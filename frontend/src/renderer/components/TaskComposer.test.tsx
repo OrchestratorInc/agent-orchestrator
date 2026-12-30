@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -1638,6 +1638,42 @@ describe("TaskComposer", () => {
 		fireEvent.click(remove);
 		await waitForTaskReady();
 		await waitFor(() => expect(screen.queryByRole("button", { name: /Remove.*grid.png/ })).toBeNull());
+	});
+
+	it("keeps local task files as Cloud identity loads and clears them on a host switch", async () => {
+		h.cloudOrgId = h.cloudUserId = h.cloudBaseUrl = "";
+		const { result, rerender } = renderHook((hostId: string | undefined) => useTaskLaunch({ hostId, projectId: "proj-1" }), { wrapper: Wrap });
+		act(() => result.current.attachments.onAddFiles([new File(["hello"], "local.txt", { type: "text/plain" })]));
+		await waitFor(() => expect(result.current.attachments.items).toHaveLength(1));
+		h.cloudBaseUrl = "https://cloud.example.test";
+		h.cloudUserId = "user-1";
+		rerender(undefined);
+		h.cloudOrgId = "org-1";
+		rerender(undefined);
+		expect(result.current.attachments.items).toHaveLength(1);
+		rerender("box-a");
+		expect(result.current.attachments.items).toHaveLength(0);
+	});
+
+	it("retains a Cloud task file on first org load but discards it on switch or sign-out", async () => {
+		h.cloudProjects.push({ id: "cloud-1", displayName: "Cloud", repositoryUrl: "https://example.com/repo", defaultBranch: "main", config: {} });
+		h.cloudOrgId = "";
+		const { result, rerender } = renderHook(() => useTaskLaunch({ projectId: "cloud-1" }), { wrapper: Wrap });
+		const attach = async () => {
+			act(() => result.current.attachments.onAddFiles([new File(["hello"], "cloud.txt", { type: "text/plain" })]));
+			await waitFor(() => expect(result.current.attachments.items).toHaveLength(1));
+		};
+		await attach();
+		h.cloudOrgId = "org-1";
+		rerender();
+		expect(result.current.attachments.items).toHaveLength(1);
+		h.cloudOrgId = "org-2";
+		rerender();
+		expect(result.current.attachments.items).toHaveLength(0);
+		await attach();
+		h.cloudUserId = "";
+		rerender();
+		expect(result.current.attachments.items).toHaveLength(0);
 	});
 
 	it("attaches a selected file and sends it in the delegate body", async () => {

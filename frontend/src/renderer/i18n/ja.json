@@ -4959,6 +4959,7 @@
 	"chat.draft.recordMessageFailed": "受け付け結果をローカルに記録できませんでした。同じ配信 ID で安全に再試行して結果を確認してください。",
 	"chat.draft.abandonFailed": "ローカルの記録を削除できないため、復元を中止できませんでした。自動的に再送信されることはありません。",
 	"chat.draft.abandonedSteer": "復元を中止しました。以前の内容はすでに配信された可能性があります。再送信すると重複する場合があります。",
+	"chat.draft.attachFailed": "{{names}} を添付できませんでした。",
 	"chat.draft.readAttachmentFailed": "保存済みの添付ファイルを読み取れませんでした。下書きは保持されています。",
 	"chat.draft.queueSaveFailed": "待機中のメッセージの編集を保存できませんでした。下書きは保持されています。",
 	"chat.draft.sendAttachmentsFailed": "メッセージは送信されませんでした。再試行できるように下書きと添付ファイルを保持しています。",

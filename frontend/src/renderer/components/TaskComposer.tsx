@@ -425,13 +425,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// project keeps the existing daemon flow untouched.
 	const { client: cloudClient, baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp();
 	const { org: cloudOrg } = useCloudOrg();
-	const attachmentOwner = JSON.stringify([hostId, cloudBaseUrl, cloudUserId, cloudOrg?.id]);
-	const previousOwner = useRef(attachmentOwner);
-	useLayoutEffect(() => {
-		if (previousOwner.current === attachmentOwner) return;
-		previousOwner.current = attachmentOwner;
-		clearAttachments();
-	}, [attachmentOwner, clearAttachments]);
 	// The org's billing as the app reads it, watched (not fetched) so the free
 	// hour's trial button follows a refetch.
 	const cloudBillingCache = useQuery<CloudCpBillingSummary>({
@@ -447,6 +440,15 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// settings: the control plane gives it a project of its own.
 	const isCloudStandalone = !hostId && projectId === CLOUD_STANDALONE_WORKSPACE_ID;
 	const isCloudProject = !hostId && (Boolean(cloudProject) || isCloudStandalone);
+	const previousOwner = useRef<readonly string[] | undefined>(undefined);
+	useLayoutEffect(() => {
+		const owner = isCloudProject ? ["cloud", cloudBaseUrl, cloudUserId, cloudOrg?.id ?? ""] : ["local", hostId ?? ""];
+		const previous = previousOwner.current;
+		previousOwner.current = owner;
+		if (previous?.some((value, index) => (!isCloudProject || value !== "") && value !== owner[index])) {
+			clearAttachments();
+		}
+	}, [isCloudProject, hostId, cloudBaseUrl, cloudUserId, cloudOrg?.id, clearAttachments]);
 	// Coder projects keep their own New Task dialog and start-up untouched.
 	const isCoderCloudProject = isCloudProject && !isCloudStandalone && projectSandboxProvider(cloudProject?.config, cloudOffering) === CODER_PROVIDER;
 	const isStandalone = projectId === STANDALONE_WORKSPACE_ID;

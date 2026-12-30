@@ -4959,6 +4959,7 @@
 	"chat.draft.recordMessageFailed": "수락 결과를 로컬에 기록할 수 없습니다. 동일한 전송 ID로 안전하게 재시도하여 결과를 확인하세요.",
 	"chat.draft.abandonFailed": "로컬 기록을 지울 수 없어 복구를 포기할 수 없습니다. 자동으로 다시 전송하지 않습니다.",
 	"chat.draft.abandonedSteer": "복구를 포기했습니다. 이전 내용이 이미 전송되었을 수 있으며, 다시 보내면 중복될 수 있습니다.",
+	"chat.draft.attachFailed": "{{names}} 파일을 첨부할 수 없습니다.",
 	"chat.draft.readAttachmentFailed": "저장된 첨부 파일을 읽을 수 없습니다. 초안은 보존되었습니다.",
 	"chat.draft.queueSaveFailed": "대기 중인 메시지의 편집 내용을 저장할 수 없습니다. 초안은 보존되었습니다.",
 	"chat.draft.sendAttachmentsFailed": "메시지가 전송되지 않았습니다. 재시도할 수 있도록 초안과 첨부 파일을 보존했습니다.",

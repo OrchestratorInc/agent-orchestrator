@@ -47,6 +47,7 @@ import { useTabScrollEdges } from "../../hooks/useTabScrollEdges";
 import { MAX_SESSION_DISPLAY_NAME_LEN } from "../../hooks/useSessionRename";
 import { beginOptimisticRename, queueRenameWrite, renamedTitle, renameReadStarted, settleOptimisticRename } from "../../hooks/optimistic-renames";
 import { appI18n } from "../../i18n";
+import { raceAbort } from "../../lib/cloud-cp/transport";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { useUiStore } from "../../stores/ui-store";
 import { INLINE_ATTACHMENT_BYTES, readBlobAsBase64, type OutgoingAttachment } from "../../lib/attachment-uploads";
@@ -591,7 +592,7 @@ export function useIndependentSideChats(
 	sessionId: string,
 	models: ChatModel[],
 	skills: ChatSkill[],
-	stageAttachments: (items: OutgoingAttachment[]) => Promise<string[]>,
+	stageAttachments: (items: OutgoingAttachment[], signal?: AbortSignal) => Promise<string[]>,
 	nativeImages: boolean,
 	enabled = true,
 	onNavigate?: (annotation: ChatAnnotationSummaryItem) => void,
@@ -1415,45 +1416,43 @@ export function useIndependentSideChats(
 
 	// Uploads still staging per side; a send waits for them so pasted files join the question.
 	const stagingRef = useRef(new Map<string, Set<Promise<boolean>>>());
-	const stagingFiles = useRef(new Map<string, number>());
+	const stagingFiles = useRef(new Set<SideFile>());
 	const settleStaging = useCallback(async (sideId: string) => {
 		const pending = [...(stagingRef.current.get(sideId) ?? [])];
 		return (await Promise.all(pending)).every(Boolean);
 	}, []);
 	const stageFiles = useCallback(
-		async (sideId: string, files: SideFile[]): Promise<boolean> => {
+		async (sideId: string, files: SideFile[], signal: AbortSignal): Promise<boolean> => {
 			const available = operationCurrent(sideId);
-			// Count uploads already in flight so concurrent pastes cannot overfill the message.
-			const ahead = stagingFiles.current.get(sideId) ?? 0;
-			stagingFiles.current.set(sideId, ahead + files.length);
-			let held = true;
-			const release = () => {
-				if (!held) return;
-				held = false;
-				const left = (stagingFiles.current.get(sideId) ?? 0) - files.length;
-				if (left > 0) stagingFiles.current.set(sideId, left);
-				else stagingFiles.current.delete(sideId);
-			};
+			const reserved = stagingFiles.current;
 			try {
 				await loadDraft(sideId);
 				if (!available()) return false;
-				const max = backend.maxAttachments;
-				if (max !== undefined && (draftsRef.current[sideId]?.attachments.length ?? 0) + ahead + files.length > max) throw tooManyAttachments(max);
 				const picked = files.filter(({ controller }) => !controller.signal.aborted);
-				const prepared = await Promise.all(picked.map(async ({ file, controller }) => ({
-					file, signal: controller.signal, payload: { ...await sideFilePayload(file), name: file.name },
-				})));
+				if (!picked.length) return true;
+				const max = backend.maxAttachments;
+				const ahead = [...reserved].filter(item => item.sideId === sideId).length;
+				if (max !== undefined && (draftsRef.current[sideId]?.attachments.length ?? 0) + ahead + picked.length > max) throw tooManyAttachments(max);
+				for (const item of picked) reserved.add(item);
+				const prepared = await Promise.all(picked.map(async ({ file, controller }) => {
+					try {
+						const payload = await raceAbort(sideFilePayload(file), controller.signal);
+						return { file, signal: controller.signal, payload: { ...payload, name: file.name } };
+					} catch (cause) {
+						if (!controller.signal.aborted) throw cause;
+						return undefined;
+					}
+				}));
 				if (!available()) return false;
-				const uploading = prepared.filter(({ signal }) => !signal.aborted);
+				const uploading = prepared.flatMap(item => item && !item.signal.aborted ? [item] : []);
 				if (!uploading.length) return true;
-				const paths = await stageAttachments(uploading.map(({ payload }) => payload));
+				const paths = await stageAttachments(uploading.map(({ payload }) => payload), signal);
+				const dropped = paths.filter((_, index) => uploading[index]?.signal.aborted);
+				if (dropped.length) void updateAttachmentLeases?.(dropped).catch(() => undefined);
 				if (!available()) return false;
 				if (paths.length !== uploading.length) throw new Error("Could not stage every attached file.");
 				const kept = uploading.flatMap(({ file, signal }, index) => signal.aborted ? [] : [{ file, path: paths[index]! }]);
-				const dropped = paths.filter((_, index) => uploading[index]!.signal.aborted);
-				if (dropped.length) void updateAttachmentLeases?.(dropped).catch(() => undefined);
 				if (!kept.length) return true;
-				release();
 				setDrafts((current) => ({
 					...current,
 					[sideId]: {
@@ -1480,7 +1479,7 @@ export function useIndependentSideChats(
 				if (available()) setSideError({ id: sideId, message: apiErrorMessage(cause) });
 				return false;
 			} finally {
-				release();
+				for (const item of files) reserved.delete(item);
 			}
 		},
 		[stageAttachments, operationCurrent, loadDraft, backend, updateAttachmentLeases],
@@ -1491,7 +1490,14 @@ export function useIndependentSideChats(
 			const batch = files.map((file) => ({ sideId, file, controller: new AbortController() }));
 			const images = batch.filter(({ file }) => sideImage(file));
 			if (images.length) setPendingImages(current => [...current, ...images]);
-			const staging = stageFiles(sideId, batch);
+			const upload = new AbortController();
+			for (const item of images) {
+				item.controller.signal.addEventListener("abort", () => {
+					stagingFiles.current.delete(item);
+					if (batch.every(file => file.controller.signal.aborted)) upload.abort();
+				}, { once: true });
+			}
+			const staging = raceAbort(stageFiles(sideId, batch, upload.signal), upload.signal).catch(() => upload.signal.aborted);
 			const pending = stagingRef.current.get(sideId) ?? new Set<Promise<boolean>>();
 			pending.add(staging);
 			stagingRef.current.set(sideId, pending);
