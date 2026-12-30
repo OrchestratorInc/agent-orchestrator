@@ -1,7 +1,7 @@
 import { useMemo, useRef } from "react";
 import { useCloud } from "../cloud/CloudProvider";
 import { CLOUD_HOST_ID } from "../cloud/mapping";
-import { defaultCloudAgent } from "../cloud/agents";
+import { cloudOrchestratorAgents } from "../cloud/agents";
 import { useCloudProjectOffer } from "../cloud/useCanCreateCloudProject";
 import { connectedSpawnHosts } from "../hostRoute";
 import { useOrchestratorModes } from "../orchestratorMode";
@@ -19,7 +19,7 @@ export function useCloudOrchestratorOffer(): boolean {
 
 /** Whether Orchestrator Cloud can hold a new orchestrator now, or what it needs first. */
 function useCloudReadiness(): CloudReadiness {
-	const { status, connections, connectionsLoaded, connectionsError } = useCloud();
+	const { status, connections, chatHarnesses, connectionsLoaded, connectionsError } = useCloud();
 	const project = useCloudProjectOffer();
 	const offered = useCloudOrchestratorOffer();
 	if (status === "signed-out") return "signIn";
@@ -28,7 +28,7 @@ function useCloudReadiness(): CloudReadiness {
 	if (!offered) return "plan";
 	// A list that never loaded is not a missing agent.
 	if (!connectionsLoaded) return connectionsError ? "failed" : "loading";
-	return defaultCloudAgent(connections) ? "ready" : "agent";
+	return cloudOrchestratorAgents(connections, chatHarnesses).length ? "ready" : "agent";
 }
 
 /** Where a new orchestrator can live, the Orchestrator V2 machines out of reach, and where only a project can be made. */

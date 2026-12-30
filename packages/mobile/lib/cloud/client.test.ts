@@ -45,6 +45,15 @@ describe("cloud client", () => {
 		expect(calls[0].init.body).toBeUndefined();
 	});
 
+	it("names the agents this app knows when it changes an orchestrator's, or Cloud keeps one it takes for unknown here", async () => {
+		const { client, calls } = harness(() => ok({ project: {} }));
+		await client.setOrchestratorAgent("o", "p", { agent: "claude-code", agentConfig: { model: "", effort: "" } });
+		expect(calls[0].init.method).toBe("PATCH");
+		expect(calls[0].url).toMatch(/\/orgs\/o\/projects\/p\/settings$/);
+		expect(JSON.parse(calls[0].init.body as string)).toEqual({ config: { orchestrator: { agent: "claude-code", agentConfig: { model: "", effort: "" } } } });
+		expect((calls[0].init.headers as Record<string, string>)["X-AO-Client-Agents"].split(",")).toContain("agy");
+	});
+
 	it("reads what was shared with the person on the desktop's routes", async () => {
 		const { client, calls } = harness(() => ok({ shared: [], sessions: [] }));
 		await client.listSharedProjects();

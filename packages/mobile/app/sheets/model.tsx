@@ -4,7 +4,7 @@ import { getAgentModels, refreshAgentModels, type AgentModelCatalog } from "../.
 import { useCloud } from "../../lib/cloud/CloudProvider";
 import { isCloudHost } from "../../lib/cloud/mapping";
 import { agentModelCatalog } from "../../lib/cloud/modelCatalog";
-import { cloudModelCatalog } from "../../lib/cloud/spawnSource";
+import { cloudNewTaskCatalog } from "../../lib/cloud/spawnSource";
 import { ModelPickerSheet } from "../../lib/ModelPickerSheet";
 import { releaseSheetResult, takeSheetResult } from "../../lib/sheetResult";
 import { hostConfig, useAppSelector, useAppSnapshot } from "../../lib/store";
@@ -33,7 +33,7 @@ export default function ModelSheetRoute() {
 		let cancelled = false;
 		const polling = new AbortController();
 		const load = cloudOrgId
-			? agentModelCatalog(cloudClient, cloudOrgId, agentId).then((models) => cloudModelCatalog(agentId, models))
+			? agentModelCatalog(cloudClient, cloudOrgId, agentId).then((models) => cloudNewTaskCatalog(agentId, models))
 			: getAgentModels(config!, agentId, projectId, polling.signal);
 		load.then((value) => { if (!cancelled) { setCatalog(value); setError(undefined); } })
 			.catch((cause) => { if (!cancelled) setError(userFacingError(cause)); })
@@ -45,7 +45,7 @@ export default function ModelSheetRoute() {
 		if (cloudOrgId) {
 			setRefreshing(true);
 			try {
-				setCatalog(cloudModelCatalog(agentId, await cloudClient.listAgentModels(cloudOrgId, agentId)));
+				setCatalog(cloudNewTaskCatalog(agentId, await cloudClient.listAgentModels(cloudOrgId, agentId)));
 				setError(undefined);
 			} catch (cause) {
 				setError(userFacingError(cause));

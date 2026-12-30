@@ -26,6 +26,7 @@ export function AgentPickerSheet({
 	error,
 	title = "Agent",
 	subtitle = "The CLI that runs this session.",
+	empty = "No agents reported. Check that Orchestrator is running on your computer, then pull down to refresh.",
 }: {
 	/** Dismisses the sheet route. */
 	onClose: () => void;
@@ -39,6 +40,8 @@ export function AgentPickerSheet({
 	/** Android's, in the body; iOS carries the title in the sheet's native bar. */
 	title?: string;
 	subtitle?: string;
+	/** Said when there are none. */
+	empty?: string;
 }) {
 	const s = useThemedStyles(makeStyles);
 	return (
@@ -70,7 +73,7 @@ export function AgentPickerSheet({
 			}}
 			refreshing={refreshing}
 			onRefresh={onRefresh}
-			empty="No agents reported. Check that Orchestrator is running on your computer, then pull down to refresh."
+			empty={empty}
 		/>
 	);
 }

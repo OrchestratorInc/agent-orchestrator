@@ -1,3 +1,4 @@
+import { CLOUD_AGENTS } from "../../../shared/cloud/agents";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import type { InputResponse } from "../chat/types";
 import { noteRequestAnswered } from "../answeredRequests";
@@ -37,6 +38,7 @@ import type {
 	CloudProjectConfig,
 	CloudProjectRepository,
 	CloudProjectRoutine,
+	CloudRoleConfig,
 	CloudProviderConnection,
 	CloudMentionOrchestrator,
 	CloudSendMessageInput,
@@ -80,6 +82,8 @@ type SendOptions = {
 	idempotencyKey?: string;
 	/** The sender's zone, which an orchestrator's new routines run in. */
 	timeZone?: string;
+	/** The Cloud agents this app can show, so a changed role is taken as chosen here. */
+	clientAgents?: readonly string[];
 	signal?: AbortSignal;
 	timeoutMs?: number;
 	/**
@@ -255,6 +259,7 @@ export function createCloudClient(options: CloudClientOptions) {
 		if (init.body !== undefined) headers["Content-Type"] = "application/json";
 		if (init.idempotencyKey !== undefined) headers["Idempotency-Key"] = init.idempotencyKey;
 		if (init.timeZone) headers["X-AO-Timezone"] = init.timeZone;
+		if (init.clientAgents) headers["X-AO-Client-Agents"] = init.clientAgents.join(",");
 		const startedAt = Date.now();
 		let answered = false;
 		let answer: Response | undefined;
@@ -325,10 +330,13 @@ export function createCloudClient(options: CloudClientOptions) {
 		createGitHubProject: (orgId: string, input: { githubRepositoryId: string; displayName?: string; config?: CloudProjectConfig }, idempotencyKey = options.newKey()) =>
 			json<{ project: CloudProject }>("POST", `${org(orgId)}/github/projects`, { body: input, idempotencyKey }),
 		/** Offering orchestrators. A project with no repository yet, the caller's own, named and in its look. */
-		createOrchestrator: (orgId: string, input: { name: string; color: string; objective?: string; objectiveTemplate?: string }, idempotencyKey = options.newKey()) =>
+		createOrchestrator: (orgId: string, input: { name: string; color: string; objective?: string; objectiveTemplate?: string; config?: { orchestrator: CloudRoleConfig } }, idempotencyKey = options.newKey()) =>
 			json<{ project: CloudProject }>("POST", `${org(orgId)}/orchestrators`, { body: input, idempotencyKey }),
 		setOrchestratorIdentity: (orgId: string, projectId: string, input: { name?: string; color?: string; objective?: string; objectiveRules?: string }) =>
 			json<{ project: CloudProject }>("PATCH", `${org(orgId)}/projects/${seg(projectId)}/identity`, { body: input }),
+		/** The agent its orchestrator starts on. Merged into what is saved: an empty model or effort clears that one. */
+		setOrchestratorAgent: (orgId: string, projectId: string, orchestrator: CloudRoleConfig | null) =>
+			json<{ project: CloudProject }>("PATCH", `${org(orgId)}/projects/${seg(projectId)}/settings`, { body: { config: { orchestrator } }, clientAgents: CLOUD_AGENTS }),
 		/** Which orchestrator the project runs, for everyone in it. Its creator's to choose, or an organization owner's or admin's. */
 		setOrchestratorMode: (orgId: string, projectId: string, mode: "v1" | "v2") =>
 			json<{ project: CloudProject }>("PATCH", `${org(orgId)}/projects/${seg(projectId)}/orchestrator-mode`, { body: { mode }, resourceForbidden: true }),

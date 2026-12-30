@@ -68,6 +68,23 @@ describe("Cloud orchestrators", () => {
 		expect(createOrchestrator.mock.calls.map((call) => "objectiveTemplate" in call[1])).toEqual([false, true]);
 	});
 
+	it("sends the agent, model and effort picked, and only what was picked", async () => {
+		const createOrchestrator = vi.fn().mockResolvedValue({ project: { id: "p1" } });
+		const backend = backendWith({ createOrchestrator });
+		await backend.create({ ...input, agent: { id: "claude-code", model: "sonnet", effort: "high" } });
+		await backend.create({ ...input, agent: { id: "agy" } });
+		await backend.create(input);
+		expect(createOrchestrator.mock.calls.map((call) => call[1].config)).toEqual([
+			{ orchestrator: { agent: "claude-code", agentConfig: { model: "sonnet", effort: "high" } } }, { orchestrator: { agent: "agy" } }, undefined,
+		]);
+	});
+
+	it("gives one it already made another agent, without the last one's model and effort", async () => {
+		const setOrchestratorAgent = vi.fn().mockResolvedValue({ project: { id: "p1" } });
+		await backendWith({ setOrchestratorAgent }).setAgent?.("p1", { id: "codex" });
+		expect(setOrchestratorAgent).toHaveBeenCalledWith("org", "p1", { agent: "codex", agentConfig: { model: "", effort: "" } });
+	});
+
 	it("lets the owner of a private one, or an organization's owner or admin, change it", () => {
 		expect(canManageCloudOrchestrator({ privateOrchestrator: true }, "member")).toBe(true);
 		expect(canManageCloudOrchestrator({}, "member")).toBe(false);
