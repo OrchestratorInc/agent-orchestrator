@@ -1,6 +1,11 @@
 package browsertool
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+	"path/filepath"
+	"reflect"
+)
 
 // Stdio is the common local server shape. It deliberately has no environment
 // or headers field. In particular, no capability is copied to a config file,
@@ -9,10 +14,50 @@ type Stdio struct {
 	Command string   `json:"command"`
 	Args    []string `json:"args"`
 	Timeout int      `json:"timeout,omitempty"`
+	Type    string   `json:"type,omitempty"`
 }
 
 func Server(exe string) Stdio {
 	return Stdio{Command: exe, Args: []string{"mcp", "--browser-run-only"}}
+}
+
+// UpdateServers manages just the browser-only entry in a project's MCP map.
+// An empty command removes it. Never adopt a user's "ao" server, including
+// one with custom environment, approval, or other unrecognized settings.
+func UpdateServers(settings map[string]any, key string, server Stdio) bool {
+	servers, ok := settings[key].(map[string]any)
+	if !ok {
+		if settings == nil || settings[key] != nil || server.Command == "" {
+			return false
+		}
+		servers = make(map[string]any)
+		settings[key] = servers
+	}
+	if value, exists := servers["ao"]; exists {
+		data, _ := json.Marshal(value)
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.DisallowUnknownFields()
+		var old Stdio
+		if dec.Decode(&old) != nil || !filepath.IsAbs(old.Command) || old.Command == server.Command {
+			return false
+		}
+		expected := server
+		expected.Command = old.Command
+		if !reflect.DeepEqual(old, expected) {
+			return false
+		}
+	} else if server.Command == "" {
+		return false
+	}
+	if server.Command == "" {
+		delete(servers, "ao")
+		if len(servers) == 0 {
+			delete(settings, key)
+		}
+	} else {
+		servers["ao"] = server
+	}
+	return true
 }
 
 // InlineArgs adds a temporary server without replacing existing settings.

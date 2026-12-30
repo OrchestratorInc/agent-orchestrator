@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -56,6 +57,9 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	}
 	if err := applyCrushModelOverride(cfg.WorkspacePath, cfg.Config.Model); err != nil {
 		return errors.Errorf("crush.GetAgentHooks: %w", err)
+	}
+	if err := syncCrushBrowser(crushConfigFile(cfg.WorkspacePath), cfg.BrowserRunCommand); err != nil {
+		return errors.Errorf("crush.GetAgentHooks: merge browser: %w", err)
 	}
 	if strings.TrimSpace(prompt) == "" {
 		return nil
@@ -112,6 +116,19 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 	}
 	if err := removeCrushContextPath(crushConfigFile(workspacePath), crushSystemPromptPath); err != nil {
 		return errors.Errorf("crush.UninstallHooks: merge config: %w", err)
+	}
+	return syncCrushBrowser(crushConfigFile(workspacePath), "")
+}
+
+func syncCrushBrowser(path, exe string) error {
+	cfg, err := readCrushConfig(path)
+	if err != nil {
+		return err
+	}
+	server := browsertool.Server(exe)
+	server.Type, server.Timeout = "stdio", 630 // seconds
+	if browsertool.UpdateServers(cfg, "mcp", server) {
+		return writeCrushConfig(path, cfg)
 	}
 	return nil
 }
