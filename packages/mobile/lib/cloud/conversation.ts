@@ -1,6 +1,7 @@
 import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot } from "../chat/types";
 import { cloudConversationSnapshot as projectCloudConversation } from "../../../shared/cloud/conversation";
 import type { ScriptRun } from "../../../shared/cloud/script-runs";
+import { namesCloudModel } from "../../../shared/models/agent-model-choices";
 import { cloudAgentLabel } from "./agents";
 import { effortLabel } from "../modelEffort";
 import { readCloudRenderRef } from "../chat/renderFrameModel";
@@ -12,44 +13,20 @@ type Payload = Record<string, unknown>;
 function str(value: unknown): string | undefined {
 	return typeof value === "string" && value !== "" ? value : undefined;
 }
-/** Keep only events newer than what is already held; the cursor never moves backwards. */
-export function appendCloudEvents(existing: readonly CloudClientEvent[], incoming: readonly CloudClientEvent[]): CloudClientEvent[] {
-	const last = existing.at(-1)?.sequence ?? 0;
-	const fresh = incoming.filter((event) => event.sequence > last).sort((a, b) => a.sequence - b.sequence);
-	return fresh.length ? [...existing, ...fresh] : (existing as CloudClientEvent[]);
-}
-/**
- * Both lists' events in sequence order, each once. The poll and the live
- * stream fill the same list, so either may already hold events the other is
- * about to add; a union never drops one because the other got further ahead.
- */
-export function mergeCloudEvents(existing: readonly CloudClientEvent[], incoming: readonly CloudClientEvent[]): CloudClientEvent[] {
-	const last = existing.at(-1)?.sequence ?? 0;
-	if (incoming.every((event, index) => event.sequence > last && (index === 0 || event.sequence > incoming[index - 1].sequence))) {
-		return incoming.length ? [...existing, ...incoming] : (existing as CloudClientEvent[]);
-	}
-	const bySequence = new Map<number, CloudClientEvent>();
-	for (const event of existing) bySequence.set(event.sequence, event);
-	let added = false;
-	for (const event of incoming) {
-		if (bySequence.has(event.sequence)) continue;
-		bySequence.set(event.sequence, event);
-		added = true;
-	}
-	return added ? [...bySequence.values()].sort((a, b) => a.sequence - b.sequence) : (existing as CloudClientEvent[]);
-}
+export { appendCloudEvents, mergeCloudEvents } from "../../../shared/cloud/chat-history";
 /**
  * The model a cloud session runs now, for its chat to name with nothing picked
  * on this phone: `currentModel` (its owner's Chat pick from any device, else
  * the model it launched with; "" for the agent's own default), as the desktop
  * reads it (cloudOrchestratorModel). Only a control plane that predates the
  * field leaves it out, and then the launch model stands in. Undefined is the
- * agent's default, which the chat names from its worker's list.
+ * agent's default, which the chat names from its worker's list. Grok's Auto,
+ * whose id is "default", is a model of its own.
  */
-export function cloudSessionModel(session: Pick<CloudSession, "model" | "currentModel">): string | undefined {
+export function cloudSessionModel(session: Pick<CloudSession, "model" | "currentModel"> & { harness?: string }): string | undefined {
 	const raw = Object.prototype.hasOwnProperty.call(session, "currentModel") ? session.currentModel : session.model;
 	const model = raw?.trim() ?? "";
-	return model && model.toLowerCase() !== "default" ? model : undefined;
+	return namesCloudModel(session.harness, model) ? model : undefined;
 }
 export type CloudSnapshotOptions = {
 	/** The viewer's own model and settings for the composer (stored per session on the phone). */

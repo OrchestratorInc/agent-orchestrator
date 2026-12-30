@@ -27,12 +27,14 @@ type fakeStore struct {
 	sessions   map[domain.SessionID]domain.SessionRecord
 	projects   map[string]domain.ProjectRecord
 	prs        map[domain.SessionID][]domain.PullRequest
+	checks     map[string][]domain.PullRequestCheck
 	reviews    map[string][]domain.PullRequestReview
 	comments   map[string][]domain.PullRequestComment
 	prPolicies map[string]bool
 	signatures map[string]string
 
 	listPRsErr        error
+	listChecksErr     error
 	listReviewsErr    error
 	signatureWriteErr error
 	signatureWrites   int
@@ -47,6 +49,7 @@ func newFakeStore() *fakeStore {
 		sessions:   map[domain.SessionID]domain.SessionRecord{},
 		projects:   map[string]domain.ProjectRecord{},
 		prs:        map[domain.SessionID][]domain.PullRequest{},
+		checks:     map[string][]domain.PullRequestCheck{},
 		reviews:    map[string][]domain.PullRequestReview{},
 		comments:   map[string][]domain.PullRequestComment{},
 		prPolicies: map[string]bool{},
@@ -109,6 +112,13 @@ func (f *fakeStore) ListPRReviews(_ context.Context, prURL string) ([]domain.Pul
 		return nil, f.listReviewsErr
 	}
 	return append([]domain.PullRequestReview(nil), f.reviews[prURL]...), nil
+}
+
+func (f *fakeStore) ListChecks(_ context.Context, prURL string) ([]domain.PullRequestCheck, error) {
+	if f.listChecksErr != nil {
+		return nil, f.listChecksErr
+	}
+	return append([]domain.PullRequestCheck(nil), f.checks[prURL]...), nil
 }
 
 func (f *fakeStore) GetProject(_ context.Context, id string) (domain.ProjectRecord, bool, error) {
@@ -290,7 +300,9 @@ type fakeMessenger struct {
 	mu   sync.Mutex
 	msgs []string
 	ids  []domain.SessionID
-	err  error
+	// clientIDs are the client message ids the sends carried.
+	clientIDs []string
+	err       error
 }
 
 // sent is msgs, read under the lock a delayed flush writes it with.
@@ -336,7 +348,7 @@ func (s *telemetrySink) Emit(_ context.Context, ev ports.TelemetryEvent) {
 
 func (*telemetrySink) Close(context.Context) error { return nil }
 
-func (f *fakeMessenger) Send(_ context.Context, id domain.SessionID, msg string) error {
+func (f *fakeMessenger) Send(ctx context.Context, id domain.SessionID, msg string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
@@ -344,6 +356,7 @@ func (f *fakeMessenger) Send(_ context.Context, id domain.SessionID, msg string)
 	}
 	f.msgs = append(f.msgs, msg)
 	f.ids = append(f.ids, id)
+	f.clientIDs = append(f.clientIDs, ports.ClientMessageIDFromContext(ctx))
 	return nil
 }
 
@@ -4570,6 +4583,66 @@ func TestDeferredMergeTeardown_AdmittedTeardownIsNotSkipped(t *testing.T) {
 	m.ArchiveMergedWorkers(ctx, []domain.SessionRecord{rec})
 	if terminator.calls != 1 {
 		t.Fatalf("terminator calls = %d, want 1 once admitted", terminator.calls)
+	}
+}
+
+type guardedSessionTerminator struct {
+	st          *fakeStore
+	id          domain.SessionID
+	beforeAllow func()
+	calls       int
+	terminated  bool
+}
+
+func (*guardedSessionTerminator) HoldsArchive(context.Context, domain.SessionID) bool { return false }
+
+func (*guardedSessionTerminator) KillMerged(context.Context, domain.SessionID, domain.SessionControllerOwner) (bool, error) {
+	return false, errors.New("expected KillMergedIf")
+}
+
+func (g *guardedSessionTerminator) KillMergedIf(
+	ctx context.Context,
+	_ domain.SessionID,
+	_ domain.SessionControllerOwner,
+	allow func(context.Context, domain.SessionRecord) (bool, error),
+) (bool, error) {
+	g.calls++
+	if g.beforeAllow != nil {
+		g.beforeAllow()
+	}
+	ok, err := allow(ctx, g.st.sessions[g.id])
+	if err != nil || !ok {
+		return false, err
+	}
+	g.terminated = true
+	return true, nil
+}
+
+func TestArchiveMergedRechecksUseInsideKillMergedIf(t *testing.T) {
+	m, st, _ := newManager()
+	mergedAt := m.clock().Add(-time.Minute)
+	rec := exited("mer-1")
+	rec.Kind = domain.KindWorker
+	rec.Mode = domain.SessionModeChat
+	rec.TerminateOnPRMerge = true
+	rec.Activity.State = domain.ActivityIdle
+	st.sessions[rec.ID] = rec
+	st.prs[rec.ID] = []domain.PullRequest{{URL: "pr1", Merged: true, StateChangedAt: mergedAt}}
+
+	terminator := &guardedSessionTerminator{
+		st: st,
+		id: rec.ID,
+		beforeAllow: func() {
+			cur := st.sessions[rec.ID]
+			cur.Metadata.LatestUserPromptAt = mergedAt.Add(time.Minute)
+			st.sessions[rec.ID] = cur
+		},
+	}
+	m.SetCompletionTerminator(terminator)
+
+	m.ArchiveMergedWorkers(ctx, []domain.SessionRecord{rec})
+	if terminator.calls != 1 || terminator.terminated {
+		t.Fatalf("calls=%d terminated=%v, want 1 attempt refused inside KillMergedIf", terminator.calls, terminator.terminated)
 	}
 }
 

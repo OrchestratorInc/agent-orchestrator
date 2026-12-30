@@ -196,7 +196,10 @@ export function buildWindowsAppMenuTemplate(onToggleDevTools?: () => void, optio
 		},
 		{
 			label: "Window",
-			submenu: [{ role: "minimize" }, { role: "close" }],
+			submenu: [
+				{ label: "Minimize", click: (_item, window) => window?.minimize() },
+				{ role: "close" },
+			],
 		},
 	];
 }

@@ -5,7 +5,7 @@ export type DropSlot = { id: string; edge: DropEdge };
 const LINE_PX = 2;
 const MAX_GAP_PX = 24;
 
-type Shown = { target: Element; edge: DropEdge; axis: DropAxis; clip: Element | null };
+type Shown = { target: Element; edge: DropEdge; axis: DropAxis; clip: Element | null; inset: number };
 
 let line: HTMLElement | null = null;
 let shown: Shown | null = null;
@@ -24,10 +24,13 @@ export function dropSlot(ids: readonly string[], next: readonly string[] | null 
 	return id === undefined ? null : { id, edge: "before" };
 }
 
-/** One line for the whole window, on `target`'s edge: over or under a row (`y`), beside a tab (`x`). */
-export function showDropLine(target: Element, edge: DropEdge, axis: DropAxis = "y"): void {
-	if (shown?.target !== target || shown.axis !== axis) shown = { target, edge, axis, clip: clippingAncestor(target, axis) };
-	else shown.edge = edge;
+/** One line for the whole window, on `target`'s edge: over or under a row (`y`), beside a tab (`x`). `inset` starts it that far in. */
+export function showDropLine(target: Element, edge: DropEdge, axis: DropAxis = "y", inset = 0): void {
+	if (shown?.target !== target || shown.axis !== axis) shown = { target, edge, axis, clip: clippingAncestor(target, axis), inset };
+	else {
+		shown.edge = edge;
+		shown.inset = inset;
+	}
 	if (!line) {
 		line = document.createElement("div");
 		line.className = "drop-line";
@@ -71,7 +74,7 @@ function schedule(): void {
 function place(): void {
 	frame = null;
 	if (!shown || !line) return;
-	const { target, edge, axis, clip } = shown;
+	const { target, edge, axis, clip, inset } = shown;
 	if (!target.isConnected) {
 		hideDropLine();
 		return;
@@ -85,7 +88,7 @@ function place(): void {
 	const near = neighbour?.getBoundingClientRect();
 	const gap = near ? (edge === "before" ? start - (vertical ? near.bottom : near.right) : (vertical ? near.top : near.left) - end) : 0;
 	let at = (edge === "before" ? start : end) + (edge === "before" ? -1 : 1) * (gap > 0 && gap <= MAX_GAP_PX ? gap / 2 : 0);
-	let crossStart = vertical ? rect.left : rect.top;
+	let crossStart = (vertical ? rect.left : rect.top) + inset;
 	let crossEnd = vertical ? rect.right : rect.bottom;
 	if (bounds) {
 		const low = vertical ? bounds.top : bounds.left;

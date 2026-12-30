@@ -1,4 +1,4 @@
-export type PRDisplayTone = "neutral" | "passive" | "success" | "review" | "warning" | "error";
+export type PRDisplayTone = "neutral" | "passive" | "success" | "merged" | "review" | "warning" | "error";
 
 export type PRSummaryPartKey = "ci" | "review" | "merge";
 export type PRNoun = "check" | "comment" | "commit" | "file" | "line" | "reason" | "reviewer";

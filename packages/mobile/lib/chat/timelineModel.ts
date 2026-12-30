@@ -472,7 +472,7 @@ export type TurnItemPartition = {
 	work: ConversationItem[];
 	/** Errors and system warnings, which stay readable after the work folds away. */
 	notices: ConversationItem[];
-	/** The agent's last non-empty reply, shown below the folded work. */
+	/** The agent's closing reply, from `replyStart` on, shown below the folded work. */
 	final: ConversationItem[];
 };
 
@@ -492,12 +492,6 @@ function isNoticeItem(item: ConversationItem): boolean {
 	if (item.kind !== "activity") return false;
 	if (item.activityKind === "error") return true;
 	return item.detail?.event !== undefined && !isSteerItem(item) && item.detail.event !== "compaction" && item.activityKind !== "plan";
-}
-
-/** Blank assistant messages are the only items the timeline draws nothing for;
- * approval and user-input cards always render, so they fold with the work. */
-function rendersNothing(item: ConversationItem): boolean {
-	return item.kind === "message" && item.role === "assistant" && item.text.trim() === "";
 }
 
 /**
@@ -554,18 +548,11 @@ export function partitionTurnItems(items: ConversationItem[], turn: Conversation
 	const prompt = visible.slice(0, leading);
 	const rest = visible.slice(leading);
 	if (!settled) return { settled, prompt, work: rest, notices: [], final: [] };
-	let final: ConversationItem[] = [];
-	for (let index = rest.length - 1; index >= 0; index -= 1) {
-		const item = rest[index];
-		if (item.kind === "message" && item.role === "assistant" && item.text.trim() !== "") {
-			let start = index;
-			while (replyStart !== undefined && start > 0 && rest[start - 1].sequence >= replyStart) start--;
-			final = rest.splice(start, index - start + 1);
-			break;
-		}
-	}
+	const isReply = (item: ConversationItem) => item.kind === "message" && item.role === "assistant";
+	const last = rest.findLast(isReply);
+	const final = rest.filter((item) => item === last || (last && replyStart !== undefined && isReply(item) && item.sequence >= replyStart));
 	const notices = rest.filter(isNoticeItem);
-	const work = rest.filter((item) => !isNoticeItem(item) && !rendersNothing(item));
+	const work = rest.filter((item) => !final.includes(item) && !isNoticeItem(item));
 	return { settled, prompt, work, notices, final };
 }
 

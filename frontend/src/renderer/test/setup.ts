@@ -247,6 +247,7 @@ if (typeof window !== "undefined") {
 		},
 		app: {
 			getVersion: async () => "0.0.0-test",
+			flushStorage: () => undefined,
 			chooseDirectory: async () => null,
 			chooseDirectories: async () => [],
 			chooseZipFile: async () => null,
@@ -342,6 +343,7 @@ if (typeof window !== "undefined") {
 			fetch: async () => ({ bytes: new Uint8Array(), mimeType: "image/png" }),
 			save: async () => true,
 		},
+		artifactMedia: { save: async () => null },
 		sessionShareUrls: {
 			remember: async () => undefined,
 			recall: async () => ({}),
@@ -366,6 +368,7 @@ if (typeof window !== "undefined") {
 		cloudMove: {
 			uploadArtifacts: async () => ({ left: [] }),
 			downloadArtifacts: async () => ({ files: [], left: [] }),
+			cancelArtifacts: () => undefined,
 			onArtifactsProgress: () => () => undefined,
 		},
 		cloudArtifact: {
@@ -446,6 +449,8 @@ if (typeof window !== "undefined") {
 		browser: {
 			nativeCompositionEnabled: true,
 			reconnectRuntime: async () => undefined,
+			giveBack: async () => undefined,
+			setAgentTurns: async () => undefined,
 			getRuntimeState: async () => ({ connected: false, connecting: false, rejected: false }),
 			ensure: async (sessionId: string) => ({
 				viewId: `test:${sessionId}`,

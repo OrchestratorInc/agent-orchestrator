@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const fakeDirEnv = "AO_FAKE_PERPLEXITY_DIR"
@@ -39,6 +40,14 @@ func runFakePerplexity(dir string, args []string) int {
 			return 3
 		}
 		fmt.Println(`{"signed_in":true,"email":"dev@example.test","capabilities":{"plan":{"tier":"pro"}}}`)
+	case call == "computer usage --non-interactive":
+		if _, err := os.Stat(filepath.Join(dir, "usage-fails")); err == nil {
+			return 1
+		}
+		if _, err := os.Stat(filepath.Join(dir, "usage-hangs")); err == nil {
+			time.Sleep(time.Minute)
+		}
+		fmt.Println("This seat: 1.00 credit used of 5.00 credits\n- Organization pool: 0.00 credits used\n- Usage and billing: https://www.perplexity.ai/account/usage")
 	case call == "device status --json":
 		state, _ := os.ReadFile(filepath.Join(dir, "device-state")) //nolint:gosec // test-only path
 		fmt.Print(string(state))

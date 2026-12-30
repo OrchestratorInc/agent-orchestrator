@@ -1,6 +1,7 @@
 import type { WrappedStats } from "./shared/wrapped";
 import type { GitHubIssueArtifact, GitHubIssueArtifactResult, GitHubIssueChoice } from "./shared/github-issue-artifact";
 import type { TriageResult } from "./main/triage-launch";
+import type { BrowserAgentTurn } from "./main/browser-host/types";
 import type { VaultListResult } from "./main/browser-vault-ipc";
 import type { VaultAuditEntry, VaultItemInput, VaultItemSummary } from "./main/browser-vault-store";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
@@ -345,6 +346,8 @@ const api = {
 	},
 	app: {
 		getVersion: () => ipcRenderer.invoke("app:getVersion") as Promise<string>,
+		/** Writes localStorage to disk now; Chromium does so only seconds later. */
+		flushStorage: () => ipcRenderer.send("app:flushStorage"),
 		chooseDirectory: (input?: string | { title?: string; defaultPath?: string }) => ipcRenderer.invoke("app:chooseDirectory", input) as Promise<string | null>,
 		chooseDirectories: (title: string) => ipcRenderer.invoke("app:chooseDirectories", title) as Promise<string[]>,
 		chooseZipFile: (title: string) => ipcRenderer.invoke("app:chooseZipFile", title) as Promise<string | null>,
@@ -651,6 +654,10 @@ const api = {
 		fetch: (url: string) => ipcRenderer.invoke("chatImage:fetch", url) as Promise<{ bytes: Uint8Array; mimeType: string }>,
 		save: (input: { name: string; bytes: Uint8Array }) => ipcRenderer.invoke("chatImage:save", input) as Promise<boolean>,
 	},
+	artifactMedia: {
+		/** Streams an artifact's file to where the person picks: false when they cancel, null for a URL it does not read. An empty name is chosen from the file's type. */
+		save: (input: { url: string; name: string }) => ipcRenderer.invoke("artifactMedia:save", input) as Promise<boolean | null>,
+	},
 	// Cached artifact preview images, rendered once in a hidden window (main/artifact-snapshots.ts).
 	artifactSnapshot: {
 		paint: (job: unknown, userId: string) => ipcRenderer.invoke("artifactSnapshot:paint", job, userId) as Promise<Uint8Array | null>,
@@ -698,6 +705,7 @@ const api = {
 	cloudMove: {
 		uploadArtifacts: (input: MoveArtifactsUpload) => moveArtifacts<MoveArtifactsUploaded>("cloudMove:uploadArtifacts", input),
 		downloadArtifacts: (input: MoveArtifactsDownload) => moveArtifacts<MoveArtifactsDownloaded>("cloudMove:downloadArtifacts", input),
+		cancelArtifacts: (requestId: string) => ipcRenderer.send("cloudMove:cancelArtifacts", requestId),
 		onArtifactsProgress: (listener: (progress: MoveArtifactsProgress) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, progress: MoveArtifactsProgress) => listener(progress);
 			ipcRenderer.on("cloudMove:artifactsProgress", wrapped);
@@ -822,6 +830,9 @@ const api = {
 	},
 	browser: {
 		reconnectRuntime: () => ipcRenderer.invoke("browser:runtime:reconnect") as Promise<void>,
+		giveBack: (input: { viewId: string; holdId?: string }) => ipcRenderer.invoke("browser:giveBack", input) as Promise<void>,
+		setAgentTurns: (turns: BrowserAgentTurn[]) =>
+			ipcRenderer.invoke("browser:agentTurns", turns) as Promise<void>,
 		getRuntimeState: () => ipcRenderer.invoke("browser:runtime:state") as Promise<BrowserRuntimeState>,
 		nativeCompositionEnabled: true,
 		ensure: (sessionId: string, createInitialTab = true) => ipcRenderer.invoke("browser:ensure", sessionId, createInitialTab) as Promise<BrowserNavState>,
@@ -1247,7 +1258,7 @@ const api = {
 		update: (url: string, changes: { label?: string; url?: string; password?: string }) =>
 			ipcRenderer.invoke("remotes:update", url, changes) as Promise<RemoteHealth>,
 		remove: (url: string) => ipcRenderer.invoke("remotes:remove", url) as Promise<void>,
-		connect: (url: string, hostId?: string) => ipcRenderer.invoke("remotes:connect", url, hostId) as Promise<ConnectedHostView>,
+		connect: (url: string, hostId?: string) => ipcRenderer.invoke("remotes:connect", url, hostId, true) as Promise<ConnectedHostView | { failure: string }>,
 		disconnect: (url: string) => ipcRenderer.invoke("remotes:disconnect", url) as Promise<void>,
 		hostUpdate: (url: string) => ipcRenderer.invoke("remotes:hostUpdate", url) as Promise<HostUpdateView | null>,
 		checkHostUpdate: (url: string) => ipcRenderer.invoke("remotes:checkHostUpdate", url) as Promise<string>,

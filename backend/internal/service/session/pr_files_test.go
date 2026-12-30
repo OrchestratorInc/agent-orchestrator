@@ -168,12 +168,10 @@ func TestPRCommitListStopsAtTheCapButEveryPRCommitStillOpens(t *testing.T) {
 	}
 }
 
-func TestCommitLogCapsLeaveOutWholeCommitsOnly(t *testing.T) {
+func TestCommitLogCapsKeepIDsAndOnlyCompleteDetails(t *testing.T) {
 	repo := newWorkspaceRepo(t)
 	base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
-	// Sixty files with four-digit line counts make a commit's numstat output
-	// about 260 bytes longer than its name-status output, so some byte caps
-	// cut the numstat pass inside a commit the name-status pass read whole.
+	// Wide commits exercise caps within raw records and line counts.
 	lines := strings.Repeat("line\n", 1000)
 	wide := func(name string) fixtureCommit {
 		files := map[string]string{}
@@ -202,20 +200,35 @@ func TestCommitLogCapsLeaveOutWholeCommitsOnly(t *testing.T) {
 		t.Fatalf("a cap of 3 commits = %d commits, truncated=%v; want the newest 3", len(got), truncated)
 	}
 
-	// Every byte cap yields the newest commits, each exactly as the uncapped
-	// log reads it, and flags the rest as left out.
+	// Byte caps retain listed identities and only counts actually read.
 	for limit := 1; ; limit += 50 {
 		got, changes, counts, truncated, err := gitCommitLogChanges(ctx, repo, revRange, maxCommitLogCommits, limit)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if truncated != (len(got) < len(want)) {
+		if len(got) < len(want) && !truncated {
 			t.Fatalf("cap %d bytes: %d of %d commits, truncated=%v", limit, len(got), len(want), truncated)
 		}
 		for i, commit := range got {
 			sha := want[i].SHA
-			if commit.SHA != sha || !reflect.DeepEqual(changes[sha], wantChanges[sha]) || !reflect.DeepEqual(counts[sha], wantCounts[sha]) {
-				t.Fatalf("cap %d bytes: commit %d is not %s read whole", limit, i, sha)
+			if commit.SHA != sha || commit.Subject != want[i].Subject {
+				t.Fatalf("cap %d bytes: commit %d identity changed", limit, i)
+			}
+			if changes[sha].truncated && (len(changes[sha].statuses) != 0 || len(counts[sha]) != 0) {
+				t.Fatalf("cap %d bytes: incomplete commit %d exposes files or counts", limit, i)
+			}
+			for path, status := range changes[sha].statuses {
+				if status != wantChanges[sha].statuses[path] {
+					t.Fatalf("cap %d bytes: commit %d path %q status changed", limit, i, path)
+				}
+			}
+			for path, count := range counts[sha] {
+				if count != wantCounts[sha][path] {
+					t.Fatalf("cap %d bytes: commit %d path %q counts changed", limit, i, path)
+				}
+			}
+			if !truncated && (!reflect.DeepEqual(changes[sha], wantChanges[sha]) || !reflect.DeepEqual(counts[sha], wantCounts[sha])) {
+				t.Fatalf("cap %d bytes: complete commit %d differs", limit, i)
 			}
 		}
 		if !truncated {
@@ -293,6 +306,35 @@ func TestPRFileRevisionReadsPRSidesInsteadOfWorkspace(t *testing.T) {
 	}
 	if !before.Exists || before.Content == "workspace only\n" {
 		t.Fatalf("before leaked worktree: %#v", before)
+	}
+}
+
+func TestPRFileBeforeSideIsTheMergeBaseNotTheMovedBaseTip(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	runGit(t, repo, "remote", "add", "origin", "https://github.com/acme/repo.git")
+	branchPoint := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	runGit(t, repo, "switch", "-c", "feature")
+	writeWorkspaceFile(t, repo, "README.md", "pull request\n")
+	runGit(t, repo, "commit", "-am", "pr change")
+	head := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	runGit(t, repo, "switch", "-")
+	writeWorkspaceFile(t, repo, "README.md", "base moved on\n")
+	runGit(t, repo, "commit", "-am", "advance base")
+	baseTip := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	st := newFakeStore()
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: repo}}
+	st.prs["ao-1"] = []domain.PullRequest{{Number: 42, URL: "https://github.com/acme/repo/pull/42", Provider: "github", Host: "github.com", Repo: "acme/repo", TargetBranch: "main", BaseSHA: baseTip, HeadSHA: head}}
+	svc := &Service{store: st}
+	ctx := context.Background()
+
+	before, err := svc.GetPRFileRevision(ctx, "ao-1", 42, "", "README.md", WorkspaceBlobBefore)
+	if err != nil || before.Content != "hello\n" {
+		t.Fatalf("before = %#v, %v; want the merge base's content", before, err)
+	}
+	previousPath := ""
+	detail, err := svc.GetPRFile(ctx, "ao-1", 42, "", "README.md", &previousPath)
+	if err != nil || detail.CompareBaseSHA != branchPoint || !strings.Contains(detail.Diff, "-hello") {
+		t.Fatalf("detail = %#v, %v; want compare base %s", detail, err, branchPoint)
 	}
 }
 

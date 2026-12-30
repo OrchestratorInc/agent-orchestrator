@@ -56,6 +56,7 @@ export function SessionInspectorRail({
 	isOpen,
 	onCloseAnimationComplete,
 	quickDetails,
+	floatingPreview,
 	sizing,
 	settledClosed,
 	splitRef,
@@ -66,12 +67,15 @@ export function SessionInspectorRail({
 	onCloseAnimationComplete?: () => void;
 	/** The floating Quick Details card, rendered under the rail so the sidebar opens over it. */
 	quickDetails?: ReactNode;
+	/** Floats over the session, in a layer that ends at the open sidebar's edge. */
+	floatingPreview?: ReactNode;
 	sizing: InspectorSizing;
 	settledClosed: boolean;
 	splitRef: RefObject<HTMLDivElement | null>;
 }) {
 	const gapRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
+	const previewLayerRef = useRef<HTMLDivElement>(null);
 	// The element that paints the line between the session and the inspector,
 	// which the resize line traces: under the floating top bar the session
 	// column draws it on its own last pixel (styles.css, "the session column
@@ -114,7 +118,7 @@ export function SessionInspectorRail({
 		const available = Math.max(0, split.clientWidth - INSPECTOR_SEPARATOR_RESERVE_PX);
 		return inspectorMaxWidthPx(available, sizing.maxPercent, sizing.chatMinWidth) ?? sizing.defaultWidth;
 	}, [sizing.chatMinWidth, sizing.defaultWidth, sizing.maxPercent, splitRef]);
-	const getResizeTargets = useCallback(() => [gapRef.current, panelRef.current], []);
+	const getResizeTargets = useCallback(() => [gapRef.current, panelRef.current, previewLayerRef.current], []);
 	const { onPointerDown, onDoubleClick } = useResizable({
 		cssVar: inspectorWidthVar,
 		getCssTargets: getResizeTargets,
@@ -171,6 +175,15 @@ export function SessionInspectorRail({
 	return <>
 		{/* Before the rail so the sidebar, one layer up, sweeps open over the card. */}
 		{quickDetails}
+		<div
+			className="pointer-events-none absolute inset-y-0 left-0"
+			data-slot="inspector-floating-preview"
+			ref={previewLayerRef}
+			// oxlint-disable-next-line shadcn/no-inline-styles -- ends at the rail's width variable, one layer under it like Quick Details
+			style={{ right: isOpen ? `min(${inspectorWidth}, var(--session-inspector-max-width, 100%))` : 0, zIndex: "calc(var(--z-chrome) - 1)" }}
+		>
+			{floatingPreview}
+		</div>
 		<div
 			aria-hidden="true"
 			className={cn("relative shrink-0", widthCapped && "max-w-(--session-inspector-max-width)")}

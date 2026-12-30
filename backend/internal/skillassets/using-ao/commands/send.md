@@ -105,7 +105,7 @@ session with `ao session wait` or `ao session get`.
 
 Every message starts with a note that tells the receiving agent who sent it:
 `[from <session>]` from an Orchestrator session, `[via <agent>]` from another
-agent, and `[via ao send]` otherwise.
+agent, and `[via ao send]` otherwise. Do not write this header yourself.
 
 ## On another machine
 

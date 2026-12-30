@@ -79,6 +79,8 @@ export type DashboardSession = {
 	projectId: string;
 	/** The session that started this one: in Orchestrator V2, its project's orchestrator. */
 	parentSessionId?: string;
+	/** The chat's latest message, the person's or the agent's. */
+	latestMessage?: string;
 	/** Opaque daemon runtime handle used only for terminal mux operations. */
 	terminalHandleId?: string;
 	status: string | null;
@@ -427,6 +429,7 @@ function mapSession(s: WireSession): DashboardSession {
 		// `shortLabel(undefined)` threw inside render and took the whole board down.
 		projectId: s.projectId ?? "",
 		...(s.parentSessionId ? { parentSessionId: s.parentSessionId } : {}),
+		...(s.latestMessage?.trim() ? { latestMessage: s.latestMessage.trim() } : {}),
 		terminalHandleId: s.terminalHandleId,
 		status: s.status ?? null,
 		kanbanColumn: isKanbanColumn(s.kanbanColumn) ? s.kanbanColumn : null,
@@ -2308,14 +2311,20 @@ export async function createOrchestratorProject(cfg: ServerConfig, input: NewOrc
 	const name = input.name.trim();
 	const objective = input.objective?.trim();
 	const orchestrator = input.agent ? orchestratorRole(input.agent) : undefined;
-	const res = await setupReq(cfg, `${API}/projects`, {
+	const create = (template: { objectiveTemplate?: string }) => setupReq(cfg, `${API}/projects`, {
 		method: "POST",
 		body: JSON.stringify({
 			path: "",
 			name,
 			repos: [],
-			config: { identity: { name, color: input.color, setUp: true, ...(objective ? { objective, ...(input.objectiveTemplate ? { objectiveTemplate: input.objectiveTemplate } : {}) } : {}) }, ...(orchestrator ? { orchestrator } : {}) },
+			config: { identity: { name, color: input.color, setUp: true, ...(objective ? { objective, ...template } : {}) }, ...(orchestrator ? { orchestrator } : {}) },
 		}),
+	});
+	const template = input.objectiveTemplate ? { objectiveTemplate: input.objectiveTemplate } : {};
+	const res = await create(template).catch((cause: unknown) => {
+		// A machine on an older version refuses the template field before making anything; it still takes the objective.
+		if (!objective || !input.objectiveTemplate || !(cause instanceof ApiError) || cause.code !== "INVALID_JSON") throw cause;
+		return create({});
 	});
 	const data = (await res.json()) as { project?: { id?: unknown } };
 	if (typeof data.project?.id !== "string") throw new AoError("ORCHESTRATOR_CREATE_NO_ID", "The machine didn't say which orchestrator it made.");

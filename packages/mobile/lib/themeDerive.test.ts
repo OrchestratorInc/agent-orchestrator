@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { colorDistance, contrastRatio } from "../../shared/theme/color";
+import { colorDistance, contrastRatio, ensureContrast, overlay } from "../../shared/theme/color";
 import { DEFAULT_THEME_STYLE, THEMES, type ThemeStyle } from "../../shared/theme/palettes";
 import { darkTheme, lightTheme, terminalTheme, themeFor, type ColorScheme } from "./theme";
-import { ensureContrast, FAINT_CONTRAST, HIGHLIGHT_STATE_DISTANCE, TEXT_CONTRAST } from "./themeDerive";
+import { FAINT_CONTRAST, HIGHLIGHT_STATE_DISTANCE, TEXT_CONTRAST } from "./themeDerive";
 
 const SCHEMES: ColorScheme[] = ["dark", "light"];
 const NAMED = THEMES.filter((theme) => theme.id !== DEFAULT_THEME_STYLE).map((theme) => theme.id as ThemeStyle);
@@ -62,6 +62,9 @@ describe("themeFor with a named theme", () => {
 			expect(contrastRatio(color, t.bgBase), token).toBeGreaterThanOrEqual(TEXT_CONTRAST);
 		}
 		expect(contrastRatio(t.textFaint, t.bgBase)).toBeGreaterThanOrEqual(FAINT_CONTRAST);
+		for (const surface of [t.bgElevated, overlay(t.tintPurple, t.bgBase)]) {
+			expect(contrastRatio(t.purple, surface), "merged label").toBeGreaterThanOrEqual(TEXT_CONTRAST);
+		}
 	});
 
 	it.each(CASES)("%s %s keeps primary actions hue-less", (style, scheme) => {

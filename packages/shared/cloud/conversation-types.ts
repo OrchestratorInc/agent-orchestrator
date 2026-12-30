@@ -243,7 +243,7 @@ export type CloudAttachment = {
 	size: number;
 };
 export type TimelineMention = {
-	kind: "person" | "team";
+	kind: "person" | "team" | "orchestrator";
 	id: string;
 	name: string;
 };
@@ -266,6 +266,7 @@ export type CloudClientEvent = {
 	sequence: number;
 	type: string;
 	/**
+	 * Raw event payload (Go `json.RawMessage`); shape depends on `type`.
 	 * chat.user_message: the model and effort the message was sent with.
 	 * session.model_unavailable: the project's model the account lacks.
 	 */

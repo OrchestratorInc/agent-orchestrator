@@ -13,6 +13,8 @@ type DaemonClient = ReturnType<typeof clientForSessionHost>;
 export const CLOUD_BRANCH_FEATURE = "session.branch";
 
 export const CLOUD_REPOSITORIES_FEATURE = "session.repositories";
+/** Orchestrator Cloud can end a move out of it and start the session's agent again. */
+export const CLOUD_MOVE_CANCEL_FEATURE = "session.moveCancel";
 export const MOVE_LOOSE_FILES = "MOVE_LOOSE_FILES";
 
 /** The AO Cloud project a session moves to; an empty projectId has the move create one. */
@@ -126,6 +128,47 @@ export function exportPollDelay(retryAfterMs: number | undefined): number {
 
 const MAX_UNANSWERED_CLONE_ASKS = 20;
 
+/** The code of a move that was cancelled. */
+export const MOVE_CANCELLED = "MOVE_CANCELLED";
+
+/** How long a cancelled move waits for an answer that says what it made in Cloud. */
+const CANCEL_GRACE_MS = 10_000;
+
+function moveCancelled(step: MoveStep, pushed?: MovePushed): MoveError {
+	return new MoveError(appI18n.t("move.cancelled"), step, MOVE_CANCELLED, false, pushed);
+}
+
+/** call's answer, or cancelled when signal aborts and no answer comes within graceMs. */
+function unlessCancelled<T>(signal: AbortSignal | undefined, cancelled: MoveError, call: Promise<T>, graceMs = 0): Promise<T> {
+	if (!signal) return call;
+	return new Promise((resolve, reject) => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const stop = () => {
+			timer = setTimeout(() => reject(cancelled), graceMs);
+		};
+		if (signal.aborted) stop();
+		else signal.addEventListener("abort", stop, { once: true });
+		void call.then(resolve, reject).finally(() => {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", stop);
+		});
+	});
+}
+
+/** Asks Cloud. A cancelled move waits a while for an answer that says what it made there, then ends the request. */
+function askCloud<T>(signal: AbortSignal | undefined, cancelled: MoveError, ask: (options?: { signal: AbortSignal }) => Promise<T>): Promise<T> {
+	if (!signal) return ask();
+	const request = new AbortController();
+	return unlessCancelled(signal, cancelled, ask({ signal: request.signal }), CANCEL_GRACE_MS).catch((error: unknown) => {
+		if (error === cancelled) request.abort();
+		throw error;
+	});
+}
+
+function stopIfCancelled(signal: AbortSignal | undefined, step: MoveStep, pushed?: MovePushed) {
+	if (signal?.aborted) throw moveCancelled(step, pushed);
+}
+
 function pause(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -187,6 +230,8 @@ export interface MoveCloudRequest {
 	agentWasRunning?: boolean;
 	/** The id the artifact files upload under: kept across tries, so a retry sends only what is missing. */
 	artifactImportId?: string;
+	/** The Cloud session the create made, which a cancel deletes. */
+	cloudSessionId?: string;
 }
 
 /** Cloud refused a move's export because it could not save the latest conversation. */
@@ -275,6 +320,8 @@ export interface MoveDeps {
 	sourceErrorText?: (code: string | undefined, message: string, details?: Record<string, unknown>) => string;
 	/** The message when the source's Orchestrator does not answer; this computer's by default. */
 	noAnswerText?: string;
+	/** Aborts once the move is cancelled: it then ends without undoing anything, which the caller does. */
+	signal?: AbortSignal;
 }
 
 /**
@@ -297,6 +344,7 @@ export async function moveSession(
 	deps: MoveDeps,
 ): Promise<MoveResult> {
 	const { sessionId, target } = input;
+	const { signal } = deps;
 	const moveId = input.moveId ?? crypto.randomUUID();
 	const noAnswer = deps.noAnswerText ?? NO_ANSWER;
 	const path = { params: { path: { sessionId } } };
@@ -314,11 +362,11 @@ export async function moveSession(
 		// The agent here has not stopped yet, so a failure leaves the session as it was.
 		deps.onStep?.("project");
 		try {
-			const { project } = create.kind === "github"
-				? await deps.cloud.createGitHubProject(target.orgId, create.request, { idempotencyKey: `${moveId}-github-project` })
-				: await deps.cloud.createProject(target.orgId, create.request, { idempotencyKey: `${moveId}-project` });
-			projectId = project.id;
+			projectId = (await askCloud(signal, moveCancelled("project"), (options) => create.kind === "github"
+				? deps.cloud.createGitHubProject(target.orgId, create.request, { idempotencyKey: `${moveId}-github-project`, ...options })
+				: deps.cloud.createProject(target.orgId, create.request, { idempotencyKey: `${moveId}-project`, ...options }))).project.id;
 		} catch (error) {
+			stopIfCancelled(signal, "project");
 			// The organization has a project for the repository already, one this
 			// computer did not list: the session moves into it.
 			const existing = error instanceof CloudCpError && error.code === PROJECT_REPOSITORY_EXISTS
@@ -344,6 +392,7 @@ export async function moveSession(
 	// While a create of this move may have made the Cloud session, the agent here
 	// must not resume: both could then work on the branch.
 	const rollback = async (step: MoveStep, error: unknown, fallback: string, pushed?: MovePushed): Promise<never> => {
+		if (signal?.aborted || apiErrorCode(error) === MOVE_CANCELLED) throw moveCancelled(step, pushed);
 		const message = apiErrorMessage(error, fallback);
 		// Only the export's refusal comes from the source daemon; Cloud's are left as they are.
 		const refusal = step === "export" && deps.sourceErrorText ? deps.sourceErrorText(apiErrorCode(error), message, apiErrorDetails(error)) : message;
@@ -388,17 +437,20 @@ export async function moveSession(
 	// Cloud refuses and no create of this move went unanswered; a later refusal
 	// (an expired sign-in, say) does not say the earlier one made nothing.
 	const startInCloud = async (request: CloudSessionRequest, pushed?: MovePushed): Promise<MoveResult> => {
+		stopIfCancelled(signal, "import", pushed);
 		let cloudSessionId: string | undefined;
 		let failure: unknown;
 		const key = state.key ?? moveId;
 		deps.onCreate?.({ request, key, pushed, artifacts, agentWasRunning: state.agentWasRunning });
 		for (let attempt = 0; attempt < 2 && cloudSessionId === undefined; attempt++) {
 			try {
-				cloudSessionId = (await deps.cloud.createSession(target.orgId, request, { idempotencyKey: key })).session.id;
+				cloudSessionId = (await askCloud(signal, moveCancelled("import", pushed), (options) =>
+					deps.cloud.createSession(target.orgId, request, { idempotencyKey: key, ...options }))).session.id;
 			} catch (error) {
 				failure = error;
 				if (cloudRefused(error)) break;
 				state.createUnsettled = true;
+				stopIfCancelled(signal, "import", pushed);
 			}
 		}
 		if (cloudSessionId === undefined) {
@@ -425,6 +477,7 @@ export async function moveSession(
 			);
 		}
 
+		state.cloudSessionId = cloudSessionId;
 		if (request.repositories) {
 			// Until every repository is in place, Cloud may still fail to fetch one.
 			state.createUnsettled = true;
@@ -438,6 +491,7 @@ export async function moveSession(
 					}
 				}
 				state.createUnsettled = false;
+				state.cloudSessionId = undefined;
 				state.current = undefined;
 				state.key = crypto.randomUUID();
 				state.artifacts = undefined;
@@ -446,18 +500,17 @@ export async function moveSession(
 			}
 		}
 
+		stopIfCancelled(signal, "import", pushed);
 		deps.onStep?.("complete");
-		// The session runs in Cloud whatever happens here; the caller retries a failed record.
-		let completeError: string | undefined;
-		try {
-			const completed = await deps.source.POST("/api/v1/sessions/{sessionId}/move/complete", {
+		const { error: unrecorded } = await deps.source
+			.POST("/api/v1/sessions/{sessionId}/move/complete", {
 				...path,
 				body: { moveId, orgId: target.orgId, sessionId: cloudSessionId },
-			});
-			if (completed.error) completeError = apiErrorMessage(completed.error, "Could not mark the session as moved");
-		} catch (error) {
-			completeError = apiErrorMessage(error, "Could not mark the session as moved");
-		}
+			})
+			.catch((error: unknown) => ({ error }));
+		if (unrecorded && (signal?.aborted || apiErrorCode(unrecorded) === MOVE_CANCELLED)) throw moveCancelled("complete", pushed);
+		// The session runs in Cloud, unless the move was cancelled; the caller retries a failed record.
+		const completeError = unrecorded ? apiErrorMessage(unrecorded, "Could not mark the session as moved") : undefined;
 		// Files that could be neither counted nor copied are said without a number.
 		const stayed = artifacts?.files ? artifacts : artifacts || !deps.uploadArtifacts ? undefined : { files: 0, bytes: 0 };
 		const left: MoveWarning[] = stayed ? [...warnings, { kind: "artifacts", ...stayed }] : warnings;
@@ -477,6 +530,7 @@ export async function moveSession(
 		return startInCloud(state.current, state.pushed);
 	}
 
+	stopIfCancelled(signal, "stop");
 	deps.onStep?.("stop");
 	const stopped = await unanswered(() => deps.source.POST("/api/v1/sessions/{sessionId}/exit-agent", path), "stop", noAnswer);
 	if (stopped.error && apiErrorCode(stopped.error) !== "AGENT_EXITED") {
@@ -486,6 +540,7 @@ export async function moveSession(
 	// whether it was running; a Try again finds it stopped by that one.
 	state.agentWasRunning ??= !stopped.error;
 
+	stopIfCancelled(signal, "stop");
 	deps.onStep?.("export");
 	// No answer may still mean the branch was pushed, so nothing resumes the agent.
 	const exported = await unanswered(
@@ -503,6 +558,8 @@ export async function moveSession(
 	if (input.repositories && !(m.repositories && m.repositories.length > 1 && m.repositories.every((repo) => repo.tip))) {
 		return rollback("export", undefined, "This computer's Orchestrator did not say where every repository is, so nothing moved.");
 	}
+	const pushed = movePushed(m);
+	stopIfCancelled(signal, "export", pushed);
 	// The preview's zero may be old by now: the agent ran until the stop.
 	artifacts = exported.data.artifacts ?? (artifacts?.files ? artifacts : undefined);
 	// Not a reason to stop the move: what does not arrive stays here and is named.
@@ -514,7 +571,7 @@ export async function moveSession(
 			// The move's own id, which the export recorded: a reload mid-upload goes on with the same import.
 			state.artifactImportId ??= moveId;
 			try {
-				const uploaded = await deps.uploadArtifacts(state.artifactImportId);
+				const uploaded = await unlessCancelled(signal, moveCancelled("artifacts", pushed), deps.uploadArtifacts(state.artifactImportId));
 				artifactImportId = uploaded.importId;
 				// Cloud may have refused that id: Try again goes on with the one that took the files.
 				if (uploaded.importId) state.artifactImportId = uploaded.importId;
@@ -522,6 +579,7 @@ export async function moveSession(
 			} catch {
 				// Nothing is known to have arrived, so all of them stay.
 			}
+			stopIfCancelled(signal, "artifacts", pushed);
 		}
 		state.artifacts = artifacts;
 	}
@@ -531,7 +589,9 @@ export async function moveSession(
 	// The approval mode is a session setting like review and CI: it moves with the session.
 	const approvalMode = sameAgent ? cloudApprovalMode(m.permissions) : undefined;
 	// Cloud resumes a conversation only in the agent that wrote it.
-	const carried = state.current || !sameAgent ? undefined : await carryTranscript(deps, path, state.key ?? moveId, target.harness);
+	const carried = state.current || !sameAgent
+		? undefined
+		: await unlessCancelled(signal, moveCancelled("import", pushed), carryTranscript(deps, path, state.key ?? moveId, target.harness));
 	const transcriptImportId = carried?.importId;
 	warnings = carried?.warnings ?? [];
 	// The session keeps its interface: a session in Chat stays in Chat when
@@ -554,14 +614,14 @@ export async function moveSession(
 		...(m.repositories?.length ? { repositories: m.repositories.map((repo) => ({ url: repo.url, commit: repo.tip ?? "" })) } : {}),
 	};
 	state.current = request;
-	state.pushed = movePushed(m);
-	return startInCloud(request, state.pushed);
+	state.pushed = pushed;
+	return startInCloud(request, pushed);
 }
 
 export const MOVE_START_BUDGET_MS = 10 * 60_000;
 
 async function waitForPlacedRepositories(
-	deps: Pick<MoveDeps, "cloud" | "wait" | "now">,
+	deps: Pick<MoveDeps, "cloud" | "wait" | "now" | "signal">,
 	orgId: string,
 	cloudSessionId: string,
 	settle: string,
@@ -571,9 +631,11 @@ async function waitForPlacedRepositories(
 	const now = deps.now ?? Date.now;
 	const started = now();
 	for (;;) {
+		stopIfCancelled(deps.signal, "import", pushed);
 		try {
 			const left = MOVE_START_BUDGET_MS - (now() - started);
-			const start = await deps.cloud.getSessionStart(orgId, cloudSessionId, { signal: AbortSignal.timeout(Math.max(1, Math.min(30_000, left))) });
+			const limit = AbortSignal.timeout(Math.max(1, Math.min(30_000, left)));
+			const start = await deps.cloud.getSessionStart(orgId, cloudSessionId, { signal: deps.signal ? AbortSignal.any([limit, deps.signal]) : limit });
 			if (start.state === "placed") return undefined;
 			if (start.state === "failed") return start.error ?? { code: "MOVE_START_FAILED", message: "Orchestrator Cloud could not put every repository in place." };
 		} catch (error) {
@@ -584,7 +646,7 @@ async function waitForPlacedRepositories(
 		if (now() - started >= MOVE_START_BUDGET_MS) {
 			throw new MoveError(`Orchestrator Cloud is still putting the repositories in place. ${settle}`, "import", undefined, false, pushed, "settle");
 		}
-		await wait(3_000);
+		await unlessCancelled(deps.signal, moveCancelled("import", pushed), wait(3_000));
 	}
 }
 
@@ -621,6 +683,7 @@ async function carryTranscript(
 	} catch {
 		return { warnings: [{ kind: "transcript", reason: "This computer's Orchestrator did not answer." }] };
 	}
+	if (deps.signal?.aborted) return { warnings: [] };
 	try {
 		await deps.uploadTranscript(importId, harness, transcript.agentSessionId, decode(transcript.transcriptGzip));
 	} catch (error) {
@@ -629,7 +692,7 @@ async function carryTranscript(
 	const warnings: MoveWarning[] = [];
 	if (transcript.sidecarOmitted) {
 		warnings.push({ kind: "sidecar", reason: transcript.sidecarOmitted === "too_large" ? "It is over Orchestrator Cloud's upload limit." : "This computer could not read it." });
-	} else if (transcript.sidecarGzip && deps.uploadTranscriptSidecar) {
+	} else if (transcript.sidecarGzip && deps.uploadTranscriptSidecar && !deps.signal?.aborted) {
 		try {
 			await deps.uploadTranscriptSidecar(importId, decode(transcript.sidecarGzip));
 		} catch (error) {
@@ -648,6 +711,8 @@ export interface MoveHereDeps {
 	 * waits on a running export instead of starting another.
 	 */
 	onExportMove?: (moveId: string | undefined) => void;
+	/** Called with the finished export's moveId, which a cancel names. */
+	onExported?: (moveId: string) => void;
 	/** Called while Orchestrator Cloud is still on the export, with how long it has run. */
 	onExportRunning?: (elapsedMs: number) => void;
 	/** Waits between asks for a running export or clone; tests make it instant. */
@@ -670,6 +735,8 @@ export interface MoveHereDeps {
 	onImportUnsettled?: () => void;
 	/** Downloads the session's artifact files for the import here to place, and answers with the ones that did not arrive. */
 	downloadArtifacts?: (files: MoveCloudArtifactFile[]) => Promise<{ files: { path: string; registered: boolean }[]; left: { path: string; size: number }[] }>;
+	/** Aborts once the move is cancelled: it then ends without undoing anything, which the caller does. */
+	signal?: AbortSignal;
 }
 
 type MoveCloudArtifactFile = NonNullable<CloudCpMoveExportResponse["artifacts"]>["files"][number];
@@ -729,6 +796,8 @@ export async function moveSessionHere(
 		cloudKeepsArtifacts: boolean;
 		/** An export Cloud is still running for this move (a 202): Try again waits on it. */
 		exportMoveId?: string;
+		/** The id for the export this starts, which a cancel names before Cloud answers. */
+		newExportId?: string;
 		/** The session's branch, as Cloud's preview named it, for what a failed export may have pushed. */
 		branch?: string;
 		/**
@@ -745,6 +814,7 @@ export async function moveSessionHere(
 	deps: MoveHereDeps,
 ): Promise<MoveHereResult> {
 	const { orgId, cloudSessionId } = input;
+	const { signal } = deps;
 	let projectId = input.projectId;
 	if (!projectId) {
 		if (!input.clone) throw new MoveError("No project here to move the session into", "clone", undefined, true);
@@ -769,6 +839,7 @@ export async function moveSessionHere(
 			},
 		);
 
+	stopIfCancelled(signal, "clone");
 	// One Cloud call stops the agent and pushes; a failure is shown on the push.
 	// Cloud answers within about 50 s, with the move or with the export still
 	// running (its moveId), which is asked again until done, within its lease.
@@ -780,10 +851,13 @@ export async function moveSessionHere(
 	const several = input.repositories ? { repositories: true } : {};
 	let exported: CloudCpMoveExportResponse;
 	try {
-		let answer = await deps.cloud.exportSessionMove(orgId, cloudSessionId, exportMoveId || input.repositories || input.looseFilesId ? { ...(exportMoveId ? { moveId: exportMoveId } : {}), ...several, ...(input.looseFilesId ? { looseFilesId: input.looseFilesId } : {}) } : undefined);
+		const named = exportMoveId ? { moveId: exportMoveId } : input.newExportId ? { newMoveId: input.newExportId } : undefined;
+		let answer = await askCloud(signal, moveCancelled("export"), (options) =>
+			deps.cloud.exportSessionMove(orgId, cloudSessionId, { ...named, ...several, ...(input.looseFilesId ? { looseFilesId: input.looseFilesId } : {}), ...options }));
 		while (exportRunning(answer)) {
 			exportMoveId = answer.moveId;
 			deps.onExportMove?.(exportMoveId);
+			stopIfCancelled(signal, "export");
 			if (now() - started >= MOVE_EXPORT_BUDGET_MS) {
 				throw new MoveError(
 					"Orchestrator Cloud is still moving the session. Its agent stays stopped; Try again waits on that move.",
@@ -791,15 +865,17 @@ export async function moveSessionHere(
 				);
 			}
 			deps.onExportRunning?.(now() - started);
-			await wait(exportPollDelay(answer.retryAfterMs));
-			answer = await (input.repositories
+			await unlessCancelled(signal, moveCancelled("export"), wait(exportPollDelay(answer.retryAfterMs)));
+			const asking = input.repositories
 				? deps.cloud.getSessionMoveExport(orgId, cloudSessionId, exportMoveId, several)
-				: deps.cloud.getSessionMoveExport(orgId, cloudSessionId, exportMoveId));
+				: deps.cloud.getSessionMoveExport(orgId, cloudSessionId, exportMoveId);
+			answer = await unlessCancelled(signal, moveCancelled("export"), asking);
 		}
 		exported = answer;
 	} catch (error) {
 		deps.onStep?.("export");
 		if (error instanceof MoveError) throw error;
+		if (signal?.aborted || errorCode(error) === MOVE_CANCELLED) throw moveCancelled("export");
 		// An earlier import may have started the session here: Cloud's agent
 		// must not run beside it, so nothing starts it again.
 		if (input.importUnsettled) {
@@ -861,18 +937,21 @@ export async function moveSessionHere(
 	// Cloud answers with it (the same moveId), and once the move ended or was
 	// abandoned it runs a new export, as the agent may have run again by then.
 	deps.onExportMove?.(undefined);
+	if (exported.moveId) deps.onExported?.(exported.moveId);
 
+	const { interface: cloudInterface, ...m } = exported.manifest;
+	const pushed = movePushed(m);
+	stopIfCancelled(signal, "export", pushed);
 	const artifactFiles = exported.artifacts?.files ?? [];
 	let downloaded: { files: { path: string; registered: boolean }[]; left: { path: string; size: number }[] } = { files: [], left: artifactFiles };
 	if (artifactFiles.length > 0 && deps.downloadArtifacts) {
 		deps.onStep?.("artifacts");
 		// A file that does not arrive is still in Cloud, which then keeps the session.
-		downloaded = await deps.downloadArtifacts(artifactFiles).catch(() => downloaded);
+		downloaded = await unlessCancelled(signal, moveCancelled("artifacts", pushed), deps.downloadArtifacts(artifactFiles)).catch(() => downloaded);
+		stopIfCancelled(signal, "artifacts", pushed);
 	}
 
 	deps.onStep?.("import");
-	const { interface: cloudInterface, ...m } = exported.manifest;
-	const pushed = movePushed(m);
 	// The session starts here in the interface it had in Cloud; this computer
 	// runs it in the terminal when its agent has no Chat here, and says so.
 	const mode = cloudInterface === "chat" ? "chat" : cloudInterface === "terminal" ? "tui" : undefined;
@@ -890,6 +969,7 @@ export async function moveSessionHere(
 	// No answer may still mean the session started here, and Try again returns
 	// it under the same move id, so Cloud's agent stays stopped.
 	const imported = await importing.catch(() => {
+		stopIfCancelled(signal, "import", pushed);
 		deps.onImportUnsettled?.();
 		throw new MoveError(
 			"This computer's Orchestrator did not answer, so the session may already be starting here. The Cloud agent stays stopped; Try again finishes the move.",
@@ -901,6 +981,7 @@ export async function moveSessionHere(
 		);
 	});
 	if (imported.error || !imported.data) {
+		if (signal?.aborted || apiErrorCode(imported.error) === MOVE_CANCELLED) throw moveCancelled("import", pushed);
 		const message = daemonErrorText(imported.error, "Could not start the session on this computer");
 		// Only a refusal proves no session started here. A server error, or a
 		// replay that could not settle an earlier import, does not: an earlier
@@ -1017,13 +1098,14 @@ function daemonErrorText(error: unknown, fallback: string): string {
  * Clones the repository into destinationParent and adds it as a project. A
  * checkout of the same repository already at that path is added instead.
  */
-async function cloneForMove(deps: Pick<MoveHereDeps, "daemon" | "wait">, clone: MoveHereClone, moveId: string): Promise<string> {
+async function cloneForMove(deps: Pick<MoveHereDeps, "daemon" | "wait" | "signal">, clone: MoveHereClone, moveId: string): Promise<string> {
 	const { daemon } = deps;
 	const fail = (error: unknown, fallback: string): never => {
 		throw new MoveError(daemonErrorText(error, fallback), "clone", apiErrorCode(error), true);
 	};
 	const cloned = await runClone(deps, clone, moveId);
 	if (cloned.projectId) return cloned.projectId;
+	stopIfCancelled(deps.signal, "clone");
 	if (clone.workspace) return fail(cloned.error, "Could not clone the repositories");
 	const existing = apiErrorCode(cloned.error) === "CLONE_DESTINATION_EXISTS" ? apiErrorDetails(cloned.error)?.path : undefined;
 	if (typeof existing !== "string") return fail(cloned.error, "Could not clone the repository");
@@ -1040,7 +1122,7 @@ async function cloneForMove(deps: Pick<MoveHereDeps, "daemon" | "wait">, clone: 
 }
 
 /** The clone outlives its request, so asking again after no answer joins it. */
-async function runClone({ daemon, wait = pause }: Pick<MoveHereDeps, "daemon" | "wait">, clone: MoveHereClone, moveId: string): Promise<{ projectId?: string; error?: unknown }> {
+async function runClone({ daemon, wait = pause, signal }: Pick<MoveHereDeps, "daemon" | "wait" | "signal">, clone: MoveHereClone, moveId: string): Promise<{ projectId?: string; error?: unknown }> {
 	const body = { remoteUrl: clone.remoteUrl, destinationParent: clone.destinationParent, ...(clone.workspace ? { workspaceRemoteUrls: clone.workspace.remoteUrls, name: clone.workspace.name } : {}) };
 	for (let unanswered = 0; unanswered < MAX_UNANSWERED_CLONE_ASKS; ) {
 		let answer;
@@ -1048,7 +1130,7 @@ async function runClone({ daemon, wait = pause }: Pick<MoveHereDeps, "daemon" | 
 			answer = await daemon.POST("/api/v1/sessions/move/clone", { body: { moveId, ...body } });
 		} catch {
 			unanswered++;
-			await wait(3_000);
+			await unlessCancelled(signal, moveCancelled("clone"), wait(3_000));
 			continue;
 		}
 		unanswered = 0;
