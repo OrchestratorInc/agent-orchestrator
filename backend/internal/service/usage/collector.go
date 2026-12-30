@@ -2971,7 +2971,14 @@ func pathWithinRoot(ctx context.Context, path, root string) bool {
 func (c *Collector) discoverPath(ctx context.Context, harness domain.AgentHarness, nativeID string, sessionID domain.SessionID, workspace string, direct, useMissCache bool) (string, error) {
 	if harness == domain.HarnessClaudeCode && nativeID == backgroundUsageID(sessionID) {
 		path := c.backgroundUsagePath(nativeID)
-		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		info, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if !info.Mode().IsRegular() {
 			return "", nil
 		}
 		return path, nil
