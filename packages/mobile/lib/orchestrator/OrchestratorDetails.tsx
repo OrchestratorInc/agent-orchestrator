@@ -95,9 +95,14 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 		if ((await save({ name: trimmed }, () => setName(savedName))) !== null) setSavedName(trimmed);
 	};
 	// Opening completes its setup, so a name or look on its way has to land first.
+	const waitingToOpen = useRef(false);
 	const openChat = async () => {
+		if (waitingToOpen.current) return;
+		waitingToOpen.current = true;
 		if (!pendingSave.current) void commitName();
-		if (await pendingSave.current !== null) onOpenChat();
+		const saved = await pendingSave.current;
+		waitingToOpen.current = false;
+		if (saved !== null) onOpenChat();
 	};
 	const objectiveText = objective.trim();
 	const objectiveChanged = objectiveText !== savedObjective.trim();

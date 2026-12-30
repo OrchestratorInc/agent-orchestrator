@@ -48,9 +48,9 @@ export default function OrchestratorDetailsScreen() {
 	const [opening, setOpening] = useState(false);
 
 	const openChat = useCallback(async () => {
-		if (!host || !backend || !projectId || opening) return;
+		if (!host || !backend || !projectId || opening || !navigation.isFocused()) return;
 		// Its name and look are on this page, so it needs no asking for them.
-		if (needsFirstOpenSetup(project?.identity, inCloud ? cloudProjects.find((item) => item.id === projectId) : undefined, me?.user.id)) void backend.saveIdentity(projectId, { setUp: true }).then(() => inCloud ? refreshProjects() : refreshHost(host.hostId)).catch(() => {});
+		if (needsFirstOpenSetup(project?.identity, inCloud ? { project: cloudProjects.find((item) => item.id === projectId), userId: me?.user.id, role: org?.role } : undefined)) void backend.saveIdentity(projectId, { setUp: true }).then(() => inCloud ? refreshProjects() : refreshHost(host.hostId)).catch(() => {});
 		if (link && link.mode === "chat") {
 			router.push({ pathname: "/session/[id]", params: { id: link.id, projectId, hostId: host.hostId } });
 			return;
@@ -73,7 +73,7 @@ export default function OrchestratorDetailsScreen() {
 		} finally {
 			setOpening(false);
 		}
-	}, [backend, cloudProjects, host, inCloud, launchConductor, link, me, navigation, opening, project, projectId, refreshHost, refreshProjects, router]);
+	}, [backend, cloudProjects, host, inCloud, launchConductor, link, me, navigation, opening, org, project, projectId, refreshHost, refreshProjects, router]);
 	const openWorker = useCallback((session: DashboardSession) => {
 		if (!host) return;
 		router.push({ pathname: "/session/[id]", params: { id: session.id, projectId: session.projectId, hostId: host.hostId } });

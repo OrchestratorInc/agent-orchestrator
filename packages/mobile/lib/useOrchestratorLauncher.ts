@@ -38,7 +38,7 @@ export function useOrchestratorLauncher() {
 	const launching = useRef(new Set<string>());
 	const modeOf = useShownOrchestratorModes();
 	const cloudBackend = useCloudOrchestrators();
-	const { me, projects: cloudProjects } = useCloud();
+	const { me, org, projects: cloudProjects } = useCloud();
 
 	const setBusy = useCallback((projectId: string, busy: boolean) => {
 		setBusyProjects((current) => {
@@ -186,7 +186,7 @@ export function useOrchestratorLauncher() {
 		const hostId = rowHostId(row, currentHostId);
 		const { identity, id: projectId } = row.project;
 		const inCloud = isCloudHost(hostId);
-		if (!identity || modeOf(hostId) !== "v2" || !needsFirstOpenSetup(identity, inCloud ? cloudProjects.find((project) => project.id === projectId) : undefined, me?.user.id)) {
+		if (!identity || modeOf(hostId) !== "v2" || !needsFirstOpenSetup(identity, inCloud ? { project: cloudProjects.find((project) => project.id === projectId), userId: me?.user.id, role: org?.role } : undefined)) {
 			openNow(row);
 			return;
 		}
@@ -207,7 +207,7 @@ export function useOrchestratorLauncher() {
 				openNow(row);
 			},
 		}));
-	}, [cloudBackend, cloudProjects, configForHost, currentHostId, me, modeOf, openNow, refreshHost, router, setBusy]);
+	}, [cloudBackend, cloudProjects, configForHost, currentHostId, me, modeOf, openNow, org, refreshHost, router, setBusy]);
 
 	return { busyProjects, openOrchestrator, openSession };
 }
