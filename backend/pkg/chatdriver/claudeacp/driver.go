@@ -425,14 +425,13 @@ func claudeAPIStatus(text string) int {
 	return status
 }
 
-var claudeTooOldReason = ports.ChatProviderReason{Code: "agent_version_too_old"}
-
 // claudeVersionTooOldFailure recognizes the API rejecting a model the installed
 // Claude Code predates. It records the reported minimum for the model so the
 // catalog marks it unavailable from now on, and replaces the raw
 // "API Error: 400 {json}" with the remedy.
 func claudeVersionTooOldFailure(title, details, model string) error {
 	text := title + "\n" + details
+	reason := ports.ChatProviderReason{Code: "agent_version_too_old", HTTPStatus: claudeAPIStatus(text)}
 	parsed, ok := claudecode.ParseVersionTooOld(text)
 	if !ok {
 		if !claudecode.IsVersionTooOld(text) {
@@ -440,7 +439,7 @@ func claudeVersionTooOldFailure(title, details, model string) error {
 		}
 		return ports.WithChatProviderReason(ports.NewChatProviderFailure(
 			"The installed Claude Code is too old for this model. Run `claude update`, then try again.",
-			"", ports.ErrAgentVersionTooOld), claudeTooOldReason)
+			"", ports.ErrAgentVersionTooOld), reason)
 	}
 	model = strings.TrimSpace(model)
 	if model != "" && !isClaudeNativeModelAlias(model) {
@@ -456,7 +455,7 @@ func claudeVersionTooOldFailure(title, details, model string) error {
 		fmt.Sprintf("Claude Code %s does not support %s; version %s or newer is required.",
 			parsed.Installed, subject, parsed.Required),
 		"Run `claude update` (or update the Claude desktop app), then try again.",
-		ports.ErrAgentVersionTooOld), claudeTooOldReason)
+		ports.ErrAgentVersionTooOld), reason)
 }
 
 // claudeValidateModel refuses a model the installed Claude Code is known to be

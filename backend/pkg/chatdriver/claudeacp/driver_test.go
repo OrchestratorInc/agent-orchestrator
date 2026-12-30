@@ -785,6 +785,9 @@ func TestClaudePromptResponseFailureRecordsVersionTooOld(t *testing.T) {
 	if !strings.Contains(err.Error(), "2.1.280") || !strings.Contains(err.Error(), "claude update") || strings.Contains(err.Error(), "API Error") {
 		t.Fatalf("error text = %q, want the remedy instead of the raw API error", err.Error())
 	}
+	if got, _ := ports.ChatProviderReasonOf(err); got != (ports.ChatProviderReason{Code: "agent_version_too_old", HTTPStatus: 400}) {
+		t.Fatalf("reason = %+v, want agent_version_too_old with status 400", got)
+	}
 	if got, ok := claudecode.DefaultModelVersionRequirements().Required("us.anthropic.claude-opus-5-5-v1:0"); !ok || got != "2.1.280" {
 		t.Fatalf("recorded requirement = %q, %v", got, ok)
 	}
