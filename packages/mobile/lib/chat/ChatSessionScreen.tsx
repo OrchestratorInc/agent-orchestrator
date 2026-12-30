@@ -5,7 +5,7 @@ import { useHeaderHeight } from "expo-router/react-navigation";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
-import { ApiError, ensureOrchestratorChat, getProject, mobileReachablePreviewURL, restoreSession, resumeSessionAgent, triggerSessionReview, type DashboardSession, type OrchestratorLink } from "../api";
+import { ApiError, ensureOrchestratorChat, getProject, getSessionReviews, mobileReachablePreviewURL, restoreSession, resumeSessionAgent, triggerSessionReview, type DashboardSession, type OrchestratorLink } from "../api";
 import { canRestore } from "../sessionStatus";
 import { haptics } from "../haptics";
 import { openGitHub } from "../openGitHub";
@@ -36,7 +36,7 @@ import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { getWorkspacePaths, openSessionShell, forkSession, resolveWorkspacePath } from "./api";
 import { useForkOptions } from "./useForkOptions";
 import { questionInChat, useOpeningQuestion } from "./orchestratorQuestion";
-import { ReviewQuestionContext, type ReviewQuestionActions } from "./reviewQuestion";
+import { ReviewQuestionContext, reviewUnderWay, type ReviewQuestionActions } from "./reviewQuestion";
 import { defaultReviewerHarness, inheritedReviewerConfig } from "../reviewerControls";
 import { useWaitsOnAgents } from "./useWaitsOnAgents";
 import { requestDockModel } from "./requestDockModel";
@@ -725,7 +725,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// Kept by identity while its data is the same, so the composer (which shows
 	// it) is not re-rendered by every snapshot.
 	const chatQuestion = questionInChat(conversation.snapshot, Boolean(orchestratorFace));
-	const openAtQuestion = useOpeningQuestion(JSON.stringify([machine, session.id]), orchestratorFace ? conversation.snapshot : undefined, !conversation.saved);
+	const openAtQuestion = useOpeningQuestion(JSON.stringify([machine, session.id]), orchestratorFace ? conversation.snapshot : undefined, conversation.fresh);
 	const reviewQuestion = useMemo<ReviewQuestionActions | undefined>(() => config ? {
 		reviewerFor: async (offer) => {
 			const project = await getProject(config, offer.projectId).catch(() => undefined);
@@ -738,9 +738,10 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 			return { harness, agentConfig: { ...(model ? { model } : {}), ...(mode ? { mode } : {}), ...(effort ? { effort } : {}) } };
 		},
 		start: async (pr, reviewer) => {
-			await triggerSessionReview(config, pr.sessionId, { ...reviewer, prUrl: pr.url, rejectReviewedHead: true }).catch((cause: unknown) => {
+			await triggerSessionReview(config, pr.sessionId, { ...reviewer, prUrl: pr.url, rejectReviewedHead: true }).catch(async (cause: unknown) => {
 				// One started elsewhere is the review that was asked for.
-				if (!(cause instanceof ApiError && cause.code === "REVIEW_ALREADY_RUNNING")) throw cause;
+				const reviews = cause instanceof ApiError && cause.code === "REVIEW_ALREADY_RUNNING" ? await getSessionReviews(config, pr.sessionId).catch(() => undefined) : undefined;
+				if (!reviews || !reviewUnderWay(reviews.runs, pr, reviewer)) throw cause;
 			});
 		},
 	} : undefined, [config]);

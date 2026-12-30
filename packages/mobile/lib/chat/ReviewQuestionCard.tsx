@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { AgentLogo } from "../AgentLogo";
 import { userFacingError } from "../connectionError";
@@ -10,7 +10,7 @@ import { fontScaleCap, iconSize, space, type } from "../tokens";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { CARD_WIDTH, CardAction, type Resolve } from "./OrchestratorQuestionCard";
 import { ReplyBubble } from "./ReplyBubbles";
-import { forgetStartedReviews, reviewAnswer, ReviewQuestionContext, startedReviewer, startOfferedReviews, type OfferedReviewer, type ReviewOffer } from "./reviewQuestion";
+import { answerReviewOnce, forgetStartedReviews, pendingReviewAnswer, reviewAnswer, ReviewQuestionContext, startedReviewer, startOfferedReviews, type OfferedReviewer, type PendingReviewAnswer, type ReviewOffer } from "./reviewQuestion";
 import type { ConversationActivity } from "./types";
 import { agentName } from "./useChatModelWheel";
 
@@ -21,7 +21,7 @@ export function ReviewQuestionCard({ activity, offer, onResolve }: { activity: C
 	const actions = useContext(ReviewQuestionContext);
 	const requestId = activity.requestId ?? "";
 	const [reviewer, setReviewer] = useState<OfferedReviewer | undefined>(() => startedReviewer(requestId));
-	const [sending, setSending] = useState<"yes" | "no">();
+	const [sending, setSending] = useState(() => pendingReviewAnswer(requestId)?.choice);
 	const [error, setError] = useState<string>();
 	useEffect(() => {
 		if (reviewer || !actions) return;
@@ -30,21 +30,33 @@ export function ReviewQuestionCard({ activity, offer, onResolve }: { activity: C
 		return () => { current = false; };
 	}, [actions, offer, reviewer]);
 	const name = reviewer ? agentName(reviewer.harness) : "";
-	const answer = async (yes: boolean) => {
-		if (yes && (!reviewer || !actions)) return;
-		setSending(yes ? "yes" : "no");
+	// Stays sending once sent: the answered question takes this card's place.
+	const follow = useCallback(({ choice, done }: PendingReviewAnswer) => {
+		setSending(choice);
 		setError(undefined);
-		try {
-			if (yes) await startOfferedReviews(requestId, offer, reviewer!, actions!.start, (cause) => userFacingError(cause, "The review could not be started."));
-			// Stays sending once sent: the answered question takes this card's place.
-			await onResolve(requestId, "accept", reviewAnswer(requestId, offer, name));
-			forgetStartedReviews(requestId);
-			haptics.success();
-		} catch (cause) {
+		done.catch((cause) => {
+			setReviewer((current) => startedReviewer(requestId) ?? current);
 			setError(userFacingError(cause, "The answer could not be sent."));
 			setSending(undefined);
-			haptics.error();
-		}
+		});
+	}, [requestId]);
+	useEffect(() => {
+		const pending = pendingReviewAnswer(requestId);
+		if (pending) follow(pending);
+	}, [follow, requestId]);
+	const answer = (yes: boolean) => {
+		if (yes && (!reviewer || !actions)) return;
+		follow(answerReviewOnce(requestId, yes ? "yes" : "no", async () => {
+			try {
+				if (yes) await startOfferedReviews(requestId, offer, reviewer!, actions!.start, (cause) => userFacingError(cause, "The review could not be started."));
+				await onResolve(requestId, "accept", reviewAnswer(requestId, offer, name));
+				forgetStartedReviews(requestId);
+				haptics.success();
+			} catch (cause) {
+				haptics.error();
+				throw cause;
+			}
+		}));
 	};
 	const several = offer.prs.length > 1;
 	return (
@@ -68,8 +80,8 @@ export function ReviewQuestionCard({ activity, offer, onResolve }: { activity: C
 							<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.number}>{name}</Text>
 						</> : null}
 					</View>
-					<CardAction label="No review" disabled={Boolean(sending)} sending={sending === "no"} onPress={() => void answer(false)} />
-					<CardAction label={several ? `Review all ${offer.prs.length}` : "Review"} primary disabled={Boolean(sending) || !reviewer || !actions} sending={sending === "yes"} onPress={() => void answer(true)} />
+					<CardAction label="No review" disabled={Boolean(sending)} sending={sending === "no"} onPress={() => answer(false)} />
+					<CardAction label={several ? `Review all ${offer.prs.length}` : "Review"} primary disabled={Boolean(sending) || !reviewer || !actions} sending={sending === "yes"} onPress={() => answer(true)} />
 				</View>
 			</View>
 		</ReplyBubble>

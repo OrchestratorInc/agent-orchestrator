@@ -6,6 +6,8 @@ vi.mock("react-native", () => ({
 	View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", Platform: { OS: "ios" },
 	StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 },
 }));
+const stored = vi.hoisted(() => new Map<string, string>());
+vi.mock("../syncStorage", () => ({ getSyncItem: (key: string) => stored.get(key) ?? null, setSyncItem: (key: string, value: string) => { stored.set(key, value); }, removeSyncItem: (key: string) => { stored.delete(key); } }));
 vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("../icons", () => ({ Feather: "Feather" }));
 vi.mock("../Spinner", () => ({ Spinner: "Spinner" }));
@@ -22,7 +24,7 @@ vi.mock("../ThemeProvider", () => {
 
 import { OrchestratorQuestionCard, OrchestratorQuestionRecord } from "./OrchestratorQuestionCard";
 import { cardQuestions, forgetQuestionDraft, questionInChat } from "./orchestratorQuestion";
-import { forgetStartedReviews, reviewAnswer, startOfferedReviews, type ReviewOffer } from "./reviewQuestion";
+import { answerReviewOnce, forgetStartedReviews, reviewAnswer, startOfferedReviews, type ReviewOffer } from "./reviewQuestion";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot, InputProperty } from "./types";
 
 const choice = (...labels: string[]) => labels.map((label) => ({ const: label.toLowerCase(), title: label }));
@@ -116,12 +118,27 @@ describe("which questions the chat asks itself", () => {
 		const review = () => startOfferedReviews("r9", offer, reviewer, start, (cause) => (cause as Error).message);
 		start.mockImplementation(async (pr) => { if (pr.number === 2) throw new Error("Offline"); });
 		await expect(review()).rejects.toThrow("#2: Offline");
-		expect(reviewAnswer("r9", offer, "Claude")).toMatchObject({ prs: ["u1"], offered: ["u1", "u2"], reviewer });
+		expect(reviewAnswer("r9", offer, "Claude")).toMatchObject({ question_0: "Review started with Claude for #1", prs: ["u1"], offered: ["u1", "u2"], reviewer });
+		vi.resetModules();
+		const reopened = await import("./reviewQuestion");
+		expect(reopened.reviewAnswer("r9", offer, "Claude")).toMatchObject({ prs: ["u1"], reviewer });
 		start.mockImplementation(async () => {});
 		await review();
 		expect(start.mock.calls.map(([pr]) => pr.number)).toEqual([1, 2, 2]);
-		expect(reviewAnswer("r9", offer, "Claude")).toMatchObject({ prs: ["u1", "u2"] });
+		expect(reviewAnswer("r9", offer, "Claude")).toMatchObject({ question_0: "Review started with Claude for #1, #2", prs: ["u1", "u2"] });
 		forgetStartedReviews("r9");
+	});
+
+	it("sends one answer at a time, so a card drawn again cannot answer no while a review starts", async () => {
+		let finish!: () => void;
+		const no = vi.fn(async () => {});
+		const yes = answerReviewOnce("r10", "yes", () => new Promise<void>((done) => { finish = done; }));
+		expect(answerReviewOnce("r10", "no", no)).toBe(yes);
+		expect(no).not.toHaveBeenCalled();
+		finish();
+		await yes.done;
+		await answerReviewOnce("r10", "no", no).done;
+		expect(no).toHaveBeenCalledOnce();
 	});
 
 	it("asks the newest of several open questions, and a turn's before one asked between turns", () => {

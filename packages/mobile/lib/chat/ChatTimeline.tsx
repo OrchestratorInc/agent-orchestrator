@@ -1168,6 +1168,7 @@ function Timeline({
 	}, [bottomInset, fieldReveals, setFollowsTail, topInset, underHeader]);
 
 	const finder = useContext(MessageActionsContext)?.finder;
+	const openedQuestion = useRef<string | undefined>(undefined);
 	const sought = useRef<{ source: MessageSource; pages: number; quiet?: boolean; until?: number; jumpAt?: number; jumped?: boolean; restsAt?: number } | undefined>(undefined);
 	const seekTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	useEffect(() => () => clearTimeout(seekTimer.current), []);
@@ -1262,6 +1263,7 @@ function Timeline({
 				if (at < now.restsAt) return;
 				sought.current = undefined;
 				resumeFollow();
+				if (now.quiet) openedQuestion.current = now.source.messageId;
 				bubble.flash();
 				return;
 			}
@@ -1275,7 +1277,20 @@ function Timeline({
 			listRef.current?.scrollToOffset({ offset, animated });
 		});
 	};
+	// Following the end stops where it would carry the open question off.
+	const keepQuestionShown = () => {
+		const id = openedQuestion.current;
+		if (!id || !followsTail.current || dragging.current || Keyboard.isVisible()) return;
+		if (!groups.some((group) => group.items.some((item) => item.id === id && item.kind === "activity" && item.status === "pending"))) {
+			openedQuestion.current = undefined;
+			return;
+		}
+		const question = finder?.find({ messageId: id, revision: 0 })?.view()?.getBoundingClientRect();
+		const { content } = drawnRects();
+		if (question && content && question.y - content.y - committedEnd() < underHeader + topInset) leaveEnd();
+	};
 	const endSeek = useCallback(() => {
+		openedQuestion.current = undefined;
 		sought.current = undefined;
 		clearTimeout(seekTimer.current);
 		leavesEndUntil.current = 0;
@@ -1492,6 +1507,7 @@ function Timeline({
 								onContentHeight(height);
 								measureFill();
 								notifyRenderViewport();
+								keepQuestionShown();
 								// Not while the person scrolls: a drag or its fling owns the list.
 								if (followsTail.current && !dragging.current) requestAnimationFrame(followTail);
 								settleOpening();

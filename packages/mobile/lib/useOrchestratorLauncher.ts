@@ -190,18 +190,24 @@ export function useOrchestratorLauncher() {
 			openNow(row);
 			return;
 		}
+		const key = hostedRowKey(hostId, projectId);
+		if (launching.current.has(key)) return;
+		launching.current.add(key);
 		haptics.tap();
 		const target = configForHost(hostId);
 		const backend = inCloud ? cloudBackend : target ? machineOrchestrators(target) : undefined;
 		router.push(orchestratorSetupSheetRoute({
 			projectId, hostId, name: identity.name, color: identity.color,
 			onDone: async (saved) => {
+				setBusy(key, true);
 				if (!saved) await backend?.saveIdentity(projectId, { setUp: true }).catch(() => {});
 				void refreshHost(hostId);
+				launching.current.delete(key);
+				setBusy(key, false);
 				openNow(row);
 			},
 		}));
-	}, [cloudBackend, cloudProjects, configForHost, currentHostId, me, modeOf, openNow, refreshHost, router]);
+	}, [cloudBackend, cloudProjects, configForHost, currentHostId, me, modeOf, openNow, refreshHost, router, setBusy]);
 
 	return { busyProjects, openOrchestrator, openSession };
 }

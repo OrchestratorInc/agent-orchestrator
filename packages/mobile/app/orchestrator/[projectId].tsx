@@ -10,6 +10,7 @@ import { useExperiment } from "../../lib/experiments/store";
 import { useOrchestratorModes } from "../../lib/orchestratorMode";
 import { canManageCloudOrchestrator, machineOrchestrators, useCloudOrchestrators } from "../../lib/orchestrator/backend";
 import { waitForOrchestratorChat } from "../../lib/orchestrator/ensureChat";
+import { needsFirstOpenSetup } from "../../lib/orchestrator/firstOpenSetup";
 import { orchestratorPresentation } from "../../lib/orchestrator/identity";
 import { alertHeldInTerminal, alertOpenFailure } from "../../lib/orchestrator/openFailure";
 import { OrchestratorDetails } from "../../lib/orchestrator/OrchestratorDetails";
@@ -27,7 +28,7 @@ export default function OrchestratorDetailsScreen() {
 	const navigation = useNavigation();
 	const { projectId, hostId } = useLocalSearchParams<{ projectId: string; hostId?: string }>();
 	const { hostStates, cloud, launchConductor, refreshHost } = useApp();
-	const { org, projects: cloudProjects, refreshProjects } = useCloud();
+	const { me, org, projects: cloudProjects, refreshProjects } = useCloud();
 	const cloudBackend = useCloudOrchestrators();
 	const inCloud = isCloudHost(hostId);
 	const modeOf = useOrchestratorModes();
@@ -49,7 +50,7 @@ export default function OrchestratorDetailsScreen() {
 	const openChat = useCallback(async () => {
 		if (!host || !backend || !projectId || opening) return;
 		// Its name and look are on this page, so it needs no asking for them.
-		if (project?.identity?.setUp === false) void backend.saveIdentity(projectId, { setUp: true }).then(() => inCloud ? refreshProjects() : refreshHost(host.hostId)).catch(() => {});
+		if (needsFirstOpenSetup(project?.identity, inCloud ? cloudProjects.find((item) => item.id === projectId) : undefined, me?.user.id)) void backend.saveIdentity(projectId, { setUp: true }).then(() => inCloud ? refreshProjects() : refreshHost(host.hostId)).catch(() => {});
 		if (link && link.mode === "chat") {
 			router.push({ pathname: "/session/[id]", params: { id: link.id, projectId, hostId: host.hostId } });
 			return;
@@ -72,7 +73,7 @@ export default function OrchestratorDetailsScreen() {
 		} finally {
 			setOpening(false);
 		}
-	}, [backend, host, inCloud, launchConductor, link, navigation, opening, project, projectId, refreshHost, refreshProjects, router]);
+	}, [backend, cloudProjects, host, inCloud, launchConductor, link, me, navigation, opening, project, projectId, refreshHost, refreshProjects, router]);
 	const openWorker = useCallback((session: DashboardSession) => {
 		if (!host) return;
 		router.push({ pathname: "/session/[id]", params: { id: session.id, projectId: session.projectId, hostId: host.hostId } });

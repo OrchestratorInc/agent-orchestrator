@@ -211,6 +211,8 @@ const LATE_ANSWER_CODES = new Set(["TURN_FINISHED", "turn_finished", "STALE_TURN
 export type CloudConversation = {
 	session: CloudSession | null;
 	snapshot: ConversationSnapshot | null;
+	/** Cloud has answered since this session opened: what shows is no longer only what was remembered. */
+	fresh: boolean;
 	loading: boolean;
 	error: string | null;
 	wake: CloudWake;
@@ -288,6 +290,7 @@ export function useCloudConversation(input: {
 	const [history, setHistory] = useState<CloudChatHistory | undefined>(() => chatKey ? retainedCloudChat(chatKey)?.history : undefined);
 	// Whether the history was read, or could not be, since this chat was opened: a held list may lack its newest messages.
 	const [historyRead, setHistoryRead] = useState(false);
+	const [readFor, setReadFor] = useState<string>();
 	const [eventsLoaded, setEventsLoaded] = useState(() => Boolean(chatKey && retainedCloudChat(chatKey)));
 	const [loadingOlder, setLoadingOlder] = useState(false);
 	const [olderFailure, setOlderFailure] = useState<{ chatKey?: string; message: string } | undefined>(undefined);
@@ -425,6 +428,7 @@ export function useCloudConversation(input: {
 		setHistory(held?.history);
 		setEventsLoaded(Boolean(held));
 		setHistoryRead(false);
+		setReadFor(undefined);
 		setError(null);
 		setWake({ phase: "idle" });
 		resumed.current = false;
@@ -513,6 +517,7 @@ export function useCloudConversation(input: {
 			}
 			setEventsLoaded(true);
 			setHistoryRead(true);
+			setReadFor(`${orgId}/${sessionId}`);
 		} catch (cause) {
 			if (own === generation.current) setHistoryRead(true);
 			setError(cloudErrorMessage(cause));
@@ -1182,6 +1187,7 @@ export function useCloudConversation(input: {
 	return {
 		session,
 		snapshot,
+		fresh: readFor === sessionKey,
 		loading: !snapshot && !error && !branchesError,
 		error: error ?? (snapshot ? null : branchesError ?? null),
 		wake,
