@@ -34,8 +34,10 @@ import { ShareArtifactButton, useArtifactShareFile, useShareAvailable } from "./
 import { sharedArtifactLinkId } from "../../../../packages/shared/artifacts/shared-artifact-link";
 import { ArtifactFileView } from "./ArtifactFileView";
 import { ArtifactPageFrame } from "./ArtifactPageFrame";
+import { SheetFileView } from "./SheetFileView";
 import { SlideDeckView } from "./SlideDeckView";
 import { useArtifactName, useMoreArtifacts } from "../hooks/useMoreArtifacts";
+import { isSheetPath } from "../lib/sheet-file";
 import { isSlideDeckPath } from "../lib/slide-deck";
 import { CloudArtifactFrame } from "./CloudArtifactFrame";
 import { SharedArtifactFrame, type SharedViewAccount } from "./SharedArtifactFrame";
@@ -261,6 +263,9 @@ function ArtifactPreviewBody({ artifact, live, onSent, publishedFile, publishedS
 	// Another host's page has no inline origin here: it is framed, sandboxed, from its proxy's artifact origin.
 	if (artifact.kind === "html" && artifact.hostId && artifact.hostId !== LOCAL_HOST && artifact.rawUrl) {
 		return withPageComments(<CloudArtifactFrame cacheGroup={`host:${artifact.hostId}:${artifact.sessionId}:${artifact.path}`} cacheKey={`host:${artifact.hostId}:${artifact.sessionId}:${artifact.path}:${artifact.updatedAt}`} key={`${artifact.rawUrl}:${artifact.updatedAt}`} owner={{ sessionId: artifact.sessionId, path: artifact.path, hostId: artifact.hostId }} source="host" title={nameOf(artifact.name)} url={artifact.rawUrl} />);
+	}
+	if (page && moreArtifacts && isSheetPath(artifact.path)) {
+		return withPageComments(<SheetFileView key={page} name={artifactTitle(artifact.name)} owner={{ sessionId: artifact.sessionId, path: artifact.path }} page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly revision={artifact.updatedAt} sessionId={artifact.sessionId} toolbarHost={null} />);
 	}
 	if (page && slides) {
 		return withPageComments(<SlideDeckView key={page} name={artifactTitle(artifact.name)} owner={{ sessionId: artifact.sessionId, path: artifact.path }} page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly revision={artifact.updatedAt} sessionId={artifact.sessionId} toolbarHost={null} />);

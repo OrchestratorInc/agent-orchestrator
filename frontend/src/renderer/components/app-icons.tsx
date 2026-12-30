@@ -116,6 +116,8 @@ import {
 	CaseSensitive as LucideCaseSensitive,
 	CheckCheck as LucideCheckCheck,
 	ClipboardCheck as LucideClipboardCheck,
+	DecimalsArrowLeft as LucideDecimalsArrowLeft,
+	DecimalsArrowRight as LucideDecimalsArrowRight,
 	Eraser as LucideEraser,
 	FileCode2 as LucideFileCode2,
 	FileJson2 as LucideFileJson2,
@@ -472,6 +474,7 @@ export const Target = fromMyna(MynaTarget, "target");
 export const TerminalSquare = fromMyna(MynaTerminal, "square-terminal");
 export const Trash2 = fromEditorial(editorialIcons.Trash2, "trash-2");
 export const TriangleAlert = fromMyna(MynaDangerTriangle, "triangle-alert");
+export const Redo2 = fromEditorial(editorialIcons.Redo2, "redo-2");
 export const Undo2 = fromEditorial(editorialIcons.Undo2, "undo-2");
 export const User = fromEditorial(editorialIcons.User, "user");
 export const UserRound = fromMyna(MynaUser, "user-round");
@@ -567,6 +570,8 @@ export const Underline = fromMyna(MynaTypeUnderline, "underline", "full");
 export const UserPlus = fromMyna(MynaUserPlus, "user-plus");
 export const ZoomIn = fromMyna(MynaSearchPlus, "zoom-in");
 export const ZoomOut = fromMyna(MynaSearchMinus, "zoom-out");
+export const DecimalsArrowLeft = fromLucide(LucideDecimalsArrowLeft, "decimals-arrow-left");
+export const DecimalsArrowRight = fromLucide(LucideDecimalsArrowRight, "decimals-arrow-right");
 
 // The onboarding illustrations' icons.
 export const CircleCheckBig = fromMyna(MynaCheckCircle, "circle-check-big");

@@ -11092,6 +11092,18 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .session-inspector__toolbar 
 	color: var(--color-foreground);
 }
 
+/* The spreadsheet editor's colours, which its canvas reads: white paper in
+ * either app theme, as in the Excel viewer, with the editors' own accent. */
+@utility sheet-grid {
+	--sheet-paper: white;
+	--sheet-ink: var(--color-sheet-foreground);
+	--sheet-line: var(--color-sheet-line);
+	--sheet-header: var(--color-sheet-header);
+	--sheet-header-line: var(--color-sheet-header-line);
+	--sheet-header-ink: var(--color-sheet-header-foreground);
+	--sheet-accent: var(--color-logo-accent);
+}
+
 /* The design canvas fills the rail panel, whose top edge runs just under the
  * tab bar: inside its 1px edge on every side, with corners at the panel's
  * radius less that edge, so the two run parallel and the board clips to it. */
