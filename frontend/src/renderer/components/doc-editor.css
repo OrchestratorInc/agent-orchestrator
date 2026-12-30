@@ -1,0 +1,124 @@
+/* A document in the artifact viewer. Its type is the Markdown view's (markdown-file.css). */
+.doc-editor {
+	position: relative;
+	overflow-wrap: break-word;
+	white-space: break-spaces;
+	font-variant-ligatures: none;
+	outline: none;
+}
+
+.doc-editor[contenteditable="true"] {
+	cursor: text;
+}
+
+.doc-editor pre {
+	white-space: pre-wrap;
+}
+
+.doc-editor[data-empty-doc]::before {
+	float: left;
+	height: 0;
+	color: var(--color-text-muted);
+	content: attr(data-placeholder);
+	pointer-events: none;
+}
+
+.doc-editor figure {
+	margin-block: 0 1.15em;
+}
+
+.doc-editor figure > img {
+	display: block;
+}
+
+.doc-editor figcaption {
+	margin-top: var(--space-2);
+	color: var(--color-text-muted);
+	font-size: var(--font-size-sm);
+}
+
+.doc-editor figcaption[data-empty] {
+	visibility: hidden;
+}
+
+.doc-editor figure:is(:hover, .ProseMirror-selectednode) > figcaption[data-empty],
+.doc-editor .doc-editor__here > figcaption[data-empty] {
+	visibility: visible;
+}
+
+.doc-editor figcaption[data-empty]::before {
+	float: left;
+	height: 0;
+	content: attr(data-placeholder);
+	pointer-events: none;
+}
+
+.doc-editor[contenteditable="false"] figcaption[data-empty] {
+	display: none;
+}
+
+.doc-editor ul[data-doc-checks] {
+	padding-inline-start: 0;
+	list-style: none;
+}
+
+.doc-editor__check {
+	display: flex;
+	align-items: baseline;
+	gap: var(--space-2);
+}
+
+.doc-editor__check > input {
+	flex-shrink: 0;
+	accent-color: var(--color-text-markdown-link);
+}
+
+.doc-editor__check > div {
+	min-width: 0;
+	flex: 1;
+}
+
+.doc-editor :is(li, .doc-editor__check > div, td, th, blockquote) > :last-child {
+	margin-bottom: 0;
+}
+
+.doc-editor :is(td, th) {
+	position: relative;
+	min-width: 6rem;
+	vertical-align: top;
+}
+
+.doc-editor .selectedCell::after {
+	position: absolute;
+	inset: 0;
+	background-color: color-mix(in oklch, var(--color-text-markdown-link) 18%, transparent);
+	content: "";
+	pointer-events: none;
+}
+
+.doc-editor__kept {
+	position: relative;
+	overflow: auto;
+	margin-bottom: 1.15em;
+	contain: paint;
+	white-space: normal;
+}
+
+.doc-editor .ProseMirror-selectednode {
+	outline: 2px solid var(--ring);
+	outline-offset: 2px;
+}
+
+.doc-editor .ProseMirror-hideselection *::selection {
+	background: transparent;
+}
+
+.doc-editor.ProseMirror-hideselection {
+	caret-color: transparent;
+}
+
+.doc-editor img.ProseMirror-separator {
+	display: inline;
+	border: none;
+	margin: 0;
+}
