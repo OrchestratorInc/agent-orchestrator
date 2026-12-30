@@ -1297,6 +1297,8 @@ export interface CloudCpSession {
 	pinned?: boolean;
 	/** When the caller pinned the session; present only while pinned. */
 	pinnedAt?: string;
+	/** How far the caller read its chat on any of their devices. Absent when never read, and from older control planes. */
+	readAt?: string;
 	/** Whether the caller can open side chats here. Absent from older control planes: none are offered. */
 	sideChats?: CloudCpSideChatAvailability;
 	createdAt: string;
@@ -1402,6 +1404,12 @@ export interface CloudCpSessionPinResponse {
 	sessionId: string;
 	pinned: boolean;
 	pinnedAt?: string;
+}
+
+/** POST /orgs/{orgId}/sessions/{sessionId}/read */
+export interface CloudCpSessionReadResponse {
+	sessionId: string;
+	readAt: string;
 }
 
 /** One committed artifact file of a cloud session. */

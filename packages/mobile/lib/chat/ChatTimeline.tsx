@@ -282,6 +282,7 @@ function Timeline({
 	topInset = 0,
 	bottomInset = 0,
 	insetsPending = false,
+	onShownChange,
 	keyboardOffset,
 	dragDismissesKeyboard = false,
 	composerGrowth,
@@ -344,6 +345,8 @@ function Timeline({
 	 * by the composer's height as that came in.
 	 */
 	insetsPending?: boolean;
+	/** Told when the conversation stops being hidden for its opening, and when it goes. */
+	onShownChange?: (shown: boolean) => void;
 	/**
 	 * Set when the composer floats over the list: the list makes room for the
 	 * keyboard itself, less this much (see `listKeyboardOffset`).
@@ -580,6 +583,11 @@ function Timeline({
 		const cap = setTimeout(() => setOpened(true), OPENING_REVEAL_CAP_MS);
 		return () => { clearTimeout(cap); clearTimeout(openingSettle.current); };
 	}, []);
+	useEffect(() => {
+		if (!opened) return;
+		onShownChange?.(true);
+		return () => onShownChange?.(false);
+	}, [onShownChange, opened]);
 	// Settling starts at the reveal, and lasts no longer than the opening could.
 	useEffect(() => {
 		if (!opened) return;

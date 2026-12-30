@@ -30,6 +30,9 @@ export type { BoardTabBarProps } from "./BoardTabBar.types";
 
 /** What the badge prints; past this it stops growing. */
 const MAX_BADGE = 99;
+/** Material 3's badge label, 11sp on a 16sp line. */
+const BADGE_FONT_SIZE = 11;
+const BADGE_LINE = 16 / 11;
 const PILL_PADDING = space.xxs;
 const ITEM_HEIGHT = BOARD_BAR_HEIGHT - PILL_PADDING * 2;
 /** Material 3's active indicator, a little fuller than its 32dp: a pill behind the icon alone, not the whole tab. */
@@ -68,7 +71,10 @@ export function BoardTabBar({ selected, onSelect, waiting, onNewTask }: BoardTab
 	const insets = useSafeAreaInsets();
 	// Past the chrome cap the labels no longer fit their tabs, so the tabs keep
 	// their icons and TalkBack still reads each one's name.
-	const labelled = useWindowDimensions().fontScale <= fontScaleCap.chrome;
+	const { fontScale } = useWindowDimensions();
+	const labelled = fontScale <= fontScaleCap.chrome;
+	// Compose has no cap of its own, and a grown badge covers the icon it marks.
+	const badgeFontSize = BADGE_FONT_SIZE / Math.max(1, fontScale);
 	const shadow = { radius: 12, offsetY: 2, alpha: scheme === "dark" ? 0.4 : 0.12 };
 	return (
 		<View
@@ -135,7 +141,7 @@ export function BoardTabBar({ selected, onSelect, waiting, onNewTask }: BoardTab
 											<BadgedBox.Badge>
 												{/* Inverted too on the selected tab, or it would vanish into the pill. */}
 												<Badge containerColor={active ? t.onAccent : t.accent} contentColor={active ? t.accent : t.onAccent}>
-													<Text>{badge}</Text>
+													<Text style={{ fontSize: badgeFontSize, lineHeight: badgeFontSize * BADGE_LINE }}>{badge}</Text>
 												</Badge>
 											</BadgedBox.Badge>
 										</BadgedBox>

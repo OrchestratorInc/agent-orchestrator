@@ -844,6 +844,7 @@ export function toCloudWorkspaceSession(
 		// The caller's own pin; older control planes send none.
 		isPinned: session.pinned ?? false,
 		pinnedAt: session.pinnedAt,
+		readAt: session.readAt,
 		provider: toAgentProvider(session.harness),
 		reviewerHarness: toReviewerHarnessId(session.reviewerHarness),
 		autoReviewEnabled: session.autoReviewEnabled ?? false,
