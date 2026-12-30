@@ -230,8 +230,8 @@ function sameDaemon(reg: Registration, cfg: ServerConfig): boolean {
 export function configurePushHandler(): void {
 	Notifications.setNotificationHandler({
 		handleNotification: async ({ request }) => {
-			// A reply that could not be sent is shown wherever it was typed.
-			const show = request.content.data?.replyNotSent === true;
+			// What became of a reply is shown wherever it was typed.
+			const show = request.content.data?.replyNotSent === true || request.content.data?.replySent === true;
 			return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: false, shouldSetBadge: false };
 		},
 	});
