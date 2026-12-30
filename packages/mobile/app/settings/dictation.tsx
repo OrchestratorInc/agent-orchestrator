@@ -34,14 +34,14 @@ export default function DictationSettingsScreen() {
 	useFocusEffect(
 		useCallback(() => {
 			let active = true;
-			void Promise.all([loadSupportedRecognitionLocales(), syncSharedDictationLanguage(config, currentHostId)]).then(
-				([locales, synced]) => {
-					if (!active) return;
-					setSupportedLocales(locales);
-					setSharedLanguage(synced.language ?? "system");
-					setRemote(synced.status);
-				},
-			);
+			void loadSupportedRecognitionLocales().then((locales) => {
+				if (active) setSupportedLocales(locales);
+			});
+			void syncSharedDictationLanguage(config, currentHostId).then((synced) => {
+				if (!active) return;
+				setSharedLanguage(synced.language ?? "system");
+				setRemote(synced.status);
+			});
 			return () => {
 				active = false;
 			};
