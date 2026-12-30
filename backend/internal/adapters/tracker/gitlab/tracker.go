@@ -444,7 +444,7 @@ func (t *Tracker) roundTrip(ctx context.Context, he hostEntry, method, path stri
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 
-	resp, err := t.cooldown.Do(t.http, req, t.checkCooldown)
+	resp, err := t.cooldown.Do(ctx, t.http, req, t.checkCooldown)
 	if err != nil {
 		return nil, "", errors.Errorf("gitlab tracker: %s %s: %w", method, path, err)
 	}

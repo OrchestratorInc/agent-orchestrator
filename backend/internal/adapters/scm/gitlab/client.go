@@ -167,7 +167,7 @@ func (c *Client) checkCooldown(host string) error {
 }
 
 func (c *Client) doHTTP(ctx context.Context, req *http.Request) (*http.Response, error) {
-	return c.cooldown.Do(c.http, req.WithContext(ctx), c.checkCooldown)
+	return c.cooldown.Do(ctx, c.http, req, c.checkCooldown)
 }
 
 // doRESTWithETag performs a GET with an externally-managed ETag. It does NOT

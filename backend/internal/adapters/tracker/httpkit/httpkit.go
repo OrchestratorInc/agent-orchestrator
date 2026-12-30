@@ -159,7 +159,7 @@ func (g *HostCooldownGate) Record(host string, retryAfter time.Duration, resetAt
 }
 
 // Do sends req through client, applying check and recording 429s on every redirect hop.
-func (g *HostCooldownGate) Do(client *http.Client, req *http.Request, check func(host string) error) (*http.Response, error) {
+func (g *HostCooldownGate) Do(ctx context.Context, client *http.Client, req *http.Request, check func(host string) error) (*http.Response, error) {
 	gated := *client
 	base := client.Transport
 	if base == nil {
@@ -179,7 +179,7 @@ func (g *HostCooldownGate) Do(client *http.Client, req *http.Request, check func
 		}
 		return resp, err
 	})
-	return gated.Do(req)
+	return gated.Do(req.WithContext(ctx))
 }
 
 type roundTripperFunc func(*http.Request) (*http.Response, error)
