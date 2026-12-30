@@ -212,7 +212,7 @@ func TestClaudeLimitsReportsUnavailableUsageAsError(t *testing.T) {
 		{`{"error":"unavailable"}`, true},
 		{`{"rate_limits_available":false}`, false},
 	} {
-		reply := `{"type":"control_response","response":{"subtype":"success","request_id":"ao-usage","response":` + tc.body + `}}`
+		reply := `{"type":"control_response","response":{"subtype":"success","request_id":"ao-control","response":` + tc.body + `}}`
 		if err := os.WriteFile(bin, []byte("#!/bin/sh\nread -r _\necho '"+reply+"'\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -435,7 +435,7 @@ func TestClaudeLimitsWorkWhenTheCLIRefusesTheLeanFlags(t *testing.T) {
 	script := `#!/bin/sh
 case "$*" in *--strict-mcp-config*) echo "You cannot use --strict-mcp-config when an enterprise MCP config is present" >&2; exit 1;; esac
 read -r _
-echo '{"type":"control_response","response":{"subtype":"success","request_id":"ao-usage","response":{"rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":42}}}}}'
+echo '{"type":"control_response","response":{"subtype":"success","request_id":"ao-control","response":{"rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":42}}}}}'
 `
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)

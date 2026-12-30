@@ -84,14 +84,14 @@ func TestAuthCacheDoesNotStoreAProbeItsCallerCanceled(t *testing.T) {
 	}
 }
 
-// A login changes what `claude auth status` says without changing anything the
+// A sign-out changes what `claude auth status` says without changing anything the
 // report's cache key covers, so only an invalidation can reveal it.
-func TestPluginInvalidationDropsThePreLoginCLIReport(t *testing.T) {
+func TestPluginInvalidationDropsTheCachedCLIReport(t *testing.T) {
 	InvalidateAuthCache()
 	t.Cleanup(InvalidateAuthCache)
 	previous := claudeAuthCommand
 	t.Cleanup(func() { claudeAuthCommand = previous })
-	loggedIn := "false"
+	loggedIn := "true"
 	claudeAuthCommand = func(context.Context, string, string, map[string]string) (claudeCommandOutput, error) {
 		return claudeCommandOutput{Stdout: []byte(`{"loggedIn":` + loggedIn + `,"apiProvider":"firstParty"}`)}, nil
 	}
@@ -104,15 +104,15 @@ func TestPluginInvalidationDropsThePreLoginCLIReport(t *testing.T) {
 		}
 		return report.status()
 	}
-	if got := read(); got != ports.AgentAuthStatusUnauthorized {
-		t.Fatalf("before login = %q, want unauthorized", got)
+	if got := read(); got != ports.AgentAuthStatusConfigured {
+		t.Fatalf("before sign-out = %q, want configured", got)
 	}
-	loggedIn = "true"
-	if got := read(); got != ports.AgentAuthStatusUnauthorized {
+	loggedIn = "false"
+	if got := read(); got != ports.AgentAuthStatusConfigured {
 		t.Fatalf("within the cache window = %q, want the cached report", got)
 	}
 	plugin.InvalidateAuthCache()
-	if got := read(); got != ports.AgentAuthStatusConfigured {
-		t.Fatalf("after invalidation = %q, want configured", got)
+	if got := read(); got != ports.AgentAuthStatusUnauthorized {
+		t.Fatalf("after invalidation = %q, want unauthorized", got)
 	}
 }
