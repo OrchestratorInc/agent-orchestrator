@@ -490,7 +490,7 @@ function FormRequest({
 		}
 		if (!/^[0-9]$/.test(event.key)) return;
 		const target = event.key === "0"
-			? form.querySelector<HTMLElement>(`${ANSWER}[type=text], ${ANSWER}[type=number]`) ?? form.querySelector<HTMLElement>(`textarea${ANSWER}`)
+			? form.querySelector<HTMLInputElement>(`${ANSWER}[type=text], ${ANSWER}[type=number]`)
 			: form.querySelectorAll<HTMLInputElement>(`${ANSWER}[type=radio], ${ANSWER}[type=checkbox]`)[Number(event.key) - 1];
 		if (!target) return;
 		event.preventDefault();
@@ -591,7 +591,6 @@ function FormRequest({
 								// field borrows it as its accessible name instead of printing it.
 								labelledBy={questionGroups && index === 0 ? headerId : undefined}
 								rows={Boolean(questionGroups)}
-								zeroKey={visibleProperties.length === 1}
 								otherOf={questionGroups && index > 0 ? otherKind(visibleProperties[0], name, otherAnswers) : undefined}
 								onChange={(value) => {
 									// A choice and its marked "Other" answer are alternatives: picking
@@ -707,7 +706,6 @@ function FormField({
 	disabled,
 	labelledBy,
 	rows,
-	zeroKey,
 	otherOf,
 	onChange,
 }: {
@@ -721,8 +719,6 @@ function FormField({
 	labelledBy?: string;
 	/** Draw choices and free text as dock rows rather than a labelled form field. */
 	rows?: boolean;
-	/** Print the 0 key beside a free-text answer; off when another field in the question owns it. */
-	zeroKey?: boolean;
 	/** A question's "Other" answer: marked like its choices when it replaces them, unmarked when it is kept beside them. */
 	otherOf?: OtherKind;
 	onChange: (value: InputValue) => void;
@@ -875,8 +871,7 @@ function FormField({
 			const naming = labelledBy ? { "aria-labelledby": labelledBy } : { "aria-label": label };
 			return (
 				<>
-					<div className="flex min-w-0 items-start gap-3 px-4 pb-1 pt-0.5">
-						{zeroKey ? <ShortcutCaps keys={["0"]} className="mt-2" /> : null}
+					<div className="px-4 pb-1 pt-0.5">
 						{numeric ? (
 							<Input {...answer} {...bounds} {...naming} data-elicitation-text="" />
 						) : (
@@ -884,14 +879,14 @@ function FormField({
 								{...answer}
 								{...naming}
 								data-elicitation-text=""
-								rows={1}
+								rows={2}
 								onChange={(event) => onChange(event.target.value)}
 								onKeyDown={(event) => {
 									if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
 									event.preventDefault();
 									event.currentTarget.form?.requestSubmit();
 								}}
-								className="field-sizing-content max-h-40 min-h-control-form resize-none"
+								className="field-sizing-content max-h-40 min-h-16 resize-none"
 							/>
 						)}
 					</div>
