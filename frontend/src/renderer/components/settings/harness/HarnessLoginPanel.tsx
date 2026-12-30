@@ -17,7 +17,7 @@ import { SettingsOptionMenu } from "../SettingsOptionMenu";
 import type { AgentEndpointStatus } from "../../../hooks/useAgentEndpoint";
 import { CatalogProviderPickerSkeleton } from "./CatalogProviderPicker";
 import { CustomEndpointMethod, LOGIN_METHOD_FORM_CLASS } from "./CustomEndpointMethod";
-import { LoginMethodRow } from "./harness-ui";
+import { closeLoginMethodOnEscape, LoginMethodRow } from "./harness-ui";
 import { DeviceEnvToggle, KEY_FIELD_CLASS, KeyWarning, providerKeyNeedsModel, REMOVE_CONFIRM_MS, savedKeySummary } from "../providerKeyUi";
 import { cn } from "../../../lib/utils";
 import { Pressable } from "../../ui/pressable";
@@ -619,7 +619,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 						: item.id.startsWith("env_") && !account ? savedKeySummary(t, providerKeyFor(item.id)) ?? t("settings.apiKeys.notSet")
 						: "";
 					return <div key={item.id}><LoginMethodRow icon={MethodIcon} label={label} open={item.secret ? selected : undefined} trailing={trailing} hint={methodHint(item, key)} secondary={secondaryMethod(item.id)} busy={busy && selected} endIcon={item.id === "native" ? ChevronRight : undefined} onClick={() => choose(item)} />
-					{open && <div ref={secretRowRef} className={LOGIN_METHOD_FORM_CLASS} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); choose(item); } }}>
+					{open && <div ref={secretRowRef} className={LOGIN_METHOD_FORM_CLASS} onKeyDown={(event) => closeLoginMethodOnEscape(event, () => choose(item))}>
 						{item.id === CATALOG_METHOD && <>
 							<span id={titleId + "-provider"} className={fieldLabelClass}>{t("settings.harness.loginUi.catalogProvider")}</span>
 							{catalog

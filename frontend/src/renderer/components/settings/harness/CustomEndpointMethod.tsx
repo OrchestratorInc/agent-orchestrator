@@ -5,7 +5,7 @@ import { clearAgentEndpoint, setAgentEndpoint, type AgentEndpointStatus, type Se
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { KEY_FIELD_CLASS, KeyWarning } from "../providerKeyUi";
-import { LoginMethodRow } from "./harness-ui";
+import { closeLoginMethodOnEscape, LoginMethodRow } from "./harness-ui";
 
 export const LOGIN_METHOD_FORM_CLASS = "grid scroll-mb-4 grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 pt-0.5 pr-3 pb-3.5 pl-9";
 
@@ -126,10 +126,8 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 	// The row sits inside the sign-in panel's form: Enter saves this endpoint,
 	// never the panel's selected method, and Escape collapses the row.
 	const onFieldKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-		if (event.key === "Escape") {
-			event.stopPropagation();
-			onToggle();
-		} else if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
+		closeLoginMethodOnEscape(event, onToggle);
+		if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
 			event.preventDefault();
 			void save();
 		}

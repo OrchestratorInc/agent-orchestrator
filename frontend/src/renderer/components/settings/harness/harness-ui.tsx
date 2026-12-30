@@ -1,5 +1,5 @@
 import { ChevronDown, ExternalLink, LoaderCircle } from "@/components/app-icons";
-import { useId, useLayoutEffect, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../../lib/utils";
 import { Pressable } from "../../ui/pressable";
@@ -88,6 +88,13 @@ export function HarnessTimestamp({ value }: { value?: string | null }) {
 
 export function hasValidTimestamp(value?: string | null): value is string {
 	return Boolean(value && Number.isFinite(Date.parse(value)));
+}
+
+export function closeLoginMethodOnEscape(event: KeyboardEvent<HTMLElement>, close: () => void) {
+	if (event.key !== "Escape") return;
+	event.stopPropagation();
+	close();
+	event.currentTarget.parentElement?.querySelector<HTMLElement>("[data-login-method]")?.focus();
 }
 
 export function LoginMethodRow({ icon: MethodIcon, label, open, trailing, error = false, hint, secondary = false, busy = false, endIcon: EndIcon = ExternalLink, disabled, onClick }: {

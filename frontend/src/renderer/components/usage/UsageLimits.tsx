@@ -63,7 +63,7 @@ export function LimitProviderSection({ id, heading: Heading, agent, name, count,
 		<section aria-labelledby={id} className="flex flex-col gap-4">
 			<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
 				<Heading id={id} className="inline-flex items-center gap-2 text-control font-medium text-foreground">
-					<AgentAvatar provider={agent} decorative className="size-4" />
+					<AgentAvatar provider={agent} decorative className="size-icon-md" />
 					{name}
 				</Heading>
 				<span className="text-xs text-muted-foreground">{t("usage.limits.accounts", { count })}</span>

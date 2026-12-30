@@ -16,7 +16,7 @@ import { KEY_FIELD_CLASS, KeyWarning } from "./providerKeyUi";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { CloudEndpointMethod } from "./harness/CloudHarnessEndpoint";
 import { LOGIN_METHOD_FORM_CLASS } from "./harness/CustomEndpointMethod";
-import { LoginMethodRow } from "./harness/harness-ui";
+import { closeLoginMethodOnEscape, LoginMethodRow } from "./harness/harness-ui";
 
 const BROWSER_LOGIN = "browser_login";
 
@@ -299,7 +299,7 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 							const open = openMethod === method.value;
 							return <div key={method.value}>
 								<LoginMethodRow icon={method.kind === "browser" ? UserRound : KeyRound} label={methodLabel(method)} open={method.kind === "browser" ? undefined : open} hint={method.kind === "browser" ? browserHint : undefined} onClick={() => choose(method)} />
-								{open && method.kind !== "browser" ? <div className={LOGIN_METHOD_FORM_CLASS} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); choose(method); } }}>
+								{open && method.kind !== "browser" ? <div className={LOGIN_METHOD_FORM_CLASS} onKeyDown={(event) => closeLoginMethodOnEscape(event, () => choose(method))}>
 									<label htmlFor={titleId + "-secret"} className={fieldLabelClass}>{t(method.kind === "setupToken" ? "settings.harness.loginUi.setupToken" : "settings.harness.loginUi.apiKey")}</label>
 									<div className="flex min-w-0 items-center gap-2">
 										<Input id={titleId + "-secret"} className={cn(KEY_FIELD_CLASS, "min-w-0 flex-1")} type="password" autoComplete="off" spellCheck={false} autoFocus aria-invalid={error ? true : undefined} placeholder={placeholder(method)} value={secret} onChange={(event) => { setSecret(event.target.value); setError(null); }} />
