@@ -903,7 +903,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		(renderShellFallback
 			? unavailableConversationSnapshot(session)
 			: undefined);
-	const { shownItems, startsAtMove, wakeTurnIds, hiddenWorkerReports } = useShownConversation(renderSnapshot, { itemFilter, movedAt, orchestratorV2: orchestratorMode === "v2" });
+	const { shownItems, sinceMove, wakeTurnIds, hiddenWorkerReports } = useShownConversation(renderSnapshot, { itemFilter, movedAt, orchestratorV2: orchestratorMode === "v2" });
 	const shownSnapshot = useMemo(() => {
 		if (!renderSnapshot || !shownItems) return renderSnapshot;
 		const switchingTurnId = commands.switchingTurnId;
@@ -1500,7 +1500,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				// being created has none and opens centered, like the start before it.
 				historyUnread={openDocked || (!conversationShown && !renderShellFallback && session.provisionState !== "provisioning")}
 				agentResuming={agentResuming}
-				hasOlder={hasOlder && !startsAtMove}
+				hasOlder={hasOlder && !sinceMove}
 				loadingOlder={isLoadingOlder}
 				onLoadOlder={loadOlder}
 				busy={commands.busy}

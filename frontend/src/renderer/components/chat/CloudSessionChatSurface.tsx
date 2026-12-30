@@ -2586,7 +2586,7 @@ export function CloudSessionChatSurface({
 	const queuedSteerOffered = offering.features.includes(QUEUED_STEER_FEATURE) && !readOnly && session.isTerminated !== true;
 	// An orchestrator's chat shows only what its filter keeps (Orchestrator V2).
 	// A reply with quotes steers as a message steered in from the queue, which needs queued-steer.
-	const { shownItems = snapshot.items, startsAtMove, wakeTurnIds, hiddenWorkerReports } = useShownConversation(snapshot, { itemFilter, movedAt, orchestratorV2: cloud?.orchestratorV2 === true });
+	const { shownItems = snapshot.items, sinceMove, wakeTurnIds, hiddenWorkerReports } = useShownConversation(snapshot, { itemFilter, movedAt, orchestratorV2: cloud?.orchestratorV2 === true });
 	const shownSnapshot = useMemo(() => {
 		const steerable = queuedSteerOffered ? { ...snapshot, supportsSteerExcerpts: true } : snapshot;
 		if (arrival) return { ...steerable, items: [] };
@@ -3512,7 +3512,7 @@ export function CloudSessionChatSurface({
 			// wait for the read. A read that found only session and pull request
 			// updates is still pending while it reads back to a message (readingBack).
 			historyPending={historyPending}
-			hasOlder={history?.hasOlder && !startsAtMove && !arrival}
+			hasOlder={history?.hasOlder && !sinceMove && !arrival}
 			loadingOlder={history?.loadingOlder}
 			onLoadOlder={onLoadOlder}
 			localEchos={openingEchos}

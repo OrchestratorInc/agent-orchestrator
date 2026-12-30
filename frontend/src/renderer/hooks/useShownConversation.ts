@@ -22,5 +22,5 @@ export function useShownConversation(
 	}, [itemFilter, items, sinceMove]);
 	const wakeTurnIds = useMemo(() => (itemFilter && snapshot ? daemonTurnIds(snapshot, orchestratorV2) : undefined), [itemFilter, orchestratorV2, snapshot]);
 	const hiddenWorkerReports = useWorkerUpdateIndex(itemFilter ? items : undefined);
-	return { shownItems, startsAtMove: sinceMove !== undefined, wakeTurnIds, hiddenWorkerReports };
+	return { shownItems, sinceMove, wakeTurnIds, hiddenWorkerReports };
 }
