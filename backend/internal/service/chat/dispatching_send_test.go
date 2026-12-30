@@ -262,8 +262,8 @@ type bindHookStore struct {
 	afterBind func()
 }
 
-func (s *bindHookStore) BindTurnToProvider(ctx context.Context, turnID, providerTurnID string, now time.Time) error {
-	err := s.Store.BindTurnToProvider(ctx, turnID, providerTurnID, now)
+func (s *bindHookStore) BindDeferredTurnToProvider(ctx context.Context, turnID, providerTurnID string, now time.Time) error {
+	err := s.Store.BindDeferredTurnToProvider(ctx, turnID, providerTurnID, now)
 	if s.afterBind != nil {
 		s.once.Do(s.afterBind)
 	}

@@ -299,3 +299,41 @@ BEGIN SELECT RAISE(ABORT, 'injected write failure'); END;`)
 	mustNoError(t, fail())
 	check(domain.TurnStateFailed, domain.ConversationQueueEndNeverSent)
 }
+
+func TestATurnThatCouldNotBeBoundIsNotMarkedAsStarting(t *testing.T) {
+	s, session, conversation, dbPath := guardedConversationFixture(t)
+	ctx := context.Background()
+	if created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+		ID: "message-wake", Text: "wake", ClientMessageID: "wake", Origin: domain.MessageOriginAutomation,
+	}, "wake", histClock); err != nil || !created {
+		t.Fatalf("append: created=%v err=%v", created, err)
+	}
+	raw, err := sql.Open("sqlite", "file:"+dbPath+failureStorePragmas)
+	mustNoError(t, err)
+	t.Cleanup(func() { _ = raw.Close() })
+	_, err = raw.ExecContext(ctx, `CREATE TRIGGER reject_binding BEFORE UPDATE OF provider_turn_id ON conversation_turns
+WHEN NEW.provider_turn_id <> '' BEGIN SELECT RAISE(ABORT, 'injected write failure'); END;`)
+	mustNoError(t, err)
+	if err := s.BindDeferredTurnToProvider(ctx, "wake", "p", histClock); err == nil {
+		t.Fatal("the turn was bound despite the write failure")
+	}
+	mustNoError(t, s.CancelQueuedTurnByID(ctx, conversation, "wake", histClock))
+	if turn, err := s.TurnByID(ctx, "wake"); err != nil || turn.State != domain.TurnStateCancelled || turn.QueueEnd == domain.ConversationQueueEndUnconfirmed {
+		t.Fatalf("turn = %+v, %v, want a plain cancellation", turn, err)
+	}
+}
+
+func TestATurnThatAlreadyEndedIsNotFailedAsUnsent(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	if created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+		ID: "message-wake", Text: "wake", ClientMessageID: "wake", Origin: domain.MessageOriginAutomation,
+	}, "wake", histClock); err != nil || !created {
+		t.Fatalf("append: created=%v err=%v", created, err)
+	}
+	mustNoError(t, s.CancelQueuedTurnByID(ctx, conversation, "wake", histClock))
+	mustNoError(t, s.FailUnsentTurn(ctx, "wake", nil, "not sent", "", histClock))
+	if turn, err := s.TurnByID(ctx, "wake"); err != nil || turn.State != domain.TurnStateCancelled || turn.QueueEnd == domain.ConversationQueueEndNeverSent {
+		t.Fatalf("turn = %+v, %v, want it left cancelled", turn, err)
+	}
+}

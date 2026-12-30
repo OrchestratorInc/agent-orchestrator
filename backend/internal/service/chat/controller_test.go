@@ -4045,7 +4045,7 @@ func TestAFailedTurnStaysUnconfirmedForItsWholeBatchUnlessItsPromptWentOut(t *te
 
 type unmarkedStartStore struct{ chatsvc.Store }
 
-func (unmarkedStartStore) SetTurnStartUnconfirmed(context.Context, string) error {
+func (unmarkedStartStore) BindDeferredTurnToProvider(context.Context, string, string, time.Time) error {
 	return errors.New("disk full")
 }
 

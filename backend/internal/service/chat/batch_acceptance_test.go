@@ -22,7 +22,7 @@ type batchAcceptanceStore struct {
 }
 
 func (s *batchAcceptanceStore) BindTurnToProvider(ctx context.Context, turnID, providerID string, now time.Time) error {
-	if providerID == "provider-turn-2" && strings.HasSuffix(s.mode, "bind_failure") {
+	if providerID == "provider-turn-2" && s.mode == "bind_failure" {
 		return syscall.ENOSPC
 	}
 	if err := s.Store.BindTurnToProvider(ctx, turnID, providerID, now); err != nil {
@@ -36,6 +36,13 @@ func (s *batchAcceptanceStore) BindTurnToProvider(ctx context.Context, turnID, p
 		return s.FailReservedQueuedBatch(ctx, turn.ConversationID, now)
 	}
 	return nil
+}
+
+func (s *batchAcceptanceStore) BindDeferredTurnToProvider(ctx context.Context, turnID, providerID string, now time.Time) error {
+	if providerID == "provider-turn-2" && s.mode == "deferred_bind_failure" {
+		return syscall.ENOSPC
+	}
+	return s.Store.BindDeferredTurnToProvider(ctx, turnID, providerID, now)
 }
 
 func (s *batchAcceptanceStore) CompleteQueuedBatch(context.Context, string, []string, string, string, time.Time) error {
@@ -101,9 +108,14 @@ func TestBatchFollowerRetainsProviderAcceptance(t *testing.T) {
 			if err != nil || !found || state != domain.TurnStateFailed || started != want {
 				t.Fatalf("follower: state=%s started=%v, want failed started=%v; found=%v err=%v", state, started, want, found, err)
 			}
+			neverSent := mode == "deferred_never_sent" || mode == "deferred_bind_failure"
 			turn, _, err := h.svc.TurnByClientMessageID(ctx, testSession, "review-done:run-1:0")
-			if err != nil || (turn.QueueEnd == domain.ConversationQueueEndNeverSent) != (mode == "deferred_never_sent" || mode == "deferred_bind_failure") {
+			if err != nil || (turn.QueueEnd == domain.ConversationQueueEndNeverSent) != neverSent {
 				t.Fatalf("follower = %+v, err = %v", turn, err)
+			}
+			if lead, _, err := h.svc.TurnByClientMessageID(ctx, testSession, "leader"); neverSent &&
+				(err != nil || lead.State != domain.TurnStateFailed || lead.QueueEnd != domain.ConversationQueueEndNeverSent) {
+				t.Fatalf("lead = %+v, err = %v, want it failed and never sent", lead, err)
 			}
 		})
 	}

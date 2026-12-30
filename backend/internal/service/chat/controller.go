@@ -91,7 +91,7 @@ type Store interface {
 	MarkTurnDispatching(ctx context.Context, turnID string) error
 	RecordProviderInput(ctx context.Context, turnID, text string) error
 	BindTurnToProvider(ctx context.Context, turnID, providerTurnID string, now time.Time) error
-	SetTurnStartUnconfirmed(ctx context.Context, turnID string) error
+	BindDeferredTurnToProvider(ctx context.Context, turnID, providerTurnID string, now time.Time) error
 	FailUnsentTurn(ctx context.Context, turnID string, followers []string, errMessage, followerMessage string, now time.Time) error
 	ConfirmTurnStart(ctx context.Context, conversationID, providerTurnID string) error
 	SettleTurn(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, now time.Time) error
@@ -2732,21 +2732,27 @@ func (c *Controller) dispatch(
 	var bindErr error
 	if hasDeferredStart {
 		// A crash before the prompt goes out would otherwise look like a turn the provider took.
-		bindErr = c.store.SetTurnStartUnconfirmed(context.WithoutCancel(ctx), turnID)
-	}
-	if bindErr == nil {
+		bindErr = c.store.BindDeferredTurnToProvider(context.WithoutCancel(ctx), turnID, ref.ProviderTurnID, c.now())
+	} else {
 		bindErr = c.store.BindTurnToProvider(context.WithoutCancel(ctx), turnID, ref.ProviderTurnID, c.now())
 	}
 	if err := bindErr; err != nil {
 		c.cancelSnapshot()
 		waitBaseline()
-		uncertain := "batch provider binding is uncertain: " + err.Error()
-		if hasDeferredStart && len(followers) > 0 {
-			if failErr := c.store.FailUnsentTurn(context.WithoutCancel(ctx), followers[0], followers[1:], uncertain, uncertain, c.now()); failErr != nil {
-				c.log.Error("failed to settle queued batch", "error", failErr)
+		if hasDeferredStart {
+			unsent := followers
+			if claimed {
+				// The queue no longer offers a claimed turn; an unclaimed one is still in it.
+				unsent = append([]string{turnID}, followers...)
+			}
+			if len(unsent) > 0 {
+				reason := "message could not be sent: " + err.Error()
+				if failErr := c.store.FailUnsentTurn(context.WithoutCancel(ctx), unsent[0], unsent[1:], reason, reason, c.now()); failErr != nil {
+					c.log.Error("failed to settle unsent turns", "error", failErr)
+				}
 			}
 		} else {
-			failFollowers(uncertain)
+			failFollowers("batch provider binding is uncertain: " + err.Error())
 		}
 		c.mu.Lock()
 		if c.dispatchingTurnID == turnID {

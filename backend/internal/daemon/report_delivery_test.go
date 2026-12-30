@@ -715,7 +715,7 @@ func TestReportDeliveryWaitsForAPromptThatIsBeingWritten(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := errors.Join(d.st.SetTurnStartUnconfirmed(d.ctx, batch[0].TurnID), d.st.BindTurnToProvider(d.ctx, batch[0].TurnID, "p", d.now)); err != nil {
+			if err := d.st.BindDeferredTurnToProvider(d.ctx, batch[0].TurnID, "p", d.now); err != nil {
 				t.Fatal(err)
 			}
 			ended := make(chan error, 1)
