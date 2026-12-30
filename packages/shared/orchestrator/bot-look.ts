@@ -4,7 +4,7 @@ import { mixColor, oklchToHex } from "../theme/color";
  * A bot's look: a colour from the account palette and a character from the
  * band. Shared by the desktop and the phone so an orchestrator looks the same
  * on both. The daemon keeps the look as one opaque token ("blue.tuner", or
- * "violet-pink.tuner" for a two-tone look).
+ * "violet-pink.tuner" for a two-tone look, "jelly-blue.tuner" for a jelly one).
  */
 
 /** The colours a bot can be given, in order. */
@@ -16,8 +16,11 @@ export type BotColor = (typeof BOT_COLORS)[number] | (typeof RETIRED_BOT_COLORS)
 /** The two-tone looks on offer: the colour the body starts in, then the one it blends into. */
 export const BOT_DUOS = ["red-amber", "amber-green", "lime-teal", "green-blue", "teal-violet", "blue-pink", "violet-red", "pink-amber"] as const satisfies readonly `${BotColor}-${BotColor}`[];
 export type BotDuo = (typeof BOT_DUOS)[number];
-/** What a look's colour can be: one palette colour or a two-tone pair. */
-export type BotPaint = BotColor | BotDuo;
+/** The jelly looks on offer: each colour on offer as a glossy sweet. */
+export const BOT_JELLIES = BOT_COLORS.map((color) => `jelly-${color}` as const);
+export type BotJelly = (typeof BOT_JELLIES)[number];
+/** What a look's colour can be: one palette colour, a two-tone pair or a jelly. */
+export type BotPaint = BotColor | BotDuo | BotJelly;
 
 /**
  * The band: one body, each character holding a different instrument that says
@@ -64,10 +67,12 @@ export function parseBotLook(token: string): BotLook {
 	return { color: token.slice(0, dot), character: isBotCharacter(character) ? character : DEFAULT_BOT_CHARACTER };
 }
 
-/** A look's body and accent colours; the same colour twice when it has one. Undefined for an unknown colour. */
-export function botTones(token: string): { body: BotColor; accent: BotColor } | undefined {
-	const [body = "", accent = body, ...rest] = parseBotLook(token).color.split("-");
-	return rest.length === 0 && isBotColor(body) && isBotColor(accent) ? { body, accent } : undefined;
+/** A look's body and accent colours, the same colour twice when it has one, and whether it is a jelly. Undefined for an unknown colour. */
+export function botTones(token: string): { body: BotColor; accent: BotColor; jelly: boolean } | undefined {
+	const [first = "", second = first, ...rest] = parseBotLook(token).color.split("-");
+	if (rest.length) return undefined;
+	if (first === "jelly") return isBotColor(second) ? { body: second, accent: second, jelly: true } : undefined;
+	return isBotColor(first) && isBotColor(second) ? { body: first, accent: second, jelly: false } : undefined;
 }
 
 /** The token to store for a colour and character; the Conductor stores the colour alone. */
@@ -116,7 +121,7 @@ export function botColorHex(color: BotColor, scheme: BotScheme): string {
 	return oklchToHex(l, c, h);
 }
 
-/** The body's base, side, foot and top shades for a look, as the desktop mixes them; a two-tone look shows its body colour. Undefined for an unknown colour. */
+/** The body's base, side, foot and top shades for a look, as the desktop mixes them; a two-tone or jelly look shows its body colour. Undefined for an unknown colour. */
 export function botShades(token: string, scheme: BotScheme): { base: string; side: string; foot: string; top: string } | undefined {
 	const tones = botTones(token);
 	if (!tones) return undefined;

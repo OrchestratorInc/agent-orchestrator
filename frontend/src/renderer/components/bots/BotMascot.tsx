@@ -17,7 +17,7 @@ import {
 	type Springs,
 	stepSprings,
 } from "../../lib/bot-figure";
-import { type BotCharacter, botAccentVar, botColorVar, parseBotLook } from "../../lib/bot-palette";
+import { type BotCharacter, botAccentVar, botColorVar, botTones, parseBotLook } from "../../lib/bot-palette";
 import { type MascotAnimation, useMascotPose } from "./useMascotPose";
 import { cn } from "../../lib/utils";
 
@@ -82,6 +82,7 @@ type Nodes = {
 	side: SVGPathElement;
 	top: SVGPathElement;
 	cap: SVGPathElement;
+	gloss: SVGPathElement[];
 	feet: SVGRectElement[];
 	eyes: SVGRectElement[];
 	lids: SVGPathElement[];
@@ -107,6 +108,7 @@ function nodesOf(svg: SVGSVGElement): Nodes {
 		side: one<SVGPathElement>("side")!,
 		top: one<SVGPathElement>("top")!,
 		cap: one<SVGPathElement>("cap")!,
+		gloss: all<SVGPathElement>("gloss"),
 		feet: all<SVGRectElement>("foot"),
 		eyes: all<SVGRectElement>("eye"),
 		lids: all<SVGPathElement>("lid"),
@@ -132,6 +134,7 @@ function paint(nodes: Nodes, at: FigureFrame) {
 	nodes.side.setAttribute("d", at.side);
 	nodes.top.setAttribute("d", at.top);
 	nodes.cap.setAttribute("d", at.cap);
+	for (const gloss of nodes.gloss) gloss.setAttribute("d", at.cap);
 	at.feet.forEach((foot, i) => {
 		nodes.feet[i].setAttribute("x", String(foot.x));
 		nodes.feet[i].setAttribute("y", String(foot.y));
@@ -293,16 +296,19 @@ export function BotMascot({
 	const figure = baton ? FIGURES[who] : PLAIN_FIGURE;
 	const base = botColorVar(color);
 	const accent = botAccentVar(color);
+	const jelly = Boolean(botTones(color)?.jelly);
 	// A two-tone look's hands and feet take both colours, so they belong to the blended body.
 	const limb = accent === base ? base : `color-mix(in oklch, ${base}, ${accent})`;
 	const fills = useMemo<Record<Paint, string>>(
 		() => ({ ...FIGURE_PAINTS, C: `color-mix(in oklch, ${limb} 78%, black)`, D: `color-mix(in oklch, ${limb} 62%, black)` }),
 		[limb],
 	);
-	const top = `color-mix(in oklch, ${base} 84%, white)`;
-	const side = `color-mix(in oklch, ${accent} 78%, black)`;
+	const top = `color-mix(in oklch, ${base} ${jelly ? 70 : 84}%, white)`;
+	const side = `color-mix(in oklch, ${accent} ${jelly ? 62 : 78}%, black)`;
 	const blendId = `bot-blend-${useId().replace(/:/g, "")}`;
-	const cap = accent === base ? base : `url(#${blendId})`;
+	const shaded = jelly || accent !== base;
+	const shine = `color-mix(in oklch, ${base} 6%, white)`;
+	const cap = shaded ? `url(#${blendId})` : base;
 	const { ref, pose: own } = useMascotPose(sidebar, !held && size !== "xs" && size !== "sm", working, animation);
 	const pose = held ?? own;
 	const motion = useRef<Motion | null>(null);
@@ -344,7 +350,22 @@ export function BotMascot({
 			data-bot-character={who}
 			focusable="false"
 		>
-			{accent === base ? null : (
+			{jelly ? (
+				<defs>
+					<radialGradient id={blendId} cx="0.5" cy="0.4" r="0.7">
+						<stop offset="0.35" stopColor={base} />
+						<stop offset="1" stopColor={side} />
+					</radialGradient>
+					<radialGradient id={`${blendId}-glow`} cx="0.5" cy="1.25" r="0.7">
+						<stop offset="0" stopColor={`color-mix(in oklch, ${base} 45%, white)`} />
+						<stop offset="1" stopColor={`color-mix(in oklch, ${base} 45%, white)`} stopOpacity={0} />
+					</radialGradient>
+					<radialGradient id={`${blendId}-shine`} cx="0.3" cy="0.2" r="0.11" gradientTransform="translate(0.3 0.2) scale(1.6 1) translate(-0.3 -0.2)">
+						<stop offset="0.6" stopColor={shine} stopOpacity={0.85} />
+						<stop offset="1" stopColor={shine} stopOpacity={0} />
+					</radialGradient>
+				</defs>
+			) : shaded ? (
 				<defs>
 					<radialGradient id={blendId} cx="0.28" cy="0.2" r="1">
 						<stop offset="0" stopColor={top} />
@@ -353,7 +374,7 @@ export function BotMascot({
 						<stop offset="1" stopColor={side} />
 					</radialGradient>
 				</defs>
-			)}
+			) : null}
 			<g data-figure="float" transform={first.float}>
 				<g>
 					{first.feet.map((foot, i) => (
@@ -369,6 +390,12 @@ export function BotMascot({
 					<path data-figure="side" d={first.side} strokeWidth={1} strokeLinejoin="round" fill={side} stroke={side} />
 					<path data-figure="top" d={first.top} strokeWidth={1} strokeLinejoin="round" fill={top} stroke={top} />
 					<path data-figure="cap" data-part="body" d={first.cap} strokeWidth={1} strokeLinejoin="round" fill={cap} stroke={cap} />
+					{jelly ? (
+						<>
+							<path data-figure="gloss" d={first.cap} fill={`url(#${blendId}-glow)`} />
+							<path data-figure="gloss" d={first.cap} fill={`url(#${blendId}-shine)`} />
+						</>
+					) : null}
 					{first.eyes.map((eye, i) => (
 						<g key={i}>
 							<rect

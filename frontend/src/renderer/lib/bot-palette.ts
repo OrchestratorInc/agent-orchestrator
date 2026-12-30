@@ -6,6 +6,7 @@ export {
 	BOT_CHARACTERS,
 	BOT_COLORS,
 	BOT_DUOS,
+	BOT_JELLIES,
 	type BotCharacter,
 	type BotColor,
 	type BotLook,

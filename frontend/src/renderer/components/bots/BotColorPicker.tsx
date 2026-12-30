@@ -1,11 +1,11 @@
 import type { CSSProperties } from "react";
 import { RadioGroup as RadioGroupPrimitive } from "radix-ui";
 import { useTranslation } from "react-i18next";
-import { BOT_COLOR_LABEL_KEYS, BOT_COLORS, BOT_DUOS, botAccentVar, botColorVar, botTones, parseBotLook, type BotPaint } from "../../lib/bot-palette";
+import { BOT_COLOR_LABEL_KEYS, BOT_COLORS, BOT_DUOS, BOT_JELLIES, botAccentVar, botColorVar, botTones, parseBotLook, type BotPaint } from "../../lib/bot-palette";
 import { cn } from "../../lib/utils";
 
 /**
- * The palette as one radio group, the solid colours over the two-tone looks: arrow keys move, Space picks, each swatch named. `value` may be a look token ("blue.tuner").
+ * The palette as one radio group, the solid colours over the two-tone and jelly looks: arrow keys move, Space picks, each swatch named. `value` may be a look token ("blue.tuner").
  * `onPreview` hears the swatch under the pointer, and undefined once the pointer leaves the palette.
  */
 export function BotColorPicker({ value, onChange, onPreview, disabled, label, size = "md", className }: {
@@ -23,6 +23,7 @@ export function BotColorPicker({ value, onChange, onPreview, disabled, label, si
 		const tones = botTones(color);
 		if (!tones) return color;
 		const body = t(BOT_COLOR_LABEL_KEYS[tones.body]);
+		if (tones.jelly) return t("bots.color.jelly", { color: body });
 		return tones.body === tones.accent ? body : t("bots.color.twoTone", { body, accent: t(BOT_COLOR_LABEL_KEYS[tones.accent]) });
 	};
 	return (
@@ -35,7 +36,7 @@ export function BotColorPicker({ value, onChange, onPreview, disabled, label, si
 			onPointerLeave={onPreview ? () => onPreview(undefined) : undefined}
 			className={cn("grid w-fit grid-cols-8 items-center gap-2", className)}
 		>
-			{[...BOT_COLORS, ...BOT_DUOS].map((color) => (
+			{[...BOT_COLORS, ...BOT_DUOS, ...BOT_JELLIES].map((color) => (
 				<RadioGroupPrimitive.Item
 					key={color}
 					value={color}
@@ -44,7 +45,7 @@ export function BotColorPicker({ value, onChange, onPreview, disabled, label, si
 					// The dot fills only the content box; picked, the border shows as a ring of the same colour
 					// around a clear gap. It sits inside the swatch, so no scroll edge can clip it.
 					style={{ "--bot-swatch": botColorVar(color), "--bot-swatch-accent": botAccentVar(color) } as CSSProperties}
-					data-bot-swatch-two-tone={color.includes("-") ? "" : undefined}
+					data-bot-swatch-finish={color.startsWith("jelly-") ? "jelly" : color.includes("-") ? "two-tone" : undefined}
 					onPointerEnter={onPreview ? () => onPreview(color) : undefined}
 					className={cn(
 						size === "lg" ? "size-9" : "size-7",

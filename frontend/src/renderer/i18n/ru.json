@@ -6750,6 +6750,7 @@
 	"bots.color": "Цвет",
 	"bots.color.lime": "Лаймовый",
 	"bots.color.twoTone": "{{body}} и {{accent}}",
+	"bots.color.jelly": "{{color}} желе",
 	"bots.saveFailed": "Не удалось сохранить. Попробуйте ещё раз.",
 	"bots.setup.ready": "Начнём. Над чем мне поработать?",
 	"bots.repos.title": "Репозитории",

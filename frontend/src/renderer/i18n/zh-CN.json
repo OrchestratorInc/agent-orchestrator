@@ -6396,6 +6396,7 @@
 	"bots.color": "颜色",
 	"bots.color.lime": "青柠",
 	"bots.color.twoTone": "{{body}}和{{accent}}",
+	"bots.color.jelly": "{{color}}果冻",
 	"bots.saveFailed": "无法保存，请重试。",
 	"bots.setup.ready": "开始吧。我该处理什么？",
 	"bots.repos.title": "仓库",

@@ -1,13 +1,13 @@
 import { PencilLine } from "@/components/app-icons";
 import { useNavigate } from "@tanstack/react-router";
 import { RadioGroup as RadioGroupPrimitive } from "radix-ui";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { ORCHESTRATOR_OBJECTIVE_MAX_LENGTH, useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject } from "../../hooks/useProjectBot";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
-import { BOT_CHARACTERS, BOT_CHARACTER_LABEL_KEYS, type BotCharacter, type BotColor, type BotPaint, DEFAULT_BOT_CHARACTER, botLookToken, botTones } from "../../lib/bot-palette";
+import { BOT_CHARACTERS, BOT_CHARACTER_LABEL_KEYS, type BotCharacter, type BotColor, type BotPaint, DEFAULT_BOT_CHARACTER, botLookToken, botTones, parseBotLook } from "../../lib/bot-palette";
 import { freeOrchestratorName, shuffledOrchestratorNames } from "../../../../../packages/shared/orchestrator/names";
 import { writeBotSetup } from "../../lib/bot-setup";
 import { cn } from "../../lib/utils";
@@ -60,9 +60,43 @@ function IdentityPreview({ look, title, description, name, onName, onEnter }: {
 }) {
 	const { t } = useTranslation();
 	const editing = name !== undefined;
+	const { color, character } = parseBotLook(look);
+	const hero = useRef<HTMLDivElement>(null);
+	const stepped = useRef(character);
+	// A newly picked character steps from its place in the band to the front.
+	useLayoutEffect(() => {
+		const from = editing && stepped.current !== character ? hero.current?.closest("[data-onboarding-preview]")?.querySelector(`[data-band-slot="${character}"]`) : null;
+		stepped.current = character;
+		const el = hero.current;
+		if (!from || !el || typeof el.animate !== "function" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+		const a = from.getBoundingClientRect();
+		const b = el.getBoundingClientRect();
+		el.animate(
+			[{ transformOrigin: "50% 100%", transform: `translate(${a.left + a.width / 2 - b.left - b.width / 2}px, ${a.bottom - b.bottom}px) scale(${a.height / b.height})` }, { transformOrigin: "50% 100%", transform: "none" }],
+			{ duration: 320, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
+		);
+	}, [character, editing]);
 	return (
 		<>
-			<PreviewMascot look={look} />
+			{editing ? (
+				<div aria-hidden="true" className="mb-4 grid grid-cols-5 gap-x-2 gap-y-1" data-character-band="">
+					{BOT_CHARACTERS.map((member) => (
+						<span
+							key={member}
+							data-band-slot={member}
+							className={cn(
+								"flex h-8 w-9 items-end justify-center transition-opacity duration-moderate ease-out motion-reduce:transition-none",
+								member === character ? "opacity-0" : "opacity-60",
+							)}
+						>
+							<BotMascot color={botLookToken(color, member)} className="h-7 w-8" />
+						</span>
+					))}
+				</div>
+			) : null}
+			<div ref={hero}>
+				<PreviewMascot look={look} />
+			</div>
 			{editing ? (
 				<input
 					aria-label={t("bots.name")}

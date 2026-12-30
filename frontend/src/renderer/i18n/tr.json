@@ -7204,6 +7204,7 @@
 	"bots.color": "Renk",
 	"bots.color.lime": "Limon yeşili",
 	"bots.color.twoTone": "{{body}} ve {{accent}}",
+	"bots.color.jelly": "{{color}} jöle",
 	"bots.saveFailed": "Kaydedilemedi. Tekrar deneyin.",
 	"bots.setup.ready": "Başlayalım. Ne üzerinde çalışmalıyım?",
 	"bots.repos.title": "Depolar",

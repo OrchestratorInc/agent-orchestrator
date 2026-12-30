@@ -5423,8 +5423,8 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	text-wrap: balance;
 }
 
-/* A two-tone look's swatch blends its two colours as its body does: the one gradient DESIGN.md allows in the working UI. */
-[data-bot-swatch-two-tone] {
+/* A two-tone or jelly look's swatch is shaded as its body is: the one gradient DESIGN.md allows in the working UI. */
+[data-bot-swatch-finish="two-tone"] {
 	background-image: radial-gradient(
 		circle at 28% 20%,
 		color-mix(in oklch, var(--bot-swatch) 84%, white),
@@ -5432,6 +5432,12 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 		var(--bot-swatch-accent) 72%,
 		color-mix(in oklch, var(--bot-swatch-accent) 78%, black)
 	);
+}
+[data-bot-swatch-finish="jelly"] {
+	background-image:
+		radial-gradient(ellipse 22% 14% at 30% 20%, color-mix(in oklch, white 85%, transparent) 0 60%, transparent),
+		radial-gradient(circle at 50% 125%, color-mix(in oklch, var(--bot-swatch) 45%, white), transparent 62%),
+		radial-gradient(ellipse at 50% 40%, var(--bot-swatch) 35%, color-mix(in oklch, var(--bot-swatch) 62%, black));
 }
 
 /* In a bot's chat the person's own bubble takes the bot's colour, with white
