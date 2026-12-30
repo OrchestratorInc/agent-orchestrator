@@ -11,8 +11,9 @@ import type { SideChatsState } from "../../lib/side-chats";
 import { cloudSideChatsKey } from "../../lib/cloud-side-chats";
 import { agentModelsQueryKey } from "../../hooks/useAgentModelsQuery";
 import { settingsQueryKey } from "../../hooks/useSettings";
-import type { CloudCpClient, CloudCpClientEvent, CloudCpSessionLive } from "../../lib/cloud-cp";
-import { narrowComposerFiles, PATH_SEARCH_RETRY_MS, resetComposerFileSearchForTests, searchComposerFiles } from "../../lib/cloud-composer-files";
+import type { CloudCpClientEvent, CloudCpSessionLive } from "../../lib/cloud-cp";
+import { narrowComposerFiles } from "../../lib/cloud-composer-files";
+import { queryClient as appQueryClient } from "../../lib/query-client";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import { reportPlanRefusal, reportUpgradeViewed } from "../../lib/cloud-telemetry";
 import { useUiStore } from "../../stores/ui-store";
@@ -52,8 +53,6 @@ const cloudMocks = vi.hoisted(() => ({
 	resolveChatInput: vi.fn(),
 	listChatModels: vi.fn(),
 	listChatSkills: vi.fn(),
-	getWorkspaceReviewTree: vi.fn(),
-	searchWorkspaceReview: vi.fn(),
 	listUserAgentModels: vi.fn(),
 	resumeSession: vi.fn(),
 	requestWorkspaceCheckout: vi.fn(),
@@ -79,6 +78,20 @@ const cloudMocks = vi.hoisted(() => ({
 	resumeSessionAgentUsageLimit: vi.fn(),
 	setSessionChatSettings: vi.fn(),
 }));
+const daemonRequest = vi.fn<(path: string, query: URLSearchParams) => { status?: number; headers?: Record<string, string>; body: unknown }>();
+function serveCloudDaemon() {
+	daemonRequest.mockReset();
+	appQueryClient.setQueryData(settingsQueryKey, { cloudControlPlaneUrl: "https://cp.test" });
+	vi.stubGlobal("ao", { cloudCp: { request: async (sent: { path: string }) => {
+		const url = new URL(sent.path, "https://cp.test");
+		const { status = 200, headers = {}, body } = daemonRequest(url.pathname.split("/daemon")[1]!, url.searchParams);
+		return { status, headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) };
+	} } });
+	onTestFinished(() => {
+		vi.unstubAllGlobals();
+		appQueryClient.removeQueries({ queryKey: settingsQueryKey });
+	});
+}
 const cloudLive = vi.hoisted(() => ({ current: undefined as CloudCpSessionLive | undefined }));
 vi.mock("../../hooks/useCloudSessionLive", async (original) => {
 	const actual = await original<typeof import("../../hooks/useCloudSessionLive")>();
@@ -655,6 +668,18 @@ describe("CloudSessionChatSurface", () => {
 			expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
 		});
 
+		it("drops a picked agent when another session opens, so its next message stays on its own agent", async () => {
+			const view = await renderHeld();
+			act(() => chat().agentSwitch.onPendingChange({ harness: "codex" }));
+			await waitFor(() => expect(chat().agentSwitch.pending?.harness).toBe("codex"));
+			view.show({ ...held("claude-code", undefined), id: "session-other" } as WorkspaceSession);
+			await waitFor(() => expect(chat().session.id).toBe("session-other"));
+			expect(chat().agentSwitch.pending).toBeUndefined();
+			view.show(held("claude-code"));
+			await waitFor(() => expect(chat().session.id).toBe(session.id));
+			expect(chat().agentSwitch.pending).toBeUndefined();
+		});
+
 		it("waits for the switch to finish before it resumes", async () => {
 			cloudMocks.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "chat", transition: { ...transition, phase: "draining" } });
 			await renderHeld();
@@ -830,12 +855,14 @@ describe("CloudSessionChatSurface", () => {
 		const root = { path: "", truncated: false, entries: [
 			{ name: "README.md", path: "README.md", type: "file", status: "unmodified", size: 5 },
 			{ name: "src", path: "src", type: "dir" },
+			{ name: "../docs", path: "../docs", type: "dir" },
 		] };
 		const src = { path: "src", truncated: false, entries: [
 			{ name: "App.tsx", path: "src/App.tsx", type: "file", status: "unmodified", size: 9 },
 			{ name: "lib", path: "src/lib", type: "dir" },
 		] };
-		cloudMocks.getWorkspaceReviewTree.mockReset().mockImplementation(async (_org: string, _session: string, path?: string) => (path === "src" ? src : root));
+		serveCloudDaemon();
+		daemonRequest.mockImplementation((_path, query) => ({ body: query.get("path") === "src" ? src : root }));
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
 		await waitFor(() => expect(cloudMocks.listChatModels).toHaveBeenCalled());
@@ -843,8 +870,7 @@ describe("CloudSessionChatSurface", () => {
 		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].filePaths).toEqual(["README.md", "src/"]));
 		act(() => { cloudMocks.chatProps.mock.lastCall?.[0].onFileQuery("", "src/"); });
 		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].filePaths).toEqual(["src/App.tsx", "src/lib/"]));
-		expect(cloudMocks.getWorkspaceReviewTree).toHaveBeenLastCalledWith("org-1", session.id, "src", expect.anything());
-		cloudMocks.getWorkspaceReviewTree.mockReset();
+		expect(daemonRequest.mock.lastCall?.[0]).toBe(`/api/v1/sessions/${session.id}/workspace/tree`);
 	});
 
 	it("lists the session's agent's models from Cloud's list for the account, not this computer's", async () => {
@@ -867,35 +893,34 @@ describe("CloudSessionChatSurface", () => {
 		const typeFileQuery = (query: string) => act(() => { cloudMocks.chatProps.mock.lastCall?.[0].onFileQuery(query); });
 		const offered = () => cloudMocks.chatProps.mock.lastCall?.[0].filePaths;
 		beforeEach(() => {
-			resetComposerFileSearchForTests(cloudMocks as unknown as CloudCpClient);
+			serveCloudDaemon();
 			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0, hasOlder: false, nextBefore: CLOUD_CHAT_NEWEST });
 			cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
-			cloudMocks.searchWorkspaceReview.mockReset();
 		});
 
-		it("asks for a path search once, then narrows its complete answer as the user types on", async () => {
-			cloudMocks.searchWorkspaceReview.mockResolvedValue({ query: "chat", truncated: false, results: [result("src/chat.ts"), result("src/ChatComposer.tsx"), result("docs/chatops.md")] });
+		it("searches the first repository once, then narrows its complete answer as the user types on", async () => {
+			daemonRequest.mockReturnValue({ body: { query: "chat", truncated: false, results: [result("src/chat.ts"), result("src/ChatComposer.tsx"), result("docs/chatops.md"), result("../docs/chat.md")] } });
 			await renderReady();
 			typeFileQuery("chat");
 			await waitFor(() => expect(offered()).toEqual(["src/chat.ts", "src/ChatComposer.tsx", "docs/chatops.md"]));
-			expect(cloudMocks.searchWorkspaceReview).toHaveBeenCalledWith("org-1", session.id, { query: "chat", limit: 100, mode: "path" }, expect.anything());
+			expect(daemonRequest.mock.lastCall?.[0]).toBe(`/api/v1/sessions/${session.id}/workspace/search`);
+			expect(String(daemonRequest.mock.lastCall?.[1])).toBe("query=chat&limit=100");
 			typeFileQuery("chatc");
 			await waitFor(() => expect(offered()).toEqual(["src/ChatComposer.tsx"]));
 			typeFileQuery("ChatComp");
 			await waitFor(() => expect(offered()).toEqual(["src/ChatComposer.tsx"]));
-			expect(cloudMocks.searchWorkspaceReview).toHaveBeenCalledTimes(1);
+			expect(daemonRequest).toHaveBeenCalledTimes(1);
 		});
 
 		it("asks again when the earlier answer was cut short", async () => {
-			cloudMocks.searchWorkspaceReview
-				.mockResolvedValueOnce({ query: "c", truncated: true, nextCursor: "MQ", results: [result("a/c.ts")] })
-				.mockResolvedValueOnce({ query: "ch", truncated: false, results: [result("src/chat.ts")] });
+			daemonRequest
+				.mockReturnValueOnce({ body: { query: "c", truncated: true, nextCursor: "MQ", results: [result("a/c.ts")] } })
+				.mockReturnValueOnce({ body: { query: "ch", truncated: false, results: [result("src/chat.ts")] } });
 			await renderReady();
 			typeFileQuery("c");
 			await waitFor(() => expect(offered()).toEqual(["a/c.ts"]));
 			typeFileQuery("ch");
 			await waitFor(() => expect(offered()).toEqual(["src/chat.ts"]));
-			expect(cloudMocks.searchWorkspaceReview).toHaveBeenLastCalledWith("org-1", session.id, { query: "ch", limit: 100, mode: "path" }, expect.anything());
 		});
 
 		it("narrows a chain of lists only while the worker's own answer is fresh", () => {
@@ -903,38 +928,6 @@ describe("CloudSessionChatSurface", () => {
 			const once = narrowComposerFiles(fetched, "chatc", 30_000, 20_000);
 			expect(once).toEqual({ paths: ["src/ChatComposer.tsx"], truncated: false, query: "chatc", complete: true, fetchedAt: 1_000 });
 			expect(narrowComposerFiles(once, "chatco", 30_000, 32_000)).toBeUndefined();
-		});
-
-		it("asks for path search again once a refusal has stood for ten minutes", async () => {
-			const client = { searchWorkspaceReview: vi.fn(async (_org: string, _session: string, query: { query: string; mode?: string }) => {
-				if (query.mode) throw new CloudCpError("mode must be content when set.", { status: 400, code: "invalid_request" });
-				return { query: query.query, truncated: false, results: [] };
-			}) } as unknown as CloudCpClient;
-			const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
-			try {
-				await searchComposerFiles(client, "org-1", "s", "a");
-				await searchComposerFiles(client, "org-1", "s", "b");
-				now.mockReturnValue(1_000_000 + PATH_SEARCH_RETRY_MS + 1);
-				await searchComposerFiles(client, "org-1", "s", "c");
-			} finally {
-				now.mockRestore();
-			}
-			const modes = vi.mocked(client.searchWorkspaceReview).mock.calls.map(([, , query]) => query.mode ?? "");
-			expect(modes).toEqual(["path", "", "", "path", ""]);
-		});
-
-		it("falls back to the general search on a control plane that refuses path search, and does not narrow it", async () => {
-			cloudMocks.searchWorkspaceReview.mockImplementation(async (_org: string, _session: string, query: { query: string; mode?: string }) => {
-				if (query.mode) throw new CloudCpError("mode must be content when set.", { status: 400, code: "invalid_request" });
-				return { query: query.query, truncated: false, results: [result(`${query.query}/file.ts`)] };
-			});
-			await renderReady();
-			typeFileQuery("chat");
-			await waitFor(() => expect(offered()).toEqual(["chat/file.ts"]));
-			typeFileQuery("chatc");
-			await waitFor(() => expect(offered()).toEqual(["chatc/file.ts"]));
-			expect(cloudMocks.searchWorkspaceReview.mock.calls.filter(([, , query]) => query.mode === "path")).toHaveLength(1);
-			expect(cloudMocks.searchWorkspaceReview).toHaveBeenLastCalledWith("org-1", session.id, { query: "chatc", limit: 100 }, expect.anything());
 		});
 	});
 
@@ -958,19 +951,20 @@ describe("CloudSessionChatSurface", () => {
 
 		it("is not asked for its files for @ until it is ready, and a still-starting answer is asked again rather than shown", async () => {
 			const tree = { path: "", truncated: false, entries: [{ name: "README.md", path: "README.md", type: "file", status: "unmodified", size: 5 }] };
-			cloudMocks.getWorkspaceReviewTree.mockReset().mockRejectedValueOnce(starting()).mockResolvedValue(tree);
+			serveCloudDaemon();
+			daemonRequest.mockReturnValueOnce({ status: 503, headers: { "retry-after": "1" }, body: { code: WORKER_STARTING_CODE, message: "The session's workspace is still starting." } }).mockReturnValue({ body: tree });
 			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 			render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
 			await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
 			// A models read was answered, so the workspace is ready; then it says it is starting again.
 			await waitFor(() => expect(cloudMocks.listChatModels).toHaveBeenCalled());
 			act(() => { cloudMocks.chatProps.mock.lastCall?.[0].onFileQuery(""); });
-			await waitFor(() => expect(cloudMocks.getWorkspaceReviewTree).toHaveBeenCalledTimes(1));
+			await waitFor(() => expect(daemonRequest).toHaveBeenCalledTimes(1));
 			await new Promise((resolve) => setTimeout(resolve, 300));
-			expect(cloudMocks.getWorkspaceReviewTree).toHaveBeenCalledTimes(1);
+			expect(daemonRequest).toHaveBeenCalledTimes(1);
 			expect(queryClient.getQueryState(["cloud-composer-files", "org-1", session.id, ""])?.status).not.toBe("error");
 			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].filePaths).toEqual(["README.md"]), { timeout: 3_000 });
-			expect(cloudMocks.getWorkspaceReviewTree).toHaveBeenCalledTimes(2);
+			expect(daemonRequest).toHaveBeenCalledTimes(2);
 		});
 
 		it("asks again after its Retry-After when it answers that it is still starting, instead of showing an error", async () => {
