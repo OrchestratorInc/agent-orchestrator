@@ -2001,7 +2001,7 @@ function ShellLayout() {
 					if (shared === undefined) return showMiss(true);
 					if (shared) open(target.projectId, target.sessionId);
 					else if (afterGrant) showMiss(true);
-					else finish(() => setLinkNoAccess({ kind: "session", signedOut: false, email: cloudAccount?.user.email, projectId: target.projectId, sessionId: target.sessionId, rawUrl }));
+					else finish(() => setLinkNoAccess({ kind: "session", signedOut: false, email: cloudAccount?.user.email, projectId: target.projectId, sessionId: target.sessionId, rawUrl: cloudBaseUrl ? rawUrl : undefined }));
 				});
 			};
 			// A share can be revoked while the last successful list is still visible.
@@ -2039,7 +2039,7 @@ function ShellLayout() {
 			if (fromChat || chatLink.current || workspace.kind === CLOUD_PROJECT_KIND) delivery.destination = workspace.kind === CLOUD_PROJECT_KIND ? "cloud" : { hostId: workspace.hostId, path: workspace.path };
 			open(target.projectId, target.sessionId, workspace.hostId);
 		},
-		[cancelSessionLink, cloudAccount, cloudClient, cloudEnabled, cloudLookupPending, cloudOrg, cloudReady, handleProjectDeepLink, machineStillHas, navigate, readForLink, remoteFailedHostIds, remoteHosts, sessionDeepLinksReady, sharedListHas, t],
+		[cancelSessionLink, cloudAccount, cloudBaseUrl, cloudClient, cloudEnabled, cloudLookupPending, cloudOrg, cloudReady, handleProjectDeepLink, machineStillHas, navigate, readForLink, remoteFailedHostIds, remoteHosts, sessionDeepLinksReady, sharedListHas, t],
 	);
 	const openSessionLinkFallback = useLatestCallback((url: string, cloudProject: boolean) => handleSessionDeepLink(url, "chat", cloudProject ? "cloud" : undefined));
 	const sessionLinkFallback = useMemo(() => ({ open: openSessionLinkFallback, cancel: cancelSessionLink }), [openSessionLinkFallback, cancelSessionLink]);
@@ -2176,9 +2176,13 @@ function ShellLayout() {
 					onSignIn={() => {
 						signInLink.current = linkNoAccess?.rawUrl ?? null;
 						setLinkNoAccess(null);
-						void aoBridge.cloud.localAuthAvailable(cloudBaseUrl).then((local) => {
+						if (!signInLink.current || !cloudBaseUrl) {
+							void aoBridge.cloud.signIn();
+							return;
+						}
+						void aoBridge.cloud.localAuthAvailable(cloudBaseUrl).then(async (local) => {
 							if (local) useLocalSignInDialogStore.getState().openDialog();
-							else return aoBridge.cloud.signIn();
+							else await aoBridge.cloud.signIn();
 						}).catch(() => {
 							signInLink.current = null;
 							useUiStore.getState().showGlobalToast(t("deepLink.sessionHostUnavailable"));

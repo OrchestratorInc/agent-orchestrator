@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { CloudCpError } from "../lib/cloud-cp";
+import { CloudCpError, type CloudCpSessionAccessState } from "../lib/cloud-cp";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
@@ -89,7 +89,7 @@ function RequestDialog({ projectId, sessionId, onGranted, onOpenChange, email }:
 	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const queryClient = useQueryClient();
 	const queryKey = ["session-access-request", baseUrl, userId, projectId, sessionId];
-	const status = useQuery({
+	const status = useQuery<CloudCpSessionAccessState>({
 		queryKey,
 		enabled: ready,
 		retry: false,
