@@ -99,7 +99,7 @@ function writeList(list: HTMLElement): string {
 			// Indenting an item in the editor leaves its list beside the item above, not in it.
 			const nested = writeList(node);
 			const above = items.pop();
-			if (nested) items.push(above ? above.replace(/<\/li>$/, `${nested}</li>`) : `<li>${nested}</li>`);
+			if (nested) items.push(above ? above.replace(/<\/li>$/, () => `${nested}</li>`) : `<li>${nested}</li>`);
 			else if (above) items.push(above);
 			continue;
 		}

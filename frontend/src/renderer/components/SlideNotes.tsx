@@ -81,7 +81,7 @@ function NotesField({ html, index, onFormats, onSave, slide }: {
 	const { t } = useTranslation();
 	const fieldRef = useRef<HTMLDivElement>(null);
 	// What was typed and not saved yet belongs to the slide it was typed on, wherever that is by then.
-	const typedOn = useRef<{ index: number; slide: string } | null>(null);
+	const typedOn = useRef<{ index: number; slide: string; lost?: boolean } | null>(null);
 	const timer = useRef<number | undefined>(undefined);
 	const saved = useRef<string | null>(null);
 	const [empty, setEmpty] = useState(!html);
@@ -107,7 +107,11 @@ function NotesField({ html, index, onFormats, onSave, slide }: {
 		const before = saved.current;
 		if (next === before) return;
 		saved.current = next;
-		save.current?.(on.index, on.slide, next, () => { saved.current = before; });
+		save.current?.(on.index, on.slide, next, () => {
+			if (saved.current === next) saved.current = before;
+			// Still unsaved, so leaving the field or the slide tries again.
+			typedOn.current ??= { ...on, lost: true };
+		});
 	}, []);
 	useLayoutEffect(() => {
 		const field = fieldRef.current;
@@ -131,7 +135,7 @@ function NotesField({ html, index, onFormats, onSave, slide }: {
 		const field = fieldRef.current;
 		if (!field) return;
 		setEmpty(!field.textContent && !field.querySelector("li"));
-		typedOn.current ??= { index, slide };
+		if (!typedOn.current || typedOn.current.lost) typedOn.current = { index, slide };
 		window.clearTimeout(timer.current);
 		timer.current = window.setTimeout(() => flush(field), SAVE_DELAY_MS);
 	};

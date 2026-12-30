@@ -77,6 +77,7 @@ describe("changeSlide", () => {
 	it("lets only text, bold, italic and lists out of notes an agent wrote", () => {
 		expect(cleanNotes('<p onclick="x()">A <em style="color:red">b</em><img src=x onerror="x()"></p><script>x()</script><h2>C &lt;i&gt;</h2><ol><li>1<ul><li><a href="javascript:x()">2</a></li></ul></li></ol>'))
 			.toBe("<p>A <i>b</i></p><p>C &lt;i&gt;</p><ol><li>1<ul><li>2</li></ul></li></ol>");
+		expect(cleanNotes("<ul><li>Price</li><ul><li>R$&amp;D $$$</li></ul></ul>")).toBe("<ul><li>Price<ul><li>R$&amp;D $$$</li></ul></li></ul>");
 	});
 
 	it("refuses a page whose slides are not where the source has them", () => {
