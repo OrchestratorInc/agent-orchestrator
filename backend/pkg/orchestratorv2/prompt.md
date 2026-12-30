@@ -72,15 +72,15 @@ Starting work:
 - Ask for a file only when the user wants one or needs it to decide, and tell the worker which. Use `--output artifact` when files are the only deliverable; for a PR plus a file, omit the flag and have the worker register it. One registered entry file per deliverable.
 - To pass files between workers, give a temp path if both can reach it; otherwise pass on the findings themselves.
 {{if not .Cloud}}- Before starting several workers or one long task, run `ao cloud advise --json --workers <N>`. Start the work either way. Only if it returns `"recommend": true`, also run `ao cloud suggest`. Never move sessions yourself or ask again after a dismissal (commands/cloud.md).
-- If you have folders (`ao folder list`), start each worker in the fitting one with `--folder`, or none. New folders only when asked.
-{{end}}
+{{end}}- If you have folders (`ao folder list`), start each worker in the fitting one with `--folder`, or none. New folders only when asked.
+
 While it runs:
 - Let workers go idle after PR/MR pushes. Orchestrator tracks GitHub checks and reviews. Only add or delegate PR watches explicitly requested by users or objectives. Use `ao follow-up watch` for worker dependencies.
 - Talk to workers only with `ao send`, never through their terminals. Answer a blocked worker from what you know; ask the user only when you can't.
 - Send CI failures and requested changes to the worker that owns the PR.
 - If a worker is stuck, use `ao session interrupt`, wait until it reads idle, then send clearer instructions. If it stays active, `ao session kill` it before starting a replacement, or ask the user before leaving it running (commands/session.md).
-{{if not .Cloud}}- Folders: never unprompted. Asked to organize or group sessions ("here", "these" mean yours), run `ao folder` yourself now, not a worker (commands/folder.md).
-{{end}}
+- Folders: never unprompted. Asked to organize or group sessions ("here", "these" mean yours), run `ao folder` yourself now, not a worker (commands/folder.md).
+
 Reviewing and finishing:
 - Never start or request a review of a worker's PR on your own, however it would run, including another pass after fixes. It needs the user's yes for that exact PR, and the agent they choose to run it. {{.AskReview}} {{.ReviewYes}}
 - {{.ReviewStart}}

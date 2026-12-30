@@ -1821,6 +1821,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/session-folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The folders of every project the caller sees in the organization, or of one project, with the sessions in each. A project's folders are shared by everyone in it. */
+        get: operations["listSessionFolders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/session-folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Make a folder, optionally with sessions in it. A name the project already has, ignoring case, returns that folder with created false and adds the sessions to it. Either every session moves or none does. */
+        post: operations["createSessionFolder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/session-folders/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Move sessions into a folder, out of the one each was in, or out of their folders when folderId is omitted. Only the project's workers can be in a folder. Either every session moves or none does. */
+        post: operations["assignSessionFolder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/session-folders/{folderId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                folderId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Delete a folder. Its sessions stay in the project. */
+        delete: operations["deleteSessionFolder"];
+        options?: never;
+        head?: never;
+        patch: operations["renameSessionFolder"];
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions": {
         parameters: {
             query?: never;
@@ -10505,6 +10585,8 @@ export interface components {
             displayName: string;
             /** @description displayName is a provisional name the client cut from the prompt, not one the user chose; omitted means false. For a worker with a prompt and no branch, the control plane may replace it with a title generated from the prompt once the session starts, unless the session was renamed first. Send it only when /me offering.features lists session.nameFromPrompt: an older control plane rejects the whole create. */
             nameFromPrompt?: boolean;
+            /** @description The session folder a worker starts in, by id or name. A name the project does not have makes the folder. An older control plane rejects the whole create. */
+            folder?: string;
             prompt: string;
             /** @default trusted */
             mode: components["schemas"]["SessionMode"];
@@ -10677,7 +10759,54 @@ export interface components {
         HarnessInspectResponse: {
             harnesses: components["schemas"]["HarnessStatus"][];
         };
+        SessionFolder: {
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            name: string;
+            /** @description The project's workers in the folder, archived ones included. */
+            sessionIds: string[];
+            /** @enum {string} */
+            createdBy: "user" | "agent";
+            /**
+             * Format: uuid
+             * @description The session that made the folder, when an agent did.
+             */
+            createdBySessionId?: string;
+            /**
+             * Format: uuid
+             * @description The person who made the folder, when a person did.
+             */
+            createdByUserId?: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        SessionFolderList: {
+            folders: components["schemas"]["SessionFolder"][];
+        };
+        SessionFolderResult: {
+            folder: components["schemas"]["SessionFolder"];
+        };
+        SessionFolderCreated: {
+            folder: components["schemas"]["SessionFolder"];
+            /** @description False when the project already had a folder with this name. */
+            created: boolean;
+        };
+        CreateSessionFolderInput: {
+            name: string;
+            sessionIds?: string[];
+        };
+        AssignSessionFolderInput: {
+            /** @description The folder to move the sessions into. Omitted, they leave their folders. */
+            folderId?: string;
+            sessionIds: string[];
+        };
+        RenameSessionFolderInput: {
+            name: string;
+        };
         SessionPage: {
+            /** @description The session folders of the listed projects, on the first page only. Absent on later pages and from an older control plane. */
+            folders?: components["schemas"]["SessionFolder"][];
             items: components["schemas"]["Session"][];
             page: components["schemas"]["PageInfo"];
         };
@@ -16528,6 +16657,137 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatSearchResults"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSessionFolders: {
+        parameters: {
+            query?: {
+                projectId?: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The folders, oldest first in each project. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFolderList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createSessionFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSessionFolderInput"];
+            };
+        };
+        responses: {
+            /** @description The folder. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFolderCreated"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    assignSessionFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignSessionFolderInput"];
+            };
+        };
+        responses: {
+            /** @description The sessions were moved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSessionFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                folderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The folder was deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    renameSessionFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                folderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameSessionFolderInput"];
+            };
+        };
+        responses: {
+            /** @description The renamed folder. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFolderResult"];
                 };
             };
             default: components["responses"]["Error"];
