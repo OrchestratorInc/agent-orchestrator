@@ -182,6 +182,7 @@ import type { CloudCpCreditLedger,
 	CloudCpTeamMemberAccess,
 	CloudCpTeamMemberInput,
 	CloudCpSession,
+	CloudCpSessionFolder,
 	CloudCpSessionChildrenResponse,
 	CloudCpHarnessInspectResponse,
 	CloudCpHarnessStatus,
@@ -399,6 +400,13 @@ export interface CloudCpClient {
 	renameSession(orgId: string, sessionId: string, displayName: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionResponse>;
 	/** Pin or unpin a session in the caller's own sidebar. */
 	setSessionPinned(orgId: string, sessionId: string, pinned: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionPinResponse>;
+	/** Make a folder and file sessions in it; a folder that already has the name is used. */
+	createSessionFolder(orgId: string, projectId: string, name: string, sessionIds: string[]): Promise<{ folder: CloudCpSessionFolder; created: boolean }>;
+	renameSessionFolder(orgId: string, projectId: string, folderId: string, name: string): Promise<void>;
+	/** Delete a folder; its sessions stay. */
+	deleteSessionFolder(orgId: string, projectId: string, folderId: string): Promise<void>;
+	/** File sessions in a folder, or with null take them out of theirs. */
+	assignSessionFolder(orgId: string, projectId: string, folderId: string | null, sessionIds: string[]): Promise<void>;
 	/** Stop or turn back on the run of a turn its agent's usage limit holds, at the reset. */
 	setSessionAgentUsageLimitAutoResume(orgId: string, sessionId: string, turnId: string, enabled: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionAgentUsageLimitResponse>;
 	/** Run a turn its agent's usage limit holds again now, ahead of the queue. */
@@ -1510,6 +1518,14 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PATCH", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}`, { body: { displayName }, signal: o?.signal }),
 		setSessionPinned: (orgId, sessionId, pinned, o) =>
 			requestJson(pinned ? "POST" : "DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pin`, { signal: o?.signal }),
+		createSessionFolder: (orgId, projectId, name, sessionIds) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/session-folders`, { body: { name, sessionIds } }),
+		renameSessionFolder: (orgId, projectId, folderId, name) =>
+			requestVoid("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/session-folders/${seg(folderId)}`, { body: { name } }),
+		deleteSessionFolder: (orgId, projectId, folderId) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/session-folders/${seg(folderId)}`),
+		assignSessionFolder: (orgId, projectId, folderId, sessionIds) =>
+			requestVoid("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/session-folders/assign`, { body: { ...(folderId ? { folderId } : {}), sessionIds } }),
 		setSessionAgentUsageLimitAutoResume: (orgId, sessionId, turnId, enabled, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-usage-limit/auto-resume`, { body: { turnId, enabled }, signal: o?.signal }),
 		resumeSessionAgentUsageLimit: (orgId, sessionId, turnId, o) =>

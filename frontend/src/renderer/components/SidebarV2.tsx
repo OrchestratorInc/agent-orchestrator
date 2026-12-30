@@ -2524,8 +2524,8 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	reorder?: SessionReorder;
 }) {
 	const { t } = useTranslation();
-	const { hostId, id: projectId, kind } = project;
-	const folderScope = useMemo(() => folderScopeOf({ hostId, id: projectId, kind }), [hostId, kind, projectId]);
+	const { cloudOrgId, hostId, id: projectId, kind, shared, standaloneAgent } = project;
+	const folderScope = useMemo(() => folderScopeOf({ cloudOrgId, hostId, id: projectId, kind, shared, standaloneAgent }), [cloudOrgId, hostId, kind, projectId, shared, standaloneAgent]);
 	const folders = useProjectFolders(folderScope);
 	const setFolderDraft = useSidebarViewStore((state) => state.setFolderDraft);
 	const namingFolder = useSidebarViewStore((state) => folderScope !== null && state.folderDraft?.scopeKey === folderScope.key);
@@ -3136,7 +3136,7 @@ function OrchestratorPreviewCard({
 			</div>
 			{question ? <OrchestratorPreviewQuestion question={question} /> : null}
 			{needsYou.length > 0 ? (
-				<div className="-mx-2">
+				<div className="-mx-2 -mb-2">
 					<NeedsYouSection items={needsYou} onOpen={openItem} onOpenPR={openItemPR} tooltipSide="right" />
 				</div>
 			) : null}
@@ -3150,7 +3150,7 @@ function questionPreview({ activity, harness }: BotOpenQuestion, bubbleChat: boo
 	const questions = cardQuestions(activity, harness, "show");
 	return {
 		id: activity.id,
-		prompt: questions?.[0]?.prompt ?? activity.detail?.message ?? activity.summary,
+		prompt: questions?.[0]?.asked.title ?? activity.detail?.message ?? activity.summary,
 		total: questions?.length ?? 0,
 		inTimeline: asksInTimeline(activity, harness, bubbleChat),
 	};

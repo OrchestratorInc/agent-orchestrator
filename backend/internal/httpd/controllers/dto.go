@@ -4868,6 +4868,7 @@ type AskConversationQuestionsRequest struct {
 type AskConversationQuestion struct {
 	Question    string                          `json:"question"`
 	Header      string                          `json:"header,omitempty"`
+	Context     string                          `json:"context,omitempty" description:"A sentence or two of background, shown quieter under the question."`
 	Options     []AskConversationQuestionOption `json:"options,omitempty"`
 	MultiSelect bool                            `json:"multiSelect,omitempty"`
 	ReviewPR    string                          `json:"reviewPr,omitempty" description:"Makes this the question whether to review that pull request. The card offers the agents and models, and is shown only to users who usually review their pull requests."`

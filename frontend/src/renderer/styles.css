@@ -5001,6 +5001,11 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	animation: queue-dock-in var(--duration-moderate) var(--ease-out) both;
 }
 
+/* Every control in the question dock sits 8px inside its 1px edge, so its corner is the dock's less both. */
+.elicitation-dock {
+	--radius-control: calc(var(--composer-float-radius, var(--radius-chat-composer)) - 1px - var(--space-2));
+}
+
 /* A question already waiting when its chat opens is drawn in place (ChatComposer's useDockEntrance). */
 [data-dock-quiet] .elicitation-dock {
 	animation: none;

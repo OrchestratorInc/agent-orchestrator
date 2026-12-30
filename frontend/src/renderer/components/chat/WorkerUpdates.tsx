@@ -36,6 +36,7 @@ import { markdownPreviewLines } from "./AsideMarker";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
 import { BotMascot } from "../bots/BotMascot";
 import { projectBotTarget, useProjectOrchestratorBot } from "../projectbots/ProjectBotsSidebar";
+import { useClipped } from "../../hooks/useClipped";
 import { prefetchRemoteHostLists, useLocalSession, useRemoteHostSession, type SenderSource } from "../../hooks/useWorkspaceQuery";
 import { useMachineId } from "../../hooks/useHostMove";
 import { LOCAL_HOST } from "../../lib/hosts";
@@ -1219,17 +1220,8 @@ function SenderBubble({ avatar, name, href, linkHostId, kind, createdAt, queued,
  */
 export function Folded({ watch, children }: { watch: unknown; children: ReactNode }) {
 	const [open, setOpen] = useState(false);
-	const [folds, setFolds] = useState(false);
 	const body = useRef<HTMLDivElement>(null);
-	useLayoutEffect(() => {
-		const element = body.current;
-		if (!element || open) return;
-		const measure = () => setFolds(element.scrollHeight > element.clientHeight + 1);
-		measure();
-		const observer = new ResizeObserver(measure);
-		observer.observe(element);
-		return () => observer.disconnect();
-	}, [open, watch]);
+	const folds = useClipped(body, open, watch);
 	return (
 		<>
 			<div ref={body} className={cn("min-w-0", !open && "line-clamp-5")} onToggle={(event) => (event.target as HTMLDetailsElement).open && setOpen(true)}>
