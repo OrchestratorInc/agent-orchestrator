@@ -15,7 +15,7 @@ vi.mock("motion/react", async (importOriginal) => {
 import { act, cleanup, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { sessionUiKey } from "../lib/hosts";
 import { takeSessionSearchReveal } from "../lib/session-search-reveal";
 import type { components } from "../../api/schema";
@@ -148,6 +148,14 @@ vi.mock("../hooks/useSessionRename", async (importOriginal) => {
 	};
 });
 vi.mock("../lib/cloud-session", () => ({ useCloudSession: () => cloudSessionState }));
+const { needsYouInCloud } = vi.hoisted(() => ({ needsYouInCloud: vi.fn() }));
+vi.mock("../hooks/useCloudCp", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../hooks/useCloudCp")>();
+	return { ...actual, useCloudCp: (...args: Parameters<typeof actual.useCloudCp>) => {
+		const cloud = actual.useCloudCp(...args);
+		return { ...cloud, client: Object.assign(Object.create(cloud.client), { listNeedsYou: needsYouInCloud }) };
+	} };
+});
 vi.mock("../hooks/useCloudGate", () => ({ useCloudGate: () => cloudGateState }));
 // Moving a Cloud session here needs its creator and a Cloud that can push its branch.
 const cloudMove = vi.hoisted(() => ({ features: ["session.branch"] as string[] }));
@@ -1295,6 +1303,35 @@ describe("Sessions and orchestrators", () => {
 		await user.keyboard("{Escape}");
 		expect(open).toHaveFocus();
 		await waitFor(() => expect(card()).toBeNull());
+	});
+
+	it("lists what a Cloud orchestrator's workers need, and opens its own repository request in its own chat", async () => {
+		const user = userEvent.setup();
+		const cloud = { orgId: "org-1" } as WorkspaceSession["cloud"];
+		const orchestrator: WorkspaceSession = { ...session, id: "cloud-orchestrator", title: "Project One", kind: "orchestrator", cloud };
+		const worker: WorkspaceSession = { ...session, id: "cloud-w0", title: "Region setup", cloud };
+		cloudMove.features = ["orchestrator.needs-you"];
+		onTestFinished(() => { cloudMove.features = ["session.branch"]; });
+		needsYouInCloud.mockResolvedValue({ items: [
+			{ id: "permission:p1", kind: "permission", title: "Add acme/widgets to the project", sessionId: orchestrator.id, sessionName: orchestrator.title },
+			{ id: "question:q1", kind: "question", title: "Which region?", sessionId: worker.id, sessionName: worker.title, requestId: "q1" },
+		] });
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
+		resetSessionPreviewWarmth();
+		renderSidebar({ workspaces: [{ ...botProject("Project One"), kind: "cloud", cloudOrgId: "org-1", sessions: [orchestrator, worker] }, adhoc] });
+		const open = document.querySelector<HTMLElement>('[data-orchestrator-row="proj-1"] [data-orchestrator-open]')!;
+		expect(needsYouInCloud).not.toHaveBeenCalled();
+		await user.hover(open);
+		await user.click(await screen.findByRole("button", { name: /Which region/ }));
+		expect(needsYouInCloud).toHaveBeenCalledWith("org-1", "proj-1", expect.anything());
+		expect(useUiStore.getState().inspectorSessions[orchestrator.id]?.view).toBe("session:cloud-w0");
+		expect(takeSessionSearchReveal(worker.id)).toMatchObject({ messageId: "cloud-input-q1", docked: true });
+
+		await user.unhover(open);
+		await user.hover(open);
+		await user.click(await screen.findByRole("button", { name: /Add acme\/widgets/ }));
+		expect(useUiStore.getState().inspectorSessions[orchestrator.id]?.view).toBe("session:cloud-w0");
+		expect(JSON.stringify(navigateMock.mock.lastCall)).toContain(orchestrator.id);
 	});
 
 	it("shows the question an orchestrator waits on in its row and hover card, and opens the chat at it", async () => {

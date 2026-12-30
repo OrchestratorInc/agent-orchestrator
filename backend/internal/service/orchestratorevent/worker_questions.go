@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -15,15 +14,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/needsyou"
 )
 
-// WorkerQuestionWait is how long a V2 orchestrator has to answer its worker's question before the user is asked.
-const WorkerQuestionWait = 3 * time.Minute
-
-const (
-	questionReportPrefix = "question:"
-	maxQuestionNote      = 3500
-)
+const questionReportPrefix = "question:"
 
 func isQuestionReport(id string) bool { return strings.HasPrefix(id, questionReportPrefix) }
 
@@ -43,7 +37,7 @@ func asksOrchestrator(worker, orchestrator domain.SessionRecord) bool {
 // the question open.
 func (n *NeedsYou) withOrchestrator(ctx context.Context, project domain.ProjectRecord, orchestrator, worker domain.SessionRecord, ask domain.OpenInteraction) (bool, error) {
 	if !n.v2(ctx) || project.Config.Paused || !asksOrchestrator(worker, orchestrator) || ask.Kind != domain.ActivityKindUserInput ||
-		strings.HasPrefix(ask.RequestID, domain.ReportQuestionPrefix) || !n.now().Before(ask.CreatedAt.Add(WorkerQuestionWait)) {
+		strings.HasPrefix(ask.RequestID, domain.ReportQuestionPrefix) || !n.now().Before(ask.CreatedAt.Add(needsyou.QuestionWait)) {
 		return false, nil
 	}
 	work, err := n.store.ChatWork(ctx, worker.ID)
@@ -295,10 +289,10 @@ func (q *WorkerQuestions) checkWorker(ctx context.Context, project domain.Projec
 		if with {
 			held = true
 			q.setHeld(worker.ID, true)
-			if due := ask.CreatedAt.Add(WorkerQuestionWait); q.next.IsZero() || due.Before(q.next) {
+			if due := ask.CreatedAt.Add(needsyou.QuestionWait); q.next.IsZero() || due.Before(q.next) {
 				q.next = due
 			}
-			if err := q.d.Report(ctx, worker, reportsvc.SubagentReport{ID: questionReportPrefix + ask.ID, State: domain.ReportNeedsInput, Note: questionNote(worker, ask)}); err != nil {
+			if err := q.d.Report(ctx, worker, reportsvc.SubagentReport{ID: questionReportPrefix + ask.ID, State: domain.ReportNeedsInput, Note: needsyou.QuestionNote(fmt.Sprintf("pending_respond (sessionId %s, requestId %s; pending_list has its schema)", worker.ID, ask.RequestID), askSchema(ask.Detail), ask.Summary)}); err != nil {
 				return err
 			}
 			continue
@@ -322,7 +316,7 @@ func (q *WorkerQuestions) askBlocked(ctx context.Context, project domain.Project
 	}
 	var errs []error
 	for _, item := range needs {
-		reportID, reported := strings.CutPrefix(item.source, "report:")
+		reportID, reported := strings.CutPrefix(item.tie.Source, "report:")
 		if item.Kind != domain.NeedsYouStuck || !reported || !slices.ContainsFunc(workers, func(rec domain.SessionRecord) bool { return rec.ID == item.SessionID }) {
 			continue
 		}
@@ -333,138 +327,16 @@ func (q *WorkerQuestions) askBlocked(ctx context.Context, project domain.Project
 	return errors.Join(errs...)
 }
 
-func questionNote(worker domain.SessionRecord, ask domain.OpenInteraction) string {
-	text := []rune(questionBody(ask))
-	if len(text) > maxQuestionNote {
-		text = append(text[:maxQuestionNote], '…')
-	}
-	return fmt.Sprintf("It asks in its own chat:\n%s\n\nAnswer with pending_respond (sessionId %s, requestId %s; pending_list has its schema) when the answer follows from the task or from what the user said. "+
-		"Otherwise leave it: once your turn ends the user is asked in that chat, so do not repeat it. If it is no longer open, the user answered it.", string(text), worker.ID, ask.RequestID)
-}
-
-type questionField struct {
-	Title       string           `json:"title"`
-	Description string           `json:"description"`
-	OneOf       []questionChoice `json:"oneOf"`
-	Items       struct {
-		AnyOf []questionChoice `json:"anyOf"`
-	} `json:"items"`
-}
-
-type questionChoice struct {
-	Title       string `json:"title"`
-	Description string `json:"description"`
-}
-
-func (f questionField) header() string {
-	if f.Title == f.Description || f.Title == "Answer" {
-		return ""
-	}
-	return f.Title
-}
-
-// questionFields are a question card's questions, each with its text as the description, without their "Other" fields. A form
-// that names its fields another way asks questions when its message is one of them, as Codex's and Cursor's do.
-func questionFields(detail json.RawMessage) []questionField {
+// askSchema is the form of a question card.
+func askSchema(detail json.RawMessage) json.RawMessage {
 	var form struct {
-		Message string `json:"message"`
-		Schema  struct {
-			Properties map[string]questionField `json:"properties"`
-		} `json:"schema"`
+		Schema json.RawMessage `json:"schema"`
 	}
-	if json.Unmarshal(detail, &form) != nil {
-		return nil
-	}
-	fields := form.Schema.Properties
-	var out []questionField
-	for _, scheme := range []struct {
-		name  string
-		first int
-	}{{"question_%d", 0}, {"q%d", 1}} {
-		for {
-			field, ok := fields[fmt.Sprintf(scheme.name, len(out)+scheme.first)]
-			if !ok {
-				break
-			}
-			if field.Description == "" && scheme.first == 0 && fields["question_1"].Title == "" {
-				field.Description = form.Message
-			}
-			out = append(out, field.asked())
-		}
-		if len(out) > 0 {
-			return out
-		}
-	}
-	message := -1
-	for _, name := range slices.Sorted(maps.Keys(fields)) {
-		if strings.HasPrefix(name, "codex_other_") {
-			continue
-		}
-		field := fields[name].asked()
-		if message < 0 && field.Description == form.Message {
-			message = len(out)
-		}
-		out = append(out, field)
-	}
-	if message < 0 {
-		return nil
-	}
-	first := out[message]
-	return slices.Insert(slices.Delete(out, message, message+1), 0, first)
+	_ = json.Unmarshal(detail, &form)
+	return form.Schema
 }
 
-func (f questionField) asked() questionField {
-	f.Description = cmp.Or(f.Description, f.Title)
-	return f
-}
-
-func questionBody(ask domain.OpenInteraction) string {
-	fields := questionFields(ask.Detail)
-	if len(fields) == 0 {
-		return ask.Summary
-	}
-	var lines []string
-	for _, field := range fields {
-		line := "- " + field.Description
-		if header := field.header(); header != "" {
-			line = "- " + header + ": " + field.Description
-		}
-		lines = append(lines, line)
-		for _, choice := range append(field.OneOf, field.Items.AnyOf...) {
-			option := "  - " + choice.Title
-			if choice.Description != "" {
-				option += ": " + choice.Description
-			}
-			lines = append(lines, option)
-		}
-	}
-	return strings.Join(lines, "\n")
-}
-
-const maxQuestionTitle = 100
-
-// questionTitle is the first question's header, or its first sentence, on one line, and how many more questions the card has.
-func questionTitle(detail json.RawMessage, summary string) (title string, more int) {
-	fields := questionFields(detail)
-	if len(fields) == 0 {
-		return oneLine(firstSentence(summary)), 0
-	}
-	return oneLine(cmp.Or(fields[0].header(), firstSentence(cmp.Or(fields[0].Description, summary)))), len(fields) - 1
-}
-
-func oneLine(text string) string {
-	line := []rune(strings.Join(strings.Fields(text), " "))
-	if len(line) > maxQuestionTitle {
-		return strings.TrimSpace(string(line[:maxQuestionTitle])) + "…"
-	}
-	return string(line)
-}
-
-// QuestionLine is a question card as a notification shows it: its title and how many more questions it has.
+// QuestionLine is a question card as a notification shows it.
 func QuestionLine(ask domain.PendingInteraction) string {
-	title, more := questionTitle(ask.Detail, ask.Summary)
-	if more > 0 {
-		return fmt.Sprintf("%s +%d more", title, more)
-	}
-	return title
+	return needsyou.QuestionLine(askSchema(ask.Detail), ask.Summary)
 }

@@ -3944,7 +3944,7 @@ describe("ChatWorkspace timeline", () => {
 			render(<QueryClientProvider client={client}><ChatWorkspace snapshot={snapshot} session={chatSession} sessionRole="worker" /></QueryClientProvider>);
 
 			const row = screen.getByTestId("reported-artifact-row");
-			expect(row).toHaveTextContent("report.html");
+			expect(row).toHaveTextContent("Report");
 			expect(row).toHaveTextContent("This page is no longer in the session's artifacts.");
 		} finally {
 			vi.unstubAllGlobals();
@@ -8390,13 +8390,44 @@ describe("automation reports", () => {
 		expect(row && within(row).getByTestId("pull-request-feedback")).toHaveTextContent("Merge conflicts on #8717");
 		const importedRow = container.querySelector<HTMLElement>('[data-chat-focus-id="imported-feedback"]');
 		expect(importedRow && within(importedRow).getByTestId("pull-request-feedback")).toHaveTextContent("Merge conflicts on #8718");
-		const steer = screen.getByTestId("steered-pull-request-event");
+		const steer = screen.getByTestId("steered-automation");
 		expect(steer).toHaveTextContent("Merge conflicts on #8717");
 		expect(steer).toHaveTextContent("Steered");
 		expect(screen.queryByText(/\[from GitHub\]/)).toBeNull();
 		const typedRow = container.querySelector<HTMLElement>('[data-chat-focus-id="typed-feedback"]');
 		expect(typedRow).not.toBeNull();
 		expect(within(typedRow!).queryByTestId("pull-request-feedback")).toBeNull();
+	});
+
+	it("draws a local PR nudge steered into a busy turn as its card, and keeps a person's steer with the same words a bubble", () => {
+		const nudge = [
+			'CI is failing on PR #6974 "feat: link this computer" (ao/remote/this-computer → main).',
+			"",
+			"Failed: renderer-smoke (failed)",
+			"Failure URL: https://github.com/o/r/actions/runs/1/job/2",
+			"",
+			"Log tail (last 1 line):",
+			"```",
+			"npm ERR! smoke failed",
+			"```",
+			"",
+			"Use the included log tail and failure URL first; fetch full CI logs only if you need additional context. Fix the issues and push again.",
+			"PR: https://github.com/o/r/pull/6974",
+		].join("\n");
+		const steer = (id: string, sequence: number, origin: "automation" | "human"): ConversationActivity => ({
+			kind: "activity", id, turnId: "turn-1", sequence, revision: 1, activityKind: "system", status: "completed",
+			summary: `Steered: ${nudge}`, createdAt: `2026-09-28T12:00:0${sequence - 15}Z`, detail: { event: "steer", text: nudge, origin },
+		});
+		const snapshot: ConversationSnapshot = { ...chatFixture, items: [...chatFixture.items, steer("nudge-steer", 15, "automation"), steer("typed-steer", 16, "human")] };
+		const { container } = render(<ChatWorkspace snapshot={snapshot} />);
+		const card = screen.getByTestId("steered-automation");
+		expect(within(card).getByTestId("pull-request-feedback")).toHaveTextContent("#6974");
+		expect(card).toHaveTextContent("Steered");
+		expect(within(card).queryByText(/npm ERR! smoke failed/)).toBeNull();
+		const typedRow = container.querySelector<HTMLElement>('[data-chat-focus-id="typed-steer"]');
+		expect(typedRow).not.toBeNull();
+		expect(within(typedRow!).queryByTestId("pull-request-feedback")).toBeNull();
+		expect(typedRow).toHaveTextContent("Use the included log tail");
 	});
 
 	it("renders browser annotation transport as the user's feedback, without its transport details", () => {
