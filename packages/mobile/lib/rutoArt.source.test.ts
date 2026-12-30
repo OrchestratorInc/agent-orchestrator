@@ -10,7 +10,7 @@ it("draws Ruto exactly as the brand source does", () => {
 	// mark reaches the update screen too.
 	const light = brand("ruto.svg");
 	const open = light.slice(0, light.indexOf(">") + 1);
-	expect(open).toMatch(/^<svg [^>]*viewBox="0 0 1024 1024"/);
+	expect(open).toMatch(/^<svg [^>]*viewBox="[\d. ]+">$/);
 	expect(light).toBe(`${open}${RUTO_BATON}${RUTO_BODY}</svg>`);
 	expect(brand("ruto-on-dark.svg")).toBe(`${open}${RUTO_BATON_ON_DARK}${RUTO_BODY}</svg>`);
 });

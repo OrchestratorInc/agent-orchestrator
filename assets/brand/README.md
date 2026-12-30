@@ -7,7 +7,7 @@ hand.
 | Source | What it holds |
 | --- | --- |
 | The `Ruto` section of [`scripts/generate-brand-assets.swift`](../../scripts/generate-brand-assets.swift) | Ruto, the mark, drawn flat on a 1024 grid: the body's outline, the eyes, the baton, the face plate of the one-colour mark, the colours, and the name "Orchestrator" as Geist SemiBold outlines for the lockups. |
-| [`AO.icon/icon.json`](AO.icon/icon.json) | The app icon, an Apple Icon Composer document: the tile for the light and the dark appearance, the baton's colour on each, and where Ruto sits on the tile. Nothing in it is glass, and it sets no specular highlight or shadow. Open `AO.icon` in Icon Composer to tune it; its `Assets/` layers are written by the script. |
+| [`AO.icon/icon.json`](AO.icon/icon.json) | The app icon, an Apple Icon Composer document: the tile for the light and the dark appearance, the baton's colour on each, and where Ruto sits on the tile. Both layers are glass, with a specular edge and a shadow: the icon is the one place Ruto has depth, and it comes from this file, not from the drawing. Open `AO.icon` in Icon Composer to tune it; its `Assets/` layers are written by the script. |
 
 ```sh
 swift scripts/generate-brand-assets.swift
@@ -38,9 +38,22 @@ Ruto is the logo. The files are in this folder:
 | `ruto-on-dark.svg` | The colour mark on dark backgrounds. |
 | `ruto-one-colour-on-light.svg` | One colour on light: Ink, with an open face plate and solid eyes. |
 | `ruto-one-colour-on-dark.svg` | One colour on dark: solid white, with the eyes as holes. |
-| `lockup-horizontal-on-{light,dark}.svg` | Ruto beside the name. The capitals are centred on the body, not on the baton. |
+| `lockup-horizontal-on-{light,dark}.svg` | Ruto beside the name. |
 | `lockup-stacked-on-{light,dark}.svg` | Ruto above the name, for square spaces. |
 | `favicon.svg` | Browser tabs. The baton follows the browser's light or dark scheme. |
+
+- **Align to the body, not the box.** The baton rises above Ruto's head, so
+  the middle of everything he covers sits above the middle of his body, and a
+  mark centred on it looks low beside text. Every mark file is therefore a
+  square with the body, head to feet, in the middle from top to bottom: the
+  baton rises into the space above and the same space is left empty below.
+  Centre the file on the text's line and it is right. Do not crop a file to
+  Ruto or nudge it by hand. Drawing him yourself, put the middle of the body
+  (y 543.5 on the 1024 grid) on the middle of the text.
+- **Lockups:** side by side, the middle of the body meets the name's optical
+  centre, halfway between the middle of its capitals and of its lowercase, and
+  that line is the middle of the file. Stacked, the name is centred under the
+  body, not under the baton, and that line is the middle of the file.
 
 - **Body:** one flat colour, Sky, on every background. No gradient, gloss,
   highlight, chamfered rim or outline, and no other body colour.
@@ -50,15 +63,17 @@ Ruto is the logo. The files are in this folder:
   white on dark.
 - **Name:** "Orchestrator" in Geist SemiBold, tracking -0.02em: Ink on light,
   white on dark. The lockups carry it as outlines, so they need no font.
-- **App icon:** flat on every platform. Ruto with the white baton takes 64% of
-  the width of a Graphite tile, shaded top to bottom from `#2b2a29` to
-  `#161514`. In the light appearance the tile is near white (Paper to
-  `#f0efed`) and the baton is Ink.
+- **App icon:** the same flat Ruto with the white baton, 78% of the width of a
+  Graphite tile shaded top to bottom from `#2b2a29` to `#161514`. Here, and
+  only here, he has depth: the system's glass gives him a lit edge and a soft
+  shadow. In the light appearance the tile is near white (Paper to `#f0efed`)
+  and the baton is Ink.
 - **Clear space:** two eye-widths on every side (an eye is 48 units wide on the
   1024 grid). The lockup files include it.
 - **Smallest size:** 16 px wide.
 - **Never:** hollow eyes on a light background, the retired pastel mascot,
-  gloss, gradients or outlines, or a body in any colour other than Sky.
+  gloss, gradients or outlines drawn into the mark, or a body in any colour
+  other than Sky.
 
 | Colour | Value | Use |
 | --- | --- | --- |
@@ -72,26 +87,27 @@ Ruto is the logo. The files are in this folder:
 
 | File | Used by |
 | --- | --- |
-| `ruto.svg`, `ruto-on-dark.svg`, `ruto-one-colour-on-{light,dark}.svg` | The marks on the 1024 grid (see "Using the mark"). `ruto.svg` is the vector source of truth for everything below, with the parts in two groups, `baton` and `body`; `packages/mobile/lib/rutoArt.ts` copies the two colour marks. |
+| `ruto.svg`, `ruto-on-dark.svg`, `ruto-one-colour-on-{light,dark}.svg` | The marks (see "Using the mark"): coordinates on the 1024 grid, in a square view box as wide as Ruto. `ruto.svg` is the vector source of truth for everything below, with the parts in two groups, `baton` and `body`; `packages/mobile/lib/rutoArt.ts` copies the two colour marks. |
 | `lockup-{horizontal,stacked}-on-{light,dark}.svg`, `favicon.svg` | The lockups and the favicon source. Nothing in this repository reads them yet. |
 | `AO.icon/Assets/{ruto,baton}.svg` | The Icon Composer layers. |
 | `frontend/assets/Assets.car` | macOS 26+ app icon (light, dark, tinted, clear), named by `CFBundleIconName` in `frontend/forge.config.ts`. |
 | `frontend/assets/icon.icns` | App icon before macOS 26, the dmg volume icon and the dictation helper. The dark tile rendered at the 824 pt macOS icon body with the standard drop shadow, 16 to 1024 px. |
 | `frontend/assets/icon.png`, `icon.ico` | Linux packages and window icon, Windows installer and executable. |
 | `frontend/assets/icon-dev.png`, `icon-dev.icns` | Dock and bundle icon of unpackaged (dev) runs: Ruto in orange with a DEV badge. |
-| `frontend/assets/ao-mascot.svg`, `ao-mascot-on-dark.svg` | App UI: sidebar brand, startup loader, first run. Padded so Ruto fills 80% of the slot. `AOMascot` shows the on-dark file in dark themes. |
-| `frontend/assets/ao-logo.svg`, `assets/ao-logo.svg`, `frontend/src/docs/public/docs/ao-logo.svg` | The sign-in page, the copy the website mirrors and the manual's header. Tight square crop. The baton follows the page's light or dark scheme. |
+| `frontend/assets/ao-mascot.svg`, `ao-mascot-on-dark.svg` | App UI: sidebar brand, startup loader, first run. A square in which Ruto fills 80% of the width. `AOMascot` shows the on-dark file in dark themes. |
+| `frontend/assets/ao-logo.svg`, `assets/ao-logo.svg`, `frontend/src/docs/public/docs/ao-logo.svg` | The sign-in page, the copy the website mirrors and the manual's header. A square in which Ruto fills 92% of the width. The baton follows the page's light or dark scheme. |
 | `frontend/assets/ao-logo-on-dark.svg` | The manual's Open Graph images, which are always dark. |
 | `frontend/assets/tray*Template*.png` | Menu bar template icons, drawn by `frontend/scripts/generate-awake-tray-icon.swift` from a silhouette the script passes it. |
 | `frontend/src/renderer/assets/ao-qr-logo.png` | Centre of the Connect Mobile QR code, on white. |
-| `frontend/src/browser-extension/icons/icon-*.png` | AO Browser Bridge extension. 16 and 32 px are the mark alone with the Ink baton; 48 and 128 px are the tile. |
+| `frontend/src/browser-extension/icons/icon-*.png` | AO Browser Bridge extension. 16 and 32 px are the mark alone, as wide as the square, with the Ink baton; 48 and 128 px are the tile. |
 | `docs/assets/readme/logo.png` | Repository README header (192 px for a 96 pt slot). |
 | `packages/mobile/assets/AO.icon` | iOS icon (Expo builds it from the bundle). |
 | `packages/mobile/assets/icon.png` | Expo fallback icon: full-bleed square, no rounding, no alpha. |
 | `packages/mobile/assets/android-icon-{background,foreground,monochrome}.png` | Android adaptive icon. The foreground and monochrome layers are scaled so Ruto stays inside the 66 dp safe zone. |
 | `packages/mobile/assets/notification-icon.png` | Android notification icon (white silhouette). |
 | `packages/mobile/assets/splash-icon.png`, `favicon.png` | Splash screen and web favicon. |
-| `packages/mobile/assets/mascot.png`, `mascot-on-dark.png` | Onboarding, chat empty state and connection lamp, by theme (`useMascot` in `lib/ui.tsx`). |
+| `packages/mobile/assets/mascot.png`, `mascot-on-dark.png` | Mobile, where Ruto sits in a row or a tile (onboarding, the notification picture), by theme (`useMascot` in `lib/ui.tsx`). A square with the body in the middle. |
+| `packages/mobile/assets/mascot-tight.png`, `mascot-tight-on-dark.png` | Mobile, where text sits right under Ruto's feet (the connection lamp in empty states, the device screen): cropped to Ruto, so not for use beside text. |
 
 To see the iOS icon in every appearance, as a device draws it, run
 `packages/mobile/scripts/preview-icon.sh`.

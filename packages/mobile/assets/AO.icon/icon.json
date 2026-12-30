@@ -42,24 +42,24 @@
     {
       "layers" : [
         {
-          "glass" : false,
+          "glass" : true,
           "image-name" : "ruto.svg",
           "name" : "Ruto",
           "position" : {
-            "scale" : 1.012,
+            "scale" : 1.243,
             "translation-in-points" : [
-              -15.4,
-              16.4
+              0,
+              0
             ]
           }
         }
       ],
       "name" : "Ruto",
       "shadow" : {
-        "kind" : "none",
+        "kind" : "layer-color",
         "opacity" : 0.5
       },
-      "specular" : false,
+      "specular" : true,
       "translucency" : {
         "enabled" : false,
         "value" : 0.5
@@ -82,24 +82,24 @@
               }
             }
           ],
-          "glass" : false,
+          "glass" : true,
           "image-name" : "baton.svg",
           "name" : "Baton",
           "position" : {
-            "scale" : 1.012,
+            "scale" : 1.243,
             "translation-in-points" : [
-              -15.4,
-              16.4
+              0,
+              0
             ]
           }
         }
       ],
       "name" : "Baton",
       "shadow" : {
-        "kind" : "none",
+        "kind" : "neutral",
         "opacity" : 0.5
       },
-      "specular" : false,
+      "specular" : true,
       "translucency" : {
         "enabled" : false,
         "value" : 0.5
