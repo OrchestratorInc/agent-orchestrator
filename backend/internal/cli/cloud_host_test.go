@@ -984,18 +984,29 @@ func TestCloudSendNamesASafeRetryAfterALostReply(t *testing.T) {
 	f := newCloudFake(t)
 	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "orchestrator", nil)
 	messages := "/orgs/org_team/sessions/s1/messages"
-	f.extra = func(w http.ResponseWriter, r *http.Request, path string, _ map[string]any) bool {
-		if path != messages {
-			return false
+	for _, reply := range []func(http.ResponseWriter){
+		func(w http.ResponseWriter) {
+			w.Header().Set("Content-Length", "99")
+			_, _ = io.WriteString(w, `{"event":`)
+		},
+		func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{"event":`) },
+		func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) },
+	} {
+		f.extra = func(w http.ResponseWriter, r *http.Request, path string, _ map[string]any) bool {
+			if path != messages {
+				return false
+			}
+			reply(w)
+			return true
 		}
-		w.WriteHeader(http.StatusBadGateway)
-		return true
+		f.requests = nil
+		_, err := f.run(t, "send", "s1", "hi")
+		sent := f.find(http.MethodPost, messages)
+		if len(sent) != 1 || err == nil || !strings.Contains(err.Error(), "--steer --client-message-id "+sent[0].key+",") {
+			t.Fatalf("sent %+v, err %v", sent, err)
+		}
 	}
-	_, err := f.run(t, "send", "s1", "hi")
 	sent := f.find(http.MethodPost, messages)
-	if len(sent) != 1 || err == nil || !strings.Contains(err.Error(), "--steer --client-message-id "+sent[0].key+",") {
-		t.Fatalf("sent %+v, err %v", sent, err)
-	}
 	f.extra = nil
 	if _, err := f.run(t, "send", "s1", "hi", "--steer", "--client-message-id", sent[0].key); err != nil {
 		t.Fatal(err)

@@ -352,7 +352,8 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 		})
 		if err != nil && !raw.succeeded {
 			var refused apiResponseError
-			if toCloud && len(opts.files) == 0 && (errors.Is(err, errDaemonUnavailable) || errors.As(err, &refused) && refused.StatusCode >= 500) {
+			var cut *json.SyntaxError
+			if toCloud && len(opts.files) == 0 && (errors.Is(err, errDaemonUnavailable) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &cut) || errors.As(err, &refused) && refused.StatusCode >= 500) {
 				return "", fmt.Errorf("%w; the message may have arrived; repeat the same command with --steer --client-message-id %s, which cannot deliver it twice", err, handle)
 			}
 			return "", err

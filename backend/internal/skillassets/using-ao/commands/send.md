@@ -95,8 +95,8 @@ left out. Without `--json` the reply is not printed; read it with
 Send to a session that is idle. If it is in the middle of a turn, a plain
 message would be queued behind that turn and the wait would end with the wrong
 turn, so `--wait` refuses with exit 1 and sends nothing: run
-`ao session wait <id>` first, or add `--steer`. With `--steer`, `reply` holds
-everything the agent wrote in that turn on Orchestrator Cloud.
+`ao session wait <id>` first, or add `--steer`. On Orchestrator Cloud, when the
+message joins a running turn, `reply` holds everything the agent wrote in it.
 
 Exit 2 means nothing was sent. If the wait itself fails after delivery, the
 error starts with "the message was sent": do not send it again; check the
@@ -122,7 +122,8 @@ out without `--all`. The `session_send` tool reaches only this machine.
 With `--host cloud`, a message to a session in the middle of a turn joins that
 turn, with or without `--steer`. If the connection drops during a send, the
 error gives a `--client-message-id`; the same command with it and `--steer`
-cannot deliver the message twice. `--recover-only` is not available there.
+cannot deliver the message twice. With `--attach`, repeat the same files and
+`--client-message-id` without `--steer`. `--recover-only` is not available there.
 A message can close a question that a Cloud session asked its user, so while
 one is open `ao send` sends nothing and exits 3: ask the user, or read and
 answer it with `ao session answer <id> --host cloud`.
