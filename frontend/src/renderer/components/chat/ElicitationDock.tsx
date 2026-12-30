@@ -330,16 +330,16 @@ function DockHeader({
 	onToggleCollapsed?: () => void;
 }) {
 	return (
-		<div className="flex shrink-0 items-start gap-2 px-4 pb-1.5 pt-3">
+		<div className="flex shrink-0 items-start gap-1 py-2 pl-4 pr-2">
 			{/* A long question scrolls inside its own cap so the answers and actions below keep their room. */}
 			<div
 				data-testid="elicitation-question"
-				className="chat-composer-scrollbar max-h-[min(25vh,8rem)] min-w-0 flex-1 overflow-y-auto overscroll-contain break-words py-0.5"
+				className="chat-composer-scrollbar max-h-[min(25vh,8rem)] min-w-0 flex-1 overflow-y-auto overscroll-contain break-words py-1"
 			>
 				<div id={id}><DockText text={title} size="var(--text-sm)" className="text-sm font-medium leading-snug text-foreground" /></div>
 				{context ? <div id={contextId} className="mt-1"><DockText text={context} className="leading-4 text-muted-foreground" /></div> : null}
 			</div>
-			{pager ? <span className="shrink-0 py-1 text-xs leading-4 tabular-nums text-muted-foreground">{pager}</span> : null}
+			{pager ? <span className="shrink-0 px-1 py-1.5 text-xs leading-4 tabular-nums text-muted-foreground">{pager}</span> : null}
 			{onToggleCollapsed ? (
 				<Tooltip>
 					<TooltipTrigger asChild>
@@ -347,7 +347,7 @@ function DockHeader({
 							aria-label={collapsed ? "Expand question" : "Collapse question"}
 							aria-expanded={!collapsed}
 							onClick={onToggleCollapsed}
-							className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
+							className="grid size-control-md shrink-0 place-items-center rounded-(--radius-control) text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
 						>
 							<ChevronDown aria-hidden="true" className={cn("size-icon-sm transition-transform", collapsed && "-rotate-90")} />
 						</Pressable>
@@ -359,11 +359,10 @@ function DockHeader({
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<CloseButton
-							size="icon-xs"
+							size="icon-sm"
 							aria-label="Cancel"
 							disabled={disabled}
 							onClick={onDismiss}
-							className="-mr-1"
 						/>
 					</TooltipTrigger>
 					<TooltipContent>Cancel</TooltipContent>
@@ -374,7 +373,7 @@ function DockHeader({
 }
 
 function DockFooter({ children }: { children: ReactNode }) {
-	return <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 px-4 pb-3 pt-1.5">{children}</div>;
+	return <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 px-2 pb-2 pt-1">{children}</div>;
 }
 
 function URLRequest({
@@ -437,10 +436,10 @@ function URLRequest({
 			) : null}
 			<DockFooter>
 				<div className="flex items-center gap-1.5">
-					<Button type="button" variant="secondary" size="sm" shape="pill" disabled={disabled} onClick={() => onResolve("cancel")}>
+					<Button type="button" variant="secondary" size="sm" disabled={disabled} onClick={() => onResolve("cancel")}>
 						Cancel
 					</Button>
-					<Button type="button" variant="secondary" size="sm" shape="pill" disabled={disabled} onClick={() => onResolve("decline")}>
+					<Button type="button" variant="secondary" size="sm" disabled={disabled} onClick={() => onResolve("decline")}>
 						Decline
 					</Button>
 				</div>
@@ -449,7 +448,6 @@ function URLRequest({
 					type="button"
 					variant="accent"
 					size="sm"
-					shape="pill"
 					disabled={disabled || !parsed}
 					onClick={() => void consent()}
 				>
@@ -680,7 +678,6 @@ function FormRequest({
 										type="button"
 										variant="quiet"
 										size="icon-sm"
-										shape="pill"
 										aria-label="Back"
 										disabled={disabled}
 										onClick={() => {
@@ -695,7 +692,7 @@ function FormRequest({
 							</Tooltip>
 						) : null}
 						{questionGroups && questionGroups.length > 1 ? (
-							<div className="flex items-center gap-1 px-1" aria-hidden="true">
+							<div className="flex items-center gap-1 pl-2 pr-1" aria-hidden="true">
 								{questionGroups.map((group, step) => (
 									<Pressable
 										key={group[0]?.[0] ?? step}
@@ -722,7 +719,6 @@ function FormRequest({
 								type="button"
 								variant="quiet"
 								size="sm"
-								shape="pill"
 								disabled={disabled}
 								onClick={skip}
 							>
@@ -735,14 +731,13 @@ function FormRequest({
 						type="submit"
 						variant="primary"
 						size="sm"
-						shape="pill"
 						className="min-w-20"
 						disabled={disabled}
 						loading={submitting} loadingLabel="Sending"
 						aria-label={submitting ? "Sending answer" : undefined}
 					>
 						{hasNextQuestion ? "Next" : "Continue"}
-						<kbd aria-hidden="true" className="rounded-full bg-primary-foreground/15 p-0.5">
+						<kbd aria-hidden="true" className="rounded-xs bg-primary-foreground/15 p-0.5">
 							<CornerDownLeft className="size-icon-xs" />
 						</kbd>
 					</Button>
@@ -819,7 +814,7 @@ function FormField({
 							<label
 								key={option.value}
 								className={cn(
-									"relative flex min-w-0 items-start gap-3 rounded-lg px-2 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40",
+									"relative flex min-w-0 items-start gap-3 rounded-(--radius-control) px-2 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40",
 									checked ? "bg-logo-accent/[0.1]" : "hover:bg-interactive-hover",
 								)}
 							>
@@ -866,8 +861,8 @@ function FormField({
 			<>
 				<label
 					className={cn(
-						"flex min-h-10 min-w-0 items-center gap-2.5 px-3 py-2 transition-colors hover:bg-interactive-hover",
-						rows ? "" : "rounded-lg",
+						"flex min-h-10 min-w-0 items-center gap-2.5 rounded-(--radius-control) py-2 transition-colors hover:bg-interactive-hover",
+						rows ? "mx-2 px-2" : "px-3",
 					)}
 				>
 					<input
@@ -931,7 +926,7 @@ function FormField({
 			const naming = labelledBy ? { "aria-labelledby": labelledBy } : { "aria-label": label };
 			return (
 				<>
-					<div className="px-4 pb-1 pt-0.5">
+					<div className="px-2 pb-1 pt-0.5">
 						{numeric ? (
 							<Input {...answer} {...bounds} {...naming} data-elicitation-text="" />
 						) : (
@@ -960,7 +955,7 @@ function FormField({
 			<>
 				<div
 					className={cn(
-						"mx-2 mt-0.5 flex min-w-0 items-center gap-3 rounded-lg px-2 py-1 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40",
+						"mx-2 mt-0.5 flex min-w-0 items-center gap-3 rounded-(--radius-control) px-2 py-1 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40",
 						picked && "bg-logo-accent/[0.1]",
 					)}
 				>
@@ -1002,7 +997,7 @@ function FormField({
 			onChange={(event) => onChange(numeric && event.target.value !== "" ? Number(event.target.value) : event.target.value)}
 			data-field="field"
 			className={cn(
-				"mt-1.5 h-8 w-full min-w-0 rounded-lg border bg-background/40 px-2.5 text-xs leading-relaxed text-foreground outline-none transition-colors focus-visible:border-border-strong",
+				"mt-1.5 h-8 w-full min-w-0 rounded-(--radius-control) border bg-background/40 px-2.5 text-xs leading-relaxed text-foreground outline-none transition-colors focus-visible:border-border-strong",
 				invalid ? "border-destructive" : "border-border",
 			)}
 		/>

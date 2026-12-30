@@ -301,7 +301,7 @@ function CardAction({ label, primary = false, disabled, sending = false, onPress
 const CARD_WIDTH = 560;
 const ACTION_HEIGHT = 36;
 const ACTION_SLOP = { top: (touchTarget - ACTION_HEIGHT) / 2, bottom: (touchTarget - ACTION_HEIGHT) / 2 };
-const SEND_DISC = 30;
+const SEND_DISC = touchTarget - space.xs * 2;
 
 const makeStyles = (t: Theme) => {
 	const line = { fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight } as const;
@@ -319,7 +319,7 @@ const makeStyles = (t: Theme) => {
 		field: { paddingVertical: 0, paddingRight: 0 },
 		input: { fontFamily: "DMSans_400Regular", flex: 1, minWidth: 0, minHeight: touchTarget, color: t.textPrimary, fontSize: type.callout.fontSize, paddingVertical: Platform.OS === "android" ? 0 : space.sm, paddingHorizontal: 0 },
 		send: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
-		sendDisc: { width: SEND_DISC, height: SEND_DISC, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: t.accent },
+		sendDisc: { width: SEND_DISC, height: SEND_DISC, borderRadius: radius.md - space.xs, borderCurve: "continuous", alignItems: "center", justifyContent: "center", backgroundColor: t.accent },
 		error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		footer: { flexDirection: "row", alignItems: "center", gap: space.md },
 		dots: { flexDirection: "row", alignItems: "center", gap: space.xs },

@@ -250,7 +250,7 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 								placeholder={otherLabel}
 								value={draft}
 							/>
-							<Button type="submit" variant="primary" size="icon-xs" className="rounded-sm" aria-label={t("bots.question.send")} disabled={disabled || !draft?.trim()}>
+							<Button type="submit" variant="primary" size="icon-sm" className="rounded-xs" aria-label={t("bots.question.send")} disabled={disabled || !draft?.trim()}>
 								<ArrowUp aria-hidden="true" className="size-icon-xs" />
 							</Button>
 						</form>
