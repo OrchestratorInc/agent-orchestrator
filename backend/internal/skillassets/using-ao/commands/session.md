@@ -25,17 +25,18 @@ ao://sessions/{project-id}/{session-id}
 | The one that started it | `parentSessionId` in `ao session get "$AO_SESSION_ID" --json` |
 | One you started, or any other here | `projectId` and `id` in `ao session ls --all --include-terminated --json` |
 | One without a project (`projectId` or `AO_PROJECT_ID` is empty) | `__standalone__` as the project ID |
-| One in Cloud, when you are not there | `projectId` and `id` in `ao session ls --host cloud --all --include-terminated --json` |
 
-- For that last row, add the session's title as the link text,
-  `[Fix login](ao://sessions/{project-id}/{session-id})`: this chat can't look up
-  its title.
-- A link opens on the machine this chat runs on. For a session on another
-  computer, write its title and that computer's name without a link.
+- A link without a machine means the machine this chat runs on. For a session on
+  another computer, or in Cloud when you are not there, copy `link` from
+  `ao session get <id> --host <machine> --json` (`--host cloud` for Orchestrator
+  Cloud). It ends in `?host=<machine>`. Never write that part from memory.
+- Give such a link the session's title as its text,
+  `[Fix login](ao://sessions/{project-id}/{session-id}?host=<machine>)`: the phone
+  app can't look up its title. If `link` is missing, write the title and
+  the computer's name without a link.
 - In the user's message, a link that ends in `?host=<machine>` names a session
-  that is not on this machine. Pass that value as `--host` (`cloud` for
-  Orchestrator Cloud); a session here with the same ID is a different one.
-  Do not write such links yourself.
+  that is not on this machine. Pass that value as `--host`; a session here with
+  the same ID is a different one.
 - If you can't find the IDs, or the user can't open the session (a hidden routine
   worker), write its title without a link. Never guess an ID.
 - Treat the project ID and session ID as separate URL path segments. Encode
@@ -47,8 +48,10 @@ ao://sessions/{project-id}/{session-id}
   session and name the file. To link a qualifying local file, append
   `/artifacts/{path}`, where `{path}` is relative to that directory and each
   segment is percent-encoded: `ao://sessions/{project-id}/{session-id}/artifacts/{path}`.
-  Opening it navigates to the session and opens the artifact.
-- Emit only these navigation routes. Do not append query strings, fragments,
+  Opening it navigates to the session and opens the artifact. For a session on
+  another machine, `?host=<machine>` goes last, after the path.
+- Emit only these navigation routes, with `?host=<machine>` as the one query
+  allowed. Do not append query strings, fragments,
   action names, credentials, authorities, or extra path segments.
 - The link is handled only inside a currently running Orchestrator desktop app. It is not
   an operating-system protocol link and must not be described as supporting
@@ -107,7 +110,7 @@ ao session ls [flags]
 | `-q, --quiet` | Print only session ids, one per line | - |
 
 `--json` prints `{data, meta}`. Each `data[]` entry has `id`, `projectId`,
-`url`, `role`, `displayName`, `status`, `activity`, `branch`, `harness`,
+`url`, `link`, `role`, `displayName`, `status`, `activity`, `branch`, `harness`,
 `model`, `isTerminated`, `provisionState`, `lastTurnError` and `prs[]`
 (`number`, `ci`, `review`, `threads`). `meta.hint` says what was hidden
 (orchestrators, terminated sessions) and how to show it.
@@ -148,7 +151,7 @@ ao session get <id> [flags]
 `--transcript` reads the local daemon, or Orchestrator Cloud with `--host cloud`. A Terminal UI session has no durable transcript: the command exits 1 and tells you to use `ao session get <id>` for status or to open the terminal. It does not read the terminal, and it does not read remote-host sessions.
 
 `--json` prints `{session}` (`{session, transcript}` with `--transcript`); `session` has `id`, `kind`, `status`, `activity.state`,
-`branch`, `url`, `artifactFiles` and `prs[]` (`url`, `number`, `state`, `ci`,
+`branch`, `url`, `link`, `artifactFiles` and `prs[]` (`url`, `number`, `state`, `ci`,
 `review`, `mergeability`). This is where to find a worker's PR URL.
 
 The lines above the entries (turn state, plan progress, diff size, controller, usage) are state the daemon already stores. They are not part of the N count.

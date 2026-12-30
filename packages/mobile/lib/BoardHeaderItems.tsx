@@ -1,7 +1,8 @@
 import { Stack, useRouter } from "expo-router";
 import { useMemo, type ReactElement } from "react";
-import { Platform } from "react-native";
+import { Platform, useWindowDimensions } from "react-native";
 import { useTheme } from "./ThemeProvider";
+import { fontScaleCap } from "./tokens";
 import { toolbarIcon } from "./toolbarIcon";
 // Material Symbols has no pull request, so Android draws lucide's, the glyph the
 // PR cards use, from a bundled bitmap.
@@ -61,6 +62,9 @@ export function BoardHeaderItems({ unread, notifications = true, filter = null, 
 	// the bar's tint, so the three are inked like the filter across from them.
 	// Android's top app bar already tints them with the filter.
 	const ink = ios ? t.textPrimary : undefined;
+	const count = unread > MAX_BADGE ? `${MAX_BADGE}+` : String(unread);
+	// Android's toolbar badge grows with the text until it hides the bell, so large text gets the dot.
+	const dot = useWindowDimensions().fontScale > fontScaleCap.chrome && !ios;
 	const leading = useMemo(() => (
 		filter ? <Stack.Toolbar placement="left">{filter}</Stack.Toolbar> : null
 	), [filter]);
@@ -78,15 +82,15 @@ export function BoardHeaderItems({ unread, notifications = true, filter = null, 
 					// iOS draws bar-item badges only from iOS 26, so the count is in the label too.
 					// Android's toolbar reads the badge after the label itself, so
 					// there the label only says what the number counts.
-					accessibilityLabel={unread > 0 ? (ios ? `Notifications, ${unread} unread` : "Unread notifications") : "Notifications"}
+					accessibilityLabel={unread > 0 ? (ios ? `Notifications, ${unread} unread` : dot ? `Unread notifications, ${count}` : "Unread notifications") : "Notifications"}
 					onPress={() => router.navigate("/notifications")}
 				>
-					{unread > 0 ? <Stack.Toolbar.Badge>{unread > MAX_BADGE ? `${MAX_BADGE}+` : String(unread)}</Stack.Toolbar.Badge> : null}
+					{unread > 0 ? <Stack.Toolbar.Badge>{dot ? undefined : count}</Stack.Toolbar.Badge> : null}
 				</Stack.Toolbar.Button>
 			) : null}
 			{onAdd ? <Stack.Toolbar.Button icon={toolbarIcon("add")} accessibilityLabel={addLabel} onPress={onAdd} /> : null}
 		</Stack.Toolbar>
-	), [addLabel, filter, ink, ios, notifications, onAdd, router, unread]);
+	), [addLabel, count, dot, filter, ink, ios, notifications, onAdd, router, unread]);
 	return (
 		<>
 			{leading}

@@ -1052,7 +1052,7 @@ function NewChatProjectPicker({ orchestrators, projectId, hostId, disabled, onCh
 	const current = selected?.project ?? projects.find((project) => project.id === projectId && project.hostId === hostId);
 	const selectedProjectName = selected?.label ?? current?.name ?? t(orchestrators ? "newTask.selectOrchestrator" : "newTask.selectProject");
 	const machineLabel = (id: string) => labelForHost(id) ?? savedHost(id)?.label ?? id;
-	const hostLabel = hostId ? machineLabel(hostId) : undefined;
+	const hostLabel = hostId ? machineLabel(hostId) : savedHosts.length > 0 && selected?.machine === LOCAL_HOST ? t("remote.thisComputer") : undefined;
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
 	const requestCreateProjectOn = useUiStore((state) => state.requestCreateProjectOn);
 	const projectAvatars = useProjectAvatars(orchestrators ? [] : projects);

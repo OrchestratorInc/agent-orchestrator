@@ -8,6 +8,7 @@ import { shouldPoll } from "../appStatePoll";
 import { fetch as expoFetch } from "expo/fetch";
 import { router } from "expo-router";
 import { forgetCloudAccountCaches } from "./accountCaches";
+import { cloudAgentOffered } from "./agents";
 import { cloudBoardSaver, loadCloudBoard } from "./cloudBoard";
 import { forgetCloudDrafts } from "./drafts";
 import { forgetAccountState } from "../forgetLocalState";
@@ -51,7 +52,10 @@ export type CloudState = {
 	sessionsLoaded: boolean;
 	/** Why the last session read failed. */
 	sessionsError: string | null;
+	/** The saved logins of the agents Cloud offers: what can run a session. */
 	connections: CloudProviderConnection[];
+	/** Every saved login, one of an agent Cloud stopped offering included: for the pages that remove them. */
+	savedConnections: CloudProviderConnection[];
 	connectionsLoaded: boolean;
 	/** Why the last connection read failed. */
 	connectionsError: string | null;
@@ -146,7 +150,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const sessionsRef = useRef<CloudSession[]>([]);
 	const [sessionsLoaded, setSessionsLoaded] = useState(false);
 	const [sessionsError, setSessionsError] = useState<string | null>(null);
-	const [connections, setConnections] = useState<CloudProviderConnection[]>([]);
+	const [savedConnections, setConnections] = useState<CloudProviderConnection[]>([]);
 	const [connectionsLoaded, setConnectionsLoaded] = useState(false);
 	const [connectionsError, setConnectionsError] = useState<string | null>(null);
 	const [notificationsUnread, setNotificationsUnread] = useState(0);
@@ -157,6 +161,8 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const sharedReadAt = useRef(0);
 	const sharedReading = useRef<Promise<void> | null>(null);
 	const meRef = useRef<CloudMe | null>(null);
+	const meReads = useRef(0);
+	const appliedMeRead = useRef(0);
 	// Every async result checks it still belongs to the account and org that asked.
 	const generation = useRef(0);
 	const orgRef = useRef<CloudOrganization | null>(null);
@@ -352,7 +358,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		}
 	}, [client, fail, readProjects]);
 
-	const refreshConnections = useCallback(async () => {
+	const readConnections = useCallback(async () => {
 		const own = generation.current;
 		if (!orgRef.current) return;
 		try {
@@ -366,6 +372,25 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			fail(cause, own);
 		}
 	}, [client, fail]);
+
+	const applyMe = useCallback((next: CloudMe, readId: number) => {
+		if (readId < appliedMeRead.current) return;
+		appliedMeRead.current = readId;
+		meRef.current = next;
+		setMe((current) => keepUnchanged(current, next));
+	}, []);
+	const refreshOffered = useCallback(async () => {
+		const own = generation.current;
+		if (!orgRef.current) return;
+		const readId = ++meReads.current;
+		try {
+			const next = await client.getMe();
+			if (own === generation.current) applyMe(next, readId);
+		} catch (cause) {
+			fail(cause, own);
+		}
+	}, [applyMe, client, fail]);
+	const refreshConnections = useCallback(async () => { await Promise.all([refreshOffered(), readConnections()]); }, [readConnections, refreshOffered]);
 
 	const refreshNotifications = useCallback(async () => {
 		const current = orgRef.current;
@@ -423,6 +448,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const resolve = useCallback(async () => {
 		let own = generation.current;
 		setStatus((previous) => (previous === "ready" ? previous : "connecting"));
+		const readId = ++meReads.current;
 		try {
 			const nextMe = await client.getMe();
 			if (own !== generation.current) return;
@@ -449,13 +475,12 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 				setShared(null);
 				setSharedError(null);
 			}
-			meRef.current = nextMe;
-			setMe(nextMe);
+			applyMe(nextMe, readId);
 			setOrg(nextOrg);
 			orgRef.current = nextOrg;
 			setError(null);
 			setStatus("ready");
-			await Promise.all([refreshProjects(), refreshSessions(), refreshConnections(), refreshNotifications(), refreshShared()]);
+			await Promise.all([refreshProjects(), refreshSessions(), readConnections(), refreshNotifications(), refreshShared()]);
 			void refreshPeople();
 			// Signed out or another account meanwhile: not this account's to register.
 			if (own === generation.current && !signingOut.current) syncCloudPush();
@@ -464,7 +489,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			setError(cloudErrorMessage(cause));
 			setStatus("error");
 		}
-	}, [client, refreshConnections, refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, syncCloudPush]);
+	}, [applyMe, client, readConnections, refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, syncCloudPush]);
 	resolveRef.current = resolve;
 
 	// The account's last board, shown while sign-in and the first reads are
@@ -585,11 +610,14 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			if (!shouldPoll(next)) return;
 			tick();
 			// Projects change rarely, so they are read on return and not on the timer.
-			if (next === "active") void refreshProjects();
+			if (next === "active") {
+				void refreshProjects();
+				void refreshOffered();
+			}
 			start();
 		});
 		return () => { if (timer) clearInterval(timer); sub.remove(); };
-	}, [refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, status, watchers]);
+	}, [refreshNotifications, refreshOffered, refreshPeople, refreshProjects, refreshSessions, refreshShared, status, watchers]);
 
 	const refreshSessionsRef = useRef(refreshSessions);
 	refreshSessionsRef.current = refreshSessions;
@@ -679,12 +707,13 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		};
 	}, [upsertProject, upsertSession]);
 
+	const connections = useMemo(() => savedConnections.filter((item) => cloudAgentOffered(item.provider, me?.chatHarnesses)), [me?.chatHarnesses, savedConnections]);
 	const value = useMemo<CloudState>(() => ({
 		status, account, me, org, error, client,
-		projects, projectsLoaded, projectsError, sessions, sessionsLoaded, sessionsError, connections, connectionsLoaded, connectionsError, notificationsUnread,
+		projects, projectsLoaded, projectsError, sessions, sessionsLoaded, sessionsError, connections, savedConnections, connectionsLoaded, connectionsError, notificationsUnread,
 		shared: shared?.projects ?? NO_SHARED_PROJECTS, sharedLoaded: shared !== null, sharedError, sharedAccess: shared?.access ?? NO_SHARED_ACCESS,
 		chatHarnesses: me?.chatHarnesses ?? NO_CHAT_HARNESSES,
 		signIn, signOut, refresh, refreshProjects, refreshSessions, refreshConnections, refreshNotifications, refreshShared, upsertSession, upsertProject, scoped, watch,
-	}), [account, client, connections, connectionsError, connectionsLoaded, error, me, notificationsUnread, org, projects, projectsError, projectsLoaded, refresh, refreshConnections, refreshNotifications, refreshProjects, refreshSessions, refreshShared, scoped, sessions, sessionsError, sessionsLoaded, shared, sharedError, signIn, signOut, status, upsertProject, upsertSession, watch]);
+	}), [account, client, connections, connectionsError, connectionsLoaded, error, me, notificationsUnread, org, projects, projectsError, projectsLoaded, refresh, refreshConnections, refreshNotifications, refreshProjects, refreshSessions, refreshShared, savedConnections, scoped, sessions, sessionsError, sessionsLoaded, shared, sharedError, signIn, signOut, status, upsertProject, upsertSession, watch]);
 	return <CloudContext.Provider value={value}>{children}</CloudContext.Provider>;
 }

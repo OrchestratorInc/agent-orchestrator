@@ -954,8 +954,9 @@ function FormField({
 		return (
 			<>
 				<div
+					data-own-answer-picked={picked || undefined}
 					className={cn(
-						"mx-2 mt-0.5 flex min-w-0 items-center gap-3 rounded-(--radius-control) px-2 py-1 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40",
+						"mx-2 mt-0.5 flex min-w-0 items-center gap-3 rounded-(--radius-control) px-2 py-1 transition-colors",
 						picked && "bg-logo-accent/[0.1]",
 					)}
 				>
@@ -964,14 +965,7 @@ function FormField({
 						{label}
 						{required ? " *" : ""}
 					</label>
-					<span className="min-w-0 flex-1">
-						<input
-							{...answer}
-							{...bounds}
-							placeholder={t("bots.question.ownAnswer")}
-							className="h-7 w-full min-w-0 bg-transparent text-sm text-foreground outline-none placeholder:text-passive"
-						/>
-					</span>
+					<Input {...answer} {...bounds} placeholder={t("bots.question.ownAnswer")} className="flex-1" />
 					<ShortcutCaps keys={["0"]} />
 				</div>
 				{error}

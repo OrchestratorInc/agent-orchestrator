@@ -860,14 +860,14 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 /** A session's chip in a reply: its mark and the link's words, or the session's name for a bare link. */
 function SessionChipContent({ href, bare, children }: { href: string; bare: boolean; children: ReactNode }) {
 	const workspaces = useChatLinkWorkspaces();
-	const { sessionLinkHostId } = useContext(OpenChatLink);
+	const ready = useContext(ChatLinkWorkspacesReady);
 	const words = (
 		<InsideMarkdownLink.Provider value>
 			<InsideChip.Provider value>{children}</InsideChip.Provider>
 		</InsideMarkdownLink.Provider>
 	);
 	return (
-		<LinkedSession href={href} workspaces={workspaces} sourceHostId={sessionLinkHostId}>
+		<LinkedSession href={href} workspaces={workspaces} ready={ready}>
 			{({ title, mark }) => (
 				<>
 					{mark ?? <AOMascot className="size-icon-sm shrink-0 self-center" />}
@@ -1657,11 +1657,11 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 	const queryClient = useContext(QueryClientContext);
 	const cards = hrefs.flatMap((href) => {
 		const target = parseArtifactLink(href);
-		const session = target && source.workspaces.find((workspace) => workspace.id === target.projectId)?.sessions.find((candidate) => candidate.id === target.sessionId);
+		const session = target && !target.hostId && source.workspaces.find((workspace) => workspace.id === target.projectId)?.sessions.find((candidate) => candidate.id === target.sessionId);
 		const artifact = target && session ? artifactAtPath(session.artifactFiles, target.path) : undefined;
 		return session && artifact ? [{ href, session, artifact }] : [];
 	});
-	const unlisted = hrefs.filter((href) => parseArtifactLink(href) && !cards.some((card) => card.href === href)).join("\n");
+	const unlisted = hrefs.filter((href) => parseArtifactLink(href)?.hostId === undefined && !cards.some((card) => card.href === href)).join("\n");
 	const remoteHostId = sessionLinkHostId && sessionLinkHostId !== LOCAL_HOST ? sessionLinkHostId : undefined;
 	useEffect(() => {
 		if (!unlisted || !source.ready || !queryClient) return;
