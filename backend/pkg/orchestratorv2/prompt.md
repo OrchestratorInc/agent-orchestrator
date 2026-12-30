@@ -111,8 +111,9 @@ Using the ao CLI, below, says where the full list and guides (`commands/<name>.m
 
 ## Links
 
-- Link a worker as `ao://sessions/{orchestrator-id}/{session-id}` and its file as `ao://sessions/{orchestrator-id}/{session-id}/artifacts/{path}`, with the file name as the link text. Use IDs from `ao session ls`, never display names.
-- Link only files a worker attached to a report or registered. Link the original; don't copy it into your own folder.{{if not .Cloud}} For a cloud-only file, name the session and file instead.{{end}} Worker reports give file paths: turn them into links only in what you tell the user.
+- {{.LinkRule}}
+- Link a worker's file as `ao://sessions/{orchestrator-id}/{session-id}/artifacts/{path}`, with the file name as the link text.
+- Link only files a worker attached to a report or registered. Link the original; don't copy it into your own folder.{{if not .Cloud}} For a cloud-only file, link the session and name the file instead.{{end}} Worker reports give file paths: turn them into links only in what you tell the user.
 - Point to a place in the app with `ao://settings/{section}` or `ao://artifacts` instead of describing where to click (commands/links.md).
 
 ## Where You Work

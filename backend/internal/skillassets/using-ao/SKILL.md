@@ -68,10 +68,10 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
 - A failed command prints its error on stderr, then `Did you mean this?` with the closest command or flag names when you mistyped one, and, when the next step is known, a `hint:` line with the command to run (for example `ao session ls` after an unknown session id). When there is a hint, follow it before retrying.
 - `-p` is short for `--project` on every command that takes it; on session subcommands it scopes the lookup to one project.
 - Session and project ids are shown by `ao session ls` and `ao project ls`.
-- To refer to a session in Orchestrator Chat or the Orchestrator terminal, use the canonical in-app
-  link `ao://sessions/{project-id}/{session-id}`. Read
-  [commands/session.md](commands/session.md) for identity, encoding, and safety
-  rules before constructing one.
+- Never give the user a session's ID or number. Wherever they read about a
+  session, write its bare link `ao://sessions/{project-id}/{session-id}`, with no
+  link text or backticks. Read [commands/session.md](commands/session.md) for
+  where the IDs come from and what to write when you can't link one.
 - To point the user at a place in the app (a Settings page, Artifacts, Automations,
   a project's board or settings, or one section of a page), link it, for example
   `ao://settings/mobile`. Read [commands/links.md](commands/links.md) for every link.
