@@ -69,6 +69,7 @@ var settingsNotCopied = map[string]string{
 	"notificationsRevamp":    "the app keeps it in step with its own switch",
 	"computerUse":            "it needs that computer's screen and Cua Driver",
 	"claudeInChrome":         "it needs that computer's Chrome",
+	"browserScripts":         "it needs that computer's desktop app",
 	"sessionRetentionDays":   "it deletes archived sessions for good",
 }
 
@@ -119,6 +120,7 @@ type copiedProjectConfig struct {
 	Reviewers             []reviewerConfig     `json:"reviewers,omitempty"`
 	ContainerReap         *containerReapConfig `json:"containerReap,omitempty"`
 	AutoReview            bool                 `json:"autoReview,omitempty"`
+	ReviewQuestionOff     bool                 `json:"reviewQuestionOff,omitempty"`
 	TerminateOnPRMerge    *bool                `json:"terminateOnPrMerge,omitempty"`
 	AutoInjectCI          *bool                `json:"autoInjectCI,omitempty"`
 	AutoInjectReview      *bool                `json:"autoInjectReview,omitempty"`
