@@ -14,9 +14,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 type service struct {
@@ -39,6 +40,7 @@ type screen struct {
 	generation              int64
 }
 
+// New returns the optional desktop viewer and its shutdown function.
 func New(ctx context.Context, data string, sessions Sessions) (Viewer, func()) {
 	if os.Getenv(DeviceEnv) == "" {
 		return nil, func() {}
@@ -150,7 +152,7 @@ func (s *service) view(w http.ResponseWriter, r *http.Request, allowed func() bo
 	if err != nil {
 		return
 	}
-	defer ws.CloseNow()
+	defer func() { _ = ws.CloseNow() }()
 	ws.SetReadLimit(2048)
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
@@ -275,7 +277,7 @@ func (b *screen) agentAction(args []string) ([]byte, error) {
 	if len(args) > 0 {
 		switch args[0] {
 		case "launch":
-			if len(args) > 1 && filepath.IsAbs(args[1]) {
+			if len(args) > 1 {
 				return nil, b.display.spawn(b.ctx, false, nil, args[1:]...)
 			}
 		case "browser":

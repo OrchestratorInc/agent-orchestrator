@@ -15,9 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 type sessions struct{ ended atomic.Bool }
@@ -98,6 +99,9 @@ func TestLinuxDesktop(t *testing.T) {
 			t.Fatal("missing permission")
 		}
 		request(c, action{Type: "allow"})
+		if agent(id, "launch", "xterm").Error == "" {
+			t.Fatal("accepted PATH lookup for agent launch")
+		}
 		run(id, "launch", "/usr/bin/xterm", "-fa", "DejaVu Sans Mono", "-fs", "16", "-geometry", "70x18+100+100", "-title", "Linux session "+id, "-e", "/bin/sh", "-c", fmt.Sprintf("env > %s/env-%s; echo 'Linux session %s'; read line; echo \"$line\" > %s/input-%s; sleep 20", data, id, id, data, id))
 	}
 	for id, reason := range map[string]string{"a": "desktop busy", "c": "two running desktops"} {

@@ -113,7 +113,7 @@ func TestSessionDesktopRequiresApprovedDeviceAndSecurePath(t *testing.T) {
 	}, device.ID, func() bool { return enabled })
 	check := func(expected int, secret, addr, host, login string) {
 		t.Helper()
-		r := httptest.NewRequest("GET", "http://host.example.ts.net"+sessionDesktopPath+"?session=fixture", nil)
+		r := httptest.NewRequest(http.MethodGet, "http://host.example.ts.net"+sessionDesktopPath+"?session=fixture", nil)
 		r.RemoteAddr = addr
 		r.Header.Set("Authorization", "Bearer "+secret)
 		r.Header.Set("X-AO-Expected-Host-ID", host)

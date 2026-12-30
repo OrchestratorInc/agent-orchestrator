@@ -7,8 +7,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/sessiondesktop"
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessiondesktop"
 )
 
 func newDesktopCommand(c *commandContext) *cobra.Command {
@@ -26,16 +27,16 @@ func newDesktopCommand(c *commandContext) *cobra.Command {
 			if err != nil {
 				return errors.New("open Desktop in this session and allow the agent")
 			}
-			defer conn.Close()
+			defer func() { _ = conn.Close() }()
 			_ = conn.SetDeadline(time.Now().Add(6 * time.Second))
-			if err = json.NewEncoder(conn).Encode(map[string]any{"key": key, "session": id, "args": args}); err != nil {
+			if err := json.NewEncoder(conn).Encode(map[string]any{"key": key, "session": id, "args": args}); err != nil {
 				return err
 			}
 			var reply struct {
 				Error string
 				JPEG  []byte
 			}
-			if err = json.NewDecoder(conn).Decode(&reply); err != nil {
+			if err := json.NewDecoder(conn).Decode(&reply); err != nil {
 				return err
 			}
 			if reply.Error != "" {
@@ -45,9 +46,10 @@ func newDesktopCommand(c *commandContext) *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), map[string]any{"session": id, "jpeg": reply.JPEG})
 			}
 			if len(reply.JPEG) > 0 {
-				_, err = cmd.OutOrStdout().Write(reply.JPEG)
+				_, err := cmd.OutOrStdout().Write(reply.JPEG)
+				return err
 			}
-			return err
+			return nil
 		},
 	})
 }

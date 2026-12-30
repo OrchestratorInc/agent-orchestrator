@@ -11,6 +11,7 @@ import (
 
 const sessionDesktopPath = "/api/v1/session-desktop"
 
+// SetSessionDesktop restricts the session viewer to one paired device over Tailscale Serve.
 func (m *LANManager) SetSessionDesktop(view sessiondesktop.Viewer, device string, tailnet func() bool) {
 	if view == nil || device == "" {
 		return
@@ -21,7 +22,7 @@ func (m *LANManager) SetSessionDesktop(view sessiondesktop.Viewer, device string
 		allowed := func() bool {
 			return requestscope.CredentialStillAccepted(r.Context()) && !m.state.viewOnly.Load() && tailnet()
 		}
-		if err != nil || !net.ParseIP(peer).IsLoopback() || r.URL.RawPath != "" || r.Method != "GET" || !strings.HasSuffix(strings.TrimSuffix(r.Host, ":443"), ".ts.net") ||
+		if err != nil || !net.ParseIP(peer).IsLoopback() || r.URL.RawPath != "" || r.Method != http.MethodGet || !strings.HasSuffix(strings.TrimSuffix(r.Host, ":443"), ".ts.net") ||
 			r.Header.Get("Tailscale-User-Login") == "" || r.Header.Get("CF-Connecting-IP") != "" || r.Header.Get("X-AO-Expected-Host-ID") == "" ||
 			!authenticatedLANBearer(r) || credential.Kind != requestscope.CredentialDevice || credential.DeviceID != device || credential.ViewOnly || !allowed() {
 			http.Error(w, "desktop requires a paired device over Tailscale Serve", http.StatusForbidden)
