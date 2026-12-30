@@ -346,7 +346,7 @@ describe("ArtifactsView", () => {
 		useUiStore.getState().clearGlobalToast();
 	});
 
-	it("lists every artifact once in Library, newest first, with its machine and owner", () => {
+	it("lists every artifact once in Library, newest first, with its machine and owner in its title", () => {
 		renderView();
 
 		expect(screen.getByRole("heading", { level: 1, name: "Artifacts" })).not.toHaveClass("sr-only");
@@ -359,7 +359,8 @@ describe("ArtifactsView", () => {
 			expect.stringContaining("Pricing"),
 			expect.stringContaining("Caching options"),
 		]);
-		expect(gallery.getAllByText("On this machine · Yours")).toHaveLength(3);
+		expect(gallery.queryByText(/On this machine/)).not.toBeInTheDocument();
+		expect(gallery.getAllByTitle(/^On this machine · Yours · /)).toHaveLength(3);
 		expect(screen.queryByRole("button", { name: /team/i })).not.toBeInTheDocument();
 	});
 
@@ -374,8 +375,8 @@ describe("ArtifactsView", () => {
 		renderView();
 
 		const gallery = within(artifactList());
-		expect(gallery.getByText("On this machine · Yours · Project removed")).toBeInTheDocument();
-		expect(gallery.getByText("On this machine · Yours · Session deleted")).toBeInTheDocument();
+		expect(gallery.getByText("Project removed")).toBeInTheDocument();
+		expect(gallery.getByText("Session deleted")).toBeInTheDocument();
 		expect(gallery.queryByRole("button", { name: "Open in session: plan.md" })).not.toBeInTheDocument();
 
 		await userEvent.click(gallery.getByRole("button", { name: "Start a session with this: plan.md" }));
@@ -530,7 +531,7 @@ describe("ArtifactsView", () => {
 		renderView();
 		expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
 		expect(screen.getAllByRole("listitem")).toHaveLength(2);
-		expect(screen.getAllByText("On this machine · Yours")).toHaveLength(2);
+		expect(screen.getAllByTitle(/^On this machine · Yours · /)).toHaveLength(2);
 		await user.click(screen.getByRole("button", { name: "List view" }));
 		expect(screen.getAllByRole("listitem")).toHaveLength(2);
 		expect(screen.getAllByText(/^(Page|Document) · On this machine · Yours$/)).toHaveLength(2);
@@ -1558,7 +1559,7 @@ describe("ArtifactsView", () => {
 			expect.stringContaining("Caching options"),
 		]);
 		// Named like every other artifact: its machine, then whose it is.
-		expect(project.getAllByText("On this machine · Yours")).toHaveLength(3);
+		expect(project.getAllByTitle(/^On this machine · Yours · /)).toHaveLength(3);
 		await user.click(project.getByRole("button", { name: /^Weekly status/ }));
 		await user.click(within(screen.getByRole("dialog", { name: "Weekly status" })).getByRole("button", { name: "Open in session" }));
 
@@ -2251,15 +2252,15 @@ describe("ArtifactsView Recently opened", () => {
 		await waitFor(() => expect(names()).toEqual([expect.stringContaining("Pricing"), expect.stringContaining("Artifacts user flow")]));
 	});
 
-	it("keeps two rows: past two in list view, and the gallery hides cards past two rows by width", async () => {
+	it("keeps two rows in list view, and one row in the gallery, hiding cards past it by width", async () => {
 		const user = userEvent.setup();
 		seed([opened("a1", "2026-10-13T00:00:00Z"), opened("a2", "2026-10-13T01:00:00Z"), opened("a3", "2026-10-13T02:00:00Z"), opened("a4", "2026-10-13T03:00:00Z"), opened("a5", "2026-10-13T04:00:00Z"), opened("a6", "2026-10-13T05:00:00Z"), opened("a7", "2026-10-13T06:00:00Z")]);
 		renderView();
 		const items = within(recentList()).getAllByRole("listitem");
 		expect(items).toHaveLength(6);
 		expect(items.slice(0, 2).every((item) => !item.className.includes("hidden"))).toBe(true);
-		expect(items[2]).toHaveClass("hidden", "@lg:block");
-		expect(items[5]).toHaveClass("hidden", "@2xl:block");
+		expect(items[2]).toHaveClass("hidden", "@2xl:block");
+		expect(items[5]).toHaveClass("hidden", "@7xl:block");
 		await user.click(screen.getByRole("button", { name: "List view" }));
 		expect(within(recentList()).getAllByRole("listitem")).toHaveLength(2);
 	});
