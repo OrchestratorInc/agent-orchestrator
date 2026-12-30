@@ -260,12 +260,14 @@ func (present *tokenPresent) UnmarshalJSON(data []byte) error {
 }
 
 type loginFingerprint struct {
+	present    bool
 	expiryOnly bool
 	value      string
 }
 
 func (id *loginFingerprint) UnmarshalJSON(data []byte) error {
-	if !id.expiryOnly && len(data) > 2 && data[0] == '"' {
+	id.present = len(data) > 2 && data[0] == '"' && len(bytes.TrimSpace(data[1:len(data)-1])) > 0
+	if !id.expiryOnly && id.present {
 		id.value = (Credential{Kind: KindOAuthToken, Provider: ProviderFirstParty}).fingerprint(bytes.TrimSpace(data[1 : len(data)-1]))
 	}
 	return nil
@@ -288,7 +290,7 @@ func oauthFromCredentialsJSON(data []byte, expiryOnly bool) (storedOAuth, bool) 
 		return storedOAuth{}, false
 	}
 	for _, candidate := range []oauthFields{payload.ClaudeAiOauth, payload.oauthFields} {
-		if candidate.AccessToken.value == "" && !(expiryOnly && candidate.ExpiresAt > 0) {
+		if !candidate.AccessToken.present {
 			continue
 		}
 		stored := storedOAuth{fingerprint: candidate.AccessToken.value, kind: KindOAuthToken}

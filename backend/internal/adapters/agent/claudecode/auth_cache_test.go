@@ -3,7 +3,9 @@ package claudecode
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -115,4 +117,46 @@ func TestPluginInvalidationDropsTheCachedCLIReport(t *testing.T) {
 	if got := read(); got != ports.AgentAuthStatusUnauthorized {
 		t.Fatalf("after invalidation = %q, want unauthorized", got)
 	}
+}
+
+func TestClaudeAuthWaitersRetryCanceledProbeOnce(t *testing.T) {
+	previous := claudeAuthCommand
+	defer func() { claudeAuthCommand = previous; InvalidateAuthCache() }()
+	InvalidateAuthCache()
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		release := make(chan struct{})
+		claudeAuthCommand = func(ctx context.Context, _ string, _ string, _ map[string]string) (claudeCommandOutput, error) {
+			calls.Add(1)
+			select {
+			case <-ctx.Done():
+				return claudeCommandOutput{}, ctx.Err()
+			case <-release:
+				return claudeCommandOutput{Stdout: []byte(`{"loggedIn":true}`)}, nil
+			}
+		}
+		p := &Plugin{}
+		ctx, cancel := context.WithCancel(t.Context())
+		go p.claudeCLIAuthReport(ctx, "claude", "", nil, "")
+		synctest.Wait()
+		for range 8 {
+			go func() {
+				report, ok := p.claudeCLIAuthReport(t.Context(), "claude", "", nil, "")
+				if !ok || report.status() != ports.AgentAuthStatusConfigured {
+					t.Error("live caller lost its status check")
+				}
+			}()
+		}
+		synctest.Wait()
+		if calls.Load() != 1 {
+			t.Errorf("started %d cold checks", calls.Load())
+		}
+		cancel()
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		if calls.Load() != 2 {
+			t.Errorf("expected one shared retry, got %d calls", calls.Load())
+		}
+	})
 }

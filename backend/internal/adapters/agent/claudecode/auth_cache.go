@@ -89,10 +89,11 @@ type cliCache[T any] struct {
 }
 
 type cliEntry[T any] struct {
-	ready   chan struct{}
-	expires time.Time
-	value   T
-	err     error
+	ready     chan struct{}
+	abandoned bool
+	expires   time.Time
+	value     T
+	err       error
 }
 
 func (c *cliCache[T]) load(ctx context.Context, key string, run func() (T, error)) (T, bool, error) {
@@ -103,15 +104,21 @@ func (c *cliCache[T]) load(ctx context.Context, key string, run func() (T, error
 			delete(c.entries, k)
 		}
 	}
-	if entry := c.entries[key]; entry != nil {
+	for c.entries[key] != nil {
+		entry := c.entries[key]
 		c.mu.Unlock()
 		select {
 		case <-entry.ready:
-			return entry.value, true, entry.err
+			if !entry.abandoned {
+				return entry.value, true, entry.err
+			}
 		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
 			var zero T
 			return zero, false, ctx.Err()
 		}
+		c.mu.Lock()
 	}
 	if c.entries == nil {
 		c.entries = make(map[string]*cliEntry[T])
@@ -127,7 +134,8 @@ func (c *cliCache[T]) load(ctx context.Context, key string, run func() (T, error
 		ttl = negativeAuthCacheTTL
 	}
 	entry.expires = time.Now().Add(ttl)
-	if ctx.Err() != nil && c.entries[key] == entry {
+	entry.abandoned = ctx.Err() != nil && entry.err != nil
+	if entry.abandoned && c.entries[key] == entry {
 		delete(c.entries, key)
 	}
 	close(entry.ready)

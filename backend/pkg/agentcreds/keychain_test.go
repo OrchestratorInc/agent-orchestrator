@@ -5,10 +5,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestKeychainUsesAccountConfigDirectory(t *testing.T) {
@@ -233,5 +236,28 @@ func TestKeychainValueFormats(t *testing.T) {
 				t.Fatalf("resolved = %v, secret = %q, kind = %q", found, cred.Secret, cred.Kind)
 			}
 		})
+	}
+}
+
+func TestClaudeRenewalCheckHonorsKeychainBeforeExpiredFile(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".claude")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".credentials.json"), []byte(`{"accessToken":"old","refreshToken":"refresh","expiresAt":1000}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts := ResolveOptions{GOOS: "darwin", AllowKeychain: true, Env: envFrom(map[string]string{"USER": "someone", "HOME": home}), Runner: fakeKeychain()}
+	if !ClaudeRenewalPending(t.Context(), opts, time.Now()) {
+		t.Fatal("missing keychain item should use expired file")
+	}
+	for _, service := range []string{keychainServiceCredentials, keychainServiceManagedKey} {
+		for _, value := range []string{"sk-ant-api-fixture", `{"accessToken":"current"}`} {
+			opts.Runner = fakeKeychain([3]string{service, "someone", value})
+			if ClaudeRenewalPending(t.Context(), opts, time.Now()) {
+				t.Errorf("stale file shadowed %s", service)
+			}
+		}
 	}
 }

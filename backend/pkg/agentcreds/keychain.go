@@ -121,9 +121,6 @@ func readKeychain(ctx context.Context, opts ResolveOptions, expiryOnly bool) (st
 		}
 	}
 
-	if expiryOnly {
-		return storedOAuth{}, false
-	}
 	// Fall through to "Claude Code", the service Claude Code v2.1.268+ uses
 	// for the /login managed key. The value is a raw sk-ant-api* key, though
 	// a setup token (sk-ant-oat*) could also land here, so the Kind is
@@ -136,7 +133,7 @@ func readKeychain(ctx context.Context, opts ResolveOptions, expiryOnly bool) (st
 		return storedOAuth{}, false
 	}
 	defer clear(apiKeyOut)
-	return keychainCredential(apiKeyOut, false)
+	return keychainCredential(apiKeyOut, expiryOnly)
 }
 
 // keychainCredential reads a value printed by `security find-generic-password -w`:
@@ -157,8 +154,11 @@ func keychainCredential(out []byte, expiryOnly bool) (storedOAuth, bool) {
 	if stored, ok := oauthFromCredentialsJSON(value, expiryOnly); ok {
 		return stored, true
 	}
-	if expiryOnly || !isBareClaudeToken(value) {
+	if !isBareClaudeToken(value) {
 		return storedOAuth{}, false
+	}
+	if expiryOnly {
+		return storedOAuth{}, true
 	}
 	if bytes.HasPrefix(value, []byte("sk-ant-oat")) {
 		id := (Credential{Kind: KindOAuthToken, Provider: ProviderFirstParty}).fingerprint(value)
