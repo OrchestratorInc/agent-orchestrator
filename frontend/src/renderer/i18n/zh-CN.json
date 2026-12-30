@@ -91,7 +91,7 @@
 	"dictation.onDevice": "设备端",
 	"dictation.cloud": "Cloud",
 	"dictation.cloudConsentTitle": "使用 Cloud 听写？",
-	"dictation.cloudConsentBody": "你说话时，音频会发送到 Orchestrator，并由 {{provider}} 转写。取消无法撤回已发送的音频。",
+	"dictation.cloudConsentBody": "你说话时，音频会发送到 Orchestrator，并由 {{provider}} 转写。{{provider}} 可能会保留音频和文字。取消无法撤回已发送的音频。",
 	"dictation.cloudConsentConfirm": "允许并开始",
 	"dictation.cloudUnavailableTitle": "Cloud 听写不可用",
 	"dictation.cloudPlanRequired": "你的套餐不包含 Cloud 听写。你可以改用设备端。",

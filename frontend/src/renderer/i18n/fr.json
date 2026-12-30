@@ -92,7 +92,7 @@
 	"dictation.onDevice": "Sur l'appareil",
 	"dictation.cloud": "Cloud",
 	"dictation.cloudConsentTitle": "Utiliser la dictée Cloud ?",
-	"dictation.cloudConsentBody": "Pendant que vous parlez, votre audio est envoyé à Orchestrator et transcrit par {{provider}}. Annuler ne permet pas de récupérer l'audio déjà envoyé.",
+	"dictation.cloudConsentBody": "Pendant que vous parlez, votre audio est envoyé à Orchestrator et transcrit par {{provider}}, qui peut conserver l'audio et le texte. Annuler ne permet pas de récupérer l'audio déjà envoyé.",
 	"dictation.cloudConsentConfirm": "Autoriser et démarrer",
 	"dictation.cloudUnavailableTitle": "La dictée Cloud n'est pas disponible",
 	"dictation.cloudPlanRequired": "Votre forfait n'inclut pas la dictée Cloud. Vous pouvez utiliser l'appareil.",

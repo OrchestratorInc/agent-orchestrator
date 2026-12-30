@@ -116,7 +116,7 @@
 	"dictation.onDevice": "On-device",
 	"dictation.cloud": "Cloud",
 	"dictation.cloudConsentTitle": "Use Cloud dictation?",
-	"dictation.cloudConsentBody": "While you speak, your audio is sent to Orchestrator and transcribed by {{provider}}. Cancelling can't recall audio already sent.",
+	"dictation.cloudConsentBody": "While you speak, your audio is sent to Orchestrator and transcribed by {{provider}}, which may keep the audio and text. Cancelling can't recall audio already sent.",
 	"dictation.cloudConsentConfirm": "Allow and start",
 	"dictation.cloudUnavailableTitle": "Cloud dictation isn't available",
 	"dictation.cloudPlanRequired": "Your plan doesn't include Cloud dictation. You can use On-device instead.",
