@@ -6,7 +6,8 @@ import { contrastRatio, overlay, withAlpha } from "./theme-color";
 import { THEMES } from "./theme-palettes";
 import { buildThemeStylesheet, deriveThemeTokens } from "./theme-tokens";
 
-const tokensCss = readFileSync(resolve(__dirname, "../../styles/tokens.css"), "utf8");
+const tokensCss = ["foundations.generated.css", "tokens.css"]
+	.map((file) => readFileSync(resolve(__dirname, "../../styles", file), "utf8")).join("\n");
 
 describe("theme tokens", () => {
 	it.each([
@@ -79,7 +80,7 @@ describe("theme tokens", () => {
 	// above the dialog; light must not paint both the same white, or the
 	// fields (folder, owner, repository URL) have no visible edge.
 	it("keeps light-theme import fields off the dialog surface", () => {
-		const block = tokensCss.match(/:root\[data-theme="light"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+		const block = [...tokensCss.matchAll(/:root\[data-theme="light"\]\s*\{([\s\S]*?)\n\}/g)].map((match) => match[1]).join("\n");
 		const declared = new Map([...block.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(([, name, value]) => [name, value.trim()]));
 		const resolve = (value: string, seen = new Set<string>()): string => {
 			const reference = value.match(/^var\((--[\w-]+)\)$/)?.[1];
@@ -108,7 +109,6 @@ describe("theme tokens", () => {
 				if (worst(p.purple) >= 4.5) expect(merged, `${theme.id}/${mode}`).toBe(p.purple);
 			}
 		}
-		// Orchestrate's own values are written out in tokens.css.
 		expect([...tokensCss.matchAll(/--color-status-merged: (#\w+);/g)].map((match) => match[1])).toEqual(
 			(["dark", "light"] as const).map((mode) => deriveThemeTokens(THEMES[0][mode], mode)["--color-status-merged"]),
 		);
