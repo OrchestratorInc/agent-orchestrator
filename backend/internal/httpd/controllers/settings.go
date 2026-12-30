@@ -21,6 +21,7 @@ type SettingsService interface {
 	SetStandaloneDefault(ctx context.Context, value domain.StandaloneDefault) (settingssvc.Snapshot, error)
 	SetChatHibernationEnabled(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetSkillSharing(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
+	SetNewAgentsHost(ctx context.Context, hostID string) (settingssvc.Snapshot, error)
 	SetBrowserScripts(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetBackgroundCI(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetVersionRefresh(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
@@ -63,6 +64,7 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Patch("/settings/session-interface", c.setSessionInterface)
 	r.Patch("/settings/chat-hibernation", c.setChatHibernation)
 	r.Patch("/settings/skill-sharing", c.setSkillSharing)
+	r.Patch("/settings/new-agents-host", c.setNewAgentsHost)
 	r.Patch("/settings/browser-scripts", c.setBrowserScripts)
 	c.registerSharedSkills(r)
 	r.Patch("/settings/background-ci", c.setBackgroundCI)
@@ -158,6 +160,28 @@ func (c *SettingsController) setSkillSharing(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	snapshot, err := c.Svc.SetSkillSharing(r.Context(), *req.Enabled)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+func (c *SettingsController) setNewAgentsHost(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/new-agents-host")
+		return
+	}
+	var req UpdateNewAgentsHostRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if req.HostID == nil || len(*req.HostID) > maxHostIDLength {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"NEW_AGENTS_HOST_INVALID", "hostId must be a host's ID, or empty for this computer", nil)
+		return
+	}
+	snapshot, err := c.Svc.SetNewAgentsHost(r.Context(), *req.HostID)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -545,6 +569,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		BrowserScripts:         c.browserScripts(snapshot),
 		BackgroundCI:           snapshot.BackgroundCI,
 		NotificationsRevamp:    snapshot.NotificationsRevamp,
+		NewAgentsHost:          snapshot.NewAgentsHost,
 		OrchestratorMode:       snapshot.OrchestratorMode.WithDefault(),
 		OrchestratorNotifications: OrchestratorNotificationSettings{
 			NeedsYou: snapshot.OrchestratorNotifications.NeedsYou,

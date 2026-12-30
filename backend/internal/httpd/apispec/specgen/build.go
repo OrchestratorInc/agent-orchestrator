@@ -256,6 +256,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateComputerUseRequest":                  "UpdateComputerUseRequest",
 	"ControllersUpdateCommitAttributionRequest":            "UpdateCommitAttributionRequest",
 	"ControllersUpdateSkillSharingRequest":                 "UpdateSkillSharingRequest",
+	"ControllersUpdateNewAgentsHostRequest":                "UpdateNewAgentsHostRequest",
 	"ControllersUpdateBrowserScriptsRequest":               "UpdateBrowserScriptsRequest",
 	"ControllersLocalSkillResponse":                        "LocalSkillResponse",
 	"ControllersLocalSkillsResponse":                       "LocalSkillsResponse",
@@ -2420,6 +2421,17 @@ func shellTerminalOperations() []operation {
 			method: http.MethodPatch, path: "/api/v1/settings/skill-sharing", id: "updateSkillSharing", tag: "settings",
 			summary: "Turn sharing the user's skills with every agent on or off",
 			reqBody: controllers.UpdateSkillSharingRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/settings/new-agents-host", id: "updateNewAgentsHost", tag: "settings",
+			summary: "Choose the host that new chats and tests of this computer run on",
+			reqBody: controllers.UpdateNewAgentsHostRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},

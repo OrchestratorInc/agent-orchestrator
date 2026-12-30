@@ -5204,7 +5204,7 @@
 	"remote.loadingHosts": "Gespeicherte Hosts werden geladen…",
 	"remote.emptyHosts": "Noch keine Hosts. Fügen Sie unten einen hinzu.",
 	"remote.newAgentsOn": "Neue Agenten starten auf",
-	"remote.newAgentsOnDescription": "Ein Remote-Host wird nur verwendet, wenn er online ist und das Projekt hat. Sie können das in jedem Chat ändern.",
+	"remote.newAgentsOnDescription": "Ein Remote-Host wird nur verwendet, wenn er online ist und das Projekt hat. Sie können das in jedem Chat ändern. Tests mit ao verify laufen ebenfalls dort.",
 	"remote.editHost": "{{label}} bearbeiten",
 	"remote.removeHost": "{{label}} entfernen",
 	"remote.setupHint": "Führen Sie ao remote pair auf dem anderen Computer aus, um die Adresse und einen einmaligen Kopplungscode zu erhalten. Ist der Fernzugriff aus, führen Sie dort zuerst ao remote on aus.",

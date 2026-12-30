@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,6 +26,9 @@ const (
 	forwardHostID   = "h_b"
 	forwardPassword = "pairing-secret"
 )
+
+// forwarded guards what the sessions show, which a test changes.
+var forwarded sync.Mutex
 
 // forwardHost is another of the account's machines, behind the listener a real
 // daemon has, with sessions that show the given addresses.
@@ -38,6 +42,8 @@ func forwardHost(t *testing.T, shown map[string]string) {
 			return
 		}
 		id := strings.TrimPrefix(r.URL.Path, "/api/v1/sessions/")
+		forwarded.Lock()
+		defer forwarded.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{"session": map[string]string{"id": id, "previewUrl": shown[id]}})
 	})
 	lan := httpd.NewMobileLAN(api, forwardHostID, 0, slog.New(slog.DiscardHandler), nil)
@@ -62,7 +68,8 @@ func shopServer(t *testing.T) *httptest.Server {
 
 func TestPreviewForwardServesTheAppOfAnotherMachine(t *testing.T) {
 	app := shopServer(t)
-	forwardHost(t, map[string]string{"shop-12": app.URL + "/cart"})
+	shown := map[string]string{"shop-12": app.URL + "/cart"}
+	forwardHost(t, shown)
 
 	out, stdout := io.Pipe()
 	var stderr bytes.Buffer
@@ -97,6 +104,15 @@ func TestPreviewForwardServesTheAppOfAnotherMachine(t *testing.T) {
 			t.Fatalf("body = %q", body)
 		}
 		client.CloseIdleConnections()
+	}
+
+	// The session's app stopped, and its port is now another app's.
+	forwarded.Lock()
+	shown["shop-12"] = ""
+	forwarded.Unlock()
+	if resp, err := client.Get(address.String()); err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("the address reaches an app that is not the session's")
 	}
 
 	interrupt()

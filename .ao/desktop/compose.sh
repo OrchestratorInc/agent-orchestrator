@@ -4,7 +4,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Runs with the same packages share them, runs with different ones never meet.
-modules="$(cat "$here/../../frontend/package-lock.json" "$here/../../packages/product-ui/package-lock.json" | sha256sum | cut -c1-12)"
+modules="$(cat "$here/../../frontend/package-lock.json" "$here/../../packages/product-ui/package-lock.json" | if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -c1-12)"
 export AO_DESKTOP_MODULES="ao-desktop-modules-$modules"
 files=(-f "$here/compose.yaml")
 [[ -z "${AO_DESKTOP_COMPOSE:-}" ]] || files+=(-f "$AO_DESKTOP_COMPOSE")

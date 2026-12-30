@@ -5144,7 +5144,7 @@
 	"remote.loadingHosts": "Kayıtlı makineler yükleniyor…",
 	"remote.emptyHosts": "Henüz makine yok. Aşağıdan ekleyin.",
 	"remote.newAgentsOn": "Yeni aracıların başlayacağı yer",
-	"remote.newAgentsOnDescription": "Uzak makine yalnızca çevrimiçiyse ve proje onda varsa kullanılır. Bunu her sohbette değiştirebilirsiniz.",
+	"remote.newAgentsOnDescription": "Uzak makine yalnızca çevrimiçiyse ve proje onda varsa kullanılır. Bunu her sohbette değiştirebilirsiniz. ao verify testleri de orada çalışır.",
 	"remote.editHost": "{{label}} makinesini düzenle",
 	"remote.removeHost": "{{label}} makinesini kaldır",
 	"remote.setupHint": "Adresini ve tek kullanımlık eşleştirme kodunu almak için diğer makinede ao remote pair komutunu çalıştırın. Uzaktan erişim kapalıysa önce o makinede ao remote on komutunu çalıştırın.",

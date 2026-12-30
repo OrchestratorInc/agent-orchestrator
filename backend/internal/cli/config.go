@@ -67,6 +67,7 @@ var settingsNotCopied = map[string]string{
 	"trackerIntakeEnabled":   "not a setting",
 	"chatHibernationEnabled": "a developer switch that resets when Orchestrator starts",
 	"notificationsRevamp":    "the app keeps it in step with its own switch",
+	"newAgentsHost":          "it names a machine that computer uses",
 	"computerUse":            "it needs that computer's screen and Cua Driver",
 	"claudeInChrome":         "it needs that computer's Chrome",
 	"browserScripts":         "it needs that computer's desktop app",

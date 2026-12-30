@@ -332,6 +332,7 @@ this grant is read, and session.send needs operate
 | `3` | A person must act: the session waits for an answer or an approval. |
 | `4` | Still going when the wait ended. Do not start it again. |
 | `5` | Refused: by the grant or the token, or by a rule of the command, such as `ao artifact share` on a link only the user may change. Do not retry; tell the person what was refused. |
+| `77` | `ao verify` only: nothing could be tested, for lack of Docker or of the chosen machine. No test failed; the message says what is missing. |
 
 A failed command prints its error on stderr. When the error is a mistyped
 command, subcommand or flag, `Did you mean this?` follows with the closest
@@ -754,7 +755,7 @@ the report. Re-running skips rows that already exist.
 | `ao preview clear`                  | `DELETE /api/v1/sessions/{id}/preview`         |
 | `ao preview start/status/stop`      | `POST/GET/DELETE /api/v1/sessions/{id}/preview/server` |
 | `ao preview forward <session> [--host <name>]` | `GET /api/v1/sessions/{id}`; with `--host` then one `GET /api/v1/loopback-tunnel?port=` WebSocket on that machine for each connection to the printed address, until interrupted |
-| `ao verify [--with <branch or pull request>] [--repo <name>=<folder>] [--url <address>] [--size <width>x<height>] [-- <test>]` | runs locally; adds its report to the session's artifacts |
+| `ao verify [--with <branch or pull request>] [--repo <name>=<folder>] [--url <address>] [--on <machine>] [--size <width>x<height>] [-- <test>]` | `GET /settings` for the chosen machine; runs locally, or on a remote host over one `/verify-run` WebSocket; adds its report to the session's artifacts |
 | `ao verify say <subtitle>` | runs locally, in the test of `ao verify`: starts a scene of its video |
 | `ao verify cut` | runs locally, in the test of `ao verify`: leaves out what follows |
 | `ao artifact add <path>...`         | `POST /api/v1/sessions/{id}/artifact-registrations` |

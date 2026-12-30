@@ -5263,7 +5263,7 @@
 	"remote.loadingHosts": "Loading saved hosts…",
 	"remote.emptyHosts": "No hosts yet. Add one below.",
 	"remote.newAgentsOn": "New agents start on",
-	"remote.newAgentsOnDescription": "A remote host is used only when it is online and has the project. You can change this in each chat.",
+	"remote.newAgentsOnDescription": "A remote host is used only when it is online and has the project. You can change this in each chat. Tests with ao verify also run there.",
 	"remote.editHost": "Edit {{label}}",
 	"remote.removeHost": "Remove {{label}}",
 	"remote.setupHint": "Run ao remote pair on the other machine to get its address and a one-time pairing code. If remote access is off, run ao remote on there first.",

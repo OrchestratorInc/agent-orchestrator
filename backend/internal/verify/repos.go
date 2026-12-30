@@ -2,6 +2,8 @@ package verify
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"maps"
 	"net/url"
@@ -23,18 +25,21 @@ var (
 	repoName       = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	repositoryName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9_][A-Za-z0-9._-]*$`)
 	pullRequest    = regexp.MustCompile(`^([1-9]\d*)$`)
-	pullRequestURL = regexp.MustCompile(`^https?://[^/]+/([^/]+/[^/]+)/pull/([1-9]\d*)(?:[/?#].*)?$`)
+	pullRequestURL = regexp.MustCompile(`^https?://([^/]+)/([^/]+/[^/]+)/pull/([1-9]\d*)(?:[/?#].*)?$`)
+	// notInBranch is what git allows in no branch's name. A colon would make it
+	// write what it fetches to a branch of this checkout.
+	notInBranch = regexp.MustCompile(`[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{|//|^[-/+]|[/.]$|\.lock$`)
 )
 
 // Repo is another repository's checkout that a run uses.
 type Repo struct {
 	Name string `json:"name"`
 	// Repository is "owner/name", or empty for a folder the person gave.
-	Repository string   `json:"repository,omitempty"`
-	Commit     string   `json:"commit,omitempty"`
-	With       []string `json:"with,omitempty"`
-	Dirty      bool     `json:"dirty,omitempty"`
-	Dir        string   `json:"-"`
+	Repository string `json:"repository,omitempty"`
+	Commit     string `json:"commit,omitempty"`
+	With       []With `json:"with,omitempty"`
+	Dirty      bool   `json:"dirty,omitempty"`
+	Dir        string `json:"-"`
 }
 
 // Env is the variable that has the checkout's path.
@@ -44,17 +49,28 @@ func (r Repo) Env() string { return "AO_VERIFY_REPO_" + strings.ToUpper(r.Name) 
 // request, of this repository or of another one.
 type With struct {
 	// Repository is "owner/name", or empty for this checkout's repository.
-	Repository string
+	Repository string `json:"repository,omitempty"`
+	// Host is the one in a pull request's address.
+	Host string `json:"host,omitempty"`
 	// Ref is what to fetch, and Name how the person wrote it.
-	Ref, Name string
+	Ref  string `json:"ref"`
+	Name string `json:"name"`
+	// Commit is what was merged. Before that it is the branch's commit on the
+	// computer that sent it. Local is whether origin does not have it.
+	Commit string `json:"commit,omitempty"`
+	Local  bool   `json:"local,omitempty"`
 }
+
+const branchRef = "refs/heads/"
+
+func (w With) branch() bool { return strings.HasPrefix(w.Ref, branchRef) }
 
 // ParseWith reads "feature/cart", "#12", "owner/name#12", "owner/name@branch"
 // or a pull request's address.
 func ParseWith(value string) (With, error) {
 	with := With{Ref: value, Name: value}
 	if found := pullRequestURL.FindStringSubmatch(value); found != nil {
-		return With{Repository: found[1], Ref: "refs/pull/" + found[2] + "/head", Name: found[1] + "#" + found[2]}, nil
+		return With{Host: strings.ToLower(found[1]), Repository: found[2], Ref: "refs/pull/" + found[3] + "/head", Name: found[2] + "#" + found[3]}, nil
 	}
 	if repository, number, ok := strings.Cut(value, "#"); ok && (repository == "" || repositoryName.MatchString(repository)) {
 		if found := pullRequest.FindStringSubmatch(number); found != nil {
@@ -64,9 +80,10 @@ func ParseWith(value string) (With, error) {
 	if repository, branch, ok := strings.Cut(value, "@"); ok && repositoryName.MatchString(repository) {
 		with = With{Repository: repository, Ref: branch, Name: value}
 	}
-	if with.Ref == "" || strings.HasPrefix(with.Ref, "-") {
+	if with.Ref == "" || notInBranch.MatchString(with.Ref) {
 		return With{}, fmt.Errorf("%q is not a branch or a pull request", value)
 	}
+	with.Ref = branchRef + with.Ref
 	return with, nil
 }
 
@@ -84,18 +101,39 @@ func checkRepos(repos map[string]string) error {
 }
 
 // SplitWith keeps the changes of root's own repository apart from those of
-// others.
-func SplitWith(ctx context.Context, root string, changes []With) (own, others []With) {
+// others. All are on origin's host.
+func SplitWith(ctx context.Context, root string, changes []With) (own, others []With, err error) {
 	origin, _ := Git(ctx, root, "config", "--get", "remote.origin.url")
-	self := repositoryOf(origin)
+	self, host := repositoryOf(origin), hostOf(origin)
 	for _, change := range changes {
+		if change.Host != "" && change.Host != host {
+			return nil, nil, fmt.Errorf("%s is on %s, and this checkout's origin is not", change.Name, change.Host)
+		}
 		if change.Repository == "" || strings.EqualFold(change.Repository, self) {
 			own = append(own, change)
 		} else {
 			others = append(others, change)
 		}
 	}
-	return own, others
+	return own, others, nil
+}
+
+// hostOf is the host of a remote's address as a pull request's address has it.
+func hostOf(remote string) string {
+	host := ""
+	if parsed, err := url.Parse(remote); err == nil && strings.Contains(remote, "://") {
+		host = parsed.Host
+		if parsed.Scheme == "ssh" || parsed.Port() == "443" {
+			host = parsed.Hostname() // that port is not the web page's
+		}
+	} else if before, _, ok := strings.Cut(remote, ":"); ok {
+		host = before[strings.LastIndex(before, "@")+1:]
+	}
+	switch host = strings.ToLower(host); host {
+	case "ssh.github.com", "www.github.com":
+		return "github.com"
+	}
+	return host
 }
 
 // repositoryOf is "owner/name" of a remote's address.
@@ -121,6 +159,22 @@ func siblingRemote(origin, repository string) (string, error) {
 	return prefix + repository + strings.TrimPrefix(origin, base), nil
 }
 
+// CheckNames is what is wrong with folders and changes that a person gave for
+// the recipe's repos.
+func CheckNames(repos, given map[string]string, changes []With) error {
+	for name := range given {
+		if repos[name] == "" {
+			return fmt.Errorf("%s names no %q in repos", RecipePath, name)
+		}
+	}
+	for _, change := range changes {
+		if !slices.ContainsFunc(slices.Collect(maps.Values(repos)), func(repository string) bool { return strings.EqualFold(repository, change.Repository) }) {
+			return fmt.Errorf("%s is of another repository, which %s does not name in repos", change.Name, RecipePath)
+		}
+	}
+	return nil
+}
+
 // CheckOutRepos makes the checkouts of the recipe's other repositories: the
 // folder in given, else a throwaway checkout of the newest default branch with
 // changes merged into it. The clones stay below lockDir for the next run.
@@ -138,15 +192,8 @@ func CheckOutRepos(ctx context.Context, root, lockDir string, repos, given map[s
 			found, remove = nil, nil
 		}
 	}()
-	for name := range given {
-		if repos[name] == "" {
-			return nil, remove, fmt.Errorf("%s names no %q in repos", RecipePath, name)
-		}
-	}
-	for _, change := range changes {
-		if !slices.ContainsFunc(slices.Collect(maps.Values(repos)), func(repository string) bool { return strings.EqualFold(repository, change.Repository) }) {
-			return nil, remove, fmt.Errorf("%s is of another repository, which %s does not name in repos", change.Name, RecipePath)
-		}
+	if err := CheckNames(repos, given, changes); err != nil {
+		return nil, remove, err
 	}
 	for _, name := range slices.Sorted(maps.Keys(repos)) {
 		repo := Repo{Name: name, Repository: repos[name]}
@@ -154,7 +201,6 @@ func CheckOutRepos(ctx context.Context, root, lockDir string, repos, given map[s
 		for _, change := range changes {
 			if strings.EqualFold(change.Repository, repo.Repository) {
 				merge = append(merge, change)
-				repo.With = append(repo.With, change.Name)
 			}
 		}
 		if dir := given[name]; dir != "" {
@@ -176,7 +222,7 @@ func CheckOutRepos(ctx context.Context, root, lockDir string, repos, given map[s
 				return nil, remove, fmt.Errorf("%s: %w", repo.Repository, checkOutErr)
 			}
 			removes = append(removes, removeOne)
-			repo.Dir = checkout
+			repo.Dir, repo.With = checkout, merge
 		}
 		if repo.Commit, err = Git(ctx, repo.Dir, "rev-parse", "HEAD"); err != nil {
 			return nil, remove, err
@@ -193,29 +239,35 @@ func cloneBeside(ctx context.Context, root, cacheDir, repository string) (string
 	if err != nil {
 		return "", err
 	}
-	clone := filepath.Join(cacheDir, strings.ReplaceAll(strings.ToLower(repository), "/", "__")+".git")
-	if _, err := os.Stat(clone); err != nil {
-		if err := os.MkdirAll(cacheDir, 0o700); err != nil {
-			return "", err
-		}
-		partial, err := os.MkdirTemp(cacheDir, ".clone-")
-		if err != nil {
-			return "", err
-		}
-		defer func() { _ = os.RemoveAll(partial) }()
-		// Old versions of the files come only when they are needed.
-		if _, err := Git(ctx, cacheDir, "clone", "--quiet", "--bare", "--filter=blob:none", "--", remote, partial); err != nil {
-			return "", fmt.Errorf("clone %s: %w", repository, err)
-		}
-		// Another run may have made it meanwhile.
-		if err := os.Rename(partial, clone); err != nil {
-			if _, statErr := os.Stat(clone); statErr != nil {
-				return "", err
-			}
-		}
+	return cloneOf(ctx, cacheDir, remote)
+}
+
+// cloneOf is this machine's clone of the repository at remote. Its origin never
+// changes: other runs may be using it.
+func cloneOf(ctx context.Context, cacheDir, remote string) (string, error) {
+	repository, sum := repositoryOf(remote), sha256.Sum256([]byte(remote))
+	clone := filepath.Join(cacheDir, strings.ReplaceAll(strings.ToLower(repository), "/", "__")+"-"+hex.EncodeToString(sum[:6])+".git")
+	if _, err := os.Stat(clone); err == nil {
+		return clone, nil
 	}
-	if _, err := Git(ctx, clone, "remote", "set-url", "origin", remote); err != nil {
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
 		return "", err
+	}
+	partial, err := os.MkdirTemp(cacheDir, ".clone-")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.RemoveAll(partial) }()
+	// Old versions of the files come only when they are needed. Without the other
+	// branches, none is ever taken from here that origin has deleted.
+	if _, err := Git(ctx, cacheDir, "clone", "--quiet", "--bare", "--single-branch", "--filter=blob:none", "--", remote, partial); err != nil {
+		return "", fmt.Errorf("clone %s: %w", repository, err)
+	}
+	// Another run may have made it meanwhile.
+	if err := os.Rename(partial, clone); err != nil {
+		if _, statErr := os.Stat(clone); statErr != nil {
+			return "", err
+		}
 	}
 	return clone, nil
 }

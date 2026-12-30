@@ -48,28 +48,23 @@ func (c *commandContext) forwardPreview(ctx context.Context, cmd *cobra.Command,
 	if c.onCloud() {
 		return usageError{errors.New("ao preview forward works for sessions on your own machines, not on Orchestrator Cloud")}
 	}
-	var found struct {
-		Session struct {
-			PreviewURL string `json:"previewUrl"`
-		} `json:"session"`
-	}
-	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(session), &found); err != nil {
+	app, port, err := c.sessionApp(ctx, session)
+	if err != nil {
 		return err
 	}
-	app, err := url.Parse(found.Session.PreviewURL)
-	port := 0
-	if err == nil && slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, app.Hostname()) {
-		port, _ = strconv.Atoi(app.Port())
-	}
-	if port == 0 {
-		return c.noApp(session, "session "+session+" shows no app now")
-	}
-	dial := c.dialHostLoopback
-	if c.host == "" {
-		dial = dialLocalPort
+	// Asked for each connection: once the app stops, its port can be another's.
+	dial := func(ctx context.Context) (net.Conn, error) {
+		_, port, err := c.sessionApp(ctx, session)
+		if err != nil {
+			return nil, err
+		}
+		if c.host == "" {
+			return dialLocalPort(ctx, port)
+		}
+		return c.dialHostLoopback(ctx, port)
 	}
 	// Say at once when the app does not run, not on its first use.
-	first, err := dial(ctx, port)
+	first, err := dial(ctx)
 	if err != nil {
 		var refused *hostcall.RefusedError
 		if errors.As(err, &refused) {
@@ -105,7 +100,7 @@ func (c *commandContext) forwardPreview(ctx context.Context, cmd *cobra.Command,
 		}
 		go func() {
 			defer func() { _ = local.Close() }()
-			remote, err := dial(ctx, port)
+			remote, err := dial(ctx)
 			if err != nil {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "No connection to the app: %v\n", err)
 				return
@@ -122,6 +117,27 @@ func (c *commandContext) forwardPreview(ctx context.Context, cmd *cobra.Command,
 	}
 }
 
+// sessionApp is the address of the app that the session shows now, and its port.
+func (c *commandContext) sessionApp(ctx context.Context, session string) (*url.URL, int, error) {
+	var found struct {
+		Session struct {
+			PreviewURL string `json:"previewUrl"`
+		} `json:"session"`
+	}
+	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(session), &found); err != nil {
+		return nil, 0, err
+	}
+	app, err := url.Parse(found.Session.PreviewURL)
+	port := 0
+	if err == nil && slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, app.Hostname()) {
+		port, _ = strconv.Atoi(app.Port())
+	}
+	if port == 0 {
+		return nil, 0, c.noApp(session, "session "+session+" shows no app now")
+	}
+	return app, port, nil
+}
+
 func (c *commandContext) noApp(session, problem string) error {
 	return hintedError{errors.New(problem), c.onHost("its agent starts it: `ao send --session " + session + " --message \"Run ao preview start\"`")}
 }
@@ -136,26 +152,39 @@ func dialLocalPort(ctx context.Context, port int) (net.Conn, error) {
 	return nil, &hostcall.RefusedError{Message: fmt.Sprintf("nothing listens on port %d", port)}
 }
 
-// dialHostLoopback connects to a port of --host, and tries once more when the
-// account now lists the machine differently.
-func (c *commandContext) dialHostLoopback(ctx context.Context, port int) (net.Conn, error) {
+// dialHostLoopback connects to a port of --host.
+func (c *commandContext) dialHostLoopback(ctx context.Context, port int) (conn net.Conn, err error) {
+	host, err := c.dialHost(ctx, func(client *http.Client, host hostcall.Host) (err error) {
+		conn, err = hostcall.DialLoopback(ctx, client, host, port)
+		return err
+	})
+	var refused *hostcall.RefusedError
+	if err != nil && host.Label != "" && !errors.As(err, &refused) {
+		err = fmt.Errorf("%s: %w", host.Label, err)
+	}
+	return conn, err
+}
+
+// dialHost connects to --host with dial, and tries once more when the account
+// now lists the machine differently.
+func (c *commandContext) dialHost(ctx context.Context, dial func(*http.Client, hostcall.Host) error) (accountHost, error) {
 	client := *c.deps.HTTPClient
 	client.Timeout = 30 * time.Second // to connect; the connection itself has no limit
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	host, err := c.pinHost(ctx, false)
 	if err != nil {
-		return nil, err
+		return host, err
 	}
-	conn, err := hostcall.DialLoopback(ctx, &client, hostcall.Host(host), port)
+	err = dial(&client, hostcall.Host(host))
 	var refused *hostcall.RefusedError
 	if err == nil || errors.As(err, &refused) {
-		return conn, err
+		return host, err
 	}
 	fresh, refreshErr := c.pinHost(ctx, true)
 	if refreshErr != nil || fresh == host {
-		return nil, fmt.Errorf("%s: %w", host.Label, err)
+		return host, err
 	}
-	return hostcall.DialLoopback(ctx, &client, hostcall.Host(fresh), port)
+	return fresh, dial(&client, hostcall.Host(fresh))
 }
 
 // newPreviewHostCommand is the process that keeps the app of .ao/verify.json

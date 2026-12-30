@@ -14,7 +14,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode, notifications_revamp, orchestrator_needs_you_notifications, orchestrator_routine_notifications, standalone_default, browser_scripts, background_ci FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode, notifications_revamp, orchestrator_needs_you_notifications, orchestrator_routine_notifications, standalone_default, browser_scripts, background_ci, new_agents_host FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -45,6 +45,7 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.StandaloneDefault,
 		&i.BrowserScripts,
 		&i.BackgroundCI,
+		&i.NewAgentsHost,
 	)
 	return i, err
 }
@@ -232,6 +233,20 @@ type SetLimitHistoryParams struct {
 
 func (q *Queries) SetLimitHistory(ctx context.Context, arg SetLimitHistoryParams) error {
 	_, err := q.db.ExecContext(ctx, setLimitHistory, arg.LimitHistory, arg.UpdatedAt)
+	return err
+}
+
+const setNewAgentsHost = `-- name: SetNewAgentsHost :exec
+UPDATE app_settings SET new_agents_host = ?, updated_at = ? WHERE id = 1
+`
+
+type SetNewAgentsHostParams struct {
+	NewAgentsHost string
+	UpdatedAt     time.Time
+}
+
+func (q *Queries) SetNewAgentsHost(ctx context.Context, arg SetNewAgentsHostParams) error {
+	_, err := q.db.ExecContext(ctx, setNewAgentsHost, arg.NewAgentsHost, arg.UpdatedAt)
 	return err
 }
 

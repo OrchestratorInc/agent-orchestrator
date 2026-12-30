@@ -13,19 +13,20 @@ import (
 
 func TestParseWith(t *testing.T) {
 	for value, want := range map[string]With{
-		"feature/cart":           {Ref: "feature/cart", Name: "feature/cart"},
-		"fix/issue#12b":          {Ref: "fix/issue#12b", Name: "fix/issue#12b"},
+		"feature/cart":           {Ref: "refs/heads/feature/cart", Name: "feature/cart"},
+		"fix/issue#12b":          {Ref: "refs/heads/fix/issue#12b", Name: "fix/issue#12b"},
 		"#12":                    {Ref: "refs/pull/12/head", Name: "#12"},
 		"acme/shop#12":           {Repository: "acme/shop", Ref: "refs/pull/12/head", Name: "acme/shop#12"},
-		"acme/shop@feature/cart": {Repository: "acme/shop", Ref: "feature/cart", Name: "acme/shop@feature/cart"},
-		"user@home":              {Ref: "user@home", Name: "user@home"},
-		"https://github.com/acme/shop/pull/12/files": {Repository: "acme/shop", Ref: "refs/pull/12/head", Name: "acme/shop#12"},
+		"acme/shop@feature/cart": {Repository: "acme/shop", Ref: "refs/heads/feature/cart", Name: "acme/shop@feature/cart"},
+		"user@home":              {Ref: "refs/heads/user@home", Name: "user@home"},
+		"https://github.com/acme/shop/pull/12/files": {Host: "github.com", Repository: "acme/shop", Ref: "refs/pull/12/head", Name: "acme/shop#12"},
 	} {
 		if got, err := ParseWith(value); err != nil || got != want {
 			t.Errorf("%s: %+v, %v", value, got, err)
 		}
 	}
-	for _, value := range []string{"", "-f", "acme/shop@", "acme/shop@--upload-pack=x"} {
+	for _, value := range []string{"", "-f", "acme/shop@", "acme/shop@--upload-pack=x",
+		"refs/heads/topic:refs/heads/other", "+topic:refs/heads/spare", "topic:", "+topic", "a..b", "a b", "a^", "a*", "@{-1}", "a/", "a.lock"} {
 		if got, err := ParseWith(value); err == nil {
 			t.Errorf("%q was read as %+v", value, got)
 		}
@@ -96,7 +97,7 @@ func TestARunGetsTheOtherRepositoriesOfItsRecipe(t *testing.T) {
 		t.Fatal(err)
 	}
 	page, _ := os.ReadFile(filepath.Join(out, "report.html"))
-	if want := "With acme/app at " + found[0].Commit[:10] + " + acme/app#7"; !strings.Contains(string(page), want) {
+	if want := "With acme/app at " + found[0].Commit[:10] + " + acme/app#7 at " + found[0].With[0].Commit[:10]; !strings.Contains(string(page), want) {
 		t.Errorf("the report lacks %q", want)
 	}
 	remove()
@@ -151,7 +152,7 @@ func TestOtherRepositoriesThatCannotBeUsed(t *testing.T) {
 		change         With
 		want           string
 	}{
-		"not in the recipe":   {repos, nil, With{Repository: "acme/other", Ref: "main", Name: "acme/other@main"}, "does not name in repos"},
+		"not in the recipe":   {repos, nil, With{Repository: "acme/other", Ref: "refs/heads/main", Name: "acme/other@main"}, "does not name in repos"},
 		"unknown folder name": {repos, map[string]string{"web": "."}, With{}, `names no "web"`},
 		"no pull request":     {repos, nil, With{Repository: "acme/app", Ref: "refs/pull/99/head", Name: "acme/app#99"}, "pull request acme/app#99"},
 		"no repository":       {map[string]string{"app": "acme/gone"}, nil, With{}, "clone acme/gone"},
@@ -173,7 +174,13 @@ func TestOtherRepositoriesThatCannotBeUsed(t *testing.T) {
 
 func TestChangesOfThisRepositoryStayApart(t *testing.T) {
 	server, _ := twoRepositories(t)
-	own, others := SplitWith(t.Context(), server, []With{{Name: "a"}, {Repository: "Acme/Server", Name: "b"}, {Repository: "acme/app", Name: "c"}})
+	own, others, err := SplitWith(t.Context(), server, []With{{Name: "a"}, {Repository: "Acme/Server", Name: "b"}, {Repository: "acme/app", Name: "c"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := SplitWith(t.Context(), server, []With{{Host: "b.example", Repository: "acme/server", Name: "acme/server#7"}}); err == nil || !strings.Contains(err.Error(), "b.example") {
+		t.Errorf("a pull request of another host: %v", err)
+	}
 	names := func(changes []With) (all []string) {
 		for _, change := range changes {
 			all = append(all, change.Name)
@@ -200,6 +207,52 @@ func TestTheRecipesReposAreChecked(t *testing.T) {
 		}
 		if _, err := LoadRecipe(root); want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
 			t.Errorf("%s: %v, want %q", repos, err, want)
+		}
+	}
+}
+
+func TestHostOf(t *testing.T) {
+	for remote, want := range map[string]string{
+		"git@github.com:acme/shop.git":            "github.com",
+		"ssh://git@ssh.github.com:443/acme/shop":  "github.com",
+		"https://x:token@GitHub.com/acme/shop":    "github.com",
+		"https://git.example.com:8443/acme/shop":  "git.example.com:8443",
+		"ssh://git@git.example.com:22/acme/shop/": "git.example.com",
+		"file:///srv/git/acme/shop":               "",
+		"/srv/git/acme/shop":                      "",
+	} {
+		if got := hostOf(remote); got != want {
+			t.Errorf("%s: %q, want %q", remote, got, want)
+		}
+	}
+}
+
+// Two hosts can have a repository of the same name. Each keeps a clone of its
+// own, also when their runs overlap.
+func TestTheSameNameOnTwoHostsStaysApart(t *testing.T) {
+	locks, repos := t.TempDir(), map[string]string{"app": "acme/app"}
+	clones := map[string]string{}
+	var roots, apps []string
+	for range 2 {
+		server, app := twoRepositories(t)
+		commit(t, app, "host.txt", app)
+		clone, err := cloneBeside(t.Context(), server, filepath.Join(locks, "repos"), "acme/app")
+		if err != nil {
+			t.Fatal(err)
+		}
+		clones[app], roots, apps = clone, append(roots, server), append(apps, app)
+	}
+	for i, root := range roots {
+		found, remove, err := CheckOutRepos(t.Context(), root, locks, repos, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text, _ := os.ReadFile(filepath.Join(found[0].Dir, "host.txt")); string(text) != apps[i] {
+			t.Errorf("host %d: the checkout is of %q", i, text)
+		}
+		remove()
+		if origin := mustGit(t, clones[apps[i]], "config", "remote.origin.url"); origin != "file://"+apps[i] {
+			t.Errorf("host %d: the clone's origin is now %s", i, origin)
 		}
 	}
 }

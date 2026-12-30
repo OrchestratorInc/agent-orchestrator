@@ -46,6 +46,57 @@ func TestScenesAreWhatTheTestSpokeAbout(t *testing.T) {
 	}
 }
 
+// A test that fails after a cut, as at a sign-in, does not show it.
+func TestTheFailureSceneIsBlankAfterACut(t *testing.T) {
+	dir, began := t.TempDir(), time.Now()
+	for _, text := range []string{"sign in", ""} {
+		if err := Say(dir, text); err != nil {
+			t.Fatal(err)
+		}
+		if got := scenes(dir, began, time.Minute, true); got[len(got)-1].blank != (text == "") {
+			t.Fatalf("after %q: %+v", text, got)
+		}
+	}
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("needs ffmpeg")
+	}
+	recording, video := filepath.Join(dir, recordingFile), filepath.Join(dir, "video.mp4")
+	if err := ffmpeg(t.Context(), "-f", "lavfi", "-i", "color=red:size=640x360:rate=30:duration=2", "-pix_fmt", "yuv420p", recording); err != nil {
+		t.Fatal(err)
+	}
+	reds := func(blank bool) (count int) {
+		part := scene{from: 1900 * time.Millisecond, to: 2 * time.Second, text: failedLine, failed: true, blank: blank}
+		if err := makeDemo(t.Context(), recording, video, filepath.Join(dir, "sheet.png"), []scene{part}); err != nil {
+			t.Fatal(err)
+		}
+		frame := filepath.Join(dir, "frame.png")
+		if err := ffmpeg(t.Context(), "-ss", "1", "-i", video, "-frames:v", "1", frame); err != nil {
+			t.Fatal(err)
+		}
+		file, err := os.Open(frame)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = file.Close() }()
+		picture, err := png.Decode(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for y := range 350 {
+			if r, g, _, _ := picture.At(320, y).RGBA(); r > 0x8000 && g < 0x4000 {
+				count++
+			}
+		}
+		return count
+	}
+	if got := reds(false); got < 300 {
+		t.Fatalf("the recording's picture is not in a usual scene: %d", got)
+	}
+	if got := reds(true); got > 0 {
+		t.Errorf("%d rows of what was cut are in the demo", got)
+	}
+}
+
 func TestASubtitleFitsItsStrip(t *testing.T) {
 	fits := func(text string) bool { return len(text) <= 14 }
 	for text, want := range map[string][]string{
@@ -148,19 +199,22 @@ func TestARunKeepsTheDemoAndTheRecording(t *testing.T) {
 	}
 }
 
-// A demo that cannot be made costs neither the video nor the run.
-func TestTheRecordingStaysWhenTheDemoFails(t *testing.T) {
-	recipe, _ := appRecipe(t)
-	recipe.Test = sayALine
-	var calls []string
-	result, out := run(t.Context(), t, recipe, filmingBrowser(&calls)) // Its video is not one.
-	video, _ := os.ReadFile(filepath.Join(out, "video.mp4"))
-	if !result.OK || result.Video != "video.mp4" || result.Recording != "" || string(video) != "mp4" {
-		t.Fatalf("result = %+v, video %q, failed step %q", result, video, failedStep(result))
-	}
-	for _, left := range []string{recordingFile, subtitlesFile} {
-		if _, err := os.Stat(filepath.Join(out, left)); err == nil {
-			t.Errorf("%s is left in the proof", left)
+// A demo that cannot be made does not cost the run. The recording is no stand-in
+// for it: it has what the test cut.
+func TestTheRecordingIsNoDemo(t *testing.T) {
+	for _, test := range []string{sayALine, strings.Replace(sayALine, "A step", "", 1)} {
+		recipe, _ := appRecipe(t)
+		recipe.Test = test
+		var calls []string
+		result, out := run(t.Context(), t, recipe, filmingBrowser(&calls)) // Its video is not one.
+		recording, _ := os.ReadFile(filepath.Join(out, recordingFile))
+		if !result.OK || result.Video != "" || result.NoVideo == "" || result.Recording != recordingFile || string(recording) != "mp4" {
+			t.Fatalf("result = %+v, recording %q, failed step %q", result, recording, failedStep(result))
+		}
+		for _, left := range []string{"video.mp4", subtitlesFile} {
+			if _, err := os.Stat(filepath.Join(out, left)); err == nil {
+				t.Errorf("%s is left in the proof", left)
+			}
 		}
 	}
 }

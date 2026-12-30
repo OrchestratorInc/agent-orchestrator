@@ -3,6 +3,7 @@
 #   check STEP  prints what is there, and fails when the step is not done
 #   do STEP     does the step; what the tools print goes to a log
 #   wait STEP   returns when the sign-in that `do` started has ended
+# `ao verify` runs some of its `do` steps on a remote host that lacks what a test needs.
 set -euo pipefail
 
 # Braced so that bash reads the whole script before it runs any of it.
@@ -98,6 +99,8 @@ do_docker() {
 	fi
 	sudo systemctl enable --now docker
 	sudo usermod -aG docker "$(id -un)"
+	# `ao verify` asks for this in the middle of a run, which a restart would end, and takes the new group by itself.
+	[[ "${1:-}" != stay ]] || return 0
 	check_docker >/dev/null && return
 	# The user's service manager keeps the groups it started with, and restarting it stops the agents under it.
 	if systemctl --user --quiet is-active ao-self-hosted.service && ! no_sessions; then
@@ -152,6 +155,16 @@ do_browser() {
 	fi
 }
 
+# $@ are programs that a project's test uses, each called like its package.
+do_programs() {
+	if command -v apt-get >/dev/null; then
+		sudo apt-get -o DPkg::Lock::Timeout=300 update
+		sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends "$@"
+	else
+		sudo dnf install -y "$@"
+	fi
+}
+
 check_orchestrator() {
 	[[ -x "$ao" ]] || return 1
 	"$ao" status --json | grep -Eq '"state": *"ready"' || return 1
@@ -173,7 +186,8 @@ check_account() {
 	printf 'linked to your Orchestrator account\n'
 }
 
-do_account() { sign_in account "$ao" remote on --no-qr; }
+# A machine that keeps its sign-in only needs its remote access turned on.
+do_account() { sign_in account "$ao" remote on --no-qr || check_account; }
 
 # $1 and $2 are the name and email for commits, both empty when the person's own computer has none.
 check_github() {
@@ -197,9 +211,10 @@ do_github() {
 }
 
 # sign_in NAME COMMAND... starts a sign-in that outlives this SSH connection, waits until it shows its link and code, and
-# prints both. One that still waits for the person is used again.
+# prints both. One that still waits for the person is used again. Other links and codes in its output, such as this
+# machine's address and its pairing code, are not the sign-in's. One that ends without asking says so with exit code 1.
 sign_in() {
-	local name="$1" out="$dir/$1.signin" line text="" link="" code="" pid
+	local name="$1" out="$dir/$1.signin" line text="" link="" code="" pid asks=""
 	shift
 	if ! systemctl --user --quiet is-active "ao-setup-$name"; then
 		: >"$out"
@@ -214,13 +229,14 @@ sign_in() {
 	fi
 	while [[ -z "$link" || -z "$code" ]] && IFS= read -r line <&5; do
 		text+="$line"$'\n'
-		if [[ "$line" =~ https://[^[:space:]]+ ]]; then link="${BASH_REMATCH[0]}"; fi
-		if [[ "$line" =~ code:?[[:space:]]+([A-Za-z0-9-]+)\.?$ ]]; then code="${BASH_REMATCH[1]}"; fi
+		if [[ "$line" =~ [Oo]pen\ this\ (link|URL) ]]; then asks=1; fi
+		if [[ -n "$asks" && "$line" =~ https://[^[:space:]]+ ]]; then link="${BASH_REMATCH[0]}" asks=""; fi
+		if [[ "$line" =~ (one-time\ code:|shows\ the\ code)\ ([A-Za-z0-9-]+)\.?$ ]]; then code="${BASH_REMATCH[2]}"; fi
 	done
 	((pid == 0)) || kill "$pid" 2>/dev/null || true
 	exec 5<&-
 	if [[ -z "$link" || -z "$code" ]]; then
-		printf '%s' "$text"
+		sed '/^Pairing code:/d' <<<"$text"
 		return 1
 	fi
 	printf 'open %s and check or enter the code %s\n' "$link" "$code" >&3

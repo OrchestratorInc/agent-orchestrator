@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -20,7 +19,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // Sessions that share a machine test at the same time. What two runs cannot
@@ -40,7 +38,7 @@ const (
 	portCount = 1000
 )
 
-// dockerTimeout bounds the question why Docker did not start the app.
+// dockerTimeout bounds a question to Docker.
 const dockerTimeout = 10 * time.Second
 
 // turn waits until no other run holds name. taken says what the other run does.
@@ -127,6 +125,8 @@ type unfinished struct {
 	URL  string `json:"url"`
 	Stop string `json:"stop"`
 	Port string `json:"port"`
+	// Repos are the folders of the other repositories by their names.
+	Repos map[string]string `json:"repos,omitempty"`
 }
 
 const unfinishedSuffix = ".unfinished"
@@ -136,7 +136,11 @@ const unfinishedSuffix = ".unfinished"
 func (o *Options) clearLeftovers(ctx context.Context) (finished func()) {
 	marker := filepath.Join(o.LockDir, o.project+unfinishedSuffix)
 	stopUnfinished(ctx, marker, os.Environ(), o.Log)
-	data, _ := json.Marshal(unfinished{Root: o.Root, URL: o.Recipe.URL, Stop: o.Recipe.Stop, Port: o.port})
+	left := unfinished{Root: o.Root, URL: o.Recipe.URL, Stop: o.Recipe.Stop, Port: o.port, Repos: map[string]string{}}
+	for _, repo := range o.Repos {
+		left.Repos[repo.Name] = repo.Dir
+	}
+	data, _ := json.Marshal(left)
 	_ = os.WriteFile(marker, data, 0o600)
 	return func() { _ = os.Remove(marker) }
 }
@@ -171,7 +175,13 @@ func stopUnfinished(ctx context.Context, marker string, env []string, log io.Wri
 			// Docker Compose finds a project by its name alone.
 			left.Root = filepath.Dir(marker)
 		}
-		o := Options{Root: left.Root, Recipe: Recipe{URL: left.URL}, Env: env, port: left.Port,
+		var repos []Repo
+		for name, dir := range left.Repos {
+			repos = append(repos, Repo{Name: name, Dir: dir})
+			_, err := os.Stat(dir)
+			statErr = errors.Join(statErr, err)
+		}
+		o := Options{Root: left.Root, Recipe: Recipe{URL: left.URL}, Repos: repos, Env: env, port: left.Port,
 			project: strings.TrimSuffix(filepath.Base(marker), unfinishedSuffix)}
 		stopCtx, cancel := context.WithTimeout(ctx, stopTimeout)
 		defer cancel()
@@ -181,25 +191,4 @@ func stopUnfinished(ctx context.Context, marker string, env []string, log io.Wri
 		}
 	}
 	_ = os.Remove(marker)
-}
-
-// dockerProblem is why a start command that uses Docker cannot work on this
-// machine, or "".
-func dockerProblem(ctx context.Context, start string) string {
-	if !strings.Contains(start, "docker") {
-		return ""
-	}
-	if _, err := exec.LookPath("docker"); err != nil {
-		return "Docker is not installed on this machine"
-	}
-	ctx, cancel := context.WithTimeout(ctx, dockerTimeout)
-	defer cancel()
-	if out, err := aoprocess.CommandContext(ctx, "docker", "version", "--format", "{{.Server.Version}}").CombinedOutput(); err != nil {
-		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-		return "Docker does not answer on this machine (" + strings.TrimSpace(lines[len(lines)-1]) + ")"
-	}
-	if strings.Contains(start, "docker compose") && aoprocess.CommandContext(ctx, "docker", "compose", "version").Run() != nil {
-		return "Docker Compose is not installed on this machine"
-	}
-	return ""
 }

@@ -55,6 +55,10 @@ type Recipe struct {
 	// short name. Each command gets the path of a checkout in
 	// AO_VERIFY_REPO_<NAME>. Optional.
 	Repos map[string]string `json:"repos,omitempty"`
+	// Needs are the programs that the commands use, such as docker and python3.
+	// A remote host gets the ones it lacks. Optional: a command that says
+	// docker needs Docker.
+	Needs []string `json:"needs,omitempty"`
 }
 
 // LoadRecipe reads the recipe of the checkout at root.
@@ -85,7 +89,7 @@ func LoadRecipe(root string) (Recipe, error) {
 	if recipe.ReadyTimeoutSeconds < 0 || recipe.TestTimeoutSeconds < 0 {
 		return Recipe{}, fmt.Errorf("%s: a time limit cannot be negative", RecipePath)
 	}
-	if err := checkRepos(recipe.Repos); err != nil {
+	if err := errors.Join(checkRepos(recipe.Repos), checkNeeds(recipe.Needs)); err != nil {
 		return Recipe{}, fmt.Errorf("%s: %w", RecipePath, err)
 	}
 	return recipe, nil
@@ -151,14 +155,17 @@ type Step struct {
 // Result is what a run found. OK is false when any step but the recording
 // failed.
 type Result struct {
-	OK     bool     `json:"ok"`
-	Commit string   `json:"commit"`
-	Branch string   `json:"branch,omitempty"`
-	With   []string `json:"with,omitempty"`
-	Dirty  bool     `json:"dirty,omitempty"`
-	Repos  []Repo   `json:"repos,omitempty"`
-	Steps  []Step   `json:"steps"`
-	Video  string   `json:"video,omitempty"`
+	OK     bool   `json:"ok"`
+	Commit string `json:"commit"`
+	Branch string `json:"branch,omitempty"`
+	With   []With `json:"with,omitempty"`
+	Dirty  bool   `json:"dirty,omitempty"`
+	Repos  []Repo `json:"repos,omitempty"`
+	// Machine is the one it ran on, when that is not the computer it was asked
+	// for on.
+	Machine string `json:"machine,omitempty"`
+	Steps   []Step `json:"steps"`
+	Video   string `json:"video,omitempty"`
 	// Recording is the whole recording when Video is a demo made from it.
 	Recording string `json:"recording,omitempty"`
 	Sheet     string `json:"contactSheet,omitempty"`
@@ -207,7 +214,7 @@ func Run(ctx context.Context, opts Options, result *Result) error {
 		}) {
 			return nil
 		}
-		return opts.check(ctx, result)
+		return opts.check(ctx, result, nil)
 	}
 	appLog, err := os.Create(filepath.Join(opts.OutDir, "app.log"))
 	if err != nil {
@@ -228,7 +235,7 @@ func Run(ctx context.Context, opts Options, result *Result) error {
 	if len(result.OpenPorts) > 0 {
 		_, _ = fmt.Fprintf(opts.Log, "Warning: %s\n", openPortsProblem(result.OpenPorts))
 	}
-	return opts.check(ctx, result)
+	return opts.check(ctx, result, app.exited)
 }
 
 // launched is an app that launch started. exited gets the start command's
@@ -283,8 +290,10 @@ func (o *Options) launch(ctx context.Context, appLog io.Writer, logName string, 
 		err := waitReady(ctx, o.Recipe, app.exited)
 		if err != nil && ctx.Err() == nil {
 			err = fmt.Errorf("%w; see %s", err, logName)
-			if problem := dockerProblem(ctx, o.Recipe.Start); problem != "" {
-				err = fmt.Errorf("%s: %w", problem, err)
+			for _, need := range o.Recipe.AllNeeds() {
+				if problem := Lacks(ctx, need); problem != "" {
+					err = fmt.Errorf("%s: %w", problem, err)
+				}
 			}
 		}
 		return o.Recipe.URL, err
@@ -295,8 +304,9 @@ func (o *Options) launch(ctx context.Context, appLog io.Writer, logName string, 
 	return app, nil
 }
 
-// check records the browser while the test runs.
-func (o *Options) check(ctx context.Context, result *Result) error {
+// check records the browser while the test runs. exited gets the start
+// command's result when the run started the app.
+func (o *Options) check(ctx context.Context, result *Result, exited chan error) error {
 	release, err := o.takeBrowser(ctx)
 	if err != nil {
 		return err
@@ -304,6 +314,17 @@ func (o *Options) check(ctx context.Context, result *Result) error {
 	defer release()
 	stopRecording := o.record(ctx, result)
 	result.OK = result.Step(o.Log, "Test it", func() (string, error) { return o.test(ctx, result) })
+	select {
+	case err := <-exited:
+		exited <- err
+		// One that ended well has started the app in the background.
+		if err != nil && ctx.Err() == nil {
+			result.OK = result.Step(o.Log, "Keep the app running", func() (string, error) {
+				return "", fmt.Errorf("the app stopped before the test was over (%w); see app.log", err)
+			})
+		}
+	default:
+	}
 	stopRecording()
 	return ctx.Err()
 }
@@ -311,7 +332,7 @@ func (o *Options) check(ctx context.Context, result *Result) error {
 // command runs one of the recipe's commands as the project's own setup commands
 // run, in a process group of its own that ends with ctx.
 func (o *Options) command(ctx context.Context, line string) *exec.Cmd {
-	cmd := aoprocess.CommandContext(ctx, "sh", "-c", line)
+	cmd := shell(ctx, line)
 	aoprocess.ConfigureTreeTermination(cmd, stopGrace)
 	// A program the command left behind must not keep its output open.
 	cmd.WaitDelay = stopGrace + time.Second
@@ -434,8 +455,8 @@ func (o *Options) record(ctx context.Context, result *Result) (stop func()) {
 		}
 		result.Video = filepath.Base(video)
 		parts := scenes(o.OutDir, started, length, !result.OK)
-		_ = os.Remove(filepath.Join(o.OutDir, subtitlesFile))
-		if len(parts) == 0 {
+		spoken := os.Remove(filepath.Join(o.OutDir, subtitlesFile)) == nil
+		if !spoken {
 			_, _ = fmt.Fprintln(o.Log, "The video has no subtitles: say what each step shows with `ao verify say`.")
 			if own {
 				drawSheet(stopCtx, video, sheet, length)
@@ -449,22 +470,23 @@ func (o *Options) record(ctx context.Context, result *Result) (stop func()) {
 	}
 }
 
-// demo replaces the video by one of its scenes, and keeps the recording.
+// demo replaces the video by one of its scenes, and keeps the recording. What
+// the test cut is never shown as the video, so without a demo there is none.
 func (o *Options) demo(ctx context.Context, result *Result, video, recording, sheet string, parts []scene) {
 	_, _ = fmt.Fprintf(o.Log, "Making the video of %d scenes...\n", len(parts))
 	demoCtx, cancel := context.WithTimeout(ctx, demoTimeout)
 	defer cancel()
 	err := os.Rename(video, recording)
 	if err == nil {
-		if err = makeDemo(demoCtx, recording, video, sheet, parts); err != nil {
-			err = errors.Join(err, os.Rename(recording, video))
+		result.Recording = filepath.Base(recording)
+		if err = makeDemo(demoCtx, recording, video, sheet, parts); err == nil {
+			return
 		}
 	}
-	if err != nil {
-		_, _ = fmt.Fprintln(o.Log, "The video is the whole recording, without subtitles:", err)
-		return
+	for _, unfinished := range []string{video, sheet} {
+		_ = os.Remove(unfinished)
 	}
-	result.Recording = filepath.Base(recording)
+	result.Video, result.NoVideo = "", "it could not be made from the recording: "+err.Error()
 }
 
 func (r Recipe) testTimeout() time.Duration {
@@ -533,7 +555,8 @@ func (o *Options) stop(ctx context.Context, app *exec.Cmd, stopApp func(), exite
 		// The next run must not meet this app on its way out.
 		for deadline := time.Now().Add(stopGrace); listening(stopCtx, address(o.Recipe.URL)); time.Sleep(probeEvery / 10) {
 			if time.Now().After(deadline) {
-				return "it still answers at " + o.Recipe.URL + "; the recipe's stop must end it", nil
+				result.OK = false
+				return "", fmt.Errorf("it still answers at %s; the recipe's stop must end it", o.Recipe.URL)
 			}
 		}
 		return "", nil

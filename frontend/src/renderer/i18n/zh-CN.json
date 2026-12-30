@@ -5186,7 +5186,7 @@
 	"remote.loadingHosts": "正在加载已保存的主机…",
 	"remote.emptyHosts": "还没有主机。请在下方添加。",
 	"remote.newAgentsOn": "新智能体的启动位置",
-	"remote.newAgentsOnDescription": "仅当远程主机在线且有此项目时才会使用它。你可以在每个聊天中更改。",
+	"remote.newAgentsOnDescription": "仅当远程主机在线且有此项目时才会使用它。你可以在每个聊天中更改。ao verify 的测试也在那里运行。",
 	"remote.editHost": "编辑 {{label}}",
 	"remote.removeHost": "移除 {{label}}",
 	"remote.setupHint": "在另一台机器上运行 ao remote pair，获取地址和一次性配对码。如果远程访问已关闭，请先在该机器上运行 ao remote on。",

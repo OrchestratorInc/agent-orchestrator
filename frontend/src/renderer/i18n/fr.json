@@ -5354,7 +5354,7 @@
 	"remote.loadingHosts": "Chargement des hôtes enregistrés…",
 	"remote.emptyHosts": "Aucun hôte pour le moment. Ajoutez-en un ci-dessous.",
 	"remote.newAgentsOn": "Démarrer les nouveaux agents sur",
-	"remote.newAgentsOnDescription": "Un hôte distant n’est utilisé que s’il est en ligne et contient le projet. Vous pouvez changer cela dans chaque discussion.",
+	"remote.newAgentsOnDescription": "Un hôte distant n’est utilisé que s’il est en ligne et contient le projet. Vous pouvez changer cela dans chaque discussion. Les tests avec ao verify s’y exécutent aussi.",
 	"remote.editHost": "Modifier {{label}}",
 	"remote.removeHost": "Supprimer {{label}}",
 	"remote.setupHint": "Exécutez ao remote pair sur l’autre machine pour obtenir son adresse et un code d’appairage à usage unique. Si l’accès à distance est désactivé, exécutez d’abord ao remote on sur cette machine.",

@@ -87,6 +87,9 @@ ao)
 	" session ls --json ") has idle && say '{"data": [], "meta": {"hiddenOrchestratorCount": 0}}' || say '{"data": [{"id": "calc-1"}], "meta": {"hiddenOrchestratorCount": 0}}' ;;
 	" remote --json ") has account && say '{ "enabled": true, "accountLinked": true }' || say '{ "enabled": true, "accountLinked": false }' ;;
 	" remote on --no-qr ")
+		has saved-login && {
+			has remote-off && { say "Pairing code: PAIR-SECRET"; say "Your Orchestrator could not be reached"; exit 1; }
+			touch "$MACHINE/account"; say "Remote access is on: https://calm-fox.tunnel.example"; say "Pairing code: PAIR-SECRET"; exit; }
 		printf 'To sign in, open this link:\n\n  https://example.com/device?user_code=ACCT-1234\n\nCheck that the page shows the code ACCT-1234.\n'
 		read -r <"$MACHINE/approve-account" && touch "$MACHINE/account"
 		say "Pairing code: PAIR-SECRET" ;;
@@ -374,5 +377,26 @@ func TestRemoteSetupRefusesMisuseBeforeItConnects(t *testing.T) {
 	}
 	if calls := m.read("ssh.log"); calls != "" {
 		t.Errorf("it connected:\n%s", calls)
+	}
+}
+
+// A machine whose sign-in is saved needs no person: neither its own address nor
+// its pairing code is a sign-in to open.
+func TestRemoteSetupUsesASavedSignIn(t *testing.T) {
+	m := newRemoteMachine(t)
+	for _, name := range []string{"saved-login", "remote-off", "github"} {
+		m.set(name, "")
+	}
+	out, err := m.setup()
+	if ExitCode(err) != 1 || !strings.Contains(out, "could not be reached") {
+		t.Fatalf("when it cannot be turned on: %v\n%s", err, out)
+	}
+	m.unset("remote-off")
+	if out, err = m.setup(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	m.wants(out, "linked to your Orchestrator account")
+	if strings.Contains(out, "calm-fox") {
+		t.Errorf("the machine's address is shown as a sign-in:\n%s", out)
 	}
 }

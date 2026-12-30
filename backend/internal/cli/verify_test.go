@@ -41,6 +41,7 @@ func verifyTestRepo(t *testing.T, recipe string) {
 	t.Setenv("AO_SESSION_ARTIFACTS_DIR", "")
 	t.Setenv("AO_SESSION_ID", "")
 	t.Setenv("AO_DATA_DIR", t.TempDir())
+	t.Setenv("AO_RUN_FILE", filepath.Join(t.TempDir(), "running.json"))
 }
 
 // A run that fails still leaves its report, and the command fails.
@@ -93,8 +94,9 @@ func TestVerifyWithAPullRequestOfAnotherRepository(t *testing.T) {
 	if out, _, err := executeCLI(t, noBrowserProgram, "verify", "--out", dir, "--with", "acme/app#8"); err == nil || !strings.Contains(out, "pull request acme/app#8") {
 		t.Errorf("a pull request that is not there: err = %v, output %q", err, out)
 	}
-	for _, args := range [][]string{{"--with", "acme/app@"}, {"--repo", "app"}} {
-		if _, _, err := executeCLI(t, noBrowserProgram, append([]string{"verify", "--out", dir}, args...)...); err == nil || !strings.Contains(err.Error(), args[1]) {
+	for _, args := range [][]string{{"--with", "acme/app@"}, {"--with", "acme/other#1"}, {"--repo", "app"}, {"--repo", "typo=../app"}} {
+		name, _, _ := strings.Cut(args[1], "=")
+		if _, _, err := executeCLI(t, noBrowserProgram, append([]string{"verify", "--out", dir}, args...)...); ExitCode(err) != 2 || !strings.Contains(err.Error(), name) {
 			t.Errorf("%v: err = %v", args, err)
 		}
 	}
@@ -243,6 +245,7 @@ func TestVerifyWithABrowserOfItsOwn(t *testing.T) {
 	defer app.Close()
 	verifyTestRepo(t, `{"version":1,"start":"exit 3","url":"http://127.0.0.1:9/"}`)
 	t.Setenv("AO_BROWSER_CAPABILITY", "the desktop's")
+	t.Setenv("AGENT_BROWSER_ARGS", "")
 	dir, out := t.TempDir(), t.TempDir()
 	program, calls, env := filepath.Join(dir, "agent-browser"), filepath.Join(dir, "calls"), filepath.Join(dir, "env")
 	script := `#!/bin/sh

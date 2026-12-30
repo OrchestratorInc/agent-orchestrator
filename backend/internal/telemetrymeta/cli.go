@@ -35,6 +35,7 @@ var routineInternalCLICommands = []string{
 	"ao pty-host",
 	"ao browser-host",
 	"ao preview-host",
+	"ao verify-host",
 	"ao unreal-provider",
 	"ao chat-bridge",
 	"ao codex-login",

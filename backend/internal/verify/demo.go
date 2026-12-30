@@ -65,6 +65,8 @@ type scene struct {
 	from, to time.Duration
 	text     string
 	failed   bool
+	// blank is a scene without the picture: the test had cut what was on it.
+	blank bool
 }
 
 // scenes are the parts of a recording of this length that its test spoke about.
@@ -91,7 +93,7 @@ func scenes(dir string, started time.Time, length time.Duration, failed bool) []
 		}
 	}
 	if failed && len(found) > 0 {
-		found = append(found, scene{from: last, to: length, text: failedLine, failed: true})
+		found = append(found, scene{from: last, to: length, text: failedLine, failed: true, blank: !open})
 	}
 	return found
 }
@@ -99,6 +101,9 @@ func scenes(dir string, started time.Time, length time.Duration, failed bool) []
 // makeDemo turns the recording into the demo and one picture of its scenes'
 // ends.
 func makeDemo(ctx context.Context, recording, video, sheet string, parts []scene) error {
+	if len(parts) == 0 {
+		return errors.New("the test left everything out")
+	}
 	work, err := os.MkdirTemp(filepath.Dir(video), ".demo-")
 	if err != nil {
 		return err
@@ -126,6 +131,9 @@ func makeDemo(ctx context.Context, recording, video, sheet string, parts []scene
 			`tpad=start_mode=clone:start_duration=%.3f:stop_mode=clone:stop_duration=%.3f,pad=iw:ih+%d[picture];`+
 			`[picture][1:v]overlay=0:main_h-overlay_h,format=yuv420p`,
 			longestStill.Seconds(), read.Seconds(), holdResult.Seconds(), height)
+		if part.blank {
+			filter = strings.Replace(filter, "[0:v]", "[0:v]drawbox=color=0x1c1e23:t=fill,", 1)
+		}
 		err = ffmpeg(ctx, "-ss", seconds(part.from), "-t", seconds(part.to-part.from), "-i", recording, "-i", strip,
 			"-filter_complex", filter, "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", filepath.Join(work, clip))
 		if err != nil {

@@ -30,6 +30,8 @@ type LANManager struct {
 	tunnel      http.Handler // lanTunnelPath, behind the same auth
 	hooks       http.Handler
 	loopback    http.Handler // loopbackTunnelPath, behind the same auth
+	verify      http.Handler // verifyRunPath, behind the same auth
+	verifyHost  func(context.Context, io.ReadWriter) error
 	lend        http.Handler
 	auth        func(http.Handler) http.Handler
 	guard       func(http.Handler) http.Handler
@@ -67,6 +69,7 @@ func NewLANManager(handler http.Handler, state *authState, defaultPort int, log 
 	m.tunnel = auth(http.HandlerFunc(m.serveTunnel))
 	m.hooks = lanControlBlock(handler)
 	m.loopback = auth(http.HandlerFunc(m.serveLoopbackTunnel))
+	m.verify = auth(http.HandlerFunc(m.serveVerifyRun))
 	return m
 }
 
@@ -186,6 +189,7 @@ func NewMobileLAN(handler http.Handler, hostID string, defaultPort int, log *slo
 	guard := expectedHostGuard(hostID)
 	m := NewLANManager(guard(handler), &authState{}, defaultPort, log, sink)
 	m.loopback = guard(m.loopback)
+	m.verify = guard(m.verify)
 	m.guard = guard
 	return m
 }
@@ -443,6 +447,10 @@ func (m *LANManager) dispatch() http.Handler {
 		}
 		if r.URL.Path == loopbackTunnelPath {
 			m.loopback.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path == verifyRunPath {
+			m.verify.ServeHTTP(w, r)
 			return
 		}
 		if r.URL.Path == lendPath {

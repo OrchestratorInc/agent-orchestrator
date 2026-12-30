@@ -10,7 +10,29 @@ ao verify -- ./flow.sh                                 # your own steps for this
 ao verify --with feature/cart --with '#12'             # several branches or pull requests together
 ao verify --with '#12' --with acme/shop-app#34         # with a change of another repository
 ao verify --url http://127.0.0.1:41234/                # an app that already runs elsewhere
+ao verify --on here                                    # on this computer, whatever is chosen
 ```
+
+## Where it runs
+
+It runs on the machine that the person chose for new agents in the app (Settings
+> Remote access > New agents start on). When that is a remote host, `ao verify`
+sends this checkout there, also what is not committed, and brings the report,
+the video and the logs back to this computer. The host needs no copy of the
+project. `--on <machine>` and `--on here` choose for one run.
+
+- A remote host first installs what it lacks: Docker with Compose, what the
+  recipe `needs`, and the programs that record the video. That takes a few
+  minutes, once. A person's own computer never gets anything installed.
+- Files that Git ignores stay behind, so `start` has to make what it needs. A
+  test script must be in the checkout and not ignored; it need not be committed.
+- Of this shell's variables only `AO_VERIFY_...` go along. Do not put a secret
+  in one: the test's output is in the report.
+- A run with `--url` stays on this computer. The folder of a `--repo` is sent too.
+- **Exit code 77** means that nothing could be tested: Docker is not here and no
+  remote host is chosen, or the chosen one is offline. It says which. That is no
+  failed test. Do not install Docker for it. Say in the pull request that the
+  change was not tested and why, and go on.
 
 ## The recipe
 
@@ -34,8 +56,14 @@ Keep every port to the machine, also a database's: `"5432:5432"` without
 `127.0.0.1:` lets other computers in, past the machine's firewall. `ao verify`
 warns of such a port, and `ao preview start` does not keep the app running.
 
-`start` may keep running or start the app in the background. `test`, `stop`,
-`readyTimeoutSeconds` (300) and `testTimeoutSeconds` (600) are optional. When
+`"needs": ["docker", "python3"]` names the programs it uses. Leave Docker out
+when `start` or `stop` calls `docker` itself: that is seen. Missing ones are
+installed on a remote host, and elsewhere the run ends with exit code 77.
+
+`start` may keep running or start the app in the background; when it ends with an
+error during the test, the run fails. `stop` must end the app, and is checked.
+`needs`, `test`, `stop`, `readyTimeoutSeconds` (300) and `testTimeoutSeconds`
+(600) are optional. When
 the repository has no recipe and you worked out how to run the app, offer to
 add one; do not add it unasked.
 
@@ -76,8 +104,9 @@ ao browser wait --text "Show all products"
 - Watch it before you share it: look at `video.contact-sheet.png`, one picture
   for each subtitle. If someone who never read the pull request would not
   understand it, change the script and run it again.
-- A failed test ends the video with "The test failed here." `recording.mp4`
-  beside it is everything, uncut.
+- A failed test ends the video with "The test failed here.", without the picture
+  when that part was left out. `recording.mp4` beside it is everything, also
+  what you cut: do not attach it to a pull request.
 - `AO_VERIFY_URL` is the app's address. Files the test puts in `AO_VERIFY_DIR`,
   such as a test runner's own videos, stay with the proof.
 - End the script on a check that fails when the change is broken.
@@ -108,7 +137,8 @@ for example a preview of the branch on its own machine. Give your own test after
 
 `ao verify` stops the app when it is done. After the pull request is open, run
 `ao preview start`: it keeps the app running from the same recipe until the pull
-request is merged or closed, beside any later `ao verify`. See
+request is merged or closed, beside any later `ao verify`. Leave it out when the
+test ran on another machine. See
 [preview.md](preview.md#show-a-pull-requests-version).
 
 ## The proof
@@ -132,8 +162,10 @@ the steps and the test's output, and says why there is no video.
 
 `--with` merges other branches or pull requests (`'#12'`, quoted, or its
 address) into a throwaway checkout of this commit and tests the result. Use it
-when parallel work is about to be merged. It changes no branch. When two branches change the same lines it names the branch and the
-files. The app must start from a fresh checkout, so `start` has to install what
+when parallel work is about to be merged. It changes no branch, and the report names
+the commit of each. Origin's version of a branch is taken; one that is only here
+is used too, and the report says so. When two branches change the same lines it
+names the branch and the files. The app must start from a fresh checkout, so `start` has to install what
 it needs.
 
 ## An app in more than one repository

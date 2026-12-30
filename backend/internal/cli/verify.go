@@ -30,7 +30,8 @@ const envSessionArtifactsDir = "AO_SESSION_ARTIFACTS_DIR"
 
 func newVerifyCommand(ctx *commandContext) *cobra.Command {
 	var with, repos []string
-	var outDir, runningURL, size string
+	var run verifyRun
+	var size string
 	cmd := &cobra.Command{
 		Use:   "verify [-- <test command>]",
 		Short: "Start this project's app, test it, and keep a video and a report as proof",
@@ -50,6 +51,12 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 			"A recipe can name other repositories the app needs, such as a server's client, in repos.\n" +
 			"The run checks out their newest default branch, with the changes of --with that are\n" +
 			"theirs (owner/name#12) merged in. --repo uses a folder instead, as it is.\n\n" +
+			"The run is on the machine that new agents start on (Settings, Remote hosts), or on this\n" +
+			"computer when none is chosen. --on names another one. The machine gets this checkout as it\n" +
+			"is, also what is not committed but not what Git ignores, and the report and the video come\n" +
+			"back here. A remote host installs Docker, a recording browser and other programs of the\n" +
+			"recipe's needs first when it lacks them; this computer never does. When the test cannot run\n" +
+			"at all, the command says why and exits 77: nothing was tested, and nothing failed.\n\n" +
 			"--url tests an app that already runs at that address, such as a preview of the branch\n" +
 			"on another machine. Nothing is started or stopped.\n\n" +
 			"In a Cloud session the report and the video are added to the session's artifacts.\n" +
@@ -61,38 +68,41 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
   ao verify --with feature/cart --with '#12'
   ao verify --with '#12' --with acme/shop-app#34
   ao verify --repo app=../shop-app
+  ao verify --on build-box
   ao verify --url http://127.0.0.1:41234/`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 && cmd.ArgsLenAtDash() != 0 {
 				return usageError{errors.New("put the test command after --")}
 			}
-			if target, err := url.Parse(runningURL); runningURL != "" && (err != nil || target.Host == "" || target.Scheme != "http" && target.Scheme != "https") {
+			if target, err := url.Parse(run.url); run.url != "" && (err != nil || target.Host == "" || target.Scheme != "http" && target.Scheme != "https") {
 				return usageError{errors.New("--url must be an http address")}
 			}
-			if _, err := pageSize(size); err != nil {
+			var err error
+			if run.size, err = pageSize(size); err != nil {
 				return usageError{err}
 			}
-			if _, _, err := verifyChanges(with, repos); err != nil {
+			if run.with, run.folders, err = verifyChanges(with, repos); err != nil {
 				return usageError{err}
+			}
+			if len(args) > 0 {
+				run.test = shellCommandLine(args)
 			}
 			return nil
 		},
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			// SIGHUP is a closed terminal, such as an ended session's: the app stops then too.
 			runCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 			defer stop()
-			page, err := pageSize(size)
-			if err != nil {
-				return usageError{err}
-			}
-			return ctx.verify(runCtx, cmd, with, repos, outDir, runningURL, page, args)
+			return ctx.verify(runCtx, cmd, run)
 		},
 	}
 	cmd.Flags().StringArrayVar(&with, "with", nil, "also merge this branch or pull request before testing: a branch, #12 or owner/name#12 (repeatable)")
 	cmd.Flags().StringArrayVar(&repos, "repo", nil, "use this folder for a repository of the recipe, as name=folder (repeatable)")
-	cmd.Flags().StringVar(&outDir, "out", "", "folder for the report, video and logs (default: the session's artifacts, or a temporary folder)")
-	cmd.Flags().StringVar(&runningURL, "url", "", "test the app that already runs at this address")
+	cmd.Flags().StringVar(&run.outDir, "out", "", "folder for the report, video and logs (default: the session's artifacts, or a temporary folder)")
+	cmd.Flags().StringVar(&run.url, "url", "", "test the app that already runs at this address")
 	cmd.Flags().StringVar(&size, "size", "", "the browser page's size, such as 390x844 for a phone (default: 1280x720 in a browser of the run's own)")
+	cmd.Flags().StringVar(&run.machine, "on", "", "test on this machine of your account, by `NAME` or ID from ao hosts, or on this computer with here (default: where new agents start)")
+	cmd.MarkFlagsMutuallyExclusive("url", "on")
 	cmd.MarkFlagsMutuallyExclusive("url", "with")
 	cmd.MarkFlagsMutuallyExclusive("url", "repo")
 	cmd.AddCommand(newVerifySayCommand(), newVerifyCutCommand())
@@ -179,104 +189,159 @@ func verifyChanges(with, repos []string) ([]verify.With, map[string]string, erro
 	return changes, folders, nil
 }
 
-func (c *commandContext) verify(ctx context.Context, cmd *cobra.Command, with, repos []string, outDir, runningURL string, size image.Point, test []string) error {
+// verifyRun is what one `ao verify` was asked for.
+type verifyRun struct {
+	with    []verify.With
+	folders map[string]string
+	outDir  string
+	url     string
+	size    image.Point
+	test    string
+	// machine is the one to test on: "" for the person's choice, hereMachine
+	// for this one.
+	machine string
+	// branch is the checkout's, which a copy on another machine does not know.
+	branch string
+}
+
+// hereMachine is this computer as the value of --on.
+const hereMachine = "here"
+
+func (c *commandContext) verify(ctx context.Context, cmd *cobra.Command, run verifyRun) error {
 	root, err := verify.Git(ctx, ".", "rev-parse", "--show-toplevel")
 	if err != nil {
 		return errors.New("ao verify runs in a Git checkout")
-	}
-	changes, folders, err := verifyChanges(with, repos)
-	if err != nil {
-		return usageError{err}
-	}
-	own, others := verify.SplitWith(ctx, root, changes)
-	result := &verify.Result{}
-	for _, change := range own {
-		result.With = append(result.With, change.Name)
-	}
-	if result.Commit, err = verify.Git(ctx, root, "rev-parse", "HEAD"); err != nil {
-		return err
-	}
-	result.Branch, _ = verify.Git(ctx, root, "branch", "--show-current")
-	uncommitted, err := verify.Git(ctx, root, "status", "--porcelain")
-	if err != nil {
-		return err
 	}
 	// Progress goes to standard error with --json, whose output is the result.
 	log := cmd.OutOrStdout()
 	if c.json {
 		log = cmd.ErrOrStderr()
 	}
-	title := "Test of " + filepath.Base(root)
 	_, dataDir, _, err := config.ResolvePaths()
 	if err != nil {
 		return err
 	}
+	if run.machine == "" && run.url == "" {
+		if run.machine, err = c.verifyMachine(ctx); err != nil {
+			return err
+		}
+	}
 	artifacts, name := verifyArtifactsDir(dataDir), "verify"
-	checkout := root
-	if len(changes) > 0 {
-		title, name = "Combined test of "+filepath.Base(root), "verify-together"
+	if len(run.with) > 0 {
+		name = "verify-together"
+	}
+	switch {
+	case run.outDir != "":
+		run.outDir, err = filepath.Abs(run.outDir)
+	case artifacts != "":
+		run.outDir = filepath.Join(artifacts, name)
+	default:
+		run.outDir, err = os.MkdirTemp("", "ao-verify-report-")
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(run.outDir, 0o755); err != nil { //nolint:gosec // the session's deliverables
+		return err
+	}
+	var result *verify.Result
+	if run.machine == "" || run.machine == hereMachine {
+		result, err = c.verifyHere(ctx, log, root, dataDir, run)
+	} else {
+		result, err = c.verifyThere(ctx, log, root, run)
+	}
+	var impossible notTestedError
+	if errors.As(err, &impossible) {
+		return c.notTested(cmd, log, impossible)
+	}
+	if err != nil {
+		return err
+	}
+	return c.finishVerify(ctx, cmd, log, run.outDir, result, artifacts != "" && inFolder(artifacts, run.outDir))
+}
+
+// verifyHere tests the checkout at root on this machine and writes the report to run.outDir.
+func (c *commandContext) verifyHere(ctx context.Context, log io.Writer, root, dataDir string, run verifyRun) (*verify.Result, error) {
+	own, others, err := verify.SplitWith(ctx, root, run.with)
+	if err != nil {
+		return nil, usageError{err}
+	}
+	result := &verify.Result{Branch: run.branch, With: own}
+	if result.Commit, err = verify.Git(ctx, root, "rev-parse", "HEAD"); err != nil {
+		return nil, err
+	}
+	if result.Branch == "" {
+		result.Branch, _ = verify.Git(ctx, root, "branch", "--show-current")
+	}
+	uncommitted, err := verify.Git(ctx, root, "status", "--porcelain")
+	if err != nil {
+		return nil, err
+	}
+	title, checkout := "Test of "+filepath.Base(root), root
+	if len(run.with) > 0 {
+		title = "Combined test of " + filepath.Base(root)
 	}
 	if len(own) == 0 {
 		result.Dirty = uncommitted != ""
 	} else if uncommitted != "" {
 		_, _ = fmt.Fprintln(log, "Changes that are not committed are left out of a combined test.")
 	}
-	switch {
-	case outDir != "":
-		outDir, err = filepath.Abs(outDir)
-	case artifacts != "":
-		outDir = filepath.Join(artifacts, name)
-	default:
-		outDir, err = os.MkdirTemp("", "ao-verify-report-")
-	}
-	if err != nil {
-		return err
-	}
-	register := artifacts != "" && inFolder(artifacts, outDir)
-	if err := os.MkdirAll(outDir, 0o755); err != nil { //nolint:gosec // the session's deliverables
-		return err
-	}
 	var recipe verify.Recipe
+	report := func() (*verify.Result, error) {
+		result.Finished = time.Now().UTC().Format("2006-01-02 15:04 UTC")
+		return result, verify.WriteReport(run.outDir, title, recipe, result)
+	}
 	if len(own) > 0 {
 		remove := func() {}
-		if !result.Step(log, "Merge "+strings.Join(result.With, ", "), func() (_ string, err error) {
+		names := make([]string, len(own))
+		for i, change := range own {
+			names[i] = change.Name
+		}
+		if !result.Step(log, "Merge "+strings.Join(names, ", "), func() (_ string, err error) {
 			checkout, remove, err = verify.Combine(ctx, root, own)
 			return "", err
 		}) {
-			return c.finishVerify(ctx, cmd, log, outDir, title, recipe, result, register)
+			return report()
 		}
 		defer remove()
 	}
 	// A running app and a test of its own need no recipe.
-	if recipe, err = verify.LoadRecipe(checkout); err != nil && (runningURL == "" || len(test) == 0) {
-		return usageError{err}
+	if recipe, err = verify.LoadRecipe(checkout); err != nil && (run.url == "" || run.test == "") {
+		return nil, usageError{err}
 	}
-	if runningURL != "" {
-		recipe.Start, recipe.Stop, recipe.URL, recipe.Repos = "", "", runningURL, nil
+	if run.url != "" {
+		recipe.Start, recipe.Stop, recipe.URL, recipe.Repos = "", "", run.url, nil
+	} else if err := c.installNeeds(ctx, log, recipe, result); err != nil {
+		return nil, err
 	}
-	if len(recipe.Repos)+len(others)+len(folders) > 0 {
+	if err := verify.CheckNames(recipe.Repos, run.folders, others); err != nil {
+		return nil, usageError{err}
+	}
+	if len(recipe.Repos) > 0 {
 		remove := func() {}
 		if !result.Step(log, "Check out the other repositories", func() (_ string, err error) {
-			result.Repos, remove, err = verify.CheckOutRepos(ctx, root, verify.LockDir(dataDir), recipe.Repos, folders, others)
+			result.Repos, remove, err = verify.CheckOutRepos(ctx, root, verify.LockDir(dataDir), recipe.Repos, run.folders, others)
 			return "", err
 		}) {
-			return c.finishVerify(ctx, cmd, log, outDir, title, recipe, result, register)
+			return report()
 		}
 		defer remove()
 	}
-	if len(test) > 0 {
-		recipe.Test = shellCommandLine(test)
+	if run.test != "" {
+		recipe.Test = run.test
 	}
-	browserProgram, err := c.deps.LookPath("agent-browser")
-	if err != nil {
-		browserProgram = ""
+	opts := verify.Options{Root: checkout, Checkout: root, OutDir: run.outDir, LockDir: verify.LockDir(dataDir),
+		Recipe: recipe, Repos: result.Repos, Size: run.size, Browser: c.verifyBrowser(), Log: log}
+	if opts.Browser == nil {
+		c.installRecorder(ctx, log)
+		if program, err := c.deps.LookPath("agent-browser"); err == nil {
+			opts.BrowserProgram = program
+		}
 	}
-	opts := verify.Options{Root: checkout, Checkout: root, OutDir: outDir, LockDir: verify.LockDir(dataDir),
-		Recipe: recipe, Repos: result.Repos, Size: size, Browser: c.verifyBrowser(), BrowserProgram: browserProgram, Log: log}
 	if err := verify.Run(ctx, opts, result); err != nil {
-		return err
+		return nil, err
 	}
-	return c.finishVerify(ctx, cmd, log, outDir, title, recipe, result, register)
+	return report()
 }
 
 // verifyArtifactsDir is the folder of the session this runs in, or "". Cloud names it in the environment; the daemon of
@@ -345,11 +410,7 @@ func browserFailure(output string, err error) error {
 	return fmt.Errorf("%s (%w)", reason, err)
 }
 
-func (c *commandContext) finishVerify(ctx context.Context, cmd *cobra.Command, log io.Writer, outDir, title string, recipe verify.Recipe, result *verify.Result, register bool) error {
-	result.Finished = time.Now().UTC().Format("2006-01-02 15:04 UTC")
-	if err := verify.WriteReport(outDir, title, recipe, result); err != nil {
-		return err
-	}
+func (c *commandContext) finishVerify(ctx context.Context, cmd *cobra.Command, log io.Writer, outDir string, result *verify.Result, register bool) error {
 	if register {
 		files := []string{filepath.Join(outDir, result.Report)}
 		if result.Video != "" {

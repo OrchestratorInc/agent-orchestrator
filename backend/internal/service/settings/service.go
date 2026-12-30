@@ -37,6 +37,7 @@ type Store interface {
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
 	SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error
+	SetNewAgentsHost(ctx context.Context, hostID string, now time.Time) error
 	SetStandaloneDefault(ctx context.Context, value domain.StandaloneDefault, now time.Time) error
 }
 
@@ -73,6 +74,10 @@ type Snapshot struct {
 	// switch. Off by default. While it is off the daemon records no
 	// session-reply notifications.
 	NotificationsRevamp bool
+	// NewAgentsHost is the ID of the host new chats and `ao verify` run on
+	// (Settings, Remote hosts), or empty for this computer. The app keeps it in
+	// step with its own choice.
+	NewAgentsHost string
 	// OrchestratorMode is which interface the app shows over the same
 	// projects. It gates nothing in the daemon.
 	OrchestratorMode domain.OrchestratorMode
@@ -345,6 +350,15 @@ func (s *Service) SkillSharingEnabled(ctx context.Context) bool {
 // follow at once; the folders an agent loaded follow at its next resume.
 func (s *Service) SetSkillSharing(ctx context.Context, enabled bool) (Snapshot, error) {
 	if err := s.store.SetSkillSharing(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// SetNewAgentsHost saves the host new chats and tests run on. Empty is this
+// computer.
+func (s *Service) SetNewAgentsHost(ctx context.Context, hostID string) (Snapshot, error) {
+	if err := s.store.SetNewAgentsHost(ctx, strings.TrimSpace(hostID), s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

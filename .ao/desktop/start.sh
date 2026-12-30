@@ -5,8 +5,9 @@ OWNER=$(stat -c %u:%g /src)
 if [ "$(id -u)" = 0 ] && [ "${OWNER%%:*}" != 0 ]; then
   mkdir -p /cache /home/desk; chown "$OWNER" /cache /home/desk /src/frontend/node_modules /src/packages/product-ui/node_modules
   mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
-  exec setpriv --reuid "${OWNER%%:*}" --regid "${OWNER##*:}" --clear-groups env HOME=/home/desk bash "$0"
+  exec setpriv --reuid "${OWNER%%:*}" --regid "${OWNER##*:}" --clear-groups bash "$0"
 fi
+export HOME=/home/desk; mkdir -p "$HOME"
 step() { echo "[desktop] $(date +%T) $*"; }
 export npm_config_cache=/cache/npm GOPATH=/cache/go GOCACHE=/cache/go-build AO_BUILD_CACHE_DIR=/cache/ao-build electron_config_cache=/cache/electron
 # A checkout made by `ao verify` has no usable .git here; the build cache wants one to list source files.
@@ -25,6 +26,8 @@ cd /src/frontend
 mkdir -p /tmp/vite; ln -sfn /tmp/vite node_modules/.vite
 exec 9>&-
 step "build the daemon and helpers"; node scripts/dev-prepare.mjs
+# The app works on the repositories a person adds, not on this one.
+unset GIT_DIR GIT_WORK_TREE
 
 step "screen"
 export DISPLAY=:9

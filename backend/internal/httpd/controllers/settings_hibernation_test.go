@@ -421,3 +421,36 @@ func TestSettingsBrowserScriptsSwitchAndHiding(t *testing.T) {
 		t.Fatal("the switch must be absent without a script engine")
 	}
 }
+
+type newAgentsHostSettingsService struct {
+	hibernationSettingsService
+	host string
+}
+
+func (s *newAgentsHostSettingsService) SetNewAgentsHost(_ context.Context, hostID string) (settingssvc.Snapshot, error) {
+	s.host = hostID
+	s.calls++
+	return settingssvc.Snapshot{NewAgentsHost: hostID}, nil
+}
+
+func TestSettingsNewAgentsHostTakesAnIDOrThisComputer(t *testing.T) {
+	svc := &newAgentsHostSettingsService{}
+	c := &SettingsController{Svc: svc}
+	patch := func(body string) (int, SettingsResponse) {
+		w := httptest.NewRecorder()
+		c.setNewAgentsHost(w, httptest.NewRequest(http.MethodPatch, "/api/v1/settings/new-agents-host", strings.NewReader(body)))
+		var got SettingsResponse
+		_ = json.Unmarshal(w.Body.Bytes(), &got)
+		return w.Code, got
+	}
+	for _, body := range []string{`{}`, `{"hostId":null}`, `{"hostId":1}`, `{"hostId":"` + strings.Repeat("h", maxHostIDLength+1) + `"}`} {
+		if code, _ := patch(body); code != http.StatusBadRequest || svc.calls != 0 {
+			t.Errorf("body=%.40s status=%d calls=%d", body, code, svc.calls)
+		}
+	}
+	for _, host := range []string{"h_box", ""} {
+		if code, got := patch(`{"hostId":"` + host + `"}`); code != http.StatusOK || svc.host != host || got.NewAgentsHost != host {
+			t.Errorf("host=%q status=%d stored=%q answer=%q", host, code, svc.host, got.NewAgentsHost)
+		}
+	}
+}

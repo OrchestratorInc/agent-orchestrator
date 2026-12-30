@@ -40,6 +40,7 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		BrowserScripts:            row.BrowserScripts,
 		BackgroundCI:              row.BackgroundCI,
 		NotificationsRevamp:       row.NotificationsRevamp,
+		NewAgentsHost:             row.NewAgentsHost,
 		OrchestratorMode:          row.OrchestratorMode,
 		OrchestratorNotifications: row.OrchestratorNotifications,
 		SessionRetentionDays:      row.SessionRetentionDays,
@@ -76,6 +77,10 @@ func (s settingsStore) SetCommitAttribution(ctx context.Context, enabled bool, n
 
 func (s settingsStore) SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error {
 	return s.store.SetArchiveOnMerge(ctx, enabled, now)
+}
+
+func (s settingsStore) SetNewAgentsHost(ctx context.Context, hostID string, now time.Time) error {
+	return s.store.SetNewAgentsHost(ctx, hostID, now)
 }
 
 func (s settingsStore) SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error {

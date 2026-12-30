@@ -109,7 +109,8 @@ const exitSchemaNewer = 65
 // ExitCode maps a CLI error to a process exit code. One table holds for every
 // command: 0 done, 1 failed, 2 wrong usage, 3 a person must act, 4 still going
 // when the wait ended, 5 refused by the caller's grant or agent token, 10 not
-// set up (`ao setup`), 75 another AO process owns the data dir, 65 a newer AO
+// set up (`ao setup`), 75 another AO process owns the data dir, 77 nothing
+// could be tested (`ao verify`), 65 a newer AO
 // already migrated the database. A new command uses this table, and a new
 // number needs a new meaning.
 func ExitCode(err error) int {
@@ -408,6 +409,7 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	root.AddCommand(newArtifactCommand(ctx))
 	root.AddCommand(newPreviewCommand(ctx))
 	root.AddCommand(newPreviewHostCommand())
+	root.AddCommand(newVerifyHostCommand(ctx))
 	root.AddCommand(newVerifyCommand(ctx))
 	root.AddCommand(newPaneCommand(ctx))
 	root.AddCommand(newCloudCommand(ctx))
@@ -492,7 +494,7 @@ func shouldEmitCLIInvocation(cmd *cobra.Command) bool {
 	// "ao completion"/"ao help" are shell setup and self-documentation.
 	// "ao pty-host", "ao browser-host", "ao preview-host", "ao agent-process", and "ao mcp" are internal runtime
 	// processes. None reflect user activity.
-	case "ao triage", "ao daemon", "ao start", "ao serve", "ao completion", "ao help", "ao pty-host", "ao chat-host", "ao browser-host", "ao preview-host", "ao unreal-provider", "ao chat-bridge", "ao codex-login", "ao claude-login", "ao opencode-v2-auth", "ao agent-process", "ao agent-process supervise", "ao mcp":
+	case "ao triage", "ao daemon", "ao start", "ao serve", "ao completion", "ao help", "ao pty-host", "ao chat-host", "ao browser-host", "ao preview-host", "ao verify-host", "ao unreal-provider", "ao chat-bridge", "ao codex-login", "ao claude-login", "ao opencode-v2-auth", "ao agent-process", "ao agent-process supervise", "ao mcp":
 		return false
 	default:
 		return true

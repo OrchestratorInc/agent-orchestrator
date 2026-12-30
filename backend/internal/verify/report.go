@@ -67,7 +67,8 @@ func tail(path string, limit int64) string {
 	return strings.TrimSpace(text)
 }
 
-var reportPage = template.Must(template.New("report").Parse(`<!doctype html>
+var reportPage = template.Must(template.New("report").Parse(`{{define "with"}}{{range .}} + {{.Name}} at {{printf "%.10s" .Commit}}{{if .Local}} (not on origin){{end}}{{end}}{{end -}}
+<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{.Title}}</title>
 <style>
@@ -82,14 +83,14 @@ pre{background:var(--soft);border:1px solid var(--line);border-radius:8px;paddin
 </style></head><body><main>
 <h1>{{.Title}}</h1>
 <div class="state {{if .OK}}ok{{else}}bad{{end}}">{{if .OK}}Passed{{else}}Failed{{end}}</div>
-<div class="dim">{{if .Branch}}{{.Branch}} at {{end}}{{.ShortCommit}}{{range .With}} + {{.}}{{end}}{{if .Dirty}}, with changes that are not committed{{end}}. {{.Finished}}</div>
-{{range .Repos}}<div class="dim">With {{or .Repository .Name}} at {{printf "%.10s" .Commit}}{{range .With}} + {{.}}{{end}}{{if .Dirty}}, with changes that are not committed{{end}}</div>
+<div class="dim">{{if .Branch}}{{.Branch}} at {{end}}{{.ShortCommit}}{{template "with" .With}}{{if .Dirty}}, with changes that are not committed{{end}}. {{if .Machine}}On another machine. {{end}}{{.Finished}}</div>
+{{range .Repos}}<div class="dim">With {{or .Repository .Name}} at {{printf "%.10s" .Commit}}{{template "with" .With}}{{if .Dirty}}, with changes that are not committed{{end}}</div>
 {{end}}<h2>Steps</h2>
 <table>{{range .Steps}}<tr><td><span class="{{if .OK}}ok{{else}}bad{{end}}">{{if .OK}}&#10003;{{else}}&#10007;{{end}}</span> {{.Name}}{{if .Detail}}<br><span class="dim">{{.Detail}}</span>{{end}}</td><td class="dim">{{printf "%.1f" .Seconds}} s</td></tr>{{end}}</table>
 {{if .OpenPorts}}<p class="bad">Other computers could reach port {{range $i, $port := .OpenPorts}}{{if $i}}, {{end}}{{$port}}{{end}} of the app while it ran.</p>
 {{end}}<h2>{{if and .Video (not .Recording)}}Recording of the test{{else}}Video{{end}}</h2>
 {{if and .Video (not .Recording)}}<p class="dim">Everything the browser showed, for checking. It is not a demo: it has no subtitles, and pages load and jump as fast as the test goes.</p>{{end}}
-{{if .Video}}<video controls muted playsinline preload="metadata" src="{{.Video}}"></video>{{if .Recording}}<p class="dim">Waiting is cut and each subtitle is held long enough to read. <a href="{{.Recording}}">The whole recording</a></p>{{end}}{{else}}<p class="dim">No video: {{or .NoVideo "the run ended before the recording started"}}.</p>{{end}}
+{{if .Video}}<video controls muted playsinline preload="metadata" src="{{.Video}}"></video>{{if .Recording}}<p class="dim">Waiting is cut and each subtitle is held long enough to read. <a href="{{.Recording}}">The whole recording</a></p>{{end}}{{else}}<p class="dim">No video: {{or .NoVideo "the run ended before the recording started"}}.{{if .Recording}} <a href="{{.Recording}}">The whole recording</a> also has what the test left out.{{end}}</p>{{end}}
 {{if .SheetData}}<h2>Frames</h2><img alt="Frames of the video" src="{{.SheetData}}">{{end}}
 {{if .TestOutput}}<h2>Test output</h2><pre>{{.TestOutput}}</pre>{{end}}
 </main></body></html>

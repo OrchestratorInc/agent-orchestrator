@@ -24,21 +24,35 @@ func DialLoopback(ctx context.Context, client *http.Client, h Host, port int) (n
 	if err := CheckIdentity(ctx, client, h); err != nil {
 		return nil, err
 	}
-	ws, resp, err := websocket.Dial(ctx, base(h)+"/api/v1/loopback-tunnel?port="+strconv.Itoa(port), &websocket.DialOptions{ //nolint:bodyclose // Dial closes it
+	conn, status, answer, err := dial(ctx, client, h, "/api/v1/loopback-tunnel?port="+strconv.Itoa(port))
+	switch {
+	case conn != nil || err != nil:
+		return conn, err
+	case status == http.StatusForbidden && answer != "":
+		return nil, &RefusedError{Message: strings.TrimSpace(answer)}
+	}
+	return nil, errors.Errorf("open a connection to port %d: HTTP %d", port, status)
+}
+
+// dial opens a connection at path of h's daemon. Without a connection and an
+// error, status and answer are what the daemon said instead; answer is empty
+// unless it is a refusal in words.
+func dial(ctx context.Context, client *http.Client, h Host, path string) (conn net.Conn, status int, answer string, err error) {
+	ws, resp, err := websocket.Dial(ctx, base(h)+path, &websocket.DialOptions{ //nolint:bodyclose // Dial closes it
 		HTTPClient:      client,
 		HTTPHeader:      http.Header{"Authorization": {"Bearer " + h.Token}, "X-AO-Expected-Host-ID": {h.HostID}},
 		CompressionMode: websocket.CompressionDisabled,
 	})
 	switch {
 	case err == nil:
-		return websocket.NetConn(ctx, ws, websocket.MessageBinary), nil
+		return websocket.NetConn(ctx, ws, websocket.MessageBinary), 0, "", nil
 	case resp == nil:
-		return nil, &UnreachableError{Err: err}
+		return nil, 0, "", &UnreachableError{Err: err}
 	case resp.StatusCode == statusOriginDown:
-		return nil, &UnreachableError{Offline: true}
+		return nil, 0, "", &UnreachableError{Offline: true}
 	case resp.Header.Get("X-AO-Loopback-Refused") != "":
 		message, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
-		return nil, &RefusedError{Message: strings.TrimSpace(string(message))}
+		answer = string(message)
 	}
-	return nil, errors.Errorf("open a connection to port %d: HTTP %d", port, resp.StatusCode)
+	return nil, resp.StatusCode, answer, nil
 }

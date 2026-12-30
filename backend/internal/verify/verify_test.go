@@ -425,17 +425,18 @@ func TestHelperRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = Run(context.Background(), Options{Root: root, OutDir: t.TempDir(), LockDir: os.Getenv("VERIFY_TEST_LOCKS"), Recipe: recipe, Log: os.Stdout}, &Result{})
+	repos := []Repo{{Name: "app", Dir: os.Getenv("VERIFY_TEST_REPO")}}
+	_ = Run(context.Background(), Options{Root: root, OutDir: t.TempDir(), LockDir: os.Getenv("VERIFY_TEST_LOCKS"), Recipe: recipe, Repos: repos, Log: os.Stdout}, &Result{})
 }
 
 // A killed run cannot clean up: its turn passes on, and the next run in its
 // checkout stops what it left running.
 func TestAKilledRunBlocksNobody(t *testing.T) {
 	recipe, _ := appRecipe(t)
-	root, locks := t.TempDir(), t.TempDir()
-	pid := filepath.Join(root, "pid")
-	recipe.Start = strings.Replace(recipe.Start, "exec ", "", 1) + " >/dev/null 2>&1 & echo $! > '" + pid + "'"
-	recipe.Stop = "kill $(cat '" + pid + "')"
+	root, locks, repo := t.TempDir(), t.TempDir(), t.TempDir()
+	// The stop finds the app through the checkout of the other repository.
+	recipe.Start = strings.Replace(recipe.Start, "exec ", "", 1) + ` >/dev/null 2>&1 & echo $! >"$AO_VERIFY_REPO_APP/pid"`
+	recipe.Stop = `kill $(cat "$AO_VERIFY_REPO_APP/pid")`
 	recipe.Test = "sleep 60"
 	_ = os.Mkdir(filepath.Join(root, ".ao"), 0o700)
 	content, _ := json.Marshal(recipe)
@@ -444,7 +445,7 @@ func TestAKilledRunBlocksNobody(t *testing.T) {
 	}
 	log := &liveLog{}
 	killed := exec.Command(os.Args[0], "-test.run=^TestHelperRun$", "-test.v")
-	killed.Env = append(os.Environ(), "VERIFY_TEST_RUN="+root, "VERIFY_TEST_LOCKS="+locks)
+	killed.Env = append(os.Environ(), "VERIFY_TEST_RUN="+root, "VERIFY_TEST_LOCKS="+locks, "VERIFY_TEST_REPO="+repo)
 	killed.Stdout = log
 	killed.WaitDelay = time.Second
 	if err := killed.Start(); err != nil {
@@ -453,7 +454,7 @@ func TestAKilledRunBlocksNobody(t *testing.T) {
 	log.waitFor(t, "Test it...")
 	next := recipe
 	next.Test = "true"
-	nextLog, done := overlapping(t, Options{Root: root, LockDir: locks, Recipe: next})
+	nextLog, done := overlapping(t, Options{Root: root, LockDir: locks, Recipe: next, Repos: []Repo{{Name: "app", Dir: t.TempDir()}}})
 	nextLog.waitFor(t, fmt.Sprintf("Another ao verify (process %d) is testing this checkout. Waiting", killed.Process.Pid))
 	_ = killed.Process.Kill()
 	_ = killed.Wait()
@@ -577,7 +578,7 @@ func TestCombineTestsBranchesTogetherAndLeavesTheCheckoutAlone(t *testing.T) {
 	branch(t, root, "cart", "cart.txt", "cart")
 	branch(t, root, "search", "search.txt", "search")
 	before := mustGit(t, root, "for-each-ref")
-	dir, remove, err := Combine(t.Context(), root, []With{{Ref: "cart", Name: "cart"}, {Ref: "search", Name: "search"}})
+	dir, remove, err := Combine(t.Context(), root, []With{{Ref: "refs/heads/cart", Name: "cart"}, {Ref: "refs/heads/search", Name: "search"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -597,14 +598,14 @@ func TestCombineNamesTheBranchAndFilesThatConflict(t *testing.T) {
 	root := repository(t)
 	branch(t, root, "cart", "app.txt", "two\n")
 	branch(t, root, "search", "app.txt", "three\n")
-	_, _, err := Combine(t.Context(), root, []With{{Ref: "cart", Name: "cart"}, {Ref: "search", Name: "search"}})
+	_, _, err := Combine(t.Context(), root, []With{{Ref: "refs/heads/cart", Name: "cart"}, {Ref: "refs/heads/search", Name: "search"}})
 	if err == nil || !strings.Contains(err.Error(), "search does not merge with the changes before it: both change app.txt") {
 		t.Fatalf("err = %v", err)
 	}
 	if strings.Count(mustGit(t, root, "worktree", "list"), "\n") != 0 {
 		t.Fatal("the throwaway checkout was left behind")
 	}
-	if _, _, err := Combine(t.Context(), root, []With{{Ref: "nothing", Name: "nothing"}}); err == nil || !strings.Contains(err.Error(), "no branch nothing") {
+	if _, _, err := Combine(t.Context(), root, []With{{Ref: "refs/heads/nothing", Name: "nothing"}}); err == nil || !strings.Contains(err.Error(), "no branch nothing") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -612,13 +613,13 @@ func TestCombineNamesTheBranchAndFilesThatConflict(t *testing.T) {
 func TestReportShowsTheRunAsText(t *testing.T) {
 	out := t.TempDir()
 	_ = os.WriteFile(filepath.Join(out, "test.log"), []byte("got <script>alert(1)</script>\n"), 0o600)
-	result := &Result{Commit: "0123456789abcdef", With: []string{"cart"}, TestLog: "test.log", NoVideo: "no browser",
+	result := &Result{Commit: "0123456789abcdef", With: []With{{Name: "cart", Commit: "fedcba9876543210", Local: true}}, TestLog: "test.log", NoVideo: "no browser",
 		Steps: []Step{{Name: "Test it", Detail: "the test failed"}}}
 	if err := WriteReport(out, "Test of shop", Recipe{}, result); err != nil {
 		t.Fatal(err)
 	}
 	page, _ := os.ReadFile(filepath.Join(out, "report.html"))
-	for _, want := range []string{"Failed", "0123456789", "cart", "No video: no browser", "&lt;script&gt;"} {
+	for _, want := range []string{"Failed", "0123456789", "+ cart at fedcba9876 (not on origin)", "No video: no browser", "&lt;script&gt;"} {
 		if !strings.Contains(string(page), want) {
 			t.Errorf("the report lacks %q", want)
 		}
@@ -641,6 +642,70 @@ func TestReportShowsTheRunAsText(t *testing.T) {
 		page, _ = os.ReadFile(filepath.Join(out, "report.html"))
 		if raw := strings.Contains(string(page), "It is not a demo"); raw != (recording == "") {
 			t.Errorf("recording %q: the report calls the video raw: %v", recording, raw)
+		}
+	}
+}
+
+// The newest commit of a branch is origin's to say. When origin cannot be asked,
+// this computer's older one must not pass for it.
+func TestCombineTakesNoStaleBranch(t *testing.T) {
+	origin := repository(t)
+	branch(t, origin, "cart", "cart.txt", "one")
+	root := filepath.Join(t.TempDir(), "clone")
+	mustGit(t, origin, "clone", "-q", origin, root)
+	mustGit(t, root, "branch", "-q", "cart", "origin/cart")
+	branch(t, root, "mine", "mine.txt", "mine")
+	mustGit(t, origin, "switch", "-q", "cart")
+	commit(t, origin, "cart.txt", "two")
+	newest := mustGit(t, origin, "rev-parse", "HEAD")
+
+	changes := []With{{Ref: "refs/heads/cart", Name: "cart"}, {Ref: "refs/heads/mine", Name: "mine"}}
+	dir, remove, err := Combine(t.Context(), root, changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, _ := os.ReadFile(filepath.Join(dir, "cart.txt")); string(text) != "two" {
+		t.Errorf("cart.txt = %q", text)
+	}
+	remove()
+	if changes[0].Commit != newest || changes[0].Local || changes[1].Commit != mustGit(t, root, "rev-parse", "mine") || !changes[1].Local {
+		t.Errorf("merged %+v", changes)
+	}
+	mustGit(t, root, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
+	for _, change := range changes {
+		if _, _, err := Combine(t.Context(), root, []With{change}); err == nil || !strings.Contains(err.Error(), "origin's "+change.Name) {
+			t.Errorf("%s without its origin: %v", change.Name, err)
+		}
+	}
+}
+
+// Inside a git hook, git's own variables name the person's checkout.
+func TestCombineIgnoresTheRepositoryOfAHook(t *testing.T) {
+	root := repository(t)
+	branch(t, root, "cart", "cart.txt", "cart")
+	if err := os.WriteFile(filepath.Join(root, "app.txt"), []byte("not committed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_DIR", filepath.Join(root, ".git"))
+	t.Setenv("GIT_WORK_TREE", root)
+	_, remove, err := Combine(t.Context(), root, []With{{Ref: "refs/heads/cart", Name: "cart"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remove()
+	if text, _ := os.ReadFile(filepath.Join(root, "app.txt")); string(text) != "not committed" {
+		t.Errorf("the person's file is now %q", text)
+	}
+}
+
+func TestAnAppThatStopsDuringTheTestFailsTheRun(t *testing.T) {
+	for end, want := range map[string]string{"exit 3": "Keep the app running: the app stopped before the test was over (exit status 3); see app.log", "exit 0": ""} {
+		recipe, _ := appRecipe(t)
+		recipe.Start = strings.Replace(recipe.Start, "exec ", "", 1) + " & sleep 1; " + end
+		recipe.Test = "sleep 2"
+		result, _ := run(t.Context(), t, recipe, nil)
+		if got := failedStep(result); result.OK != (want == "") || got != want {
+			t.Errorf("%s: OK %v, failed %q", end, result.OK, got)
 		}
 	}
 }

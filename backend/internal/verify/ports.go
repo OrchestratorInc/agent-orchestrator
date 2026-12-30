@@ -5,8 +5,6 @@ import (
 	"net"
 	"slices"
 	"strings"
-
-	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // openPorts are the ports of the running app that other computers can reach:
@@ -23,10 +21,10 @@ func (o *Options) openPorts(ctx context.Context) []string {
 			break
 		}
 	}
-	if strings.Contains(o.Recipe.Start, "docker") {
+	if slices.Contains(o.Recipe.AllNeeds(), Docker) {
 		ctx, cancel := context.WithTimeout(ctx, dockerTimeout)
 		defer cancel()
-		out, _ := aoprocess.CommandContext(ctx, "docker", "ps", "--filter", "label=com.docker.compose.project="+o.project, "--format", "{{.Ports}}").Output()
+		out, _ := shell(ctx, "docker ps --filter label=com.docker.compose.project="+o.project+" --format '{{.Ports}}'").Output()
 		open = append(open, publishedToAll(string(out))...)
 	}
 	slices.Sort(open)

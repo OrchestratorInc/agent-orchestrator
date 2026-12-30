@@ -46,6 +46,9 @@ func (*hibernationSettingsStore) SetBrowserScripts(context.Context, bool, time.T
 func (*hibernationSettingsStore) SetSkillSharing(context.Context, bool, time.Time) error {
 	return nil
 }
+func (*hibernationSettingsStore) SetNewAgentsHost(context.Context, string, time.Time) error {
+	return nil
+}
 
 func (*hibernationSettingsStore) SetBackgroundCI(context.Context, bool, time.Time) error {
 	return nil

@@ -5584,6 +5584,8 @@ type SettingsResponse struct {
 	BackgroundCI   bool  `json:"backgroundCi" description:"Allow PR event subscriptions and mid-turn CI feedback on this machine."`
 	// NotificationsRevamp mirrors the app's Notifications revamp preview.
 	NotificationsRevamp bool `json:"notificationsRevamp" description:"Developer mode: the app's Notifications revamp preview is on. The app keeps it in step with its own switch. While it is off the daemon records no notification when a session finishes replying to the user."`
+	// NewAgentsHost is the host new chats and `ao verify` run on.
+	NewAgentsHost string `json:"newAgentsHost" description:"ID of the remote host that new chats and ao verify on this computer run on (Settings, Remote hosts). Empty is this computer. The app keeps it in step with its own choice."`
 	// OrchestratorMode is which interface the app shows over the same projects.
 	OrchestratorMode domain.OrchestratorMode `json:"orchestratorMode" enum:"v1,v2" description:"Which interface the app shows over the same projects: v1 (projects) or v2 (bots). The daemon behaves the same in both. A host whose settings have no orchestratorMode predates V2."`
 	// OrchestratorNotifications is which V2 orchestrator messages notify the user.
@@ -5737,6 +5739,14 @@ type UpdateBrowserScriptsRequest struct {
 // UpdateSkillSharingRequest switches skill sharing.
 type UpdateSkillSharingRequest struct {
 	Enabled *bool `json:"enabled"`
+}
+
+// maxHostIDLength is longer than any host's ID.
+const maxHostIDLength = 128
+
+// UpdateNewAgentsHostRequest saves the host new chats and tests run on.
+type UpdateNewAgentsHostRequest struct {
+	HostID *string `json:"hostId" required:"true" maxLength:"128" description:"A remote host's ID, or empty for this computer."`
 }
 
 // UpdateClaudeInChromeRequest saves the Claude in Chrome choice.
