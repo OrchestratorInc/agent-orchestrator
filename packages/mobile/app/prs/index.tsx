@@ -269,6 +269,9 @@ function PRList() {
 		<>
 			{singleMachine && !routeHostId ? <ProjectSwitcher /> : null}
 			<PRFilterControl filter={filter} counts={counts} onChange={setFilter} />
+			{filtered.length === 0 && !listLoading && !error ? (
+				<View style={styles.emptyAge}><ListAge hostId={singleMachine ? hostStates[0].hostId : routeHostId} onRetry={retry} /></View>
+			) : null}
 		</>
 	);
 
@@ -334,5 +337,6 @@ const makeStyles = (t: Theme) =>
 		// first native view, and the bar found no scroll view to inset it for.
 		screen: { flex: 1 },
 		center: { flex: 1, alignItems: "center", justifyContent: "center" },
+		emptyAge: { paddingHorizontal: space.lg },
 		footer: { alignItems: "center", paddingVertical: space.lg },
 	});

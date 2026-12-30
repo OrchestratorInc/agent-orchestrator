@@ -26,7 +26,7 @@ export function ListAge({ hostId, onRetry }: { hostId?: string; onRetry?: () => 
 	const feedback = usePressFeedback("button", { tone: "neutral" });
 	const app = useApp();
 	const now = useNow(FRESHNESS_TICK_MS);
-	const [retrying, setRetrying] = useState(false);
+	const [retrying, setRetrying] = useState<string>();
 
 	const host = hostId ? app.hostStates.find((item) => item.hostId === hostId) : undefined;
 	// The selected machine's snapshot trails its polls (see readFleetFreshness).
@@ -36,7 +36,7 @@ export function ListAge({ hostId, onRetry }: { hostId?: string; onRetry?: () => 
 		: Math.max(0, ...app.hostStates.map((item) => syncedAt(item.hostId, item.lastSyncAt)));
 	const freshness = host && machineFreshness({ ...host, lastSyncAt }, app.phoneNetwork, now);
 	const kind = app.phoneOffline || app.linkHealth === "phone-offline" ? "offline"
-		: freshness === "unreachable" ? (retrying ? "reconnecting" : "unreachable")
+		: freshness === "unreachable" ? (retrying === hostId ? "reconnecting" : "unreachable")
 			: freshness === "lagging" ? "reconnecting"
 				: undefined;
 	if (!kind) return null;
@@ -44,13 +44,13 @@ export function ListAge({ hostId, onRetry }: { hostId?: string; onRetry?: () => 
 	const text = listAgeText(kind, lastSyncAt, now);
 	const retry = async () => {
 		haptics.tap();
-		setRetrying(true);
+		setRetrying(hostId);
 		try {
 			await onRetry?.();
 		} catch {
 			// The heading goes back to the list's age.
 		} finally {
-			setRetrying(false);
+			setRetrying((current) => (current === hostId ? undefined : current));
 		}
 	};
 	return (

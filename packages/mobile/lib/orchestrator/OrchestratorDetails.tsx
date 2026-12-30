@@ -10,6 +10,7 @@ import type { ServerConfig } from "../config";
 import { userFacingError } from "../connectionError";
 import { haptics } from "../haptics";
 import { ListAge } from "../ListAge";
+import { MachineUnreachableError } from "../machineConnection";
 import { machineBlocks, type MachineIssue } from "../machineFreshness";
 import { statusVisual, type Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
@@ -71,7 +72,7 @@ export function OrchestratorDetails({ backend, config, connect, hostId, issue, p
 	const blocked = machineBlocks(issue);
 
 	// The identity the machine stored, or null for a save it did not take; undefined when its answer names none.
-	const save = async (body: Parameters<OrchestratorBackend["saveIdentity"]>[1], undo: () => void): Promise<OrchestratorIdentity | undefined | null> => {
+	const save = async (body: Parameters<OrchestratorBackend["saveIdentity"]>[1], undo: (cause: unknown) => void): Promise<OrchestratorIdentity | undefined | null> => {
 		setError(undefined);
 		setSaving(true);
 		try {
@@ -80,7 +81,7 @@ export function OrchestratorDetails({ backend, config, connect, hostId, issue, p
 			return stored;
 		} catch (cause) {
 			haptics.error();
-			undo();
+			undo(cause);
 			setError(userFacingError(cause));
 			return null;
 		} finally {
@@ -92,19 +93,39 @@ export function OrchestratorDetails({ backend, config, connect, hostId, issue, p
 		setLook(next);
 		void save({ color: botLookToken(next.color, next.character) }, () => setLook(before));
 	};
+	// One save of the name at a time: a commit made meanwhile runs after it.
+	const nameSaving = useRef(false);
+	const nameDue = useRef(false);
+	const [nameSaves, setNameSaves] = useState(0);
 	const commitName = async () => {
 		if (blocked) return;
+		if (nameSaving.current) {
+			nameDue.current = true;
+			return;
+		}
+		nameDue.current = false;
 		const trimmed = name.trim();
 		if (!trimmed || trimmed === savedName) {
 			setName(savedName);
 			return;
 		}
-		if ((await save({ name: trimmed }, () => setName(savedName))) !== null) setSavedName(trimmed);
+		nameSaving.current = true;
+		let unreached = false;
+		const stored = await save({ name: trimmed }, (cause) => {
+			unreached = cause instanceof MachineUnreachableError;
+			if (!unreached) setName((current) => (current.trim() === trimmed ? savedName : current));
+		});
+		nameSaving.current = false;
+		if (stored !== null) setSavedName(trimmed);
+		if (unreached) nameDue.current = true;
+		else setNameSaves((n) => n + 1);
 	};
-	// A name typed as the machine dropped is saved once it is back.
+	// A name typed as the machine dropped, or one it never answered for, is saved once it is back.
 	const commit = useRef(commitName);
 	commit.current = commitName;
+	const answers = !issue;
 	useEffect(() => { if (!blocked) void commit.current(); }, [blocked]);
+	useEffect(() => { if (nameDue.current) void commit.current(); }, [answers, nameSaves]);
 	const objectiveText = objective.trim();
 	const objectiveChanged = objectiveText !== savedObjective.trim();
 	const rulesChanged = objectiveText !== "" && rules.trim() !== savedRules.trim();

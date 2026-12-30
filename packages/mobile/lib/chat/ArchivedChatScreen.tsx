@@ -178,7 +178,7 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 	} else if (!snapshot && connection !== "open" && linkHealth === "reconnecting") {
 		content = <Centered><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." /></Centered>;
 	} else if (!snapshot && unreachable) {
-		content = <Centered><EmptyState icon="offline" title="This machine is offline" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={conversationRetry.retrying} onPress={conversationRetry.retry} />} /></Centered>;
+		content = <Centered><EmptyState icon="offline" title="This machine is offline" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={retryingMachine} onPress={() => void retryMachine()} />} /></Centered>;
 	} else if ((conversation.loading && !snapshot) || holdArrivingSnapshot) {
 		content = <Centered alert={false}><EmptyState busy title="Loading conversation…" /></Centered>;
 	} else if (!snapshot && conversation.errorUnreachable) {

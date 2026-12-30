@@ -200,6 +200,10 @@ export default function ProjectsScreen() {
 	const ageHostId = !cloud && hostStates.length === 1 ? hostStates[0].hostId : undefined;
 	const aged = ageHostId ? issues.has(ageHostId) : [...issues.values()].some(({ kind }) => kind === "offline");
 	const listAge = useMemo(() => aged ? <View style={styles.age}><ListAge hostId={ageHostId} onRetry={retry} /></View> : undefined, [aged, ageHostId, retry, styles]);
+	// Without the Orchestrators heading it sits above the rows, unless the page's failure view already says it.
+	const looseAge = listAge && items[0]?.kind !== "header" && (items.length > 0 || !fleetError || cloud)
+		? <View style={styles.looseAge}>{listAge}</View>
+		: undefined;
 	const renderItem = useCallback(({ item }: { item: ListItem }) => {
 		if (item.kind === "header") return <ListSectionHeader label={item.label} count={item.count} trailing={item.key === "header:orchestrators" ? listAge : undefined} />;
 		if (item.kind === "orchestrator") return <OrchestratorListRow entry={item.entry} showMachine={showMachine} busy={busyProjects.has(hostedProjectKey(item.entry.row.project))} freshness={showMachine ? freshness.get(item.entry.row.project.hostId) : undefined} issue={issues.get(item.entry.row.project.hostId)} onOpen={openEntry} onLongPress={openDetails} />;
@@ -252,7 +256,7 @@ export default function ProjectsScreen() {
 					// Android's tab bar is clear and the list runs on under it.
 					contentContainerStyle={{ flexGrow: 1, paddingBottom: space.xxl + tabBar.inset }}
 					refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} progressViewOffset={largeTitle.topInset} {...refreshControlColors(t)} />}
-					ListHeaderComponent={largeTitle.header ?? undefined}
+					ListHeaderComponent={looseAge ? <>{largeTitle.header}{looseAge}</> : largeTitle.header ?? undefined}
 					ListFooterComponent={sharedSection}
 					onScroll={largeTitle.onScroll}
 					scrollEventThrottle={largeTitle.onScroll ? 16 : undefined}
@@ -300,6 +304,7 @@ const makeStyles = (t: Theme) =>
 		// view to follow and stayed expanded over the rows.
 		screen: { flex: 1 },
 		// Over the heading's rule.
+		looseAge: { paddingHorizontal: space.lg },
 		age: { paddingLeft: space.sm, backgroundColor: t.bgBase },
 		center: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 60 },
 	});

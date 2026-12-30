@@ -236,9 +236,11 @@ export function useArchivedSessions(
 		const source = sourcesRef.current[limiting - 1];
 		if (source) void fetchPage(sourceKey(source), "next");
 	}, [fetchPage]);
-	const retry = useCallback(() => {
-		for (const [key, stream] of Object.entries(streamsRef.current)) {
-			if (!stream.error) continue;
+	const retry = useCallback((hostId?: string) => {
+		for (const source of sourcesRef.current) {
+			const key = sourceKey(source);
+			const stream = streamsRef.current[key];
+			if (!stream?.error || (hostId !== undefined && source.hostId !== hostId)) continue;
 			streamsRef.current = { ...streamsRef.current, [key]: { ...stream, error: null } };
 			setStreams((current) => current[key] ? { ...current, [key]: { ...current[key], error: null } } : current);
 			void fetchPage(key, "next");

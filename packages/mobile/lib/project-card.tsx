@@ -88,8 +88,8 @@ export const ProjectCard = memo(function ProjectCard({
 	const control = useOrchestratorControl(row, busy, issue, onOrchestrator, onRetry);
 	const buttonShown = !shared || row.action === "open";
 	const issueLine = control.issue && orchestratorIssueLine(row, control.issue, status.label);
-	// The line about starting one names the machine itself.
-	const namesMachine = Boolean(issueLine) && row.action !== "open";
+	// The line about starting one names the machine itself, except while the phone is offline.
+	const namesMachine = Boolean(issueLine) && row.action !== "open" && control.issue?.kind !== "offline";
 	return (
 		<TrailingActionRow
 			style={styles.row}

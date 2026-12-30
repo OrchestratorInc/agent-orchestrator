@@ -37,17 +37,19 @@ export function OrchestratorRoutines({ backend, projectId, revision = 0, issue, 
 	const blocked = machineBlocks(issue);
 	const answers = !issue;
 	const latestRead = useRef(0);
+	const reading = useRef(false);
 	const [retrying, setRetrying] = useState(false);
 	const read = useCallback((retry = false) => {
 		const id = ++latestRead.current;
 		const isLatest = () => id === latestRead.current;
+		reading.current = true;
 		if (!retry) setReadError(undefined);
 		setRetrying(retry);
 		backend.listRoutines(projectId)
 			.then((next) => { if (isLatest()) { setReadError(undefined); setRoutines(next); } })
 			.catch((cause) => { if (isLatest()) setReadError(userFacingError(cause)); })
-			.finally(() => { if (isLatest()) setRetrying(false); });
-		return () => { latestRead.current += 1; };
+			.finally(() => { if (isLatest()) { reading.current = false; setRetrying(false); } });
+		return () => { latestRead.current += 1; reading.current = false; };
 	}, [backend, projectId]);
 	useEffect(() => (answers ? read() : undefined), [answers, read, revision]);
 	if (routines.length === 0) {
@@ -73,6 +75,9 @@ export function OrchestratorRoutines({ backend, projectId, revision = 0, issue, 
 		setSaving((current) => new Set(current).add(id));
 		try {
 			await backend.setRoutinePaused(projectId, id, paused);
+			// A read that began before this may carry the old switch.
+			show(id, paused);
+			if (reading.current) read(true);
 		} catch (cause) {
 			haptics.error();
 			show(id, !paused);

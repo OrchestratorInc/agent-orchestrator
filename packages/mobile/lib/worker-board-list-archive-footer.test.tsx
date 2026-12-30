@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DashboardSession } from "./api";
 
-const fixtures = vi.hoisted(() => ({ theme: new Proxy({}, { get: () => "#000000" }), archiveActive: [] as boolean[] }));
+const fixtures = vi.hoisted(() => ({ theme: new Proxy({}, { get: () => "#000000" }), archiveActive: [] as boolean[], issues: new Map<string, object>(), pending: [] as { hostId: string; error: string | null }[], retry: vi.fn() }));
 
 vi.mock("expo-router", () => ({ useIsFocused: () => true, useFocusEffect: vi.fn(), useRouter: () => ({ push: vi.fn() }) }));
 
@@ -42,9 +42,11 @@ vi.mock("./archived-worker-row", () => ({ ArchivedWorkerRow: "ArchivedWorkerRow"
 // Inline archive only, as from a machine that still sends it with the poll.
 vi.mock("./archive/useArchivedSessions", () => ({
 	useArchivedSessions: (_sources: unknown, options: { inline: DashboardSession[]; active: boolean }) => (fixtures.archiveActive.push(options.active), {
-		rows: options.inline, total: options.inline.length, loading: false, error: null, hasMore: false, pending: [], loadMore: vi.fn(), retry: vi.fn(),
+		rows: options.inline, total: options.inline.length, loading: false, error: null, hasMore: false, pending: fixtures.pending, loadMore: vi.fn(), retry: fixtures.retry,
 	}),
 }));
+
+vi.mock("./useMachineFreshness", () => ({ useMachineIssues: () => fixtures.issues }));
 
 import { WorkerBoardList, type BoardRow } from "./worker-board-list";
 
@@ -76,7 +78,7 @@ function headerTree() {
 	return header.root;
 }
 
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); fixtures.archiveActive = []; });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); fixtures.archiveActive = []; fixtures.issues = new Map(); fixtures.pending = []; fixtures.retry.mockClear(); });
 afterEach(() => { act(() => renderer?.unmount()); vi.unstubAllGlobals(); });
 
 describe("board with only archived workers", () => {
@@ -156,4 +158,23 @@ describe("archive reads follow the Archive on screen", () => {
 		act(() => renderer.update(board(sessions, true, "")));
 		expect(fixtures.archiveActive.at(-1)).toBe(true);
 	});
+});
+
+// A page that failed on its own waits for a tap: retried here, it failed again and looped for as long as the other machine stayed down.
+it("loads a machine's failed archive page once when that machine is back, and never another's", () => {
+	const board = () => <WorkerBoardList sessions={[]} contentBottomInset={0} refreshing={false} onRefresh={() => {}} />;
+	const failed = "Couldn't load archived sessions.";
+	fixtures.issues = new Map([["down", { kind: "unreachable", machine: "Studio" }]]);
+	fixtures.pending = [{ hostId: "down", error: failed }];
+	act(() => { renderer = create(board()); });
+	for (const error of [failed, null, failed]) {
+		fixtures.pending = [{ hostId: "up", error }, { hostId: "down", error: failed }];
+		act(() => renderer.update(board()));
+	}
+	expect(fixtures.retry).not.toHaveBeenCalled();
+
+	fixtures.issues = new Map();
+	act(() => renderer.update(board()));
+	act(() => renderer.update(board()));
+	expect(fixtures.retry.mock.calls).toEqual([["down"]]);
 });

@@ -1689,17 +1689,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	const [answerWaiters] = useState(() => createConnectionWaiters(HELD_WAIT_MS));
 	const hostStatesRef = useRef(hostStates);
 	hostStatesRef.current = hostStates;
+	// An action kept from before another machine was selected must not run on that one.
+	const ownConfig = useCallback((hostId: string): ServerConfig | null => {
+		const c = configForHost(hostId);
+		return c && hostRouteMatches(hostId, c.hostId) ? c : null;
+	}, [configForHost]);
 	useEffect(() => {
 		for (const host of hostStates) {
-			const answered = host.connection === "open" && answerWaiters.has(host.hostId) ? configForHost(host.hostId) : null;
+			const answered = host.connection === "open" && answerWaiters.has(host.hostId) ? ownConfig(host.hostId) : null;
 			if (answered) answerWaiters.resolve(host.hostId, answered);
 		}
-	}, [answerWaiters, configForHost, hostStates]);
+	}, [answerWaiters, hostStates, ownConfig]);
 	// Waits HELD_WAIT_MS at most.
 	const actionConfig = useCallback(async (hostId?: string): Promise<ServerConfig> => {
 		const id = hostId ?? selectedHostId;
 		const host = hostStatesRef.current.find((item) => item.hostId === id);
-		const known = host && configForHost(host.hostId);
+		const known = host && ownConfig(host.hostId);
 		if (!host || (host.connection === "open" && known)) return requireConfig(hostId);
 		const network = trustedNetwork();
 		if (isPhoneOffline(network) || machineFreshness(host, network, Date.now()) === "unreachable") {
@@ -1709,7 +1714,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		const answer = answerWaiters.wait(host.hostId, () => new MachineUnreachableError(host.name));
 		if (!host.reach.attempting) void refreshHost(host.hostId).catch(() => {});
 		return answer;
-	}, [answerWaiters, configForHost, refreshHost, requireConfig, selectedHostId, trustedNetwork]);
+	}, [answerWaiters, ownConfig, refreshHost, requireConfig, selectedHostId, trustedNetwork]);
 	const hasCloud = Boolean(cloud);
 	const refreshAll = useCallback(async () => {
 		await Promise.all([

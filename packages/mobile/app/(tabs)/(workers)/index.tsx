@@ -418,6 +418,7 @@ export default function FleetScreen() {
 					onOpen={openOrchestrator}
 				/>
 			</View>
+			{boardEmpty && (emptyView === "project" || emptyView === "environment" || emptyView === "idle") ? <View style={styles.emptyAge}>{listAge}</View> : null}
 		</>
 	);
 
@@ -552,5 +553,6 @@ const makeStyles = (t: Theme) =>
 		screen: { flex: 1 },
 		pinnedSearch: { position: "absolute", left: 0, right: 0 },
 		center: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 60 },
+		emptyAge: { paddingHorizontal: space.lg },
 		errorActions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: space.sm, alignItems: "center" },
 	});

@@ -149,6 +149,9 @@ export function WorkerRowInteraction({
 	useEffect(() => {
 		if (activeSwipeId && activeSwipeId !== sessionId) close();
 	}, [activeSwipeId, close, sessionId]);
+	useEffect(() => {
+		if (!swipeable && (open || railMounted)) close();
+	}, [close, open, railMounted, swipeable]);
 
 	const runAction = useCallback((id: WorkerActionId) => {
 		// Close the swipe rail first: leaving it open behind a sheet or an alert

@@ -45,12 +45,22 @@ export function OrchestratorRepos({ backend, config, connect, issue, projectId, 
 	const gitHubOpen = adding && (backend.cloud || fromGitHub);
 	const source = useGitHubRepoSource(gitHubOpen);
 	const { folders, loading, error: foldersError } = useRepoFolders(config, projects, adding);
-	const read = useCallback(() => backend.listRepos(projectId).then(setRepos), [backend, projectId]);
+	const latestRead = useRef(0);
+	const read = useCallback(async () => {
+		const id = ++latestRead.current;
+		try {
+			const next = await backend.listRepos(projectId);
+			if (id === latestRead.current) setRepos(next);
+		} catch (cause) {
+			if (id === latestRead.current) throw cause;
+		}
+	}, [backend, projectId]);
 	const answers = !issue;
 	useEffect(() => {
 		if (!answers) return;
 		setError(undefined);
 		read().catch((cause) => setError(userFacingError(cause)));
+		return () => { latestRead.current += 1; };
 	}, [answers, read]);
 	const blocked = machineBlocks(issue);
 	const locked = Boolean(saving) || blocked;

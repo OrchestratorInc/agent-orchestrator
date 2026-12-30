@@ -278,7 +278,7 @@ function ProjectScreenContent() {
 					}
 					ListEmptyComponent={
 						<View>
-							<ListSectionHeader label="Workers" count={0} />
+							<ListSectionHeader label="Workers" count={0} trailing={issue ? <View style={styles.age}>{listAge}</View> : undefined} />
 							<EmptyState
 								icon="moon"
 								title="No workers yet"
@@ -297,5 +297,7 @@ function ProjectScreenContent() {
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		screen: { flex: 1, backgroundColor: t.bgBase },
+		// Over the heading's rule, as the rule would run behind the text.
+		age: { paddingLeft: space.sm, backgroundColor: t.bgBase },
 		center: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 60 },
 	});

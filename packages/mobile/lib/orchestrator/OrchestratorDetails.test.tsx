@@ -36,6 +36,7 @@ vi.mock("../ThemeProvider", () => {
 });
 vi.mock("../theme", () => ({ statusVisual: () => ({ label: "Working", color: "#0f0" }) }));
 
+import { MachineUnreachableError } from "../machineConnection";
 import { OrchestratorDetails } from "./OrchestratorDetails";
 
 async function render(element: React.ReactElement): Promise<ReactTestRenderer> {
@@ -209,6 +210,36 @@ describe("OrchestratorDetails", () => {
 		expect(backend.saveIdentity.mock.calls).toEqual([["release", { name: "Ship Captain" }]]);
 		expect(tree.root.findByProps({ title: "Save objective" }).props.disabled).toBe(false);
 		expect(texts(tree)).toContain("Weekdays at 9:00 · Paused");
+	});
+
+	it("keeps a name its machine never answered for, and saves it once when it is back", async () => {
+		backend.saveIdentity.mockRejectedValueOnce(new MachineUnreachableError("Mac")).mockResolvedValue(undefined);
+		const p = props();
+		const tree = await render(<OrchestratorDetails {...p} issue={{ kind: "reconnecting", machine: "Mac" }} />);
+		const field = () => tree.root.findByProps({ testID: "details-name" });
+		act(() => field().props.onChangeText("Ship Captain"));
+		await act(async () => field().props.onSubmitEditing());
+		expect(field().props.value).toBe("Ship Captain");
+		expect(backend.saveIdentity).toHaveBeenCalledTimes(1);
+		await act(async () => tree.update(<OrchestratorDetails {...p} />));
+		expect(backend.saveIdentity.mock.calls).toEqual([["release", { name: "Ship Captain" }], ["release", { name: "Ship Captain" }]]);
+		expect(field().props.value).toBe("Ship Captain");
+	});
+
+	it("saves one name at a time, so an earlier save that fails never undoes a later one", async () => {
+		let refuse!: (cause: Error) => void;
+		backend.saveIdentity.mockReturnValueOnce(new Promise((_, reject) => { refuse = reject; })).mockResolvedValue(undefined);
+		const tree = await render(<OrchestratorDetails {...props()} />);
+		const field = () => tree.root.findByProps({ testID: "details-name" });
+		act(() => field().props.onChangeText("First"));
+		await act(async () => field().props.onSubmitEditing());
+		act(() => field().props.onChangeText("Second"));
+		await act(async () => field().props.onBlur());
+		expect(backend.saveIdentity).toHaveBeenCalledTimes(1);
+		await act(async () => refuse(new Error("Offline")));
+		expect(backend.saveIdentity.mock.calls.at(-1)).toEqual(["release", { name: "Second" }]);
+		expect(backend.saveIdentity).toHaveBeenCalledTimes(2);
+		expect(field().props.value).toBe("Second");
 	});
 
 	it("changes nothing for someone who can't manage it", async () => {

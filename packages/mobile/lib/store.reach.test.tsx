@@ -11,6 +11,8 @@ import type { ServerConfig } from "./config";
 // can wait for that check instead of failing.
 const state = vi.hoisted(() => ({
 	onState: undefined as ((value: string) => void) | undefined,
+	onNetwork: undefined as ((value: object) => void) | undefined,
+	active: undefined as object | undefined,
 	resolve: vi.fn(), sessions: vi.fn(), notifications: vi.fn(), pin: vi.fn(async () => {}),
 }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => null, setItem: async () => {} } }));
@@ -20,16 +22,17 @@ vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventLis
 } } }));
 vi.mock("expo-network", () => ({
 	getNetworkStateAsync: async () => ({ isConnected: true, isInternetReachable: true, type: "WIFI" }),
-	addNetworkStateListener: () => ({ remove: () => {} }),
+	addNetworkStateListener: (callback: (value: object) => void) => { state.onNetwork = callback; return { remove: () => {} }; },
 }));
 vi.mock("./api", () => ({ ApiError: class extends Error {}, getSessions: state.sessions, getNotifications: state.notifications, pinSession: state.pin }));
 vi.mock("./resolveConfig", () => ({ resolveActiveConfig: state.resolve, runtimeResolveDeps: () => ({}) }));
 vi.mock("./race", () => ({ IncompatibleHostVersionError: class extends Error {} }));
 vi.mock("./connectRuntime", () => ({ endpointStillAnswers: async () => false, rejectedEndpointNeedsRace: () => false }));
 const hostA = { id: "a", name: "A", platform: "darwin", endpoints: [], token: "secret", lastConnected: 0 };
+const hostB = { ...hostA, id: "b", name: "B" };
 vi.mock("./hosts", () => ({
-	activeHost: async () => hostA,
-	loadHosts: async () => [hostA], sameHostConnections: (x: unknown, y: unknown) => JSON.stringify(x) === JSON.stringify(y),
+	activeHost: async () => state.active ?? hostA,
+	loadHosts: async () => (state.active ? [hostA, hostB] : [hostA]), sameHostConnections: (x: unknown, y: unknown) => JSON.stringify(x) === JSON.stringify(y),
 	setActiveHost: vi.fn(),
 }));
 vi.mock("./account", () => ({ loadAccount: async () => null }));
@@ -68,7 +71,7 @@ beforeEach(() => {
 	state.notifications.mockResolvedValue({ notifications: [], unreadCount: 0 });
 });
 afterEach(async () => {
-	await act(async () => { renderer?.unmount(); }); renderer = undefined;
+	await act(async () => { renderer?.unmount(); }); renderer = undefined; state.active = undefined;
 	vi.useRealTimers(); vi.unstubAllGlobals();
 });
 
@@ -166,4 +169,20 @@ it("fails a held action by the machine's name when it never answers", async () =
 	await act(async () => { await vi.advanceTimersByTimeAsync(HELD_WAIT_MS + 1); });
 	expect(failure).toBeInstanceOf(MachineUnreachableError);
 	expect(state.pin).not.toHaveBeenCalled();
+});
+
+it("never runs an action kept from before another machine was selected on that machine", async () => {
+	await act(async () => { renderer = create(<AppProvider><Probe /></AppProvider>); });
+	await flush();
+	const pinOnA = app.setWorkerPinned;
+	state.active = hostB;
+	state.resolve.mockResolvedValue({ ...lan, hostId: "b" });
+	await act(async () => { await app.reloadConfig(); });
+	await act(async () => { state.onNetwork!({ isConnected: false, isInternetReachable: false, type: "NONE" }); });
+
+	let failure: unknown;
+	void pinOnA("w-1", true, "a").catch((cause: unknown) => { failure = cause; });
+	await act(async () => { await vi.advanceTimersByTimeAsync(HELD_WAIT_MS + 1); });
+	expect(state.pin).not.toHaveBeenCalled();
+	expect(failure).toBeInstanceOf(Error);
 });

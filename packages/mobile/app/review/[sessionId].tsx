@@ -179,6 +179,12 @@ function ReviewDetailContent() {
 	}, [backend, hostMatches, sessionId]);
 
 	useFocusEffect(useCallback(() => { void load(); }, [load]));
+	// Back: what failed or aged meanwhile is read again, over the same connection too.
+	const wasStopped = useRef(false);
+	useEffect(() => {
+		if (wasStopped.current && !issue) void load(shown.current.data !== "");
+		wasStopped.current = Boolean(issue);
+	}, [issue, load]);
 	// After a change on the provider (a reply, a resolve, its threads read): quiet, so a failed read keeps what shows.
 	const reload = useCallback(() => load(true), [load]);
 	const review = reviewForPullRequest(data?.reviews ?? [], prUrl, Number(prNumber) || undefined);
