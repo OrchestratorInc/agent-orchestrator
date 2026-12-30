@@ -261,6 +261,6 @@ export default function DeviceTestRequestsScreen() {
 const styles = StyleSheet.create({
 	container: { flex: 1 },
 	center: { flex: 1, justifyContent: "center", alignItems: "center" },
-	inputRow: { paddingHorizontal: 16, paddingVertical: 8 },
+	inputRow: { paddingHorizontal: 16, paddingVertical: 8, maxWidth: "100%" },
 	input: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15 },
 });
