@@ -323,6 +323,23 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
   });
   window.addEventListener("resize", draw);
 
+  // The page shows a new picture from its decoded bytes; the app saves the data URL itself.
+  function imageBlobUrl(src) {
+    var match = /^data:(image\/[a-z0-9.+-]+)(;base64)?,([\s\S]*)$/i.exec(src);
+    if (!match) return null;
+    try {
+      var body = match[3];
+      if (match[2]) {
+        var text = atob(body);
+        body = new Uint8Array(text.length);
+        for (var i = 0; i < text.length; i += 1) body[i] = text.charCodeAt(i);
+      } else body = decodeURIComponent(body);
+      return URL.createObjectURL(new Blob([body], { type: match[1] }));
+    } catch (_) {
+      return null;
+    }
+  }
+
   return {
     apply: function (next) {
       if (!state) {
@@ -346,10 +363,11 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
       }
       if (next.style) restyle(next.style, next.preview === true);
       if (next.revert === true) revert();
-      if (typeof next.src === "string" && /^data:image\//.test(next.src) && picked && picked.localName === "img") {
+      var picture = typeof next.src === "string" && picked && picked.localName === "img" ? imageBlobUrl(next.src) : null;
+      if (picture) {
         picked.addEventListener("load", reportPicked, { once: true });
         picked.removeAttribute("srcset");
-        picked.setAttribute("src", next.src);
+        picked.src = picture;
       }
       if (next.resize) resize(next.resize);
       var chosen = typeof next.select === "string" ? at(next.select) : null;

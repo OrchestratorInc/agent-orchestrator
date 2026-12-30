@@ -39,7 +39,7 @@ export function localFonts(): Promise<FontFamily[]> {
 
 /** A family's CSS with a fallback of its kind, so a computer without it shows something close. */
 export function fontStack(font: FontFamily): string {
-	return `${/^[\w-]+$/.test(font.family) ? font.family : `'${font.family.replace(/'/g, "\\'")}'`}, ${font.generic}`;
+	return `${/^[\w-]+$/.test(font.family) ? font.family : `'${font.family.replace(/[\\']/g, "\\$&")}'`}, ${font.generic}`;
 }
 
 /** The families a CSS font-family names, unquoted, generics left out. */
