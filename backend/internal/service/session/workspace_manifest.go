@@ -236,8 +236,8 @@ func workspaceGitSections(ctx context.Context, root, base string) (WorkspaceFile
 		if err != nil {
 			return err
 		}
-		sections.Untracked = buildUntrackedSummaries(gctx, root, paths)
-		return nil
+		sections.Untracked, err = buildUntrackedSummaries(gctx, root, paths)
+		return err
 	})
 	if base = strings.TrimSpace(base); base != "" && base != "HEAD" {
 		g.Go(func() error {

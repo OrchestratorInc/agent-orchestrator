@@ -971,6 +971,9 @@ func TestUntrackedLargeTextFileCountsAllLines(t *testing.T) {
 	if lines, ok := countWorkspaceTextLines(canceledCtx, filepath.Join(repo, "large.txt"), maxUntrackedLineCountBytes, nil); ok || lines != 0 {
 		t.Fatalf("canceled count = (%d, %v), want (0, false)", lines, ok)
 	}
+	if _, err := buildUntrackedSummaries(canceledCtx, repo, []string{"large.txt"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled buildUntrackedSummaries err = %v, want context.Canceled", err)
+	}
 
 	svc := workspaceReviewService(t, repo)
 	ctx := context.Background()
