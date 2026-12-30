@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
+
+	"github.com/pelletier/go-toml/v2"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -30,10 +33,16 @@ func FilteredServer(exe string) ProjectServer {
 
 // Write writes a launch-owned registry outside the project.
 func (s ProjectServer) Write(path string) error {
-	return hookutil.AtomicWriteFile(path, []byte(s.contents(s.Command)), 0o600)
+	return hookutil.AtomicWriteFile(path, []byte(s.contents(path, s.Command)), 0o600)
 }
 
-func (s ProjectServer) contents(exe string) string {
+func (s ProjectServer) contents(path, exe string) string {
+	if filepath.Ext(path) == ".toml" {
+		// Grok reads its project registry from [mcp_servers] in config.toml.
+		cmd, _ := json.Marshal(exe)
+		args, _ := json.Marshal(s.Args)
+		return "[mcp_servers.ao]\ncommand = " + string(cmd) + "\nargs = " + string(args) + "\n"
+	}
 	s.Command = exe
 	data, _ := json.MarshalIndent(map[string]map[string]ProjectServer{"mcpServers": {"ao": s}}, "", "  ")
 	return string(data) + "\n"
@@ -43,22 +52,40 @@ func (s ProjectServer) contents(exe string) string {
 // shared with existing hooks. Do not overwrite, hide, or delete a project's
 // own MCP configuration, even if it contains an "ao" entry.
 func (s ProjectServer) Install(dir string, managed ...string) error {
+	return s.InstallAt(filepath.Join(dir, "mcp.json"), managed...)
+}
+
+// InstallAt installs a registry in a harness-specific settings directory.
+// Never use it at the project root, where .gitignore belongs to the user.
+func (s ProjectServer) InstallAt(path string, managed ...string) error {
+	dir, name := filepath.Dir(path), filepath.Base(path)
 	if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
 		return nil
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	const name = "mcp.json"
-	path := filepath.Join(dir, name)
+	// Don't leave an untracked server file if we cannot manage its ignore.
+	ignore := filepath.Join(dir, ".gitignore")
+	if _, err := os.Lstat(ignore); err == nil {
+		if raw, ok := hookutil.ReadMarkerFile(ignore); !ok || !strings.Contains(raw, hookutil.GitignoreSentinel) {
+			return nil
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	var prev string
 	if _, err := os.Lstat(path); err == nil {
 		raw, ok := hookutil.ReadMarkerFile(path)
 		var existing map[string]map[string]ProjectServer
-		if !ok || json.Unmarshal([]byte(raw), &existing) != nil {
+		decode, key := json.Unmarshal, "mcpServers"
+		if filepath.Ext(path) == ".toml" {
+			decode, key = toml.Unmarshal, "mcp_servers"
+		}
+		if !ok || decode([]byte(raw), &existing) != nil {
 			return nil
 		}
-		prev = existing["mcpServers"]["ao"].Command
-		if !filepath.IsAbs(prev) || raw != s.contents(prev) {
+		prev = existing[key]["ao"].Command
+		if !filepath.IsAbs(prev) || raw != s.contents(path, prev) {
 			return nil
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {

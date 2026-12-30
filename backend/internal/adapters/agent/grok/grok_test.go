@@ -357,8 +357,9 @@ func TestGetAgentHooksInstallsGrokCommandsInClaudeSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := ports.WorkspaceHookConfig{
-		WorkspacePath: ws,
-		SessionID:     "grok-test-1",
+		WorkspacePath:     ws,
+		SessionID:         "grok-test-1",
+		BrowserRunCommand: filepath.Join(t.TempDir(), "Agent Tools", "ao"),
 	}
 
 	if err := plugin.GetAgentHooks(ctx, cfg); err != nil {
@@ -366,6 +367,12 @@ func TestGetAgentHooksInstallsGrokCommandsInClaudeSettings(t *testing.T) {
 	}
 	if err := plugin.GetAgentHooks(ctx, cfg); err != nil {
 		t.Fatalf("second GetAgentHooks: %v", err)
+	}
+	project := filepath.Join(ws, ".grok", "config.toml")
+	body, err := os.ReadFile(project)
+	if err != nil || !strings.Contains(string(body), "[mcp_servers.ao]") ||
+		!strings.Contains(string(body), "--browser-run-only") || strings.Contains(string(body), "AO_BROWSER_CAPABILITY") {
+		t.Fatalf("unexpected Grok browser registration: %s (%v)", body, err)
 	}
 	if installed, err := plugin.AreHooksInstalled(ctx, ws); err != nil || !installed {
 		t.Fatalf("AreHooksInstalled after install = (%v, %v), want (true, nil)", installed, err)
@@ -415,6 +422,22 @@ func TestGetAgentHooksInstallsGrokCommandsInClaudeSettings(t *testing.T) {
 
 	if err := plugin.UninstallHooks(ctx, ws); err != nil {
 		t.Fatalf("UninstallHooks: %v", err)
+	}
+	if _, err := os.Lstat(project); !os.IsNotExist(err) {
+		t.Fatalf("browser config left on uninstall: %v", err)
+	}
+	const custom = "[mcp_servers.personal]\ncommand = \"local\"\n"
+	if err := os.WriteFile(project, []byte(custom), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := plugin.GetAgentHooks(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(project); err != nil || string(got) != custom {
+		t.Fatalf("Grok project settings modified: %s (%v)", got, err)
+	}
+	if err := plugin.UninstallHooks(ctx, ws); err != nil {
+		t.Fatal(err)
 	}
 	if installed, err := plugin.AreHooksInstalled(ctx, ws); err != nil || installed {
 		t.Fatalf("AreHooksInstalled after uninstall = (%v, %v), want (false, nil)", installed, err)
