@@ -44,6 +44,7 @@ import { markSessionArchived, workspaceQueryKey, workspaceQueryKeyForHost } from
 import { resumeAgentError, resumeInFlight, resumeOpenElsewhere } from "./useCanResumeAgent";
 import { useRestoreSession } from "./useRestoreSession";
 import { useLatestCallback } from "./useStable";
+import { useStopTurn } from "./useStopTurn";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
 import { chatControllerSettled } from "../../../../packages/shared/chat/conversation-refresh";
 import type { ChatDraftExcerptReference } from "../lib/chat-drafts";
@@ -154,9 +155,6 @@ interface ConversationSendMutationInput {
 interface ConversationSessionMutationInput {
 	targetSessionId: string;
 }
-
-/** How long Stop shows progress before it can be pressed again for the same turn. */
-const STOP_RETRY_AFTER_MS = 10_000;
 
 interface ConversationInterruptMutationInput extends ConversationSessionMutationInput {
 	/** The running turn the user pressed Stop on; the daemon refuses to stop any other. */
@@ -3777,26 +3775,7 @@ export function useConversationCommands(
 		},
 		[queryClient, sessionId, stateSessionId],
 	);
-	// The turn this surface already asked to stop. The daemon accepts Stop at once,
-	// but the agent takes a moment to wind the turn down and it shows as running
-	// until then. A second press (or Escape) in that window is the same request, so
-	// it is dropped here instead of reaching the daemon again.
-	const activeStopKey = stateSessionId && activeTurnId ? `${stateSessionId}\u0000${activeTurnId}` : undefined;
-	const stopRequestedRef = useRef<string | undefined>(undefined);
-	const [stopRequestedKey, setStopRequestedKey] = useState<string>();
-	const stoppingTurn = activeStopKey !== undefined && stopRequestedKey === activeStopKey;
-	const releaseStop = useCallback((key: string) => {
-		if (stopRequestedRef.current !== key) return;
-		stopRequestedRef.current = undefined;
-		setStopRequestedKey(undefined);
-	}, []);
-	// An agent that accepted the cancel but never ends the turn must not leave Stop
-	// disabled for good. After a while the button works again, so the user can retry.
-	useEffect(() => {
-		if (!stopRequestedKey) return;
-		const timer = setTimeout(() => releaseStop(stopRequestedKey), STOP_RETRY_AFTER_MS);
-		return () => clearTimeout(timer);
-	}, [releaseStop, stopRequestedKey]);
+	const { stopTurn, stoppingTurn } = useStopTurn(stateSessionId && activeTurnId ? `${stateSessionId}\u0000${activeTurnId}` : undefined);
 	const sendTargetsCurrentSession = send.variables?.targetSessionId === sessionId;
 	// A refused agent switch shows in the composer's own switch notice, not again as a send error.
 	const sendCode = apiErrorCode(send.error);
@@ -3873,23 +3852,7 @@ export function useConversationCommands(
 	) => resolveInput.mutateAsync({ requestId, action, content }));
 	const interruptCommand = useLatestCallback(() => {
 		if (!sessionId) return;
-		const key = activeStopKey;
-		if (key) {
-			if (stopRequestedRef.current === key) return;
-			stopRequestedRef.current = key;
-			setStopRequestedKey(key);
-		}
-		interrupt.mutate({ targetSessionId: sessionId, turnId: activeTurnId }, {
-			// Nothing was stopping: the turn had not started, or it already ended.
-			// The refetch shows which, and Stop stays usable if it is still there.
-			onSuccess: (stopped) => {
-				if (key && !stopped) releaseStop(key);
-			},
-			// The Stop did not land, so the turn is still the user's to stop.
-			onError: () => {
-				if (key) releaseStop(key);
-			},
-		});
+		stopTurn(() => interrupt.mutateAsync({ targetSessionId: sessionId, turnId: activeTurnId }));
 	});
 	const resumeAgentCommand = useLatestCallback(() => resume.mutateAsync());
 	const compactCommand = useLatestCallback(() => compact.mutateAsync());

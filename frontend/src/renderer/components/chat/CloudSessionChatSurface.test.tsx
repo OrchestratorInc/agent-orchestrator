@@ -5469,6 +5469,36 @@ describe("CloudSessionChatSurface", () => {
 			expect(cloudMocks.listChatEvents.mock.calls.length).toBeGreaterThan(reads);
 		});
 
+		it("lets a Stop be pressed again when the turn keeps running after it, and drops a repeat before that", async () => {
+			await mount();
+			cloudMocks.cancelTurn.mockReset().mockResolvedValue({});
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+			try {
+				await act(async () => { props().onInterrupt(); });
+				expect(props().stoppingTurn).toBe(true);
+				await act(async () => { props().onInterrupt(); });
+				expect(cloudMocks.cancelTurn).toHaveBeenCalledOnce();
+				act(() => { vi.advanceTimersByTime(10_000); });
+				expect(props().stoppingTurn).toBe(false);
+				await act(async () => { props().onInterrupt(); });
+				expect(cloudMocks.cancelTurn).toHaveBeenCalledTimes(2);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("drops a failed Stop's error once its turn is no longer running", async () => {
+			await mount();
+			cloudMocks.cancelTurn.mockReset().mockRejectedValue(new CloudCpError("Could not stop.", { status: 500, code: "INTERNAL", requestId: "req-1" }));
+			cloudMocks.steerTurn.mockReset().mockRejectedValue(turnFinished());
+			act(() => props().onInterrupt());
+			await waitFor(() => expect(props().commandError).toBeTruthy());
+			expect(props().stoppingTurn).toBe(false);
+			await act(async () => { await props().onSteer("also update the docs", undefined, "steer-1"); });
+			await waitFor(() => expect(runningTurn()).toBeUndefined());
+			expect(props().commandError).toBeUndefined();
+		});
+
 		it("hands a steer answered TURN_FINISHED back to be sent as a new message, and the turn reads ended", async () => {
 			await mount();
 			await waitFor(() => expect(props().onSteer).toBeTypeOf("function"));
