@@ -43,7 +43,7 @@ import { fastModelName, fastPendingKey, useLearnedFastModels } from "../lib/chat
 import { offersUltracode, ultracodeKey, withUltracode } from "../lib/chat/ultracode";
 import { useCloud } from "../lib/cloud/CloudProvider";
 import { attachmentSizeLabel, cloudAttachmentLimit } from "../lib/cloud/attachments";
-import { connectedAgents } from "../lib/cloud/agents";
+import { cloudAgentOffered, connectedAgents } from "../lib/cloud/agents";
 import { keepCloudFileStart } from "../lib/cloud/fileStartDeps";
 import { CLOUD_HOST_ID, CLOUD_HOST_NAME, isCloudHost } from "../lib/cloud/mapping";
 import { canManageCredits, cloudPlanBlock, cloudSessionBilled, freeHourOffer, planBlocksCloudSetup } from "../lib/cloud/plan";
@@ -523,7 +523,7 @@ function SpawnPage() {
 	// Orchestrator Cloud's catalog: every cloud agent, the connected ones usable.
 	useEffect(() => {
 		if (!cloudSelected) return;
-		setCatalog(cloudAgentCatalog(cloudState.connections));
+		setCatalog(cloudAgentCatalog(cloudState.connections, cloudState.chatHarnesses));
 		setChatHarnesses([...cloudState.chatHarnesses]);
 		setCatalogError(cloudState.connectionsLoaded && !cloudAgentsKey ? "Connect a coding agent first: Settings → Orchestrator Cloud." : null);
 		setLoading(!cloudState.connectionsLoaded);
@@ -923,6 +923,14 @@ function SpawnPage() {
 	// A cleared catalog is not loaded any more: picking the same agent or
 	// project again (A, B, then A) loads it again rather than leaving it empty.
 	const resetModelSource = () => { clearModelOverride(); loadedFor.current.models = undefined; setModelCatalog(undefined); setModelError(undefined); };
+	const agentWithdrawn = cloudSelected && cloudState.connectionsLoaded && !cloudAgentOffered(harness, cloudState.chatHarnesses);
+	useEffect(() => {
+		if (!agentWithdrawn) return;
+		resetModelSource();
+		setAgentTouched(false);
+		setHarness("");
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the picked agent stops being offered
+	}, [agentWithdrawn]);
 	// Clears what was chosen for the machine being left: a project id is never
 	// carried across machines. Shared by a pick by hand and the page's own choice.
 	const resetHostChoice = () => {
@@ -1200,7 +1208,7 @@ function SpawnPage() {
 				// request a retry is matched by, so a retried draft sends the same text.
 				prompt: prompt.trim() ? (ultracodeToSend ? withUltracode(prompt.trim()) : prompt.trim()) : undefined,
 				harness: harness || undefined,
-				model: modelOverride(displayedModel, modelTouched, defaultRowModel),
+				model: modelOverride(displayedModel, modelTouched, defaultRowModel, cloudSelected ? harness : undefined),
 				// Only a level picked here; otherwise the model's default applies.
 				effort: chosenEffort,
 				// Only where the task can start in it, and only when on.

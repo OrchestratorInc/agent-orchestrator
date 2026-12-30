@@ -10491,6 +10491,206 @@ paths:
       summary: Unpair this phone from the daemon, removing it from the roster
       tags:
       - push
+  /api/v1/received-skills/{device}:
+    delete:
+      operationId: deleteReceivedSkills
+      parameters:
+      - description: The sending computer's id, as /settings/cloud-skills/local gives
+          it.
+        in: path
+        name: device
+        required: true
+        schema:
+          description: The sending computer's id, as /settings/cloud-skills/local
+            gives it.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Remove every skill one of the user's other computers shared with this
+        one
+      tags:
+      - settings
+    get:
+      operationId: listReceivedSkills
+      parameters:
+      - description: The sending computer's id, as /settings/cloud-skills/local gives
+          it.
+        in: path
+        name: device
+        required: true
+        schema:
+          description: The sending computer's id, as /settings/cloud-skills/local
+            gives it.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceivedSkillsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the skills one of the user's other computers shares with this
+        one
+      tags:
+      - settings
+  /api/v1/received-skills/{device}/{folder}:
+    delete:
+      operationId: deleteReceivedSkill
+      parameters:
+      - description: The sending computer's id, as /settings/cloud-skills/local gives
+          it.
+        in: path
+        name: device
+        required: true
+        schema:
+          description: The sending computer's id, as /settings/cloud-skills/local
+            gives it.
+          type: string
+      - description: The skill's folder name.
+        in: path
+        name: folder
+        required: true
+        schema:
+          description: The skill's folder name.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Remove one skill another of the user's computers shared with this one
+      tags:
+      - settings
+    put:
+      operationId: putReceivedSkill
+      parameters:
+      - description: The sending computer's id, as /settings/cloud-skills/local gives
+          it.
+        in: path
+        name: device
+        required: true
+        schema:
+          description: The sending computer's id, as /settings/cloud-skills/local
+            gives it.
+          type: string
+      - description: The skill's folder name.
+        in: path
+        name: folder
+        required: true
+        schema:
+          description: The skill's folder name.
+          type: string
+      - description: SHA-256 over the skill's files, as its bundle route gives it.
+        in: header
+        name: X-AO-Skill-SHA256
+        required: true
+        schema:
+          description: SHA-256 over the skill's files, as its bundle route gives it.
+          type: string
+      requestBody:
+        content:
+          application/gzip: {}
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceivedSkillResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Store one skill from another of the user's computers, sent as a gzipped
+        tar in the body
+      tags:
+      - settings
   /api/v1/remote-computer-use/agent-tools:
     get:
       operationId: listRemoteComputerUseAgentTools
@@ -38306,6 +38506,38 @@ components:
       - session
       - warnings
       - resumed
+      type: object
+    ReceivedSkillResponse:
+      properties:
+        bytes:
+          format: int64
+          type: integer
+        folder:
+          type: string
+        hash:
+          description: Empty when the last write did not finish; send the skill again.
+          type: string
+        name:
+          type: string
+        overridden:
+          description: A different skill of this name is installed on this computer,
+            and its sessions use that one.
+          type: boolean
+      required:
+      - folder
+      - name
+      - hash
+      - bytes
+      - overridden
+      type: object
+    ReceivedSkillsResponse:
+      properties:
+        skills:
+          items:
+            $ref: '#/components/schemas/ReceivedSkillResponse'
+          type: array
+      required:
+      - skills
       type: object
     RecordAgentSignInResponse:
       properties:

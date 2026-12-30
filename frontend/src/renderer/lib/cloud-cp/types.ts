@@ -1297,6 +1297,8 @@ export interface CloudCpSession {
 	pinned?: boolean;
 	/** When the caller pinned the session; present only while pinned. */
 	pinnedAt?: string;
+	/** How far the caller read its chat on any of their devices. Absent when never read, and from older control planes. */
+	readAt?: string;
 	/** Whether the caller can open side chats here. Absent from older control planes: none are offered. */
 	sideChats?: CloudCpSideChatAvailability;
 	createdAt: string;
@@ -1402,6 +1404,12 @@ export interface CloudCpSessionPinResponse {
 	sessionId: string;
 	pinned: boolean;
 	pinnedAt?: string;
+}
+
+/** POST /orgs/{orgId}/sessions/{sessionId}/read */
+export interface CloudCpSessionReadResponse {
+	sessionId: string;
+	readAt: string;
 }
 
 /** One committed artifact file of a cloud session. */
@@ -1687,102 +1695,6 @@ export interface CloudCpSessionListResponse {
 	/** Absent after the first page, and from a control plane without folders. */
 	folders?: CloudCpSessionFolder[];
 	page: CloudCpPageInfo;
-}
-
-// ---------------------------------------------------------------------------
-// Docker workspace review (`workspace_handlers.go`)
-// ---------------------------------------------------------------------------
-
-/** One changed file in a cloud workspace. */
-export interface CloudCpWorkspaceDiffFile {
-	path: string;
-	status: "unmodified" | "modified" | "added" | "deleted" | "renamed" | "untracked" | "copied" | "changed";
-	additions: number;
-	deletions: number;
-	binary: boolean;
-}
-
-/** Changed-file summary, compared with the session's HEAD. */
-export interface CloudCpWorkspaceDiff {
-	files: CloudCpWorkspaceDiffFile[];
-	diffBaseRef: string;
-	diffBaseSha?: string;
-	truncated: { combined: boolean; stats: boolean };
-}
-
-/** Selected-file review details. */
-export interface CloudCpWorkspaceDiffFileDetail extends CloudCpWorkspaceDiffFile {
-	size: number;
-	deleted: boolean;
-	content: string;
-	contentTruncated: boolean;
-	diff: string;
-	diffTruncated: boolean;
-}
-
-// ---------------------------------------------------------------------------
-// Provider-neutral workspace review (`workspace_review_handlers.go`)
-// ---------------------------------------------------------------------------
-
-export type CloudCpWorkspaceReviewScope = "combined" | "committed" | "staged" | "unstaged" | "untracked";
-export type CloudCpWorkspaceReviewStatus = "unmodified" | "modified" | "added" | "deleted" | "renamed" | "copied" | "untracked";
-export type CloudCpWorkspaceReviewSide = "before" | "after";
-
-export interface CloudCpWorkspaceReviewRevisionQuery {
-	path: string;
-	scope?: CloudCpWorkspaceReviewScope;
-	side?: CloudCpWorkspaceReviewSide;
-}
-
-export interface CloudCpWorkspaceReviewRevisionResponse {
-	path: string;
-	side: CloudCpWorkspaceReviewSide;
-	revision?: string;
-	workspaceVersion: string;
-	mediaType?: string;
-	encoding?: string;
-	size: number;
-	exists: boolean;
-	binary: boolean;
-	truncated: boolean;
-	content: string;
-}
-
-export interface CloudCpWorkspaceReviewTreeResponse {
-	path: string;
-	entries: Array<{
-		name: string;
-		path: string;
-		type: "file" | "dir";
-		status?: CloudCpWorkspaceReviewStatus;
-		hasChanges?: boolean;
-		size?: number;
-		binary?: boolean;
-	}>;
-	truncated: boolean;
-}
-
-export interface CloudCpWorkspaceReviewSearchQuery {
-	query: string;
-	cursor?: string;
-	limit?: number;
-	/** "path": ranked paths only; an older control plane refuses it (400). */
-	mode?: "content" | "path";
-}
-
-export interface CloudCpWorkspaceReviewSearchResponse {
-	query: string;
-	results: Array<{
-		path: string;
-		status: CloudCpWorkspaceReviewStatus;
-		size: number;
-		binary: boolean;
-		fileFingerprint: string;
-		/** With mode "content": the matching lines, 1-based. */
-		matches?: Array<{ line: number; text: string }>;
-	}>;
-	nextCursor?: string;
-	truncated: boolean;
 }
 
 /** `POST conversation/file-references/resolve`: a sent chat reference, plus the sibling repository it names. */

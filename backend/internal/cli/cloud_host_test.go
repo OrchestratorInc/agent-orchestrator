@@ -429,6 +429,9 @@ func TestCloudSessionListAndGet(t *testing.T) {
 	if s.URL != "https://orchestrator.inc/open/session/p1/s1?host=cloud&org=org_team" {
 		t.Fatalf("url = %q", s.URL)
 	}
+	if s.Link != "ao://sessions/p1/s1?host=cloud" {
+		t.Fatalf("link = %q", s.Link)
+	}
 
 	out, err = f.run(t, "session", "get", "s3")
 	if err != nil {
