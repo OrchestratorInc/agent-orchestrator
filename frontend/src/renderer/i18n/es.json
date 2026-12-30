@@ -5490,8 +5490,6 @@
 	"chat.rollBackToHere": "Revertir hasta aquí",
 	"chat.taskNamed": "Nueva tarea llamada <task>{{title}}</task>",
 	"chat.sender.externalBot": "Bot externo",
-	"chat.sender.session": "Sesión de {{agent}}",
-	"chat.sender.sessionInProject": "Sesión de {{agent}} en {{project}}",
 	"chat.automation.ciFailing": "<strong>CI falla</strong> en <pr>#{{number}}</pr>",
 	"chat.automation.reviewComment": "<strong>{{author}}</strong> comentó en <pr>#{{number}}</pr>",
 	"chat.automation.changesRequested": "<strong>{{author}}</strong> pidió cambios en <pr>#{{number}}</pr>",
