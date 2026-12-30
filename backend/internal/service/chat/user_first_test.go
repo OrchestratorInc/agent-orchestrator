@@ -823,6 +823,28 @@ func TestAnAgentThatMovesWorkToTheBackgroundIsNotStoppedWhileItRunsThere(t *test
 	}
 }
 
+func TestAMessageDuringTheAgentsOwnWorkSaysThatItMoved(t *testing.T) {
+	agent := &movingAgent{steerRecorder: newSteerRecorder()}
+	caps := productionCaps()
+	caps[ports.ChatCapabilityMoveToBackground] = true
+	agent.setCapabilities(caps)
+	r := &userFirstRig{provider: agent.steerRecorder, harness: newHarnessWithConversation(t, agent)}
+	r.v2.Store(true)
+	r.send(t, questionText, domain.MessageOriginHuman)
+	r.started(t, 1)
+	r.end(t, 1, domain.TurnStateCompleted)
+	r.quiet(t)
+	r.provider.emit(ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: domain.ThreadStatusActive}})
+	awaitActivityEvent(t, r.activity, "chat.provider.running", domain.ActivityActive)
+
+	r.send(t, questionText+"?", domain.MessageOriginHuman)
+
+	sent := r.awaitSent(t, 2)
+	if strings.Contains(sent[0], orchestratorv2.MovedWorkNote) || !strings.Contains(sent[1], orchestratorv2.MovedWorkNote) {
+		t.Fatalf("provider got %q, want the note only on the message sent during the agent's own work", sent)
+	}
+}
+
 func TestWorkThatMessagesKeepStoppingIsHeldLongerEachTime(t *testing.T) {
 	const hold = 100 * time.Millisecond
 	for name, steers := range map[string]bool{"steered": true, "queued": false} {

@@ -32,6 +32,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
@@ -2596,6 +2598,10 @@ func (c *Controller) dispatch(
 	msg.Settings = c.turnSettings()
 	preModel, preEffort := msg.Settings.Model, msg.Settings.Effort
 	msg = excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, msg))
+	msg.MoveWorkToBackground = c.goesFirst(ctx, msg) && c.movesWork()
+	if msg.MoveWorkToBackground && c.workingOnItsOwn() && !strings.HasPrefix(msg.Text, "/") {
+		msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, orchestratorv2.MovedWorkNote)
+	}
 	deferred, hasDeferredStart := c.conv.(ports.ChatDeferredTurnStarter)
 	if err := c.store.RecordProviderInput(ctx, turnID, msg.Text); err != nil {
 		if len(followers) > 0 {
@@ -2675,7 +2681,6 @@ func (c *Controller) dispatch(
 	}
 	c.dispatchedApproval, c.hasDispatchedApproval = msg.Settings.Approval, true
 	c.mu.Unlock()
-	msg.MoveWorkToBackground = c.goesFirst(ctx, msg) && c.movesWork()
 	ref, err := c.conv.SendTurn(ctx, msg)
 	if err != nil {
 		c.cancelSnapshot()

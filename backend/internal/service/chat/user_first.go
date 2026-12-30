@@ -79,6 +79,13 @@ func (c *Controller) movesWork() bool {
 	return c.Capabilities().Has(ports.ChatCapabilityMoveToBackground)
 }
 
+// workingOnItsOwn reports an agent busy with work it started itself, outside any turn.
+func (c *Controller) workingOnItsOwn() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.providerCycle
+}
+
 // stopLosesWork reports work in the agent's background, which stopping a turn would end for good.
 func (c *Controller) stopLosesWork(ctx context.Context) bool {
 	inspector, ok := c.conv.(ports.ChatBackgroundTaskInspector)
