@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
-import type { CloudCpClientEvent } from "./cloud-cp";
-import { cloudMentionOutcome } from "./cloud-bot-mentions";
+import type { CloudCpClientEvent, CloudCpSession } from "./cloud-cp";
+import { cloudConversationSnapshot } from "../../../../packages/shared/cloud/conversation";
+import { cloudMentionOutcome, cloudMentionText } from "./cloud-bot-mentions";
 
 const mention = { sessionId: "local", clientMessageId: "m1", projectId: "p", cloudOrgId: "org", cloudSessionId: "s", sequence: 10, createdAt: "2026-12-30T00:00:00Z" };
 
@@ -45,4 +46,16 @@ it("reports an open question, a stopped turn, and work that goes on", async () =
 	await expect(outcome([asked, question])).resolves.toEqual({ status: "needs_input" });
 	await expect(outcome([asked, question, [12, "chat.input_resolved", { requestId: "q", action: "accept" }]])).resolves.toEqual({ status: "working" });
 	await expect(outcome([asked, [11, "chat.turn_interrupted", { turnId: "t1" }]])).resolves.toEqual({ status: "failed" });
+});
+
+it("shows the Cloud chat only the user's own words", () => {
+	const event = (sequence: number, type: string, payload: Record<string, unknown>) => ({ sequence, type, payload, createdAt: mention.createdAt }) as unknown as CloudCpClientEvent;
+	const text = cloudMentionText("@Nova ship it");
+	const session = { id: "s", projectId: "p", orgId: "org" } as unknown as CloudCpSession;
+	const snapshot = cloudConversationSnapshot(session, [
+		event(10, "chat.user_message", { turnId: "t1", text, displayText: "@Nova ship it" }),
+		event(11, "chat.turn_steered", { turnId: "busy", queuedTurnId: "t1", text }),
+	]);
+	expect(JSON.stringify(snapshot.items)).toContain("@Nova ship it");
+	expect(JSON.stringify(snapshot.items)).not.toContain("mentioned you there");
 });

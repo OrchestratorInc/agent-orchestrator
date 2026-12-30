@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useCloudProjectsQuery } from "../../hooks/useWorkspaceQuery";
+import { CLOUD_LINK_HOST, sessionLink } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
 import type { BotReplyDetail } from "../../types/conversation";
 import { BotMascot, type BotMascotSize } from "../bots/BotMascot";
@@ -23,7 +24,7 @@ export function BotReplyRow({ reply, createdAt }: { reply: BotReplyDetail; creat
 	const { t } = useTranslation();
 	const workspace = useChatLinkWorkspaces().find((candidate) => candidate.id === reply.projectId);
 	const look = workspace?.identity?.color ?? "";
-	const href = (workspace || reply.cloudOrgId) && reply.sessionId ? `ao://sessions/${encodeURIComponent(reply.projectId)}/${encodeURIComponent(reply.sessionId)}` : undefined;
+	const href = (workspace || reply.cloudOrgId) && reply.sessionId ? sessionLink(reply.projectId, reply.sessionId, reply.cloudOrgId && CLOUD_LINK_HOST) : undefined;
 	if (reply.status === "failed" || reply.private) {
 		const line = reply.private ? "chat.botReply.private"
 			: reply.reason === "not_delivered" || reply.reason === "awaiting_user" ? "chat.botReply.notDelivered"
