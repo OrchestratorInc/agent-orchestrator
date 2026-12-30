@@ -8,6 +8,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { usePRCommentWrites } from "../hooks/usePRCommentWrites";
 import { useAddTextToChat } from "../lib/chat-context-bus";
 import { formatTimeCompact } from "../lib/format-time";
+import { MainViewVisibleContext, useMainViewVisible } from "../lib/main-view-visibility";
 import { getGitHubStatus } from "../lib/github-daemon";
 import { clientForSessionHost } from "../lib/host-clients";
 import { prCheckedOut, prDetailsStatus, prDetailsStatusMessage, prThreadDiffUrl } from "../lib/pr-display";
@@ -550,6 +551,7 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 	const main = items.filter((item) => !nested.has(item.key) && !(item.kind === "thread" && item.thread.resolved));
 	const unresolvedThreads = main.filter((item) => item.kind === "thread");
 	const unresolvedOnly = filter === "unresolved";
+	const mainViewVisible = useMainViewVisible();
 	const hasThreads = items.some((item) => item.kind === "thread");
 
 	const myAvatar = login ? <PRAvatar name={login} size="lg" /> : undefined;
@@ -645,56 +647,60 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 			const verdict = review.verdict === "approved" || review.verdict === "changes_requested" ? review.verdict : "commented";
 			return (
 				<div data-kind="review" hidden={unresolvedOnly} key={item.key}>
-					<PRCommentCard
-						at={review.submittedAt}
-						author={review.reviewerId}
-						body={review.body ?? ""}
-						bot={review.isBot}
-						foot={replyAction(item, !mine(review.reviewerId))}
-						label={review.reviewerId}
-						menu={[
-							chatAction(item.key, quoteOf(item), [item.key, review.reviewerId, review.body ?? "", review.reviewUrl]),
-							...(addToChat ? [{ label: t("pr.comments.sendToAgentNow"), onSelect: () => void send(item.key, review.reviewerId, review.body ?? "", review.reviewUrl), disabled: sent.has(item.key) }] : []),
-							...linkActions(review.reviewUrl),
-						]}
-						note={errorFor(item.key)}
-						reply={replyFor(item, undefined, replyQuote(review.reviewerId, review.body ?? ""))}
-						roomy
-						sent={sent.has(item.key)}
-						status={verdict === "commented" ? null : (
-							<span className={cn("inline-flex shrink-0 items-center gap-0.5 text-caption font-medium", verdict === "approved" ? "text-success" : "text-status-in-review")}>
-								{verdict === "approved" ? <CircleCheck aria-hidden="true" className="size-icon-xs" /> : <CircleAlert aria-hidden="true" className="size-icon-xs" />}
-								{t(`pr.comments.verdict.${verdict}`)}
-							</span>
-						)}
-					>
-						{replyList(quoteReplies.get(item.key) ?? [], review.reviewerId)}
-					</PRCommentCard>
+					<MainViewVisibleContext.Provider value={mainViewVisible && !unresolvedOnly}>
+						<PRCommentCard
+							at={review.submittedAt}
+							author={review.reviewerId}
+							body={review.body ?? ""}
+							bot={review.isBot}
+							foot={replyAction(item, !mine(review.reviewerId))}
+							label={review.reviewerId}
+							menu={[
+								chatAction(item.key, quoteOf(item), [item.key, review.reviewerId, review.body ?? "", review.reviewUrl]),
+								...(addToChat ? [{ label: t("pr.comments.sendToAgentNow"), onSelect: () => void send(item.key, review.reviewerId, review.body ?? "", review.reviewUrl), disabled: sent.has(item.key) }] : []),
+								...linkActions(review.reviewUrl),
+							]}
+							note={errorFor(item.key)}
+							reply={replyFor(item, undefined, replyQuote(review.reviewerId, review.body ?? ""))}
+							roomy
+							sent={sent.has(item.key)}
+							status={verdict === "commented" ? null : (
+								<span className={cn("inline-flex shrink-0 items-center gap-0.5 text-caption font-medium", verdict === "approved" ? "text-success" : "text-status-in-review")}>
+									{verdict === "approved" ? <CircleCheck aria-hidden="true" className="size-icon-xs" /> : <CircleAlert aria-hidden="true" className="size-icon-xs" />}
+									{t(`pr.comments.verdict.${verdict}`)}
+								</span>
+							)}
+						>
+							{replyList(quoteReplies.get(item.key) ?? [], review.reviewerId)}
+						</PRCommentCard>
+					</MainViewVisibleContext.Provider>
 				</div>
 			);
 		}
 		const { comment } = item;
 		return (
 			<div data-kind="comment" hidden={unresolvedOnly} key={item.key}>
-				<PRCommentCard
-					at={comment.createdAt}
-					author={comment.author}
-					body={comment.body}
-					bot={comment.isBot}
-					foot={replyAction(item, !mine(comment.author))}
-					label={comment.author}
-					menu={[
-						chatAction(item.key, quoteOf(item), [item.key, comment.author, comment.body, comment.url]),
-						...(addToChat ? [{ label: t("pr.comments.sendToAgentNow"), onSelect: () => void send(item.key, comment.author, comment.body, comment.url), disabled: sent.has(item.key) }] : []),
-						...linkActions(comment.url),
-					]}
-					note={errorFor(item.key)}
-					reply={replyFor(item, undefined, replyQuote(comment.author, comment.body))}
-					roomy
-					sent={sent.has(item.key)}
-				>
-					{replyList(quoteReplies.get(item.key) ?? [], comment.author)}
-				</PRCommentCard>
+				<MainViewVisibleContext.Provider value={mainViewVisible && !unresolvedOnly}>
+					<PRCommentCard
+						at={comment.createdAt}
+						author={comment.author}
+						body={comment.body}
+						bot={comment.isBot}
+						foot={replyAction(item, !mine(comment.author))}
+						label={comment.author}
+						menu={[
+							chatAction(item.key, quoteOf(item), [item.key, comment.author, comment.body, comment.url]),
+							...(addToChat ? [{ label: t("pr.comments.sendToAgentNow"), onSelect: () => void send(item.key, comment.author, comment.body, comment.url), disabled: sent.has(item.key) }] : []),
+							...linkActions(comment.url),
+						]}
+						note={errorFor(item.key)}
+						reply={replyFor(item, undefined, replyQuote(comment.author, comment.body))}
+						roomy
+						sent={sent.has(item.key)}
+					>
+						{replyList(quoteReplies.get(item.key) ?? [], comment.author)}
+					</PRCommentCard>
+				</MainViewVisibleContext.Provider>
 			</div>
 		);
 	};
@@ -738,7 +744,9 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 			{main.length > 0 ? <div className="flex min-w-0 flex-col gap-3" data-testid="pr-comments-main" hidden={unresolvedOnly && unresolvedThreads.length === 0}>{[...main].reverse().map(card)}</div> : null}
 			{resolved.length > 0 ? (
 				<div className="min-w-0" hidden={unresolvedOnly}>
-					<Fold count={resolved.length} defaultOpen={false} label={t("pr.comments.resolvedThreads")} testId="pr-comments-resolved">{resolved.map(card)}</Fold>
+					<MainViewVisibleContext.Provider value={mainViewVisible && !unresolvedOnly}>
+						<Fold count={resolved.length} defaultOpen={false} label={t("pr.comments.resolvedThreads")} testId="pr-comments-resolved">{resolved.map(card)}</Fold>
+					</MainViewVisibleContext.Provider>
 				</div>
 			) : null}
 			{canWrite ? <div className="min-w-0" hidden={unresolvedOnly}>{newComment}</div> : null}
