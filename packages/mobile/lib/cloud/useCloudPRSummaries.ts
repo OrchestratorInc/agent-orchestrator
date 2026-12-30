@@ -63,7 +63,7 @@ export function useCloudPRSummaries(targetList: readonly CloudPRSummaryTarget[])
 	const orgFor = useCallback((sessionId: string) => sessionOrgs.get(sessionId) ?? orgId, [orgId, sessionOrgs]);
 	const cache = useRef<Record<string, SessionPRSummary[]>>({});
 	const inFlight = useRef(new Set<string>());
-	const [, bump] = useState(0);
+	const [version, bump] = useState(0);
 	const [generation, setGeneration] = useState(0);
 	const fetchedGeneration = useRef(0);
 	const entries = new Map(targetList.map((target) => typeof target === "string" ? [target, ""] : [target.sessionId, target.stamp ?? ""]));
@@ -126,5 +126,6 @@ export function useCloudPRSummaries(targetList: readonly CloudPRSummaryTarget[])
 		const key = cacheKey(client, sessionOrg, sessionId, stamps.current.get(sessionId));
 		return (cache.current[key] ?? retainedSummaries(key))?.find((pr) => pr.number === number);
 	}, [client, orgFor, orgId]);
-	return { summaryFor, reload };
+	// eslint-disable-next-line react-hooks/exhaustive-deps -- version and ids stand for the cache and stamps
+	return useMemo(() => ({ summaryFor, reload }), [summaryFor, reload, version, ids]);
 }

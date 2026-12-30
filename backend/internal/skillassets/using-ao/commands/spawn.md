@@ -10,6 +10,11 @@ To wait for a session you spawned, run `ao session wait <id>` once, not a loop o
 `ao session get`. In a chat whose shell cannot reach the daemon, use the
 `session_wait` tool.
 
+Use `ao spawn --name Check --prompt "Check these" --attach screen.png --attach notes.txt`.
+To forward a file from this chat, give its `.ao/attachments/…` path.
+Repeat `--attach` for up to eight files. Retry the same files and text with
+the same `--client-message-id` if delivery is uncertain.
+
 ## Syntax
 
 ```
@@ -31,12 +36,13 @@ ao spawn [flags]
 | `--permission string` | Permission mode for this session only: `default`, `accept-edits`, `auto`, or `bypass-permissions`; a spawn from a session in the same project cannot exceed the project's role setting, and an orchestrator cannot exceed its own mode when the project sets none | The project's role setting; when the project sets none, a worker spawned from an orchestrator takes the orchestrator's mode |
 | `--account string` | Claude Code, Codex, Antigravity (agy) or OpenCode account id to start on (from `ao account ls`); the account must be signed in | The agent's default account |
 | `--name string` | Display name shown in the sidebar (max 100 characters) | Required |
+| `--folder string` | Sidebar folder to file the worker in as it starts, by name or id from `ao folder list`. As an orchestrator, a folder of your own list, even for a worker in another project. A new name makes the folder. See [folder.md](folder.md) | No folder |
 | `--mode chat\|tui` | Initial session interface; Chat requires harness support (including Grok Build via native ACP) | Daemon default, otherwise Terminal UI |
 | `--output artifact` | Request finished user-facing files in the worker’s artifact directory instead of a PR or MR. Omit this flag for mixed requests. | Ordinary task |
 | `--review` | Claim the PR to review it, not work on it: turn off automatic CI and review-comment fixing and native auto-review before the claim. Implies `--no-takeover` | Requires `--claim-pr` |
 | `--no-takeover` | Refuse if another active session owns the claimed PR (requires `--claim-pr`) | - |
 | `-p, --project string` | Project id to spawn the session in | Optional when `--standalone` is used; defaults to `AO_PROJECT_ID` or the current repo's registered project. With `--host`, give it or `AO_PROJECT_ID`: the current folder names no project on that machine |
-| `--host NAME` | Start the session on another machine signed in to your account. Takes `--dry-run` to check the spawn without starting it. Refuses `--review`. `--org` works only with `--host cloud` | This machine |
+| `--host NAME` | Start the session on another machine signed in to your account. Takes `--dry-run` to check the spawn without starting it. Refuses `--review`. `--org` works only with `--host cloud`; see [On Orchestrator Cloud](#on-orchestrator-cloud) for what differs there | This machine |
 | `--standalone` | Spawn a projectless worker session in an Orchestrator-managed directory | Disabled when `--project` is set |
 | `--prompt string` | Initial prompt for the agent | - |
 | `--temporary-browser` | Start the session's browser signed out and separate from every other session; its data is cleared when the session ends. See [Which browser a worker gets](#which-browser-a-worker-gets) | The project's browser setting, otherwise the user's shared, signed-in profile |
@@ -45,9 +51,12 @@ ao spawn [flags]
 
 `--agent` is an alias for `--harness`.
 
-It prints `spawned session <id> "<name>" (<status>)`; with `--json`,
-`{session: {id, status, displayName, url?, provisionState?}, ...}`, where
-fields marked `?` are left out when empty. If the command exits with an error,
+It prints `spawned session <id> "<name>" (<status>)`, with `in folder "<folder>"` after it for `--folder` (`, folder "<folder>" requested` with `--host`, whose daemon may be older); with `--json`,
+`{session: {id, status, displayName, url?, provisionState?, harness?, model?, modelPending?, effort?}, ...}`, where
+fields marked `?` are left out when empty. The session reports the settings
+returned by the daemon. A true `modelPending` means the model is still being
+determined. Check the account with `ao account show <id>`.
+If the command exits with an error,
 a session may or may not exist: check `ao session ls` before spawning again, and
 follow the error's own retry advice. Pass the session id to `ao session wait`.
 
@@ -58,6 +67,18 @@ Available harnesses: `claude-code`, `codex`, `aider`, `opencode`, `opencode-v2`,
 `fx` is experimental.
 
 `freebuff` is Terminal UI only, and its sessions cannot start yet: Freebuff has no private channel for standing instructions, so spawn and restore fail with `STANDING_INSTRUCTIONS_UNSUPPORTED`.
+
+## On Orchestrator Cloud
+
+`ao spawn --host cloud` starts a worker in a Cloud project. Give `--project` with
+an id from `ao project ls --host cloud`.
+
+- Not available: `--dry-run`, `--kind orchestrator`, `--standalone`, `--base`,
+  `--account`, `--issue`, `--claim-pr`, `--attach` and `--temporary-browser`.
+- `--permission auto` needs `--mode chat`, the default there.
+- `--folder` files the worker in the project's folders, which everyone in the
+  project sees. An agent on a computer cannot use it: only that Cloud project's
+  own orchestrator, or a person, changes its folders.
 
 ## Which browser a worker gets
 

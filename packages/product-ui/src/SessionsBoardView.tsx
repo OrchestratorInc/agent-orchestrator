@@ -300,7 +300,7 @@ export function SessionCardView({
 	const statusClassName =
 		session.displayStatus === "Closed without merge"
 			? "text-status-exited"
-			: session.displayStatus === "Merged"
+			: (session.displayStatus ? session.displayStatus === "Merged" : !statusPresentation && session.status === "merged")
 				? "text-status-merged"
 				// The daemon's phrase decides; `status` only speaks for a daemon too old
 				// to send one (a PR stacked on another session's PR can still read
@@ -462,7 +462,7 @@ export function SessionCardView({
 			{interactive && onOpen ? (
 				<button
 					aria-label={session.title}
-					className="pointer-events-none absolute inset-0 outline-none"
+					className="pointer-events-none absolute inset-0 rounded-[inherit] outline-none"
 					type="button"
 				/>
 			) : null}

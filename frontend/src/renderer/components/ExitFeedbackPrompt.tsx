@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { aoBridge } from "../lib/bridge";
+import { skipIntroScreens } from "../lib/skip-intro-screens";
 import { captureRendererEvent, exitFeedbackAllowed } from "../lib/telemetry";
 import {
 	EXIT_FEEDBACK_ANSWERS,
@@ -29,7 +30,7 @@ export function ExitFeedbackPrompt() {
 				void exitFeedbackAllowed()
 					.catch(() => false)
 					.then((allowed) => {
-						if (allowed) setVersion(requested);
+						if (allowed && !skipIntroScreens) setVersion(requested);
 						else aoBridge.app.reportExitFeedback("declined");
 					});
 			}),

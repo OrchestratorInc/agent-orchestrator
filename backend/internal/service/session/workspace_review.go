@@ -4,10 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"io"
 	"math"
 	"os"
+	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,13 +18,17 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/workspacereader"
 )
 
 const (
 	maxWorkspaceDiffPaths      = 100
 	maxWorkspaceDiffGroupBytes = 2 * 1024 * 1024
-	maxWorkspaceRevisionBytes  = 2 * 1024 * 1024
+	maxWorkspaceRevisionBytes  = 5 * 1024 * 1024
+	maxWorkspaceAddedFileBytes = 2 * 1024 * 1024
 	maxWorkspaceSearchResults  = 100
+	maxGitlinkDiffBytes        = 64 * 1024
 	workspaceReviewTimeout     = 15 * time.Second
 )
 
@@ -337,22 +342,10 @@ func workspaceDiffGroup(ctx context.Context, targetGroup *workspaceDiffTargetGro
 		return group, nil
 	}
 
-	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--find-renames", fmt.Sprintf("--unified=%d", contextLines)}
-	if ignoreWhitespace {
-		args = append(args, "--ignore-all-space")
+	base := targetGroup.base
+	if scope == WorkspaceDiffUncommitted {
+		base = headRevOrEmptyTree(ctx, targetGroup.root)
 	}
-	switch scope {
-	case WorkspaceDiffStaged:
-		args = append(args, "--cached")
-	case WorkspaceDiffUnstaged:
-	case WorkspaceDiffUncommitted:
-		args = append(args, headRevOrEmptyTree(ctx, targetGroup.root))
-	case WorkspaceDiffCommitted:
-		args = append(args, targetGroup.base, "HEAD")
-	default:
-		args = append(args, targetGroup.base)
-	}
-	args = append(args, "--")
 	paths := map[string]struct{}{}
 	for _, target := range tracked {
 		paths[target.rel] = struct{}{}
@@ -365,15 +358,11 @@ func workspaceDiffGroup(ctx context.Context, targetGroup *workspaceDiffTargetGro
 		orderedPaths = append(orderedPaths, rel)
 	}
 	sort.Strings(orderedPaths)
-	args = append(args, orderedPaths...)
-	out, truncated, err := gitWorkspaceOutputCapped(ctx, targetGroup.root, maxWorkspaceDiffGroupBytes, args...)
+	patch, err := workspacereader.ReadGitPatch(ctx, workspaceGitReader(targetGroup.root), workspacereader.GitPatchOptions{Scope: string(scope), Base: base, Tip: "HEAD", Paths: orderedPaths, ContextLines: contextLines, IgnoreWhitespace: ignoreWhitespace, Limit: maxWorkspaceDiffGroupBytes, Added: untrackedPatch.String()})
 	if err != nil {
 		return WorkspaceDiffGroup{}, err
 	}
-	// git's own output stays first so the group cap still drops synthesized
-	// untracked content before anything git already reported.
-	group.Patch, group.Truncated = truncateUTF8(out+untrackedPatch.String(), maxWorkspaceDiffGroupBytes)
-	group.Truncated = group.Truncated || truncated
+	group.Patch, group.Truncated = patch.Text, patch.Truncated
 	return group, nil
 }
 
@@ -398,11 +387,11 @@ func appendSyntheticAddedPatch(group *WorkspaceDiffGroup, patch *strings.Builder
 		return err
 	}
 	displayPath := joinWorkspaceRelative(target.prefix, target.rel)
-	if info.Size() > maxWorkspaceRevisionBytes {
+	if info.Size() > maxWorkspaceAddedFileBytes {
 		group.Deferred = append(group.Deferred, WorkspaceDiffDeferred{Path: displayPath, Reason: "oversized"})
 		return nil
 	}
-	content, binary, _, err := readWorkspaceTextFile(file, maxWorkspaceRevisionBytes)
+	content, binary, _, err := readWorkspaceTextFile(file, maxWorkspaceAddedFileBytes)
 	if err != nil {
 		return err
 	}
@@ -448,7 +437,7 @@ func (s *Service) GetWorkspaceFileRevision(ctx context.Context, id domain.Sessio
 	var size int64
 	var exists, truncated bool
 	if fastWorktree {
-		data, size, exists, truncated, err = readWorktreeRevision(target.root, target.rel)
+		data, size, exists, truncated, err = readWorktreeRevision(ctx, target.root, target.rel)
 	} else {
 		data, size, exists, truncated, err = workspaceRevisionBytes(ctx, target, resolvedScope, side)
 	}
@@ -464,7 +453,14 @@ func completeWorkspaceFileRevision(result WorkspaceFileRevision, data []byte, si
 	result.Size = size
 	result.Exists = exists
 	result.Truncated = truncated
-	if !exists || truncated {
+	if !exists {
+		return result, nil
+	}
+	if truncated {
+		result.Binary = isBinary(data)
+		if !result.Binary {
+			result.Content = string(data)
+		}
 		return result, nil
 	}
 	result.Revision = hashWorkspaceReviewValue(string(data))
@@ -484,7 +480,7 @@ func workspaceRevisionBytes(ctx context.Context, target workspaceFileTarget, sco
 		if side == WorkspaceBlobBefore {
 			return nil, 0, false, false, nil
 		}
-		return readWorktreeRevision(target.root, target.rel)
+		return readWorktreeRevision(ctx, target.root, target.rel)
 	}
 	status, previous, err := scopedWorkspaceFileStatus(ctx, target, scope)
 	if err != nil {
@@ -513,13 +509,13 @@ func workspaceRevisionBytes(ctx context.Context, target workspaceFileTarget, sco
 		if side == WorkspaceBlobBefore {
 			spec = ":" + beforePath
 		} else {
-			return readWorktreeRevision(target.root, target.rel)
+			return readWorktreeRevision(ctx, target.root, target.rel)
 		}
 	case WorkspaceDiffUncommitted:
 		if side == WorkspaceBlobBefore {
 			spec = "HEAD:" + beforePath
 		} else {
-			return readWorktreeRevision(target.root, target.rel)
+			return readWorktreeRevision(ctx, target.root, target.rel)
 		}
 	case WorkspaceDiffCommitted:
 		if side == WorkspaceBlobBefore {
@@ -531,12 +527,12 @@ func workspaceRevisionBytes(ctx context.Context, target workspaceFileTarget, sco
 		if side == WorkspaceBlobBefore {
 			return nil, 0, false, false, nil
 		}
-		return readWorktreeRevision(target.root, target.rel)
+		return readWorktreeRevision(ctx, target.root, target.rel)
 	default:
 		if side == WorkspaceBlobBefore {
 			spec = target.compare.gitBase() + ":" + beforePath
 		} else {
-			return readWorktreeRevision(target.root, target.rel)
+			return readWorktreeRevision(ctx, target.root, target.rel)
 		}
 	}
 	return readGitRevision(ctx, target.root, spec)
@@ -581,17 +577,23 @@ func scopedWorkspaceFileStatus(ctx context.Context, target workspaceFileTarget, 
 	return status, previous[target.rel], nil
 }
 
-func readWorktreeRevision(root, rel string) ([]byte, int64, bool, bool, error) {
+func readWorktreeRevision(ctx context.Context, root, rel string) ([]byte, int64, bool, bool, error) {
 	file, info, err := confinedWorkspaceFile(root, rel)
 	if err != nil {
 		var apiError *apierr.Error
 		if errors.As(err, &apiError) && apiError.Code == "WORKSPACE_FILE_NOT_FOUND" {
 			return nil, 0, false, false, nil
 		}
+		if errors.As(err, &apiError) && apiError.Code == "WORKSPACE_PATH_IS_DIRECTORY" {
+			data, ok, linkErr := worktreeGitlinkRevision(ctx, root, rel)
+			if ok {
+				return data, int64(len(data)), true, false, nil
+			}
+			if linkErr != nil {
+				return nil, 0, false, false, linkErr
+			}
+		}
 		return nil, 0, false, false, err
-	}
-	if info.Size() > maxWorkspaceRevisionBytes {
-		return nil, info.Size(), true, true, nil
 	}
 	handle, err := os.Open(file)
 	if err != nil {
@@ -602,34 +604,114 @@ func readWorktreeRevision(root, rel string) ([]byte, int64, bool, bool, error) {
 	if err != nil {
 		return nil, 0, false, false, err
 	}
-	return data, int64(len(data)), true, len(data) > maxWorkspaceRevisionBytes, nil
+	if len(data) > maxWorkspaceRevisionBytes {
+		return trimPartialRune(data[:maxWorkspaceRevisionBytes]), max(info.Size(), int64(len(data))), true, true, nil
+	}
+	return data, int64(len(data)), true, false, nil
 }
 
 func readGitRevision(ctx context.Context, root, spec string) ([]byte, int64, bool, bool, error) {
-	sizeOut, err := gitWorkspaceOutput(ctx, root, "cat-file", "-s", spec)
+	commandFailed := false
+	read := workspaceGitReader(root)
+	execute := func(ctx context.Context, command workspacereader.GitCommand) (workspacereader.GitCommandResult, error) {
+		result, err := read(ctx, command)
+		commandFailed = err != nil
+		return result, err
+	}
+	result, err := workspacereader.ReadGitRevision(ctx, execute, spec, workspacereader.GitRevisionOptions{Limit: maxWorkspaceRevisionBytes, IncludeOversizedPrefix: true})
 	if err != nil {
-		//nolint:nilerr // A path missing from this comparison side is an absent revision.
-		return nil, 0, false, false, nil
+		if commandFailed && !retryableGitRead(err) {
+			return nil, 0, false, false, nil
+		}
+		return nil, 0, false, false, errors.WithStack(err)
 	}
-	size, err := strconv.ParseInt(strings.TrimSpace(sizeOut), 10, 64)
+	if result.Truncated {
+		result.Data = trimPartialRune(result.Data)
+	}
+	return result.Data, result.Size, result.Exists, result.Truncated, nil
+}
+
+type gitEntry struct{ kind, object, size string }
+
+func readGitEntry(ctx context.Context, root, spec string) (gitEntry, bool, error) {
+	entry, found, err := workspacereader.ReadGitEntry(ctx, workspaceGitReader(root), spec)
+	return gitEntry{kind: entry.Kind, object: entry.Object, size: entry.Size}, found, err
+}
+
+func workspaceGitReader(root string) workspacereader.GitExecutor {
+	return func(ctx context.Context, request workspacereader.GitCommand) (workspacereader.GitCommandResult, error) {
+		if slices.Equal(request.Args, []string{"hash-object", "-t", "tree", "--stdin"}) {
+			tree, err := workspaceEmptyTree(ctx, root)
+			if err == nil {
+				_, err = io.WriteString(request.Stdout, tree)
+			}
+			return workspacereader.GitCommandResult{}, err
+		}
+
+		cmd := workspaceGitCommand(ctx, root, request.Args...)
+		cmd.Env = append(cmd.Env, request.Env...)
+		cmd.Stdin = request.Stdin
+		cmd.Stdout = request.Stdout
+		stderr := &cappedWorkspaceOutput{limit: 64 * 1024}
+		cmd.Stderr = stderr
+		err := cmd.Run()
+		result := workspacereader.GitCommandResult{Stderr: strings.TrimSpace(stderr.buffer.String())}
+		if err != nil {
+			var exitErr *exec.ExitError
+			result.Exited = errors.As(err, &exitErr)
+			if workspaceRepoUnavailable(root) {
+				return result, errors.Errorf("workspace git command: %w", ports.ErrWorkspaceRepoUnavailable)
+			}
+			return result, classifyWorkspaceGitError(ctx, root, strings.Join(request.Args, "\x00"), err, result.Stderr)
+		}
+		noteWorkspaceGitReadOK(root, strings.Join(request.Args, "\x00"))
+		return result, nil
+	}
+}
+
+// worktreeGitlinkRevision is the pointer git diff prints for a submodule's working tree.
+func worktreeGitlinkRevision(ctx context.Context, root, rel string) ([]byte, bool, error) {
+	entry, found, err := readGitEntry(ctx, root, ":"+rel)
+	if !found || entry.kind != "commit" {
+		if retryableGitRead(err) {
+			return nil, false, err
+		}
+		return nil, false, nil
+	}
+	emptyTree, err := workspaceEmptyTree(ctx, root)
 	if err != nil {
-		return nil, 0, false, false, errors.Errorf("parse workspace revision size: %w", err)
+		return nil, false, err
 	}
-	if size > maxWorkspaceRevisionBytes {
-		return nil, size, true, true, nil
-	}
-	out, err := gitWorkspaceOutput(ctx, root, "cat-file", "blob", spec)
+	// Against the empty tree the pointer always prints, even if the index changes meanwhile.
+	out, _, err := gitWorkspaceOutputCapped(ctx, root, maxGitlinkDiffBytes, "--literal-pathspecs", "diff", "--raw", "--patch", "-z", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", "--ignore-submodules=untracked", emptyTree, "--", rel)
 	if err != nil {
-		//nolint:nilerr // A disappearing object is surfaced as an absent stale side.
-		return nil, 0, false, false, nil
+		return nil, false, err
 	}
-	return []byte(out), size, true, false, nil
+	record, rest, _ := strings.Cut(out, "\x00")
+	path, patch, _ := strings.Cut(rest, "\x00")
+	if !strings.HasPrefix(record, ":000000 160000 ") || path != rel {
+		return nil, false, nil
+	}
+	for _, line := range strings.Split(patch, "\n") {
+		if strings.HasPrefix(line, "+Subproject commit ") {
+			return []byte(line[1:] + "\n"), true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// retryableGitRead reports a Git failure that says nothing about the path.
+func retryableGitRead(err error) bool {
+	var apiError *apierr.Error
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		(errors.As(err, &apiError) && apiError.Code == "WORKSPACE_GIT_BUSY")
 }
 
 // SearchWorkspaceFiles performs a bounded case-insensitive path search over
 // AO's existing confined all-files read model.
 func (s *Service) SearchWorkspaceFiles(ctx context.Context, id domain.SessionID, query, cursor string, limit int) (WorkspaceFileSearch, error) {
 	query = strings.TrimSpace(query)
+	query = strings.TrimPrefix(strings.TrimPrefix(query, "./"), `.\`)
 	if query == "" {
 		return WorkspaceFileSearch{}, apierr.Invalid("WORKSPACE_SEARCH_QUERY_REQUIRED", "query is required", nil)
 	}

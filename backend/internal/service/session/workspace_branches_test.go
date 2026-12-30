@@ -3,7 +3,9 @@ package session
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -226,6 +228,50 @@ func TestListWorkspaceBranchesMarksDetachedHead(t *testing.T) {
 	}
 	if row := branches.Branches[1]; row.Name != "main" || row.CheckedOut || !row.IsDefault {
 		t.Fatalf("main row = %+v, want the default branch, not checked out", row)
+	}
+}
+
+func TestListWorkspaceBranchesDetachedHeadIgnoresSignatureDisplay(t *testing.T) {
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("ssh-keygen not available")
+	}
+	repo := newWorkspaceRepo(t)
+	keyDir := t.TempDir()
+	keyPath := filepath.Join(keyDir, "id_ed25519")
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", keyPath).CombinedOutput(); err != nil {
+		t.Fatalf("ssh-keygen: %v\n%s", err, out)
+	}
+	pubKey, err := os.ReadFile(keyPath + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowedSigners := filepath.Join(keyDir, "allowed_signers")
+	if err := os.WriteFile(allowedSigners, []byte("ao@example.com "+string(pubKey)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "config", "gpg.format", "ssh")
+	runGit(t, repo, "config", "user.signingkey", keyPath)
+	runGit(t, repo, "config", "gpg.ssh.allowedSignersFile", allowedSigners)
+	runGit(t, repo, "config", "log.showSignature", "true")
+	runGit(t, repo, "commit", "--allow-empty", "-S", "-m", "signed")
+	runGit(t, repo, "switch", "--detach")
+	head := gitHead(t, repo)
+	committed := unixTime(runGit(t, repo, "log", "-1", "--no-show-signature", "--format=%ct"))
+	if committed.IsZero() {
+		t.Fatal("expected non-zero committer timestamp")
+	}
+
+	branches, err := branchViewService(repo).ListWorkspaceBranches(context.Background(), "ao-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(branches.Branches) == 0 {
+		t.Fatal("expected detached HEAD row")
+	}
+	got := branches.Branches[0]
+	want := WorkspaceBranch{Kind: WorkspaceBranchLocal, TipSHA: head, UpdatedAt: committed, CheckedOut: true, Detached: true}
+	if got != want {
+		t.Fatalf("detached row = %+v, want %+v", got, want)
 	}
 }
 

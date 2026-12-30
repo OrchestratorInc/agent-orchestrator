@@ -88,7 +88,7 @@ export type ProjectAgentDefaults = {
 // The daemon's own default agent, used when no agent could be checked at all.
 const FALLBACK_PROJECT_AGENT = DEFAULT_AGENT_PRIORITY[0];
 
-function isConfirmedAgent(agent: AgentInfo): boolean {
+export function isConfirmedAgent(agent: Pick<AgentInfo, "installation" | "authentication">): boolean {
 	return agent.installation.state === "installed" &&
 		["authorized", "not_applicable", "configured"].includes(agent.authentication.state);
 }

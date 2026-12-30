@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +31,13 @@ func installedModel(t *testing.T, s *Service, id string) {
 		}
 	}
 }
+
+func InstallTestModel(t *testing.T, s *Service, id string) string {
+	t.Helper()
+	installedModel(t, s, id)
+	return s.python()
+}
+
 func TestModelsSelectionAndDeletion(t *testing.T) {
 	dir := t.TempDir()
 	s := New(dir)
@@ -82,6 +90,25 @@ func TestModelsSelectionAndDeletion(t *testing.T) {
 		t.Fatal("opened second recording")
 	}
 }
+func TestModelDownloadsIgnoreTheUsersHuggingFaceToken(t *testing.T) {
+	t.Setenv("HF_TOKEN", "expired")
+	t.Setenv("HF_HUB_DISABLE_IMPLICIT_TOKEN", "0")
+	s := New(t.TempDir())
+	defer s.Close()
+	disabled := false
+	for _, entry := range s.env(false) {
+		switch entry {
+		case "HF_HUB_DISABLE_IMPLICIT_TOKEN=0":
+			disabled = false
+		case "HF_HUB_DISABLE_IMPLICIT_TOKEN=1":
+			disabled = true
+		}
+	}
+	if !disabled {
+		t.Fatal("public model downloads send the user's Hugging Face token")
+	}
+}
+
 func TestPartialInstallationIsNotReady(t *testing.T) {
 	s := New(t.TempDir())
 	defer s.Close()
@@ -307,6 +334,25 @@ func TestStatusReportsLanguageControlPerModel(t *testing.T) {
 		if m.LanguageControl != wants {
 			t.Fatalf("%s language control = %v, want %v", m.ID, m.LanguageControl, wants)
 		}
+	}
+}
+
+func TestStatusReportsPhononLanguages(t *testing.T) {
+	s := New(t.TempDir())
+	defer s.Close()
+	wants := map[string]int{"phonon-2.5": 25, "phonon-2.5-en": 1}
+	for _, m := range statusForTest(t, s).Models {
+		want, ok := wants[m.ID]
+		if !ok {
+			continue
+		}
+		delete(wants, m.ID)
+		if len(m.Languages) != want || !slices.Contains(m.Languages, "en") || slices.Contains(m.Languages, "hi") {
+			t.Fatalf("%s languages = %v, want %d with English and without Hindi", m.ID, m.Languages, want)
+		}
+	}
+	if len(wants) > 0 {
+		t.Fatalf("status is missing %v", wants)
 	}
 }
 
@@ -546,7 +592,7 @@ func TestCancelledWorkerTimeoutReleasesWaiters(t *testing.T) {
 	reader, writer := io.Pipe()
 	events := make(chan Event)
 	var once sync.Once
-	w := &worker{input: writer, events: events, cancel: func() {
+	w := &worker{input: writer, events: events, ready: true, cancel: func() {
 		once.Do(func() { _ = reader.Close(); close(events) })
 	}}
 	s.worker = w
@@ -566,6 +612,43 @@ func TestCancelledWorkerTimeoutReleasesWaiters(t *testing.T) {
 	if s.worker != nil {
 		t.Fatal("retained unresponsive worker")
 	}
+}
+
+func TestCancellingWhileTheModelLoadsKeepsTheWorker(t *testing.T) {
+	s := New(t.TempDir())
+	reader, writer := io.Pipe()
+	go func() { _, _ = io.Copy(io.Discard, reader) }()
+	events := make(chan Event, 3)
+	killed := make(chan struct{})
+	var once sync.Once
+	w := &worker{input: writer, events: events, done: make(chan struct{}), cancel: func() {
+		once.Do(func() { close(killed); close(events); _ = reader.Close() })
+	}}
+	s.worker = w
+	s.recording = true
+	(&Session{svc: s, worker: w}).Close(false)
+	s.mu.Lock()
+	done := w.resetting
+	s.mu.Unlock()
+	select {
+	case <-killed:
+		t.Fatal("killed the worker while its model was still loading")
+	case <-time.After(cancelTimeout + 200*time.Millisecond):
+	}
+	events <- Event{Type: "ready"}
+	events <- Event{Type: "listening"}
+	events <- Event{Type: "cancelled"}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("reset did not finish once the model was ready")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.worker != w {
+		t.Fatal("discarded the loaded model")
+	}
+	s.stopWorker()
 }
 
 func TestModelIsNotInstalledUntilItsRuntimeIsFullyBuilt(t *testing.T) {

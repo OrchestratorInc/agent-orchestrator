@@ -10,6 +10,7 @@ import type { OpenArtifactsTargetId } from "../../shared/editor-handoff";
 import { isBrowserArtifactPath } from "../../shared/editor-handoff";
 import { useOpenArtifactInBrowser, useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
 import { deleteSessionArtifactFile, sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
+import { artifactVersionQueryOptions } from "../hooks/useArtifactVersions";
 import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { useCloudCp } from "../hooks/useCloudCp";
@@ -17,7 +18,7 @@ import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { cloudArtifactFileUrl, useCloudArtifactAccess } from "../hooks/useCloudArtifacts";
 import { aoBridge } from "../lib/bridge";
 import type { CloudCpClient } from "../lib/cloud-cp";
-import { artifactChangeError, artifactKey, canChangeSessionArtifacts, findHostShareLink } from "../lib/artifacts";
+import { artifactChangeError, artifactKey, artifactTitle, canChangeSessionArtifacts, findHostShareLink, savedArtifactKey } from "../lib/artifacts";
 import { evictArtifactFramesForArtifact } from "../lib/artifact-frame-cache";
 import { fileMediaKind } from "../lib/file-media";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
@@ -87,6 +88,7 @@ export function ArtifactActionsMenu({
 	notesPathShared,
 	session,
 	viewingHistoricalVersion = false,
+	previewVersion = null,
 	iconOnly = false,
 	verticalDots = false,
 	share,
@@ -109,6 +111,8 @@ export function ArtifactActionsMenu({
 	/** Another of the session's files was renamed from this one's path: deleting it keeps the notes kept by that path alone. */
 	notesPathShared?: boolean;
 	viewingHistoricalVersion?: boolean;
+	/** The saved version on screen, which Copy contents copies; null is the live file. */
+	previewVersion?: number | null;
 	iconOnly?: boolean;
 	/** Draws the icon-only trigger as a vertical ellipsis. */
 	verticalDots?: boolean;
@@ -171,7 +175,7 @@ export function ArtifactActionsMenu({
 			const links = await prepareUnpublish(
 				shareBaseUrl,
 				share ? targets.map(() => share) : targets,
-				{ deleting: [{ hostId, sessionId: session.id, path: artifact.path }] },
+				{ deleting: [{ hostId, sessionId: session.id, path: artifact.path, id: artifact.id }] },
 			);
 			await (session.cloud
 				? cloudClient.deleteSessionArtifact(session.cloud.orgId, session.id, artifact.path).catch((error: unknown) => { throw artifactChangeError(error, t("artifacts.viewOnly")); })
@@ -184,7 +188,9 @@ export function ArtifactActionsMenu({
 			setConfirmingDelete(false);
 			warnLinksStillLive(t, linksLive);
 			evictArtifactFramesForArtifact(session.id, artifact.path, hostId);
-			useArtifactsViewStore.getState().unpinArtifact(artifactKey({ sessionId: session.id, path: artifact.path, hostId }));
+			const saved = { id: artifact.id, sessionId: session.id, path: artifact.path, hostId };
+			// Under its path too: a pin saved before IDs moves to its ID only on the Artifacts page.
+			for (const id of [savedArtifactKey(saved), artifactKey(saved)]) useArtifactsViewStore.getState().unpinArtifact(id);
 			onDeleted?.();
 			await Promise.all([
 				queryClient.invalidateQueries({ queryKey: session.cloud ? cloudSessionsQueryKey : workspaceQueryKeyForHost(hostId) }),
@@ -236,14 +242,22 @@ export function ArtifactActionsMenu({
 			setCopyError(error instanceof Error ? error.message : String(error));
 		}
 	};
+	const readShownText = async (): Promise<string> => {
+		if (previewVersion !== null) {
+			const cloud = session.cloud ? { client: cloudClient, orgId: session.cloud.orgId } : undefined;
+			const saved = await queryClient.fetchQuery(artifactVersionQueryOptions({ cloud, hostId, path: artifact.path, sessionId: session.id, version: previewVersion }));
+			if (saved.truncated) throw new Error(t("artifacts.versionTooLargeToCopy"));
+			return saved.content;
+		}
+		const detail = await queryClient.fetchQuery(sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl ?? cloudFileUrl, t("files.error.loadArtifact"), Boolean(session.cloud)));
+		if (detail.binary) throw new Error(t("artifacts.notText"));
+		return detail.contentTruncated ? readIssueContent() : detail.content;
+	};
 	const copy = async () => {
 		open.reset();
 		setCopyError("");
 		try {
-			const detail = await queryClient.fetchQuery(sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl ?? cloudFileUrl, t("files.error.loadArtifact"), Boolean(session.cloud)));
-			// A cloud file is known to be text only once it is read.
-			if (session.cloud && detail.binary) throw new Error(t("artifacts.notText"));
-			await aoBridge.clipboard.writeText(detail.content);
+			await aoBridge.clipboard.writeText(await readShownText());
 		} catch (error) {
 			setCopyError(error instanceof Error ? error.message : String(error));
 		}
@@ -304,7 +318,7 @@ export function ArtifactActionsMenu({
 			>
 				{iconOnly ? (verticalDots ? <MoreVertical aria-hidden="true" className="size-icon-sm" /> : <Ellipsis aria-hidden="true" className="size-icon-sm" />) : (
 					<>
-						<span className="truncate">{artifact.name}</span>
+						<span className="truncate">{artifactTitle(artifact.name)}</span>
 						<ChevronDown aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
 					</>
 				)}
@@ -495,7 +509,7 @@ export function ArtifactActionsMenu({
 			<ConfirmDialog
 				busy={remove.isPending}
 				confirmLabel={t("artifacts.delete")}
-				description={`${t(session.cloud ? "artifacts.deleteCloudDescription" : "artifacts.deleteDescription", { name: artifact.name })}${deletesLink ? ` ${t("artifacts.deletePublished")}` : ""}`}
+				description={`${t(session.cloud ? "artifacts.deleteCloudDescription" : "artifacts.deleteDescription", { name: artifactTitle(artifact.name) })}${deletesLink ? ` ${t("artifacts.deletePublished")}` : ""}`}
 				destructive
 				error={remove.error?.message ?? null}
 				onConfirm={() => remove.mutate()}

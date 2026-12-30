@@ -18,7 +18,8 @@ import { useCanResumeAgent } from "./useCanResumeAgent";
 import { openRemoteOrchestrator } from "../lib/remote-orchestrator";
 import { apiErrorCode } from "../lib/api-client";
 import { sessionUiKey } from "../lib/hosts";
-import { sessionNavigateTarget } from "../lib/navigate-to-session";
+import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
+import { showsSavedProject } from "../lib/sidebar-snapshot";
 import { useConnectedHosts } from "./useHostConnection";
 import { startsInPlace } from "../lib/cloud-offering";
 import type { CloudCpSession } from "../lib/cloud-cp";
@@ -149,6 +150,10 @@ export function useProjectOrchestratorAction({
 		// The orchestrator's page resumes it itself (ensure-chat), so it opens at once.
 		if (opensBotView && orchestrator && !mode) {
 			void navigate(projectBotTarget({ id: projectId, hostId }));
+		} else if (source === "sidebar" && showsSavedProject(projectId, hostId)) {
+			void navigate(orchestrator ? sessionNavigateTarget(projectId, orchestrator.id, hostId)
+				: hostId ? projectNavigateTarget(projectId, hostId)
+				: { to: "/projects/$projectId", params: { projectId }, search: { cloud: project?.kind === CLOUD_PROJECT_KIND } });
 		} else if (resumableOrchestrator) {
 			mutation.mutate(mode);
 		} else if (orchestrator) {

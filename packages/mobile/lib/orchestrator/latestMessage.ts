@@ -3,6 +3,7 @@
 import { humanVisibleText, sharedFrom } from "../chat/automationMessages";
 import { botReplyOf, replacedBotNotices } from "../chat/botMentions";
 import { stagedAttachmentParts } from "../chat/messageAttachments";
+import { reactionOf } from "../chat/messageReactions";
 import { cardQuestions } from "../chat/orchestratorQuestion";
 import { isUserWritten, orchestratorMessageOf, orchestratorV2Items } from "../chat/orchestratorChat";
 import { isAutomationSteer } from "../chat/timelineModel";
@@ -30,7 +31,7 @@ function messageOf(item: ConversationItem, harness: string | undefined): ShownMe
 	const steer = item.kind === "activity" && item.activityKind === "system" && item.detail?.event === "steer" ? item.detail : undefined;
 	if (item.kind !== "message" && !steer) {
 		if (item.activityKind !== "user_input" || item.status !== "pending") return undefined;
-		return { text: cardQuestions(item, harness, "show")?.[0]?.prompt || item.detail?.message?.trim() || item.summary, at };
+		return { text: cardQuestions(item, harness, "show")?.[0]?.asked.title || item.detail?.message?.trim() || item.summary, at };
 	}
 	if (item.kind === "message" && item.role === "assistant") return item.text.trim() ? { text: item.text, at, reply: true } : undefined;
 	const shared = sharedFrom(item);
@@ -48,7 +49,7 @@ export function latestShownMessage(snapshot: ConversationSnapshot, v2: boolean, 
 	const replies: number[] = [];
 	const replaced = replacedBotNotices(snapshot.items);
 	for (const item of items) {
-		if (replaced.has(item.id)) continue;
+		if (replaced.has(item.id) || reactionOf(item)) continue;
 		const message = messageOf(item, snapshot.harness);
 		if (message?.reply) replies.push(Date.parse(message.at) || 0);
 		if (message && !(newest && item.sequence <= newest.sequence)) newest = { sequence: item.sequence, message };

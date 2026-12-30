@@ -18,7 +18,7 @@ ao://projects/{project-id}/settings/{section}   one page of a project's settings
 
 Settings sections: `general`, `agents`, `connectors`, `teams`, `notifications`,
 `billing`, `browser`, `computer-use`, `coder`, `remote-hosts`, `mobile`,
-`secrets`, `shortcuts`, `diagnostics`, `updates`, `help`. Some only appear for signed-in
+`secrets`, `shortcuts`, `diagnostics`, `storage`, `updates`, `help`. Some only appear for signed-in
 accounts or in Developer mode; a hidden one opens General.
 
 Project settings sections: `general`, `agents`, `scripts`, `environment`,

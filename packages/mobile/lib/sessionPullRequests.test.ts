@@ -86,9 +86,24 @@ describe("pullRequestRows with a stale summary", () => {
 		expect(row).toMatchObject({ lifecycle: "closed", glyph: "git-pull-request-closed", status: { text: "Closed" } });
 	});
 
-	it("draws a summary that saw the merge first with the merged icon too", () => {
-		const [row] = pullRequestRows([pr(9137, "open")], (n) => mergedSummary(n));
+	it.each(["open", "closed"] as const)("draws a summary that saw the merge first with the merged icon over a row still %s", (state) => {
+		const [row] = pullRequestRows([pr(9137, state)], (n) => mergedSummary(n));
 		expect(row).toMatchObject({ lifecycle: "merged", glyph: "git-merge", glyphTone: "merged", status: { text: "Merged" } });
+	});
+
+	it.each(["open", "closed"] as const)("does not read a PR still %s as merged from another repository's summary with the same number", (state) => {
+		const lib = { ...pr(12, state), url: "https://github.com/acme/lib/pull/12" } as DashboardPR;
+		const [row] = pullRequestRows([lib], (n) => ({ ...mergedSummary(n), url: "https://github.com/acme/app/pull/12" }));
+		expect(row.lifecycle).toBe(state);
+		expect(row.status.text).not.toBe("Merged");
+		const [same] = pullRequestRows([lib], (n) => ({ ...mergedSummary(n), url: "https://github.com/Acme/Lib/pull/12/" }));
+		expect(same).toMatchObject({ lifecycle: "merged", status: { text: "Merged", tone: "merged" } });
+	});
+
+	it.each(["closed", "draft"] as const)("keeps an open PR open when another repository's PR with the same number is %s", (state) => {
+		const lib = { ...pr(12, "open"), url: "https://github.com/acme/lib/pull/12" } as DashboardPR;
+		const [row] = pullRequestRows([lib], (n) => ({ ...summary(n, "Doc"), state, url: "https://github.com/acme/app/pull/12" }));
+		expect(row).toMatchObject({ lifecycle: "open", glyph: "git-pull-request" });
 	});
 });
 

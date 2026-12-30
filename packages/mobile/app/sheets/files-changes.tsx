@@ -12,7 +12,7 @@ import { cachedManifest } from "../../lib/files/useWorkspace";
 import { haptics } from "../../lib/haptics";
 import { NativePickerList } from "../../lib/NativePickerList";
 import { releaseSheetResult, takeSheetResult } from "../../lib/sheetResult";
-import { Spinner } from "../../lib/Spinner";
+import { LoadingState } from "../../lib/LoadingState";
 import { HostScope } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useThemedStyles } from "../../lib/ThemeProvider";
@@ -100,7 +100,7 @@ function FilesChangesSheet() {
 				{Platform.OS === "ios" ? null : <SheetHeader title="Changes" />}
 				{manifestError ? <Text accessibilityRole="alert" style={styles.notice}>{manifestError}</Text> : null}
 				{error ? <Text accessibilityRole="alert" style={styles.notice}>{error}</Text> : null}
-				{loading ? <Spinner size="large" accessibilityLabel="Loading commits" style={styles.loading} /> : null}
+				{loading ? <LoadingState label="Loading commits" style={styles.loading} /> : null}
 				{history?.commitsTruncated ? <Text style={styles.more}>Only the newest commits are listed.</Text> : null}
 			</>}
 			empty={history && !history.commits.length && !checkedOut ? "This branch has no commits of its own." : undefined}
