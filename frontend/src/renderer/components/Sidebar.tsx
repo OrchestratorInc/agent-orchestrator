@@ -185,6 +185,7 @@ import { isUrgentMarker, useSidebarGroup } from "../hooks/useSidebarGroup";
 import { applyOrder, isPinnedWorker, pinnedFirst, splitGroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { useConfirmedCloudSignOut } from "./useConfirmedCloudSignOut";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } from "./CreateProjectFlow";
 import { ResizeHandle } from "./ResizeHandle";
@@ -4051,43 +4052,6 @@ function CloudAccountMenuContent({ side, onSignOut }: { side: "top" | "right"; o
 			</DropdownMenuItem>
 		</DropdownMenuContent>
 	);
-}
-
-/**
- * Sign out of Orchestrator Cloud after a confirmation, as logging out of an
- * agent asks first. The dialog sits in the account menu's root, not its
- * content: the content unmounts as soon as the menu closes.
- */
-function useConfirmedCloudSignOut() {
-	const { t } = useTranslation();
-	const { signOut } = useCloudSession();
-	const [open, setOpen] = useState(false);
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
-	const confirm = () => {
-		setBusy(true);
-		setError(null);
-		void signOut()
-			.then(() => setOpen(false), (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)))
-			.finally(() => setBusy(false));
-	};
-	const dialog = (
-		<ConfirmDialog
-			open={open}
-			title={t("shell.signOutConfirmTitle")}
-			description={t("shell.signOutConfirmDescription")}
-			confirmLabel={t("shell.signOut")}
-			destructive
-			busy={busy}
-			error={error}
-			onConfirm={confirm}
-			onOpenChange={(next) => {
-				setOpen(next);
-				if (!next) setError(null);
-			}}
-		/>
-	);
-	return { requestSignOut: () => setOpen(true), signOutDialog: dialog };
 }
 
 // CloudAccountRow: the avatar alone for an existing cloud session (the

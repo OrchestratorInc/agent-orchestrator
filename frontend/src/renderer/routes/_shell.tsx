@@ -660,14 +660,14 @@ function ShellLayout() {
 	const remoteHostsEnabled = useUiStore((state) => state.remoteHosts);
 	const { status: accountStatus, session: cloudAccount } = useCloudSession();
 	useEffect(() => {
-		if ((!remoteHostsEnabled || accountStatus === "unauthenticated") && routeParams.hostId) void navigate({ to: "/", replace: true, state: { scopeReset: true } });
-	}, [accountStatus, navigate, remoteHostsEnabled, routeParams.hostId]);
+		if (!remoteHostsEnabled && routeParams.hostId) void navigate({ to: "/", replace: true, state: { scopeReset: true } });
+	}, [navigate, remoteHostsEnabled, routeParams.hostId]);
 	useCloudAccountSwitchReset({
 		userId: cloudAccount?.user.id ?? null,
 		ready: accountStatus !== "loading",
 		queryClient,
-		onLocalPage: linkedScope ? linkedScope === "local" : !routeParams.projectId ||
-			workspaces.some((workspace) => workspace.id === routeParams.projectId && workspace.kind !== CLOUD_PROJECT_KIND),
+		onLocalPage: linkedScope ? linkedScope === "local" : !routeParams.hostId && (!routeParams.projectId ||
+			workspaces.some((workspace) => workspace.id === routeParams.projectId && workspace.kind !== CLOUD_PROJECT_KIND)),
 		leavePage: () => void navigate({ to: "/", replace: true, state: { scopeReset: true } }),
 	});
 	const linkSession = (routeParams.hostId ? remoteWorkspaces ?? [] : workspaces)
