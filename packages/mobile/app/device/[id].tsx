@@ -407,6 +407,7 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, platformAwa
 			socket.current = null;
 			ws?.close();
 			hubRef.current.onSocketClosed();
+			setLive(false);
 		};
 	}, [config, device.id, device.platform, foreground, off, platformAware, sessionID]);
 
