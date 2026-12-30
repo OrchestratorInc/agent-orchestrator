@@ -3,7 +3,7 @@ import { fileMediaKind, isDelimitedTextPath, isMermaidPath, isRasterImagePath, i
 /** An artifact's file name as a person would say it: `year-review.slides.html` is "Year review". */
 export function artifactTitle(name: string): string {
 	const file = name.split("/").pop() || name;
-	const title = file.replace(/\.[a-z0-9]+$/i, "").replace(/\.(?:slides|doc)$/i, "").replace(/[-_\s]+/g, " ").trim();
+	const title = file.replace(/\.[a-z0-9]+$/i, "").replace(/\.slides$/i, "").replace(/[-_\s]+/g, " ").trim();
 	if (!title) return name;
 	return title === title.toLowerCase() ? title.charAt(0).toUpperCase() + title.slice(1) : title;
 }
@@ -19,7 +19,6 @@ export type ArtifactFileType = "slide" | "page" | "document" | "image" | "video"
 /** What an artifact is: pages and Markdown from the file's kind, everything else from its extension. */
 export function artifactFileType({ kind, path }: { kind: "html" | "markdown" | "file"; path: string }): ArtifactFileType {
 	if (SLIDES.test(path)) return "slide";
-	if (/\.doc\.html?$/i.test(path)) return "document";
 	if (kind === "html" || /\.html?$/i.test(path)) return "page";
 	if (kind === "markdown" || /\.(?:md|markdown)$/i.test(path)) return "document";
 	if (isRasterImagePath(path) || isSvgPath(path)) return "image";

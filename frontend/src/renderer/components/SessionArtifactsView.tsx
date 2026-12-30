@@ -17,7 +17,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { CloudArtifactAccessError, sessionArtifactFileQueryOptions, type ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
 import { cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
-import { isDocPath } from "../lib/doc-path";
+import { isMarkdownFilePath } from "../lib/markdown-frontmatter";
 import { isSlideDeckPath } from "../lib/slide-deck";
 import type { ArtifactMenuAction, ArtifactMenuActions } from "../lib/artifact-menu";
 import { commitArtifactFramesInside, moveElement, parkArtifactFramesInside } from "../lib/artifact-frame-cache";
@@ -60,7 +60,6 @@ import { CloudArtifactFrame } from "./CloudArtifactFrame";
 import { ArtifactHistoryMenu, ArtifactVersionPreview } from "./ArtifactHistory";
 import { ArtifactPageFrame } from "./ArtifactPageFrame";
 import { ArtifactPageTextEditor } from "./ArtifactPageTextEditor";
-import { LocalDoc } from "./LocalDoc";
 import { SlideDeckView } from "./SlideDeckView";
 import { Button } from "./ui/button";
 import { DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "./ui/dropdown-menu";
@@ -693,7 +692,6 @@ type LocalArtifactPageProps = { artifact: SessionArtifact; page: string; readOnl
 /** A local HTML artifact on its page, or as slides when it is a deck. */
 function LocalArtifactPage(props: LocalArtifactPageProps) {
 	const { artifact } = props;
-	if (isDocPath(artifact.path) && artifact.size <= MAX_ARTIFACT_SOURCE_BYTES) return <LocalDocPage {...props} />;
 	return isSlideDeckPath(artifact.path) && artifact.size <= MAX_ARTIFACT_SOURCE_BYTES ? <LocalSlideDeck {...props} /> : <LocalHtmlPage {...props} />;
 }
 
@@ -711,14 +709,6 @@ function LocalSlideDeck(props: LocalArtifactPageProps) {
 	const { artifact, page, readOnly, sessionId, toolbarHost } = props;
 	if (!useMoreArtifacts()) return <LocalHtmlPage {...props} />;
 	return <SlideDeckView name={artifactTitle(artifact.name)} owner={{ sessionId, path: artifact.path }} page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly={readOnly} revision={artifact.updatedAt} sessionId={sessionId} toolbarHost={toolbarHost} />;
-}
-
-/** Documents are part of the More Artifacts preview too. */
-function LocalDocPage(props: LocalArtifactPageProps) {
-	const { artifact, page, readOnly, sessionId } = props;
-	const plain = <LocalHtmlPage {...props} />;
-	if (!useMoreArtifacts()) return plain;
-	return <LocalDoc page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly={readOnly} revision={artifact.updatedAt} sessionId={sessionId}>{plain}</LocalDoc>;
 }
 
 /** Paths each tracked file was renamed from, so a path one file left is not taken for another's. */
@@ -1217,10 +1207,9 @@ export function SessionArtifactsView({
 		const noFeedback = !selected.registered;
 		// Comment mode is only for files where it picks something; selecting text or lines needs no mode.
 		const fullscreenLabel = t(onClose ? "common.close" : fullscreen ? "common.returnToPanel" : "common.maximize");
-		// The app draws a document itself: there is no page to pick from.
-		const showsDoc = moreArtifacts && !cloud && !remote && isDocPath(selected.path) && selected.size <= MAX_ARTIFACT_SOURCE_BYTES;
-		const writesDoc = showsDoc && owner && !archived && !showingHtmlSource && previewVersion === null;
-		const localCommentButton = !showsDoc && commentsKind !== null && localCommentsPickable(selected.path) && !noFeedback && !editingFile && previewVersion === null && !showingHtmlSource;
+		const localCommentButton = commentsKind !== null && localCommentsPickable(selected.path) && !noFeedback && !editingFile && previewVersion === null && !showingHtmlSource;
+		// Its tools are in the bar, which stays for them.
+		const writesDocument = moreArtifacts && !cloud && !remote && isMarkdownFilePath(selected.path) && selected.size <= MAX_ARTIFACT_TEXT_BYTES && owner && !archived && !editingFile && previewVersion === null;
 		return (
 			<ArtifactBarContext.Provider value={bar}>
 			<ArtifactViewerFrame fullscreen={fullscreen} label={nameOf(selected.name)} notesKey={artifactCommentsKey(session.id, selected.path, hostId, selected.id)} onEngagedChange={onViewerEngagedChange} onExitFullscreen={exitFullscreen} onKeyDown={onViewerKeyDown}>
@@ -1367,7 +1356,7 @@ export function SessionArtifactsView({
 						</ListedArtifactPathsContext.Provider>
 						</ArtifactScrollMemoryContext.Provider>
 					)}
-					<ArtifactZoomControls controller={zoomController} endRef={setBarEnd} pinned={showsSlides || writesDoc} startRef={setBarStart} threads={barThreads} />
+					<ArtifactZoomControls controller={zoomController} endRef={setBarEnd} pinned={showsSlides || writesDocument} startRef={setBarStart} threads={barThreads} />
 					</ArtifactFindScope>
 					{canStepArtifacts && !editingFile ? ([[-1, "artifacts.previous", showsSlides ? "start-47" : "start-3", ChevronLeft], [1, "artifacts.next", "end-3", ChevronRight]] as const).map(([delta, label, edge, Icon]) => (
 						<div className={cn("pointer-events-none absolute inset-y-0 z-10 flex items-center opacity-0 transition-opacity duration-fast group-hover/viewer:opacity-100 focus-within:opacity-100 motion-reduce:transition-none", edge)} key={label}>

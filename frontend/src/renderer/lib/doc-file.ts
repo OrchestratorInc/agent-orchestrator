@@ -1,601 +1,457 @@
-import { Mark, type Attrs, type Node } from "prosemirror-model";
-import { escapeText, sourceTags } from "./artifact-text-edits";
-import { docSchema, EMPHASIS_TAGS, PLAIN_INLINE, STRIKE_TAGS, STRONG_TAGS, type ExtraAttributes } from "./doc-schema";
+import type { AlignType, List, ListItem, Nodes, PhrasingContent, RootContent, Table, TableCell } from "mdast";
+import { Fragment, Mark, type Attrs, type Node } from "prosemirror-model";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
+import { docSchema, isListNode } from "./doc-schema";
+import { stripMarkdownFrontmatter } from "./markdown-frontmatter";
+import { remarkMath } from "./remark-math";
+
+/** Where a text has each of its characters in the file, and the marks around it there from the outside in. */
+export type InlinePlace = { start: number; end: number; from: number[]; to: number[]; marks: (readonly Mark[])[] };
 
 /**
- * A document's source cut at the blocks straight inside its body. `gaps[i]`
- * comes before `blocks[i]`, and the last gap after the last block, so there is
- * always one more. `nodes[i]` is what the editor shows for `blocks[i]`.
+ * Where the file has a node. `prefix` is what its lines after the first start
+ * with there, `text` its lines without that, or null when they have less.
+ * A list item has its `marker` with the spaces after it, and the `inner` prefix
+ * of what is in it, as a quote has.
  */
-export type DocFile = { source: string; head: string; gaps: string[]; blocks: string[]; nodes: Node[]; tail: string };
+export type Place = { start: number; end: number; prefix: string; text: string | null; inline?: InlinePlace; inner?: string; marker?: string };
 
-type Tag = { start: number; end: number; name: string; closing: boolean };
-type Span = { start: number; end: number; tag: number };
+export type Span = { start: number; end: number };
+
+/**
+ * A Markdown file and the blocks the editor shows for it. `unseen` are the link
+ * addresses and footnotes between them, and `notes` their text, which other
+ * parts of the file mean nothing without; `addresses` is that of the links.
+ */
+export type DocFile = { source: string; nodes: Node[]; keys: string[]; unseen: Span[]; notes: string; addresses: string; footnotes: { label: string; markdown: string }[] };
 
 const { marks, nodes } = docSchema;
-const MARK = "data-ao-doc-at";
-const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
-/** Shows nothing on the page: kept between the blocks. */
-const UNSEEN = new Set(["script", "style", "link", "meta", "template", "noscript"]);
-const SPACE = /[ \t\n\r\f]+/g;
-const CHILD_INDENT = "  ";
+const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
+const places = new WeakMap<Node, Place>();
 
-/** The exact source of each node read from a file or written into one. Nodes never change, so theirs does not either. */
-const sources = new WeakMap<Node, string>();
-
-/** Matched by hand in the source, so the browser's parser has the last word (`matchesPage`). */
-function cut(source: string): { bodyStart: number; bodyEnd: number; spans: Span[]; tags: Tag[] } | null {
-	const tags = [...sourceTags(source)];
-	const body = tags.findIndex((tag) => tag.name === "body" && !tag.closing);
-	if (body < 0) return null;
-	const spans: Span[] = [];
-	const bodyStart = tags[body]!.end;
-	let bodyEnd = source.length;
-	let from = bodyStart;
-	const blank = (end: number) => !/[^ \t\n\r\f]/.test(source.slice(from, end));
-	let i = body + 1;
-	for (; i < tags.length; i += 1) {
-		const tag = tags[i]!;
-		if (!blank(tag.start)) return null;
-		if (tag.closing) {
-			if (tag.name !== "body" && tag.name !== "html") return null;
-			bodyEnd = tag.start;
-			break;
-		}
-		if (!tag.name) {
-			from = tag.end;
-			continue;
-		}
-		let close = i;
-		if (!VOID.has(tag.name) && !/^<\/[^>]*>$/.test(source.slice(source.lastIndexOf("<", tag.end - 1), tag.end))) {
-			let depth = 1;
-			while (depth > 0) {
-				close += 1;
-				const next = tags[close];
-				if (!next) return null;
-				if (next.name === tag.name) depth += next.closing ? -1 : 1;
-			}
-		}
-		if (!UNSEEN.has(tag.name)) spans.push({ start: tag.start, end: tags[close]!.end, tag: i });
-		from = tags[close]!.end;
-		i = close;
-	}
-	if (i === tags.length && !blank(source.length)) return null;
-	return { bodyStart, bodyEnd, spans, tags };
-}
-
-/** Where each element inside `span` ends, by its tag's index, or null when one is not closed by its own tag. */
-function innerEnds(source: string, tags: Tag[], span: Span): Map<number, number> | null {
-	const ends = new Map<number, number>();
-	const open: number[] = [];
-	for (let i = span.tag; i < tags.length && tags[i]!.start < span.end; i += 1) {
-		const tag = tags[i]!;
-		if (!tag.name) continue;
-		if (tag.closing) {
-			const at = open.pop();
-			if (at === undefined || tags[at]!.name !== tag.name) return null;
-			ends.set(at, tag.end);
-		} else if (VOID.has(tag.name) || source.startsWith("</", source.lastIndexOf("<", tag.end - 1))) ends.set(i, tag.end);
-		else open.push(i);
-	}
-	return open.length ? null : ends;
-}
-
-/** The document in `source`, or null when it is not one whose blocks can be told apart. */
-export function readDoc(source: string): DocFile | null {
-	const found = cut(source);
-	if (!found) return null;
-	const { bodyEnd, bodyStart, spans, tags } = found;
-	let marked = "";
-	let from = 0;
-	tags.forEach((tag, index) => {
-		if (tag.closing || !tag.name) return;
-		const after = tag.start + 1 + tag.name.length;
-		marked += `${source.slice(from, after)} ${MARK}="${index}"`;
-		from = after;
-	});
-	const { body } = new DOMParser().parseFromString(marked + source.slice(from), "text/html");
-	const elements = Array.from(body.children).filter((element) => !UNSEEN.has(element.localName));
-	const matches = elements.length === spans.length && elements.every((element, i) => element.getAttribute(MARK) === String(spans[i]!.tag))
-		&& Array.from(body.childNodes).every((node) => node.nodeType !== window.Node.TEXT_NODE || !(node.nodeValue ?? "").replace(SPACE, ""));
-	if (!matches) return null;
-	const file: DocFile = { source, head: source.slice(0, bodyStart), gaps: [], blocks: [], nodes: [], tail: source.slice(bodyEnd) };
-	let at = bodyStart;
-	spans.forEach((span, i) => {
-		const block = source.slice(span.start, span.end);
-		const node = readBlock(elements[i]!, source, tags, innerEnds(source, tags, span)) ?? nodes.kept!.create({ html: block });
-		sources.set(node, block);
-		file.gaps.push(source.slice(at, span.start));
-		file.blocks.push(block);
-		file.nodes.push(node);
-		at = span.end;
-	});
-	file.gaps.push(source.slice(at, bodyEnd));
-	return file;
-}
+export const placeOf = (node: Node): Place | undefined => places.get(node);
+export const childrenOf = (node: Node): Node[] => Array.from({ length: node.childCount }, (_, i) => node.child(i));
 
 /** Thrown for anything the editor would lose, so the whole block stays as it is in the file. */
 class Unknown extends Error {}
 
-function extraOf(element: Element, known: readonly string[] = []): ExtraAttributes {
-	const entries = Array.from(element.attributes).filter(({ name }) => name !== MARK && !known.includes(name)).map(({ name, value }) => [name, value]);
-	return entries.length ? Object.fromEntries(entries) as Record<string, string> : null;
+const ESCAPED = /[!"#$%&'()*+,\-./:;<=>?@[\]\\^_`{|}~]/;
+const ENTITY = /&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z][\da-z]*);/iy;
+const LINE_END = /[ \t]*(?:\r\n|\r|\n)/y;
+const ALERT = /^>[ \t]*\[!(?:note|tip|important|warning|caution)\]/i;
+/** Drawn as pictures, not as code. */
+const DRAWN_CODE = /^(?:mermaid|math)$/i;
+
+function matchAt(pattern: RegExp, source: string, at: number): string | null {
+	pattern.lastIndex = at;
+	return pattern.exec(source)?.[0] ?? null;
 }
 
-/** What the file has, not what the parser put in, such as a table's own body. */
-const written = (element: Element) => element.hasAttribute(MARK);
+function decoded(entity: string): string {
+	const holder = document.createElement("textarea");
+	holder.innerHTML = entity;
+	return holder.value;
+}
 
-function readBlock(element: Element, source: string, tags: Tag[], ends: Map<number, number> | null): Node | null {
-	const remember = (from: Element, node: Node): Node => {
-		const at = Number(from.getAttribute(MARK) ?? Number.NaN);
-		const end = ends?.get(at);
-		if (end !== undefined) sources.set(node, source.slice(tags[at]!.start, end));
+/** A block's lines without what its list or quote puts before each, or null when some line has less. */
+function dedent(raw: string, prefix: string): string | null {
+	const lines = raw.split(/\r\n|\r|\n/);
+	for (let i = 1; i < lines.length; i += 1) {
+		const line = lines[i]!;
+		if (line.startsWith(prefix)) lines[i] = line.slice(prefix.length);
+		else if (line.trimEnd() === prefix.trimEnd()) lines[i] = "";
+		else return null;
+	}
+	return lines.join("\n");
+}
+
+type Char = { text: string; node?: Node; from: number; to: number; marks: readonly Mark[] };
+
+const inCode = (char: Char) => char.marks.some((mark) => mark.type === marks.code);
+const isSpace = (char: Char | undefined) => Boolean(char && !char.node && /[ \t\n\r]/.test(char.text) && !inCode(char));
+const isBreak = (char: Char | undefined) => char?.node?.type === nodes.hard_break;
+
+/** Spaces as a page shows them: a run is one, and a line has none at either end. */
+function collapse(chars: readonly Char[]): Char[] {
+	const kept: Char[] = [];
+	const trimEnd = () => { while (isSpace(kept.at(-1))) kept.pop(); };
+	for (const char of chars) {
+		const last = kept.at(-1);
+		if (isBreak(char)) {
+			trimEnd();
+			kept.push(char);
+		} else if (!isSpace(char)) kept.push(char);
+		else if (isSpace(last)) last!.to = char.to;
+		else if (last && !isBreak(last)) kept.push({ ...char, text: " " });
+	}
+	trimEnd();
+	return kept;
+}
+
+function contentOf(chars: readonly Char[]): Node[] {
+	const found: Node[] = [];
+	let text = "";
+	let active: readonly Mark[] = Mark.none;
+	const flush = () => {
+		if (text) found.push(docSchema.text(text, active));
+		text = "";
+	};
+	for (const char of chars) {
+		const set = char.marks.length ? Mark.setFrom(char.marks) : Mark.none;
+		if (char.node) {
+			flush();
+			found.push(char.node.mark(set));
+			continue;
+		}
+		if (!Mark.sameSet(set, active)) flush();
+		active = set;
+		text += char.text;
+	}
+	flush();
+	return found;
+}
+
+/** The document in `source`, or null when its blocks cannot be told apart. */
+export function readDoc(source: string): DocFile | null {
+	let head = source.length - stripMarkdownFrontmatter(source).length;
+	if (source[head] === "\uFEFF") head += 1;
+	const tree = parser.parse(source.slice(head));
+	const spanOf = (node: Nodes): Span => {
+		const start = node.position?.start.offset;
+		const end = node.position?.end.offset;
+		if (start === undefined || end === undefined) throw new Unknown();
+		return { start: head + start, end: head + end };
+	};
+	const rawOf = (node: Nodes) => {
+		const { end, start } = spanOf(node);
+		return source.slice(start, end);
+	};
+	const file: DocFile = { source, nodes: [], keys: [], unseen: [], notes: "", addresses: "", footnotes: [] };
+	const targets = new Map<string, { url: string; title: string | null }>();
+	const collect = (node: Nodes) => {
+		if (node.type === "definition" && !targets.has(node.identifier)) targets.set(node.identifier, { url: node.url, title: node.title ?? null });
+		if (node.type === "definition" || node.type === "footnoteDefinition") {
+			const line = source.slice(source.lastIndexOf("\n", spanOf(node).start - 1) + 1, spanOf(node).start);
+			const markdown = dedent(rawOf(node), line) ?? rawOf(node);
+			file.notes += `\n\n${markdown}`;
+			if (node.type === "footnoteDefinition") file.footnotes.push({ label: node.identifier, markdown });
+			else file.addresses += `\n\n${markdown}`;
+		}
+		if ("children" in node) node.children.forEach(collect);
+	};
+
+	/** Each character of `value` and what the file has for it. */
+	const align = (value: string, { start, end }: Span, active: readonly Mark[], prefix: string, literal = false): Char[] => {
+		const chars: Char[] = [];
+		let at = start;
+		const push = (text: string, to: number) => {
+			for (const unit of text.split("")) chars.push({ text: unit, from: at, to, marks: active });
+			at = to;
+		};
+		for (let i = 0; i < value.length;) {
+			const char = value[i]!;
+			if (char === "\n" || char === "\r") {
+				const line = matchAt(LINE_END, source, at);
+				if (line === null) throw new Unknown();
+				const next = at + line.length;
+				push(" ", literal ? next + (source.startsWith(prefix, next) ? prefix.length : 0) : next + matchAt(/[ \t>]*/y, source, next)!.length);
+				i += value.startsWith("\r\n", i) ? 2 : 1;
+				continue;
+			}
+			if (literal ? char === "|" && source.startsWith("\\|", at) : source[at] === "\\" && source[at + 1] === char && ESCAPED.test(char)) {
+				push(char, at + 2);
+				i += 1;
+				continue;
+			}
+			const entity = !literal && source[at] === "&" ? matchAt(ENTITY, source, at) : null;
+			const meant = entity ? decoded(entity) : "";
+			if (entity && meant !== entity && value.startsWith(meant, i)) {
+				push(meant, at + entity.length);
+				i += meant.length;
+				continue;
+			}
+			if (source[at] !== char) throw new Unknown();
+			push(char, at + 1);
+			i += 1;
+		}
+		if (source.slice(at, end).trim()) throw new Unknown();
+		return chars;
+	};
+
+	const inline = (children: readonly PhrasingContent[], prefix: string): { content: Node[]; place?: InlinePlace } => {
+		if (!children.length) return { content: [] };
+		const chars: Char[] = [];
+		const atom = (from: PhrasingContent, node: Node, active: readonly Mark[]) => {
+			const span = spanOf(from);
+			chars.push({ text: "", node, from: span.start, to: span.end, marks: active });
+		};
+		const markdownOf = (node: PhrasingContent) => rawOf(node).replace(/(?:\r\n|\r|\n)[ \t>]*/g, "\n");
+		const within = (node: PhrasingContent & { children: PhrasingContent[] }, active: readonly Mark[], make: (open: string, close: string) => Mark) => {
+			if (!node.children.length) throw new Unknown();
+			const outer = spanOf(node);
+			const mark = make(source.slice(outer.start, spanOf(node.children[0]!).start), source.slice(spanOf(node.children.at(-1)!).end, outer.end));
+			// The same mark inside itself would come back as one.
+			if (active.some((each) => each.type === mark.type)) throw new Unknown();
+			visit(node.children, [...active, mark]);
+		};
+		const plain = (type: string) => (open: string, close: string) => {
+			if (open !== close) throw new Unknown();
+			return marks[type]!.create({ open });
+		};
+		const link = (url: string, title: string | null | undefined) => (open: string, close: string) => {
+			if (/[\r\n]/.test(open + close)) throw new Unknown();
+			return marks.link!.create({ href: url, title: title ?? null, open, close });
+		};
+		const addressOf = (identifier: string) => {
+			const address = targets.get(identifier);
+			if (!address) throw new Unknown();
+			return address;
+		};
+		const visit = (from: readonly PhrasingContent[], active: readonly Mark[]) => {
+			for (const node of from) {
+				if (node.type === "text") chars.push(...align(node.value, spanOf(node), active, prefix));
+				else if (node.type === "strong") within(node, active, plain("strong"));
+				else if (node.type === "emphasis") within(node, active, plain("em"));
+				else if (node.type === "delete") within(node, active, plain("strike"));
+				else if (node.type === "link") within(node, active, link(node.url, node.title));
+				else if (node.type === "linkReference") {
+					const { title, url } = addressOf(node.identifier);
+					within(node, active, link(url, title));
+				} else if (node.type === "inlineCode") {
+					const { end, start } = spanOf(node);
+					const fence = matchAt(/`+/y, source, start)!;
+					const inner = source.slice(start + fence.length, end - fence.length);
+					const open = /^ [^]* $/.test(inner) && inner.trim() ? `${fence} ` : fence;
+					if (!node.value) throw new Unknown();
+					chars.push(...align(node.value, { start: start + open.length, end: end - open.length }, [...active, marks.code!.create({ open })], prefix, true));
+				} else if (node.type === "break") atom(node, nodes.hard_break!.create(), active);
+				else if (node.type === "image") atom(node, nodes.image!.create({ src: node.url, alt: node.alt ?? "", title: node.title ?? null, markdown: markdownOf(node) }), active);
+				else if (node.type === "imageReference") {
+					const { title, url } = addressOf(node.identifier);
+					atom(node, nodes.image!.create({ src: url, alt: node.alt ?? "", title, markdown: markdownOf(node) }), active);
+				} else if (node.type === "footnoteReference" || node.type === "html" || node.type === "inlineMath") {
+					atom(node, nodes.kept_inline!.create({ kind: node.type, markdown: markdownOf(node) }), active);
+				} else throw new Unknown();
+			}
+		};
+		visit(children, []);
+		const shown = collapse(chars);
+		return {
+			content: contentOf(shown),
+			place: { start: spanOf(children[0]!).start, end: spanOf(children.at(-1)!).end, from: shown.map(({ from }) => from), to: shown.map(({ to }) => to), marks: shown.map((char) => char.marks) },
+		};
+	};
+
+	const make = (type: string, attrs: Attrs | null, content?: readonly Node[]) => nodes[type]!.createChecked(attrs, content);
+	const put = (node: Node, { end, start }: Span, prefix: string, more: Partial<Place> = {}): Node => {
+		places.set(node, { start, end, prefix, text: dedent(source.slice(start, end), prefix), ...more });
 		return node;
 	};
-	const make = (type: string, attrs: Attrs | null, content?: readonly Node[]) => nodes[type]!.createChecked(attrs, content);
 
-	const block = (from: Element): Node => {
-		if (!written(from)) throw new Unknown();
-		const tag = from.localName;
-		const extra = extraOf(from);
-		if (tag === "p") return remember(from, make("paragraph", { extra }, inline(from.childNodes)));
-		if (/^h[1-6]$/.test(tag)) return remember(from, make("heading", { level: Number(tag[1]), extra }, inline(from.childNodes)));
-		if (tag === "hr") return remember(from, make("horizontal_rule", { extra }));
-		if (tag === "blockquote") return remember(from, make("blockquote", { extra }, flow(from.childNodes, false)));
-		if (tag === "pre") return remember(from, code(from));
-		if (tag === "ul" || tag === "ol") return remember(from, list(from));
-		if (tag === "table") return remember(from, table(from));
-		if (tag === "figure") return remember(from, figure(from));
-		if (tag === "img") return remember(from, make("figure", { ...picture(from), imageExtra: extraOf(from, ["src", "alt"]), bare: true }));
+	const list = (from: List, prefix: string): Node => {
+		const item = (each: ListItem): Node => {
+			const span = spanOf(each);
+			const found = /^(?:[-+*]|\d{1,9}[.)])([ \t]*)/.exec(source.slice(span.start, span.end));
+			if (!found || found[1]!.includes("\t")) throw new Unknown();
+			const [lead, space] = found as unknown as [string, string];
+			const beside = each.children[0]?.position?.start.line === each.position?.start.line && space.length > 0 && space.length < 5;
+			const marker = beside ? lead : `${lead.trimEnd()} `;
+			const inner = prefix + " ".repeat(marker.length);
+			const content = each.children.map((child) => part(child, inner));
+			return put(make("list_item", { checked: each.checked ?? null }, content.length ? content : [make("paragraph", null)]), span, prefix, { inner, marker });
+		};
+		const marker = /^(?:\d+)?(.)/.exec(rawOf(from))![1]!;
+		const loose = Boolean(from.spread) || from.children.some((each) => each.spread);
+		return make(from.ordered ? "ordered_list" : "bullet_list", { loose, marker, ...(from.ordered ? { start: from.start ?? 1 } : {}) }, from.children.map(item));
+	};
+
+	const table = (from: Table, prefix: string): Node => {
+		const aligns: AlignType[] = from.align ?? [];
+		const type = (row: number) => (row ? "table_cell" : "table_header");
+		const cell = (each: TableCell, row: number, column: number): Node => {
+			const span = spanOf(each);
+			const { content, place } = inline(each.children, prefix);
+			const line = make("paragraph", null, content);
+			if (place) places.set(line, { start: place.start, end: place.end, prefix, text: null, inline: place });
+			return put(make(type(row), { align: aligns[column] ?? null }, [line]), span, prefix, { text: place ? source.slice(place.start, place.end) : "" });
+		};
+		return make("table", null, from.children.map((each, row) => {
+			if (each.children.length > aligns.length) throw new Unknown();
+			const cells = aligns.map((align, column) => (each.children[column] ? cell(each.children[column], row, column) : make(type(row), { align: align ?? null }, [make("paragraph", null)])));
+			return put(make("table_row", null, cells), spanOf(each), prefix);
+		}));
+	};
+
+	const block = (from: RootContent, prefix: string): Node => {
+		const span = spanOf(from);
+		if (from.type === "paragraph" || from.type === "heading") {
+			const { content, place } = inline(from.children, prefix);
+			const node = make(from.type, from.type === "heading" ? { level: from.depth } : null, content);
+			// A checkbox before it is its item's.
+			return put(node, from.type === "paragraph" && place ? { start: place.start, end: span.end } : span, prefix, place ? { inline: place } : {});
+		}
+		if (from.type === "thematicBreak") return put(make("horizontal_rule", null), span, prefix);
+		if (from.type === "blockquote") {
+			const raw = rawOf(from);
+			if (ALERT.test(raw)) throw new Unknown();
+			const inner = `${prefix}${raw[1] === " " ? "> " : ">"}`;
+			const content = from.children.map((child) => part(child, inner));
+			return put(make("blockquote", null, content.length ? content : [make("paragraph", null)]), span, prefix, { inner });
+		}
+		if (from.type === "code") {
+			if (DRAWN_CODE.test(from.lang ?? "")) throw new Unknown();
+			const text = from.value.replace(/\r\n?/g, "\n");
+			return put(make("code_block", { info: [from.lang, from.meta].filter(Boolean).join(" ") }, text ? [docSchema.text(text)] : []), span, prefix);
+		}
+		if (from.type === "list") return put(list(from, prefix), span, prefix);
+		if (from.type === "table") return put(table(from, prefix), span, prefix);
 		throw new Unknown();
 	};
 
-	const picture = (image: Element) => {
-		const src = image.getAttribute("src");
-		if (!src || !written(image)) throw new Unknown();
-		return { src, alt: image.getAttribute("alt") };
-	};
-
-	const figure = (from: Element): Node => {
-		const [image, caption, ...rest] = elementsOf(from);
-		if (image?.localName !== "img" || rest.length || (caption && caption.localName !== "figcaption")) throw new Unknown();
-		return make("figure", {
-			...picture(image),
-			imageExtra: extraOf(image, ["src", "alt"]),
-			captionExtra: caption ? extraOf(caption) : null,
-			extra: extraOf(from),
-		}, caption ? inline(caption.childNodes) : []);
-	};
-
-	const code = (from: Element): Node => {
-		const only = from.childNodes.length === 1 ? from.firstElementChild : null;
-		const coded = only?.localName === "code";
-		const holder = coded ? only : from;
-		if (holder.firstElementChild || Array.from(holder.childNodes).some((node) => node.nodeType !== window.Node.TEXT_NODE)) throw new Unknown();
-		const text = holder.textContent ?? "";
-		return make("code_block", { coded, codeExtra: coded ? extraOf(only) : null, extra: extraOf(from) }, text ? [docSchema.text(text)] : []);
-	};
-
-	const list = (from: Element): Node => {
-		const items = elementsOf(from);
-		if (!items.length || items.some((item) => item.localName !== "li" || !written(item))) throw new Unknown();
-		if (from.localName === "ul" && items.every((item) => checkbox(item) !== null)) {
-			return make("check_list", { extra: extraOf(from) }, items.map((item) => {
-				const box = checkbox(item)!;
-				return remember(item, make("check_item", { checked: box.hasAttribute("checked"), extra: extraOf(item) }, flow(Array.from(item.childNodes).filter((node) => node !== box), true)));
-			}));
+	/** A block, or the part of the file it is when the editor cannot change it. */
+	const part = (from: RootContent, prefix: string): Node => {
+		// An address in a list or a quote is nothing to show: all of it stays as it is.
+		if (from.type === "definition" || from.type === "footnoteDefinition") throw new Unknown();
+		try {
+			const node = block(from, prefix);
+			// What would not be written the way it was read is not changed here at all.
+			if (rawKey(node) !== nodeKey(node)) throw new Unknown();
+			return node;
+		} catch (error) {
+			if (!(error instanceof Unknown) && !(error instanceof RangeError)) throw error;
+			if (prefix && holdsNotes(from)) throw new Unknown();
+			const markdown = dedent(rawOf(from), prefix);
+			if (markdown === null) throw new Unknown();
+			return put(make("kept", { markdown }), spanOf(from), prefix);
 		}
-		const start = from.getAttribute("start");
-		const numbered = from.localName === "ol";
-		if (numbered && start !== null && !/^-?\d+$/.test(start)) throw new Unknown();
-		return make(numbered ? "ordered_list" : "bullet_list", numbered ? { start: Number(start ?? 1), extra: extraOf(from, ["start"]) } : { extra: extraOf(from) },
-			items.map((item) => remember(item, make("list_item", { extra: extraOf(item) }, flow(item.childNodes, true)))));
-	};
-
-	/** The plain checkbox an item starts with, or null. */
-	const checkbox = (item: Element): Element | null => {
-		const first = Array.from(item.childNodes).find((node) => node.nodeType !== window.Node.TEXT_NODE || (node.nodeValue ?? "").replace(SPACE, ""));
-		if (first?.nodeType !== window.Node.ELEMENT_NODE) return null;
-		const box = first as Element;
-		return box.localName === "input" && box.getAttribute("type")?.toLowerCase() === "checkbox" && !extraOf(box, ["type", "checked", "disabled"]) ? box : null;
-	};
-
-	const table = (from: Element): Node => {
-		let lead = "";
-		const rows: Node[] = [];
-		const readRow = (row: Element, section: string | null) => {
-			const cells = elementsOf(row).map((cell) => {
-				if ((cell.localName !== "td" && cell.localName !== "th") || !written(cell)) throw new Unknown();
-				const span = (name: string) => {
-					const value = cell.getAttribute(name);
-					if (value !== null && !/^[1-9]\d{0,2}$/.test(value)) throw new Unknown();
-					return Number(value ?? 1);
-				};
-				return remember(cell, make(cell.localName === "th" ? "table_header" : "table_cell", { colspan: span("colspan"), rowspan: span("rowspan"), extra: extraOf(cell, ["colspan", "rowspan"]) }, flow(cell.childNodes, false)));
-			});
-			if (!cells.length || !written(row)) throw new Unknown();
-			rows.push(remember(row, make("table_row", { section, extra: extraOf(row) }, cells)));
-		};
-		for (const child of elementsOf(from)) {
-			if (child.localName === "tr") readRow(child, null);
-			else if (child.localName === "caption" || child.localName === "colgroup") {
-				const at = Number(child.getAttribute(MARK) ?? Number.NaN);
-				const end = ends?.get(at);
-				if (end === undefined || rows.length) throw new Unknown();
-				lead += source.slice(tags[at]!.start, end);
-			} else if (child.localName === "thead" || child.localName === "tbody" || child.localName === "tfoot") {
-				if (extraOf(child)) throw new Unknown();
-				for (const row of elementsOf(child)) {
-					if (row.localName !== "tr") throw new Unknown();
-					readRow(row, written(child) ? child.localName : null);
-				}
-			} else throw new Unknown();
-		}
-		return make("table", { extra: extraOf(from), lead }, rows);
-	};
-
-	/** The elements inside one that holds nothing else but space. */
-	const elementsOf = (from: Element): Element[] => {
-		for (const node of Array.from(from.childNodes)) {
-			if (node.nodeType !== window.Node.ELEMENT_NODE && (node.nodeType !== window.Node.TEXT_NODE || (node.nodeValue ?? "").replace(SPACE, ""))) throw new Unknown();
-		}
-		return Array.from(from.children);
-	};
-
-	/** What a list item, a cell or a quote holds: text straight in it, blocks, or both. An item starts with a paragraph. */
-	const flow = (from: Iterable<ChildNode>, item: boolean): Node[] => {
-		const found: Node[] = [];
-		let run: ChildNode[] = [];
-		const endRun = () => {
-			const content = inline(run);
-			run = [];
-			if (content.length) found.push(make("paragraph", { bare: true }, content));
-		};
-		for (const node of Array.from(from)) {
-			if (node.nodeType === window.Node.ELEMENT_NODE && !isInline(node as Element)) {
-				endRun();
-				const element = node as Element;
-				if (element.localName === "p") {
-					if (!written(element)) throw new Unknown();
-					found.push(remember(element, make("paragraph", { bare: false, extra: extraOf(element) }, inline(element.childNodes))));
-				} else found.push(block(element));
-			} else run.push(node);
-		}
-		endRun();
-		if (!found.length || (item && found[0]!.type !== nodes.paragraph)) found.unshift(make("paragraph", { bare: true }));
-		return found;
 	};
 
 	try {
-		return block(element);
-	} catch (error) {
-		if (error instanceof Unknown || error instanceof RangeError) return null;
-		throw error;
-	}
-}
-
-function isInline(element: Element): boolean {
-	const tag = element.localName;
-	return tag === "a" || tag === "br" || tag === "img" || tag === "code" || tag === "u" || PLAIN_INLINE.has(tag) || STRONG_TAGS.has(tag) || EMPHASIS_TAGS.has(tag) || STRIKE_TAGS.has(tag);
-}
-
-function markOf(element: Element): Mark {
-	const tag = element.localName;
-	const extra = extraOf(element);
-	if (tag === "a") {
-		const href = element.getAttribute("href");
-		if (href === null) throw new Unknown();
-		return marks.link!.create({ href, extra: extraOf(element, ["href"]) });
-	}
-	if (tag === "code") return marks.code!.create({ extra });
-	if (tag === "u") return marks.underline!.create({ extra });
-	if (STRONG_TAGS.has(tag)) return marks.strong!.create({ tag, extra });
-	if (EMPHASIS_TAGS.has(tag)) return marks.em!.create({ tag, extra });
-	if (STRIKE_TAGS.has(tag)) return marks.strike!.create({ tag, extra });
-	if (PLAIN_INLINE.has(tag)) return marks.styled!.create({ tag, extra });
-	throw new Unknown();
-}
-
-/** A run of text as the page shows it: spaces and line breaks in the source are one space, and none at either end of a line. */
-function inline(from: Iterable<ChildNode>): Node[] {
-	type Piece = { text: string; marks: readonly Mark[] } | { node: Node };
-	const pieces: Piece[] = [];
-	const visit = (children: Iterable<ChildNode>, active: readonly Mark[]) => {
-		for (const node of Array.from(children)) {
-			if (node.nodeType === window.Node.TEXT_NODE) {
-				pieces.push({ text: (node.nodeValue ?? "").replace(SPACE, " "), marks: active });
+		collect(tree);
+		for (const child of tree.children) {
+			if (child.type === "definition" || child.type === "footnoteDefinition") {
+				file.unseen.push(spanOf(child));
 				continue;
 			}
-			if (node.nodeType !== window.Node.ELEMENT_NODE) throw new Unknown();
-			const element = node as Element;
-			if (!written(element)) throw new Unknown();
-			if (element.localName === "br") {
-				if (extraOf(element)) throw new Unknown();
-				pieces.push({ node: nodes.hard_break!.create(null, null, active) });
-			} else if (element.localName === "img") {
-				const src = element.getAttribute("src");
-				if (!src) throw new Unknown();
-				pieces.push({ node: nodes.image!.create({ src, alt: element.getAttribute("alt"), extra: extraOf(element, ["src", "alt"]) }, null, active) });
-			} else {
-				const mark = markOf(element);
-				// The same mark inside itself would come back as one.
-				if (active.some((each) => each.eq(mark) || (each.type === mark.type && mark.type !== marks.styled)) || !element.childNodes.length) throw new Unknown();
-				const before = pieces.length;
-				visit(element.childNodes, mark.addToSet(active));
-				if (pieces.length === before || !element.textContent && !element.querySelector("img, br")) throw new Unknown();
-			}
+			let node = part(child, "");
+			const last = file.nodes.at(-1);
+			if (last && joins(last, node)) node = put(make("kept", { markdown: dedent(rawOf(child), "")! }), spanOf(child), "");
+			file.nodes.push(node);
 		}
-	};
-	visit(from, Mark.none);
-	let spaced = true;
-	for (const piece of pieces) {
-		if ("node" in piece) {
-			spaced = piece.node.type === nodes.hard_break;
-			continue;
-		}
-		if (spaced && piece.text.startsWith(" ")) piece.text = piece.text.slice(1);
-		if (piece.text) spaced = piece.text.endsWith(" ");
+	} catch (error) {
+		if (error instanceof Unknown) return null;
+		throw error;
 	}
-	let ending = true;
-	for (const piece of [...pieces].reverse()) {
-		if ("node" in piece) {
-			ending = piece.node.type === nodes.hard_break;
-			continue;
-		}
-		if (ending) piece.text = piece.text.replace(/ $/, "");
-		if (piece.text) ending = false;
-	}
-	return pieces.flatMap((piece) => ("node" in piece ? [piece.node] : piece.text ? [docSchema.text(piece.text, piece.marks)] : []));
+	file.keys = file.nodes.map(rawKey);
+	return file;
 }
 
-const escapeValue = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/\u00a0/g, "&nbsp;");
-
-function open(tag: string, ...attributes: (Readonly<Record<string, string | null | undefined>> | null)[]): string {
-	const written = attributes.flatMap((each) => Object.entries(each ?? {})).filter(([, value]) => value !== null && value !== undefined);
-	return `<${tag}${written.map(([name, value]) => (value === "" && name !== "alt" && name !== "href" ? ` ${name}` : ` ${name}="${escapeValue(value!)}"`)).join("")}>`;
+function holdsNotes(node: Nodes): boolean {
+	return node.type === "definition" || node.type === "footnoteDefinition" || ("children" in node && node.children.some(holdsNotes));
 }
 
-function markTags(mark: Mark): [string, string] {
-	const { attrs, type } = mark;
-	const tag = type === marks.link ? "a" : type === marks.code ? "code" : type === marks.underline ? "u" : attrs.tag as string;
-	return [open(tag, type === marks.link ? { href: attrs.href } : null, attrs.extra), `</${tag}>`];
+/** Whether two lists side by side are one in a file. */
+export function joins(a: Node, b: Node): boolean {
+	return isListNode(a) && a.type === b.type && (a.attrs.marker === b.attrs.marker || a.attrs.marker === null || b.attrs.marker === null);
 }
 
-/** Text as the page would show it again: spaces it would drop become ones it keeps. */
-function inlineSource(parent: Node): string {
-	let result = "";
-	let active: readonly Mark[] = [];
-	const closeTo = (depth: number) => {
-		for (let i = active.length - 1; i >= depth; i -= 1) result += markTags(active[i]!)[1];
-		active = active.slice(0, depth);
-	};
-	parent.forEach((child, _offset, index) => {
-		let shared = 0;
-		while (shared < active.length && shared < child.marks.length && active[shared]!.eq(child.marks[shared]!)) shared += 1;
-		closeTo(shared);
-		for (const mark of child.marks.slice(shared)) {
-			result += markTags(mark)[0];
-			active = [...active, mark];
-		}
-		if (child.isText) {
-			let text = (child.text ?? "").replace(/[\t\n\r\f]/g, " ").replace(/ {2}/g, " \u00a0");
-			if (index === 0 || parent.child(index - 1).type === nodes.hard_break) text = text.replace(/^ /, "\u00a0");
-			result += escapeText(text);
-		} else if (child.type === nodes.hard_break) result += "<br>";
-		else if (child.type === nodes.image) result += open("img", { src: child.attrs.src, alt: child.attrs.alt }, child.attrs.extra);
+const DELIMITED = [marks.strong!, marks.em!, marks.strike!];
+const has = (char: Char | undefined, type: Mark["type"]) => Boolean(char?.marks.some((mark) => mark.type === type));
+
+/** A line's content as a file can hold it: spaces as a page shows them, and none at the edge of bold, italic or struck words. */
+function cleanContent(node: Node, breaks: boolean): Fragment {
+	const chars: Char[] = [];
+	node.forEach((child) => {
+		if (child.isText) for (const text of child.text!.split("")) chars.push({ text, from: 0, to: 0, marks: child.marks });
+		else if (child.type === nodes.hard_break && !breaks) chars.push({ text: " ", from: 0, to: 0, marks: child.marks });
+		else chars.push({ text: "", node: child, from: 0, to: 0, marks: child.marks });
 	});
-	closeTo(0);
-	return result;
+	let clean = collapse(chars);
+	while (isBreak(clean[0])) clean = collapse(clean.slice(1));
+	while (isBreak(clean.at(-1))) clean = collapse(clean.slice(0, -1));
+	const blank = (char: Char) => isBreak(char) || (!char.node && /\s/.test(char.text));
+	for (const type of DELIMITED) {
+		const drop = (at: number) => { clean[at] = { ...clean[at]!, marks: clean[at]!.marks.filter((mark) => mark.type !== type) }; };
+		for (let i = 0; i < clean.length; i += 1) if (has(clean[i], type) && !has(clean[i - 1], type) && blank(clean[i]!)) drop(i);
+		for (let i = clean.length - 1; i >= 0; i -= 1) if (has(clean[i], type) && !has(clean[i + 1], type) && blank(clean[i]!)) drop(i);
+	}
+	const content = Fragment.from(contentOf(clean));
+	return content.eq(node.content) ? node.content : content;
 }
 
-/** Text straight in its list item or cell, with no `<p>` of its own. */
-function isBare(node: Node, index: number, parent: Node): boolean {
-	if (index > 0 || node.type !== nodes.paragraph || node.attrs.extra) return false;
-	return node.attrs.bare === true || (node.attrs.bare === null && parent.type !== nodes.blockquote);
+const canonicals = new WeakMap<Node, Node>();
+const isEmptyLine = (node: Node) => node.type === nodes.paragraph && !node.childCount;
+
+/** Blocks as a file can hold them: with no empty lines, and lists that meet as one. */
+export function canonicalBlocks(blocks: readonly Node[]): Node[] {
+	const found: Node[] = [];
+	for (const each of blocks) {
+		const node = canonical(each);
+		const last = found.at(-1);
+		if (isEmptyLine(node)) continue;
+		if (last && joins(last, node)) found[found.length - 1] = last.type.create({ ...last.attrs, marker: last.attrs.marker ?? node.attrs.marker }, last.content.append(node.content));
+		else found.push(node);
+	}
+	return found;
 }
 
-export const childrenOf = (node: Node): Node[] => Array.from({ length: node.childCount }, (_, i) => node.child(i));
-
-type Write = (node: Node, line: string) => string;
-
-/** A node's source: the file's own while nobody changed it, its children's own where only some did. */
-const nodeSource: Write = (node, line) => {
-	const known = sources.get(node);
-	if (known !== undefined) return known;
-	const made = buildSource(node, line, nodeSource);
-	sources.set(node, made);
+/** The node as it would come back from a file: the same one when nothing about it changes. */
+function canonical(node: Node): Node {
+	const known = canonicals.get(node);
+	if (known) return known;
+	let made = node;
+	if (node.type === nodes.table_cell || node.type === nodes.table_header) {
+		const line = node.child(0);
+		const content = cleanContent(line, false);
+		if (content !== line.content) made = node.copy(Fragment.from(line.copy(content)));
+	} else if (node.type === nodes.paragraph || node.type === nodes.heading) {
+		const content = cleanContent(node, node.type === nodes.paragraph);
+		if (content !== node.content) made = node.copy(content);
+	} else if (!node.isLeaf && !node.inlineContent) {
+		const before = childrenOf(node);
+		const blocks = node.type === nodes.list_item || node.type === nodes.blockquote ? canonicalBlocks(before) : before.map(canonical);
+		if (!blocks.length) blocks.push(nodes.paragraph!.create());
+		// A checkbox is one only before some text.
+		const checked = node.type === nodes.list_item && (blocks[0]!.type !== nodes.paragraph || !blocks[0]!.childCount) ? { checked: null } : node.attrs;
+		if (blocks.length !== before.length || blocks.some((block, i) => block !== before[i]) || (node.attrs.checked ?? null) !== (checked.checked ?? null)) made = node.type.create(checked, blocks);
+	}
+	canonicals.set(node, made);
+	if (made !== node) canonicals.set(made, made);
 	return made;
-};
-
-const SPACE_BEFORE = /[ \t\n\r\f]*$/;
-
-/**
- * Writes the change from `old` to `node` into the source `old` has, so all
- * around it in the same list or table stays as the file has it. Null when only
- * building the node again will do.
- */
-function patchSource(old: Node, node: Node, line: string): string | null {
-	const known = sources.get(old);
-	if (known === undefined || old.isLeaf || old.inlineContent || !old.sameMarkup(node)) return null;
-	if (old.type === nodes.table && /<tr/i.test(old.attrs.lead as string)) return null;
-	const before = childrenOf(old);
-	const after = childrenOf(node);
-	adoptSources(after, before);
-	const opening = [...sourceTags(known)][0];
-	if (!opening) return null;
-	const spans: ({ start: number; end: number; space: string } | null)[] = [];
-	let at = opening.end;
-	for (const [i, child] of before.entries()) {
-		const source = isBare(child, i, old) ? undefined : sources.get(child);
-		if (source === undefined) {
-			spans.push(null);
-			continue;
-		}
-		const start = known.indexOf(source, at);
-		if (start < 0) return null;
-		spans.push({ start, end: start + source.length, space: SPACE_BEFORE.exec(known.slice(at, start))![0] });
-		at = start + source.length;
-	}
-	const lineOf = (space: string) => (space.includes("\n") ? space.slice(space.lastIndexOf("\n")) : line + CHILD_INDENT);
-	const resizable = old.type === nodes.table || old.type === nodes.table_row || old.type === nodes.bullet_list || old.type === nodes.ordered_list || old.type === nodes.check_list;
-	const sectionOf = (index: number) => before[index]!.attrs.section as string | null;
-	let result = "";
-	let from = 0;
-	for (const hunk of pairedHunks(before, after)) {
-		const added = after.slice(hunk.start, hunk.end);
-		const removed = spans.slice(hunk.from, hunk.to);
-		if (removed.length === 1 && added.length === 1) {
-			const span = removed[0];
-			const child = added[0]!;
-			if (!span || isBare(child, hunk.start, node)) return null;
-			if (old.type === nodes.table && child.attrs.section !== sectionOf(hunk.from) && (child.attrs.section !== null || sectionOf(hunk.from) === "thead")) return null;
-			const childLine = lineOf(span.space);
-			result += known.slice(from, span.start) + (patchSource(before[hunk.from]!, child, childLine) ?? nodeSource(child, childLine));
-			from = span.end;
-			continue;
-		}
-		if (!resizable) return null;
-		if (removed.length) {
-			for (const span of removed) {
-				if (!span) return null;
-				result += known.slice(from, span.start).replace(SPACE_BEFORE, "");
-				from = span.end;
-			}
-			continue;
-		}
-		// A new row goes beside the one before it, but never into the head.
-		const first = hunk.from === 0 || (old.type === nodes.table && sectionOf(hunk.from - 1) === "thead");
-		const beside = first ? hunk.from : hunk.from - 1;
-		const place = spans[beside];
-		if (!place) return null;
-		if (old.type === nodes.table) {
-			const section = sectionOf(beside);
-			if (section === "thead" || added.some((row) => row.attrs.section !== null && row.attrs.section !== section)) return null;
-		}
-		const written = added.map((child) => nodeSource(child, lineOf(place.space)));
-		const cutAt = first ? place.start : place.end;
-		result += known.slice(from, cutAt) + written.map((source) => (first ? source + place.space : place.space + source)).join("");
-		from = cutAt;
-	}
-	const patched = result + known.slice(from);
-	sources.set(node, patched);
-	return patched;
-}
-
-function buildSource(node: Node, line: string, write: Write): string {
-	const { attrs, type } = node;
-	const inner = line + CHILD_INDENT;
-	const children = (parent: Node, at: string) => {
-		const found: string[] = [];
-		parent.forEach((child) => { found.push(at + write(child, at)); });
-		return found.join("");
-	};
-	const body = (at: string): string => {
-		if (node.childCount === 1 && !isBare(node.child(0), 0, node) && node.child(0).type === nodes.paragraph) return write(node.child(0), at);
-		let result = "";
-		let broken = false;
-		node.forEach((child, _offset, index) => {
-			if (isBare(child, index, node)) result += inlineSource(child);
-			else {
-				result += at + write(child, at);
-				broken = true;
-			}
-		});
-		return broken ? result + line : result;
-	};
-	switch (type) {
-		case nodes.paragraph:
-			return `${open("p", attrs.extra)}${inlineSource(node)}</p>`;
-		case nodes.heading:
-			return `${open(`h${attrs.level}`, attrs.extra)}${inlineSource(node)}</h${attrs.level}>`;
-		case nodes.horizontal_rule:
-			return open("hr", attrs.extra);
-		case nodes.kept:
-			return attrs.html as string;
-		case nodes.code_block: {
-			const text = escapeText(node.textContent);
-			// The parser drops a line break straight after <pre>.
-			if (!attrs.coded) return `${open("pre", attrs.extra)}${text.startsWith("\n") ? "\n" : ""}${text}</pre>`;
-			return `${open("pre", attrs.extra)}${open("code", attrs.codeExtra)}${text}</code></pre>`;
-		}
-		case nodes.figure: {
-			const image = open("img", { src: attrs.src, alt: attrs.alt }, attrs.imageExtra);
-			if (attrs.bare && !node.childCount) return image;
-			const caption = node.childCount || attrs.captionExtra ? `${inner}${open("figcaption", attrs.captionExtra)}${inlineSource(node)}</figcaption>` : "";
-			return `${open("figure", attrs.extra)}${inner}${image}${caption}${line}</figure>`;
-		}
-		case nodes.blockquote:
-			return `${open("blockquote", attrs.extra)}${body(inner)}</blockquote>`;
-		case nodes.bullet_list:
-		case nodes.check_list:
-			return `${open("ul", attrs.extra)}${children(node, inner)}${line}</ul>`;
-		case nodes.ordered_list:
-			return `${open("ol", attrs.start === 1 ? null : { start: String(attrs.start) }, attrs.extra)}${children(node, inner)}${line}</ol>`;
-		case nodes.list_item:
-			return `${open("li", attrs.extra)}${body(inner)}</li>`;
-		case nodes.check_item:
-			return `${open("li", attrs.extra)}<input type="checkbox"${attrs.checked ? " checked" : ""} disabled> ${body(inner)}</li>`;
-		case nodes.table_row:
-			return `${open("tr", attrs.extra)}${children(node, inner)}${line}</tr>`;
-		case nodes.table_cell:
-		case nodes.table_header: {
-			const tag = type === nodes.table_header ? "th" : "td";
-			const span = (value: number) => (value === 1 ? null : String(value));
-			return `${open(tag, { colspan: span(attrs.colspan), rowspan: span(attrs.rowspan) }, attrs.extra)}${body(inner)}</${tag}>`;
-		}
-		case nodes.table:
-			return `${open("table", attrs.extra)}${attrs.lead ? inner + (attrs.lead as string) : ""}${rowsSource(node, inner, write)}${line}</table>`;
-		default:
-			throw new RangeError(`No source for ${type.name}`);
-	}
-}
-
-/** The rows in the sections the file has them in. A row added by hand joins the one it was put beside, but never the head. */
-function rowsSource(table: Node, line: string, write: Write): string {
-	const rows: { node: Node; section: string | null }[] = [];
-	table.forEach((node) => { rows.push({ node, section: node.attrs.section as string | null }); });
-	if (rows.every(({ section }) => section === null)) return rows.map(({ node }) => line + write(node, line)).join("");
-	const after = (from: number) => rows.slice(from).find(({ section }) => section !== null && section !== "thead")?.section ?? "tbody";
-	rows.forEach((row, i) => {
-		if (row.section !== null) return;
-		const before = rows[i - 1]?.section;
-		if (i === 0) row.section = rows.find(({ section }) => section !== null)!.section;
-		else row.section = before && before !== "thead" ? before : after(i);
-	});
-	let result = "";
-	let current: string | null = null;
-	for (const { node, section } of rows) {
-		if (section !== current) {
-			if (current) result += `${line}</${current}>`;
-			result += `${line}<${section}>`;
-			current = section;
-		}
-		result += line + CHILD_INDENT + write(node, line + CHILD_INDENT);
-	}
-	return `${result}${line}</${current}>`;
-}
-
-/** Gives nodes the same as one of `known` that one's source: an undone change makes a new node like the old. */
-export function adoptSources(made: readonly Node[], known: readonly Node[]): void {
-	for (const node of made) {
-		if (sources.has(node)) continue;
-		const same = known.find((each) => each.eq(node));
-		const source = same && sources.get(same);
-		if (source !== undefined) sources.set(node, source);
-	}
 }
 
 const keys = new WeakMap<Node, string>();
-const keySource: Write = (node, line) => sources.get(node) ?? buildSource(node, line, keySource);
 
-/** The source two nodes are compared by. It is not what goes in the file: where the node is there is not known yet. */
-export function nodeKey(node: Node): string {
-	const known = sources.get(node) ?? keys.get(node);
+/** What a node says, without how a file writes it: `**a**` and `__a__` are the same. */
+export function rawKey(node: Node): string {
+	const known = keys.get(node);
 	if (known !== undefined) return known;
-	const made = keySource(node, "\n");
-	keys.set(node, made);
-	return made;
+	const { attrs, type } = node;
+	const said = type === nodes.heading ? attrs.level : type === nodes.code_block ? attrs.info : type === nodes.ordered_list ? attrs.start
+		: type === nodes.list_item ? attrs.checked : type === nodes.kept ? attrs.markdown : attrs.align ?? null;
+	const inside = node.inlineContent && !type.spec.code ? inlineKeys(node) : node.isTextblock ? [node.textContent] : childrenOf(node).map(rawKey);
+	const key = JSON.stringify([type.name, said, inside]);
+	keys.set(node, key);
+	return key;
 }
+
+function inlineKeys(node: Node): unknown[] {
+	const found: [string, unknown][] = [];
+	node.forEach((child) => {
+		// An address is a link by itself wherever it is written.
+		const around = JSON.stringify(child.marks.filter((mark) => mark.attrs.open !== "").map((mark) => [mark.type.name, mark.attrs.href, mark.attrs.title]));
+		const last = found.at(-1);
+		if (!child.isText) found.push([around, child.type === nodes.image ? [child.attrs.src, child.attrs.alt, child.attrs.title] : [child.type.name, child.attrs.markdown]]);
+		else if (last?.[0] === around && typeof last[1] === "string") last[1] += child.text!;
+		else found.push([around, child.text!]);
+	});
+	return found;
+}
+
+/** What two nodes are compared by: what a file would have for them. */
+export const nodeKey = (node: Node): string => rawKey(canonical(node));
 
 /** Where a run of `a` was replaced by a run of `b`: `a[from, to)` by `b[start, end)`. */
 export type Hunk = { from: number; to: number; start: number; end: number };
@@ -646,70 +502,12 @@ export function diffLists(a: readonly string[], b: readonly string[]): Hunk[] {
 	return hunks;
 }
 
-/** What changed between two lists of nodes, each hunk one node for one, only added or only taken out. */
-function pairedHunks(a: readonly Node[], b: readonly Node[]): Hunk[] {
-	return diffLists(a.map(nodeKey), b.map(nodeKey)).flatMap((hunk) => {
+/** What changed between two lists, each hunk one node for one, only added or only taken out. */
+export function pairedHunks(a: readonly string[], b: readonly string[]): Hunk[] {
+	return diffLists(a, b).flatMap((hunk) => {
 		const pairs = Math.min(hunk.to - hunk.from, hunk.end - hunk.start);
 		const paired = Array.from({ length: pairs }, (_, i): Hunk => ({ from: hunk.from + i, to: hunk.from + i + 1, start: hunk.start + i, end: hunk.start + i + 1 }));
 		const rest = { ...hunk, from: hunk.from + pairs, start: hunk.start + pairs };
 		return rest.to > rest.from || rest.end > rest.start ? [...paired, rest] : paired;
 	});
-}
-
-/** The space the file puts between its blocks. */
-function gapBetween(gaps: readonly string[]): string {
-	const spaces = gaps.slice(0, -1).filter((gap) => gap.includes("\n") && !gap.trim());
-	return spaces[1] ?? spaces[0] ?? "\n";
-}
-
-/**
- * The file with its blocks now `current`, every block nobody changed and all
- * that is around them kept to the character. Null when the page would not have
- * them where the source does.
- */
-export function writeDoc(file: DocFile, current: readonly Node[]): DocFile | null {
-	adoptSources(current, file.nodes);
-	const between = gapBetween(file.gaps);
-	const line = `\n${/[ \t]*$/.exec(between)![0]}`;
-	const was = new Map<number, number>();
-	let next = 0;
-	let shift = 0;
-	const keepUntil = (from: number) => {
-		for (; next < from; next += 1) was.set(next + shift, next);
-	};
-	for (const hunk of pairedHunks(file.nodes, current)) {
-		keepUntil(hunk.from);
-		if (hunk.to > hunk.from && hunk.end > hunk.start) {
-			was.set(hunk.start, hunk.from);
-			patchSource(file.nodes[hunk.from]!, current[hunk.start]!, line);
-		}
-		next = hunk.to;
-		shift = hunk.end - hunk.to;
-	}
-	keepUntil(file.blocks.length);
-	const blocks = current.map((node) => nodeSource(node, line));
-
-	const gaps: string[] = [];
-	let from = 0;
-	// Comments and scripts before a block that is gone stay in the file.
-	const left = (to: number) => {
-		let kept = "";
-		for (; from < to; from += 1) if (file.gaps[from]!.trim()) kept += file.gaps[from]!.trimEnd();
-		return kept;
-	};
-	blocks.forEach((_block, i) => {
-		const at = was.get(i);
-		if (at === undefined) {
-			gaps.push(i === 0 && file.blocks.length && !file.gaps[0]!.trim() ? file.gaps[0]! : between);
-			return;
-		}
-		gaps.push(left(at) + file.gaps[at]!);
-		from = at + 1;
-	});
-	gaps.push(left(file.blocks.length) + file.gaps[file.blocks.length]!);
-
-	const source = file.head + blocks.map((block, i) => gaps[i]! + block).join("") + gaps.at(-1)! + file.tail;
-	const again = readDoc(source);
-	if (!again || again.blocks.length !== blocks.length || again.blocks.some((block, i) => block !== blocks[i])) return null;
-	return { ...again, nodes: [...current] };
 }

@@ -1,7 +1,7 @@
 import { Fragment, Slice, type Attrs, type Node } from "prosemirror-model";
 import type { Transaction } from "prosemirror-state";
 import { ReplaceStep } from "prosemirror-transform";
-import { adoptSources, childrenOf, diffLists, nodeKey, type Hunk } from "./doc-file";
+import { childrenOf, diffLists, nodeKey, type Hunk } from "./doc-file";
 import { docSchema } from "./doc-schema";
 
 /** One change to the open document: a range replaced, or the attributes of the node at `from` set. */
@@ -25,7 +25,6 @@ function collide(a: Hunk, b: Hunk): boolean {
  * would not hold together, such as two cells for one in a row.
  */
 function mergeChildren(base: readonly Node[], mine: readonly Node[], start: number, theirs: readonly Node[], merge: Merge, fixed: boolean): boolean {
-	adoptSources(mine, base);
 	const baseKeys = base.map(nodeKey);
 	const mineKeys = mine.map(nodeKey);
 	const theirKeys = theirs.map(nodeKey);
@@ -125,7 +124,6 @@ export function mergeDoc(start: () => Transaction, base: readonly Node[], theirs
 		try {
 			if (!mergeChildren(base, mine, 0, theirs, merge, false)) continue;
 			apply(tr, merge.edits);
-			adoptSources(childrenOf(tr.doc), theirs);
 			return { tr, both: merge.both };
 		} catch (error) {
 			if (!(error instanceof RangeError) && !(error instanceof Error && error.name === "TransformError")) throw error;

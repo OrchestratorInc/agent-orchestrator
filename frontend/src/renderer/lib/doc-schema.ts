@@ -2,159 +2,107 @@ import { Schema, type MarkSpec, type Node, type NodeSpec } from "prosemirror-mod
 import { tableNodes } from "prosemirror-tables";
 import { isSystemBrowserLink } from "./external-link-policy";
 
-/** Attributes the file gives an element that the editor has no use for, written back as they were. */
-export type ExtraAttributes = Readonly<Record<string, string>> | null;
-
-/** Inline elements kept as they are around their words. */
-export const PLAIN_INLINE = new Set(["span", "sub", "sup", "mark", "small", "kbd", "abbr", "cite", "q", "time", "var", "samp", "ins"]);
-export const STRONG_TAGS = new Set(["strong", "b"]);
-export const EMPHASIS_TAGS = new Set(["em", "i"]);
-export const STRIKE_TAGS = new Set(["s", "del", "strike"]);
-
-const SHOWN_STYLE = /^(text-align|font-weight|font-style|text-decoration|text-decoration-line)$/;
-
-/** What of an element's own attributes shows in the editor: never a class, a handler or a layout. */
-function shown(extra: ExtraAttributes): Record<string, string> {
-	const attributes: Record<string, string> = {};
-	if (extra?.dir) attributes.dir = extra.dir;
-	if (extra?.lang) attributes.lang = extra.lang;
-	if (extra?.title) attributes.title = extra.title;
-	const style = (extra?.style ?? "").split(";").map((each) => each.trim()).filter((each) => SHOWN_STYLE.test(each.slice(0, each.indexOf(":")).trim().toLowerCase()) && !/[()\\]/.test(each)).join("; ");
-	if (style) attributes.style = style;
-	return attributes;
-}
-
-const extra = { default: null };
-
-/** Blocks the editor cannot change, by an id only this window knows, so a paste brings back one of its own and never markup from elsewhere. */
-const keptBlocks = new Map<string, string>();
-
-function keptId(html: string): string {
-	for (const [id, each] of keptBlocks) if (each === html) return id;
-	const id = crypto.randomUUID();
-	keptBlocks.set(id, html);
-	return id;
-}
-
 const nodes: Record<string, NodeSpec> = {
 	doc: { content: "block+" },
-	/** `bare`: true for text the file has straight in its list item, cell or quote, false for a `<p>` there, null for either. */
 	paragraph: {
-		attrs: { bare: { default: null }, extra },
 		content: "inline*",
 		group: "block",
 		parseDOM: [{ tag: "p" }],
-		toDOM: (node) => ["p", shown(node.attrs.extra), 0],
+		toDOM: () => ["p", 0],
 	},
 	heading: {
-		attrs: { level: { default: 1 }, extra },
+		attrs: { level: { default: 1 } },
 		content: "inline*",
 		defining: true,
 		group: "block",
 		parseDOM: [1, 2, 3, 4, 5, 6].map((level) => ({ tag: `h${level}`, attrs: { level } })),
-		toDOM: (node) => [`h${node.attrs.level}`, shown(node.attrs.extra), 0],
+		toDOM: (node) => [`h${node.attrs.level}`, 0],
 	},
 	blockquote: {
-		attrs: { extra },
 		content: "block+",
 		defining: true,
 		group: "block",
 		parseDOM: [{ tag: "blockquote" }],
-		toDOM: (node) => ["blockquote", shown(node.attrs.extra), 0],
+		toDOM: () => ["blockquote", 0],
 	},
+	/** `info`: what the file has after the opening fence, starting with the language. */
 	code_block: {
-		attrs: { coded: { default: true }, codeExtra: extra, extra },
+		attrs: { info: { default: "" } },
 		code: true,
 		content: "text*",
 		defining: true,
 		group: "block",
 		marks: "",
 		parseDOM: [{ tag: "pre", preserveWhitespace: "full" }],
-		toDOM: () => ["pre", ["code", { spellcheck: "false" }, 0]],
+		toDOM: () => ["pre", { class: "markdown-code" }, ["code", { spellcheck: "false" }, 0]],
 	},
 	horizontal_rule: {
-		attrs: { extra },
 		group: "block",
 		parseDOM: [{ tag: "hr" }],
 		toDOM: () => ["hr"],
 	},
-	/** A picture on its own, with its caption as content. `bare`: the file has only its `<img>`. */
-	figure: {
-		attrs: { src: {}, alt: { default: null }, bare: { default: false }, imageExtra: extra, captionExtra: extra, extra },
-		content: "inline*",
-		draggable: true,
-		group: "block",
-		isolating: true,
-		parseDOM: [{
-			tag: "figure",
-			getAttrs: (dom) => {
-				const image = dom.querySelector("img");
-				const src = image?.getAttribute("src");
-				return src ? { src, alt: image?.getAttribute("alt") ?? null } : false;
-			},
-			contentElement: (dom: HTMLElement) => dom.querySelector("figcaption") ?? document.createElement("figcaption"),
-		}],
-		toDOM: (node) => ["figure", ["img", { src: node.attrs.src, ...(node.attrs.alt === null ? {} : { alt: node.attrs.alt }) }], ["figcaption", 0]],
-	},
-	check_list: {
-		attrs: { extra },
-		content: "check_item+",
-		group: "block",
-		parseDOM: [{ tag: "ul[data-doc-checks]", priority: 60 }],
-		toDOM: (node) => ["ul", { ...shown(node.attrs.extra), "data-doc-checks": "" }, 0],
-	},
-	check_item: {
-		attrs: { checked: { default: false }, extra },
-		content: "paragraph block*",
-		defining: true,
-		parseDOM: [{ tag: "li[data-doc-check]", priority: 60, getAttrs: (dom) => ({ checked: dom.getAttribute("data-doc-check") === "true" }) }],
-		toDOM: (node) => ["li", { ...shown(node.attrs.extra), "data-doc-check": String(node.attrs.checked) }, 0],
-	},
+	/** `marker`: the character the file has its items start with, null for a list made here. `loose`: with empty lines between them. */
 	bullet_list: {
-		attrs: { extra },
+		attrs: { marker: { default: null }, loose: { default: false } },
 		content: "list_item+",
 		group: "block",
 		parseDOM: [{ tag: "ul" }],
-		toDOM: (node) => ["ul", shown(node.attrs.extra), 0],
+		toDOM: (node) => ["ul", node.attrs.loose ? { "data-loose": "" } : {}, 0],
 	},
 	ordered_list: {
-		attrs: { start: { default: 1 }, extra },
+		attrs: { marker: { default: null }, loose: { default: false }, start: { default: 1 } },
 		content: "list_item+",
 		group: "block",
-		parseDOM: [{ tag: "ol", getAttrs: (dom) => ({ start: Number.parseInt(dom.getAttribute("start") ?? "1", 10) || 1 }) }],
-		toDOM: (node) => ["ol", { ...shown(node.attrs.extra), ...(node.attrs.start === 1 ? {} : { start: String(node.attrs.start) }) }, 0],
+		parseDOM: [{ tag: "ol", getAttrs: (dom) => ({ start: Math.max(0, Number.parseInt(dom.getAttribute("start") ?? "1", 10) || 0) }) }],
+		toDOM: (node) => ["ol", { ...(node.attrs.loose ? { "data-loose": "" } : {}), ...(node.attrs.start === 1 ? {} : { start: String(node.attrs.start) }) }, 0],
 	},
+	/** `checked`: null for an item with no checkbox. */
 	list_item: {
-		attrs: { extra },
-		content: "paragraph block*",
+		attrs: { checked: { default: null } },
+		content: "block+",
 		defining: true,
-		parseDOM: [{ tag: "li" }],
-		toDOM: (node) => ["li", shown(node.attrs.extra), 0],
+		parseDOM: [{
+			tag: "li",
+			getAttrs: (dom) => {
+				const box = dom.getAttribute("data-doc-check") ?? dom.querySelector(":scope > input[type=checkbox], :scope > p > input[type=checkbox]")?.hasAttribute("checked").toString();
+				return { checked: box === undefined ? null : box === "true" };
+			},
+		}],
+		toDOM: (node) => ["li", node.attrs.checked === null ? {} : { "data-doc-check": String(node.attrs.checked) }, 0],
 	},
 	/** A part of the file the editor shows and moves but does not change. */
 	kept: {
 		atom: true,
-		attrs: { html: {} },
+		attrs: { markdown: {} },
 		draggable: true,
 		group: "block",
-		parseDOM: [{
-			tag: "div[data-doc-kept]",
-			priority: 60,
-			getAttrs: (dom) => {
-				const html = keptBlocks.get(dom.getAttribute("data-doc-kept") ?? "");
-				return html === undefined ? false : { html };
-			},
-		}],
-		toDOM: (node) => ["div", { "data-doc-kept": keptId(node.attrs.html) }],
+		parseDOM: [{ tag: "div[data-doc-kept]", priority: 60, getAttrs: (dom) => ({ markdown: dom.getAttribute("data-doc-kept") }) }],
+		toDOM: (node) => ["div", { "data-doc-kept": node.attrs.markdown }],
 	},
 	text: { group: "inline" },
+	/** `markdown`: how the file has it, null for one made here. */
 	image: {
-		attrs: { src: {}, alt: { default: null }, extra },
+		attrs: { src: {}, alt: { default: "" }, title: { default: null }, markdown: { default: null } },
 		draggable: true,
 		group: "inline",
 		inline: true,
-		parseDOM: [{ tag: "img[src]", getAttrs: (dom) => ({ src: dom.getAttribute("src"), alt: dom.getAttribute("alt") }) }],
-		toDOM: (node) => ["img", { src: node.attrs.src, ...(node.attrs.alt === null ? {} : { alt: node.attrs.alt }) }],
+		parseDOM: [{
+			tag: "img[src]",
+			getAttrs: (dom) => {
+				const src = dom.getAttribute("src") ?? "";
+				return /^(data|blob):/i.test(src) ? false : { src, alt: dom.getAttribute("alt") ?? "", title: dom.getAttribute("title") };
+			},
+		}],
+		toDOM: (node) => ["img", { src: node.attrs.src, alt: node.attrs.alt, ...(node.attrs.title === null ? {} : { title: node.attrs.title }) }],
+	},
+	/** Something inside a line the editor shows and moves but does not change: a formula, a footnote's number, an HTML tag. */
+	kept_inline: {
+		atom: true,
+		attrs: { kind: {}, markdown: {} },
+		group: "inline",
+		inline: true,
+		parseDOM: [{ tag: "span[data-doc-kept-kind]", getAttrs: (dom) => ({ kind: dom.getAttribute("data-doc-kept-kind"), markdown: dom.getAttribute("data-doc-kept") }) }],
+		toDOM: (node) => ["span", { "data-doc-kept-kind": node.attrs.kind, "data-doc-kept": node.attrs.markdown }],
 	},
 	hard_break: {
 		group: "inline",
@@ -165,19 +113,25 @@ const nodes: Record<string, NodeSpec> = {
 	},
 };
 
-const table = tableNodes({ cellAttributes: { extra }, cellContent: "block+", tableGroup: "block" });
-/** `lead`: a caption and column widths, as the file has them. */
-nodes.table = { ...table.table, attrs: { extra, lead: { default: "" } }, toDOM: (node) => ["table", shown(node.attrs.extra), ["tbody", 0]] };
-/** `section`: the thead, tbody or tfoot the file has the row in, null for none. */
-nodes.table_row = { ...table.table_row, attrs: { extra, section: { default: null } } };
-nodes.table_cell = table.table_cell;
-nodes.table_header = table.table_header;
+const table = tableNodes({ cellAttributes: {}, cellContent: "paragraph", tableGroup: "block" });
+nodes.table = table.table;
+nodes.table_row = table.table_row;
+/** Markdown has no cell over several rows or columns, so a pasted one comes in as a single cell. */
+const cell = (spec: NodeSpec, tag: "td" | "th"): NodeSpec => ({
+	...spec,
+	attrs: { ...spec.attrs, align: { default: null } },
+	parseDOM: [{ tag, getAttrs: (dom) => ({ align: /^(left|center|right)$/.exec(dom.style.textAlign || dom.getAttribute("align") || "")?.[0] ?? null }) }],
+	toDOM: (node) => [tag, node.attrs.align ? { style: `text-align: ${node.attrs.align}` } : {}, 0],
+});
+nodes.table_cell = cell(table.table_cell, "td");
+nodes.table_header = cell(table.table_header, "th");
 
 const linkable = (href: string) => href.startsWith("#") || isSystemBrowserLink(href);
 
+/** `open` and `close`: what the file has around the words, null for a mark made here. */
 const marks: Record<string, MarkSpec> = {
 	link: {
-		attrs: { href: {}, extra },
+		attrs: { href: {}, title: { default: null }, open: { default: null }, close: { default: null } },
 		inclusive: false,
 		parseDOM: [{
 			tag: "a[href]",
@@ -186,16 +140,10 @@ const marks: Record<string, MarkSpec> = {
 				return linkable(href) ? { href } : false;
 			},
 		}],
-		toDOM: (mark) => ["a", linkable(mark.attrs.href) ? { href: mark.attrs.href, title: mark.attrs.href } : {}, 0],
-	},
-	styled: {
-		attrs: { tag: {}, extra },
-		excludes: "",
-		parseDOM: ["sub", "sup", "mark", "kbd"].map((tag) => ({ tag, attrs: { tag } })),
-		toDOM: (mark) => [mark.attrs.tag, shown(mark.attrs.extra), 0],
+		toDOM: (mark) => ["a", linkable(mark.attrs.href) ? { href: mark.attrs.href, title: mark.attrs.title ?? mark.attrs.href } : {}, 0],
 	},
 	strong: {
-		attrs: { tag: { default: "strong" }, extra },
+		attrs: { open: { default: null } },
 		parseDOM: [
 			{ tag: "strong" },
 			{ tag: "b", getAttrs: (dom) => (/^(normal|400)$/.test(dom.style.fontWeight) ? false : null) },
@@ -204,22 +152,17 @@ const marks: Record<string, MarkSpec> = {
 		toDOM: () => ["strong", 0],
 	},
 	em: {
-		attrs: { tag: { default: "em" }, extra },
+		attrs: { open: { default: null } },
 		parseDOM: [{ tag: "em" }, { tag: "i" }, { style: "font-style=italic" }],
 		toDOM: () => ["em", 0],
 	},
-	underline: {
-		attrs: { extra },
-		parseDOM: [{ tag: "u" }],
-		toDOM: () => ["u", 0],
-	},
 	strike: {
-		attrs: { tag: { default: "s" }, extra },
+		attrs: { open: { default: null } },
 		parseDOM: [{ tag: "s" }, { tag: "del" }, { tag: "strike" }],
 		toDOM: () => ["s", 0],
 	},
 	code: {
-		attrs: { extra },
+		attrs: { open: { default: null } },
 		code: true,
 		parseDOM: [{ tag: "code" }],
 		toDOM: () => ["code", { spellcheck: "false" }, 0],
@@ -229,5 +172,5 @@ const marks: Record<string, MarkSpec> = {
 export const docSchema = new Schema({ marks, nodes });
 
 export function isListNode(node: Node): boolean {
-	return node.type === docSchema.nodes.bullet_list || node.type === docSchema.nodes.ordered_list || node.type === docSchema.nodes.check_list;
+	return node.type === docSchema.nodes.bullet_list || node.type === docSchema.nodes.ordered_list;
 }

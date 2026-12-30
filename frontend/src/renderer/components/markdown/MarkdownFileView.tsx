@@ -105,14 +105,14 @@ export function MarkdownFileView({
 	/** Origin serving the artifact directory, for artifact markdown images. */
 	artifactOrigin?: string;
 	snapshotSource?: Extract<FilesSource,{kind:"snapshot"}>;
-	/** Thumbnails share document styling without nested links or controls. */
-	presentation?: "document" | "thumbnail";
+	/** Thumbnails share document styling without nested links or controls. A part is only its content, for a document that has the rest around it. */
+	presentation?: "document" | "thumbnail" | "part";
 }) {
 	const { t } = useTranslation();
 	const fontsReady = useMarkdownFontsReady();
 	const thumbnail = presentation === "thumbnail";
-	const body = useMemo(() => stripMarkdownFrontmatter(content), [content]);
-	const long = !thumbnail && body.length > DRAW_WHOLE_CHARS;
+	const body = useMemo(() => presentation === "part" ? content : stripMarkdownFrontmatter(content), [content, presentation]);
+	const long = !thumbnail && presentation !== "part" && body.length > DRAW_WHOLE_CHARS;
 	const chunks = useMemo(() => long ? splitMarkdown(body) : NO_CHUNKS, [body, long]);
 	const definitions = useMemo(() => markdownDefinitions(long ? body : ""), [body, long]);
 	const headings = useMemo(() => headingIndex(chunks), [chunks]);
@@ -236,6 +236,13 @@ export function MarkdownFileView({
 		[onFragmentClick, t, thumbnail],
 	);
 	const remarkPlugins = renderMath ? MATH_REMARK_PLUGINS : REMARK_PLUGINS;
+	if (presentation === "part") {
+		return (
+			<MarkdownFileContext.Provider value={contextValue}>
+				<Markdown remarkPlugins={remarkPlugins} rehypePlugins={REHYPE_PLUGINS} components={components}>{content}</Markdown>
+			</MarkdownFileContext.Provider>
+		);
+	}
 	return (
 		<MarkdownFileContext.Provider value={contextValue}>
 			<div className={cn("ao-document-surface min-h-full select-text", thumbnail && "h-full")} inert={thumbnail || undefined}>

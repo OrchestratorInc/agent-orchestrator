@@ -9175,7 +9175,7 @@ func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
 
 // docsPrompt is added while the More Artifacts preview is on.
 const docsPrompt = "## Docs\n\n" +
-	"When the user asks for a written document to keep, such as a report, a plan, a spec, a proposal or notes, read the `commands/docs.md` guide and write it as one `<name>.doc.html` artifact: the user sees it as a document and edits it by hand. " +
+	"When the user asks for a written document to keep, such as a report, a plan, a spec, a proposal or notes, read the `commands/docs.md` guide and write it as one Markdown artifact, `<name>.md`: the user sees it as a document and edits it by hand. " +
 	"Files that belong in the repository keep their own format. Make a Word or PDF file only when they ask for that format."
 
 // slidesPrompt is added while the More Artifacts preview is on.

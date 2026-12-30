@@ -1,38 +1,59 @@
-import { Fragment, type Node } from "prosemirror-model";
+import type { Node } from "prosemirror-model";
 import { history, undo } from "prosemirror-history";
 import { EditorState, type Transaction } from "prosemirror-state";
 import { describe, expect, it } from "vitest";
-import { readDoc, writeDoc } from "./doc-file";
+import { childrenOf, placeOf, readDoc, type DocFile } from "./doc-file";
 import { mergeDoc } from "./doc-merge";
 import { docSchema } from "./doc-schema";
+import { writeDoc } from "./doc-write";
 
-const page = `<!doctype html>
-<html><head><title>a > b</title><style>p > b { color: red }</style></head>
-<body class="x">
-  <!-- Plan -->
-  <H1 Class='big'>Plan &mdash; draft</H1>
-  <p>We run
-     two <b>stores</b> today.</p>
+const page = `---
+title: Plan
+---
 
-  <ul>
-    <li   class='a'>One</li>
-    <li>Two
-      <ul><li>Inner &amp; more</li></ul>
-    </li>
-  </ul>
-  <svg viewBox="0 0 9 9"><path d="M0 0"/></svg>
-  <table><thead><tr><th>Store</th><th>Cost</th></tr></thead><tbody><tr><td>Redis</td><td data-n=1>$140</td></tr></tbody></table>
-  <script>track("<p>Hi</p>");</script>
-  <p>End</p>
-</body></html>
+# Plan &mdash; draft
+
+We run __two__ stores today, one for
+jobs\\_old and one for *sessions*. See [the notes][notes].
+
+*   One
+*   Two
+    1. Inner & more
+    2. Last
+
+- [ ] Copy the table
+- [x] Pick a host
+
+| Store | Cost |
+|:------|-----:|
+| Redis | $140 |
+| Disk  |      |
+
+\`\`\`mermaid
+graph TD; A-->B
+\`\`\`
+
+\`\`\`ts
+const a = 1;
+const b = 2;
+\`\`\`
+
+<details>raw</details>
+
+> Quoted  text
+> goes on[^1]
+
+[notes]: https://example.com/a_b "Notes"
+
+[^1]: A footnote.
+
+End
 `;
 
 const open = (source: string) => {
 	const file = readDoc(source)!;
 	return { file, state: EditorState.create({ doc: docSchema.nodes.doc!.create(null, file.nodes), plugins: [history()] }) };
 };
-
-const blocks = (doc: Node) => Array.from({ length: doc.childCount }, (_, i) => doc.child(i));
 
 function replaceText(tr: Transaction, before: string, after: string): Transaction {
 	let at = -1;
@@ -43,62 +64,72 @@ function replaceText(tr: Transaction, before: string, after: string): Transactio
 	return after ? tr.insertText(after, at, at + before.length) : tr.delete(at, at + before.length);
 }
 
-const write = (file: NonNullable<ReturnType<typeof readDoc>>, state: EditorState) => writeDoc(file, blocks(state.doc))?.source;
+const known = (file: DocFile) => new Map(file.nodes.map((node, i) => [file.keys[i]!, file.source.slice(placeOf(node)!.start, placeOf(node)!.end)]));
+const write = (file: DocFile, doc: Node, origin = file) => writeDoc(file, childrenOf(doc), origin, known(origin))?.source;
+const edited = (before: string, after: string, source = page) => {
+	const { file, state } = open(source);
+	return write(file, state.apply(replaceText(state.tr, before, after)).doc);
+};
 
 describe("writeDoc", () => {
-	it("writes a document nobody changed back to the character", () => {
-		const { file, state } = open(page);
-		expect(file.nodes.map((node) => node.type.name)).toEqual(["heading", "paragraph", "bullet_list", "kept", "table", "paragraph"]);
-		expect(write(file, state)).toBe(page);
+	it("writes a file nobody changed back to the character, with either line end", () => {
+		for (const source of [page, page.replaceAll("\n", "\r\n")]) {
+			const { file, state } = open(source);
+			expect(file.nodes.map((node) => node.type.name)).toEqual(["heading", "paragraph", "bullet_list", "bullet_list", "table", "kept", "code_block", "kept", "blockquote", "paragraph"]);
+			expect(write(file, state.doc)).toBe(source);
+		}
 	});
 
-	it("rewrites only the block, item or cell that changed", () => {
-		const { file, state } = open(page);
-		expect(write(file, state.apply(replaceText(state.tr, "End", "The end")))).toBe(page.replace("<p>End</p>", "<p>The end</p>"));
-		expect(write(file, state.apply(replaceText(state.tr, "Inner", "Deep")))).toBe(page.replace("Inner", "Deep"));
-		expect(write(file, state.apply(replaceText(state.tr, "Redis", "Queue")))).toBe(page.replace("Redis", "Queue"));
-		expect(write(file, state.apply(replaceText(state.tr, "$140", "$90")))).toBe(page.replace("<td data-n=1>$140", '<td data-n="1">$90'));
+	it("changes only the words that changed", () => {
+		expect(edited("draft", "final")).toBe(page.replace("draft", "final"));
+		expect(edited("stores today", "shops now")).toBe(page.replace("stores today", "shops now"));
+		expect(edited("two", "three")).toBe(page.replace("two", "three"));
+		expect(edited("Inner", "Deep")).toBe(page.replace("Inner", "Deep"));
+		expect(edited("goes", "went")).toBe(page.replace("goes", "went"));
+		expect(edited("const b = 2;", "const c = 3;")).toBe(page.replace("const b = 2;", "const c = 3;"));
+		expect(edited("Redis", "Key")).toBe(page.replace("| Redis |", "| Key   |"));
+		expect(edited("End", "The end", page.replaceAll("\n", "\r\n"))).toBe(page.replace("End\n", "The end\n").replaceAll("\n", "\r\n"));
 	});
 
-	it("adds and takes out a row or an item with the rest of its table or list as it was", () => {
+	it("keeps the rest of a line as written when it is split or partly bold", () => {
+		const { file, state } = open(page);
+		let at = -1;
+		state.doc.descendants((node, pos) => { if (at < 0 && node.isText && node.text!.includes("today")) at = pos + node.text!.indexOf("one for"); });
+		expect(write(file, state.apply(state.tr.split(at)).doc)).toBe(page.replace("today, one for\n", "today,\n\none for\n"));
+		const bold = state.apply(state.tr.addMark(at, at + 3, docSchema.marks.strong!.create()));
+		const next = readDoc(write(file, bold.doc)!)!;
+		const now = bold.apply(replaceText(bold.tr, "See", "Read"));
+		expect(writeDoc(next, childrenOf(now.doc), file, known(file))!.source).toBe(page.replace("one for\n", "**one** for\n").replace("See", "Read"));
+	});
+
+	it("takes typed Markdown signs as they are", () => {
+		for (const typed of ["1. not a list", "# not a heading", "a *b* <c> [d](e)", "&amp; `x`", "$5 and $6", "---"]) {
+			const source = edited("End", typed)!;
+			expect(readDoc(source)!.nodes.at(-1)!.textContent).toBe(typed);
+			expect(source.startsWith(page.slice(0, page.indexOf("End")))).toBe(true);
+		}
+		expect(edited("End", "snake_case * 2")).toBe(page.replace("End", "snake_case * 2"));
+	});
+
+	it("adds and takes out items and blocks with the rest as it was", () => {
 		const { file } = open(page);
-		const table = file.nodes[4]!;
-		const row = docSchema.nodes.table_row!.create(null, Array.from({ length: 2 }, () => docSchema.nodes.table_cell!.createAndFill()!));
-		const withTable = (rows: Node[]) => writeDoc(file, file.nodes.map((node) => (node === table ? table.copy(Fragment.from(rows)) : node)))!.source;
-		const added = withTable([table.child(0), row, table.child(1)]);
-		expect(added).toContain("<thead><tr><th>Store</th><th>Cost</th></tr></thead><tbody><tr>");
-		expect(added).toContain("</tr><tr><td>Redis</td><td data-n=1>$140</td></tr></tbody></table>");
-		const typed = docSchema.nodes.table_row!.create({ section: "tbody" }, [docSchema.nodes.table_cell!.createAndFill()!, table.child(1).child(1)]);
-		expect(withTable([table.child(0), typed, row])).toContain("<tbody><tr><td></td><td data-n=1>$140</td></tr><tr>");
+		const item = (text: string) => docSchema.nodes.list_item!.create(null, docSchema.nodes.paragraph!.create(null, docSchema.text(text)));
+		const swap = (index: number, node: Node | null) => writeDoc(file, file.nodes.flatMap((each, i) => (i === index ? node ?? [] : each)), file, known(file))!.source;
 		const list = file.nodes[2]!;
-		const shorter = writeDoc(file, file.nodes.map((node) => (node === list ? list.copy(Fragment.from(list.child(1))) : node)))!.source;
-		expect(shorter).toBe(page.replace("\n    <li   class='a'>One</li>", ""));
+		expect(swap(2, list.copy(list.content.addToStart(item("Zero"))))).toBe(page.replace("*   One", "*   Zero\n*   One"));
+		const inner = list.child(1).child(1);
+		expect(swap(2, list.copy(list.content.replaceChild(1, list.child(1).copy(list.child(1).content.replaceChild(1, inner.copy(inner.content.addToStart(item("First")))))))))
+			.toBe(page.replace("    1. Inner & more\n    2. Last", "    1. First\n    2. Inner & more\n    3. Last"));
+		expect(swap(9, null)).toBe(page.replace("\n\nEnd", ""));
+		expect(swap(8, null)).toContain('[notes]: https://example.com/a_b "Notes"');
 	});
 
-	it("leaves nothing behind when an added block is taken out again", () => {
-		const { file } = open(page);
-		const last = file.nodes.at(-1)!;
-		const line = (text: string) => docSchema.nodes.paragraph!.create(null, docSchema.text(text));
-		const longer = writeDoc(file, [...file.nodes.slice(0, -1), line("The end"), line("More")])!;
-		expect(writeDoc(longer, [...file.nodes.slice(0, -1), last])!.source).toBe(page);
-	});
-
-	it("keeps comments and scripts beside a block that is deleted", () => {
+	it("brings the file back to the character when a saved change is undone", () => {
 		const { file, state } = open(page);
-		const written = writeDoc(file, [...blocks(state.doc).slice(1, -1)])!.source;
-		expect(written).toContain("<!-- Plan -->");
-		expect(written).toContain('<script>track("<p>Hi</p>");</script>');
-		expect(written).not.toContain("<p>End</p>");
-	});
-
-	it("escapes what is typed", () => {
-		const { file, state } = open(page);
-		expect(write(file, state.apply(replaceText(state.tr, "End", "<b> & \"x\"")))).toContain('<p>&lt;b&gt; &amp; "x"</p>');
-	});
-
-	it("takes no file whose blocks the browser places elsewhere", () => {
-		expect(readDoc("<body><p>One<div>Two</div></p></body>")).toBeNull();
-		expect(readDoc("<body>Loose<p>One</p></body>")).toBeNull();
+		const typed = state.apply(replaceText(state.tr, "one for jobs_old", "x"));
+		const saved = writeDoc(file, childrenOf(typed.doc), file, known(file))!;
+		expect(saved.source).not.toBe(page);
+		expect(write(saved, state.doc, file)).toBe(page);
 	});
 });
 
@@ -109,31 +140,26 @@ describe("mergeDoc", () => {
 		const theirs = readDoc(theirSource)!;
 		const merged = mergeDoc(() => typed.tr, file.nodes, theirs.nodes)!;
 		const next = typed.apply(merged.tr.setMeta("addToHistory", false));
-		return { both: merged.both, next, source: write(theirs, next)!, theirs };
+		return { both: merged.both, next, source: write(theirs, next.doc)!, theirs };
 	};
 
-	it("keeps both sides' changes to different blocks, items and ends of a paragraph", () => {
-		const other = merge((tr) => replaceText(tr, "End", "The end"), page.replace("draft", "final").replace("<svg", "<p>New</p>\n  <svg"));
-		expect(other.source).toBe(page.replace("draft", "final").replace("<svg", "<p>New</p>\n  <svg").replace("<p>End</p>", "<p>The end</p>"));
-		expect(other.both).toBe(false);
-		const list = merge((tr) => replaceText(tr, "One", "First"), page.replace("Inner", "Deep"));
-		expect(list.source).toContain("First</li>");
-		expect(list.source).toContain("Deep &amp; more");
-		const words = merge((tr) => replaceText(tr, "today", "now"), page.replace("We run", "They run"));
-		expect(words.next.doc.child(1).textContent).toBe("They run two stores now.");
-		expect(words.both).toBe(false);
+	it("keeps both sides' changes to different blocks and ends of a paragraph", () => {
+		const theirs = page.replace("draft", "final").replace("<details>", "New\n\n<details>").replace("We run", "They run");
+		const { both, source } = merge((tr) => replaceText(replaceText(tr, "End", "The end"), "sessions", "logins"), theirs);
+		expect(source).toBe(theirs.replace("End\n", "The end\n").replace("sessions", "logins"));
+		expect(both).toBe(false);
 	});
 
 	it("keeps both versions of the same words, the agent's first", () => {
-		const { both, next } = merge((tr) => replaceText(tr, "End", "My end"), page.replace("<p>End</p>", "<p>Their finish</p>"));
+		const { both, next } = merge((tr) => replaceText(tr, "End", "My end"), page.replace("End\n", "Their finish\n"));
 		expect(both).toBe(true);
-		expect(blocks(next.doc).slice(-2).map((node) => node.textContent)).toEqual(["Their finish", "My end"]);
+		expect(childrenOf(next.doc).slice(-2).map((node) => node.textContent)).toEqual(["Their finish", "My end"]);
 	});
 
 	it("undoes the person's change and not the agent's", () => {
 		const { next, theirs } = merge((tr) => replaceText(tr, "End", "My end"), page.replace("draft", "final"));
 		let undone = next;
 		undo(next, (tr) => { undone = next.apply(tr); });
-		expect(write(theirs, undone)).toBe(page.replace("draft", "final"));
+		expect(write(theirs, undone.doc)).toBe(page.replace("draft", "final"));
 	});
 });

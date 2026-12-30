@@ -1,17 +1,18 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { undo, undoDepth } from "prosemirror-history";
-import type { Node } from "prosemirror-model";
+import { Slice, type Node } from "prosemirror-model";
 import { EditorState, Selection, type Command, type Transaction } from "prosemirror-state";
 import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, deleteColumn, deleteRow, deleteTable, isInTable } from "prosemirror-tables";
 import { EditorView } from "prosemirror-view";
 import "github-markdown-css/github-markdown.css";
 import "./markdown/markdown-file.css";
 import "./doc-editor.css";
-import { Bold, Image, Italic, Link, List, ListChecks, ListOrdered, Table2, Undo2 } from "@/components/app-icons";
+import { Bold, Italic, Link, List, ListChecks, ListOrdered, Table2, Undo2 } from "@/components/app-icons";
+import { useMarkdownFontsReady } from "../hooks/useMarkdownFontsReady";
 import { useArtifactPageEdits, type ArtifactPageEdits } from "../hooks/useArtifactPageEdits";
-import { MAX_ARTIFACT_SOURCE_BYTES } from "../lib/artifacts";
+import { MAX_ARTIFACT_TEXT_BYTES } from "../lib/artifacts";
 import {
 	currentLink,
 	currentList,
@@ -23,22 +24,22 @@ import {
 	linkCommand,
 	listCommand,
 	markCommand,
-	newPicture,
 	newTable,
 	styleCommand,
 	type DocList,
 	type DocStyle,
 } from "../lib/doc-commands";
-import { readDoc, writeDoc, type DocFile } from "../lib/doc-file";
+import { canonicalBlocks, childrenOf, placeOf, rawKey, readDoc, type DocFile } from "../lib/doc-file";
 import { mergeDoc } from "../lib/doc-merge";
-import { docNodeViews } from "../lib/doc-node-views";
+import { docNodeViews, type DocPart } from "../lib/doc-node-views";
 import { docSchema } from "../lib/doc-schema";
+import { imageMarkdown, writeDoc } from "../lib/doc-write";
 import { isSystemBrowserLink, isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
-import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 import { AppBrowserLinkContext } from "./AppLink";
 import { useArtifactBar } from "./artifact-comments/artifact-bar";
 import { EditorTool, EditorToolDivider } from "./editor/EditorTool";
+import { MediaGalleryProvider } from "./MediaViewer";
 import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Input } from "./ui/input";
@@ -50,39 +51,48 @@ const SAVE_AT_LEAST_MS = 5000;
 /** What is typed stays clear of the bottom bar, which lies over the page. */
 const CLEAR_OF_BAR = { top: 16, right: 0, bottom: 80, left: 0 };
 
+/** Draws Markdown as the file's own view does, for the parts the editor cannot change. */
+export type DrawMarkdown = (markdown: string) => ReactNode;
+
 type DocViewProps = {
-	/** The page itself, for a file that cannot be shown as a document. */
+	/** The file as it shows without the editor: until it is read, and when it cannot be edited here. */
 	children: ReactNode;
-	page: string;
+	draw: DrawMarkdown;
+	/** Told when the document can be written in, and when it is gone. */
+	onWriting: (writing: boolean) => void;
 	path: string;
 	rawUrl?: string;
-	readOnly: boolean;
 	revision: string;
 	sessionId: string;
+	/** Set to a function that saves what was typed so far. */
+	settle: RefObject<(() => Promise<void>) | null>;
 };
 
 /**
- * A local document, written in like one: headings, lists, tables and pictures.
- * Each change goes into its one HTML file, and what the agent writes there
- * meanwhile comes into the open document around what the person is typing.
+ * A local Markdown file, written in like a document: headings, lists and tables.
+ * Each change goes into the file, and what the agent writes there meanwhile comes
+ * into the open document around what the person is typing.
  */
-export function DocView({ children, page, path, rawUrl, readOnly, revision, sessionId }: DocViewProps) {
+export function DocView({ children, draw, onWriting, path, rawUrl, revision, sessionId, settle }: DocViewProps) {
 	const edits = useArtifactPageEdits({ path, rawUrl, revision, sessionId });
-	const { change, content, hold, unreadable } = edits;
+	const { content, hold } = edits;
 	useEffect(() => hold(), [hold]);
+	const fontsReady = useMarkdownFontsReady();
 	const readable = useMemo(() => content !== null && readDoc(content) !== null, [content]);
-	// A version that is no document takes the place of an open one only when nothing typed there would go with it.
+	// A version that cannot be edited here takes the place of an open one only when nothing typed there would go with it.
 	const [unsaved, setUnsaved] = useState(false);
-	if (content === null) return unreadable ? children : null;
-	if (!readable && !unsaved) return children;
-	return <DocEditor change={change} content={content} key={readOnly ? "read" : "write"} onUnsaved={setUnsaved} page={page} readOnly={readOnly} />;
+	if (content === null || !fontsReady || (!readable && !unsaved)) return children;
+	return <DocEditor content={content} draw={draw} edits={edits} onUnsaved={setUnsaved} onWriting={onWriting} settle={settle} />;
 }
 
 type DocSession = {
 	view: EditorView;
 	state: EditorState;
-	/** The file the open document was last the same as, and its nodes then. */
+	/** The file the open document was last the same as. */
 	base: DocFile;
+	/** The file as someone else last wrote it, and what it has had for each block, so an undone change brings back exactly that. */
+	origin: DocFile;
+	known: Map<string, string>;
 	saving: boolean;
 	closed: boolean;
 	timer: number | undefined;
@@ -92,27 +102,42 @@ type DocSession = {
 const emptyDoc = () => docSchema.nodes.doc!.create(null, [docSchema.nodes.paragraph!.create()]);
 const docOf = (file: DocFile) => (file.nodes.length ? docSchema.nodes.doc!.create(null, file.nodes) : emptyDoc());
 
-/** The document's blocks. The empty line shown for a file with none is not one. */
-function blocksOf({ base, state: { doc } }: DocSession): Node[] {
-	if (!base.nodes.length && doc.childCount === 1 && !doc.child(0).content.size && doc.child(0).type === docSchema.nodes.paragraph) return [];
-	return Array.from({ length: doc.childCount }, (_, i) => doc.child(i));
-}
+const blocksOf = ({ state: { doc } }: DocSession): Node[] => childrenOf(doc);
 
 function isUnsaved(session: DocSession): boolean {
-	const blocks = blocksOf(session);
-	const { nodes } = session.base;
-	return blocks.length !== nodes.length || blocks.some((node, i) => node !== nodes[i] && !node.eq(nodes[i]!));
+	const blocks = canonicalBlocks(blocksOf(session));
+	const { keys } = session.base;
+	return blocks.length !== keys.length || blocks.some((node, i) => rawKey(node) !== keys[i]);
 }
 
-/** A file over this size could be written, but never read again to edit it. */
-const isTooBig = (source: string) => source.length > MAX_ARTIFACT_SOURCE_BYTES || new TextEncoder().encode(source).length > MAX_ARTIFACT_SOURCE_BYTES;
+function remember(known: Map<string, string>, file: DocFile): void {
+	file.nodes.forEach((node, i) => {
+		const { end, start } = placeOf(node)!;
+		if (!known.has(file.keys[i]!)) known.set(file.keys[i]!, file.source.slice(start, end));
+	});
+}
 
-function DocEditor({ change, content, onUnsaved, page, readOnly }: {
-	change: ArtifactPageEdits["change"];
+/** A file over this size could be written, but never edited again. */
+const isTooBig = (source: string) => source.length > MAX_ARTIFACT_TEXT_BYTES || new TextEncoder().encode(source).length > MAX_ARTIFACT_TEXT_BYTES;
+
+const Drawn = memo(({ draw, markdown }: { draw: DrawMarkdown; markdown: string }) => <>{draw(markdown)}</>);
+
+/** The labels of the footnotes a document points at, in the order it does. */
+function footnotesIn(doc: Node): string[] {
+	const labels = new Set<string>();
+	doc.descendants((node) => { if (node.attrs.kind === "footnoteReference") labels.add(footnoteLabel(node.attrs.markdown)); });
+	return [...labels];
+}
+
+const footnoteLabel = (markdown: string) => markdown.slice(2, -1).toLowerCase();
+
+function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 	content: string;
+	draw: DrawMarkdown;
+	edits: ArtifactPageEdits;
 	onUnsaved: (unsaved: boolean) => void;
-	page: string;
-	readOnly: boolean;
+	onWriting: (writing: boolean) => void;
+	settle: RefObject<(() => Promise<void>) | null>;
 }) {
 	const { t } = useTranslation();
 	const hostRef = useRef<HTMLDivElement>(null);
@@ -121,8 +146,12 @@ function DocEditor({ change, content, onUnsaved, page, readOnly }: {
 	const openInAppBrowser = useContext(AppBrowserLinkContext);
 	const toast = useCallback((title: string, body?: string) => useUiStore.getState().showGlobalToast(title, body, "error"), []);
 	// The editor outlives each render: what it calls is read when it is called.
-	const latest = useRef({ change, onUnsaved, openInAppBrowser, t, toast });
-	latest.current = { change, onUnsaved, openInAppBrowser, t, toast };
+	const { change, settled } = edits;
+	const latest = useRef({ change, draw, onUnsaved, openInAppBrowser, t, toast });
+	latest.current = { change, draw, onUnsaved, openInAppBrowser, t, toast };
+	const [parts, setParts] = useState<ReadonlyMap<HTMLElement, DocPart>>(new Map());
+	// Drawn anew only for someone else's version, which may have come with new pictures: each save here would make them blink.
+	const [drawn, setDrawn] = useState({ draw, footnotes: [] as DocFile["footnotes"], addresses: "" });
 
 	const engine = useMemo(() => {
 		const dispatch = (session: DocSession, tr: Transaction) => {
@@ -149,16 +178,22 @@ function DocEditor({ change, content, onUnsaved, page, readOnly }: {
 			const theirs = readDoc(source);
 			if (!theirs) return false;
 			let both = false;
+			const taken = () => {
+				session.base = theirs;
+				session.origin = theirs;
+				remember(session.known, theirs);
+				if (!session.closed) setDrawn({ draw: latest.current.draw, footnotes: theirs.footnotes, addresses: theirs.addresses });
+			};
 			if (!isUnsaved(session) && (!theirs.nodes.length || !session.base.nodes.length)) {
 				const { doc } = session.state;
-				session.base = theirs;
+				taken();
 				dispatch(session, session.state.tr.replaceWith(0, doc.content.size, docOf(theirs).content).setMeta("addToHistory", false));
-			} else if (!theirs.nodes.length) session.base = theirs;
+			} else if (!theirs.nodes.length) taken();
 			else {
 				const merged = mergeDoc(() => session.state.tr, session.base.nodes, theirs.nodes);
 				if (!merged) return false;
 				both = merged.both;
-				session.base = theirs;
+				taken();
 				dispatch(session, merged.tr.setMeta("addToHistory", false));
 			}
 			check(session);
@@ -166,7 +201,7 @@ function DocEditor({ change, content, onUnsaved, page, readOnly }: {
 			return true;
 		};
 		const save = (session: DocSession) => {
-			if (session.saving || readOnly) return;
+			if (session.saving) return;
 			if (!session.closed && session.view.composing) {
 				window.clearTimeout(session.timer);
 				session.timer = window.setTimeout(() => save(session), SAVE_PAUSE_MS);
@@ -180,7 +215,7 @@ function DocEditor({ change, content, onUnsaved, page, readOnly }: {
 			latest.current.change({
 				apply: (source) => {
 					if (source !== session.base.source && !takeIn(session, source)) return null;
-					written = writeDoc(session.base, blocksOf(session));
+					written = writeDoc(session.base, blocksOf(session), session.origin, session.known);
 					tooBig = written !== null && isTooBig(written.source);
 					return tooBig ? null : written?.source ?? null;
 				},
@@ -199,24 +234,6 @@ function DocEditor({ change, content, onUnsaved, page, readOnly }: {
 			});
 		};
 		return { dispatch, save, takeIn };
-	}, [readOnly]);
-
-	const addPictures = useCallback((files: readonly File[]) => {
-		for (const file of files) {
-			const reader = new FileReader();
-			reader.onload = () => {
-				const session = sessionRef.current;
-				if (!session || typeof reader.result !== "string") return;
-				// Pictures added before this one may not be saved yet.
-				const open = writeDoc(session.base, blocksOf(session)) ?? session.base;
-				if (isTooBig(open.source + reader.result)) {
-					latest.current.toast(latest.current.t("artifacts.docs.imageTooBig"));
-					return;
-				}
-				insertBlock(newPicture(reader.result))(session.state, session.view.dispatch);
-			};
-			reader.readAsDataURL(file);
-		}
 	}, []);
 
 	const first = useRef(content);
@@ -226,16 +243,21 @@ function DocEditor({ change, content, onUnsaved, page, readOnly }: {
 		latest.current.onUnsaved(false);
 		if (!host || !base) return;
 		const label = latest.current.t;
-		const initial = EditorState.create({ doc: docOf(base), plugins: docPlugins(!readOnly) });
-		const pictures = (data: DataTransfer | null) => Array.from(data?.files ?? []).filter((file) => file.type.startsWith("image/"));
+		const initial = EditorState.create({ doc: docOf(base), plugins: docPlugins() });
+		const known = new Map<string, string>();
+		remember(known, base);
+		setDrawn({ draw: latest.current.draw, footnotes: base.footnotes, addresses: base.addresses });
+		// A link opens while the document is read; while it is written in, a click there puts the caret in its words.
+		let writing = false;
 		const openLink = (event: MouseEvent): boolean => {
 			const anchor = event.target instanceof Element ? event.target.closest("a") : null;
 			if (!anchor) return false;
 			event.preventDefault();
+			if (writing && !event.metaKey && !event.ctrlKey) return false;
 			const href = anchor.getAttribute("href") ?? "";
-			if (!readOnly && !event.metaKey && !event.ctrlKey) return false;
 			const { openInAppBrowser: openHere } = latest.current;
-			if (openHere && isWebLink(href)) openHere(href);
+			if (href.startsWith("#")) scrollToPart(host, href.slice(1));
+			else if (openHere && isWebLink(href)) openHere(href);
 			else if (isSystemBrowserLink(href)) void openLinkInSystemBrowser(href);
 			return true;
 		};
@@ -245,14 +267,18 @@ function DocEditor({ change, content, onUnsaved, page, readOnly }: {
 					"aria-label": label("artifacts.docs.label"),
 					"aria-multiline": "true",
 					class: "markdown-body ao-markdown doc-editor",
+					"data-artifact-find-include": "true",
 					role: "textbox",
 				};
-				if (readOnly) attributes["aria-readonly"] = "true";
-				else if (doc.childCount === 1 && doc.child(0).type === docSchema.nodes.paragraph && !doc.child(0).content.size) attributes["data-empty-doc"] = "true";
+				if (doc.childCount === 1 && doc.child(0).type === docSchema.nodes.paragraph && !doc.child(0).content.size) attributes["data-empty-doc"] = "true";
 				return attributes;
 			},
 			dispatchTransaction: (tr) => { if (sessionRef.current) engine.dispatch(sessionRef.current, tr); },
-			editable: () => !readOnly,
+			clipboardTextParser: (text, _context, plain) => {
+				const pasted = plain ? null : readDoc(text);
+				// Addresses and footnotes have no place in the document, so what has them comes in as it is.
+				return pasted?.nodes.length && !pasted.notes ? Slice.maxOpen(docOf(pasted).content) : null as unknown as Slice;
+			},
 			handleDOMEvents: {
 				auxclick: (_view, event) => openLink(event),
 				blur: () => {
@@ -260,29 +286,37 @@ function DocEditor({ change, content, onUnsaved, page, readOnly }: {
 					return false;
 				},
 				click: (_view, event) => openLink(event),
+				mousedown: (current) => {
+					writing = current.hasFocus();
+					return false;
+				},
 			},
-			handleDrop: (_view, event, _slice, moved) => {
-				const files = moved ? [] : pictures(event.dataTransfer);
-				if (!files.length) return false;
-				event.preventDefault();
-				addPictures(files);
-				return true;
-			},
-			handlePaste: (_view, event) => {
-				const files = pictures(event.clipboardData);
-				if (!files.length || event.clipboardData?.getData("text/html")) return false;
-				addPictures(files);
-				return true;
-			},
-			nodeViews: docNodeViews(page, { caption: label("artifacts.docs.caption"), kept: label("artifacts.docs.kept"), task: label("artifacts.docs.task") }),
+			nodeViews: docNodeViews({
+				set: (part, shown) => setParts((all) => new Map(all).set(part, shown)),
+				remove: (part) => setParts((all) => {
+					const left = new Map(all);
+					left.delete(part);
+					return left;
+				}),
+			}, (image) => imageMarkdown(image, true), { kept: label("artifacts.docs.kept"), task: label("artifacts.docs.task") }),
 			scrollMargin: CLEAR_OF_BAR,
 			scrollThreshold: CLEAR_OF_BAR,
 			state: initial,
 		});
-		const session: DocSession = { base, closed: false, saving: false, state: initial, timer: undefined, unsavedSince: 0, view };
+		const session: DocSession = { base, origin: base, known, closed: false, saving: false, state: initial, timer: undefined, unsavedSince: 0, view };
 		sessionRef.current = session;
 		setState(initial);
+		// A click below the last block goes on writing there.
+		const scroller = host.closest<HTMLElement>("[data-artifact-scroll]");
+		const writeBelow = (event: MouseEvent) => {
+			const target = event.target as HTMLElement;
+			if (!scroller || target.closest("[data-artifact-comment-ui], .doc-footnotes") || host.contains(target) || event.clientY < host.getBoundingClientRect().bottom || event.clientX > scroller.getBoundingClientRect().left + scroller.clientWidth) return;
+			event.preventDefault();
+			writeOn(session);
+		};
+		scroller?.addEventListener("mousedown", writeBelow);
 		return () => {
+			scroller?.removeEventListener("mousedown", writeBelow);
 			window.clearTimeout(session.timer);
 			sessionRef.current = null;
 			session.closed = true;
@@ -290,7 +324,23 @@ function DocEditor({ change, content, onUnsaved, page, readOnly }: {
 			engine.save(session);
 			view.destroy();
 		};
-	}, [addPictures, engine, page, readOnly]);
+	}, [engine]);
+
+	useEffect(() => {
+		onWriting(true);
+		return () => onWriting(false);
+	}, [onWriting]);
+
+	useEffect(() => {
+		const saveNow = async () => {
+			const session = sessionRef.current;
+			await settled();
+			if (session && isUnsaved(session)) engine.save(session);
+			await settled();
+		};
+		settle.current = saveNow;
+		return () => { if (settle.current === saveNow) settle.current = null; };
+	}, [engine, settle, settled]);
 
 	useEffect(() => {
 		const session = sessionRef.current;
@@ -315,34 +365,80 @@ function DocEditor({ change, content, onUnsaved, page, readOnly }: {
 		session.view.focus();
 	}, []);
 
-	/** A click below the last block goes on writing there. */
-	const writeOn = () => run((current, dispatch) => {
-		const { doc, tr } = current;
-		const last = doc.lastChild;
-		if (last?.type === docSchema.nodes.paragraph) tr.setSelection(Selection.atEnd(doc));
-		else {
-			tr.insert(doc.content.size, docSchema.nodes.paragraph!.create());
-			tr.setSelection(Selection.atEnd(tr.doc));
+	const doc = state?.doc;
+	const labels = useMemo(() => (doc ? footnotesIn(doc) : []), [doc]);
+	const notes = useMemo(() => {
+		const shown = labels.flatMap((label) => drawn.footnotes.filter((note) => note.label.toLowerCase() === label));
+		return shown.length ? `${shown.map(({ label }) => `[^${label}]`).join(" ")}\n\n${shown.map(({ markdown }) => markdown).join("\n\n")}${drawn.addresses}` : "";
+	}, [drawn, labels]);
+	const drawPart = ({ kind, markdown }: DocPart): ReactNode => {
+		if (kind === "html") return markdown;
+		if (kind === "footnoteReference") {
+			const label = footnoteLabel(markdown);
+			const target = `user-content-fn-${encodeURIComponent(label)}`;
+			return (
+				<sup>
+					<a
+						data-footnote={label}
+						data-footnote-ref=""
+						href={`#${target}`}
+						onClick={(event) => {
+							event.preventDefault();
+							if (hostRef.current) scrollToPart(hostRef.current, target);
+						}}
+					>
+						{labels.indexOf(label) + 1}
+					</a>
+				</sup>
+			);
 		}
-		dispatch?.(tr.scrollIntoView());
-		return true;
-	});
+		return <Drawn draw={drawn.draw} markdown={markdown.includes("[") && kind === "block" ? markdown + drawn.addresses : markdown} />;
+	};
 
 	return (
-		<div
-			className={cn("ao-document-surface board-scrollbar absolute inset-0 overflow-x-hidden overflow-y-auto overscroll-contain select-text", !readOnly && "pb-24")}
-			data-artifact-find-content=""
-			data-artifact-scroll=""
-			onMouseDown={(event) => {
-				if (readOnly || event.target !== event.currentTarget || !hostRef.current || event.clientY < hostRef.current.getBoundingClientRect().bottom) return;
-				event.preventDefault();
-				writeOn();
-			}}
-		>
-			<div data-placeholder={t("artifacts.docs.placeholder")} ref={hostRef} />
-			{state && !readOnly ? <DocTools onPictures={addPictures} onRun={run} state={state} /> : null}
-		</div>
+		<MediaGalleryProvider>
+			<div className="pb-24">
+				<div data-placeholder={t("artifacts.docs.placeholder")} ref={hostRef} />
+				{notes ? (
+					<div
+						className="markdown-body ao-markdown doc-footnotes"
+						onClickCapture={(event) => {
+							const back = event.target instanceof Element ? event.target.closest("[data-footnote-backref]") : null;
+							const label = back?.closest("li")?.id.replace("user-content-fn-", "");
+							if (!label || !hostRef.current) return;
+							event.preventDefault();
+							event.stopPropagation();
+							hostRef.current.querySelector(`[data-footnote="${CSS.escape(decodeURIComponent(label))}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+						}}
+					>
+						<Drawn draw={drawn.draw} markdown={notes} />
+					</div>
+				) : null}
+				{Array.from(parts, ([host, part]) => createPortal(drawPart(part), host, host.dataset.part))}
+				{state ? <DocTools onRun={run} state={state} /> : null}
+			</div>
+		</MediaGalleryProvider>
 	);
+}
+
+function writeOn({ view }: DocSession): void {
+	const { doc, tr } = view.state;
+	const last = doc.lastChild;
+	if (last?.type !== docSchema.nodes.paragraph) tr.insert(doc.content.size, docSchema.nodes.paragraph!.create());
+	view.dispatch(tr.setSelection(Selection.atEnd(tr.doc)).scrollIntoView());
+	view.focus();
+}
+
+/** Goes to a footnote, or to the heading a link names the way GitHub does. */
+function scrollToPart(host: HTMLElement, fragment: string): void {
+	const seen = new Map<string, number>();
+	const heading = Array.from(host.querySelectorAll("h1, h2, h3, h4, h5, h6")).find((each) => {
+		const slug = (each.textContent ?? "").trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu, "").replaceAll(" ", "-");
+		const count = seen.get(slug) ?? 0;
+		seen.set(slug, count + 1);
+		return (count ? `${slug}-${count}` : slug) === decodeURIComponent(fragment);
+	});
+	(heading ?? host.parentElement?.querySelector(`[id="${CSS.escape(fragment)}"]`))?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 const STYLES: readonly DocStyle[] = ["text", "heading1", "heading2", "heading3", "quote", "code"];
@@ -353,10 +449,9 @@ const LISTS = [
 ] as const;
 
 /** The document's tools, at the start of the viewer's bottom bar. */
-function DocTools({ onPictures, onRun, state }: { onPictures: (files: readonly File[]) => void; onRun: (command: Command) => void; state: EditorState }) {
+function DocTools({ onRun, state }: { onRun: (command: Command) => void; state: EditorState }) {
 	const { t } = useTranslation();
 	const bar = useArtifactBar();
-	const fileRef = useRef<HTMLInputElement>(null);
 	if (!bar?.start) return null;
 	const icon = "size-icon-sm";
 	const style = currentStyle(state);
@@ -438,20 +533,6 @@ function DocTools({ onPictures, onRun, state }: { onPictures: (files: readonly F
 			) : (
 				<EditorTool label={t("artifacts.slides.tools.table")} onClick={() => onRun(insertBlock(newTable()))}><Table2 aria-hidden="true" className={icon} /></EditorTool>
 			)}
-			<EditorTool label={t("artifacts.docs.image")} onClick={() => fileRef.current?.click()}><Image aria-hidden="true" className={icon} /></EditorTool>
-			<input
-				accept="image/*"
-				aria-hidden="true"
-				className="hidden"
-				onChange={(event) => {
-					const files = Array.from(event.target.files ?? []);
-					event.target.value = "";
-					onPictures(files);
-				}}
-				ref={fileRef}
-				tabIndex={-1}
-				type="file"
-			/>
 		</div>,
 		bar.start,
 	);

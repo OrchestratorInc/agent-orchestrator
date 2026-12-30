@@ -11,6 +11,19 @@
 	cursor: text;
 }
 
+.markdown-body.doc-editor {
+	padding-bottom: 0;
+}
+
+/* The footnotes are drawn after a line that only points at them. */
+.markdown-body.doc-footnotes {
+	padding-block: 0;
+}
+
+.doc-footnotes > p:first-child {
+	display: none;
+}
+
 .doc-editor pre {
 	white-space: pre-wrap;
 }
@@ -23,53 +36,15 @@
 	pointer-events: none;
 }
 
-.doc-editor figure {
-	margin-block: 0 1.15em;
-}
-
-.doc-editor figure > img {
-	display: block;
-}
-
-.doc-editor figcaption {
-	margin-top: var(--space-2);
-	color: var(--color-text-muted);
-	font-size: var(--font-size-sm);
-}
-
-.doc-editor figcaption[data-empty] {
-	visibility: hidden;
-}
-
-.doc-editor figure:is(:hover, .ProseMirror-selectednode) > figcaption[data-empty],
-.doc-editor .doc-editor__here > figcaption[data-empty] {
-	visibility: visible;
-}
-
-.doc-editor figcaption[data-empty]::before {
-	float: left;
-	height: 0;
-	content: attr(data-placeholder);
-	pointer-events: none;
-}
-
-.doc-editor[contenteditable="false"] figcaption[data-empty] {
-	display: none;
-}
-
-.doc-editor ul[data-doc-checks] {
-	padding-inline-start: 0;
-	list-style: none;
-}
-
 .doc-editor__check {
 	display: flex;
 	align-items: baseline;
-	gap: var(--space-2);
+	gap: var(--space-1);
 }
 
 .doc-editor__check > input {
 	flex-shrink: 0;
+	margin: 0;
 	accent-color: var(--color-text-markdown-link);
 }
 
@@ -78,19 +53,21 @@
 	flex: 1;
 }
 
-.doc-editor li > p {
-	margin-top: 0;
+.doc-editor :is(ul, ol):not([data-loose]) > li > p,
+.doc-editor :is(ul, ol):not([data-loose]) > li > div > p {
+	margin-block: 0;
 }
 
-.doc-editor :is(li, .doc-editor__check > div) > p:has(+ :is(ul, ol)),
 .doc-editor :is(li, .doc-editor__check > div, td, th, blockquote) > :last-child {
 	margin-bottom: 0;
 }
 
 .doc-editor :is(td, th) {
 	position: relative;
-	min-width: 6rem;
-	vertical-align: top;
+}
+
+.doc-editor :is(td, th) > p {
+	margin: 0;
 }
 
 .doc-editor .selectedCell::after {
@@ -103,10 +80,16 @@
 
 .doc-editor__kept {
 	position: relative;
-	overflow: auto;
-	margin-bottom: 1.15em;
-	contain: paint;
 	white-space: normal;
+}
+
+.doc-editor__inline {
+	white-space: normal;
+}
+
+/* A part of a line is drawn as a line of its own, which is not one here. */
+.doc-editor__inline p {
+	display: contents;
 }
 
 .doc-editor .ProseMirror-selectednode {

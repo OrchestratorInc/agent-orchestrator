@@ -1,93 +1,78 @@
-import DOMPurify from "dompurify";
 import type { Node } from "prosemirror-model";
 import type { EditorView, NodeView, NodeViewConstructor, ViewMutationRecord } from "prosemirror-view";
 
-type Labels = { caption: string; kept: string; task: string };
+/** A part of the document drawn as the Markdown view draws it, into an element of the editor's. */
+export type DocPart = { kind: string; markdown: string };
+export type DocParts = { set: (host: HTMLElement, part: DocPart) => void; remove: (host: HTMLElement) => void };
 
-/** An address as the page itself would load it. */
-function onPage(src: string, page: string): string {
-	try {
-		return new URL(src, page).href;
-	} catch {
-		return "";
-	}
-}
+let drawnParts = 0;
 
-function showImage(image: HTMLImageElement, node: Node, page: string): void {
-	const src = onPage(node.attrs.src as string, page);
-	if (image.src !== src) image.src = src;
-	image.alt = (node.attrs.alt as string | null) ?? "";
-}
+class PartView implements NodeView {
+	readonly dom: HTMLElement;
 
-class InlineImageView implements NodeView {
-	readonly dom = document.createElement("img");
-
-	constructor(node: Node, private readonly page: string) {
-		showImage(this.dom, node, page);
+	constructor(private node: Node, private readonly parts: DocParts, private readonly partOf: (node: Node) => DocPart, label?: string) {
+		this.dom = document.createElement(node.isInline ? "span" : "div");
+		this.dom.className = node.isInline ? "doc-editor__inline" : "doc-editor__kept";
+		this.dom.contentEditable = "false";
+		this.dom.dataset.part = String(drawnParts += 1);
+		if (label) this.dom.title = label;
+		parts.set(this.dom, partOf(node));
 	}
 
 	update(node: Node): boolean {
-		if (node.type.name !== "image") return false;
-		showImage(this.dom, node, this.page);
-		return true;
-	}
-}
-
-class FigureView implements NodeView {
-	readonly dom = document.createElement("figure");
-	readonly contentDOM = document.createElement("figcaption");
-	private readonly image = document.createElement("img");
-
-	constructor(node: Node, private readonly page: string, caption: string) {
-		this.contentDOM.dataset.placeholder = caption;
-		this.dom.append(this.image, this.contentDOM);
-		this.show(node);
-	}
-
-	private show(node: Node) {
-		showImage(this.image, node, this.page);
-		this.contentDOM.toggleAttribute("data-empty", !node.childCount);
-	}
-
-	update(node: Node): boolean {
-		if (node.type.name !== "figure") return false;
-		this.show(node);
+		if (node.type !== this.node.type) return false;
+		if (!node.eq(this.node)) this.parts.set(this.dom, this.partOf(node));
+		this.node = node;
 		return true;
 	}
 
-	ignoreMutation(mutation: ViewMutationRecord): boolean {
-		return mutation.type !== "selection" && (mutation.type === "attributes" || !this.contentDOM.contains(mutation.target));
+	/** Its own buttons and links work: opening a picture, copying code, moving around a diagram. */
+	stopEvent(event: Event): boolean {
+		return !event.type.startsWith("drag") && event.type !== "drop" && event.target instanceof Element && Boolean(event.target.closest("button, a, input"));
+	}
+
+	ignoreMutation(): boolean {
+		return true;
+	}
+
+	destroy(): void {
+		this.parts.remove(this.dom);
 	}
 }
 
-class CheckItemView implements NodeView {
+class ItemView implements NodeView {
 	readonly dom = document.createElement("li");
-	readonly contentDOM = document.createElement("div");
-	private readonly box = document.createElement("input");
+	readonly contentDOM: HTMLElement;
+	private readonly box: HTMLInputElement | null = null;
 
 	constructor(node: Node, view: EditorView, getPos: () => number | undefined, label: string) {
-		this.dom.className = "doc-editor__check";
-		this.box.type = "checkbox";
-		this.box.contentEditable = "false";
-		this.box.setAttribute("aria-label", label);
-		this.box.addEventListener("change", () => {
+		if (node.attrs.checked === null) {
+			this.contentDOM = this.dom;
+			return;
+		}
+		const box = document.createElement("input");
+		box.type = "checkbox";
+		box.contentEditable = "false";
+		box.checked = node.attrs.checked;
+		box.setAttribute("aria-label", label);
+		box.addEventListener("change", () => {
 			const at = getPos();
-			if (at === undefined || !view.editable) return;
-			view.dispatch(view.state.tr.setNodeAttribute(at, "checked", this.box.checked));
+			if (at !== undefined) view.dispatch(view.state.tr.setNodeAttribute(at, "checked", box.checked));
 		});
-		this.dom.append(this.box, this.contentDOM);
-		this.box.disabled = !view.editable;
-		this.box.checked = node.attrs.checked === true;
+		this.box = box;
+		this.contentDOM = document.createElement("div");
+		this.dom.className = "doc-editor__check";
+		this.dom.append(box, this.contentDOM);
 	}
 
 	update(node: Node): boolean {
-		if (node.type.name !== "check_item") return false;
-		this.box.checked = node.attrs.checked === true;
+		if (node.type.name !== "list_item" || (node.attrs.checked === null) !== (this.box === null)) return false;
+		if (this.box) this.box.checked = node.attrs.checked;
 		return true;
 	}
 
 	stopEvent(event: Event): boolean {
-		return event.target === this.box;
+		return this.box !== null && event.target === this.box;
 	}
 
 	ignoreMutation(mutation: ViewMutationRecord): boolean {
@@ -95,38 +80,12 @@ class CheckItemView implements NodeView {
 	}
 }
 
-/** A block the editor cannot change, drawn without anything of the agent's that could act or reach out of its box. */
-class KeptView implements NodeView {
-	readonly dom = document.createElement("div");
-
-	constructor(node: Node, page: string, label: string) {
-		this.dom.className = "doc-editor__kept";
-		this.dom.contentEditable = "false";
-		this.dom.title = label;
-		const content = DOMPurify.sanitize(node.attrs.html as string, {
-			FORBID_ATTR: ["class", "id", "name", "srcset", "tabindex", "contenteditable"],
-			FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "dialog"],
-			RETURN_DOM_FRAGMENT: true,
-		});
-		for (const element of content.querySelectorAll("img[src]")) element.setAttribute("src", onPage(element.getAttribute("src")!, page));
-		if (content.textContent?.trim() || content.querySelector("img, svg, video, audio")) this.dom.append(content);
-		else this.dom.textContent = label;
-	}
-
-	update(): boolean {
-		return false;
-	}
-
-	ignoreMutation(): boolean {
-		return true;
-	}
-}
-
-export function docNodeViews(page: string, labels: Labels): Record<string, NodeViewConstructor> {
+export function docNodeViews(parts: DocParts, imageMarkdown: (image: Node) => string, labels: { kept: string; task: string }): Record<string, NodeViewConstructor> {
+	const partOf = ({ attrs }: Node): DocPart => ({ kind: attrs.kind ?? "block", markdown: attrs.markdown });
 	return {
-		check_item: (node, view, getPos) => new CheckItemView(node, view, getPos, labels.task),
-		figure: (node) => new FigureView(node, page, labels.caption),
-		image: (node) => new InlineImageView(node, page),
-		kept: (node) => new KeptView(node, page, labels.kept),
+		image: (node) => new PartView(node, parts, (image) => ({ kind: "image", markdown: imageMarkdown(image) })),
+		kept: (node) => new PartView(node, parts, partOf, labels.kept),
+		kept_inline: (node) => new PartView(node, parts, partOf),
+		list_item: (node, view, getPos) => new ItemView(node, view, getPos, labels.task),
 	};
 }

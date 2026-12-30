@@ -34,10 +34,8 @@ import { ShareArtifactButton, useArtifactShareFile, useShareAvailable } from "./
 import { sharedArtifactLinkId } from "../../../../packages/shared/artifacts/shared-artifact-link";
 import { ArtifactFileView } from "./ArtifactFileView";
 import { ArtifactPageFrame } from "./ArtifactPageFrame";
-import { LocalDoc } from "./LocalDoc";
 import { SlideDeckView } from "./SlideDeckView";
 import { useArtifactName, useMoreArtifacts } from "../hooks/useMoreArtifacts";
-import { isDocPath } from "../lib/doc-path";
 import { isSlideDeckPath } from "../lib/slide-deck";
 import { CloudArtifactFrame } from "./CloudArtifactFrame";
 import { SharedArtifactFrame, type SharedViewAccount } from "./SharedArtifactFrame";
@@ -80,8 +78,6 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedF
 	const startSession = useStartSessionFromArtifact();
 	const cloudUserId = useCloudMeUserId(Boolean(artifact?.cloud));
 	const own = Boolean(artifact && !artifact.shared && canChangeSessionArtifacts(artifact.cloud, cloudUserId));
-	const moreArtifacts = useMoreArtifacts();
-	const showsDoc = Boolean(artifact && moreArtifacts && !artifact.cloud && !artifact.shared && (!artifact.hostId || artifact.hostId === LOCAL_HOST) && isDocPath(artifact.path));
 	// Only sending comments to the agent needs its session: anyone who sees a live one may message it, as in its own viewer.
 	const live = Boolean(artifact && !artifact.shared && !artifact.kept && !artifact.archived);
 	// A published file of your own takes comments on its link: they are the link's threads.
@@ -149,7 +145,7 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedF
 								</DialogClose>
 							</div>
 						) : <div className="relative z-10 flex shrink-0 items-center gap-0.5">
-							{takesNotes && !showsDoc && notesPlaceable(artifact) && localCommentsPickable(artifact.path) ? <LocalArtifactCommentsButton queueKey={notesKey} slug={publishedSlug} /> : null}
+							{takesNotes && notesPlaceable(artifact) && localCommentsPickable(artifact.path) ? <LocalArtifactCommentsButton queueKey={notesKey} slug={publishedSlug} /> : null}
 							{share && !slides ? <ShareArtifactButton className="transition-none" file={share} iconOnly name={artifact.name} published={Boolean(artifact.shareUrl)} revision={artifact.updatedAt} /> : null}
 							<ArtifactActionsMenu
 								artifact={artifact}
@@ -270,9 +266,7 @@ function ArtifactPreviewBody({ artifact, live, onSent, publishedFile, publishedS
 		return withPageComments(<SlideDeckView key={page} name={artifactTitle(artifact.name)} owner={{ sessionId: artifact.sessionId, path: artifact.path }} page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly revision={artifact.updatedAt} sessionId={artifact.sessionId} toolbarHost={null} />);
 	}
 	if (page) {
-		const plain = <ArtifactPageFrame className="h-full w-full border-0 bg-background" key={`${page}:${artifact.updatedAt}`} owner={{ sessionId: artifact.sessionId, path: artifact.path }} revision={artifact.updatedAt} src={page} title={nameOf(artifact.name)} />;
-		const doc = moreArtifacts && isDocPath(artifact.path);
-		return withPageComments(doc ? <LocalDoc key={page} page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly revision={artifact.updatedAt} sessionId={artifact.sessionId}>{plain}</LocalDoc> : plain);
+		return withPageComments(<ArtifactPageFrame className="h-full w-full border-0 bg-background" key={`${page}:${artifact.updatedAt}`} owner={{ sessionId: artifact.sessionId, path: artifact.path }} revision={artifact.updatedAt} src={page} title={nameOf(artifact.name)} />);
 	}
 	if (!contentUrl) return <PanelMessage>{t("artifactLink.noPreview")}</PanelMessage>;
 	return <ArtifactFileView artifact={identity} artifactName={artifact.name} canSend={live} hostId={artifact.hostId} onSent={openSent} path={artifact.path} publishedSlug={publishedSlug} publishedWithoutComments={publishedWithoutComments} rawUrl={artifact.rawUrl} noFeedback={!takesNotes} readOnly sessionId={artifact.sessionId} />;
