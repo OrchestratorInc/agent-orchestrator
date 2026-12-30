@@ -626,7 +626,7 @@ You are a worker in an Orchestrator-managed session. Complete the assigned task 
 	if s.reports && s.v2Reports {
 		reports := orchestratorv2.WorkerReports(s.reportsTo, s.usersOwn)
 		if s.asksOrchestrator {
-			reports = orchestratorv2.WorkerReportsAndQuestions(s.reportsTo)
+			reports = orchestratorv2.WorkerReportsAndQuestions(s.reportsTo, orchestratorv2.Local)
 		}
 		sections = append(sections, reports)
 	} else if s.reports {

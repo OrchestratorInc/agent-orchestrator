@@ -455,6 +455,14 @@ export const automationOf = cachedBy((item): Automation | null =>
 		: item.pullRequestEvent ?? (/^\s*\[from /.test(item.text) ? null : readAutomation(item.text)),
 );
 
+/** What an automation steer is, read as `automationOf` reads a message: null for a person's or an agent's steer. */
+export const steeredAutomationOf = cachedBy((item): Automation | null => {
+	const detail = item.kind === "activity" ? item.detail : undefined;
+	if (detail?.origin !== "automation" || detail.senderSessionId) return null;
+	const text = detail.text ?? "";
+	return detail.pullRequestEvent ?? (/^\s*\[from /.test(text) ? null : readAutomation(text));
+});
+
 /* -------------------------------------------------------------------------- */
 /* pull request feedback                                                       */
 /* -------------------------------------------------------------------------- */

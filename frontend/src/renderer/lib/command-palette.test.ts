@@ -1323,7 +1323,7 @@ describe("buildArtifactCommands", () => {
 	it("lists at most a few search-only rows that open the artifact", () => {
 		const rows = buildArtifactCommands(Array.from({ length: 9 }, (_, index) => item(`a${index}.md`)));
 		expect(rows).toHaveLength(PALETTE_ARTIFACT_ROWS);
-		expect(rows[0]).toMatchObject({ group: "artifacts", title: "a0.md", subtitle: "Pricing · app", searchOnly: true, action: { kind: "open-artifact", projectName: "app" } });
+		expect(rows[0]).toMatchObject({ group: "artifacts", title: "A0", subtitle: "Pricing · app", searchOnly: true, action: { kind: "open-artifact", projectName: "app" } });
 	});
 
 	it("names a shared link by its sharer line only", () => {
