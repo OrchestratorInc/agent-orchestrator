@@ -46,6 +46,10 @@ export function usageLimitedStartText(error: string | undefined, t: TFunction): 
 	return undefined;
 }
 
+export function startErrorText(error: string | undefined, t: TFunction): string | undefined {
+	return usageLimitedStartText(error, t) ?? error;
+}
+
 /**
  * The quiet step list and failure details shown under LiveResponseStatus:
  * revealed on click while starting, and shown immediately if startup fails.
@@ -120,7 +124,7 @@ export function SessionStartup({
 							})}
 						</p>
 					) : null}
-					{error ? <p className="text-xs leading-snug text-muted-foreground">{usageLimitedStartText(error, t) ?? error}</p> : null}
+					{error ? <p className="text-xs leading-snug text-muted-foreground">{startErrorText(error, t)}</p> : null}
 					{errorDetail ? <StartupErrorDetail detail={errorDetail} /> : null}
 					{onRetry || (defaultBranchUnresolved && onOpenProjectSettings) ? (
 						<div className="flex flex-wrap items-center gap-2">

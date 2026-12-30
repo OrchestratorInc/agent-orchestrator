@@ -75,6 +75,7 @@ import { claimTerminalTypeAhead } from "../lib/terminal-type-ahead";
 import { Button } from "./ui/button";
 import { EndedShellTerminal } from "./EndedShellTerminal";
 import { FailedShellTerminal } from "./FailedShellTerminal";
+import { startErrorText } from "./chat/SessionStartup";
 import type { HostId } from "../lib/hosts";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { captureRendererException } from "../lib/telemetry";
@@ -1799,7 +1800,7 @@ function TerminalEndedStrip({ canRestore: restorable, contentExpired, error, err
 						<MovedHereNote session={session} className="mt-0.5" />
 					) : (
 						<div className="mt-0.5 text-xs text-muted-foreground">
-							{pendingMove ? t("moveSession.pendingBody") : startupFailed && session?.provisionError ? session.provisionError : agentExited ? t("terminal.agentExitedHelp") : message}
+							{pendingMove ? t("moveSession.pendingBody") : startupFailed && session?.provisionError ? startErrorText(session.provisionError, t) : agentExited ? t("terminal.agentExitedHelp") : message}
 						</div>
 					)}
 				</div>

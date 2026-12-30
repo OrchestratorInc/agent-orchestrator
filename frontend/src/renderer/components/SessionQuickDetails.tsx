@@ -83,6 +83,7 @@ import { useContinueInCloud } from "./cloud-suggestions/ContinueInCloudButton";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { blockedSentence, prMergeMethod, usePRMerge, usePRMergeAccess, usePRStateChange } from "./PRActions";
 import { SubagentIcon } from "./icons";
+import { usageLimitedStartText } from "./chat/SessionStartup";
 import { isUnfinished, subagentsToList, type SubagentEntry } from "./chat/subagent-team";
 import { AgentAvatar } from "./AgentAvatar";
 import { MenuEntries, MenuKitContext, dropdownMenuKit, type MenuEntry } from "./menu-model";
@@ -1659,7 +1660,8 @@ function NeedsYouRow({ item, onOpen, onOpenPR, tooltipSide }: {
 	const { t } = useTranslation();
 	const look = NEEDS_YOU_LOOK[item.kind];
 	const Icon = look.icon;
-	const title = item.title || t(`needsYou.untitled.${item.kind}`);
+	const usageLimited = usageLimitedStartText(item.text, t);
+	const title = usageLimited || item.title || t(`needsYou.untitled.${item.kind}`);
 	const action = t(`needsYou.action.${look.action}`);
 	const { prUrl } = item;
 	const shownTitle = item.kind === "review" || item.kind === "merge" ? prDisplayTitle(title) : title;
@@ -1688,7 +1690,7 @@ function NeedsYouRow({ item, onOpen, onOpenPR, tooltipSide }: {
 						</span>
 					</Pressable>
 				</TooltipTrigger>
-				<TooltipContent className="max-w-80 whitespace-pre-wrap break-words" side={tooltipSide}>{item.text || title}</TooltipContent>
+				<TooltipContent className="max-w-80 whitespace-pre-wrap break-words" side={tooltipSide}>{usageLimited || item.text || title}</TooltipContent>
 			</Tooltip>
 			{prUrl ? (
 				<Pressable
