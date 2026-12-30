@@ -30,7 +30,7 @@ function findTag(source: string, target: SourceTarget): { tags: Tag[]; at: numbe
 	return { tags, at, element };
 }
 
-function attributesOf(source: string, tag: Tag): Attribute[] {
+export function attributesOf(source: string, tag: Tag): Attribute[] {
 	const attributes: Attribute[] = [];
 	let i = tag.start + 1 + tag.name.length;
 	const close = source.lastIndexOf(">", tag.end);
@@ -65,7 +65,7 @@ function attributesOf(source: string, tag: Tag): Attribute[] {
 }
 
 const decode = (value: string) => value.replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
-const encode = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+export const encode = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 
 /** Declarations split on semicolons outside quotes and brackets, such as a data: URL's. */
 function declarations(style: string): [string, string][] {
@@ -92,7 +92,7 @@ function declarations(style: string): [string, string][] {
 	return out;
 }
 
-function mergeStyle(current: string, change: SourceStyle): string {
+export function mergeStyle(current: string, change: SourceStyle): string {
 	const merged = new Map(declarations(current));
 	for (const [prop, value] of Object.entries(change)) {
 		if (value === undefined) continue;
