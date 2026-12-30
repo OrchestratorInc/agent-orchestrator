@@ -29,6 +29,7 @@ vi.mock("electron", () => ({
 		send: electronMocks.send,
 		invoke: electronMocks.invoke,
 	},
+	webFrame: { setIsolatedWorldInfo: vi.fn() },
 }));
 
 const motionMocks = vi.hoisted(() => ({

@@ -1,4 +1,4 @@
-import { ipcRenderer } from "electron";
+import { ipcRenderer, webFrame } from "electron";
 import { animate } from "motion";
 import geistLatinWoff2 from "@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?inline";
 import geistMonoLatinWoff2 from "@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2?inline";
@@ -22,6 +22,14 @@ import { dictationIpc } from "./shared/dictation-ipc";
 import { DICTATION_METER_BARS, dictationMeterSteps, drawDictationBars, runDictationMeter } from "./shared/dictation-meter";
 import { isTrustedUserEvent } from "./shared/trusted-event";
 import { cssEase, EASE_IN_OUT, EASE_OUT, MOTION_MS, MOTION_S } from "./renderer/lib/motion";
+
+// The overlay is drawn from HTML and CSS text, which a page's own policy (Trusted
+// Types, style-src) may refuse. 999 is the world Electron runs this preload in.
+webFrame.setIsolatedWorldInfo(999, {
+	name: "Electron Isolated Context",
+	securityOrigin: window.location.origin,
+	csp: "default-src 'none'; style-src 'unsafe-inline'",
+});
 
 let enabled = false;
 let session = createBrowserAnnotationSession(window.location.href, document.title || undefined);
@@ -181,7 +189,12 @@ ipcRenderer.on("browser:annotation:setMode", (_event, input: BrowserAnnotationPa
 	}
 	sanitizeSessionAdjustments();
 	applyAllAdjustments();
-	setEnabled(nextEnabled, "disabled");
+	try {
+		setEnabled(nextEnabled, "disabled");
+	} catch (error) {
+		setEnabled(false, "failed");
+		throw error;
+	}
 });
 
 ipcRenderer.on("browser:annotation:action", (_event, action: string) => {

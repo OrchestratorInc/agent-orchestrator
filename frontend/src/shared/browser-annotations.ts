@@ -172,7 +172,7 @@ export type BrowserAnnotationActionInput = {
 	viewId: string;
 	action: "capture" | "preview-original" | "restore-preview" | "discard-all" | "submit";
 };
-export type BrowserAnnotationCancelReason = "escape" | "cancel" | "navigation" | "disabled";
+export type BrowserAnnotationCancelReason = "escape" | "cancel" | "navigation" | "disabled" | "failed";
 export type BrowserAnnotationPageCancelPayload = { reason: BrowserAnnotationCancelReason };
 export type BrowserAnnotationCancelPayload = BrowserAnnotationPageCancelPayload & { viewId: string };
 

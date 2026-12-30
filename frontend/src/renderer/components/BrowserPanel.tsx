@@ -931,13 +931,14 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		});
 		const offCancel = window.ao?.browser.onAnnotationCancel((payload) => {
 			if (payload.viewId !== viewId) return;
-			cancelPicking();
+			if (payload.reason === "failed") failPicking(appI18n.t("browser.unableStartAnnotation"));
+			else cancelPicking();
 		});
 		return () => {
 			offSubmit?.();
 			offCancel?.();
 		};
-	}, [cancelPicking, enqueue, viewId]);
+	}, [cancelPicking, enqueue, failPicking, viewId]);
 
 	const navigateFromAddressBar = (url: string) => {
 		historyRequestGenerationRef.current += 1;
