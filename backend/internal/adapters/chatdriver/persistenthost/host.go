@@ -1081,7 +1081,8 @@ func (h *host) handle(conn net.Conn) {
 		AOMCPURL: h.aoMCPURL, ActiveTurn: len(activeTurnThreads) > 0,
 		ActiveTurnThreads: activeTurnThreads,
 		HasDetachedReplay: len(h.detached) > 0,
-		SharedCodex:       shared && h.acp == nil, SharedClaude: shared && h.acp != nil,
+		SharedCodex:       shared && h.acp == nil && h.claude == nil,
+		SharedClaude:      (shared && h.acp != nil) || (h.listener == nil && h.claude != nil),
 	}
 	if h.acp != nil {
 		response.ACPState = h.acp.snapshot()

@@ -107,7 +107,7 @@ func NewHosted(plugin claudePlugin, host acpdriver.HostOptions, log *slog.Logger
 }
 
 func config(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) acpdriver.Config {
-	aliases := newClaudeAliasCatalog()
+	aliases := NewAliasCatalog()
 	return acpdriver.Config{
 		Harness:     domain.HarnessClaudeCode,
 		HideCommand: hiddenCommands,
@@ -155,34 +155,13 @@ func config(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) acpdri
 				return acpdriver.Launch{}, err
 			}
 			authDuration := time.Since(authStarted)
-			var models []ports.AgentModelInfo
-			configuredOnly := false
 			modelsStarted := time.Now()
-			if _, preserve := claudeACPModelConfig(cfg.Env); !preserve {
-				var modelErr error
-				modelCtx, cancel := context.WithTimeout(ctx, agentcreds.DefaultTimeout)
-				models, modelErr = claudecode.ProviderModels(modelCtx, claudeBinary, cfg.WorkspacePath, cfg.Env)
-				cancel()
-				if errors.Is(modelErr, ports.ErrAgentModelDiscoveryNoListing) {
-					models = claudeConfiguredModels(ctx, cfg.WorkspacePath, cfg.Env)
-					configuredOnly = len(models) > 0
-				}
-				if modelErr != nil && len(models) == 0 && log != nil {
-					log.Debug("Claude provider model discovery unavailable; using ACP defaults", "error", modelErr)
-				}
-			}
+			models, selected := discoverLaunchModels(ctx, claudeBinary, cfg.WorkspacePath, cfg.Env, cfg.Model, log)
 			if log != nil {
 				log.Debug("Claude launch prepared", "sessionID", cfg.SessionID,
 					"authDuration", authDuration, "modelsDuration", time.Since(modelsStarted))
 			}
-			aliases.record(cfg.SessionID, models)
-			selected := cfg.Model
-			if selected == "" && configuredOnly && models[0].IsDefault {
-				// The configured model of a gateway that lists none is the
-				// model the session runs; name it as such so Claude Code can
-				// select an ID outside its own catalog.
-				selected = models[0].ID
-			}
+			aliases.Record(cfg.SessionID, models)
 			env := claudeACPLaunchEnv(cfg.Env, claudeBinary, selected, models)
 			share := runtimeLaunch.sharedEntry != "" && sharesClaudeHost(cfg, env)
 			if share {
@@ -352,6 +331,11 @@ func claudePromptResponseFailure(response acpsdk.PromptResponse, model string) e
 		}
 	}
 	return ports.NewChatProviderFailure(strings.TrimSpace(title), strings.TrimSpace(details), cause)
+}
+
+// VersionTooOldFailure converts a CLI-too-old rejection into an update prompt.
+func VersionTooOldFailure(title, details, model string) error {
+	return claudeVersionTooOldFailure(title, details, model)
 }
 
 // claudeVersionTooOldFailure recognizes the API rejecting a model the installed
@@ -663,6 +647,9 @@ func SessionMode(permission ports.PermissionMode) string {
 // or "claude-opus-4-5-20251101", capturing its family and version.
 var claudeModelFamily = regexp.MustCompile(`^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$`)
 
+// ModelName formats a full Claude model ID as its display label.
+func ModelName(id string) string { return claudeModelName(id) }
+
 // claudeModelName is the name Claude Code shows a model under: "Opus 5.5".
 func claudeModelName(id string) string {
 	match := claudeModelFamily.FindStringSubmatch(id)
@@ -826,15 +813,52 @@ func NativeBinary(ctx context.Context, plugin claudePlugin) (string, error) {
 	return binary, requireClaudeChatVersion(ctx, binary)
 }
 
-// NativeEnvironment checks sign-in and prepares the direct CLI launch.
-func NativeEnvironment(ctx context.Context, plugin claudePlugin, cfg ports.ChatStartConfig, binary string, log *slog.Logger) (map[string]string, string, error) {
-	if err := validateClaudeLaunchAuth(ctx, plugin, cfg.WorkspacePath, cfg.Env, log); err != nil {
-		return nil, "", err
+func discoverLaunchModels(ctx context.Context, binary, workspace string, env map[string]string, requested string, log *slog.Logger) ([]ports.AgentModelInfo, string) {
+	var models []ports.AgentModelInfo
+	configuredOnly := false
+	if _, preserve := claudeACPModelConfig(env); !preserve {
+		var modelErr error
+		modelCtx, cancel := context.WithTimeout(ctx, agentcreds.DefaultTimeout)
+		models, modelErr = claudecode.ProviderModels(modelCtx, binary, workspace, env)
+		cancel()
+		if errors.Is(modelErr, ports.ErrAgentModelDiscoveryNoListing) {
+			models = claudeConfiguredModels(ctx, workspace, env)
+			configuredOnly = len(models) > 0
+		}
+		if modelErr != nil && len(models) == 0 && log != nil {
+			log.Debug("Claude provider model discovery unavailable; using ACP defaults", "error", modelErr)
+		}
 	}
-	env := claudeACPLaunchEnv(cfg.Env, binary, cfg.Model, nil)
+	selected := requested
+	if selected == "" && configuredOnly && models[0].IsDefault {
+		selected = models[0].ID
+	}
+	return models, selected
+}
+
+// NativeLaunch holds the prepared environment and model catalog for a native CLI start.
+type NativeLaunch struct {
+	Env           map[string]string
+	Prompt        string
+	Models        []ports.AgentModelInfo
+	SelectedModel string
+}
+
+// NativeEnvironment checks sign-in and prepares the direct CLI launch.
+func NativeEnvironment(ctx context.Context, plugin claudePlugin, cfg ports.ChatStartConfig, binary string, log *slog.Logger) (NativeLaunch, error) {
+	if err := validateClaudeLaunchAuth(ctx, plugin, cfg.WorkspacePath, cfg.Env, log); err != nil {
+		return NativeLaunch{}, err
+	}
+	models, selected := discoverLaunchModels(ctx, binary, cfg.WorkspacePath, cfg.Env, cfg.Model, log)
+	env := claudeACPLaunchEnv(cfg.Env, binary, selected, models)
 	env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] = "1"
 	env["CLAUDE_CODE_STARTUP_FAILURE_RESULTS"] = "1"
-	return env, standingPrompt(cfg.SystemPrompt, cfg.Env, cfg.DisableTools), nil
+	return NativeLaunch{
+		Env:           env,
+		Prompt:        standingPrompt(cfg.SystemPrompt, cfg.Env, cfg.DisableTools),
+		Models:        models,
+		SelectedModel: selected,
+	}, nil
 }
 
 func standingPrompt(prompt string, env map[string]string, disableTools bool) string {

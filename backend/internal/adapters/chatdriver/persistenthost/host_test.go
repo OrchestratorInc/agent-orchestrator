@@ -1615,6 +1615,9 @@ func TestNativeClaudePoolKeepsProcessesAndReplaySeparate(t *testing.T) {
 		return response.Result.PID
 	}
 	a, b := open("first"), open("second")
+	if !a.SharedClaude || a.SharedCodex || !b.SharedClaude || b.SharedCodex {
+		t.Fatalf("native pool flags: a=(claude=%v codex=%v) b=(claude=%v codex=%v)", a.SharedClaude, a.SharedCodex, b.SharedClaude, b.SharedCodex)
+	}
 	if awaitDescriptor(t, dir, "first").PID != awaitDescriptor(t, dir, "second").PID {
 		t.Fatal("expected a shared host")
 	}
@@ -1629,7 +1632,7 @@ func TestNativeClaudePoolKeepsProcessesAndReplaySeparate(t *testing.T) {
 		t.Fatal(err)
 	}
 	b = open("second")
-	if !b.Reconnected || b.Claude == nil || b.Claude.Turn != "two" || read(b) != second {
+	if !b.Reconnected || !b.SharedClaude || b.SharedCodex || b.Claude == nil || b.Claude.Turn != "two" || read(b) != second {
 		t.Fatal("wrong replay or provider after reconnect")
 	}
 	sendFrame(t, b, `{"type":"control_request","request_id":"check","request":{"subtype":"get_settings"}}`)

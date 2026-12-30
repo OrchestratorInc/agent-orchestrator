@@ -23,23 +23,20 @@ type claudeFamilyModel struct {
 	version []int
 }
 
-// claudeAliasCatalog remembers, per AO session, the newest model of each
-// Claude family in the provider catalog the session launched with. An alias
-// such as "opus" is expected to resolve to that model; only a resolution to an
-// older one is a reroute worth showing.
-type claudeAliasCatalog struct {
+// AliasCatalog tracks the newest concrete model per Claude family for a session.
+type AliasCatalog struct {
 	mu     sync.Mutex
 	newest map[domain.SessionID]map[string]claudeFamilyModel
 }
 
-func newClaudeAliasCatalog() *claudeAliasCatalog {
-	return &claudeAliasCatalog{newest: map[domain.SessionID]map[string]claudeFamilyModel{}}
+// NewAliasCatalog creates an empty alias catalog.
+func NewAliasCatalog() *AliasCatalog {
+	return &AliasCatalog{newest: map[domain.SessionID]map[string]claudeFamilyModel{}}
 }
 
-// record replaces the session's catalog. An empty catalog (discovery failed or
-// the user pinned availableModels) forgets it, so no comparison is guessed.
-func (c *claudeAliasCatalog) record(sessionID domain.SessionID, models []ports.AgentModelInfo) {
-	if sessionID == "" {
+// Record stores the session's newest model per Claude family.
+func (c *AliasCatalog) Record(sessionID domain.SessionID, models []ports.AgentModelInfo) {
+	if c == nil || sessionID == "" {
 		return
 	}
 	newest := claudeNewestByFamily(models)
@@ -58,30 +55,24 @@ func (c *claudeAliasCatalog) record(sessionID domain.SessionID, models []ports.A
 	c.newest[sessionID] = newest
 }
 
-func (c *claudeAliasCatalog) newestFor(sessionID domain.SessionID, family string) (claudeFamilyModel, bool) {
+func (c *AliasCatalog) newestFor(sessionID domain.SessionID, family string) (claudeFamilyModel, bool) {
+	if c == nil {
+		return claudeFamilyModel{}, false
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	model, ok := c.newest[sessionID][family]
 	return model, ok
 }
 
-// servedModel reports an alias that the installed Claude Code resolved to an
-// older model than the newest of its family in the session's catalog. The ACP
-// adapter does not surface the answering model, but Claude's own transcript
-// records it on every assistant message. An alias resolving to the newest
-// model is the expected outcome and reports nothing, as does any case AO
-// cannot compare: "default", an unknown catalog, or an unparseable model ID.
-func (c *claudeAliasCatalog) servedModel(ctx context.Context, cfg acpdriver.LaunchConfig, sessionID, selected string) (string, string) {
+// Check reports when a native alias resolved to an older model than expected.
+func (c *AliasCatalog) Check(sessionID domain.SessionID, selected, served string) (string, string) {
 	family := claudeAliasFamily(selected)
-	if family == "" {
+	if family == "" || served == "" {
 		return "", ""
 	}
-	expected, ok := c.newestFor(cfg.SessionID, family)
+	expected, ok := c.newestFor(sessionID, family)
 	if !ok {
-		return "", ""
-	}
-	served, err := claudecode.LastAssistantModel(ctx, cfg.Env, sessionID)
-	if err != nil || served == "" {
 		return "", ""
 	}
 	servedFamily, servedVersion := claudeFamilyVersion(served)
@@ -91,6 +82,21 @@ func (c *claudeAliasCatalog) servedModel(ctx context.Context, cfg acpdriver.Laun
 	return served, fmt.Sprintf(
 		"The installed Claude Code resolves %q to %s, older than %s. Run `claude update` to get the newest model.",
 		selected, served, expected.id)
+}
+
+func (c *AliasCatalog) servedModel(ctx context.Context, cfg acpdriver.LaunchConfig, sessionID, selected string) (string, string) {
+	family := claudeAliasFamily(selected)
+	if family == "" {
+		return "", ""
+	}
+	if _, ok := c.newestFor(cfg.SessionID, family); !ok {
+		return "", ""
+	}
+	served, err := claudecode.LastAssistantModel(ctx, cfg.Env, sessionID)
+	if err != nil || served == "" {
+		return "", ""
+	}
+	return c.Check(cfg.SessionID, selected, served)
 }
 
 // claudeAliasFamily returns the family a native alias names ("opus[1m]" is

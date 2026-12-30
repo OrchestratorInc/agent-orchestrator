@@ -644,3 +644,6 @@ func WithCheckpoints(driver ports.ChatDriver, plugin claudePlugin) ports.ChatDri
 
 // TranscriptNotice identifies provider notices in user records.
 func TranscriptNotice(text string) bool { return claudeTranscriptNotice(text) }
+
+// AgentNotice identifies synthetic provider replies omitted from chat history.
+func AgentNotice(text string) bool { return claudeAgentNotice(text, nil) }

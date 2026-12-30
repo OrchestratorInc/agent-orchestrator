@@ -15,13 +15,17 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/claudeacp"
 )
 
-const turnControlLimit = 5 * time.Second
+const (
+	turnControlLimit   = 5 * time.Second
+	taskHibernateGrace = 10 * time.Second
+)
 
 type object = map[string]any
 type catalog struct {
@@ -32,6 +36,7 @@ type catalog struct {
 	}
 	Commands                      []struct{ Name, Description, ArgumentHint string }
 	Model, Effort, Mode, Endpoint string
+	Permissions                   ports.PermissionMode
 }
 type reply struct {
 	ID       string `json:"request_id"`
@@ -41,45 +46,69 @@ type reply struct {
 }
 
 type conversation struct {
-	driver      *driver
-	cfg         ports.ChatStartConfig
-	proc        *persistenthost.Transport
-	info        catalog
-	events      chan ports.ChatEvent
-	done        chan struct{}
-	start       sync.Once
-	cleanup     func() error
-	closeOnce   sync.Once
-	closeErr    error
-	startErr    error
-	writeMu     sync.Mutex
-	settingsMu  sync.Mutex
-	serversMu   sync.Mutex
-	servers     acp.ClaudeToolServers
-	origins     sync.Once
-	mu          sync.Mutex
-	calls       map[string]chan reply
-	steers      map[string]chan bool
-	withdrawing int
-	requests    map[string]request
-	turn        string
-	prepared    object
-	idle        chan struct{}
-	accepted    chan struct{}
-	committed   string
-	interrupted bool
-	busy        bool
-	revision    uint64
-	compact     chan error
-	stream      stream
-	tasks       backgroundtasks.Tracker
-	changed     func()
-	ready       bool
-	outputs     map[string]string
+	driver          *driver
+	cfg             ports.ChatStartConfig
+	proc            *persistenthost.Transport
+	info            catalog
+	events          chan ports.ChatEvent
+	done            chan struct{}
+	start           sync.Once
+	cleanup         func() error
+	closeOnce       sync.Once
+	closeErr        error
+	startErr        error
+	writeMu         sync.Mutex
+	settingsMu      sync.Mutex
+	serversMu       sync.Mutex
+	servers         acp.ClaudeToolServers
+	postTurnMCP     sync.Once
+	mu              sync.Mutex
+	calls           map[string]chan reply
+	steers          map[string]chan bool
+	withdrawing     int
+	requests        map[string]request
+	turn            string
+	turnModel       string
+	lastServedModel string
+	prepared        object
+	idle            chan struct{}
+	accepted        chan struct{}
+	committed       string
+	interrupted     bool
+	busy            bool
+	compacting      bool
+	permissions     ports.PermissionMode
+	autoModeRefusal string
+	revision        uint64
+	compact         chan error
+	stream          stream
+	tasks           backgroundtasks.Tracker
+	changed         func()
+	ready           bool
+	taskEndedAt     time.Time
+	ambientTasks    map[string]string
+	taskStarts      map[string]taskStart
+	launches        map[string]taskLaunch
+	launchOrder     []string
+	taskDir         string
+	blockingTasks   map[string]bool
 }
 
 func newConversation(d *driver, cfg ports.ChatStartConfig, t *persistenthost.Transport) *conversation {
-	c := &conversation{driver: d, cfg: cfg, proc: t, events: make(chan ports.ChatEvent, 128), done: make(chan struct{}), calls: make(map[string]chan reply), requests: make(map[string]request), outputs: make(map[string]string)}
+	c := &conversation{
+		driver:        d,
+		cfg:           cfg,
+		proc:          t,
+		events:        make(chan ports.ChatEvent, 128),
+		done:          make(chan struct{}),
+		calls:         make(map[string]chan reply),
+		requests:      make(map[string]request),
+		permissions:   ports.NormalizePermissionMode(cfg.Permissions),
+		ambientTasks:  make(map[string]string),
+		taskStarts:    make(map[string]taskStart),
+		launches:      make(map[string]taskLaunch),
+		blockingTasks: make(map[string]bool),
+	}
 	c.tasks.SessionID = string(cfg.SessionID)
 	c.tasks.Store = backgroundtasks.NewFileStore(cfg.DataDir)
 	return c
@@ -126,8 +155,24 @@ func (c *conversation) initialize(ctx context.Context, request object) error {
 		info.Mode = "default"
 	}
 	info.Endpoint = endpoint(c.cfg)
+	var autoRefusal string
+	perms := ports.NormalizePermissionMode(c.cfg.Permissions)
+	if info.Mode == "auto" {
+		applied, refusal, err := c.requestAutoMode(ctx)
+		if err != nil {
+			return err
+		}
+		info.Mode = applied
+		autoRefusal = refusal
+		if applied != "auto" {
+			perms = ports.PermissionModeDefault
+		}
+	}
+	info.Permissions = perms
 	c.mu.Lock()
 	c.info = info
+	c.permissions = perms
+	c.autoModeRefusal = autoRefusal
 	if w := init.Work; w != nil && w.Tasks != nil && *w.Tasks == 0 && w.Crons != nil && *w.Crons == 0 && w.Busy != nil && !*w.Busy {
 		c.ready = true
 	}
@@ -256,7 +301,7 @@ func (c *conversation) read(session string) {
 		if m.Type == "result" && m.Parent == "" && (m.IsError || m.Subtype != "success") {
 			c.mu.Lock()
 			if c.info.Models == nil && !c.proc.Reconnected && c.turn == "" {
-				_, c.startErr = m.failure()
+				_, c.startErr = m.failure(c.cfg.Model)
 				c.mu.Unlock()
 				return
 			}
@@ -368,10 +413,22 @@ func (c *conversation) Terminate() error {
 	}
 	return err
 }
+func (c *conversation) IdleTimeout() time.Duration {
+	if c.proc != nil && c.proc.SharedClaude {
+		return 2 * time.Minute
+	}
+	return 0
+}
 func (c *conversation) CanHibernate(context.Context) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.ready && !c.busy && c.turn == "" && len(c.requests) == 0 && !c.hasTasks(), nil
+	if !c.ready || c.busy || c.compacting || c.compact != nil || c.turn != "" || len(c.requests) > 0 || c.hasTasks() {
+		return false, nil
+	}
+	if !c.taskEndedAt.IsZero() && time.Since(c.taskEndedAt) < taskHibernateGrace {
+		return false, nil
+	}
+	return true, nil
 }
 func (c *conversation) Hibernate() error { return c.Terminate() }
 
@@ -424,7 +481,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	}
 	c.idle = make(chan struct{})
 	c.accepted = make(chan struct{})
-	c.turn, c.prepared, c.interrupted = id, body, false
+	c.turn, c.turnModel, c.prepared, c.interrupted = id, c.info.Model, body, false
 	return ports.ChatTurnRef{ProviderTurnID: id}, nil
 }
 
@@ -451,9 +508,10 @@ func (c *conversation) clearTurn() {
 		close(c.idle)
 		c.idle = nil
 	}
-	c.turn, c.prepared, c.accepted = "", nil, nil
+	c.turn, c.turnModel, c.prepared, c.accepted = "", "", nil, nil
 	c.withdrawing = 0
 	clear(c.requests)
+	clear(c.blockingTasks)
 	c.endSteers()
 }
 func (c *conversation) WaitTurnIdle(ctx context.Context) error {
@@ -492,7 +550,8 @@ func (c *conversation) Steer(ctx context.Context, turn string, msg ports.ChatUse
 		return empty, ports.ErrChatTurnNotSteerable
 	}
 	body["priority"] = "next"
-	if len(c.requests) == 0 && len(c.stream.tools) == 0 {
+	if domain.UserSentMessage(msg.Origin, msg.SenderSessionID, msg.AuthoredByUser) &&
+		len(c.requests) == 0 && len(c.stream.tools) == 0 && len(c.blockingTasks) == 0 {
 		body["priority"] = "now"
 	}
 	if c.steers == nil {
@@ -610,5 +669,8 @@ func (c *conversation) Compact(ctx context.Context) (ports.ChatCompactionResult,
 }
 
 func (c *conversation) ValidateModelSwitch(ctx context.Context, model string) error {
+	if c.driver == nil || c.driver.plugin == nil {
+		return nil
+	}
 	return claudeacp.ValidateModel(ctx, c.driver.plugin, model)
 }

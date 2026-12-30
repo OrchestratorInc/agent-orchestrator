@@ -30,11 +30,19 @@ type driver struct {
 	native   bool
 	log      *slog.Logger
 	rejected func()
+	aliases  *claudeacp.AliasCatalog
 }
 
 // New selects the Claude transport and preserves live host bindings.
 func New(plugin *claudecode.Plugin, log *slog.Logger, rejected func()) ports.ChatDriver {
-	d := &driver{plugin: plugin, log: log, rejected: claudeacp.AuthRejected(rejected), native: os.Getenv("AO_CLAUDE_NATIVE") == "1", fallback: claudeacp.New(plugin, log, rejected)}
+	d := &driver{
+		plugin:   plugin,
+		log:      log,
+		rejected: claudeacp.AuthRejected(rejected),
+		native:   os.Getenv("AO_CLAUDE_NATIVE") == "1",
+		fallback: claudeacp.New(plugin, log, rejected),
+		aliases:  claudeacp.NewAliasCatalog(),
+	}
 	return claudeacp.WithCheckpoints(d, plugin)
 }
 
@@ -46,6 +54,7 @@ func capabilities() ports.ChatCapabilities {
 		ports.ChatCapabilityImages, ports.ChatCapabilityEmbeddedContext, ports.ChatCapabilityResourceLinks,
 		ports.ChatCapabilitySteer, ports.ChatCapabilityElicitation, ports.ChatCapabilityNestedAgents,
 		ports.ChatCapabilityTerminalOutput, ports.ChatCapabilityHistory, ports.ChatCapabilityForkCurrent,
+		ports.ChatCapabilityConfigOptions, ports.ChatCapabilitySkills,
 	} {
 		caps[key] = true
 	}
@@ -147,9 +156,16 @@ func (d *driver) open(ctx context.Context, cfg ports.ChatStartConfig, id string,
 			if err != nil {
 				return empty, err
 			}
-			env, prompt, err := claudeacp.NativeEnvironment(ctx, d.plugin, cfg, binary, d.log)
+			launch, err := claudeacp.NativeEnvironment(ctx, d.plugin, cfg, binary, d.log)
 			if err != nil {
 				return empty, err
+			}
+			env, prompt := launch.Env, launch.Prompt
+			if d.aliases != nil {
+				d.aliases.Record(cfg.SessionID, launch.Models)
+			}
+			if cfg.Model == "" && launch.SelectedModel != "" {
+				cfg.Model = launch.SelectedModel
 			}
 			if id != "" && fresh {
 				_, found, err := d.transcript(ctx, cfg.Env, id)
@@ -178,6 +194,9 @@ func (d *driver) open(ctx context.Context, cfg ports.ChatStartConfig, id string,
 				mode = "default"
 			} else {
 				args = append(args, "--allow-dangerously-skip-permissions")
+				if mode == "auto" {
+					mode = "default"
+				}
 			}
 			args = append(args, "--permission-mode", mode)
 			if cfg.DisableTools {
@@ -247,6 +266,9 @@ func (d *driver) open(ctx context.Context, cfg ports.ChatStartConfig, id string,
 		if transport.Claude == nil || json.Unmarshal(transport.Claude.Session, &c.info) != nil || c.info.ID == "" || id != "" && c.info.ID != id {
 			_ = c.Close()
 			return nil, ports.ErrChatRecoveryInconclusive
+		}
+		if c.info.Permissions != "" {
+			c.permissions = ports.NormalizePermissionMode(c.info.Permissions)
 		}
 		var inventory frame
 		if json.Unmarshal(transport.Claude.Inventory, &inventory) == nil && inventory.Subtype == "background_tasks_changed" {

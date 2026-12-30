@@ -792,8 +792,8 @@ var claudeTestCatalog = []ports.AgentModelInfo{
 func TestClaudeServedModelAliasResolvingToNewestIsNotAReroute(t *testing.T) {
 	const sessionID = "8320947f-5806-4579-943f-b23a943bac1f"
 	cfg := writeClaudeTranscript(t, "ao-1", sessionID, "claude-opus-5-5")
-	aliases := newClaudeAliasCatalog()
-	aliases.record(cfg.SessionID, claudeTestCatalog)
+	aliases := NewAliasCatalog()
+	aliases.Record(cfg.SessionID, claudeTestCatalog)
 
 	for _, alias := range []string{"opus", "opus[1m]", "Opus"} {
 		if served, reason := aliases.servedModel(context.Background(), cfg, sessionID, alias); served != "" || reason != "" {
@@ -805,8 +805,8 @@ func TestClaudeServedModelAliasResolvingToNewestIsNotAReroute(t *testing.T) {
 func TestClaudeServedModelAliasResolvingToOlderIsAReroute(t *testing.T) {
 	const sessionID = "8320947f-5806-4579-943f-b23a943bac1f"
 	cfg := writeClaudeTranscript(t, "ao-1", sessionID, "claude-opus-4-8")
-	aliases := newClaudeAliasCatalog()
-	aliases.record(cfg.SessionID, claudeTestCatalog)
+	aliases := NewAliasCatalog()
+	aliases.Record(cfg.SessionID, claudeTestCatalog)
 
 	served, reason := aliases.servedModel(context.Background(), cfg, sessionID, "opus")
 	if served != "claude-opus-4-8" {
@@ -822,14 +822,14 @@ func TestClaudeServedModelAliasResolvingToOlderIsAReroute(t *testing.T) {
 func TestClaudeServedModelReportsNothingItCannotCompare(t *testing.T) {
 	const sessionID = "8320947f-5806-4579-943f-b23a943bac1f"
 	cfg := writeClaudeTranscript(t, "ao-1", sessionID, "claude-opus-4-8")
-	aliases := newClaudeAliasCatalog()
+	aliases := NewAliasCatalog()
 
 	// No catalog recorded for this session: a guessed comparison is worse than none.
 	if served, _ := aliases.servedModel(context.Background(), cfg, sessionID, "opus"); served != "" {
 		t.Fatalf("reported %q without a catalog", served)
 	}
 
-	aliases.record(cfg.SessionID, claudeTestCatalog)
+	aliases.Record(cfg.SessionID, claudeTestCatalog)
 	// A concrete selection is never rerouted by alias resolution.
 	if served, _ := aliases.servedModel(context.Background(), cfg, sessionID, "claude-opus-4-8"); served != "" {
 		t.Fatalf("concrete model reported as rerouted to %q", served)
@@ -845,7 +845,7 @@ func TestClaudeServedModelReportsNothingItCannotCompare(t *testing.T) {
 		t.Fatalf("used another session's catalog, reported %q", served)
 	}
 	// A relaunch without a catalog forgets the old one.
-	aliases.record(cfg.SessionID, nil)
+	aliases.Record(cfg.SessionID, nil)
 	if served, _ := aliases.servedModel(context.Background(), cfg, sessionID, "opus"); served != "" {
 		t.Fatalf("kept a stale catalog, reported %q", served)
 	}

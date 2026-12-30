@@ -4,12 +4,15 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"io"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/localshell"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
@@ -46,18 +49,47 @@ func (c *conversation) permission(m frame) ([]ports.ChatEvent, object) {
 	}
 	if c.cfg.NoFileEdits {
 		policy := localshell.Policy(c.cfg.WorkspacePath, sessionartifacts.Dir(c.cfg.DataDir, ports.SkillsOf(c.cfg.SessionID, c.cfg.SkillSessionID)))
+		refuse := func(reason string) ([]ports.ChatEvent, object) {
+			summary := "Blocked by Orchestrator, not by you: " + reason + "."
+			detail, _ := json.Marshal(map[string]string{"text": summary})
+			notice := ports.ChatEvent{
+				Kind:           ports.ChatEventActivityCompleted,
+				ProviderItemID: "blocked:" + m.RequestID,
+				ActivityKind:   domain.ActivityKindSystem,
+				ActivityStatus: domain.ActivityStatusCompleted,
+				Summary:        summary,
+				Detail:         detail,
+			}
+			return []ports.ChatEvent{notice}, deny("Blocked by Orchestrator, not by the user: " + reason + ".")
+		}
+		isEdit := false
+		isShell := false
 		switch r.Tool {
 		case "Write", "Edit", "MultiEdit", "NotebookEdit":
-			path := str(r.Input, "file_path")
+			isEdit = true
+			path := editPath(r.Tool, r.Input)
 			if path == "" {
-				return nil, deny("The edit has no file path.")
+				return refuse("the edit doesn't say which file it changes")
 			}
 			if reason := policy.Edit(path); reason != "" {
-				return nil, deny(reason)
+				return refuse(reason)
 			}
 		case "Bash", "PowerShell":
-			if reason := policy.Command(str(r.Input, "command"), ""); reason != "" {
-				return nil, deny(reason)
+			isShell = true
+			cmd := str(r.Input, "command")
+			if strings.TrimSpace(cmd) == "" {
+				return refuse("the command could not be read")
+			}
+			if reason := policy.Command(cmd, ""); reason != "" {
+				return refuse(reason)
+			}
+		}
+		if r.Tool != "AskUserQuestion" {
+			mode := ports.NormalizePermissionMode(c.permissions)
+			if mode == ports.PermissionModeBypassPermissions ||
+				(isEdit && (mode == ports.PermissionModeAcceptEdits || mode == ports.PermissionModeAuto)) ||
+				(isShell && mode == ports.PermissionModeAuto) {
+				return nil, allow(r.Input)
 			}
 		}
 	}
@@ -179,9 +211,10 @@ func (c *conversation) ListConfigOptions(context.Context) ([]ports.ChatConfigOpt
 	if model.Current.Select == "" {
 		model.Current.Select = "default"
 	}
+	selectedName := claudeacp.ModelName(model.Current.Select)
 	for _, m := range c.info.Models {
 		model.Choices = append(model.Choices, ports.ChatConfigOptionChoice{Value: m.Value, Name: m.DisplayName})
-		if m.Value == model.Current.Select || m.ResolvedModel == model.Current.Select && len(effort.Choices) == 0 {
+		if m.Value == model.Current.Select || (len(effort.Choices) == 0 && (m.ResolvedModel == model.Current.Select || modelDisplayMatches(m.DisplayName, selectedName))) {
 			for _, v := range m.SupportedEffortLevels {
 				effort.Choices = append(effort.Choices, ports.ChatConfigOptionChoice{Value: v, Name: v})
 			}
@@ -194,25 +227,163 @@ func (c *conversation) ListConfigOptions(context.Context) ([]ports.ChatConfigOpt
 	if !c.cfg.ReadOnly && !c.cfg.NoFileEdits && !c.cfg.DisableTools {
 		for _, p := range []ports.PermissionMode{ports.PermissionModeDefault, ports.PermissionModeAcceptEdits, ports.PermissionModeAuto, ports.PermissionModeBypassPermissions} {
 			value := permissionMode(p)
-			mode.Choices = append(mode.Choices, ports.ChatConfigOptionChoice{Value: value, Name: value, PermissionMode: p})
+			choice := ports.ChatConfigOptionChoice{Value: value, Name: value, PermissionMode: p}
+			if value == "auto" {
+				choice.UnavailableReason = c.autoModeRefusal
+			}
+			mode.Choices = append(mode.Choices, choice)
 		}
 		out = append(out, mode)
 	}
 	return out, nil
 }
 
+func modelDisplayMatches(displayName, want string) bool {
+	if want == "" {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(displayName), want) {
+		return true
+	}
+	label, _, _ := strings.Cut(displayName, "·")
+	return strings.EqualFold(strings.TrimSpace(label), want)
+}
+
+func resolveModel(info catalog, requested string) (string, bool) {
+	if requested == "" {
+		return "", false
+	}
+	for _, m := range info.Models {
+		if m.Value == requested {
+			return m.Value, false
+		}
+	}
+	for _, m := range info.Models {
+		if m.ResolvedModel == requested {
+			return m.Value, false
+		}
+	}
+	if name := claudeacp.ModelName(requested); name != "" {
+		for _, m := range info.Models {
+			if modelDisplayMatches(m.DisplayName, name) {
+				return m.Value, false
+			}
+		}
+		if len(info.Models) > 0 {
+			return "", true
+		}
+	}
+	return requested, false
+}
+
 func (c *conversation) SetConfigOption(ctx context.Context, id string, v ports.ChatConfigOptionValue) ([]ports.ChatConfigOption, error) {
+	if v.Boolean != nil {
+		return nil, ports.ErrChatConfigOptionInvalid
+	}
+	if id == "model" {
+		if err := c.ValidateModelSwitch(ctx, v.Select); err != nil {
+			return nil, err
+		}
+	}
 	options, _ := c.ListConfigOptions(ctx)
 	for _, o := range options {
-		if o.ID == id && slices.ContainsFunc(o.Choices, func(ch ports.ChatConfigOptionChoice) bool { return ch.Value == v.Select }) {
-			if err := c.set(ctx, id, v.Select); err != nil {
-				return nil, err
-			}
-			return c.ListConfigOptions(ctx)
+		if o.ID != id {
+			continue
 		}
+		target := v.Select
+		if !slices.ContainsFunc(o.Choices, func(ch ports.ChatConfigOptionChoice) bool { return ch.Value == target }) {
+			if id != "model" {
+				break
+			}
+			c.mu.Lock()
+			resolved, skip := resolveModel(c.info, target)
+			c.mu.Unlock()
+			if skip || !slices.ContainsFunc(o.Choices, func(ch ports.ChatConfigOptionChoice) bool { return ch.Value == resolved }) {
+				break
+			}
+			target = resolved
+		}
+		if err := c.set(ctx, id, target); err != nil {
+			return nil, err
+		}
+		return c.ListConfigOptions(ctx)
 	}
 	return nil, ports.ErrChatConfigOptionInvalid
 }
+
+func formatAutoModeRefusal(err error, returned string) string {
+	if err != nil {
+		msg := err.Error()
+		if _, reason, ok := strings.Cut(msg, "Cannot set permission mode to auto: "); ok && reason != "" {
+			if reason == "auto mode disabled by settings" {
+				return "Turned off in Claude's settings"
+			}
+			return strings.ToUpper(reason[:1]) + reason[1:]
+		}
+		return msg
+	}
+	if returned != "" && returned != "auto" {
+		return "The selected model does not support Auto mode"
+	}
+	return "Auto mode is unavailable"
+}
+
+func (c *conversation) requestAutoMode(ctx context.Context) (string, string, error) {
+	raw, err := c.control(ctx, object{"subtype": "set_permission_mode", "mode": "auto"})
+	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, io.ErrClosedPipe) || errors.Is(err, context.DeadlineExceeded) {
+			return "", "", err
+		}
+		return "default", formatAutoModeRefusal(err, ""), nil
+	}
+	var result struct{ Mode string }
+	if json.Unmarshal(raw, &result) == nil && result.Mode != "" && result.Mode != "auto" {
+		if result.Mode != "default" {
+			_, _ = c.control(ctx, object{"subtype": "set_permission_mode", "mode": "default"})
+		}
+		return "default", formatAutoModeRefusal(nil, result.Mode), nil
+	}
+	return "auto", "", nil
+}
+
+func (c *conversation) setModeWithFallback(ctx context.Context, value string) error {
+	if value != "auto" || c.cfg.DisableTools || c.cfg.NoFileEdits || c.cfg.ReadOnly {
+		return c.set(ctx, "mode", value)
+	}
+	c.settingsMu.Lock()
+	defer c.settingsMu.Unlock()
+	c.mu.Lock()
+	info := c.info
+	prevRefusal := c.autoModeRefusal
+	c.mu.Unlock()
+	if info.Mode == "auto" && prevRefusal == "" {
+		return nil
+	}
+	applied, refusal, err := c.requestAutoMode(ctx)
+	if err != nil {
+		return err
+	}
+	changed := info.Mode != applied || prevRefusal != refusal
+	info.Mode = applied
+	if applied == "auto" {
+		info.Permissions = ports.PermissionModeAuto
+	} else {
+		info.Permissions = ports.PermissionModeDefault
+	}
+	c.mu.Lock()
+	c.info.Mode = info.Mode
+	c.info.Permissions = info.Permissions
+	c.permissions = info.Permissions
+	c.autoModeRefusal = refusal
+	c.mu.Unlock()
+	if !changed {
+		return nil
+	}
+	err = c.write(object{"type": "ao_session", "data": info})
+	c.emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
+	return err
+}
+
 func (c *conversation) set(ctx context.Context, id, value string) error {
 	c.settingsMu.Lock()
 	defer c.settingsMu.Unlock()
@@ -249,16 +420,48 @@ func (c *conversation) set(ctx context.Context, id, value string) error {
 	if id == "mode" {
 		var result struct{ Mode string }
 		if json.Unmarshal(raw, &result) == nil && result.Mode != "" && result.Mode != value {
+			if value == "auto" && result.Mode != "default" {
+				_, _ = c.control(ctx, object{"subtype": "set_permission_mode", "mode": "default"})
+			}
 			return errors.Errorf("Claude Code selected %s instead of %s", result.Mode, value)
 		}
 	}
 	c.mu.Lock()
 	c.info.Mode, c.info.Model, c.info.Effort = info.Mode, info.Model, info.Effort
+	if id == "model" || (id == "mode" && value == "auto") {
+		c.autoModeRefusal = ""
+	}
+	if id == "mode" {
+		c.permissions = permissionFromClaudeMode(value, c.permissions)
+		c.info.Permissions = c.permissions
+		info.Permissions = c.permissions
+	}
 	c.mu.Unlock()
-	return c.write(object{"type": "ao_session", "data": info})
+	err = c.write(object{"type": "ao_session", "data": info})
+	c.emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
+	return err
+}
+
+func permissionFromClaudeMode(mode string, fallback ports.PermissionMode) ports.PermissionMode {
+	switch mode {
+	case "default":
+		return ports.PermissionModeDefault
+	case "acceptEdits":
+		return ports.PermissionModeAcceptEdits
+	case "auto":
+		return ports.PermissionModeAuto
+	case "bypassPermissions":
+		return ports.PermissionModeBypassPermissions
+	default:
+		return fallback
+	}
 }
 
 func (c *conversation) SetApprovalMode(mode ports.PermissionMode, revision uint64) {
+	if mode == "" {
+		return
+	}
+	normalized := ports.NormalizePermissionMode(mode)
 	c.mu.Lock()
 	if revision == 0 {
 		revision = c.revision + 1
@@ -268,8 +471,17 @@ func (c *conversation) SetApprovalMode(mode ports.PermissionMode, revision uint6
 		return
 	}
 	c.revision = revision
+	c.permissions = normalized
+	c.info.Permissions = normalized
+	info := c.info
 	c.mu.Unlock()
-	if err := c.set(context.Background(), "mode", permissionMode(mode)); err != nil && c.driver.log != nil {
+	if c.cfg.NoFileEdits {
+		if c.proc != nil && c.proc.Stdin != nil {
+			_ = c.write(object{"type": "ao_session", "data": info})
+		}
+		return
+	}
+	if err := c.setModeWithFallback(context.Background(), permissionMode(normalized)); err != nil && c.driver.log != nil {
 		c.driver.log.Warn("Claude Code refused the permission change", "error", err)
 	}
 }
@@ -279,8 +491,13 @@ func (c *conversation) apply(ctx context.Context, s ports.ChatTurnSettings) erro
 		return err
 	}
 	if s.Model != "" {
-		if err := c.set(ctx, "model", s.Model); err != nil {
-			return err
+		c.mu.Lock()
+		resolved, skip := resolveModel(c.info, s.Model)
+		c.mu.Unlock()
+		if !skip {
+			if err := c.set(ctx, "model", resolved); err != nil {
+				return err
+			}
 		}
 	}
 	if s.Effort != "" {
@@ -291,12 +508,30 @@ func (c *conversation) apply(ctx context.Context, s ports.ChatTurnSettings) erro
 	c.mu.Lock()
 	stale := s.ApprovalRevision < c.revision
 	plan := c.info.Mode == "plan"
+	currentPerm := c.permissions
 	c.mu.Unlock()
 	if s.Plan {
 		return c.set(ctx, "mode", "plan")
 	}
 	if !stale && (s.Approval != "" || plan) {
-		return c.set(ctx, "mode", permissionMode(s.Approval))
+		effective := s.Approval
+		if effective == "" {
+			effective = currentPerm
+		}
+		normalized := ports.NormalizePermissionMode(effective)
+		if c.cfg.NoFileEdits {
+			c.mu.Lock()
+			changed := c.permissions != normalized
+			c.permissions = normalized
+			c.info.Permissions = normalized
+			info := c.info
+			c.mu.Unlock()
+			if changed {
+				return c.write(object{"type": "ao_session", "data": info})
+			}
+			return nil
+		}
+		return c.setModeWithFallback(ctx, permissionMode(normalized))
 	}
 	return nil
 }
@@ -306,11 +541,17 @@ func (c *conversation) SignInMCPServer(ctx context.Context, name string) (string
 	if err != nil {
 		return "", err
 	}
-	var result struct{ AuthURL string }
+	var result struct {
+		AuthURL            string `json:"authUrl"`
+		RequiresUserAction *bool  `json:"requiresUserAction"`
+	}
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return "", err
 	}
 	go c.refreshServers(context.WithoutCancel(ctx), name)
+	if result.RequiresUserAction != nil && !*result.RequiresUserAction {
+		return "", nil
+	}
 	return result.AuthURL, nil
 }
 func (c *conversation) SetMCPServerEnabled(ctx context.Context, name string, enabled bool) error {
@@ -335,12 +576,17 @@ func (c *conversation) reportServers(servers []acp.ClaudeToolServer) {
 }
 
 const (
-	mcpSignInLimit = 10 * time.Minute
-	mcpStatusPoll  = time.Second
+	mcpSignInLimit     = 10 * time.Minute
+	mcpInitSettleLimit = 30 * time.Second
+	mcpStatusPoll      = time.Second
 )
 
 func (c *conversation) refreshServers(parent context.Context, login string) {
-	ctx, cancel := context.WithTimeout(parent, mcpSignInLimit)
+	limit := mcpSignInLimit
+	if login == "" {
+		limit = mcpInitSettleLimit
+	}
+	ctx, cancel := context.WithTimeout(parent, limit)
 	defer cancel()
 	poll := time.NewTicker(mcpStatusPoll)
 	defer poll.Stop()
@@ -353,6 +599,7 @@ func (c *conversation) refreshServers(parent context.Context, login string) {
 			break
 		}
 		servers, waiting = status.MCPServers, nil
+		pendingInit := false
 		if login != "" {
 			for i := range servers {
 				server := &servers[i]
@@ -361,9 +608,16 @@ func (c *conversation) refreshServers(parent context.Context, login string) {
 					waiting = server
 				}
 			}
+		} else {
+			for _, server := range servers {
+				if server.Status == "pending" || server.Status == "connecting" {
+					pendingInit = true
+					break
+				}
+			}
 		}
 		c.reportServers(servers)
-		if waiting == nil {
+		if waiting == nil && !pendingInit {
 			return
 		}
 		select {
@@ -395,8 +649,9 @@ func (c *conversation) ValidateTurnSettings(s ports.ChatTurnSettings) error {
 	if model == "" {
 		model = "default"
 	}
+	modelName := claudeacp.ModelName(model)
 	for _, m := range c.info.Models {
-		if (m.Value == model || m.ResolvedModel == model) && len(m.SupportedEffortLevels) > 0 && !slices.Contains(m.SupportedEffortLevels, s.Effort) {
+		if (m.Value == model || m.ResolvedModel == model || modelDisplayMatches(m.DisplayName, modelName)) && len(m.SupportedEffortLevels) > 0 && !slices.Contains(m.SupportedEffortLevels, s.Effort) {
 			return errors.Errorf("%w: %s does not support %s effort", ports.ErrChatConfigOptionInvalid, model, s.Effort)
 		}
 	}

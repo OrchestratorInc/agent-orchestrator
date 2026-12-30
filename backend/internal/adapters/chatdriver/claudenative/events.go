@@ -1,6 +1,7 @@
 package claudenative
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/claudeacp"
 )
 
 type block struct {
@@ -30,6 +32,7 @@ type usage struct {
 type frame struct {
 	replayed                                                      bool
 	Type, Subtype, UUID, State, Status, Suggestion, Result, Error string
+	PermissionMode                                                string `json:"permissionMode"`
 	RequestID                                                     string `json:"request_id"`
 	Detail                                                        json.RawMessage
 	Request                                                       request
@@ -38,6 +41,7 @@ type frame struct {
 	SessionID                                                     string `json:"session_id"`
 	Message                                                       struct {
 		ID      string
+		Model   string
 		Content json.RawMessage
 		Usage   usage
 	}
@@ -64,26 +68,50 @@ type frame struct {
 	Tasks                                           []task
 	RunID                                           string                 `json:"run_id"`
 	TaskID                                          string                 `json:"task_id"`
+	TaskType                                        string                 `json:"task_type"`
+	Description                                     string                 `json:"description"`
+	Ambient                                         bool                   `json:"ambient"`
+	SkipTranscript                                  bool                   `json:"skip_transcript"`
 	OutputFile                                      string                 `json:"output_file"`
 	MCPServers                                      []acp.ClaudeToolServer `json:"mcp_servers"`
 	IsMeta, IsCompactSummary, IsSidechain, IsReplay bool
 }
 
 type stream struct {
-	id      string
-	index   int
-	tools   map[string]block
-	plan    map[string]domain.ConversationPlanStep
-	order   []string
-	context int64
-	diffs   []ports.ChatDiffFile
+	id               string
+	index            int
+	tools            map[string]block
+	plan             map[string]domain.ConversationPlanStep
+	order            []string
+	context          int64
+	diffs            []ports.ChatDiffFile
+	subagentMsg      map[string]string
+	subagentStreamed map[string]bool
+	servedModel      string
 }
 
 func (c *conversation) handle(m frame) {
-	if m.Type == "system" && m.Subtype == "init" && m.MCPServers != nil {
-		c.reportServers(m.MCPServers)
-		if len(m.MCPServers) > 0 {
-			c.origins.Do(func() { go c.refreshServers(context.Background(), "") })
+	if m.Type == "system" && m.Subtype == "init" {
+		if m.PermissionMode == "acceptEdits" {
+			c.mu.Lock()
+			wasAuto := c.info.Mode == "auto"
+			c.mu.Unlock()
+			if wasAuto && c.proc != nil && c.proc.Stdin != nil {
+				go func() {
+					if err := c.set(context.Background(), "mode", "default"); err == nil {
+						c.mu.Lock()
+						c.autoModeRefusal = formatAutoModeRefusal(nil, "acceptEdits")
+						c.mu.Unlock()
+						c.emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
+					}
+				}()
+			}
+		}
+		if m.MCPServers != nil {
+			c.reportServers(m.MCPServers)
+			if len(m.MCPServers) > 0 {
+				go c.refreshServers(context.Background(), "")
+			}
 		}
 		return
 	}
@@ -106,6 +134,7 @@ func (c *conversation) handle(m frame) {
 	var changed func()
 	var answer object
 	var rejected bool
+	var refreshMCP bool
 	switch m.Type {
 	case "control_request":
 		var perms []ports.ChatEvent
@@ -121,25 +150,29 @@ func (c *conversation) handle(m frame) {
 			events = append(events, ports.ChatEvent{Kind: kind, RequestID: m.RequestID, Detail: m.Detail})
 		}
 	case "prompt_suggestion":
-		if c.cfg.PromptSuggestions && m.Suggestion != "" {
-			events = append(events, ports.ChatEvent{Kind: ports.ChatEventPromptSuggestion, Text: m.Suggestion})
+		if text := strings.TrimSpace(m.Suggestion); c.cfg.PromptSuggestions && text != "" {
+			events = append(events, ports.ChatEvent{Kind: ports.ChatEventPromptSuggestion, Text: text})
 		}
 	case "system":
 		switch m.Subtype {
 		case "session_state_changed":
 			c.busy = m.State != "idle"
-			status := domain.ThreadStatusIdle
-			if c.busy {
-				status = domain.ThreadStatusActive
+			switch m.State {
+			case "running":
+				events = append(events, ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: domain.ThreadStatusActive}})
+			case "idle":
+				events = append(events, ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: domain.ThreadStatusIdle}})
 			}
-			events = append(events, ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: status}})
+		case "status":
+			c.compacting = m.Status == "compacting"
 		case "compact_boundary":
+			c.compacting = false
 			if c.compact == nil {
 				events = append(events, ports.ChatEvent{Kind: ports.ChatEventCompacted, ProviderItemID: m.UUID})
 			}
 		case "api_retry":
 			events = append(events, ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderItemID: m.UUID, ActivityKind: domain.ActivityKindSystem, Summary: "Claude Code is retrying the request. " + m.Error})
-		case "background_tasks_changed", "task_notification", "task_updated":
+		case "background_tasks_changed", "task_started", "task_notification", "task_updated":
 			c.updateTasks(m)
 			changed = c.changed
 		}
@@ -162,9 +195,13 @@ func (c *conversation) handle(m frame) {
 	case "result":
 		if turn != "" && m.Parent == "" {
 			events, rejected = c.finish(m)
+			refreshMCP = !m.replayed && c.info.Models != nil && c.proc != nil && c.proc.Stdin != nil
 			c.clearTurn()
 		}
 	case "stream_event", "assistant", "user":
+		if m.Type == "user" && c.observeTaskLaunch(m) {
+			changed = c.changed
+		}
 		if turn != "" {
 			events = append(events, c.stream.consume(m, c.cfg.WorkspacePath)...)
 		}
@@ -172,6 +209,9 @@ func (c *conversation) handle(m frame) {
 	c.mu.Unlock()
 	if changed != nil {
 		changed()
+	}
+	if refreshMCP {
+		c.postTurnMCP.Do(func() { go c.refreshServers(context.Background(), "") })
 	}
 	if rejected && c.driver.rejected != nil {
 		c.driver.rejected()
@@ -198,6 +238,9 @@ func (c *conversation) handle(m frame) {
 }
 
 func (c *conversation) finish(m frame) ([]ports.ChatEvent, bool) {
+	selected := cmp.Or(c.turnModel, c.info.Model)
+	served := c.stream.servedModel
+	c.compacting = false
 	state := domain.TurnStateCompleted
 	var err error
 	var rejected bool
@@ -205,7 +248,7 @@ func (c *conversation) finish(m frame) ([]ports.ChatEvent, bool) {
 		state = domain.TurnStateInterrupted
 	} else if m.IsError || m.Error != "" || m.Terminal == "api_error" || m.Subtype != "success" {
 		state = domain.TurnStateFailed
-		rejected, err = m.failure()
+		rejected, err = m.failure(selected)
 	}
 	u := m.Usage
 	cached := u.Read + u.Created
@@ -215,16 +258,29 @@ func (c *conversation) finish(m frame) ([]ports.ChatEvent, bool) {
 	}
 	stats.ContextKnown = stats.ContextWindow > 0 && stats.ContextUsed > 0
 	c.stream = stream{plan: c.stream.plan, order: c.stream.order}
+	out := []ports.ChatEvent{{Kind: ports.ChatEventUsage, Usage: stats}}
+	if state == domain.TurnStateCompleted && c.compact == nil && c.driver != nil && c.driver.aliases != nil && selected != "" && served != "" && served != selected {
+		if rerouted, reason := c.driver.aliases.Check(c.cfg.SessionID, selected, served); rerouted != "" {
+			key := selected + "\x00" + rerouted
+			if c.lastServedModel != key {
+				c.lastServedModel = key
+				out = append(out, ports.ChatEvent{
+					Kind:    ports.ChatEventModelRerouted,
+					Reroute: &ports.ChatModelReroute{FromModel: selected, ToModel: rerouted, Reason: reason},
+				})
+			}
+		}
+	}
 	last := ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, TurnState: state, Err: err, ProviderEventID: "claude-result:" + m.UUID}
 	if c.compact != nil {
 		c.compact <- err
 		c.compact = nil
 		last.Kind = ports.ChatEventCompacted
 	}
-	return []ports.ChatEvent{{Kind: ports.ChatEventUsage, Usage: stats}, last}, rejected
+	return append(out, last), rejected
 }
 
-func (m frame) failure() (bool, error) {
+func (m frame) failure(model string) (bool, error) {
 	text := strings.Join(m.Errors, "\n")
 	if text == "" {
 		text = m.Result
@@ -234,6 +290,9 @@ func (m frame) failure() (bool, error) {
 	}
 	if text == "" {
 		text = "Claude Code returned " + m.Subtype
+	}
+	if tooOld := claudeacp.VersionTooOldFailure(text, "", model); tooOld != nil {
+		return false, tooOld
 	}
 	rejected := strings.Contains(strings.ToLower(text), "not logged in") || m.Error == "authentication_failed"
 	var cause error
@@ -268,10 +327,27 @@ func blockText(raw json.RawMessage) string {
 func (s *stream) consume(m frame, workspace string) []ports.ChatEvent {
 	var out []ports.ChatEvent
 	if m.Type == "stream_event" {
-		if m.Parent != "" {
-			return nil
-		}
 		e := m.Event
+		if m.Parent != "" {
+			switch e.Type {
+			case "message_start":
+				if s.subagentMsg == nil {
+					s.subagentMsg = make(map[string]string)
+				}
+				s.subagentMsg[m.Parent] = e.Message.ID
+			case "content_block_delta":
+				if e.Delta.Text != "" {
+					if msgID := s.subagentMsg[m.Parent]; msgID != "" {
+						if s.subagentStreamed == nil {
+							s.subagentStreamed = make(map[string]bool)
+						}
+						s.subagentStreamed[m.Parent+":"+msgID] = true
+					}
+					out = append(out, ports.ChatEvent{Kind: ports.ChatEventActivityText, ProviderItemID: m.Parent, Delta: e.Delta.Text})
+				}
+			}
+			return out
+		}
 		switch e.Type {
 		case "message_start":
 			s.id = e.Message.ID
@@ -292,6 +368,9 @@ func (s *stream) consume(m frame, workspace string) []ports.ChatEvent {
 	if m.Type == "assistant" && m.Parent == "" {
 		u := m.Message.Usage
 		s.context = u.Input + u.Created + u.Read + u.Output
+		if m.Message.Model != "" && m.Message.Model != "<synthetic>" {
+			s.servedModel = m.Message.Model
+		}
 	}
 	for i, b := range blocks(m.Message.Content) {
 		switch b.Type {
@@ -300,7 +379,8 @@ func (s *stream) consume(m frame, workspace string) []ports.ChatEvent {
 				continue
 			}
 			if m.Parent != "" {
-				if b.Text != "" {
+				streamed := m.Message.ID != "" && s.subagentStreamed[m.Parent+":"+m.Message.ID]
+				if b.Text != "" && !streamed {
 					out = append(out, ports.ChatEvent{Kind: ports.ChatEventActivityText, ProviderItemID: m.Parent, Delta: b.Text})
 				}
 				continue
@@ -337,7 +417,7 @@ func (s *stream) consume(m frame, workspace string) []ports.ChatEvent {
 				continue
 			}
 			if file != nil && diff.Path != "" {
-				s.diffs = append(s.diffs, diff)
+				s.addDiff(diff)
 				out = append(out, ports.ChatEvent{Kind: ports.ChatEventTurnDiff, Diff: &ports.ChatTurnDiff{Files: slices.Clone(s.diffs)}})
 			}
 			if plan := s.updatePlan(t, m.ToolResult); plan != nil {
@@ -348,13 +428,29 @@ func (s *stream) consume(m frame, workspace string) []ports.ChatEvent {
 	return out
 }
 
+func (s *stream) addDiff(diff ports.ChatDiffFile) {
+	for i := range s.diffs {
+		if s.diffs[i].Path == diff.Path {
+			s.diffs[i].Additions += diff.Additions
+			s.diffs[i].Deletions += diff.Deletions
+			s.diffs[i].Status = diff.Status
+			return
+		}
+	}
+	s.diffs = append(s.diffs, diff)
+}
+
 func str(data object, key string) string { v, _ := data[key].(string); return v }
 
-func editDiff(t block, raw json.RawMessage, workspace string) (ports.ChatDiffFile, object) {
-	path := str(t.Input, "file_path")
-	if t.Name == "NotebookEdit" {
-		path = str(t.Input, "notebook_path")
+func editPath(tool string, input object) string {
+	if tool == "NotebookEdit" {
+		return cmp.Or(str(input, "notebook_path"), str(input, "file_path"), str(input, "path"))
 	}
+	return cmp.Or(str(input, "file_path"), str(input, "path"))
+}
+
+func editDiff(t block, raw json.RawMessage, workspace string) (ports.ChatDiffFile, object) {
+	path := editPath(t.Name, t.Input)
 	if path == "" {
 		return ports.ChatDiffFile{}, nil
 	}
@@ -369,14 +465,72 @@ func editDiff(t block, raw json.RawMessage, workspace string) (ports.ChatDiffFil
 	case "Edit":
 		old := str(t.Input, "old_string")
 		return acp.FileChange(path, &old, str(t.Input, "new_string"))
-	case "NotebookEdit", "MultiEdit":
+	case "MultiEdit":
+		return multiEditDiff(path, t.Input, raw)
+	case "NotebookEdit":
+		var result struct{ OriginalFile *string }
+		_ = json.Unmarshal(raw, &result)
+		if newSource, ok := t.Input["new_source"].(string); ok {
+			if str(t.Input, "edit_mode") == "delete" {
+				newSource = ""
+			}
+			return acp.FileChange(path, result.OriginalFile, newSource)
+		}
 		return ports.ChatDiffFile{}, object{"path": path}
 	}
 	return ports.ChatDiffFile{}, nil
 }
 
+func multiEditDiff(path string, input object, raw json.RawMessage) (ports.ChatDiffFile, object) {
+	items, _ := input["edits"].([]any)
+	if len(items) == 0 {
+		return ports.ChatDiffFile{}, object{"path": path}
+	}
+	type editOp struct {
+		oldStr     string
+		newStr     string
+		replaceAll bool
+	}
+	ops := make([]editOp, 0, len(items))
+	var oldParts, newParts []string
+	for _, item := range items {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		oldStr := str(m, "old_string")
+		newStr := str(m, "new_string")
+		replaceAll, _ := m["replace_all"].(bool)
+		ops = append(ops, editOp{oldStr: oldStr, newStr: newStr, replaceAll: replaceAll})
+		oldParts = append(oldParts, oldStr)
+		newParts = append(newParts, newStr)
+	}
+	if len(ops) == 0 {
+		return ports.ChatDiffFile{}, object{"path": path}
+	}
+	var result struct{ OriginalFile *string }
+	_ = json.Unmarshal(raw, &result)
+	if result.OriginalFile != nil {
+		updated := *result.OriginalFile
+		for _, op := range ops {
+			if op.oldStr == "" {
+				continue
+			}
+			if op.replaceAll {
+				updated = strings.ReplaceAll(updated, op.oldStr, op.newStr)
+			} else {
+				updated = strings.Replace(updated, op.oldStr, op.newStr, 1)
+			}
+		}
+		return acp.FileChange(path, result.OriginalFile, updated)
+	}
+	oldCombined := strings.Join(oldParts, "\n")
+	newCombined := strings.Join(newParts, "\n")
+	return acp.FileChange(path, &oldCombined, newCombined)
+}
+
 func toolEvent(t block, parent string, result *block, file object) ports.ChatEvent {
-	e := ports.ChatEvent{Kind: ports.ChatEventActivityStarted, ActivityKind: domain.ActivityKindCommand, ActivityStatus: domain.ActivityStatusRunning, ProviderItemID: t.ID, Summary: t.Name}
+	e := ports.ChatEvent{Kind: ports.ChatEventActivityStarted, ActivityKind: domain.ActivityKindMCPTool, ActivityStatus: domain.ActivityStatusRunning, ProviderItemID: t.ID, Summary: t.Name}
 	detail := object{"toolName": t.Name, "rawInput": t.Input}
 	if parent != "" {
 		detail["parentToolCallId"] = parent
@@ -385,12 +539,14 @@ func toolEvent(t block, parent string, result *block, file object) ports.ChatEve
 		detail["command"] = command
 		e.Summary = command
 	}
-	if strings.HasPrefix(t.Name, "mcp__") {
-		e.ActivityKind = domain.ActivityKindMCPTool
-	}
-	if t.Name == "Edit" || t.Name == "Write" || t.Name == "NotebookEdit" || t.Name == "MultiEdit" {
+	switch t.Name {
+	case "Bash", "PowerShell":
+		e.ActivityKind = domain.ActivityKindCommand
+	case "Edit", "Write", "NotebookEdit", "MultiEdit":
 		e.ActivityKind = domain.ActivityKindFileChange
-		e.Summary = t.Name + " " + str(t.Input, "file_path")
+		if path := editPath(t.Name, t.Input); path != "" {
+			e.Summary = t.Name + " " + path
+		}
 	}
 	if file != nil {
 		detail["files"] = []object{file}
