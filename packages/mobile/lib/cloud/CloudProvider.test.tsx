@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { CloudMe, CloudOrganization, CloudProject, CloudSession } from "./types";
+import { clearSessionPeople, useSessionPeople } from "./peopleStore";
 
 type Fn = Mock<(...args: any[]) => any>;
 const fixtures = vi.hoisted(() => ({
@@ -202,6 +203,50 @@ describe("CloudProvider", () => {
 		expect(signal.aborted).toBe(true);
 		await act(async () => { finish(page([{ id: "old" }])); await pending; });
 		expect(latest?.sessions).toEqual([{ id: "fresh" }]);
+	});
+
+	it("keeps visible and shared sessions live while discovering new shares offscreen on the idle cadence", async () => {
+		vi.useFakeTimers();
+		const all = ["known", "other", "visible"];
+		let row!: ReactTestRenderer;
+		let writer: string | undefined;
+		function Row({ id }: { id: string }) {
+			writer = useSessionPeople(id)?.[0]?.state;
+			return null;
+		}
+		try {
+			fixtures.polling = true;
+			fixtures.client.listSessions.mockImplementation(async () => page(all.map((id) => ({ id }))));
+			let shared = ["known"];
+			const participants = vi.fn(async (_org: string, ids: string[]) => ({
+				sessions: ids.filter((id) => shared.includes(id)).map((sessionId) => ({
+					sessionId, participants: [{ userId: "other", state: "working" }],
+				})),
+			}));
+			fixtures.client.listSessionParticipants = participants;
+			await mount();
+			await act(async () => { latest!.watch(); row = create(<Row id="visible" />); });
+			expect(participants.mock.lastCall?.[1]).toEqual(all);
+			await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+			expect(participants.mock.lastCall?.[1]).toEqual(["known", "visible"]);
+			shared = ["other"];
+			act(() => row.update(<Row id="other" />));
+			await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+			expect(writer).toBe("working");
+			expect(participants.mock.lastCall?.[1]).toEqual(["known", "other"]);
+			await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+			expect(participants.mock.lastCall?.[1]).toEqual(all);
+			await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+			expect(participants.mock.lastCall?.[1]).toEqual(["other"]);
+			shared = [];
+			await act(async () => { fixtures.appState.forEach((listener) => listener("active")); await flush(); });
+			expect(participants.mock.lastCall?.[1]).toEqual(all);
+			expect(writer).toBeUndefined();
+		} finally {
+			act(() => row?.unmount());
+			clearSessionPeople();
+			vi.useRealTimers();
+		}
 	});
 
 	it("keeps the live poll across tab handoffs and reads immediately after leaving the board", async () => {

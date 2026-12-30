@@ -21,7 +21,7 @@ import { presentPlanRefusal } from "./planRefusal";
 import { registerCloudPush, registerCloudPushUntilTaken, unregisterCloudPush } from "./push";
 import { onPushPermissionGranted } from "../push";
 import { loadSharedProjects, type SharedCloudProject, type SharedRead, type SharedSessionAccess } from "./shared";
-import { clearSessionPeople, readSessionPeople, setPeopleViewer } from "./peopleStore";
+import { needsLivePeople, readSessionPeople, setPeopleViewer } from "./peopleStore";
 import { CLOUD_HOST_ID } from "./mapping";
 import { useNotificationPreferences } from "../notificationPreferences";
 import { withDeadline } from "../request";
@@ -165,6 +165,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const watching = watchers > 0;
 	const sharedRef = useRef<SharedRead | null>(null);
 	const sharedReadAt = useRef(0);
+	const peopleScanAt = useRef(0);
 	const sharedReading = useRef<Promise<void> | null>(null);
 	const meRef = useRef<CloudMe | null>(null);
 	const meReads = useRef(0);
@@ -281,7 +282,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		setShared(null);
 		setSharedError(null);
 		sessionsRef.current = [];
-		clearSessionPeople();
+		peopleScanAt.current = 0;
 		setError(null);
 	}, []);
 
@@ -445,12 +446,12 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		return reading;
 	}, [client]);
 
-	// Who is in each shared session, for the board's circles: the person's own
-	// sessions someone else is in, and the ones shared with them. Sessions
-	// nobody shared come back empty, so this costs one request per organization.
-	const refreshPeople = useCallback(() => {
+	const refreshPeople = useCallback((reason: "live" | "refresh" = "refresh") => {
 		const current = orgRef.current;
 		if (!current) return Promise.resolve();
+		const now = Date.now();
+		const scanAll = reason === "refresh" || now - peopleScanAt.current >= IDLE_POLL_MS || now < peopleScanAt.current;
+		if (scanAll) peopleScanAt.current = now;
 		const byOrg = new Map<string, string[]>();
 		const add = (orgId: string, id: string) => {
 			const ids = byOrg.get(orgId) ?? [];
@@ -458,9 +459,11 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			byOrg.set(orgId, ids);
 		};
 		setPeopleViewer(meRef.current?.user.id);
-		for (const session of sessionsRef.current) if (!session.isTerminated) add(current.id, session.id);
+		for (const session of sessionsRef.current) {
+			if (!session.isTerminated && (scanAll || needsLivePeople(session.id))) add(current.id, session.id);
+		}
 		for (const project of sharedRef.current?.projects ?? []) for (const session of project.sessions) if (!session.isTerminated) add(project.orgId, session.id);
-		return readSessionPeople(client, byOrg);
+		return readSessionPeople(client, byOrg, { skipPending: reason === "live" });
 	}, [client]);
 
 	const resolve = useCallback(async () => {
@@ -479,6 +482,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			if (orgRef.current && orgRef.current.id !== nextOrg.id) {
 				own = ++generation.current;
 				forgetCloudAccountCaches();
+				peopleScanAt.current = 0;
 				upsertedProjects.current.clear();
 				projectsRef.current = null;
 				projectsReadFor.current.clear();
@@ -500,6 +504,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			setError(null);
 			setStatus("ready");
 			await Promise.all([refreshProjects(), refreshSessions(), readConnections(), refreshNotifications(), refreshShared()]);
+			if (own !== generation.current) return;
 			void refreshPeople();
 			// Signed out or another account meanwhile: not this account's to register.
 			if (own === generation.current && !signingOut.current) syncCloudPush();
@@ -618,7 +623,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			if (!shouldPoll(AppState.currentState)) return;
 			if (resumed || !sessionRead.current) void refreshSessions();
 			void refreshNotifications();
-			void refreshPeople();
+			void refreshPeople(watching && !resumed ? "live" : "refresh");
 			if (Date.now() - sharedReadAt.current >= SHARED_POLL_MS) void refreshShared();
 		};
 		const start = () => {
@@ -699,6 +704,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		}
 		const own = generation.current;
 		await Promise.all([refreshProjects(), refreshSessions(), refreshConnections(), refreshNotifications(), refreshShared()]);
+		if (own !== generation.current) return;
 		void refreshPeople();
 		// So does the push registration: notifications just allowed, or a
 		// choice Cloud didn't take, goes again. Signed out or another account
