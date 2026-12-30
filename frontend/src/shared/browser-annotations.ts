@@ -154,8 +154,10 @@ export type BrowserAnnotationSubmitPayload = BrowserAnnotationPageSubmitPayload 
 	sessionToken: string;
 	snapshot?: BrowserAnnotationSnapshot;
 };
+/** The tab in front: what the annotation toolbar shows. */
 export type BrowserAnnotationStatePayload = {
 	viewId: string;
+	enabled: boolean;
 	count: number;
 	screenshotCount: number;
 	hasDraft: boolean;

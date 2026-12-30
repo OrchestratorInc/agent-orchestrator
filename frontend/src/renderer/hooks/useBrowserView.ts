@@ -1461,6 +1461,7 @@ export function useBrowserView({
 	useEffect(() => {
 		const offState = window.ao?.browser.onAnnotationState((payload) => {
 			if (payload.viewId !== viewIdRef.current) return;
+			setAnnotationModeState(payload.enabled);
 			setAnnotationState({
 				count: payload.count,
 				screenshotCount: payload.screenshotCount,

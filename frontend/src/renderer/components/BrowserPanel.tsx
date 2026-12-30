@@ -1091,7 +1091,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	);
 
 	const annotationStatusLabel =
-		status === "picking"
+		status === "picking" || (status === "idle" && annotationMode)
 			? t("browser.pickElement")
 			: status === "queued"
 				? queuedCount > 1

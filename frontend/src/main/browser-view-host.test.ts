@@ -30,6 +30,7 @@ import {
 import type {
 	BrowserAnnotationDraft,
 	BrowserAnnotationSession,
+	BrowserAnnotationStatePayload,
 	BrowserAnnotationSubmitPayload,
 } from "../shared/browser-annotations";
 import { parseAgentBrowserJSON } from "./agent-browser-runtime";
@@ -4442,6 +4443,41 @@ describe("agent browser runtime", () => {
 		);
 	});
 
+	it("annotates the tab in front as tabs switch, and leaves the others when it ends", async () => {
+		const { invoke, sendFromTab, sent, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		await invoke("browser:navigate", { viewId, url: "https://a.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://b.example.test/" });
+		await invoke("browser:openTab", { viewId });
+		const [a, b] = views.map((view) => view.webContents);
+		const modeSent = (page: typeof a) =>
+			page!.send.mock.calls.filter(([channel]) => channel === "browser:annotation:setMode").at(-1)?.[1]?.enabled;
+		const toolbar = () => {
+			const last = sent.filter(({ channel }) => /annotation:(state|canceled)/.test(channel)).at(-1)!;
+			return last.channel === "browser:annotation:state" && (last.payload as BrowserAnnotationStatePayload).enabled;
+		};
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+		await invoke("browser:annotation:setMode", { viewId, enabled: true, theme: { accent: "red" } });
+
+		await invoke("browser:selectTab", { viewId, tabId: "t2" });
+		expect(b!.send).toHaveBeenLastCalledWith("browser:annotation:setMode", { enabled: true, theme: { accent: "red" } });
+		expect(toolbar()).toBe(true);
+
+		await invoke("browser:selectTab", { viewId, tabId: "t3" });
+		expect(toolbar()).toBe(false);
+
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+		expect(toolbar()).toBe(true);
+		views[1]!.listeners.get("did-stop-loading")?.();
+		expect(b!.focus).not.toHaveBeenCalled();
+
+		sendFromTab("browser:annotation:cancel", a!.id, { reason: "escape" });
+		expect(modeSent(b)).toBe(false);
+		await invoke("browser:selectTab", { viewId, tabId: "t2" });
+		expect(modeSent(b)).toBe(false);
+		expect(toolbar()).toBe(false);
+	});
+
 	it("opens tabs beyond the former session cap", async () => {
 		const { host, mainContentView } = setupHost();
 		await host.execute("sess-1", "tabs");
@@ -7620,7 +7656,7 @@ describe("browser annotation IPC", () => {
 
 		expect(sent).toContainEqual({
 			channel: "browser:annotation:state",
-			payload: { viewId: "1:sess-1", count: 1, screenshotCount: 0, hasDraft: false },
+			payload: { viewId: "1:sess-1", enabled: false, count: 1, screenshotCount: 0, hasDraft: false },
 		});
 		const disablePayload = webContents.send.mock.calls.findLast(
 			([channel, payload]) => channel === "browser:annotation:setMode" && payload?.enabled === false,
@@ -7823,7 +7859,7 @@ describe("browser annotation IPC", () => {
 		views[1]!.listeners.get("did-stop-loading")?.();
 		expect(sent).toContainEqual({
 			channel: "browser:annotation:state",
-			payload: { viewId: ensured.viewId, count: 1, screenshotCount: 0, hasDraft: false },
+			payload: { viewId: ensured.viewId, enabled: true, count: 1, screenshotCount: 0, hasDraft: false },
 		});
 
 		sent.length = 0;
@@ -7831,7 +7867,7 @@ describe("browser annotation IPC", () => {
 		views[0]!.listeners.get("did-stop-loading")?.();
 		expect(sent).toContainEqual({
 			channel: "browser:annotation:state",
-			payload: { viewId: ensured.viewId, count: 0, screenshotCount: 0, hasDraft: false },
+			payload: { viewId: ensured.viewId, enabled: true, count: 0, screenshotCount: 0, hasDraft: false },
 		});
 	});
 
