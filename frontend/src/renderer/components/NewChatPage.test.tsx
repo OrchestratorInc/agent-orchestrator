@@ -409,6 +409,7 @@ describe("NewChatPage", () => {
 		const tray = h.workspace?.composerTray;
 		cleanup();
 		render(<QueryClientProvider client={client}>{tray}</QueryClientProvider>);
+		expect(screen.getByRole("button", { name: "Orchestrator: Standalone session" })).toHaveTextContent("This computer");
 		const filterTo = async (name: string) => {
 			await user.click(screen.getByRole("button", { name: "Orchestrator: Standalone session" }));
 			await user.click(screen.getByRole("menuitem", { name: /Machine/ }));
