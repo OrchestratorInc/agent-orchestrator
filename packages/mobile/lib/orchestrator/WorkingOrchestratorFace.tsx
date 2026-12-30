@@ -34,6 +34,7 @@ function ThinkingFace({ look, character, size, working }: Props) {
 	// Before paint, so a face that comes already at work is never seen at rest first.
 	useLayoutEffect(() => {
 		if (reduced || !visible) return;
+		setDrawn(undefined);
 		const next = createLiveFigure(figure, (frame) => setDrawn({ figure, frame }));
 		live.current = next;
 		return () => {
@@ -42,8 +43,7 @@ function ThinkingFace({ look, character, size, working }: Props) {
 		};
 	}, [figure, reduced, visible]);
 	useLayoutEffect(() => {
-		if (live.current) live.current.setThinking(working);
-		else if (!working) setDrawn(undefined);
+		live.current?.setThinking(working);
 	}, [figure, reduced, visible, working]);
 	const frame = !reduced && drawn?.figure === figure ? drawn.frame : still;
 	return <FigureDrawing look={look} figure={figure} frame={frame} size={size} bleed />;

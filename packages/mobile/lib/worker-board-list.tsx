@@ -1,6 +1,6 @@
 import { totalMemory } from "expo-device";
 import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentProps, type ReactElement, type RefObject } from "react";
 import { Alert, FlatList, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps, type ListViewToken } from "react-native";
 import { useWorkerScrollbar } from "./worker-scrollbar";
 import { BoardRowScope, createVisibleRows, VisibleRowsContext } from "./boardRowVisibility";
@@ -84,6 +84,19 @@ const sessionRow = (session: DashboardSession): BoardRow =>
 	isArchived(session)
 		? { kind: "archived", key: hostedSessionKey(session), session }
 		: { kind: "session", key: hostedSessionKey(session), session };
+
+function keepsRowOrder(previous: BoardRow[], next: BoardRow[]) {
+	if (previous === next || previous.every((row, index) => row.key === next[index]?.key)) return true;
+	const positions = new Map(previous.map((row, index) => [row.key, index]));
+	let last = -1;
+	for (const row of next) {
+		const position = positions.get(row.key);
+		if (position === undefined) continue;
+		if (position < last) return false;
+		last = position;
+	}
+	return true;
+}
 
 function AndroidBoardCell({ children, onFocusCapture, onLayout, style }: ComponentProps<typeof View>) {
 	return <View collapsable={false} onFocusCapture={onFocusCapture} onLayout={onLayout} style={style}>{children}</View>;
@@ -370,6 +383,7 @@ function WorkerBoard({
 	// with the empty board's height below; zero where nothing covers the list.
 	const restingTop = useRef(0);
 	const scrollY = useRef<number | null>(null);
+	const dragging = useRef(false);
 	const trackPosition = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
 		const offset = event.nativeEvent.contentOffset.y;
 		scrollY.current = offset;
@@ -704,13 +718,20 @@ function WorkerBoard({
 			windowSize: flingWindow ?? BOARD_LIST_WINDOW.windowSize,
 		};
 	const insetsForBars = Platform.OS === "ios" && contentInsetAdjustmentBehavior === "automatic";
-	const { indicator, props: scrollbarProps, hide: hideScrollbar } = useWorkerScrollbar(list, listData.length, fontScale, overlayTopInset, contentBottomInset);
+	const { indicator, props: scrollbarProps, show: showScrollbar, hide: hideScrollbar } = useWorkerScrollbar(list, listData.length, fontScale, overlayTopInset, contentBottomInset);
+	useLayoutEffect(() => {
+		dragging.current = false;
+	}, [active, identityKey]);
+	const handleDragStart = useCallback(() => {
+		dragging.current = true;
+		showScrollbar?.();
+	}, [showScrollbar]);
 	useEffect(() => {
 		if (!scrolling) return;
 		// Android can cancel a fling without sending momentum end.
 		let previous = scrollY.current;
 		const timer = setInterval(() => {
-			if (scrollY.current === previous) {
+			if (!dragging.current && scrollY.current === previous) {
 				setScrolling(false);
 				hideScrollbar?.();
 			}
@@ -719,11 +740,13 @@ function WorkerBoard({
 		return () => clearInterval(timer);
 	}, [scrolling, hideScrollbar]);
 	const handleScrollEnd = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+		dragging.current = false;
 		trackPosition(event);
 		hideScrollbar?.();
 		onScrollEnd?.(event);
 	}, [onScrollEnd, trackPosition, hideScrollbar]);
 	const handleMomentumEnd = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+		if (dragging.current) return;
 		setScrolling(false);
 		handleScrollEnd(event);
 	}, [handleScrollEnd]);
@@ -755,7 +778,14 @@ function WorkerBoard({
 		</View>
 	) : ListHeaderComponent;
 	const firstWorkerIndex = header ? 2 : 1;
-	// Anchor below both headers natively so FlatList can keep rendering during prepends.
+	const committedRows = useRef(listData);
+	const [, reanchor] = useReducer((n: number) => n + 1, 0);
+	const reading = readingOrder && !boardMoved && !searching;
+	const reordering = reading && !keepsRowOrder(committedRows.current, listData);
+	useLayoutEffect(() => {
+		committedRows.current = listData;
+		if (reordering) reanchor();
+	}, [listData, reordering]);
 	const renderAnchoredScroll = useCallback((props: ScrollViewProps) => (
 		<ScrollView {...props} maintainVisibleContentPosition={{ minIndexForVisible: firstWorkerIndex }} />
 	), [firstWorkerIndex]);
@@ -770,7 +800,7 @@ function WorkerBoard({
 					ref={list}
 					{...scrollbarProps}
 					data={listData}
-					renderScrollComponent={readingOrder && !boardMoved && !searching ? renderAnchoredScroll : undefined}
+					renderScrollComponent={reading && !reordering ? renderAnchoredScroll : undefined}
 					// The native scrollTo clamps to the list's own inset, which leaves out
 					// the one iOS adds for the bars, so "Show latest" could not reach the top.
 					scrollToOverflowEnabled={insetsForBars}
@@ -792,6 +822,7 @@ function WorkerBoard({
 					onEndReachedThreshold={1.5}
 					onScroll={handleScroll}
 					scrollEventThrottle={16}
+					onScrollBeginDrag={Platform.OS === "android" ? handleDragStart : undefined}
 					onScrollEndDrag={Platform.OS === "android" ? handleScrollEnd : onScrollEnd}
 					onMomentumScrollEnd={Platform.OS === "android" ? handleMomentumEnd : onScrollEnd}
 					onScrollToTop={onScrollEnd}
