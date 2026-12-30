@@ -100,6 +100,7 @@ test("takes Android total PSS only from a single matching process", () => {
   assert.throws(() => androidPss(dump + dump, "678"));
   assert.throws(() => androidPss(dump.replace("1040", "1040.5"), "678"));
   assert.throws(() => androidPss("TOTAL RSS: 2052", "678"));
+  assert.throws(() => androidPss("** MEMINFO in pid 678 [sample] **\nGot IoException! java.io.IOException: Timeout", "678"));
 });
 
 test("uses steady endpoints only, preserving nulls, units and cleanup", () => {
@@ -113,6 +114,12 @@ test("uses steady endpoints only, preserving nulls, units and cleanup", () => {
   assert.equal(result.peakObservedPending, 7);
   assert.equal(result.pendingSamples, 3);
   assert.equal(result.finalCleanup.phase, "cleanup");
+  for (const flag of [{ verified: "false" }, { control: 0 }, { controlDetected: null }]) {
+    assert.throws(() => summarizeSoak({ ...run, samples: [{ ...samples[1], ...flag }, samples[2]] }), /Invalid/);
+  }
+  const missing = summarizeSoak({ ...run, samples: [samples[2]] });
+  assert.equal(missing.reportedPeakPending, null);
+  assert.equal(missing.peakObservedPending, null);
   samples[1].settledHeapBytes = null;
   assert.equal(summarizeSoak(run).steadyHeapDeltaBytes, null);
   assert.equal(summarizeSoak({ ...run, samples: [samples[2]] }).steadyHeapDeltaBytes, null);
@@ -134,6 +141,7 @@ test("counts a dropped sync once per chat cycle and keeps anchor controls and nu
   assert.equal(result.cycles.length, 2);
   assert.deepEqual(result.cycles.flatMap(c => c.readings), rows);
   assert.throws(() => diagnostics([...rows, row]), /Duplicate/);
+  assert.throws(() => diagnostics([{ ...row, data: "live" }]), /synthetic/);
 });
 
 test("keeps device fault controls, peak counters and heap samples distinct", () => {

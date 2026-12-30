@@ -24,7 +24,7 @@ function validate(run) {
       (metric === "pss" && platform !== "android") || (metric === "footprint" && platform !== "ios")) {
     throw Error("Unsupported platform, metric or unit");
   }
-  if (!label(profile.phase) || !label(profile.probe) || profile.data !== "synthetic" || profile.synthetic === false) {
+  if (!label(profile.phase) || !label(profile.probe) || profile.data !== "synthetic" || (profile.synthetic !== undefined && profile.synthetic !== true)) {
     throw Error("Expected synthetic data with a phase and a named probe");
   }
   if (unit === "ms" && profile.clock !== "elapsed") throw Error("Latency requires an elapsed clock");
@@ -75,7 +75,7 @@ function paired(a, b) {
   return {
     rows, orders: orders.map(median), delta: median(deltas),
     a: median(rows.map(row => row.a)), b: median(rows.map(row => row.b)),
-    min: Math.min(...deltas), max: Math.max(...deltas),
+    min: deltas.reduce((a, b) => Math.min(a, b)), max: deltas.reduce((a, b) => Math.max(a, b)),
   };
 }
 

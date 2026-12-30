@@ -1,5 +1,7 @@
 import { validateSource } from "./compare.mjs";
 
+const maximum = readings => readings.length ? readings.reduce((a, b) => Math.max(a, b)) : null;
+
 export function summarizeSoak(input) {
   validateSource(input);
   const { samples, ...source } = input;
@@ -19,6 +21,9 @@ export function summarizeSoak(input) {
     if (!phases.includes(phase) || !Number.isSafeInteger(cycle) || cycle < 0 ||
         (previous && (phases.indexOf(phase) < phases.indexOf(previous.phase) ||
         (phase === previous.phase && cycle !== previous.cycle + 1)))) throw Error("Invalid phase or cycle sequence");
+    for (const flag of ["verified", "control", "controlDetected"]) {
+      if (Object.hasOwn(sample, flag) && typeof sample[flag] !== "boolean") throw Error(`Invalid ${flag}`);
+    }
     for (const key of metrics) {
       const value = sample[key];
       if (value !== null && (!Number.isFinite(value) || value < 0 || (key !== "recoveryMs" && !Number.isSafeInteger(value)))) {
@@ -44,8 +49,8 @@ export function summarizeSoak(input) {
     detectedChatCycles: source.journey === "chat-stream-recovery"
       ? samples.filter(s => s.control === true && s.controlDetected === true).length : 0,
     steadyHeapDeltaBytes: comparable && first != null && last != null ? last - first : null,
-    reportedPeakPending: peaks.length ? Math.max(...peaks) : null,
-    peakObservedPending: pending.length ? Math.max(...pending) : null,
+    reportedPeakPending: maximum(peaks),
+    peakObservedPending: maximum(pending),
     pendingSamples: pending.length,
     finalCleanup: counts.cleanup ? samples.at(-1) : null,
   };
@@ -56,7 +61,8 @@ export function diagnostics(rows) {
   const groups = new Map();
   if (!rows.length) throw Error("No diagnostic samples");
   for (const row of rows) {
-    if (row.synthetic !== true || !Number.isSafeInteger(row.cycle) || row.cycle < 0 ||
+    if (row.synthetic !== true || (row.data !== undefined && row.data !== "synthetic") ||
+        !Number.isSafeInteger(row.cycle) || row.cycle < 0 ||
         typeof row.verified !== "boolean" || typeof row.control !== "boolean" || typeof row.controlDetected !== "boolean" ||
         (row.value === null ? !row.unavailable?.trim() : !Number.isFinite(row.value) || row.unavailable != null)) {
       throw Error("Incomplete synthetic diagnostic");

@@ -55,11 +55,11 @@ echo "$out/report.html"
 
 For latency metrics include `clock: "elapsed"`. In a disposable test harness, import `startProbe` from `probe.mjs`, call `const probe = startProbe()` at input, then `probe.tick()` at the named work site. Call `probe.finish(verified)` once at the endpoint. Use `work` or `elapsedMs` as the sample value and retain `raw`. A JS callback measures JS response. It cannot certify displayed pixels. Use a presentation trace with content verification for pixel latency. Never time a remote driver round trip. Frame cadence, jank, energy and leak diagnosis are unsupported.
 
-For a dedicated synthetic Android emulator, verify the expected foreground package and stable PID throughout. At the same settle delay on each run, read one process only.
+For a dedicated synthetic Android emulator, verify the expected foreground package and stable PID throughout. At the same settle delay on each run, read one process only. The Android 13 example uses `--local` to avoid calling back into a busy app. Record this in `probe` and keep collection mode fixed. Treat a timeout as unavailable.
 
 ```sh
 pid=$(adb -s "$SERIAL" shell pidof -s "$PACKAGE")
-adb -s "$SERIAL" shell dumpsys meminfo -s "$pid" | node "$tool/report.mjs" pss "$pid"
+adb -s "$SERIAL" shell dumpsys meminfo --local -s "$pid" | node "$tool/report.mjs" pss "$pid"
 ```
 
 ## Read the result
