@@ -153,9 +153,9 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 			if err != nil {
 				return Status{}, err
 			}
-			return Status{Result: result}, nil
+			return Status{Cancelled: existing.cancelled.Load(), Result: result}, nil
 		default:
-			return Status{Running: true}, nil
+			return Status{Running: true, Cancelled: existing.cancelled.Load()}, nil
 		}
 	}
 
@@ -184,29 +184,36 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	r.provisioning[req.RequestID] = runCancel
 	r.mu.Unlock()
 
-	provisionFailed := func() {
+	provisionFailed := func(cancelled bool) {
 		runCancel()
 		r.mu.Lock()
 		delete(r.provisioning, req.RequestID)
+		if cancelled {
+			rn := &run{req: req, cancel: runCancel, done: make(chan struct{})}
+			rn.cancelled.Store(true)
+			rn.result = &Result{Passed: false, Summary: "cancelled during setup"}
+			close(rn.done)
+			r.runs[req.RequestID] = rn
+		}
 		r.mu.Unlock()
 	}
 
 	if err := validateTestPlan(req.Platform, req.TestPlan); err != nil {
-		provisionFailed()
+		provisionFailed(false)
 		return Status{}, err
 	}
 
 	p, err := r.platformFor(ctx, req.Platform)
 	if err != nil {
-		provisionFailed()
+		provisionFailed(false)
 		return Status{}, err
 	}
 
 	localName := localBuildName(req.RequestID)
 	if err := r.fetchBuildIfMissing(runCtx, p, req, localName); err != nil {
-		ctxErr := runCtx.Err()
-		provisionFailed()
-		if ctxErr != nil {
+		cancelled := runCtx.Err() != nil
+		provisionFailed(cancelled)
+		if cancelled {
 			return Status{Cancelled: true, Result: &Result{Passed: false, Summary: "cancelled during build download"}}, nil
 		}
 		return Status{}, fmt.Errorf("build provisioning failed: %w", err)
@@ -214,9 +221,9 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 
 	paths, err := p.VerifyBuild(runCtx, localName)
 	if err != nil {
-		ctxErr := runCtx.Err()
-		provisionFailed()
-		if ctxErr != nil {
+		cancelled := runCtx.Err() != nil
+		provisionFailed(cancelled)
+		if cancelled {
 			return Status{Cancelled: true, Result: &Result{Passed: false, Summary: "cancelled during build verification"}}, nil
 		}
 		return Status{}, fmt.Errorf("build verification failed: %w", err)
@@ -224,9 +231,9 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 
 	if ap, ok := p.(*AndroidPlatform); ok {
 		if err := ap.verifyAPKMetadata(runCtx, paths, req.TestPlan); err != nil {
-			ctxErr := runCtx.Err()
-			provisionFailed()
-			if ctxErr != nil {
+			cancelled := runCtx.Err() != nil
+			provisionFailed(cancelled)
+			if cancelled {
 				return Status{Cancelled: true, Result: &Result{Passed: false, Summary: "cancelled during metadata verification"}}, nil
 			}
 			return Status{}, fmt.Errorf("APK metadata verification failed: %w", err)
@@ -237,11 +244,11 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	if ip, ok := p.(*IOSPhysicalPlatform); ok {
 		verified, err := ip.verifyXCTestRunPackage(paths, req.TestPlan)
 		if err != nil {
-			provisionFailed()
+			provisionFailed(false)
 			return Status{}, fmt.Errorf("iOS package verification failed: %w", err)
 		}
 		if len(verified.AppPaths) == 0 {
-			provisionFailed()
+			provisionFailed(false)
 			return Status{}, fmt.Errorf("iOS package verification produced no install paths for %q", req.TestPlan)
 		}
 		resolvedTestPlan = verified.Name
@@ -250,9 +257,20 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 
 	capture := parseCapture(req.DataCapture)
 
-	rn := &run{req: req, cancel: runCancel, done: make(chan struct{})}
 	r.mu.Lock()
 	delete(r.provisioning, req.RequestID)
+	cancelExp, revoked := r.precancelled[req.RequestID]
+	if (revoked && (cancelExp.IsZero() || time.Now().Before(cancelExp))) || (!req.ExpiresAt.IsZero() && time.Now().After(req.ExpiresAt)) {
+		rn := &run{req: req, cancel: runCancel, done: make(chan struct{})}
+		rn.cancelled.Store(true)
+		rn.result = &Result{Passed: false, Summary: "cancelled during setup"}
+		close(rn.done)
+		r.runs[req.RequestID] = rn
+		r.mu.Unlock()
+		runCancel()
+		return Status{Cancelled: true, Result: &Result{Passed: false, Summary: "cancelled during setup"}}, nil
+	}
+	rn := &run{req: req, cancel: runCancel, done: make(chan struct{})}
 	r.runs[req.RequestID] = rn
 	r.mu.Unlock()
 
@@ -350,8 +368,12 @@ func (r *Runner) sweepExpiredPrecancelled() {
 func (r *Runner) PollTest(_ context.Context, requestID string) (Status, error) {
 	r.mu.Lock()
 	rn, ok := r.runs[requestID]
+	_, provisioning := r.provisioning[requestID]
 	r.mu.Unlock()
 	if !ok {
+		if provisioning {
+			return Status{Running: true}, nil
+		}
 		return Status{}, errors.New("unknown test request")
 	}
 
