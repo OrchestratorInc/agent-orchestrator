@@ -525,7 +525,7 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 	// AO_DATA_DIR too: a harness may start the server with exactly this env, and
 	// without it config.Load needs $HOME to find the data dir.
 	serverEnv := make(map[string]string, 5)
-	if harness == domain.HarnessOpenHands {
+	if harness == domain.HarnessOpenHands || harness == domain.HarnessHermes {
 		serverEnv[config.EnvMCPClient] = string(harness)
 	}
 	for _, key := range []string{EnvSessionID, EnvRunFile, EnvDataDir} {
@@ -551,6 +551,7 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 	command, args := mcpServerCommand(executable)
 	stdio := ports.ChatMCPServerConfig{
 		Name: "ao", Type: "stdio", Command: command, Args: args, Env: serverEnv,
+		BrowserCapabilityInEnv: harness == domain.HarnessHermes && env[EnvAgentBrowserURL] == "" && m.browserScriptsAvailable(ctx),
 	}
 	if supportsHTTPMCP(harness) {
 		if httpCfg, ok := m.aoMCPServer(env[EnvSessionID], env[envComputerUseTarget]); ok {

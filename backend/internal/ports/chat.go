@@ -510,6 +510,9 @@ type ChatMCPServerConfig struct {
 	URL     string
 	Headers map[string]string
 	Relay   *ChatMCPServerConfig
+	// BrowserCapabilityInEnv supplies the session credential at ACP setup
+	// when a shared gateway starts AO's server outside the viewer process.
+	BrowserCapabilityInEnv bool `json:"-"`
 }
 
 // ChatInternalReplayResourceURI is reserved for AO's reconstructed edit context.

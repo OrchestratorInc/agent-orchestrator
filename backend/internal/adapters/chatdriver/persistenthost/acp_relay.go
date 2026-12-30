@@ -888,22 +888,34 @@ func (r *acpRelay) captureResponse(request acpClientRequest, envelope map[string
 }
 
 func acpAOMCPState(params json.RawMessage) (aoURL, browserCapability string, hasServers bool) {
+	type pair struct {
+		Name  string `json:"name"`
+		Value string `json:"value"`
+	}
 	var payload struct {
 		MCPServers []struct {
 			Name    string `json:"name"`
 			Type    string `json:"type"`
 			URL     string `json:"url"`
-			Headers []struct {
-				Name  string `json:"name"`
-				Value string `json:"value"`
-			} `json:"headers"`
+			Headers []pair `json:"headers"`
+			Env     []pair `json:"env"`
 		} `json:"mcpServers"`
 	}
 	if json.Unmarshal(params, &payload) != nil || payload.MCPServers == nil {
 		return "", "", false
 	}
 	for _, srv := range payload.MCPServers {
-		if srv.Name != "ao" || !strings.EqualFold(srv.Type, "http") {
+		if srv.Name != "ao" {
+			continue
+		}
+		if srv.Type == "" || srv.Type == "stdio" {
+			for _, entry := range srv.Env {
+				if entry.Name == "AO_BROWSER_CAPABILITY" {
+					return "", entry.Value, true
+				}
+			}
+		}
+		if !strings.EqualFold(srv.Type, "http") {
 			continue
 		}
 		aoURL = strings.TrimSpace(srv.URL)

@@ -148,6 +148,14 @@ func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[str
 		}
 		env = map[string]string{"HERMES_EPHEMERAL_SYSTEM_PROMPT": combined}
 	}
+	// The first viewer can start a gateway shared by unrelated sessions.
+	// Supply the credential only to this session's editor MCP server.
+	if cfg.Env["AO_BROWSER_CAPABILITY"] != "" {
+		if env == nil {
+			env = make(map[string]string)
+		}
+		env["AO_BROWSER_CAPABILITY"] = ""
+	}
 	return args, env, nil
 }
 

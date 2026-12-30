@@ -280,7 +280,7 @@ func (s *server) callBrowserRun(ctx context.Context, req *mcp.CallToolRequest) (
 	// These clients discard all non-text blocks. Preserve the validated
 	// display bytes as data URLs on their transports only.
 	switch domain.AgentHarness(s.cfg.MCPClient) {
-	case domain.HarnessStakpak, domain.HarnessMemcode:
+	case domain.HarnessStakpak, domain.HarnessMemcode, domain.HarnessHermes:
 		for i, block := range result.Content {
 			if img, ok := block.(*mcp.ImageContent); ok {
 				result.Content[i] = mcpText("data:" + img.MIMEType + ";base64," + base64.StdEncoding.EncodeToString(img.Data))

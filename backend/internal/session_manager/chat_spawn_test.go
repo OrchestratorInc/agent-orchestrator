@@ -1825,6 +1825,15 @@ func TestChatExtensionGetsOnlyTheDaemonExecutableForTheCurrentCapability(t *test
 	if len(servers) != 1 || servers[0].Env["AO_MCP_CLIENT"] != "openhands" || servers[0].Env[EnvBrowserCapability] != "" {
 		t.Fatal("OpenHands needs its compatible stdio schema without serializing the capability")
 	}
+	for _, enabled := range []bool{true, false} {
+		mgr.SetBrowserScripts(func(context.Context) bool { return enabled }, func() bool { return true })
+		servers = mgr.aoMCPServers(context.Background(), domain.HarnessHermes, rec.Kind, env)
+		if len(servers) != 1 || servers[0].Env["AO_MCP_CLIENT"] != "hermes" ||
+			servers[0].Env[EnvBrowserCapability] != "" || servers[0].BrowserCapabilityInEnv != enabled {
+			t.Fatal("only the active Hermes editor should get its credential at ACP session setup")
+		}
+	}
+	mgr.SetBrowserScripts(func(context.Context) bool { return true }, func() bool { return true })
 	t.Setenv("KIMI_MCP_TOOL_TIMEOUT_MS", "")
 	rec.Harness = domain.HarnessKimi
 	store.sessions[rec.ID] = rec

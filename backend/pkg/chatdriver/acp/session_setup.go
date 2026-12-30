@@ -135,10 +135,17 @@ func normalizeMCPServersWithBrowserCapability(configs []ports.ChatMCPServerConfi
 			if strings.TrimSpace(config.Command) == "" {
 				return nil, errors.Errorf("ACP MCP server %q requires a command", name)
 			}
+			env := config.Env
+			if config.BrowserCapabilityInEnv && name == "ao" && env["AO_SESSION_ID"] != "" && browserCapability != "" {
+				// Only the viewer's private editor request gets the current
+				// credential, never the reusable server config or argv.
+				env = maps.Clone(env)
+				env["AO_BROWSER_CAPABILITY"] = browserCapability
+			}
 			// Claude Code skips a server whose args is null rather than [].
 			servers = append(servers, acpsdk.McpServer{Stdio: &acpsdk.McpServerStdio{
 				Name: name, Command: config.Command, Args: append([]string{}, config.Args...),
-				Env: environmentVariables(config.Env),
+				Env: environmentVariables(env),
 			}})
 		case "http":
 			if !caps.Http && config.Relay != nil && strings.TrimSpace(config.Relay.Command) != "" {

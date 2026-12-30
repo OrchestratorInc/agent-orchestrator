@@ -301,7 +301,7 @@ func TestMCPBrowserRunForwardsCapabilityTimeoutFencesOutputAndAttachesImages(t *
 		t.Fatalf("image block = %+v", got.Content[2])
 	}
 
-	for _, client := range []string{"stakpak", "memcode"} {
+	for _, client := range []string{"stakpak", "memcode", "hermes"} {
 		t.Setenv("AO_MCP_CLIENT", client)
 		result := runMCPWithDaemon(t, daemon, mcpCall("browser_run", map[string]any{"code": "display(await page.screenshot())"}))[0].Result
 		if len(result.Content) != 3 || result.Content[2].Type != "text" || result.Content[2].Text != "data:image/png;base64,"+pngB64 {
