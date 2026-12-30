@@ -6764,6 +6764,7 @@
 	"chat.botReply.needsInput": "Yanıtınız gerekiyor",
 	"mention.changed": "Değiştirildi",
 	"composerMenu.skills": "Beceriler",
+	"composerMenu.skill": "Beceri",
 	"composerMenu.skillCount_one": "{{count}} beceri",
 	"composerMenu.skillCount_other": "{{count}} beceri",
 	"composerMenu.sessionCount_one": "{{count}} oturum",

@@ -6857,6 +6857,7 @@
 	"chat.botReply.needsInput": "需要你回答",
 	"mention.changed": "已修改",
 	"composerMenu.skills": "技能",
+	"composerMenu.skill": "技能",
 	"composerMenu.skillCount_one": "{{count}} 个技能",
 	"composerMenu.skillCount_other": "{{count}} 个技能",
 	"composerMenu.sessionCount_one": "{{count}} 个会话",

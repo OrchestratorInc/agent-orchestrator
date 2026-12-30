@@ -7225,6 +7225,7 @@
 	"chat.botReply.needsInput": "Ждёт вашего ответа",
 	"mention.changed": "Изменён",
 	"composerMenu.skills": "Навыки",
+	"composerMenu.skill": "Навык",
 	"composerMenu.skillCount_one": "{{count}} навык",
 	"composerMenu.skillCount_few": "{{count}} навыка",
 	"composerMenu.skillCount_many": "{{count}} навыков",

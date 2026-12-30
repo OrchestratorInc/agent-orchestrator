@@ -6875,6 +6875,7 @@
 	"chat.botReply.needsInput": "답변이 필요함",
 	"mention.changed": "수정됨",
 	"composerMenu.skills": "스킬",
+	"composerMenu.skill": "스킬",
 	"composerMenu.skillCount_one": "스킬 {{count}}개",
 	"composerMenu.skillCount_other": "스킬 {{count}}개",
 	"composerMenu.sessionCount_one": "세션 {{count}}개",

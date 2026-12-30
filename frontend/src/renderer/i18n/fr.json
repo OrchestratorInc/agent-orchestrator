@@ -7096,6 +7096,7 @@
 	"chat.botReply.needsInput": "Attend votre réponse",
 	"mention.changed": "Modifié",
 	"composerMenu.skills": "Skills",
+	"composerMenu.skill": "Skill",
 	"composerMenu.skillCount_one": "{{count}} skill",
 	"composerMenu.skillCount_many": "{{count}} skills",
 	"composerMenu.skillCount_other": "{{count}} skills",

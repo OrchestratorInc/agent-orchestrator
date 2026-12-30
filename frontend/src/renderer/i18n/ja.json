@@ -6875,6 +6875,7 @@
 	"chat.botReply.needsInput": "回答が必要です",
 	"mention.changed": "変更",
 	"composerMenu.skills": "スキル",
+	"composerMenu.skill": "スキル",
 	"composerMenu.skillCount_one": "{{count}} 件のスキル",
 	"composerMenu.skillCount_other": "{{count}} 件のスキル",
 	"composerMenu.sessionCount_one": "{{count}} 件のセッション",
