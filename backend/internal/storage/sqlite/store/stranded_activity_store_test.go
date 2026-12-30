@@ -2,11 +2,14 @@ package store_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
@@ -427,4 +430,28 @@ func TestCleanupOwnedControllerWorkLeavesAReboundConversationsDetachedRows(t *te
 	if got := read(); got != domain.ActivityStatusFailed {
 		t.Fatalf("run after its own controller's cleanup = %q, want failed", got)
 	}
+}
+
+func TestStrandedActivityUpdatesFindRunningRowsInCoveringIndex(t *testing.T) {
+	dir := t.TempDir()
+	sqlitetest.MustOpenAt(t, dir)
+	recorder := &planRecorder{DBTX: openRawDB(t, dir), t: t}
+	q := gen.New(recorder)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan := strings.Join(recorder.plans, "\n")
+		if !strings.Contains(plan, "COVERING INDEX idx_conversation_activities_pending") {
+			t.Errorf("expected running activities to be filtered in the index, got:\n%s", plan)
+		}
+		recorder.plans = nil
+	}
+	check(q.SettleStrandedConversationActivities(t.Context(), gen.SettleStrandedConversationActivitiesParams{
+		ConversationID: "chat", UpdatedAt: histClock,
+	}))
+	check(q.FailDetachedSubagentActivities(t.Context(), gen.FailDetachedSubagentActivitiesParams{
+		ConversationID: "chat", UpdatedAt: histClock,
+	}))
 }
