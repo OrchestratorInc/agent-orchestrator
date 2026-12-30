@@ -55,11 +55,12 @@ function layoutScript(slides: SlidePdfRequest["slides"]): string {
 	const painted = [document.body, document.documentElement].map((el) => getComputedStyle(el))
 		.find((css) => css.backgroundImage !== "none" || !/^(transparent|rgba\\(.*, 0\\))$/.test(css.backgroundColor));
 	const canvas = painted ? painted.background : "#fff";
-	let pages = 0;
+	let pages = 0, order = 0;
 	for (const { index, notes } of wanted) {
 		const slide = all[index];
 		if (!slide) continue;
 		slide.setAttribute("data-ao-print", pages++ ? "" : "first");
+		slide.style.setProperty("order", ++order, "important");
 		if (!notes) continue;
 		const host = document.createElement("div");
 		host.setAttribute("data-ao-print", "");
@@ -67,7 +68,9 @@ function layoutScript(slides: SlidePdfRequest["slides"]): string {
 		root.innerHTML = "<style>" + ${JSON.stringify(NOTES_CSS)} + "</style><main><h1></h1><div></div></main>";
 		root.querySelector("h1").textContent = notes.title;
 		root.querySelector("div").innerHTML = notes.html;
-		slide.after(host);
+		// Last in the page and placed by order: between two slides it would undo the deck's section + section rules.
+		host.style.setProperty("order", ++order, "important");
+		document.body.append(host);
 	}
 	// Ahead of the deck's own styles, so any background a slide has wins over the page's.
 	const base = document.createElement("style");
@@ -76,11 +79,12 @@ function layoutScript(slides: SlidePdfRequest["slides"]): string {
 	const style = document.createElement("style");
 	style.textContent = "@page{size:${WIDTH}px ${HEIGHT}px;margin:0}" +
 		"html,body{margin:0!important;padding:0!important;border:0!important;width:${WIDTH}px!important;max-width:none!important;height:auto!important;min-height:0!important;overflow:visible!important;background:transparent!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}" +
-		"body{display:block!important;position:static!important}" +
+		"body{display:flex!important;flex-flow:column!important;align-items:flex-start!important;gap:0!important;position:static!important}" +
 		"body>:not([data-ao-print]){display:none!important}" +
+		"body>[data-ao-print]{flex:none!important}" +
 		"body>section[data-ao-print]{position:relative!important;inset:auto!important;float:none!important;margin:0!important;box-sizing:border-box!important;" +
 		"width:${WIDTH}px!important;height:${HEIGHT}px!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;overflow:hidden!important;transform:none!important;break-inside:avoid!important}" +
-		"body>div[data-ao-print]{all:initial;display:block!important}" +
+		"body>div[data-ao-print]{all:initial;flex:none!important;display:block!important}" +
 		"body>[data-ao-print]:not([data-ao-print=first]){break-before:page!important}";
 	document.head.append(style);
 	const pictures = Array.from(document.images, (img) => {

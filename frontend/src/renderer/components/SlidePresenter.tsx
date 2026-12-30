@@ -177,15 +177,17 @@ function SpeakerView({ index, onClose, onStep, onSwap, page, revision, slides, t
 				<ShowButton label={t("artifacts.slides.show.end")} onClick={onClose}><X aria-hidden="true" className={icon} /></ShowButton>
 			</div>
 			<div className="flex min-h-0 flex-1 gap-4 p-4">
-				<div className="relative min-w-0 flex-1" inert>
-					<DeckFrame index={index} key={revision} page={page} title={title} />
+				<div className="[container-type:size] min-w-0 flex-1" inert>
+					<div className="relative aspect-video w-[min(100cqw,calc(100cqh*16/9))] overflow-hidden border border-border">
+						<DeckFrame index={index} key={`${page} ${revision}`} page={page} title={title} />
+					</div>
 				</div>
 				<div className="flex w-2/5 min-w-0 flex-col gap-4">
 					<div className="flex shrink-0 flex-col gap-2">
 						<span className="text-xs text-muted-foreground">{t(index === count - 1 ? "artifacts.slides.show.last" : "artifacts.slides.show.next")}</span>
 						{/* Kept loaded on the last slide, so going back shows it at once. */}
-						<div className="relative aspect-video" hidden={index === count - 1} inert>
-							<DeckFrame index={Math.min(index + 1, count - 1)} key={revision} page={page} title={title} />
+						<div className="relative aspect-video overflow-hidden border border-border" hidden={index === count - 1} inert>
+							<DeckFrame index={Math.min(index + 1, count - 1)} key={`${page} ${revision}`} page={page} title={title} />
 						</div>
 					</div>
 					<div className="flex min-h-0 flex-1 flex-col gap-2">
@@ -204,8 +206,8 @@ function SpeakerView({ index, onClose, onStep, onSwap, page, revision, slides, t
 function AudienceView({ index, onClose, onStep, page, revision, title }: Deck & { onClose: () => void }) {
 	const { t } = useTranslation();
 	return (
-		<div className="group relative h-full">
-			<DeckFrame index={index} key={revision} onStep={onStep} page={page} title={title} />
+		<div className="group relative h-full overflow-hidden">
+			<DeckFrame index={index} key={`${page} ${revision}`} onStep={onStep} page={page} title={title} />
 			<div className="editor-surface absolute right-3 bottom-3 flex items-center gap-0.5 rounded-(--radius-overlay) border p-1 opacity-0 shadow-(--shadow-popover) transition-opacity duration-fast group-hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none">
 				<ShowButton label={t("artifacts.slides.show.fullscreen")} onClick={toggleFullscreen}><Maximize2 aria-hidden="true" className="size-icon-md" /></ShowButton>
 				<ShowButton label={t("artifacts.slides.show.end")} onClick={onClose}><X aria-hidden="true" className="size-icon-md" /></ShowButton>
@@ -214,27 +216,28 @@ function AudienceView({ index, onClose, onStep, page, revision, title }: Deck & 
 	);
 }
 
-/** The deck's page showing one slide. With `onStep`, arrow keys pressed in it turn the slide. */
+/** The deck's page showing one slide, edge to edge. With `onStep`, arrow keys pressed in it turn the slide. */
 function DeckFrame({ index, onStep, page, title }: { index: number; onStep?: (to: number) => void; page: string; title: string }) {
 	const frameRef = useRef<HTMLIFrameElement>(null);
+	const [first] = useState(index);
+	const shown = useRef(index);
+	useEffect(() => {
+		if (shown.current === index) return;
+		shown.current = index;
+		frameRef.current?.contentWindow?.location.replace(deckPage(page, { mode: "stage", index }));
+	}, [index, page]);
 	useEffect(() => {
 		const frame = frameRef.current;
 		const host = frame?.ownerDocument.defaultView;
-		if (!frame || !host) return;
-		const send = () => frame.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { deck: { index, edit: false } } }, "*");
+		if (!frame || !host || !onStep) return;
 		const onMessage = ({ data, source }: MessageEvent) => {
-			if (source !== frame.contentWindow || data?.jsonrpc !== "2.0") return;
-			if (data.method === "ao/deckReady") send();
-			else if (data.method === "ao/deckKey" && data.params?.action === "next") onStep?.(index + 1);
-			else if (data.method === "ao/deckKey" && data.params?.action === "previous") onStep?.(index - 1);
+			if (source !== frame.contentWindow || data?.jsonrpc !== "2.0" || data.method !== "ao/deckKey") return;
+			if (data.params?.action === "next") onStep(index + 1);
+			else if (data.params?.action === "previous") onStep(index - 1);
 		};
-		send();
-		frame.addEventListener("load", send);
 		host.addEventListener("message", onMessage);
-		return () => {
-			frame.removeEventListener("load", send);
-			host.removeEventListener("message", onMessage);
-		};
+		return () => host.removeEventListener("message", onMessage);
 	}, [index, onStep]);
-	return <iframe className="absolute inset-0 h-full w-full border-0" ref={frameRef} sandbox="allow-scripts allow-forms allow-same-origin" src={deckPage(page, { mode: "stage" })} title={title} />;
+	// The page keeps 16px around its slide, which are left outside here.
+	return <iframe className="absolute -inset-4 h-[calc(100%+2rem)] w-[calc(100%+2rem)] max-w-none border-0" ref={frameRef} sandbox="allow-scripts allow-forms allow-same-origin" src={deckPage(page, { mode: "stage", index: first })} title={title} />;
 }

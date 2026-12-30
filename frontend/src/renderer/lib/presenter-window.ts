@@ -5,7 +5,6 @@ export function openPresenterWindow(title: string): Window | null {
 	const opened = window.open("about:blank", PRESENTER_WINDOW_NAME, "popup,width=1120,height=720");
 	if (!opened) return null;
 	const page = opened.document;
-	page.title = title;
 	page.head.replaceChildren();
 	page.body.replaceChildren();
 	for (const { name, value } of document.documentElement.attributes) page.documentElement.setAttribute(name, value);
@@ -16,5 +15,6 @@ export function openPresenterWindow(title: string): Window | null {
 		if (sheet instanceof HTMLLinkElement) copy.setAttribute("href", sheet.href);
 		page.head.append(copy);
 	}
+	page.title = title;
 	return opened;
 }
