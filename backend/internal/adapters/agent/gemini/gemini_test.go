@@ -269,6 +269,45 @@ func TestCancelledLaunch(t *testing.T) {
 	}
 }
 
+func TestGeminiBrowserSettingsPreserveTrustAndOtherServers(t *testing.T) {
+	ws, ctx := t.TempDir(), context.Background()
+	path := hooks.Path(ws)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"mcpServers":{"custom":{"url":"original"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := New()
+	cfg := ports.WorkspaceHookConfig{WorkspacePath: ws, BrowserRunCommand: filepath.Join(ws, "my bin", "ao")}
+	for _, chat := range []bool{false, true, false} {
+		cfg.ChatMode = chat
+		if err := p.GetAgentHooks(ctx, cfg); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		var settings struct{ MCPServers map[string]map[string]any }
+		if err != nil || json.Unmarshal(data, &settings) != nil || settings.MCPServers["custom"]["url"] != "original" {
+			t.Fatal("lost existing server settings")
+		}
+		want := map[string]any{"command": cfg.BrowserRunCommand, "args": []any{"mcp", "--browser-run-only"}, "timeout": float64(630000)}
+		if chat {
+			want = nil // ACP already provides the server.
+		}
+		if !reflect.DeepEqual(settings.MCPServers["ao"], want) {
+			t.Errorf("unexpected Gemini browser server or permission override for chat=%t", chat)
+		}
+	}
+	if err := p.UninstallHooks(ctx, ws); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	var result map[string]any
+	if err != nil || json.Unmarshal(data, &result) != nil || !reflect.DeepEqual(result["mcpServers"], map[string]any{"custom": map[string]any{"url": "original"}}) {
+		t.Fatal("wrong MCP servers after uninstall")
+	}
+}
+
 func TestHooksPreserveSettingsAndReconcile(t *testing.T) {
 	ws := t.TempDir()
 	dir := filepath.Join(ws, ".gemini")

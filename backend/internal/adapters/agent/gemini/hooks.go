@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -25,12 +26,26 @@ var hooks = hooksjson.Manager{
 // GetAgentHooks installs Gemini hooks. BeforeAgent receives AO's instructions through the native
 // additionalContext response from ao hooks, preserving Gemini's system prompt.
 func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
-	return hooks.Install(ctx, cfg.WorkspacePath)
+	exe := cfg.BrowserRunCommand
+	if cfg.ChatMode {
+		exe = "" // ACP already supplies ao.
+	}
+	return withBrowser(exe).Install(ctx, cfg.WorkspacePath)
+}
+
+func withBrowser(exe string) hooksjson.Manager {
+	m := hooks
+	m.EditSettings = func(settings map[string]json.RawMessage) {
+		server := browsertool.Server(exe)
+		server.Timeout = 630_000
+		browsertool.UpdateMCPSettings(settings, server)
+	}
+	return m
 }
 
 // UninstallHooks removes only AO-managed hook entries.
 func (p *Plugin) UninstallHooks(ctx context.Context, ws string) error {
-	return hooks.Uninstall(ctx, ws)
+	return withBrowser("").Uninstall(ctx, ws)
 }
 
 // AreHooksInstalled reports whether any AO hook entry exists.

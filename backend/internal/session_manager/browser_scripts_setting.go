@@ -56,7 +56,7 @@ func (m *Manager) browserRoute(ctx context.Context, chat bool) browserRoute {
 	case domain.HarnessPi, domain.HarnessOMP, domain.HarnessTau:
 		return browserNative
 	case domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessKilocode, domain.HarnessOpenInterpreter,
-		domain.HarnessAmp, domain.HarnessQwen, domain.HarnessCopilot, domain.HarnessGoose, domain.HarnessMiMoCode, domain.HarnessCrush:
+		domain.HarnessAmp, domain.HarnessQwen, domain.HarnessCopilot, domain.HarnessGoose, domain.HarnessMiMoCode, domain.HarnessCrush, domain.HarnessGemini:
 		return browserToolOnly
 	}
 	return browserStdin

@@ -25,8 +25,8 @@ func Server(exe string) Stdio {
 // An empty command removes it. Never adopt a user's "ao" server, including
 // one with custom environment, approval, or other unrecognized settings.
 func UpdateServers(settings map[string]any, key string, server Stdio) bool {
-	servers, ok := settings[key].(map[string]any)
-	if !ok {
+	servers, _ := settings[key].(map[string]any)
+	if servers == nil {
 		if settings == nil || settings[key] != nil || server.Command == "" {
 			return false
 		}
@@ -56,6 +56,31 @@ func UpdateServers(settings map[string]any, key string, server Stdio) bool {
 		}
 	} else {
 		servers["ao"] = server
+	}
+	return true
+}
+
+// UpdateMCPSettings reconciles the "mcpServers" section of JSON settings
+// without decoding the rest of the user's file.
+func UpdateMCPSettings(settings map[string]json.RawMessage, server Stdio) bool {
+	const key = "mcpServers"
+	object := make(map[string]any)
+	if raw, exists := settings[key]; exists {
+		var servers map[string]any
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		if dec.Decode(&servers) != nil || servers == nil {
+			return false
+		}
+		object[key] = servers
+	}
+	if !UpdateServers(object, key, server) {
+		return false
+	}
+	if servers, ok := object[key]; ok {
+		settings[key], _ = json.Marshal(servers)
+	} else {
+		delete(settings, key)
 	}
 	return true
 }
