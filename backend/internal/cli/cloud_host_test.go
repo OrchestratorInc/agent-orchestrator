@@ -933,10 +933,10 @@ func TestCloudFolders(t *testing.T) {
 	if len(moved) != 1 || moved[0].body["folderId"] != "fld_0123456789ab" {
 		t.Fatalf("moved = %+v", moved)
 	}
-	if out, err := f.run(t, "spawn", "--name", "Fix", "--project", "p1", "--prompt", "fix it", "--folder", "Bugs"); err != nil {
+	if out, err := f.run(t, "spawn", "--name", "Fix", "--project", "p1", "--prompt", "fix it", "--folder", "Bugs", "--permission", "auto"); err != nil {
 		t.Fatalf("spawn: %s, %v", out, err)
 	}
-	if sent := f.find(http.MethodPost, "/orgs/org_team/sessions"); len(sent) != 1 || sent[0].key == "" || sent[0].body["folder"] != "Bugs" || sent[0].body["kind"] != "worker" || sent[0].body["harness"] != "claude-code" {
+	if sent := f.find(http.MethodPost, "/orgs/org_team/sessions"); len(sent) != 1 || sent[0].key == "" || sent[0].body["folder"] != "Bugs" || sent[0].body["approvalMode"] != "auto" || sent[0].body["kind"] != "worker" || sent[0].body["harness"] != "claude-code" {
 		t.Fatalf("spawned = %+v", sent)
 	}
 
@@ -947,6 +947,12 @@ func TestCloudFolders(t *testing.T) {
 	}
 	if sent := f.find(http.MethodPatch, "/orgs/org_team/projects/p1/session-folders/fld_0123456789ab"); sent != nil {
 		t.Fatalf("an agent's change reached Cloud: %+v", sent)
+	}
+	if _, err := f.run(t, "spawn", "--name", "Fix", "--project", "p1", "--prompt", "fix it", "--folder", "Mine"); err == nil || !strings.Contains(err.Error(), "only the folders of its own project") {
+		t.Fatalf("an agent's spawn made a Cloud project's folder: %v", err)
+	}
+	if sent := f.find(http.MethodPost, "/orgs/org_team/sessions"); sent != nil {
+		t.Fatalf("an agent's spawn into a folder reached Cloud: %+v", sent)
 	}
 	t.Setenv("AO_SESSION_ID", "")
 

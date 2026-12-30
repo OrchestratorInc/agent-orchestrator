@@ -214,7 +214,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 					return err
 				}
 			}
-			if namedHarness == "" && domain.OtherOpenCode(domain.AgentHarness(opts.harness)) != "" {
+			if !onCloud && namedHarness == "" && domain.OtherOpenCode(domain.AgentHarness(opts.harness)) != "" {
 				opts.harness = ""
 			}
 			claimRef := ""

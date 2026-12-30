@@ -952,6 +952,10 @@ func (c *commandContext) cloudStartSession(ctx context.Context, payload []byte) 
 		return nil, cloudRefusal("--issue is not available on Orchestrator Cloud; put the issue's link in --prompt")
 	case req.BrowserTemporary:
 		return nil, cloudRefusal("--temporary-browser is not available on Orchestrator Cloud")
+	case req.ApprovalMode == "auto" && req.Mode == "tui":
+		return nil, cloudRefusal("--permission auto needs --mode chat on Orchestrator Cloud")
+	case req.Folder != "" && c.fromSession != "":
+		return nil, errCloudFolderAgent
 	}
 	harness, err := c.cloudHarness(ctx, req.Harness)
 	if err != nil {
@@ -962,7 +966,7 @@ func (c *commandContext) cloudStartSession(ctx context.Context, payload []byte) 
 	}
 	for key, value := range map[string]string{
 		"mode": mode, "interfaceMode": req.Mode, "branch": req.Branch, "model": req.Model, "reasoningEffort": req.Effort,
-		"requestedOutput": req.RequestedOutput, "folder": req.Folder,
+		"requestedOutput": req.RequestedOutput, "folder": req.Folder, "approvalMode": req.ApprovalMode,
 	} {
 		if value != "" {
 			body[key] = value
@@ -976,6 +980,8 @@ func (c *commandContext) cloudStartSession(ctx context.Context, payload []byte) 
 	return spawnResult{Session: spawnedSession{ID: dto.ID, URL: dto.URL, Harness: dto.Harness, Model: dto.Model, Effort: dto.Effort,
 		Status: dto.Status, DisplayName: dto.DisplayName}}, nil
 }
+
+var errCloudFolderAgent = cloudRefusal("an agent can change only the folders of its own project; ask that Cloud project's orchestrator, or change them in the app")
 
 func cloudHasNoFolders(err error) bool {
 	var refused apiResponseError
@@ -993,7 +999,7 @@ func (c *commandContext) cloudFolders(ctx context.Context, projectID string) (se
 
 func (c *commandContext) cloudFolderChange(ctx context.Context, method, projectID string, rest []string, payload []byte) (any, error) {
 	if c.fromSession != "" {
-		return nil, cloudRefusal("an agent can change only the folders of its own project; ask that Cloud project's orchestrator, or change them in the app")
+		return nil, errCloudFolderAgent
 	}
 	rel := "/projects/" + url.PathEscape(projectID) + "/session-folders"
 	for _, part := range rest {
