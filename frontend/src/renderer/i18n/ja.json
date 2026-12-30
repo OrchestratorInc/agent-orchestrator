@@ -8077,7 +8077,7 @@
 	"settings.slack.connectFirst": "先にワークスペースを接続してください。",
 	"settings.slack.addDescription": "{{name}} を専用のボットとして {{team}} に追加します。",
 	"settings.slack.creating": "Slack に追加しています。数分かかることがあります。",
-	"settings.slack.deleting": "Slack から削除しています…",
+	"settings.slack.deleting": "Slack から削除しています",
 	"settings.slack.active": "{{team}} でメッセージを送るか、メンションしてください。",
 	"settings.slack.add": "Slack に追加",
 	"settings.slack.remove": "削除",

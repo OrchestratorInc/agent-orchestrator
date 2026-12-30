@@ -8057,7 +8057,7 @@
 	"settings.slack.connectFirst": "Önce bir çalışma alanı bağlayın.",
 	"settings.slack.addDescription": "{{name}} orkestratörünü kendi botuyla {{team}} alanına ekleyin.",
 	"settings.slack.creating": "Slack'e ekleniyor. Bu birkaç dakika sürebilir.",
-	"settings.slack.deleting": "Slack'ten kaldırılıyor…",
+	"settings.slack.deleting": "Slack'ten kaldırılıyor",
 	"settings.slack.active": "{{team}} alanında mesaj gönderin veya bahsedin.",
 	"settings.slack.add": "Slack'e ekle",
 	"settings.slack.remove": "Kaldır",

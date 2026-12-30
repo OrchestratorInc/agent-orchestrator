@@ -8059,7 +8059,7 @@
 	"settings.slack.connectFirst": "请先连接工作区。",
 	"settings.slack.addDescription": "将 {{name}} 作为独立机器人添加到 {{team}}。",
 	"settings.slack.creating": "正在添加到 Slack，可能需要几分钟。",
-	"settings.slack.deleting": "正在从 Slack 移除…",
+	"settings.slack.deleting": "正在从 Slack 移除",
 	"settings.slack.active": "在 {{team}} 中向它发送消息或提及它。",
 	"settings.slack.add": "添加到 Slack",
 	"settings.slack.remove": "移除",

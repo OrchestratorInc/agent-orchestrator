@@ -8358,7 +8358,7 @@
 	"settings.slack.connectFirst": "Connectez d'abord un espace de travail.",
 	"settings.slack.addDescription": "Ajoutez {{name}} à {{team}} avec son propre bot.",
 	"settings.slack.creating": "Ajout à Slack en cours. Cela peut prendre quelques minutes.",
-	"settings.slack.deleting": "Suppression de Slack…",
+	"settings.slack.deleting": "Suppression de Slack",
 	"settings.slack.active": "Envoyez-lui un message ou mentionnez-le dans {{team}}.",
 	"settings.slack.add": "Ajouter à Slack",
 	"settings.slack.remove": "Supprimer",

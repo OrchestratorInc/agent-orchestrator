@@ -8077,7 +8077,7 @@
 	"settings.slack.connectFirst": "Verbinde zuerst einen Workspace.",
 	"settings.slack.addDescription": "Füge {{name}} als eigenen Bot zu {{team}} hinzu.",
 	"settings.slack.creating": "Wird zu Slack hinzugefügt. Das kann einige Minuten dauern.",
-	"settings.slack.deleting": "Wird aus Slack entfernt…",
+	"settings.slack.deleting": "Wird aus Slack entfernt",
 	"settings.slack.active": "Schreib dem Bot oder erwähne ihn in {{team}}.",
 	"settings.slack.add": "Zu Slack hinzufügen",
 	"settings.slack.remove": "Entfernen",

@@ -8631,7 +8631,7 @@
 	"settings.slack.connectFirst": "Сначала подключите рабочее пространство.",
 	"settings.slack.addDescription": "Добавьте {{name}} в {{team}} как отдельного бота.",
 	"settings.slack.creating": "Добавляем в Slack. Это может занять несколько минут.",
-	"settings.slack.deleting": "Удаляем из Slack…",
+	"settings.slack.deleting": "Удаляем из Slack",
 	"settings.slack.active": "Напишите боту или упомяните его в {{team}}.",
 	"settings.slack.add": "Добавить в Slack",
 	"settings.slack.remove": "Удалить",
