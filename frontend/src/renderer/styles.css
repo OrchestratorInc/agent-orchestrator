@@ -5288,7 +5288,7 @@ button.chat-question-option[data-checked]:not(:disabled):hover {
 }
 
 .chat-quick-reply[data-recommended]:not(:disabled):hover {
-	background: color-mix(in oklch, var(--bot-bubble, var(--color-logo-accent)) 92%, black);
+	background: color-mix(in oklch, var(--bot-bubble, var(--color-logo-accent)) 72%, black);
 }
 
 /* Under a bot's panel, the Summary sections that follow it (Artifacts, the
