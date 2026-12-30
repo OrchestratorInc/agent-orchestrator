@@ -4782,6 +4782,7 @@ describe("ChatWorkspace timeline", () => {
 			["Command held", "2", { metaKey: true }],
 			["Control held", "2", { ctrlKey: true }],
 			["Option held", "2", { altKey: true }],
+			["a held key repeating", "2", { repeat: true }],
 			["an input method composing", "2", { isComposing: true }],
 			["an input method's key code", "2", { keyCode: 229 }],
 		])("leaves %s to the message box", async (_name, key, init) => {
