@@ -3021,6 +3021,30 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByTestId("live-working-timer")).toBeNull();
 	});
 
+	it("keeps a steered Cloud worker answer between the messages before and after the question", () => {
+		const event = (sequence: number, type: string, payload: Record<string, unknown> = {}) => ({
+			sessionId: chatSession.id, createdAt: chatSession.updatedAt, sequence, type, payload: { turnId: "first", ...payload },
+		});
+		const schema = { type: "object", properties: { walk: { type: "string" } } };
+		const snapshot = toSnapshot(chatSession, [
+			event(1, "chat.user_message", { text: "Write a guide." }),
+			event(2, "chat.turn_started"),
+			event(3, "chat.assistant_delta", { text: "One detail first." }),
+			event(4, "chat.input_requested", { requestId: "q", async: true, mode: "form", message: "Which walk?", schema }),
+			event(5, "chat.user_message", { turnId: "answer", clientMessageId: "input-answer:q", text: "Pond loop" }),
+			event(6, "chat.input_resolved", { requestId: "q", action: "accept", content: { walk: "Pond loop" } }),
+			event(7, "chat.turn_steered", { queuedTurnId: "answer", text: "Pond loop" }),
+			event(8, "chat.turn_interrupted", { turnId: "answer", reason: "steered" }),
+			event(9, "chat.assistant_delta", { text: "I’ll start there." }),
+			event(10, "chat.turn_completed"),
+		]);
+		render(<ChatWorkspace snapshot={snapshot} sessionRole="worker" />);
+		const log = screen.getByRole("log", { name: "Conversation" });
+		expect(log).toHaveTextContent(/One detail first\..*Which walk\?.*Pond loop.*I’ll start there\./);
+		expect(within(log).getByText("One detail first.")).toBeVisible();
+		expect(within(log).getByText("Pond loop")).toBeVisible();
+	});
+
 	it("keeps a Cloud orchestrator question before work resumed in the same turn and after replay", () => {
 		const session = { ...chatSession, kind: "orchestrator" as const };
 		const event = (sequence: number, type: string, payload: Record<string, unknown> = {}) => ({

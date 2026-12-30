@@ -303,9 +303,10 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 						)}
 					</div>
 				);
+				const showEnding = showReplies ? !answers.length : !location && index === asked.length - 1;
 				const interactive = target?.kind === "message" ? renderHuman?.(target, { body: bubble(), grouped: Boolean(grouped) }) : null;
 				return (
-					<div key={key} data-history-question="" className="space-y-3">
+					<div key={key} data-history-question="" className={showEnding ? "space-y-1" : "space-y-3"}>
 						<div data-history-prompt=""><ChatMarkdown safeOrigin text={prompt} sourceOffset={promptOffsets?.[index]} className="whitespace-pre-wrap" /></div>
 						{!form && schema?.description ? <ChatMarkdown safeOrigin text={schema.description} className="whitespace-pre-wrap" /> : null}
 						{!form && activity.detail?.inputMode === "url" && activity.detail.url ? (
@@ -316,11 +317,10 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 								{showAuthors && authorName ? <div data-chat-message-author="" className="text-right text-caption text-muted-foreground">{authorName}</div> : null}
 								{!grouped && target?.kind === "message" ? <div {...humanMessageSource(target)}>{bubble(target.id)}</div> : bubble(target?.id)}
 							</AnswerTarget>
-						) : showReplies ? ending : null}
+						) : showEnding ? ending : null}
 					</div>
 				);
 			})}
-			{!showReplies && !location ? ending : null}
 			{location?.kind === "cancelled" || response?.withdrawn ? (
 				<div className="space-y-1">
 					{location?.kind === "cancelled" ? (
