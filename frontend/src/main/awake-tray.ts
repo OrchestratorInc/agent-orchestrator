@@ -85,17 +85,15 @@ export function createAwakeTrayMonitor(options: {
 			const active = states.some((state) => state === true) ? true : states.every((state) => state === false) ? false : null;
 			if (!disposed && base === options.baseURL() && fresh()) {
 				lastActive = active;
-				if (mobile.status === "fulfilled") {
-					lastMobile = { base, status: mobile.value };
-					// A phone switches only this hold, which the sidebar rereads on a push.
-					if (awake.status === "fulfilled") {
-						const hold = JSON.stringify(mobile.value.keepAwake);
-						if (lastHold !== undefined && hold !== lastHold) {
-							lastAwake = undefined;
-							publishAwake(awake.value, base);
-						}
-						lastHold = hold;
+				if (mobile.status === "fulfilled") lastMobile = { base, status: mobile.value };
+				// A phone switches only this hold, which the sidebar rereads on a push.
+				if (awake.status === "fulfilled") {
+					const hold = mobile.status === "fulfilled" ? JSON.stringify(mobile.value.keepAwake) : (lastHold ?? "unknown");
+					if (lastHold !== undefined && hold !== lastHold) {
+						lastAwake = undefined;
+						publishAwake(awake.value, base);
 					}
+					lastHold = hold;
 				}
 				const knownMobile = lastMobile?.base === base ? lastMobile.status : undefined;
 				options.setState(active);
