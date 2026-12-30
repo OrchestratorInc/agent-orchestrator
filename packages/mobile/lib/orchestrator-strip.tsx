@@ -307,6 +307,13 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 		return v2 && row?.project.identity && orchestratorListState(row.link) === "needs-you";
 	}).join("\n");
 	const stripShown = loaded && rows.length > 0;
+	useLayoutEffect(() => {
+		if (stripShown) return;
+		// An empty scope unmounts the scroll view. Its replacement starts at
+		// zero without a scroll event to clear the previous viewport.
+		scrollX.value = 0;
+		lastScroll.current = 0;
+	}, [scrollX, stripShown]);
 	const showNeeding = useCallback((animated: boolean) => {
 		const index = reveal.current.key ? keys.indexOf(reveal.current.key) : -1;
 		if (index < 0) return;
