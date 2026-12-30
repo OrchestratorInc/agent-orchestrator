@@ -5137,6 +5137,7 @@ describe("ChatWorkspace timeline", () => {
 	it("asks a plan exit with the plan and the agent's own options, not as a command", async () => {
 		const user = userEvent.setup();
 		const onDecide = vi.fn();
+		const onSessionLinkOpen = vi.fn();
 		const snapshot = structuredClone(chatFixture);
 		snapshot.items.push({
 			kind: "activity",
@@ -5153,11 +5154,11 @@ describe("ChatWorkspace timeline", () => {
 				{ id: "default", label: "Yes, and manually approve edits", kind: "allow_once" },
 				{ id: "plan", label: "No, keep planning", kind: "reject_once" },
 			],
-			detail: { toolKind: "switch_mode", input: { plan: "## Plan\n\n1. Update the approval card" } },
+			detail: { toolKind: "switch_mode", input: { plan: "## Plan\n\n1. Update the approval card\n2. Set up ao://settings/connectors" } },
 			createdAt: "2026-08-08T00:00:00Z",
 		});
 
-		render(<ChatWorkspace snapshot={snapshot} onDecide={onDecide} onInterrupt={vi.fn()} />);
+		render(<ChatWorkspace snapshot={snapshot} onDecide={onDecide} onSessionLinkOpen={onSessionLinkOpen} onInterrupt={vi.fn()} />);
 
 		const approval = screen.getByRole("group", { name: "Ready to code?" });
 		expect(within(approval).getByText("Ready to code?")).toBeInTheDocument();
@@ -5165,6 +5166,8 @@ describe("ChatWorkspace timeline", () => {
 		expect(within(approval).queryByText("Do you want to run this command?")).not.toBeInTheDocument();
 		expect(within(approval).getByRole("button", { name: "Copy plan" })).toBeInTheDocument();
 		expect(within(approval).getByRole("button", { name: /No, keep planning/ })).toBeInTheDocument();
+		await user.click(within(approval).getByRole("link", { name: /settings/i }));
+		expect(onSessionLinkOpen).toHaveBeenCalledWith("ao://settings/connectors");
 		await user.click(within(approval).getByRole("button", { name: /Yes, and manually approve edits/ }));
 		expect(onDecide).toHaveBeenCalledWith("plan-request", "default");
 	});

@@ -658,6 +658,11 @@ func (o *Outcomes) tellNotification(ctx context.Context, wake openWake, message 
 	if err != nil {
 		return ports.NotificationIntent{}, false, err
 	}
+	message = domain.NameSessionLinks(ctx, message, o.d.Store.GetSession)
+	wake.RoutineResults = slices.Clone(wake.RoutineResults)
+	for i, result := range wake.RoutineResults {
+		wake.RoutineResults[i] = domain.NameSessionLinks(ctx, result, o.d.Store.GetSession)
+	}
 	key, name := "orchestrator_message:"+wake.Key, cmp.Or(project.DisplayName, "Orchestrator")
 	if wake.NeedsUser {
 		return ports.OrchestratorQuestion(wake.SessionID, wake.ProjectID, name, saidOrResults(message, wake.RoutineResults), key), true, nil

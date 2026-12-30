@@ -40,9 +40,9 @@ func (o orchestratorNotifications) waiting(ctx context.Context, id, source domai
 	}
 	if pending, err := o.store.PendingInteractions(ctx, source); err == nil && len(pending) > 0 {
 		last := pending[len(pending)-1]
-		question = last.Summary
+		question = domain.NameSessionLinks(ctx, last.Summary, o.store.GetSession)
 		if last.Kind == domain.ActivityKindUserInput {
-			question = orchestratorevent.QuestionLine(last)
+			question = orchestratorevent.QuestionLine(ctx, last, o.store.GetSession)
 		} else if !own {
 			question = ""
 		}
