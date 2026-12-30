@@ -109,7 +109,8 @@ type Runner struct {
 
 	mu           sync.Mutex
 	runs         map[string]*run
-	precancelled map[string]time.Time // requestID → expiry (kept until expiry so duplicate STARTs stay rejected)
+	provisioning map[string]context.CancelFunc // requestID → cancel for in-progress provisioning
+	precancelled map[string]time.Time          // requestID → expiry (kept until expiry so duplicate STARTs stay rejected)
 }
 
 type run struct {
@@ -128,6 +129,7 @@ func NewRunner(android, ios Platform) *Runner {
 		Android:      android,
 		IOS:          ios,
 		runs:         make(map[string]*run),
+		provisioning: make(map[string]context.CancelFunc),
 		precancelled: make(map[string]time.Time),
 	}
 }
@@ -157,6 +159,11 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 		}
 	}
 
+	if _, ok := r.provisioning[req.RequestID]; ok {
+		r.mu.Unlock()
+		return Status{}, fmt.Errorf("build provisioning already in progress for request %s", req.RequestID)
+	}
+
 	if exp, ok := r.precancelled[req.RequestID]; ok && (exp.IsZero() || time.Now().Before(exp)) {
 		r.mu.Unlock()
 		return Status{Cancelled: true, Result: &Result{Passed: false, Summary: "request revoked before start"}}, nil
@@ -174,45 +181,54 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	} else {
 		runCtx, runCancel = context.WithCancel(context.Background())
 	}
-	rn := &run{req: req, cancel: runCancel, done: make(chan struct{})}
-	r.runs[req.RequestID] = rn
+	r.provisioning[req.RequestID] = runCancel
 	r.mu.Unlock()
 
-	if err := validateTestPlan(req.Platform, req.TestPlan); err != nil {
+	provisionFailed := func() {
 		runCancel()
-		r.removeRun(req.RequestID)
+		r.mu.Lock()
+		delete(r.provisioning, req.RequestID)
+		r.mu.Unlock()
+	}
+
+	if err := validateTestPlan(req.Platform, req.TestPlan); err != nil {
+		provisionFailed()
 		return Status{}, err
 	}
 
 	p, err := r.platformFor(ctx, req.Platform)
 	if err != nil {
-		runCancel()
-		r.removeRun(req.RequestID)
+		provisionFailed()
 		return Status{}, err
 	}
 
 	localName := localBuildName(req.RequestID)
 	if err := r.fetchBuildIfMissing(runCtx, p, req, localName); err != nil {
 		ctxErr := runCtx.Err()
-		runCancel()
-		r.removeRun(req.RequestID)
+		provisionFailed()
 		if ctxErr != nil {
 			return Status{Cancelled: true, Result: &Result{Passed: false, Summary: "cancelled during build download"}}, nil
 		}
 		return Status{}, fmt.Errorf("build provisioning failed: %w", err)
 	}
 
-	paths, err := p.VerifyBuild(ctx, localName)
+	paths, err := p.VerifyBuild(runCtx, localName)
 	if err != nil {
-		runCancel()
-		r.removeRun(req.RequestID)
+		ctxErr := runCtx.Err()
+		provisionFailed()
+		if ctxErr != nil {
+			return Status{Cancelled: true, Result: &Result{Passed: false, Summary: "cancelled during build verification"}}, nil
+		}
 		return Status{}, fmt.Errorf("build verification failed: %w", err)
 	}
 
 	if ap, ok := p.(*AndroidPlatform); ok {
-		if err := ap.verifyAPKMetadata(ctx, paths, req.TestPlan); err != nil {
-			runCancel()
-			r.removeRun(req.RequestID)
+		if err := ap.verifyAPKMetadata(runCtx, paths, req.TestPlan); err != nil {
+			ctxErr := runCtx.Err()
+			provisionFailed()
+			if ctxErr != nil {
+				return Status{Cancelled: true, Result: &Result{Passed: false, Summary: "cancelled during metadata verification"}}, nil
+			}
 			return Status{}, fmt.Errorf("APK metadata verification failed: %w", err)
 		}
 	}
@@ -221,13 +237,11 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	if ip, ok := p.(*IOSPhysicalPlatform); ok {
 		verified, err := ip.verifyXCTestRunPackage(paths, req.TestPlan)
 		if err != nil {
-			runCancel()
-			r.removeRun(req.RequestID)
+			provisionFailed()
 			return Status{}, fmt.Errorf("iOS package verification failed: %w", err)
 		}
 		if len(verified.AppPaths) == 0 {
-			runCancel()
-			r.removeRun(req.RequestID)
+			provisionFailed()
 			return Status{}, fmt.Errorf("iOS package verification produced no install paths for %q", req.TestPlan)
 		}
 		resolvedTestPlan = verified.Name
@@ -235,6 +249,12 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	}
 
 	capture := parseCapture(req.DataCapture)
+
+	rn := &run{req: req, cancel: runCancel, done: make(chan struct{})}
+	r.mu.Lock()
+	delete(r.provisioning, req.RequestID)
+	r.runs[req.RequestID] = rn
+	r.mu.Unlock()
 
 	go func() {
 		defer close(rn.done)
@@ -297,6 +317,7 @@ func (r *Runner) CancelTest(requestID string) {
 func (r *Runner) CancelTestWithExpiry(requestID string, expiresAt time.Time) {
 	r.mu.Lock()
 	rn, ok := r.runs[requestID]
+	provCancel, provisioning := r.provisioning[requestID]
 	r.sweepExpiredPrecancelled()
 	if expiresAt.IsZero() {
 		expiresAt = time.Now().Add(24 * time.Hour)
@@ -308,6 +329,9 @@ func (r *Runner) CancelTestWithExpiry(requestID string, expiresAt time.Time) {
 		if rn.cancel != nil {
 			rn.cancel()
 		}
+	}
+	if provisioning {
+		provCancel()
 	}
 }
 

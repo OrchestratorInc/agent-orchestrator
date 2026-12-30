@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -4895,4 +4897,361 @@ func TestAPKRelativeRunnerNormalization(t *testing.T) {
 			t.Fatalf("expected zero installs, got %d", installCount)
 		}
 	})
+}
+
+type provisionBlockPlatform struct {
+	verifyStarted chan struct{}
+	verifyUnblock chan struct{}
+	verifyErr     error
+	installCount  atomic.Int32
+	testCount     atomic.Int32
+	runResult     Result
+}
+
+func (p *provisionBlockPlatform) Available(_ context.Context) error { return nil }
+func (p *provisionBlockPlatform) VerifyBuild(ctx context.Context, name string) (BuildPaths, error) {
+	if p.verifyStarted != nil {
+		close(p.verifyStarted)
+	}
+	if p.verifyUnblock != nil {
+		select {
+		case <-p.verifyUnblock:
+		case <-ctx.Done():
+			return BuildPaths{}, ctx.Err()
+		}
+	}
+	if p.verifyErr != nil {
+		return BuildPaths{}, p.verifyErr
+	}
+	return BuildPaths{
+		ArchivePath:  "/builds/" + name + ".zip",
+		AppPath:      "/builds/" + name + "/app.apk",
+		TestPath:     "/builds/" + name + "/test.apk",
+		ExtractedDir: "/builds/" + name,
+	}, nil
+}
+func (p *provisionBlockPlatform) Install(_ context.Context, _ string, _ BuildPaths) error {
+	p.installCount.Add(1)
+	return nil
+}
+func (p *provisionBlockPlatform) RunTest(_ context.Context, _, _ string, _ BuildPaths) (Result, error) {
+	p.testCount.Add(1)
+	return p.runResult, nil
+}
+
+func TestDuplicateStartDuringProvisioning(t *testing.T) {
+	t.Run("success_one_execution", func(t *testing.T) {
+		t.Parallel()
+		plat := &provisionBlockPlatform{
+			verifyStarted: make(chan struct{}),
+			verifyUnblock: make(chan struct{}),
+			runResult:     Result{Passed: true, Summary: "1 test passed"},
+		}
+		runner := NewRunner(plat, nil)
+		reqID := "00000000-0000-0000-0000-000000000080"
+
+		type startResult struct {
+			status Status
+			err    error
+		}
+		aDone := make(chan startResult, 1)
+		go func() {
+			s, err := runner.StartTest(context.Background(), StartRequest{
+				RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+				BuildRef: "build-1", TestPlan: "com.test/runner",
+			})
+			aDone <- startResult{s, err}
+		}()
+
+		select {
+		case <-plat.verifyStarted:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for A to start provisioning")
+		}
+
+		statusB, errB := runner.StartTest(context.Background(), StartRequest{
+			RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+			BuildRef: "build-1", TestPlan: "com.test/runner",
+		})
+		if errB == nil {
+			t.Fatalf("B should get error during provisioning, got status=%+v", statusB)
+		}
+		if !strings.Contains(errB.Error(), "provisioning already in progress") {
+			t.Fatalf("B error = %q, want 'provisioning already in progress'", errB.Error())
+		}
+		if statusB.Running {
+			t.Fatal("B must not report Running during provisioning")
+		}
+
+		close(plat.verifyUnblock)
+		resA := <-aDone
+		if resA.err != nil {
+			t.Fatalf("A should succeed: %v", resA.err)
+		}
+		if !resA.status.Running {
+			t.Fatal("A should be running after provisioning")
+		}
+
+		result := waitForResult(t, runner, reqID)
+		if !result.Result.Passed {
+			t.Fatalf("expected passed, got: %+v", result.Result)
+		}
+		if plat.installCount.Load() != 1 {
+			t.Fatalf("expected exactly 1 install, got %d", plat.installCount.Load())
+		}
+		if plat.testCount.Load() != 1 {
+			t.Fatalf("expected exactly 1 test execution, got %d", plat.testCount.Load())
+		}
+	})
+
+	t.Run("failure_no_phantom_running", func(t *testing.T) {
+		t.Parallel()
+		plat := &provisionBlockPlatform{
+			verifyStarted: make(chan struct{}),
+			verifyUnblock: make(chan struct{}),
+			verifyErr:     fmt.Errorf("corrupt archive"),
+		}
+		runner := NewRunner(plat, nil)
+		reqID := "00000000-0000-0000-0000-000000000081"
+
+		type startResult struct {
+			status Status
+			err    error
+		}
+		aDone := make(chan startResult, 1)
+		go func() {
+			s, err := runner.StartTest(context.Background(), StartRequest{
+				RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+				BuildRef: "build-1", TestPlan: "com.test/runner",
+			})
+			aDone <- startResult{s, err}
+		}()
+
+		select {
+		case <-plat.verifyStarted:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for A to start provisioning")
+		}
+
+		_, errB := runner.StartTest(context.Background(), StartRequest{
+			RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+			BuildRef: "build-1", TestPlan: "com.test/runner",
+		})
+		if errB == nil || !strings.Contains(errB.Error(), "provisioning already in progress") {
+			t.Fatalf("B should get provisioning error, got: %v", errB)
+		}
+
+		close(plat.verifyUnblock)
+		resA := <-aDone
+		if resA.err == nil || !strings.Contains(resA.err.Error(), "build verification failed") {
+			t.Fatalf("A should fail with verification error, got: %v", resA.err)
+		}
+
+		_, pollErr := runner.PollTest(context.Background(), reqID)
+		if pollErr == nil || !strings.Contains(pollErr.Error(), "unknown test request") {
+			t.Fatalf("Poll after failed provisioning should return unknown, got: %v", pollErr)
+		}
+
+		if plat.installCount.Load() != 0 {
+			t.Fatalf("expected zero installs after failed provisioning, got %d", plat.installCount.Load())
+		}
+		if plat.testCount.Load() != 0 {
+			t.Fatalf("expected zero executions after failed provisioning, got %d", plat.testCount.Load())
+		}
+	})
+
+	t.Run("retry_after_failure", func(t *testing.T) {
+		t.Parallel()
+		plat := &provisionBlockPlatform{
+			verifyStarted: make(chan struct{}),
+			verifyUnblock: make(chan struct{}),
+			verifyErr:     fmt.Errorf("corrupt archive"),
+			runResult:     Result{Passed: true, Summary: "ok"},
+		}
+		runner := NewRunner(plat, nil)
+		reqID := "00000000-0000-0000-0000-000000000082"
+
+		type startResult struct {
+			status Status
+			err    error
+		}
+		aDone := make(chan startResult, 1)
+		go func() {
+			s, err := runner.StartTest(context.Background(), StartRequest{
+				RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+				BuildRef: "build-1", TestPlan: "com.test/runner",
+			})
+			aDone <- startResult{s, err}
+		}()
+		<-plat.verifyStarted
+		close(plat.verifyUnblock)
+		<-aDone
+
+		plat.verifyErr = nil
+		plat.verifyStarted = nil
+		plat.verifyUnblock = nil
+		status, err := runner.StartTest(context.Background(), StartRequest{
+			RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+			BuildRef: "build-1", TestPlan: "com.test/runner",
+		})
+		if err != nil {
+			t.Fatalf("retry should succeed: %v", err)
+		}
+		if !status.Running {
+			t.Fatal("retry should be running")
+		}
+
+		result := waitForResult(t, runner, reqID)
+		if !result.Result.Passed {
+			t.Fatalf("expected passed, got: %+v", result.Result)
+		}
+		if plat.installCount.Load() != 1 {
+			t.Fatalf("expected exactly 1 install, got %d", plat.installCount.Load())
+		}
+	})
+
+	t.Run("stop_during_provisioning", func(t *testing.T) {
+		t.Parallel()
+		plat := &provisionBlockPlatform{
+			verifyStarted: make(chan struct{}),
+			verifyUnblock: make(chan struct{}),
+			runResult:     Result{Passed: true, Summary: "should not run"},
+		}
+		runner := NewRunner(plat, nil)
+		reqID := "00000000-0000-0000-0000-000000000083"
+
+		type startResult struct {
+			status Status
+			err    error
+		}
+		aDone := make(chan startResult, 1)
+		go func() {
+			s, err := runner.StartTest(context.Background(), StartRequest{
+				RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+				BuildRef: "build-1", TestPlan: "com.test/runner",
+				ExpiresAt: time.Now().Add(10 * time.Second),
+			})
+			aDone <- startResult{s, err}
+		}()
+
+		select {
+		case <-plat.verifyStarted:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for provisioning")
+		}
+
+		runner.CancelTest(reqID)
+
+		select {
+		case res := <-aDone:
+			if !res.status.Cancelled {
+				t.Fatalf("expected cancelled, got status=%+v err=%v", res.status, res.err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for StartTest after cancel")
+		}
+
+		if plat.installCount.Load() != 0 {
+			t.Fatalf("expected zero installs after cancel, got %d", plat.installCount.Load())
+		}
+
+		status, _ := runner.StartTest(context.Background(), StartRequest{
+			RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+			BuildRef: "build-1", TestPlan: "com.test/runner",
+		})
+		if !status.Cancelled {
+			t.Fatal("subsequent START should be rejected by precancellation")
+		}
+	})
+
+	t.Run("expiry_during_provisioning", func(t *testing.T) {
+		t.Parallel()
+		plat := &provisionBlockPlatform{
+			verifyStarted: make(chan struct{}),
+			verifyUnblock: make(chan struct{}),
+			runResult:     Result{Passed: true, Summary: "should not run"},
+		}
+		runner := NewRunner(plat, nil)
+		reqID := "00000000-0000-0000-0000-000000000084"
+
+		type startResult struct {
+			status Status
+			err    error
+		}
+		aDone := make(chan startResult, 1)
+		go func() {
+			s, err := runner.StartTest(context.Background(), StartRequest{
+				RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+				BuildRef: "build-1", TestPlan: "com.test/runner",
+				ExpiresAt: time.Now().Add(100 * time.Millisecond),
+			})
+			aDone <- startResult{s, err}
+		}()
+
+		select {
+		case <-plat.verifyStarted:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for provisioning")
+		}
+
+		select {
+		case res := <-aDone:
+			if res.err != nil {
+				if !strings.Contains(res.err.Error(), "build verification failed") {
+					t.Fatalf("unexpected error: %v", res.err)
+				}
+			} else if !res.status.Cancelled {
+				t.Fatalf("expected cancelled on expiry, got status=%+v", res.status)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for expiry")
+		}
+
+		if plat.installCount.Load() != 0 {
+			t.Fatalf("expected zero installs after expiry, got %d", plat.installCount.Load())
+		}
+	})
+}
+
+func TestNoConcurrentMapRace(t *testing.T) {
+	plat := &provisionBlockPlatform{
+		verifyStarted: make(chan struct{}),
+		verifyUnblock: make(chan struct{}),
+		runResult:     Result{Passed: true, Summary: "ok"},
+	}
+	runner := NewRunner(plat, nil)
+	reqID := "00000000-0000-0000-0000-000000000085"
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+
+	go func() {
+		defer wg.Done()
+		runner.StartTest(context.Background(), StartRequest{
+			RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+			BuildRef: "build-1", TestPlan: "com.test/runner",
+		})
+	}()
+
+	<-plat.verifyStarted
+
+	go func() {
+		defer wg.Done()
+		runner.StartTest(context.Background(), StartRequest{
+			RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+			BuildRef: "build-1", TestPlan: "com.test/runner",
+		})
+	}()
+
+	time.Sleep(50 * time.Millisecond)
+	close(plat.verifyUnblock)
+	wg.Wait()
+
+	result := waitForResult(t, runner, reqID)
+	if !result.Result.Passed {
+		t.Fatalf("expected passed, got: %+v", result.Result)
+	}
+	if plat.installCount.Load() != 1 {
+		t.Fatalf("expected exactly 1 install under concurrent access, got %d", plat.installCount.Load())
+	}
 }
