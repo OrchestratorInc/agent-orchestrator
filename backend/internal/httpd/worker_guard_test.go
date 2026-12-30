@@ -103,6 +103,29 @@ func guardedCall(t *testing.T, h http.Handler, method, path, from, body string) 
 	return rec
 }
 
+func TestWorkerGuardNamesTheAgentDefaultItRefuses(t *testing.T) {
+	v2, v1 := guardedRouter(domain.OrchestratorModeV2, false), guardedRouter(domain.OrchestratorModeV1, false)
+	const path = "/api/v1/settings/harness-defaults/codex"
+	for body, want := range map[string]string{
+		`{"defaultModel":"m"}`:                       "changing an agent's default model is not",
+		`{"defaultEffort":""}`:                       "changing an agent's default effort is not",
+		`{"permissions":"auto"}`:                     "changing an agent's default permission mode is not",
+		`{"disabledModels":[]}`:                      "changing an agent's hidden models is not",
+		`{"defaultModel":"m","defaultEffort":"low"}`: "changing an agent's defaults is not",
+		`{"permissions":7}`:                          "changing an agent's defaults is not",
+		`{}`:                                         "changing an agent's defaults is not",
+		``:                                           "changing an agent's defaults is not",
+	} {
+		rec := guardedCall(t, v2, http.MethodPatch, path, "ao-1", body)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "SETTINGS_USER_ONLY") || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s from a V2 agent = %d %s, want SETTINGS_USER_ONLY with %q", body, rec.Code, rec.Body.String(), want)
+		}
+		if rec := guardedCall(t, v1, http.MethodPatch, path, "ao-1", body); rec.Code != http.StatusOK || rec.Body.String() != body {
+			t.Errorf("%s from a V1 agent = %d %q, want 200 with the body intact", body, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func TestWorkerGuardRefusesOrchestratorOnlyCommandsFromV2Workers(t *testing.T) {
 	h := guardedRouter(domain.OrchestratorModeV2, true)
 	for _, path := range []string{
