@@ -1,7 +1,6 @@
 package orchestratorevent
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -346,28 +345,5 @@ type sessionGetter = func(context.Context, domain.SessionID) (domain.SessionReco
 
 // namedQuestion is a question card's form and summary with session links as titles, for a plain-text copy.
 func namedQuestion(ctx context.Context, detail json.RawMessage, summary string, get sessionGetter) (json.RawMessage, string) {
-	schema := askSchema(detail)
-	var form any
-	if bytes.Contains(schema, []byte("ao:")) && json.Unmarshal(schema, &form) == nil {
-		if named, err := json.Marshal(nameSessionsIn(ctx, form, get)); err == nil {
-			schema = named
-		}
-	}
-	return schema, domain.NameSessionLinks(ctx, summary, get)
-}
-
-func nameSessionsIn(ctx context.Context, value any, get sessionGetter) any {
-	switch value := value.(type) {
-	case string:
-		return domain.NameSessionLinks(ctx, value, get)
-	case []any:
-		for i := range value {
-			value[i] = nameSessionsIn(ctx, value[i], get)
-		}
-	case map[string]any:
-		for key := range value {
-			value[key] = nameSessionsIn(ctx, value[key], get)
-		}
-	}
-	return value
+	return needsyou.NameQuestion(askSchema(detail), summary, func(text string) string { return domain.NameSessionLinks(ctx, text, get) })
 }

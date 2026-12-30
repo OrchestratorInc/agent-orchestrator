@@ -17,7 +17,7 @@ import { createContext, Fragment, useContext, useEffect, useMemo, useState, type
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ChevronRight, Square } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
-import { nameSessionLinks } from "../../lib/session-links";
+import { markSessionLinks } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
 import { SubagentSourceContext } from "../../hooks/subagent-source";
@@ -493,13 +493,9 @@ function SubagentLineText({ agent }: { agent: Subagent }) {
 	const { t } = useTranslation();
 	const workspaces = useChatLinkWorkspaces();
 	const words = (markdown: string) => {
-		// Private-use characters stand in for the titles, so plainText strips no marks from them.
-		const titles: string[] = [];
-		const marked = nameSessionLinks(markdown, ({ projectId, sessionId }) => {
-			const title = workspaces.find((workspace) => workspace.id === projectId)?.sessions.find((session) => session.id === sessionId)?.title;
-			return title && String.fromCharCode(0xe000 + titles.push(title) - 1);
-		});
-		return firstLine(plainText(marked)).replace(/[\ue000-\uf8ff]/g, (mark) => titles[mark.charCodeAt(0) - 0xe000] ?? mark);
+		const marked = markSessionLinks(markdown, ({ projectId, sessionId }) =>
+			workspaces.find((workspace) => workspace.id === projectId)?.sessions.find((session) => session.id === sessionId)?.title);
+		return marked.restore(firstLine(plainText(marked.text)));
 	};
 	let text: ReactNode;
 	let value: string;

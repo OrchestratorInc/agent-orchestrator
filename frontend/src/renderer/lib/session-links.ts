@@ -235,23 +235,34 @@ export function findSessionLinks(text: string): Array<{ start: number; end: numb
 	return matches;
 }
 
-/** Text with each bare session link as its session's title, for a plain-text copy. A link nobody can name stays as written. */
-export function nameSessionLinks(text: string, titleOf: (target: SessionLinkTarget) => string | undefined): string {
-	if (!text.includes(SESSION_LINK_PREFIX)) return text;
-	let named = "";
+// A bare session link in raw Markdown, where emphasis, quotes, brackets and table bars can follow it.
+const MARKDOWN_SESSION_LINK = /ao:\/\/sessions\/[^\s<>()[\]{}*`'"|“”‘’«»‹›「」『』（）【】《》〈〉。，、！？；：…]+/g;
+const PRIVATE_USE = /[\ue000-\uf8ff]/;
+
+/**
+ * Markdown with each bare session link as a private-use character, and the `restore` that puts the sessions' titles there
+ * once the Markdown is cleaned up, so the cleanup changes no title. A link nobody can name stays as written.
+ */
+export function markSessionLinks(markdown: string, titleOf: (target: SessionLinkTarget) => string | undefined): { text: string; restore: (cleaned: string) => string } {
+	const titles: string[] = [];
+	// Text with private-use characters of its own gets the titles at once, so none of its characters turns into a title.
+	const direct = PRIVATE_USE.test(markdown);
+	let text = "";
 	let cursor = 0;
-	for (const { start, text: found } of findSessionLinks(text)) {
-		// This is raw Markdown, so emphasis, quotes and table bars can follow the link.
-		const link = found.replace(/[*`'"|<>“”‘’«»‹›「」『』（）【】《》〈〉。，、！？；：…].*$/, "").replace(/[_~.,;:!?]+$/, "");
-		const target = text.slice(0, start).endsWith("](") ? undefined : parseSessionLink(link);
+	for (const match of markdown.matchAll(MARKDOWN_SESSION_LINK)) {
+		const link = match[0].replace(/[_~.,;:!?]+$/, "");
+		const target = markdown.slice(0, match.index).endsWith("](") ? undefined : parseSessionLink(link);
 		const title = target && titleOf(target)?.trim();
 		if (!title) continue;
-		const end = start + link.length;
-		const autolink = text[start - 1] === "<" && text[end] === ">";
-		named += text.slice(cursor, autolink ? start - 1 : start) + title;
+		const end = match.index + link.length;
+		const autolink = markdown[match.index - 1] === "<" && markdown[end] === ">";
+		text += markdown.slice(cursor, autolink ? match.index - 1 : match.index) + (direct ? title : String.fromCharCode(0xe000 + titles.push(title) - 1));
 		cursor = autolink ? end + 1 : end;
 	}
-	return named + text.slice(cursor);
+	return {
+		text: text + markdown.slice(cursor),
+		restore: (cleaned) => direct ? cleaned : cleaned.replace(/[\ue000-\uf8ff]/g, (mark) => titles[mark.charCodeAt(0) - 0xe000] ?? mark),
+	};
 }
 
 function trimSessionLinkCandidate(value: string, precedingText: string): string {

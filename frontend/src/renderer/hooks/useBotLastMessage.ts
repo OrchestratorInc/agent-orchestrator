@@ -1,10 +1,9 @@
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
-import { assistantMessageTimes, latestBotMessagePreview, shownChatMessages, type BotMessagePreview, type PreviewableMessage } from "../lib/bot-message-preview";
+import { assistantMessageTimes, latestBotMessagePreview, shownChatMessages, type BotMessagePreview, type SessionTitleOf } from "../lib/bot-message-preview";
 import { CLOUD_CHAT_NEWEST } from "../lib/cloud-chat-history";
 import { CLOUD_PREVIEW_EVENT_TYPES, CLOUD_PROMPT_EVENT_TYPES, cloudPreviewMessages, missesPrompts } from "../lib/cloud-message-preview";
 import type { CloudCpSession } from "../lib/cloud-cp/types";
 import { clientForSessionHost } from "../lib/host-clients";
-import { nameSessionLinks } from "../lib/session-links";
 import type { WorkspaceSummary } from "../types/workspace";
 import { useCloudCp } from "./useCloudCp";
 import { toSnapshot } from "./useConversation";
@@ -41,15 +40,15 @@ async function conversationPage(homeSessionId: string, hostId: string | undefine
  */
 async function daemonLastMessage(homeSessionId: string, hostId: string | undefined, hideWakes: boolean, queryClient: QueryClient, signal?: AbortSignal): Promise<BotMessagePreview | null> {
 	let page = await conversationPage(homeSessionId, hostId, { limit: BOT_LAST_MESSAGE_TAIL }, signal);
-	const shown = (snapshot: typeof page) => withSessionTitles(shownChatMessages(snapshot, hideWakes), queryClient, hostId, false);
-	let messages = shown(page);
-	let preview = latestBotMessagePreview(messages);
+	const titleOf = sessionTitleOf(queryClient, hostId, false);
+	let messages = shownChatMessages(page, hideWakes);
+	let preview = latestBotMessagePreview(messages, titleOf);
 	if (!preview && hideWakes && page.hasMoreBefore) {
 		// Hidden wakes filled the tail: the last reply the chat shows is further back.
 		const older = await conversationPage(homeSessionId, hostId, { limit: HIDDEN_WAKE_LOOKBACK, beforeSequence: page.oldestSequence }, signal);
 		page = { ...older, items: [...older.items, ...page.items], turns: [...older.turns, ...page.turns] };
-		messages = shown(page);
-		preview = latestBotMessagePreview(messages);
+		messages = shownChatMessages(page, hideWakes);
+		preview = latestBotMessagePreview(messages, titleOf);
 	}
 	if (!preview) {
 		// Still nothing the chat shows: none is unread, unless older history may hold one.
@@ -61,9 +60,9 @@ async function daemonLastMessage(homeSessionId: string, hostId: string | undefin
 	return { ...preview, ...(times.length > 0 || !page.hasMoreBefore || !hideWakes ? { assistantMessageTimes: times } : {}), truncated: page.hasMoreBefore };
 }
 
-/** The messages with session links as titles, escaped because the preview reads Markdown, from the lists the sidebar already read. */
-function withSessionTitles(messages: PreviewableMessage[], queryClient: QueryClient, hostId: string | undefined, cloud: boolean): PreviewableMessage[] {
-	const titleOf = ({ projectId, sessionId }: { projectId: string; sessionId: string }) => {
+/** Titles for the sessions a preview links to, from the lists the sidebar already read. */
+function sessionTitleOf(queryClient: QueryClient, hostId: string | undefined, cloud: boolean): SessionTitleOf {
+	return ({ projectId, sessionId }) => {
 		const workspaces = cloud
 			? queryClient.getQueriesData<WorkspaceSummary[]>({ queryKey: sharedCloudWorkspacesQueryKey }).flatMap(([, shared]) => shared ?? [])
 			: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId)) ?? [];
@@ -71,7 +70,6 @@ function withSessionTitles(messages: PreviewableMessage[], queryClient: QueryCli
 		if (listed || !cloud) return listed?.title;
 		return queryClient.getQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey }).flatMap(([, sessions]) => sessions ?? []).find((session) => session.id === sessionId)?.displayName;
 	};
-	return messages.map((message) => ({ ...message, text: nameSessionLinks(message.text, (target) => titleOf(target)?.replace(/[\\*_`~[\]<>]/g, "\\$&")) }));
 }
 
 /**
@@ -100,8 +98,8 @@ export function useBotLastMessage(homeSessionId: string | undefined, hostId?: st
 						const prompts = await cloud.listChatEvents(cloudOrgId, homeSessionId as string, { before: events[0]!.sequence, limit: CLOUD_PROMPT_TAIL, types: CLOUD_PROMPT_EVENT_TYPES }, { signal });
 						events = [...prompts.events, ...events];
 					}
-					const messages = withSessionTitles(cloudPreviewMessages(events, cloudV2), queryClient, undefined, true);
-					const preview = latestBotMessagePreview(messages);
+					const messages = cloudPreviewMessages(events, cloudV2);
+					const preview = latestBotMessagePreview(messages, sessionTitleOf(queryClient, undefined, true));
 					if (preview) return { ...preview, assistantMessageTimes: assistantMessageTimes(messages), truncated: tail.hasOlder };
 				}
 				// Nothing to show there: whether someone wrote to it at all, which is
