@@ -1,7 +1,7 @@
 Pod::Spec.new do |s|
   s.name           = 'AOOrchestratorNotifications'
   s.version        = '1.0.0'
-  s.summary        = 'Forgets what notifications kept of a machine's orchestrators'
+  s.summary        = 'Forgets what notifications kept of the orchestrators on a forgotten machine'
   s.description    = s.summary
   s.license        = 'UNLICENSED'
   s.authors        = 'AO'
