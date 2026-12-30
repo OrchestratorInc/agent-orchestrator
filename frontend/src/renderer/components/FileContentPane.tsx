@@ -300,8 +300,11 @@ export function FileContentPane({
 	const cut = Boolean(loaded?.contentTruncated && !loaded.binary && !loaded.deleted && !loaded.imageMediaType);
 	const readsMore = cut && !editing && (source.kind === "workspace" || source.kind === "pull_request" || source.kind === "snapshot") && !(mode === "diff" && loaded?.status !== "unmodified");
 	// The file's own read stops early, since it can be edited; its revision read goes further.
+	const moreTextOptions = sessionSourceFileRevisionQueryOptions({ commitSha, path: path ?? "", scope, sessionId, hostId, side: "after", source, workspaceVersion: loaded?.workspaceVersion });
 	const moreText = useQuery({
-		...sessionSourceFileRevisionQueryOptions({ commitSha, path: path ?? "", scope, sessionId, hostId, side: "after", source, workspaceVersion: loaded?.workspaceVersion }),
+		...moreTextOptions,
+		// While a changed file is read again, its text stays in place; only the version, last in the key, may differ.
+		placeholderData: (shown, previous) => source.kind === "workspace" && JSON.stringify(previous?.queryKey.slice(0, -1)) === JSON.stringify(moreTextOptions.queryKey.slice(0, -1)) ? shown : undefined,
 		enabled: readsMore && !selectionOrMenuActive,
 		refetchOnWindowFocus: true,
 	});

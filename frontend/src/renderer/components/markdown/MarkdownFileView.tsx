@@ -39,7 +39,7 @@ import { canonicalLanguage } from "../../lib/code-highlight";
 import { fenceOf } from "../../lib/markdown-fence";
 import { isWebLink } from "../../lib/external-link-policy";
 import { isInlineMath, remarkMath } from "../../lib/remark-math";
-import { estimatedChunkHeight, headingIndex, markdownDefinitions, rehypeHeadingIds, splitMarkdown, withDefinitions, type MarkdownPart } from "../../lib/markdown-chunks";
+import { estimatedChunkHeight, headingIndex, markdownDefinitions, rehypeWholeFile, splitMarkdown, withDefinitions, type MarkdownPart } from "../../lib/markdown-chunks";
 import { stripMarkdownFrontmatter } from "../../lib/markdown-frontmatter";
 import { useUiStore } from "../../stores/ui-store";
 import { cn } from "../../lib/utils";
@@ -62,10 +62,10 @@ const MATH_REMARK_PLUGINS = [remarkGfm, remarkMath];
 // the former just attached. The anchor mirrors GitHub's own markup exactly
 // (`.anchor` > `.octicon.octicon-link`) so github-markdown-css's own hover-
 // reveal CSS applies with no extra styling of our own.
-const rehypePlugins = (headingIds?: ReadonlyMap<string, string>): PluggableList => [
+const rehypePlugins = (headingIds?: ReadonlyMap<string, string>, listStart?: number): PluggableList => [
 	[rehypeGithubAlerts, {}],
 	rehypeSlug,
-	...(headingIds ? [[rehypeHeadingIds, headingIds] satisfies PluggableList[number]] : []),
+	...(headingIds ? [[rehypeWholeFile, headingIds, listStart] satisfies PluggableList[number]] : []),
 	[
 		rehypeAutolinkHeadings,
 		{
@@ -78,8 +78,8 @@ const REHYPE_PLUGINS = rehypePlugins();
 
 const NO_CHUNKS: MarkdownPart[] = [];
 
-const MarkdownChunk = memo(function MarkdownChunk({ components, definitions, headingIds, remarkPlugins, source }: { components: Components; definitions: ReadonlyMap<string, string>; headingIds: ReadonlyMap<string, string>; remarkPlugins: PluggableList; source: string }) {
-	const plugins = useMemo(() => rehypePlugins(headingIds), [headingIds]);
+const MarkdownChunk = memo(function MarkdownChunk({ components, definitions, headingIds, listStart, remarkPlugins, source }: { components: Components; definitions: ReadonlyMap<string, string>; headingIds: ReadonlyMap<string, string>; listStart?: number; remarkPlugins: PluggableList; source: string }) {
+	const plugins = useMemo(() => rehypePlugins(headingIds, listStart), [headingIds, listStart]);
 	return <Markdown remarkPlugins={remarkPlugins} rehypePlugins={plugins} components={components}>{withDefinitions(source, definitions)}</Markdown>;
 });
 
@@ -253,7 +253,7 @@ export function MarkdownFileView({
 							{long ? chunks.map((chunk, index) => (
 								<div data-block={index} data-drawn={drawn.has(index) ? "" : undefined} key={index}>
 									{drawn.has(index)
-										? <MarkdownChunk components={components} definitions={definitions} headingIds={headings.ids[index]!} remarkPlugins={remarkPlugins} source={chunk.text} />
+										? <MarkdownChunk components={components} definitions={definitions} headingIds={headings.ids[index]!} listStart={chunk.start} remarkPlugins={remarkPlugins} source={chunk.text} />
 										: <div aria-hidden="true" className="h-(--undrawn-height)" style={{ "--undrawn-height": `${height(index, estimates[index]!)}px` } as CSSProperties} />}
 								</div>
 							)) : (

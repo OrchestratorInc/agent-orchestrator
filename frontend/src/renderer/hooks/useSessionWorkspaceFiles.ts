@@ -877,8 +877,12 @@ export function sessionSourceFileRevisionQueryOptions({
 	hostId?: string;
 }): UseQueryOptions<WorkspaceFileRevision> {
  if(source.kind === "snapshot") return sessionWorkspaceFileRevisionQueryOptions({path,scope:"committed",sessionId,side,view:source.view,commitShas:source.commitShas,hostId});
-	// A live file's own version is not the workspace version this read is checked against, so only a commit sends one.
-	if (source.kind === "workspace") return sessionWorkspaceFileRevisionQueryOptions({ path, scope, sessionId, side, workspaceVersion: commitSha ? workspaceVersion : undefined, commitSha, hostId });
+	if (source.kind === "workspace") {
+		if (commitSha || !workspaceVersion) return sessionWorkspaceFileRevisionQueryOptions({ path, scope, sessionId, side, workspaceVersion, commitSha, hostId });
+		// A live file's own version is not the workspace version this read is checked against: it only keeps each version's text apart.
+		const live = sessionWorkspaceFileRevisionQueryOptions({ path, scope, sessionId, side, hostId });
+		return { ...live, queryKey: [...live.queryKey, workspaceVersion] };
+	}
 	if (source.kind === "pull_request") {
 		return {
 			queryKey: hostId ? ["session-source-file-revision", hostId, sessionId, "pull_request", source.url, source.snapshot ?? "", commitSha ?? "", side, path] as const

@@ -89,12 +89,15 @@ export function TableFileView({ content, cut = false, path }: { content: string;
 	usePartlyDrawnFind(containerRef, findText, cut);
 	useCopyUndrawn(tableRef, ({ first, last, range }) => {
 		const head = tableRef.current?.tHead;
-		const start = rowIndexOf(range.startContainer) ?? (head && range.intersectsNode(head) ? 1 : first * BLOCK_ROWS + 2);
-		const end = rowIndexOf(range.endContainer) ?? (last + 1) * BLOCK_ROWS + 1;
+		// A selection may begin or end in another file's table.
+		const startRow = tableRef.current?.contains(range.startContainer) ? rowIndexOf(range.startContainer) : undefined;
+		const endRow = tableRef.current?.contains(range.endContainer) ? rowIndexOf(range.endContainer) : undefined;
+		const start = startRow ?? (head && range.intersectsNode(head) ? 1 : first * BLOCK_ROWS + 2);
+		const end = endRow ?? (last + 1) * BLOCK_ROWS + 1;
 		const selected = [header, ...sortedRows].slice(start - 1, end);
-		const to = rowIndexOf(range.endContainer) ? cellEdgeOf(range.endContainer, range.endOffset) : undefined;
+		const to = endRow ? cellEdgeOf(range.endContainer, range.endOffset) : undefined;
 		if (to) selected.push(selected.pop()!.slice(0, to.column + 1).map((cell, column) => column === to.column ? cell.slice(0, to.offset) : cell));
-		const from = rowIndexOf(range.startContainer) ? cellEdgeOf(range.startContainer, range.startOffset) : undefined;
+		const from = startRow ? cellEdgeOf(range.startContainer, range.startOffset) : undefined;
 		if (from) selected.unshift(selected.shift()!.slice(from.column).map((cell, column) => column === 0 ? cell.slice(from.offset) : cell));
 		return selected.map((row) => row.join("\t")).join("\n");
 	});

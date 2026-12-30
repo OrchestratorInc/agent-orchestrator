@@ -3,6 +3,8 @@ const PARAGRAPH_CHARS = 32 * 1024;
 const FORCED_CHARS = 64 * 1024;
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const HEADING = /^#{1,6}(?:[ \t]|$)/;
+const ORDERED_ITEM = /^(\d{1,9})([.)])(?:[ \t]|$)/;
+const ENDS_LIST = /^(?:#{1,6}(?:[ \t]|$)|[-*+][ \t]|>|`{3}|~{3}|(?:[-*_][ \t]*){3,}$)/;
 const TABLE_RULE = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 // A link's address, and its title, may each be on the next line.
 const LINK_DEFINITION = /^ {0,3}\[([^\]\n^][^\]\n]*)\]:[ \t]*(?:\n(?! {0,3}\[[^\]\n]+\]:)[ \t]*)?(?:<[^<>\n]*>|\S+)(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$/gm;
@@ -10,8 +12,8 @@ const LINK_DEFINITION = /^ {0,3}\[([^\]\n^][^\]\n]*)\]:[ \t]*(?:\n(?! {0,3}\[[^\
 const FOOTNOTE = /^ {0,3}\[(\^[^\]\s]+)\]:.*(?:\n(?:[ \t]*\n)*(?: {4}|\t)[ \t]*\S.*|\n(?![ \t]*$| {0,3}(?:\[[^\]\n]+\]:|#{1,6}[ \t]|`{3}|~{3}|>|[-*+][ \t]|\d+[.)][ \t])).+)*/gm;
 const FENCED = /^ {0,3}(`{3,}|~{3,}).*\n(?:[\s\S]*?\n)?? {0,3}\1[`~]*[ \t]*$/gm;
 
-/** One part of a long Markdown text: `text` renders on its own, `source` is only what the file holds. */
-export type MarkdownPart = { text: string; source: string };
+/** One part of a long Markdown text: `text` renders on its own, `source` is only what the file holds. `start` numbers its first list, when that goes on from an earlier part. */
+export type MarkdownPart = { text: string; source: string; start?: number };
 
 /**
  * Splits a long Markdown text into parts that render on their own: at a
@@ -25,11 +27,16 @@ export function splitMarkdown(source: string): MarkdownPart[] {
 	let size = 0;
 	let fence: { mark: string; opening: string } | undefined;
 	let table: string[] | undefined;
+	let list: { mark: string; ordinal: number } | undefined;
+	let listed = false;
+	let start: number | undefined;
 	let previous = "";
 	const flush = (carried: string[]) => {
-		chunks.push({ text: lines.join("\n"), source: own.join("\n") });
+		chunks.push({ text: lines.join("\n"), source: own.join("\n"), start });
 		lines = [...carried];
 		own = [];
+		listed = false;
+		start = undefined;
 		size = 0;
 	};
 	for (const line of source.split(/\r?\n/)) {
@@ -42,7 +49,16 @@ export function splitMarkdown(source: string): MarkdownPart[] {
 		} else {
 			if (table && !line.includes("|")) table = undefined;
 			const starts = blankBefore && /^\S/.test(line);
-			if (size >= HEADING_CHARS && HEADING.test(line) || size >= PARAGRAPH_CHARS && starts || size >= FORCED_CHARS && /^\S/.test(line)) flush(table ?? []);
+			const marker = ORDERED_ITEM.exec(line);
+			const item = marker && (list || blankBefore || marker[1] === "1") ? marker : null;
+			const goesOn = item !== null && list?.mark === item[2];
+			if (item) list = { mark: item[2]!, ordinal: goesOn ? list!.ordinal + 1 : Number(item[1]) };
+			else if (starts || ENDS_LIST.test(line)) list = undefined;
+			if (size >= HEADING_CHARS && HEADING.test(line) || size >= PARAGRAPH_CHARS && starts || size >= FORCED_CHARS && /^\S/.test(line) && (item || !list)) flush(table ?? []);
+			if (item && !listed) {
+				listed = true;
+				if (goesOn) start = list!.ordinal;
+			}
 			if (!table && previous.includes("|") && line.includes("-") && TABLE_RULE.test(line)) table = [previous, line];
 		}
 		const mark = FENCE.exec(line);
@@ -54,7 +70,7 @@ export function splitMarkdown(source: string): MarkdownPart[] {
 		size += line.length + 1;
 		previous = line;
 	}
-	chunks.push({ text: lines.join("\n"), source: own.join("\n") });
+	chunks.push({ text: lines.join("\n"), source: own.join("\n"), start });
 	return chunks;
 }
 
@@ -143,14 +159,18 @@ export function headingIndex(chunks: readonly MarkdownPart[]): HeadingIndex {
 
 type HtmlNode = { type: string; tagName?: string; properties?: Record<string, unknown>; children?: HtmlNode[] };
 
-/** Gives a chunk's headings, once rehype-slug has named them, their ids in the whole file. */
-export function rehypeHeadingIds(ids: ReadonlyMap<string, string>) {
+/** Gives a chunk's headings, once rehype-slug has named them, their ids in the whole file, and its first list the number it goes on from. */
+export function rehypeWholeFile(ids: ReadonlyMap<string, string>, start?: number) {
 	const visit = (node: HtmlNode) => {
 		const id = node.properties?.id;
 		if (typeof id === "string" && /^h[1-6]$/.test(node.tagName ?? "")) node.properties!.id = ids.get(id) ?? id;
 		else node.children?.forEach(visit);
 	};
-	return visit;
+	return (tree: HtmlNode) => {
+		visit(tree);
+		const list = start === undefined ? undefined : tree.children?.find(({ tagName }) => tagName === "ol");
+		if (list) list.properties = { ...list.properties, start };
+	};
 }
 
 const LINE_CHARS = 95;
