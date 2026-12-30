@@ -69,7 +69,7 @@ type cliLogin struct {
 var (
 	errNotSignedIn   = hintedError{errors.New("not signed in"), "run `ao login`"}
 	errSignInExpired = hintedError{errors.New("your sign-in expired"), "run `ao login`"}
-	errLocalOnly     = hintedError{errors.New("Local only is on, so this machine does not use Orchestrator Cloud"), "turn it off in Settings > General > Privacy, or run `ao stop`, then `ao serve --local-only=false`"}
+	errLocalOnly     = hintedError{errors.New("this machine does not use Orchestrator Cloud while Local only is on"), "turn it off in Settings > General > Privacy, or run `ao stop`, then `ao serve --local-only=false`"}
 )
 
 // errTunnelNotReady means the wait ran out before the daemon reported an
