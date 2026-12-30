@@ -452,8 +452,7 @@ func (p *Provider) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
-				var rle *RateLimitError
-				if errors.As(err, &rle) && rle.IsLocalCooldown() {
+				if errors.Is(err, ErrHostCooldown) {
 					p.logger.Debug("gitlab scm: fetch MR skipped during cooldown", "repo", r.Repo.Repo, "mr", r.Number, "err", err)
 				} else {
 					p.logger.Warn("gitlab scm: fetch MR failed", "repo", r.Repo.Repo, "mr", r.Number, "err", err)

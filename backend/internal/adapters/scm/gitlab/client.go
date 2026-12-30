@@ -27,6 +27,8 @@ var (
 	// Callers needing structured retry hints (Retry-After / RateLimit-Reset)
 	// should use errors.As to extract a *RateLimitError.
 	ErrRateLimited = errors.Errorf("gitlab scm: rate limited")
+	// ErrHostCooldown carries no retry hints because the SCM observer would pause every GitLab host for them.
+	ErrHostCooldown = errors.Errorf("%w: host cooldown active", ErrRateLimited)
 )
 
 // RateLimitError carries the structured backoff hints from a GitLab 429
@@ -36,10 +38,9 @@ var (
 // finding #4). Callers that only need the category use errors.Is(err,
 // ErrRateLimited); callers needing the exact backoff use errors.As.
 type RateLimitError struct {
-	ResetAt       time.Time
-	RetryAfter    time.Duration
-	Message       string
-	LocalCooldown bool
+	ResetAt    time.Time
+	RetryAfter time.Duration
+	Message    string
 }
 
 // Error formats the rate-limit error for logs.
@@ -72,12 +73,6 @@ func (e *RateLimitError) GetResetAt() time.Time {
 		return time.Time{}
 	}
 	return e.ResetAt
-}
-
-// IsLocalCooldown reports whether this error was short-circuited locally by a
-// shared host cooldown gate without sending an outbound HTTP request.
-func (e *RateLimitError) IsLocalCooldown() bool {
-	return e != nil && e.LocalCooldown
 }
 
 const (
@@ -165,16 +160,10 @@ func NewClient(opts ClientOptions) *Client {
 }
 
 func (c *Client) checkCooldown(req *http.Request) error {
-	resetAt, retryAfter, cooling := c.cooldown.Check(httpkit.CooldownHostFromURL(req.URL.String()))
-	if !cooling {
-		return nil
+	if _, _, cooling := c.cooldown.Check(httpkit.CooldownHostFromURL(req.URL.String())); cooling {
+		return ErrHostCooldown
 	}
-	return &RateLimitError{
-		ResetAt:       resetAt,
-		RetryAfter:    retryAfter,
-		Message:       "host cooldown active",
-		LocalCooldown: true,
-	}
+	return nil
 }
 
 func (c *Client) doHTTP(ctx context.Context, req *http.Request) (*http.Response, error) {

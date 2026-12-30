@@ -3,20 +3,28 @@ package daemon
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	scmgitlab "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/gitlab"
 	scmmulti "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/multi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/systemexec"
 	trackergitlab "github.com/aoagents/agent-orchestrator/backend/internal/adapters/tracker/gitlab"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/tracker/httpkit"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	scmobserve "github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systemcheck"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 // TestSCMWiring_MultiProviderSatisfiesScopedIdentityResolver verifies that the
@@ -178,5 +186,68 @@ export PATH="$HOME/new bin:$PATH"
 	_, err = trackers.Get(t.Context(), domain.TrackerID{Provider: domain.TrackerProviderGitLab, Native: "group/project#1", Host: "unconfigured.example"})
 	if !errors.Is(err, trackergitlab.ErrHostNotAllowed) {
 		t.Errorf("GitLab tracker did not retain host validation after an initial miss: %v", err)
+	}
+}
+
+type gitlabHostTransport func(*http.Request) (*http.Response, error)
+
+func (f gitlabHostTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+type discardSCMLifecycle struct{}
+
+func (discardSCMLifecycle) ApplySCMObservation(context.Context, domain.SessionID, ports.SCMObservation) error {
+	return nil
+}
+
+func TestTrackerCooldownLeavesOtherGitLabHostsPolling(t *testing.T) {
+	ctx := t.Context()
+	const cooling, healthy = "cooling.example", "healthy.example"
+	var mu sync.Mutex
+	requests := map[string]int{}
+	transport := gitlabHostTransport(func(req *http.Request) (*http.Response, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		requests[req.URL.Host]++
+		return &http.Response{StatusCode: http.StatusNotFound, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}")), Request: req}, nil
+	})
+	gate := httpkit.NewHostCooldownGate()
+	gate.Record(cooling, 5*time.Minute, time.Time{})
+	provider, err := scmgitlab.NewProvider(scmgitlab.ProviderOptions{
+		HTTPClient:   &http.Client{Transport: transport},
+		Token:        scmgitlab.StaticTokenSource("tok"),
+		AllowedHosts: []string{cooling, healthy},
+		Cooldown:     gate,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := sqlitetest.MustOpen(t)
+	for _, host := range []string{cooling, healthy} {
+		if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: host, Path: "/repo/" + host, RepoOriginURL: "https://" + host + "/group/repo.git", RegisteredAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		rec, err := store.CreateSession(ctx, domain.SessionRecord{ProjectID: domain.ProjectID(host), Kind: domain.KindWorker, Harness: domain.HarnessHermes, Activity: domain.Activity{State: domain.ActivityIdle}, Metadata: domain.SessionMetadata{Branch: "feature"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.WritePR(ctx, domain.PullRequest{URL: "https://" + host + "/group/repo/-/merge_requests/1", SessionID: rec.ID, Number: 1, Provider: "gitlab", Host: host, Repo: "group/repo", UpdatedAt: time.Now()}, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observer := scmobserve.New(provider, store, discardSCMLifecycle{}, scmobserve.Config{Logger: slog.New(slog.DiscardHandler)})
+
+	for range 2 {
+		if err := observer.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if observer.RateLimited("gitlab") {
+		t.Fatal("a cooldown on one GitLab host paused the whole provider")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if requests[cooling] != 0 || requests[healthy] == 0 {
+		t.Fatalf("requests = %v, want none to %s and some to %s", requests, cooling, healthy)
 	}
 }

@@ -1045,9 +1045,8 @@ func TestSharedCooldownBetweenSCMAndTracker(t *testing.T) {
 	}
 
 	_, err = scmProv.AuthenticatedIdentity(ctx())
-	var scmRL *scmgitlab.RateLimitError
-	if !errors.Is(err, scmgitlab.ErrRateLimited) || !errors.As(err, &scmRL) || !scmRL.IsLocalCooldown() {
-		t.Fatalf("scmProv after tracker 429 err = %v, want local cooldown *scmgitlab.RateLimitError", err)
+	if !errors.Is(err, scmgitlab.ErrHostCooldown) {
+		t.Fatalf("scmProv after tracker 429 err = %v, want scmgitlab.ErrHostCooldown", err)
 	}
 	if hits != 2 {
 		t.Fatalf("scmProv sent outbound HTTP during tracker cooldown: hits=%d, want 2", hits)

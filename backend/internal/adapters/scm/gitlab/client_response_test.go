@@ -312,12 +312,8 @@ func TestSharedCooldownShortCircuitsAcrossClients(t *testing.T) {
 
 	assertLocalCooldown := func(name string, err error) {
 		t.Helper()
-		var rle *RateLimitError
-		if !errors.Is(err, ErrRateLimited) || !errors.As(err, &rle) || !rle.IsLocalCooldown() {
-			t.Fatalf("%s err = %v, want local cooldown *RateLimitError", name, err)
-		}
-		if rle.GetRetryAfter() != 2*time.Minute || !rle.GetResetAt().Equal(now.Add(2*time.Minute)) {
-			t.Fatalf("%s hints = retryAfter=%v resetAt=%v, want 2m/%v", name, rle.GetRetryAfter(), rle.GetResetAt(), now.Add(2*time.Minute))
+		if !errors.Is(err, ErrHostCooldown) || !errors.Is(err, ErrRateLimited) {
+			t.Fatalf("%s err = %v, want ErrHostCooldown", name, err)
 		}
 	}
 
