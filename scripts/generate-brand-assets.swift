@@ -60,7 +60,7 @@ let sky = "#43B8F9", ink = "#121111", white = "#f6f5f4"
 // hand, four legs, the trunk.
 let bodyPath = "M295 352a28 28 0 0 1 28-28H663a28 28 0 0 1 28 28V476H727L746 412L808 430L787 529L745 561H691"
     + "V763H628V698H591V763H528V698H458V763H395V698H358V763H295V571H262V661H241L207 627V490Q207 476 221 476H295Z"
-let eyesPath = "M376 434V488H424V434ZM562 434V488H610V434Z"
+let eyes = [CGRect(x: 376, y: 434, width: 48, height: 54), CGRect(x: 562, y: 434, width: 48, height: 54)]
 let eyeWidth = 48.0
 // Shapes carry a stroke in their own colour, which softens every corner by
 // half its width.
@@ -96,7 +96,9 @@ func shape(_ colour: String, _ data: String, evenOdd: Bool = false) -> String {
         + (evenOdd ? " fill-rule=\"evenodd\"" : "") + " d=\"\(data)\"/>"
 }
 
-let bodyMarkup = shape(sky, bodyPath) + "<path fill=\"\(ink)\" d=\"\(eyesPath)\"/>"
+let eyesPath = eyes.map { "M\(number($0.minX)) \(number($0.minY))V\(number($0.maxY))H\(number($0.maxX))V\(number($0.minY))Z" }.joined()
+let eyesMarkup = "<path fill=\"\(ink)\" d=\"\(eyesPath)\"/>"
+let bodyMarkup = shape(sky, bodyPath) + eyesMarkup
 
 /// The colour mark, in two groups so a reader can move the baton on its own.
 func colourMark(baton colour: String) -> String {
@@ -123,10 +125,40 @@ func solid(_ colour: String) -> String { batonMarkup(colour) + shape(colour, bod
 // Template, monochrome and notification icons, which the system tints.
 let silhouette = svg(solid("#000"))
 
+// The app icon, and nothing else, gives Ruto depth, as if lit from the top
+// left: the face shades from light to deep Sky, the top and left edges carry a
+// lit rim and the bottom and right a shaded one, and the eyes sit in a recess.
+// The outline is the flat drawing's and the eyes stay solid Ink.
+let iconRuto: String = {
+    let rim = number(6), recess = 6.0, lit = "#B4E6FF", shaded = "#1785CE"
+    let slope = "x1=\"300\" y1=\"330\" x2=\"640\" y2=\"770\" gradientUnits=\"userSpaceOnUse\""
+    let stop = { (offset: String, colour: String) in "<stop offset=\"\(offset)\" stop-color=\"\(colour)\"/>" }
+    let whole = "width=\"1024\" height=\"1024\""
+    let defs = "<defs><path id=\"ruto\" d=\"\(bodyPath)\"/><clipPath id=\"ruto-clip\"><use href=\"#ruto\"/></clipPath>"
+        + "<clipPath id=\"ruto-inset\"><use href=\"#ruto\" transform=\"translate(\(rim) \(rim))\"/></clipPath>"
+        + "<linearGradient id=\"ruto-face\" \(slope)>" + stop("0", "#6CCBFC") + stop(".45", sky) + stop("1", "#2CA4EE") + "</linearGradient>"
+        + "<linearGradient id=\"ruto-edge\" \(slope)>" + stop("0", lit) + stop("1", shaded) + "</linearGradient>"
+        + "<radialGradient id=\"ruto-glow\" cx=\"312\" cy=\"342\" r=\"190\" gradientUnits=\"userSpaceOnUse\">"
+        + "<stop offset=\"0\" stop-color=\"#fff\" stop-opacity=\".22\"/><stop offset=\"1\" stop-color=\"#fff\" stop-opacity=\"0\"/></radialGradient></defs>"
+    let body = shape("url(#ruto-edge)", bodyPath) + "<g clip-path=\"url(#ruto-clip)\"><rect \(whole) fill=\"\(lit)\"/>"
+        + "<use href=\"#ruto\" transform=\"translate(\(rim) \(rim))\" fill=\"\(shaded)\"/>"
+        + "<g clip-path=\"url(#ruto-inset)\"><use href=\"#ruto\" transform=\"translate(-\(rim) -\(rim))\" fill=\"url(#ruto-face)\"/>"
+        + "<rect \(whole) fill=\"url(#ruto-glow)\"/></g></g>"
+    let recesses = eyes.map { eye -> String in
+        let outer = eye.insetBy(dx: -recess, dy: -recess)
+        let corner = { (x: CGFloat, y: CGFloat) in number(x) + " " + number(y) }
+        return "<path fill=\"\(shaded)\" d=\"M" + corner(outer.minX, outer.minY) + "H\(number(outer.maxX))L" + corner(eye.maxX, eye.minY)
+            + "H\(number(eye.minX))V\(number(eye.maxY))L" + corner(outer.minX, outer.maxY) + "Z\"/>"
+            + "<path fill=\"#8AD6FE\" d=\"M" + corner(outer.maxX, outer.maxY) + "H\(number(outer.minX))L" + corner(eye.minX, eye.maxY)
+            + "H\(number(eye.maxX))V\(number(eye.minY))L" + corner(outer.maxX, outer.minY) + "Z\"/>"
+    }.joined()
+    return defs + body + recesses + eyesMarkup
+}()
+
 // Icon Composer layers; icon.json switches the baton's colour by appearance.
 // Its glass clips the round caps of a stroke, so the baton layer is the same
 // shape as a filled outline.
-let rutoLayer = svg(bodyMarkup)
+let rutoLayer = svg(iconRuto)
 let batonLayer: String = {
     let dx = baton.x2 - baton.x1, dy = baton.y2 - baton.y1, radius = baton.width / 2
     let length = (dx * dx + dy * dy).squareRoot(), nx = -dy / length * radius, ny = dx / length * radius
@@ -520,8 +552,9 @@ writePNG(resized(ictool(platform: "macOS", size: 1024), 192, 192), "docs/assets/
 
 // MARK: - Mobile
 
-// Ruto alone on transparency, where the icon places it, for dark surfaces.
-let foreground = placed(svg(colourOnDark))
+// Ruto alone on transparency, where the icon places it, for dark surfaces:
+// with the icon's depth for the icons, flat for the splash screen.
+let foreground = placed(svg(batonMarkup(white) + iconRuto))
 let pureWhite = CGColor(gray: 1, alpha: 1)
 
 // iOS uses AO.icon; this full-bleed square (no rounding, no alpha) is Expo's
@@ -563,7 +596,7 @@ do {
 // Android status bar: white silhouette on transparency, 96 px (xxxhdpi 24 dp).
 writePNG(fitted(tinted(placed(silhouette), pureWhite), width: 96, height: 96, box: CGSize(width: 84, height: 84)), "packages/mobile/assets/notification-icon.png")
 
-writePNG(fitted(foreground, width: 1024, height: 1024, box: CGSize(width: 760, height: 760)), "packages/mobile/assets/splash-icon.png")
+writePNG(fitted(placed(svg(colourOnDark)), width: 1024, height: 1024, box: CGSize(width: 760, height: 760)), "packages/mobile/assets/splash-icon.png")
 writePNG(resized(ictool(platform: "iOS", size: 1024), 256, 256), "packages/mobile/assets/favicon.png")
 // The in-app mascot, one pair of files per kind of theme. mascot-tight is
 // cropped to Ruto, for a slot with text right under his feet: lib/ui.tsx
