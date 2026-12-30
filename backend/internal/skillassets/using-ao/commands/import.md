@@ -5,7 +5,7 @@
 Orchestrator can import existing Claude Code, Codex, and other supported agent conversations from this computer, then continue them. Use the desktop import flow:
 
 1. Update the desktop app if the Import tab is missing.
-2. Open **Settings → Harness → Claude Code → Import**, or select another supported agent.
+2. Open **Settings → Agents → Claude Code → Import**, or select another supported agent.
 3. Import the selected conversations with the **Import** button.
 4. Close the conversation in its original terminal before continuing it in Orchestrator.
 5. Open the imported session in Orchestrator to continue it.

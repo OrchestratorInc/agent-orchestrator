@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -162,4 +165,10 @@ func assertOnlyManagedBinary(t *testing.T, dir, want string) {
 			t.Fatalf("leftover %q in %s", entry.Name(), dir)
 		}
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := Adapter{}.InstallManagedBinary(context.Background(), ports.ManagedBinaryDownload{})
+	errorstest.RequireOriginStack(t, err, "adapters/systemexec")
+	errorstest.RequireStackless(t, errDownloadStalled)
 }

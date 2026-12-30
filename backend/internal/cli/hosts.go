@@ -11,15 +11,23 @@ import (
 	"github.com/spf13/cobra"
 )
 
+type accountHostJSON struct {
+	Name        string `json:"name"`
+	HostID      string `json:"hostId"`
+	URL         string `json:"url"`
+	Online      bool   `json:"online"`
+	ThisMachine bool   `json:"thisMachine"`
+}
+
 func newHostsCommand(ctx *commandContext) *cobra.Command {
-	return &cobra.Command{
+	return markJSON(&cobra.Command{
 		Use:   "hosts",
 		Short: "List your Orchestrator account's machines",
 		Long: "List your Orchestrator account's machines and whether each one answers now. Run a command on one with --host NAME, for example `ao session ls --host build-box`.\n\n" +
 			"Run `ao login` first. `ao remote on` adds this machine to the list.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return ctx.listAccountHosts(cmd) },
-	}
+	})
 }
 
 func (c *commandContext) listAccountHosts(cmd *cobra.Command) error {
@@ -29,8 +37,7 @@ func (c *commandContext) listAccountHosts(cmd *cobra.Command) error {
 	}
 	out := cmd.OutOrStdout()
 	if len(login.Hosts) == 0 {
-		_, err := fmt.Fprintln(out, "No machines on your account. On a machine, run `ao remote on`.")
-		return err
+		return c.printResult(out, map[string][]accountHostJSON{"hosts": {}}, "No machines on your account. On a machine, run `ao remote on`.")
 	}
 	var local remoteHostStatus
 	_ = c.doJSON(cmd.Context(), http.MethodGet, "mobile/status", nil, &local)
@@ -48,6 +55,13 @@ func (c *commandContext) listAccountHosts(cmd *cobra.Command) error {
 		})
 	}
 	wg.Wait()
+	if c.json {
+		hosts := make([]accountHostJSON, len(login.Hosts))
+		for i, host := range login.Hosts {
+			hosts[i] = accountHostJSON{Name: host.Label, HostID: host.HostID, URL: host.URL, Online: online[i], ThisMachine: local.HostID != "" && host.HostID == local.HostID}
+		}
+		return writeJSON(out, map[string][]accountHostJSON{"hosts": hosts})
+	}
 	writer := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	if _, err := fmt.Fprintln(writer, "NAME\tID\tSTATUS\tADDRESS"); err != nil {
 		return err

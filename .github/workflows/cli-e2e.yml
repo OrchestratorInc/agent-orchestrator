@@ -31,7 +31,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.27.4"
+          go-version-file: backend/go.mod
           cache: false
 
       # On Linux, backend-core already runs all internal/cli unit tests with -race,
@@ -58,8 +58,9 @@ jobs:
 
       - name: Build fresh-install image
         run: |
+          go_version=$(awk '$1 == "go" {print $2; exit}' backend/go.mod)
           docker build -f test/cli/Dockerfile -t ao-cli-smoke \
-            --build-arg GO_IMAGE=mirror.gcr.io/library/golang:1.27.4-bookworm \
+            --build-arg GO_IMAGE="mirror.gcr.io/library/golang:${go_version}-bookworm" \
             --build-arg RUNTIME_IMAGE=mirror.gcr.io/library/debian:bookworm-slim .
 
       - name: Fresh-install check (container)

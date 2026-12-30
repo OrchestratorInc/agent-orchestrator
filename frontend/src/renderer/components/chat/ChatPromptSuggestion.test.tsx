@@ -44,7 +44,7 @@ describe("next-message suggestion", () => {
 
 		await userEvent.keyboard("{Tab}");
 		expect(lexicalEditorText(field)).toBe(suggestion.text);
-		expect(readChatSessionDraft(sessionId).composer.text).toBe(suggestion.text);
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.text).toBe(suggestion.text));
 		expect(onSend).not.toHaveBeenCalled();
 		expect(screen.queryByTestId("prompt-suggestion")).not.toBeInTheDocument();
 		await userEvent.keyboard("{Enter}");
@@ -126,7 +126,7 @@ describe("next-message suggestion", () => {
 		const props = { draftSessionId: "prompt-suggestion-restored-reference", promptSuggestion: { id: "restored-file", text }, filePaths: ["README.md"] };
 		const first = renderComposer(props);
 		await userEvent.keyboard("{Tab}");
-		expect(readChatSessionDraft(props.draftSessionId).composer.text).toBe(`${text} `);
+		await waitFor(() => expect(readChatSessionDraft(props.draftSessionId).composer.text).toBe(`${text} `));
 		first.unmount();
 		const { field, onSend } = renderComposer(props);
 		await waitFor(() => expect(lexicalEditorText(field)).toBe(`${text} `));
@@ -161,7 +161,7 @@ describe("next-message suggestion", () => {
 	it("keeps existing skill completion while typing hides the suggestion", async () => {
 		const { field } = renderComposer({ skills: [{ name: "review", displayName: "review", description: "Review changes", source: "user" }] });
 		await typeInLexicalEditor(field, "/rev");
-		await userEvent.keyboard("{Tab}");
+		await userEvent.keyboard("{ArrowDown}{Tab}");
 		expect(lexicalEditorText(field)).toBe("/review ");
 	});
 

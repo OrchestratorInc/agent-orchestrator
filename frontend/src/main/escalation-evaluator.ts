@@ -7,7 +7,7 @@ const H48 = 48 * 60 * 60 * 1000;
  * Pure escalation decision. Returns true when the user should be nudged harder
  * to restart and install a downloaded update.
  *
- * latest channel: escalated after 48 hours of sitting staged.
+ * latest and rc channels: escalated after 48 hours of sitting staged.
  * nightly channel: escalated when the feed marks the staged build important, OR
  *   when the running version is behind the latest stable release (time to jump
  *   to stable). The semver term is skipped when latestStableVersion could not
@@ -23,7 +23,7 @@ export function evaluateEscalation(opts: {
 }): boolean {
 	const { channel, stagedAt, now, important, runningVersion, latestStableVersion } = opts;
 
-	if (channel === "latest") {
+	if (channel === "latest" || channel === "rc") {
 		return now - stagedAt >= H48;
 	}
 

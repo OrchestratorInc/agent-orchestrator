@@ -8,12 +8,11 @@ package cuadriver
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"runtime"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -100,9 +99,9 @@ func (d Driver) runShort(ctx context.Context, name string, args ...string) error
 	_, stderr, err := d.Run(ctx, name, args...)
 	if err != nil {
 		if message := bytes.TrimSpace(stderr); len(message) > 0 {
-			return fmt.Errorf("%s: %w: %s", name, err, message)
+			return errors.Errorf("%s: %w: %s", name, err, message)
 		}
-		return fmt.Errorf("%s: %w", name, err)
+		return errors.Errorf("%s: %w", name, err)
 	}
 	return nil
 }

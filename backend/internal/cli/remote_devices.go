@@ -37,7 +37,7 @@ func printPairingCode(cmd *cobra.Command, pairing remoteHostPairingCode) error {
 }
 
 func newRemotePairCommand(ctx *commandContext) *cobra.Command {
-	return &cobra.Command{
+	return markJSON(&cobra.Command{
 		Use: "pair", Args: noArgs,
 		Short: "Print a one-time code to pair a new device with this machine",
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -52,6 +52,9 @@ func newRemotePairCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.doJSON(cmd.Context(), http.MethodPost, "mobile/pairing-code", nil, &pairing); err != nil {
 				return remoteHostDaemonError(err)
 			}
+			if ctx.json {
+				return writeJSON(cmd.OutOrStdout(), map[string]any{"code": pairing.Code, "expiresAt": pairing.ExpiresAt, "endpoints": status.Endpoints})
+			}
 			for _, endpoint := range status.Endpoints {
 				scheme := "http"
 				if endpoint.Secure {
@@ -63,7 +66,7 @@ func newRemotePairCommand(ctx *commandContext) *cobra.Command {
 			}
 			return printPairingCode(cmd, pairing)
 		},
-	}
+	})
 }
 
 func listRemoteHostDevices(ctx *commandContext, cmd *cobra.Command) ([]remoteHostDevice, error) {
@@ -88,13 +91,16 @@ func remoteHostDeviceName(device remoteHostDevice) string {
 }
 
 func newRemoteDevicesCommand(ctx *commandContext) *cobra.Command {
-	cmd := &cobra.Command{
+	cmd := markJSON(&cobra.Command{
 		Use: "devices", Args: noArgs,
 		Short: "List the devices that can reach this machine",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			devices, err := listRemoteHostDevices(ctx, cmd)
 			if err != nil {
 				return err
+			}
+			if ctx.json {
+				return writeJSON(cmd.OutOrStdout(), map[string][]remoteHostDevice{"devices": append([]remoteHostDevice{}, devices...)})
 			}
 			if len(devices) == 0 {
 				_, err := fmt.Fprintln(cmd.OutOrStdout(), "No devices paired.")
@@ -123,7 +129,7 @@ func newRemoteDevicesCommand(ctx *commandContext) *cobra.Command {
 			}
 			return writer.Flush()
 		},
-	}
+	})
 	var all bool
 	revoke := &cobra.Command{
 		Use:   "revoke [ID]",
@@ -138,19 +144,20 @@ func newRemoteDevicesCommand(ctx *commandContext) *cobra.Command {
 				if err := ctx.doJSON(cmd.Context(), http.MethodPost, "mobile/regenerate", nil, &status); err != nil {
 					return remoteHostDaemonError(err)
 				}
-				out := cmd.OutOrStdout()
+				out := ctx.humanOut(cmd)
 				if status.Enabled && !status.NoPublicTunnel {
 					account, err := ctx.savedAccount(cmd.Context())
 					if err == nil && slices.ContainsFunc(account.directory.Hosts, func(h accountHost) bool { return h.HostID == status.HostID }) {
 						if _, err := fmt.Fprintln(out, "Revoked every device. Pair again with `ao remote pair`."); err != nil {
 							return err
 						}
-						_, err := ctx.linkThisMachine(cmd.Context(), out, account, "")
-						return err
+						if _, err := ctx.linkThisMachine(cmd.Context(), out, account, ""); err != nil || !ctx.json {
+							return err
+						}
+						return writeJSON(cmd.OutOrStdout(), map[string]any{"revoked": "all", "accountLinked": true})
 					}
 				}
-				_, err := fmt.Fprintln(out, "Revoked every device and unlinked the account. Pair again with `ao remote pair`, or run `ao remote on` for the account.")
-				return err
+				return ctx.printResult(cmd.OutOrStdout(), map[string]any{"revoked": "all", "accountLinked": false}, "Revoked every device and unlinked the account. Pair again with `ao remote pair`, or run `ao remote on` for the account.")
 			}
 			devices, err := listRemoteHostDevices(ctx, cmd)
 			if err != nil {
@@ -175,8 +182,7 @@ func newRemoteDevicesCommand(ctx *commandContext) *cobra.Command {
 			case "password":
 				message = fmt.Sprintf("Removed %s from notifications. It still holds the pairing password. To shut it out, run `ao remote devices revoke --all`; every device then pairs again.", remoteHostDeviceName(*target))
 			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), message)
-			return err
+			return ctx.printResult(cmd.OutOrStdout(), map[string]any{"revoked": target.ID, "kind": target.Kind, "accessRevoked": target.Kind != "password", "message": message}, message)
 		},
 	}
 	revoke.Flags().BoolVar(&all, "all", false, "Revoke every device and make a new pairing password")
@@ -185,7 +191,7 @@ func newRemoteDevicesCommand(ctx *commandContext) *cobra.Command {
 }
 
 func newRemoteHostRequireCredentialsCommand(ctx *commandContext) *cobra.Command {
-	return &cobra.Command{
+	return markJSON(&cobra.Command{
 		Use:       "require-device-credentials on|off",
 		Short:     "Stop accepting the pairing password, so each device needs its own token",
 		Args:      usageArgs(cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs)),
@@ -201,8 +207,31 @@ func newRemoteHostRequireCredentialsCommand(ctx *commandContext) *cobra.Command 
 			if status.RequireDeviceCredentials {
 				message = "The pairing password is no longer accepted. A device needs its own token or the linked account's. Pair a device with `ao remote pair`."
 			}
-			_, err := fmt.Fprintln(cmd.OutOrStdout(), message)
-			return err
+			return ctx.printResult(cmd.OutOrStdout(), map[string]bool{"requireDeviceCredentials": status.RequireDeviceCredentials}, message)
 		},
-	}
+	})
+}
+
+func newRemoteViewOnlyCommand(ctx *commandContext) *cobra.Command {
+	return markJSON(&cobra.Command{
+		Use:       "view-only on|off",
+		Short:     "Let your devices see this machine but not change anything, or give them full access again",
+		Args:      usageArgs(cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs)),
+		ValidArgs: []string{"on", "off"},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var status remoteHostStatus
+			body := map[string]bool{"enabled": args[0] == "on"}
+			if err := ctx.doJSON(cmd.Context(), http.MethodPost, "mobile/view-only", body, &status); err != nil {
+				return remoteHostDaemonError(err)
+			}
+			message := "Full access: your devices can start, stop and type into anything on this machine."
+			if status.ViewOnly {
+				message = "View only: your devices can see projects, sessions and terminals here but cannot send, start or stop anything."
+			}
+			if !status.Enabled {
+				message = "Remote access is off; this is saved for when you turn it on with `ao remote on`. " + message
+			}
+			return ctx.printResult(cmd.OutOrStdout(), map[string]bool{"viewOnly": status.ViewOnly}, message)
+		},
+	})
 }

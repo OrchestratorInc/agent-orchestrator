@@ -297,6 +297,7 @@ const openCodeV2CatalogKey = "models-dev:v2:catalog"
 // loadOpenCodeV2Catalog reads the catalog OpenCode 2 cached in its kv table,
 // with the database opened read-only. The row holds
 // {"updatedAt", "digest", "body"}, where body is the catalog's JSON text.
+// json_extract unescapes it without the extra copies decoding in Go makes.
 func loadOpenCodeV2Catalog(path string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -305,21 +306,11 @@ func loadOpenCodeV2Catalog(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = db.Close() }()
-	var value []byte
-	if err := db.QueryRowContext(ctx, `SELECT value FROM kv WHERE key = ? AND length(value) <= ?`, openCodeV2CatalogKey, maxCatalogBytes).Scan(&value); err != nil {
+	var body []byte
+	if err := db.QueryRowContext(ctx, `SELECT json_extract(value, '$.body') FROM kv WHERE key = ? AND length(value) <= ?`, openCodeV2CatalogKey, maxCatalogBytes).Scan(&body); err != nil {
 		return nil, err
 	}
-	var cached struct {
-		Body json.RawMessage `json:"body"`
-	}
-	if err := json.Unmarshal(value, &cached); err != nil {
-		return nil, err
-	}
-	var text string
-	if err := json.Unmarshal(cached.Body, &text); err == nil {
-		return []byte(text), nil
-	}
-	return cached.Body, nil
+	return body, nil
 }
 
 // saveOpenCodeProviderKey stores an API key under providerID in OpenCode's

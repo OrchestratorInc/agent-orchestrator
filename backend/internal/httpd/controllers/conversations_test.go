@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -54,6 +55,7 @@ type fakeConversationService struct {
 	viewCalls         int
 	snapshot          chatsvc.Snapshot
 	sendErr           error
+	activateBranchErr error
 	sendCtxErr        error
 	switchCtxErr      error
 	skills            []ports.ChatSkill
@@ -156,7 +158,7 @@ func (f *fakeConversationService) EditMessage(context.Context, domain.SessionID,
 }
 
 func (f *fakeConversationService) ActivateBranch(context.Context, domain.SessionID, string) (string, error) {
-	return "", nil
+	return "", f.activateBranchErr
 }
 
 func (f *fakeConversationService) Snapshot(context.Context, domain.SessionID) (chatsvc.Snapshot, error) {
@@ -363,12 +365,15 @@ func TestConversationSnapshotCarriesHumanPromptFactWithoutPagedMessage(t *testin
 		SessionID:    domain.SessionID("p1-1"),
 		Turns: []domain.ConversationTurn{
 			{ID: "human", State: domain.TurnStateFailed, HasHumanPrompt: true, RequestedAt: now},
-			{ID: "automation", State: domain.TurnStateFailed, HasEventPrompt: true, RequestedAt: now},
+			{ID: "automation", State: domain.TurnStateFailed, HasEventPrompt: true, UserPrompted: true, RequestedAt: now},
 		},
 	})
 	turns := body["turns"].([]any)
 	if got := turns[1].(map[string]any)["hasEventPrompt"]; got != true {
 		t.Errorf("event prompt fact = %#v, want true despite absent paged messages", got)
+	}
+	if got := turns[1].(map[string]any)["userPrompted"]; got != true {
+		t.Errorf("user prompted fact = %#v, want true despite absent paged messages", got)
 	}
 	if got := turns[0].(map[string]any)["hasEventPrompt"]; got != nil && got != false {
 		t.Errorf("human turn's event prompt fact = %#v, want absent or false", got)
@@ -811,12 +816,14 @@ func TestSnapshotPrefersStreamedOutputOverAggregate(t *testing.T) {
 // reports the full size; a short output is untouched.
 func TestSnapshotOutputLimitKeepsHeadAndTail(t *testing.T) {
 	long := "spawned session w-1\n" + strings.Repeat("é", 100) + "\nresult: ok\n"
+	toolDetail, _ := json.Marshal(map[string]any{"output": long, "outputSource": "tool"})
 	body := conversationSnapshotBodyQuery(t, chatsvc.Snapshot{
 		SessionID: domain.SessionID("p1-1"),
 		Mode:      domain.SessionModeChat,
 		Activities: []domain.ConversationActivity{
 			{ID: "long", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, CommandOutput: long, CreatedAt: time.Now().UTC()},
 			{ID: "short", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, CommandOutput: "ok\n", CreatedAt: time.Now().UTC()},
+			{ID: "tool", Kind: domain.ActivityKindMCPTool, Status: domain.ActivityStatusCompleted, Detail: toolDetail, CreatedAt: time.Now().UTC()},
 		},
 	}, "?outputLimit=64")
 	activities := body["activities"].([]any)
@@ -827,6 +834,9 @@ func TestSnapshotOutputLimitKeepsHeadAndTail(t *testing.T) {
 	}
 	if len(output) > 64+len("\n…\n") || cut["outputBytes"] != float64(len(long)) {
 		t.Fatalf("cut output is %d bytes, outputBytes = %#v, want <= 64 and %d", len(output), cut["outputBytes"], len(long))
+	}
+	if tool := activities[2].(map[string]any)["detail"].(map[string]any); tool["output"] != output || tool["outputBytes"] != float64(len(long)) {
+		t.Fatalf("tool detail = %#v", tool)
 	}
 	short := activities[1].(map[string]any)["detail"].(map[string]any)
 	if short["output"] != "ok\n" || short["outputBytes"] != nil {
@@ -980,6 +990,52 @@ func TestContinuationUnavailableIsAConflict(t *testing.T) {
 	mustJSON(t, body, &response)
 	if status != http.StatusConflict || response.Code != "CHAT_CONTINUATION_UNAVAILABLE" {
 		t.Fatalf("stale Continue response: %d %s", status, body)
+	}
+}
+
+func TestImportedWakeAuthRejectionIsADefinitiveSignInRefusal(t *testing.T) {
+	service := &fakeConversationService{sendErr: fmt.Errorf("%w: reload imported conversation: %w", ports.ErrChatResumeFailed, ports.ErrAgentAuthRequired)}
+	server := conversationTestServer(t, service)
+	body, status, _ := doRequest(t, server, http.MethodPost,
+		"/api/v1/sessions/p1-1/conversation/messages", `{"text":"hi"}`)
+	var response struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	mustJSON(t, body, &response)
+	if status != http.StatusConflict || response.Code != "CHAT_RESUME_FAILED" || !strings.Contains(response.Message, "not signed in") {
+		t.Fatalf("imported wake auth rejection: %d %s", status, body)
+	}
+}
+
+func TestRuntimeSettingUnsupportedSurfacesRestartHint(t *testing.T) {
+	service := &fakeConversationService{
+		sendErr: fmt.Errorf("%w: Muse ACP sandbox is fixed at process launch (default); restart Chat to run it in bypass-permissions", ports.ErrChatRuntimeSettingUnsupported),
+	}
+	server := conversationTestServer(t, service)
+	body, status, _ := doRequest(t, server, http.MethodPost,
+		"/api/v1/sessions/p1-1/conversation/messages", `{"text":"hi"}`)
+	var response struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	mustJSON(t, body, &response)
+	if status != http.StatusConflict || response.Code != "CHAT_RUNTIME_SETTING_UNSUPPORTED" || !strings.Contains(response.Message, "restart Chat") {
+		t.Fatalf("runtime setting refusal: %d %s", status, body)
+	}
+}
+
+func TestBranchResumeAuthRejectionIsAuthRequired(t *testing.T) {
+	service := &fakeConversationService{activateBranchErr: fmt.Errorf("resume conversation branch b1: %w", ports.ErrAgentAuthRequired)}
+	server := conversationTestServer(t, service)
+	body, status, _ := doRequest(t, server, http.MethodPost,
+		"/api/v1/sessions/p1-1/conversation/branches/b1/activate", ``)
+	var response struct {
+		Code string `json:"code"`
+	}
+	mustJSON(t, body, &response)
+	if status != http.StatusConflict || response.Code != "CHAT_AUTH_REQUIRED" {
+		t.Fatalf("branch resume auth rejection: %d %s", status, body)
 	}
 }
 

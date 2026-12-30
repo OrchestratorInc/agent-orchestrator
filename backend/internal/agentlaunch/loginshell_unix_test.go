@@ -178,3 +178,35 @@ func TestLoginShellEnvRejectsARelativePin(t *testing.T) {
 		t.Fatal("relative pin accepted")
 	}
 }
+
+// TestLoginShellEnvNestedDataDirsDoNotRecurse covers a daemon started from a
+// shell of another AO data dir: it must not take that AO's wrappers for the
+// user's own startup files, which then source themselves forever.
+func TestLoginShellEnvNestedDataDirsDoNotRecurse(t *testing.T) {
+	pin, _, home := loginShellHome(t)
+	path := pin + ":/usr/bin:/bin"
+	outer, err := LoginShellEnv(path, func(string) string { return "" }, nil, filepath.Join(t.TempDir(), "outer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner, err := LoginShellEnv(path, func(key string) string { return outer[key] }, nil, filepath.Join(t.TempDir(), "inner"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inner["AO_USER_ZDOTDIR"] != "" || inner["AO_USER_BASH_ENV"] != "" {
+		t.Fatalf("inner saved AO's wrappers as the user's own: ZDOTDIR %q, BASH_ENV %q", inner["AO_USER_ZDOTDIR"], inner["AO_USER_BASH_ENV"])
+	}
+	inner["HOME"], inner["PATH"] = home, path
+	const probe = `printf '%s|%s\n' "$(command -v ao)" "$RAN"`
+	for _, tc := range []struct {
+		argv []string
+		ran  string
+	}{
+		{[]string{"/bin/bash", "-c", probe}, ""},
+		{[]string{"/bin/zsh", "-c", probe}, " .zshenv"},
+	} {
+		if got, want := runLoginShell(t, inner, "", tc.argv...), filepath.Join(pin, "ao")+"|"+tc.ran; got != want {
+			t.Fatalf("%q = %q, want %q", tc.argv, got, want)
+		}
+	}
+}

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { areaOnFrame, canvasKeyAction, cycleFrame, fitCamera, nextCanvasFramePlace, zoomAt } from "./canvas-camera";
 

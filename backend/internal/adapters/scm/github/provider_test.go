@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -858,51 +859,6 @@ func contains(ss []string, x string) bool {
 	return false
 }
 
-// TestListPRsByRepoReusesOneCacheEntryAcrossPolls catches the listing growing
-// the response cache by one full page per poll. A since parameter that changed
-// every poll gave each page a new cache key, so a long-running daemon filled the
-// cache with up to cacheMaxEntries copies of a multi-megabyte listing.
-func TestListPRsByRepoReusesOneCacheEntryAcrossPolls(t *testing.T) {
-	f := newFakeGH(t)
-	var conditional int
-	f.on(http.MethodGet, "/repos/acme/widgets/pulls", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Has("since") {
-			t.Errorf("listing sent since=%q, which GitHub ignores", r.URL.Query().Get("since"))
-		}
-		if r.Header.Get("If-None-Match") == `W/"list-v1"` {
-			conditional++
-			w.Header().Set("ETag", `W/"list-v1"`)
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("ETag", `W/"list-v1"`)
-		_, _ = w.Write([]byte(`[{"number":7,"state":"open","updated_at":"2026-11-17T10:00:00Z"}]`))
-	})
-	p := newProviderForTest(t, f)
-	repo := ports.SCMRepo{Provider: "github", Owner: "acme", Name: "widgets"}
-
-	cursor := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
-	for poll := range 3 {
-		pulls, err := p.ListPRsByRepo(ctx(), repo, cursor.Add(-time.Duration(poll)*time.Minute))
-		if err != nil {
-			t.Fatalf("poll %d: %v", poll, err)
-		}
-		if len(pulls) != 1 || pulls[0].Number != 7 {
-			t.Fatalf("poll %d pulls = %+v, want PR 7", poll, pulls)
-		}
-	}
-	if conditional != 2 {
-		t.Fatalf("conditional requests = %d, want 2 revalidations of one cached page", conditional)
-	}
-	p.client.mu.Lock()
-	entries := len(p.client.bodyOut)
-	p.client.mu.Unlock()
-	if entries != 1 {
-		t.Fatalf("cached bodies = %d, want 1 for one page polled three times", entries)
-	}
-}
-
 func TestObserve_ETag304Cached(t *testing.T) {
 	// Second call to the REST pull endpoint must send If-None-Match and
 	// reuse the cached body, while still completing the rest of the
@@ -1008,6 +964,21 @@ func TestObserve_SecondaryRateLimit(t *testing.T) {
 	}
 	if rle.RetryAfter != 30*time.Second {
 		t.Fatalf("RetryAfter = %v, want 30s", rle.RetryAfter)
+	}
+}
+
+func TestGraphQLRateLimitCarriesReset(t *testing.T) {
+	f := newFakeGH(t)
+	reset := time.Now().Add(20 * time.Minute).Unix()
+	f.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(reset, 10))
+		_, _ = w.Write([]byte(`{"data":null,"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded for user ID 1."}]}`))
+	})
+	_, err := newProviderForTest(t, f).ListPRsByRepo(ctx(), prListRepo, time.Time{})
+	var rle *RateLimitError
+	if !errors.As(err, &rle) || rle.ResetAt.Unix() != reset {
+		t.Fatalf("err = %v, want a rate limit that resets at %d", err, reset)
 	}
 }
 
@@ -1338,8 +1309,8 @@ func TestSCMChecksFromGraphQL_StatusContextUsesState(t *testing.T) {
 		"commits": map[string]any{"nodes": []any{
 			map[string]any{"commit": map[string]any{"statusCheckRollup": map[string]any{
 				"contexts": map[string]any{"nodes": []any{
-					map[string]any{"__typename": "StatusContext", "context": "legacy", "state": "FAILURE", "targetUrl": "https://ci/legacy"},
-					map[string]any{"__typename": "CheckRun", "name": "actions", "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://ci/actions"},
+					map[string]any{"__typename": "StatusContext", "context": "legacy", "state": "FAILURE", "targetUrl": "https://ci/legacy", "createdAt": "2026-12-10T08:00:00Z"},
+					map[string]any{"__typename": "CheckRun", "name": "actions", "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://ci/actions", "completedAt": "2026-12-10T08:05:00Z"},
 				}},
 			}}},
 		}},
@@ -1353,6 +1324,12 @@ func TestSCMChecksFromGraphQL_StatusContextUsesState(t *testing.T) {
 	}
 	if checks[1].Name != "actions" || checks[1].Status != string(domain.PRCheckPassed) || checks[1].Conclusion != "success" {
 		t.Fatalf("CheckRun not normalized from conclusion: %+v", checks[1])
+	}
+	if got := checks[0].CompletedAt.UTC().Format(time.RFC3339); got != "2026-12-10T08:00:00Z" {
+		t.Fatalf("StatusContext CompletedAt = %s, want its createdAt", got)
+	}
+	if got := checks[1].CompletedAt.UTC().Format(time.RFC3339); got != "2026-12-10T08:05:00Z" {
+		t.Fatalf("CheckRun CompletedAt = %s, want its completedAt", got)
 	}
 }
 
@@ -1501,7 +1478,7 @@ func TestCISummaryUnknownConclusionBlocksPassing(t *testing.T) {
 		roll := commit["statusCheckRollup"].(map[string]any)
 		roll["state"] = "PENDING"
 		roll["contexts"] = map[string]any{
-			"nodes":    []any{actionsCheckRun("Go", "lint", "SUCCESS", 1), actionsCheckRun("Go", "build", "", 2)},
+			"nodes":    []any{actionsCheckRunAt("Go", "lint", "SUCCESS", 1, 1, 1), actionsCheckRunAt("Go", "build", "", 2, 1, 1)},
 			"pageInfo": map[string]any{"hasNextPage": false},
 		}
 	})
@@ -1555,8 +1532,8 @@ func TestCISummarySkippedChecks(t *testing.T) {
 			name:   "a stale check beside a passed check does not block passing",
 			rollup: "SUCCESS",
 			nodes: []any{
-				actionsCheckRun("Go", "lint", "STALE", 1),
-				actionsCheckRun("Go", "test", "SUCCESS", 2),
+				actionsCheckRunAt("Go", "lint", "STALE", 1, 1, 1),
+				actionsCheckRunAt("Go", "test", "SUCCESS", 2, 1, 1),
 			},
 			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
 		},
@@ -1564,8 +1541,8 @@ func TestCISummarySkippedChecks(t *testing.T) {
 			name:   "a stale check beside a skipped check is passing",
 			rollup: "SUCCESS",
 			nodes: []any{
-				actionsCheckRun("Go", "lint", "STALE", 1),
-				actionsCheckRun("Go", "test", "SKIPPED", 2),
+				actionsCheckRunAt("Go", "lint", "STALE", 1, 1, 1),
+				actionsCheckRunAt("Go", "test", "SKIPPED", 2, 1, 1),
 			},
 			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
 		},
@@ -1573,8 +1550,8 @@ func TestCISummarySkippedChecks(t *testing.T) {
 			name:   "skipped and passed checks are passing",
 			rollup: "SUCCESS",
 			nodes: []any{
-				actionsCheckRun("Go", "lint", "SKIPPED", 1),
-				actionsCheckRun("Go", "test", "SUCCESS", 2),
+				actionsCheckRunAt("Go", "lint", "SKIPPED", 1, 1, 1),
+				actionsCheckRunAt("Go", "test", "SUCCESS", 2, 1, 1),
 			},
 			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
 		},
@@ -1602,8 +1579,8 @@ func TestCISummarySkippedChecks(t *testing.T) {
 			name:   "skipped beside a failed check is failing",
 			rollup: "FAILURE",
 			nodes: []any{
-				actionsCheckRun("Go", "lint", "SKIPPED", 1),
-				actionsCheckRun("Go", "test", "FAILURE", 2),
+				actionsCheckRunAt("Go", "lint", "SKIPPED", 1, 1, 1),
+				actionsCheckRunAt("Go", "test", "FAILURE", 2, 1, 1),
 			},
 			wantLegacy: domain.CIFailing, wantSCM: domain.CIFailing, wantChecks: 2,
 		},
@@ -1611,8 +1588,8 @@ func TestCISummarySkippedChecks(t *testing.T) {
 			name:   "skipped beside a check without a conclusion stays unknown",
 			rollup: "PENDING",
 			nodes: []any{
-				actionsCheckRun("Go", "lint", "SKIPPED", 1),
-				actionsCheckRun("Go", "build", "", 2),
+				actionsCheckRunAt("Go", "lint", "SKIPPED", 1, 1, 1),
+				actionsCheckRunAt("Go", "build", "", 2, 1, 1),
 			},
 			wantLegacy: domain.CIUnknown, wantSCM: domain.CIUnknown, wantChecks: 2,
 		},
@@ -1696,12 +1673,12 @@ func TestCISummaryPreservesDifferentEventsOnSameHead(t *testing.T) {
 // newest run passed.
 func TestCISummaryIgnoresSupersededCheckRuns(t *testing.T) {
 	superseded := []any{
-		actionsCheckRun("Go", "lint", "CANCELLED", 1),
-		actionsCheckRun("Go", "build-test", "FAILURE", 2),
-		actionsCheckRun("CLI E2E", "native (ubuntu-latest)", "CANCELLED", 3),
-		actionsCheckRun("Go", "lint", "SUCCESS", 10),
-		actionsCheckRun("Go", "build-test", "SUCCESS", 11),
-		actionsCheckRun("CLI E2E", "native (ubuntu-latest)", "SUCCESS", 12),
+		actionsCheckRunAt("Go", "lint", "CANCELLED", 1, 1, 1),
+		actionsCheckRunAt("Go", "build-test", "FAILURE", 2, 1, 1),
+		actionsCheckRunAt("CLI E2E", "native (ubuntu-latest)", "CANCELLED", 3, 1, 1),
+		actionsCheckRunAt("Go", "lint", "SUCCESS", 10, 2, 1),
+		actionsCheckRunAt("Go", "build-test", "SUCCESS", 11, 2, 1),
+		actionsCheckRunAt("CLI E2E", "native (ubuntu-latest)", "SUCCESS", 12, 2, 1),
 	}
 	cases := []struct {
 		name          string
@@ -1770,6 +1747,21 @@ func TestCISummaryIgnoresSupersededCheckRuns(t *testing.T) {
 			wantCI:     domain.CIFailing,
 			wantChecks: 2,
 			wantFailed: []string{"external"},
+		},
+		{
+			name: "newer run drops orphaned cancelled gate job from superseded run",
+			nodes: func() []any {
+				queued := actionsCheckRunAt("CI", "frontend / typecheck", "", 21, 2, 1)
+				queued["status"] = "QUEUED"
+				return []any{
+					actionsCheckRunAt("CI", "changes", "CANCELLED", 1, 1, 1),
+					actionsCheckRunAt("CI", "ci-ok", "CANCELLED", 2, 1, 1),
+					actionsCheckRunAt("CI", "changes", "SUCCESS", 20, 2, 1),
+					queued,
+				}
+			}(),
+			wantCI:     domain.CIPending,
+			wantChecks: 2,
 		},
 	}
 	for _, tc := range cases {
@@ -1845,13 +1837,13 @@ func TestCISummaryCancelledCheckTransitions(t *testing.T) {
 		},
 		{
 			name:       "cancelled beside passing checks fails",
-			nodes:      []any{actionsCheckRun("Go", "lint", "CANCELLED", 1), actionsCheckRun("Go", "build", "SUCCESS", 2)},
+			nodes:      []any{actionsCheckRunAt("Go", "lint", "CANCELLED", 1, 1, 1), actionsCheckRunAt("Go", "build", "SUCCESS", 2, 1, 1)},
 			wantCI:     domain.CIFailing,
 			wantFailed: []string{"lint"},
 		},
 		{
 			name:       "a real failure still wins and lists both actionable checks",
-			nodes:      []any{actionsCheckRun("Go", "lint", "CANCELLED", 1), actionsCheckRun("Go", "build", "FAILURE", 2)},
+			nodes:      []any{actionsCheckRunAt("Go", "lint", "CANCELLED", 1, 1, 1), actionsCheckRunAt("Go", "build", "FAILURE", 2, 1, 1)},
 			wantCI:     domain.CIFailing,
 			wantFailed: []string{"lint", "build"},
 		},
@@ -1901,22 +1893,32 @@ func suiteCheckRun(workflow, name, conclusion, suiteConclusion string, id float6
 	return n
 }
 
+func suiteCheckRunAt(workflow, name, conclusion, suiteConclusion string, id, number float64) map[string]any {
+	n := suiteCheckRun(workflow, name, conclusion, suiteConclusion, id)
+	if suite, ok := n["checkSuite"].(map[string]any); ok {
+		if run, ok := suite["workflowRun"].(map[string]any); ok {
+			run["runNumber"] = number
+		}
+	}
+	return n
+}
+
 // Issue #7823: a gate job such as build-test fails when the jobs it needs were
 // cancelled. Repro on PR #7822: run 42027469065 was cancelled by a PR edit,
 // its build-test ended FAILURE inside a check suite that concluded CANCELLED,
 // and AO told the worker "CI is failing ... build-test (failed)" while the
 // replacement run was still queued.
 func TestCISummaryGateFailureInCancelledSuiteIsNotAFailure(t *testing.T) {
-	running := func(workflow, name string, id float64) map[string]any {
-		n := suiteCheckRun(workflow, name, "", "", id)
+	running := func(workflow, name string, id, number float64) map[string]any {
+		n := suiteCheckRunAt(workflow, name, "", "", id, number)
 		n["status"] = "IN_PROGRESS"
 		return n
 	}
 	cancelledRun := []any{
-		suiteCheckRun("Go", "lint", "CANCELLED", "CANCELLED", 1),
-		suiteCheckRun("Go", "backend-core (0)", "CANCELLED", "CANCELLED", 2),
-		suiteCheckRun("Go", "windows-workspace", "SKIPPED", "CANCELLED", 3),
-		suiteCheckRun("Go", "build-test", "FAILURE", "CANCELLED", 4),
+		suiteCheckRunAt("Go", "lint", "CANCELLED", "CANCELLED", 1, 1),
+		suiteCheckRunAt("Go", "backend-core (0)", "CANCELLED", "CANCELLED", 2, 1),
+		suiteCheckRunAt("Go", "windows-workspace", "SKIPPED", "CANCELLED", 3, 1),
+		suiteCheckRunAt("Go", "build-test", "FAILURE", "CANCELLED", 4, 1),
 	}
 	cancelledRun[3].(map[string]any)["cancelledGateFailure"] = true
 	cases := []struct {
@@ -1927,11 +1929,10 @@ func TestCISummaryGateFailureInCancelledSuiteIsNotAFailure(t *testing.T) {
 		wantFailed []string
 	}{
 		{
-			name:       "newest cancelled gate still fails while sibling jobs rerun",
-			nodes:      append(slices.Clone(cancelledRun), running("Go", "lint", 10), running("Go", "backend-core (0)", 11)),
+			name:       "replacement run drops cancelled gate while sibling jobs rerun",
+			nodes:      append(slices.Clone(cancelledRun), running("Go", "lint", 10, 2), running("Go", "backend-core (0)", 11, 2)),
 			wantStatus: domain.PRCheckCancelled,
-			wantCI:     domain.CIFailing,
-			wantFailed: []string{"build-test"},
+			wantCI:     domain.CIPending,
 		},
 		{
 			name:       "cancelled run with no replacement fails",
@@ -1943,10 +1944,10 @@ func TestCISummaryGateFailureInCancelledSuiteIsNotAFailure(t *testing.T) {
 		{
 			name: "real failures before cancellation stay failed",
 			nodes: []any{
-				suiteCheckRun("CI", "go / lint", "FAILURE", "CANCELLED", 131433772348),
-				suiteCheckRun("CI", "go / storage-race", "FAILURE", "CANCELLED", 131433772189),
-				suiteCheckRun("CI", "go / backend-core (1)", "CANCELLED", "CANCELLED", 131433772537),
-				suiteCheckRun("CI", "ci-ok", "FAILURE", "CANCELLED", 131435963322),
+				suiteCheckRunAt("CI", "go / lint", "FAILURE", "CANCELLED", 131433772348, 1),
+				suiteCheckRunAt("CI", "go / storage-race", "FAILURE", "CANCELLED", 131433772189, 1),
+				suiteCheckRunAt("CI", "go / backend-core (1)", "CANCELLED", "CANCELLED", 131433772537, 1),
+				suiteCheckRunAt("CI", "ci-ok", "FAILURE", "CANCELLED", 131435963322, 1),
 			},
 			wantCI:     domain.CIFailing,
 			wantFailed: []string{"go / lint", "go / storage-race", "go / backend-core (1)", "ci-ok"},
@@ -1954,8 +1955,8 @@ func TestCISummaryGateFailureInCancelledSuiteIsNotAFailure(t *testing.T) {
 		{
 			name: "gate failure in a run that failed is still a failure",
 			nodes: []any{
-				suiteCheckRun("Go", "lint", "FAILURE", "FAILURE", 1),
-				suiteCheckRun("Go", "build-test", "FAILURE", "FAILURE", 2),
+				suiteCheckRunAt("Go", "lint", "FAILURE", "FAILURE", 1, 1),
+				suiteCheckRunAt("Go", "build-test", "FAILURE", "FAILURE", 2, 1),
 			},
 			wantStatus: domain.PRCheckFailed,
 			wantCI:     domain.CIFailing,
@@ -1964,8 +1965,8 @@ func TestCISummaryGateFailureInCancelledSuiteIsNotAFailure(t *testing.T) {
 		{
 			name: "failure while its run is still going is a failure",
 			nodes: []any{
-				suiteCheckRun("Go", "build-test", "FAILURE", "", 1),
-				running("Go", "lint", 2),
+				suiteCheckRunAt("Go", "build-test", "FAILURE", "", 1, 1),
+				running("Go", "lint", 2, 1),
 			},
 			wantStatus: domain.PRCheckFailed,
 			wantCI:     domain.CIFailing,
@@ -1981,8 +1982,8 @@ func TestCISummaryGateFailureInCancelledSuiteIsNotAFailure(t *testing.T) {
 		{
 			name: "timed out job in a cancelled run is still a failure",
 			nodes: []any{
-				suiteCheckRun("Go", "lint", "CANCELLED", "CANCELLED", 1),
-				suiteCheckRun("Go", "build-test", "TIMED_OUT", "CANCELLED", 2),
+				suiteCheckRunAt("Go", "lint", "CANCELLED", "CANCELLED", 1, 1),
+				suiteCheckRunAt("Go", "build-test", "TIMED_OUT", "CANCELLED", 2, 1),
 			},
 			wantStatus: domain.PRCheckFailed,
 			wantCI:     domain.CIFailing,
@@ -2605,7 +2606,7 @@ func TestFetchReviewThreadsFetchesOneOlderPageWhenOldestUnresolved(t *testing.T)
 func installCheckRunsFake(t *testing.T, f *fakeGH, owner, repo, sha string, mu *sync.Mutex, runs *[]map[string]any) {
 	t.Helper()
 	path := repoPath(owner, repo, "commits", sha, "check-runs")
-	f.on(http.MethodGet, path, func(w http.ResponseWriter, r *http.Request) {
+	f.on(http.MethodHead, path, func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		perPage := 100
@@ -2720,7 +2721,7 @@ func TestCommitChecksGuard_PaginatedFingerprintInvalidatesLaterPageRun(t *testin
 		page2 []map[string]any
 	}{page1: page1, page2: page2}
 
-	f.on(http.MethodGet, path, func(w http.ResponseWriter, r *http.Request) {
+	serve := func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		pageNum := 1
@@ -2739,8 +2740,13 @@ func TestCommitChecksGuard_PaginatedFingerprintInvalidatesLaterPageRun(t *testin
 		body, _ := json.Marshal(map[string]any{"total_count": 150, "check_runs": shown})
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("ETag", fmt.Sprintf(`W/"%x"`, sha256.Sum256(body)))
+		if pageNum == 1 {
+			w.Header().Set("Link", `<https://api.github.com/x?page=2>; rel="next", <https://api.github.com/x?page=2>; rel="last"`)
+		}
 		_, _ = w.Write(body)
-	})
+	}
+	f.on(http.MethodHead, path, serve)
+	f.on(http.MethodGet, path, serve)
 	p := newProviderForTest(t, f)
 	repoRef := ports.SCMRepo{Provider: "github", Host: "github.com", Owner: owner, Name: repo, Repo: owner + "/" + repo}
 
@@ -2911,79 +2917,215 @@ func TestMergeabilityObservation_UnstableOutranksBlockers(t *testing.T) {
 	}
 }
 
-// The pulls endpoint ignores since, so an incremental listing pages
-// newest-updated first and stops at the first PR updated before the cursor.
-func TestListPRsByRepoStopsAtUpdatedAfter(t *testing.T) {
-	const total = 102
+// servePRList answers a listing from pulls, newest-updated first, honoring the
+// query's page size, cursor and states. It returns each request's variables.
+func servePRList(f *fakeGH, pulls []map[string]any) *[]prListVars {
+	var seen []prListVars
+	f.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Variables prListVars `json:"variables"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		v := req.Variables
+		seen = append(seen, v)
+		listed := pulls
+		if v.States != nil {
+			listed = slices.DeleteFunc(slices.Clone(pulls), func(pr map[string]any) bool {
+				return !slices.Contains(v.States, pr["state"].(string))
+			})
+		}
+		start, _ := strconv.Atoi(v.After)
+		end := min(start+v.First, len(listed))
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{
+			"nameWithOwner": "acme/repo",
+			"pullRequests": map[string]any{
+				"nodes":    listed[start:end],
+				"pageInfo": map[string]any{"hasNextPage": end < len(listed), "endCursor": strconv.Itoa(end)},
+			},
+		}}})
+	})
+	return &seen
+}
+
+type prListVars struct {
+	States []string `json:"states"`
+	First  int      `json:"first"`
+	After  string   `json:"after"`
+}
+
+var prListRepo = ports.SCMRepo{Provider: "github", Owner: "acme", Name: "repo", Repo: "acme/repo"}
+
+func prNumbers(prs []ports.SCMPRObservation) []int {
+	out := make([]int, 0, len(prs))
+	for _, pr := range prs {
+		out = append(out, pr.Number)
+	}
+	return out
+}
+
+// A full listing pages through every open PR. An incremental one reads a small
+// first page, includes merged and closed PRs, and stops at the cursor.
+func TestListPRsByRepoPages(t *testing.T) {
 	newest := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
 	updatedAt := func(number int) time.Time { return newest.Add(-time.Duration(number) * time.Minute) }
+	var pulls []map[string]any
+	for n := 1; n <= 130; n++ {
+		state := "OPEN"
+		switch n {
+		case 2:
+			state = "MERGED"
+		case 3:
+			state = "CLOSED"
+		}
+		pulls = append(pulls, map[string]any{"number": n, "state": state, "updatedAt": updatedAt(n).Format(time.RFC3339)})
+	}
+	open := []string{"OPEN"}
 	for _, tc := range []struct {
-		name         string
-		after        time.Time
-		wantPRs      int
-		wantRequests int
+		name  string
+		after time.Time
+		count int
+		want  []prListVars
 	}{
-		{name: "full listing", wantPRs: total, wantRequests: 2},
-		{name: "cursor on the first page keeps the PR updated at it", after: updatedAt(3), wantPRs: 3, wantRequests: 1},
-		{name: "cursor past a full page", after: updatedAt(101), wantPRs: 101, wantRequests: 2},
+		{name: "full listing is open only", count: 128, want: []prListVars{{States: open, First: 100}, {States: open, First: 100, After: "100"}}},
+		{name: "cursor on the first page keeps the PR updated at it", after: updatedAt(3), count: 3, want: []prListVars{{First: 20}}},
+		{name: "cursor past the first page", after: updatedAt(21), count: 21, want: []prListVars{{First: 20}, {First: 100, After: "20"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeGH(t)
-			f.on(http.MethodGet, "/repos/acme/repo/pulls", func(w http.ResponseWriter, r *http.Request) {
-				q := r.URL.Query()
-				if q.Has("since") || q.Get("state") != "open" || q.Get("sort") != "updated" || q.Get("direction") != "desc" {
-					t.Errorf("query = %v, want state=open sort=updated direction=desc and no since", q)
-				}
-				page, _ := strconv.Atoi(q.Get("page"))
-				pulls := []map[string]any{}
-				for n := (page-1)*100 + 1; n <= min(page*100, total); n++ {
-					pulls = append(pulls, map[string]any{"number": n, "state": "open", "updated_at": updatedAt(n).Format(time.RFC3339)})
-				}
-				_ = json.NewEncoder(w).Encode(pulls)
-			})
-			p := newProviderForTest(t, f)
-
-			prs, err := p.ListPRsByRepo(ctx(), ports.SCMRepo{Provider: "github", Owner: "acme", Name: "repo", Repo: "acme/repo"}, tc.after)
+			seen := servePRList(f, pulls)
+			prs, err := newProviderForTest(t, f).ListPRsByRepo(ctx(), prListRepo, tc.after)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(prs) != tc.wantPRs || prs[len(prs)-1].Number != tc.wantPRs {
-				t.Fatalf("listed %d PRs, want #1..#%d", len(prs), tc.wantPRs)
+			if len(prs) != tc.count {
+				t.Fatalf("listed %v, want %d PRs", prNumbers(prs), tc.count)
 			}
-			if n := f.callsTo(http.MethodGet, "/repos/acme/repo/pulls"); n != tc.wantRequests {
-				t.Fatalf("list requests = %d, want %d", n, tc.wantRequests)
+			if !reflect.DeepEqual(*seen, tc.want) {
+				t.Fatalf("requests = %+v, want %+v", *seen, tc.want)
+			}
+			if tc.after.IsZero() {
+				return
+			}
+			if !prs[1].Merged || prs[1].Closed || prs[1].State != "merged" || prs[2].Merged || !prs[2].Closed || prs[2].State != "closed" {
+				t.Fatalf("terminal rows = %+v, want #2 merged and #3 closed", prs[1:3])
 			}
 		})
 	}
 }
 
-// A missing or malformed updated_at parses to zero. The incremental listing
+// A missing or malformed updatedAt parses to zero. The incremental listing
 // keeps that PR and reads on to the valid rows after it, instead of reading
 // zero as older than the cursor and dropping the rest of the listing.
 func TestListPRsByRepoKeepsUnparseableUpdatedAt(t *testing.T) {
 	after := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
 	f := newFakeGH(t)
-	f.on(http.MethodGet, "/repos/acme/repo/pulls", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode([]map[string]any{
-			{"number": 1, "state": "open", "updated_at": "not-a-time"},
-			{"number": 2, "state": "open"},
-			{"number": 3, "state": "open", "updated_at": after.Add(time.Minute).Format(time.RFC3339)},
-			{"number": 4, "state": "open", "updated_at": after.Add(-time.Minute).Format(time.RFC3339)},
-			{"number": 5, "state": "open", "updated_at": after.Add(-2 * time.Minute).Format(time.RFC3339)},
-		})
+	servePRList(f, []map[string]any{
+		{"number": 1, "state": "OPEN", "updatedAt": "not-a-time"},
+		{"number": 2, "state": "OPEN"},
+		{"number": 3, "state": "OPEN", "updatedAt": after.Add(time.Minute).Format(time.RFC3339)},
+		{"number": 4, "state": "OPEN", "updatedAt": after.Add(-time.Minute).Format(time.RFC3339)},
+		{"number": 5, "state": "OPEN", "updatedAt": after.Add(-2 * time.Minute).Format(time.RFC3339)},
 	})
-	p := newProviderForTest(t, f)
 
-	prs, err := p.ListPRsByRepo(ctx(), ports.SCMRepo{Provider: "github", Owner: "acme", Name: "repo", Repo: "acme/repo"}, after)
+	prs, err := newProviderForTest(t, f).ListPRsByRepo(ctx(), prListRepo, after)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := make([]int, 0, len(prs))
-	for _, pr := range prs {
-		got = append(got, pr.Number)
-	}
-	if fmt.Sprint(got) != "[1 2 3]" {
+	if got := fmt.Sprint(prNumbers(prs)); got != "[1 2 3]" {
 		t.Fatalf("listed PRs %v, want [1 2 3]: keep the unparseable rows, then stop at the first older one", got)
+	}
+}
+
+// Discovery attributes a PR by its author, head and current repository name,
+// and the listing may be served under a renamed repository's old name.
+func TestListPRsByRepoMapsDiscoveryFields(t *testing.T) {
+	f := newFakeGH(t)
+	servePRList(f, []map[string]any{{
+		"id": "PR_7", "number": 7, "url": "https://github.com/acme/repo/pull/7", "state": "OPEN", "isDraft": true,
+		"headRefName": "ao/x/fix", "headRefOid": "head7", "baseRefName": "main", "baseRefOid": "base7",
+		"createdAt": "2026-01-02T10:00:00Z", "updatedAt": "2026-01-02T12:00:00Z",
+		"author":         map[string]any{"login": "alice"},
+		"headRepository": map[string]any{"nameWithOwner": "alice/fork"},
+	}, {"number": 6, "state": "OPEN", "author": nil, "headRepository": nil}})
+
+	prs, err := newProviderForTest(t, f).ListPRsByRepo(ctx(), ports.SCMRepo{Provider: "github", Owner: "old", Name: "repo", Repo: "old/repo"}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ports.SCMPRObservation{
+		ProviderID: "PR_7", Number: 7, URL: "https://github.com/acme/repo/pull/7", HTMLURL: "https://github.com/acme/repo/pull/7",
+		State: "draft", ProviderState: "OPEN", Draft: true,
+		SourceBranch: "ao/x/fix", HeadSHA: "head7", HeadRepo: "alice/fork",
+		TargetBranch: "main", BaseSHA: "base7", BaseRepo: "acme/repo", Author: "alice",
+		CreatedAtProvider: time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC),
+		UpdatedAtProvider: time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC),
+	}
+	if len(prs) != 2 || !reflect.DeepEqual(prs[0], want) {
+		t.Fatalf("listed %+v, want %+v first", prs, want)
+	}
+	if prs[1].Author != "" || prs[1].HeadRepo != "" {
+		t.Fatalf("deleted author and fork = %q, %q, want empty", prs[1].Author, prs[1].HeadRepo)
+	}
+}
+
+// A fork the token may not read nulls that PR's head repository and adds an
+// error. The other PRs are still listed. Any other error fails the listing, so
+// the cursor does not move past PRs that were not read.
+func TestListPRsByRepoErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, errType, field, data string
+		wantErr                    error
+	}{
+		{name: "unreadable fork", errType: "FORBIDDEN", field: "headRepository", data: `{"nameWithOwner":"acme/repo","pullRequests":{"nodes":[{"number":1,"state":"OPEN","headRepository":null},{"number":2,"state":"OPEN"}]}}`},
+		{name: "unreadable pull request", errType: "FORBIDDEN", field: "author", data: `{"nameWithOwner":"acme/repo","pullRequests":{"nodes":[null,{"number":2,"state":"OPEN"}]}}`, wantErr: errGraphQL},
+		{name: "missing repository", errType: "FORBIDDEN", field: "headRepository", data: `null`, wantErr: ErrNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeGH(t)
+			f.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprintf(w, `{"data":{"repository":%s},"errors":[{"type":%q,"path":["repository","pullRequests","nodes",0,%q],"message":"denied"}]}`, tc.data, tc.errType, tc.field)
+			})
+			prs, err := newProviderForTest(t, f).ListPRsByRepo(ctx(), prListRepo, time.Time{})
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tc.wantErr)
+			}
+			if err == nil && fmt.Sprint(prNumbers(prs)) != "[1 2]" {
+				t.Fatalf("listed %v, want [1 2]", prNumbers(prs))
+			}
+		})
+	}
+}
+
+// The guard covers closed and merged PRs, so a merge changes it even when the
+// merged PR was not the last one updated.
+// A failed HEAD has no body, and only the body names a secondary rate limit.
+// The guard asks again with GET so the limit is not read as a bad token.
+func TestRepoPRListGuardClassifiesAFailedHEADFromItsBody(t *testing.T) {
+	f := newFakeGH(t)
+	limited := func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"You have exceeded a secondary rate limit."}`))
+	}
+	f.on(http.MethodHead, "/repos/acme/repo/pulls", limited)
+	f.on(http.MethodGet, "/repos/acme/repo/pulls", limited)
+	_, err := newProviderForTest(t, f).RepoPRListGuard(ctx(), prListRepo, "")
+	if !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("err = %v, want a rate limit", err)
+	}
+}
+
+func TestRepoPRListGuardCoversEveryState(t *testing.T) {
+	f := newFakeGH(t)
+	var query url.Values
+	f.on(http.MethodHead, "/repos/acme/repo/pulls", func(w http.ResponseWriter, r *http.Request) {
+		query = r.URL.Query()
+		w.Header().Set("ETag", "v1")
+	})
+	if _, err := newProviderForTest(t, f).RepoPRListGuard(ctx(), prListRepo, ""); err != nil {
+		t.Fatal(err)
+	}
+	if query.Get("state") != "all" || query.Get("sort") != "updated" || query.Get("direction") != "desc" || query.Get("per_page") != "1" {
+		t.Fatalf("query = %v, want state=all sort=updated direction=desc per_page=1", query)
 	}
 }
 

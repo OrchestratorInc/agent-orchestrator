@@ -110,15 +110,23 @@ export function useAgentAuthPlans(hostId?: string, enabled = true) {
 	return useQuery({ queryKey: agentAuthPlansQueryKeyForHost(hostId), queryFn: () => fetchAgentAuthPlans(hostId), staleTime: 60_000, enabled });
 }
 
-export function useStartAgentAuth(hostId?: string, action: "login" | "logout" = "login") {
+export type AgentAuthAction = "login" | "logout" | "connect";
+
+const AUTH_ACTIONS = {
+	login: { path: "/api/v1/agents/{agent}/auth", failure: "Could not start agent authentication." },
+	logout: { path: "/api/v1/agents/{agent}/logout", failure: "Could not start agent logout." },
+	connect: { path: "/api/v1/agents/{agent}/connect", failure: "Could not start the connection." },
+} as const;
+
+export function useStartAgentAuth(hostId?: string, action: AgentAuthAction = "login") {
 	const queryClient = useQueryClient();
 	const shellQueryKey = shellTerminalsQueryKeyForHost(hostId);
 	return useMutation({
 		mutationFn: async (agentId: string): Promise<StartAgentAuthResponse> => {
-			const { data, error } = await clientForSessionHost(hostId).POST(action === "logout" ? "/api/v1/agents/{agent}/logout" : "/api/v1/agents/{agent}/auth", {
+			const { data, error } = await clientForSessionHost(hostId).POST(AUTH_ACTIONS[action].path, {
 				params: { path: { agent: agentId } },
 			});
-			if (error || !data) throw apiErrorException(error, action === "logout" ? "Could not start agent logout." : "Could not start agent authentication.");
+			if (error || !data) throw apiErrorException(error, AUTH_ACTIONS[action].failure);
 			return data;
 		},
 		onSuccess: (result) => {
@@ -138,6 +146,12 @@ export function useStartAgentAuth(hostId?: string, action: "login" | "logout" = 
 			void queryClient.invalidateQueries({ queryKey: shellQueryKey });
 		},
 	});
+}
+
+/** Applies a finished terminal sign-in, which also connects a computer the harness needs connected. */
+export async function recordAgentSignIn(agentId: string, hostId?: string): Promise<void> {
+	const { error } = await clientForSessionHost(hostId).POST("/api/v1/agents/{agent}/auth/signed-in", { params: { path: { agent: agentId } } });
+	if (error) throw apiErrorException(error, "Could not finish sign-in.");
 }
 
 export async function probeAgentAuth(agentId: string, hostId?: string) {

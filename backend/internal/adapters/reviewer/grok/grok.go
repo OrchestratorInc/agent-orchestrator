@@ -3,12 +3,13 @@ package grok
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	workergrok "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/grok"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -42,9 +43,12 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	}
 	rules, err := os.ReadFile(inv.SystemPromptFile) //nolint:gosec // AO-owned prompt path
 	if err != nil {
-		return ports.ReviewCommandSpec{}, fmt.Errorf("grok reviewer: read system prompt: %w", err)
+		return ports.ReviewCommandSpec{}, errors.Errorf("grok reviewer: read system prompt: %w", err)
 	}
-	return ports.ReviewCommandSpec{Argv: []string{binary, "--no-auto-update", "--rules", string(rules), "--", inv.Prompt}}, nil
+	argv := make([]string, 0, 8)
+	argv = append(argv, binary, "--no-auto-update", "--rules", string(rules))
+	agentbase.AppendModelFlag(&argv, inv.Config, "--model")
+	return ports.ReviewCommandSpec{Argv: append(argv, "--", inv.Prompt)}, nil
 }
 
 // ReviewRestoreCommand restores a recorded Grok reviewer pane by relaunching

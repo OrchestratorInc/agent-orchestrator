@@ -1,5 +1,6 @@
 // @vitest-environment node
 import net from "node:net";
+import { Duplex, PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HANDSHAKE_CLOSED_BEFORE_ACCEPT } from "../shared/daemon-takeover";
 import type { BrowserRuntimeState } from "./browser-view-host";
@@ -76,7 +77,7 @@ describe("browser runtime link", () => {
 		const handle = connectBrowserRuntime({ host: address.address, port: address.port }, { execute });
 		handles.push(handle);
 		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
-		await vi.waitFor(() => expect(messages).toContainEqual({ type: "hello", version: 3 }));
+		await vi.waitFor(() => expect(messages).toContainEqual({ type: "hello", version: 4 }));
 
 		serverSocket!.write(
 			`${JSON.stringify({ type: "command", requestId: "r1", sessionId: "s1", action: "snapshot", args: {} })}\n`,
@@ -86,6 +87,7 @@ describe("browser runtime link", () => {
 			expect(execute).toHaveBeenCalledWith(
 				expect.objectContaining({ requestId: "r1" }),
 				expect.any(AbortSignal),
+				expect.objectContaining({ receivedAt: expect.any(Number) }),
 			),
 		);
 		await vi.waitFor(() =>
@@ -95,6 +97,28 @@ describe("browser runtime link", () => {
 				ok: true,
 				result: { text: "button Save [ref=e1]" },
 			}),
+		);
+	});
+
+	it("runs a command whose empty session ID the daemon left out", async () => {
+		const execute = vi.fn(async () => []);
+		let serverSocket: net.Socket | null = null;
+		const server = net.createServer((socket) => {
+			serverSocket = socket;
+			ackHello(socket);
+		});
+		const handle = connectBrowserRuntime(await listen(server), { execute });
+		handles.push(handle);
+		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
+
+		serverSocket!.write(`${JSON.stringify({ type: "command", requestId: "r1", action: "__computer-use-tools" })}\n`);
+
+		await vi.waitFor(() =>
+			expect(execute).toHaveBeenCalledWith(
+				expect.objectContaining({ requestId: "r1", sessionId: "" }),
+				expect.any(AbortSignal),
+				expect.anything(),
+			),
 		);
 	});
 
@@ -241,6 +265,7 @@ describe("browser runtime link", () => {
 			expect(execute).toHaveBeenCalledWith(
 				expect.objectContaining({ args: { text: "café 🎉" } }),
 				expect.any(AbortSignal),
+				expect.objectContaining({ receivedAt: expect.any(Number) }),
 			),
 		);
 		serverSocket!.destroy();
@@ -316,6 +341,42 @@ describe("browser runtime link", () => {
 		await vi.waitFor(() => expect(handle.state.connected).toBe(false));
 		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
 		expect(executed).not.toContain("queued");
+	});
+
+	it("tells execute when a queued command arrived, not when its turn came", async () => {
+		let serverSocket: net.Socket | null = null;
+		const seen: Array<{ id: string; receivedAt?: number; startedAt: number }> = [];
+		const server = net.createServer((socket) => {
+			serverSocket = socket;
+			ackHello(socket);
+		});
+		servers.push(server);
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const address = server.address() as net.AddressInfo;
+		const handle = connectBrowserRuntime(
+			{ host: address.address, port: address.port },
+			{
+				execute: async (command, _signal, context) => {
+					seen.push({ id: command.requestId, receivedAt: context?.receivedAt, startedAt: Date.now() });
+					if (command.requestId === "first") await new Promise((resolve) => setTimeout(resolve, 120));
+					return {};
+				},
+			},
+		);
+		handles.push(handle);
+		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
+		serverSocket!.write(
+			[
+				{ type: "command", requestId: "first", sessionId: "s1", action: "run" },
+				{ type: "command", requestId: "queued", sessionId: "s1", action: "click" },
+			]
+				.map((message) => JSON.stringify(message))
+				.join("\n") + "\n",
+		);
+		await vi.waitFor(() => expect(seen.map((entry) => entry.id)).toEqual(["first", "queued"]));
+		const queued = seen[1]!;
+		expect(queued.receivedAt).toBeTypeOf("number");
+		expect(queued.startedAt - queued.receivedAt!).toBeGreaterThanOrEqual(80);
 	});
 
 	it("returns structured cancellation errors before disposing the link", async () => {
@@ -463,6 +524,71 @@ describe("browser runtime link", () => {
 		expect(logs.filter((line) => line.includes("refused"))).toEqual([
 			expect.stringContaining("BROWSER_RUNTIME_TOKEN_REJECTED: token mismatch"),
 		]);
+	});
+
+	it("says hello as v3 to a daemon that refuses v4, and as v4 again after that link drops", async () => {
+		useBackoffTimers();
+		const versions: number[] = [];
+		const reasons: string[] = [];
+		const states: BrowserRuntimeState[] = [];
+		let supported = 3;
+		let serverSocket: net.Socket | null = null;
+		const address = await listen(
+			net.createServer((socket) => {
+				serverSocket = socket;
+				socket.once("data", (chunk) => {
+					const { version } = JSON.parse(chunk.toString("utf8")) as { version: number };
+					versions.push(version);
+					if (version <= supported) socket.write(`${JSON.stringify({ type: "hello-ok" })}\n`);
+					else socket.end(`${JSON.stringify({ type: "hello-rejected", error: { code: "BROWSER_RUNTIME_PROTOCOL_MISMATCH", message: "daemon speaks 2-3" } })}\n`);
+				});
+			}),
+		);
+		const handle = connectBrowserRuntime(address, {
+			execute: async () => ({}),
+			onStateChange: (state) => states.push(state),
+			onHandshakeRejected: (reason) => reasons.push(reason),
+		});
+		handles.push(handle);
+		await until(() => versions.length === 1 && vi.getTimerCount() === 1, "the v4 refusal");
+		await vi.advanceTimersByTimeAsync(200);
+		await until(() => handle.state.connected, "the v3 hello");
+		expect(versions).toEqual([4, 3]);
+		expect(states).toEqual([CONNECTING, CONNECTED]);
+
+		supported = 4;
+		serverSocket!.destroy();
+		await until(() => handle.state.connecting, "the drop");
+		await vi.advanceTimersByTimeAsync(200);
+		await until(() => handle.state.connected, "the upgraded daemon");
+		expect(versions).toEqual([4, 3, 4]);
+		expect(reasons).toEqual([]);
+	});
+
+	it("stops when the daemon refuses v3 too", async () => {
+		useBackoffTimers();
+		let connections = 0;
+		const reasons: string[] = [];
+		const address = await listen(
+			net.createServer((socket) => {
+				connections += 1;
+				socket.once("data", () => {
+					socket.end(`${JSON.stringify({ type: "hello-rejected", error: { code: "BROWSER_RUNTIME_PROTOCOL_MISMATCH", message: "daemon speaks 2-2" } })}\n`);
+				});
+			}),
+		);
+		const handle = connectBrowserRuntime(address, {
+			execute: async () => ({}),
+			onHandshakeRejected: (reason) => reasons.push(reason),
+		});
+		handles.push(handle);
+		await until(() => connections === 1 && vi.getTimerCount() === 1, "the v4 refusal");
+		await vi.advanceTimersByTimeAsync(200);
+		await until(() => handle.state.rejected, "the v3 refusal");
+		await vi.advanceTimersByTimeAsync(60_000);
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(connections).toBe(2);
+		expect(reasons).toEqual(["BROWSER_RUNTIME_PROTOCOL_MISMATCH"]);
 	});
 
 	it("backs off without claiming a refusal when the link closes before the daemon answers", async () => {
@@ -622,5 +748,36 @@ describe("browser runtime link", () => {
 
 		await vi.waitFor(() => expect(handle.state).toEqual(CONNECTED));
 		await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+	});
+
+	it("dials through a supplied stream, sends rows in the hello, and sends row changes", async () => {
+		const toDaemon = new PassThrough();
+		const fromDaemon = new PassThrough();
+		const lines: unknown[] = [];
+		let inbound = "";
+		toDaemon.on("data", (chunk: Buffer) => {
+			inbound += chunk.toString("utf8");
+			for (let newline = inbound.indexOf("\n"); newline >= 0; newline = inbound.indexOf("\n")) {
+				lines.push(JSON.parse(inbound.slice(0, newline)));
+				inbound = inbound.slice(newline + 1);
+			}
+		});
+		const stream = new Duplex({
+			read() {},
+			write(chunk, _encoding, callback) {
+				toDaemon.write(chunk);
+				callback();
+			},
+		});
+		fromDaemon.on("data", (chunk: Buffer) => stream.push(chunk));
+		const dial = vi.fn(() => stream);
+		const handle = connectBrowserRuntime("", { execute: async () => ({}), dial, run: true, rows: () => ["browser"] });
+		handles.push(handle);
+		await vi.waitFor(() => expect(lines).toContainEqual({ type: "hello", version: 4, run: true, rows: ["browser"] }));
+		expect(dial).toHaveBeenCalledOnce();
+		fromDaemon.write(`${JSON.stringify({ type: "hello-ok" })}\n`);
+		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
+		await handle.sendRows(["browser", "screen"]);
+		expect(lines).toContainEqual({ type: "rows", rows: ["browser", "screen"] });
 	});
 });

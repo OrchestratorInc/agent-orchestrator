@@ -4,14 +4,15 @@ package kiro
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	workeragent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -109,14 +110,14 @@ func (r *Reviewer) ReviewCancel(context.Context) (ports.ReviewCancelSpec, error)
 
 func writeReviewerAgent(reviewerDir string, inv ports.ReviewInvocation) error {
 	if inv.SystemPromptFile == "" || inv.WorkspacePath == "" {
-		return fmt.Errorf("kiro reviewer requires system prompt and workspace paths")
+		return errors.Errorf("kiro reviewer requires system prompt and workspace paths")
 	}
 	system, err := os.ReadFile(inv.SystemPromptFile) //nolint:gosec // AO-owned prompt path
 	if err != nil {
-		return fmt.Errorf("read Kiro reviewer system prompt: %w", err)
+		return errors.Errorf("read Kiro reviewer system prompt: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Join(reviewerDir, ".kiro", "agents"), 0o700); err != nil {
-		return fmt.Errorf("create Kiro reviewer directory: %w", err)
+		return errors.Errorf("create Kiro reviewer directory: %w", err)
 	}
 	kiroSystemPath := filepath.Join(reviewerDir, "system.md")
 	extra := `
@@ -129,7 +130,7 @@ Kiro security and reporting rules:
 - Never request or attempt any write, unrestricted shell, commit, push, extension, MCP server, skill, steering, or project agent resource.
 `
 	if err := hookutil.AtomicWriteFile(kiroSystemPath, append(system, extra...), 0o600); err != nil {
-		return fmt.Errorf("write Kiro reviewer system prompt: %w", err)
+		return errors.Errorf("write Kiro reviewer system prompt: %w", err)
 	}
 
 	config := map[string]any{
@@ -150,13 +151,16 @@ Kiro security and reporting rules:
 			},
 		},
 	}
+	if model := strings.TrimSpace(inv.Config.Model); model != "" {
+		config["model"] = model
+	}
 	data, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
-		return fmt.Errorf("encode Kiro reviewer agent: %w", err)
+		return errors.Errorf("encode Kiro reviewer agent: %w", err)
 	}
 	agentPath := filepath.Join(reviewerDir, ".kiro", "agents", reviewerAgentName+".json")
 	if err := hookutil.AtomicWriteFile(agentPath, append(data, '\n'), 0o600); err != nil {
-		return fmt.Errorf("write Kiro reviewer agent: %w", err)
+		return errors.Errorf("write Kiro reviewer agent: %w", err)
 	}
 	return nil
 }

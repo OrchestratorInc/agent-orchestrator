@@ -4,7 +4,7 @@ import { NsisUpdater } from "electron-updater";
 import { ElectronHttpExecutor } from "electron-updater/out/electronHttpExecutor";
 import { GitHubProvider } from "electron-updater/out/providers/GitHubProvider";
 import type { ProviderRuntimeOptions } from "electron-updater/out/providers/Provider";
-import { StableGitHubProvider } from "./stable-github-provider";
+import { NoReleaseCandidateProvider, StableGitHubProvider } from "./stable-github-provider";
 
 const tag = "v0.14.10";
 const nightlyNotes = "Changes in this nightly";
@@ -36,6 +36,8 @@ function providers(platform: ProviderRuntimeOptions["platform"] = "darwin") {
     fixed: new StableGitHubProvider({ provider: "custom", ...repo }, updater, runtime),
   };
 }
+
+const hostPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -84,5 +86,33 @@ describe("stable notes when ten nightlies have displaced stable from the Atom fe
     const { fixed } = providers();
     expect((await fixed.getLatestVersion()).releaseNotes).toBe("Stable fixes");
     expect((await fixed.getLatestVersion()).releaseNotes).toBeUndefined();
+  });
+});
+
+describe("NoReleaseCandidateProvider", () => {
+  it.each(["darwin", "win32", "linux"] as const)("resolves no update on %s through a real updater check without any request", async (platform) => {
+    vi.stubEnv("TEST_UPDATER_ARCH", "x64");
+    const updater = new NsisUpdater(null, {
+      version: "0.15.10", name: "AO", isPackaged: true,
+      appUpdateConfigPath: "/unused", userDataPath: "/unused", baseCachePath: "/unused",
+      whenReady: async () => undefined, relaunch: vi.fn(), quit: vi.fn(), onQuit: vi.fn(),
+    });
+    updater.autoDownload = false;
+    updater.channel = "rc";
+    updater.allowPrerelease = true;
+    updater.allowDowngrade = false;
+    const request = vi.spyOn(ElectronHttpExecutor.prototype, "request").mockRejectedValue(new Error("no request expected"));
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("no fetch expected"));
+    updater.setFeedURL({ provider: "custom", updateProvider: NoReleaseCandidateProvider, owner: "OrchestratorInc", repo: "agent-orchestrator" });
+    Object.defineProperty(process, "platform", { configurable: true, value: platform });
+    try {
+      const result = await updater.checkForUpdates();
+      expect(result?.isUpdateAvailable).toBe(false);
+      expect(result?.updateInfo.version).toBe("0.15.10");
+      expect(request).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(process, "platform", hostPlatform);
+    }
   });
 });

@@ -2,7 +2,6 @@ package telemetry
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -76,7 +76,7 @@ func NewIdentity(dataDir string) (*Identity, error) {
 	if bound != "" && anon == id {
 		anon = "anon_" + uuid.NewString()
 		if err := writeFileAtomic(filepath.Join(dataDir, anonymousIDFile), []byte(anon+"\n")); err != nil {
-			return nil, fmt.Errorf("record telemetry anonymous id: %w", err)
+			return nil, errors.Errorf("record telemetry anonymous id: %w", err)
 		}
 	}
 	ident := &Identity{writeFile: writeFileAtomic, removeFile: os.Remove, dataDir: dataDir, installID: id, anonymousID: anon, optOutPath: filepath.Join(dataDir, OptOutFile), fresh: freshInstall(dataDir)}
@@ -122,10 +122,10 @@ func (i *Identity) MarkInstalledEvent(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("mark telemetry install event: %w", err)
+		return false, errors.Errorf("mark telemetry install event: %w", err)
 	}
 	if err := file.Close(); err != nil {
-		return false, fmt.Errorf("close telemetry install event marker: %w", err)
+		return false, errors.Errorf("close telemetry install event marker: %w", err)
 	}
 	i.fresh = false
 	return true, nil
@@ -210,12 +210,12 @@ func (i *Identity) bindLocked(id string) error {
 	boundPath := filepath.Join(i.dataDir, boundUserFile)
 	bound, err := readTrimmed(boundPath)
 	if err != nil {
-		return fmt.Errorf("read telemetry bound user: %w", err)
+		return errors.Errorf("read telemetry bound user: %w", err)
 	}
 	if bound != "" && bound != id {
 		next := "anon_" + uuid.NewString()
 		if err := i.writeFile(filepath.Join(i.dataDir, anonymousIDFile), []byte(next+"\n")); err != nil {
-			return fmt.Errorf("retire telemetry anonymous id: %w", err)
+			return errors.Errorf("retire telemetry anonymous id: %w", err)
 		}
 		i.anonymousID = next
 		_ = os.Remove(filepath.Join(i.dataDir, "telemetry", "cli-usage-daily.json"))
@@ -229,11 +229,11 @@ func (i *Identity) bindLocked(id string) error {
 	switch {
 	case id == "" && bound != "":
 		if err := i.removeFile(boundPath); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("clear telemetry bound user: %w", err)
+			return errors.Errorf("clear telemetry bound user: %w", err)
 		}
 	case id != "" && bound != id:
 		if err := i.writeFile(boundPath, []byte(id+"\n")); err != nil {
-			return fmt.Errorf("record telemetry bound user: %w", err)
+			return errors.Errorf("record telemetry bound user: %w", err)
 		}
 	}
 	return nil

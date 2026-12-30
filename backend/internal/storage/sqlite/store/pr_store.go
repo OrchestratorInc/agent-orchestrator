@@ -475,6 +475,9 @@ func findPRIdentityCandidates(ctx context.Context, q *gen.Queries, pr domain.Pul
 }
 
 func movePRAliasRows(ctx context.Context, q *gen.Queries, previousURL, canonicalURL string) error {
+	if err := q.MovePRAliasSubscriptions(ctx, gen.MovePRAliasSubscriptionsParams{CanonicalURL: canonicalURL, PreviousURL: previousURL}); err != nil {
+		return err
+	}
 	if err := q.MovePRAliasChecks(ctx, gen.MovePRAliasChecksParams{CanonicalURL: canonicalURL, PreviousURL: previousURL}); err != nil {
 		return err
 	}
@@ -559,6 +562,16 @@ func (s *Store) UpdatePRLastNudgeSignature(ctx context.Context, url, payload str
 	return nil
 }
 
+// RecordSCMViewerLogin remembers a login AO's SCM credentials act as on scope.
+func (s *Store) RecordSCMViewerLogin(ctx context.Context, scope, login string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.RecordSCMViewerLogin(ctx, gen.RecordSCMViewerLoginParams{Scope: scope, Login: login}); err != nil {
+		return errors.Errorf("record scm viewer login for %s: %w", scope, err)
+	}
+	return nil
+}
+
 // RecordRepositoryRename stores the provider's current name for a renamed or
 // transferred repository.
 func (s *Store) RecordRepositoryRename(ctx context.Context, r domain.RepositoryRename) error {
@@ -591,6 +604,25 @@ func (s *Store) GetPR(ctx context.Context, url string) (domain.PullRequest, bool
 	}
 	if err != nil {
 		return domain.PullRequest{}, false, errors.Errorf("get pr %s: %w", url, err)
+	}
+	return prRowFromGen(p), true, nil
+}
+
+// FindPR returns the stored row for pr, matched by URL or, after a repository rename, by provider identity.
+func (s *Store) FindPR(ctx context.Context, pr domain.PullRequest) (domain.PullRequest, bool, error) {
+	row, ok, err := s.GetPR(ctx, pr.URL)
+	if ok || err != nil {
+		return row, ok, err
+	}
+	pr = normalizedPRIdentity(pr)
+	p, err := s.qr.GetPRByProviderIdentity(ctx, gen.GetPRByProviderIdentityParams{
+		Provider: pr.Provider, Host: pr.Host, ProviderID: pr.ProviderID,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.PullRequest{}, false, nil
+	}
+	if err != nil {
+		return domain.PullRequest{}, false, errors.Errorf("get pr by provider identity %s: %w", pr.ProviderID, err)
 	}
 	return prRowFromGen(p), true, nil
 }

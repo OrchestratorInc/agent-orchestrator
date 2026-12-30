@@ -115,5 +115,3 @@ export const editorialIcons = {
 	ToolBoxJson: () => (<><path d="M7.2 3.8C6.0 3.8 5.4 4.5 5.4 5.6V7.8C5.4 8.9 4.8 9.7 3.8 10.0C4.8 10.3 5.4 11.1 5.4 12.2V14.4C5.4 15.5 6.0 16.2 7.2 16.2" /><path d="M12.8 3.8C14.0 3.8 14.6 4.5 14.6 5.6V7.8C14.6 8.9 15.2 9.7 16.2 10.0C15.2 10.3 14.6 11.1 14.6 12.2V14.4C14.6 15.5 14.0 16.2 12.8 16.2" /></>),
 	ToolBoxText: () => (<><path d="M3.6 5.6H16.4" /><path d="M3.6 10.0H12.4" /><path d="M3.6 14.4H14.8" /></>),
 } as const satisfies Record<string, () => ReactNode>;
-
-export type EditorialIconKey = keyof typeof editorialIcons;
