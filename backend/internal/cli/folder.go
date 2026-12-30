@@ -235,7 +235,7 @@ func (c *commandContext) folderProject(ctx context.Context, explicit string) (ba
 	explicit = strings.TrimSpace(explicit)
 	standalone := explicit == standaloneFolders
 	if standalone && c.onCloud() {
-		return "", "", usageError{errors.New("Orchestrator Cloud has no standalone session folders; pass --project with a Cloud project")}
+		return "", "", usageError{errors.New("standalone session folders are not available on Orchestrator Cloud; pass --project with a Cloud project")}
 	}
 	if !standalone && explicit == "" && !c.onCloud() {
 		if standalone, err = c.inStandaloneSession(ctx); err != nil {
