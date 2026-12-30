@@ -48,8 +48,9 @@ function plainLine(line: string, titleOf?: TitleOf): string {
 		.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
 		.replace(/<\/?[a-z][^>]*>/gi, (tag) => (/^<[a-z][a-z\d+.-]*:/i.test(tag) ? tag : " "))
 		.replace(URL_PATTERN, (url) => {
-			const session = titleOf && sessionLink(url);
-			return session ? titleOf(session.sessionId) ?? "" : shortUrl(url);
+			const marks = /[*_~`.,;:!?]*$/.exec(url)![0];
+			const session = titleOf && sessionLink(url.slice(0, url.length - marks.length));
+			return session ? (titleOf(session.sessionId) ?? "") + marks : shortUrl(url);
 		})
 		.replace(/[<>]|\(\s*\)/g, " ")
 		.replace(/\*\*|__|~~|`/g, "")

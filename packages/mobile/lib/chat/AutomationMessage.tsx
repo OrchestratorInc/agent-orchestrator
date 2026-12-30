@@ -119,7 +119,7 @@ const STATES: Record<string, { label: string; attention?: boolean }> = {
 	done: { label: "done" },
 };
 
-const BARE_SESSION_LINK = /ao:\/\/sessions\/[^\s<>()]*[^\s<>().,;:!?'"]/g;
+const BARE_SESSION_LINK = /ao:\/\/sessions\/[^\s<>()*`|'"]*[^\s<>()*`|'"_~.,;:!?]/g;
 
 type WorkerDirectory = { sessions: ReadonlyMap<string, DashboardSession>; config: ServerConfig | null; hostId?: string };
 const WorkerSessions = createContext<WorkerDirectory | null>(null);

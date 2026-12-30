@@ -3930,15 +3930,21 @@ func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 // transcript's newest text. Best-effort: a failed read keeps what the session's
 // own metadata gave, since the line is a glance and not worth failing a list.
 func (c *SessionsController) withLatestMessages(r *http.Request, views []SessionView) []SessionView {
+	titles := make(map[string]string, len(views))
+	for _, v := range views {
+		titles[string(v.ID)] = cmp.Or(v.TerminalTitle, v.DisplayName)
+	}
 	title := func(id string) string {
-		if c.Svc == nil {
-			return ""
+		if known, ok := titles[id]; ok || c.Svc == nil {
+			return known
 		}
-		sess, err := c.Svc.Get(r.Context(), domain.SessionID(id))
-		if err != nil {
-			return ""
+		rec, err := c.Svc.GetRecord(r.Context(), domain.SessionID(id))
+		if err == nil {
+			titles[id] = rec.DisplayName
+		} else {
+			titles[id] = ""
 		}
-		return cmp.Or(sess.TerminalTitle, sess.DisplayName)
+		return titles[id]
 	}
 	for i, v := range views {
 		if v.Mode != domain.SessionModeChat && strings.Contains(v.Metadata.LatestAssistantUpdate+v.Metadata.LatestUserPrompt, "ao://sessions/") {
@@ -4015,12 +4021,12 @@ const latestMessageMaxRunes = 160
 // markdown's leading markers and inline emphasis removed, so a row can show it
 // as plain text. title names the sessions it links to.
 func latestMessageLine(text string, title func(string) string) string {
-	for _, line := range strings.Split(orchestratorv2.NameSessionLinks(domain.SanitizeControlChars(text), title), "\n") {
+	for _, line := range strings.Split(domain.SanitizeControlChars(text), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "```") {
 			continue
 		}
-		line = strings.TrimLeft(line, "#>*-+ \t")
+		line = strings.TrimLeft(orchestratorv2.NameSessionLinks(line, title), "#>*-+ \t")
 		line = strings.NewReplacer("**", "", "__", "", "`", "").Replace(line)
 		line = strings.Join(strings.Fields(line), " ")
 		if line == "" {
