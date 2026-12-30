@@ -731,13 +731,13 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 					</Button>
 					<Button aria-pressed={unresolvedOnly} onClick={() => setFilter("unresolved")} ref={unresolvedButtonRef} size="sm" type="button" variant="ghost">
 						{t("pr.comments.filter.unresolved")}{" "}
-						<span className="text-caption tabular-nums text-passive">{unresolvedThreads.length}</span>
+						{detailsStatus && unresolvedThreads.length === 0 ? null : <span className="text-caption tabular-nums text-passive">{unresolvedThreads.length}</span>}
 					</Button>
 				</div>
 			) : null}
 			{unresolvedOnly && items.length > 0 && unresolvedThreads.length === 0 ? (
 				<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-0.5 text-xs" data-testid="pr-comments-none-unresolved" role="status">
-					<span className="text-passive">{t("pr.comments.filter.noneUnresolved")}</span>
+					<span className="text-passive">{detailsStatus ? t(prDetailsStatusMessage[detailsStatus]) : t("pr.comments.filter.noneUnresolved")}</span>
 					<Button onClick={() => setFilter("all")} size="xs" type="button" variant="quiet">{t("pr.comments.filter.showAll")}</Button>
 				</div>
 			) : null}
