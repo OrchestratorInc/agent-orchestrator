@@ -81,11 +81,15 @@ export function latestTime(a: number | null | undefined, b: number | null | unde
 
 let inflight: Promise<UpdateOutcome> | null = null;
 
-/** Check and download. Never throws, never reloads; concurrent callers share one request. */
-export function checkAndDownload(api: UpdatesApi, shouldDownload: (check: UpdateCheckResult) => boolean | Promise<boolean> = () => true): Promise<UpdateOutcome> {
+/**
+ * Check and download. Never throws, never reloads; concurrent callers share one request.
+ * A caller with no rule (Settings' Check now) always downloads: when the check it
+ * joined left the update for Wi-Fi, it checks again once that one ends.
+ */
+export function checkAndDownload(api: UpdatesApi, shouldDownload?: (check: UpdateCheckResult) => boolean | Promise<boolean>): Promise<UpdateOutcome> {
 	if (!api.isEnabled) return Promise.resolve({ kind: "disabled" });
-	if (inflight) return inflight;
-	inflight = run(api, shouldDownload).finally(() => {
+	if (inflight) return shouldDownload ? inflight : inflight.then((outcome) => outcome.kind === "deferred" ? checkAndDownload(api) : outcome);
+	inflight = run(api, shouldDownload ?? (() => true)).finally(() => {
 		inflight = null;
 	});
 	return inflight;
