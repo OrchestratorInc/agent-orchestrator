@@ -277,7 +277,7 @@ export function ChatSubagentLinks({ open, children }: { open: (sessionId: string
 			...parent,
 			openSession: (url: string, options?: SessionOpenOptions) => {
 				const target = parseSessionLink(url);
-				if (target && !options?.mainView && open(target.sessionId)) return;
+				if (target && !target.hostId && !options?.mainView && open(target.sessionId)) return;
 				if (options) parent.openSession?.(url, options);
 				else parent.openSession?.(url);
 			},
@@ -860,13 +860,14 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 /** A session's chip in a reply: its mark and the link's words, or the session's name for a bare link. */
 function SessionChipContent({ href, bare, children }: { href: string; bare: boolean; children: ReactNode }) {
 	const workspaces = useChatLinkWorkspaces();
+	const { sessionLinkHostId } = useContext(OpenChatLink);
 	const words = (
 		<InsideMarkdownLink.Provider value>
 			<InsideChip.Provider value>{children}</InsideChip.Provider>
 		</InsideMarkdownLink.Provider>
 	);
 	return (
-		<LinkedSession href={href} workspaces={workspaces}>
+		<LinkedSession href={href} workspaces={workspaces} sourceHostId={sessionLinkHostId}>
 			{({ title, mark }) => (
 				<>
 					{mark ?? <AOMascot className="size-icon-sm shrink-0 self-center" />}

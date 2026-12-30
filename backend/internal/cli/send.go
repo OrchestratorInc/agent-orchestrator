@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 type sendOptions struct {
@@ -315,12 +316,12 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 		opts.result.SessionID = session
 	}
 	handle := deliveryHandle(strings.TrimSpace(opts.clientMessageID), opts.files)
-	message := opts.message
 	name, sender, host := c.sender(ctx)
+	message := domain.WithoutSenderHeader(opts.message, name, c.fromSession)
 	prefix := "[from " + sender + "] "
 	if sender == "" {
 		prefix = "[via " + name + "] "
-		if strings.HasPrefix(strings.TrimSpace(opts.message), "/") {
+		if strings.HasPrefix(strings.TrimSpace(message), "/") {
 			prefix = ""
 		}
 	}

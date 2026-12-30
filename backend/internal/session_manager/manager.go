@@ -4104,20 +4104,36 @@ type KillResult struct {
 
 // Kill waits for workspace retirement for internal callers that depend on it.
 func (m *Manager) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
-	result, err := m.kill(ctx, id, cleanupNow, nil)
+	result, err := m.kill(ctx, id, cleanupNow, nil, nil)
 	return result.Freed, err
 }
 
 // KillMerged archives a merged worker only if its original controller is still current.
 func (m *Manager) KillMerged(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) (bool, error) {
-	result, err := m.kill(ctx, id, cleanupNow, &owner)
+	result, err := m.kill(ctx, id, cleanupNow, &owner, nil)
+	return result.terminated, err
+}
+
+// KillMergedIf re-checks allow after locking and fencing intake, before teardown.
+func (m *Manager) KillMergedIf(
+	ctx context.Context,
+	id domain.SessionID,
+	owner domain.SessionControllerOwner,
+	allow func(context.Context, domain.SessionRecord) (bool, error),
+) (bool, error) {
+	result, err := m.kill(ctx, id, cleanupNow, &owner, allow)
 	return result.terminated, err
 }
 
 // RequestKill stops the agent and persists terminal intent before returning.
 // Configured cleanup commands use the daemon's existing background workers.
 func (m *Manager) RequestKill(ctx context.Context, id domain.SessionID) (KillResult, error) {
-	return m.kill(ctx, id, cleanupInBackground, nil)
+	return m.kill(ctx, id, cleanupInBackground, nil, nil)
+}
+
+// ChatMergeArchiveFreezer verifies a chat is idle and fences intake until release runs.
+type ChatMergeArchiveFreezer interface {
+	BeginMergeArchive(ctx context.Context, id domain.SessionID, check func(context.Context) (bool, error)) (release func(), ok bool, err error)
 }
 
 // stopSessionController tears down a session's one controller for a kill,
@@ -4153,7 +4169,13 @@ const (
 	keepWorkspace
 )
 
-func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCleanup, expectedOwner *domain.SessionControllerOwner) (KillResult, error) {
+func (m *Manager) kill(
+	ctx context.Context,
+	id domain.SessionID,
+	cleanup killCleanup,
+	expectedOwner *domain.SessionControllerOwner,
+	allow func(context.Context, domain.SessionRecord) (bool, error),
+) (KillResult, error) {
 	// Teardown deliberately stops riding the caller's context. Kill runs a
 	// sequence (stop the agent, tear the controller down, mark the row
 	// terminated, drop the worktree) where being cancelled partway leaves a session
@@ -4197,8 +4219,75 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	if err != nil {
 		return KillResult{}, errors.Errorf("kill %s: %w", id, err)
 	}
-	if !ok || (expectedOwner != nil && (rec.ControllerOwner() != *expectedOwner || rec.IsPinned || rec.MidTurnForMergeArchive() || m.chatStartPending(rec))) {
+	if !ok {
 		return KillResult{}, nil
+	}
+	var releaseChatFence func()
+	if expectedOwner != nil {
+		mergeEligible := func(checkCtx context.Context, cur domain.SessionRecord) (bool, error) {
+			if cur.ControllerOwner() != *expectedOwner || cur.IsTerminated || cur.IsPinned || cur.MidTurnForMergeArchive() || m.chatStartPending(cur) {
+				return false, nil
+			}
+			if allow != nil {
+				return allow(checkCtx, cur)
+			}
+			return true, nil
+		}
+		if eligible, err := mergeEligible(ctx, rec); err != nil {
+			return KillResult{}, errors.Errorf("kill %s: %w", id, err)
+		} else if !eligible {
+			return KillResult{}, nil
+		}
+		if m.holdsArchiveNonChat(ctx, rec) {
+			return KillResult{}, nil
+		}
+		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+			if freezer, ok := m.chat.(ChatMergeArchiveFreezer); ok {
+				fencedRec := rec
+				release, fenced, err := freezer.BeginMergeArchive(ctx, id, func(checkCtx context.Context) (bool, error) {
+					fresh, found, readErr := m.store.GetSession(checkCtx, id)
+					if readErr != nil || !found {
+						return false, readErr
+					}
+					eligible, err := mergeEligible(checkCtx, fresh)
+					if err != nil || !eligible {
+						return false, err
+					}
+					if m.awaitsSubagents(checkCtx, fresh.ID) || m.shellRunsProgram(checkCtx, fresh.ID) {
+						return false, nil
+					}
+					fencedRec = fresh
+					return true, nil
+				})
+				if err != nil {
+					return KillResult{}, errors.Errorf("kill %s: fence chat: %w", id, err)
+				}
+				if !fenced {
+					return KillResult{}, nil
+				}
+				releaseChatFence = release
+				defer func() {
+					if releaseChatFence != nil {
+						releaseChatFence()
+					}
+				}()
+				rec = fencedRec
+			}
+		} else {
+			fresh, found, readErr := m.store.GetSession(ctx, id)
+			if readErr != nil {
+				return KillResult{}, errors.Errorf("kill %s: %w", id, readErr)
+			}
+			if !found {
+				return KillResult{}, nil
+			}
+			if eligible, err := mergeEligible(ctx, fresh); err != nil {
+				return KillResult{}, errors.Errorf("kill %s: %w", id, err)
+			} else if !eligible {
+				return KillResult{}, nil
+			}
+			rec = fresh
+		}
 	}
 	if err := m.EndSubagents(ctx, id); err != nil {
 		return KillResult{}, errors.Errorf("kill %s: end subagents: %w", id, err)
@@ -4275,6 +4364,10 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 		// Workspace-project rows remain inventory for a later cleanup retry.
 		if err := m.recordKillTermination(ctx, id, !workspaceProject, &result); err != nil {
 			return result, err
+		}
+		if releaseChatFence != nil {
+			releaseChatFence()
+			releaseChatFence = nil
 		}
 		if cleanup == keepWorkspace {
 			m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionNotApplicable)
