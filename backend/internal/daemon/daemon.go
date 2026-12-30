@@ -216,6 +216,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if err != nil {
 		return err
 	}
+	if cfg.LocalOnlyForced {
+		if err := config.SaveLocalOnly(cfg.DataDir, true); err != nil {
+			return err
+		}
+	}
 	cfg.Telemetry.AppVersion = telemetryAppVersion(cfg.Telemetry.AppVersion, buildVersion)
 	cfg.Telemetry.IsCI, cfg.Telemetry.IsContainer = telemetryadapter.DetectExecutionEnvironment()
 	// Children inherit os.Environ(); the export settings stay in cfg only.
@@ -514,6 +519,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	}
 
 	webhooks := webhook.NewDispatcher(cfg.DataDir, hostIdentity.HostID, log)
+	webhooks.Off = cfg.LocalOnly
 	webhooks.SetOwners(func(ctx context.Context, id string) (string, string) {
 		rec, ok, err := store.GetSession(ctx, domain.SessionID(id))
 		if err != nil || !ok {

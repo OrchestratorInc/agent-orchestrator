@@ -88,7 +88,7 @@ Do not point `tailscale serve`, a public proxy, or port forwarding at the unauth
 
 ## Local only
 
-Turn on **Settings → General → Privacy → Local only** to keep Orchestrator's own traffic off the internet. Orchestrator then contacts only your AI providers, your Git host and your own devices over Tailscale. The app asks first, then restarts. On a computer without the app, run `ao serve --local-only`; the choice is saved for that data directory until you run `ao serve --local-only=false`. `AO_LOCAL_ONLY=1` turns it on for one process and cannot be overridden in the app. In the desktop app, use the switch instead, because an app you open from the Dock or a menu does not read your shell's variables.
+Turn on **Settings → General → Privacy → Local only** to keep Orchestrator's own traffic off the internet. Orchestrator then contacts only your AI providers, your Git host and your own devices over Tailscale. The app asks first, then restarts. On a computer without the app, run `ao serve --local-only`; the choice is saved for that data directory until you run `ao serve --local-only=false`. A daemon that starts with `AO_LOCAL_ONLY=1` also saves the choice, and the app cannot turn it off while that variable is set. If the app was running without Local only, it restarts once to follow it.
 
 While it is on:
 
@@ -98,11 +98,11 @@ While it is on:
 | Orchestrator Cloud, sign-in and this computer's account link | Pull requests, checks and issues on your Git host |
 | The internet tunnel and the local network port | Your own devices, over Tailscale |
 | Automatic checks for app and agent updates | **Check for updates** when you choose it |
-| Price downloads, phone notifications and link previews | Things you start, such as installing an agent or adding a connector |
+| Price and spell-check downloads, phone notifications, the [notification webhook](/plugins/notifiers/webhook) and link previews | Things you start, such as installing an agent or adding a connector |
 
-No other setting or environment variable turns one of these back on. Usage costs keep the prices already on this computer, and show no cost where there are none. Turning Local only on removes the account link and leaves **Use Tailscale** on; turning it off does not change either back. `ao doctor` shows when it is on.
+No other setting or environment variable turns one of these back on. Usage costs keep the prices already on this computer, and show no cost where there are none. Turning Local only on removes the account link and leaves **Use Tailscale** on; turning it off does not change either back. A saved remote host stays in the list but connects only at a Tailscale address (`*.ts.net`, `100.x` or its IPv6 address). `ao doctor` shows when it is on.
 
-Local only covers Orchestrator itself. Agents, and the commands, connectors and MCP servers they use, make their own connections, and some agents check for updates or send usage data on their own. Pages you open in the Browser panel also load as usual. To control those, use each tool's own settings or a firewall.
+Local only covers Orchestrator itself. Agents, and the commands, connectors and MCP servers they use, make their own connections, and some agents check for updates or send usage data on their own. Pages you open in the Browser panel, and pictures and pages an agent shows in chat, also load as usual. To control those, use each tool's own settings or a firewall.
 
 ## Security model
 

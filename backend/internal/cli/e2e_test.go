@@ -448,7 +448,6 @@ func refusingProxy(t *testing.T) (string, func() []string) {
 	}
 }
 
-// Installed agents connect on their own when the daemon checks them, so PATH holds none.
 func TestE2E_LocalOnlyMakesNoOutsideRequests(t *testing.T) {
 	git, err := exec.LookPath("git")
 	if err != nil {
@@ -489,6 +488,9 @@ func TestE2E_LocalOnlyMakesNoOutsideRequests(t *testing.T) {
 
 	e, hosts := start(t, "AO_LOCAL_ONLY=1")
 	mustContain(t, httpGet(t, e.port, "/api/v1/settings"), `"localOnly":true`)
+	if _, err := os.Stat(filepath.Join(e.dataDir, "local_only")); err != nil {
+		t.Fatalf("the choice was not saved for the desktop app: %v", err)
+	}
 	time.Sleep(5 * time.Second)
 	if got := hosts(); len(got) != 0 {
 		t.Fatalf("a Local only daemon contacted %v", got)

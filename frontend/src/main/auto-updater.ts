@@ -1731,7 +1731,7 @@ async function runEscalationCheck(): Promise<void> {
     stopEscalationTimer();
     return;
   }
-  if (escalationStateDir === undefined) return;
+  if (escalationStateDir === undefined || localOnly) return;
   // A newer build is being pulled; let its progress own the status stream.
   if (lastStatus.state === "downloading" || lastStatus.state === "preparing" || nativePreparationBlocked || stagingDiskShortfall) return;
   const evaluatedVersion = stagedVersion;

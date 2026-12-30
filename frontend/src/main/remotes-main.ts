@@ -388,6 +388,7 @@ export function registerRemotesIpc(
 		try {
 			hostId = await identity(input);
 		} catch (error) {
+			if (error instanceof ExpectedIpcError) throw error;
 			checkLog.editFailed("new", remoteFailureCode(error));
 			if (error instanceof IncompatibleRemoteVersionError) return "incompatible";
 			return "offline";
@@ -450,6 +451,7 @@ export function registerRemotesIpc(
 			try {
 				actual = await identity(typed);
 			} catch (error) {
+				if (error instanceof ExpectedIpcError) throw error;
 				checkLog.editFailed(typed.hostId ?? "new", remoteFailureCode(error));
 				return error instanceof IncompatibleRemoteVersionError ? "incompatible" : "offline";
 			}

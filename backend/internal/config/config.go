@@ -636,7 +636,6 @@ func Load() (Config, error) {
 // EnvLocalOnly turns Local only on, whatever is saved.
 const EnvLocalOnly = "AO_LOCAL_ONLY"
 
-// The desktop app reads this file too (frontend/src/main/local-only.ts).
 const localOnlyFile = "local_only"
 
 func (c *Config) applyLocalOnly() {

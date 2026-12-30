@@ -16,4 +16,6 @@ export function readLocalOnly(env: Record<string, string | undefined>, dataDir: 
 
 export const localOnly = readLocalOnly(process.env, resolveDesktopDataDir(process.env, os.homedir(), process.cwd(), app.isPackaged));
 
-if (localOnly) process.env.AO_TELEMETRY_RENDERER = "off";
+export const telemetryEnv: Record<string, string | undefined> = localOnly ? { ...process.env, AO_TELEMETRY_RENDERER: "off" } : process.env;
+
+if (localOnly && process.platform !== "darwin") app.on("session-created", (created) => created.setSpellCheckerDictionaryDownloadURL("http://127.0.0.1:1/"));
