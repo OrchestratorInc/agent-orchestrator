@@ -25,14 +25,38 @@ func TestMCPCommandServesTheTools(t *testing.T) {
 	}
 }
 
-func startMCPTestClient(t *testing.T) func(string) string {
+func TestMCPBrowserRunOnlyDoesNotExposeSessionTools(t *testing.T) {
+	setBrowserIdentity(t)
+	t.Setenv("AO_AGENT_BROWSER_URL", "")
+	t.Setenv("AO_BROWSER_SCRIPTS", "1")
+	t.Setenv("AO_COMPUTER_USE", "1")
+	for _, enabled := range []bool{true, false} {
+		if !enabled {
+			t.Setenv("AO_BROWSER_SCRIPTS", "0")
+		}
+		send := startMCPTestClient(t, "--browser-run-only")
+		var reply struct {
+			Result struct{ Tools []struct{ Name string } }
+		}
+		if err := json.Unmarshal([]byte(send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)), &reply); err != nil {
+			t.Fatal(err)
+		}
+		tools := reply.Result.Tools
+		if enabled && (len(tools) != 1 || tools[0].Name != "browser_run") || !enabled && len(tools) != 0 {
+			t.Fatalf("enabled=%t tools=%v", enabled, tools)
+		}
+	}
+}
+
+func startMCPTestClient(t *testing.T, flags ...string) func(string) string {
 	t.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	var errOut bytes.Buffer
 	done := make(chan error, 1)
 	go func() {
-		done <- executeWithDeps(Deps{In: inR, Out: outW, Err: &errOut, Sleep: func(time.Duration) {}}, []string{"mcp"})
+		defer inR.Close()
+		done <- executeWithDeps(Deps{In: inR, Out: outW, Err: &errOut, Sleep: func(time.Duration) {}}, append([]string{"mcp"}, flags...))
 		_ = outW.Close()
 	}()
 	replies := bufio.NewScanner(outR)
