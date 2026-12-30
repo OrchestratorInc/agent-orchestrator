@@ -65,6 +65,15 @@ func (s ProjectServer) contents(path, exe string) string {
 		return "[mcp_servers.ao]\ncommand = " + string(cmd) + "\nargs = " + string(args) + "\n"
 	}
 	s.Command = exe
+	// Autohand's project settings use a list of named transports.
+	if filepath.Base(filepath.Dir(path)) == ".autohand" {
+		settings := map[string]any{"mcp": map[string]any{
+			"enabled": true,
+			"servers": []map[string]any{{"name": "ao", "transport": "stdio", "command": exe, "args": s.Args}},
+		}}
+		data, _ := json.MarshalIndent(settings, "", "  ")
+		return string(data) + "\n"
+	}
 	data, _ := json.MarshalIndent(map[string]map[string]ProjectServer{"mcpServers": {"ao": s}}, "", "  ")
 	return string(data) + "\n"
 }
@@ -110,6 +119,9 @@ func (s ProjectServer) install(path string, workspace bool, managed []string) er
 		raw, ok := hookutil.ReadMarkerFile(path)
 		var existing struct {
 			Servers map[string]ProjectServer `json:"mcpServers" toml:"mcp_servers"`
+			MCP     struct {
+				Servers []Stdio `json:"servers"`
+			} `json:"mcp"`
 		}
 		decode := json.Unmarshal
 		if filepath.Ext(path) == ".toml" {
@@ -119,6 +131,9 @@ func (s ProjectServer) install(path string, workspace bool, managed []string) er
 			return nil
 		}
 		prev = existing.Servers["ao"].Command
+		if len(existing.MCP.Servers) == 1 {
+			prev = existing.MCP.Servers[0].Command
+		}
 		if !filepath.IsAbs(prev) || raw != s.contents(path, prev) {
 			return nil
 		}

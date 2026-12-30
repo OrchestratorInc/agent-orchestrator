@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -157,7 +158,13 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if err := writeAutohandHooks(configPath, topLevel, hooksSection, entries); err != nil {
 		return errors.Errorf("autohand.GetAgentHooks: %w", err)
 	}
-	return nil
+	// Only a trusted project's settings are loaded. Do not approve its
+	// fingerprint or add a server to the user's global hook registry.
+	if cfg.WorkspacePath == "" {
+		return nil
+	}
+	server := browsertool.ProjectServer{Stdio: browsertool.Server(browsertool.TerminalCommand(cfg))}
+	return server.InstallAt(filepath.Join(cfg.WorkspacePath, autohandConfigDirName, "settings.local.json"))
 }
 
 // UninstallHooks removes AO's Autohand hooks from the config's hooks.hooks
