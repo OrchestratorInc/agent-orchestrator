@@ -190,3 +190,17 @@ export function insertOnSlide(source: string, index: number, slide: string, kind
 	const path = added ? framePathOf(added, body) : null;
 	return path ? { source: next, path } : null;
 }
+
+/** The slides a person wrote as "1-3, 5", as indexes in the deck's order, or null when it names none or one past the end. */
+export function readSlideRange(text: string, count: number): number[] | null {
+	const wanted = new Set<number>();
+	for (const part of text.split(/[,;、，]/)) {
+		if (!part.trim()) continue;
+		const [, from, to] = /^\s*(\d{1,6})(?:\s*[-–]\s*(\d{1,6}))?\s*$/.exec(part) ?? [];
+		const first = Number(from);
+		const last = Number(to ?? from);
+		if (!from || first < 1 || last < first || last > count) return null;
+		for (let number = first; number <= last; number += 1) wanted.add(number - 1);
+	}
+	return wanted.size ? [...wanted].sort((a, b) => a - b) : null;
+}

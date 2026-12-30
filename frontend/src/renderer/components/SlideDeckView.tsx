@@ -8,6 +8,7 @@ import {
 	ChevronDown,
 	ChevronUp,
 	Circle,
+	Download,
 	Frame,
 	Image,
 	Italic,
@@ -54,6 +55,7 @@ import { FontPicker } from "./editor/FontPicker";
 import { IconChoice } from "./editor/IconChoice";
 import { SelectionBox, type Edge, type Handle } from "./editor/SelectionBox";
 import { NumberField } from "./editor/NumberField";
+import { SlideExportDialog } from "./SlideExportDialog";
 import { SlideNotes } from "./SlideNotes";
 import { SlidePresenter } from "./SlidePresenter";
 import { SortableDropLine } from "./SortableDropLine";
@@ -310,6 +312,9 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 		if (inWindow && !second) return useUiStore.getState().showGlobalToast(t("artifacts.slides.show.refused"), undefined, "error");
 		setShow({ second });
 	};
+	const [exporting, setExporting] = useState(false);
+	// Only the desktop app can print a page to a file.
+	const exportPdf = window.ao ? () => setExporting(true) : undefined;
 	const selected = useCallback(() => setSelecting(null), []);
 	const swatches = useColorSwatches(content);
 	const fonts = useMemo(() => (content === null ? [] : documentFonts(content)), [content]);
@@ -385,14 +390,15 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 				{readOnly ? null : <InsertTools onInsert={insert} />}
 			</div>
 			<SlideNotes index={index} onSave={readOnly ? undefined : saveNotes} slide={slides[index]!} />
-			{toolbarHost ? createPortal(<DeckBar onAdd={add} onPresent={present} onPresentWithNotes={presentWithNotes} />, toolbarHost) : <DeckBar inline onAdd={add} onPresent={present} onPresentWithNotes={presentWithNotes} />}
+			{toolbarHost ? createPortal(<DeckBar onAdd={add} onExport={exportPdf} onPresent={present} onPresentWithNotes={presentWithNotes} />, toolbarHost) : <DeckBar inline onAdd={add} onExport={exportPdf} onPresent={present} onPresentWithNotes={presentWithNotes} />}
+			{exporting ? <SlideExportDialog index={index} name={name} onClose={() => setExporting(false)} page={page} slides={slides} /> : null}
 			{show ? <SlidePresenter index={index} onClose={endShow} onPick={setPicked} page={page} revision={edits.shown} second={show.second} slides={slides} title={name} /> : null}
 		</div>
 	);
 }, sameDeckProps);
 
-/** Add slide and Present, in the viewer's header row; in a row of their own where there is no header. */
-function DeckBar({ inline = false, onAdd, onPresent, onPresentWithNotes }: { inline?: boolean; onAdd?: () => void; onPresent: () => void; onPresentWithNotes: (inWindow: boolean) => void }) {
+/** Add slide, Export as PDF and Present, in the viewer's header row; in a row of their own where there is no header. */
+function DeckBar({ inline = false, onAdd, onExport, onPresent, onPresentWithNotes }: { inline?: boolean; onAdd?: () => void; onExport?: () => void; onPresent: () => void; onPresentWithNotes: (inWindow: boolean) => void }) {
 	const { t } = useTranslation();
 	// What presenting focuses must keep the focus the closing menu would give back to its button.
 	const presenting = useRef(false);
@@ -408,6 +414,11 @@ function DeckBar({ inline = false, onAdd, onPresent, onPresentWithNotes }: { inl
 				</EditorTool>
 			) : null}
 			{inline ? <span className="flex-1" /> : null}
+			{onExport ? (
+				<EditorTool label={t("artifacts.slides.pdf.title")} onClick={onExport} side="bottom">
+					<Download aria-hidden="true" className="size-icon-sm" />
+				</EditorTool>
+			) : null}
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
 					<EditorTool label={t("artifacts.slides.tools.present")} menu side="bottom">

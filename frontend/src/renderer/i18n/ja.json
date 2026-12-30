@@ -8269,5 +8269,17 @@
 	"artifacts.slides.show.last": "これが最後のスライドです",
 	"artifacts.slides.show.noNotes": "このスライドにノートはありません",
 	"artifacts.slides.show.swap": "ウィンドウを入れ替え",
-	"artifacts.slides.show.end": "発表を終了"
+	"artifacts.slides.show.end": "発表を終了",
+	"artifacts.slides.pdf.title": "PDF として書き出す",
+	"artifacts.slides.pdf.description": "スライド 1 枚が 1 ページになります。",
+	"artifacts.slides.pdf.which": "書き出すスライド",
+	"artifacts.slides.pdf.all": "すべてのスライド ({{total}})",
+	"artifacts.slides.pdf.current": "表示中のスライド {{number}}",
+	"artifacts.slides.pdf.some": "一部のスライドのみ",
+	"artifacts.slides.pdf.range": "スライド番号",
+	"artifacts.slides.pdf.rangeExample": "例: 1-3, 5",
+	"artifacts.slides.pdf.notes": "各スライドの後に発表者ノートを追加",
+	"artifacts.slides.pdf.export": "書き出す",
+	"artifacts.slides.pdf.busy": "書き出し中",
+	"artifacts.slides.pdf.failed": "PDF を書き出せませんでした。もう一度お試しください。"
 }

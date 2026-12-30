@@ -8269,5 +8269,17 @@
 	"artifacts.slides.show.last": "마지막 슬라이드입니다",
 	"artifacts.slides.show.noNotes": "이 슬라이드에 노트가 없습니다",
 	"artifacts.slides.show.swap": "창 바꾸기",
-	"artifacts.slides.show.end": "발표 끝내기"
+	"artifacts.slides.show.end": "발표 끝내기",
+	"artifacts.slides.pdf.title": "PDF로 내보내기",
+	"artifacts.slides.pdf.description": "슬라이드마다 한 페이지가 됩니다.",
+	"artifacts.slides.pdf.which": "내보낼 슬라이드",
+	"artifacts.slides.pdf.all": "모든 슬라이드({{total}})",
+	"artifacts.slides.pdf.current": "현재 표시된 슬라이드 {{number}}",
+	"artifacts.slides.pdf.some": "일부 슬라이드만",
+	"artifacts.slides.pdf.range": "슬라이드 번호",
+	"artifacts.slides.pdf.rangeExample": "예: 1-3, 5",
+	"artifacts.slides.pdf.notes": "각 슬라이드 뒤에 발표자 노트 추가",
+	"artifacts.slides.pdf.export": "내보내기",
+	"artifacts.slides.pdf.busy": "내보내는 중",
+	"artifacts.slides.pdf.failed": "PDF를 내보내지 못했습니다. 다시 시도하세요."
 }

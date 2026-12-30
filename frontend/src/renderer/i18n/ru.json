@@ -8823,5 +8823,17 @@
 	"artifacts.slides.show.last": "Это последний слайд",
 	"artifacts.slides.show.noNotes": "К этому слайду нет заметок",
 	"artifacts.slides.show.swap": "Поменять окна местами",
-	"artifacts.slides.show.end": "Завершить показ"
+	"artifacts.slides.show.end": "Завершить показ",
+	"artifacts.slides.pdf.title": "Экспорт в PDF",
+	"artifacts.slides.pdf.description": "Каждый слайд станет страницей.",
+	"artifacts.slides.pdf.which": "Слайды для экспорта",
+	"artifacts.slides.pdf.all": "Все слайды ({{total}})",
+	"artifacts.slides.pdf.current": "Слайд {{number}}, показанный сейчас",
+	"artifacts.slides.pdf.some": "Только некоторые слайды",
+	"artifacts.slides.pdf.range": "Номера слайдов",
+	"artifacts.slides.pdf.rangeExample": "Например, 1-3, 5",
+	"artifacts.slides.pdf.notes": "Добавить заметки докладчика после каждого слайда",
+	"artifacts.slides.pdf.export": "Экспортировать",
+	"artifacts.slides.pdf.busy": "Экспорт",
+	"artifacts.slides.pdf.failed": "Не удалось экспортировать PDF. Попробуйте ещё раз."
 }

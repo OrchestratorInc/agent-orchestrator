@@ -283,6 +283,7 @@ import { ARTIFACT_SNAPSHOT_SCHEME } from "./shared/artifact-snapshot";
 import { createLocalFileService, registerLocalFileProtocol } from "./main/local-file";
 import { LOCAL_FILE_SCHEME } from "./shared/local-file";
 import { createArtifactSnapshotRenderer } from "./main/artifact-snapshot-window";
+import { registerSlidePdfIpc } from "./main/slide-pdf-ipc";
 import { guardPresenterWindows, presenterWindowResponse } from "./main/presenter-window";
 import { pruneCloudArtifactFolders, registerCloudArtifactIpc } from "./main/cloud-artifact-ipc";
 import { BrowserProfileImportService } from "./main/browser-profile-import";
@@ -4857,6 +4858,15 @@ app.once("will-quit", registerArtifactMediaIpc({
 	cloudControlPlaneUrl: () => cloudControlPlaneUrl(),
 	rendererOrigin: () => rendererOriginOf(rendererUrl()),
 }));
+registerSlidePdfIpc({
+	BrowserWindow,
+	ipcMain,
+	dialog,
+	daemonPort: () => (daemonStatus.state === "ready" ? daemonStatus.port : undefined),
+	downloadsDirectory: () => app.getPath("downloads"),
+	isTrustedSender: (sender) => trustedShellWebContents.get(sender.id) === sender,
+	prefersDark: () => nativeTheme.shouldUseDarkColors,
+});
 const artifactSnapshotRenderer = createArtifactSnapshotRenderer({
 	BrowserWindow,
 	preload: preloadPath(),

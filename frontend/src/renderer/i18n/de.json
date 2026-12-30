@@ -8269,5 +8269,17 @@
 	"artifacts.slides.show.last": "Dies ist die letzte Folie",
 	"artifacts.slides.show.noNotes": "Keine Notizen zu dieser Folie",
 	"artifacts.slides.show.swap": "Fenster tauschen",
-	"artifacts.slides.show.end": "Präsentation beenden"
+	"artifacts.slides.show.end": "Präsentation beenden",
+	"artifacts.slides.pdf.title": "Als PDF exportieren",
+	"artifacts.slides.pdf.description": "Jede Folie wird eine Seite.",
+	"artifacts.slides.pdf.which": "Zu exportierende Folien",
+	"artifacts.slides.pdf.all": "Alle Folien ({{total}})",
+	"artifacts.slides.pdf.current": "Folie {{number}}, die angezeigte",
+	"artifacts.slides.pdf.some": "Nur einige Folien",
+	"artifacts.slides.pdf.range": "Foliennummern",
+	"artifacts.slides.pdf.rangeExample": "Zum Beispiel 1-3, 5",
+	"artifacts.slides.pdf.notes": "Sprechernotizen nach jeder Folie einfügen",
+	"artifacts.slides.pdf.export": "Exportieren",
+	"artifacts.slides.pdf.busy": "Wird exportiert",
+	"artifacts.slides.pdf.failed": "Das PDF konnte nicht exportiert werden. Versuche es erneut."
 }

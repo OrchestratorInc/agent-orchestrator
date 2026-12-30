@@ -8550,5 +8550,17 @@
 	"artifacts.slides.show.last": "Este é o último slide",
 	"artifacts.slides.show.noNotes": "Nenhuma anotação neste slide",
 	"artifacts.slides.show.swap": "Trocar janelas",
-	"artifacts.slides.show.end": "Encerrar apresentação"
+	"artifacts.slides.show.end": "Encerrar apresentação",
+	"artifacts.slides.pdf.title": "Exportar como PDF",
+	"artifacts.slides.pdf.description": "Cada slide vira uma página.",
+	"artifacts.slides.pdf.which": "Slides a exportar",
+	"artifacts.slides.pdf.all": "Todos os slides ({{total}})",
+	"artifacts.slides.pdf.current": "Slide {{number}}, o que está aberto",
+	"artifacts.slides.pdf.some": "Apenas alguns slides",
+	"artifacts.slides.pdf.range": "Números dos slides",
+	"artifacts.slides.pdf.rangeExample": "Por exemplo, 1-3, 5",
+	"artifacts.slides.pdf.notes": "Adicionar as anotações do orador após cada slide",
+	"artifacts.slides.pdf.export": "Exportar",
+	"artifacts.slides.pdf.busy": "Exportando",
+	"artifacts.slides.pdf.failed": "Não foi possível exportar o PDF. Tente novamente."
 }

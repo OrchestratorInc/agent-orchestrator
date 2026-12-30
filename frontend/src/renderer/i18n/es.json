@@ -8550,5 +8550,17 @@
 	"artifacts.slides.show.last": "Esta es la última diapositiva",
 	"artifacts.slides.show.noNotes": "Esta diapositiva no tiene notas",
 	"artifacts.slides.show.swap": "Intercambiar ventanas",
-	"artifacts.slides.show.end": "Terminar la presentación"
+	"artifacts.slides.show.end": "Terminar la presentación",
+	"artifacts.slides.pdf.title": "Exportar como PDF",
+	"artifacts.slides.pdf.description": "Cada diapositiva será una página.",
+	"artifacts.slides.pdf.which": "Diapositivas que exportar",
+	"artifacts.slides.pdf.all": "Todas las diapositivas ({{total}})",
+	"artifacts.slides.pdf.current": "Diapositiva {{number}}, la que se muestra",
+	"artifacts.slides.pdf.some": "Solo algunas diapositivas",
+	"artifacts.slides.pdf.range": "Números de diapositiva",
+	"artifacts.slides.pdf.rangeExample": "Por ejemplo, 1-3, 5",
+	"artifacts.slides.pdf.notes": "Añadir las notas del orador después de cada diapositiva",
+	"artifacts.slides.pdf.export": "Exportar",
+	"artifacts.slides.pdf.busy": "Exportando",
+	"artifacts.slides.pdf.failed": "No se pudo exportar el PDF. Inténtalo de nuevo."
 }
