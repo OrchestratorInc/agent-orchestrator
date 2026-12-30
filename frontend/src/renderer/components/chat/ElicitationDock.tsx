@@ -1039,7 +1039,7 @@ function AnswerLabel({ className, children }: { className: string; children: Rea
 				event.preventDefault();
 				if (event.detail > 2) return;
 				const moved = Math.hypot(event.clientX - pressed.current.x, event.clientY - pressed.current.y);
-				if (moved > 4 && window.getSelection()?.isCollapsed === false) return;
+				if ((moved > 4 || event.shiftKey) && window.getSelection()?.isCollapsed === false) return;
 				const control = event.currentTarget.control;
 				control?.focus();
 				control?.click();
