@@ -6,7 +6,7 @@ import { expect, it, vi } from "vitest";
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true });
 type PasteEvent = { batch?: string; pending?: boolean; index?: number; thumbnail?: string; uri?: string; tag: number; images?: { mimeType?: string; bytes?: number; data?: string }[]; overflow?: string };
 const { native, listeners } = vi.hoisted(() => ({
-	native: { attach: vi.fn(), detach: vi.fn() },
+	native: { attach: vi.fn(), detach: vi.fn(), cancelBatch: vi.fn() },
 	listeners: new Set<(event: PasteEvent) => void>(),
 }));
 vi.mock("react-native", () => ({
@@ -131,6 +131,7 @@ it("shows Android thumbnail bytes without using them as the paste payload", asyn
 });
 
 it("releases a stalled paste on last removal and ignores its late terminal event", async () => {
+	native.cancelBatch.mockClear();
 	let tray!: ReturnType<typeof usePendingFiles>;
 	const accepted = vi.fn();
 	function Task() {
@@ -152,7 +153,9 @@ it("releases a stalled paste on last removal and ignores its late terminal event
 	const [a, b] = tray.items;
 	await act(async () => { tray.active.current!.remove(a.key); });
 	expect(tray.loading).toBe(true);
+	expect(native.cancelBatch).not.toHaveBeenCalled();
 	await act(async () => { tray.active.current!.remove(b.key); });
+	expect(native.cancelBatch).toHaveBeenCalledExactlyOnceWith("stall");
 	expect(tray.loading).toBe(false);
 	expect(tray.active.current).toBeNull();
 	await act(async () => emit({ images: [{ data: "QQ==" }, { data: "Qg==" }] }));
@@ -162,6 +165,7 @@ it("releases a stalled paste on last removal and ignores its late terminal event
 });
 
 it.each(["disabled", "reconnected", "detached"])("settles only the original paste when the field is %s", async (phase) => {
+	native.cancelBatch.mockClear();
 	const paste = vi.fn();
 	let renderer!: ReturnType<typeof create>;
 	act(() => { renderer = create(<Composer onPaste={paste} />); });
@@ -182,6 +186,7 @@ it.each(["disabled", "reconnected", "detached"])("settles only the original past
 		emit({ images: [{ data: "QQ==", bytes: 1 }] });
 		expect(paste).toHaveBeenCalledOnce();
 		const final = await ready;
+		expect(native.cancelBatch.mock.calls).toEqual(phase === "detached" ? [["ignored"], ["original"]] : [["ignored"]]);
 		if (phase === "detached") {
 			expect(final.base64).toBeUndefined();
 			expect(final.fileSize).toBeUndefined();
@@ -195,6 +200,7 @@ it.each(["disabled", "reconnected", "detached"])("settles only the original past
 });
 
 it.each(["chat", "reviewer", "remove", "logout", "failure"])("routes delayed native results to the originating draft across unmount (%s)", async (mode) => {
+	native.cancelBatch.mockClear();
 	const origin = mode === "reviewer" ? "reviewer.host.thread" : "host.chat";
 	const other = "other.chat";
 	const emit = (event: Partial<PasteEvent>) => [...listeners].forEach(listener => listener({ tag: 51, batch: "origin", ...event }));
@@ -224,6 +230,7 @@ it.each(["chat", "reviewer", "remove", "logout", "failure"])("routes delayed nat
 		expect(readComposerAttachments(other).items).toMatchObject([{ kind: "preparing" }]);
 		await act(async () => emit({ batch: "other", images: [{ data: "Qw==" }] }));
 		expect(readComposerAttachments(other).items).toMatchObject([{ image: { data: "Qw==" } }]);
+		expect(native.cancelBatch.mock.calls).toEqual(mode === "remove" || mode === "logout" ? [["origin"]] : []);
 		const result = readComposerAttachments(origin);
 		if (mode === "failure") expect(result.notice).toMatch(/couldn't be read/);
 		else expect(result.notice).toBeUndefined();
