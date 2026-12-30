@@ -24,9 +24,10 @@ function validate(run) {
       (metric === "pss" && platform !== "android") || (metric === "footprint" && platform !== "ios")) {
     throw Error("Unsupported platform, metric or unit");
   }
-  if (!label(profile.phase) || !label(profile.probe) || profile.data !== "synthetic") {
+  if (!label(profile.phase) || !label(profile.probe) || profile.data !== "synthetic" || profile.synthetic === false) {
     throw Error("Expected synthetic data with a phase and a named probe");
   }
+  if (unit === "ms" && profile.clock !== "elapsed") throw Error("Latency requires an elapsed clock");
   if (!Number.isSafeInteger(planned) || planned < 2 || !Array.isArray(samples) || samples.length !== planned) {
     throw Error("Need all planned samples and at least two pairs");
   }
@@ -34,8 +35,11 @@ function validate(run) {
     if (sample?.iteration !== i + 1 || ![1, 2].includes(sample.position)) throw Error(`Invalid pair at iteration ${i + 1}`);
     if (sample.verified !== true || sample.unavailable != null) throw Error(`Unverified or unavailable iteration ${i + 1}`);
     const raw = sample.raw;
-    if (run.journey === "workers-projects-return" && (raw?.destinationVisible !== true || raw.sameAnchor !== true)) {
-      throw Error("Need actual Projects content and the same Workers anchor");
+    if (run.journey === "workers-projects-return" && (!label(raw?.anchor) || raw.destinationVisible !== true || raw.sameAnchor !== true)) {
+      throw Error("Need actual Projects content and the same named Workers anchor");
+    }
+    if (run.journey === "workers-projects-return" && raw.anchor !== samples[0].raw.anchor) {
+      throw Error("Changed Workers anchor within a run");
     }
     if (raw?.anchorDeltaY != null && (!Number.isFinite(raw.anchorDeltaY) || raw.unit !== (platform === "ios" ? "pt" : "dp"))) {
       throw Error("Invalid anchor offset or logical unit");
@@ -79,6 +83,9 @@ export function compare(control, repeat, before, after) {
   const profile = validate(before);
   for (const run of [control, repeat, after]) {
     const other = validate(run);
+    if (profile.journey === "workers-projects-return" && run.samples[0].raw.anchor !== before.samples[0].raw.anchor) {
+      throw Error("Changed Workers anchor across runs");
+    }
     if (!isDeepStrictEqual(profile, other)) throw Error("Incompatible measurement profiles");
   }
   if ([control, repeat].some(run => run.build !== before.build || run.appSha !== before.appSha)) {

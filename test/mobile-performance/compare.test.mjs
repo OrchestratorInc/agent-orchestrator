@@ -66,6 +66,8 @@ test("marks a second identical-build run inconclusive and rejects zero latency",
   runs[3].build = runs[2].build;
   assert.ok(compare(...runs).warnings.includes("Identical build repeat"));
   for (const run of runs) Object.assign(run, { metric: "content", unit: "ms" });
+  assert.throws(() => compare(...runs), /elapsed clock/);
+  for (const run of runs) run.clock = "elapsed";
   assert.throws(() => compare(...runs), /Invalid content/);
 });
 
@@ -132,4 +134,23 @@ test("counts a dropped sync once per chat cycle and keeps anchor controls and nu
   assert.equal(result.cycles.length, 2);
   assert.deepEqual(result.cycles.flatMap(c => c.readings), rows);
   assert.throws(() => diagnostics([...rows, row]), /Duplicate/);
+});
+
+test("keeps device fault controls, peak counters and heap samples distinct", () => {
+  const source = arm(1, []);
+  delete source.data;
+  const samples = [true, false, false, true].map((control, i) => ({
+    phase: "steady", cycle: i + 1, arm: control ? "drop-sync" : "clean",
+    verified: !control, control, controlDetected: control, staleRows: Number(control),
+    settledHeapBytes: 120 + i, pendingOperations: 0, peakPendingToDate: 4,
+    activeSubscriptions: 1, duplicateRows: 0, recoveryMs: control ? null : 1133,
+  }));
+  const run = { ...source, journey: "chat-stream-recovery", synthetic: true, samplePoint: "after reconnect", clock: "elapsed", samples };
+  const result = summarizeSoak(run);
+  assert.equal(result.steadyHeapDeltaBytes, null);
+  assert.equal(result.detectedChatCycles, 2);
+  assert.equal(result.peakObservedPending, 0);
+  assert.equal(result.reportedPeakPending, 4);
+  assert.equal(result.finalCleanup, null);
+  assert.throws(() => summarizeSoak({ ...run, data: "live" }));
 });

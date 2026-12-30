@@ -3,9 +3,12 @@ import { validateSource } from "./compare.mjs";
 export function summarizeSoak(input) {
   validateSource(input);
   const { samples, ...source } = input;
-  if (source.platform !== "node" || source.data !== "synthetic" || !source.samplePoint?.trim() ||
+  const synthetic = source.data === "synthetic" || source.synthetic === true;
+  if (!synthetic || (source.data !== undefined && source.data !== "synthetic") ||
+      (source.synthetic !== undefined && source.synthetic !== true) ||
+      !["node", "android", "ios"].includes(source.platform) || !source.samplePoint?.trim() ||
       !["virtual", "elapsed"].includes(source.clock) || !Array.isArray(samples) || !samples.length) {
-    throw Error("Expected synthetic Node samples with samplePoint and clock");
+    throw Error("Expected synthetic samples with samplePoint and clock");
   }
   const phases = ["warmup", "steady", "cleanup"];
   const counts = { warmup: 0, steady: 0, cleanup: 0 };
@@ -22,16 +25,26 @@ export function summarizeSoak(input) {
         throw Error(`Invalid or missing ${key}`);
       }
     }
+    if (sample.peakPendingToDate != null &&
+        (!Number.isSafeInteger(sample.peakPendingToDate) || sample.peakPendingToDate < (sample.pendingOperations ?? 0))) {
+      throw Error("Invalid peakPendingToDate");
+    }
     counts[phase]++;
     previous = sample;
   }
   const steady = samples.filter(s => s.phase === "steady");
   const first = steady[0]?.settledHeapBytes;
   const last = steady.at(-1)?.settledHeapBytes;
+  const comparable = steady.length >= 2 && steady.every(s =>
+    s.arm === steady[0].arm && s.verified !== false && !s.control);
   const pending = samples.map(s => s.pendingOperations).filter(v => v !== null);
+  const peaks = samples.map(s => s.peakPendingToDate).filter(v => v != null);
   return {
     ...source, counts, samples,
-    steadyHeapDeltaBytes: steady.length >= 2 && first != null && last != null ? last - first : null,
+    detectedChatCycles: source.journey === "chat-stream-recovery"
+      ? samples.filter(s => s.control === true && s.controlDetected === true).length : 0,
+    steadyHeapDeltaBytes: comparable && first != null && last != null ? last - first : null,
+    reportedPeakPending: peaks.length ? Math.max(...peaks) : null,
     peakObservedPending: pending.length ? Math.max(...pending) : null,
     pendingSamples: pending.length,
     finalCleanup: counts.cleanup ? samples.at(-1) : null,
