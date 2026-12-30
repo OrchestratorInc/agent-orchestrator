@@ -839,7 +839,8 @@ export function OrchestratorV2Marker({ activity }: { activity: ConversationActiv
 	const bot = useContext(ChatBotIdentity);
 	const name = bot?.name.trim();
 	const pending = useContext(PendingV2Marker) === activity.id;
-	const label = pending ? t("projectBots.switchMarker.pending") : name && activity.detail?.continues ? t("projectBots.switchMarker.continues", { name }) : name ? t("projectBots.switchMarker.named", { name }) : t("projectBots.switchMarker.label");
+	const text = activity.detail?.continues ? "continues" : "named";
+	const label = pending ? t("projectBots.switchMarker.pending") : name ? t(`projectBots.switchMarker.${text}`, { name }) : t(text === "continues" ? "projectBots.switchMarker.continuesUnnamed" : "projectBots.switchMarker.label");
 	const reducedMotion = useReducedMotion();
 	const [reveal, setReveal] = useState<"closed" | "opening" | "open">(() => {
 		const age = Date.now() - Date.parse(activity.createdAt);

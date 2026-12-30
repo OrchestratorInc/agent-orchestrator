@@ -8022,6 +8022,7 @@
 	"projectBots.switchMarker.named": "{{name}} は Orchestrator V2 に移行しました",
 	"projectBots.switchMarker.pending": "このターンの後に Orchestrator V2 が始まります",
 	"projectBots.switchMarker.continues": "V2 で続行します。{{name}} は作業の途中で停止し、ここで再開しています。",
+	"projectBots.switchMarker.continuesUnnamed": "V2 で続行します。オーケストレーターは作業の途中で停止し、ここで再開しています。",
 	"projectBots.switchMarker.back": "Orchestrator に戻しました",
 	"projectBots.chat.waiting": "オーケストレーターの処理が終わるのを待ってからチャットに切り替えます…",
 	"projectBots.chat.working": "{{name}} はターミナルで作業中です。終わるとここにチャットが開きます。作業は中断されません。",

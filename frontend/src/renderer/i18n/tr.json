@@ -8002,6 +8002,7 @@
 	"projectBots.switchMarker.named": "{{name}}, Orchestrator V2'ye geçti",
 	"projectBots.switchMarker.pending": "Orchestrator V2 bu turdan sonra başlar",
 	"projectBots.switchMarker.continues": "V2'de devam ediyor. {{name}} görevin ortasında durduruldu ve burada sürdürüyor.",
+	"projectBots.switchMarker.continuesUnnamed": "V2'de devam ediyor. Orkestratör görevin ortasında durduruldu ve burada sürdürüyor.",
 	"projectBots.switchMarker.back": "Orchestrator öğesine geri dönüldü",
 	"projectBots.chat.waiting": "Orkestratörün işini bitirmesi bekleniyor, ardından Sohbet'e geçirilecek…",
 	"projectBots.chat.working": "{{name}} hâlâ terminalinde çalışıyor. İşi bitince sohbet burada açılır ve hiçbir şey kesintiye uğramaz.",

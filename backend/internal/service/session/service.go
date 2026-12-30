@@ -733,7 +733,11 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 			return domain.Session{}, 0, 0, err
 		}
 	}
-	return s.spawnUnlessAutoPaused(ctx, cfg, func(spawnCtx context.Context) (domain.Session, int, int, error) { return s.spawn(spawnCtx, cfg) })
+	sess, promptBytes, systemPromptBytes, err := s.spawnUnlessAutoPaused(ctx, cfg, func(spawnCtx context.Context) (domain.Session, int, int, error) { return s.spawn(spawnCtx, cfg) })
+	if err == nil && cfg.Kind == domain.KindOrchestrator {
+		s.startsInV2(ctx, sess)
+	}
+	return sess, promptBytes, systemPromptBytes, err
 }
 
 // placeInFolder resolves cfg.Folder in the list that will show the worker: its orchestrator's project when an
@@ -1401,7 +1405,6 @@ func (s *Service) spawnOrchestratorLocked(
 	}
 	// The first orchestrator of a project made in the New orchestrator pop-up opens its chat itself.
 	greet := !clean && s.wantsOrchestratorGreeting(ctx, projectID, project)
-	firstRun := s.noOrchestratorRan(ctx, projectID)
 	sess, _, _, err := s.spawn(ctx, ports.SpawnConfig{
 		ProjectID:     projectID,
 		Kind:          domain.KindOrchestrator,
@@ -1418,17 +1421,8 @@ func (s *Service) spawnOrchestratorLocked(
 	if err := s.verifyOrchestratorReplacement(project, sess); err != nil {
 		return domain.Session{}, err
 	}
-	if firstRun && domain.NormalizeSessionMode(sess.Mode) == domain.SessionModeChat {
-		// The project may have changed during the start. One paused, or set up but not greeted here, is greeted on a later open, which the V2 mark would silence.
-		latest, err := s.requireProject(context.WithoutCancel(ctx), projectID)
-		if err == nil {
-			project = latest
-			setUp := project.Config.Identity != nil && project.Config.Identity.SetUp
-			if !project.Config.Paused && (greet || !setUp) {
-				s.startsInV2(ctx, project.ID)
-			}
-		}
-	}
+	ctx = context.WithoutCancel(ctx)
+	s.startsInV2(ctx, sess)
 	// Only a new orchestrator's first chat is greeted here; a clean start or a
 	// replacement chat already has its objective in the prompt.
 	if greet {

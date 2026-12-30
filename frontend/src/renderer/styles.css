@@ -1314,8 +1314,7 @@ html[data-window-translucent="true"] [data-orchestrators-list] {
 	);
 }
 
-/* The orchestrator's V2 line less its face, gaps and shortest side rules: the
- * width its words end at, so they wrap that way while they still slide out. */
+/* The width the V2 line's words end at, so they never rewrap while sliding out. */
 .v2-marker-words {
 	max-width: calc(100cqw - var(--size-icon-md) - 3.875rem);
 }

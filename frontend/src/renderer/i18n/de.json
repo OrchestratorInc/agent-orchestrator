@@ -8022,6 +8022,7 @@
 	"projectBots.switchMarker.named": "{{name}} ist zu Orchestrator V2 gewechselt",
 	"projectBots.switchMarker.pending": "Orchestrator V2 startet nach diesem Durchgang",
 	"projectBots.switchMarker.continues": "Weiter in V2. {{name}} wurde mitten in der Aufgabe angehalten und macht hier weiter.",
+	"projectBots.switchMarker.continuesUnnamed": "Weiter in V2. Der Orchestrator wurde mitten in der Aufgabe angehalten und macht hier weiter.",
 	"projectBots.switchMarker.back": "Zurück zu Orchestrator gewechselt",
 	"projectBots.chat.waiting": "Warte, bis der Orchestrator fertig ist, bevor er auf Chat umgestellt wird…",
 	"projectBots.chat.working": "{{name}} arbeitet noch im Terminal. Der Chat öffnet sich hier, sobald die Arbeit fertig ist; nichts wird unterbrochen.",

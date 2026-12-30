@@ -8022,6 +8022,7 @@
 	"projectBots.switchMarker.named": "{{name}}이(가) Orchestrator V2로 전환됨",
 	"projectBots.switchMarker.pending": "이 턴이 끝나면 Orchestrator V2가 시작됩니다",
 	"projectBots.switchMarker.continues": "V2에서 계속합니다. {{name}}이(가) 작업 도중 멈췄고 여기서 이어서 진행합니다.",
+	"projectBots.switchMarker.continuesUnnamed": "V2에서 계속합니다. 오케스트레이터가 작업 도중 멈췄고 여기서 이어서 진행합니다.",
 	"projectBots.switchMarker.back": "Orchestrator로 다시 전환됨",
 	"projectBots.chat.waiting": "오케스트레이터가 작업을 마칠 때까지 기다린 후 채팅으로 전환합니다…",
 	"projectBots.chat.working": "{{name}}이(가) 아직 터미널에서 작업 중입니다. 작업이 끝나면 여기에 채팅이 열리며, 중단되는 작업은 없습니다.",
