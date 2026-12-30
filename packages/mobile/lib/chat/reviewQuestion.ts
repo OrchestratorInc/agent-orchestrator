@@ -65,7 +65,10 @@ export function forgetStartedReviews(requestId: string): void {
 /** For a forgotten machine: the links name its repositories, and a start still under way must not bring them back. */
 export function forgetStartedReviewsOf(hostId: string): void {
 	timesForgotten.set(hostId, (timesForgotten.get(hostId) ?? 0) + 1);
-	writeStartedReviews([...startedReviews()].filter(([, reviews]) => reviews.hostId !== hostId));
+	const kept = [...startedReviews()].filter(([, reviews]) => reviews.hostId !== hostId);
+	// A write that fails can leave the old list on disk; a removal that fails throws.
+	removeSyncItem(STARTED_KEY);
+	writeStartedReviews(kept);
 }
 
 export type PendingReviewAnswer = { choice: "yes" | "no"; done: Promise<void> };
@@ -92,7 +95,7 @@ export function reviewUnderWay(runs: readonly ReviewRun[], pr: OfferedPR): boole
 	return runs.some((run) => run.prUrl === pr.url && UNDER_WAY.includes(run.status));
 }
 
-/** Starts what is not started yet. Throws with every refusal, keeping the ones that did start. */
+/** Starts what is not started yet. Throws with every refusal, keeping the ones that did start, and when the machine was forgotten meanwhile. */
 export async function startOfferedReviews(requestId: string, offer: ReviewOffer, reviewer: OfferedReviewer, { hostId, start }: Pick<ReviewQuestionActions, "hostId" | "start">, problemOf: (cause: unknown) => string): Promise<void> {
 	const forgotten = timesForgotten.get(hostId);
 	const left = offer.prs.filter((pr) => !startedReviews().get(requestId)?.urls.includes(pr.url));
@@ -101,6 +104,7 @@ export async function startOfferedReviews(requestId: string, offer: ReviewOffer,
 		if (timesForgotten.get(hostId) !== forgotten) return;
 		writeStartedReviews([...withoutRequest(requestId), [requestId, { hostId, reviewer, urls: [...(startedReviews().get(requestId)?.urls ?? []), pr.url] }]]);
 	}));
+	if (timesForgotten.get(hostId) !== forgotten) throw new Error("This computer was removed from the phone.");
 	const problems = results.flatMap((result, index) => result.status === "rejected" ? [offer.prs.length > 1 ? `#${left[index].number}: ${problemOf(result.reason)}` : problemOf(result.reason)] : []);
 	if (problems.length) throw new Error(problems.join("\n"));
 }

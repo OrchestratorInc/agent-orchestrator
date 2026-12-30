@@ -23,12 +23,21 @@ export function ReviewQuestionCard({ activity, offer, onResolve }: { activity: C
 	const [reviewer, setReviewer] = useState<OfferedReviewer | undefined>(() => startedReviewer(requestId));
 	const [sending, setSending] = useState(() => pendingReviewAnswer(requestId)?.choice);
 	const [error, setError] = useState<string>();
+	const [unread, setUnread] = useState(false);
 	useEffect(() => {
-		if (reviewer || !actions) return;
+		if (reviewer || !actions || unread) return;
 		let current = true;
-		void actions.reviewerFor(offer).then((found) => { if (current) setReviewer(found); });
+		actions.reviewerFor(offer).then((found) => { if (current) setReviewer(found); }, (cause) => {
+			if (!current) return;
+			setError(userFacingError(cause, "The reviewer could not be loaded."));
+			setUnread(true);
+		});
 		return () => { current = false; };
-	}, [actions, offer, reviewer]);
+	}, [actions, offer, reviewer, unread]);
+	const readAgain = () => {
+		setError(undefined);
+		setUnread(false);
+	};
 	const name = reviewer ? agentName(reviewer.harness) : "";
 	// Stays sending once sent: the answered question takes this card's place.
 	const follow = useCallback(({ choice, done }: PendingReviewAnswer) => {
@@ -81,7 +90,7 @@ export function ReviewQuestionCard({ activity, offer, onResolve }: { activity: C
 						</> : null}
 					</View>
 					<CardAction label="No review" disabled={Boolean(sending)} sending={sending === "no"} onPress={() => answer(false)} />
-					<CardAction label={several ? `Review all ${offer.prs.length}` : "Review"} primary disabled={Boolean(sending) || !reviewer || !actions} sending={sending === "yes"} onPress={() => answer(true)} />
+					{unread && !reviewer ? <CardAction label="Try again" primary disabled={Boolean(sending) || !actions} onPress={readAgain} /> : <CardAction label={several ? `Review all ${offer.prs.length}` : "Review"} primary disabled={Boolean(sending) || !reviewer || !actions} sending={sending === "yes"} onPress={() => answer(true)} />}
 				</View>
 			</View>
 		</ReplyBubble>

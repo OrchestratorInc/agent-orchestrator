@@ -1215,16 +1215,20 @@ function Timeline({
 	const seek = () => {
 		const now = sought.current;
 		if (!now || !finder) return;
+		const settle = () => {
+			sought.current = undefined;
+			// Once the last page's rows have settled, unless the person has scrolled since.
+			setTimeout(() => { if (!sought.current) resumeFollow(); }, LEAVE_END_MS);
+		};
+		// The question to open at can be answered, or its turn end, before its page is loaded.
+		if (now.quiet && groups.some((group) => group.items.some((item) => item.id === now.source.messageId && item.kind === "activity" && item.status !== "pending"))) return settle();
 		const bubble = finder.find(now.source);
 		const index = bubble ? -1 : groups.findIndex((group) => group.items.some((item) => item.id === now.source.messageId));
 		if (!bubble && index < 0) {
 			if (loadingOlder) return;
 			if (!snapshot.hasMoreBefore || olderFailed || now.pages >= SEEK_PAGES) {
-				sought.current = undefined;
 				if (!now.quiet) haptics.warning();
-				// Once the last page's rows have settled, unless the person has scrolled since.
-				setTimeout(() => { if (!sought.current) resumeFollow(); }, LEAVE_END_MS);
-				return;
+				return settle();
 			}
 			now.pages += 1;
 			// Following would take the list to its end as the page lands.

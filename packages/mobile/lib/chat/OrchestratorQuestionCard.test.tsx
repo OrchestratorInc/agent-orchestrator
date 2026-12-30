@@ -6,9 +6,10 @@ vi.mock("react-native", () => ({
 	View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", Platform: { OS: "ios" },
 	StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 },
 }));
-const stored = vi.hoisted(() => new Map<string, string>());
-vi.mock("../syncStorage", () => ({ getSyncItem: (key: string) => stored.get(key) ?? null, setSyncItem: (key: string, value: string) => { stored.set(key, value); }, removeSyncItem: (key: string) => { stored.delete(key); } }));
+const { stored, storage } = vi.hoisted(() => ({ stored: new Map<string, string>(), storage: { fails: false } }));
+vi.mock("../syncStorage", () => ({ getSyncItem: (key: string) => stored.get(key) ?? null, setSyncItem: (key: string, value: string) => { if (!storage.fails) stored.set(key, value); return !storage.fails; }, removeSyncItem: (key: string) => { if (storage.fails) throw new Error("Storage failed"); return stored.delete(key); } }));
 vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
+vi.mock("../AgentLogo", () => ({ AgentLogo: "AgentLogo" }));
 vi.mock("../icons", () => ({ Feather: "Feather" }));
 vi.mock("../Spinner", () => ({ Spinner: "Spinner" }));
 vi.mock("../haptics", () => ({ haptics: { select: vi.fn(), error: vi.fn(), success: vi.fn() } }));
@@ -24,7 +25,8 @@ vi.mock("../ThemeProvider", () => {
 
 import { OrchestratorQuestionCard, OrchestratorQuestionRecord } from "./OrchestratorQuestionCard";
 import { cardQuestions, forgetQuestionDraft, questionInChat } from "./orchestratorQuestion";
-import { answerReviewOnce, forgetStartedReviews, forgetStartedReviewsOf, reviewAnswer, startOfferedReviews, type ReviewOffer } from "./reviewQuestion";
+import { answerReviewOnce, forgetStartedReviews, forgetStartedReviewsOf, reviewAnswer, ReviewQuestionContext, startOfferedReviews, type ReviewOffer } from "./reviewQuestion";
+import { ReviewQuestionCard } from "./ReviewQuestionCard";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot, InputProperty } from "./types";
 
 const choice = (...labels: string[]) => labels.map((label) => ({ const: label.toLowerCase(), title: label }));
@@ -91,6 +93,19 @@ describe("an orchestrator's question in its chat", () => {
 	});
 });
 
+describe("a review question whose reviewer cannot be read", () => {
+	it("offers another try instead of starting on a different reviewer", async () => {
+		const offer: ReviewOffer = { projectId: "app", harness: "codex", prs: [{ sessionId: "s1", url: "u1", number: 1 }] };
+		const reviewerFor = vi.fn().mockRejectedValueOnce(new Error("Offline")).mockResolvedValue({ harness: "claude-code", agentConfig: {} });
+		const actions = { hostId: "a", reviewerFor, start: vi.fn() };
+		await act(async () => { tree = create(<ReviewQuestionContext.Provider value={actions}><ReviewQuestionCard activity={ask({}, { requestId: "r11" })} offer={offer} onResolve={resolve} /></ReviewQuestionContext.Provider>); });
+		expect(shown()).toContain("Offline");
+		await press("Try again");
+		expect(row("Review").props.disabled).toBe(false);
+		expect(shown()).not.toContain("Offline");
+	});
+});
+
 describe("which questions the chat asks itself", () => {
 	it("draws choices only: links, plain forms and unmarked text fields stay with the request card", () => {
 		expect(cardQuestions(ask(two))).toHaveLength(2);
@@ -129,16 +144,19 @@ describe("which questions the chat asks itself", () => {
 		forgetStartedReviews("r9");
 	});
 
-	it("forgets only a forgotten machine's started reviews, and not again once a start under way lands", async () => {
+	it("forgets only a forgotten machine's started reviews, failing while they are still kept, and answers nothing for a start that lands later", async () => {
 		const offer: ReviewOffer = { projectId: "app", harness: "codex", prs: [{ sessionId: "s1", url: "u1", number: 1 }] };
 		const review = (requestId: string, hostId: string, start: () => Promise<void>) => startOfferedReviews(requestId, offer, { harness: "claude-code", agentConfig: {} }, { hostId, start }, String);
 		await review("kept", "a", async () => {});
 		await review("gone", "b", async () => {});
 		let land!: () => void;
 		const late = review("late", "b", () => new Promise<void>((done) => { land = done; }));
+		storage.fails = true;
+		expect(() => forgetStartedReviewsOf("b")).toThrow("Storage failed");
+		storage.fails = false;
 		forgetStartedReviewsOf("b");
 		land();
-		await late;
+		await expect(late).rejects.toThrow("removed from the phone");
 		expect([...stored.values()].join()).toContain("kept");
 		expect([...stored.values()].join()).not.toMatch(/gone|late/);
 		forgetStartedReviews("kept");

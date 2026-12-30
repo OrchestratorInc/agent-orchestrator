@@ -729,7 +729,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	const reviewQuestion = useMemo<ReviewQuestionActions | undefined>(() => config && currentHostId ? {
 		hostId: currentHostId,
 		reviewerFor: async (offer) => {
-			const project = await getProject(config, offer.projectId).catch(() => undefined);
+			const project = await getProject(config, offer.projectId);
 			const harness = offer.reviewerHarness || defaultReviewerHarness(project?.config?.reviewers, offer.harness);
 			const inherited = inheritedReviewerConfig(project?.config, harness);
 			const own = offer.reviewerConfig ?? {};

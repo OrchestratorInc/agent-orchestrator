@@ -32,7 +32,9 @@ import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEve
 // stream is down or still opening (a carrier proxy can cut or hold one), and
 // every ten seconds while it is up.
 const EVENT_POLL_MS = 1_000;
-const QUESTION_EVENTS = 100;
+const QUESTION_EVENTS = 500;
+// A turn's end closes a question it asked, without an answer.
+const QUESTION_EVENT_TYPES = "chat.input_requested,chat.input_resolved,chat.turn_completed,chat.turn_interrupted,chat.turn_aborted";
 const QUEUED_OUTCOME_POLL_MS = 750;
 const EVENT_SAFETY_POLL_MS = 10_000;
 const SESSION_POLL_MS = 5_000;
@@ -780,7 +782,7 @@ export function useCloudConversation(input: {
 
 	const readQuestions = useCallback(async () => {
 		if (!orgId || !session) return undefined;
-		const page = await client.listChatEvents(orgId, sessionId, { before: CLOUD_CHAT_NEWEST, limit: QUESTION_EVENTS, types: "chat.input_requested,chat.input_resolved" });
+		const page = await client.listChatEvents(orgId, sessionId, { before: CLOUD_CHAT_NEWEST, limit: QUESTION_EVENTS, types: QUESTION_EVENT_TYPES });
 		// An older control plane answers with the chat's start.
 		if (page.hasOlder === undefined) return undefined;
 		return cloudConversationSnapshot(session, page.events ?? [], { partial: true, hiddenTurnIds });
