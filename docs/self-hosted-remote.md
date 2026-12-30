@@ -34,7 +34,9 @@ It connects with your system's `ssh`, then:
 7. copies your settings and the project's (see [Copy your settings](#copy-your-settings))
 8. lists what is left for you, such as signing in to a coding agent
 
-No token, key or password leaves your computer. If a step fails, run the same
+No sign-in, stored token, key or password leaves your computer. A project's setup
+commands are copied unless they look like they hold a secret, so check them
+first. If a step fails, run the same
 command again: it skips what is done. Each run copies your settings again, so a
 setting you changed on the machine goes back to yours. Without a terminal, for example when an
 agent runs it, it prints the links and exits with code 10; run it again after you

@@ -432,6 +432,34 @@ func TestAKilledRunBlocksNobody(t *testing.T) {
 	}
 }
 
+func TestWhatACommandLeavesRunningIsEndedAndIsNoFailure(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("needs sh")
+	}
+	o := &Options{Root: t.TempDir()}
+	run := func(line string) (string, error) {
+		cmd := o.command(t.Context(), line)
+		cmd.WaitDelay = 200 * time.Millisecond
+		out := &liveLog{}
+		// Not a file, so a child that keeps the output open holds up Run.
+		cmd.Stdout = out
+		err := runTree(cmd)
+		return strings.TrimSpace(out.String()), err
+	}
+	pid, err := run("sleep 60 & echo $!")
+	if err != nil {
+		t.Errorf("a command that succeeded failed: %v", err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); exec.Command("sh", "-c", "kill -0 "+pid).Run() == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("process %s still runs", pid)
+		}
+	}
+	if _, err := run("sleep 60 & exit 3"); err == nil {
+		t.Error("a command that failed passed")
+	}
+}
+
 func TestARunSaysWhenDockerIsTheProblem(t *testing.T) {
 	sh, err := exec.LookPath("sh")
 	if err != nil {
@@ -567,6 +595,13 @@ func TestReportShowsTheRunAsText(t *testing.T) {
 	}
 	if strings.Contains(string(page), "<script>") {
 		t.Error("the report runs text from the test's output")
+	}
+	result.NoVideo = ""
+	if err := WriteReport(out, "Test of shop", Recipe{}, result); err != nil {
+		t.Fatal(err)
+	}
+	if page, _ = os.ReadFile(filepath.Join(out, "report.html")); !strings.Contains(string(page), "No video: the run ended before the recording started.") {
+		t.Error("the report does not say why a run that ended early has no video")
 	}
 	for _, recording := range []string{"", recordingFile} {
 		result.Video, result.Recording = "video.mp4", recording

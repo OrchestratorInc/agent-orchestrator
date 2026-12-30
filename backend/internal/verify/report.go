@@ -88,7 +88,7 @@ pre{background:var(--soft);border:1px solid var(--line);border-radius:8px;paddin
 {{if .OpenPorts}}<p class="bad">Other computers could reach port {{range $i, $port := .OpenPorts}}{{if $i}}, {{end}}{{$port}}{{end}} of the app while it ran.</p>
 {{end}}<h2>{{if and .Video (not .Recording)}}Recording of the test{{else}}Video{{end}}</h2>
 {{if and .Video (not .Recording)}}<p class="dim">Everything the browser showed, for checking. It is not a demo: it has no subtitles, and pages load and jump as fast as the test goes.</p>{{end}}
-{{if .Video}}<video controls muted playsinline preload="metadata" src="{{.Video}}"></video>{{if .Recording}}<p class="dim">Waiting is cut and each subtitle is held long enough to read. <a href="{{.Recording}}">The whole recording</a></p>{{end}}{{else}}<p class="dim">No video: {{.NoVideo}}.</p>{{end}}
+{{if .Video}}<video controls muted playsinline preload="metadata" src="{{.Video}}"></video>{{if .Recording}}<p class="dim">Waiting is cut and each subtitle is held long enough to read. <a href="{{.Recording}}">The whole recording</a></p>{{end}}{{else}}<p class="dim">No video: {{or .NoVideo "the run ended before the recording started"}}.</p>{{end}}
 {{if .SheetData}}<h2>Frames</h2><img alt="Frames of the video" src="{{.SheetData}}">{{end}}
 {{if .TestOutput}}<h2>Test output</h2><pre>{{.TestOutput}}</pre>{{end}}
 </main></body></html>

@@ -34,7 +34,7 @@ ao remote view-only on|off
 | `--host NAME` | Run the command on one of the account's machines, by name or ID from `hosts`. |
 | `--host cloud` | Run the command on Orchestrator Cloud with the `login` sign-in: session `ls`, `get` (with `--transcript`), `history`, `wait`, `interrupt`, `answer` and `kill`; subagent `start` (with `--session`), `ls` and `wait`; `send` without `--steer`; `spawn` for a worker (`--project` required; no `--base`, `--account`, `--issue`, `--claim-pr`, `--attach` or `--standalone`); folder `list` and, outside an agent session, its changes; task `start` (`--project` required, no `--base`), `status` and `wait`; project `ls` and `get`; artifact `ls` and `get`. Other actions fail with "not available on Orchestrator Cloud yet". `artifact add` runs only on this machine, with any `--host` it fails with "AO_SESSION_ID is required". `--org` picks the organization by ID, slug or name; the default is the one the desktop uses. |
 | `remote setup` | Run on the user's own computer: make a Linux machine ready over SSH. See [below](#set-up-a-machine-over-ssh). |
-| `config export` | Write this machine's settings and its projects' settings as JSON, to a file or to standard output. Never sign-ins, tokens, keys, the values of environment variables, connectors or automations; `notCopied` in the file names what was left out. |
+| `config export` | Write this machine's settings and its projects' settings as JSON, to a file or to standard output. Never sign-ins, stored tokens or keys, the values of environment variables, connectors or automations. A setup command with text that looks like a secret is left out too, but an unusual secret can pass: read the file before you share it. `notCopied` in the file names what was left out. |
 | `config import` | Apply such a file, or standard input with `-`. It sets only what differs and matches a project by its repository, so add the project first. `--dry-run` shows the changes and writes nothing. Import only a file the user made: a project's setup commands in it run on this machine. |
 | `remote` | Show whether remote access is on, this machine's host ID and addresses, and whether the address is fixed. `--show-password` also prints the pairing password. |
 | `remote on` | Serve this machine through a Cloudflare tunnel and add it to the account with a fixed `https://h-….useao.dev` address. Signs in first when needed, like `login`. `--lan` also opens it on the local network; `--lan-only` opens only the local network and needs no account. `--label` names the machine on the user's devices. Prints a one-time pairing code. Safe to run again. |
@@ -76,7 +76,8 @@ ao remote setup USER@HOST -i /path/to/key.pem
 It installs Docker with Compose, a browser that records tests and Orchestrator, links the machine to the
 user's account, signs `gh` in, gives Git the user's name and email when it has none, clones and
 adds the project, copies the settings of `ao config export`, and ends with what
-is left for the user. It copies no token, key or password. `-i` takes only the
+is left for the user. It copies no sign-in, stored token, key or password. A project's setup commands
+are copied unless they look like they hold a secret, so check them first. `-i` takes only the
 key's path: never read the key.
 
 Before you run it, tell the user that it adds their user on the machine to the
@@ -93,8 +94,8 @@ Without a terminal it does not wait. Exit code 10 means a person must act:
 
 Any other failure names its step. Fix it and run the same command again: it
 skips what is done. If this computer does not trust the machine's SSH key yet,
-the user runs `ssh USER@HOST` once in a terminal and accepts the key; never turn
-off host key checking.
+the user runs the `ssh` command that setup prints, with its port and key file,
+once in a terminal and accepts the key; never turn off host key checking.
 
 A coding agent is the one thing it cannot sign in. Ask the user to open
 **Settings → Agents** in the desktop app, select the machine, install the agent

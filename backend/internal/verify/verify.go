@@ -456,6 +456,17 @@ func (r Recipe) testTimeout() time.Duration {
 	return defaultTestTimeout
 }
 
+// runTree runs the command and ends what it left running. A command that
+// succeeded has not failed because something it left kept its output open.
+func runTree(cmd *exec.Cmd) error {
+	err := cmd.Run()
+	aoprocess.CleanupTree(cmd)
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return nil
+	}
+	return err
+}
+
 func (o *Options) test(ctx context.Context, result *Result) (string, error) {
 	if strings.TrimSpace(o.Recipe.Test) == "" {
 		return "the app answers; the recipe has no test", nil
@@ -473,8 +484,7 @@ func (o *Options) test(ctx context.Context, result *Result) (string, error) {
 	cmd.Env = append(cmd.Env, o.browserEnv...)
 	out := io.MultiWriter(log, o.Log)
 	cmd.Stdout, cmd.Stderr = out, out
-	err = cmd.Run()
-	aoprocess.CleanupTree(cmd)
+	err = runTree(cmd)
 	if errors.Is(testCtx.Err(), context.DeadlineExceeded) {
 		return "", fmt.Errorf("the test did not end within %s", limit)
 	}
@@ -493,7 +503,7 @@ func (o *Options) stop(ctx context.Context, app *exec.Cmd, stopApp func(), exite
 		if strings.TrimSpace(o.Recipe.Stop) != "" {
 			cmd := o.command(stopCtx, o.Recipe.Stop)
 			cmd.Stdout, cmd.Stderr = appLog, appLog
-			err = cmd.Run()
+			err = runTree(cmd)
 		}
 		stopApp()
 		<-exited
