@@ -11,6 +11,7 @@ const DESKTOP_TASKS = [
 	{ name: "browser-runtime:prepare", script: "prepare-agent-browser.mjs" },
 	{ name: "cloudflared:prepare", script: "prepare-cloudflared.mjs" },
 	{ name: "build:acp-runtime", script: "build-acp-runtime.mjs" },
+	{ name: "build:tinyasr", script: "build-tinyasr.mjs" },
 ];
 
 const HOST_TASKS = [

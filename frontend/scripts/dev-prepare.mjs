@@ -1,6 +1,6 @@
 // `predev`: builds what `electron-forge start` needs (dev daemon, AO Browser
-// Bridge extension, macOS wake and dictation helpers, browser automation
-// runtime, ACP runtime) by running the same build scripts as before, but skips
+// Bridge extension, macOS wake and dictation helpers, TinyASR speech engine,
+// browser automation runtime, ACP runtime) by running the same build scripts as before, but skips
 // the work a step already did for the same inputs.
 //
 // Each step is keyed by a hash of its real inputs (sources, lockfiles,
@@ -224,6 +224,19 @@ export function steps({ platform = process.platform, arch = process.arch } = {})
 					files: [...files, frontendFile("assets/icon.icns"), frontendFile("scripts/build-dictation-helper.mjs")],
 					extra: { swift, arch },
 				};
+			},
+		},
+		{
+			name: "tinyasr",
+			outDir: "tinyasr",
+			sentinels: [win ? "ao-tinyasr.exe" : "ao-tinyasr", "NOTICE", "LICENSE"],
+			command: ["scripts/build-tinyasr.mjs", "--if-supported"],
+			inputs() {
+				const files = gitSourceFiles(repoRoot, ["frontend/native/tinyasr-runner"]);
+				if (!files) return { uncacheable: "not a git checkout" };
+				const cargo = probe("cargo", () => capture("cargo", ["--version"]));
+				if (!cargo) return { uncacheable: "cargo is unavailable" };
+				return { files: [...files, frontendFile("scripts/build-tinyasr.mjs")], extra: { cargo, arch } };
 			},
 		},
 		{

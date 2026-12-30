@@ -137,6 +137,11 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
+      # build-tinyasr.mjs compiles the dictation engine; older refs do not have it.
+      - name: Install Rust
+        if: hashFiles('frontend/native/tinyasr-runner/Cargo.toml') != ''
+        shell: bash
+        run: rustup toolchain install 1.101.0 --profile minimal --no-self-update && rustup default 1.101.0
       - run: npm ci
       - name: Install product UI dependencies
         run: npm ci
@@ -340,7 +345,7 @@ jobs:
             "${mounts[@]}" \
             -w "$GITHUB_WORKSPACE/frontend" \
             -e HOME="$HOME" \
-            -e PATH="$node_root/bin:$go_root/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            -e PATH="$node_root/bin:$go_root/bin:$HOME/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
             -e GOPATH="$go_path" \
             -e GOCACHE="$go_cache" \
             -e CXX=clang++-15 \

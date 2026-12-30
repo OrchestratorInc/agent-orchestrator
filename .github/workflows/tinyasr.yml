@@ -1,0 +1,58 @@
+name: TinyASR dictation
+
+# Builds the speech engine on every desktop target, then installs a real model
+# through the daemon's dictation service and transcribes a recorded clip.
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/tinyasr.yml"
+      - "backend/internal/service/dictation/**"
+      - "frontend/native/tinyasr-runner/**"
+      - "frontend/scripts/build-tinyasr.mjs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tinyasr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  transcribe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel, windows-latest, windows-11-arm, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Install Rust
+        run: rustup toolchain install 1.101.0 --profile minimal --no-self-update && rustup default 1.101.0
+      - name: Build the engine
+        run: node frontend/scripts/build-tinyasr.mjs
+      # The test binary sits where the packaged daemon does, so it finds the engine the same way.
+      - name: Install a model and transcribe
+        env:
+          CLIP: https://raw.githubusercontent.com/ggml-org/whisper.cpp/b0a11594aec50892a02cd8d129eee2dfe93a8bb8/samples/jfk.wav
+        run: |
+          set -euo pipefail
+          mkdir -p frontend/daemon
+          curl -fsSL --retry 3 "$CLIP" -o frontend/daemon/clip.wav
+          [ "$(openssl dgst -sha256 frontend/daemon/clip.wav | awk '{print $NF}')" = 59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e ]
+          test=../frontend/daemon/dictation.test
+          if [ "$RUNNER_OS" = Windows ]; then test="$test.exe"; fi
+          cd backend
+          go test -c -o "$test" ./internal/service/dictation
+          AO_TINYASR_TEST_WAV=../frontend/daemon/clip.wav "$test" -test.v -test.run '^TestTinyASRInstallsAndTranscribes$'

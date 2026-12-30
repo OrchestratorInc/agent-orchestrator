@@ -1,10 +1,13 @@
 package dictation
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -666,4 +669,61 @@ func TestModelIsNotInstalledUntilItsRuntimeIsFullyBuilt(t *testing.T) {
 	if s.installed(m) {
 		t.Fatal("half-built runtime reported as installed")
 	}
+}
+
+func TestTinyASRInstallsAndTranscribes(t *testing.T) {
+	clip := os.Getenv("AO_TINYASR_TEST_WAV")
+	if clip == "" {
+		t.Skip("set AO_TINYASR_TEST_WAV to a 16 kHz mono PCM16 clip; see .github/workflows/tinyasr.yml")
+	}
+	const id = "tinyasr/en-ru-uk"
+	ctx := context.Background()
+	s := New(t.TempDir())
+	defer s.Close()
+	if err := s.Install(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	<-s.installDone
+	if status := statusForTest(t, s); status.Error != "" {
+		t.Fatal(status.Error)
+	}
+	if err := s.Select(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	wav, err := os.ReadFile(clip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pcm := wav[bytes.Index(wav, []byte("data"))+8:]
+	audio := make([]byte, 0, len(pcm)*2)
+	for ; len(pcm) >= 2; pcm = pcm[2:] {
+		sample := float32(int16(binary.LittleEndian.Uint16(pcm))) / 32768
+		audio = binary.LittleEndian.AppendUint32(audio, math.Float32bits(sample))
+	}
+	session, err := s.Open(ctx, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for chunk := range slices.Chunk(audio, 16000) {
+		if err := session.Audio(chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := session.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	for event := range session.Events() {
+		if event.Type == "error" {
+			t.Fatal(event.Message)
+		}
+		if event.Type == "end" {
+			session.Close(true)
+			t.Log(event.Text)
+			if !strings.Contains(event.Text, "what you can do for your country") {
+				t.Fatalf("unexpected transcript %q", event.Text)
+			}
+			return
+		}
+	}
+	t.Fatal("the engine stopped without a transcript")
 }
