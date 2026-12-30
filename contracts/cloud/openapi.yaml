@@ -14656,7 +14656,14 @@ components:
         cacheCreationInputTokens:
           type: integer
           minimum: 0
-          description: Input tokens written to the prompt cache (Anthropic models).
+          description: Input tokens written to the prompt cache, by vendors that report them.
+        cacheCreation1hInputTokens:
+          type: integer
+          minimum: 0
+          description: >-
+            The part of cacheCreationInputTokens written with a one-hour
+            lifetime, which costs more than the five-minute one. A control
+            plane that does not count it leaves it out.
         cacheReadInputTokens:
           type: integer
           minimum: 0
@@ -14695,6 +14702,9 @@ components:
           type: integer
           minimum: 0
         cacheCreationInputTokens:
+          type: integer
+          minimum: 0
+        cacheCreation1hInputTokens:
           type: integer
           minimum: 0
         cacheReadInputTokens:
@@ -14751,7 +14761,9 @@ components:
         its session. sessionTitle, harness, projectId and projectName are
         empty strings when the caller can no longer see the session (they
         left its organization, say), and the project fields are empty for a
-        session without a project.
+        session without a project. An hour whose requests are priced
+        differently comes as several items, one per serviceTier and
+        requestInputAboveTokens; their counts do not overlap.
       properties:
         hour:
           type: string
@@ -14800,6 +14812,9 @@ components:
         cacheCreationInputTokens:
           type: integer
           minimum: 0
+        cacheCreation1hInputTokens:
+          type: integer
+          minimum: 0
         cacheReadInputTokens:
           type: integer
           minimum: 0
@@ -14809,6 +14824,22 @@ components:
         totalTokens:
           type: integer
           minimum: 0
+        serviceTier:
+          type: string
+          maxLength: 64
+          description: >-
+            The speed tier these requests ran at, as the vendor names it
+            (such as fast, priority, flex or ultrafast). Left out for the
+            standard tier, and by a control plane that does not count tiers.
+        requestInputAboveTokens:
+          type: integer
+          minimum: 0
+          description: >-
+            Each of these requests had more input tokens than this, cached
+            and cache-written input included: vendors charge more for a
+            request whose input is over a model's threshold, which an hour's
+            total cannot show. Left out when no such size was passed, and by
+            a control plane that does not count it.
     CloudAgentHarness:
       type: string
       description: >-
