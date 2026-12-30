@@ -1,0 +1,33 @@
+build,step,total_pss_mib,total_rss_mib,thermal_status,same_process,java_heap_mib,native_heap_mib,graphics_mib,private_other_mib
+c5deadf368,initial,449.6,594.4,0,yes,,,,
+c5deadf368,deep1,708.0,854.0,0,yes,,,,
+c5deadf368,top1,795.5,941.8,0,yes,,,,
+c5deadf368,tab1,783.8,930.2,0,yes,,,,
+c5deadf368,fling1,849.1,995.7,0,yes,,,,
+c5deadf368,deep2,818.6,965.4,0,yes,,,,
+c5deadf368,top2,863.1,1010.0,0,yes,,,,
+c5deadf368,tab2,902.0,1049.2,0,yes,,,,
+c5deadf368,fling2,853.7,1001.2,0,yes,,,,
+c5deadf368,deep3,991.8,1139.5,0,yes,,,,
+c5deadf368,top3,1049.5,1197.2,0,yes,,,,
+c5deadf368,tab3,902.4,1050.2,0,yes,,,,
+c5deadf368,fling3,945.5,1093.4,0,yes,,,,
+c5deadf368,settled,931.1,1079.0,,yes,116.7,459.6,142.2,124.2
+c5deadf368,settled + 8s,891.5,1039.5,,yes,109.4,444.7,124.8,124.2
+c5deadf368,settled + 30s,796.7,944.7,,yes,61.2,401.4,120.8,124.8
+e2b0d66576,initial,606.9,751.4,0,yes,,,,
+e2b0d66576,deep1,709.3,854.7,0,yes,,,,
+e2b0d66576,top1,756.6,902.2,0,yes,,,,
+e2b0d66576,tab1,678.6,824.3,0,yes,,,,
+e2b0d66576,fling1,773.4,919.4,0,yes,,,,
+e2b0d66576,deep2,729.1,875.2,0,yes,,,,
+e2b0d66576,top2,748.7,894.9,0,yes,,,,
+e2b0d66576,tab2,739.6,885.9,0,yes,,,,
+e2b0d66576,fling2,866.5,1012.8,0,yes,,,,
+e2b0d66576,deep3,777.4,923.7,0,yes,,,,
+e2b0d66576,top3,873.0,1019.7,0,yes,,,,
+e2b0d66576,tab3,842.9,989.8,0,yes,,,,
+e2b0d66576,fling3,972.4,1119.3,0,yes,,,,
+e2b0d66576,settled,942.3,1089.1,,yes,100.2,502.2,115.3,136.2
+e2b0d66576,settled + 8s,911.3,1058.3,,yes,90.3,492.5,101.9,138.1
+e2b0d66576,settled + 30s,875.7,1022.7,,yes,115.7,435.2,101.9,134.3
