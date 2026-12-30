@@ -124,7 +124,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 	quiet?: boolean;
 }) {
 	const t = useTheme();
-	const styles = useThemedStyles(quiet ? makeQuietStyles : makeStyles);
+	const styles = useThemedStyles<MarkdownStyles>(quiet ? makeQuietStyles : makeStyles);
 	const selectionColor = textSelectionColors(t).selectionColor;
 	// While a reply streams, an unfinished `**bold` reads as bold rather than as asterisks.
 	const shown = streaming ? repairStreamingInline(text) : text;
@@ -201,7 +201,7 @@ const TASK_OPEN = { ios: "square", android: "check_box_outline_blank" } as const
  * or the item's number. The continuous selection surface keeps the characters
  * instead, since they are part of the text a reader copies from there.
  */
-function ListMarker({ checked, number, depth, styles }: { checked?: boolean; number?: number; depth: number; styles: ReturnType<typeof makeStyles> }) {
+function ListMarker({ checked, number, depth, styles }: { checked?: boolean; number?: number; depth: number; styles: MarkdownStyles }) {
 	const t = useTheme();
 	if (checked !== undefined) return <FirstLineMarker lineStyle={styles.body} style={styles.markerBox}><AppSymbol name={checked ? TASK_DONE : TASK_OPEN} size={iconSize.md} color={t.textTertiary} accessibilityLabel={checked ? "Done" : "Not done"} /></FirstLineMarker>;
 	if (number !== undefined) return <Text style={styles.marker}>{`${number}.`}</Text>;
@@ -223,7 +223,7 @@ function listMarkerText(item: MarkdownListItem): string {
  * Headings step down in size but stay in the conversation's voice, as on the
  * desktop: an agent's "## Findings" is a paragraph label, not a page title.
  */
-function headingStyle(level: number, styles: ReturnType<typeof makeStyles>): StyleProp<TextStyle> {
+function headingStyle(level: number, styles: MarkdownStyles): StyleProp<TextStyle> {
 	return level <= 1 ? styles.heading : level <= 3 ? [styles.heading, styles.subheading] : [styles.heading, styles.minorHeading];
 }
 
@@ -256,7 +256,7 @@ export function splitRuns(blocks: MarkdownBlock[], splitImages: boolean): Array<
 	return runs;
 }
 
-function hasInlineLink(value: string, styles: ReturnType<typeof makeStyles>, openFiles: boolean): boolean {
+function hasInlineLink(value: string, styles: MarkdownStyles, openFiles: boolean): boolean {
 	return containsLink(inline(value, styles, true, undefined, openFiles));
 }
 
@@ -278,11 +278,11 @@ function containsLink(nodes: ReactNode[]): boolean {
  * 255 spans, so in a long reply the opening paragraphs measured at the gap's
  * height but drew at their own, and the reply's end was cut off.
  */
-function blockGap(block: { kind: string }, index: number, styles: ReturnType<typeof makeStyles>) {
+function blockGap(block: { kind: string }, index: number, styles: MarkdownStyles) {
 	return index > 0 ? <Text style={block.kind === "heading" ? styles.headingGap : styles.proseGap}>{"\n"}</Text> : null;
 }
 
-function SelectableProseGroup({ blocks, selectionColor, styles }: { blocks: Array<Extract<MarkdownBlock, { kind: "paragraph" | "heading" }>>; selectionColor: string; styles: ReturnType<typeof makeStyles> }) {
+function SelectableProseGroup({ blocks, selectionColor, styles }: { blocks: Array<Extract<MarkdownBlock, { kind: "paragraph" | "heading" }>>; selectionColor: string; styles: MarkdownStyles }) {
 	const openFiles = Boolean(useFilesNavigation());
 	return <Text selectable uiTextView selectionColor={selectionColor} style={styles.body}>
 		{blocks.map((block, index) => <Fragment key={index}>
@@ -325,7 +325,7 @@ export const SelectableResponseText = memo(function SelectableResponseText({ blo
  * only the block that grew, not every span of every paragraph above it, each
  * time the paced text moves on.
  */
-const ResponseTextBlock = memo(function ResponseTextBlock({ block, index, last, styles, openFiles }: { block: TextRunBlock; index: number; last: boolean; styles: ReturnType<typeof makeStyles>; openFiles: boolean }) {
+const ResponseTextBlock = memo(function ResponseTextBlock({ block, index, last, styles, openFiles }: { block: TextRunBlock; index: number; last: boolean; styles: MarkdownStyles; openFiles: boolean }) {
 	const text = (value: string) => inline(value, styles, true, undefined, openFiles);
 	const gap = blockGap(block, index, styles);
 	const end = last ? "" : "\n";
@@ -359,7 +359,7 @@ function useStableBlocks(blocks: MarkdownBlock[]): MarkdownBlock[] {
 	return stable;
 }
 
-function SelectableInlineText({ value, selectionColor, style, styles, codeStyle, growing = false }: { value: string; growing?: boolean; selectionColor: string; style: StyleProp<TextStyle>; styles: ReturnType<typeof makeStyles>; codeStyle?: StyleProp<TextStyle> }) {
+function SelectableInlineText({ value, selectionColor, style, styles, codeStyle, growing = false }: { value: string; growing?: boolean; selectionColor: string; style: StyleProp<TextStyle>; styles: MarkdownStyles; codeStyle?: StyleProp<TextStyle> }) {
 	const openFiles = Boolean(useFilesNavigation());
 	const content = inline(value, styles, true, codeStyle, openFiles);
 	// The native UITextView flattens inline children into one accessibility node.
@@ -529,7 +529,7 @@ const WEB_OR_AO_LINK = /^(?:https?|ao):\/\//i;
  * a file link is its label as plain words, not a link that does nothing, so a
  * paragraph of them stays one native text (iOS draws a link-holding block apart).
  */
-function inline(text: string, styles: ReturnType<typeof makeStyles>, linksPressable = true, codeStyle?: StyleProp<TextStyle>, openFiles = true): ReactNode[] {
+function inline(text: string, styles: MarkdownStyles, linksPressable = true, codeStyle?: StyleProp<TextStyle>, openFiles = true): ReactNode[] {
 	// Web links, AO's own `ao://` links, and file links (`[a.ts:12](src/a.ts:12)`); a bare session link stops before prose punctuation.
 	// A destination may hold balanced parentheses, as a route group does: `app/(tabs)/index.tsx`.
 	// Bold runs may hold a single `*` or `_` (italic, say) but not a closing pair.
@@ -665,7 +665,11 @@ const makeStyles = (t: Theme) =>
 		tableCode: { fontSize: type.caption1.fontSize },
 	});
 
-const makeQuietStyles = (t: Theme): ReturnType<typeof makeStyles> => {
+type ProseStyles = ReturnType<typeof makeStyles>;
+/** The same styles at any size: the token sizes are typed as exact numbers, which the quiet variant changes. */
+type MarkdownStyles = { [Name in keyof ProseStyles]: { [Key in keyof ProseStyles[Name]]: ProseStyles[Name][Key] extends number ? number : ProseStyles[Name][Key] } };
+
+const makeQuietStyles = (t: Theme): MarkdownStyles => {
 	const styles = makeStyles(t);
 	const quiet = { color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight } as const;
 	return {
