@@ -793,6 +793,41 @@ func TestGetRestoreCommandNoID(t *testing.T) {
 	}
 }
 
+func TestVibeBrowserToolNeedsTheSessionAndLeavesUserCodeAlone(t *testing.T) {
+	ctx, p, ws := context.Background(), New(), t.TempDir()
+	path := filepath.Join(ws, ".vibe", "tools", "ao_browser.py")
+	cfg := ports.WorkspaceHookConfig{
+		WorkspacePath: ws, BrowserRunCommand: filepath.Join(ws, "test", "ao"),
+		Env: map[string]string{"AO_BROWSER_CAPABILITY": "session-secret"},
+	}
+	if err := p.GetAgentHooks(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || strings.Contains(string(data), "session-secret") || cfg.Env["AO_BROWSER_RUN_COMMAND"] != cfg.BrowserRunCommand {
+		t.Fatalf("missing or unsafe Vibe tool: %v", err)
+	}
+	if err := p.UninstallHooks(ctx, ws); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("managed tool left installed")
+	}
+	const user = "# user's tool"
+	if err := os.WriteFile(path, []byte(user), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.GetAgentHooks(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.UninstallHooks(ctx, ws); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != user {
+		t.Fatal("updated or deleted an existing custom tool")
+	}
+}
+
 func TestGetAgentHooksInstallsManagedHooksWithoutChangingConfig(t *testing.T) {
 	workspace := t.TempDir()
 	dir := filepath.Join(workspace, ".vibe")

@@ -29,7 +29,7 @@ const EnvComputerUse = "AO_COMPUTER_USE"
 // browser scripts are off, so browser_run is not offered.
 const EnvBrowserScripts = "AO_BROWSER_SCRIPTS"
 
-// EnvBrowserRunCommand selects the daemon's executable for Chat adapters
+// EnvBrowserRunCommand selects the daemon's executable for adapters
 // which register browser_run themselves. It contains no credential.
 const EnvBrowserRunCommand = "AO_BROWSER_RUN_COMMAND"
 

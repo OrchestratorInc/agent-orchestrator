@@ -2,12 +2,14 @@ package vibe
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -19,6 +21,37 @@ const (
 	vibeHooksSentinelStart = "# managed by agent-orchestrator: vibe hooks"
 	vibeHooksSentinelEnd   = "# /managed by agent-orchestrator: vibe hooks"
 )
+
+//go:embed ao_browser.py
+var browserTool string
+
+// Vibe filters MCP stdio environments and serializes HTTP headers in session
+// history. Its native tool loader keeps the capability in the child process.
+func syncBrowserTool(dir string, enabled bool) error {
+	tools := filepath.Join(dir, "tools")
+	for _, path := range []string{dir, tools} {
+		if info, err := os.Lstat(path); err == nil && !info.IsDir() {
+			return nil
+		}
+	}
+	const name = "ao_browser.py"
+	path := filepath.Join(tools, name)
+	if _, err := os.Lstat(path); err == nil {
+		if old, ok := hookutil.ReadMarkerFile(path); !ok || old != browserTool || enabled {
+			return nil
+		}
+		return os.Remove(path)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if !enabled {
+		return nil
+	}
+	if err := hookutil.EnsureWorkspaceGitignore(tools, name, "__pycache__/ao_browser.*.pyc"); err != nil {
+		return err
+	}
+	return hookutil.AtomicWriteFile(path, []byte(browserTool), 0o600)
+}
 
 // GetAgentHooks installs Vibe callbacks that capture the native session id.
 // Vibe enables interaction logging by default, which is required for
@@ -42,7 +75,10 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if err := hookutil.EnsureWorkspaceGitignore(dir, vibeHooksFileName); err != nil {
 		return errors.Errorf("vibe.GetAgentHooks: gitignore: %w", err)
 	}
-	return nil
+	if !cfg.ChatMode && cfg.Env != nil {
+		cfg.Env[config.EnvBrowserRunCommand] = cfg.BrowserRunCommand
+	}
+	return syncBrowserTool(dir, cfg.BrowserRunCommand != "")
 }
 
 // UninstallHooks removes only AO's managed Vibe hook block.
@@ -54,6 +90,9 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 		return errors.New("vibe.UninstallHooks: workspacePath is required")
 	}
 	path := filepath.Join(workspacePath, vibeDirName, vibeHooksFileName)
+	if err := syncBrowserTool(filepath.Dir(path), false); err != nil {
+		return err
+	}
 	data, err := os.ReadFile(path) //nolint:gosec // workspace-local adapter config
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

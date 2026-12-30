@@ -53,7 +53,7 @@ func (m *Manager) browserRoute(ctx context.Context, chat bool) browserRoute {
 		return chatBrowserRoute(harness)
 	}
 	switch harness {
-	case domain.HarnessPi, domain.HarnessOMP, domain.HarnessTau:
+	case domain.HarnessPi, domain.HarnessOMP, domain.HarnessTau, domain.HarnessVibe:
 		return browserNative
 	case domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessKilocode, domain.HarnessOpenInterpreter,
 		domain.HarnessAmp, domain.HarnessQwen, domain.HarnessCopilot, domain.HarnessGoose, domain.HarnessMiMoCode, domain.HarnessCrush, domain.HarnessGemini,
@@ -65,7 +65,7 @@ func (m *Manager) browserRoute(ctx context.Context, chat bool) browserRoute {
 
 func chatBrowserRoute(harness domain.AgentHarness) browserRoute {
 	switch harness {
-	case domain.HarnessPi, domain.HarnessOMP, domain.HarnessTau, domain.HarnessUnreal:
+	case domain.HarnessPi, domain.HarnessOMP, domain.HarnessTau, domain.HarnessUnreal, domain.HarnessVibe:
 		return browserNative
 	case domain.HarnessAmp, domain.HarnessCrush, domain.HarnessMastraCode:
 		return browserToolOnly
@@ -74,7 +74,7 @@ func chatBrowserRoute(harness domain.AgentHarness) browserRoute {
 	case domain.HarnessAider, domain.HarnessContinue, domain.HarnessMemcode,
 		domain.HarnessCodewhale, domain.HarnessPerplexity,
 		domain.HarnessStakpak, domain.HarnessOpenInterpreter,
-		domain.HarnessVibe, domain.HarnessOpenHands:
+		domain.HarnessOpenHands:
 		return browserStdin
 	}
 	return browserManagedMCP
