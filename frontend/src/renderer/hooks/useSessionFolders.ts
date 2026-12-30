@@ -38,7 +38,7 @@ function hostFoldersQuery(hostId?: HostId) {
 	const inCloud = cloudHostOrg(hostId) !== undefined;
 	return {
 		queryKey: sessionFoldersQueryKey(hostId),
-		queryFn: inCloud ? skipToken : async (): Promise<HostFolders> => {
+		queryFn: (inCloud ? skipToken : async (): Promise<HostFolders> => {
 			const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/session-folders");
 			if (response?.status === 404) return null;
 			if (error) throw error;
@@ -52,7 +52,7 @@ function hostFoldersQuery(hostId?: HostId) {
 				}]);
 			}
 			return Object.fromEntries(byProject);
-		},
+		}) as typeof skipToken | (() => Promise<HostFolders>),
 		enabled: !inCloud && !usesPreviewWorkspaceData && (Boolean(hostId) || hasTrustedApiBaseUrl()),
 		initialData: usesPreviewWorkspaceData ? {} : undefined,
 		retry: false,
