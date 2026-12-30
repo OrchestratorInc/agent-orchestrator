@@ -830,6 +830,7 @@ export function FileContentPane({
 		return (
 			<div ref={selectionPane} data-selection-toolbar-scope="" className={cn("relative min-w-0", mediaPreview && "flex h-full min-h-0 flex-col")}>
 				{toolbarNode}
+				{cutNotice}
 				<EditProvider createEditor={createReviewEditor}>
 				{effectiveMode === "diff" ? (
 					<AoDiffFile annotationRange={annotationRange} annotationReady={annotationReady}
@@ -849,9 +850,9 @@ export function FileContentPane({
 						hideFileHeader
 					/>
 				) : effectiveMode === "rendered" && renderedAvailable ? (
-					<>{cutNotice}{renderedView}</>
+					renderedView
 				) : (
-					<div className="contents">{cutNotice}{fileView}</div>
+					<div className="contents">{fileView}</div>
 				)}
 				</EditProvider>
 				{saveErrorNode}
@@ -862,8 +863,8 @@ export function FileContentPane({
 	return (
 		<div ref={selectionPane} data-selection-toolbar-scope="" className={cn("relative min-w-0", mediaPreview && "flex h-full min-h-0 flex-col")}>
 			{toolbarNode}
-			<EditProvider createEditor={createReviewEditor}>
 			{cutNotice}
+			<EditProvider createEditor={createReviewEditor}>
 			<div className="contents" data-artifact-find-content="" data-file-line-count={lineCount} data-artifact-find-unavailable={detail.contentTruncated ? "partial" : (detail.binary && !mediaKind || mediaKind && mediaKind !== "pdf" || effectiveMode === "rendered" && canRenderSvg(path, detail)) ? "unavailable" : undefined}>{effectiveMode === "rendered" && renderedAvailable ? renderedView : fileView}</div>
 			</EditProvider>
 			{saveErrorNode}

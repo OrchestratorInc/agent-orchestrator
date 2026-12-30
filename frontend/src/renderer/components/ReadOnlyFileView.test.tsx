@@ -44,8 +44,8 @@ vi.mock("@pierre/diffs/react", () => ({
 	}) => (annotationLists.push(lineAnnotations),
 		<div data-testid="pierre-file" data-selected-lines={selectedLines ? `${selectedLines.start}-${selectedLines.end}` : undefined} data-edit={String(Boolean(edit))} data-edit-state-key={editStateKey} data-file-name={file.name} data-gutter-enabled={String(Boolean(options.enableGutterUtility))} data-overflow={options.overflow} data-surface-css={options.unsafeCSS}>
 			{createElement("diffs-container", { ref: (element: HTMLElement | null) => {
-				if (!element || element.shadowRoot) return;
-				const root = element.attachShadow({ mode: "open" });
+				if (!element || element.shadowRoot?.querySelector("[data-line]")) return;
+				const root = element.shadowRoot ?? element.attachShadow({ mode: "open" });
 				const line = document.createElement("div");
 				line.dataset.line = "120";
 				line.scrollIntoView = lineScrollIntoView;
