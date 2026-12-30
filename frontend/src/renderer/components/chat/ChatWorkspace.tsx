@@ -3590,7 +3590,7 @@ function ChatWorkspaceContent({
 										filePathsTruncated={filePathsTruncated}
 										filePathsLoading={filePathsLoading}
 										onFileQuery={onFileQuery}
-										onStageAttachments={newWorkDisabled ? undefined : onStageAttachments}
+										onStageAttachments={newWorkDisabled && sendBlockedReason === undefined ? undefined : onStageAttachments}
 										onUpdateAttachmentLeases={onUpdateAttachmentLeases}
 										cloudAttachments={cloudAttachments}
 										holdAttachments={newWorkDisabled ? undefined : holdAttachments}

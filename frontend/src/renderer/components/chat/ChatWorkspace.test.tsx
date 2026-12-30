@@ -9928,6 +9928,18 @@ describe("ChatWorkspace message actions", () => {
 		expect(getChatDraftBoundary(snapshot.sessionId)).toBeUndefined();
 	});
 
+	it("attaches a picture pasted on the saved copy while the conversation loads", async () => {
+		const onStageAttachments = vi.fn().mockResolvedValue([".ao/attachments/shot.png"]);
+		const common = { snapshot: { ...idleSnapshot(), sessionId: "sess-saved-copy-picture" }, onSend: vi.fn(), onStageAttachments };
+		const view = render(<ChatWorkspace {...common} savedCopy newWorkDisabled sendBlockedReason="Still loading" />);
+		fireEvent.paste(screen.getByLabelText("Message the agent"), {
+			clipboardData: { files: [new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" })], items: [], getData: () => "", setData: () => undefined },
+		});
+		await waitFor(() => expect(onStageAttachments).toHaveBeenCalledOnce());
+		view.rerender(<ChatWorkspace {...common} />);
+		expect(await screen.findByLabelText("Remove shot.png")).toBeInTheDocument();
+	});
+
 	it("carries pending attachment staging through a same-session remount", async () => {
 		const snapshot = idleSnapshot();
 		let finishStaging!: (paths: string[]) => void;
