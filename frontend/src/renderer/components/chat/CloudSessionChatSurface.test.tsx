@@ -655,6 +655,18 @@ describe("CloudSessionChatSurface", () => {
 			expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
 		});
 
+		it("drops a picked agent when another session opens, so its next message stays on its own agent", async () => {
+			const view = await renderHeld();
+			act(() => chat().agentSwitch.onPendingChange({ harness: "codex" }));
+			await waitFor(() => expect(chat().agentSwitch.pending?.harness).toBe("codex"));
+			view.show({ ...held("claude-code", undefined), id: "session-other" } as WorkspaceSession);
+			await waitFor(() => expect(chat().session.id).toBe("session-other"));
+			expect(chat().agentSwitch.pending).toBeUndefined();
+			view.show(held("claude-code"));
+			await waitFor(() => expect(chat().session.id).toBe(session.id));
+			expect(chat().agentSwitch.pending).toBeUndefined();
+		});
+
 		it("waits for the switch to finish before it resumes", async () => {
 			cloudMocks.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "chat", transition: { ...transition, phase: "draining" } });
 			await renderHeld();

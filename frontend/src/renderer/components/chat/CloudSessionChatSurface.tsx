@@ -2528,6 +2528,12 @@ export function CloudSessionChatSurface({
 		if (chosenSwitch && (chosenSwitch.harness === session.provider || !chatInFront)) setChosenSwitch(undefined);
 	}, [chatInFront, chosenSwitch, session.provider]);
 	const [switchError, setSwitchError] = useState<unknown>();
+	const [pickSessionId, setPickSessionId] = useState(session.id);
+	if (pickSessionId !== session.id) {
+		setPickSessionId(session.id);
+		setChosenSwitch(undefined);
+		setSwitchError(undefined);
+	}
 	useEffect(() => {
 		if (switchError) uiUsage.errorShown("composer_send_failed", "inline", "composer", AGENT_SWITCH_FAILED);
 	}, [switchError]);
