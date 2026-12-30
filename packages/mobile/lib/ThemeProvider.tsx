@@ -1,4 +1,4 @@
-import { requireOptionalNativeModule } from "expo-modules-core";
+import { requireOptionalNativeModule } from "expo";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { Appearance, AppState, Platform, processColor, StatusBar, useColorScheme } from "react-native";
 import { composeThemeFor } from "./composeTheme";

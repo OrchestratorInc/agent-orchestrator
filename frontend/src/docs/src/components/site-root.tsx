@@ -1,3 +1,4 @@
+import { GeistMono } from "geist/font/mono";
 import { GeistSans } from "geist/font/sans";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
@@ -6,10 +7,11 @@ import { localePath } from "@/i18n/paths";
 import { savedLocaleScript } from "@/i18n/saved-locale-script";
 import { COMPANY } from "@/lib/constants";
 import { docsTree } from "@/lib/docs-tree";
+import { githubStars } from "@/lib/github-stars";
 import { OG_IMAGE_SIZE, ogImagePath, SITE_NAME } from "@/lib/seo";
 import { source } from "@/lib/source";
 import { translations } from "@/lib/translations";
-import { LocalizedDocsLayout } from "./docs-layout";
+import { DocsShell } from "./docs-shell";
 import { Providers } from "./providers";
 import "../app/global.css";
 
@@ -33,13 +35,14 @@ export const siteMetadata: Metadata = {
  * tree under `/<locale>/`, prerendered in that language.
  */
 export function siteLayout(locale: SupportedLocale) {
-  return function Layout({ children }: { children: ReactNode }) {
+  return async function Layout({ children }: { children: ReactNode }) {
     const translated = translations();
+    const stars = await githubStars();
     const isEnglish = locale === DEFAULT_LOCALE;
     return (
       <html
         lang={locale}
-        className={`dark overscroll-none ${GeistSans.variable}`}
+        className={`${GeistSans.variable} ${GeistMono.variable}`}
         suppressHydrationWarning
       >
         <head>
@@ -47,9 +50,14 @@ export function siteLayout(locale: SupportedLocale) {
         </head>
         <body className="min-h-screen bg-background text-foreground antialiased">
           <Providers urlLocale={isEnglish ? undefined : locale} translations={translated}>
-            <LocalizedDocsLayout tree={docsTree(locale)} homeUrl={source.getPage([], locale) ? localePath("/", locale) : "/"}>
+            <DocsShell
+              tree={docsTree(locale)}
+              stars={stars}
+              homeUrl={source.getPage([], locale) ? localePath("/", locale) : "/"}
+              installUrl={source.getPage(["installation"], locale) ? localePath("/installation", locale) : "/installation"}
+            >
               {children}
-            </LocalizedDocsLayout>
+            </DocsShell>
           </Providers>
         </body>
       </html>

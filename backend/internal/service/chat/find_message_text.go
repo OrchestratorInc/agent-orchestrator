@@ -2,10 +2,12 @@ package chat
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"regexp"
 	"strings"
 	"sync"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -27,7 +29,34 @@ var findBlockCache = struct {
 	bytes  int
 }{blocks: map[[sha256.Size]byte][]string{}}
 
+// remoteControlNoticeOnly reports a reply that is only the Remote Control
+// notices claude-agent-acp 0.118.0 wrote on each wake (#11676). The chat hides
+// those replies, so find skips them. Keep in step with isRemoteControlNoticeOnly
+// in frontend/src/renderer/lib/remote-control-notice.ts.
+func remoteControlNoticeOnly(text string) bool {
+	if !strings.Contains(text, "Remote Control") {
+		return false
+	}
+	notices, inNotice := 0, false
+	for _, line := range strings.Split(text, "\n") {
+		switch {
+		case strings.TrimSpace(line) == "":
+			inNotice = false
+		case strings.HasPrefix(line, "> **Remote Control connected:** "),
+			strings.HasPrefix(line, "> **Could not start Remote Control:** "):
+			notices++
+			inNotice = true
+		case !inNotice || !strings.HasPrefix(line, ">"):
+			return false
+		}
+	}
+	return notices > 0
+}
+
 func findMessageBlocks(message domain.ConversationMessage) []string {
+	if message.Role == domain.MessageRoleAssistant && remoteControlNoticeOnly(message.Text) {
+		return nil
+	}
 	source := findMessageText(message)
 	var parse func(string) []string
 	switch message.Role {
@@ -89,6 +118,20 @@ func withoutTurnContext(text string) string {
 	return text
 }
 
+// Hide only references the renderer turns into attachment tiles.
+func findStagedReference(line string) bool {
+	path, label, named := strings.Cut(line, " (name ")
+	if !findStagedPath.MatchString(path) {
+		return false
+	}
+	if !named {
+		return true
+	}
+	encoded, closed := strings.CutSuffix(label, ")")
+	var name string
+	return closed && json.Unmarshal([]byte(encoded), &name) == nil && attachmentstore.ValidDisplayName(name)
+}
+
 func findMessageText(message domain.ConversationMessage) string {
 	source := message.Text
 	if message.Role != domain.MessageRoleUser {
@@ -107,7 +150,7 @@ func findMessageText(message domain.ConversationMessage) string {
 		}
 		valid := true
 		for _, line := range strings.Split(strings.TrimRight(source[match[2]:match[3]], "\n"), "\n") {
-			if !findStagedPath.MatchString(strings.TrimPrefix(line, "- ")) {
+			if !findStagedReference(strings.TrimPrefix(line, "- ")) {
 				valid = false
 				break
 			}

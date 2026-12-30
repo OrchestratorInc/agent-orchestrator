@@ -90,3 +90,18 @@ describe("mergeRateState (restart persistence)", () => {
 		expect(mergeRateState(persisted, {}).y.dayCount).toBe(42);
 	});
 });
+
+describe("rateLimitsFor", () => {
+	it("gives journey steps room for a busy day, and still stops a runaway", () => {
+		const { results } = run(100, {}, "mobile.journeys.step_taken");
+		expect(results.filter(Boolean)).toHaveLength(60);
+		let state: RateLimitState = {};
+		let allowed = 0;
+		for (let i = 0; i < 1_200; i++) {
+			const r = checkRateLimit(state, "mobile.journeys.step_taken", T0 + i * 2_000);
+			state = r.state;
+			if (r.allowed) allowed += 1;
+		}
+		expect(allowed).toBe(1_000);
+	});
+});

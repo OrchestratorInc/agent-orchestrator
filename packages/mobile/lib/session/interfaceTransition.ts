@@ -100,6 +100,15 @@ export function mobileInterfaceTransitionStoppingSource(transition?: InterfaceTr
 	return mobileInterfaceTransitionIsActive(transition) && !mobileInterfaceTransitionIsCancellable(transition);
 }
 
+/** The old agent has stopped, so the daemon queues a message for the new account; before that it refuses one. */
+export function mobileAccountMoveQueues(transition?: InterfaceTransition & { targetAccountId?: string }): boolean {
+	return Boolean(
+		transition?.targetAccountId &&
+			["source_stopped", "target_starting", "activating"].includes(transition.phase) &&
+			!mobileInterfaceTransitionRecoveryMessage(transition),
+	);
+}
+
 function nativeSessionReadinessPending(status?: InterfaceTransitionStatus): boolean {
 	return Boolean(status?.reasonCode && nativeSessionReadinessCodes.has(status.reasonCode));
 }

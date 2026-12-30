@@ -81,3 +81,26 @@ func TestImportBucketAndMissingProbe(t *testing.T) {
 		t.Fatalf("probe=%s err=%v", got, err)
 	}
 }
+
+func TestProbeGrokNativeSessionLayouts(t *testing.T) {
+	for _, path := range []string{"sessions/workspace/%s/updates.jsonl", "agent-host/sessions/%s/session.sqlite"} {
+		root := t.TempDir()
+		ref := ports.NativeSessionRef{ConfigDir: root, NativeSessionID: "00000000-0000-7000-8000-000000000001"}
+		file := filepath.Join(root, strings.Replace(path, "%s", ref.NativeSessionID, 1))
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		p := New()
+		if got, err := p.ProbeNativeSession(t.Context(), ref); err != nil || got != ports.NativeSessionAvailabilityAvailable {
+			t.Fatalf("%s: %v %v", path, got, err)
+		}
+		if strings.HasSuffix(file, ".sqlite") {
+			if _, ok, err := p.LocateTranscript(t.Context(), ref); ok || err != nil {
+				t.Fatalf("SQLite exposed as JSONL: %v %v", ok, err)
+			}
+		}
+	}
+}

@@ -15,6 +15,7 @@ import { ChatMarkdown } from "./ChatMarkdown";
 import { LiveResponseStatus, liveTaskLabel } from "./ChatTimelineItems";
 import { SubagentTeam } from "./SubagentTeam";
 import { isChildMessage, stepSections, type NestedSubagents, type Subagent } from "./subagent-team";
+import { Pressable } from "../ui/pressable";
 
 /** A prompt longer than this starts folded, like a long message from another agent. */
 const PROMPT_FOLD_CHARS = 360;
@@ -35,7 +36,13 @@ export function SubagentTranscript({
 	onDisclosureChange?: (key: string, open: boolean) => void;
 }) {
 	const { t } = useTranslation();
-	const sections = useMemo(() => stepSections(agent.steps, nested?.launches), [agent.steps, nested]);
+	const sections = useMemo(() => {
+		const sections = stepSections(agent.steps, nested?.launches);
+		const report = agent.state === "done" ? agent.report?.trim() : undefined;
+		const nestedIds = new Set(agent.steps.filter((step) => step.detail?.nestedChild === true).map((step) => step.id));
+		const lastText = sections.findLast((section) => section.kind === "said" && !nestedIds.has(section.key));
+		return report && lastText?.kind === "said" && lastText.text.trim() === report ? sections.filter((section) => section !== lastText) : sections;
+	}, [agent.steps, agent.report, agent.state, nested]);
 	const working = agent.state === "working";
 	const empty = !working && sections.length === 0 && !agent.report && !agent.error;
 	// The live row names the step the child is on, as a turn's does; what it writes is prose, not a step.
@@ -74,7 +81,7 @@ export function SubagentTranscript({
 			)}
 			{/* At the live edge, after the work, the way a turn's own live row follows its work down. */}
 			{working ? (
-				<LiveResponseStatus startedAt={agent.launch.createdAt} task={currentStep ? liveTaskLabel(currentStep) : undefined} />
+				<LiveResponseStatus startedAt={agent.launch.createdAt} stepStartedAt={currentStep?.createdAt} task={currentStep ? liveTaskLabel(currentStep) : undefined} />
 			) : null}
 			{empty ? <p className="text-caption text-passive">{t("chat.subagent.empty")}</p> : null}
 			{agent.error ? (
@@ -108,14 +115,14 @@ function SubagentPrompt({ prompt, labelled = true }: { prompt: string; labelled?
 					<ChatMarkdown text={prompt} />
 				</div>
 				{foldable ? (
-					<button
+					<Pressable
 						type="button"
 						aria-expanded={expanded}
 						onClick={() => setExpanded((current) => !current)}
-						className="self-end text-caption text-muted-foreground hover:text-foreground focus-visible:text-foreground"
+						className="text-center self-end text-caption text-muted-foreground hover:text-foreground focus-visible:text-foreground"
 					>
 						{t(expanded ? "chat.subagent.showLessPrompt" : "chat.subagent.showFullPrompt")}
-					</button>
+					</Pressable>
 				) : null}
 			</div>
 		</div>

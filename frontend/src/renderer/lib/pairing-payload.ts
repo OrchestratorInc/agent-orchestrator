@@ -6,8 +6,6 @@
  * packages/mobile/lib/pairingCode.ts.
  */
 
-export type PairingEndpointKind = "lan" | "tailscale" | "tunnel" | "relay";
-
 export type PairingEndpoint = {
 	/**
 	 * Typed as a plain string, not the union above, to match what the daemon's

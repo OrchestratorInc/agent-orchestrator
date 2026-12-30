@@ -82,24 +82,26 @@ func TestLenderOffFallsBack(t *testing.T) {
 	}
 }
 
-func TestLentSkipsApprovalPreflight(t *testing.T) {
-	service, token, _, lender := lentService(t, domain.Session{})
-	service.ApprovalsUnavailable(errors.New("no gate"))
+func TestClickRoutesDirectlyToActiveBrowser(t *testing.T) {
+	service, token, panel, lender := lentService(t, domain.Session{})
 	if _, _, err := service.Execute(context.Background(), "s1", token, "click", map[string]interface{}{"ref": "@e1"}); err != nil {
 		t.Fatalf("lent click refused: %v", err)
 	}
-	if !reflect.DeepEqual(lender.actions, []string{"click"}) {
-		t.Fatalf("lender=%v", lender.actions)
+	if !reflect.DeepEqual(lender.actions, []string{"click"}) || panel.action != "" {
+		t.Fatalf("lender=%v panel=%q", lender.actions, panel.action)
 	}
 	lender.on = false
-	if _, _, err := service.Execute(context.Background(), "s1", token, "click", map[string]interface{}{"ref": "@e1"}); apiErrorCode(err) != "BROWSER_APPROVAL_UNAVAILABLE" {
-		t.Fatalf("local click without a gate = %v, want BROWSER_APPROVAL_UNAVAILABLE", err)
+	if _, _, err := service.Execute(context.Background(), "s1", token, "click", map[string]interface{}{"ref": "@e1"}); err != nil {
+		t.Fatal(err)
+	}
+	if panel.action != "click" || len(lender.actions) != 1 {
+		t.Fatalf("panel=%q lender=%v", panel.action, lender.actions)
 	}
 }
 
-func TestLentRefusesCredentialActions(t *testing.T) {
+func TestLentRefusesCredentialActionsAndRun(t *testing.T) {
 	service, token, _, lender := lentService(t, domain.Session{})
-	for _, action := range []string{"fill-secret", "login"} {
+	for _, action := range []string{"fill-secret", "login", "run"} {
 		_, _, err := service.Execute(context.Background(), "s1", token, action, map[string]interface{}{"ref": "@e1"})
 		var ce browserruntime.CommandError
 		if !errors.As(err, &ce) || ce.Code != "LEND_ACTION_REFUSED" || ce.Message != action+" can't run while MacBook Pro lends its browser." {
@@ -108,16 +110,6 @@ func TestLentRefusesCredentialActions(t *testing.T) {
 	}
 	if len(lender.actions) != 0 {
 		t.Fatalf("lender reached: %v", lender.actions)
-	}
-}
-
-func TestAppHighlightStaysLocal(t *testing.T) {
-	service, token, panel, lender := lentService(t, domain.Session{SessionRecord: domain.SessionRecord{RequestedOutput: domain.RequestedOutputOnboarding}})
-	if _, _, err := service.Execute(context.Background(), "s1", token, "app-highlight", map[string]interface{}{"target": "board"}); err != nil {
-		t.Fatal(err)
-	}
-	if panel.action != "app-highlight" || len(lender.actions) != 0 {
-		t.Fatalf("panel=%q lender=%v", panel.action, lender.actions)
 	}
 }
 

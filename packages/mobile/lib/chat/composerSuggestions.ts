@@ -1,3 +1,5 @@
+import type { ComposerReference } from "./composerReferences";
+import type { MentionLevel } from "./mentionMenu";
 import type { ChatSkill } from "./types";
 
 export type ComposerSuggestion = { kind: "skills" | "files"; query: string; start: number; end: number };
@@ -11,6 +13,14 @@ export type RankedSuggestion = {
 	label: string;
 	detail?: string;
 	badge?: string;
+	/** An orchestrator to mention, with its look. */
+	bot?: { look: string };
+	/** What the row draws before its name; a file without one draws the file mark. */
+	icon?: { kind: "files" | "sessions" | "pullRequests" | "pullRequest" | "folder" | "back" } | { kind: "session"; harness?: string; look?: string };
+	/** The row opens this level of the `@` menu instead of adding anything; its top level when undefined. */
+	moves?: { to: MentionLevel | undefined };
+	/** A session or pull request to link, given those already picked. */
+	reference?(picked: readonly ComposerReference[]): ComposerReference;
 };
 
 const MAX_SUGGESTIONS = 80;
@@ -53,9 +63,9 @@ export function findComposerSuggestion(text: string, cursor = text.length): Comp
 	return undefined;
 }
 
-/** Skills keep their slash; file paths are ordinary path text and lose `@`. */
-export function replaceComposerSuggestion(text: string, trigger: ComposerSuggestion, value: string): string {
-	const inserted = trigger.kind === "skills" ? `/${value}` : quotePath(value);
+/** Skills keep their slash; file paths are ordinary path text and lose `@`. `words` go in as they are (an orchestrator's or a reference's). */
+export function replaceComposerSuggestion(text: string, trigger: ComposerSuggestion, value: string, words = false): string {
+	const inserted = words ? value : trigger.kind === "skills" ? `/${value}` : quotePath(value);
 	const suffix = text.slice(trigger.end);
 	const separator = suffix && /^\s/.test(suffix) ? "" : " ";
 	return `${text.slice(0, trigger.start)}${inserted}${separator}${suffix}`;
@@ -67,10 +77,10 @@ export function rankComposerSkills(skills: readonly ChatSkill[], query: string):
 		.flatMap((skill) => {
 			if (!skill.name) return [];
 			const scores = [
-				score(skill.name, needle, 0),
-				score(skill.displayName || skill.name, needle, 10),
-				needle ? score(skill.description ?? "", needle, 40) : undefined,
-				needle ? score(skill.inputHint ?? "", needle, 50) : undefined,
+				matchScore(skill.name, needle, 0),
+				matchScore(skill.displayName || skill.name, needle, 10),
+				needle ? matchScore(skill.description ?? "", needle, 40) : undefined,
+				needle ? matchScore(skill.inputHint ?? "", needle, 50) : undefined,
 			].filter((value): value is number => value !== undefined);
 			if (!scores.length) return [];
 			const description = firstLine(skill.description);
@@ -89,32 +99,62 @@ export function rankComposerSkills(skills: readonly ChatSkill[], query: string):
 		.map(({ score: _score, name: _name, ...suggestion }) => suggestion);
 }
 
+type FileIndex = { lower: string[]; needle: string; matches?: number[] };
+// Kept per path list, so typing on searches only what the last letter left.
+const fileIndexes = new WeakMap<readonly string[], FileIndex>();
+
 export function rankComposerFiles(paths: readonly string[], query: string): RankedSuggestion[] {
 	const needle = query.trim().toLowerCase();
-	return paths
-		.flatMap((path) => {
-			if (!path) return [];
-			const slash = path.lastIndexOf("/");
-			const basename = slash < 0 ? path : path.slice(slash + 1);
-			const parent = slash < 0 ? undefined : path.slice(0, slash);
-			const scores = [score(basename, needle, 0), score(path, needle, 10)].filter(
-				(value): value is number => value !== undefined,
-			);
-			if (!scores.length) return [];
-			return [{ score: Math.min(...scores), path, value: path, label: basename, detail: parent }];
-		})
-		.sort((left, right) => left.score - right.score || left.path.length - right.path.length || left.path.localeCompare(right.path))
-		.slice(0, MAX_SUGGESTIONS)
-		.map(({ score: _score, path: _path, ...suggestion }) => suggestion);
+	let index = fileIndexes.get(paths);
+	if (!index) fileIndexes.set(paths, index = { lower: paths.map((path) => path.toLowerCase()), needle: "" });
+	const { lower } = index;
+	const within = index.matches && needle.startsWith(index.needle) ? index.matches : undefined;
+	const matches: number[] = [];
+	const top: { at: number; score: number }[] = [];
+	const before = (a: { at: number; score: number }, b: { at: number; score: number }) =>
+		a.score - b.score || paths[a.at]!.length - paths[b.at]!.length || (lower[a.at]! < lower[b.at]! ? -1 : 1);
+	for (let step = 0, count = within ? within.length : paths.length; step < count; step += 1) {
+		const at = within ? within[step]! : step;
+		const path = lower[at]!;
+		if (!path) continue;
+		const matched = scoreFrom(path, needle, path.lastIndexOf("/") + 1, 0) ?? scoreFrom(path, needle, 0, 10);
+		if (matched === undefined) continue;
+		matches.push(at);
+		const row = { at, score: matched };
+		if (top.length === MAX_SUGGESTIONS && before(row, top[top.length - 1]!) > 0) continue;
+		let low = 0;
+		for (let high = top.length; low < high;) {
+			const middle = (low + high) >> 1;
+			if (before(row, top[middle]!) < 0) high = middle;
+			else low = middle + 1;
+		}
+		top.splice(low, 0, row);
+		if (top.length > MAX_SUGGESTIONS) top.pop();
+	}
+	index.needle = needle;
+	index.matches = matches;
+	return top.map(({ at }) => {
+		const path = paths[at]!;
+		const slash = path.lastIndexOf("/");
+		return { value: path, label: path.slice(slash + 1), detail: slash < 0 ? undefined : path.slice(0, slash) };
+	});
 }
 
-function score(value: string, query: string, base: number): number | undefined {
-	const haystack = value.toLowerCase();
-	if (!query || haystack === query) return base;
-	if (haystack.startsWith(query)) return base + 1;
-	if (["-", "_", "/", ":", "."].some((marker) => haystack.includes(marker + query))) return base + 2;
-	const index = haystack.indexOf(query);
-	return index < 0 ? undefined : base + 3 + Math.min(index, 20) / 100;
+const WORD_MARKERS = "-_/:.";
+
+/** `score` for the part of `haystack` from `start` on; both are lower case already. */
+function scoreFrom(haystack: string, query: string, start: number, base: number): number | undefined {
+	if (!query) return base;
+	const first = haystack.indexOf(query, start);
+	if (first < 0) return undefined;
+	if (first === start) return haystack.length - start === query.length ? base : base + 1;
+	for (let at = first; at >= 0; at = haystack.indexOf(query, at + 1)) if (WORD_MARKERS.includes(haystack[at - 1]!)) return base + 2;
+	return base + 3 + Math.min(first - start, 20) / 100;
+}
+
+/** How well `value` matches a lower-case query; lower is better, undefined is no match. */
+export function matchScore(value: string, query: string, base = 0): number | undefined {
+	return scoreFrom(value.toLowerCase(), query, 0, base);
 }
 
 function quotePath(path: string): string {

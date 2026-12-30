@@ -17,10 +17,13 @@ import { createContext, Fragment, useContext, useEffect, useMemo, useState, type
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ChevronRight, Square } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
+import { markSessionLinks } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
-import { useConversation } from "../../hooks/useConversation";
+import { SubagentSourceContext } from "../../hooks/subagent-source";
+import { useChatLinkWorkspaces } from "./ChatMarkdown";
 import { ActivityTransition, ChatHostId, ResponseSpinner } from "./ChatTimelineItems";
+import { STARTED_AGENT_MARK_CLASS, STARTED_AGENT_NAME_CLASS, StartedAgentsBubble } from "./StartedAgentsBubble";
 import { SubagentTranscript } from "./SubagentTranscript";
 import {
 	isUnfinished,
@@ -34,6 +37,7 @@ import {
 } from "./subagent-team";
 import type { ConversationActivity } from "../../types/conversation";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
+import { Pressable } from "../ui/pressable";
 
 /** At most this many avatars stack in the header; the count says the rest. */
 const STACKED_AVATARS = 3;
@@ -48,6 +52,36 @@ const DEFAULT_AGENT_TYPE = "general-purpose";
  * has no panel; rows there open inline instead.
  */
 export const OpenSubagentContext = createContext<((launchId: string) => void) | undefined>(undefined);
+
+/**
+ * The subagents a turn launched, in a bubbles chat (a bot's): the bot says it in
+ * a reply bubble, "I started a subagent: A." Where the chat has a Subagents
+ * panel, a name opens that child there.
+ */
+export function SubagentsBubble({ launches, harness, onOpen }: {
+	launches: ConversationActivity[];
+	/** Whose agents these are, for the mark. */
+	harness?: string;
+	onOpen?: (launchId: string) => void;
+}) {
+	const { t } = useTranslation();
+	const names = useMemo(
+		() => launches.map((launch) => (
+			<span key={launch.id}>
+				<AgentAvatar decorative provider={harness ?? "claude-code"} className={STARTED_AGENT_MARK_CLASS} />
+				{onOpen ? (
+					<Pressable className={cn("inline rounded-sm focus-visible:ring-2 focus-visible:ring-ring/60", STARTED_AGENT_NAME_CLASS)} onClick={() => onOpen(launch.id)}>
+						{readSubagent(launch, [], false).title}
+					</Pressable>
+				) : (
+					<span className="font-medium">{readSubagent(launch, [], false).title}</span>
+				)}
+			</span>
+		)),
+		[launches, harness, onOpen],
+	);
+	return <StartedAgentsBubble data-testid="subagent-team" createdAt={launches[0]?.createdAt} names={names} sentence={(list) => t("bots.chat.startedSubagents", { count: launches.length, list })} />;
+}
 
 export function SubagentTeam({
 	launches,
@@ -102,7 +136,7 @@ export function SubagentTeam({
 			transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 			className="flex min-w-0 flex-col"
 		>
-			<button
+			<Pressable
 				type="button"
 				onClick={() => setOpen(teamKey, !open)}
 				aria-expanded={open}
@@ -113,17 +147,17 @@ export function SubagentTeam({
 				// The chat draws no focus rings (styles.css), so keyboard focus is the rows' fill.
 				className="activity-summary-button group/run flex w-full min-w-0 select-none items-center gap-2 py-0.5 text-left outline-none focus-visible:rounded-md focus-visible:bg-interactive-hover [--thread-drop:12px] [--thread-x:9px]"
 			>
-				{/* Overlapping marks, each cut back short of the one over it, so two agents read
-				    as two marks rather than one shape. A mask, not a halo: the chat's canvas is
-				    clear over the window material, so no fill colour would match it. */}
-				<span aria-hidden="true" className="flex shrink-0 items-center -space-x-1.5">
+				{/* Overlapping bare marks, each bitten where the next sits, so two agents read as
+				    two marks. A mask, not a halo: the chat's canvas is clear over the window
+				    material, so no fill colour would match it. */}
+				<span aria-hidden="true" className="flex shrink-0 items-center -space-x-1">
 					{agents.slice(0, STACKED_AVATARS).map((agent, index, stacked) => (
 						<AgentAvatar
 							key={agent.launch.id}
 							decorative
 							provider={agent.harness ?? harness ?? "claude-code"}
-							// The next mark covers the last 6px (-space-x-1.5); 2px more is the gap.
-							className={index < stacked.length - 1 ? "[mask-image:linear-gradient(to_right,#000_calc(100%-8px),transparent_calc(100%-8px))]" : undefined}
+							// The next mark's centre is 23px in (18px less the 4px overlap, plus 9px); 1px more is the gap.
+							className={index < stacked.length - 1 ? "[mask-image:radial-gradient(circle_at_23px_50%,transparent_10px,#000_10.5px)]" : undefined}
 						/>
 					))}
 				</span>
@@ -140,7 +174,7 @@ export function SubagentTeam({
 						open && "rotate-90",
 					)}
 				/>
-			</button>
+			</Pressable>
 
 			<AnimatePresence initial={false}>
 				{open ? (
@@ -260,7 +294,7 @@ export function SubagentRowButton({
 	}) {
 	const elapsed = elapsedLabel(agent, now);
 	return (
-		<button
+		<Pressable
 			type="button"
 			onClick={onClick}
 			aria-expanded={expanded}
@@ -293,7 +327,7 @@ export function SubagentRowButton({
 					)}
 				/>
 			</span>
-		</button>
+		</Pressable>
 	);
 }
 
@@ -354,7 +388,7 @@ export function SubagentTypeLabel({ agent }: { agent: Subagent }) {
 }
 
 /** How long the child has worked, or did: counting while it works, hidden under a second. */
-export function elapsedLabel(agent: Subagent, now: number): string | undefined {
+export function elapsedLabel(agent: Pick<Subagent, "state" | "startedAt" | "endedAt">, now: number): string | undefined {
 	const elapsedMs = (agent.endedAt ?? (isUnfinished(agent) ? now : agent.startedAt)) - agent.startedAt;
 	return isUnfinished(agent) || elapsedMs >= 1_000 ? formatElapsed(elapsedMs) : undefined;
 }
@@ -446,7 +480,7 @@ export function StateGlyph({ state }: { state: SubagentState }) {
 
 /** The line of a child that has its own conversation, read from there. */
 function SessionLineText({ agent }: { agent: Subagent }) {
-	const { snapshot } = useConversation(launchedSession(agent.launch), useContext(ChatHostId));
+	const { snapshot } = useContext(SubagentSourceContext).useConversation(launchedSession(agent.launch), useContext(ChatHostId));
 	const steps = useMemo(
 		() => (snapshot ? sessionChildTranscript(agent, snapshot.items, true).steps.filter((step) => !step.detail?.sentToChild) : []),
 		[agent, snapshot],
@@ -457,6 +491,12 @@ function SessionLineText({ agent }: { agent: Subagent }) {
 /** The one line under the name: the report once it is in, otherwise the latest step. */
 function SubagentLineText({ agent }: { agent: Subagent }) {
 	const { t } = useTranslation();
+	const workspaces = useChatLinkWorkspaces();
+	const words = (markdown: string) => {
+		const marked = markSessionLinks(markdown, ({ projectId, sessionId }) =>
+			workspaces.find((workspace) => workspace.id === projectId)?.sessions.find((session) => session.id === sessionId)?.title);
+		return marked.restore(firstLine(plainText(marked.text)));
+	};
 	let text: ReactNode;
 	let value: string;
 	if (agent.state === "failed" && agent.error) {
@@ -464,7 +504,7 @@ function SubagentLineText({ agent }: { agent: Subagent }) {
 		text = <span className="text-destructive">{firstLine(agent.error)}</span>;
 	} else if (agent.state === "done" && agent.report) {
 		value = "report";
-		text = firstLine(plainText(agent.report));
+		text = words(agent.report);
 	} else {
 		const line = latestSubagentLine(agent.steps);
 		value = lineKey(line);
@@ -472,7 +512,7 @@ function SubagentLineText({ agent }: { agent: Subagent }) {
 			// Only a child still at work is starting; one that ended before any step says so.
 			if (!isUnfinished(agent)) value = "empty";
 			text = t(isUnfinished(agent) ? "chat.subagent.line.starting" : "chat.subagent.empty");
-		} else if (line.kind === "said") text = firstLine(plainText(line.text));
+		} else if (line.kind === "said") text = words(line.text);
 		else if (line.kind === "tool") text = line.name;
 		else {
 			const verb = line.kind === "command"

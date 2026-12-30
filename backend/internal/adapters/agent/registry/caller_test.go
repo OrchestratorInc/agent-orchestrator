@@ -30,6 +30,7 @@ func TestDetectCaller(t *testing.T) {
 		{name: "tag set to 0 is ignored", env: map[string]string{"CLAUDECODE": "0", "GEMINI_CLI": "1"}, want: domain.HarnessGemini, wantEnv: "GEMINI_CLI", found: true},
 		{name: "cursor", env: map[string]string{"CURSOR_AGENT": "1"}, want: domain.HarnessCursor, wantEnv: "CURSOR_AGENT", found: true},
 		{name: "opencode", env: map[string]string{"OPENCODE": "1"}, want: domain.HarnessOpenCode, wantEnv: "OPENCODE", found: true},
+		{name: "perplexity", env: map[string]string{"PERPLEXITY_TASK_ID": "task-1"}, want: domain.HarnessPerplexity, wantEnv: "PERPLEXITY_TASK_ID", found: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

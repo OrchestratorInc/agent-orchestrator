@@ -38,7 +38,7 @@ type AgentAccountService interface {
 
 // AgentAccountSessionMover moves a session's agent to another account.
 type AgentAccountSessionMover interface {
-	StartAccountTransition(context.Context, domain.SessionID, string, bool) (domain.SessionInterfaceTransition, error)
+	StartAccountTransition(ctx context.Context, id domain.SessionID, accountID string, stopTurn, resume bool) (domain.SessionInterfaceTransition, error)
 }
 
 // AgentAccountsController exposes accounts, sign-in, limits, usage, and the
@@ -105,7 +105,7 @@ func agentAccountResponse(view agentaccounts.AccountView) AgentAccountResponse {
 	out := AgentAccountResponse{
 		ID: view.Account.ID, Provider: view.Account.Provider, Device: view.Account.Device(), Kind: kind, Name: view.Account.Name, KeyHint: view.Account.KeyHint, Color: view.Account.Color,
 		Email: view.Account.Email, Plan: view.Account.Plan, Default: view.Default, SignedIn: view.SignedIn, LoggedIn: view.LoggedIn,
-		Problem: view.IdentityErr, ProblemKind: view.IdentityProblem, Limits: view.Limits, SameLoginAs: view.SameLoginAs, OrgID: view.OrgID, OrgName: view.OrgName,
+		Problem: view.IdentityErr, ProblemKind: view.IdentityProblem, Limits: view.Limits, SameLoginAs: view.SameLoginAs, OrgID: view.OrgID, OrgName: view.OrgName, Refreshing: view.Refreshing,
 	}
 	out.Harness, _ = domain.AgentHarnessFor(view.Account.Provider)
 	if out.Problem == "" && view.SignedIn {
@@ -331,9 +331,10 @@ func (c *AgentAccountsController) sessionAccounts(w http.ResponseWriter, r *http
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, SessionAgentAccountsResponse{
-		Claude: accounts[domain.AgentAccountProviderClaude],
-		Codex:  accounts[domain.AgentAccountProviderCodex],
-		Agy:    accounts[domain.AgentAccountProviderAgy],
+		Claude:   accounts[domain.AgentAccountProviderClaude],
+		Codex:    accounts[domain.AgentAccountProviderCodex],
+		Agy:      accounts[domain.AgentAccountProviderAgy],
+		Opencode: accounts[domain.AgentAccountProviderOpencode],
 	})
 }
 
@@ -347,13 +348,18 @@ func (c *AgentAccountsController) switchSession(w http.ResponseWriter, r *http.R
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "accountId is required", nil)
 		return
 	}
-	transition, err := c.Sessions.StartAccountTransition(r.Context(), domain.SessionID(strings.TrimSpace(chi.URLParam(r, "sessionId"))), strings.TrimSpace(in.AccountID), in.StopTurn)
+	if in.StopTurn && in.ResumeUsageLimit {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_REQUEST", "resumeUsageLimit keeps the queued messages stopTurn cancels", nil)
+		return
+	}
+	transition, err := c.Sessions.StartAccountTransition(r.Context(), domain.SessionID(strings.TrimSpace(chi.URLParam(r, "sessionId"))), strings.TrimSpace(in.AccountID), in.StopTurn, in.ResumeUsageLimit)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusAccepted, StartSessionInterfaceTransitionResponse{
-		OK: true, SessionID: transition.SessionID, Transition: sessionInterfaceTransitionView(transition),
+		OK: true, SessionID: transition.SessionID, Transition: sessionInterfaceTransitionView(transition), ResumeTurnID: transition.ResumeTurnID,
+		ResumeHarness: transition.ResumeHarness,
 	})
 }
 
@@ -372,7 +378,7 @@ func writeAgentAccountError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, ports.ErrAgentAccountLoginUnknown):
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "AGENT_ACCOUNT_LOGIN_NOT_FOUND", "Unknown or finished sign-in", nil)
 	case errors.Is(err, ports.ErrAgentAccountProviderMismatch):
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "AGENT_ACCOUNT_PROVIDER_INVALID", "Accounts are available for Claude Code, Codex and AGY only", nil)
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "AGENT_ACCOUNT_PROVIDER_INVALID", "This action is not available for this agent's accounts", nil)
 	case errors.Is(err, ports.ErrAgentAccountColorInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "AGENT_ACCOUNT_COLOR_INVALID", "The color is not one of the account palette ids", nil)
 	case errors.Is(err, ports.ErrAgentAccountColorTaken):

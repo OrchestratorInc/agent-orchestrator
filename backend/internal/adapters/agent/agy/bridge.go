@@ -80,7 +80,7 @@ func bridgeConversation(srcDir, dstDir, conversationID string) error {
 	if _, err := os.Stat(srcDB); err != nil {
 		return errors.Errorf("find source conversation database %s: %w", conversationID, err)
 	}
-	for _, suffix := range []string{".db", ".db-wal", ".db-shm", ".meta"} {
+	for _, suffix := range []string{".db", ".db-wal", ".db-shm", ".db-journal", ".meta"} {
 		src := filepath.Join(srcDir, "conversations", conversationID+suffix)
 		dst := filepath.Join(dstDir, "conversations", conversationID+suffix)
 		if err := copyIfPresent(src, dst); err != nil {

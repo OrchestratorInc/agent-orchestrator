@@ -4,13 +4,13 @@ import { expect, it, vi } from "vitest";
 
 const { setBadge, show, inbox } = vi.hoisted(() => ({
 	setBadge: vi.fn(),
-	show: vi.fn(),
+	show: vi.fn(async () => undefined),
 	inbox: { unreadCount: 36 },
 }));
 
 // Reporting attention to daemons is covered by desktop-attention-reporter.test.ts.
 vi.mock("../hooks/useDesktopAttentionReporter", () => ({ useDesktopAttentionReporter: () => undefined }));
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn(), useParams: () => ({}) }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn(), useParams: () => ({}), useSearch: () => ({}) }));
 vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => vi.fn() }));
 vi.mock("../hooks/useCloudNotifications", () => ({
 	useCloudNotifications: () => ({ items: [], unreadCount: 0 }),
@@ -40,6 +40,7 @@ vi.mock("../lib/bridge", () => ({
 }));
 
 import { NotificationRuntime } from "./NotificationCenter";
+import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 
 it("updates the launcher badge after an API mark-read while the bell stays closed", async () => {
 	const listeners = new Map<string, () => void>();
@@ -48,6 +49,7 @@ it("updates the launcher badge after an API mark-read while the bell stays close
 		close() {}
 	}
 	vi.stubGlobal("EventSource", EventSourceStub);
+	useNotificationPreferencesStore.setState({ enabled: true, filters: { mutedKinds: [], mutedSources: [] }, loaded: true });
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const view = render(<QueryClientProvider client={queryClient}><NotificationRuntime /></QueryClientProvider>);
 	try {

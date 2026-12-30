@@ -72,7 +72,7 @@ func (d *Driver) Probe(ctx context.Context) (ports.ChatCapabilities, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+	if !domain.HarnessUnreal.BuiltInOn(runtime.GOOS) {
 		return nil, errors.Errorf("%w: Unreal Agent supports macOS and Linux", ports.ErrChatDriverUnavailable)
 	}
 	if d.plugin == nil {
@@ -94,7 +94,7 @@ func (d *Driver) Probe(ctx context.Context) (ports.ChatCapabilities, error) {
 
 // Start opens a fresh persistent Unreal conversation.
 func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
-	if err := validateStart(cfg.WorkspacePath, cfg.Permissions, cfg.ReadOnly, cfg.AdditionalDirectories); err != nil {
+	if err := validateStart(cfg.WorkspacePath, cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits, cfg.AdditionalDirectories); err != nil {
 		return nil, err
 	}
 	if err := d.validateLaunchAuth(ctx, cfg.Env); err != nil {
@@ -122,7 +122,11 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	if strings.TrimSpace(cfg.ProviderConversationID) == "" {
 		return nil, errors.Errorf("%w: Unreal Agent conversation id is empty", ports.ErrChatResumeFailed)
 	}
-	if err := validateStart(cfg.WorkspacePath, cfg.Permissions, cfg.ReadOnly, cfg.AdditionalDirectories); err != nil {
+	if err := validateStart(cfg.WorkspacePath, cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits, cfg.AdditionalDirectories); err != nil {
+		if cfg.NoFileEdits {
+			// The saved orchestrator cannot come back on this agent; the reason says what to do.
+			return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
+		}
 		return nil, err
 	}
 	if err := d.validateLaunchAuth(ctx, cfg.Env); err != nil {
@@ -140,7 +144,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	return conv, nil
 }
 
-func validateStart(workspace string, permissions ports.PermissionMode, readOnly bool, additional []string) error {
+func validateStart(workspace string, permissions ports.PermissionMode, readOnly, noFileEdits bool, additional []string) error {
 	if !filepath.IsAbs(workspace) {
 		return errors.Errorf("workspace path must be absolute, got %q", workspace)
 	}
@@ -149,6 +153,10 @@ func validateStart(workspace string, permissions ports.PermissionMode, readOnly 
 	}
 	if readOnly {
 		return errors.New("unreal agent does not provide a read-only sandbox")
+	}
+	if noFileEdits {
+		// No approval channel and no sandbox: nothing could stop an edit.
+		return errors.New("unreal agent cannot run without file edits; choose another agent for this orchestrator")
 	}
 	if len(additional) != 0 {
 		return errors.New("unreal agent does not support additional workspace directories")

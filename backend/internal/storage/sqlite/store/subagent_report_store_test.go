@@ -58,7 +58,7 @@ func TestSubagentOwesAResultUntilItsNewestTurnIsReported(t *testing.T) {
 	if claimed, err := s.ClaimPendingReportBatch(ctx, lane, "token", histClock); err != nil || len(claimed) != 1 {
 		t.Fatalf("claimed = %+v, %v", claimed, err)
 	}
-	if n, err := s.AcknowledgeReportBatch(ctx, "", "token", histClock); err != nil || n != 1 {
+	if n, err := s.AcknowledgeReportBatch(ctx, "", "token", histClock, ""); err != nil || n != 1 {
 		t.Fatalf("acknowledged = %d, %v", n, err)
 	}
 	awaits(false)
@@ -83,5 +83,22 @@ func TestSubagentOwesAResultUntilItsNewestTurnIsReported(t *testing.T) {
 	awaits(false)
 	if got, err := s.SubagentOutcomes(ctx, sub.ID); err != nil || len(got) != 2 {
 		t.Fatalf("outcomes on a new branch = %+v, %v, want both turns", got, err)
+	}
+}
+
+func TestChatOpenedInATabNeverHoldsItsParentsResult(t *testing.T) {
+	ctx := context.Background()
+	s, parent, _ := conversationFixture(t)
+	rec := sampleRecord("hist")
+	rec.Kind, rec.ParentSessionID, rec.Mode, rec.Metadata = domain.KindSubagent, parent, domain.SessionModeChat, domain.SessionMetadata{}
+	rec.StartedByUser = true
+	if _, err := s.CreateSession(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if awaits, err := s.AwaitsSubagents(ctx, parent); err != nil || awaits {
+		t.Fatalf("awaits = %v, %v, want the parent free", awaits, err)
+	}
+	if live, err := s.ListLiveSubagents(ctx); err != nil || len(live) != 0 {
+		t.Fatalf("live = %+v, %v, want the chat out of its parent's status", live, err)
 	}
 }

@@ -127,7 +127,8 @@ const findBar = (page: Page) => page.locator('input[aria-label="Find in chat"]')
 
 async function focusSplitShell(page: Page) {
 	await openChatWithFocusedTerminal(page);
-	await page.getByRole("button", { name: "New terminal" }).click();
+	await page.locator("#terminal").getByRole("button", { name: "New tab" }).click();
+	await page.getByRole("menuitem", { name: "New terminal" }).click();
 	await expect(page.getByTestId("chat-shell-terminal")).toBeVisible({ timeout: 15_000 });
 
 	// Back to the transcript, then move the terminal beside it: the layout where
