@@ -928,32 +928,59 @@ function firstBlock(text: string): [string, string] {
 	return end < 0 ? [text.trim(), ""] : [text.slice(0, end).trim(), text.slice(end).replace(/^\s*\n/, "")];
 }
 
-const TRAILING_PROMPT = /<details>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>\s*(?:<!--[\s\S]*?-->\s*)*$/;
 const ONLY_A_FENCE = /^```[^\n]*\n([\s\S]*?)\n```$/;
+
+/** Where `text` starts once the HTML comments and space it opens with are passed. */
+function afterComments(text: string): number {
+	let at = 0;
+	for (;;) {
+		while (at < text.length && text[at]!.trim() === "") at += 1;
+		const end = text.startsWith("<!--", at) ? text.indexOf("-->", at + 4) : -1;
+		if (end < 0) return at;
+		at = end + 3;
+	}
+}
+
+function withoutTags(text: string): string {
+	let plain = "";
+	let open = 0;
+	for (const char of text) {
+		if (char === "<") open += 1;
+		else if (char === ">" && open > 0) open -= 1;
+		else if (open === 0) plain += char;
+	}
+	return plain;
+}
 
 type CommentPrompt = { summary: string; text: string };
 type CommentHeadline = { title: string; labels?: string; rest: string; prompt?: CommentPrompt };
 
 /** A closing details block that holds one code fence and nothing else: a reviewer's prompt for the fix. */
 function trailingPrompt(rest: string): { rest: string; prompt?: CommentPrompt } {
-	const found = TRAILING_PROMPT.exec(rest);
-	const fence = found && ONLY_A_FENCE.exec(found[2]!.replace(/<\/?d[ld]>/g, "").trim());
-	const summary = found?.[1]?.replace(/<[^>]*>/g, "").trim();
-	if (!found || !fence || !summary) return { rest };
-	return { rest: rest.slice(0, found.index).trimEnd(), prompt: { summary, text: fence[1]! } };
+	const start = rest.lastIndexOf("<details>");
+	const end = start < 0 ? -1 : rest.indexOf("</details>", start);
+	if (end < 0) return { rest };
+	const after = rest.slice(end + "</details>".length);
+	const inner = rest.slice(start + "<details>".length, end).trim();
+	const close = inner.indexOf("</summary>");
+	if (afterComments(after) < after.length || !inner.startsWith("<summary>") || close < 0) return { rest };
+	const summary = withoutTags(inner.slice("<summary>".length, close)).trim();
+	const fence = ONLY_A_FENCE.exec(inner.slice(close + "</summary>".length).replace(/<\/?d[ld]>/g, "").trim());
+	if (!summary || !fence) return { rest };
+	return { rest: rest.slice(0, start).trimEnd(), prompt: { summary, text: fence[1]! } };
 }
 
 /** A comment's short opening paragraph as its title, after a reviewer's line of labels ("**Minor** · **Quick win**"). */
 function commentHeadline(body: string): CommentHeadline | null {
-	let [block, rest] = firstBlock(body.replace(/^(?:\s*<!--[\s\S]*?-->)*\s*/, ""));
+	let [block, rest] = firstBlock(body.slice(afterComments(body)));
 	let labels: string | undefined;
-	const bare = block.replace(/<[^>]*>/g, "").trim();
+	const bare = withoutTags(block).trim();
 	if (bare.length <= HEADLINE_LIMIT && HEADLINE_LABELS.test(bare)) {
 		labels = [...bare.matchAll(HEADLINE_LABEL_TEXT)].map((match) => (match[1] ?? match[2] ?? "").trim()).join(" · ");
 		[block, rest] = firstBlock(rest);
 	}
 	if (!block || block.length > HEADLINE_LIMIT || NOT_A_TITLE.test(block)) return null;
-	return { title: block.replace(/^\*\*([^*]+)\*\*$/, "$1"), labels, ...trailingPrompt(rest.replace(/^(?:\s*<!--[\s\S]*?-->)*\s*$/, "")) };
+	return { title: block.replace(/^\*\*([^*]+)\*\*$/, "$1"), labels, ...trailingPrompt(afterComments(rest) < rest.length ? rest : "") };
 }
 
 function FeedbackPrompt({ prompt }: { prompt: CommentPrompt }) {
