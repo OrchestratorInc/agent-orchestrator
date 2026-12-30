@@ -40,6 +40,7 @@ func TestValidateShowsWhatTheChatCan(t *testing.T) {
 		"one twice":      {{Label: "Yes", Text: "Yes."}, {Label: "yes", Text: "Yes!"}},
 		"no label":       {{Label: " ", Text: "Yes."}, {Label: "No", Text: "No."}},
 		"text too long":  {{Label: "Yes", Text: strings.Repeat("a", MaxTextRunes+1)}, {Label: "No", Text: "No."}},
+		"a command":      {{Label: "Yes", Text: " /goal Ship it"}, {Label: "No", Text: "No."}},
 		"empty and more": {{}, {Label: "Yes", Text: "Yes."}, {Label: "No", Text: "No."}},
 	} {
 		if got, err := Validate(in); err == nil {

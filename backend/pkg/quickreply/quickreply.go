@@ -19,7 +19,7 @@ const (
 	MinReplies    = 2
 	MaxReplies    = 4
 	MaxLabelRunes = 60
-	MaxTextRunes  = 1000
+	MaxTextRunes  = 200
 )
 
 // ActivityKind is the kind of the chat.activity event AO Cloud records the
@@ -57,7 +57,7 @@ func InputSchema() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"label":       map[string]any{"type": "string", "maxLength": MaxLabelRunes, "description": "The button's words, two to five, such as \"Merge it\"."},
-			"text":        map[string]any{"type": "string", "maxLength": MaxTextRunes, "description": "The message it sends you as the user's own words. Make it clear on its own, such as \"Yes, merge the date filter PR.\""},
+			"text":        map[string]any{"type": "string", "maxLength": MaxTextRunes, "description": "The message it sends you as the user's own words. It says what the button says, clear on its own, such as \"Yes, merge the date filter PR.\""},
 			"recommended": map[string]any{"type": "boolean", "description": "Marks the one reply you recommend."},
 		},
 		"required": []string{"label", "text"},
@@ -89,6 +89,9 @@ func Validate(replies []Reply) ([]Reply, error) {
 		}
 		if utf8.RuneCountInString(text) > MaxTextRunes {
 			return nil, fmt.Errorf("reply %d has a text over %d characters", index+1, MaxTextRunes)
+		}
+		if strings.HasPrefix(text, "/") {
+			return nil, fmt.Errorf("reply %d has a text that starts with /, which would run as a command", index+1)
 		}
 		if runes := []rune(label); len(runes) > MaxLabelRunes {
 			label = strings.TrimSpace(string(runes[:MaxLabelRunes-1])) + "…"

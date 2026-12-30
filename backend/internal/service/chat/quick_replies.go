@@ -3,13 +3,14 @@ package chat
 import (
 	"context"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
-// ErrQuickRepliesOrchestratorOnly refuses quick replies from a session that is not an orchestrator's.
-var ErrQuickRepliesOrchestratorOnly = errors.New("only an orchestrator can offer quick replies")
+// ErrQuickRepliesOrchestratorOnly refuses quick replies from anyone but the orchestrator whose chat they go to.
+var ErrQuickRepliesOrchestratorOnly = errors.New("only an orchestrator can offer quick replies, and only in its own chat")
 
 // SuggestReplies records the replies an orchestrator offers with the message of the turn it is running, and returns
 // at once: nothing waits for the user, and nothing notifies them.
@@ -18,7 +19,7 @@ func (s *Service) SuggestReplies(ctx context.Context, id domain.SessionID, repli
 	if err != nil {
 		return err
 	}
-	if record.Kind != domain.KindOrchestrator {
+	if from := caller.From(ctx); record.Kind != domain.KindOrchestrator || (from != "" && from != string(id)) {
 		return ErrQuickRepliesOrchestratorOnly
 	}
 	controller, err := s.Controller(id)

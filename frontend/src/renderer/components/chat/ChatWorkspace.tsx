@@ -3111,7 +3111,7 @@ function ChatWorkspaceContent({
 	));
 	const offerShown = offer && !hideComposer && !pendingUserInput && !replying && !pendingReaction && pendingSteerEchoes.length === 0 &&
 		!(repliedTo?.turnId === offer.turnId && repliedTo.sent) ? offer : undefined;
-	const offerDisabled = repliedTo?.turnId === offer?.turnId || Boolean(composerDisabled || newWorkDisabled || chatLogin.locked || (sendBlockedReason && !hostAway));
+	const offerDisabled = repliedTo?.turnId === offer?.turnId || Boolean(composerDisabled || newWorkDisabled || chatLogin.locked || sendBlockedReason);
 	// A pick that may have arrived goes again under its own id, which the host takes once.
 	const quickReplySend = useRef<{ key: string; id: string; pending: boolean }>(undefined);
 	const pickQuickReply = useStableCallback(async (index: number) => {

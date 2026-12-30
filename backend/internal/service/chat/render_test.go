@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/renderpage"
@@ -568,6 +569,13 @@ func TestSuggestRepliesStayOnTheRunningTurnWithoutPausingIt(t *testing.T) {
 	}
 	if len(now().Activities) != 0 {
 		t.Fatalf("activities = %+v, want none an older client would draw", now().Activities)
+	}
+
+	if err := h.svc.SuggestReplies(caller.With(ctx, "another-session"), testSession, offer); !errors.Is(err, chatsvc.ErrQuickRepliesOrchestratorOnly) {
+		t.Fatalf("from another session = %v, want ErrQuickRepliesOrchestratorOnly", err)
+	}
+	if err := h.svc.SuggestReplies(caller.With(ctx, string(testSession)), testSession, offer); err != nil {
+		t.Fatalf("from the orchestrator itself: %v", err)
 	}
 
 	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})

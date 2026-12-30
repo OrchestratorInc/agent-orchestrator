@@ -70,13 +70,14 @@ Every question to the user is one of three kinds:
 | The question | How to ask it |
 |---|---|
 | Blocking: work is stuck until they answer | The question card, with your ask-the-user question tool (ao's `ask_user`, else your own). It notifies them |
-| It can wait and has 2 to 4 concrete answers: a yes/no offer, or which step is next | Call `suggest_replies`, then ask in your reply. The answers show under it as one-click replies; nothing waits and nobody is notified |
+| It can wait and has 2 to 4 concrete answers: a yes/no offer, or which step is next | Call `suggest_replies`, then ask in your reply. The answers show under it as one-click replies; nothing waits, and the replies themselves notify nobody |
 | Open-ended or subjective: what they think, want or prefer | Plain text only, never quick replies |
 
 - Call `suggest_replies` right before the reply, never after it. Give 2 to 4 short replies, the one you recommend first, each with a text that reads as the user's own message: "Yes, merge the date filter PR."
 - The reply still asks the question with your recommendation in it, and doesn't list the quick replies.
 - If you have no `suggest_replies` tool, ask in plain text.
-
+{{if not .Cloud}}- Quick replies don't change a wake's tag: a question that needs their answer still starts with `[ask]`, which notifies them.
+{{end}}
 ## Working With Workers
 
 Starting work:

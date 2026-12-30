@@ -219,25 +219,30 @@ const saysSomething = (item: ConversationItem) =>
 export type OfferedReplies = { turnId: string; messageId: string; replies: readonly QuickReply[] };
 
 /**
- * The quick replies the user can still pick: those of the last turn that offered any, under the last thing it said,
- * while nothing was said to the user since and they have written nothing.
+ * The quick replies the user can still pick: those of the last turn that offered any and said something, under the last
+ * thing it said, while nothing was said to the user since and they have written nothing. Work or a message that came
+ * into the turn after the offer may have led it to another question, so the replies are gone then.
  */
 export function offeredReplies({ items, turns }: Pick<ConversationSnapshot, "items" | "turns">, daemonTurns: ReadonlySet<string>): OfferedReplies | undefined {
-	const at = turns.findLastIndex((turn) => turn.quickReplies && !turn.rolledBack && (turn.state === "completed" || turn.state === "recovered"));
-	const turn = turns[at];
-	if (!turn?.quickReplies) return undefined;
-	const { replies, sequence } = turn.quickReplies;
-	const later = new Set(turns.slice(at + 1).map((entry) => entry.id));
-	const wrote = (item: ConversationItem) => isUserQueuePrompt(item) || isHumanSteer(item) || isAnsweredQuestion(item);
-	if (items.some((item) => wrote(item) && (item.sequence > sequence || (item.turnId !== undefined && later.has(item.turnId))))) return undefined;
 	const facts = turnFacts(turns);
 	const ofTurn = (turnId: string) => shownWakeItems(items.filter((item) => item.turnId === turnId), turns.find((entry) => entry.id === turnId), daemonTurns, false, facts);
-	const said = ofTurn(turn.id).findLast(saysSomething);
-	if (!said || (said.kind === "activity" && said.detail?.orchestratorMessage?.kind !== "tell")) return undefined;
-	const since = items.filter((item) => item.sequence > said.sequence && item.turnId !== turn.id);
-	const spokeSince = since.some((item) => !item.turnId && saysSomething(item)) ||
-		[...new Set(since.flatMap((item) => item.turnId ?? []))].some((turnId) => ofTurn(turnId).some((item) => item.sequence > said.sequence && saysSomething(item)));
-	return spokeSince ? undefined : { turnId: turn.id, messageId: said.id, replies };
+	const wrote = (item: ConversationItem) => isUserQueuePrompt(item) || isHumanSteer(item) || isAnsweredQuestion(item);
+	for (let at = turns.length - 1; at >= 0; at -= 1) {
+		const turn = turns[at]!;
+		if (!turn.quickReplies || turn.rolledBack || (turn.state !== "completed" && turn.state !== "recovered")) continue;
+		const { replies, sequence } = turn.quickReplies;
+		const later = new Set(turns.slice(at + 1).map((entry) => entry.id));
+		if (items.some((item) => wrote(item) && (item.sequence > sequence || (item.turnId !== undefined && later.has(item.turnId))))) return undefined;
+		const said = ofTurn(turn.id).findLast(saysSomething);
+		if (!said) continue;
+		if (said.kind === "activity" && said.detail?.orchestratorMessage?.kind !== "tell") return undefined;
+		if (items.some((item) => item.turnId === turn.id && item.sequence > sequence && (isWorkStep(item) || isSteer(item)))) return undefined;
+		const since = items.filter((item) => item.sequence > said.sequence && item.turnId !== turn.id);
+		const spokeSince = since.some((item) => !item.turnId && saysSomething(item)) ||
+			[...new Set(since.flatMap((item) => item.turnId ?? []))].some((turnId) => ofTurn(turnId).some((item) => item.sequence > said.sequence && saysSomething(item)));
+		return spokeSince ? undefined : { turnId: turn.id, messageId: said.id, replies };
+	}
+	return undefined;
 }
 
 /** A question card the user answered, rather than skipped or let lapse. */

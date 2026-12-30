@@ -2097,6 +2097,41 @@ describe("Orchestrator V2 chat", () => {
 			expect(strip()!.closest("[data-orchestrator-message='tell']")).toHaveTextContent("Audit is clean. Merge it?");
 		});
 
+		it("goes once the turn that offered them works on or takes in another message", () => {
+			const update = show(localChat());
+			const since = (item: Partial<ConversationActivity>, text = "The audit failed. Delete the old branch?"): ConversationSnapshot => {
+				const value = localChat();
+				const step = { kind: "activity", id: "step", turnId: "you", sequence: 13, revision: 0, status: "completed", createdAt: at(1), ...item } as ConversationActivity;
+				return { ...value, latestSequence: 14, items: [...value.items, step, { ...reply("you", 1, text), id: "last", sequence: 14 }] };
+			};
+			expect(strip()).toBeInTheDocument();
+			update(since({ activityKind: "command", summary: "git branch" }));
+			expect(screen.getByText("The audit failed. Delete the old branch?")).toBeInTheDocument();
+			expect(strip()).not.toBeInTheDocument();
+			update(since({ activityKind: "system", summary: "The audit failed.", detail: { event: "steer", senderSessionId: "w1", text: "The audit failed." } }));
+			expect(strip()).not.toBeInTheDocument();
+			update(since({ activityKind: "mcp_tool", summary: "mcp__ao__suggest_replies" }));
+			expect(strip()).toBeInTheDocument();
+		});
+
+		it("stays under its message when a later wake offers replies the user never sees", () => {
+			const update = show(localChat());
+			const silent = later(automation("wake", 2, "Why you woke: the audit finished."));
+			silent.items = [...silent.items, reply("wake", 2, "[silent] Nothing new.")];
+			silent.turns[1]!.quickReplies = { replies: [{ label: "Yes", text: "Yes" }, { label: "No", text: "No" }], sequence: 21 };
+			update(silent);
+			expect(within(strip()!).getByRole("button", { name: /Merge it/ })).toBeInTheDocument();
+		});
+
+		it("can't be picked while messages can't be sent, as when the host is away", () => {
+			const onSend = vi.fn();
+			show(localChat(), { onSend, hostAway: true, sendBlockedReason: "Can't reach the host" });
+			const chip = screen.getByRole("button", { name: /Merge it/ });
+			expect(chip).toBeDisabled();
+			fireEvent.click(chip);
+			expect(onSend).not.toHaveBeenCalled();
+		});
+
 		it("ignores replies it cannot draw", () => {
 			const events = (detail: unknown) => cloudEvents.map((entry) => (entry.sequence === 3 ? event(3, "chat.activity", offer("you", detail)) : entry));
 			const update = show(toSnapshot(session, events({ replies: [{ label: "Only one", text: "Only one" }, { label: 3 }, null] })));
