@@ -133,6 +133,7 @@ type Service struct {
 	wakeMu             sync.Mutex
 	waking             map[domain.SessionID]int
 	sendHolds          map[domain.SessionID]chan struct{}
+	hibernatedAppends  map[domain.SessionID]int
 	wakeRuns           map[domain.SessionID]*wakeRun
 	backgroundWakes    map[domain.SessionID]*backgroundWake
 	autoResumeMu       sync.Mutex
@@ -487,6 +488,7 @@ func New(opts Options) *Service {
 		probed:                 make(map[domain.AgentHarness]ports.ChatCapabilities),
 		waking:                 make(map[domain.SessionID]int),
 		sendHolds:              map[domain.SessionID]chan struct{}{},
+		hibernatedAppends:      map[domain.SessionID]int{},
 		wakeRuns:               make(map[domain.SessionID]*wakeRun),
 		backgroundWakes:        make(map[domain.SessionID]*backgroundWake),
 		promptSuggestionSlots:  make(chan struct{}, 2),
@@ -2009,7 +2011,13 @@ func (s *Service) Send(
 					return domain.ConversationTurn{}, err
 				}
 				msg.ClientPayloadHash = existing.ClientPayloadHash
-				return controller.Send(ctx, msg)
+				admitted, release, admitErr := s.workingController(ctx, id)
+				if admitErr != nil {
+					return domain.ConversationTurn{}, admitErr
+				}
+				turn, sendErr := admitted.Send(ctx, msg)
+				release()
+				return turn, sendErr
 			}
 		}
 	}

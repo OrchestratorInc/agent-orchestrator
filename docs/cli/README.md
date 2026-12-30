@@ -653,7 +653,9 @@ login` signed in to, in the organization the desktop app opens, or with the
 API key in `AO_API_KEY` (see [Orchestrator Cloud API keys](#orchestrator-cloud-api-keys)). It covers
 `ao session ls|get|history|wait|interrupt|answer|kill` (and `get --transcript`), `ao send` (not
 `--steer`), `ao subagent start|ls|wait` (`start` needs `--session`), `ao task
-start|status|wait`, `ao project ls|get`, and `ao artifact
+start|status|wait`, `ao spawn` for a worker (`--project` required; no `--base`,
+`--account`, `--issue`, `--claim-pr`, `--attach` or `--standalone`), `ao project
+ls|get`, `ao folder` (an agent session can only `list`), and `ao artifact
 ls|get|share|unshare|shares`; any other command says it is not available on Orchestrator Cloud yet.
 `share`, `unshare` and `shares` need `ao login` (an API key is refused) and
 Orchestrator running on this machine, which keeps the record of each link.
@@ -737,7 +739,7 @@ the report. Re-running skips rows that already exist.
 | `ao folder create <name> [session...]` | `POST /api/v1/projects/{id}/session-folders`; a folder that already has the name is used |
 | `ao folder add <folder> <session...>`, `ao folder remove <session...>` | `POST /api/v1/projects/{id}/session-folders/assign`; all the sessions move, or none |
 | `ao folder rename <folder> <new-name>` | `PATCH /api/v1/projects/{id}/session-folders/{folderId}` |
-| `ao folder delete <folder>` | `DELETE /api/v1/projects/{id}/session-folders/{folderId}`; deleting keeps the sessions. An agent changes only its own project's folders (403, exit 1) |
+| `ao folder delete <folder>` | `DELETE /api/v1/projects/{id}/session-folders/{folderId}`; deleting keeps the sessions. An agent changes only its own project's folders (403, exit 1). `ao folder` takes `--host` only with `cloud` |
 | `ao orchestrator ls`                | `GET /api/v1/orchestrators`                    |
 | `ao orchestrator get/set-config/pause/unpause <id>`, `ao orchestrator routine ...` | Orchestrator V2 names for `ao project get/set-config` and `ao routine`: same `GET /api/v1/projects/{id}` and `PUT /api/v1/projects/{id}/config`. `pause`/`unpause` set `paused`. `ao routine pause/resume <id>` (and `ao orchestrator routine pause/resume`) use `POST /api/v1/projects/{id}/routines/{routineId}/pause`. `--orchestrator` is an alias of `--project` on `ao spawn` and `ao session` commands. |
 | `ao send`                           | `POST /api/v1/sessions/{id}/send`; `--wait` then polls `GET /api/v1/sessions/{id}`. `--json` prints one object; with `--wait` it also holds the wait outcome and the agent's reply from `GET /api/v1/sessions/{id}/history?limit=1`. |

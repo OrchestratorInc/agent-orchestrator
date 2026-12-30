@@ -1,18 +1,20 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { createContext, useCallback, useContext, useMemo, useRef, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useRestoreSession } from "../hooks/useRestoreSession";
-import { cloudProjectsQueryKey, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, remoteWorkspaceQueryKey, toCloudWorkspace, useWorkspaceQuery, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
+import { cachedRemoteWorkspaces, cloudProjectsQueryKey, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, remoteWorkspaceQueryKey, toCloudWorkspace, useWorkspaceQuery, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useUiStore } from "../stores/ui-store";
+import { machineIdQueryOptions } from "../hooks/useHostMove";
+import { connectedHost } from "./host-clients";
 import { LOCAL_HOST } from "./hosts";
 import { appI18n } from "../i18n/instance";
 import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
 import { anchorSpells, currentSettingsNavigation, missingAnchorNotice, parseAppLink, planAppLink, revealAnchor, type AppLinkProject, type AppLinkTarget } from "./app-links";
 import { OpenSessionInPanel } from "./bot-navigation";
 import { projectNavigateTarget, useNavigateToSession } from "./navigate-to-session";
-import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "./session-links";
+import { CLOUD_LINK_HOST, parseArtifactLink, parseSessionLink, resolveSessionLink, sessionLink } from "./session-links";
 import type { SessionOpenOptions } from "./session-panel";
 
 export const SessionLinkFallbackContext = createContext<{ open: (url: string, cloudProject: boolean) => void; cancel: () => void } | null>(null);
@@ -79,7 +81,29 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 	const queryClient = useQueryClient();
 	const openAppLink = useAppLinkNavigation(remoteHostId);
 	const openInPanel = useContext(OpenSessionInPanel);
+	const router = useRouter();
+	const latest = useRef(0);
+	useEffect(() => () => { latest.current += 1; }, []);
+	const restoreArchived = useCallback(({ projectId, sessionId }: { projectId: string; sessionId: string }, hostId?: string) => {
+		const mutationKey = ["resume-agent", hostId ?? "local", sessionId];
+		if (queryClient.isMutating({ mutationKey }) > 0) return;
+		void queryClient.getMutationCache().build(queryClient, {
+			mutationKey,
+			mutationFn: async () => {
+				const result = await restoreSession(sessionId, hostId);
+				if (result.status !== "success") throw new Error(result.message);
+			},
+		}).execute(undefined).catch((error: unknown) => {
+			showGlobalToast(error instanceof Error ? error.message : "Unable to restore session", undefined, {
+				tone: "error",
+				placement: "top-center",
+				dismissible: true,
+				dedupeKey: `session-link:${hostId ? `${hostId}:` : ""}${projectId}:${sessionId}`,
+			});
+		});
+	}, [queryClient, restoreSession, showGlobalToast]);
 	return useCallback((url: string, options?: SessionOpenOptions) => {
+		latest.current += 1;
 		const place = parseAppLink(url);
 		if (place) {
 			const opened = openAppLink(place);
@@ -96,6 +120,34 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 				dedupeKey: "session-link:error",
 			});
 			return false;
+		}
+		if (target.hostId) {
+			const { projectId, sessionId, hostId } = target;
+			if (hostId === CLOUD_LINK_HOST && fallback) {
+				fallback.open(sessionLink(projectId, sessionId), true);
+				return true;
+			}
+			fallback?.cancel();
+			const plainLink = sessionLink(projectId, sessionId);
+			if (connectedHost(hostId)) {
+				const listed = resolveSessionLink(plainLink, cachedRemoteWorkspaces(queryClient, hostId) ?? []);
+				if (listed?.isTerminated) restoreArchived(listed, hostId);
+				navigateToSession(projectId, sessionId, hostId);
+				return true;
+			}
+			const request = latest.current;
+			const from = router.state.location.href;
+			void queryClient.fetchQuery(machineIdQueryOptions).catch(() => undefined).then((machineId) => {
+				// Another link, or going anywhere else, has taken over since.
+				if (latest.current !== request || router.state.location.href !== from) return;
+				if (machineId === hostId) {
+					const listed = resolveSessionLink(plainLink, queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryOptions.queryKey) ?? []);
+					if (listed?.isTerminated) restoreArchived(listed);
+					navigateToSession(projectId, sessionId);
+				}
+				else showGlobalToast(appI18n.t("deepLink.sessionHostUnavailable"), undefined, { tone: "error", placement: "top-center", dismissible: true, dedupeKey: "session-link:error" });
+			});
+			return true;
 		}
 		if (!source.ready) {
 			showGlobalToast(`Orchestrator could not verify that session. Check the ${remoteHostId ? "host" : sourceKind === "cloud" ? "Cloud" : "daemon"} connection and try again.`, undefined, {
@@ -123,29 +175,13 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 			return false;
 		}
 		fallback?.cancel();
-		const mutationKey = ["resume-agent", remoteHostId ?? "local", resolved.sessionId];
-		if (resolved.isTerminated && !artifact && queryClient.isMutating({ mutationKey }) === 0) {
-			void queryClient.getMutationCache().build(queryClient, {
-				mutationKey,
-				mutationFn: async () => {
-					const result = await restoreSession(resolved.sessionId, remoteHostId);
-					if (result.status !== "success") throw new Error(result.message);
-				},
-			}).execute(undefined).catch((error: unknown) => {
-				showGlobalToast(error instanceof Error ? error.message : "Unable to restore session", undefined, {
-					tone: "error",
-					placement: "top-center",
-					dismissible: true,
-					dedupeKey: `session-link:${remoteHostId ? `${remoteHostId}:` : ""}${resolved.projectId}:${resolved.sessionId}`,
-				});
-			});
-		}
+		if (resolved.isTerminated && !artifact) restoreArchived(resolved, remoteHostId);
 		if (artifact) requestWorkspaceFileOpen(resolved.sessionId, artifact.path, remoteHostId, "artifact");
 		else if (!options?.mainView && openInPanel?.(resolved.sessionId)) return true;
 		if (remoteHostId) navigateToSession(resolved.projectId, resolved.sessionId, remoteHostId);
 		else navigateToSession(resolved.projectId, resolved.sessionId);
 		return true;
-	}, [fallback, navigateToSession, openAppLink, openInPanel, queryClient, remoteHostId, requestWorkspaceFileOpen, restoreSession, showGlobalToast, source, sourceKind]);
+	}, [fallback, navigateToSession, openAppLink, openInPanel, queryClient, remoteHostId, requestWorkspaceFileOpen, restoreArchived, router, showGlobalToast, source, sourceKind]);
 }
 
 type KnownProjects = { find: (id: string) => AppLinkProject | undefined; complete: boolean };
