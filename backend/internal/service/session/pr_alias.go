@@ -122,6 +122,10 @@ func currentHeadRunOutranks(candidate, current domain.CurrentHeadReviewRun) bool
 func mergePRFacts(current, next domain.PRFacts) domain.PRFacts {
 	if next.UpdatedAt.After(current.UpdatedAt) {
 		next.ReviewComments = current.ReviewComments || next.ReviewComments
+		next.UnresolvedThreads = current.UnresolvedThreads || next.UnresolvedThreads
+		next.ThreadsAnswered = current.ThreadsAnswered && next.ThreadsAnswered
+		next.HasChecks = current.HasChecks || next.HasChecks
+		next.FollowUpsExhausted = current.FollowUpsExhausted || next.FollowUpsExhausted
 		next.ExternalApproved = current.ExternalApproved || next.ExternalApproved
 		next.ExternalChangesRequested = current.ExternalChangesRequested || next.ExternalChangesRequested
 		next.ExternalComments = current.ExternalComments || next.ExternalComments
@@ -137,7 +141,7 @@ func mergePRFacts(current, next domain.PRFacts) domain.PRFacts {
 		// The parent is derived from the target branch, so only a record aimed
 		// at the same base can lend it one.
 		if next.StackParent == 0 && sameTargetBranch(next.TargetBranch, current.TargetBranch) {
-			next.StackParent = current.StackParent
+			next.StackParent, next.StackParentURL, next.StackParentSession = current.StackParent, current.StackParentURL, current.StackParentSession
 		}
 		if next.Repo == "" {
 			next.Host, next.Repo = current.Host, current.Repo
@@ -145,6 +149,10 @@ func mergePRFacts(current, next domain.PRFacts) domain.PRFacts {
 		return next
 	}
 	current.ReviewComments = current.ReviewComments || next.ReviewComments
+	current.UnresolvedThreads = current.UnresolvedThreads || next.UnresolvedThreads
+	current.ThreadsAnswered = current.ThreadsAnswered && next.ThreadsAnswered
+	current.HasChecks = current.HasChecks || next.HasChecks
+	current.FollowUpsExhausted = current.FollowUpsExhausted || next.FollowUpsExhausted
 	current.ExternalApproved = current.ExternalApproved || next.ExternalApproved
 	current.ExternalChangesRequested = current.ExternalChangesRequested || next.ExternalChangesRequested
 	current.ExternalComments = current.ExternalComments || next.ExternalComments
@@ -158,7 +166,7 @@ func mergePRFacts(current, next domain.PRFacts) domain.PRFacts {
 		current.HeadSHA = next.HeadSHA
 	}
 	if current.StackParent == 0 && sameTargetBranch(current.TargetBranch, next.TargetBranch) {
-		current.StackParent = next.StackParent
+		current.StackParent, current.StackParentURL, current.StackParentSession = next.StackParent, next.StackParentURL, next.StackParentSession
 	}
 	if current.Repo == "" {
 		current.Host, current.Repo = next.Host, next.Repo

@@ -75,18 +75,19 @@ describe("session presentation", () => {
 	});
 
 	it.each([
-		["building", "Building", "bg-status-working"],
+		["building", "Working", "bg-status-working"],
 		["validating", "Validating", "bg-status-validating"],
-		["needs_review", "In review", "bg-status-in-review"],
-		["ready", "Ready", "bg-status-ready"],
+		["needs_attention", "Needs attention", "bg-status-needs-you"],
+		["ready", "Ready to merge", "bg-status-ready"],
+		["finished", "Finished", "bg-status-merged"],
 		["archive", "Archive", "bg-status-terminated"],
 	] as const)("gives the %s column its own label and palette", (column, label, dotClassName) => {
 		expect(getKanbanColumnView(column)).toMatchObject({ column, label, dotClassName });
 	});
 
 	it("accepts injected labels for Kanban columns", () => {
-		expect(getKanbanColumnView("needs_review", (key) => `translated:${key}`).label).toBe(
-			"translated:column.needs_review",
+		expect(getKanbanColumnView("needs_attention", (key) => `translated:${key}`).label).toBe(
+			"translated:column.needs_attention",
 		);
 	});
 
@@ -109,19 +110,23 @@ describe("session presentation", () => {
 		expect(toKanbanColumn("building", "changes_requested")).toBe("building");
 	});
 
+	// An older daemon left merged PRs in Ready to merge; they are finished.
+	it("moves an older daemon's merged ready session to Finished", () => {
+		expect(toKanbanColumn("ready", "merged")).toBe("finished");
+		expect(toKanbanColumn("ready", "mergeable")).toBe("ready");
+	});
+
 	// A daemon that predates kanbanColumn still sends status, so the fallback
-	// must land each session in the lane the board gave it before the column
-	// existed rather than collapsing every live session into the first lane.
-	// The statuses landing in needs_review are the whole review-feedback loop
-	// as seen from a person's turn -- awaiting review, feedback to answer, a
-	// failing check to decide about -- not only PRs awaiting a first review.
+	// lands each session on the current lane its status implies rather than
+	// collapsing every live session into the first lane: a person-action status
+	// needs attention, an approvable one is ready to merge, a merged one is done.
 	it.each([
 		["mergeable", "ready"],
 		["approved", "ready"],
-		["merged", "ready"],
-		["changes_requested", "needs_review"],
-		["needs_input", "needs_review"],
-		["ci_failed", "needs_review"],
+		["merged", "finished"],
+		["changes_requested", "needs_attention"],
+		["needs_input", "needs_attention"],
+		["ci_failed", "needs_attention"],
 		["review_pending", "validating"],
 		["draft", "validating"],
 		["pr_open", "validating"],
@@ -133,6 +138,30 @@ describe("session presentation", () => {
 		expect(toKanbanColumn("", status)).toBe(column);
 		// An unrecognized column (newer daemon, unknown lane) takes the same path.
 		expect(toKanbanColumn("bogus", status)).toBe(column);
+	});
+
+	// needs_review is no longer a lane: an older daemon's card in it needs
+	// attention when a person has something to fix, and otherwise goes where
+	// its status puts a card with no column.
+	it.each([
+		["ci_failed", "needs_attention"],
+		["changes_requested", "needs_attention"],
+		["review_pending", "validating"],
+		["pr_open", "validating"],
+		["working", "building"],
+		["mergeable", "ready"],
+		["approved", "ready"],
+		["draft", "validating"],
+	] as const)("moves an older daemon's needs_review %s session to %s", (status, column) => {
+		expect(toKanbanColumn("needs_review", status)).toBe(column);
+	});
+
+	// An older daemon left a session whose only PR closed without merge in
+	// ready, with the agent's own status: its display status says it settled.
+	it("moves an older daemon's settled ready session to finished", () => {
+		expect(toKanbanColumn("ready", "idle", "Closed without merge")).toBe("finished");
+		expect(toKanbanColumn("ready", "idle", "Merged")).toBe("finished");
+		expect(toKanbanColumn("ready", "idle", "Needs approval")).toBe("ready");
 	});
 
 	it("keeps lifecycle predicates independent of presentation labels", () => {

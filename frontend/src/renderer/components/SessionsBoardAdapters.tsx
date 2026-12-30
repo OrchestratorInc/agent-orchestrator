@@ -116,6 +116,8 @@ export function toBoardSessionPresentation(
 		trackerIssue: issue,
 		updatedAt: session.updatedAt,
 		lastUserMessageAt: session.lastUserMessageAt,
+		nextStep: session.nextStep,
+		nextStepLinks: session.nextStepLinks,
 	};
 }
 
@@ -136,6 +138,7 @@ export function BoardSessionCardAdapter({
 	onOpenArtifacts,
 	onShare,
 	onTerminate,
+	openSessionFor,
 	session,
 }: {
 	backgroundTasks?: ReactNode;
@@ -150,6 +153,8 @@ export function BoardSessionCardAdapter({
 	/** Opens the share dialog for this session; set only where this person can share it. */
 	onShare?: () => void;
 	onTerminate?: (choice: SessionArchiveChoice) => void;
+	/** Opens a session the card's next step names; nothing for one it cannot. */
+	openSessionFor?: (sessionId: string) => (() => void) | undefined;
 	session: WorkspaceSession;
 	/** The people in this session when it is shared. */
 	participants?: readonly SessionPerson[];
@@ -168,6 +173,7 @@ export function BoardSessionCardAdapter({
 			onOpenArtifacts={onOpenArtifacts}
 			onShare={onShare}
 			onTerminate={onTerminate}
+			openSessionFor={openSessionFor}
 			session={session}
 		/>
 	);
@@ -264,6 +270,7 @@ function DesktopSessionCard({
 	onOpenPR,
 	onShare,
 	onTerminate,
+	openSessionFor,
 	session,
 	still = false,
 }: {
@@ -283,6 +290,7 @@ function DesktopSessionCard({
 	onOpenPR?: (url: string, section?: PRTabSection) => void;
 	onShare?: () => void;
 	onTerminate?: (choice: SessionArchiveChoice) => void;
+	openSessionFor?: (sessionId: string) => (() => void) | undefined;
 	session: WorkspaceSession;
 	participants?: readonly SessionPerson[];
 	me?: string;
@@ -415,6 +423,7 @@ function DesktopSessionCard({
 					t("shell.lastMessageAt", { time: formatTimeCompact(timestamp) }),
 			}}
 			onOpen={onOpen}
+			openSessionFor={openSessionFor}
 			resource={resourcePresentation}
 			overlay={people || shareButton ? (
 				<span className="inline-flex items-center gap-1">

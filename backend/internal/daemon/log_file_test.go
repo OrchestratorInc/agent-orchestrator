@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,14 +24,21 @@ func readLog(t *testing.T, path string) string {
 // log must land in its data dir and survive the process.
 func TestNewLoggerPersistsToDataDir(t *testing.T) {
 	dataDir := t.TempDir()
+	t.Cleanup(func(previous *slog.Logger) func() { return func() { slog.SetDefault(previous) } }(slog.Default()))
 	log, openFile := newDaemonLogger()
 	log.Info("waiting for another AO process to release the data dir")
 	openFile(dataDir)
 	log.Error("reconcile: live pass failed, skipping", "sessionID", "mer-1")
+	// The lifecycle sweep logs through slog.Default(); its lines only ever
+	// reached stderr, so the desktop log, never daemon.log.
+	slog.Default().Info("lifecycle: PR CI judged against its base branch", "pr", "pr1")
 
 	got := readLog(t, filepath.Join(dataDir, daemonLogName))
 	if !strings.Contains(got, "reconcile: live pass failed, skipping") || !strings.Contains(got, "sessionID=mer-1") {
 		t.Fatalf("daemon.log = %q, want the logged record", got)
+	}
+	if !strings.Contains(got, "lifecycle: PR CI judged against its base branch") {
+		t.Fatalf("daemon.log = %q, want slog.Default()'s record too", got)
 	}
 	// Before the data-dir lock, a predecessor may still rotate daemon.log.
 	if strings.Contains(got, "waiting for another AO process") {
