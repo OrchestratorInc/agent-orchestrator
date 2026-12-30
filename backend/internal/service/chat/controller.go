@@ -2322,7 +2322,9 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, armVers
 	if !created {
 		// Lost a race with a concurrent identical click. Report the turn it
 		// created rather than opening a second one.
-		if existing, lookupErr := recordedRetryTurn(ctx, c.store, c.conversation.ID, turnID); lookupErr == nil && existing != nil {
+		if existing, lookupErr := recordedRetryTurn(ctx, c.store, c.conversation.ID, turnID); lookupErr != nil {
+			return domain.ConversationTurn{}, lookupErr
+		} else if existing != nil {
 			return *existing, nil
 		}
 		return domain.ConversationTurn{}, ErrTurnNotRetryable

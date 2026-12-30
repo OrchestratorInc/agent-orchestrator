@@ -49,10 +49,13 @@ type timeoutProbeSessionService struct {
 
 type timeoutProbeRetryService struct {
 	controllers.ConversationService
+	setup  time.Duration
 	budget time.Duration
 }
 
 func (s *timeoutProbeRetryService) RetryTurn(ctx context.Context, _ domain.SessionID, _ string) (domain.ConversationTurn, error) {
+	ctx, cancel := ports.ExtendSpawnRequestBudget(ctx, s.setup)
+	defer cancel()
 	s.budget = remainingRequestBudget(ctx)
 	return domain.ConversationTurn{ID: "retry"}, nil
 }
@@ -614,8 +617,8 @@ func TestResumeAgentRouteUsesExtendedTimeout(t *testing.T) {
 	}
 }
 
-func TestRetryTurnRouteUsesResumeTimeout(t *testing.T) {
-	svc := &timeoutProbeRetryService{}
+func TestRetryTurnRouteExtendsResumeTimeoutForSetup(t *testing.T) {
+	svc := &timeoutProbeRetryService{setup: 20 * time.Minute}
 	router := NewRouterWithControl(
 		config.Config{RequestTimeout: 250 * time.Millisecond},
 		discardLogger(),
@@ -628,7 +631,7 @@ func TestRetryTurnRouteUsesResumeTimeout(t *testing.T) {
 	if response.Code != http.StatusAccepted {
 		t.Fatalf("POST retry status = %d, want 202; body=%s", response.Code, response.Body.String())
 	}
-	want := 3*ports.ChatStartLimit + time.Minute
+	want := ports.AgentResumeRequestBudget + 20*time.Minute
 	if svc.budget < want-5*time.Second || svc.budget > want {
 		t.Fatalf("retry budget = %s, want about %s", svc.budget, want)
 	}

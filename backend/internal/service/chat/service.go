@@ -3853,6 +3853,10 @@ func (s *Service) retryTurn(ctx context.Context, id domain.SessionID, turnID str
 type retryResume struct {
 	done chan struct{}
 	err  error
+	// deadline is set once Setup extends the resume; extended is closed and
+	// replaced each time. Both are guarded by retryResumeMu.
+	deadline time.Time
+	extended chan struct{}
 }
 
 // RetryResumeError wraps a lifecycle failure from retry-triggered resume.
@@ -3922,19 +3926,21 @@ func (s *Service) resumeRefusedRetry(ctx context.Context, id domain.SessionID, t
 			s.retryResumeMu.Unlock()
 			return nil, nil
 		}
-		pending = &retryResume{done: make(chan struct{})}
+		pending = &retryResume{done: make(chan struct{}), extended: make(chan struct{})}
 		if s.retryResumes == nil {
 			s.retryResumes = make(map[domain.SessionID]*retryResume)
 		}
 		s.retryResumes[id] = pending
 
-		budget := ports.AgentResumeRequestBudget
-		if deadline, ok := ctx.Deadline(); ok {
-			budget = max(budget, time.Until(deadline))
-		}
-		resumeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
+		resumeCtx, release := ports.NewSharedSpawnRequestContext(ctx, ports.AgentResumeRequestBudget, func(total time.Duration) {
+			s.retryResumeMu.Lock()
+			defer s.retryResumeMu.Unlock()
+			pending.deadline = time.Now().Add(total)
+			close(pending.extended)
+			pending.extended = make(chan struct{})
+		})
 		go func() {
-			defer cancel()
+			defer release()
 			resumeErr := s.resumeAgent(resumeCtx, id)
 			if errors.Is(resumeErr, ports.ErrAgentAuthRequired) {
 				resumeErr = ports.ErrChatAuthRequired
@@ -3948,17 +3954,28 @@ func (s *Service) resumeRefusedRetry(ctx context.Context, id domain.SessionID, t
 	}
 	s.retryResumeMu.Unlock()
 
-	select {
-	case <-pending.done:
-		if err := ctx.Err(); err != nil {
-			return nil, err
+	for {
+		s.retryResumeMu.Lock()
+		deadline, extended := pending.deadline, pending.extended
+		s.retryResumeMu.Unlock()
+		if !deadline.IsZero() {
+			// Keep this request open as long as the Setup it is waiting on.
+			_, cancel := ports.ExtendSpawnRequestBudget(ctx, time.Until(deadline))
+			cancel()
 		}
-		if pending.err != nil {
-			return nil, &RetryResumeError{Cause: pending.err}
+		select {
+		case <-pending.done:
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if pending.err != nil {
+				return nil, &RetryResumeError{Cause: pending.err}
+			}
+			return nil, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-extended:
 		}
-		return nil, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
 	}
 }
 

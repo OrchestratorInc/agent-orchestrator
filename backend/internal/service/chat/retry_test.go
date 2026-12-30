@@ -873,6 +873,8 @@ func TestRetryRecoversAnExitedAuthenticationController(t *testing.T) {
 		if attempts.Add(1) == 1 {
 			return ports.ErrAgentAuthRequired
 		}
+		resumeCtx, cancel := ports.ExtendSpawnRequestBudget(resumeCtx, 20*time.Minute)
+		defer cancel()
 		resuming <- resumeCtx
 		select {
 		case <-allowResume:
@@ -892,7 +894,23 @@ func TestRetryRecoversAnExitedAuthenticationController(t *testing.T) {
 		t.Fatal("sent a prompt while signed out")
 	}
 
-	leaderCtx, stopLeader := context.WithCancel(ctx)
+	const wantBudget = 20*time.Minute + ports.AgentResumeRequestBudget
+	extended := make(chan time.Duration, 3)
+	requestCtx := func() context.Context {
+		return ports.WithSpawnRequestBudget(ctx, time.Minute, func(total time.Duration) { extended <- total })
+	}
+	awaitExtension := func(caller string) {
+		t.Helper()
+		select {
+		case total := <-extended:
+			if total < wantBudget {
+				t.Fatalf("%s request extended to %s, want at least %s", caller, total, wantBudget)
+			}
+		case <-ctx.Done():
+			t.Fatalf("%s request was not extended with the shared resume's Setup", caller)
+		}
+	}
+	leaderCtx, stopLeader := context.WithCancel(requestCtx())
 	defer stopLeader()
 	leaderResult := make(chan error, 1)
 	go func() {
@@ -903,12 +921,13 @@ func TestRetryRecoversAnExitedAuthenticationController(t *testing.T) {
 	select {
 	case resumeCtx = <-resuming:
 		deadline, _ := resumeCtx.Deadline()
-		if remaining := time.Until(deadline); remaining < ports.AgentResumeRequestBudget-5*time.Second {
-			t.Fatalf("shared resume has %s remaining, want about %s", remaining, ports.AgentResumeRequestBudget)
+		if remaining := time.Until(deadline); remaining < wantBudget-5*time.Second {
+			t.Fatalf("shared resume has %s remaining, want about %s", remaining, wantBudget)
 		}
 	case <-ctx.Done():
 		t.Fatal("first retry did not start resuming")
 	}
+	awaitExtension("first")
 
 	type outcome struct {
 		turn domain.ConversationTurn
@@ -916,7 +935,7 @@ func TestRetryRecoversAnExitedAuthenticationController(t *testing.T) {
 	}
 	waiterResults := make(chan outcome, 2)
 	for range 2 {
-		waiterCtx := &retryWaitContext{Context: ctx, waiting: make(chan struct{})}
+		waiterCtx := &retryWaitContext{Context: requestCtx(), waiting: make(chan struct{})}
 		go func() {
 			turn, err := h.svc.RetryTurn(waiterCtx, testSession, source.ID)
 			waiterResults <- outcome{turn, err}
@@ -928,6 +947,7 @@ func TestRetryRecoversAnExitedAuthenticationController(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("retry did not wait for the shared resume")
 		}
+		awaitExtension("waiting")
 	}
 	stopLeader()
 	select {

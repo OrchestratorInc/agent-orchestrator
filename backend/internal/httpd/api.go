@@ -428,6 +428,8 @@ func setupRoute(req *http.Request) bool {
 	case "/api/v1/sessions", "/api/v1/cloud-spawns", "/api/v1/orchestrators", "/api/v1/sessions/{sessionId}/restore",
 		// The first open of an imported chat runs Setup in its new workspace.
 		"/api/v1/sessions/{sessionId}/resume-agent",
+		// An authentication retry may resume into a reclaimed workspace, which runs Setup.
+		"/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/retry",
 		// A fork spawns a session, whose Setup runs in its new worktree.
 		"/api/v1/sessions/{sessionId}/fork",
 		// A session moved from AO Cloud is spawned, which runs Setup.
@@ -505,7 +507,6 @@ func (a *API) Register(root chi.Router) {
 				computerUse := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				question := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				stackMerge := middleware.Timeout(max(timeout, 3*time.Minute))(next)
-				retryTurn := middleware.Timeout(max(timeout, ports.AgentResumeRequestBudget))(next)
 				connectorTest := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				browserAction := middleware.Timeout(max(timeout, browserActionBudget))(next)
 				browserCommand := middleware.Timeout(max(timeout, browserCommandBudget))(next)
@@ -564,24 +565,21 @@ func (a *API) Register(root chi.Router) {
 						stackMerge.ServeHTTP(w, req)
 						return
 					}
-					if req.Method == http.MethodPost && chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/retry" {
-						retryTurn.ServeHTTP(w, req)
-						return
-					}
 					// A spawn, an orchestrator start or a restore runs the project's
 					// Setup inside the request, and a Setup step may take far longer
 					// than one REST request: the operation extends this budget by its
 					// Setup steps' limits once it knows its project.
 					if setupRoute(req) {
 						budget := max(timeout, setupRequestBudget)
-						// A move from AO Cloud fetches its branch from origin before the spawn.
 						if attachmentUploadRoute(req) {
 							budget = max(timeout, 10*time.Minute)
 						}
+						// A move from AO Cloud fetches its branch from origin before the spawn.
 						if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/move/import" {
 							budget = max(timeout, 30*time.Minute)
 						}
-						if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" {
+						if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/sessions/{sessionId}/resume-agent" ||
+							pattern == "/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/retry" {
 							// Resuming a large imported Codex thread can take over a minute.
 							budget = max(budget, ports.AgentResumeRequestBudget)
 						}
