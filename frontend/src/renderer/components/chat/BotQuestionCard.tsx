@@ -113,7 +113,7 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 	const question = questions[step];
 	if (!question) return null;
 
-	async function send(action: InputAction, content?: Record<string, unknown>) {
+	async function send(action: InputAction, content?: Record<string, unknown>, typed?: string) {
 		if (!requestId || !onResolve) return;
 		setSending(true);
 		setError(undefined);
@@ -123,6 +123,7 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 			forgetQuestionDraft(activity.id);
 		} catch (reason) {
 			setError(reason instanceof Error ? reason.message : t("bots.question.sendFailed"));
+			if (typed?.trim()) setDraft(typed);
 			setSending(false);
 		}
 	}
@@ -135,7 +136,7 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 		setStep(next);
 	}
 
-	function answer(next: Record<string, unknown>) {
+	function answer(next: Record<string, unknown>, typed?: string) {
 		setValues(next);
 		if (step < questions.length - 1) {
 			goTo(step + 1, next);
@@ -143,7 +144,7 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 		}
 		// The last answer keeps what was written until it is accepted, so a failed send can be retried.
 		const answered = questions.some((entry) => !blank(next[entry.name]) || (entry.other !== undefined && !blank(next[entry.other])));
-		void (answered ? send("accept", next) : send("decline"));
+		void (answered ? send("accept", next, typed) : send("decline", undefined, typed));
 	}
 
 	// A single choice has one answer: a pick clears a typed answer, and the other way round.
@@ -189,7 +190,7 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 		if (disabled) return;
 		if (!question!.multi) {
 			setDraft(undefined);
-			answer(withAnswer(question!.name, value));
+			answer(withAnswer(question!.name, value), draft);
 			return;
 		}
 		const picked = Array.isArray(values[question!.name]) ? (values[question!.name] as string[]) : [];
