@@ -39,9 +39,10 @@ func TestGetLaunchCommandBuildsArgv(t *testing.T) {
 	plugin := &Plugin{resolvedBinary: "goose"}
 
 	cmd, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{
-		Permissions:  ports.PermissionModeBypassPermissions,
-		Prompt:       "-fix this",
-		SystemPrompt: "be terse",
+		BrowserRunCommand: "/test path/ao",
+		Permissions:       ports.PermissionModeBypassPermissions,
+		Prompt:            "-fix this",
+		SystemPrompt:      "be terse",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +51,7 @@ func TestGetLaunchCommandBuildsArgv(t *testing.T) {
 	want := []string{
 		"env", "GOOSE_MODE=auto",
 		"goose", "run",
+		"--with-extension", "'/test path/ao' mcp --browser-run-only",
 		"--system", "be terse",
 		"-t", "", "--interactive",
 	}
@@ -434,9 +436,10 @@ func TestGetRestoreCommandReadsAgentSessionID(t *testing.T) {
 	plugin := &Plugin{resolvedBinary: "goose"}
 
 	cmd, ok, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{
-		Permissions:      ports.PermissionModeAuto,
-		SystemPrompt:     "restore inline wins",
-		SystemPromptFile: filepath.Join(t.TempDir(), "missing.md"),
+		BrowserRunCommand: "/a'b/ao",
+		Permissions:       ports.PermissionModeAuto,
+		SystemPrompt:      "restore inline wins",
+		SystemPromptFile:  filepath.Join(t.TempDir(), "missing.md"),
 		Session: ports.SessionRef{
 			Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "20260720_1"},
 		},
@@ -449,7 +452,8 @@ func TestGetRestoreCommandReadsAgentSessionID(t *testing.T) {
 	}
 	want := []string{
 		"env", "GOOSE_MODE=auto",
-		"goose", "session", "--system", "restore inline wins", "--resume", "--session-id", "20260720_1",
+		"goose", "session", "--with-extension", `'/a'\''b/ao' mcp --browser-run-only`,
+		"--system", "restore inline wins", "--resume", "--session-id", "20260720_1",
 	}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("restore cmd\nwant: %#v\n got: %#v", want, cmd)
