@@ -142,7 +142,7 @@ function stepTool(name: string, args: Record<string, unknown>): { tool: string; 
 	const lower = name.toLowerCase();
 	if (name === "press" && !isSet(args, "key") && PRESS_TARGETS.some((key) => isSet(args, key))) return { tool: "click", args };
 	if (STEP_ALIASES[lower]) return { tool: STEP_ALIASES[lower], args };
-	if (KEY_STEPS.has(lower)) return { tool: "press_key", args: { ...args, key: args.key ?? lower } };
+	if (KEY_STEPS.has(lower)) return { tool: "press_key", args: { ...args, key: lower } };
 	return { tool: name, args };
 }
 
@@ -211,6 +211,9 @@ export function planCall(tool: string, args: Record<string, unknown>): CallPlan 
 		if (!name) return [];
 		const { tool: runsAs, args: stepArgs } = stepTool(name, given);
 		const where = `run_steps step ${index + 1} (${name})`;
+		if (KEY_STEPS.has(name.toLowerCase()) && ["key", "keys"].some((key) => isSet(given, key))) {
+			throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${where}: the step's name is the key it presses; don't also give one in key or keys.`);
+		}
 		if (!STEP_TOOLS.has(runsAs)) {
 			throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${where}: a step on a lent screen is one of ${[...STEP_TOOLS].join(", ")}.`);
 		}

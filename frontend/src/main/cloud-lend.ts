@@ -116,7 +116,7 @@ const SENSITIVE_APPS = [
 	"1password", "1password 7", "bitwarden", "dashlane", "mail", "microsoft outlook", "outlook",
 ];
 
-const COMMIT_KEYS = new Set(["return", "enter", "kp_enter", "keypadenter"]);
+const COMMIT_KEY = /return|enter|linefeed|[\r\n]/i;
 
 export class LendRefusal extends Error {
 	constructor(readonly status: "denied" | "failed" | "paused", readonly code: string, message: string) {
@@ -194,11 +194,8 @@ type Resolved = {
 /** Keys and text that commit something (send, submit): always confirmed. */
 export function commitsSomething(tool: string, args: Record<string, unknown>): boolean {
 	if (tool === "press_key" || tool === "hotkey") {
-		const keys = [args.key, ...(Array.isArray(args.keys) ? args.keys : [])]
-			.filter((key): key is string => typeof key === "string")
-			.map((key) => key.toLowerCase());
 		// A chord such as cmd+return commits too.
-		return keys.some((key) => key.split("+").some((part) => COMMIT_KEYS.has(part.trim())));
+		return [args.key, args.keys].flat().some((key) => typeof key === "string" && COMMIT_KEY.test(key));
 	}
 	if (tool === "type_text" || tool === "set_value") {
 		const text = typeof args.text === "string" ? args.text : typeof args.value === "string" ? args.value : "";

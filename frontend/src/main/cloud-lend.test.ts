@@ -399,8 +399,10 @@ describe("step classification", () => {
 		expect(commitsSomething("run_steps", { steps: [{ tool: "type_text", args: { text: "hi" } }] })).toBe(false);
 		// Steps are read as the tool they run as, and a chord with Return commits.
 		expect(commitsSomething("run_steps", { steps: [{ tool: "return" }] })).toBe(true);
+		expect(commitsSomething("run_steps", { steps: [{ return: { key: "space" } }] })).toBe(true);
 		expect(commitsSomething("run_steps", { steps: [{ key: { key: "Enter" } }] })).toBe(true);
 		expect(commitsSomething("hotkey", { keys: ["cmd+return"] })).toBe(true);
+		for (const key of ["KP_Enter", "NumpadEnter", "cmd-return", "\n"]) expect(commitsSomething("press_key", { key }), JSON.stringify(key)).toBe(true);
 	});
 
 	it("knows a blob from prose", () => {
@@ -592,6 +594,9 @@ describe("window scope", () => {
 			["type_text", { element_token: "s5:4", text: "other\n", value: "harmless" }],
 			["type_text", { element_token: "s5:4", text: ["other\n"] }],
 			["run_steps", { pid: 7, window_id: 1, steps: [{ set: { element_token: "s5:4", text: "harmless", value: "other\n" } }] }],
+			["run_steps", { pid: 7, window_id: 1, steps: [{ tool: "return", args: { key: "space" } }] }],
+			["run_steps", { pid: 7, window_id: 1, steps: [{ Enter: { keys: ["space"] } }] }],
+			["run_steps", { pid: 7, window_id: 1, steps: [{ space: { key: "return" } }] }],
 		] as const).entries()) {
 			expect((await step(socket, `two-${index}`, tool, args)).error, JSON.stringify(args)).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
 		}
