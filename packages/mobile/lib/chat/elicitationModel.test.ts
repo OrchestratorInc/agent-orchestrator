@@ -58,6 +58,7 @@ describe("mobile Chat elicitation model", () => {
 
 	it("drops generic form instructions so the actual question leads", () => {
 		expect(elicitationPromptCopy("Please answer the following questions.")).toBeUndefined();
+		expect(elicitationPromptCopy("Please answer the following question:")).toBeUndefined();
 		expect(elicitationPromptCopy("Choose the rollout strategy for production.")).toBe("Choose the rollout strategy for production.");
 	});
 });
