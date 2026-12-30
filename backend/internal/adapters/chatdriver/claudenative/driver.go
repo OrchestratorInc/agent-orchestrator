@@ -122,6 +122,24 @@ func allowBypassPermissions(env map[string]string) bool {
 	return strings.TrimSpace(os.Getenv("IS_SANDBOX")) != ""
 }
 
+func permissionArgs(cfg ports.ChatStartConfig, allowBypass bool) ([]string, error) {
+	mode := permissionMode(cfg.Permissions)
+	if cfg.NoFileEdits || cfg.ReadOnly || cfg.DisableTools {
+		return []string{"--permission-mode", "default"}, nil
+	}
+	if !allowBypass && mode == "bypassPermissions" {
+		return nil, errors.Errorf("%w: Claude Code refuses bypass-permissions when running as root without IS_SANDBOX", ports.ErrChatPermissionModeUnsupported)
+	}
+	var args []string
+	if allowBypass {
+		args = append(args, "--allow-dangerously-skip-permissions")
+	}
+	if mode == "auto" {
+		mode = "default"
+	}
+	return append(args, "--permission-mode", mode), nil
+}
+
 func (d *driver) open(ctx context.Context, cfg ports.ChatStartConfig, id string, reconnect, fresh bool) (ports.ChatConversation, error) {
 	if ports.InRemovedCloudSandbox(cfg.WorkspacePath) {
 		return nil, ports.ErrCloudSandboxRemoved
@@ -204,21 +222,11 @@ func (d *driver) open(ctx context.Context, cfg ports.ChatStartConfig, id string,
 			}
 			allowBypass := allowBypassPermissions(env)
 			bypassBlocked = !allowBypass
-			mode := permissionMode(cfg.Permissions)
-			if cfg.NoFileEdits || cfg.ReadOnly || cfg.DisableTools {
-				mode = "default"
-			} else {
-				if !allowBypass && mode == "bypassPermissions" {
-					return empty, errors.Errorf("%w: Claude Code refuses bypass-permissions when running as root without IS_SANDBOX", ports.ErrChatPermissionModeUnsupported)
-				}
-				if allowBypass {
-					args = append(args, "--allow-dangerously-skip-permissions")
-				}
-				if mode == "auto" {
-					mode = "default"
-				}
+			permArgs, err := permissionArgs(cfg, allowBypass)
+			if err != nil {
+				return empty, err
 			}
-			args = append(args, "--permission-mode", mode)
+			args = append(args, permArgs...)
 			if cfg.DisableTools {
 				args = append(args, "--tools=", "--strict-mcp-config", "--disallowedTools=mcp__*", "--name", "Background task")
 				init["systemPrompt"] = prompt

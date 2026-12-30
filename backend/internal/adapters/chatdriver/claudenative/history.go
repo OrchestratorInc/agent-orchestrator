@@ -130,7 +130,10 @@ func (c *conversation) ReadHistory(ctx context.Context) ([]ports.ChatEvent, erro
 		}
 		var r historyRecord
 		if err := json.Unmarshal(line, &r); err != nil {
-			return nil, err
+			if c.driver != nil && c.driver.log != nil {
+				c.driver.log.Warn("skipping malformed Claude transcript line", "sessionID", c.info.ID, "error", err)
+			}
+			continue
 		}
 		if r.UUID == "" || r.IsSidechain {
 			continue

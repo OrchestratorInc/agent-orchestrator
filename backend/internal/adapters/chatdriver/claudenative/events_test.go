@@ -1,14 +1,18 @@
 package claudenative
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -875,6 +879,35 @@ func TestReadHistoryWalksActiveBranchAndCompaction(t *testing.T) {
 	if strings.Join(texts, "|") != "keep me|reply 0" {
 		t.Fatalf("compaction without follow-up prompt = %v, want [keep me reply 0]", texts)
 	}
+
+	var logged bytes.Buffer
+	if err := os.WriteFile(filepath.Join(project, sessionID+".jsonl"), []byte(strings.Join([]string{
+		`{"type":"user","uuid":"u0","parentUuid":"","message":{"content":"hello"}}`,
+		`{"type":"assistant","uuid":"a0","parentUuid":"u0","message":{"id":"m0","content":[{"type":"text","text":"world"}]}}`,
+		`{"type":"assistant","uuid":"cut-off`,
+	}, "\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := newConversation(&driver{plugin: claudecode.New(), log: slog.New(slog.NewTextHandler(&logged, nil))}, ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), Env: map[string]string{"CLAUDE_CONFIG_DIR": dir},
+	}, &persistenthost.Transport{})
+	c.info.ID = sessionID
+	events, err := c.ReadHistory(t.Context())
+	if err != nil {
+		t.Fatalf("cut-off transcript line broke ReadHistory: %v", err)
+	}
+	texts = nil
+	for _, ev := range events {
+		if ev.Kind == ports.ChatEventUserMessageCompleted || ev.Kind == ports.ChatEventMessageCompleted {
+			texts = append(texts, ev.Text)
+		}
+	}
+	if strings.Join(texts, "|") != "hello|world" {
+		t.Fatalf("replay after cut-off line = %v, want [hello world]", texts)
+	}
+	if !strings.Contains(logged.String(), "skipping malformed Claude transcript line") {
+		t.Fatalf("expected warning log for cut-off line, got %q", logged.String())
+	}
 }
 
 func TestMCPInitPollsPendingAndSignInHonorsRequiresUserAction(t *testing.T) {
@@ -963,10 +996,21 @@ func TestEmitAfterCloseDoesNotPanic(t *testing.T) {
 	r, w := io.Pipe()
 	c := newConversation(&driver{}, ports.ChatStartConfig{}, &persistenthost.Transport{Stdin: stdin, Stdout: r})
 	c.startReader()
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for range 200 {
+			c.emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
+		}
+	}()
 	_ = w.Close()
 	for range c.Events() {
 	}
-	c.emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
+	wg.Wait()
+	for range 100 {
+		c.emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
+	}
 }
 
 func TestProviderCycleStreamsTurnlessAndDoesNotEndUserTurn(t *testing.T) {
@@ -996,27 +1040,26 @@ func TestProviderCycleStreamsTurnlessAndDoesNotEndUserTurn(t *testing.T) {
 		}
 	}
 
-	c.handle(frame{Type: "stream_event", Event: struct {
-		Type    string
-		Index   int
-		Message struct{ ID string }
-		Delta   block
-	}{Type: "message_start", Message: struct{ ID string }{ID: "cyc2"}}})
+	decode := func(raw string) frame {
+		t.Helper()
+		var m frame
+		if err := json.Unmarshal([]byte(raw), &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	c.handle(decode(`{"type":"stream_event","event":{"type":"message_start","message":{"id":"cyc2"}}}`))
 	ref, err := c.SendTurn(t.Context(), ports.ChatUserMessage{Text: "hello"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.handle(frame{Type: "result", Subtype: "success", UUID: "cyc-res2", Users: []string{"bg-2"}, Queued: 1})
+	c.handle(decode(`{"type":"result","subtype":"success","uuid":"cyc-res2","user_message_uuids":["bg-2"],"queued_turn_count":1}`))
 	if c.turn != ref.ProviderTurnID {
 		t.Fatalf("provider cycle result ended user turn %q", ref.ProviderTurnID)
 	}
-	c.handle(frame{Type: "user", UUID: ref.ProviderTurnID, IsReplay: true})
-	var replyFrame frame
-	if err := json.Unmarshal([]byte(`{"type":"assistant","message":{"id":"u1m","content":[{"type":"text","text":"User reply"}]}}`), &replyFrame); err != nil {
-		t.Fatal(err)
-	}
-	c.handle(replyFrame)
-	c.handle(frame{Type: "result", Subtype: "success", UUID: "u1-res", Users: []string{ref.ProviderTurnID}})
+	c.handle(decode(`{"type":"user","uuid":"` + ref.ProviderTurnID + `","isReplay":true}`))
+	c.handle(decode(`{"type":"assistant","message":{"id":"u1m","content":[{"type":"text","text":"User reply"}]}}`))
+	c.handle(decode(`{"type":"result","subtype":"success","uuid":"u1-res","user_message_uuids":["` + ref.ProviderTurnID + `"]}`))
 	if c.turn != "" {
 		t.Fatal("matching result did not complete user turn")
 	}
@@ -1045,6 +1088,17 @@ func TestRootWithoutSandboxBlocksBypassPermissions(t *testing.T) {
 	}
 	if !allowBypassPermissions(map[string]string{"IS_SANDBOX": "1"}) {
 		t.Fatal("refused bypass as root with IS_SANDBOX=1")
+	}
+	args, err := permissionArgs(ports.ChatStartConfig{Permissions: ports.PermissionModeDefault}, false)
+	if err != nil || slices.Contains(args, "--allow-dangerously-skip-permissions") {
+		t.Fatalf("root default args = %v, err=%v", args, err)
+	}
+	if _, err := permissionArgs(ports.ChatStartConfig{Permissions: ports.PermissionModeBypassPermissions}, false); !errors.Is(err, ports.ErrChatPermissionModeUnsupported) {
+		t.Fatalf("expected ErrChatPermissionModeUnsupported for root bypass launch, got %v", err)
+	}
+	args, err = permissionArgs(ports.ChatStartConfig{Permissions: ports.PermissionModeDefault}, true)
+	if err != nil || !slices.Contains(args, "--allow-dangerously-skip-permissions") {
+		t.Fatalf("sandbox/non-root args = %v, err=%v", args, err)
 	}
 	c := newConversation(&driver{}, ports.ChatStartConfig{}, &persistenthost.Transport{})
 	c.info.BypassBlocked = true
