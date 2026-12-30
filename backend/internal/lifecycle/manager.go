@@ -145,6 +145,10 @@ type sessionTerminator interface {
 	HoldsArchive(ctx context.Context, id domain.SessionID) bool
 }
 
+type mergedKillGuard interface {
+	KillMergedIf(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner, allow func(context.Context, domain.SessionRecord) (bool, error)) (bool, error)
+}
+
 // reviewThreadReader re-reads an observed PR's review threads from its
 // provider. The SCM observer implements it.
 type reviewThreadReader interface {
@@ -303,7 +307,8 @@ type Manager struct {
 	telemetry ports.EventSink
 	delivery  *deliverytelemetry.Recorder
 	// fb holds the SCM feedback latency facts (see feedback_telemetry.go).
-	fb feedbackTelemetry
+	fb      feedbackTelemetry
+	ciSteer ciSteerState
 	// flights tracks, per session, the in-flight tool executions and the
 	// pending permission dialog's identity (see toolFlight). Guarded by mu.
 	flights map[domain.SessionID]*toolFlight
@@ -1391,19 +1396,40 @@ func (m *Manager) mergeTeardownReady(ctx context.Context, id domain.SessionID, o
 	if m.sessionMutationInProgress(id) {
 		return false, true, nil
 	}
-	done, err := m.sessionComplete(ctx, id)
+	return m.mergePRAndUsageEligible(ctx, rec)
+}
+
+func (m *Manager) mergePRAndUsageEligible(ctx context.Context, rec domain.SessionRecord) (eligible, retry bool, err error) {
+	done, err := m.sessionComplete(ctx, rec.ID)
 	if err != nil || !done {
 		return false, err != nil, err
 	}
-	reads, err := m.store.SessionReadStates(ctx, []domain.SessionID{id})
+	reads, err := m.store.SessionReadStates(ctx, []domain.SessionID{rec.ID})
 	if err != nil {
 		return false, true, err
 	}
-	if m.clock().Sub(reads[id].ViewedAt) < viewedRecently {
+	if m.clock().Sub(reads[rec.ID].ViewedAt) < viewedRecently {
 		return false, false, nil
+	}
+	if held, err := m.awaitingOwnerWatch(ctx, rec.ID); err != nil || held {
+		return false, true, err
 	}
 	inUse, err := m.inUseSinceMerge(ctx, rec)
 	return err == nil && !inUse, err != nil, err
+}
+
+func (m *Manager) mergeArchiveAllowed(ctx context.Context, rec domain.SessionRecord) (bool, error) {
+	m.mu.Lock()
+	enabled := m.archiveOnMerge
+	m.mu.Unlock()
+	if rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) || rec.IsPinned || rec.MidTurnForMergeArchive() {
+		return false, nil
+	}
+	if enabled != nil && !enabled(ctx) {
+		return false, nil
+	}
+	eligible, _, err := m.mergePRAndUsageEligible(ctx, rec)
+	return eligible, err
 }
 
 const (

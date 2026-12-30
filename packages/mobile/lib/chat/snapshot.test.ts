@@ -299,6 +299,11 @@ describe("streaming text changes", () => {
 		// A blank streaming placeholder gaining its first visible text mounts the reply row.
 		const blank = page({ latestSequence: 2, items: [user, { ...reply, text: "   " }], turns: [turn] });
 		expect(streamingTextChanges(blank, page({ latestSequence: 2, items: [user, grown], turns: [turn] }))).toBeNull();
+		// So does an ellipsis or a tag an orchestrator's chat hides, once words follow it. Other chats show both, so blank text gaining one counts too.
+		for (const [was, now] of [["...", "...\n\nUse"], ["…\n\n[n", "…\n\n[now] Use"], ["[now] ", "[now] Use"], ["", "..."], ["", "[di"]]) {
+			const waiting = page({ latestSequence: 2, items: [user, { ...reply, text: was }], turns: [turn] });
+			expect(streamingTextChanges(waiting, page({ latestSequence: 2, items: [user, { ...grown, text: now }], turns: [turn] }))).toBeNull();
+		}
 		// Nothing changed at all is not a streaming change either.
 		expect(streamingTextChanges(before, before)).toBeNull();
 	});

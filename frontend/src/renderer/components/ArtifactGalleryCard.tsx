@@ -1,7 +1,8 @@
 import { useCallback, useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { File } from "@/components/app-icons";
-import type { ArtifactRow } from "../lib/artifacts";
+import { artifactTitle, type ArtifactRow } from "../lib/artifacts";
+import { artifactTypeLabel } from "./artifact-file-icon";
 import { formatTimeCompact } from "../lib/format-time";
 import { cn } from "../lib/utils";
 import { artifactDragProps } from "../lib/reference-drag";
@@ -91,12 +92,14 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 				<span className="relative block aspect-[16/9] border-b border-border bg-[var(--solid-muted,var(--muted))]" />
 				<span className="block space-y-1 px-3 py-2.5">
 					<span className="flex min-w-0 items-center gap-1.5 text-control font-medium leading-5 text-foreground">
-						<span className="truncate">{row.name}</span>
+						<span className="truncate">{artifactTitle(row.name)}</span>
 					</span>
 					<span className="flex min-w-0 items-center gap-1.5 text-caption leading-4 text-muted-foreground">
+						<span className="shrink-0">{artifactTypeLabel(t, row)}</span>
+						<span aria-hidden="true">·</span>
 						{context ? <><span className="truncate">{context}</span><span aria-hidden="true">·</span></> : null}
 						<ArtifactShareMark row={row} className="relative z-[2]" iconClassName="size-3" />
-						{/* Someone else's link says when it was opened here; a file, when it last changed. */}
+						{/* Under Recently opened, when it was opened here; elsewhere, when it last changed. */}
 						<time dateTime={openedAt ?? row.updatedAt} className="shrink-0 tabular-nums">{openedAt ? t("artifacts.recentlyOpened.openedAgo", { time: formatTimeCompact(openedAt) }) : formatTimeCompact(row.updatedAt)}</time>
 					</span>
 				</span>

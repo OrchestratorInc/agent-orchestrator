@@ -1,12 +1,23 @@
 import { render as rtlRender, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../../lib/bridge";
 import type { ConversationActivity } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
-import { ElicitationDock } from "./ElicitationDock";
-import codexInput from "../../../../../backend/internal/adapters/chatdriver/codexappserver/testdata/user_input.json";
+import { reviewOffer, startedReviews } from "../../lib/review-offer";
+import { asksInTimeline } from "./BotQuestionCard";
+import { ChatHostId } from "./ChatTimelineItems";
+import { ElicitationDock, ElicitationHistory } from "./ElicitationDock";
+import { ReviewQuestionCard } from "./ReviewQuestion";
+import codexInput from "../../../../../backend/pkg/chatdriver/codexappserver/testdata/user_input.json";
+
+const { host } = vi.hoisted(() => ({ host: { GET: vi.fn(), POST: vi.fn(), PATCH: vi.fn(), id: undefined as string | undefined } }));
+vi.mock("../../lib/host-clients", async (original) => ({
+	...(await original<typeof import("../../lib/host-clients")>()),
+	clientForSessionHost: (id?: string) => { host.id = id; return host; },
+}));
 
 function render(ui: ReactElement) {
 	const result = rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
@@ -752,5 +763,122 @@ describe("ElicitationDock", () => {
 		expect(error).toHaveTextContent("The link could not be opened. Nothing was approved.");
 		expect(screen.getByTestId("elicitation-scroll-body")).not.toContainElement(error);
 		expect(onResolve).not.toHaveBeenCalled();
+	});
+});
+
+describe("Review question card", () => {
+	const pr = (number: number) => ({ sessionId: `ao-${number}`, url: `https://github.com/acme/app/pull/${number}`, number, title: `Change ${number}`, draft: false, additions: 48, deletions: 6 });
+	const question = (offer: Record<string, unknown> = {}) => activity({
+		inputMode: "form",
+		message: "The date filter PR is ready. Want it reviewed, and by which agent?",
+		schema: {
+			type: "object",
+			properties: { question_0: { type: "string", oneOf: [{ const: "No review", title: "No review" }] } },
+			_meta: { "ao/review": { projectId: "app", remember: false, harness: "claude-code", prs: [pr(7)], ...offer } },
+		},
+	});
+	const show = (ui: ReactElement) => render(
+		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ChatHostId.Provider value="remote-1">{ui}</ChatHostId.Provider></QueryClientProvider>,
+	);
+	const card = (offer: Record<string, unknown>, onResolve: () => void) => show(<ReviewQuestionCard activity={question(offer)} offer={reviewOffer(question(offer))!} onResolve={onResolve} />);
+	const press = async (name: string) => {
+		const button = screen.getByRole("button", { name });
+		await vi.waitFor(() => expect(button).toBeEnabled());
+		await userEvent.click(button);
+	};
+	const trigger = (number: number, reviewer: Record<string, unknown>) => [expect.stringContaining("/reviews/trigger"), { params: { path: { sessionId: `ao-${number}` } }, body: { ...reviewer, prUrl: pr(number).url, rejectReviewedHead: true } }];
+	const triggers = () => host.POST.mock.calls.filter(([path]) => path.endsWith("/reviews/trigger"));
+	const codex = { harness: "codex", agentConfig: { model: "gpt-6.3-astra", effort: "high" } };
+	let config: Record<string, unknown>;
+
+	beforeEach(() => {
+		config = { reviewers: [codex] };
+		host.GET.mockReset().mockImplementation(async (path: string) => ({ data: path === "/api/v1/projects/{id}" ? { project: { config } } : { agents: [] } }));
+		host.POST.mockReset().mockResolvedValue({ data: {} });
+		host.PATCH.mockReset().mockResolvedValue({ data: {} });
+	});
+
+	it.each([
+		["the project's reviewer", {}, codex],
+		["the reviewer the offer names", { reviewerHarness: "claude-code", reviewerConfig: { model: "claude-opus-5-6" } }, { harness: "claude-code", agentConfig: { model: "claude-opus-5-6" } }],
+	])("starts one review of the PR by %s, as shown, on the chat's computer", async (_name, offer, reviewer) => {
+		const onResolve = vi.fn();
+		card(offer, onResolve);
+		expect(triggers()).toHaveLength(0);
+		await press("Review");
+		expect(triggers()).toEqual([trigger(7, reviewer)]);
+		expect(host.id).toBe("remote-1");
+		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", { question_0: expect.stringMatching(/^Review started with .* for #7$/), prs: [pr(7).url], offered: [pr(7).url], reviewer });
+	});
+
+	it("starts nothing on No review, and keeps the question open when the review is refused", async () => {
+		const onResolve = vi.fn();
+		host.POST.mockImplementation(async (path: string) => (path.endsWith("/reviews/trigger") ? { error: { message: "Codex is not signed in" } } : { data: {} }));
+		card({}, onResolve);
+		await press("Review");
+		expect(await screen.findByRole("alert")).toHaveTextContent("Codex is not signed in");
+		expect(onResolve).not.toHaveBeenCalled();
+		await press("No review");
+		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", { question_0: "No review", prs: [pr(7).url], offered: [pr(7).url] });
+		expect(triggers()).toHaveLength(1);
+	});
+
+	it("reviews only the ticked PRs with one agent, and retries only the one that was refused, also after a reload", async () => {
+		const onResolve = vi.fn();
+		let signedIn = false;
+		host.POST.mockImplementation(async (path: string, { params }: { params: { path: { sessionId: string } } }) => (path.endsWith("/reviews/trigger") && params.path.sessionId === "ao-8" && !signedIn ? { error: { message: "Busy" } } : { data: {} }));
+		const three = { prs: [pr(7), pr(8), pr(9)] };
+		const { unmount } = card(three, onResolve);
+		expect(screen.getByRole("button", { name: "Review all 3" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("checkbox", { name: "Change 9" }));
+		await press("Review 2");
+		expect(await screen.findByRole("alert")).toHaveTextContent("#8: Busy");
+		expect(onResolve).not.toHaveBeenCalled();
+		signedIn = true;
+		unmount();
+		config = { reviewers: [{ harness: "claude-code" }] };
+		card(three, onResolve);
+		expect(screen.getByRole("checkbox", { name: "Change 7" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: /reviewer agent/i })).toBeDisabled();
+		await userEvent.click(screen.getByRole("checkbox", { name: "Change 9" }));
+		await press("Review 2");
+		expect(triggers()).toEqual([trigger(7, codex), trigger(8, codex), trigger(8, codex)]);
+		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", {
+			question_0: expect.stringMatching(/^Review started with Codex.* for #7, #8$/), prs: [pr(7).url, pr(8).url], offered: three.prs.map(({ url }) => url), reviewer: codex,
+		});
+		expect(startedReviews("request-1")).toBeUndefined();
+	});
+
+	it.each([
+		["Remember for all", { reviewer: codex, ask: true, prUrls: [pr(7).url] }, { remember: true, reviewer: codex }],
+		["Skip for now", { ask: false }, { remember: false }],
+	])("%s is saved for the project and starts no review itself", async (name, body, content) => {
+		const onResolve = vi.fn();
+		card({ remember: true }, onResolve);
+		await press(name);
+		expect(host.PATCH.mock.calls).toEqual([["/api/v1/projects/{id}/reviews", { params: { path: { id: "app" } }, body }]]);
+		expect(triggers()).toHaveLength(0);
+		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", { question_0: expect.any(String), prs: [pr(7).url], offered: [pr(7).url], ...content });
+	});
+
+	it("is a card in every chat, and says afterwards what came of it", () => {
+		expect(asksInTimeline(question(), "codex", false)).toBe(true);
+		show(<ElicitationHistory activity={{ ...question(), status: "resolved", inputResponse: { action: "accept", content: { question_0: "Review started with Codex for #7" } } }} />);
+		expect(screen.getByRole("link", { name: /^Change 7/ })).toHaveAttribute("href", pr(7).url);
+		expect(screen.getByRole("group", { name: "Review started with Codex for #7" })).toBeInTheDocument();
+		expect(screen.queryByText("No review")).toBeNull();
+	});
+
+	it("can undo a skip for as long as the question is off", async () => {
+		config = { reviewQuestionOff: true };
+		const slowRefetch = new Promise(() => {});
+		host.PATCH.mockResolvedValue({ data: { project: { config: {} } } });
+		show(<ElicitationHistory activity={{ ...question({ remember: true }), status: "resolved", inputResponse: { action: "accept", content: { question_0: "I won’t ask again", remember: false } } }} />);
+		const undo = await screen.findByRole("button", { name: "Undo" });
+		host.GET.mockReturnValue(slowRefetch);
+		await userEvent.click(undo);
+		expect(host.PATCH.mock.calls).toEqual([["/api/v1/projects/{id}/reviews", { params: { path: { id: "app" } }, body: { ask: true } }]]);
+		expect(await screen.findByText("I’ll ask about reviews again")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
 	});
 });

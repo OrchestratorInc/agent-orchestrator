@@ -15,6 +15,7 @@ import { replyQuote } from "../../../../../packages/shared/review/review-message
 import { cn } from "../../lib/utils";
 import { useReviewSentKeys, useReviewSentStore } from "../../stores/review-sent-store";
 import { AgentAvatar } from "../AgentAvatar";
+import { RutoIllustration } from "../illustrations/RutoIllustration";
 import { PRAvatar } from "../PRComments";
 import { PRCommentComposer } from "../PRCommentComposer";
 import { PRMarkdown } from "../PRMarkdown";
@@ -99,9 +100,12 @@ export function ReviewCommentsSection({
 		0,
 	);
 	return (
-		<InspectorSection meta={total > 0 ? t("inspector.review.openCount", { count: total }) : undefined} surface={false} title={t("inspector.review.comments")}>
+		<InspectorSection fill={noPR} meta={total > 0 ? t("inspector.review.openCount", { count: total }) : undefined} surface={false} title={t("inspector.review.comments")}>
 			{noPR ? (
-				<p className={cn(inspectorEmptyClass, "m-0")}>{t("inspector.review.commentsEmptyNoPR")}</p>
+				<div className="flex flex-1 flex-col items-center justify-center px-5 py-6 text-center">
+					<RutoIllustration className="mb-3" scene="reviewComments" size="panel" />
+					<p className={cn(inspectorEmptyClass, "m-0 max-w-xs text-balance")}>{t("inspector.review.commentsEmptyNoPR")}</p>
+				</div>
 			) : loading && blocks.length === 0 ? (
 				<p className={cn(inspectorEmptyClass, "m-0")}>{t("inspector.loadingReviews")}</p>
 			) : (
@@ -261,6 +265,7 @@ function ReviewPRBlockView({
 
 	// Nothing to read: one row, the PR and its menus, with no list to open.
 	if (comments.length === 0) {
+		const label = detailsStatus === "pending" ? t("inspector.loadingReviews") : t("inspector.review.noComments");
 		return (
 			<article className="min-w-0 rounded-lg border border-border/60" data-testid="review-pr-block">
 				<div className="flex w-full min-w-0 select-none items-center gap-2 py-2.5 pr-2 pl-3" data-testid="review-pr-row">
@@ -270,7 +275,7 @@ function ReviewPRBlockView({
 						<span className="break-words text-label font-semibold leading-snug text-foreground">{block.title}</span>
 						<span className="text-caption tabular-nums text-passive">
 							{meta}
-							{detailsMissing ? null : ` · ${t("inspector.review.noComments")}`}
+							{detailsMissing ? null : ` · ${label}`}
 						</span>
 					</span>
 					<span className="flex shrink-0 items-center gap-1">{toolbar}</span>

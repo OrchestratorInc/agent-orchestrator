@@ -116,7 +116,7 @@ function useFollowHostMove(session: WorkspaceSession, shown: MoveState | undefin
 
 /** The agent's ask to move its session, read while its turn runs and once more as the turn ends. */
 function MoveRequestRow({ session, start }: { session: WorkspaceSession; start: (target: MoveTarget, options: { afterTurn: boolean }) => void }) {
-	const working = session.activity?.state === "active" || session.activity?.state === "blocked";
+	const working = midTurn(session);
 	const request = useQuery({
 		queryKey: [...moveRequestKey(session), working],
 		queryFn: async () => {

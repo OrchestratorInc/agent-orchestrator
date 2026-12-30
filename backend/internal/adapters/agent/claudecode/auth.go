@@ -222,6 +222,14 @@ type claudeProviderContext struct {
 	found      bool
 }
 
+func claudeResolveOptions(ctx context.Context, workingDir string, env map[string]string) agentcreds.ResolveOptions {
+	return (agentcreds.ResolveOptions{
+		AllowKeychain: true,
+		WorkingDir:    workingDir,
+		CommandEnv:    env,
+	}).WithClaudeSettings(ctx)
+}
+
 // resolveProviderContext is the single discovery path shared by auth checks
 // and model enumeration. Keeping settings, CLI provider hints, and credential
 // lookup together prevents the two callers from validating different launch
@@ -232,11 +240,7 @@ func (p *Plugin) resolveProviderContext(
 	env map[string]string,
 	reportFn func(context.Context, string, string, map[string]string) (claudeAuthReport, bool),
 ) claudeProviderContext {
-	opts := (agentcreds.ResolveOptions{
-		AllowKeychain: true,
-		WorkingDir:    workingDir,
-		CommandEnv:    env,
-	}).WithClaudeSettings(ctx)
+	opts := claudeResolveOptions(ctx, workingDir, env)
 	// `claude auth status` renews an expired stored login on its own, and a
 	// refused renewal wipes the login (#8724). Every Claude Code process that
 	// finds the token expired tries that renewal, and the refresh token is
@@ -607,8 +611,10 @@ var claudeModelAuthReport = func(ctx context.Context, binary, workingDir string,
 var claudeModelProbeTimeout = agentcreds.DefaultTimeout
 
 // ProviderCatalogFingerprint returns the local identity inputs that scope a
-// Claude provider catalog. It includes the CLI-reported provider and the
-// resolved credential identity without exposing the credential itself.
+// Claude provider catalog. It includes the provider and the resolved
+// credential identity without exposing the credential itself. A token keeps its
+// fingerprint when it expires. A renewed token gets a new one, because nothing
+// stored locally tells it apart from another account's token.
 //
 // The CLI report and the credential lookup each bound themselves, so a slow
 // `claude auth status` cannot leave the lookup an expired deadline and drop
@@ -620,11 +626,34 @@ func ProviderCatalogFingerprint(ctx context.Context, binary, workingDir string, 
 	if resolved.cliOK {
 		reported = strings.TrimSpace(resolved.report.APIProvider)
 	}
+	// The CLI is not asked about an expired login, so fill in what it reports for the same login while valid.
+	// Other credentials keep the empty value, which lists already saved for them carry.
+	if reported == "" && resolved.provider == agentcreds.ProviderFirstParty && resolved.credential.Renewable {
+		reported = string(agentcreds.ProviderFirstParty)
+	}
 	credential := ""
 	if resolved.found {
 		credential = resolved.credential.Fingerprint()
 	}
 	return string(resolved.provider) + "\x00" + reported + "\x00" + credential
+}
+
+// currentLoginMargin keeps CurrentStoredLogin clear of the moment Claude Code renews a token.
+const currentLoginMargin = 10 * time.Minute
+
+// CurrentStoredLogin returns the fingerprint of the stored subscription login
+// while its access token is valid, or "". renewalDue reports a login whose token
+// has expired or is about to. It only reads the login: it never runs the CLI,
+// which could renew a token near its expiry.
+func CurrentStoredLogin(ctx context.Context, workingDir string, env map[string]string) (login string, renewalDue bool) {
+	credential, found := agentcreds.ResolveLocal(ctx, agentcreds.ProviderFirstParty, claudeResolveOptions(ctx, workingDir, env))
+	if !found || !credential.Renewable || credential.ExpiresAt.IsZero() {
+		return "", false
+	}
+	if !claudeNow().Add(currentLoginMargin).Before(credential.ExpiresAt) {
+		return "", true
+	}
+	return credential.Fingerprint(), false
 }
 
 // ProviderModels returns the Claude model IDs the configured provider actually

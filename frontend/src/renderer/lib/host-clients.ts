@@ -6,7 +6,7 @@ import { markApiError, withApiErrorOwnership } from "./reported-errors";
 import { cloudDaemonBaseUrl, cloudDaemonClient } from "./cloud-cp/daemon-client";
 import { cloudHostOrg, LOCAL_HOST, type HostId } from "./hosts";
 
-type ConnectedHost = { hostId: HostId; label: string; url: string; base: string };
+type ConnectedHost = { hostId: HostId; label: string; url: string; base: string; missedCheck?: true };
 const hosts = new Map<HostId, ConnectedHost>();
 const clients = new Map<HostId, ReturnType<typeof createClient<paths>>>();
 const listeners = new Set<() => void>();
@@ -69,6 +69,11 @@ export function adoptHostLabel(hostId: HostId, label: string): void {
 	showHostLabel(hostId);
 }
 
+export function backgroundCIClient(hostId?: HostId) {
+	if (cloudHostOrg(hostId) !== undefined) throw new Error("Background CI is unavailable on Orchestrator Cloud");
+	return clientForSessionHost(hostId);
+}
+
 export function clientForHost(hostId: HostId) {
 	if (hostId === LOCAL_HOST) throw new Error("local is not a remote host");
 	const orgId = cloudHostOrg(hostId);
@@ -95,6 +100,7 @@ export function clientForSessionHost(hostId?: HostId) {
 
 export async function connectHost(url: string, hostId?: HostId, shouldAdopt: () => boolean = () => true): Promise<ConnectedHost> {
 	const host = await aoBridge.remotes.connect(url, hostId);
+	if ("failure" in host) throw new Error(host.failure);
 	if (!shouldAdopt()) return host;
 	let replaced = false;
 	for (const [oldId, oldHost] of hosts) {

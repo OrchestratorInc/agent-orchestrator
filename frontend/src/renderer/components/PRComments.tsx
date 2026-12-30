@@ -16,7 +16,7 @@ import { quoteForChat } from "../lib/worker-message";
 import type { WorkspaceSession } from "../types/workspace";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { PRCommentComposer } from "./PRCommentComposer";
-import { PRMarkdown } from "./PRMarkdown";
+import { pauseVideos, PRMarkdown } from "./PRMarkdown";
 import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Pressable } from "./ui/pressable";
@@ -123,11 +123,16 @@ const roomyTextClass = "text-sm leading-[1.6]";
 
 function useCommentFold(body: string) {
 	const [expanded, setExpanded] = useState<boolean>();
-	const open = expanded ?? /<details[\s>]/i.test(body);
+	// Sections and media start open: six lines would cut a picture in half.
+	const open = expanded ?? /<details[\s>]|<img[\s>]|!\[|<video[\s>]|user-attachments\/assets\//i.test(body);
 	const long = isLong(body);
 	const id = useId();
 	return {
-		long, open, id, setOpen: setExpanded,
+		long, open, id,
+		setOpen: (next: boolean) => {
+			if (!next) pauseVideos(document.getElementById(id));
+			setExpanded(next);
+		},
 		contentProps: {
 			id,
 			className: cn("min-w-0", long && !open && clampClass),

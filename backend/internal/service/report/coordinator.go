@@ -577,7 +577,7 @@ func (c *Coordinator) earlyFlushAt(ctx context.Context, lane domain.ReportLane, 
 	}
 	subagentsOnly := fromSubagents == len(reporters)
 	for _, rec := range recs {
-		if rec.IsTaskPreparation || (rec.Kind != domain.KindWorker || subagentsOnly) && rec.Kind != domain.KindSubagent {
+		if rec.IsTaskPreparation || rec.IsTabChat() || (rec.Kind != domain.KindWorker || subagentsOnly) && rec.Kind != domain.KindSubagent {
 			continue
 		}
 		if rec.ParentSessionID != lane.Target && (lane.Target != "" || rec.Kind == domain.KindSubagent) {
@@ -1123,7 +1123,7 @@ func (b PreparedBatch) Render() string {
 	var out strings.Builder
 	var own, users []domain.ReportRecord
 	for _, report := range coalesceReports(b.Reports) {
-		if report.FilterReason == domain.ReportReasonUserStarted {
+		if report.UserKnows() {
 			users = append(users, report)
 		} else {
 			own = append(own, report)
@@ -1199,7 +1199,7 @@ func (c *Coordinator) sessionArtifactDir(session domain.SessionRecord) string {
 func (b PreparedBatch) RenderByWorker() string {
 	var own, users []domain.ReportRecord
 	for _, report := range coalesceReports(b.Reports) {
-		if report.FilterReason == domain.ReportReasonUserStarted {
+		if report.UserKnows() {
 			users = append(users, report)
 		} else {
 			own = append(own, report)

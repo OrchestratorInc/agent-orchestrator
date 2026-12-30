@@ -29,6 +29,7 @@ import type {
   RepositoryRequest,
   OrchestratorMode,
   ProjectRoutineList,
+  NeedsYouList,
   ProjectFollowUpList,
   SetOrchestratorIdentityInput,
   CreateProjectInput,
@@ -71,18 +72,14 @@ import type {
   AutomationSubscription,
   CreateAutomationInput,
   UpdateAutomationInput,
-  AccountDeletion,
-  AccountDeletionPreview,
   DataRetention,
   DataRetentionChange,
-  DeleteAccountInput,
-  Profile,
-  UpdateProfileInput,
   PutAgentProviderConnectionInput,
   PutDataRetentionInput,
   PutDefaultInterfaceInput,
   RedactedProviderConnection,
   RequestOptions,
+  SavedTerminal,
   Session,
   SessionArtifactAccess,
   SessionRenderAccess,
@@ -212,49 +209,6 @@ export class CloudClient {
     });
   }
 
-  /** The signed-in user's profile: display name, picture and email. */
-  getProfile(options: RequestOptions = {}): Promise<Profile> {
-    return this.request("/api/cloud/v1/me/profile", options);
-  }
-
-  /** Changes the display name; null follows the sign-in provider's name again. */
-  updateProfile(input: UpdateProfileInput, options: RequestOptions = {}): Promise<Profile> {
-    return this.request("/api/cloud/v1/me/profile", {
-      method: "PATCH", body: input, signal: options.signal,
-    });
-  }
-
-  /** Uploads or replaces the profile picture: a PNG, JPEG or WebP image. */
-  async putProfileAvatar(image: Blob, options: RequestOptions = {}): Promise<Profile> {
-    const response = await this.authorizedFetch("/api/cloud/v1/me/profile/avatar", {
-      method: "PUT",
-      headers: new Headers({ Accept: "application/json", "Content-Type": image.type || "application/octet-stream" }),
-      body: image,
-      signal: options.signal,
-    });
-    await this.throwIfError(response);
-    return (await response.json()) as Profile;
-  }
-
-  /** Removes the profile picture, the sign-in provider's included. */
-  deleteProfileAvatar(options: RequestOptions = {}): Promise<Profile> {
-    return this.request("/api/cloud/v1/me/profile/avatar", {
-      method: "DELETE", signal: options.signal,
-    });
-  }
-
-  /** What deleting the account would do, changing nothing. */
-  getAccountDeletion(options: RequestOptions = {}): Promise<AccountDeletionPreview> {
-    return this.request("/api/cloud/v1/me/deletion", options);
-  }
-
-  /** Deletes the account for good; confirmation is the account's email. */
-  deleteAccount(input: DeleteAccountInput, options: RequestOptions = {}): Promise<AccountDeletion> {
-    return this.request("/api/cloud/v1/me/deletion", {
-      method: "POST", body: input, signal: options.signal,
-    });
-  }
-
   /**
    * Records the caller's current default worker session interface; the workers
    * their orchestrators spawn start in it.
@@ -345,6 +299,11 @@ export class CloudClient {
     return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/routines/${encodeURIComponent(routineId)}/pause`), {
       method: "POST", body: { paused }, signal: options.signal,
     });
+  }
+
+  /** What an orchestrator's workers wait on the user for, with orchestrator.needs-you. */
+  listNeedsYou(orgId: string, projectId: string, options: RequestOptions = {}): Promise<NeedsYouList> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/needs-you`), options);
   }
 
   /** The reminders and watches the project's orchestrator set up, with orchestrator.follow-ups. */
@@ -890,6 +849,21 @@ export class CloudClient {
         `/sessions/${encodeURIComponent(sessionId)}/interface-transition`,
       ),
       options,
+    );
+  }
+
+  /** The terminal chat a session had before it moved to Chat, with its output when asked for. */
+  getSavedTerminal(
+    orgId: string,
+    sessionId: string,
+    options: RequestOptions & { output?: boolean } = {},
+  ): Promise<SavedTerminal> {
+    return this.request(
+      this.orgPath(
+        orgId,
+        `/sessions/${encodeURIComponent(sessionId)}/saved-terminal${options.output ? "?output=true" : ""}`,
+      ),
+      { signal: options.signal },
     );
   }
 
@@ -1463,7 +1437,7 @@ export class CloudClient {
 
   listUserAgentModels(
     orgId: string,
-    provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy",
+    provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok",
     options: RequestOptions = {},
   ): Promise<ChatModelsResponse> {
     return this.request(
@@ -1474,7 +1448,7 @@ export class CloudClient {
 
   putAgentProviderConnection(
     orgId: string,
-    provider: "claude-code" | "codex" | "cursor",
+    provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok",
     input: PutAgentProviderConnectionInput,
     options: RequestOptions = {},
   ): Promise<{ providerConnection: RedactedProviderConnection }> {
@@ -1493,7 +1467,7 @@ export class CloudClient {
 
   async deleteAgentProviderConnection(
     orgId: string,
-    provider: "claude-code" | "codex" | "cursor",
+    provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok",
     options: RequestOptions = {},
   ): Promise<void> {
     const response = await this.authorizedFetch(

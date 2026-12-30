@@ -128,6 +128,28 @@ func (m *Service) CloneForMove(ctx context.Context, in CloneInput, onProgress fu
 	return project, err
 }
 
+// RemoveAbandonedClones removes the partly cloned folders of moves that were
+// running when the daemon last stopped. It has listed them when it returns, so
+// it never touches a clone that starts later.
+func (m *Service) RemoveAbandonedClones(ctx context.Context) {
+	folders, err := m.store.ListMoveCloneFolders(ctx)
+	if err != nil {
+		m.logger.Warn("project: list the clone folders of moves", "error", err)
+		return
+	}
+	go func() {
+		for _, folder := range folders {
+			if strings.HasPrefix(filepath.Base(folder), ".ao-clone-") {
+				if err := os.RemoveAll(folder); err != nil {
+					m.logger.Warn("project: remove an abandoned clone", "path", folder, "error", err)
+					continue
+				}
+			}
+			_ = m.store.RemoveMoveCloneFolder(ctx, folder)
+		}
+	}()
+}
+
 func (m *Service) clonedEarlier(ctx context.Context, in CloneInput) (Project, bool, error) {
 	parent, err := normalizePath(in.DestinationParent)
 	if err != nil {
@@ -454,14 +476,14 @@ func (m *Service) cleanupPreparedCloneAfterFailure(ctx context.Context, prepared
 
 type cloneOptions struct {
 	onProgress func(CloneProgress)
-	endSilent  bool
+	forMove    bool
 }
 
 func cloneOptionsFor(repository int, onMoveProgress func(repository int, progress CloneProgress)) cloneOptions {
 	if onMoveProgress == nil {
 		return cloneOptions{}
 	}
-	return cloneOptions{endSilent: true, onProgress: func(progress CloneProgress) { onMoveProgress(repository, progress) }}
+	return cloneOptions{forMove: true, onProgress: func(progress CloneProgress) { onMoveProgress(repository, progress) }}
 }
 
 func (m *Service) prepareClone(ctx context.Context, in CloneInput, options cloneOptions) (ClonePreparationResult, error) {
@@ -505,6 +527,12 @@ func (m *Service) prepareClone(ctx context.Context, in CloneInput, options clone
 	if err != nil {
 		return ClonePreparationResult{}, apierr.Invalid("CLONE_DESTINATION_UNAVAILABLE", "Orchestrator could not prepare the selected clone destination.", nil)
 	}
+	if options.forMove {
+		if err := m.store.AddMoveCloneFolder(ctx, temporaryPath, time.Now()); err != nil {
+			m.logger.Warn("project: record a move's clone folder", "path", temporaryPath, "error", err)
+		}
+		defer func() { _ = m.store.RemoveMoveCloneFolder(context.WithoutCancel(ctx), temporaryPath) }()
+	}
 	cleanupPath := temporaryPath
 	defer func() {
 		if cleanupPath != "" {
@@ -513,7 +541,7 @@ func (m *Service) prepareClone(ctx context.Context, in CloneInput, options clone
 	}()
 
 	for attempt := 0; ; attempt++ {
-		command := gitrun.Command{Args: []string{"clone", "--origin", "origin"}, EndSilent: options.endSilent, Sizes: options.endSilent, Folder: temporaryPath}
+		command := gitrun.Command{Args: []string{"clone", "--origin", "origin"}, EndSilent: options.forMove, Sizes: options.forMove, Folder: temporaryPath}
 		answered := false
 		if onProgress != nil {
 			// Git only prints progress to a terminal unless asked.

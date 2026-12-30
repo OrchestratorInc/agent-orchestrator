@@ -21,6 +21,21 @@ else unless the user asks. To take the PR over later, the worker runs
 create an ownership-only placeholder, or require an implementation owner just
 to review the PR.
 
+Your instructions say who must agree before you start a review. When the user
+agreed to one, pass its PR with `--pr` and their agent with `--agent`, and any
+model or effort they named. Without `--pr` every eligible PR on the session is
+reviewed, and without `--agent` the defaults under `ao review trigger` pick one.
+
+To ask the user about a review in a chat, call the `ask_user` tool with
+`reviewPr` set to the PR's URL. The card lets them pick the agent and model and
+starts that review as their own. It is shown only when the user reviewed more
+than half of the PRs their workers opened on this computer in the last 14 days,
+by hand or with Auto review; reviews an agent started don't count. It isn't shown
+once they turned the question off or have every PR reviewed. When it isn't
+shown, the tool says the user was not asked. PRs you ask about while the card is
+open join it, so ask about each one as it is ready. Add `reviewAsked` when they
+already asked for the review but not by which agent.
+
 Orchestrator's review is internal. An Orchestrator approval is not a GitHub approval: it does not
 satisfy required or independent-account reviews or branch protection, and it
 does not authorize merging.
@@ -90,6 +105,10 @@ ao review submit [worker-session-id] [flags]
 | `--session string` | Worker session id (or pass it as the positional argument) | - |
 | `--verdict string` | Review verdict: `approved` or `changes_requested` | Required |
 
+Omit `--body-json` for an approval without a body. If you pass an empty or
+whitespace-only path to `--body-json`, the command exits with code 2 before
+submitting any review.
+
 If the local daemon is restarting when a result is submitted, Orchestrator retains the
 parsed result in memory and retries the same idempotent request for up to 30
 seconds. Validation errors return immediately. If the daemon remains unavailable,
@@ -150,14 +169,28 @@ ao review trigger [worker-session-id] [flags]
 | `--session string` | Worker session id (or pass it positionally) | The calling Orchestrator-managed session |
 | `--pr string` | Review only this session's implementation PR URL, attaching it to the session first if Orchestrator does not track it yet (never from another active session). Do not pass an external review target | Every eligible PR on the session |
 | `--agent string` | Reviewer agent for this pass only (alias `--harness`); the temporary reviewer retires when its pass ends | Session reviewer, then project reviewer, then the project's default worker agent |
-| `--model string` | Reviewer model for this pass only | As above |
+| `--model string` | Reviewer model for this pass only, as listed by `ao agent models <agent>` | As above |
 | `--effort string` | Reviewer reasoning effort for this pass only | As above |
+| `--instructions string` | What this pass should focus on, or `-` to read it from stdin (at most 4000 characters) | A full review |
 | `--rerun` | Review a head that already has a review again, or add a reviewer with a different agent alongside one that is still running | - |
 | `--no-inject` | Leave the session's review auto-inject setting unchanged | Auto-inject is turned on |
 
 Orchestrator fetches the session's PRs fresh from the provider before deciding what is
 due, so the pass covers the commit really on the PR. Right after opening a PR,
 pass `--pr <url>`.
+
+A named agent, model or effort is used exactly, or the command fails before
+anything starts. `ao agent models <agent>` lists the choices: the same list
+`ao spawn` and the app's model picker use. The output names what the pass runs
+on: the PR, commit, agent, model, effort and focus. A reviewer that is still
+working on another PR with a different model is not interrupted: the command
+exits 1 with `REVIEW_ALREADY_RUNNING`.
+
+`--instructions` is guidance for this pass only. The reviewer answers each area
+in its review summary with a clear conclusion, or says it could not verify it
+and why. It does not change the reviewer's rules, how it decides the verdict, or
+any later review. A focused request never reuses a review that was not given the
+focus; pass `--rerun` for a commit that already has a review.
 
 A head that is already being reviewed, or already has a review, is not reviewed
 again: the command exits 1 with `REVIEW_ALREADY_RUNNING` or
@@ -172,13 +205,20 @@ forwards those comments to the worker like any other review comments. For review
 **Examples:**
 
 ```bash
-# Inside a worker: request a review of this session's PR once it is ready
-ao review trigger
+# Inside a worker: request the review of this session's PR that the user asked for
+ao review trigger --pr https://github.com/acme/app/pull/7 --agent codex
 ```
 
 ```bash
 # Orchestrator: review a worker's PR with a specific reviewer
 ao review trigger mer-3 --agent codex --model gpt-5.5
+```
+
+```bash
+# Orchestrator: review one of a worker's PRs, only for one concern
+ao review trigger mer-3 --pr https://github.com/acme/app/pull/7 \
+  --agent codex --model gpt-6.3-astra \
+  --instructions "Only the recovery and permission logic, and restart behavior"
 ```
 
 ```bash
