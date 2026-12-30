@@ -42,10 +42,13 @@
 	gap: var(--space-1);
 }
 
+.doc-editor .doc-editor__check + .doc-editor__check {
+	margin-top: var(--space-1);
+}
+
 .doc-editor__check > input {
 	flex-shrink: 0;
 	margin: 0;
-	accent-color: var(--color-text-markdown-link);
 }
 
 .doc-editor__check > div {
@@ -60,6 +63,15 @@
 
 .doc-editor :is(li, .doc-editor__check > div, td, th, blockquote) > :last-child {
 	margin-bottom: 0;
+}
+
+/* The heading row is in the same body here, and does not count for the stripes. */
+.markdown-body.doc-editor table tr:nth-child(2n) {
+	background-color: var(--bgColor-default);
+}
+
+.markdown-body.doc-editor table tr:nth-child(2n + 3) {
+	background-color: var(--bgColor-muted);
 }
 
 .doc-editor :is(td, th) {

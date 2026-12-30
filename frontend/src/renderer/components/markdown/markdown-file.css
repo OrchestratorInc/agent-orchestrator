@@ -62,6 +62,9 @@
 .markdown-body.ao-markdown :where(ul, ol) :where(ol) { list-style-type: lower-roman; }
 .markdown-body.ao-markdown :where(ul, ol) :where(ul, ol) :where(ol) { list-style-type: lower-alpha; }
 
+.markdown-body.ao-markdown input:enabled { accent-color: var(--color-text-markdown-link); }
+
+.markdown-body.ao-markdown [data-card-link] { color: var(--color-text-markdown-link); }
 .markdown-body.ao-markdown a:hover { color: var(--color-text-markdown-link-hover); }
 
 .markdown-body.ao-markdown :is(code, kbd, pre) {

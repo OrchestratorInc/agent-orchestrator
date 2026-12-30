@@ -23,10 +23,13 @@ import { CloudArtifactFrame } from "./CloudArtifactFrame";
 import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
 import { useDownscaledImage } from "../lib/downscaled-image";
 import { LOCAL_HOST } from "../lib/hosts";
+import type { ArtifactView } from "../lib/artifact-view";
 
 const PAGE_WIDTH = 1000;
 const PAGE_HEIGHT = 625;
 const MARKDOWN_PAGE_WIDTH = 700;
+/** The width an opened document has (52rem), so its lines break in the same places. */
+const DOCUMENT_PAGE_WIDTH = 832;
 const VISIBILITY_MARGIN_PX = 200;
 
 function visibleContainerRect(element: HTMLElement): DOMRect | null {
@@ -46,7 +49,7 @@ function versionedUrl(url: string, version: string): string {
 }
 
 /** Gallery previews load near the viewport; local pages keep the isolated inline origin, Cloud and remote pages an opaque sandbox. */
-export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pageHeight = PAGE_HEIGHT, panelVisible = true }: { row: ArtifactRow; previewLive?: boolean; /** Draws a text file's first lines at reading size, for a hover card, instead of a shrunken page. */ excerpt?: boolean; /** Layout height of an HTML page, for tiles taller than 16:10. */ pageHeight?: number; panelVisible?: boolean }) {
+export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pageHeight = PAGE_HEIGHT, panelVisible = true, view }: { row: ArtifactRow; previewLive?: boolean; /** Draws a text file's first lines at reading size, for a hover card, instead of a shrunken page. */ excerpt?: boolean; /** Layout height of an HTML page, for tiles taller than 16:10. */ pageHeight?: number; panelVisible?: boolean; /** The view of its own a local page is drawn in. */ view?: ArtifactView }) {
 	const nameOf = useArtifactName();
 	const { t } = useTranslation();
 	const container = useRef<HTMLSpanElement>(null);
@@ -200,6 +203,7 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 	const content = file.data && !file.data.binary ? file.data.content.slice(0, MAX_ARTIFACT_TEXT_BYTES) : "";
 	const preview = isMarkdown ? stripMarkdownFrontmatter(content) : content;
 	const text = plainText && content.trim() ? content.slice(0, 4000) : "";
+	const markdownWidth = view === "document" ? DOCUMENT_PAGE_WIDTH : MARKDOWN_PAGE_WIDTH;
 	const Icon = artifactFileIcon(row);
 	const accessPending = cloud && cloudPreviewable && !access.data && access.fetchStatus === "fetching";
 	const imagePending = checkImage && imageStatus.isPending;
@@ -223,7 +227,7 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 			artifactOrigin={cloud ? access.data?.replace(/\/+$/, "") : contentUrl ? new URL(rawUrl ?? contentUrl).origin : undefined}
 			content={excerpt ? markdownExcerpt(preview) : content}
 			filePath={row.path}
-			presentation="thumbnail"
+			presentation={view === "document" ? "card" : "thumbnail"}
 			sessionId={row.sessionId}
 			truncated={file.data?.contentTruncated ?? false}
 			version={file.dataUpdatedAt}
@@ -282,7 +286,7 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 			) : (
 				<span
 					className="absolute left-0 top-0 block origin-top-left"
-					style={{ width: MARKDOWN_PAGE_WIDTH, height: PAGE_HEIGHT, transform: `scale(${width / MARKDOWN_PAGE_WIDTH})` }}
+					style={{ width: markdownWidth, height: PAGE_HEIGHT, transform: `scale(${width / markdownWidth})` }}
 				>
 					{markdownPage}
 				</span>

@@ -105,12 +105,13 @@ export function MarkdownFileView({
 	/** Origin serving the artifact directory, for artifact markdown images. */
 	artifactOrigin?: string;
 	snapshotSource?: Extract<FilesSource,{kind:"snapshot"}>;
-	/** Thumbnails share document styling without nested links or controls. A part is only its content, for a document that has the rest around it. */
-	presentation?: "document" | "thumbnail" | "part";
+	/** Thumbnails share document styling without nested links or controls. A card is one of a document its viewer edits. A part is only its content, for a document that has the rest around it. */
+	presentation?: "document" | "thumbnail" | "card" | "part";
 }) {
 	const { t } = useTranslation();
 	const fontsReady = useMarkdownFontsReady();
-	const thumbnail = presentation === "thumbnail";
+	const card = presentation === "card";
+	const thumbnail = presentation === "thumbnail" || card;
 	const body = useMemo(() => presentation === "part" ? content : stripMarkdownFrontmatter(content), [content, presentation]);
 	const long = !thumbnail && presentation !== "part" && body.length > DRAW_WHOLE_CHARS;
 	const chunks = useMemo(() => long ? splitMarkdown(body) : NO_CHUNKS, [body, long]);
@@ -198,6 +199,9 @@ export function MarkdownFileView({
 					</code>
 				),
 
+			// Never reachable in a card, and not greyed out, as in the document.
+			...(card ? { input: ({ node: _node, disabled: _disabled, ...rest }) => <input {...rest} readOnly /> } : {}),
+
 			img: ({ src, alt }) => <MarkdownImage interactive={!thumbnail} src={typeof src === "string" ? src : undefined} alt={alt} />,
 
 			// A dispatcher, not a single link renderer: a same-page heading fragment
@@ -207,7 +211,7 @@ export function MarkdownFileView({
 			// a link that would silently do nothing (or worse, navigate the app
 			// shell).
 			a: ({ href, children, node: _node, ...rest }) => {
-				if (thumbnail) return <span>{children}</span>;
+				if (thumbnail) return <span data-card-link={card ? "" : undefined}>{children}</span>;
 				if (!href) return <>{children}</>;
 				if (href.startsWith("#")) {
 					return (
@@ -233,7 +237,7 @@ export function MarkdownFileView({
 				return <span>{children}</span>;
 			},
 		}),
-		[onFragmentClick, t, thumbnail],
+		[card, onFragmentClick, t, thumbnail],
 	);
 	const remarkPlugins = renderMath ? MATH_REMARK_PLUGINS : REMARK_PLUGINS;
 	if (presentation === "part") {

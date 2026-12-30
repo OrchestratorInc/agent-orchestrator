@@ -76,6 +76,7 @@ import {
 } from "../types/workspace";
 import { PRAvatar } from "./PRComments";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
+import { WithArtifactView } from "./WithArtifactView";
 import { ArtifactSnapshotThumbnail } from "./ArtifactSnapshotThumbnail";
 import { ChangeCountDescription } from "./ChangedFilesList";
 import { useContinueHere } from "./cloud-suggestions/ContinueHereButton";
@@ -869,7 +870,7 @@ function QuickArtifactPreviewTile({
 				    every vsync for a card 129 px wide. */}
 				{row.kind === "html" && !row.cloud && (!row.hostId || row.hostId === LOCAL_HOST)
 					? <ArtifactSnapshotThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={previewLive} row={row} size="16:10" />
-					: <ArtifactThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={previewLive} row={row} />}
+					: <WithArtifactView key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row}>{(view) => <ArtifactThumbnail previewLive={previewLive} row={row} view={view} />}</WithArtifactView>}
 			</span>
 			<span className="flex min-w-0 gap-1 text-caption text-muted-foreground group-hover:text-foreground">
 				<span className="truncate">{artifactTitle(artifact.name)}</span>
