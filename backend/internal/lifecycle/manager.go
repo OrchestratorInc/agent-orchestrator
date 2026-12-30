@@ -1422,7 +1422,7 @@ func (m *Manager) mergePRAndUsageEligible(ctx context.Context, rec domain.Sessio
 	if err != nil || !done {
 		return false, err != nil, err
 	}
-	if held, err := m.awaitingOwnerWatch(ctx, id); err != nil || held {
+	if held, err := m.awaitingOwnerWatch(ctx, rec.ID); err != nil || held {
 		return false, true, err
 	}
 	inUse, err := m.inUseSinceMerge(ctx, rec)
