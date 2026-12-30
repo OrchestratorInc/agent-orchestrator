@@ -658,10 +658,11 @@ function LimitRow({ window, locale }: { window: LimitWindow; locale: string }) {
 	const used = Math.round(Math.max(0, Math.min(100, window.usedPercent)));
 	const value = formatPercentage(used, locale);
 	const reset = formatResetTime(window.resetsAt, locale);
+	const resetText = reset ? t("settings.codexAccounts.capacityResets", { value: reset.visible }) : window.hasReset ? t("usage.cloudLimits.resetSince") : undefined;
 	const fill = used >= 100 ? "bg-error" : used >= 75 ? "bg-warning" : "bg-foreground/80";
 	return <>
 		<p className="whitespace-nowrap text-foreground">{window.label}</p>
-		<p className="min-w-0 truncate text-muted-foreground" title={reset?.full}>{reset ? t("settings.codexAccounts.capacityResets", { value: reset.visible }) : window.hasReset ? t("usage.cloudLimits.resetSince") : null}</p>
+		<p className="min-w-0 truncate text-muted-foreground" title={reset?.full ?? resetText}>{resetText}</p>
 		<div role="progressbar" aria-label={t("settings.codexAccounts.usedForLimit", { label: window.label, value })} aria-valuemin={0} aria-valuemax={100} aria-valuenow={used} className="h-1.5 w-full overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full ${fill}`} style={{ width: `${used}%` }} /></div>
 		<p className="whitespace-nowrap text-right tabular-nums text-muted-foreground">{t("settings.codexAccounts.percentUsed", { value })}</p>
 	</>;
