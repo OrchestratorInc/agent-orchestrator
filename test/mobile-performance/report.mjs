@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { compare } from "./compare.mjs";
 import { androidPss } from "./probe.mjs";
-import { summarizeSoak } from "./soak.mjs";
+import { diagnostics, summarizeSoak } from "./soak.mjs";
 
 const escape = text => String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const number = n => Number(n.toPrecision(6)).toString();
@@ -15,13 +15,16 @@ function table(title, result) {
   </table>`;
 }
 
-function images(paths) {
+function images(paths, arms) {
   const files = paths.map(path => readFileSync(path));
   if (files.some(file => file.length < 24 || file.toString("hex", 0, 8) !== "89504e470d0a1a0a" ||
       !file.subarray(16, 24).equals(files[0].subarray(16, 24)))) throw Error("Expected matched PNG dimensions");
   return files.map((file, i) => {
     const label = i ? "After · B" : "Before · A";
-    return `<figure><figcaption>${label}</figcaption><img alt="${label} synthetic journey" src="data:image/png;base64,${file.toString("base64")}"></figure>`;
+    const arm = arms[i];
+    const anchor = arm.samples[0].raw?.anchor;
+    const caption = [label, arm.journey, anchor].filter(Boolean).join(" · ");
+    return `<figure><figcaption>${label}</figcaption><img alt="${escape(caption).replaceAll('"', "&quot;")}" src="data:image/png;base64,${file.toString("base64")}"></figure>`;
   }).join("");
 }
 
@@ -42,12 +45,12 @@ caption,figcaption,tfoot{font-weight:bold;padding:10px}img{width:100%;max-height
 td,th{padding:5px;border-bottom:1px solid #d5dfe6}pre{white-space:pre-wrap}body,pre{overflow-wrap:anywhere}
 </style><header>SYNTHETIC · ${escape([platform, os, device, runtime, buildKind].join(" · "))}
 <h1>${escape(journey)} / ${escape(phase)}</h1>${escape(metric)} · ${escape(probe)}
-<h2>${number(ab.a)} → ${number(ab.b)} ${unit} · <b>${signed(ab.delta)} median Δ</b></h2>
+<h2>${number(ab.a)} → ${number(ab.b)} ${unit === "count" ? "events" : unit} · <b>${signed(ab.delta)} median Δ</b></h2>
 A/A max |Δ| ${number(noise)} · A/B range ${signed(ab.min)} to ${signed(ab.max)} · AB / BA median Δ ${ab.orders.map(signed).join(" / ")}</header>
 <p>A · ${identity(before)} &nbsp; B · ${identity(after)} &nbsp; Fixture · ${profile.fixture.digest.slice(0, 12)}</p>
 <h2>${verdict}</h2><p>${warnings.join(" · ")}</p>
 <p>Descriptive only. Lower costs favor B. No production speed or CI verdict. Other signals, including frame presentation and jank, are unmeasured.</p>
-<section>${images(paths)}</section><section>${table("A/A control", aa)}${table("Before / after", ab)}</section>
+<section>${images(paths, [before, after])}</section><section>${table("A/A control", aa)}${table("Before / after", ab)}</section>
 <details><summary>Inputs and raw samples</summary><pre>${escape(JSON.stringify({ control, repeat, before, after }, null, 2))}</pre></details></html>`;
 }
 
@@ -58,10 +61,13 @@ function read(path) {
 const args = process.argv.slice(2);
 if (args.length === 2 && args[0] === "pss") {
   console.log(androidPss(readFileSync(0, "utf8"), args[1]));
+} else if (args.length === 2 && args[0] === "diagnostics") {
+  const rows = readFileSync(args[1], "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line));
+  console.log(JSON.stringify(diagnostics(rows), null, 2));
 } else if (args.length === 2 && args[0] === "soak") {
   console.log(JSON.stringify(summarizeSoak(read(args[1])), null, 2));
 } else if ([4, 6].includes(args.length)) {
   console.log(render(args.slice(0, 4).map(read), args.slice(4)));
 } else {
-  throw Error("Expected control.json repeat.json before.json after.json [before.png after.png], pss PID or soak file.json");
+  throw Error("Expected control.json repeat.json before.json after.json [before.png after.png], pss PID, diagnostics rows.jsonl or soak file.json");
 }

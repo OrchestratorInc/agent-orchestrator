@@ -37,3 +37,28 @@ export function summarizeSoak(input) {
     finalCleanup: counts.cleanup ? samples.at(-1) : null,
   };
 }
+
+export function diagnostics(rows) {
+  const fields = ["arm", "phase", "appSha", "platform", "os", "device", "buildKind", "build", "fixture", "journey", "clock", "scope", "probe"];
+  const groups = new Map();
+  if (!rows.length) throw Error("No diagnostic samples");
+  for (const row of rows) {
+    if (row.synthetic !== true || !Number.isSafeInteger(row.cycle) || row.cycle < 0 ||
+        typeof row.verified !== "boolean" || typeof row.control !== "boolean" || typeof row.controlDetected !== "boolean" ||
+        (row.value === null ? !row.unavailable?.trim() : !Number.isFinite(row.value) || row.unavailable != null)) {
+      throw Error("Incomplete synthetic diagnostic");
+    }
+    if (![...fields, "metric", "unit"].every(field => typeof row[field] === "string" && row[field].trim())) {
+      throw Error("Missing diagnostic provenance");
+    }
+    const key = JSON.stringify([...fields.map(field => row[field]), row.cycle]);
+    if (!groups.has(key)) groups.set(key, { readings: [] });
+    const cycle = groups.get(key);
+    if (cycle.readings.some(r => r.metric === row.metric)) throw Error("Duplicate cycle metric");
+    cycle.readings.push(row);
+  }
+  const cycles = [...groups.values()];
+  const detectedChatCycles = cycles.filter(c => c.readings.some(row =>
+    row.journey === "chat-stream-recovery" && row.control && row.controlDetected)).length;
+  return { detectedChatCycles, cycles };
+}

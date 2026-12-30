@@ -75,3 +75,7 @@ The report shows each B − A, its median and range, and separate AB and BA medi
 ```
 
 Retain each run and its sampling point. The heap delta uses the last minus the first steady reading only and stays null without both endpoints in separate cycles. Peak observed pending operations includes all phases. Check sample counts and final cleanup before interpreting it. Keep JS heap separate from native memory and virtual time separate from elapsed time.
+
+## Device diagnostics in JSONL
+
+`node test/mobile-performance/report.mjs diagnostics readings.jsonl` groups raw single-metric rows by cycle without inferring A/B pairs or a speed change. Supply one experiment per file. Use `synthetic: true`, `fixture` as the input digest string, and the original `appSha`, `platform`, `os`, `device`, `buildKind`, `build`, `journey`, `clock`, `scope`, `probe`, `arm`, `phase` and integer `cycle`. Each reading keeps its metric, unit, value, verification and boolean `control` and `controlDetected` flags. A null value requires an `unavailable` reason. Preserve iteration and position on the original rows. The detected fault count includes each flagged `chat-stream-recovery` cycle once, even when its flag also appears on anchor readings.

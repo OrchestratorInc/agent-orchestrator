@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { compare } from "./compare.mjs";
 import { androidPss, startProbe } from "./probe.mjs";
-import { summarizeSoak } from "./soak.mjs";
+import { diagnostics, summarizeSoak } from "./soak.mjs";
 
 function arm(position, values, build = "baseline") {
   return {
@@ -114,4 +114,22 @@ test("uses steady endpoints only, preserving nulls, units and cleanup", () => {
   samples[1].settledHeapBytes = null;
   assert.equal(summarizeSoak(run).steadyHeapDeltaBytes, null);
   assert.equal(summarizeSoak({ ...run, samples: [samples[2]] }).steadyHeapDeltaBytes, null);
+});
+
+test("counts a dropped sync once per chat cycle and keeps anchor controls and nulls separate", () => {
+  const row = {
+    ...arm(1, []), synthetic: true, fixture: "b".repeat(64), journey: "chat-stream-recovery",
+    scope: "test shell", clock: "elapsed", cycle: 1, arm: "drop-sync", phase: "steady",
+    control: true, controlDetected: true, verified: false, metric: "staleRows", value: 1,
+  };
+  const rows = [
+    row,
+    { ...row, metric: "recoveryMs", unit: "ms", value: null, unavailable: "missed sync" },
+    { ...row, journey: "workers-projects-return", verified: true, metric: "anchorDelta", unit: "dp", value: 0 },
+  ];
+  const result = diagnostics(rows);
+  assert.equal(result.detectedChatCycles, 1);
+  assert.equal(result.cycles.length, 2);
+  assert.deepEqual(result.cycles.flatMap(c => c.readings), rows);
+  assert.throws(() => diagnostics([...rows, row]), /Duplicate/);
 });
