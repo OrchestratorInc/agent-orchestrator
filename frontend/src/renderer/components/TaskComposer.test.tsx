@@ -169,12 +169,13 @@ vi.mock("../lib/cloud-attachments", async (importOriginal) => ({
 	uploadCloudAttachment: h.cloudUpload,
 }));
 
+import { TaskModelPicker } from "./TaskModelControls";
 import { resetKeptTaskPreparationsForTests, TaskComposer, useTaskLaunch } from "./TaskComposer";
 import { CloudCpError } from "../lib/cloud-cp";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import { agentReadinessQueryKey } from "../hooks/useAgentReadinessQuery";
-import { providerConnectionsQueryKey } from "../hooks/useProviderConnections";
+import { providerConnectionsKey, providerConnectionsQueryKey } from "../hooks/useProviderConnections";
 import { cloudCustomModelsQueryKey, CUSTOM_MODEL_SESSIONS_FEATURE } from "../hooks/useCloudCustomModels";
 import { cacheAgentModels, clearCachedAgentModels } from "../lib/agent-model-cache";
 import { useUiStore } from "../stores/ui-store";
@@ -191,6 +192,7 @@ function Wrap({ children, queryClient = new QueryClient({ defaultOptions: { quer
 	return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 }
 
+const connectionsKey = () => providerConnectionsKey(h.cloudBaseUrl, h.cloudUserId);
 const task = () => screen.getByRole("textbox", { name: "Task" });
 const startTask = () => screen.getByRole("button", { name: "Start task" });
 const localModelReads = () => h.get.mock.calls.filter(([path]) => String(path).includes("/models"));
@@ -206,7 +208,7 @@ function cloudFixture(
 	h.cloudProjects.push({ id: "cloud-1", displayName: "Cloud", repositoryUrl: "https://example.com/repo", defaultBranch: "main", config: { worker: { agent, agentConfig } } });
 	h.cloudCreateSession.mockResolvedValue({ session: { id: "session-1" } });
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	queryClient.setQueryData(providerConnectionsQueryKey, connections);
+	queryClient.setQueryData(connectionsKey(), connections);
 	return queryClient;
 }
 
@@ -330,6 +332,34 @@ afterEach(() => {
 });
 
 describe("TaskComposer", () => {
+	it("isolates task searches and late refresh failures across local and cloud for the same agent", async () => {
+		const user = userEvent.setup();
+		const refresh = Promise.withResolvers<void>();
+		const onModelChange = vi.fn();
+		const picker = (cloud: boolean, fetching = false) => (
+			<TaskModelPicker agentId="codex" agentLabel="Codex" projectId="" id="model" allowNativeSelection={cloud}
+				catalog={{ selectionMode: "catalog", customModelEntry: cloud ? "direct" : "none", allowCustom: cloud, models: [] }}
+				mode="" value="" disabled={false} showFollowAgentAction fetching={fetching}
+				onRefresh={() => refresh.promise} onModelChange={onModelChange} onModeChange={vi.fn()} />
+		);
+		const { rerender } = render(picker(false, true));
+		const trigger = () => screen.getByRole("button", { name: "Model" });
+		await user.click(trigger());
+		expect(screen.getByText("Loading models…")).toBeInTheDocument();
+		expect(screen.getByRole("menuitem", { name: "Refreshing..." })).toHaveAttribute("aria-disabled", "true");
+		rerender(picker(false));
+		await user.click(screen.getByRole("menuitem", { name: "Refresh models" }));
+		rerender(picker(true));
+		expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+		await user.click(trigger());
+		await user.type(screen.getByRole("searchbox"), "cloud/model");
+		await act(async () => refresh.reject(new Error("Old refresh failed")));
+		expect(screen.queryByText("Retry refresh")).not.toBeInTheDocument();
+		rerender(picker(false));
+		expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+		expect(onModelChange).not.toHaveBeenCalled();
+	});
+
 	it("requires a named branch and a second Start before retrying a checked out branch", async () => {
 		let delegates = 0;
 		h.post.mockImplementation(async (path: string) => {
@@ -1710,7 +1740,7 @@ describe("TaskComposer", () => {
 
 	it("starts a Cloud standalone agent as the one session of a project of its own", async () => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		queryClient.setQueryData(providerConnectionsQueryKey, [
+		queryClient.setQueryData(connectionsKey(), [
 			{ id: "claude-connection", provider: "claude-code", label: "default", validationState: "valid", updatedAt: "2026-10-24T00:00:00Z", config: {} },
 		]);
 		h.get.mockImplementation(async (path: string) => path === "/api/v1/settings"
@@ -3250,7 +3280,7 @@ describe("TaskComposer", () => {
 			h.get.mockImplementation(async () => ({ data: claudeCatalog({ warning: expiredDetail, warningCode: "auth_required" }) }));
 			h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([{ id: "sonnet", displayName: "Sonnet", default: true }]));
 			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-			queryClient.setQueryData(providerConnectionsQueryKey, [
+			queryClient.setQueryData(connectionsKey(), [
 				{ id: "c-1", provider: "claude-code", label: "default", validationState: "valid", config: { credentialType: "oauth" } },
 			]);
 			render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
@@ -3534,6 +3564,33 @@ describe("TaskComposer Cloud model catalog", () => {
 		fireEvent.click(startTask());
 		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalledWith("org-1", expect.objectContaining({ model: "gpt-5.6-sol", reasoningEffort: "high" }), { idempotencyKey: expect.any(String) }));
 		expect(screen.queryByText(/may not run/)).not.toBeInTheDocument();
+	});
+
+	it("shows Grok's Auto as a model of its own beside the project's default", async () => {
+		h.cloudChatHarnesses = [...h.cloudChatHarnesses, "grok"];
+		const queryClient = cloudFixture("grok", { model: "grok-4.6" });
+		h.cloudListUserAgentModels.mockResolvedValue(accountCatalog([
+			{ id: "default", displayName: "Auto", default: false }, { id: "grok-4.6", displayName: "Grok 4.6", default: true },
+		]));
+		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		const picker = await screen.findByRole("button", { name: "Model" });
+		await waitFor(() => expect(picker).toHaveTextContent("Grok 4.6"));
+		const pick = async (name: string, shown = name) => {
+			await userEvent.click(screen.getByRole("button", { name: "Model" }));
+			await userEvent.click(await screen.findByRole("menuitem", { name }));
+			await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent(shown));
+		};
+		const start = async (brief: string) => {
+			h.cloudCreateSession.mockClear();
+			fireEvent.change(task(), { target: { value: brief } });
+			fireEvent.click(startTask());
+			await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalledOnce());
+			return h.cloudCreateSession.mock.calls[0][1];
+		};
+		await pick("Auto");
+		expect(await start("Run on Auto")).toMatchObject({ harness: "grok", model: "default" });
+		await pick("Use project or agent default", "Project or agent default");
+		expect(await start("Run on the pin")).not.toHaveProperty("model");
 	});
 
 	it("never lists this computer's models beside Cloud's", async () => {
@@ -4212,7 +4269,7 @@ describe("TaskComposer Cloud model catalog", () => {
 		await enterCloudModel("pending-choice");
 		expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("High");
 		expect(h.cloudListUserAgentModels).not.toHaveBeenCalled();
-		act(() => queryClient.setQueryData(providerConnectionsQueryKey, [{ id: "loaded-connection", provider: "codex", label: "default", validationState: "valid", updatedAt: "2026-10-24T00:00:00Z", config: {} }]));
+		act(() => queryClient.setQueryData(connectionsKey(), [{ id: "loaded-connection", provider: "codex", label: "default", validationState: "valid", updatedAt: "2026-10-24T00:00:00Z", config: {} }]));
 		await waitFor(() => expect(h.cloudListUserAgentModels).toHaveBeenCalledOnce());
 		expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("pending-choice");
 		fireEvent.change(task(), { target: { value: "Keep choices through hydration" } });
@@ -4258,7 +4315,9 @@ describe("TaskComposer Cloud model catalog", () => {
 		h.cloudListUserAgentModels.mockRejectedValue(new CloudCpError("No catalog", { status: 409, code: "MODEL_CATALOG_UNAVAILABLE" }));
 		const { rerender } = render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
 		await enterCloudModel("user-one-choice");
+		const connections = queryClient.getQueryData(connectionsKey());
 		h.cloudUserId = "user-2";
+		queryClient.setQueryData(connectionsKey(), connections);
 		rerender(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
 		await waitFor(() => expect(h.cloudListUserAgentModels).toHaveBeenCalledTimes(2));
 		expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Project or agent default");
@@ -4287,7 +4346,9 @@ describe("TaskComposer Cloud model catalog", () => {
 			.mockResolvedValueOnce(releaseCatalog([{ id: "endpoint-b-model", displayName: "Endpoint B model", default: true }]));
 		const { rerender } = render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
 		await chooseCloudModel("Endpoint A model");
+		const connections = queryClient.getQueryData(connectionsKey());
 		h.cloudBaseUrl = "https://cloud-b.example.test";
+		queryClient.setQueryData(connectionsKey(), connections);
 		rerender(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
 		await chooseCloudModel("Endpoint B model");
 		expect(h.cloudListUserAgentModels.mock.calls.map((args) => args.slice(0, 2))).toEqual([["org-1", "codex"], ["org-1", "codex"]]);
@@ -4300,7 +4361,9 @@ describe("TaskComposer Cloud model catalog", () => {
 			.mockResolvedValueOnce(releaseCatalog([{ id: "endpoint-b-model", displayName: "Endpoint B model", default: true }]));
 		const { rerender } = render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
 		await waitFor(() => expect(h.cloudListUserAgentModels).toHaveBeenCalledOnce());
+		const connections = queryClient.getQueryData(connectionsKey());
 		h.cloudBaseUrl = "https://cloud-b.example.test";
+		queryClient.setQueryData(connectionsKey(), connections);
 		rerender(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
 		await waitFor(() => expect(h.cloudListUserAgentModels).toHaveBeenCalledTimes(2));
 		await chooseCloudModel("Endpoint B model");
@@ -4317,7 +4380,7 @@ describe("TaskComposer Cloud model catalog", () => {
 			.mockResolvedValueOnce({ source: "worker", models: [{ id: "account-b", displayName: "Account B", default: true }] });
 		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
 		await chooseCloudModel("Account A");
-		act(() => queryClient.setQueryData(providerConnectionsQueryKey, [
+		act(() => queryClient.setQueryData(connectionsKey(), [
 			{ id: "codex-b", provider: "codex", label: "default", validationState: "valid", updatedAt: "2026-10-24T01:00:00Z", config: {} },
 		]));
 		await chooseCloudModel("Account B");
@@ -4331,7 +4394,7 @@ describe("TaskComposer Cloud model catalog", () => {
 			.mockRejectedValue(new CloudCpError("No catalog", { status: 409, code: "MODEL_CATALOG_UNAVAILABLE" }));
 		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
 		await chooseCloudModel("Old model");
-		act(() => queryClient.setQueryData(providerConnectionsQueryKey, [{ ...connection, updatedAt: "2026-10-21T00:00:00Z" }]));
+		act(() => queryClient.setQueryData(connectionsKey(), [{ ...connection, updatedAt: "2026-10-21T00:00:00Z" }]));
 		await screen.findByText(/Orchestrator Cloud has no model list for Codex/);
 		expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Project or agent default");
 		fireEvent.change(task(), { target: { value: "Start after credential resave" } });
@@ -5079,7 +5142,7 @@ describe("useTaskLaunch Cloud start on send", () => {
 	it("starts a Cloud project with no agent of its own on the agent this account connected, shown in the picker", async () => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		h.cloudProjects.push({ id: "cloud-1", displayName: "Cloud", repositoryUrl: "https://example.com/repo", defaultBranch: "main", config: {} });
-		queryClient.setQueryData(providerConnectionsQueryKey, [
+		queryClient.setQueryData(connectionsKey(), [
 			{ id: "codex-connection", provider: "codex", label: "default", validationState: "valid", updatedAt: "2026-10-24T00:00:00Z", config: {} },
 		]);
 		h.cloudOfferingLoaded = true;
@@ -5096,7 +5159,7 @@ describe("useTaskLaunch Cloud start on send", () => {
 it("starts nothing for a Cloud project with no agent and none connected, and says why, never falling back to Claude Code", async () => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		h.cloudProjects.push({ id: "cloud-1", displayName: "Cloud", repositoryUrl: "https://example.com/repo", defaultBranch: "main", config: {} });
-		queryClient.setQueryData(providerConnectionsQueryKey, []);
+		queryClient.setQueryData(connectionsKey(), []);
 		h.cloudOfferingLoaded = true;
 		h.cloudDefaultProvider = "freestyle";
 		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([]));
@@ -5130,6 +5193,53 @@ it.each([
 		expect(h.cloudCreateSession).not.toHaveBeenCalled();
 		await userEvent.click(screen.getByRole("button", { name: "Connect Codex" }));
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global" });
+	});
+
+it("starts nothing for a Cloud project whose agent Cloud stopped offering, and offers no login", async () => {
+		const queryClient = cloudFixture("grok", {}, [{ id: "grok-connection", provider: "grok", label: "default", validationState: "valid", updatedAt: "2026-12-21T00:00:00Z", config: {} }]);
+		h.cloudOfferingLoaded = true;
+		h.cloudDefaultProvider = "freestyle";
+		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([{ id: "default", displayName: "Default", default: true }]));
+		function Notice() {
+			task = useTaskLaunch({ projectId: "cloud-1" });
+			return <>{task.agent.value}{task.modelWarning}</>;
+		}
+		render(<Wrap queryClient={queryClient}><Notice /></Wrap>);
+		expect(await screen.findByText(/Orchestrator Cloud does not run grok\./i)).toBeInTheDocument();
+		expect(task.canSubmit).toBe(false);
+		await act(async () => {
+			await expect(task.launch("Fix the bug", { clientRequestId: "req-withdrawn" })).rejects.toThrow(/does not run grok/i);
+		});
+		expect(h.cloudCreateSession).not.toHaveBeenCalled();
+		expect(screen.queryByRole("button", { name: /Connect/ })).toBeNull();
+	});
+
+it("sends Grok's Auto over the project's pinned model once it is picked, and remembers it", async () => {
+		h.cloudChatHarnesses = [...h.cloudChatHarnesses, "grok"];
+		const queryClient = cloudFixture("grok", { model: "grok-4.6" }, ["codex", "grok"].map((provider) => (
+			{ id: `${provider}-connection`, provider, label: "default", validationState: "valid", updatedAt: "2026-12-21T00:00:00Z", config: {} })));
+		h.cloudOfferingLoaded = true;
+		h.cloudDefaultProvider = "freestyle";
+		h.cloudListUserAgentModels.mockResolvedValue(accountCatalog([
+			{ id: "default", displayName: "Auto", default: false }, { id: "grok-4.7", displayName: "Grok 4.7", default: true }, { id: "grok-4.6", displayName: "Grok 4.6", default: false },
+		]));
+		const view = render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		await waitFor(() => expect(task.turnSettings.model).toBe("grok-4.6"));
+		await act(async () => { await task.launch("Inherit the pin", { clientRequestId: "req-pin" }); });
+		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ harness: "grok", model: "grok-4.6" });
+
+		act(() => task.switchAgent("codex"));
+		await waitFor(() => expect(task.agent.value).toBe("codex"));
+		act(() => task.switchAgent("grok", { model: "default" }));
+		await waitFor(() => expect(task.turnSettings.model).toBe("default"));
+		expect(task.chatModels.find((model) => model.id === "default")?.displayName).toBe("Auto");
+		await act(async () => { await task.launch("Run on Auto", { clientRequestId: "req-auto" }); });
+		expect(h.cloudCreateSession.mock.calls[1][1]).toMatchObject({ harness: "grok", model: "default" });
+
+		view.unmount();
+		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await waitFor(() => expect(task.turnSettings.model).toBe("default"));
 	});
 
 it("starts a Cloud task on the agent's saved endpoint without a login of its own", async () => {

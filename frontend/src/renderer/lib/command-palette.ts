@@ -4,11 +4,12 @@ import {
 	attentionZone,
 	attentionZoneOrder,
 	isOrchestratorSession,
-	openPRs,
+	repositoryPath,
 	sessionIsActive,
 	workerSessions,
 	type AgentProvider,
 	type AttentionZone,
+	type PRState,
 	type PullRequestFacts,
 	type WorkspaceSession,
 	type WorkspaceSummary,
@@ -21,6 +22,10 @@ import {
 	reviewSessionRunAction,
 	type PRReviewState,
 } from "./session-reviews";
+import { canonicalPRUrl, newerPRState, prRepositoryFromUrl, prRepositoryLabels, samePRUrl } from "./pr-display";
+import { matchPullRequest, parsePullRequestQuery, pullRequestMentionRank, type PullRequestIdentity } from "./pull-request-query";
+import { foldSearchText, foldWithOffsets, NON_ASCII } from "./search-text";
+import { parseArtifactLink, parseSessionLink } from "./session-links";
 import { appI18n, type MessageKey } from "../i18n";
 import { isArchivedSession } from "./standalone-archive";
 import type { components } from "../../api/schema";
@@ -30,7 +35,7 @@ import { renderedSnippetText } from "./chat-annotation-navigation";
 import { getSessionRowMarker, getSessionStatusDotView } from "./session-presentation";
 import { importableProject } from "./session-import";
 import type { ReactNode } from "react";
-import type { ArtifactRow } from "./artifacts";
+import { artifactTitle, type ArtifactRow } from "./artifacts";
 import type { PickerArtifact } from "./artifact-picker";
 import type { MenuEntry } from "../components/menu-model";
 
@@ -57,6 +62,7 @@ export type NavigateTarget =
 	| { to: "/usage" }
 	| { to: "/automations" }
 	| { to: "/artifacts" }
+	| { to: "/pull-requests" }
 	| { to: "/projects/$projectId"; params: { projectId: string } }
 	| { to: "/projects/$projectId/settings"; params: { projectId: string } }
 	| { to: "/projects/$projectId/sessions/$sessionId"; params: { projectId: string; sessionId: string } }
@@ -168,6 +174,12 @@ export type CommandItem = {
 	secondaryAction?: CommandAction;
 	/** A session row's live status, drawn as the sidebar's dot. */
 	status?: { className: string; breathe: boolean };
+	/** The pull request a row is about; `state` is absent when it is not known to be current. */
+	pullRequest?: PullRequestIdentity & { state?: PRState };
+	/** Rows listed after this one only once a search names its pull request. */
+	onceNamed?: () => CommandItem[];
+	/** What a search can name this row by exactly: a session id, an issue, a repository. Lowercase. */
+	names?: readonly string[];
 	/** A session row's agent, drawn as its logo. */
 	agent?: AgentProvider;
 	/** The app shortcut this row runs, shown as its keys. */
@@ -197,6 +209,8 @@ export type CommandPaletteContext = {
 	 * rather than rendered with a guessed enabled state.
 	 */
 	reviewStatesBySessionId?: Readonly<Record<string, PRReviewState[]>>;
+	/** States read back for PRs the daemon no longer polls, by canonical URL. */
+	pullRequestStates?: ReadonlyMap<string, PRState>;
 	/** Signed in to Cloud, so a shared session's link can be opened. */
 	cloudReady?: boolean;
 	/** Orchestrator V2: projects show as orchestrators, so the commands name them so. */
@@ -424,11 +438,18 @@ function lastInteraction(session: WorkspaceSession): number {
 	return Date.parse(sessionTimestampFields(session).lastInteractionAt ?? "") || 0;
 }
 
+/** "#12" and "owner/repo#12" from any form a session's issue is recorded in. */
+function issueNames(issueId: string | undefined): string[] {
+	const issue = /^(?:\w+:)?(?:\/\/[^/]+\/)?(?:([\w.-]+(?:\/[\w.-]+)+?)(?:\/-)?(?:#|\/issues\/))?#?([1-9]\d*)\/?(?:@.+)?$/.exec(issueId?.trim() ?? "");
+	return issue ? [`#${issue[2]}`, ...(issue[1] ? [`${issue[1].toLowerCase()}#${issue[2]}`] : [])] : [];
+}
+
 function sessionCommand(
 	workspace: WorkspaceSummary,
 	session: WorkspaceSession,
 	group: SessionCommandGroup,
 	t: TFunction,
+	archivedLabel: string,
 ): CommandItem {
 	return {
 		id: `${SESSION_ID_PREFIX[group]}:${session.id}`,
@@ -439,7 +460,9 @@ function sessionCommand(
 		zone: attentionZone(session),
 		status: getSessionStatusDotView(session),
 		agent: session.provider,
+		...(isArchivedSession(session) ? { state: archivedLabel } : {}),
 		keywords: [workspace.name, sessionBranchPresentation(session).branch ?? "", session.issueId ?? ""],
+		names: [session.id.toLowerCase(), ...issueNames(session.issueId)],
 		action: { kind: "navigate", target: jumpTarget(workspace, session) },
 		secondaryAction: { kind: "open-session-actions", sessionId: session.id },
 	};
@@ -593,8 +616,10 @@ export function findSession(workspaces: WorkspaceSummary[], sessionId: string): 
 const IMPORT_SESSION_KEYWORDS = ["import", "chats", "sessions", "conversations", "history", "existing", "resume", "continue", "claude code", "codex", "terminal"];
 
 export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n.t): CommandItem[] {
-	const { workspaces, currentProjectId, currentSessionId, currentHostId, restartingProjectIds, reviewStatesBySessionId } = ctx;
+	const { workspaces, currentProjectId, currentSessionId, currentHostId, restartingProjectIds } = ctx;
 	const items: CommandItem[] = [];
+	// Translated once: thousands of archived sessions share it.
+	const archivedLabel = t("artifacts.archivedSession");
 
 	const currentProject = currentProjectId
 		? workspaces.find((workspace) => workspace.id === currentProjectId
@@ -704,7 +729,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	// turn, each most recent first. A PR ready to merge waits on nobody.
 	const attentionSessions = workspaces
 		.flatMap((workspace) => workerSessions(workspace.sessions).map((session) => ({ workspace, session })))
-		.filter(({ session }) => session.id !== currentSessionId && sessionIsActive(session))
+		.filter(({ session }) => session !== currentSession && sessionIsActive(session))
 		.map((entry) => ({ ...entry, rank: attentionMarkerRank(entry.session), at: lastInteraction(entry.session) }))
 		.filter((entry) => entry.rank >= 0)
 		.sort((a, b) => a.rank - b.rank || b.at - a.at);
@@ -712,7 +737,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	const attentionIds = new Set(attentionSessions.map(({ session }) => session.id));
 
 	for (const { workspace, session } of attentionSessions) {
-		items.push(sessionCommand(workspace, session, "attention", t));
+		items.push(sessionCommand(workspace, session, "attention", t, archivedLabel));
 	}
 
 	// Cloud standalone agents belong to Sessions, not projects; their sessions are listed.
@@ -723,6 +748,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 			title: workspace.name,
 			...(workspace.kind === CLOUD_PROJECT_KIND ? { subtitle: t("shell.cloudProjectBadge") } : {}),
 			keywords: [workspace.path],
+			names: [workspace.repo && repositoryPath(workspace.repo)?.toLowerCase()].filter((name): name is string => Boolean(name)),
 			action: { kind: "navigate", target: { to: "/projects/$projectId", params: { projectId: workspace.id } } },
 			secondaryAction: { kind: "open-view", view: { mode: "project-actions", projectId: workspace.id } },
 		});
@@ -732,69 +758,15 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	// sessions the person is likely to go back to. Stable for equal times.
 	const sessionRows = workspaces
 		.flatMap((workspace) => workerSessions(workspace.sessions)
-			.filter((session) => !attentionIds.has(session.id) && session.id !== currentSessionId)
+			.filter((session) => !attentionIds.has(session.id) && session !== currentSession)
 			.map((session) => ({ workspace, session })))
 		.map((entry, index) => ({ ...entry, index, at: lastInteraction(entry.session) }))
 		.sort((a, b) => b.at - a.at || a.index - b.index);
 	for (const { workspace, session } of sessionRows) {
-		items.push({ ...sessionCommand(workspace, session, "sessions", t), searchOnly: !sessionIsActive(session) });
+		items.push({ ...sessionCommand(workspace, session, "sessions", t, archivedLabel), searchOnly: !sessionIsActive(session) });
 	}
 
-	for (const workspace of workspaces) {
-		for (const session of workerSessions(workspace.sessions)) {
-			const sessionReviewStates = reviewStatesBySessionId?.[session.id];
-			// Whole prop omitted (e.g. a test that doesn't care about review state) means
-			// "assume eligible"; a defined map with this session's key absent means the
-			// live app hasn't loaded this session's review state yet — don't expose a
-			// mutating action until we know it's safe to trigger.
-			const dataLoadedForSession = reviewStatesBySessionId === undefined || sessionReviewStates !== undefined;
-			const openReviewStates = sessionReviewStates ? openReviewStatesFor(session, sessionReviewStates) : undefined;
-			const sessionReviewRunning = openReviewStates ? reviewIsRunning(openReviewStates) : false;
-			for (const pr of openPRs(session)) {
-				const subtitle = `${session.title} · ${workspace.name}`;
-				const prKeywords = [
-					`#${pr.number}`,
-					String(pr.number),
-					pr.url,
-					session.title,
-					sessionBranchPresentation(session).branch ?? "",
-					workspace.name,
-					pr.state,
-				];
-				items.push({
-					id: `pr:${session.id}:${pr.number}`,
-					group: "prs",
-					title: `#${pr.number}`,
-					subtitle,
-					keywords: [...prKeywords, "pr", "pull request"],
-					// The bare number means little until someone searches for it.
-					searchOnly: true,
-					action: { kind: "navigate", target: jumpTarget(workspace, session) },
-				});
-				items.push({
-					id: `pr-open:${session.id}:${pr.number}`,
-					group: "prs",
-					title: t("command.openPr", { number: pr.number }),
-					subtitle,
-					keywords: [...prKeywords, "open", "open pr", "github", "browser"],
-					searchOnly: true,
-					action: { kind: "open-pr", url: pr.url },
-				});
-				items.push({
-					id: `pr-copy:${session.id}:${pr.number}`,
-					group: "prs",
-					title: t("command.copyPrUrl", { number: pr.number }),
-					subtitle,
-					keywords: [...prKeywords, "copy", "copy pr", "url", "link", "share"],
-					searchOnly: true,
-					action: { kind: "copy-pr-url", url: pr.url },
-				});
-				if (sessionIsActive(session) && dataLoadedForSession) {
-					items.push(prReviewCommand(session, pr, openReviewStates, sessionReviewRunning, subtitle, prKeywords, t));
-				}
-			}
-		}
-	}
+	items.push(...pullRequestCommands(ctx, currentProject, t));
 
 	items.push({
 		id: "global-home",
@@ -832,6 +804,13 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 		title: t("artifacts.title"),
 		keywords: ["deliverables", "outputs", "documents"],
 		action: { kind: "navigate", target: { to: "/artifacts" } },
+	});
+	items.push({
+		id: "global-pull-requests",
+		group: "global",
+		title: t("pullRequests.title"),
+		keywords: ["prs", "pr", "reviews", "merge"],
+		action: { kind: "navigate", target: { to: "/pull-requests" } },
 	});
 	const archivedTotal = workspaces.reduce((sum, workspace) => sum + workerSessions(workspace.sessions).filter(isArchivedSession).length, 0);
 	if (archivedTotal > 0) {
@@ -903,6 +882,166 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	return items;
 }
 
+type PullRequestEntry = PullRequestIdentity & {
+	pr: PullRequestFacts;
+	/** The sessions that own it, live ones first. */
+	owners: WorkspaceSessionContext[];
+	/** Its recorded state may be out of date: the daemon polls no archived session's PRs. */
+	unpolled: boolean;
+};
+
+// Link parsing dominates a build with years of PRs, and refetches keep unchanged PR objects.
+const pullRequestLinks = new WeakMap<PullRequestFacts, { url: string; repository?: string }>();
+
+function pullRequestLink(pr: PullRequestFacts): { url: string; repository?: string } {
+	const known = pullRequestLinks.get(pr);
+	if (known) return known;
+	const link = { url: canonicalPRUrl(pr.url) ?? pr.url, repository: prRepositoryFromUrl(pr.url) };
+	pullRequestLinks.set(pr, link);
+	return link;
+}
+
+/** Every session's pull requests, in any state, one entry each. An orchestrator owns only those no worker does. */
+function pullRequestEntries(workspaces: readonly WorkspaceSummary[]): PullRequestEntry[] {
+	const entries = new Map<string, PullRequestEntry>();
+	const sessions = workspaces.flatMap((workspace) => workspace.sessions.map((session) => ({ workspace, session })));
+	const orchestrators = sessions.filter(({ session }) => isOrchestratorSession(session));
+	const workers = sessions
+		.filter(({ session }) => !isOrchestratorSession(session))
+		.sort((a, b) => Number(isArchivedSession(a.session)) - Number(isArchivedSession(b.session)));
+	for (const owner of [...workers, ...orchestrators]) {
+		for (const pr of owner.session.prs) {
+			const { url, repository } = pullRequestLink(pr);
+			const key = url || `${owner.session.id}:${pr.number}`;
+			const entry = entries.get(key);
+			if (!entry) {
+				entries.set(key, { pr, number: pr.number, url, repository, owners: [owner], unpolled: false });
+				continue;
+			}
+			if (newerPRState(pr, entry.pr)) entry.pr = pr;
+			if (!isOrchestratorSession(owner.session) && !entry.owners.some(({ session }) => session === owner.session)) entry.owners.push(owner);
+		}
+	}
+	for (const entry of entries.values()) {
+		entry.unpolled = entry.pr.state !== "merged" && entry.owners.every(({ session }) => isArchivedSession(session));
+	}
+	return [...entries.values()];
+}
+
+/** Links whose state must be read back before the palette can state it: the PRs a search names that nothing polls. */
+export function unpolledPullRequestUrls(workspaces: readonly WorkspaceSummary[], query: string): string[] {
+	const named = parsePullRequestQuery(query);
+	if (!named) return [];
+	const wordsFound = (entry: PullRequestEntry) => Math.max(...entry.owners.map(({ workspace, session }) => {
+		const text = foldSearchText([entry.pr.url, session.title, sessionBranchPresentation(session).branch, workspacePlace(workspace, appI18n.t)].join(" "));
+		return named.words.filter((word) => wordStartIndex(text, word) >= 0).length;
+	}));
+	return pullRequestEntries(workspaces)
+		// The daemon reads github.com only.
+		.filter((entry) => entry.unpolled && entry.url.startsWith("https://github.com/") && matchPullRequest(named, entry) === "named")
+		.map((entry) => ({ url: entry.url, found: named.words.length > 0 ? wordsFound(entry) : 0 }))
+		// Ranked, not dropped: a typed "merged" matches only once the state is read.
+		.sort((a, b) => b.found - a.found)
+		.map(({ url }) => url)
+		.slice(0, MAX_PULL_REQUEST_READS);
+}
+
+const MAX_PULL_REQUEST_READS = 5;
+
+function pullRequestCommands(ctx: CommandPaletteContext, currentProject: WorkspaceSummary | undefined, t: TFunction): CommandItem[] {
+	const entries = pullRequestEntries(ctx.workspaces);
+	const unfinished = (entry: PullRequestEntry) => entry.pr.state === "open" || entry.pr.state === "draft";
+	const inCurrentProject = (entry: PullRequestEntry) => entry.owners.some(({ workspace }) => workspace === currentProject);
+	entries.sort((a, b) =>
+		Number(inCurrentProject(b)) - Number(inCurrentProject(a))
+		|| Number(unfinished(b)) - Number(unfinished(a))
+		|| (Date.parse(b.pr.updatedAt) || 0) - (Date.parse(a.pr.updatedAt) || 0));
+	const byNumber = new Map<number, PullRequestEntry[]>();
+	for (const entry of entries) byNumber.set(entry.number, [...(byNumber.get(entry.number) ?? []), entry]);
+	// Interpolated once: thousands of rows would otherwise each pay for a translation.
+	const openTitle = t("command.openPr", { number: "{n}" });
+	const copyTitle = t("command.copyPrUrl", { number: "{n}" });
+	const archivedLabel = t("artifacts.archivedSession");
+	const stateLabels = {
+		open: t("pr.tab.state.open"),
+		draft: t("pr.tab.state.draft"),
+		merged: t("pr.tab.state.merged"),
+		closed: t("pr.tab.state.closed"),
+	} satisfies Record<PRState, string>;
+	const places = new Map(ctx.workspaces.map((workspace) => [workspace, workspacePlace(workspace, t)]));
+
+	return entries.flatMap((entry): CommandItem[] => {
+		const { pr, number, url, owners } = entry;
+		const state = ctx.pullRequestStates?.get(url) ?? (entry.unpolled ? undefined : pr.state);
+		const sameNumber = byNumber.get(number) ?? [];
+		const repository = sameNumber.length > 1 && entry.repository ? prRepositoryLabels(sameNumber.map((same) => same.pr)).get(entry.repository) ?? entry.repository : undefined;
+		const idFor = (kind: string, session: WorkspaceSession) => [kind, session.id, number, ...(repository ? [entry.repository] : [])].join(":");
+		const subtitleFor = ({ workspace, session }: WorkspaceSessionContext) =>
+			[repository?.toLowerCase() === workspace.name.toLowerCase() ? undefined : repository, session.title, places.get(workspace)].filter(Boolean).join(" · ");
+		const pullRequest = { number, url, repository: entry.repository, ...(state ? { state } : {}) };
+		const keywordsFor = ({ workspace, session }: WorkspaceSessionContext) => [
+			`#${number}`,
+			String(number),
+			pr.url,
+			session.title,
+			sessionBranchPresentation(session).branch ?? "",
+			workspace.name,
+			...(state ? [state, stateLabels[state]] : []),
+		];
+		const items: CommandItem[] = owners.map((owner) => ({
+			id: idFor("pr", owner.session),
+			group: "prs",
+			title: `#${number}`,
+			subtitle: subtitleFor(owner),
+			state: [state && stateLabels[state], isArchivedSession(owner.session) && archivedLabel].filter(Boolean).join(" · ") || undefined,
+			keywords: [...keywordsFor(owner), "pr", "pull request"],
+			pullRequest,
+			// The bare number means little until someone searches for it.
+			searchOnly: true,
+			action: { kind: "navigate", target: jumpTarget(owner.workspace, owner.session) },
+		}));
+		const [owner] = owners;
+		const linkRows = (): CommandItem[] => [{
+			id: idFor("pr-open", owner.session),
+			group: "prs",
+			title: openTitle.replace("{n}", String(number)),
+			subtitle: subtitleFor(owner),
+			keywords: [...keywordsFor(owner), "open", "open pr", "github", "browser"],
+			pullRequest,
+			searchOnly: true,
+			action: { kind: "open-pr", url: pr.url },
+		}, {
+			id: idFor("pr-copy", owner.session),
+			group: "prs",
+			title: copyTitle.replace("{n}", String(number)),
+			subtitle: subtitleFor(owner),
+			keywords: [...keywordsFor(owner), "copy", "copy pr", "url", "link", "share"],
+			pullRequest,
+			searchOnly: true,
+			action: { kind: "copy-pr-url", url: pr.url },
+		}];
+		if (state !== "open" && state !== "draft") {
+			// Built on demand: years of finished PRs would triple the rows every keystroke scores.
+			if (pr.url) items[items.length - 1]!.onceNamed = linkRows;
+			return items;
+		}
+		if (pr.url) items.push(...linkRows());
+		for (const reviewed of owners) {
+			const { session } = reviewed;
+			// Review state still loading: no mutating row until it is known to be safe.
+			const loaded = ctx.reviewStatesBySessionId?.[session.id];
+			if (isOrchestratorSession(session) || !sessionIsActive(session) || (ctx.reviewStatesBySessionId && !loaded)) continue;
+			const openReviewStates = loaded && openReviewStatesFor(session, loaded);
+			items.push({
+				...prReviewCommand(session, pr, openReviewStates, openReviewStates ? reviewIsRunning(openReviewStates) : false, subtitleFor(reviewed), keywordsFor(reviewed), t),
+				id: idFor("pr-review", session),
+				pullRequest,
+			});
+		}
+		return items;
+	});
+}
+
 /**
  * Per-PR review command. The trigger endpoint is session-scoped (one run covers
  * all of the session's eligible open PRs, same as the Reviews tab button), so
@@ -920,7 +1059,7 @@ function prReviewCommand(
 	keywords: string[],
 	t: TFunction,
 ): CommandItem {
-	const prReviewState = openReviewStates?.find((reviewState) => reviewState.prUrl === pr.url);
+	const prReviewState = openReviewStates?.find((reviewState) => samePRUrl(reviewState.prUrl, pr.url));
 	const ineligible = openReviewStates !== undefined && (!prReviewState || prReviewState.status === "ineligible");
 	const disabled = sessionReviewRunning || ineligible;
 	const disabledReason = sessionReviewRunning
@@ -961,35 +1100,50 @@ function isSubsequence(query: string, haystack: string): boolean {
 function contentMatchScore(q: string, item: CommandItem): number {
 	const words = q.split(/\s+/).filter((word) => word.length > 1);
 	const snippet = item.snippet;
+	const named = parsePullRequestQuery(q);
+	if (named && snippet) return 200 + 30 * pullRequestMentionRank(named, snippet.text);
 	if (!snippet || words.length === 0) return 200;
-	const marked = snippet.highlights.map(({ start, end }) => snippet.text.slice(start, end).toLowerCase());
+	const marked = snippet.highlights.map(({ start, end }) => foldSearchText(snippet.text.slice(start, end)));
 	const covered = words.filter((word) => marked.some((span) => span.includes(word) || word.startsWith(span))).length;
 	return 200 + Math.round((60 * covered) / words.length);
 }
 
+const HAS_LETTER = /\p{L}/u;
+const WORD_CHARACTER = /[\p{L}\p{N}\p{M}]/u;
+
 /** A typed word of 4+ letters missing at most two letters of a word in text: "sidbar" for "sidebar". */
-function nearMissIn(word: string, text: string): boolean {
-	if (word.length < 4) return false;
-	return wordsOf(text).some((candidate) =>
+function nearMissIn(word: string, words: readonly string[]): boolean {
+	if (word.length < 4 || !HAS_LETTER.test(word)) return false;
+	return words.some((candidate) =>
 		candidate[0] === word[0] && candidate.length >= word.length && candidate.length - word.length <= 2 && isSubsequence(word, candidate));
 }
 
 function wordsOf(text: string): string[] {
-	return text.split(/[^\p{L}\p{N}]+/u);
+	// Unicode classes are many times slower, and most rows are plain ASCII.
+	return text.split(NON_ASCII.test(text) ? /[^\p{L}\p{N}\p{M}]+/u : /[^A-Za-z0-9]+/).filter(Boolean);
 }
 
 /** Where `q` starts a word of `text` (at its start or after a non-letter), or -1. */
 function wordStartIndex(text: string, q: string): number {
 	let at = text.indexOf(q);
-	while (at > 0 && /[\p{L}\p{N}]/u.test(text[at - 1] ?? "")) at = text.indexOf(q, at + 1);
+	while (at > 0 && WORD_CHARACTER.test(text[at - 1] ?? "")) at = text.indexOf(q, at + 1);
 	return at;
+}
+
+/** Whether `q`, itself one word, stands alone in `text`. */
+function holdsWord(text: string, q: string): boolean {
+	for (let at = text.indexOf(q); at >= 0; at = text.indexOf(q, at + 1)) {
+		if (!WORD_CHARACTER.test(text[at - 1] ?? "") && !WORD_CHARACTER.test(text[at + q.length] ?? "")) return true;
+	}
+	return false;
 }
 
 /** Loose letters in order, starting at the start of one of the title's words. */
 function wordAnchoredSubsequence(q: string, title: string): boolean {
 	for (let at = 0; at < title.length; at++) {
+		if (title[at] !== q[0]) continue;
 		const wordStart = at === 0 || !/[\p{L}\p{N}]/u.test(title[at - 1] ?? "");
-		if (wordStart && title[at] === q[0] && isSubsequence(q, title.slice(at))) return true;
+		if (wordStart && isSubsequence(q, title.slice(at))) return true;
 	}
 	return false;
 }
@@ -1010,12 +1164,139 @@ export function matchScore(query: string, item: CommandItem): number {
 	return item.group === "artifacts" && score <= 0 && query.trim() ? 1 : score;
 }
 
+/** A row the search names by id, link, issue or repository. */
+const NAMED_SCORE = 1090;
+const MIN_ID_PREFIX = 8;
+const WEB_SESSION_LINK = /^https:\/\/orchestrator\.inc\/open\/session\/([^?#]+)/;
+const FORGE_ISSUE_LINK = /^(?:https?:\/\/)?[\w-]+(?:\.[\w-]+)+\/(.+?)(?:\/-)?\/issues\/(\d+)(?:[/?#].*)?$/i;
+const REPOSITORY_LINK = /^(?:(?:https?:\/\/|ssh:\/\/git@)?[\w-]+(?:\.[\w-]+)+\/|git@[^/:]+:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i;
+
+let lastReference: { query: string; reference: string } | undefined;
+
+/** The one thing a search names: the session of a link, "owner/repo#12", "owner/repo", or the text itself. */
+function referenceIn(query: string): string {
+	// Every row of a list is scored against the same search.
+	if (lastReference?.query !== query) lastReference = { query, reference: readReference(query.trim()) };
+	return lastReference.reference;
+}
+
+function readReference(text: string): string {
+	const link = text.replace(WEB_SESSION_LINK, "ao://sessions/$1").replace(/^(ao:[^?#]+)[?#].*$/, "$1");
+	const session = parseSessionLink(link) ?? parseArtifactLink(link);
+	if (session) return session.sessionId.toLowerCase();
+	const issue = FORGE_ISSUE_LINK.exec(text);
+	if (issue) return `${issue[1]}#${issue[2]}`.toLowerCase();
+	const named = parsePullRequestQuery(text);
+	if (named && !named.url && named.words.length === 0) return `${named.repository ?? ""}#${named.number}`;
+	return (REPOSITORY_LINK.exec(text)?.[1] ?? text).toLowerCase();
+}
+
+function isNamedBy(query: string, names: readonly string[]): boolean {
+	const reference = referenceIn(query);
+	return names.some((name) => name === reference || (reference.includes("#") && name.endsWith(`/${reference}`)));
+}
+
+/** Above every name and keyword match: the search names this pull request. */
+const NAMED_PULL_REQUEST_SCORE = 1300;
+const PARTIAL_PULL_REQUEST_SCORE = 950;
+
+/** Whether the search names this row's pull request, by number or link. */
+function namesPullRequest(query: string, item: CommandItem): boolean {
+	return Boolean(item.pullRequest) && commandMatchScore(query, item) >= NAMED_PULL_REQUEST_SCORE;
+}
+
+/** The sessions a search's named pull requests open. */
+export function namedPullRequestSessions(items: readonly CommandItem[], query: string): Set<string> {
+	const sessions = new Set<string>();
+	if (!parsePullRequestQuery(query)) return sessions;
+	for (const item of items) {
+		if (item.action?.kind !== "navigate" || !namesPullRequest(query, item)) continue;
+		const { target } = item.action;
+		if ("params" in target && "sessionId" in target.params) sessions.add(target.params.sessionId);
+	}
+	return sessions;
+}
+
+/** A PR row's score, or undefined to match it as any other row. */
+function pullRequestScore(query: string, item: CommandItem, pr: NonNullable<CommandItem["pullRequest"]>): number | undefined {
+	const named = parsePullRequestQuery(query);
+	if (!named) return undefined;
+	const match = matchPullRequest(named, pr);
+	if (!match) return 0;
+	const { title, extras } = rowText(item);
+	if (!named.words.every((word) => wordStartIndex(title, word) >= 0 || wordStartIndex(extras, word) >= 0)) return 0;
+	return match === "named" ? NAMED_PULL_REQUEST_SCORE : PARTIAL_PULL_REQUEST_SCORE;
+}
+
+type SearchText = { query: string; q: string; words: string[]; plainWords: string[]; hasLetter: boolean; isWord: boolean };
+let searchText: SearchText | undefined;
+
+/** The typed search, folded and split once rather than for every row. */
+function readSearch(query: string): SearchText {
+	if (searchText?.query !== query) {
+		const q = foldSearchText(query).trim().replace(/\s+/g, " ");
+		const plainWords = wordsOf(q);
+		const rewritten = plainWords.join(" ") !== q && plainWords.some((word) => word.length > 1);
+		searchText = { query, q, words: q.split(" "), plainWords: rewritten ? plainWords : [], hasLetter: HAS_LETTER.test(q), isWord: plainWords.length === 1 && plainWords[0] === q };
+	}
+	return searchText;
+}
+
+/** A row's folded text and its scores for one search. Words are split only when a match needs them. */
+class RowText {
+	readonly title: string;
+	readonly extras: string;
+	readonly lastInteraction: number;
+	query: string | undefined;
+	score = 0;
+	tier: number | undefined;
+	#titleWords: string[] | undefined;
+	#extraWords: string[] | undefined;
+
+	constructor(item: CommandItem) {
+		this.title = foldSearchText(item.title);
+		this.extras = foldSearchText([item.subtitle ?? "", ...(item.keywords ?? [])].join(" "));
+		this.lastInteraction = Date.parse(item.lastInteractionAt ?? "") || 0;
+	}
+
+	get titleWords(): string[] {
+		return (this.#titleWords ??= wordsOf(this.title));
+	}
+
+	get extraWords(): string[] {
+		return (this.#extraWords ??= wordsOf(this.extras));
+	}
+}
+
+// Kept while the row lives: every keystroke scores every row.
+const rowTexts = new WeakMap<CommandItem, RowText>();
+
+function rowText(item: CommandItem): RowText {
+	let text = rowTexts.get(item);
+	if (!text) rowTexts.set(item, (text = new RowText(item)));
+	return text;
+}
+
+/** A row's score, worked out once per search: filtering and sorting ask for it many times. */
 function commandMatchScore(query: string, item: CommandItem, ignorePosition = false): number {
-	const q = query.trim().toLowerCase();
+	const text = rowText(item);
+	if (text.query !== query) {
+		text.query = query;
+		text.score = scoreCommandMatch(query, item, text, false);
+		text.tier = undefined;
+	}
+	return ignorePosition ? (text.tier ??= scoreCommandMatch(query, item, text, true)) : text.score;
+}
+
+function scoreCommandMatch(query: string, item: CommandItem, text: RowText, ignorePosition: boolean): number {
+	const { q, words, plainWords, hasLetter, isWord } = readSearch(query);
 	if (!q) return 1;
 	if (item.contentMatch) return contentMatchScore(q, item);
-	const title = item.title.toLowerCase();
-	const extras = [item.subtitle ?? "", ...(item.keywords ?? [])].join(" ").toLowerCase();
+	if (item.pullRequest) {
+		const score = pullRequestScore(query, item, item.pullRequest);
+		if (score !== undefined) return score;
+	}
+	const { title, extras } = text;
 
 	if (item.group === "files") {
 		const titleIdx = title.indexOf(q);
@@ -1025,22 +1306,32 @@ function commandMatchScore(query: string, item: CommandItem, ignorePosition = fa
 	}
 	// A session, project or command named exactly what was typed comes first.
 	if (title === q) return 1100;
+	if (item.names && isNamedBy(query, item.names)) return NAMED_SCORE;
 	if (title.startsWith(q)) return 1000;
 	const wordAt = wordStartIndex(title, q);
 	if (wordAt > 0) return ignorePosition ? 900 : 900 - wordAt;
-	if (item.keywords?.some((keyword) => keyword.toLowerCase() === q)) return 650;
-	const extraWords = wordsOf(extras);
-	if (extraWords.includes(q)) return 600;
-	if (wordStartIndex(extras, q) >= 0) return 500;
+	const inExtras = wordStartIndex(extras, q) >= 0;
+	if (inExtras && item.keywords?.some((keyword) => foldSearchText(keyword) === q)) return 650;
+	if (inExtras && isWord && holdsWord(extras, q)) return 600;
+	if (q.length >= MIN_ID_PREFIX && item.names?.some((name) => name.startsWith(q))) return 550;
+	if (inExtras) return 500;
 	const titleIdx = title.indexOf(q);
 	if (titleIdx > 0) return ignorePosition ? 450 : 400 - Math.min(titleIdx, 50);
 	// Every word somewhere, in any order: "add codex account", "hide sidebar",
 	// "toggle sidbar".
-	const words = q.split(/\s+/);
-	const inTitle = (word: string) => title.includes(word) || nearMissIn(word, title);
-	if (words.length > 1 && words.every((word) => inTitle(word) || wordStartIndex(extras, word) >= 0 || nearMissIn(word, extras))) {
+	const nearTitle = (word: string) => isSubsequence(word, title) && nearMissIn(word, text.titleWords);
+	const inTitle = (word: string) => title.includes(word) || nearTitle(word);
+	if (words.length > 1 && words.every((word) => inTitle(word) || wordStartIndex(extras, word) >= 0 || (isSubsequence(word, extras) && nearMissIn(word, text.extraWords)))) {
 		return 300 + Math.round((100 * words.filter(inTitle).length) / words.length);
 	}
+	// The same words joined or wrapped otherwise: "fix-login", "(login)", "login, fix".
+	const holds = (word: string) => {
+		const same = HAS_LETTER.test(word) && word.length > 1 ? (other: string) => other.startsWith(word) : (other: string) => other === word;
+		return (title.includes(word) && text.titleWords.some(same)) || (extras.includes(word) && text.extraWords.some(same));
+	};
+	if (plainWords.length > 0 && plainWords.every(holds)) return 290;
+	// Digits in order are not a likeness: "133" is not a loose "13231".
+	if (!hasLetter) return 0;
 	if (wordAnchoredSubsequence(q, title)) return 200;
 	// Loose letters scattered across every keyword match almost anything ("side"
 	// in "subscriptions"), so only a short query may match them.
@@ -1059,9 +1350,7 @@ function attentionRank(item: CommandItem): number {
 function compareSessionMatches(query: string, a: CommandItem, b: CommandItem): number {
 	const byTier = commandMatchScore(query, b, true) - commandMatchScore(query, a, true);
 	if (byTier) return byTier;
-	const aAt = Date.parse(a.lastInteractionAt ?? "") || 0;
-	const bAt = Date.parse(b.lastInteractionAt ?? "") || 0;
-	return bAt - aAt || matchScore(query, b) - matchScore(query, a);
+	return rowText(b).lastInteraction - rowText(a).lastInteraction || matchScore(query, b) - matchScore(query, a);
 }
 
 function isSessionMatch(item: CommandItem): boolean {
@@ -1103,6 +1392,9 @@ export function groupCommands(
 
 export type DisplayGroup = { id: string; label: string; items: CommandItem[] };
 
+/** PR rows a search that names none keeps even when other matches fill the list. */
+const RESERVED_PULL_REQUEST_ROWS = 6;
+
 export const MAX_ATTENTION_SEARCH_RESULTS = Math.floor(MAX_SEARCH_RESULTS / 2);
 
 export function visibleForQuery(items: CommandItem[], query: string): CommandItem[] {
@@ -1110,7 +1402,10 @@ export function visibleForQuery(items: CommandItem[], query: string): CommandIte
 	if (!query.trim()) return ranked;
 
 	const attentionRanked = ranked.filter(isAttentionItem);
-	const nonAttentionRanked = ranked.filter((item) => !isAttentionItem(item));
+	let unnamedPullRequests = 0;
+	const isExtra = (item: CommandItem) => Boolean(item.pullRequest) && !namesPullRequest(query, item) && ++unnamedPullRequests > RESERVED_PULL_REQUEST_ROWS;
+	const extra = new Set(ranked.filter(isExtra));
+	const nonAttentionRanked = [...ranked.filter((item) => !isAttentionItem(item) && !extra.has(item)), ...extra];
 
 	const attention = attentionRanked.slice(0, MAX_ATTENTION_SEARCH_RESULTS);
 	const attentionIds = new Set(attention.map((item) => item.id));
@@ -1161,7 +1456,10 @@ export function displayGroups(
 	t: TFunction = appI18n.t,
 	searchGroupRows: number = SEARCH_GROUP_ROWS,
 ): DisplayGroup[] {
-	const local = items.filter((item) => !SEARCH_GROUPS.has(item.group));
+	const named = parsePullRequestQuery(query);
+	const local = items
+		.filter((item) => !SEARCH_GROUPS.has(item.group))
+		.flatMap((item) => (named && item.onceNamed && item.pullRequest && matchPullRequest(named, item.pullRequest) === "named" ? [item, ...item.onceNamed()] : [item]));
 	// The daemon already matched these, so rank them without dropping any.
 	const searched = rankCommandMatches(items.filter((item) => SEARCH_GROUPS.has(item.group)), query);
 	const searchGroups = groupCommands(searched, t, searchGroupRows);
@@ -1200,24 +1498,13 @@ export function bestMatch(items: readonly CommandItem[], query: string): Command
  * loose match picked in order.
  */
 export function titleHighlights(query: string, title: string): { start: number; end: number }[] {
-	const q = query.trim().toLowerCase();
+	const q = foldSearchText(query).trim().replace(/\s+/g, " ");
 	if (!q) return [];
-	const lower = title.toLowerCase();
-	const spans = lowercaseTitleHighlights(q, lower);
-	if (lower.length === title.length || spans.length === 0) return spans;
-
-	const offsets: { start: number; end: number }[] = [];
-	let start = 0;
-	for (const char of title) {
-		const span = { start, end: start + char.length };
-		const length = char.toLowerCase().length;
-		for (let i = 0; i < length; i++) offsets.push(span);
-		start = span.end;
-	}
-	return mergeSpans(spans.map(({ start, end }) => ({ start: offsets[start]!.start, end: offsets[end - 1]!.end })));
+	const { folded, starts, ends } = foldWithOffsets(title);
+	return mergeSpans(foldedTitleHighlights(q, folded).map(({ start, end }) => ({ start: starts[start]!, end: ends[end - 1]! })));
 }
 
-function lowercaseTitleHighlights(q: string, lower: string): { start: number; end: number }[] {
+function foldedTitleHighlights(q: string, lower: string): { start: number; end: number }[] {
 	const whole = lower.indexOf(q);
 	if (whole >= 0) return [{ start: whole, end: whole + q.length }];
 	const spans: { start: number; end: number }[] = [];
@@ -1226,6 +1513,8 @@ function lowercaseTitleHighlights(q: string, lower: string): { start: number; en
 		if (at >= 0) spans.push({ start: at, end: at + word.length });
 	}
 	if (spans.length > 0) return mergeSpans(spans);
+	const wordSpans = wordsOf(q).map((word) => ({ start: wordStartIndex(lower, word), end: wordStartIndex(lower, word) + word.length }));
+	if (wordSpans.length > 0 && wordSpans.every(({ start }) => start >= 0)) return mergeSpans(wordSpans);
 	let at = 0;
 	for (const char of q) {
 		if (char === " ") continue;
@@ -1317,6 +1606,7 @@ export function buildSessionSearchCommands(
 			group: "search" as CommandGroupId,
 			title: sessionName,
 			...sessionTimestampFields(session),
+			...(hit.sessionState === "terminated" ? { state: t("artifacts.archivedSession") } : {}),
 			// A session on another machine says which one: the same id can exist
 			// on two machines, and it opens over there.
 			...(hit.hostId ? { machine: hit.machineLabel || hit.hostId } : {}),
@@ -1387,6 +1677,30 @@ export function withoutChatHitsCoveredBySessionSearch(
 	});
 }
 
+/** Text rows, one per session; for a PR number, rows that mention it as a PR precede ones that only hold the digits. */
+export function arrangeTextMatches(
+	query: string,
+	chatItems: readonly CommandItem[],
+	sessionSearchItems: readonly CommandItem[],
+): { chats: CommandItem[]; sessions: CommandItem[]; chatsFirst: boolean } {
+	const named = parsePullRequestQuery(query);
+	if (!named || named.url) {
+		return { chats: withoutChatHitsCoveredBySessionSearch(chatItems, sessionSearchItems), sessions: [...sessionSearchItems], chatsFirst: false };
+	}
+	const rankOf = (item: CommandItem) => pullRequestMentionRank(named, item.snippet?.text ?? item.title);
+	const best = (items: readonly CommandItem[]) => Math.max(0, ...items.map(rankOf));
+	const chatRanks = new Map<string, number>();
+	for (const item of chatItems) {
+		if (item.action?.kind !== "open-chat-message" || !item.action.sessionId) continue;
+		chatRanks.set(item.action.sessionId, Math.max(chatRanks.get(item.action.sessionId) ?? 0, rankOf(item)));
+	}
+	const sessions = sessionSearchItems
+		.filter((item) => item.action?.kind !== "open-search-result" || item.action.hostId || rankOf(item) >= (chatRanks.get(item.action.sessionId) ?? 0))
+		.sort((a, b) => rankOf(b) - rankOf(a));
+	const chats = withoutChatHitsCoveredBySessionSearch(chatItems, sessions);
+	return { chats, sessions, chatsFirst: best(chats) > best(sessions) };
+}
+
 const SEARCH_KIND_LABELS: Record<string, string> = {
 	title: "session",
 	user: "you",
@@ -1413,7 +1727,7 @@ export function buildArtifactCommands(matches: readonly PickerArtifact[], hostLa
 		return {
 			id: `artifact:${item.key}`,
 			group: "artifacts",
-			title: row.name,
+			title: artifactTitle(row.name),
 			...(place ? { subtitle: place } : {}),
 			...(machine ? { machine } : {}),
 			keywords: [row.path, item.groupName, row.sessionTitle].filter(Boolean),

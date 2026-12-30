@@ -7,7 +7,7 @@ import { cloudArtifactFileUrl, useCloudArtifactAccess, usePinnedArtifactUrl } fr
 import { CLOUD_TEXT_ARTIFACT, CloudArtifactAccessError, sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { artifactContentUrl } from "../lib/artifact-content-url";
 import { fileMediaKind, mediaCrossOrigin } from "../lib/file-media";
-import type { ArtifactRow } from "../lib/artifacts";
+import { MAX_ARTIFACT_TEXT_BYTES, type ArtifactRow } from "../lib/artifacts";
 import { isArtifactPlainTextPath } from "../lib/artifact-preview";
 import { isMermaidPath, isRasterImagePath, isSvgPath } from "../lib/image-files";
 import { isDelimitedTextPath } from "../lib/delimited-text";
@@ -76,7 +76,7 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 	// vector, and a Cloud image is shown as it is served.
 	const smallImage = useDownscaledImage(visible && !cloud && image && isRasterImagePath(row.path) ? image : undefined, row.updatedAt);
 	const downscaling = visible && !cloud && Boolean(image) && isRasterImagePath(row.path) && smallImage === undefined;
-	const imageSrc = smallImage && smallImage !== "failed" ? smallImage : image;
+	const imageSrc = smallImage && smallImage !== "failed" ? smallImage : image && !cloud && isSvgPath(row.path) ? versionedUrl(image, row.updatedAt) : image;
 	// A cross-origin iframe fires load even for a 404 JSON response, so the readable artifact
 	// route is checked before the page is framed, without keeping the HTML. The answer is kept
 	// for this version of the file: a card scrolling back into view does not ask again. Only a
@@ -186,7 +186,7 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 		observer.observe(element);
 		return () => observer.disconnect();
 	}, [page, isMarkdown, previewLive, panelVisible]);
-	const content = file.data && !file.data.binary ? file.data.content : "";
+	const content = file.data && !file.data.binary ? file.data.content.slice(0, MAX_ARTIFACT_TEXT_BYTES) : "";
 	const preview = isMarkdown ? stripMarkdownFrontmatter(content) : content;
 	const text = plainText && content.trim() ? content.slice(0, 4000) : "";
 	const Icon = artifactFileIcon(row);

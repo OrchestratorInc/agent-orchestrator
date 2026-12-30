@@ -371,6 +371,12 @@ SELECT id, project_id, num, issue_id, kind, harness,
     parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
 FROM sessions WHERE project_id IS ? ORDER BY num;
 
+-- name: ListHarnessSessionUsage :many
+SELECT harness, COUNT(*) AS session_count, CAST(MAX(created_at) AS TEXT) AS last_used_at
+FROM sessions
+WHERE harness IN (sqlc.slice('harnesses'))
+GROUP BY harness;
+
 -- name: ListAllSessions :many
 SELECT id, project_id, num, issue_id, kind, harness,
     activity_state, activity_last_at, is_terminated, branch, workspace_path,
@@ -431,7 +437,7 @@ ORDER BY id;
 
 -- name: ListLiveSubagents :many
 SELECT id, parent_session_id, activity_state, provision_state FROM sessions
-WHERE kind = 'subagent' AND is_terminated = 0;
+WHERE kind = 'subagent' AND is_terminated = 0 AND started_by_user = 0;
 
 -- name: ListChatHibernationCandidates :many
 SELECT id FROM sessions
@@ -567,7 +573,10 @@ UPDATE sessions SET move_started = '', updated_at = ? WHERE id = ? AND moved_to 
 UPDATE sessions SET move_conversation_placed = 1, updated_at = ? WHERE id = ?;
 
 -- name: SetSessionMoveStarted :execrows
-UPDATE sessions SET move_started = ?, updated_at = ? WHERE id = ?;
+-- Never records a move the person cancelled.
+UPDATE sessions SET move_started = sqlc.arg(move_started), updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id)
+    AND NOT EXISTS (SELECT 1 FROM cancelled_moves WHERE move_id = sqlc.arg(move_started));
 
 -- name: SetSessionPinned :execrows
 UPDATE sessions SET is_pinned = ?, pinned_at = ?, updated_at = ? WHERE id = ?;
@@ -577,6 +586,28 @@ UPDATE sessions SET reviewer_harness = ?, reviewer_agent_config = ?, updated_at 
 
 -- name: SetSessionAutoReview :execrows
 UPDATE sessions SET auto_review_enabled = ?, updated_at = ? WHERE id = ?;
+
+-- Workers whose CI and review fixing are both off review someone else's PR, which Orchestrator never reviews itself.
+-- name: EnableProjectAutoReview :exec
+UPDATE sessions SET auto_review_enabled = 1, reviewer_harness = '', reviewer_agent_config = '', updated_at = sqlc.arg(updated_at)
+WHERE project_id = sqlc.arg(project_id) AND kind = 'worker' AND is_terminated = 0
+  AND (auto_review_enabled = 0 OR reviewer_harness <> '' OR reviewer_agent_config <> '') AND (auto_inject_ci = 1 OR auto_inject_review = 1)
+  AND NOT EXISTS (
+      SELECT 1 FROM pr WHERE pr.session_id = sessions.id AND pr.pr_state NOT IN ('merged', 'closed')
+        AND pr.url NOT IN (SELECT CAST(value AS TEXT) FROM json_each(CAST(sqlc.arg(pr_urls) AS TEXT)) WHERE value IS NOT NULL)
+  );
+
+-- name: HasWorkerReviewerPermissions :one
+SELECT EXISTS (
+    SELECT 1 FROM sessions
+    WHERE project_id = sqlc.arg(project_id) AND kind = 'worker' AND is_terminated = 0
+      AND (auto_inject_ci = 1 OR auto_inject_review = 1)
+      AND CASE WHEN json_valid(reviewer_agent_config) THEN ifnull(json_extract(reviewer_agent_config, '$.permissions'), '') <> '' ELSE 0 END
+      AND NOT EXISTS (
+          SELECT 1 FROM pr WHERE pr.session_id = sessions.id AND pr.pr_state NOT IN ('merged', 'closed')
+            AND pr.url NOT IN (SELECT CAST(value AS TEXT) FROM json_each(CAST(sqlc.arg(pr_urls) AS TEXT)) WHERE value IS NOT NULL)
+      )
+);
 
 -- name: SetSessionProvisionedWorkspace :execrows
 -- Publish the worktree the moment it exists, rather than waiting for the

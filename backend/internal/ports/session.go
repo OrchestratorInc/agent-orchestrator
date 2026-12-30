@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -118,6 +119,8 @@ type SpawnConfig struct {
 	// consume inline binary data). Any file type is accepted except for
 	// explicitly blocked types (e.g., SVG for security reasons).
 	Attachments []SpawnAttachment
+	// RetainAttachmentSpace holds the request’s disk reservation for async projection.
+	RetainAttachmentSpace func() func() `json:"-"`
 
 	// Async asks for a Chat spawn that answers as soon as the session row and
 	// its conversation exist, leaving the worktree and the agent controller to
@@ -141,18 +144,21 @@ type SpawnConfig struct {
 	AwaitSubagent bool
 	// Fork makes this spawn a copy of another session. Nil for ordinary spawns.
 	Fork *SpawnFork
-	// Walled runs the session inside the sandbox in its own worktree.
-	Walled bool
 	// CloudOrigin is the Cloud session that asked for this one.
 	CloudOrigin *domain.CloudOrigin
 	// BrowserTemporary opens the session's browser signed out, with its own data.
 	BrowserTemporary bool
+	// Folder is the id or name of the folder a new worker is filed in, in the list that shows it. A new name makes
+	// the folder. The session service resolves it into FileIn.
+	Folder string
+	FileIn *domain.SessionFolder
 	// Transfer, when set, continues a session moved from another machine
 	// instead of starting a new conversation.
 	Transfer *SpawnTransfer
 	// BeforeStart, when set, runs once the session has its worktree and artifact
-	// directory, before its agent starts. An Async spawn does not call it.
-	BeforeStart func(ctx context.Context, rec domain.SessionRecord)
+	// directory, before its agent starts; an error ends the spawn. An Async
+	// spawn does not call it.
+	BeforeStart func(ctx context.Context, rec domain.SessionRecord) error
 	// FastMode and AutoCompactWindow are a Chat session's starting Fast mode
 	// and auto-compaction ("200k", "500k", "1m" or "off"), saved with its new
 	// conversation. They are chat settings, not launch options: a spawn that
@@ -160,6 +166,12 @@ type SpawnConfig struct {
 	// is refused when the agent it launches cannot take them.
 	FastMode          bool
 	AutoCompactWindow string
+}
+
+// OpensTabChat reports a subagent start with no task or sender: a chat the user opens in a tab to type in.
+func (c SpawnConfig) OpensTabChat() bool {
+	return c.Kind == domain.KindSubagent && strings.TrimSpace(c.Prompt) == "" && len(c.Attachments) == 0 &&
+		c.SenderSessionID == "" && !c.IsolateSubagent && !c.AwaitSubagent
 }
 
 // SpawnFork describes a fork of an existing session. The source's worktree and
@@ -250,7 +262,31 @@ type SpawnTransfer struct {
 type SpawnAttachment struct {
 	// Ext is the file extension (including the leading dot, e.g. ".png")
 	// inferred from the attachment's declared MIME type, or ".bin" for unknown types.
-	Ext    string
-	Data   []byte
-	Upload string
+	Ext         string
+	Data        []byte
+	Upload      string
+	Fingerprint string
+	// OriginalName is a display hint. The daemon generates the storage path.
+	OriginalName string
+	Image        *ChatContent
+}
+
+// AttachmentNames keeps the display names in the order of the staged paths.
+func AttachmentNames(files []SpawnAttachment) []string {
+	names := make([]string, len(files))
+	for i, file := range files {
+		names[i] = file.OriginalName
+	}
+	return names
+}
+
+// AttachmentImages lists the native image inputs in attachment order.
+func AttachmentImages(files []SpawnAttachment) []ChatContent {
+	var images []ChatContent
+	for _, file := range files {
+		if file.Image != nil {
+			images = append(images, *file.Image)
+		}
+	}
+	return images
 }

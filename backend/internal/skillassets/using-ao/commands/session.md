@@ -5,23 +5,46 @@ agent, switch harnesses, clean up, claim PRs, and turn automatic fixing on or of
 
 ## In-app session links
 
-When referring a user or another agent to a session in Orchestrator Chat or the Orchestrator
-terminal, emit this canonical link:
+Never give the user a session's ID or number ("app-85", "session 85", "-85").
+Wherever they read about a session, in prose, tables or lists, write this link:
 
 ```text
 ao://sessions/{project-id}/{session-id}
 ```
 
-- Use stable IDs returned by `ao project ls` and `ao session ls`, or the current
-  session's `AO_PROJECT_ID` and `AO_SESSION_ID`. Never use display names as
-  identity; renaming a session must not change its link.
+- Write it bare, as plain text. The app then shows the session's icon and its
+  current title. Link text of your own replaces that title, backticks keep the
+  address as code, and an attached `'s` breaks the link.
+- IDs stay in commands, tool calls, messages to agents and code the user asked for.
+- Take both IDs from one of these. Never use display names as identity; renaming
+  a session must not change its link.
+
+| Session | Where its IDs are |
+|---|---|
+| This one | `AO_PROJECT_ID` and `AO_SESSION_ID` |
+| The one that started it | `parentSessionId` in `ao session get "$AO_SESSION_ID" --json` |
+| One you started, or any other here | `projectId` and `id` in `ao session ls --all --include-terminated --json` |
+| One without a project (`projectId` or `AO_PROJECT_ID` is empty) | `__standalone__` as the project ID |
+| One in Cloud, when you are not there | `projectId` and `id` in `ao session ls --host cloud --all --include-terminated --json` |
+
+- For that last row, add the session's title as the link text,
+  `[Fix login](ao://sessions/{project-id}/{session-id})`: this chat can't look up
+  its title.
+- A link opens on the machine this chat runs on. For a session on another
+  computer, write its title and that computer's name without a link.
+- In the user's message, a link that ends in `?host=<machine>` names a session
+  that is not on this machine. Pass that value as `--host` (`cloud` for
+  Orchestrator Cloud); a session here with the same ID is a different one.
+  Do not write such links yourself.
+- If you can't find the IDs, or the user can't open the session (a hidden routine
+  worker), write its title without a link. Never guess an ID.
 - Treat the project ID and session ID as separate URL path segments. Encode
   either ID with URL percent encoding if it contains characters that are not
   safe in one segment.
 - Link the original local file only if a worker attached it to a report or
   `ao artifact ls <session> --json` shows `"registered": true` for that file.
-  Keep it in the owning session. For a cloud-only file, name its cloud
-  session and file. To link a qualifying local file, append
+  Keep it in the owning session. For a cloud-only file, link its cloud
+  session and name the file. To link a qualifying local file, append
   `/artifacts/{path}`, where `{path}` is relative to that directory and each
   segment is percent-encoded: `ao://sessions/{project-id}/{session-id}/artifacts/{path}`.
   Opening it navigates to the session and opens the artifact.
@@ -240,8 +263,9 @@ ao session answer <id> --decline [--request <request-id>]
 
 With only a session id, it prints what the session waits on and the answers it
 takes. A question that asks several things takes one answer for each, in the
-order shown. An approval needs `--request`. Only the user gives one, so from
-inside a session it is refused with exit 3. In a Cloud session, Orchestrator
+order shown. An approval needs `--request`. Only the user gives one, and only
+the user answers whether to review a pull request, so from inside a session
+both are refused with exit 3. In a Cloud session, Orchestrator
 Cloud decides which approvals an agent may give.
 
 ```bash
@@ -413,10 +437,57 @@ models (Claude Code, Codex). A running Chat agent only takes a model from its
 own list, and the refusal names them.
 
 A switch that has to stop the agent is refused while it is working or waiting
-on an approval. `--force` stops the current turn, cancels queued messages and
+on an approval. Wait for it with `ao session wait`, or use `--force`, which stops the current turn, cancels queued messages and
 pending approvals, and switches anyway. Use it when the agent is stuck. On a
 Chat settings change, `--force` stops the current turn so the next one runs on
 the new settings.
+
+`--resume` is for a worker stopped at its usage limit. The new agent gets the
+stopped request in its handoff note and runs it first, on its own. The messages
+queued behind it run after it, whoever sent them. A `-m` message comes last; the
+agent can get it together with messages still in the queue. If an earlier resume is still waiting in the queue, that
+one is sent, so the request runs once. If the request already ran again, or its
+resume was cancelled, the switch is refused and nothing changes. `--resume` does
+not go with `--force` or `--from`. With no agent or setting named, it runs the
+stopped request again where the session is. That is refused while the session is
+moving: rerun it once the move ends.
+
+If the agent changed and the resume then failed, the command fails and says
+which of these happened:
+
+- "was not resumed" (`CHAT_RESUME_QUEUED`, `CHAT_RETRY_BUSY`): the request was
+  not sent. Run `ao session switch <id> --resume` to send it.
+- "unconfirmed": the new agent may have the request. Check the chat before you
+  resume it or send it again.
+
+In both cases a `-m` message is not sent and the queue waits. If the new agent
+stopped, messages queued by other agents fail, as after any agent stop: send them
+again.
+
+With `--model`, `--effort` or `--permission` on the same agent, `--resume` makes
+the change and runs the stopped request on it once, ahead of the messages queued
+behind it. If either cannot be done, neither is, unless the daemon stops in
+between: then the new settings can stay with the request still stopped. They also
+stay if the request is left in the queue (`CHAT_RESUME_QUEUED`), so that it runs
+on them: run `--resume` again to send it. The chat can show a message queued
+before the resume above it, although the request runs first. A model outside the agent's
+list is refused, and so is a session that has ended: restore it first. Running
+the same command again after it worked is refused and changes nothing.
+
+Without `--resume`, changing the settings does not run the stopped request. On
+this machine it keeps waiting for its limit to reset, with the messages behind
+it. A Cloud worker moved to another model loses that scheduled retry, and the
+messages behind it run.
+
+To keep the agent and change its account, use
+`ao account switch <id> <account-id> --resume` ([account.md](account.md)).
+
+If a switch times out or its answer is lost, it may still complete. Check
+`ao session get <id>` before you run it or send its message again. With
+`--resume`, check the chat too: the request may be running.
+
+In Orchestrator V2 an agent can switch only itself and the workers it started.
+Any other session is refused with `NOT_YOUR_WORKER`, and `--from` skips it.
 
 `--from <agent>` makes the same change to every session on that agent,
 orchestrators included, except the agent session running the command. It runs
@@ -439,6 +510,26 @@ ao session switch --from <agent> [agent] [flags]
 | `-m, --message string` | Message to send to the agent after the switch, as `ao send` does | - |
 | `--model string` | Model to run | current one, or the new agent's default |
 | `--permission string` | `default` (the agent's own config), `accept-edits`, `auto`, or `bypass-permissions` | the session's current mode |
+| `--resume` | Also resume the request a usage limit stopped, keeping the queue | - |
+| `--json` | Print the switch result or, with `--from`, the results in session list order | Off |
+
+After a switch attempt, check `outcome` separately from `messageSent`.
+When `messageSent` is true, the daemon accepted the follow-up.
+`messageDelivery` reports the same receipt as `ao send` (`seen_active`,
+`dispatched`, `queued`, or `accepted`). Older daemons without a receipt
+count as `accepted`. Only `seen_active` confirms the agent took up the message.
+Do not resend a queued or accepted message. When `messageSent` is false,
+`messageDelivery` distinguishes `not_sent` from `unconfirmed`. The CLI
+omits it if it skipped the send.
+If the switch reply is lost, `unknown` means you should check
+`ao session get <id>` before retrying. A confirmed switch keeps its outcome
+even when the follow-up message fails. If delivery is uncertain, inspect
+the live chat or terminal on the selected host before sending again.
+A message missing from `ao session history <id>` may still be queued or
+running. For `SESSION_DELIVERY_UNCONFIRMED`, the prompt may already be in
+the terminal. Keep the same `--host` on recovery reads. A switch with an uncertain
+outcome exits `1`. This command has no wait timeout and is unavailable with
+`--host cloud`.
 
 **Examples:**
 
@@ -455,6 +546,16 @@ ao session switch mer-3 --model opus --effort high
 ```bash
 # Move to Codex on a chosen model, effort, and permission mode
 ao session switch mer-3 codex --model gpt-6.1-sol --effort low --permission accept-edits
+```
+
+```bash
+# mer-3 hit its Claude limit: carry on in Codex
+ao session switch mer-3 codex --resume
+```
+
+```bash
+# mer-3 hit one model's limit: run the stopped request on another model
+ao session switch mer-3 --model sonnet --resume
 ```
 
 ```bash

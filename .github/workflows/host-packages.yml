@@ -1,9 +1,10 @@
 name: Host packages
 
 # The headless host package (daemon `ao`, ao-chat-host, ao-mcp, the Node ACP
-# runtime) for macOS arm64/x64 and Linux x64. scripts/install.sh
-# installs it, so a coding agent can set Orchestrator up with one command and
-# no desktop app. Linux arm64 has its own workflow (linux-arm64-host.yml).
+# runtime) for macOS arm64/x64, Linux x64 and Windows x64/arm64.
+# scripts/install.sh (macOS, Linux) and scripts/install.ps1 (Windows) install
+# it, so a coding agent can set Orchestrator up with one command and no desktop
+# app. Linux arm64 has its own workflow (linux-arm64-host.yml).
 #
 # macOS output is UNSIGNED here, like the desktop build: the release conductor
 # signs every Mach-O in it, notarizes them, repacks the archive and publishes
@@ -31,6 +32,8 @@ on:
       - "frontend/scripts/prepare-package.mjs"
       - "scripts/install.sh"
       - "scripts/install.test.sh"
+      - "scripts/install.ps1"
+      - "scripts/install.test.ps1"
 
 permissions:
   contents: read
@@ -41,23 +44,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Repair releases rebuild an older ref. A ref that predates this workflow's
+  # Windows support cannot build those packages, so they are left out here.
+  targets:
+    name: Resolve host targets
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+      - id: matrix
+        run: |
+          set -euo pipefail
+          include='[
+            {"os":"macos-latest","target":"darwin-arm64","format":"tar.gz","file":"Mach-O 64-bit executable arm64"},
+            {"os":"macos-15-intel","target":"darwin-x64","format":"tar.gz","file":"Mach-O 64-bit executable x86_64"},
+            {"os":"ubuntu-24.04","target":"linux-x64","format":"tar.gz","file":"x86-64"}
+          ]'
+          if [ -f scripts/install.ps1 ] && grep -q '"win32"' frontend/scripts/build-host-bundle.mjs; then
+            include="$(jq -c '. + [{"os":"windows-latest","target":"windows-x64","format":"zip"},{"os":"windows-11-arm","target":"windows-arm64","format":"zip"}]' <<<"$include")"
+          fi
+          echo "matrix=$(jq -c '{include: .}' <<<"$include")" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build ${{ matrix.target }} host package
+    needs: targets
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            target: darwin-arm64
-            file: "Mach-O 64-bit executable arm64"
-          - os: macos-15-intel
-            target: darwin-x64
-            file: "Mach-O 64-bit executable x86_64"
-          # Native, not cross-built: Node is per-arch. Runs on ubuntu-24.04 and builds inside a pinned
-          # ubuntu:22.04 container to hold the glibc 2.34 baseline.
-          - os: ubuntu-24.04
-            target: linux-x64
-            file: "x86-64"
+      matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     env:
@@ -169,6 +185,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Smoke-test host package
+        if: runner.os != 'Windows'
         env:
           TARGET: ${{ matrix.target }}
           FILE_TYPE: ${{ matrix.file }}
@@ -193,31 +210,61 @@ jobs:
           if [ "$TARGET" = "linux-x64" ]; then
             node ../abi-tools/frontend/scripts/check-linux-abi.mjs "$resources"
           fi
+      - name: Smoke-test host package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $archive = "dist-host/ao-host-$env:TARGET.zip"
+          if (-not (Test-Path $archive)) { throw "missing $archive" }
+          $check = Join-Path $env:RUNNER_TEMP "host-check"
+          Expand-Archive -Path $archive -DestinationPath $check -Force
+          $daemon = Join-Path $check "resources\daemon\ao.exe"
+          if (-not (Test-Path $daemon)) { throw "the package has no daemon" }
+          $bytes = [System.IO.File]::ReadAllBytes($daemon)
+          $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3C) + 4)
+          $want = if ($env:TARGET -eq "windows-arm64") { 0xAA64 } else { 0x8664 }
+          if ($machine -ne $want) { throw ("daemon machine 0x{0:X} is not 0x{1:X}" -f $machine, $want) }
+          $expected = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $actual = ((& $daemon version) -split '\s+')[0]
+          if ($actual -ne $expected) { throw "ao version reports $actual, expected $expected" }
+          & (Join-Path $check "resources\acp-runtime\node\node.exe") --version
       # The one-line installer against the package just built: fresh install,
       # re-run (upgrade path), daemon start and stop, all in a throwaway HOME.
       - name: Test install.sh with this package
+        if: runner.os != 'Windows'
         working-directory: ${{ github.workspace }}
         env:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
           bash scripts/install.test.sh "frontend/dist-host/ao-host-$TARGET.tar.gz"
+      - name: Test install.ps1 with this package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: pwsh -NoProfile -File scripts/install.test.ps1 "frontend/dist-host/ao-host-$env:TARGET.zip"
       - name: Collect artifact and compute digest
         env:
           TARGET: ${{ matrix.target }}
+          FORMAT: ${{ matrix.format }}
         run: |
           set -euo pipefail
-          name="ao-host-$TARGET.tar.gz"
+          name="ao-host-$TARGET.$FORMAT"
           mkdir -p dist-artifact
           cp "dist-host/$name" "dist-artifact/$name"
-          hash="$(openssl dgst -sha256 "dist-artifact/$name" | awk '{print $NF}')"
+          hash="$(node -e 'const c=require("crypto"),f=require("fs");process.stdout.write(c.createHash("sha256").update(f.readFileSync(process.argv[1])).digest("hex"))' "dist-artifact/$name")"
           jq -n --arg f "$name" --arg h "$hash" '{($f): $h}' > "dist-artifact/$TARGET-host.digest.json"
           echo "$TARGET-host: $name sha256=$hash" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.target }}-host
-          path: frontend/dist-artifact/ao-host-${{ matrix.target }}.tar.gz
+          path: frontend/dist-artifact/ao-host-${{ matrix.target }}.${{ matrix.format }}
           # A week for PR builds, so someone can try one with install.sh --bundle.
           retention-days: ${{ inputs.version != '' && 1 || 7 }}
           if-no-files-found: error

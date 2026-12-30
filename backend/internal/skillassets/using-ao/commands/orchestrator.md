@@ -61,8 +61,11 @@ ao orchestrator set-config <id> [flags]
 
 Replace the rules an orchestrator follows for its objective, and attach or
 remove its PR watch tool. Attach PR watch only when the objective has you come
-back to the same pull requests, or the user asks you to watch one. Watches
-already set still fire after it is removed. Enabling the tool creates no watches.
+back to the same pull requests, or the user asks you to watch one. Turning off
+PR Watch cancels all open PR watches for this orchestrator, including those
+that matched but haven't delivered a follow-up yet.
+
+Enabling the tool creates no watches.
 Record which PRs qualify, the trigger and the next action in the rules, then
 use `ao follow-up watch --requested-by <who> --pr` for each qualifying PR. Add a daily 9 am brief
 only when the objective needs it. Turning it off preserves user-created routines. Pass the whole
@@ -81,6 +84,21 @@ watch more or all of their PRs; a new objective starts again at 5.
 
 ---
 
+### ao orchestrator suggest-objective
+
+Ask the user, in a card in your chat, whether to make this your objective. Only
+for an orchestrator whose project moved to V2 without an objective, when its
+starting note says so, and once. It returns at once. On a yes, Orchestrator saves
+the objective with a daily check, and PR watch if you offered it. If the user
+writes their own in the card, it saves that one, with a daily check and no PR
+watch. A no or a skip saves nothing.
+
+```
+ao orchestrator suggest-objective --objective "<text>" [--pr-watch] [--json]
+```
+
+---
+
 ### ao orchestrator pause / unpause
 
 Shorthand for `ao orchestrator set-config <id> --paused true|false`. While
@@ -94,10 +112,9 @@ Nothing held is lost:
   unpause. They come in one message that starts `While paused:` with a summary
   of each, followed by the details.
 - What you write on a background wake becomes a line in the user's digest when the
-  digest is on. When it is off, it waits and is sent after the unpause, unless it
-  starts with `[digest]` and has no question mark: that is dropped, as usual with
-  the digest off. Answers to the user's own messages are never held: give them
-  right away.
+  digest is on. When it is off, it waits and is sent after the unpause, `[digest]`
+  text included. Answers to the user's own messages, and what your own subagents
+  found, are never held: give them right away.
 
 ```
 ao orchestrator pause <id> [--json]
@@ -146,9 +163,9 @@ paused. The finer timing:
   the user's digest when the digest is on. You still get it with your next wake.
 
 The digest is off by default and the user turns it on in the orchestrator's
-settings. While it is off, a reply that starts with `[digest]` is dropped,
-unless it asks the user a question with a question mark: that goes to the chat
-like any other reply, so it waits while the user is writing and follows the pause rules above.
+settings. While it is off, a wake's `[digest]` text shows now, so use `[silent]`
+if the user does not need it. Text with a question mark always goes to the
+chat, so it waits while the user is writing and follows the pause rules above.
 
 ## Examples
 

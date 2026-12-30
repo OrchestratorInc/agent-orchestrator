@@ -1,7 +1,7 @@
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { settingsSurface, type UiSurface } from "../lib/ui-surfaces";
 import type { AppIcon } from "./icons";
-import { Bot, Box, FolderGit2, GitPullRequest, KeyRound, Loader2, Lock, MonitorCog, ScrollText, Share2, TriangleAlert, Wrench } from "@/components/app-icons";
+import { Bot, Box, Check, FolderGit2, GitPullRequest, KeyRound, Loader2, Lock, MonitorCog, ScrollText, Share2, TriangleAlert, Wrench } from "@/components/app-icons";
 import { createPortal, flushSync } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { aoBridge } from "../lib/bridge";
@@ -83,7 +83,6 @@ function useSettingsLayer(
 	// Diagnostics (memory and CPU) is listed only with its toggle on in Developer mode.
 	const diagnostics = useUiStore((state) => state.developerMode && state.diagnostics);
 
-	const localProjectInstructions = useUiStore((state) => state.developerMode && state.projectInstructions);
 	const developerMode = useUiStore((state) => state.developerMode);
 	// Reads the daemon settings the dialog tree already queries; no extra fetch.
 	const { cloudEnabled } = useCloudGate();
@@ -196,11 +195,7 @@ function useSettingsLayer(
 	const projectHistory = useSectionHistory<ProjectSettingsSection>("general");
 	const [pendingProjectSection, setPendingProjectSection] = useState<{ navigate: () => void } | null>(null);
 	const [projectSaveState, setProjectSaveState] = useState<ProjectSettingsSaveState>(initialProjectSaveState);
-	const keepDirtyInstructions = !remoteHostId && projectHistory.current === "instructions" &&
-		(projectSaveState.dirty === true || projectSaveState.requestPending === true || projectSaveState.phase === "saving");
-	const canShowInstructions = isCloudProjectSettings || (!remoteHostId && localProjectInstructions) || keepDirtyInstructions;
-	const requestedProjectSection: ProjectSettingsSection =
-		projectHistory.current === "instructions" && !canShowInstructions ? "general" : projectHistory.current;
+	const requestedProjectSection = projectHistory.current;
 
 	const projectSections: Array<{
 		id: ProjectSettingsSection;
@@ -227,7 +222,7 @@ function useSettingsLayer(
 		if (cloudSettingsProject && (!orchestratorWorkspace || workingFolder)) projectSections.push({ id: "repositories", label: workspace ? t("settings.cloudProject.workspaceRepositories", { defaultValue: "Workspace repositories" }) : t("settings.project.repositories", { defaultValue: "Repositories" }), icon: FolderGit2 });
 		projectSections.push({ id: "instructions", label: t("settings.project.instructions", { defaultValue: "Instructions" }), icon: ScrollText });
 		projectSections.push({ id: "sandbox", label: t("settings.project.sandbox.title"), icon: Box });
-	} else if (canShowInstructions) {
+	} else {
 		projectSections.push({ id: "instructions", label: t("settings.project.instructions", { defaultValue: "Instructions" }), icon: ScrollText });
 	}
 	// Orchestrator V2 moves pull request settings off General onto their own page.
@@ -253,6 +248,7 @@ function useSettingsLayer(
 		}
 	}, [pendingProjectSection, projectSaveState]);
 	const closeWhenSavedRef = useRef<(() => void) | null>(null);
+	const submitAfterRequestRef = useRef(false);
 	const globalSettingsWasOpen = useRef(false);
 
 	const activeLabel = !settingsModal ? "" : isProjectSettings
@@ -270,6 +266,7 @@ function useSettingsLayer(
 			if (closeWhenSavedRef.current) return;
 			if (projectSaveState.requestPending) {
 				closeWhenSavedRef.current = finish;
+				submitAfterRequestRef.current = true;
 				return;
 			}
 			// A draft that cannot be saved is dropped; waiting for a save would hang the close.
@@ -298,9 +295,17 @@ function useSettingsLayer(
 		if (!finish) return;
 		if (projectSaveState.phase === "failed" || projectSaveState.replacementError) {
 			closeWhenSavedRef.current = null;
+			submitAfterRequestRef.current = false;
 			return;
 		}
 		if (projectSaveState.requestPending) return;
+		if (submitAfterRequestRef.current) {
+			submitAfterRequestRef.current = false;
+			if (projectSaveState.dirty && !projectSaveState.unsaveable) {
+				(document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
+				return;
+			}
+		}
 		if (projectSaveState.unsaveable || (!projectSaveState.dirty &&
 			(projectSaveState.phase === "saved" || projectSaveState.phase === "idle"))) {
 			closeWhenSavedRef.current = null;
@@ -426,6 +431,7 @@ function useSettingsLayer(
 		(projectSaveState.phase === "failed" ||
 			(projectSaveState.phase === "pending" && !projectSaveState.unsaveable) ||
 			projectSaveState.phase === "saving" ||
+			projectSaveState.phase === "saved" ||
 			Boolean(remoteHostId && projectSaveState.replacementError));
 
 	return {
@@ -473,10 +479,10 @@ function useSettingsLayer(
 			if (displaySettings?.scope === "project" && canShareProject && cloudOrgId !== undefined && activeProjectSection === "sharing") {
 				return <CloudProjectSharingSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} />;
 			}
-			if (displaySettings?.scope === "project" && !remoteHostId && activeProjectSection === "instructions" && canShowInstructions) {
+			if (displaySettings?.scope === "project" && activeProjectSection === "instructions") {
 				return isCloudProjectSettings && cloudOrgId !== undefined
 					? <CloudProjectInstructionsSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} onSaveState={setProjectSaveState} />
-					: <ProjectInstructionsSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
+					: <ProjectInstructionsSettings projectId={displaySettings.projectId} hostId={remoteHostId} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
 			}
 			if (displaySettings?.scope === "project" && !remoteHostId && activeProjectSection === "scripts") {
 				return isCloudProjectSettings && cloudOrgId !== undefined
@@ -805,7 +811,9 @@ export function SettingsSaveStatus({ layer: layerProp }: { layer?: SettingsLayer
 				</div>
 			) : (
 				<p className="flex items-center gap-2 text-settings-muted">
-					<><Loader2 className="size-icon-md shrink-0 animate-spin" aria-hidden="true" />{t("settings.project.saving")}</>
+					{projectSaveState.phase === "saved"
+						? <><Check className="size-icon-md shrink-0" aria-hidden="true" />{t("settings.project.saved")}</>
+						: <><Loader2 className="size-icon-md shrink-0 animate-spin" aria-hidden="true" />{t("settings.project.saving")}</>}
 				</p>
 			)}
 		</div>
@@ -822,7 +830,7 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 	// The body renders into a detached host so it stays mounted (and keeps its draft)
 	// while recovery settings cover the dialog, then is re-attached when it returns.
 	const [bodyHost] = useState(() => document.createElement("div"));
-	useEffect(() => { bodyHost.className = "flex min-h-0 flex-1 flex-col"; }, [bodyHost]);
+	useEffect(() => { bodyHost.className = "flex shrink-0 grow flex-col"; }, [bodyHost]);
 	// That portal puts the body outside the Dialog's React tree, so Radix cannot
 	// tell that a popover, menu, or picker a page opens (portalled to <body>)
 	// belongs to the dialog: a press in one reads as outside and would dismiss
@@ -909,7 +917,7 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 						<div className="mt-auto"><SettingsSaveStatus layer={layer} /></div>
 					</aside>
 					<div className="flex min-w-0 flex-1 flex-col">
-						<DialogHeader className={cn(settingsDialogHeaderClass, "flex h-auto shrink-0 flex-row items-center justify-between border-b-0 py-3 pl-[calc(var(--size-modal-padding)+var(--settings-row-inset))] pr-3")}>
+						<DialogHeader className={cn(settingsDialogHeaderClass, "flex h-auto shrink-0 flex-row items-center justify-between border-b-0 py-3 pl-(--size-modal-padding) pr-3")}>
 							<DialogTitle className="settings-dialog-title">{layer.title}{layer.remoteHostId && <span className="ml-2 text-xs font-normal text-muted-foreground">· {labelForHost(layer.remoteHostId) ?? layer.remoteHostId}</span>}</DialogTitle>
 							<DialogDescription className="sr-only">{layer.orchestratorTitle ? t("settings.orchestrator.dialogDescription") : t("settings.project.dialogDescription")}</DialogDescription>
 							<CloseButton aria-label={t("settings.close")} onClick={layer.close} />
@@ -920,7 +928,7 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 							data-project-settings=""
 							data-settings-section={layer.activeSection}
 						>
-							<div className="flex min-h-0 flex-1 flex-col" ref={(node) => { if (node && bodyHost.parentElement !== node) node.appendChild(bodyHost); }} />
+							<div className="flex shrink-0 grow flex-col" ref={(node) => { if (node && bodyHost.parentElement !== node) node.appendChild(bodyHost); }} />
 						</div>
 					</div>
 				</div>
