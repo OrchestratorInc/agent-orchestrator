@@ -2471,7 +2471,11 @@ that waitlist as described in the [privacy policy](https://orchestrator.inc/priv
   `GET /api/v1/sessions/:id/conversation/models`,
   `GET /api/v1/sessions/:id/conversation/skills`, and
   `GET /api/v1/agents/:id/skills`; none of these 4xx responses go to Sentry,
-  so a remote host too old to scan skills for the new chat page stays quiet. Codex
+  so a remote host too old to scan skills for the new chat page stays quiet.
+  Sharing skills with a remote host has no event of its own. Its requests are
+  reported as `/api/v1/received-skills/:id/:id`, never with a skill's folder
+  name or a computer's id, and a host that is too old, view only, or refuses a
+  skill (`SKILL_*`) is an expected answer that is not sent. Codex
   account management being unwired, and an already-closed shell terminal, are
   not analytics events. A GitHub token rejected after refresh still reports
   `GITHUB_AUTH_INVALID` (with that `error_code`). A temporary refresh outage reports

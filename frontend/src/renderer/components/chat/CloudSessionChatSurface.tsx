@@ -9,6 +9,8 @@ import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
 import { useCloudCp } from "../../hooks/useCloudCp";
+import { useReportCloudSessionRead } from "../../hooks/useReportSessionRead";
+import { assistantMessageTimes, shownChatMessages } from "../../lib/bot-message-preview";
 import { useCloudSubagents, useCloudSubagentStarts } from "../../hooks/useCloudSubagents";
 import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
@@ -23,10 +25,12 @@ import { SessionRepositoryRequests } from "../RepositoryRequests";
 import { SessionRestoreComposerRow, useSessionRestoreInFlight } from "../SessionRestoreComposerRow";
 import { ForkSessionContext } from "../SessionForkControls";
 import { useCloudSessionStartRequestInFlight, useCloudWorkspaceReady } from "../../hooks/useCloudWorkspaceReady";
-import { WORKER_STARTING_CODE, cloudWorkerReadRetry, cloudWorkerRequest, cloudWorkerStartingRetryDelay, cloudWorkerStartingWaits, recordCloudWorkspaceStartupEvent } from "../../lib/cloud-worker-starting";
+import { WORKER_STARTING_CODE, cloudWorkerRequest, cloudWorkerStartingRetryDelay, cloudWorkerStartingWaits, recordCloudWorkspaceStartupEvent } from "../../lib/cloud-worker-starting";
 import { useChatMessageFocus, useChatNavigationRequest, type ChatMessageFocusTarget } from "../../hooks/useChatMessageFocus";
 import { useCloudPromptSuggestion } from "../../hooks/useCloudPromptSuggestion";
-import { sessionUiKey } from "../../lib/hosts";
+import { sessionWorkspaceSearchQueryOptions } from "../../hooks/useSessionWorkspaceFiles";
+import { sessionWorkspaceTreeQueryOptions } from "../../hooks/useSessionWorkspaceTree";
+import { cloudHostId, sessionUiKey } from "../../lib/hosts";
 import { subscribeSessionSearchReveal, takeSessionSearchReveal } from "../../lib/session-search-reveal";
 import { panelTabId } from "../../lib/dock-panels";
 import { useMainViewVisible } from "../../lib/main-view-visibility";
@@ -55,7 +59,7 @@ import { forgetCloudOpening, useCloudOpening } from "../../lib/cloud-opening";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import { reconnectCloudSessionEvents } from "../../lib/cloud-cp/session-events-hub";
-import { narrowComposerFiles, searchComposerFiles, type ComposerFileList } from "../../lib/cloud-composer-files";
+import { inSiblingRepository, narrowComposerFiles, searchComposerFiles, type ComposerFileList } from "../../lib/cloud-composer-files";
 import { describeCloudError } from "../../lib/cloud-error-copy";
 import { withMoveStateText } from "../../lib/cloud-move-state";
 import { reportPlanRefusal } from "../../lib/cloud-telemetry";
@@ -1404,6 +1408,7 @@ export function CloudSessionChatSurface({
 	itemFilter,
 	arrival,
 	movedAt,
+	reportsRead = false,
 	welcomeHeading,
 	welcomeLead,
 	welcomePrompts,
@@ -1432,6 +1437,8 @@ export function CloudSessionChatSurface({
 	arrival?: () => Promise<void>;
 	/** When this chat left its terminal: it shows only what came after. */
 	movedAt?: string;
+	/** Tells Cloud how far the person has read, as an orchestrator's chat does. */
+	reportsRead?: boolean;
 	welcomeHeading?: string;
 	welcomeLead?: ReactNode;
 	welcomePrompts?: boolean;
@@ -2527,6 +2534,12 @@ export function CloudSessionChatSurface({
 		if (chosenSwitch && (chosenSwitch.harness === session.provider || !chatInFront)) setChosenSwitch(undefined);
 	}, [chatInFront, chosenSwitch, session.provider]);
 	const [switchError, setSwitchError] = useState<unknown>();
+	const [pickSessionId, setPickSessionId] = useState(session.id);
+	if (pickSessionId !== session.id) {
+		setPickSessionId(session.id);
+		setChosenSwitch(undefined);
+		setSwitchError(undefined);
+	}
 	useEffect(() => {
 		if (switchError) uiUsage.errorShown("composer_send_failed", "inline", "composer", AGENT_SWITCH_FAILED);
 	}, [switchError]);
@@ -2603,6 +2616,16 @@ export function CloudSessionChatSurface({
 	const quietPage = Boolean(eventsQuery.data && history?.hasOlder && !showsConversation(snapshot.items));
 	const readingBack = history?.readBack === "running" || (quietPage && !history?.readBack);
 	const readBackReady = quietPage && !history?.readBack && !recentPending && !history?.recentPending && !olderInFlight;
+	const historyPending = (Boolean(cloud && ready) && ((eventsQuery.data === undefined && !eventsQuery.isError) || readingBack) && !openedNew) || chatControls.branchesUnknown;
+	const hidesWakes = session.kind === "orchestrator" && cloud?.orchestratorV2 === true;
+	// A page can lack the prompt that marks a wake, so its hidden reply counts as shown until the older page lands.
+	const readSettled = reportsRead && !arrival && chatInFront && historySettled && !historyPending;
+	const newestReply = useMemo(() => {
+		if (!readSettled) return 0;
+		const start = sinceMove ? sinceMove[0]?.sequence ?? Infinity : 0;
+		return Math.max(0, ...assistantMessageTimes(shownChatMessages(snapshot, hidesWakes).filter((message) => message.sequence >= start)));
+	}, [hidesWakes, readSettled, sinceMove, snapshot]);
+	useReportCloudSessionRead(session, newestReply);
 	const conversationOf = useRef({ session, me });
 	conversationOf.current = { session, me };
 	useEffect(() => {
@@ -3025,9 +3048,9 @@ export function CloudSessionChatSurface({
 			return;
 		}
 		void cloudWorkspaceFilePath(path, async (query) =>
-			(await client.searchWorkspaceReview(cloud.orgId, session.id, { query, limit: 100 })).results.map((result) => result.path),
+			(await sessionWorkspaceSearchQueryOptions(session.id, query, undefined, cloudHostId(cloud.orgId)).queryFn()).results.map((result) => result.path),
 		).then((relative) => onOpenFile(relative ?? path));
-	}, [client, cloud, onOpenArtifact, onOpenFile, openArtifactFromChat, session.id]);
+	}, [cloud, onOpenArtifact, onOpenFile, openArtifactFromChat, session.id]);
 	const openChatSessionLink = useCallback((url: string, options?: SessionOpenOptions) => {
 		const target = parseArtifactLink(url);
 		if (onOpenArtifact && target?.sessionId === session.id && target.projectId === session.workspaceId) {
@@ -3052,21 +3075,18 @@ export function CloudSessionChatSurface({
 	const listedFolder = debouncedFileQuery?.query ? undefined : debouncedFileQuery?.folder || undefined;
 	const filesQuery = useQuery<ComposerFileList>({
 		queryKey: ["cloud-composer-files", cloud?.orgId ?? "", session.id, debouncedFileQuery?.query ?? "", ...(listedFolder ? [listedFolder] : [])],
-		// A worker still preparing its workspace is not asked (useCloudWorkspaceReady),
-		// and a "still starting" answer is asked again after the session's
-		// backoff, so the list shows what it had rather than an error.
 		enabled: Boolean(cloud && ready && workspaceReady && session.isTerminated !== true && debouncedFileQuery !== undefined),
 		staleTime: COMPOSER_FILES_STALE_MS,
-		...cloudWorkerReadRetry(cloud?.orgId ?? "", session.id, () => false),
+		retry: false,
 		placeholderData: (previous) => previous,
 		queryFn: async ({ signal }) => {
 			const query = debouncedFileQuery?.query ?? "";
 			if (!query) {
 				const folder = listedFolder ?? "";
-				const tree = await cloudWorkerRequest(cloud!.orgId, session.id, () => client.getWorkspaceReviewTree(cloud!.orgId, session.id, folder ? folder.replace(/\/$/, "") : undefined, { signal }));
+				const tree = await sessionWorkspaceTreeQueryOptions(session.id, folder.replace(/\/$/, ""), undefined, cloudHostId(cloud!.orgId)).queryFn({ signal });
 				// A folder ends in a slash, as the menu's folder rows do.
 				return {
-					paths: tree.entries.map((entry) => {
+					paths: tree.entries.filter((entry) => !inSiblingRepository(entry.path)).map((entry) => {
 						const path = folder && !entry.path.startsWith(folder) ? `${folder}${entry.path}` : entry.path;
 						return entry.type === "dir" ? `${path.replace(/\/$/, "")}/` : path;
 					}),
@@ -3078,7 +3098,7 @@ export function CloudSessionChatSurface({
 				const narrowed = narrowComposerFiles(queryClient.getQueryData<ComposerFileList>(key), query, COMPOSER_FILES_STALE_MS);
 				if (narrowed) return narrowed;
 			}
-			return cloudWorkerRequest(cloud!.orgId, session.id, () => searchComposerFiles(client, cloud!.orgId, session.id, query, signal));
+			return searchComposerFiles(cloud!.orgId, session.id, query, signal);
 		},
 	});
 	// The composer's agent and model picker, with the agent's mark, as a local
@@ -3491,7 +3511,7 @@ export function CloudSessionChatSurface({
 			// worker may start with its task, and a woken session has history: both
 			// wait for the read. A read that found only session and pull request
 			// updates is still pending while it reads back to a message (readingBack).
-			historyPending={(Boolean(cloud && ready) && ((eventsQuery.data === undefined && !eventsQuery.isError) || readingBack) && !openedNew) || chatControls.branchesUnknown}
+			historyPending={historyPending}
 			hasOlder={history?.hasOlder && !startsAtMove && !arrival}
 			loadingOlder={history?.loadingOlder}
 			onLoadOlder={onLoadOlder}

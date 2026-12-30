@@ -202,7 +202,8 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// Hugs what it holds, from the bar's leading edge, rather than stretching
 	// over the slot the bar gives it and centring its content in the middle; the
 	// margin keeps it off the action pill when a long title fills the slot.
-	capsule: { flexDirection: "row", alignSelf: "flex-start", justifyContent: "flex-start", maxWidth: "100%", marginEnd: space.sm, paddingHorizontal: space.md },
+	// Grows with large text: two lines at the title cap are taller than the pill.
+	capsule: { height: "auto", minHeight: HEADER_PILL_SIZE, flexDirection: "row", alignSelf: "flex-start", justifyContent: "flex-start", maxWidth: "100%", marginEnd: space.sm, paddingHorizontal: space.md },
 	// The chevron's own round target sits in the capsule's leading end.
 	capsuleWithBack: { paddingStart: space.xxs, gap: space.xxs },
 	title: { fontFamily: font.semibold, flexShrink: 1, color: t.textPrimary, fontSize: 17, lineHeight: 22 },

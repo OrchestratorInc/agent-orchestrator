@@ -553,8 +553,8 @@ function RunOnMount({ run }: { run?: () => void }) {
 
 vi.mock("./chat/CloudSessionChatSurface", async (importOriginal) => ({
 	...await importOriginal<typeof import("./chat/CloudSessionChatSurface")>(),
-	CloudSessionChatSurface: ({ headerActions, sessionTabAction, controllerTransitioning, newWorkDisabled, accountMoving, accountMoveQueues, onConversationWorkChange, onOpenFileAnnotation, reviewerTerminal, reviewerTarget, onOpenReviewerTerminal, onSelectChat, shellTarget }: { onOpenFileAnnotation?: (reference: ChatFileReference, resolution: FileAnnotationResolution) => void; sessionTabAction?: ReactNode; controllerTransitioning?: boolean; newWorkDisabled?: boolean; accountMoving?: boolean; accountMoveQueues?: boolean; onConversationWorkChange?: (state: typeof chatSurfaceWorkState) => void; reviewerTerminal?: { handleId: string; harness: string }; reviewerTarget?: { handleId: string; harness: string }; onOpenReviewerTerminal?: (target: { handleId: string; harness: string }) => void; onSelectChat?: () => void; shellTarget?: { handleId: string }; headerActions?: ReactNode }) => (
-		<div data-testid="cloud-chat-surface" data-transitioning={controllerTransitioning ? "true" : "false"} data-new-work-disabled={newWorkDisabled ? "true" : "false"} data-account-moving={accountMoving ? "true" : "false"} data-account-move-queues={accountMoveQueues ? "true" : "false"}>
+	CloudSessionChatSurface: ({ reportsRead, headerActions, sessionTabAction, controllerTransitioning, newWorkDisabled, accountMoving, accountMoveQueues, onConversationWorkChange, onOpenFileAnnotation, reviewerTerminal, reviewerTarget, onOpenReviewerTerminal, onSelectChat, shellTarget }: { reportsRead?: boolean; onOpenFileAnnotation?: (reference: ChatFileReference, resolution: FileAnnotationResolution) => void; sessionTabAction?: ReactNode; controllerTransitioning?: boolean; newWorkDisabled?: boolean; accountMoving?: boolean; accountMoveQueues?: boolean; onConversationWorkChange?: (state: typeof chatSurfaceWorkState) => void; reviewerTerminal?: { handleId: string; harness: string }; reviewerTarget?: { handleId: string; harness: string }; onOpenReviewerTerminal?: (target: { handleId: string; harness: string }) => void; onSelectChat?: () => void; shellTarget?: { handleId: string }; headerActions?: ReactNode }) => (
+		<div data-testid="cloud-chat-surface" data-reports-read={reportsRead ? "true" : "false"} data-transitioning={controllerTransitioning ? "true" : "false"} data-new-work-disabled={newWorkDisabled ? "true" : "false"} data-account-moving={accountMoving ? "true" : "false"} data-account-move-queues={accountMoveQueues ? "true" : "false"}>
 			<div data-testid="cloud-chat-header-actions">{headerActions}</div>
 			{sessionTabAction}
 			<button type="button" onClick={() => onConversationWorkChange?.({ ...chatSurfaceWorkState })}>report cloud chat work</button>
@@ -7735,6 +7735,27 @@ describe("SessionView", () => {
 		expect(screen.getByTestId("session-file-workspace")).toHaveTextContent("docs/notes.txt");
 		expect(screen.getByTestId("session-file-workspace")).toHaveAttribute("data-line", "120");
 		expect(inspectorOpen("sess-1")).toBe(false);
+	});
+
+	it("reports a Cloud orchestrator's chat read only while no startup or error screen covers it", async () => {
+		const session: WorkspaceSession = { ...workerSession("sess-1"), workspaceId: "cloud-project", kind: "orchestrator", mode: "chat", runtimeConnected: false,
+			cloud: { orgId: "cloud-org", sandboxProvider: "coder", desiredState: "running", observedState: "running" } };
+		workspaceQueryState.data = [...workspaces, { id: "cloud-project", name: "Cloud project", kind: "cloud", path: "", sessions: [session] }];
+		const view = render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
+		const reports = () => screen.getByTestId("cloud-chat-surface").getAttribute("data-reports-read");
+		expect(screen.getByTestId("cloud-session-loader-screen")).toBeInTheDocument();
+		expect(reports()).toBe("false");
+
+		session.runtimeConnected = true;
+		view.rerender(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
+		await waitFor(() => expect(screen.queryByTestId("cloud-session-loader-screen")).not.toBeInTheDocument());
+		expect(reports()).toBe("true");
+
+		session.runtimeConnected = false;
+		session.cloud = { ...session.cloud!, runtimeState: "terminated", observedState: "terminated" };
+		view.rerender(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
+		expect(screen.getByTestId("cloud-session-startup-error")).toBeInTheDocument();
+		expect(reports()).toBe("false");
 	});
 
 	it("does not carry a maximized Files view into the next session", () => {

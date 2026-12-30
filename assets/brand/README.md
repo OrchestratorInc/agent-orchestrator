@@ -51,11 +51,14 @@ each pixel's alpha, so they carry the same glass shading as the app icon.
 
 ## Outside this repository
 
+orchestrator.inc serves `/ao-logo.svg` (docs header logo) as a byte-for-byte
+copy of `assets/ao-logo.svg`, kept as `public/ao-logo.svg` in the website
+repository. Copy the file there again whenever it changes here.
+
 These still show the previous artwork and need a manual update from the
 outputs above:
 
-- orchestrator.inc: `/ao-logo.svg` (docs header logo) and `/favicon.svg` (docs
-  favicon), from `assets/ao-logo.svg`.
+- orchestrator.inc: `/favicon.svg` (docs favicon), from `assets/ao-logo.svg`.
 - The X and GitHub organization avatars
   ([`assets/social/ruto-twitter-avatar.png`](../social/ruto-twitter-avatar.png)
   is a separate, hand-made upload asset).

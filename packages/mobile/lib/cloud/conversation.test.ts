@@ -617,6 +617,11 @@ describe("the model a cloud session runs", () => {
 		expect(cloudSessionModel({ ...base, currentModel: "default" })).toBeUndefined();
 	});
 
+	it("is Auto for Grok, a model of its own whose id is default", () => {
+		expect(cloudSessionModel({ ...base, harness: "grok", currentModel: "default" })).toBe("default");
+		expect(cloudSessionModel({ ...base, harness: "grok", currentModel: "" })).toBeUndefined();
+	});
+
 	it("is the launch model from a control plane that predates currentModel", () => {
 		expect(cloudSessionModel({ ...base, model: "opus" })).toBe("opus");
 		expect(cloudSessionModel({ ...base, model: " " })).toBeUndefined();
