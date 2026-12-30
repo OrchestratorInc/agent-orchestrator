@@ -3549,6 +3549,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/shared/projects/{projectId}/sessions/{sessionId}/access-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description Read only your access state. This never requests access. */
+        get: operations["getSessionAccessRequest"];
+        put?: never;
+        /** @description Ask the session owner once. Requires a verified account. */
+        post: operations["requestSessionAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/access-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description List pending requests as the session owner. */
+        get: operations["listSessionAccessRequests"];
+        put?: never;
+        /** @description Reject or grant access to this session alone. Write requires explicit consent and a mode. */
+        post: operations["decideSessionAccessRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/write-requests": {
         parameters: {
             query?: never;
@@ -7311,6 +7353,8 @@ export interface components {
             agentRules?: components["schemas"]["ProjectRules"];
             orchestratorRules?: components["schemas"]["ProjectRules"];
             workersRequestReview?: components["schemas"]["ProjectWorkersRequestReview"];
+            /** @description End new worker pull requests with a non-granting link to the session. Off by default. */
+            includeSessionLink?: boolean;
             coAuthorCommits?: components["schemas"]["ProjectCoAuthorCommits"];
             paused?: components["schemas"]["ProjectOrchestratorPaused"];
             digest?: components["schemas"]["ProjectOrchestratorDigest"];
@@ -7513,6 +7557,8 @@ export interface components {
             agentRules?: components["schemas"]["ProjectRules"];
             orchestratorRules?: components["schemas"]["ProjectRules"];
             workersRequestReview?: components["schemas"]["ProjectWorkersRequestReview"];
+            /** @description End new worker pull requests with a non-granting link to the session. Off by default. */
+            includeSessionLink?: boolean;
             coAuthorCommits?: components["schemas"]["ProjectCoAuthorCommits"];
             paused?: components["schemas"]["ProjectOrchestratorPaused"];
             digest?: components["schemas"]["ProjectOrchestratorDigest"];
@@ -11431,6 +11477,29 @@ export interface components {
             text: string;
             cursor: number;
             hidden: boolean;
+        };
+        SessionAccessState: {
+            /** @enum {string} */
+            state: "available" | "pending" | "rejected" | "granted" | "unavailable";
+        };
+        SessionAccessInbox: {
+            /** @enum {string} */
+            maxMode: "read-only" | "standard" | "trusted";
+            requests: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                email: string;
+            }[];
+        };
+        SessionAccessDecision: {
+            /** Format: uuid */
+            requestId: string;
+            /** @enum {string} */
+            decision: "reject" | "read" | "write";
+            /** @enum {string} */
+            mode?: "standard" | "trusted";
+            confirmWrite?: boolean;
         };
         WriteRequestAnswer: {
             writeRequest: components["schemas"]["WriteRequest"];
@@ -19854,6 +19923,106 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSessionAccessRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current access request state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAccessState"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    requestSessionAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current access request state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAccessState"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSessionAccessRequests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current access request state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAccessInbox"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    decideSessionAccessRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionAccessDecision"];
+            };
+        };
+        responses: {
+            /** @description Current access request state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAccessInbox"];
+                };
             };
             default: components["responses"]["Error"];
         };
