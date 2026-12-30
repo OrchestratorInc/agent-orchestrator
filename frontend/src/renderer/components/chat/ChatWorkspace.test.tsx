@@ -3354,6 +3354,32 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("Claimed a pull request")).toBeInTheDocument();
 	});
 
+	it("keeps a failed call in view when the settled turn gave no reply", () => {
+		const turnId = "settled-turn-no-reply";
+		const at = "2026-08-11T10:01:00Z";
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			latestSequence: 2,
+			turns: [{ id: turnId, state: "completed", requestedAt: at, startedAt: at, completedAt: "2026-08-11T10:01:30Z" }],
+			items: [
+				{
+					kind: "message", id: "prompt", turnId, sequence: 1, revision: 0,
+					role: "user", origin: "human", text: "Look it up",
+					streaming: false, createdAt: at,
+				},
+				{
+					kind: "activity", id: "lookup", turnId, sequence: 2, revision: 0, createdAt: at,
+					activityKind: "mcp_tool", status: "failed", summary: "search_issues",
+					detail: { server: "github", toolName: "search_issues", error: "rate limited" },
+				},
+			],
+		};
+
+		render(<ChatWorkspace snapshot={snapshot} />);
+
+		expect(screen.getByText("Search issues")).toBeInTheDocument();
+	});
+
 	it.each(["completed", "running"] as const)("shows no failed call in a bubbles chat (%s turn)", (state) => {
 		const turnId = "bubbles-failure";
 		const at = "2026-08-11T10:01:00Z";
