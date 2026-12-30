@@ -1,4 +1,3 @@
-import { Host } from "@expo/ui";
 import { useState } from "react";
 import { View, type LayoutChangeEvent } from "react-native";
 import { Button, HStack, Label, ProgressView, Text } from "@expo/ui/swift-ui";
@@ -7,6 +6,7 @@ import type { ReviewActionButtonProps } from "./review-action-button.types";
 import { appFont } from "./swiftUIFont";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import { space, touchTarget } from "./tokens";
+import { InlineHost } from "./native-host";
 
 /**
  * A row's action as a small capsule system button: prominent for the live
@@ -34,7 +34,7 @@ export function ReviewActionButton({ label, accessibilityLabel, icon, tone, busy
 	// render, so Send to agent could sit above Reply beside it.
 	return (
 		<View onLayout={placed ? undefined : place} style={placed ? undefined : UNPLACED}>
-		<Host matchContents={HOST_SIZING} colorScheme={scheme} style={HOST_STYLE} ignoreSafeArea="all">
+		<InlineHost matchContents={HOST_SIZING} colorScheme={scheme} style={HOST_STYLE}>
 			<Button
 				role={tone === "destructive" ? "destructive" : undefined}
 				onPress={onPress}
@@ -60,7 +60,7 @@ export function ReviewActionButton({ label, accessibilityLabel, icon, tone, busy
 					? <HStack spacing={space.xs} modifiers={ink}><ProgressView modifiers={[controlSize("mini"), tint(tone === "filled" ? t.onAccent : t.textSecondary)]} /><Text>{label}</Text></HStack>
 					: <Label title={label} systemImage={icon.ios} modifiers={ink} />}
 			</Button>
-		</Host>
+		</InlineHost>
 		</View>
 	);
 }

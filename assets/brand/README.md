@@ -28,7 +28,7 @@ when the bundle changes, tracked by `Assets.car.sha256`.
 | `frontend/assets/Assets.car` | macOS 26+ app icon (Liquid Glass, light, dark, tinted, clear), named by `CFBundleIconName` in `frontend/forge.config.ts`. |
 | `frontend/assets/icon.icns` | App icon before macOS 26, the dmg volume icon and the dictation helper. The glass tile rendered at the 824 pt macOS icon body with the standard drop shadow, 16 to 1024 px. |
 | `frontend/assets/icon.png`, `icon.ico` | Linux packages and window icon, Windows installer and executable. |
-| `frontend/assets/icon-dev.png` | Dock icon of unpackaged (dev) runs, with the DEV badge. |
+| `frontend/assets/icon-dev.png`, `icon-dev.icns` | Dock and bundle icon of unpackaged (dev) runs: Ruto in orange with a DEV badge. |
 | `frontend/assets/ao-mascot.svg` | App UI: sidebar brand, startup loader, first run. Padded so Ruto fills 80% of the slot. |
 | `frontend/assets/ao-logo.svg`, `assets/ao-logo.svg` | Docs Open Graph images; the copy the website mirrors. Tight square crop. |
 | `frontend/assets/tray*Template*.png` | Menu bar template icons, drawn by `frontend/scripts/generate-awake-tray-icon.swift` from a silhouette the script passes it. |

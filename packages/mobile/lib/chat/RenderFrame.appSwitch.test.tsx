@@ -33,7 +33,10 @@ const store = vi.hoisted(() => ({
 vi.mock("../store", async () => {
 	const React = await import("react");
 	const subscribe = (listener: () => void) => { store.listeners.add(listener); return () => { store.listeners.delete(listener); }; };
-	return { useApp: () => React.useSyncExternalStore(subscribe, () => store.app) };
+	return {
+		useApp: () => React.useSyncExternalStore(subscribe, () => store.app),
+		useAppSelector: <T,>(selector: (state: typeof store.app) => T) => React.useSyncExternalStore(subscribe, () => selector(store.app)),
+	};
 });
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: () => "#000" });

@@ -2,13 +2,13 @@ package cli
 
 import (
 	"bufio"
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"regexp"
@@ -18,10 +18,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/hostcall"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
-// commandTimeout bounds a mutating daemon call. Calls do real work (tmux
+// commandTimeout bounds a mutating daemon call. Calls do real work (terminal
 // launch, hook install), so it is generous compared to the status probe
 // timeout. A spawn or a restore runs the project's Setup and has no client
 // timeout (postSetupJSON).
@@ -33,7 +34,11 @@ const maxDrainedBodyBytes = 4 << 10
 
 const agentTokenEnv = "AO_TOKEN"
 
-type rawResponse struct{ body []byte }
+type rawResponse struct {
+	body []byte
+	// succeeded is set once the daemon answered 2xx, even if reading body failed.
+	succeeded bool
+}
 
 const maxRawResponseBytes = 64 << 20
 
@@ -48,6 +53,8 @@ type apiError struct {
 type apiResponseError struct {
 	StatusCode int
 	ErrorBody  apiError
+	// ProviderSwitched is a provider switch that went through before the request failed.
+	ProviderSwitched bool
 }
 
 var errDaemonUnavailable = errors.New("the Orchestrator daemon is unavailable")
@@ -126,6 +133,22 @@ func (c *commandContext) getJSON(ctx context.Context, path string, out any) erro
 	return c.doJSON(ctx, http.MethodGet, path, nil, out)
 }
 
+// Allow streaming for as long as needed, but bound the wait for a response.
+func uploadTimeouts(client *http.Client) {
+	client.Timeout = 0
+	if base, ok := client.Transport.(*http.Transport); ok && base != nil {
+		tr := base.Clone()
+		tr.ResponseHeaderTimeout = commandTimeout
+		client.Transport = tr
+	} else if client.Transport == nil {
+		if def, ok := http.DefaultTransport.(*http.Transport); ok && def != nil {
+			tr := def.Clone()
+			tr.ResponseHeaderTimeout = commandTimeout
+			client.Transport = tr
+		}
+	}
+}
+
 // postJSON sends body as JSON to POST /api/v1/<path> on the running daemon and
 // decodes a 2xx response into out (out may be nil). A non-2xx response becomes
 // an error built from the API error envelope. A missing run-file or a stale one
@@ -168,18 +191,7 @@ func (c *commandContext) postStream(ctx context.Context, path string, body io.Re
 		req.Header.Set("X-AO-Side-Conversation", sideID)
 	}
 	client := *c.deps.HTTPClient
-	client.Timeout = 0
-	if base, ok := client.Transport.(*http.Transport); ok && base != nil {
-		tr := base.Clone()
-		tr.ResponseHeaderTimeout = 2 * time.Minute
-		client.Transport = tr
-	} else if client.Transport == nil {
-		if def, ok := http.DefaultTransport.(*http.Transport); ok && def != nil {
-			tr := def.Clone()
-			tr.ResponseHeaderTimeout = 2 * time.Minute
-			client.Transport = tr
-		}
-	}
+	uploadTimeouts(&client)
 	resp, err := client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
 	if err != nil {
 		return daemonUnavailableError{message: fmt.Sprintf("call daemon: %v", err), cause: err}
@@ -341,20 +353,31 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 	if c.dryRun && method != http.MethodGet && path != accessCheckPath {
 		return c.checkAccess(ctx, method, path, body, headers)
 	}
-	var payload []byte
-	if body != nil {
-		var err error
-		if payload, err = json.Marshal(body); err != nil {
-			return err
+	payload, upload := body.(*daemonBody)
+	if !upload {
+		payload = &daemonBody{}
+		if body != nil {
+			data, err := json.Marshal(body)
+			if err != nil {
+				return err
+			}
+			payload.data = data
 		}
 	}
-	send := c.sendToDaemon
-	if c.onCloud() {
-		send = c.sendToCloud
-	} else if c.host != "" {
-		send = c.sendToHost
+	var resp *http.Response
+	var err error
+	switch {
+	case upload && (c.local != nil || c.onCloud() && !c.daemonHosted()):
+		return errors.New("file attachments are not supported yet on this route")
+	case c.local != nil:
+		resp, err = c.local.send(ctx, method, path, payload.data, headers, timeout)
+	case c.onCloud() && !c.daemonHosted():
+		resp, err = c.sendToCloud(ctx, method, path, payload.data, headers, timeout)
+	case c.host != "":
+		resp, err = c.sendToHost(ctx, method, path, payload, headers, timeout)
+	default:
+		resp, err = c.sendToDaemon(ctx, method, path, payload, headers, timeout)
 	}
-	resp, err := send(ctx, method, path, payload, headers, timeout)
 	if err != nil {
 		return err
 	}
@@ -364,9 +387,10 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var e apiError
 		_ = json.NewDecoder(resp.Body).Decode(&e)
-		return apiResponseError{StatusCode: resp.StatusCode, ErrorBody: e}
+		return apiResponseError{StatusCode: resp.StatusCode, ErrorBody: e, ProviderSwitched: resp.Header.Get("X-AO-Provider-Switched") == "1"}
 	}
 	if raw, ok := out.(*rawResponse); ok {
+		raw.succeeded = true
 		raw.body, err = io.ReadAll(io.LimitReader(resp.Body, maxRawResponseBytes+1))
 		if err == nil && len(raw.body) > maxRawResponseBytes {
 			return fmt.Errorf("the response is over %d MiB; narrow the request", maxRawResponseBytes>>20)
@@ -422,7 +446,7 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 	return nil
 }
 
-func (c *commandContext) sendToDaemon(ctx context.Context, method, path string, payload []byte, headers map[string]string, timeout time.Duration) (*http.Response, error) {
+func (c *commandContext) sendToDaemon(ctx context.Context, method, path string, payload *daemonBody, headers map[string]string, timeout time.Duration) (*http.Response, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, err
@@ -453,6 +477,9 @@ func (c *commandContext) sendToDaemon(ctx context.Context, method, path string, 
 	// give daemon API calls far more headroom than the 2s status-probe timeout.
 	client := *c.deps.HTTPClient
 	client.Timeout = timeout
+	if payload != nil && len(payload.files) > 0 {
+		uploadTimeouts(&client)
+	}
 	resp, err := client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
 	if err != nil {
 		return nil, daemonUnavailableError{message: fmt.Sprintf("call daemon: %v", err), cause: err}
@@ -462,10 +489,27 @@ func (c *commandContext) sendToDaemon(ctx context.Context, method, path string, 
 
 var errNotDelivered = errors.New("nothing was sent")
 
+func (c *commandContext) daemonHosted() bool {
+	cfg, err := config.Load()
+	if err != nil {
+		return false
+	}
+	info, err := runfile.Read(cfg.RunFilePath)
+	return err == nil && info != nil && info.Hosted
+}
+
 // sendToHost calls --host's daemon at the address and token the account lists
 // for it. A refused token, another machine at the address, or an address that
 // stopped answering is retried once if the account now lists it differently.
-func (c *commandContext) sendToHost(ctx context.Context, method, path string, payload []byte, headers map[string]string, timeout time.Duration) (*http.Response, error) {
+func (c *commandContext) sendToHost(ctx context.Context, method, path string, payload *daemonBody, headers map[string]string, timeout time.Duration) (*http.Response, error) {
+	if c.daemonHosted() {
+		headers = maps.Clone(headers)
+		if headers == nil {
+			headers = map[string]string{}
+		}
+		headers[caller.HostHeader] = c.host
+		return c.sendToDaemon(ctx, method, path, payload, headers, timeout)
+	}
 	host, err := c.pinHost(ctx, false)
 	if err != nil {
 		return nil, err
@@ -487,10 +531,13 @@ func (c *commandContext) sendToHost(ctx context.Context, method, path string, pa
 	return c.callHost(ctx, fresh, method, path, payload, headers, timeout)
 }
 
-func (c *commandContext) callHost(ctx context.Context, host accountHost, method, path string, payload []byte, headers map[string]string, timeout time.Duration) (*http.Response, error) {
+func (c *commandContext) callHost(ctx context.Context, host accountHost, method, path string, payload *daemonBody, headers map[string]string, timeout time.Duration) (*http.Response, error) {
 	base := strings.TrimRight(host.URL, "/")
 	client := *c.deps.HTTPClient
 	client.Timeout = timeout
+	if payload != nil && len(payload.files) > 0 {
+		uploadTimeouts(&client)
+	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if err := c.checkHostIdentity(ctx, &client, host, base); err != nil {
 		return nil, err
@@ -512,30 +559,20 @@ func (c *commandContext) callHost(ctx context.Context, host accountHost, method,
 	return resp, nil
 }
 
-func (c *commandContext) checkHostIdentity(ctx context.Context, client *http.Client, host accountHost, base string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/identity", http.NoBody)
-	if err != nil {
-		return err
-	}
-	resp, err := client.Do(req) // #nosec G704 -- the address is one the signed-in account lists for this machine.
-	if err != nil {
-		return daemonUnavailableError{message: fmt.Sprintf("reach %s: %v", host.Label, err), cause: errors.Join(errNotDelivered, err)}
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == 530 {
+func (c *commandContext) checkHostIdentity(ctx context.Context, client *http.Client, host accountHost, _ string) error {
+	err := hostcall.CheckIdentity(ctx, client, hostcall.Host(host))
+	var unreachable *hostcall.UnreachableError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &unreachable) && unreachable.Offline:
 		return daemonUnavailableError{message: host.Label + " is offline", cause: errNotDelivered}
-	}
-	var identity struct {
-		HostID     string `json:"hostId"`
-		APIVersion int    `json:"apiVersion"`
-	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, maxDrainedBodyBytes)).Decode(&identity) != nil || identity.HostID != host.HostID {
-		return fmt.Errorf("%s's address now reaches another machine; %w", host.Label, errNotDelivered)
-	}
-	if identity.APIVersion != 1 {
+	case unreachable != nil:
+		return daemonUnavailableError{message: fmt.Sprintf("reach %s: %v", host.Label, unreachable.Err), cause: errors.Join(errNotDelivered, unreachable.Err)}
+	case errors.Is(err, hostcall.ErrIncompatible):
 		return fmt.Errorf("%s runs an Orchestrator version this ao cannot talk to; update both to the same release", host.Label)
 	}
-	return nil
+	return fmt.Errorf("%s's address now reaches another machine; %w", host.Label, errNotDelivered)
 }
 
 var aoCommandHint = regexp.MustCompile("`ao [^`]+`")
@@ -606,17 +643,18 @@ func (c *commandContext) resolveHost(ctx context.Context, refresh bool) (account
 	return accountHost{}, hintedError{fmt.Errorf("no machine named %q on your account", c.host), "list your machines with `ao hosts`"}
 }
 
-func newJSONRequest(ctx context.Context, method, target string, payload []byte, headers map[string]string) (*http.Request, error) {
-	var reader io.Reader = http.NoBody
-	if payload != nil {
-		reader = bytes.NewReader(payload)
+func newJSONRequest(ctx context.Context, method, target string, payload *daemonBody, headers map[string]string) (*http.Request, error) {
+	reader, typ, size, err := payload.reader()
+	if err != nil {
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, reader)
 	if err != nil {
 		return nil, err
 	}
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if typ != "" {
+		req.ContentLength = size
+		req.Header.Set("Content-Type", typ)
 	}
 	for name, value := range headers {
 		req.Header.Set(name, value)

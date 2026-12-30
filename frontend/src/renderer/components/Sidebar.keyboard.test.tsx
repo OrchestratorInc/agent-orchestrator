@@ -12,6 +12,7 @@ import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 
 const { getMock, navigateMock } = vi.hoisted(() => ({ getMock: vi.fn(), navigateMock: vi.fn() }));
 
+vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 vi.mock("motion/react", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("motion/react")>();
 	return { ...actual, AnimatePresence: ({ children }: { children: React.ReactNode }) => children };

@@ -6,6 +6,8 @@
 
 export const ARTIFACT_COMMENT_MAX_BODY_LENGTH = 5000;
 export const ARTIFACT_COMMENT_MAX_EXCERPT_LENGTH = 120;
+/** The most of a selection an element anchor's quote keeps. */
+export const ARTIFACT_COMMENT_MAX_QUOTE_LENGTH = 1200;
 export const ARTIFACT_COMMENT_MAX_PATH_LENGTH = 2048;
 export const ARTIFACT_COMMENT_TEXT_HASH_LENGTH = 16;
 /** How many characters of normalised element text the text hash covers. */
@@ -46,6 +48,8 @@ export type ArtifactCommentAnchor = {
 	textHash: string;
 	/** ≤120 chars of the element's text; for the agent message only, never shown in the UI. */
 	excerpt: string;
+	/** Element only: the exact text selected, found again and highlighted. */
+	quote?: string;
 	/** Absent for an element. lines: path/tag/textHash describe the first line. */
 	kind?: ArtifactCommentAnchorKind;
 	/** kind "lines" only. */
@@ -177,6 +181,11 @@ export function isArtifactCommentTime(value: unknown): value is number {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= ARTIFACT_COMMENT_MAX_TIME_SECONDS;
 }
 
+function isArtifactCommentQuote(value: unknown): boolean {
+	// As the link checks it: not blank (U+0085 counts as blank there), and no NUL.
+	return typeof value === "string" && value.replace(/[\s\u0085]/gu, "") !== "" && !value.includes("\0") && artifactCommentLength(value) <= ARTIFACT_COMMENT_MAX_QUOTE_LENGTH;
+}
+
 /**
  * Whether the kind-specific fields fit the kind: lines only on "lines",
  * region on "image" (required) or "video", time on "video" (required). An
@@ -187,13 +196,13 @@ function kindFieldsValid(anchor: Record<string, unknown>): boolean {
 	const has = (key: string) => anchor[key] !== undefined;
 	switch (kind) {
 		case "element":
-			return !has("lines") && !has("time") && !has("region");
+			return !has("lines") && !has("time") && !has("region") && (!has("quote") || isArtifactCommentQuote(anchor.quote));
 		case "lines":
-			return isArtifactCommentLineRange(anchor.lines) && !has("time") && !has("region");
+			return isArtifactCommentLineRange(anchor.lines) && !has("time") && !has("region") && !has("quote");
 		case "image":
-			return isArtifactCommentRegion(anchor.region) && !has("lines") && !has("time");
+			return isArtifactCommentRegion(anchor.region) && !has("lines") && !has("time") && !has("quote");
 		case "video":
-			return isArtifactCommentTime(anchor.time) && (!has("region") || isArtifactCommentRegion(anchor.region)) && !has("lines");
+			return isArtifactCommentTime(anchor.time) && (!has("region") || isArtifactCommentRegion(anchor.region)) && !has("lines") && !has("quote");
 		default:
 			return false;
 	}

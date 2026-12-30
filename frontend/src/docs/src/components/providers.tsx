@@ -99,7 +99,7 @@ export function Providers({
   return (
     <I18nProvider i18n={i18n}>
       <RootProvider
-        theme={{ enabled: false }}
+        theme={{ enabled: true, attribute: "class", defaultTheme: "dark", enableSystem: false, disableTransitionOnChange: true }}
         search={{ SearchDialog: DocsSearchDialog }}
         i18n={{
           locale,

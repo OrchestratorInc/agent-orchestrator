@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { OrchestratorIcon } from "./orchestrator-icon";
@@ -44,7 +44,7 @@ const PILL_HIT_SLOP = (touchTarget - PILL_SIZE) / 2;
  * The name has the body's full width; everything else is one quiet line under
  * it, plus the blocker on a row that needs attention.
  */
-export function ProjectCard({
+export const ProjectCard = memo(function ProjectCard({
 	row,
 	busy,
 	showMachine = true,
@@ -142,7 +142,7 @@ export function ProjectCard({
 			</View>
 		</TrailingActionRow>
 	);
-}
+});
 
 /**
  * A row that is one control, with a second control at its trailing end. The

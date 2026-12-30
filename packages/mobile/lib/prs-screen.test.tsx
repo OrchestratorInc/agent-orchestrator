@@ -208,7 +208,7 @@ it("shows the first load inside the list", () => {
 	fixture.hostStates = fixture.hostStates.map((host) => ({ ...host, sessions: [], loading: true }));
 	act(() => { renderer = create(<PRsScreen />); });
 	const list = renderer!.root.findByType("SectionList" as never);
-	expect(list.props.ListEmptyComponent.props.children.props.accessibilityLabel).toBe("Loading pull requests");
+	expect(list.props.ListEmptyComponent.props.children.props.label).toBe("Loading pull requests");
 });
 
 it("heads the list with the Open / Merged / All filter and its counts", () => {
@@ -284,9 +284,10 @@ it("confirms a copied pull-request link without redrawing the cards", () => {
 it("leaves by the back button instead of carrying the board's items", () => {
 	fixture.router.back.mockClear();
 	act(() => { renderer = create(<PRsScreen />); });
-	expect(renderer!.root.findAllByType("StackToolbarButton" as never)).toHaveLength(0);
-	const buttons = renderer!.root.findAllByType("NativeHeaderButton" as never);
-	expect(buttons.map((button) => button.props.label)).toEqual(["Back"]);
+	// Its bar holds the way back alone: none of the board's Settings, Pull
+	// Requests or Notifications buttons come along.
+	const buttons = renderer!.root.findAllByType("StackToolbarButton" as never);
+	expect(buttons.map((button) => button.props.accessibilityLabel)).toEqual(["Back"]);
 	act(() => buttons[0].props.onPress());
 	expect(fixture.router.back).toHaveBeenCalledTimes(1);
 });
