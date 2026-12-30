@@ -516,6 +516,25 @@ func TestBuildSystemPrompt_WorkerNativeReviewFollowsProjectPolicy(t *testing.T) 
 	if solo := build(false, false); !strings.Contains(solo, "ask the user whether to start a built-in review") {
 		t.Fatalf("worker prompt without an orchestrator should only ask the user:\n%s", solo)
 	}
+	v2 := func(requestReview, startedByUser bool) string {
+		return buildSystemPromptText(systemPromptConfig{
+			Role: sessionPromptRoleWorker, V2: true, StartedByUser: startedByUser, OrchestratorSessionID: "mer-orchestrator",
+			Project: promptProject{ID: "mer", Name: "Mercury", Repo: "https://github.com/acme/mercury", WorkersRequestReview: requestReview},
+		})
+	}
+	const optedIn, usersWord = "Your rules ask you to request it", "add `--pr <url>` every time, so a PR whose review they declined is left out"
+	for _, startedByUser := range []bool{false, true} {
+		asks := v2(false, startedByUser)
+		if !strings.Contains(asks, orchestratorv2.WorkerReviews(orchestratorv2.Local, true, startedByUser)) || strings.Contains(asks, "ask the user or the orchestrator whether") || strings.Contains(asks, optedIn) {
+			t.Fatalf("V2 worker (started by the user: %v) should need a yes for the exact PR and agent:\n%s", startedByUser, asks)
+		}
+		if opted := v2(true, startedByUser); !strings.Contains(opted, optedIn) || !strings.Contains(opted, usersWord) || strings.Contains(opted, "Never start or request a review") {
+			t.Fatalf("V2 worker should follow the user's setting to request reviews:\n%s", opted)
+		}
+	}
+	if strings.Contains(on, usersWord) || strings.Contains(off, "that exact PR") {
+		t.Fatal("the V1 worker's review rules changed")
+	}
 	if strings.Contains(on, "- - ") || strings.Contains(off, "- - ") {
 		t.Fatalf("worker prompt renders a doubled bullet")
 	}

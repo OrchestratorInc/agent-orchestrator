@@ -984,6 +984,25 @@ describe("ChatWorkspace steering", () => {
 		await waitFor(() => expect(screen.queryByText(/editing/i)).not.toBeInTheDocument());
 	});
 
+	it("moves a queued message out of the dock while the composer edits it", async () => {
+		render(
+			<ChatWorkspace
+				snapshot={{ ...withQueuedMessages(), items: withQueuedMessages().items.filter((item) => item.kind !== "activity" || item.activityKind !== "approval") }}
+				onSend={vi.fn()}
+				onSteer={vi.fn()}
+				onEditQueuedTurn={vi.fn()}
+				onCancelQueuedTurn={vi.fn()}
+			/>,
+		);
+
+		await userEvent.click(within(screen.getByTestId("queued-message-queued-1")).getByRole("button", { name: "Edit queued message" }));
+		await waitFor(() => expect(screen.queryByTestId("queued-message-queued-1")).not.toBeInTheDocument());
+		expect(screen.getByTestId("queued-message-queued-2")).toBeInTheDocument();
+
+		await userEvent.click(screen.getByRole("button", { name: "Cancel edit" }));
+		await waitFor(() => expect(screen.getByTestId("queued-message-queued-1")).toBeInTheDocument());
+	});
+
 	it("moves a steered message from the dock to the timeline before the daemon answers", async () => {
 		let refuse: ((error: Error) => void) | undefined;
 		const onPromoteQueuedTurn = vi.fn(() => new Promise((_resolve, reject) => { refuse = reject; }));

@@ -72,7 +72,7 @@ import {
 	ContextMenuTrigger,
 } from "./ui/context-menu";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card";
-import { cardQuestions } from "./chat/BotQuestionCard";
+import { asksInTimeline, cardQuestions } from "./chat/BotQuestionCard";
 import { requestChatItemFocus } from "../lib/chat-item-focus";
 import { useBotOpenQuestion, type BotOpenQuestion } from "../hooks/useBotOpenQuestion";
 import { SessionPreviewCardAdapter } from "./SessionsBoardAdapters";
@@ -2068,7 +2068,7 @@ function OrchestratorsSection({
 					testId="sidebar-orchestrators-scroller"
 					wrapperClassName="flex flex-col grow"
 				>
-					<div className={rowsClass}>
+					<div className={rowsClass} data-orchestrators-list="">
 						{pinned.length ? (
 							<OrchestratorPlaceGroup
 								consumeDragClick={dragClickGuard.consumeClick}
@@ -3096,7 +3096,7 @@ function OrchestratorPreviewCard({
 	const openItem = (item: NeedsYouItem, options?: SessionOpenOptions) => {
 		const worker = project.sessions.find((session) => session.id === item.sessionId);
 		if (item.activityId) requestSessionSearchReveal(sessionUiKey(item.sessionId, hostId), { messageId: item.activityId, text: "", docked: true });
-		if (homeKey && worker && opensInPanel(worker) && !options?.mainView) {
+		if (homeKey && worker && worker.id !== orchestrator?.id && opensInPanel(worker) && !options?.mainView) {
 			useUiStore.getState().setInspectorView(homeKey, sessionTabView(worker.id));
 			openPanel();
 		} else {
@@ -3145,14 +3145,13 @@ function OrchestratorPreviewCard({
 
 type QuestionPreview = { id: string; prompt?: string; total: number; inTimeline: boolean };
 
-/** `inTimeline` follows ChatWorkspace's `questionInChat`: only a Bubbles chat draws a form question as a card; the rest go to the dock. */
 function questionPreview({ activity, harness }: BotOpenQuestion, bubbleChat: boolean): QuestionPreview {
 	const questions = cardQuestions(activity, harness, "show");
 	return {
 		id: activity.id,
 		prompt: questions?.[0]?.prompt ?? activity.detail?.message ?? activity.summary,
 		total: questions?.length ?? 0,
-		inTimeline: bubbleChat && Boolean(cardQuestions(activity, harness)),
+		inTimeline: asksInTimeline(activity, harness, bubbleChat),
 	};
 }
 
