@@ -72,6 +72,7 @@ import {
 	GitCommitHorizontal,
 	GitPullRequest,
 	Globe,
+	Hand,
 	Hammer,
 	History,
 	Hourglass,
@@ -155,12 +156,15 @@ import { readArtifactRef, readMediaRef, readRenderRef } from "../../lib/render-f
 import { aoToolView, formatMcpToolDisplay, mcpToolArguments, mcpToolName, type AOToolView, type McpIconKind } from "../../lib/mcp-tool";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { useComposerTokenRenderer } from "./sentComposerTokens";
+import { isSessionLink } from "../../lib/session-links";
 import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, ReplyArtifactCards, SessionLabelLink, TurnArtifactPaths, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { BotMessageAction, BotMessageActions, BotReactionMarker, BotReplyPreview, ChatBotIdentity, REPLY_PREFIX } from "./BotMessageActions";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
+import { BubbleReplies } from "./BubbleReplies";
+import { LINK_CHIP_CLASS, LinkSiteChipContent } from "./LinkSiteChip";
 import { FileDiffCard, FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
 import { ChatFileIcon } from "./ChatFileIcon";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
@@ -191,8 +195,8 @@ import {
 	isNonzeroCommandExit,
 } from "./activity-command";
 import { activityCommandStep, activityToolStep, describeCommandStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, summaryShellCommand, type CommandStep, type StepIcon } from "./activity-step";
-import { actionDetailLines, describeConversationActivity, isSpawnFailure } from "./activity-action";
-import { SpawnedAgentRow, spawnedWorker } from "./WorkerUpdates";
+import { actionDetails, describeConversationActivity, isSpawnFailure } from "./activity-action";
+import { ActionWorkerRow, SpawnedAgentRow, spawnedWorker } from "./WorkerUpdates";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
 import { formatTimeCompact } from "../../lib/format-time";
@@ -1635,11 +1639,7 @@ export const LiveWorkingMarkOverride = createContext<ReactNode>(undefined);
 /** On in a chat whose turns offer Copy only, with no Roll back or Fork (a bot's chat). */
 export const TurnActionsCopyOnly = createContext(false);
 
-/**
- * On in a chat drawn as bubbles (a bot's Bubbles style): the agent's replies sit
- * in bubbles and a settled turn shows no "Worked for". Everything else is the same chat.
- */
-export const BubbleReplies = createContext(false);
+export { BubbleReplies };
 
 /** AO Cloud: how a queued message is deleted while it is being steered. */
 export const PendingSteerDelete = createContext<{
@@ -2201,7 +2201,7 @@ export function HumanMessage({
 							</div>
 						</div>
 					) : showBubble ? (
-						<div className={actionsBesideBubble ? "flex w-full min-w-0 items-center justify-end gap-1" : "contents"}>
+						<div className={actionsBesideBubble ? "flex w-full min-w-0 items-center justify-end gap-1 data-swiping:relative" : "contents"} data-swipe-reply={besideBubble ? "left" : undefined}>
 						{actionsBesideBubble ? (
 							<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none" data-bubble-actions="">
 								{messageActions}
@@ -2558,7 +2558,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 						// Each part reads as a message of its own, so each carries its own Copy, shown on hover.
 						// Keyed by where it starts: text streaming into the last part never moves an earlier one.
 						// A part that appears while the reply is being written grows in; one read from history is just there.
-						<div key={part.start} className={cn("group/part flex min-w-0 items-center gap-1", bubble && bubblesEnter && "chat-reply-enter")} data-bubble-row="">
+						<div key={part.start} className={cn("group/part flex min-w-0 items-center gap-1 data-swiping:relative", bubble && bubblesEnter && "chat-reply-enter")} data-bubble-row="" data-swipe-reply="right">
 							{cards ? (
 								// The cards are not the markdown's own nodes, so a comment on one quotes the whole block.
 								<div data-bubble-part={part.kind} data-excerpt-start={part.start} data-excerpt-end={part.start + part.text.length} className="flex w-[min(78%,560px)] min-w-0 flex-col gap-1.5">
@@ -3199,73 +3199,65 @@ function SpawnedStepRow({ activity }: { activity: ConversationActivity }) {
 function AOActionRow({ activity }: { activity: ConversationActivity }) {
 	const { t } = useTranslation();
 	const descriptor = describeConversationActivity(activity);
-	const lines = actionDetailLines(activity);
-	const [override, setOverride] = useState<boolean | null>(null);
-	const reducedMotion = useReducedMotion();
+	const details = actionDetails(activity);
 	const label = descriptor?.label ?? activity.summary;
 	const href = descriptor?.href;
-	// "Terminated an agent" says all there is: its name, harness and status would only repeat it.
-	// Its session link stays on the row, so the ended agent can still be opened.
-	const bare = activity.detail?.action === "session.terminated" && activity.status === "completed";
-	const hasBody = !bare && (lines.length > 0 || Boolean(href));
-	const inlineLink = bare && href && descriptor?.linkLabelKey ? { href, label: t(descriptor.linkLabelKey) } : undefined;
-	const open = override ?? false;
+	const workerHref = href && isSessionLink(href) ? href : undefined;
+	const pullRequestHref = href && !workerHref ? href : undefined;
+	const pullRequest = details.pullRequest;
+	// "Terminated an agent" in that agent's own chat says all there is.
+	const bare = activity.detail?.action === "session.terminated" && activity.status === "completed" && !workerHref;
+	const namesWorker = Boolean(details.worker || workerHref);
+	const threaded = !bare && Boolean(namesWorker || pullRequest || details.notes.length > 0);
+	const running = descriptor?.state === "running";
+	const action = activity.detail?.action;
+	const ActionIcon = action === "session.restored" ? RotateCw : action === "pull_request.claimed" ? Hand : CircleDot;
 	return (
 		<div className="flex min-w-0 max-w-full flex-col">
-			<div className="flex min-w-0 items-center gap-2">
-				<Pressable
-					onClick={() => setOverride(!open)}
-					disabled={!hasBody}
-					aria-expanded={hasBody ? open : undefined}
-					data-step-open={open && hasBody ? "" : undefined}
-					aria-label={descriptor?.ariaLabel ?? label}
-					className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-row-toggle", !hasBody && "cursor-default", inlineLink && "w-auto min-w-0")}
-				>
-					<Bot aria-hidden="true" className="activity-row-icon size-icon-sm shrink-0 text-passive" />
-					<span className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground">{label}</span>
-					{descriptor?.state === "failed" ? (
-						<span className="activity-row-target shrink-0 text-xs text-muted-foreground">{t("chat.action.status.failed")}</span>
-					) : null}
-					{descriptor?.state === "cancelled" ? (
-						<span className="activity-row-target shrink-0 text-xs text-passive">{t("chat.action.status.cancelled")}</span>
-					) : null}
-					{descriptor?.state === "running" ? (
-						<SpinningIcon aria-hidden="true" className="size-icon-xs animate-spin text-passive" icon={Loader2} />
-					) : null}
-					{hasBody ? (
-						<ChevronRight
-							aria-hidden="true"
-							className={cn(
-								"size-icon-xs shrink-0 text-passive transition-transform group-hover/run:text-muted-foreground",
-								open && "rotate-90",
-							)}
-						/>
-					) : null}
-				</Pressable>
-				{inlineLink ? (
-					<SessionLabelLink href={inlineLink.href} className="shrink-0 text-xs">{inlineLink.label}</SessionLabelLink>
+			<div data-thread-parent={threaded ? "" : undefined} className="flex min-h-7 min-w-0 items-center gap-2 py-0.5 pr-1">
+				{running ? (
+					<>
+						<SpinningIcon aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-passive" icon={Loader2} />
+						<span className="sr-only">{t("chat.action.status.running")}</span>
+					</>
+				) : (
+					<ActionIcon aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
+				)}
+				<span className="min-w-0 truncate text-control font-normal text-muted-foreground">{label}</span>
+				{descriptor?.state === "failed" ? (
+					<span className="shrink-0 text-xs text-muted-foreground">{t("chat.action.status.failed")}</span>
+				) : null}
+				{descriptor?.state === "cancelled" ? (
+					<span className="shrink-0 text-xs text-passive">{t("chat.action.status.cancelled")}</span>
 				) : null}
 			</div>
-			<AnimatePresence initial={false}>
-				{open && hasBody ? (
-					<motion.div
-						initial={{ height: 0, opacity: 0 }}
-						animate={{ height: "auto", opacity: 1 }}
-						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
-						className="overflow-hidden"
-					>
-						<ActivityStepBody>
-							<div className="activity-action-lines flex flex-col gap-1 px-2 py-1 text-xs text-muted-foreground">
-								{lines.map((line, index) => <span key={index}>{line}</span>)}
-								{href && descriptor?.linkLabelKey ? (
-									<SessionLabelLink href={href}>{t(descriptor.linkLabelKey)}</SessionLabelLink>
-								) : null}
-							</div>
-						</ActivityStepBody>
-					</motion.div>
-				) : null}
-			</AnimatePresence>
+			{threaded ? (
+				<ActivityRail className="chat-tree activity-action-thread flex flex-col">
+					{namesWorker ? (
+						<ActionWorkerRow
+							sessionId={activity.detail?.targetSessionId}
+							name={details.worker}
+							harness={activity.detail?.harness}
+							href={workerHref}
+						/>
+					) : null}
+					{pullRequest ? (
+						<div className="flex min-h-7 min-w-0 items-center gap-2 text-control text-muted-foreground">
+							{pullRequestHref && pullRequest.number ? (
+								<SessionLabelLink href={pullRequestHref} labelText={`#${pullRequest.number}`}>#{pullRequest.number}</SessionLabelLink>
+							) : (
+								<>
+									{pullRequest.number ? <span className="shrink-0 font-medium text-foreground tabular-nums">#{pullRequest.number}</span> : null}
+									{pullRequest.title ? <span className="min-w-0 truncate">{pullRequest.title}</span> : null}
+								</>
+							)}
+						</div>
+					) : null}
+					{details.notes.map((note, index) => (
+						<div key={index} className="flex min-h-7 min-w-0 items-center py-1 text-xs text-muted-foreground"><span className="min-w-0 break-words">{note}</span></div>
+					))}
+				</ActivityRail>
+			) : null}
 		</div>
 	);
 }
@@ -5368,6 +5360,7 @@ const providerErrorWebUrlPattern = /\bhttps?:\/\/[^\s<>"'`]+/giu;
 const trailingProviderUrlPunctuation = /[),.;!?}\]]+$/u;
 
 function ProviderErrorLink({ href }: { href: string }) {
+	const bubbles = useContext(BubbleReplies);
 	return (
 		<AppLink
 			href={href}
@@ -5377,9 +5370,13 @@ function ProviderErrorLink({ href }: { href: string }) {
 				event.preventDefault();
 				void openLinkInSystemBrowser(href);
 			}}
-			className="text-markdown-link underline decoration-markdown-link/45 underline-offset-2 transition-colors hover:text-markdown-link-hover hover:decoration-markdown-link-hover/75"
+			// In a bot's chat a bare address reads as its site's chip, as it does in a reply; the whole
+			// address is its tooltip and name, so two pages on one site tell apart.
+			{...(bubbles
+				? { "data-link-chip": "", className: LINK_CHIP_CLASS, title: href, "aria-label": href }
+				: { className: "text-markdown-link underline decoration-markdown-link/45 underline-offset-2 transition-colors hover:text-markdown-link-hover hover:decoration-markdown-link-hover/75" })}
 		>
-			{href}
+			{bubbles ? <LinkSiteChipContent url={href} untrusted /> : href}
 		</AppLink>
 	);
 }
@@ -5858,7 +5855,7 @@ export function stripSteerSenderPrefix(text: string, senderSessionId: string): s
 	// AO Cloud names a worker in the prefix by the first 8 hex digits of its session id.
 	const short = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(senderSessionId) ? senderSessionId.replaceAll("-", "").slice(0, 8) : undefined;
 	const ids = short ? `(?:${escape(senderSessionId)}|${escape(short)})` : escape(senderSessionId);
-	const prefix = new RegExp(`^\\[from (?:worker\\s+)?${ids}(?:\\s+"[^"]*")?\\]\\s*`);
+	const prefix = new RegExp(`^(?:\\[(?:from|via) (?:worker\\s+)?${ids}(?:\\s+"[^"]*")?\\]\\s*)+`);
 	return text.replace(prefix, "");
 }
 

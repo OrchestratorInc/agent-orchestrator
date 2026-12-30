@@ -971,6 +971,8 @@ export interface CloudCpCreateSessionRequest {
 	 * control plane rejects the whole create.
 	 */
 	branch?: string;
+	/** Sidebar folder to file a worker in: its id, or a name (made when new). Sent only when the session list carries folders. */
+	folder?: string;
 	/**
 	 * A conversation uploaded to transcript-imports/{id}, which the session
 	 * resumes instead of starting from prompt. Only sent when
@@ -1677,8 +1679,22 @@ export interface CloudCpUpdateSessionPreferencesRequest {
 	terminateOnPrMerge?: boolean;
 }
 
+/** A folder grouping a project's worker sessions in the sidebar, the same for everyone in the project. */
+export interface CloudCpSessionFolder {
+	id: string;
+	projectId: string;
+	name: string;
+	sessionIds: string[];
+	createdBy: "user" | "agent";
+	createdBySessionId?: string;
+	createdByUserId?: string;
+	createdAt: string;
+}
+
 export interface CloudCpSessionListResponse {
 	items: CloudCpSession[];
+	/** Absent after the first page, and from a control plane without folders. */
+	folders?: CloudCpSessionFolder[];
 	page: CloudCpPageInfo;
 }
 

@@ -63,6 +63,7 @@ export type NavigateTarget =
 	| { to: "/automations" }
 	| { to: "/goals" }
 	| { to: "/artifacts" }
+	| { to: "/pull-requests" }
 	| { to: "/projects/$projectId"; params: { projectId: string } }
 	| { to: "/projects/$projectId/settings"; params: { projectId: string } }
 	| { to: "/projects/$projectId/sessions/$sessionId"; params: { projectId: string; sessionId: string } }
@@ -811,6 +812,13 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 		title: t("artifacts.title"),
 		keywords: ["deliverables", "outputs", "documents"],
 		action: { kind: "navigate", target: { to: "/artifacts" } },
+	});
+	items.push({
+		id: "global-pull-requests",
+		group: "global",
+		title: t("pullRequests.title"),
+		keywords: ["prs", "pr", "reviews", "merge"],
+		action: { kind: "navigate", target: { to: "/pull-requests" } },
 	});
 	const archivedTotal = workspaces.reduce((sum, workspace) => sum + workerSessions(workspace.sessions).filter(isArchivedSession).length, 0);
 	if (archivedTotal > 0) {

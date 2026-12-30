@@ -8742,6 +8742,7 @@ export interface components {
             source?: string;
             /** @enum {string} */
             sourceKind?: "environment" | "file" | "command" | "keychain";
+            usage?: string;
         };
         AgentAccountLimitWindow: {
             durationMinutes?: number;
@@ -9290,6 +9291,8 @@ export interface components {
             version: number;
         };
         AskConversationQuestion: {
+            /** @description A sentence or two of background, shown quieter under the question. */
+            context?: string;
             header?: string;
             multiSelect?: boolean;
             options?: components["schemas"]["AskConversationQuestionOption"][];
@@ -11202,6 +11205,11 @@ export interface components {
             upgraded: string[];
         };
         ControllersUsageCloudHour: {
+            /**
+             * Format: int64
+             * @description The part of cacheCreationInputTokens written with a one-hour lifetime.
+             */
+            cacheCreation1hInputTokens?: number;
             /** Format: int64 */
             cacheCreationInputTokens: number;
             /** Format: int64 */
@@ -11218,8 +11226,15 @@ export interface components {
             /** Format: int64 */
             outputTokens: number;
             projectId?: string;
+            /**
+             * Format: int64
+             * @description A size every request's whole input was larger than, for long-context prices.
+             */
+            requestInputAboveTokens?: number;
             /** Format: int64 */
             requests: number;
+            /** @description The speed tier the requests ran at, such as fast or priority; empty is standard. */
+            serviceTier?: string;
             sessionId: string;
             sessionTitle?: string;
             /** @description The model API: anthropic, openai, chatgpt, openrouter or opencode. */
@@ -13817,6 +13832,7 @@ export interface components {
         };
         ReposetupRepoCheck: {
             gaps?: components["schemas"]["ReposetupRepoGap"][];
+            hasUncommittedFiles?: boolean;
             name: string;
             owners?: string[];
             path: string;

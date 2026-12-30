@@ -1105,6 +1105,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				case "/automations":
 				case "/goals":
 				case "/artifacts":
+				case "/pull-requests":
 					void navigate({ to: target.to });
 					break;
 				case "/settings":

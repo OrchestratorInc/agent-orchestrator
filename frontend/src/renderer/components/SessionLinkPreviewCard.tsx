@@ -3,8 +3,8 @@ import { BrowserIcon } from "./icons";
 import { artifactTitle } from "../lib/artifacts";
 import { artifactTypeLabel } from "./artifact-file-icon";
 import { mediaCrossOrigin } from "../lib/file-media";
-import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useContext, useMemo, useState } from "react";
+import { QueryClientContext, useQuery } from "@tanstack/react-query";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useTranslation } from "react-i18next";
@@ -17,15 +17,18 @@ import { clampPreviewText, parseMarkdownFrontmatter, stripMarkdownFrontmatter } 
 import { IMAGE_CHECKERBOARD, isRasterImagePath, isSvgPath } from "../lib/image-files";
 import { cn } from "../lib/utils";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
-import { parseArtifactLink, parseSessionLink } from "../lib/session-links";
+import { linkReachesElsewhere, useLinkedPlaceState, useListedSession, type ListedSession } from "../lib/listed-session";
+import { parseArtifactLink, parseSessionLink, type SessionLinkTarget } from "../lib/session-links";
 import { getSessionStatusDotView, getSessionStatusView } from "../lib/session-presentation";
 import { prCanMerge, prCardPresentation, prMergeRoute, sessionPRDisplaySummaries, type PRDisplayTone } from "../lib/pr-display";
-import { useSessionLinkSource } from "../lib/use-session-link-navigation";
+import { useSessionLinkSource, type SessionLinkSource } from "../lib/use-session-link-navigation";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { LOCAL_HOST } from "../lib/hosts";
-import { isOrchestratorSession, worksOutOfSight, type SessionArtifact, type WorkspaceSession } from "../types/workspace";
+import { isOrchestratorSession, isProjectBotWorkspace, worksOutOfSight, type SessionArtifact, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { AgentAvatar } from "./AgentAvatar";
+import { BotMascot } from "./bots/BotMascot";
+import { showsInV2 } from "./projectbots/ProjectBotsSidebar";
 import { HoverCardContent, useHoverCardDismiss } from "./ui/hover-card";
 import { Skeleton } from "./ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
@@ -121,9 +124,11 @@ function compactPRStatus(
 		: { label: t("pr.card.open"), tone: "neutral" };
 }
 
-function SessionCardBody({ session, detail }: { session: WorkspaceSession; detail?: string }) {
+function SessionCardBody({ session, workspace, detail }: { session: WorkspaceSession; workspace?: WorkspaceSummary; detail?: string }) {
 	const { t } = useTranslation();
-	const orchestratorV2 = useOrchestratorMode(isOrchestratorSession(session)) === "v2";
+	const mode = useOrchestratorMode(isOrchestratorSession(session));
+	const orchestratorV2 = mode === "v2";
+	const bot = workspace && isOrchestratorSession(session) && showsInV2(workspace, mode) && isProjectBotWorkspace(workspace) ? workspace.identity : undefined;
 	const prs = useMemo(() => sessionPRDisplaySummaries(session), [session]);
 	const { visible: visiblePRs, hiddenCount: hiddenPRCount } = useMemo(() => limitBoardPullRequests(prs), [prs]);
 	const status = session.statusReadiness === "unavailable"
@@ -134,7 +139,9 @@ function SessionCardBody({ session, detail }: { session: WorkspaceSession; detai
 	return (
 		<div className="space-y-1.5" role="status" aria-label={`${session.title}, ${status}`}>
 			<div className="flex min-w-0 items-start gap-2">
-				<AgentAvatar provider={session.provider} className="size-6 shrink-0" />
+				{bot
+					? <BotMascot color={bot.color} className="size-6 shrink-0" />
+					: <AgentAvatar provider={session.provider} className="size-6 shrink-0" />}
 				<div className="min-w-0 flex-1">
 					<div className="flex min-w-0 items-baseline gap-1.5">
 						<p className="min-w-0 truncate text-xs font-semibold text-foreground">{session.title}</p>
@@ -176,27 +183,34 @@ function SessionCardBody({ session, detail }: { session: WorkspaceSession; detai
 	);
 }
 
-export function SessionLinkPreviewCard({
-	href,
-	sourceHostId,
-	sourceKind,
-	onOpen,
-	side,
-	align,
-	detail,
-}: {
+type SessionCardProps = {
+	/** Opens the session through the same path as clicking the link itself. */
+	onOpen?: (event: { metaKey: boolean; ctrlKey: boolean }) => void;
+} & SessionLinkPreview;
+
+export function SessionLinkPreviewCard({ href, sourceHostId, sourceKind, ...card }: {
 	href: string;
 	sourceHostId?: string;
 	sourceKind?: "cloud";
-	/** Opens the session through the same path as clicking the link itself. */
-	onOpen?: (event: { metaKey: boolean; ctrlKey: boolean }) => void;
-} & SessionLinkPreview) {
+} & SessionCardProps) {
+	const canRead = useContext(QueryClientContext) !== undefined;
 	const target = parseSessionLink(href);
 	const source = useSessionLinkSource(sourceHostId, sourceKind);
-	const workspace = target ? source.workspaces.find((candidate) => candidate.id === target.projectId) : undefined;
+	const workspace = target && !target.hostId ? source.workspaces.find((candidate) => candidate.id === target.projectId) : undefined;
 	const session = workspace?.sessions.find((candidate) => candidate.id === target?.sessionId);
+	if (target && !session && canRead && linkReachesElsewhere(target, sourceHostId)) return <SessionElsewhereCard target={target} source={source} {...card} />;
+	return <SessionCard found={workspace && session ? { workspace, session } : undefined} source={source} {...card} />;
+}
+
+function SessionElsewhereCard({ target, source, ...card }: { target: SessionLinkTarget; source: SessionLinkSource } & SessionCardProps) {
+	const found = useListedSession(target);
+	const place = useLinkedPlaceState(target);
+	return <SessionCard found={found} source={target.hostId ? place : source} {...card} />;
+}
+
+function SessionCard({ found, source, onOpen, side, align, detail }: { found?: ListedSession; source: Pick<SessionLinkSource, "isLoading" | "isError"> } & SessionCardProps) {
 	const dismiss = useHoverCardDismiss();
-	if (session) {
+	if (found) {
 		// Pointer only: the card is portaled and closes when the link blurs, so the link is the keyboard path.
 		return (
 			<HoverCardContent
@@ -211,7 +225,7 @@ export function SessionLinkPreviewCard({
 					onOpen(event);
 				} : undefined}
 			>
-				<SessionCardBody session={session} detail={detail} />
+				<SessionCardBody session={found.session} workspace={found.workspace} detail={detail} />
 			</HoverCardContent>
 		);
 	}

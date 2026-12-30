@@ -124,28 +124,33 @@ export function isOrdinaryActivity(item: ConversationItem): boolean {
 		&& item.detail?.event === undefined;
 }
 
-export function actionDetailLines(activity: ConversationActivity): string[] {
+export type ActionDetails = {
+	worker?: string;
+	pullRequest?: { number?: number; title: string };
+	notes: string[];
+};
+
+/** What an action's row names under it. A finished, failed, cancelled or running state reads on the row itself. */
+export function actionDetails(activity: ConversationActivity): ActionDetails {
 	const detail = activity.detail;
-	if (!detail) return [];
-	const lines: string[] = [];
+	const notes: string[] = [];
+	if (!detail) return { notes };
 	const previousName = text(detail.previousDisplayName);
 	const name = text(detail.displayName);
-	if (previousName && name && previousName !== name) lines.push(`${previousName} -> ${name}`);
-	else if (name) lines.push(name);
+	const worker = previousName && name && previousName !== name ? `${previousName} -> ${name}` : name || undefined;
 	const previousHarness = text(detail.previousHarness);
 	const harness = text(detail.harness);
-	if (previousHarness && harness && previousHarness !== harness) lines.push(`${previousHarness} -> ${harness}`);
-	else if (harness) lines.push(harness);
+	if (previousHarness && harness && previousHarness !== harness) notes.push(`${previousHarness} -> ${harness}`);
 	const title = text(detail.prTitle);
-	const number = typeof detail.prNumber === "number" && detail.prNumber > 0 ? `#${detail.prNumber}` : "";
-	if (title || number) lines.push([number, title].filter(Boolean).join(" "));
-	const descriptor = describeConversationActivity(activity);
-	if (descriptor) lines.push(statusLabel(descriptor.state));
+	const number = typeof detail.prNumber === "number" && detail.prNumber > 0 ? detail.prNumber : undefined;
+	const pullRequest = title || number ? { number, title } : undefined;
+	const state = displayState(activity.status);
+	if (state === "recovered" || state === "pending") notes.push(statusLabel(state));
 	const error = text(detail.error);
 	if (error && detail.action === "session.agent_switched") {
-		lines.push(appI18n.t("agentSwitch.switchFailed"));
-	} else if (error) lines.push(error);
-	return lines;
+		notes.push(appI18n.t("agentSwitch.switchFailed"));
+	} else if (error) notes.push(error);
+	return { worker, pullRequest, notes };
 }
 
 function displayState(status: ActivityStatus): ActivityDisplayState {

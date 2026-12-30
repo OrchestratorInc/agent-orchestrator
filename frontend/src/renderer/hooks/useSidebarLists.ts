@@ -165,7 +165,7 @@ export function useSidebarLists(input: SidebarInput) {
 
 	const latest = useRef<(() => void) | undefined>(undefined);
 	latest.current = readScope !== undefined && shown && settingsRead && !otherAccount && !cloudHeld
-		? () => writeSidebarSnapshot(readScope, { ...lists, hosts: hosts.map(({ hostId, label, url }) => ({ hostId, label, url })), folders: foldersToSave(hosts.map((host) => host.hostId)) })
+		? () => writeSidebarSnapshot(readScope, { ...lists, hosts: hosts.map(({ hostId, label, url }) => ({ hostId, label, url })), folders: foldersToSave(hosts.map((host) => host.hostId), lists.workspaces) })
 		: undefined;
 	useEffect(() => {
 		if (readScope !== undefined) keepOnlySidebarSnapshot(readScope);
