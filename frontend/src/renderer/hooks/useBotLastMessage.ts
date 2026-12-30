@@ -2,9 +2,10 @@ import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-quer
 import { assistantMessageTimes, latestBotMessagePreview, shownChatMessages, type BotMessagePreview, type SessionTitleOf } from "../lib/bot-message-preview";
 import { CLOUD_CHAT_NEWEST } from "../lib/cloud-chat-history";
 import { CLOUD_PREVIEW_EVENT_TYPES, CLOUD_PROMPT_EVENT_TYPES, cloudPreviewMessages, missesPrompts } from "../lib/cloud-message-preview";
-import type { CloudCpSession } from "../lib/cloud-cp/types";
+import type { CloudCpOrganization, CloudCpSession } from "../lib/cloud-cp/types";
 import { clientForSessionHost } from "../lib/host-clients";
 import type { WorkspaceSummary } from "../types/workspace";
+import { cloudOrgQueryKey } from "./useCloudOrg";
 import { useCloudCp } from "./useCloudCp";
 import { toSnapshot } from "./useConversation";
 import { useOrchestratorMode } from "./useOrchestratorMode";
@@ -61,17 +62,18 @@ async function daemonLastMessage(homeSessionId: string, hostId: string | undefin
 }
 
 /**
- * Titles for the sessions a preview links to, from the lists the sidebar already read. `cloud` is the account and
- * organization to read them for: another account's lists can still be cached.
+ * Titles for the sessions a preview links to, from the lists the sidebar already read. `cloud` is the account to
+ * read them for: another account's lists can still be cached. A shared bot's own organization is not that account's.
  */
-function sessionTitleOf(queryClient: QueryClient, hostId: string | undefined, cloud?: { baseUrl: string; userId: string; orgId: string }): SessionTitleOf {
+function sessionTitleOf(queryClient: QueryClient, hostId: string | undefined, cloud?: { baseUrl: string; userId: string }): SessionTitleOf {
 	return ({ projectId, sessionId }) => {
 		const workspaces = cloud
 			? queryClient.getQueryData<WorkspaceSummary[]>([...sharedCloudWorkspacesQueryKey, cloud.baseUrl, cloud.userId])
 			: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId));
 		const listed = workspaces?.find((workspace) => workspace.id === projectId)?.sessions.find((session) => session.id === sessionId);
 		if (listed || !cloud) return listed?.title;
-		return queryClient.getQueryData<CloudCpSession[]>([...cloudSessionsQueryKey, cloud.baseUrl, cloud.orgId])?.find((session) => session.id === sessionId)?.displayName;
+		const org = queryClient.getQueryData<CloudCpOrganization>([...cloudOrgQueryKey, cloud.baseUrl, cloud.userId]);
+		return queryClient.getQueryData<CloudCpSession[]>([...cloudSessionsQueryKey, cloud.baseUrl, org?.id ?? ""])?.find((session) => session.id === sessionId)?.displayName;
 	};
 }
 
@@ -102,7 +104,7 @@ export function useBotLastMessage(homeSessionId: string | undefined, hostId?: st
 						events = [...prompts.events, ...events];
 					}
 					const messages = cloudPreviewMessages(events, cloudV2);
-					const preview = latestBotMessagePreview(messages, sessionTitleOf(queryClient, undefined, { baseUrl, userId, orgId: cloudOrgId }));
+					const preview = latestBotMessagePreview(messages, sessionTitleOf(queryClient, undefined, { baseUrl, userId }));
 					if (preview) return { ...preview, assistantMessageTimes: assistantMessageTimes(messages), truncated: tail.hasOlder };
 				}
 				// Nothing to show there: whether someone wrote to it at all, which is
