@@ -321,7 +321,7 @@ func (q *WorkerQuestions) askBlocked(ctx context.Context, project domain.Project
 		if item.Kind != domain.NeedsYouStuck || !reported || !slices.ContainsFunc(workers, func(rec domain.SessionRecord) bool { return rec.ID == item.SessionID }) {
 			continue
 		}
-		if err := q.d.AskReport(ctx, item.SessionID, reportID, cmp.Or(item.Text, "It is blocked. What should it do?")); err != nil {
+		if err := q.d.AskReport(ctx, item.SessionID, reportID, cmp.Or(item.report, "It is blocked. What should it do?")); err != nil {
 			errs = append(errs, errors.Errorf("ask about report %s: %w", reportID, err))
 		}
 	}

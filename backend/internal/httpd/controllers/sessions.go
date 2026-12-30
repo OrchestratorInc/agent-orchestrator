@@ -30,6 +30,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/artifactsnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
@@ -3939,7 +3940,7 @@ func (c *SessionsController) withLatestMessages(r *http.Request, views []Session
 			return known
 		}
 		rec, err := c.Svc.GetRecord(r.Context(), domain.SessionID(id))
-		if err == nil {
+		if err == nil && access.SeesProject(r.Context(), string(rec.ProjectID)) {
 			titles[id] = rec.DisplayName
 		} else {
 			titles[id] = ""
@@ -4026,9 +4027,11 @@ func latestMessageLine(text string, title func(string) string) string {
 		if strings.HasPrefix(line, "```") {
 			continue
 		}
-		line = strings.TrimLeft(orchestratorv2.NameSessionLinks(line, title), "#>*-+ \t")
-		line = strings.NewReplacer("**", "", "__", "", "`", "").Replace(line)
-		line = strings.Join(strings.Fields(line), " ")
+		line = orchestratorv2.CleanAndNameSessionLinks(line, title, func(line string) string {
+			line = strings.TrimLeft(line, "#>*-+ \t")
+			line = strings.NewReplacer("**", "", "__", "", "`", "").Replace(line)
+			return strings.Join(strings.Fields(line), " ")
+		})
 		if line == "" {
 			continue
 		}

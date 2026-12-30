@@ -242,12 +242,14 @@ export function nameSessionLinks(text: string, titleOf: (target: SessionLinkTarg
 	let cursor = 0;
 	for (const { start, text: found } of findSessionLinks(text)) {
 		// This is raw Markdown, so emphasis, quotes and table bars can follow the link.
-		const link = found.replace(/[*`'"|].*$/, "").replace(/[_~.,;:!?]+$/, "");
+		const link = found.replace(/[*`'"|<>“”‘’«»‹›「」『』（）【】《》〈〉。，、！？；：…].*$/, "").replace(/[_~.,;:!?]+$/, "");
 		const target = text.slice(0, start).endsWith("](") ? undefined : parseSessionLink(link);
 		const title = target && titleOf(target)?.trim();
 		if (!title) continue;
-		named += text.slice(cursor, start) + title;
-		cursor = start + link.length;
+		const end = start + link.length;
+		const autolink = text[start - 1] === "<" && text[end] === ">";
+		named += text.slice(cursor, autolink ? start - 1 : start) + title;
+		cursor = autolink ? end + 1 : end;
 	}
 	return named + text.slice(cursor);
 }

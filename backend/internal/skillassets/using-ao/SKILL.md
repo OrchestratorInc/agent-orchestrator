@@ -70,7 +70,8 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
 - Session and project ids are shown by `ao session ls` and `ao project ls`.
 - Never give the user a session's ID or number. Wherever they read about a
   session, write its bare link `ao://sessions/{project-id}/{session-id}`, with no
-  link text or backticks. Read [commands/session.md](commands/session.md) for
+  link text or backticks. If Orchestrator did not start you, your chat can't open
+  that link: write the session's title instead. Read [commands/session.md](commands/session.md) for
   where the IDs come from and what to write when you can't link one.
 - To point the user at a place in the app (a Settings page, Artifacts, Automations,
   a project's board or settings, or one section of a page), link it, for example

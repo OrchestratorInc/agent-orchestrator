@@ -492,8 +492,15 @@ function SessionLineText({ agent }: { agent: Subagent }) {
 function SubagentLineText({ agent }: { agent: Subagent }) {
 	const { t } = useTranslation();
 	const workspaces = useChatLinkWorkspaces();
-	const words = (markdown: string) => firstLine(plainText(nameSessionLinks(markdown, ({ projectId, sessionId }) =>
-		workspaces.find((workspace) => workspace.id === projectId)?.sessions.find((session) => session.id === sessionId)?.title)));
+	const words = (markdown: string) => {
+		// Private-use characters stand in for the titles, so plainText strips no marks from them.
+		const titles: string[] = [];
+		const marked = nameSessionLinks(markdown, ({ projectId, sessionId }) => {
+			const title = workspaces.find((workspace) => workspace.id === projectId)?.sessions.find((session) => session.id === sessionId)?.title;
+			return title && String.fromCharCode(0xe000 + titles.push(title) - 1);
+		});
+		return firstLine(plainText(marked)).replace(/[\ue000-\uf8ff]/g, (mark) => titles[mark.charCodeAt(0) - 0xe000] ?? mark);
+	};
 	let text: ReactNode;
 	let value: string;
 	if (agent.state === "failed" && agent.error) {

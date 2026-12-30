@@ -61,7 +61,7 @@ async function daemonLastMessage(homeSessionId: string, hostId: string | undefin
 	return { ...preview, ...(times.length > 0 || !page.hasMoreBefore || !hideWakes ? { assistantMessageTimes: times } : {}), truncated: page.hasMoreBefore };
 }
 
-/** The preview with the sessions it links to under their titles, from the lists the sidebar already read. */
+/** The messages with session links as titles, escaped because the preview reads Markdown, from the lists the sidebar already read. */
 function withSessionTitles(messages: PreviewableMessage[], queryClient: QueryClient, hostId: string | undefined, cloud: boolean): PreviewableMessage[] {
 	const titleOf = ({ projectId, sessionId }: { projectId: string; sessionId: string }) => {
 		const workspaces = cloud
@@ -71,7 +71,7 @@ function withSessionTitles(messages: PreviewableMessage[], queryClient: QueryCli
 		if (listed || !cloud) return listed?.title;
 		return queryClient.getQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey }).flatMap(([, sessions]) => sessions ?? []).find((session) => session.id === sessionId)?.displayName;
 	};
-	return messages.map((message) => ({ ...message, text: nameSessionLinks(message.text, titleOf) }));
+	return messages.map((message) => ({ ...message, text: nameSessionLinks(message.text, (target) => titleOf(target)?.replace(/[\\*_`~[\]<>]/g, "\\$&")) }));
 }
 
 /**

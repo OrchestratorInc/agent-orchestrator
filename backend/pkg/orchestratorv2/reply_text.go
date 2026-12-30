@@ -25,7 +25,7 @@ var (
 )
 
 // sessionRef is a link to a session or one of its artifacts: with words of its own, or bare.
-var sessionRef = regexp.MustCompile("!?\\[((?:\\\\.|[^\\]\\\\])*)\\]\\(ao://sessions/[^\\s()]*\\)|<?ao://sessions/([^\\s<>()\\[\\]{}\"'`*|\\\\“”‘’]*)>?")
+var sessionRef = regexp.MustCompile("!?\\[((?:\\\\.|[^\\]\\\\])*)\\]\\(ao://sessions/[^\\s()]*\\)|<?ao://sessions/([^\\s<>()\\[\\]{}\"'`*|\\\\“”‘’«»‹›「」『』（）【】《》〈〉。，、！？；：…]*)>?")
 
 var linkWordEscape = regexp.MustCompile(`\\(.)`)
 
@@ -58,6 +58,27 @@ func NameSessionLinks(text string, title func(sessionID string) string) string {
 		}
 		return cmp.Or(name, "a session") + after
 	})
+}
+
+// CleanAndNameSessionLinks is clean(text) with its session links named, so that clean strips the message's Markdown and
+// leaves the titles as they are. Private-use runes stand in for the titles meanwhile.
+func CleanAndNameSessionLinks(text string, title func(sessionID string) string, clean func(string) string) string {
+	const firstMark, marks = 0xE000, 0x1900
+	marked := func(r rune) bool { return r >= firstMark && r < firstMark+marks }
+	if title == nil || strings.ContainsFunc(text, marked) {
+		return clean(NameSessionLinks(text, title))
+	}
+	var names []string
+	cleaned := clean(NameSessionLinks(text, func(id string) string {
+		name := strings.Join(strings.Fields(title(id)), " ")
+		if name == "" || len(names)/2 == marks {
+			return name
+		}
+		mark := string(rune(firstMark + len(names)/2))
+		names = append(names, mark, name)
+		return mark
+	}))
+	return strings.NewReplacer(names...).Replace(cleaned)
 }
 
 // MentionsQuestion reports a reply with a question anywhere in it.

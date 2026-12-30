@@ -42,22 +42,27 @@ type TitleOf = (sessionId: string) => string | undefined;
 
 /** One line of a message as plain words: links by their label, no marks, HTML or addresses. */
 function plainLine(line: string, titleOf?: TitleOf): string {
+	// Private-use characters stand in for the titles, so the cleanup strips no marks from them.
+	const titles: string[] = [];
 	return line
 		.replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/, "")
 		.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
 		.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
 		.replace(/<\/?[a-z][^>]*>/gi, (tag) => (/^<[a-z][a-z\d+.-]*:/i.test(tag) ? tag : " "))
 		.replace(URL_PATTERN, (url) => {
-			const marks = /[*_~`.,;:!?]*$/.exec(url)![0];
+			const marks = /(?:[*|“”‘’«»‹›「」『』（）【】《》〈〉。，、！？；：…].*|[_~`.,;:!?]+)?$/.exec(url)![0];
 			const session = titleOf && sessionLink(url.slice(0, url.length - marks.length));
-			return session ? (titleOf(session.sessionId) ?? "") + marks : shortUrl(url);
+			if (!session) return shortUrl(url);
+			const title = titleOf(session.sessionId);
+			return (title ? String.fromCharCode(0xe000 + titles.push(title) - 1) : "") + marks;
 		})
 		.replace(/[<>]|\(\s*\)/g, " ")
 		.replace(/\*\*|__|~~|`/g, "")
 		.replace(/(^|[^\w*])[*_]([^\s*_](?:[^*_]*[^\s*_])?)[*_](?!\w)/g, "$1$2")
 		.replace(/\s+/g, " ")
 		.replace(/\s+([,.;:!?])/g, "$1")
-		.trim();
+		.trim()
+		.replace(/[\ue000-\uf8ff]/g, (mark) => titles[mark.charCodeAt(0) - 0xe000] ?? mark);
 }
 
 /** A table's row as its cells, for a reply that opens with one. */

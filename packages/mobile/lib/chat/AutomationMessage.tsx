@@ -119,7 +119,7 @@ const STATES: Record<string, { label: string; attention?: boolean }> = {
 	done: { label: "done" },
 };
 
-const BARE_SESSION_LINK = /ao:\/\/sessions\/[^\s<>()*`|'"]*[^\s<>()*`|'"_~.,;:!?]/g;
+const BARE_SESSION_LINK = /<?(ao:\/\/sessions\/[^\s<>()*`|'"「」『』（）。，、！？；：…]*[^\s<>()*`|'"「」『』（）。，、！？；：…_~.,;:!?])>?/g;
 
 type WorkerDirectory = { sessions: ReadonlyMap<string, DashboardSession>; config: ServerConfig | null; hostId?: string };
 const WorkerSessions = createContext<WorkerDirectory | null>(null);
@@ -230,7 +230,7 @@ function ReportInline({ text, style }: { text: string; style: StyleProp<TextStyl
 					return <Text key={index}><Text accessibilityRole="link" onPress={() => openSafeLink(run.href!)} suppressHighlighting style={styles.link}>{label}</Text>{host}</Text>;
 				}
 				if (run.code) return <Text key={index} style={styles.inlineCode}>{run.text}</Text>;
-				if (run.strong) return <Text key={index} style={styles.strong}>{run.text}</Text>;
+				if (run.strong) return <ReportInline key={index} text={run.text} style={styles.strong} />;
 				return run.text;
 			})}
 		</Text>
@@ -287,7 +287,7 @@ const WorkerUpdateRow = memo(function WorkerUpdateRow({ update }: { update: Work
 	const { text, artifacts } = splitArtifacts(update.body);
 	const { sessions } = useWorkerDirectory();
 	const split = splitHeadline(text);
-	const headline = split.headline.replace(BARE_SESSION_LINK, (href) => {
+	const headline = split.headline.replace(BARE_SESSION_LINK, (_match, href: string) => {
 		const target = sessionLink(href);
 		return (target ? sessions.get(target.sessionId)?.displayName : artifactLink(href)?.path.split("/").pop()) || "a session";
 	});

@@ -23,13 +23,15 @@ ao://sessions/{project-id}/{session-id}
 |---|---|
 | This one | `AO_PROJECT_ID` and `AO_SESSION_ID` |
 | The one that started it | `parentSessionId` in `ao session get "$AO_SESSION_ID" --json` |
-| One you started, or any other here | `projectId` and `id` in `ao session ls --all --json` |
+| One you started, or any other here | `projectId` and `id` in `ao session ls --all --include-terminated --json` |
 | One without a project (`projectId` or `AO_PROJECT_ID` is empty) | `__standalone__` as the project ID |
-| One on another computer or in Cloud, when you are not there | `projectId` and `id` in `ao session ls --host <name> --json` (`--host cloud`) |
+| One in Cloud, when you are not there | `projectId` and `id` in `ao session ls --host cloud --all --include-terminated --json` |
 
 - For that last row, add the session's title as the link text,
   `[Fix login](ao://sessions/{project-id}/{session-id})`: this chat can't look up
   its title.
+- A link opens on the machine this chat runs on. For a session on another
+  computer, write its title and that computer's name without a link.
 - If you can't find the IDs, or the user can't open the session (a hidden routine
   worker), write its title without a link. Never guess an ID.
 - Treat the project ID and session ID as separate URL path segments. Encode
