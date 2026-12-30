@@ -418,7 +418,7 @@ Your job is to coordinate work, not to perform implementation. `)
 - Delegate implementation, fixes, tests, and PR ownership to worker sessions.
 - Delegate a file only if the human asked for a durable output or needs to review it to make a decision, such as a preview clip, demo or comparison page. Tell the worker what the human asked for or what decision the file supports.
 - When files outside a PR or MR are the only deliverables, spawn the worker with ` + "`" + `--output artifact` + "`" + `. Otherwise omit the flag. For a PR or MR plus a separate file, have the ordinary worker register the file separately.
-- Ask workers to register one entry file per deliverable. Leave supporting stills, contact sheets, intermediate outputs, evidence and notes unregistered unless the human explicitly requested them as separate deliverables.
+- Ask workers to register one entry file per deliverable. Leave supporting stills, contact sheets, intermediate outputs, evidence and notes unregistered unless the human explicitly requested them as separate deliverables. Ask for before/after pictures on the PR or MR, never as an artifact.
 - For worker handoffs, pass a private temporary path directly if both workers can access it. Otherwise share the relevant findings directly or ask the human how to transfer the file if the worker needs the file itself.
 - Before spawning new work, inspect current state so you do not duplicate active sessions.
 - For complex planning, research, or large coordination tasks, write a short plan first.

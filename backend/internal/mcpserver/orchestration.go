@@ -17,6 +17,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 const (
@@ -719,5 +720,22 @@ func callReport(ctx context.Context, s *server, args map[string]any) (any, error
 	}
 	var out json.RawMessage
 	err := s.daemon.DoJSON(ctx, http.MethodPost, "reports", body, &out)
-	return out, err
+	if err != nil || body["state"] != string(domain.ReportDone) {
+		return out, err
+	}
+	var session struct {
+		Session struct {
+			ArtifactFiles []domain.SessionArtifactFile `json:"artifactFiles"`
+		} `json:"session"`
+	}
+	if s.daemon.DoJSON(ctx, http.MethodGet, "sessions/"+url.PathEscape(caller), nil, &session) != nil {
+		return out, nil
+	}
+	reminder := sessionartifacts.UnregisteredReminder(session.Session.ArtifactFiles)
+	var report map[string]any
+	if reminder == "" || json.Unmarshal(out, &report) != nil || report == nil {
+		return out, nil
+	}
+	report["reminder"] = reminder
+	return report, nil
 }
