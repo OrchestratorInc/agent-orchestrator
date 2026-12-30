@@ -1517,6 +1517,7 @@
 	"computerUse.timeline": "История",
 	"computerUse.noScreenshot": "Снимков экрана пока нет",
 	"computerUse.openScreenshot": "Открыть снимок экрана: {{step}}",
+	"computerUse.openPreview": "Открыть Управление компьютером",
 	"inspector.browserInCenter": "Предпросмотр браузера находится на центральной панели.",
 	"inspector.sessionControls": "Управление сессией",
 	"inspector.currentTurn": "Текущий ход",

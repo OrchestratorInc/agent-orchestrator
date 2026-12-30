@@ -1583,6 +1583,7 @@
 	"computerUse.timeline": "Timeline",
 	"computerUse.noScreenshot": "No screenshot yet",
 	"computerUse.openScreenshot": "Open screenshot: {{step}}",
+	"computerUse.openPreview": "Open Computer use",
 	"inspector.browserInCenter": "Browser preview is in the center pane.",
 	"inspector.sessionControls": "Session controls",
 	"inspector.currentTurn": "Current turn",

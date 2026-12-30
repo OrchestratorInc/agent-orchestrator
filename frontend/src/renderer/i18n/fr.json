@@ -1580,6 +1580,7 @@
 	"computerUse.timeline": "Chronologie",
 	"computerUse.noScreenshot": "Aucune capture pour l'instant",
 	"computerUse.openScreenshot": "Ouvrir la capture : {{step}}",
+	"computerUse.openPreview": "Ouvrir Utilisation de l'ordinateur",
 	"inspector.browserInCenter": "L'aperçu du navigateur se trouve dans le panneau central.",
 	"inspector.sessionControls": "Contrôles de session",
 	"inspector.currentTurn": "Tour en cours",

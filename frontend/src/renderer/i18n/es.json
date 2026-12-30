@@ -1580,6 +1580,7 @@
 	"computerUse.timeline": "Cronología",
 	"computerUse.noScreenshot": "Aún no hay captura",
 	"computerUse.openScreenshot": "Abrir captura: {{step}}",
+	"computerUse.openPreview": "Abrir Uso del ordenador",
 	"inspector.browserInCenter": "La vista previa del navegador está en el panel central.",
 	"inspector.sessionControls": "Controles de sesión",
 	"inspector.currentTurn": "Turno actual",

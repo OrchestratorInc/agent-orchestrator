@@ -1551,6 +1551,7 @@
 	"computerUse.timeline": "タイムライン",
 	"computerUse.noScreenshot": "スクリーンショットはまだありません",
 	"computerUse.openScreenshot": "スクリーンショットを開く: {{step}}",
+	"computerUse.openPreview": "コンピューター操作を開く",
 	"inspector.browserInCenter": "ブラウザプレビューは中央ペインにあります。",
 	"inspector.sessionControls": "セッション制御",
 	"inspector.currentTurn": "現在のターン",
