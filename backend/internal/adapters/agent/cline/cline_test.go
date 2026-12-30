@@ -46,8 +46,17 @@ func TestBrowserRegistryUsesSessionSettingsUnlessUserHasTheirOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.Env["CLINE_MCP_SETTINGS_PATH"] = ""
+	delete(cfg.Env, "CLINE_MESSAGE_BUILDER_MAX_TOOL_RESULT_CHARS")
 	if err := p.GetAgentHooks(context.Background(), cfg); err != nil || cfg.Env["CLINE_MCP_SETTINGS_PATH"] != "" {
 		t.Fatalf("shadowed the user's MCP settings: %v", err)
+	}
+	const limit = "CLINE_MESSAGE_BUILDER_MAX_TOOL_RESULT_CHARS"
+	if cfg.Env[limit] != "48000" {
+		t.Fatal("the shell route also carries images as text")
+	}
+	cfg.Env[limit] = "4096"
+	if err := p.GetAgentHooks(t.Context(), cfg); err != nil || cfg.Env[limit] != "4096" {
+		t.Fatal("changed an explicit user limit")
 	}
 }
 

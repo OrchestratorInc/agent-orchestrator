@@ -155,11 +155,21 @@ func (*Plugin) PrepareBrowserLaunch(ctx context.Context, cfg ports.WorkspaceHook
 	const key = "CLINE_MCP_SETTINGS_PATH"
 	getenv := launchEnv(cfg.Env)
 	dir := browsertool.SessionDir(cfg.DataDir, cfg.SessionID)
-	if dir == "" || cfg.Env == nil || cfg.BrowserRunCommand == "" || getenv(key) != "" {
+	if dir == "" || cfg.Env == nil || cfg.BrowserRunCommand == "" {
 		return nil
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	// Cline serializes MCP and shell images as text for the model. Its default
+	// 8,000-character cut even corrupts small screenshots. Use the same
+	// ceiling as its command tool unless the user chose a limit.
+	const limit = "CLINE_MESSAGE_BUILDER_MAX_TOOL_RESULT_CHARS"
+	if getenv(limit) == "" {
+		cfg.Env[limit] = "48000"
+	}
+	if getenv(key) != "" {
+		return nil
 	}
 	const name = "cline_mcp_settings.json"
 	path, err := settingsPath(cfg.WorkspacePath, getenv, key, name)
@@ -179,13 +189,6 @@ func (*Plugin) PrepareBrowserLaunch(ctx context.Context, cfg ports.WorkspaceHook
 		return err
 	}
 	cfg.Env[key] = path
-	// Cline serializes MCP images as text for the model. Its default
-	// 8,000-character cut even corrupts small screenshots. Use the same
-	// ceiling as its command tool unless the user chose a limit.
-	const limit = "CLINE_MESSAGE_BUILDER_MAX_TOOL_RESULT_CHARS"
-	if getenv(limit) == "" {
-		cfg.Env[limit] = "48000"
-	}
 	return nil
 }
 
