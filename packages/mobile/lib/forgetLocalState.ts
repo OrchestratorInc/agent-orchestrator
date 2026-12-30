@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { forgetShareRecords } from "./artifactShareLinks";
 import { forgetBoard } from "./boardSnapshot";
-import { forgetEveryStartedReview } from "./chat/reviewQuestion";
+import { forgetStartedReviewsOf } from "./chat/reviewQuestion";
 import { forgetCloudBoard } from "./cloud/cloudBoard";
 import { CLOUD_HOST_ID } from "./cloud/mapping";
 import { hostMachineIdentity } from "./config";
@@ -40,7 +40,7 @@ export async function forgetMachineState(hostId: string): Promise<void> {
 		() => forgetBoard(hostMachineIdentity(hostId)),
 		() => forgetSpawnDraftFor({ hostId }),
 		() => forgetSentReviewComments(hostId),
-		async () => forgetEveryStartedReview(),
+		async () => forgetStartedReviewsOf(hostId),
 		() => AsyncStorage.removeItem(LAST_ROUTE_KEY),
 		// The merge method picked per repository: repository names can be private.
 		() => forgetMergeMethods(),

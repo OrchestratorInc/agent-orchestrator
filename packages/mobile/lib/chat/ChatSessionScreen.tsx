@@ -726,7 +726,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// it) is not re-rendered by every snapshot.
 	const chatQuestion = questionInChat(conversation.snapshot, Boolean(orchestratorFace));
 	const openAtQuestion = useOpeningQuestion(JSON.stringify([machine, session.id]), orchestratorFace ? conversation.snapshot : undefined, conversation.fresh);
-	const reviewQuestion = useMemo<ReviewQuestionActions | undefined>(() => config ? {
+	const reviewQuestion = useMemo<ReviewQuestionActions | undefined>(() => config && currentHostId ? {
+		hostId: currentHostId,
 		reviewerFor: async (offer) => {
 			const project = await getProject(config, offer.projectId).catch(() => undefined);
 			const harness = offer.reviewerHarness || defaultReviewerHarness(project?.config?.reviewers, offer.harness);
@@ -741,10 +742,10 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 			await triggerSessionReview(config, pr.sessionId, { ...reviewer, prUrl: pr.url, rejectReviewedHead: true }).catch(async (cause: unknown) => {
 				// One started elsewhere is the review that was asked for.
 				const reviews = cause instanceof ApiError && cause.code === "REVIEW_ALREADY_RUNNING" ? await getSessionReviews(config, pr.sessionId).catch(() => undefined) : undefined;
-				if (!reviews || !reviewUnderWay(reviews.runs, pr, reviewer)) throw cause;
+				if (!reviews || !reviewUnderWay(reviews.runs, pr)) throw cause;
 			});
 		},
-	} : undefined, [config]);
+	} : undefined, [config, currentHostId]);
 	const request = useKeepUnchanged(requestDockModel(conversation.snapshot, {
 		inputInChat: Boolean(chatQuestion),
 		approval: conversation.pendingActions.includes("approval"),

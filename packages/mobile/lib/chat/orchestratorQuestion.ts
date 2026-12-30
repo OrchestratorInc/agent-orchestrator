@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { askedQuestion, type AskedQuestion } from "../../../shared/chat/question";
 import { reviewOffer } from "./reviewQuestion";
 import { humanizeInputName, inputOptions, type InputPropertyEntry } from "./elicitationModel";
@@ -94,13 +94,26 @@ export function questionInChat(snapshot: ConversationSnapshot | undefined, orche
 	return reviewOffer(input) || (orchestratorChat && cardQuestions(input, snapshot?.harness)) ? input : undefined;
 }
 
-/** The question an orchestrator's chat opens at, as it stood when `opening` was first live. */
-export function useOpeningQuestion(opening: string, snapshot: ConversationSnapshot | undefined, live: boolean): string | undefined {
-	const [found, setFound] = useState<{ opening: string; id?: string }>();
-	if (!snapshot || !live) return undefined;
+/**
+ * The question an orchestrator's chat opens at, as it stood when `opening` was
+ * first live. `readOlder` finds one older than the loaded history, where the
+ * snapshot does not carry it.
+ */
+export function useOpeningQuestion(opening: string, snapshot: ConversationSnapshot | undefined, live: boolean, readOlder?: () => Promise<ConversationSnapshot | undefined>): string | undefined {
+	const [found, setFound] = useState<{ opening: string; id?: string; older?: boolean }>();
+	const looksOlder = found?.opening === opening && found.older === true;
+	const latestReadOlder = useRef(readOlder);
+	useEffect(() => { latestReadOlder.current = readOlder; });
+	useEffect(() => {
+		if (!looksOlder) return;
+		let current = true;
+		void latestReadOlder.current?.().then((older) => { if (current) setFound({ opening, id: questionInChat(older, true)?.id }); }, () => {});
+		return () => { current = false; };
+	}, [looksOlder, opening]);
 	if (found?.opening === opening) return found.id;
+	if (!snapshot || !live) return undefined;
 	const id = questionInChat({ ...snapshot, items: [...(snapshot.openQuestions ?? []), ...snapshot.items] }, true)?.id;
-	setFound({ opening, id });
+	setFound({ opening, id, older: !id && snapshot.hasMoreBefore && Boolean(readOlder) });
 	return id;
 }
 

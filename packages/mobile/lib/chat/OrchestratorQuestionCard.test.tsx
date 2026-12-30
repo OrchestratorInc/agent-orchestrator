@@ -24,7 +24,7 @@ vi.mock("../ThemeProvider", () => {
 
 import { OrchestratorQuestionCard, OrchestratorQuestionRecord } from "./OrchestratorQuestionCard";
 import { cardQuestions, forgetQuestionDraft, questionInChat } from "./orchestratorQuestion";
-import { answerReviewOnce, forgetStartedReviews, reviewAnswer, startOfferedReviews, type ReviewOffer } from "./reviewQuestion";
+import { answerReviewOnce, forgetStartedReviews, forgetStartedReviewsOf, reviewAnswer, startOfferedReviews, type ReviewOffer } from "./reviewQuestion";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot, InputProperty } from "./types";
 
 const choice = (...labels: string[]) => labels.map((label) => ({ const: label.toLowerCase(), title: label }));
@@ -115,7 +115,7 @@ describe("which questions the chat asks itself", () => {
 		const offer: ReviewOffer = { projectId: "app", harness: "codex", prs: [{ sessionId: "s1", url: "u1", number: 1 }, { sessionId: "s2", url: "u2", number: 2 }] };
 		const reviewer = { harness: "claude-code", agentConfig: {} };
 		const start = vi.fn(async (_pr: { number: number }) => {});
-		const review = () => startOfferedReviews("r9", offer, reviewer, start, (cause) => (cause as Error).message);
+		const review = () => startOfferedReviews("r9", offer, reviewer, { hostId: "a", start }, (cause) => (cause as Error).message);
 		start.mockImplementation(async (pr) => { if (pr.number === 2) throw new Error("Offline"); });
 		await expect(review()).rejects.toThrow("#2: Offline");
 		expect(reviewAnswer("r9", offer, "Claude")).toMatchObject({ question_0: "Review started with Claude for #1", prs: ["u1"], offered: ["u1", "u2"], reviewer });
@@ -127,6 +127,21 @@ describe("which questions the chat asks itself", () => {
 		expect(start.mock.calls.map(([pr]) => pr.number)).toEqual([1, 2, 2]);
 		expect(reviewAnswer("r9", offer, "Claude")).toMatchObject({ question_0: "Review started with Claude for #1, #2", prs: ["u1", "u2"] });
 		forgetStartedReviews("r9");
+	});
+
+	it("forgets only a forgotten machine's started reviews, and not again once a start under way lands", async () => {
+		const offer: ReviewOffer = { projectId: "app", harness: "codex", prs: [{ sessionId: "s1", url: "u1", number: 1 }] };
+		const review = (requestId: string, hostId: string, start: () => Promise<void>) => startOfferedReviews(requestId, offer, { harness: "claude-code", agentConfig: {} }, { hostId, start }, String);
+		await review("kept", "a", async () => {});
+		await review("gone", "b", async () => {});
+		let land!: () => void;
+		const late = review("late", "b", () => new Promise<void>((done) => { land = done; }));
+		forgetStartedReviewsOf("b");
+		land();
+		await late;
+		expect([...stored.values()].join()).toContain("kept");
+		expect([...stored.values()].join()).not.toMatch(/gone|late/);
+		forgetStartedReviews("kept");
 	});
 
 	it("sends one answer at a time, so a card drawn again cannot answer no while a review starts", async () => {

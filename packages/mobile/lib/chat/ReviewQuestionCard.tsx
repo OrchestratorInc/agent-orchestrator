@@ -48,7 +48,7 @@ export function ReviewQuestionCard({ activity, offer, onResolve }: { activity: C
 		if (yes && (!reviewer || !actions)) return;
 		follow(answerReviewOnce(requestId, yes ? "yes" : "no", async () => {
 			try {
-				if (yes) await startOfferedReviews(requestId, offer, reviewer!, actions!.start, (cause) => userFacingError(cause, "The review could not be started."));
+				if (yes) await startOfferedReviews(requestId, offer, reviewer!, actions!, (cause) => userFacingError(cause, "The review could not be started."));
 				await onResolve(requestId, "accept", reviewAnswer(requestId, offer, name));
 				forgetStartedReviews(requestId);
 				haptics.success();
