@@ -24,6 +24,7 @@ import { conversationQueryKey } from "../hooks/useConversation";
 import type { BrowserTabsState } from "../../main/browser-view-host";
 import type { ObservedBrowserAgentActivity } from "../hooks/useBrowserView";
 import { inspectorIsOpen, rememberedFileDisplayMode, useUiStore, type InspectorView } from "../stores/ui-store";
+import { publishSavedRows, type SidebarSnapshot } from "../lib/sidebar-snapshot";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { setChatDraftBoundary } from "../lib/chat-draft-boundary";
@@ -1963,6 +1964,21 @@ describe("SessionView", () => {
 		workspaceQueryState.data = [];
 		render(<SessionView projectId="shared-project" sessionId="was-shared" />);
 		expect(screen.getByText("This session is no longer shared with you. Pick another from the sidebar.")).toBeInTheDocument();
+	});
+
+	it("waits for the source of a saved sidebar row, then leaves for Home with a toast once the row is gone", () => {
+		workspaceQueryState.data = [];
+		const saved = { workspaces: [{ id: "proj-1", name: "Growth", path: "", kind: "cloud", sessions: [{ id: "deleted" }] }], remoteWorkspaces: [], hosts: [] } as unknown as SidebarSnapshot;
+		const none = { workspaces: [], remoteWorkspaces: [] };
+		publishSavedRows("account", saved, none, () => "pending");
+		render(<SessionView projectId="proj-1" sessionId="deleted" />);
+		expect(screen.queryByTestId("session-missing")).not.toBeInTheDocument();
+		expect(navigateMock).not.toHaveBeenCalled();
+		act(() => publishSavedRows("account", saved, none, () => "ready"));
+		expect(screen.queryByTestId("session-missing")).not.toBeInTheDocument();
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/", replace: true });
+		expect(useUiStore.getState().globalToast?.title).toMatch(/Session not found/);
+		publishSavedRows(undefined, undefined, none, () => "ready");
 	});
 
 	it("still says not found for a missing session that was never shared, or shared with another account", () => {
@@ -6922,7 +6938,7 @@ describe("SessionView", () => {
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.artifactsUnseen).toBe(true);
 			// The toast reaches a maximized Browser and screen readers; Open shows the file.
 			const toast = useUiStore.getState().globalToasts.find((entry) => entry.dedupeKey === "artifact-registered:sess-1");
-			expect(toast?.title).toContain("shot.png");
+			expect(toast?.title).toContain("Shot");
 			expect(toast?.action).toBeDefined();
 			act(() => toast?.action?.run());
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("artifacts");

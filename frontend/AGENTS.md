@@ -64,7 +64,7 @@ These are not taste. `src/renderer/design-system-guard.test.ts` fails CI on text
 - **Shell gaps** equal the window inset; the gap between the session panel and the inspector is half of it. No other fraction.
 - **Build from `components/ui/*`.** Do not restyle a control's colour, height, radius or hover through `className`.
 - **Design lint** (`npm run lint:design`): fix what it reports; CI fails on it. Counts in `design-lint-baseline.json` may only go down; lower them with `npm run lint:design -- --update`.
-- **Orchestrator's lint rules** (`oxlint-plugin-ao`): no hover or press scale/translate, motion only from duration and easing tokens, no gradients, no `uppercase`, no raw `<button>` outside `components/ui`, icons only from `@/components/app-icons`, no borrowed `buttonVariants`. Every `oxlint-disable` or `@ts-expect-error` says why after ` -- `. Never add a file to the legacy lists in `.oxlintrc.json`.
+- **Orchestrator's lint rules** (`oxlint-plugin-ao`): no hover or press scale/translate, motion only from duration and easing tokens, no gradients, no `uppercase`, no raw `<button>` outside `components/ui`, icons only from `@/components/app-icons`, no borrowed `buttonVariants`, no `…` or `...` in copy (ratcheted, locale catalogs included). Every `oxlint-disable` or `@ts-expect-error` says why after ` -- `. Never add a file to the legacy lists in `.oxlintrc.json`.
 - **Existing code is not precedent.** Take sizes from `DESIGN.md`, not from a neighbouring component. Its decisions log is history and quotes superseded values.
 - **When the guard fails, change the class.** Do not add an exception, invent a token, or respell the literal (`h-[13px]`, an inline `style`).
 

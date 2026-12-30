@@ -8722,7 +8722,7 @@ html[data-window-translucent="true"] .app-shell-root::before {
 
 /* The startup screen covers the window above (or before) the shell. It paints
  * the same tint as the shell plate, so the loader matches the loaded app. */
-html[data-window-translucent="true"] .ao-startup-screen {
+html[data-window-translucent="true"] .ao-startup-screen:not([data-beside-sidebar]) {
 	background-color: var(--ao-shell-tint);
 }
 

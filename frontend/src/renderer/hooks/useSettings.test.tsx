@@ -3,11 +3,13 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
+const { address, getMock } = vi.hoisted(() => ({ address: { known: true, changed: () => {} }, getMock: vi.fn() }));
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: { GET: getMock },
 	apiErrorMessage: () => "request failed",
+	hasTrustedApiBaseUrl: () => address.known,
+	subscribeApiBaseUrl: (listener: () => void) => { address.changed = listener; return () => undefined; },
 }));
 
 import { settingsQueryKey, useSettings, useSettingsPolling } from "./useSettings";
@@ -71,6 +73,16 @@ describe("useSettings polling", () => {
 			await vi.advanceTimersByTimeAsync(15_000);
 		});
 		expect(getMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("reads again as soon as the daemon's address is known, also when the first read has not failed yet", async () => {
+		address.known = false;
+		getMock.mockReturnValueOnce(new Promise(() => undefined));
+		getMock.mockResolvedValue({ data: { trackerIntakeEnabled: true }, error: undefined });
+		const { result } = renderHook(() => { useSettingsPolling(); return useSettings(); }, { wrapper: wrapper(new QueryClient()) });
+		address.known = true;
+		act(() => address.changed());
+		await waitFor(() => expect(result.current.settings?.trackerIntakeEnabled).toBe(true));
 	});
 
 	it("refetches on mount only once the settings are older than the client's stale time", async () => {
