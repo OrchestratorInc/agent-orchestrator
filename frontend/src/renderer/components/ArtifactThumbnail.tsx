@@ -276,7 +276,7 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 			) : plainText ? (
 				<pre className="m-0 h-full overflow-hidden whitespace-pre-wrap break-words p-4 font-mono text-caption leading-relaxed text-foreground [mask-image:linear-gradient(to_bottom,black_75%,transparent)]">{text}</pre>
 			) : excerpt ? (
-				<div className="ao-markdown-excerpt h-full overflow-hidden">{markdownPage}</div>
+				<div data-markdown-excerpt="" className="h-full overflow-hidden">{markdownPage}</div>
 			) : (
 				<span
 					className="absolute left-0 top-0 block origin-top-left"
