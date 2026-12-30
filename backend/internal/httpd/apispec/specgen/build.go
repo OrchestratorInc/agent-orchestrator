@@ -1979,21 +1979,22 @@ func cloudMoveOperations() []operation {
 			{http.StatusNotImplemented, envelope.APIError{}},
 		}
 	}
-	ops := []operation{
-		{
+	ops := make([]operation, 0, 8)
+	ops = append(ops,
+		operation{
 			method: http.MethodPost, path: "/api/v1/desktop/cloud-moves/next", id: "nextCloudMove", tag: "sessions",
 			summary: "Wait for a move to or from Orchestrator Cloud to run; the desktop app counts as open while it asks",
 			reqBody: cloudmove.App{},
 			resps:   errs(respUnit{http.StatusOK, cloudmove.Work{}}),
 		},
-		{
+		operation{
 			method: http.MethodPut, path: "/api/v1/desktop/cloud-moves/{moveId}/status", id: "reportCloudMove", tag: "sessions",
 			summary:    "Record where a move the desktop app runs stands",
 			pathParams: []any{controllers.CloudMoveIDParam{}},
 			reqBody:    cloudmove.Status{},
 			resps:      errs(respUnit{http.StatusNoContent, nil}),
 		},
-	}
+	)
 	for _, subject := range []struct {
 		path, name, what string
 		param            any
