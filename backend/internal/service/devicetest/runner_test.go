@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -5775,122 +5776,143 @@ func TestProvisioningCancellationState(t *testing.T) {
 				t.Fatal("timed out waiting for RunTest")
 			}
 
-			go runner.CancelTest(reqID)
+			stopDone := make(chan struct{})
+			go func() {
+				runner.CancelTest(reqID)
+				close(stopDone)
+			}()
 			close(plat.runUnblock)
 
 			s := waitForResult(t, runner, reqID)
 			if s.Result == nil {
 				t.Fatal("expected result")
 			}
+			select {
+			case <-stopDone:
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for Stop to complete")
+			}
 		}
 	})
 
 	t.Run("approval_retention_survives_past_one_hour", func(t *testing.T) {
-		t.Parallel()
-		plat := &provisionBlockPlatform{
-			runResult: Result{Passed: true, Summary: "all 5 tests passed"},
-		}
-		runner := NewRunner(plat, nil)
-		reqID := "00000000-0000-0000-0000-0000000000b0"
-		approvalExpiry := time.Now().Add(2 * time.Hour)
+		synctest.Test(t, func(t *testing.T) {
+			plat := &provisionBlockPlatform{
+				runResult: Result{Passed: true, Summary: "all 5 tests passed"},
+			}
+			runner := NewRunner(plat, nil)
+			reqID := "00000000-0000-0000-0000-0000000000b0"
+			approvalExpiry := time.Now().Add(2 * time.Hour)
 
-		status, err := runner.StartTest(context.Background(), StartRequest{
-			RequestID: reqID, Platform: "android", DeviceID: "serial-X",
-			BuildRef: "build-1", TestPlan: "com.test/runner",
-			ExpiresAt: approvalExpiry,
+			status, err := runner.StartTest(context.Background(), StartRequest{
+				RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+				BuildRef: "build-1", TestPlan: "com.test/runner",
+				ExpiresAt: approvalExpiry,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !status.Running {
+				t.Fatal("expected running")
+			}
+
+			synctest.Wait()
+
+			poll, err := runner.PollTest(context.Background(), reqID)
+			if err != nil {
+				t.Fatalf("poll after completion: %v", err)
+			}
+			if poll.Result == nil || !poll.Result.Passed {
+				t.Fatalf("expected passed result: %+v", poll)
+			}
+			if plat.installCount.Load() != 1 {
+				t.Fatalf("expected 1 install, got %d", plat.installCount.Load())
+			}
+			if plat.testCount.Load() != 1 {
+				t.Fatalf("expected 1 test run, got %d", plat.testCount.Load())
+			}
+
+			time.Sleep(61 * time.Minute)
+
+			replay, replayErr := runner.StartTest(context.Background(), StartRequest{
+				RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+				BuildRef: "build-1", TestPlan: "com.test/runner",
+				ExpiresAt: approvalExpiry,
+			})
+			synctest.Wait()
+			if replayErr != nil {
+				t.Fatal(replayErr)
+			}
+			if replay.Result == nil || !replay.Result.Passed {
+				t.Fatalf("replay at +61m should return existing result: %+v", replay)
+			}
+			if plat.installCount.Load() != 1 {
+				t.Fatalf("replay should not reinstall, got %d installs", plat.installCount.Load())
+			}
+			if plat.testCount.Load() != 1 {
+				t.Fatalf("replay should not re-execute, got %d test runs", plat.testCount.Load())
+			}
+
+			latePoll, _ := runner.PollTest(context.Background(), reqID)
+			if latePoll.Running || latePoll.Result == nil || !latePoll.Result.Passed {
+				t.Fatalf("late poll should return running=false with result: %+v", latePoll)
+			}
+
+			runner.CancelTest(reqID)
+			cancel1, _ := runner.PollTest(context.Background(), reqID)
+			if cancel1.Running {
+				t.Fatal("cancel poll should have running=false")
+			}
+			if !cancel1.Cancelled {
+				t.Fatal("cancel poll should have cancelled=true")
+			}
+			if cancel1.Result == nil {
+				t.Fatal("cancel poll should include result for Cloud confirmation")
+			}
+
+			runner.CancelTest(reqID)
+			cancel2, _ := runner.PollTest(context.Background(), reqID)
+			if cancel2.Running {
+				t.Fatal("repeated cancel poll should have running=false")
+			}
+			if !cancel2.Cancelled {
+				t.Fatal("repeated cancel poll should stay confirmed")
+			}
+			if cancel2.Result == nil {
+				t.Fatal("repeated cancel poll should include result")
+			}
+
+			unknownID := "00000000-0000-0000-0000-0000000000ff"
+			unknownPoll, unknownErr := runner.PollTest(context.Background(), unknownID)
+			if unknownErr == nil {
+				t.Fatalf("never-seen ID should return error, got %+v", unknownPoll)
+			}
+
+			time.Sleep(60 * time.Minute)
+
+			cleanupReplay, cleanupErr := runner.StartTest(context.Background(), StartRequest{
+				RequestID: reqID, Platform: "android", DeviceID: "serial-X",
+				BuildRef: "build-1", TestPlan: "com.test/runner",
+				ExpiresAt: approvalExpiry,
+			})
+			synctest.Wait()
+			if cleanupErr != nil {
+				t.Fatalf("cleanup START error: %v", cleanupErr)
+			}
+			if !cleanupReplay.Cancelled {
+				t.Fatalf("cleanup START should return cancelled (from precancelled): %+v", cleanupReplay)
+			}
+			if plat.installCount.Load() != 1 {
+				t.Fatalf("cleanup should not reinstall, got %d", plat.installCount.Load())
+			}
+			if plat.testCount.Load() != 1 {
+				t.Fatalf("cleanup should not re-execute, got %d", plat.testCount.Load())
+			}
+
+			_, reapedErr := runner.PollTest(context.Background(), reqID)
+			if reapedErr == nil || !strings.Contains(reapedErr.Error(), "unknown test request") {
+				t.Fatalf("run entry should be reaped after approval expiry, got: %v", reapedErr)
+			}
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !status.Running {
-			t.Fatal("expected running")
-		}
-
-		result := waitForResult(t, runner, reqID)
-		if !result.Result.Passed {
-			t.Fatalf("expected passed: %+v", result.Result)
-		}
-		if plat.installCount.Load() != 1 {
-			t.Fatalf("expected 1 install, got %d", plat.installCount.Load())
-		}
-		if plat.testCount.Load() != 1 {
-			t.Fatalf("expected 1 test run, got %d", plat.testCount.Load())
-		}
-
-		runner.mu.Lock()
-		rn := runner.runs[reqID]
-		rn.mu.Lock()
-		reapTime := rn.reapAfter
-		rn.mu.Unlock()
-		runner.mu.Unlock()
-		if reapTime.Before(approvalExpiry) {
-			t.Fatalf("reapAfter %v should be at or after approval expiry %v", reapTime, approvalExpiry)
-		}
-
-		runner.mu.Lock()
-		rn.mu.Lock()
-		rn.reapAfter = time.Now().Add(30 * time.Minute)
-		rn.mu.Unlock()
-		runner.mu.Unlock()
-
-		otherID := "00000000-0000-0000-0000-0000000000b1"
-		runner.StartTest(context.Background(), StartRequest{
-			RequestID: otherID, Platform: "android", DeviceID: "serial-X",
-			BuildRef: "build-1", TestPlan: "com.test/runner",
-		})
-
-		poll, err := runner.PollTest(context.Background(), reqID)
-		if err != nil {
-			t.Fatalf("poll at 61m should succeed: %v", err)
-		}
-		if poll.Result == nil || !poll.Result.Passed {
-			t.Fatalf("expected passed result at 61m: %+v", poll)
-		}
-
-		installsBefore := plat.installCount.Load()
-		replay, replayErr := runner.StartTest(context.Background(), StartRequest{
-			RequestID: reqID, Platform: "android", DeviceID: "serial-X",
-			BuildRef: "build-1", TestPlan: "com.test/runner",
-			ExpiresAt: approvalExpiry,
-		})
-		if replayErr != nil {
-			t.Fatal(replayErr)
-		}
-		if replay.Result == nil || !replay.Result.Passed {
-			t.Fatalf("replay should return existing result: %+v", replay)
-		}
-		if plat.installCount.Load() != installsBefore {
-			t.Fatalf("replay should not add installs, got %d (was %d)", plat.installCount.Load(), installsBefore)
-		}
-
-		runner.CancelTest(reqID)
-		cancelPoll, _ := runner.PollTest(context.Background(), reqID)
-		if !cancelPoll.Cancelled {
-			t.Fatalf("repeated cancel should stay confirmed: %+v", cancelPoll)
-		}
-
-		unknownID := "00000000-0000-0000-0000-0000000000ff"
-		_, unknownErr := runner.PollTest(context.Background(), unknownID)
-		if unknownErr == nil {
-			t.Fatal("never-seen ID should return error")
-		}
-
-		runner.mu.Lock()
-		rn2 := runner.runs[reqID]
-		rn2.mu.Lock()
-		rn2.reapAfter = time.Now().Add(-time.Second)
-		rn2.mu.Unlock()
-		runner.mu.Unlock()
-
-		cleanupID := "00000000-0000-0000-0000-0000000000b2"
-		runner.StartTest(context.Background(), StartRequest{
-			RequestID: cleanupID, Platform: "android", DeviceID: "serial-X",
-			BuildRef: "build-1", TestPlan: "com.test/runner",
-		})
-
-		_, reapedErr := runner.PollTest(context.Background(), reqID)
-		if reapedErr == nil || !strings.Contains(reapedErr.Error(), "unknown test request") {
-			t.Fatalf("expected reaped after both deadlines, got: %v", reapedErr)
-		}
 	})
 }
