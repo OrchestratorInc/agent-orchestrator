@@ -6119,11 +6119,10 @@ type AgentAccountResponse struct {
 	// Device marks the computer's own login, which AO launches with the CLI's
 	// config folder untouched.
 	Device bool `json:"device"`
-	// Kind is how the account signs its CLI in: a subscription, a subscription
-	// setup token, an API key, or a metered (per-token) sign-in such as
+	// Kind is how the account signs its CLI in: a subscription, an API key, or a metered (per-token) sign-in such as
 	// Anthropic Console. API key and metered accounts bill per token, have no
 	// limits, and are never moved to or from at a usage limit.
-	Kind domain.AgentAccountKind `json:"kind" enum:"subscription,setup_token,api_key,metered"`
+	Kind domain.AgentAccountKind `json:"kind" enum:"subscription,api_key,metered"`
 	// Name is the label the user gave the account; KeyHint is an API key's last four
 	// characters. The key itself is never sent.
 	Name    string `json:"name,omitempty"`
@@ -6151,6 +6150,10 @@ type AgentAccountResponse struct {
 	Refreshing bool `json:"refreshing,omitempty"`
 }
 
+type ClaudeLoginNoticeResponse struct {
+	Projects []string `json:"projects,omitempty"`
+}
+
 // AgentAccountsResponse is the body of GET /agents/accounts.
 type AgentAccountsResponse struct {
 	Accounts []AgentAccountResponse `json:"accounts"`
@@ -6158,13 +6161,12 @@ type AgentAccountsResponse struct {
 
 // StartAgentAccountLoginRequest asks to add an account of a provider. Without
 // a method, the CLI's own sign-in runs in a terminal; with one, it runs in the
-// background and the app follows it as a UI login (its authOperationId). A
-// setup token is saved at once.
+// background and the app follows it as a UI login (its authOperationId).
 type StartAgentAccountLoginRequest struct {
 	Provider domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy,opencode,grok"`
 	// Method is the sign-in method; Secret its credential when it takes one
-	// (a setup token, an OpenAI API key or access token).
-	Method string `json:"method,omitempty" enum:"browser,console,sso,setup_token,device_code,api_key,access_token,cloud_project"`
+	// (an OpenAI API key or access token).
+	Method string `json:"method,omitempty" enum:"browser,console,sso,device_code,api_key,access_token,cloud_project"`
 	Secret string `json:"secret,omitempty"`
 	// Name labels a new account that has no email of its own.
 	Name string `json:"name,omitempty"`
@@ -6174,7 +6176,7 @@ type StartAgentAccountLoginRequest struct {
 // with a method that makes its own kind of account. An empty body opens the
 // CLI's own sign-in in a terminal.
 type SignInAgentAccountAgainRequest struct {
-	Method string `json:"method,omitempty" enum:"browser,console,sso,setup_token,device_code,api_key,access_token,cloud_project"`
+	Method string `json:"method,omitempty" enum:"browser,console,sso,device_code,api_key,access_token,cloud_project"`
 	Secret string `json:"secret,omitempty"`
 }
 
@@ -6206,15 +6208,14 @@ type ReplaceAgentAccountAPIKeyRequest struct {
 
 // StartAgentAccountLoginResponse is a sign-in running in a terminal.
 type StartAgentAccountLoginResponse struct {
-	// OperationID verifies or cancels the sign-in; empty when Account is set.
+	// OperationID verifies or cancels the sign-in.
 	OperationID string                      `json:"operationId,omitempty"`
 	Provider    domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy,opencode,grok"`
 	// ShellTerminal is a sign-in running in a terminal. AuthOperationID is one
 	// running in the background, read and answered through the harness's
-	// /auth/operations routes. Account is the account a setup token saved.
+	// /auth/operations routes.
 	ShellTerminal   *CodexAccountLoginTerminalResponse `json:"shellTerminal,omitempty"`
 	AuthOperationID string                             `json:"authOperationId,omitempty"`
-	Account         *AgentAccountResponse              `json:"account,omitempty"`
 }
 
 // VerifyAgentAccountLoginResponse is how a sign-in stands. A duplicate login
@@ -6266,10 +6267,11 @@ type AgentAccountUsageByModel struct {
 
 // SessionAgentAccountsResponse is the account a session uses per provider.
 type SessionAgentAccountsResponse struct {
-	Claude   string `json:"claude,omitempty"`
-	Codex    string `json:"codex,omitempty"`
-	Agy      string `json:"agy,omitempty"`
-	Opencode string `json:"opencode,omitempty"`
+	ClaudeSignInRequired bool   `json:"claudeSignInRequired,omitempty"`
+	Claude               string `json:"claude,omitempty"`
+	Codex                string `json:"codex,omitempty"`
+	Agy                  string `json:"agy,omitempty"`
+	Opencode             string `json:"opencode,omitempty"`
 }
 
 // SwitchSessionAgentAccountRequest moves a session to another account.

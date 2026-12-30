@@ -1899,7 +1899,7 @@ func TestErrorOriginStack(t *testing.T) {
 	if err := os.WriteFile(path, []byte("blocked"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := SaveLocalOAuthToken(path, []byte("token"))
+	err := ensureWorkspaceTrusted(filepath.Join(path, "config"), t.TempDir())
 	var pathErr *os.PathError
 	if !errors.As(err, &pathErr) {
 		t.Fatalf("path error lost: %v", err)

@@ -725,6 +725,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/accounts/claude-login-notice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List projects that need a Claude login settings notice */
+        get: operations["getClaudeLoginNotice"];
+        put?: never;
+        /** Acknowledge the Claude login settings notice and clear retired project credentials */
+        post: operations["acknowledgeClaudeLoginNotice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/accounts/login": {
         parameters: {
             query?: never;
@@ -8764,7 +8782,7 @@ export interface components {
             id: string;
             keyHint?: string;
             /** @enum {string} */
-            kind: "subscription" | "setup_token" | "api_key" | "metered";
+            kind: "subscription" | "api_key" | "metered";
             limits?: components["schemas"]["AgentAccountLimits"];
             loggedIn: boolean;
             name?: string;
@@ -9773,6 +9791,9 @@ export interface components {
             prs: components["schemas"]["SessionPRFacts"][];
             sessionId: string;
             takenOverFrom: string[];
+        };
+        ClaudeLoginNoticeResponse: {
+            projects?: string[];
         };
         CleanupSessionsResponse: {
             alreadyGone: string[];
@@ -11176,7 +11197,7 @@ export interface components {
         };
         ControllersSignInAgentAccountAgainRequest: {
             /** @enum {string} */
-            method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
+            method?: "browser" | "console" | "sso" | "device_code" | "api_key" | "access_token" | "cloud_project";
             secret?: string;
         };
         ControllersStartConversationGoalRequest: {
@@ -14240,6 +14261,7 @@ export interface components {
         SessionAgentAccountsResponse: {
             agy?: string;
             claude?: string;
+            claudeSignInRequired?: boolean;
             codex?: string;
             opencode?: string;
         };
@@ -15418,14 +15440,13 @@ export interface components {
         };
         StartAgentAccountLoginRequest: {
             /** @enum {string} */
-            method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
+            method?: "browser" | "console" | "sso" | "device_code" | "api_key" | "access_token" | "cloud_project";
             name?: string;
             /** @enum {string} */
             provider: "claude" | "codex" | "agy" | "opencode" | "grok";
             secret?: string;
         };
         StartAgentAccountLoginResponse: {
-            account?: components["schemas"]["AgentAccountResponse"];
             authOperationId?: string;
             operationId?: string;
             /** @enum {string} */
@@ -19315,6 +19336,71 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getClaudeLoginNotice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaudeLoginNoticeResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    acknowledgeClaudeLoginNotice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

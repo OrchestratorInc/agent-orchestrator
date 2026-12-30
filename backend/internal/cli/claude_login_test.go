@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -15,8 +14,7 @@ import (
 )
 
 const (
-	claudeSignedInPath   = "/api/v1/agents/claude-code/auth/signed-in"
-	claudeOperationsPath = "/api/v1/agents/claude-code/auth/operations"
+	claudeSignedInPath = "/api/v1/agents/claude-code/auth/signed-in"
 )
 
 // claudeLoginDaemon stands in for the daemon `ao claude-login` reports to.
@@ -24,19 +22,15 @@ const (
 type claudeLoginDaemon struct {
 	mu       sync.Mutex
 	requests []string
-	bodies   map[string]map[string]string
 }
 
 func startClaudeLoginDaemon(t *testing.T, failing ...string) *claudeLoginDaemon {
 	t.Helper()
 	cfg := setConfigEnv(t)
-	daemon := &claudeLoginDaemon{bodies: map[string]map[string]string{}}
+	daemon := &claudeLoginDaemon{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body := map[string]string{}
-		_ = json.NewDecoder(r.Body).Decode(&body)
 		daemon.mu.Lock()
 		daemon.requests = append(daemon.requests, r.Method+" "+r.URL.Path)
-		daemon.bodies[r.URL.Path] = body
 		daemon.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if slices.Contains(failing, r.URL.Path) {
@@ -47,9 +41,6 @@ func startClaudeLoginDaemon(t *testing.T, failing ...string) *claudeLoginDaemon 
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == claudeSignedInPath:
 			_, _ = io.WriteString(w, `{"releasedKey":"ANTHROPIC_API_KEY"}`)
-		case r.Method == http.MethodPost && r.URL.Path == claudeOperationsPath:
-			w.WriteHeader(http.StatusAccepted)
-			_, _ = io.WriteString(w, `{"id":"login-1","agentId":"claude-code","method":"setup_token","status":"succeeded","expiresAt":"2026-11-11T00:00:00Z"}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -113,8 +104,6 @@ func TestClaudeLoginRunsEverySupportedLoginMethod(t *testing.T) {
 			if !slices.Equal(gotArgs, tt.wantArgs) {
 				t.Errorf("args = %q, want %q", gotArgs, tt.wantArgs)
 			}
-			// The newest sign-in wins over an earlier setup token and an API key
-			// saved from Claude Code's AO panel; the daemon owns both changes.
 			if got := daemon.sent(); !slices.Equal(got, []string{"POST " + claudeSignedInPath}) {
 				t.Errorf("daemon requests = %q, want the sign-in recorded", got)
 			}
@@ -127,53 +116,18 @@ func TestClaudeLoginMenuListsEverySupportedMethod(t *testing.T) {
 	if err := writeClaudeLoginMenu(&stdout, codexLoginStyle{}); err != nil {
 		t.Fatalf("writeClaudeLoginMenu: %v", err)
 	}
-	for _, fragment := range []string{"Sign in to Claude Code", "Claude subscription", "Anthropic Console", "SSO", "Setup token", "Selection [1-4]"} {
+	for _, fragment := range []string{"Sign in to Claude Code", "Claude subscription", "Anthropic Console", "SSO", "Selection [1-3]"} {
 		if !strings.Contains(stdout.String(), fragment) {
 			t.Fatalf("menu missing %q:\n%s", fragment, stdout.String())
 		}
 	}
 }
 
-func setupTokenDeps(t *testing.T, token string, output io.Writer) Deps {
-	t.Helper()
-	return Deps{
-		In: strings.NewReader("4\n"), Out: output, Err: io.Discard,
-		ReadSecret: func(io.Reader) ([]byte, error) { return []byte(token), nil },
-		RunInteractiveCommand: func(context.Context, string, string, []string, io.Reader, io.Writer, io.Writer) error {
-			t.Fatal("setup token must not be sent to the Claude CLI")
-			return nil
-		},
-	}
-}
-
-func TestClaudeLoginSavesSetupTokenThroughTheDaemon(t *testing.T) {
+func TestClaudeLoginRejectsRetiredChoice(t *testing.T) {
 	daemon := startClaudeLoginDaemon(t)
-	const token = "sk-ant-oat01-local-setup-token"
-	var output bytes.Buffer
-	if err := executeClaudeLogin(t, setupTokenDeps(t, token, &output)); err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if got := daemon.sent(); !slices.Equal(got, []string{"POST " + claudeOperationsPath}) {
-		t.Fatalf("daemon requests = %q, want one setup-token sign-in", got)
-	}
-	if body := daemon.bodies[claudeOperationsPath]; body["method"] != "setup_token" || body["secret"] != token {
-		t.Fatalf("setup-token request = %v", body)
-	}
-	if strings.Contains(output.String(), token) {
-		t.Fatal("setup token appeared in terminal output")
-	}
-	if !strings.Contains(output.String(), "sign in to local sessions with this setup token") {
-		t.Fatalf("output = %q, want the token reported as saved", output.String())
-	}
-}
-
-func TestClaudeLoginRejectsInvalidSetupToken(t *testing.T) {
-	daemon := startClaudeLoginDaemon(t)
-	if err := executeClaudeLogin(t, setupTokenDeps(t, "invalid token", io.Discard)); err == nil || ExitCode(err) != 2 {
-		t.Fatalf("Execute error = %v, want usage error", err)
-	}
-	if got := daemon.sent(); len(got) != 0 {
-		t.Fatalf("invalid token reached the daemon: %q", got)
+	err := executeClaudeLogin(t, Deps{In: strings.NewReader("4\n"), Out: io.Discard, Err: io.Discard, ReadSecret: func(io.Reader) ([]byte, error) { t.Fatal("unexpected secret prompt"); return nil, nil }})
+	if err == nil || ExitCode(err) != 2 || len(daemon.sent()) != 0 {
+		t.Fatal("retired choice was not refused locally")
 	}
 }
 
@@ -201,13 +155,5 @@ func TestClaudeLoginSucceedsWhenRecordingTheSignInFails(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "Warning:") || !strings.Contains(stderr.String(), "AO's store could not be written") {
 		t.Fatalf("stderr = %q, want the daemon's reason as a warning", stderr.String())
-	}
-}
-
-func TestClaudeLoginFailsWhenTheDaemonCannotSaveTheSetupToken(t *testing.T) {
-	startClaudeLoginDaemon(t, claudeOperationsPath)
-	err := executeClaudeLogin(t, setupTokenDeps(t, "sk-ant-oat01-unsaved-setup-token", io.Discard))
-	if err == nil || !strings.Contains(err.Error(), "AO's store could not be written") {
-		t.Fatalf("Execute error = %v, want the daemon's reason", err)
 	}
 }

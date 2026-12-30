@@ -6,6 +6,7 @@ import {
   chmod,
   mkdir,
   readFile,
+  realpath,
   rename,
   rm,
   writeFile,
@@ -24,20 +25,6 @@ import { isWebDistinctId, type CloudAccount, type CloudSignInContext } from "../
 import { authCallbackReturnUrl, renderAuthCallbackPage } from "./auth-callback-page";
 import { revokeLocalSession } from "./cloud-auth-local";
 import { providerAuthAvailable, providerAuthFlow } from "./provider-auth-flow";
-
-// persistLocalClaudeOAuthToken writes a captured Claude setup-token under the AO
-// data dir so local claude sessions can authenticate with the SAME credential
-// pushed to the cloud (read back by the daemon's claudecode adapter). Scoped to
-// ~/.ao, never the user's ~/.claude; 0600 file in a 0700 dir. This is not the
-// token chosen in AO's Claude login menu (harnesses/claude-code/setup-token):
-// that one outranks a native login, this one never does.
-async function persistLocalClaudeOAuthToken(dataDir: string, token: string): Promise<void> {
-  const dir = path.join(dataDir, "harnesses", "claude-code");
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  const file = path.join(dir, "oauth-token");
-  await writeFile(file, token, { mode: 0o600 });
-  await chmod(file, 0o600);
-}
 
 // The WorkOS AuthKit client id is public configuration (it appears in every
 // sign-in URL), so a baked default keeps sign-in working without build-time
@@ -1134,15 +1121,12 @@ async function controlPlaneRefusal(response: Response): Promise<string | undefin
   }
 }
 
-// Account saves return one row. Read it once for both the local fallback and
-// Settings verification. Only the saved UUID may cross IPC from this response.
 async function savedAgentAccount(response: Response) {
   try {
-    const { agentAccount } = (await response.json()) as { agentAccount?: { id?: unknown; isDefault?: unknown } };
+    const { agentAccount } = (await response.json()) as { agentAccount?: { id?: unknown } };
     const id = agentAccount?.id;
     return {
       id: typeof id === "string" && UUID_PATTERN.test(id) ? id : undefined,
-      isDefault: agentAccount?.isDefault === true,
     };
   } catch {
     return undefined;
@@ -1156,6 +1140,17 @@ export function installCloudIPC(
   // if the app quits right after.
   onSignedOut: () => Promise<void> = async () => undefined,
 ): void {
+  if (!process.env.AO_DATA_DIR?.trim()) {
+    const dir = getDataDir();
+    const folder = path.join(dir, "harnesses", "claude-code");
+    void Promise.all([realpath(dir), realpath(folder)]).then(async ([root, resolved]) => {
+      if (resolved === path.join(root, "harnesses", "claude-code")) {
+        await rm(path.join(resolved, "oauth-token"), { force: true });
+      }
+    }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") console.warn("Could not remove the previous local Claude login.");
+    });
+  }
   notifyRenderersFn = notifyRenderers;
   ipcMain.handle("cloud:getSession", () => getCloudSessionCached(getDataDir()));
   const paneClaims = new Map<string, { owner: number; result: Promise<boolean>; finish: (opened: boolean) => void }>();
@@ -1239,7 +1234,7 @@ export function installCloudIPC(
   ipcMain.handle("cloud:cancelProviderAuth", cancelProviderAuth);
   ipcMain.handle("cloud:connectProviderAuth", async (_event, input: unknown) => {
     if (typeof input !== "object" || input === null) throw new Error("Invalid Cloud provider login request.");
-    const { baseUrl, provider, persistLocalClaudeToken, account } = input as Record<string, unknown>;
+    const { baseUrl, provider, account } = input as Record<string, unknown>;
     if (typeof baseUrl !== "string" || typeof provider !== "string") throw new Error("Invalid Cloud provider login request.");
     // account: "new" saves the login as another account, an account id signs
     // that account in again; absent, the login replaces the agent's default.
@@ -1309,20 +1304,6 @@ export function installCloudIPC(
       attempt.saved = true;
       const saved = account === undefined ? undefined : await savedAgentAccount(response);
 
-      // Persist the captured Claude setup-token locally as a fallback for local
-      // sessions, only once the cloud copy is saved: a failed cloud save must not
-      // leave a local login behind. The daemon's claudecode adapter injects it only
-      // when no native login is present, so it never shadows an existing login.
-      // Of a harness's several accounts only the default's: the control plane
-      // says which account the login became (an added one is the default when it
-      // is the first, or when the default stopped working).
-      if (persistLocalClaudeToken === true && credential.provider === "claude-code" && credential.credentialType === "oauth_token" &&
-        (account === undefined || saved?.isDefault)) {
-        await withAuthMutation(dataDir, async () => {
-          checkOwner();
-          await persistLocalClaudeOAuthToken(dataDir, credential.secret);
-        });
-      }
       checkOwner();
       return saved?.id ? { accountId: saved.id } : undefined;
     } finally {

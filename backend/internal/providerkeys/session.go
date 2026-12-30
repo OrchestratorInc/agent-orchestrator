@@ -50,7 +50,7 @@ func ClaimForHarness(ctx context.Context, dataDir, name, harness string) error {
 
 // ReleaseHarness withdraws harness's claim on the variable that would
 // override its own sign-in, once it signs in another way (a subscription,
-// a setup token, its own credential store). The newest sign-in wins, as in
+// or its own credential store). The newest sign-in wins, as in
 // the harness's own login menu. The saved key stays in AO's store, so other
 // harnesses keep receiving it, and its other claims are left alone. It
 // returns the variable whose claim it withdrew, or "" when harness held none,

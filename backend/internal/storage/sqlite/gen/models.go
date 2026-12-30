@@ -314,6 +314,11 @@ type ChatLoginRelease struct {
 	TurnID string
 }
 
+type ClaudeProjectNotice struct {
+	ProjectID    string
+	FirstVersion string
+}
+
 type CloudSessionAccess struct {
 	CloudSessionID  string
 	OrgID           string
@@ -890,6 +895,12 @@ type RepositoryRename struct {
 	Host    string
 	OldName string
 	Name    string
+}
+
+type RetiredClaudeLogin struct {
+	AccountID    string
+	ProjectID    string
+	FirstVersion string
 }
 
 type Review struct {

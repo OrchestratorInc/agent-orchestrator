@@ -97,7 +97,7 @@ func (m *memStore) UpdateAgentAccountKeyHint(_ context.Context, id, hint string)
 		return m.hintErr
 	}
 	for i := range m.accounts {
-		if m.accounts[i].ID == id && (m.accounts[i].APIKey() || m.accounts[i].SetupToken()) {
+		if m.accounts[i].ID == id && m.accounts[i].APIKey() {
 			m.accounts[i].KeyHint = hint
 			return nil
 		}
@@ -163,7 +163,6 @@ type fakeClaude struct {
 	approved   map[string]string // the key each folder was told to accept
 	approveErr error             // fails ApproveAPIKey
 	checked    []string          // every folder whose identity was read
-	tokens     map[string]string // each folder's saved setup token
 }
 
 func (*fakeClaude) Provider() domain.AgentAccountProvider { return domain.AgentAccountProviderClaude }
@@ -178,26 +177,6 @@ func (f *fakeClaude) ApproveAPIKey(home, key string) error {
 	}
 	f.approved[home] = key
 	return nil
-}
-func (f *fakeClaude) SaveSetupToken(home, token string) error {
-	if !strings.HasPrefix(token, "sk-ant-oat") {
-		return ports.ErrAgentAccountKeyRejected
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.tokens == nil {
-		f.tokens = map[string]string{}
-	}
-	f.tokens[home] = token
-	return nil
-}
-func (f *fakeClaude) SetupTokenOf(home string) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if token, ok := f.tokens[home]; ok {
-		return token, nil
-	}
-	return "", os.ErrNotExist
 }
 func (f *fakeClaude) wasChecked(home string) bool {
 	f.mu.Lock()
@@ -217,12 +196,6 @@ func (f *fakeClaude) Identity(_ context.Context, home string) (domain.AgentAccou
 	}
 	if f.pending[home] {
 		return domain.AgentAccountIdentityCheck{}, fmt.Errorf("%w; Claude Code renews it the next time it runs", ports.ErrAgentAccountRenewalPending)
-	}
-	f.mu.Lock()
-	token := f.tokens[home]
-	f.mu.Unlock()
-	if strings.HasPrefix(token, "sk-ant-oat01-good") {
-		return domain.AgentAccountIdentityCheck{SignedIn: true, LoggedIn: true}, nil
 	}
 	email, ok := f.signedInAs[home]
 	if f.apiKey[home] {

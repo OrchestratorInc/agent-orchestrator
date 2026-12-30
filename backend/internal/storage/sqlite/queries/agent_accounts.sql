@@ -20,7 +20,7 @@ INSERT INTO device_agent_account_identities (account_id, name, color) VALUES (?,
 ON CONFLICT (account_id) DO UPDATE SET name = excluded.name, color = excluded.color;
 
 -- name: UpdateAgentAccountKeyHint :execrows
-UPDATE agent_accounts SET key_hint = ? WHERE id = ? AND kind IN ('api_key', 'setup_token');
+UPDATE agent_accounts SET key_hint = ? WHERE id = ? AND kind = 'api_key';
 
 -- name: DeleteAgentAccount :exec
 DELETE FROM agent_accounts WHERE id = ?;
@@ -171,3 +171,49 @@ ON CONFLICT (account_id, day, model_id) DO UPDATE SET
     cached_input_tokens = cached_input_tokens + excluded.cached_input_tokens,
     output_tokens = output_tokens + excluded.output_tokens,
     estimated_cost_nanos = estimated_cost_nanos + excluded.estimated_cost_nanos;
+
+-- name: RecordRetiredClaudeLogin :exec
+INSERT OR IGNORE INTO retired_claude_logins (account_id) VALUES (?);
+
+-- name: StartClaudeLoginMigration :exec
+UPDATE retired_claude_logins SET first_version = ? WHERE first_version = '';
+
+-- name: RetiredClaudeLogins :many
+SELECT DISTINCT account_id, first_version FROM retired_claude_logins;
+
+-- name: FinishClaudeLoginMigration :exec
+DELETE FROM retired_claude_logins WHERE account_id = ?;
+
+-- name: SessionUsedRetiredClaudeLogin :one
+SELECT EXISTS (
+    SELECT 1 FROM retired_claude_logins r
+    JOIN sessions s ON s.id = ?
+    JOIN projects p ON p.id = s.project_id
+    WHERE r.account_id = ? AND (r.project_id = '' OR r.project_id = s.project_id)
+      AND NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(p.config) THEN p.config END, '$.env')
+          WHERE upper(key) IN ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY') AND value <> '')
+);
+
+-- name: ClaudeProjectNotices :many
+SELECT project_id, first_version FROM claude_project_notices ORDER BY project_id;
+
+-- name: StartClaudeProjectNotices :exec
+UPDATE claude_project_notices SET first_version = ? WHERE first_version = '';
+
+-- name: AcknowledgeClaudeProjectNotices :exec
+DELETE FROM claude_project_notices;
+
+-- name: ClearClaudeProjectCredentials :exec
+UPDATE projects SET config = json_set(config, '$.env', json((
+    SELECT json_group_object(key, value) FROM json_each(config, '$.env')
+    WHERE upper(key) <> 'CLAUDE_CODE_OAUTH_TOKEN'
+)))
+WHERE id IN (SELECT project_id FROM claude_project_notices) AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(config) THEN config END, '$.env')
+              WHERE upper(key) = 'CLAUDE_CODE_OAUTH_TOKEN');
+
+-- name: ClearClaudeRepoCredentials :exec
+UPDATE workspace_repos SET setup = json_set(setup, '$.env', json((
+    SELECT json_group_object(key, value) FROM json_each(setup, '$.env')
+    WHERE upper(key) <> 'CLAUDE_CODE_OAUTH_TOKEN'
+)))
+WHERE project_id IN (SELECT project_id FROM claude_project_notices) AND EXISTS (SELECT 1 FROM json_each(setup, '$.env') WHERE upper(key) = 'CLAUDE_CODE_OAUTH_TOKEN');

@@ -401,6 +401,7 @@ var shippedMigrations = map[int64]string{
 	20261228190505137: "20261228190505137_review_run_focus.sql",
 	20261229090644238: "20261229090644238_session_artifacts_saved_at.sql",
 	20261230094706385: "20261230094706385_bot_mentions_cloud.sql",
+	20261230100341436: "20261230100341436_retire_claude_setup_tokens.sql",
 	20261230100631377: "20261230100631377_conversation_turn_quick_replies.sql",
 	20261230102227074: "20261230102227074_automation_login.sql",
 	20261230195522143: "20261230195522143_conversation_turns_auth_completed.sql",
@@ -771,5 +772,60 @@ VALUES
 	}
 	if !strings.Contains(p2Cfg, "terminateOnPrMerge") {
 		t.Errorf("p2 explicit true terminateOnPrMerge was unexpectedly removed: %s", p2Cfg)
+	}
+}
+
+func TestClaudeLoginUpgrade(t *testing.T) {
+	t.Run("acknowledge", func(t *testing.T) { checkClaudeLoginUpgrade(t, false) })
+	t.Run("next release", func(t *testing.T) { checkClaudeLoginUpgrade(t, true) })
+}
+func checkClaudeLoginUpgrade(t *testing.T, expired bool) {
+	db := openMigratedDatabaseCopy(t, 20261229090644238)
+	if _, err := db.Exec(`
+ INSERT INTO projects(id,path,repo_origin_url,display_name,registered_at,config,kind)
+ VALUES ('demo','/demo','','Demo',CURRENT_TIMESTAMP,'{"env":{"CLAUDE_CODE_OAUTH_TOKEN":"fixture","ANTHROPIC_API_KEY":"keep"},"other":true}','workspace');
+ INSERT INTO workspace_repos(project_id,name,relative_path,registered_at,setup)
+ VALUES ('demo','web','web',CURRENT_TIMESTAMP,'{"env":{"claude_code_oauth_token":"fixture","KEEP":"unchanged"}}');
+ INSERT INTO agent_accounts(id,provider,home,name,kind,key_hint,created_at)
+ VALUES ('saved','claude','/saved','Work','setup_token','hint',CURRENT_TIMESTAMP);
+ INSERT INTO agent_account_defaults(provider,account_id) VALUES ('claude','saved');`); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	store := sqlitestore.NewStore(db, db)
+	projects, first, err := store.ClaudeProjectNotices(t.Context(), "1")
+	if err != nil || !first || len(projects) != 1 || projects[0] != "demo" {
+		t.Fatalf("missing notice: %v", err)
+	}
+	p, found, err := store.GetProject(t.Context(), "demo")
+	if err != nil || !found || len(p.Config.Env) != 1 || p.Config.Env["ANTHROPIC_API_KEY"] != "keep" {
+		t.Fatal("project environment was not filtered")
+	}
+	repos, err := store.ListWorkspaceRepos(t.Context(), "demo")
+	if err != nil || len(repos) != 1 || len(repos[0].Setup.Env) != 1 || repos[0].Setup.Env["KEEP"] != "unchanged" {
+		t.Fatal("repo environment was not filtered")
+	}
+	var retained bool
+	if err := db.QueryRow(`SELECT json_extract(config,'$.env.CLAUDE_CODE_OAUTH_TOKEN') IS NOT NULL FROM projects WHERE id='demo'`).Scan(&retained); err != nil || !retained {
+		t.Fatal("removed before notice")
+	}
+	if expired {
+		ids, first, err := store.ClaudeProjectNotices(t.Context(), "2")
+		if err != nil || first || len(ids) != 1 || ids[0] != "demo" {
+			t.Fatal("notice lost or repeated on upgrade")
+		}
+	} else if err := store.AcknowledgeClaudeProjectNotices(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var ok bool
+	if err := db.QueryRow(`SELECT
+ (SELECT kind='subscription' AND key_hint='' AND name='Work' FROM agent_accounts WHERE id='saved')
+ AND (SELECT account_id='saved' FROM agent_account_defaults WHERE provider='claude')
+ AND (SELECT json_extract(config,'$.env.ANTHROPIC_API_KEY')='keep' AND json_extract(config,'$.other') AND json_extract(config,'$.env.CLAUDE_CODE_OAUTH_TOKEN') IS NULL FROM projects WHERE id='demo')
+ AND (SELECT json_extract(setup,'$.env.KEEP')='unchanged' AND json_extract(setup,'$.env.claude_code_oauth_token') IS NULL FROM workspace_repos WHERE name='web')
+ AND (SELECT count(*)=2 FROM retired_claude_logins)`).Scan(&ok); err != nil || !ok {
+		t.Fatalf("upgrade lost account or environment settings: %v", err)
 	}
 }

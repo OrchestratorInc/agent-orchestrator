@@ -19,7 +19,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/terminalui"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -31,13 +30,6 @@ import (
 )
 
 const loginLifetime = 15 * time.Minute
-
-// claudeSetupTokenMethod saves a token from `claude setup-token` for local
-// sessions instead of running a native login command. It matches option 4 of
-// AO's terminal Claude login menu.
-const claudeSetupTokenMethod = "setup_token"
-
-var claudeSetupTokenPattern = regexp.MustCompile(`^sk-ant-oat[0-9A-Za-z_-]{10,}$`)
 
 // LoginMethod describes a reviewed native login method, never a command.
 type LoginMethod struct {
@@ -65,7 +57,7 @@ func loginMethods(agentID string) []LoginMethod {
 func nativeLoginMethods(agentID string) []LoginMethod {
 	switch agentID {
 	case "claude-code":
-		return []LoginMethod{{"browser", "Claude subscription", false}, {"console", "Anthropic Console", false}, {"sso", "Organization SSO", false}, {claudeSetupTokenMethod, "Setup token", true}}
+		return []LoginMethod{{"browser", "Claude subscription", false}, {"console", "Anthropic Console", false}, {"sso", "Organization SSO", false}}
 	case "codex":
 		return []LoginMethod{{"browser", "ChatGPT in browser", false}, {"device_code", "Device code", false}, {"api_key", "OpenAI API key", true}, {"access_token", "Access token", true}}
 	case "cline":
@@ -228,9 +220,6 @@ func (s *Service) completeLogin(ctx context.Context, op *loginOperation, status 
 	}
 	op.cleanupFailed = cleanupFailed
 	op.finishLocked(status)
-	if op.snapshot.Status == "succeeded" && op.snapshot.AgentID == "claude-code" && !op.account && s.dataDir != "" {
-		_ = claudecode.RemoveLocalOAuthToken(s.dataDir)
-	}
 	op.cancel()
 	close(op.done)
 	s.mu.Unlock()
@@ -248,8 +237,6 @@ func (s *Service) signedIn(ctx context.Context, op *loginOperation) bool {
 	if op.accountSignedIn != nil {
 		return op.accountSignedIn(ctx)
 	}
-	// A hidden terminal has no exit code. The existing setup token can
-	// authorize a probe by itself, so only a native account can replace it.
 	if op.snapshot.AgentID == "claude-code" {
 		return s.probeOwnAccountSignIn(ctx, op)
 	}
@@ -295,11 +282,9 @@ type LoginOptions struct {
 
 func (o LoginOptions) sharesDevice() bool { return o.Device != nil && *o.Device }
 
-// AccountLoginMethod reports a method that signs a CLI in by running the CLI
-// itself, which an account folder can do: not a key AO saves, a setup token,
-// or the guided native terminal.
+// AccountLoginMethod reports whether the CLI can run this sign-in in an account folder.
 func AccountLoginMethod(agentID, method string) bool {
-	if method == "native" || method == catalogKeyMethod || method == claudeSetupTokenMethod {
+	if method == "native" || method == catalogKeyMethod {
 		return false
 	}
 	if _, ok := environmentMethod(agentID, method); ok {
@@ -380,7 +365,7 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		return LoginSnapshot{}, err
 	}
 	secret = strings.TrimSpace(secret)
-	if (needsSecret && (secret == "" || len(secret) > 16*1024 || strings.ContainsAny(secret, "\r\n\x00"))) || (!needsSecret && secret != "") {
+	if strings.HasPrefix(secret, "sk-ant-oat") || (needsSecret && (secret == "" || len(secret) > 16*1024 || strings.ContainsAny(secret, "\r\n\x00"))) || (!needsSecret && secret != "") {
 		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_SECRET_INVALID", "Supply a credential only for a credential login method, on a single line.", nil)
 	}
 	plan, err := s.Plan(ctx, agentID)
@@ -392,13 +377,6 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 	}
 	if err := ctx.Err(); err != nil {
 		return LoginSnapshot{}, err
-	}
-	setupToken := agentID == "claude-code" && method == claudeSetupTokenMethod
-	if setupToken && !claudeSetupTokenPattern.MatchString(secret) {
-		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_SECRET_INVALID", "A setup token starts with sk-ant-oat and contains no spaces.", nil)
-	}
-	if setupToken && strings.TrimSpace(s.dataDir) == "" {
-		return LoginSnapshot{}, apierr.Unavailable("AGENT_AUTH_UNAVAILABLE", "Orchestrator cannot save a setup token without a data directory.")
 	}
 	release, err := s.reserveLogin(ctx, agentID)
 	if err != nil {
@@ -440,9 +418,6 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 	}
 	s.pruneOperationsLocked(agentID)
 	expires := time.Now().Add(s.loginTimeout)
-	if setupToken {
-		return s.saveClaudeSetupToken(secret, expires)
-	}
 	loginCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), expires)
 	op := &loginOperation{snapshot: LoginSnapshot{ID: uuid.NewString(), AgentID: agentID, Method: method, Status: "running", ExpiresAt: expires}, cancel: cancel, done: make(chan struct{}), account: account}
 	cmd := s.commandContext(loginCtx, plan.command[0], args...)
@@ -521,32 +496,6 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		}
 		s.completeLogin(loginCtx, op, status, false)
 	}()
-	return op.snapshot, nil
-}
-
-// saveClaudeSetupToken records the token as a finished operation so the
-// renderer verifies it through the same authentication probe as other logins.
-// The caller holds s.mu. The token never enters the snapshot.
-func (s *Service) saveClaudeSetupToken(token string, expires time.Time) (LoginSnapshot, error) {
-	// Claude Code's own ANTHROPIC_API_KEY would otherwise keep winning over
-	// the token in new sessions. Release it first, and give it back if the
-	// token cannot be written, so a failure leaves the previous sign-in fully
-	// in place rather than half switched.
-	ctx := context.Background()
-	released, err := s.releaseSubscriptionKey(ctx, "claude-code")
-	if err != nil {
-		return LoginSnapshot{}, apierr.Unavailable("AGENT_AUTH_SAVE_FAILED", "Claude Code's saved Anthropic API key could not be switched off, so the setup token was not saved.")
-	}
-	if err := claudecode.SaveLocalOAuthToken(s.dataDir, []byte(token)); err != nil {
-		if restoreErr := s.restoreSubscriptionKey(ctx, "claude-code", released); restoreErr != nil {
-			return LoginSnapshot{}, apierr.Unavailable("AGENT_AUTH_SAVE_FAILED", "The setup token could not be saved, and Claude Code's saved Anthropic API key could not be switched back on. Save the key again from this panel.")
-		}
-		return LoginSnapshot{}, apierr.Unavailable("AGENT_AUTH_SAVE_FAILED", "The setup token could not be saved.")
-	}
-	done := make(chan struct{})
-	close(done)
-	op := &loginOperation{snapshot: LoginSnapshot{ID: uuid.NewString(), AgentID: "claude-code", Method: claudeSetupTokenMethod, Status: "succeeded", ExpiresAt: expires}, cancel: func() {}, done: done}
-	s.operations[op.snapshot.ID] = op
 	return op.snapshot, nil
 }
 
@@ -1479,7 +1428,7 @@ func (s *Service) typeLoginCode(ctx context.Context, terminalID, code string) er
 // process. The pipe write never holds the registry/output lock.
 func (s *Service) SubmitLoginCode(ctx context.Context, agentID, id, code string) (LoginSnapshot, error) {
 	code = strings.TrimSpace(code)
-	if code == "" || len(code) > 4096 || strings.ContainsAny(code, "\r\n\x00") {
+	if strings.HasPrefix(code, "sk-ant-oat") || code == "" || len(code) > 4096 || strings.ContainsAny(code, "\r\n\x00") {
 		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_CODE_INVALID", "Supply a sign-in code on a single line.", nil)
 	}
 	if err := ctx.Err(); err != nil {
@@ -1567,9 +1516,6 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 			return []string{"auth", "login", "--console"}, false, nil
 		case "sso":
 			return []string{"auth", "login", "--sso"}, false, nil
-		case claudeSetupTokenMethod:
-			// Saved by AO itself; no native command runs.
-			return nil, true, nil
 		}
 	}
 	if agentID == "codex" {
@@ -1784,8 +1730,7 @@ func (s *Service) recordCompletedLogin(agentID, method string, withdrawFailed bo
 // RecordSignIn applies what a completed sign-in changes in AO's state when
 // the harness's own terminal login ran it, as `ao claude-login` does: AO
 // stops passing the harness an API key saved from its own panel, which would
-// override the new sign-in, and for Claude Code it removes an earlier setup
-// token. The key stays saved for other harnesses. A harness that also needs
+// override the new sign-in. The key stays saved for other harnesses. A harness that also needs
 // this computer connected is connected here if that login signed the user in.
 // It returns the variable whose claim it withdrew, or "".
 func (s *Service) RecordSignIn(ctx context.Context, agentID string) (string, error) {
@@ -1795,11 +1740,6 @@ func (s *Service) RecordSignIn(ctx context.Context, agentID string) (string, err
 	released, err := s.releaseSubscriptionKey(ctx, agentID)
 	if err != nil {
 		return "", apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO could not stop passing this harness its earlier API key.")
-	}
-	if agentID == "claude-code" && s.dataDir != "" {
-		if err := claudecode.RemoveLocalOAuthToken(s.dataDir); err != nil {
-			return "", apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO could not remove the earlier Claude Code setup token.")
-		}
 	}
 	if attempt := s.approvedTerminalLogin(ctx, agentID); attempt != nil {
 		if release, err := s.reserveLogin(ctx, agentID); err == nil {

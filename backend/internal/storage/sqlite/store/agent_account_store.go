@@ -93,8 +93,7 @@ func (s *Store) SetDeviceAgentAccountIdentity(ctx context.Context, id, name, col
 	return nil
 }
 
-// UpdateAgentAccountKeyHint records the last characters of an API key or
-// setup token account's new key or token. Any other account is unknown here.
+// UpdateAgentAccountKeyHint records the last characters of an API key.
 func (s *Store) UpdateAgentAccountKeyHint(ctx context.Context, id, hint string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -298,4 +297,86 @@ func sessionAgentAccountChangedSince(ctx context.Context, q *gen.Queries, id dom
 		}
 	}
 	return false, nil
+}
+
+func (s *Store) StartClaudeLoginMigration(ctx context.Context, version string, accounts []string) (map[string]string, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	pending := make(map[string]string)
+	err := s.inTx(ctx, "record retired Claude logins", func(q *gen.Queries) error {
+		for _, id := range accounts {
+			if err := q.RecordRetiredClaudeLogin(ctx, id); err != nil {
+				return err
+			}
+		}
+		if err := q.StartClaudeLoginMigration(ctx, version); err != nil {
+			return err
+		}
+		rows, err := q.RetiredClaudeLogins(ctx)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			pending[row.AccountID] = row.FirstVersion
+		}
+		return nil
+	})
+	return pending, err
+}
+
+func (s *Store) FinishClaudeLoginMigration(ctx context.Context, id string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.qw.FinishClaudeLoginMigration(ctx, id)
+}
+
+func (s *Store) SessionUsedRetiredClaudeLogin(ctx context.Context, id domain.SessionID, accountID string) (bool, error) {
+	return s.qr.SessionUsedRetiredClaudeLogin(ctx, gen.SessionUsedRetiredClaudeLoginParams{ID: id, AccountID: accountID})
+}
+
+func (s *Store) ClaudeProjectNotices(ctx context.Context, version string) ([]string, bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var projects []string
+	var first bool
+	err := s.inTx(ctx, "check Claude project notices", func(q *gen.Queries) error {
+		rows, err := q.ClaudeProjectNotices(ctx)
+		if err != nil {
+			return err
+		}
+		var expired bool
+		for _, row := range rows {
+			projects = append(projects, string(row.ProjectID))
+			if row.FirstVersion != "" && row.FirstVersion != version {
+				expired = true
+			}
+		}
+		if expired {
+			return clearClaudeCredentials(ctx, q)
+		}
+		if len(rows) > 0 && rows[0].FirstVersion == "" {
+			first = true
+			return q.StartClaudeProjectNotices(ctx, version)
+		}
+		return nil
+	})
+	return projects, first, err
+}
+
+func clearClaudeCredentials(ctx context.Context, q *gen.Queries) error {
+	if err := q.ClearClaudeProjectCredentials(ctx); err != nil {
+		return err
+	}
+	return q.ClearClaudeRepoCredentials(ctx)
+}
+
+func (s *Store) AcknowledgeClaudeProjectNotices(ctx context.Context) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "acknowledge Claude project notices", func(q *gen.Queries) error {
+		if err := clearClaudeCredentials(ctx, q); err != nil {
+			return err
+		}
+		return q.AcknowledgeClaudeProjectNotices(ctx)
+	})
 }
