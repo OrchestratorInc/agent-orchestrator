@@ -1248,7 +1248,7 @@ func (w *Workspace) unhideFiles(ctx context.Context, path, index string, hidden 
 		return nil
 	}
 	// Entries added this way have no flags and no file times, so git compares the contents.
-	update := aoprocess.CommandContext(ctx, w.binary, "-C", path, "update-index", "-z", "--index-info")
+	update := aoprocess.CommandContext(ctx, w.binary, "-C", path, "-c", "core.ignoreStat=false", "update-index", "-z", "--index-info")
 	update.Env, update.Stdin = append(os.Environ(), "GIT_INDEX_FILE="+index), bytes.NewReader(hidden)
 	if err := update.Run(); err != nil {
 		return errors.Errorf("gitworktree: clear index flags: %w", err)

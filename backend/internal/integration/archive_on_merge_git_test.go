@@ -286,7 +286,7 @@ func TestKillKeepsSubmoduleWorkOutsideItsCheckout(t *testing.T) {
 
 func TestKillKeepsEditsToFilesMarkedUnchanged(t *testing.T) {
 	for _, flag := range []string{"assume-unchanged", "skip-worktree"} {
-		for _, state := range []string{"edited", "edited, move blocked", "rewritten with the same content", "absent"} {
+		for _, state := range []string{"edited", "edited, move blocked", "edited, core.ignoreStat set", "rewritten with the same content", "absent"} {
 			if flag == "assume-unchanged" && state == "absent" {
 				continue
 			}
@@ -302,6 +302,9 @@ func TestKillKeepsEditsToFilesMarkedUnchanged(t *testing.T) {
 				writeFile(t, file, string(original))
 				runGit(t, s.git, worktree, "add", "README.md")
 				runGit(t, s.git, worktree, "update-index", "--"+flag, "README.md")
+				if strings.HasSuffix(state, "core.ignoreStat set") {
+					runGit(t, s.git, s.repo, "config", "core.ignoreStat", "true")
+				}
 				edited := strings.HasPrefix(state, "edited")
 				switch {
 				case edited:
