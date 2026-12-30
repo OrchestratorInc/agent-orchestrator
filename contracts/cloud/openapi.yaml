@@ -3850,6 +3850,120 @@ paths:
                 $ref: "#/components/schemas/ChatSearchResults"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/session-folders:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listSessionFolders
+      x-ao-key-level: read
+      tags: [Sessions]
+      description: >-
+        The folders of every project the caller sees in the organization, or of
+        one project, with the sessions in each. A project's folders are shared
+        by everyone in it.
+      parameters:
+        - name: projectId
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The folders, oldest first in each project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionFolderList"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/session-folders:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      operationId: createSessionFolder
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: >-
+        Make a folder, optionally with sessions in it. A name the project
+        already has, ignoring case, returns that folder with created false and
+        adds the sessions to it. Either every session moves or none does.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSessionFolderInput"
+      responses:
+        "200":
+          description: The folder.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionFolderCreated"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/session-folders/assign:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      operationId: assignSessionFolder
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: >-
+        Move sessions into a folder, out of the one each was in, or out of
+        their folders when folderId is omitted. Only the project's workers can
+        be in a folder. Either every session moves or none does.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssignSessionFolderInput"
+      responses:
+        "204":
+          description: The sessions were moved.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/session-folders/{folderId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+      - name: folderId
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      operationId: renameSessionFolder
+      x-ao-key-level: operate
+      tags: [Sessions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RenameSessionFolderInput"
+      responses:
+        "200":
+          description: The renamed folder.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionFolderResult"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteSessionFolder
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: Delete a folder. Its sessions stay in the project.
+      responses:
+        "204":
+          description: The folder was deleted.
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -4219,6 +4333,33 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SessionPinResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/read:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: markSessionRead
+      tags: [Sessions]
+      description: >-
+        Records how far the caller has read the session's chat, for every
+        device they use. Send the time of the newest reply they were shown.
+        The mark is one person's and only moves forward: an earlier time
+        changes nothing, and a time ahead of the server's clock counts as now.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MarkSessionReadInput"
+      responses:
+        "200":
+          description: How far the caller has now read.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionReadResponse"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/paused-auto-resume:
@@ -20830,6 +20971,14 @@ components:
           type: string
           format: date-time
           description: When the caller pinned the session; present only while pinned.
+        readAt:
+          type: string
+          format: date-time
+          description: >-
+            How far the caller has read the session's chat on any of their
+            devices, on the session read, list and rename routes: replies
+            after it are unread. Absent when they never read it, and from
+            older control planes.
         agentUsageLimit:
           $ref: "#/components/schemas/SessionAgentUsageLimit"
         sideChats:
@@ -22681,6 +22830,13 @@ components:
             first. Send it only when /me offering.features lists
             session.nameFromPrompt: an older control plane rejects the whole
             create.
+        folder:
+          type: string
+          maxLength: 80
+          description: >-
+            The session folder a worker starts in, by id or name. A name the
+            project does not have makes the folder. An older control plane
+            rejects the whole create.
         prompt:
           type: string
           maxLength: 65536
@@ -23079,6 +23235,25 @@ components:
         pinnedAt:
           type: string
           format: date-time
+    MarkSessionReadInput:
+      type: object
+      additionalProperties: false
+      required: [upTo]
+      properties:
+        upTo:
+          type: string
+          format: date-time
+    SessionReadResponse:
+      type: object
+      additionalProperties: false
+      required: [sessionId, readAt]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        readAt:
+          type: string
+          format: date-time
     UpdateSessionPreferencesInput:
       type: object
       additionalProperties: false
@@ -23130,11 +23305,112 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/HarnessStatus"
+    SessionFolder:
+      type: object
+      required: [id, projectId, name, sessionIds, createdBy, createdAt]
+      properties:
+        id:
+          type: string
+        projectId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        sessionIds:
+          type: array
+          description: The project's workers in the folder, archived ones included.
+          items:
+            type: string
+            format: uuid
+        createdBy:
+          type: string
+          enum: [user, agent]
+        createdBySessionId:
+          type: string
+          format: uuid
+          description: The session that made the folder, when an agent did.
+        createdByUserId:
+          type: string
+          format: uuid
+          description: The person who made the folder, when a person did.
+        createdAt:
+          type: string
+          format: date-time
+    SessionFolderList:
+      type: object
+      required: [folders]
+      properties:
+        folders:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionFolder"
+    SessionFolderResult:
+      type: object
+      required: [folder]
+      properties:
+        folder:
+          $ref: "#/components/schemas/SessionFolder"
+    SessionFolderCreated:
+      type: object
+      required: [folder, created]
+      properties:
+        folder:
+          $ref: "#/components/schemas/SessionFolder"
+        created:
+          type: boolean
+          description: False when the project already had a folder with this name.
+    CreateSessionFolderInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        sessionIds:
+          type: array
+          maxItems: 1000
+          items:
+            type: string
+            format: uuid
+    AssignSessionFolderInput:
+      type: object
+      additionalProperties: false
+      required: [sessionIds]
+      properties:
+        folderId:
+          type: string
+          description: The folder to move the sessions into. Omitted, they leave their folders.
+        sessionIds:
+          type: array
+          maxItems: 1000
+          items:
+            type: string
+            format: uuid
+    RenameSessionFolderInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
     SessionPage:
       type: object
       additionalProperties: false
       required: [items, page]
       properties:
+        folders:
+          type: array
+          description: >-
+            The session folders of the listed projects, on the first page only.
+            Absent on later pages and from an older control plane.
+          items:
+            $ref: "#/components/schemas/SessionFolder"
         items:
           type: array
           items:

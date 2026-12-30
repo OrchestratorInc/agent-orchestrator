@@ -173,10 +173,17 @@ export type CreateSessionInput = Schemas["CreateSessionInput"];
 export type DeleteSessionResponse = Schemas["DeleteSessionResponse"];
 export type UpdateSessionInput = Schemas["UpdateSessionInput"];
 export type SessionPinResponse = Schemas["SessionPinResponse"];
+export type SessionReadResponse = Schemas["SessionReadResponse"];
 export type SessionAgentUsageLimit = Schemas["SessionAgentUsageLimit"];
 export type SessionAgentUsageLimitResponse =
   Schemas["SessionAgentUsageLimitResponse"];
 export type SessionPage = Schemas["SessionPage"];
+export type SessionFolder = Schemas["SessionFolder"];
+export type SessionFolderList = Schemas["SessionFolderList"];
+export type SessionFolderResult = Schemas["SessionFolderResult"];
+export type SessionFolderCreated = Schemas["SessionFolderCreated"];
+export type CreateSessionFolderInput = Schemas["CreateSessionFolderInput"];
+export type AssignSessionFolderInput = Schemas["AssignSessionFolderInput"];
 export type SessionInterfaceMode = Schemas["SessionInterfaceMode"];
 export type SessionInterfaceTransitionPolicy =
   Schemas["SessionInterfaceTransitionPolicy"];

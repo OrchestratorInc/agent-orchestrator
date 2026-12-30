@@ -1,6 +1,7 @@
 import { autoUpdater as stockAutoUpdater } from "electron-updater";
 import { NoReleaseCandidateProvider, StableGitHubProvider } from "./stable-github-provider";
 import { MacDifferentialV2Updater } from "./mac-differential-v2-updater";
+import { VerifiedNsisUpdater } from "./verified-nsis-updater";
 import macV2TrustedKeys from "../../scripts/mac-differential-v2-trust.json";
 import macDifferentialRollout from "../../scripts/mac-differential-rollout.json";
 import { CancellationToken } from "builder-util-runtime";
@@ -54,7 +55,7 @@ import {
 // selects the v2 subclass; old clients never learn its metadata or map URLs.
 const autoUpdater = process.platform === "darwin" && macDifferentialRollout.enabled === true
   ? new MacDifferentialV2Updater({ trustedKeys: macV2TrustedKeys })
-  : stockAutoUpdater;
+  : process.platform === "win32" ? new VerifiedNsisUpdater() : stockAutoUpdater;
 
 const FAIL_CLOSED_UPDATE_SETTINGS: UpdateSettings = {
   enabled: false,
