@@ -103,3 +103,24 @@ it("stops a cursor cycle but accepts those cursors again after refresh", async (
 	expect(archive.error).toBeNull();
 	expect(archive.rows.map((row) => row.id).sort()).toEqual(["one", "three", "two"]);
 });
+
+it("waits for Retry on a count change, then forgets old cursors when the archive shrinks", async () => {
+	fixture.app = app("a", machineA, {});
+	const board = (total: number) => <Harness exhaustive sources={[{ ...source, summary: { total, byProject: {} } }]} />;
+	fixture.page.mockReturnValueOnce(page(["4"], "A")).mockReturnValueOnce(page(["4"], "A"));
+	await act(async () => { renderer = create(board(4)); });
+	await act(async () => renderer!.update(board(3)));
+	expect(fixture.page.mock.calls.map(([, cursor]) => cursor)).toEqual([null, "A"]);
+	expect(archive.error).toBeTruthy();
+	expect(archive.rows.map((row) => row.id)).toEqual(["4"]);
+
+	fixture.page.mockReturnValueOnce(page(["3"], "C"))
+		.mockReturnValueOnce(page(["3", "3"], "B"))
+		.mockReturnValueOnce(page(["2"], "A"))
+		.mockReturnValueOnce(page(["1"], null));
+	await act(async () => archive.retry());
+	expect(fixture.page.mock.calls.map(([, cursor]) => cursor)).toEqual([null, "A", "A", null, "B", "A"]);
+	expect(archive.error).toBeNull();
+	expect(archive.hasMore).toBe(false);
+	expect(archive.rows.map((row) => row.id)).toEqual(["3", "2", "1"]);
+});
