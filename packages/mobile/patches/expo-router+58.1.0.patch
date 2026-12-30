@@ -1,0 +1,24 @@
+diff --git a/node_modules/expo-router/build/native-tabs/NativeTabsView.shared.js b/node_modules/expo-router/build/native-tabs/NativeTabsView.shared.js
+index c53bc915ab..a27e8d26be 100644
+--- a/node_modules/expo-router/build/native-tabs/NativeTabsView.shared.js
++++ b/node_modules/expo-router/build/native-tabs/NativeTabsView.shared.js
+@@ -108,7 +108,7 @@ function _interop_require_wildcard(obj, nodeInterop) {
+     return newObj;
+ }
+ const TabsScreen = _reactnativescreens().Tabs.Screen;
+-function useSelectedScreenKey({ focusedIndex, provenance, tabs }) {
++function useSelectedScreenKey({ focusedIndex, provenance, tabs, hidden }) {
+     const stableState = (0, _react().useMemo)(()=>({
+             focusedIndex,
+             provenance
+@@ -116,7 +116,9 @@ function useSelectedScreenKey({ focusedIndex, provenance, tabs }) {
+         focusedIndex,
+         provenance
+     ]);
+-    const { focusedIndex: deferredFocusedIndex, provenance: deferredProvenance } = (0, _react().useDeferredValue)(stableState);
++    const deferredState = (0, _react().useDeferredValue)(stableState);
++    const { focusedIndex: deferredFocusedIndex, provenance: deferredProvenance } =
++        hidden && _reactnative().Platform.OS === 'android' ? stableState : deferredState;
+     // We need to check if the deferred index is not out of bounds
+     // This can happen when the focused index is the last tab, and user removes that tab
+     // In that case the deferred index will still point to the last tab, but after re-render

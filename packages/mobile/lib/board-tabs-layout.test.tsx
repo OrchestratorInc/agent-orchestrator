@@ -1,4 +1,6 @@
-import { createElement, type ReactNode } from "react";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { createElement, useMemo, useRef, type ReactNode } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DashboardSession } from "./api";
@@ -108,6 +110,32 @@ describe("board tabs", () => {
 		expect(fixtures.navigate).toHaveBeenCalledWith("/projects");
 		act(() => bar().props.onNewTask());
 		expect(fixtures.push).toHaveBeenCalledWith("/spawn");
+	});
+
+	it("sends the current key and provenance to hidden Android tabs even while React defers selection", () => {
+		const file = createRequire(import.meta.url).resolve("expo-router/build/native-tabs/NativeTabsView.shared.js");
+		const shared = {} as typeof import("expo-router/build/native-tabs/NativeTabsView.shared");
+		const modules: Record<string, unknown> = {
+			react: { useMemo, useDeferredValue: (value: unknown) => useRef(value).current },
+			"react-native": { Platform: fixtures.platform },
+			"react-native-screens": { Tabs: {} },
+		};
+		new Function("require", "exports", readFileSync(file, "utf8"))((id: string) => modules[id], shared);
+
+		const tabs = ["(workers)", "(projects)"].map((name) => ({ name, options: {}, contentRenderer: () => null }));
+		function Selection(props: { hidden: boolean; focusedIndex: number; provenance: number }) {
+			return createElement("Selection", shared.useSelectedScreenKey({ tabs, ...props }));
+		}
+		fixtures.platform.OS = "android";
+		act(() => { renderer = create(<Selection hidden focusedIndex={0} provenance={4} />); });
+		const selected = () => renderer!.root.findByType("Selection" as never).props;
+		act(() => renderer!.update(<Selection hidden focusedIndex={1} provenance={5} />));
+		expect(selected()).toMatchObject({ selectedScreenKey: "(projects)", provenance: 5 });
+		act(() => renderer!.update(<Selection hidden={false} focusedIndex={1} provenance={5} />));
+		expect(selected()).toMatchObject({ selectedScreenKey: "(workers)", provenance: 4 });
+		fixtures.platform.OS = "ios";
+		act(() => renderer!.update(<Selection hidden focusedIndex={1} provenance={5} />));
+		expect(selected()).toMatchObject({ selectedScreenKey: "(workers)", provenance: 4 });
 	});
 
 	// Tapping the tab on screen again scrolls its list to the top, as iOS's bar
