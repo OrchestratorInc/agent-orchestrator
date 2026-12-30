@@ -193,6 +193,7 @@ type Store interface {
 	ReconcileSpanningPlans(ctx context.Context, conversationID string, now time.Time) error
 	MarkCompacted(ctx context.Context, conversationID string, at time.Time) error
 	ResolveApproval(ctx context.Context, conversationID, requestID, detailJSON string, now time.Time) error
+	UpdatePendingInput(ctx context.Context, conversationID, requestID, summary, detailJSON string, now time.Time) (bool, error)
 	RecordSessionEngaged(ctx context.Context, id domain.SessionID, at time.Time) error
 	HasPendingConversationInteractions(ctx context.Context, conversationID string) (bool, error)
 	FailPendingApprovals(ctx context.Context, conversationID string, now time.Time) error
@@ -353,6 +354,7 @@ type Controller struct {
 	compactionPending bool
 	providerCycle     bool
 	askQuestions      map[string]*askQuestion
+	reviewAskMu       sync.Mutex
 	// Provider calls keep automatic hibernation out without blocking explicit Kill.
 	operations              int
 	opsIdle                 chan struct{}
@@ -5300,20 +5302,13 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		if event.Input == nil {
 			return nil
 		}
-		detail, _ := json.Marshal(map[string]any{
-			"inputMode":     event.Input.Mode,
-			"message":       event.Input.Message,
-			"schema":        event.Input.Schema,
-			"url":           event.Input.URL,
-			"elicitationId": event.Input.ElicitationID,
-		})
 		return c.store.UpsertActivity(ctx, c.conversation.ID, event.ProviderTurnID,
 			domain.ConversationActivity{
 				ID:             c.newID(),
 				Kind:           domain.ActivityKindUserInput,
 				Status:         domain.ActivityStatusPending,
 				Summary:        firstNonEmpty(event.Input.Message, "The agent needs more information"),
-				Detail:         detail,
+				Detail:         inputDetail(event.Input),
 				RequestID:      event.RequestID,
 				ProviderItemID: event.ProviderItemID,
 			}, now)
@@ -6313,4 +6308,15 @@ func commandDetailCreatedPRs(detail []byte) []string {
 		return nil
 	}
 	return domain.CreatedPRURLs(d.Command, d.Output)
+}
+
+func inputDetail(input *ports.ChatInputRequest) json.RawMessage {
+	detail, _ := json.Marshal(map[string]any{
+		"inputMode":     input.Mode,
+		"message":       input.Message,
+		"schema":        input.Schema,
+		"url":           input.URL,
+		"elicitationId": input.ElicitationID,
+	})
+	return detail
 }

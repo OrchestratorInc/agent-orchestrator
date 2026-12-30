@@ -136,7 +136,7 @@ import { aoBridge } from "../../lib/bridge";
 import { isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { clampTerminalFontSize, initialTerminalFontSize, terminalFontSizeStorageKey } from "../../lib/terminal-font-size";
 import { createTerminalMux, muxUrlFromApiBase } from "../../lib/terminal-mux";
-import { isLinuxPlatform, isMacPlatform } from "../../lib/platform";
+import { isMacPlatform } from "../../lib/platform";
 import { handleTerminalTabListKeyDown } from "../../lib/terminal-tabs";
 import { agentLabel } from "../../lib/agent-options";
 import { labelForHost } from "../../lib/host-clients";
@@ -144,7 +144,7 @@ import { sessionHostId } from "../../lib/hosts";
 import type { ApprovalMode } from "../../types/conversation";
 import type { ConversationLocalEcho, UpdateAttachmentLeases } from "../../hooks/useConversation";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
-import { sidebarOccupiesLayout, useUiStore } from "../../stores/ui-store";
+import { useUiStore } from "../../stores/ui-store";
 import type { TerminalTarget } from "../../types/terminal";
 import {
 	isOrchestratorSession,
@@ -273,7 +273,7 @@ import { samePullRequest } from "../../../../../packages/shared/chat/pull-reques
 import { indexSplitReplies } from "../../../../../packages/shared/chat/split-replies";
 import { accountFailure, daemonTurnIds, drawnText, isHumanSteer, joiningAnswer, replacedBotNotices, saidAfter, shownWakeItems, turnFacts, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
-import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
+import { ChatLinkProvider, ChatSubagentLinks, ComposerLinkProvider } from "./ChatMarkdown";
 import { admitArrivals, ChatEntrance, createChatEntranceGate, isChatQuiet } from "./chat-entrance";
 import { notRendered, pageHidden } from "../../lib/page-hidden";
 import { ChatImageSourceProvider } from "./chat-image-source";
@@ -299,7 +299,9 @@ import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
 import { ElicitationDock, ElicitationHistory, questionAnnouncement, QueuedAnswers } from "./ElicitationDock";
-import { BotQuestion, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
+import { asksInTimeline, BotQuestion, BotQuestionCard } from "./BotQuestionCard";
+import { ReviewQuestionCard } from "./ReviewQuestion";
+import { reviewOffer } from "../../lib/review-offer";
 import { useBotCall } from "./BotWorkingBubble";
 import { ChatLoginBand, type ChatLoginBandProps } from "./ChatLoginBand";
 import { ImportedAgentBlocked, ReauthBanner, ThreadStateBanner, VersionSwitchChip } from "./ChatStatusBanners";
@@ -374,6 +376,7 @@ import {
 const NO_SKILLS: ChatSkill[] = [];
 
 const CHAT_FONT_SIZE_DEFAULT = 14;
+const SAVED_QUEUE_EDIT_HOLD_MS = 3000;
 
 /**
  * What a surface's onSend resolves to when the message went somewhere other
@@ -455,7 +458,6 @@ const ShellTerminalTabEntry = memo(function ShellTerminalTabEntry({
 });
 
 const isMac = isMacPlatform();
-const isLinux = isLinuxPlatform();
 
 type MessageEditDraft = ChatDraftInlineEdit;
 
@@ -1752,6 +1754,12 @@ function ChatWorkspaceContent({
 	);
 	const queueEditRef = useRef(queueEdit);
 	const [queueDraftError, setQueueDraftError] = useState<string>();
+	const [savedQueueEdit, setSavedQueueEdit] = useState<{ turnId: string; revision: number }>();
+	useEffect(() => {
+		if (!savedQueueEdit) return;
+		const timer = window.setTimeout(() => setSavedQueueEdit(undefined), SAVED_QUEUE_EDIT_HOLD_MS);
+		return () => window.clearTimeout(timer);
+	}, [savedQueueEdit]);
 	const unprovenQueueWrite = useRef<{ expectedRevision?: string; written: { revisions: (string | undefined)[] } } | undefined>(undefined);
 	const updateQueueDraft = useCallback((edit: Omit<ChatDraftQueuedEdit, "revision"> | undefined, expectedRevision?: string) => {
 		const previous = unprovenQueueWrite.current;
@@ -2000,6 +2008,7 @@ function ChatWorkspaceContent({
 					throw error;
 				}
 				if (queueEditRef.current?.ownerId === capturedQueueEdit.ownerId) {
+					if (capturedQueueEdit.expectedRevision !== undefined) setSavedQueueEdit({ turnId: capturedQueueEdit.turnId, revision: capturedQueueEdit.expectedRevision });
 					if (!updateQueueDraft(undefined, prepared.draft.queuedEdit.revision).ok) throw new Error("chat.draft.queueClearFailed");
 				}
 				return;
@@ -2549,8 +2558,8 @@ function ChatWorkspaceContent({
 	const stableModelReroute = useStableValue(currentModelReroute);
 	const stablePendingApproval = useStableValue(pendingApproval);
 	const stablePendingUserInput = useStableValue(pendingUserInput);
-	// A bot's chat asks a choice question as a card in the timeline, not in the dock.
-	const questionInChat = bubbleChat && stablePendingUserInput && cardQuestions(stablePendingUserInput, snapshot.harness) ? stablePendingUserInput : undefined;
+	// A review offer, and a bot's choice question, is a card in the timeline, not in the dock.
+	const questionInChat = stablePendingUserInput && asksInTimeline(stablePendingUserInput, snapshot.harness, bubbleChat) ? stablePendingUserInput : undefined;
 	const botQuestion = useMemo(
 		() => (questionInChat ? { id: questionInChat.id, harness: snapshot.harness, onResolve: onResolveInput } : undefined),
 		[questionInChat, snapshot.harness, onResolveInput],
@@ -2687,20 +2696,24 @@ function ChatWorkspaceContent({
 	const composerApproval = useMemo(
 		() =>
 			stablePendingApproval ? (
-				<ApprovalCard
-					activity={stablePendingApproval}
-					onDecide={onDecide}
-					busy={busy || !onDecide}
-					lockedReason={onDecide ? undefined : composerLockedPlaceholder}
-					embedded
-				/>
+				<ComposerLinkProvider>
+					<ApprovalCard
+						activity={stablePendingApproval}
+						onDecide={onDecide}
+						busy={busy || !onDecide}
+						lockedReason={onDecide ? undefined : composerLockedPlaceholder}
+						embedded
+					/>
+				</ComposerLinkProvider>
 			) : undefined,
 		[busy, composerLockedPlaceholder, onDecide, stablePendingApproval],
 	);
 	const composerElicitation = useMemo(
 		() =>
 			stablePendingUserInput && !questionInChat ? (
-				<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} onResolve={onResolveInput} />
+				<ComposerLinkProvider>
+					<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} onResolve={onResolveInput} />
+				</ComposerLinkProvider>
 			) : undefined,
 		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
 	);
@@ -2760,17 +2773,28 @@ function ChatWorkspaceContent({
 		}]));
 	}, [canSteerQueuedMessage, maySteerQueuedMessage, promoteQueuedTurn, promoteQueuedTurnPendingTurnId, waitsInChat, queuedSteerFailures, steerHint, steeringQueuedTurnIds, beginQueuedEdit, canCancelQueuedMessage, canEditQueuedMessage, cancelQueuedTurnPendingTurnId, draftPersistenceAvailable, handleCancelQueuedTurn, newWorkDisabled, onCancelQueuedTurn, onEditQueuedTurn, queueEdit?.clientMessageId, pendingQueuedMessages, queuedInline, queuedMessages]);
 	const focusComposer = useCallback(() => composerFocusRef.current?.focus(), [composerFocusRef]);
+	const queuedRevision = (turnId: string | undefined) => queuedMessages.find((entry) => entry.turnId === turnId)?.message.revision;
+	const editedRevision = queuedRevision(queueEdit?.turnId);
+	const editedElsewhere = Boolean(queueEdit && !queueEdit.clientMessageId && queueEdit.expectedRevision !== undefined &&
+		editedRevision !== undefined && editedRevision !== queueEdit.expectedRevision);
+	const editedInComposerTurnId = composerApproval || composerReader || editedElsewhere ? undefined : queueEdit?.turnId;
+	const hiddenQueuedTurnId = editedInComposerTurnId ??
+		(savedQueueEdit && queuedRevision(savedQueueEdit.turnId) === savedQueueEdit.revision ? savedQueueEdit.turnId : undefined);
+	const dockQueuedMessages = useMemo(
+		() => (hiddenQueuedTurnId ? visibleQueuedMessages.filter((message) => message.turnId !== hiddenQueuedTurnId) : visibleQueuedMessages),
+		[hiddenQueuedTurnId, visibleQueuedMessages],
+	);
 	const composerQueuedDock = useMemo(
 		() =>
-			visibleQueuedMessages.length > 0 ? (
+			dockQueuedMessages.length > 0 ? (
 				<QueuedMessageDock
-					messages={visibleQueuedMessages}
+					messages={dockQueuedMessages}
 					attachmentSource={queuedAttachmentSource}
-					editingTurnId={queueEdit?.turnId}
+					editingTurnId={editedInComposerTurnId ? undefined : queueEdit?.turnId}
 					disabled={Boolean(queueEdit?.clientMessageId)}
 					canSteer={canSteerQueuedMessage}
 					canSteerMessage={maySteerQueuedMessage}
-					canSendNow={canSendQueuedMessageNow}
+					canSendNow={canSendQueuedMessageNow && hiddenQueuedTurnId !== queueHeadTurnId}
 					onPromoteQueuedTurn={newWorkDisabled || !onPromoteQueuedTurn ? undefined : promoteQueuedTurn}
 					onBeginQueuedEdit={
 						newWorkDisabled || !draftPersistenceAvailable || !onEditQueuedTurn ? undefined : beginQueuedEdit
@@ -2807,10 +2831,13 @@ function ChatWorkspaceContent({
 			promoteQueuedTurnPendingTurnId,
 			queueEdit?.clientMessageId,
 			queueEdit?.turnId,
+			editedInComposerTurnId,
+			hiddenQueuedTurnId,
+			queueHeadTurnId,
 			queuedAttachmentSource,
 			queuedSteerFailures,
 			steeringQueuedTurnIds,
-			visibleQueuedMessages,
+			dockQueuedMessages,
 		],
 	);
 	const composerDraftSeed = useMemo(
@@ -3285,6 +3312,7 @@ function ChatWorkspaceContent({
 									hideWakeTurns={quietWork}
 									queuedInline={queuedInline}
 									queuedWaits={waitsInChat}
+									editingQueuedTurnId={hiddenQueuedTurnId}
 									wakeTurnIds={wakeTurnIds}
 									annotationNavigationRef={annotationNavigationRef}
 									composerReserveRef={composerReserveRef}
@@ -4121,7 +4149,6 @@ function ChatHeader({
 	// Match CenterPane: when the sidebar is off-canvas, the fixed TitlebarNav
 	// cluster sits over the session tab strip. Terminal already reserves that
 	// space; chat must too or the back/forward buttons land on the tab label.
-	const isSidebarOpen = useUiStore(sidebarOccupiesLayout);
 	const clearanceRef = useSidebarChromeClearanceRef<HTMLDivElement>(isMac);
 	const tabListRef = useTabListTabStop<HTMLDivElement>();
 	const header = (
@@ -4129,10 +4156,7 @@ function ChatHeader({
 			leading={<SessionOwnerCrumb ownerName={session?.ownerName} />}
 			fullscreen={fullscreen}
 			actions={headerActions}
-			clearanceClassName={cn(
-				isMac && "session-topbar-titlebar-clearance-mac",
-				!isSidebarOpen && isLinux && "session-topbar-titlebar-clearance-linux",
-			)}
+			clearanceClassName={cn(isMac && "session-topbar-titlebar-clearance-mac")}
 			clearanceRef={clearanceRef}
 			tabsTrailing={tabStripAction}
 			tabs={
@@ -4615,6 +4639,7 @@ export function Timeline({
 	hideWakeTurns = false,
 	queuedInline = false,
 	queuedWaits = false,
+	editingQueuedTurnId,
 	wakeTurnIds,
 	openingStartedAt,
 	openingStartupLabel,
@@ -4700,6 +4725,7 @@ export function Timeline({
 	/** The user's waiting messages show here instead of in the queue dock. */
 	queuedInline?: boolean;
 	queuedWaits?: boolean;
+	editingQueuedTurnId?: string;
 	/** The turns AO opened; read from the snapshot when not given. */
 	wakeTurnIds?: ReadonlySet<string>;
 	/** When the brief that started this chat was sent; see ChatWorkspaceProps. */
@@ -5014,6 +5040,7 @@ export function Timeline({
 	}, []);
 	const hoveredMarkerRef = useRef<number | null>(null);
 	hoveredMarkerRef.current = hoveredMarker;
+	const minimapKeyboardFocus = useRef(false);
 	const [messageEdit, setMessageEdit] = useState<MessageEditDraft | undefined>(
 		() => (draftPersistenceAvailable ? readChatSessionDraft(draftScope).inlineEdit : undefined),
 	);
@@ -5881,7 +5908,7 @@ export function Timeline({
 	const grouped = useMemo(() => {
 		const hiddenTurns = hiddenTimelineTurnIds(snapshot);
 		if (openingTurnId) hiddenTurns.delete(openingTurnId);
-		if (queuedInline) for (const turn of snapshot.turns) if (turn.state === "queued") hiddenTurns.delete(turn.id);
+		if (queuedInline) for (const turn of snapshot.turns) if (turn.state === "queued" && turn.id !== editingQueuedTurnId) hiddenTurns.delete(turn.id);
 		const firstTurn = snapshot.turns[0];
 		if (openingPending && firstTurn) hiddenTurns.delete(firstTurn.id);
 		// An AO action outlives a rolled-back or hidden turn, so it stands on its own there.
@@ -5992,7 +6019,7 @@ export function Timeline({
 		const folded = foldBackground(cleaned, workerUpdateIndex, endedSpawns, new Set(snapshot.turns.map((turn) => turn.id)), runKeys.current, batchedReports.under, find.gapBeforeSequence, queued);
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
 		return { listed: folded, every };
-	}, [batchedReports, collapseEmptyTurns, controllerStopped, endedSpawns, find.gapBeforeSequence, hideWakeTurns, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, queuedInline, queuedWaits, snapshot, wakeTurnIds, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates]);
+	}, [batchedReports, collapseEmptyTurns, controllerStopped, editingQueuedTurnId, endedSpawns, find.gapBeforeSequence, hideWakeTurns, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, queuedInline, queuedWaits, snapshot, wakeTurnIds, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates]);
 	const { visibleGroups, tailBot } = useMemo(() => {
 		const collapsed = collapseEmptyModeSwitches(grouped.listed);
 		const sharing = drawsBubbles ? collapsed.visibleGroups : withOneLiveRow(collapsed.visibleGroups, hideWakeTurns);
@@ -7678,6 +7705,7 @@ export function Timeline({
 		// -Infinity, not 0: early in a page's life performance.now() is under 400ms.
 		clearRelatch();
 		readerIntentAt.current = Number.NEGATIVE_INFINITY;
+		minimapKeyboardFocus.current = false;
 		setHoveredMarker(index);
 		// The jump waits for the release: a press between two ticks that turns into a
 		// drag scrubs from where it was pressed, not from the nearest tick's prompt.
@@ -7742,6 +7770,7 @@ export function Timeline({
 	}
 
 	function onScrollbarKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+		minimapKeyboardFocus.current = true;
 		readerInputAt.current = performance.now();
 		cancelScrollFollow();
 		cancelMarkerReaim();
@@ -8090,9 +8119,13 @@ export function Timeline({
 				onFocus={() => {
 					// A press focuses the track too: keep the tick under the pointer.
 					if (drag.current || !minimapEnabled || minimapCrowdedRef.current || scrollbar.current < 0) return;
+					minimapKeyboardFocus.current = true;
 					setHoveredMarker(scrollbar.current);
 				}}
-				onBlur={() => setHoveredMarker(null)}
+				onBlur={() => {
+					// A click hands focus to the composer with the pointer still on the tick.
+					if (minimapKeyboardFocus.current) setHoveredMarker(null);
+				}}
 				onPointerLeave={() => setHoveredMarker(null)}
 					className={cn(
 						"group/scroll absolute inset-y-3 left-1 z-10 w-6 touch-none rounded-full outline-none focus-visible:ring-1 focus-visible:ring-logo-accent/60",
@@ -8545,7 +8578,7 @@ const TurnGroup = memo(function TurnGroup({
 		(bubbleReplies || group.splitBySteer || (replyStart !== undefined && run.items[0]!.sequence >= replyStart));
 	const noticeRuns = group.outcome
 		// A bubbles chat has no "Worked for" to unfold, so what the agent said mid-turn stays out of the fold too.
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || keepReply(run) || (bubbleReplies && isPendingQuestionRun(run)))
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || keepReply(run) || isPendingQuestionRun(run, bubbleReplies))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
@@ -8953,7 +8986,7 @@ const TurnGroup = memo(function TurnGroup({
 	// A bubbles chat keeps the steps out of it: the live row names the one under way,
 	// and only what is said (replies, steers, questions and errors) and the subagents it starts show while it works.
 	if (!outcome) body.push(...renderRunsWithCards(
-		bubbleReplies ? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || isReplyRun(run) || isPendingQuestionRun(run) || run.kind === "subagents") : workedRuns,
+		bubbleReplies ? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || isReplyRun(run) || isPendingQuestionRun(run, true) || run.kind === "subagents") : workedRuns,
 		{ joinedBelowLast: joinedBelowTurn && !finalRun && botRuns.length === 0 },
 	));
 	// Settled steers still carry the reports they delivered.
@@ -9342,10 +9375,12 @@ const isSilentProviderSwitch = (item: ConversationItem): boolean =>
  * so React keeps the node and its label morphs from "Switching…" to "Switched". The line
  * can arrive before its message does; it then takes the id of the echo still showing.
  */
-/** The pending question a bot's chat asks in the timeline (BotQuestion); any other stays in the dock. */
+/** The pending question a chat asks in the timeline (BotQuestion); any other stays in the dock. */
 function PendingBotQuestion({ activity }: { activity: ConversationActivity }) {
 	const question = useContext(BotQuestion);
 	if (question?.id !== activity.id) return null;
+	const offer = reviewOffer(activity);
+	if (offer) return <ReviewQuestionCard key={activity.id} activity={activity} offer={offer} onResolve={question.onResolve} />;
 	return <BotQuestionCard key={activity.id} activity={activity} harness={question.harness} onResolve={question.onResolve} />;
 }
 
@@ -11278,10 +11313,10 @@ function atCarrier(items: ConversationItem[], deliveries: readonly BatchedDelive
 		.sort((a, b) => a.sequence - b.sequence);
 }
 
-/** A question still waiting for an answer: a bubbles chat asks it as a card in the conversation. */
-function isPendingQuestionRun(run: TimelineRun): boolean {
+/** A question still waiting for an answer in the conversation: a review offer always, any other only in a bubbles chat. */
+function isPendingQuestionRun(run: TimelineRun, bubbleReplies: boolean): boolean {
 	const item = run.items[0];
-	return run.kind === "single" && item?.kind === "activity" && item.activityKind === "user_input" && item.status === "pending";
+	return run.kind === "single" && item?.kind === "activity" && item.activityKind === "user_input" && item.status === "pending" && (bubbleReplies || Boolean(reviewOffer(item)));
 }
 
 /** Mirrors the items `TimelineItem` draws nothing for, so they cannot fill an empty accordion. */

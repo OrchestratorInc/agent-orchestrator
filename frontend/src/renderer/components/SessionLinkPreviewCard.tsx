@@ -23,9 +23,11 @@ import { prCanMerge, prCardPresentation, prMergeRoute, sessionPRDisplaySummaries
 import { useSessionLinkSource } from "../lib/use-session-link-navigation";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { LOCAL_HOST } from "../lib/hosts";
-import { isOrchestratorSession, worksOutOfSight, type SessionArtifact, type WorkspaceSession } from "../types/workspace";
+import { isOrchestratorSession, isProjectBotWorkspace, worksOutOfSight, type SessionArtifact, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { AgentAvatar } from "./AgentAvatar";
+import { BotMascot } from "./bots/BotMascot";
+import { showsInV2 } from "./projectbots/ProjectBotsSidebar";
 import { HoverCardContent, useHoverCardDismiss } from "./ui/hover-card";
 import { Skeleton } from "./ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
@@ -121,9 +123,11 @@ function compactPRStatus(
 		: { label: t("pr.card.open"), tone: "neutral" };
 }
 
-function SessionCardBody({ session, detail }: { session: WorkspaceSession; detail?: string }) {
+function SessionCardBody({ session, workspace, detail }: { session: WorkspaceSession; workspace?: WorkspaceSummary; detail?: string }) {
 	const { t } = useTranslation();
-	const orchestratorV2 = useOrchestratorMode(isOrchestratorSession(session)) === "v2";
+	const mode = useOrchestratorMode(isOrchestratorSession(session));
+	const orchestratorV2 = mode === "v2";
+	const bot = workspace && isOrchestratorSession(session) && showsInV2(workspace, mode) && isProjectBotWorkspace(workspace) ? workspace.identity : undefined;
 	const prs = useMemo(() => sessionPRDisplaySummaries(session), [session]);
 	const { visible: visiblePRs, hiddenCount: hiddenPRCount } = useMemo(() => limitBoardPullRequests(prs), [prs]);
 	const status = session.statusReadiness === "unavailable"
@@ -134,7 +138,9 @@ function SessionCardBody({ session, detail }: { session: WorkspaceSession; detai
 	return (
 		<div className="space-y-1.5" role="status" aria-label={`${session.title}, ${status}`}>
 			<div className="flex min-w-0 items-start gap-2">
-				<AgentAvatar provider={session.provider} className="size-6 shrink-0" />
+				{bot
+					? <BotMascot color={bot.color} className="size-6 shrink-0" />
+					: <AgentAvatar provider={session.provider} className="size-6 shrink-0" />}
 				<div className="min-w-0 flex-1">
 					<div className="flex min-w-0 items-baseline gap-1.5">
 						<p className="min-w-0 truncate text-xs font-semibold text-foreground">{session.title}</p>
@@ -211,7 +217,7 @@ export function SessionLinkPreviewCard({
 					onOpen(event);
 				} : undefined}
 			>
-				<SessionCardBody session={session} detail={detail} />
+				<SessionCardBody session={session} workspace={workspace} detail={detail} />
 			</HoverCardContent>
 		);
 	}
