@@ -158,6 +158,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const [shared, setShared] = useState<SharedRead | null>(null);
 	const [sharedError, setSharedError] = useState<string | null>(null);
 	const [watchers, setWatchers] = useState(0);
+	const watching = watchers > 0;
 	const sharedRef = useRef<SharedRead | null>(null);
 	const sharedReadAt = useRef(0);
 	const sharedReading = useRef<Promise<void> | null>(null);
@@ -340,9 +341,9 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			const listedSessions = await collectPages((cursor) => client.listSessions(current.id, { cursor, signal: controller.signal }), 5);
 			if (controller.signal.aborted || own !== generation.current) return;
 			const items = updates.reduce(withSession, listedSessions);
+			sessionsRef.current = live.current.sessions ? keepUnchanged(sessionsRef.current, items) : items;
 			live.current.sessions = true;
-			sessionsRef.current = items;
-			setSessions(items);
+			setSessions(sessionsRef.current);
 			// A session in a project the list doesn't hold (a standalone agent
 			// started elsewhere) reads as its project only once the projects are read.
 			const known = projectsRef.current;
@@ -407,8 +408,8 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		const reading = loadSharedProjects(client, { activeOrgId: current.id, userId: meRef.current?.user.id, previous: sharedRef.current ?? undefined })
 			.then((read) => {
 				if (own !== generation.current) return;
-				sharedRef.current = read;
-				setShared(read);
+				sharedRef.current = keepUnchanged(sharedRef.current, read);
+				setShared(sharedRef.current);
 				setSharedError(null);
 			}, (cause) => {
 				// The person's own workspace is fine: only this list says it failed.
@@ -597,7 +598,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		};
 		const start = () => {
 			if (timer) clearInterval(timer);
-			timer = setInterval(tick, watchers > 0 ? LIVE_POLL_MS : IDLE_POLL_MS);
+			timer = setInterval(tick, watching ? LIVE_POLL_MS : IDLE_POLL_MS);
 		};
 		start();
 		const sub = AppState.addEventListener("change", (next) => {
@@ -608,13 +609,13 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			start();
 		});
 		return () => { if (timer) clearInterval(timer); sub.remove(); };
-	}, [refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, status, watchers]);
+	}, [refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, status, watching]);
 
-	const refreshSessionsRef = useRef(refreshSessions);
-	refreshSessionsRef.current = refreshSessions;
+	useEffect(() => {
+		if (watching && !sessionRead.current) void refreshSessions();
+	}, [refreshSessions, watching]);
 	const watch = useCallback(() => {
 		setWatchers((count) => count + 1);
-		if (!sessionRead.current) void refreshSessionsRef.current();
 		let released = false;
 		return () => {
 			if (released) return;

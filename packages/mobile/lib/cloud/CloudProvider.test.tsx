@@ -177,8 +177,9 @@ describe("CloudProvider", () => {
 		const pending = latest!.refreshSessions();
 		await act(flush);
 		const current = { id: "s1", displayName: "new" } as CloudSession;
+		let leave!: () => void;
+		act(() => { leave = latest!.watch(); });
 		await act(async () => {
-			const leave = latest!.watch();
 			latest!.upsertSession(current);
 			finish(page([{ id: "s1", displayName: "stale" }]));
 			await pending;
@@ -201,6 +202,36 @@ describe("CloudProvider", () => {
 		expect(signal.aborted).toBe(true);
 		await act(async () => { finish(page([{ id: "old" }])); await pending; });
 		expect(latest?.sessions).toEqual([{ id: "fresh" }]);
+	});
+
+	it("keeps the live poll across tab handoffs and reads immediately after leaving the board", async () => {
+		vi.useFakeTimers();
+		try {
+			fixtures.polling = true;
+			let name = "First";
+			fixtures.client.listSessions.mockImplementation(async () => page([{ id: "s1", displayName: name }]));
+			await mount();
+			let leave!: () => void;
+			await act(async () => { leave = latest!.watch(); });
+			const previous = latest!.sessions;
+			fixtures.client.listSessions.mockClear();
+			await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+			await act(async () => { leave(); leave = latest!.watch(); });
+			expect(fixtures.client.listSessions).not.toHaveBeenCalled();
+			await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+			expect(fixtures.client.listSessions).toHaveBeenCalledTimes(1);
+			expect(latest!.sessions).toBe(previous);
+			name = "Updated";
+			await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+			expect(latest!.sessions[0]?.displayName).toBe("Updated");
+			act(() => leave());
+			name = "Returned";
+			await act(async () => { leave = latest!.watch(); });
+			expect(latest!.sessions[0]?.displayName).toBe("Returned");
+			act(() => leave());
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("reads the projects and the caller's standalone agents apart, and keeps each project once", async () => {
