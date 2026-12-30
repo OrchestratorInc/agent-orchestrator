@@ -6,7 +6,7 @@ import type { components } from "../../../../api/schema";
 import { agentAccountProviderFor, agentAccountsQueryKeyFor, fetchAgentAccounts, followsSavedAccount, refreshAgentAccounts } from "../../../hooks/useAgentAccounts";
 import { apiErrorCode } from "../../../lib/api-client";
 import { useAncestorsUntilFlag } from "../../../hooks/useElementFlag";
-import { agentAuthPlansQueryKeyForHost, probeAgentAuth, useAgentAuthPlans, useStartAgentAuth, type AgentAuthAction } from "../../../hooks/useAgentAuth";
+import { agentAuthPlansQueryKeyForHost, probeAgentAuth, recordAgentSignIn, useAgentAuthPlans, useStartAgentAuth, type AgentAuthAction } from "../../../hooks/useAgentAuth";
 import { agentModelsQueryOptions, invalidateAgentModelCatalogs, refreshAgentModels } from "../../../hooks/useAgentModelsQuery";
 import {
 	agentReadinessQueryKeyForHost,
@@ -711,6 +711,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	// key included.
 	const refreshCliLogin = useCallback(async (agentId: AgentId): Promise<boolean | undefined> => {
 		const provider = agentAccountProviderFor(agentId);
+		if (agentId === "grok") void refreshAgentAccounts(queryClient, hostId).catch(() => undefined);
 		if (!provider) return undefined;
 		const accounts = await refreshAgentAccounts(queryClient, hostId).catch(() => undefined);
 		if (!accounts) return undefined;
@@ -731,6 +732,25 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		if (!mountedRef.current) return;
 		authWorkflowRef.current = { ...workflow, phase: "verifying", reason: undefined, overrideKey: undefined };
 		setAuthWorkflow(authWorkflowRef.current);
+		const closeVerified = async (connectDevice = false): Promise<boolean> => {
+			try {
+				await closeAuthTerminal(workflow.terminal.handleId, hostId);
+			} catch (error) {
+				setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? { ...current, phase: "cleanup_failed", reason: error instanceof Error ? error.message : t("settings.harness.authFailed") } : current);
+				return false;
+			}
+			if (connectDevice) {
+				// A failed connection keeps the sign-in; the row then offers Connect.
+				await recordAgentSignIn(workflow.agentId, hostId).catch(() => undefined);
+				if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return false;
+				await checkAuth(workflow.agentId, { fresh: true });
+				if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return false;
+			}
+			authWorkflowRef.current = null;
+			setAuthWorkflow(null);
+			void queryClient.invalidateQueries({ queryKey: shellKey });
+			return true;
+		};
 		if (workflow.action === "connect") {
 			let connected = false;
 			for (let attempt = 0; attempt < AUTH_VERIFY_ATTEMPTS && !connected; attempt++) {
@@ -741,8 +761,13 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				const agent = readiness?.agents.find((candidate) => candidate.id === workflow.agentId);
 				connected = checked?.agent?.authStatus === "authorized" && agent?.authentication.freshness === "fresh" && reportsAuthDiagnostic(agent, "perplexity_connected");
 			}
+			if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return;
+			if (connected) {
+				await closeVerified();
+				return;
+			}
 			setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? {
-				...current, phase: "finished", reason: t(connected ? "settings.harness.perplexityConnectDone" : "settings.harness.perplexityConnectUnconfirmed"),
+				...current, phase: "finished", reason: t("settings.harness.perplexityConnectUnconfirmed"),
 			} : current);
 			return;
 		}
@@ -768,15 +793,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		const signedOut = ownRow ? cliLoggedIn === false : result?.agent?.authStatus === "unauthorized";
 		if (done) {
 			if (!ownRow) void refreshCliLogin(workflow.agentId);
-			try {
-				await closeAuthTerminal(workflow.terminal.handleId, hostId);
-			} catch (error) {
-				setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? { ...current, phase: "cleanup_failed", reason: error instanceof Error ? error.message : t("settings.harness.authFailed") } : current);
-				return;
-			}
-			authWorkflowRef.current = null;
-			setAuthWorkflow(null);
-			void queryClient.invalidateQueries({ queryKey: shellKey });
+			if (!await closeVerified(signingIn && Boolean(agentAuthPlans.get(workflow.agentId)?.connectCommand))) return;
 			// A chat turn that sent the user here to log in gets them back.
 			if (signingIn) useUiStore.getState().completeLoginReturn(workflow.agentId, hostId, await cliAccountId(workflow.agentId));
 			return;
@@ -819,7 +836,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 						: overrideKey ? t(overrideKey.clearable ? "settings.harness.overrideKeyStored" : "settings.harness.overrideKeyEnv", { name: overrideKey.name })
 							: t("settings.harness.loginUnknown"),
 		} : current);
-	}, [checkAuth, cliAccountId, cliLoginOnOwnRow, hostId, queryClient, readinessKey, refreshCliLogin, shellKey, t]);
+	}, [agentAuthPlans, checkAuth, cliAccountId, cliLoginOnOwnRow, hostId, queryClient, readinessKey, refreshCliLogin, shellKey, t]);
 	const finishAuth = useCallback(async (workflow: AuthTerminalWorkflow) => {
 		if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId || authWorkflowRef.current.phase !== "running") return;
 		await verifyAuthWorkflow(workflow, AUTH_VERIFY_ATTEMPTS);
@@ -864,7 +881,11 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		try {
 			await closeAuthTerminal(workflow.terminal.handleId, hostId);
 			void queryClient.invalidateQueries({ queryKey: shellKey });
-			await checkAuth(workflow.agentId, { fresh: true });
+			const checked = await checkAuth(workflow.agentId, { fresh: true });
+			if (workflow.action === "login" && agentAuthPlans.get(workflow.agentId)?.connectCommand && authWorkflowSucceeded(workflow, checked?.agent?.authStatus)) {
+				await recordAgentSignIn(workflow.agentId, hostId).catch(() => undefined);
+				await checkAuth(workflow.agentId, { fresh: true });
+			}
 			if (authWorkflowRef.current?.terminal.handleId === workflow.terminal.handleId) {
 				authWorkflowRef.current = null;
 				setAuthWorkflow(null);
@@ -874,7 +895,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? { ...current, phase: "cleanup_failed", reason: error instanceof Error ? error.message : t("settings.harness.authFailed") } : current);
 			return false;
 		}
-	}, [checkAuth, hostId, queryClient, shellKey, t]);
+	}, [agentAuthPlans, checkAuth, hostId, queryClient, shellKey, t]);
 
 	// A login the panel could not confirm may still have taken: the daemon keeps
 	// re-checking readiness. Once the harness reads as logged in, close the panel
@@ -965,7 +986,10 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				providerKeysError={providerKeys.isError ? providerKeys.error.message : undefined}
 				onRetryProviderKeys={() => void providerKeys.refetch()}
 				onProviderKeysChanged={() => void invalidateProviderKeys()}
-				onClose={closeUILogin}
+				onClose={(signedIn) => {
+					closeUILogin(signedIn);
+					if (!signedIn && authPlan?.connectCommand) void checkAuth(agentId, { fresh: true });
+				}}
 				onTerminal={documentationOnly ? undefined : async () => { closeUILogin(); await startAuth(agentId, "login", true); }}
 				documentationUrl={documentationOnly && authPlan?.documentationUrl ? authPlan.documentationUrl : undefined}
 				endpoint={customEndpoint ? {

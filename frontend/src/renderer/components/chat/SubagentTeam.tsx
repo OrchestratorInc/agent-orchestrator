@@ -145,18 +145,18 @@ export function SubagentTeam({
 				// The chat draws no focus rings (styles.css), so keyboard focus is the rows' fill.
 				className="activity-summary-button group/run flex w-full min-w-0 select-none items-center gap-2 py-0.5 text-left outline-none focus-visible:rounded-md focus-visible:bg-interactive-hover [--thread-drop:12px] [--thread-x:9px]"
 			>
-				{/* Overlapping marks, each cut back short of the one over it, so two agents read
-				    as two marks rather than one shape. A mask, not a halo: the chat's canvas is
+				{/* Overlapping round chips, each bitten where the next sits, so marks with and
+				    without their own fill read alike. A mask, not a halo: the chat's canvas is
 				    clear over the window material, so no fill colour would match it. */}
-				<span aria-hidden="true" className="flex shrink-0 items-center -space-x-1.5">
+				<span aria-hidden="true" className="flex shrink-0 items-center -space-x-1">
 					{agents.slice(0, STACKED_AVATARS).map((agent, index, stacked) => (
-						<AgentAvatar
+						<span
 							key={agent.launch.id}
-							decorative
-							provider={agent.harness ?? harness ?? "claude-code"}
-							// The next mark covers the last 6px (-space-x-1.5); 2px more is the gap.
-							className={index < stacked.length - 1 ? "[mask-image:linear-gradient(to_right,#000_calc(100%-8px),transparent_calc(100%-8px))]" : undefined}
-						/>
+							// The next chip's centre is 23px in (18px less the 4px overlap, plus 9px); 1px more is the gap.
+							className={cn("grid size-icon-lg shrink-0 place-items-center rounded-full bg-interactive-active", index < stacked.length - 1 && "[mask-image:radial-gradient(circle_at_23px_50%,transparent_10px,#000_10.5px)]")}
+						>
+							<AgentAvatar decorative provider={agent.harness ?? harness ?? "claude-code"} className="size-icon-xs" />
+						</span>
 					))}
 				</span>
 				<span className="flex min-w-0 items-baseline gap-2">

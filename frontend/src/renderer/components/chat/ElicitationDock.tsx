@@ -726,7 +726,7 @@ function FormField({
 	const { t } = useTranslation();
 	const label = propertyLabel([name, property]);
 	const description = typeof property.description === "string" ? property.description : undefined;
-	const id = `elicitation-${name}`;
+	const id = `${useId()}-${name}`;
 	const errorId = `${id}-error`;
 	const options = enumOptions(property);
 	const multi = property.type === "array";
@@ -1098,6 +1098,11 @@ export function otherAnswerFields(properties: PropertyEntry[]): Map<string, stri
 		if (marker.questionId !== name && names.has(marker.questionId)) fields.set(marker.questionId, name);
 	}
 	return fields;
+}
+
+export function otherAnswerLabel(property: PropertyEntry[1]): string | undefined {
+	const marker = isRecord(property._meta) ? property._meta[CUSTOM_ANSWER_META_KEY] : undefined;
+	return isRecord(marker) && typeof marker.label === "string" && marker.label.trim() ? marker.label.trim() : undefined;
 }
 
 function initialValues(properties: PropertyEntry[]): Record<string, InputValue> {

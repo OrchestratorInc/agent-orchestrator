@@ -44,13 +44,16 @@ import { createPortal } from "react-dom";
 import { QueryClientContext } from "@tanstack/react-query";
 import { isCloudArtifactFilesQueryKeyOf } from "../../hooks/useCloudArtifacts";
 import { cloudSessionsQueryKey, remoteWorkspaceQueryKey, workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
+import { useTranslation } from "react-i18next";
+import { artifactTitle } from "../../lib/artifacts";
+import { artifactFileIcon, artifactTypeLabel } from "../artifact-file-icon";
 import { LOCAL_HOST } from "../../lib/hosts";
 import Markdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
 import type { Processor } from "unified";
 import { Markdown as WordsMarkdown, type ReactiveIslands } from "@pierre/words/react";
-import { ChevronRight, FileText, WrapText } from "@/components/app-icons";
+import { ChevronRight, WrapText } from "@/components/app-icons";
 import { artifactAtPath } from "../../../../../packages/shared/artifacts/deliverables";
 import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
 import { HoverCard, HoverCardTrigger } from "../ui/hover-card";
@@ -63,7 +66,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { isHostLocalWebLink } from "../../lib/loopback";
 import { canonicalLanguage, streamingCodeHighlighter } from "../../lib/code-highlight";
 import { fenceOf, textOf } from "../../lib/markdown-fence";
-import { CODE_ISLAND, COPY_ISLAND, EMOJI_GRAPHEME, GRAPHEME_SEGMENTER, IMAGE_ISLAND, LINK_ISLAND, codeBlockIsland, codeIsland, headingIslands, imageIsland, islandHref, linkIsland, proseIslands, unescapeHtml } from "../../lib/stream-islands";
+import { CODE_ISLAND, COPY_ISLAND, EMOJI_GRAPHEME, GRAPHEME_SEGMENTER, IMAGE_ISLAND, LINK_ISLAND, cellIslands, cellWrap, codeBlockIsland, codeIsland, headingIslands, imageIsland, islandHref, linkIsland, proseIslands, tableScroller, unescapeHtml } from "../../lib/stream-islands";
 import { pageHidden } from "../../lib/page-hidden";
 import { ChatEntrance, isChatQuiet, isComposerActivelyTyping } from "./chat-entrance";
 import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/remark-math";
@@ -106,6 +109,8 @@ import { MermaidBlock } from "./MermaidBlock";
 import { formulaHtml, MathFormula, useKatex } from "./MathFormula";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
+import { CommandRunOutput, RunCommandButton, useCommandSourceId } from "./CommandRuns";
+import { commandToRun } from "./replyBubbleParts";
 import { ChatFileIcon, FileChip } from "./ChatFileIcon";
 import { COMPOSER_CHIP_LINK_CLASS, ComposerChipFace, composerChipClass, LinkedSessionChipFace } from "./ComposerChip";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
@@ -139,6 +144,7 @@ export const ActivityTitle = memo(function ActivityTitle({ text }: { text: strin
 const PLUGINS = [remarkGfm, remarkSessionLinks, remarkHtmlBreaks];
 const MATH_PLUGINS = [...PLUGINS, remarkMath];
 const DEFAULT_EXCERPT_REHYPE_PLUGINS: NonNullable<Options["rehypePlugins"]> = [[rehypeExcerptSource, { offset: 0 }]];
+const STREAM_HTML = { br: [] };
 const STREAM_FADE = { animation: "fadeIn", duration: MOTION_MS.slow } as const;
 const MATH_FENCE = /(`{3,}|~{3,})[ \t]*math\b/i;
 const MATH_SVG = /^<svg[^>]*data-markdown="math(-display)?"[^>]*aria-label="([^"]*)"/;
@@ -527,8 +533,11 @@ function CodeBlock({ code, language, sourceNode }: { code: string; language?: st
 	const positions = excerptElementProps(sourceNode);
 	const grammar = canonicalLanguage(language);
 	const [wrap, setWrap] = useState(preferredWrap);
+	const runSourceId = useCommandSourceId(sourceNode?.properties["data-fence-open"] ? undefined : positions["data-excerpt-start"], language);
+	const command = runSourceId ? commandToRun(code) : "";
 
 	return (
+		<>
 		<div
 			{...positions}
 			className={cn(CHAT_BOX_CLASS, "group/code my-2.5")}
@@ -541,6 +550,7 @@ function CodeBlock({ code, language, sourceNode }: { code: string; language?: st
 				extra={
 					// Always shown, like every box's copy.
 					<div className="flex items-center gap-0.5">
+						{runSourceId ? <RunCommandButton command={command} sourceId={runSourceId} /> : null}
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button
@@ -570,6 +580,8 @@ function CodeBlock({ code, language, sourceNode }: { code: string; language?: st
 				</code>
 			</pre>
 		</div>
+		{runSourceId ? <CommandRunOutput command={command} sourceId={runSourceId} /> : null}
+		</>
 	);
 }
 
@@ -652,8 +664,9 @@ function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
 				inlineCode: codeIsland,
 				p: proseIslands,
 				li: proseIslands,
-				td: proseIslands,
-				th: proseIslands,
+				table: tableScroller,
+				td: cellIslands,
+				th: cellIslands,
 				h1: headingIslands,
 				h2: headingIslands,
 				h3: headingIslands,
@@ -677,6 +690,7 @@ function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
 			controls={false}
 			lineNumbers={false}
 			urlTransform={streamUrlTransform}
+			allowedHtml={STREAM_HTML}
 			islands={STREAM_ISLANDS}
 			onClickCapture={inertLinks}
 			onAuxClickCapture={inertLinks}
@@ -780,6 +794,10 @@ function hastLinkText(node: HastElement | undefined): string | undefined {
 /** Whether a markdown link wraps a picture, which marks itself. */
 function linksImage(node: HastElement | undefined): boolean {
 	return node?.children.some((child) => child.type === "element" && child.tagName === "img") ?? false;
+}
+
+function hasImage(node: HastElement | undefined): boolean {
+	return node?.children.some((child) => child.type === "element" && (child.tagName === "img" || hasImage(child))) ?? false;
 }
 
 /** Shared inline link styling for chat prose and the composer. */
@@ -1286,13 +1304,13 @@ const COMPONENTS: Components = {
 		</div>
 	),
 	thead: ({ children }) => <thead className="bg-raised/40">{children}</thead>,
-	th: ({ children, node: _node, ...props }) => (
-		<th {...props} className="border-b border-border px-2.5 py-1.5 text-left font-medium text-muted-foreground">
+	th: ({ children, node, ...props }) => (
+		<th {...props} data-cell-wrap={cellWrap(textOf(children), hasImage(node))} className="border-b border-border px-2.5 py-1.5 text-left font-medium text-muted-foreground">
 			{compactEmoji(children)}
 		</th>
 	),
-	td: ({ children, node: _node, ...props }) => (
-		<td {...props} className="border-b border-border/60 px-2.5 py-1.5 align-top">{compactEmoji(children)}</td>
+	td: ({ children, node, ...props }) => (
+		<td {...props} data-cell-wrap={cellWrap(textOf(children), hasImage(node))} className="border-b border-border/60 px-2.5 py-1.5 align-top">{compactEmoji(children)}</td>
 	),
 
 	blockquote: ({ children }) => (
@@ -1449,6 +1467,7 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 		const sessionIds = new Set(fresh.flatMap((href) => parseArtifactLink(href)?.sessionId ?? []));
 		void queryClient.invalidateQueries({ predicate: (query) => isCloudArtifactFilesQueryKeyOf(query.queryKey, sessionIds) });
 	}, [unlisted, source.ready, queryClient, remoteHostId, sessionLinkSourceKind]);
+	const { t } = useTranslation();
 	const turn = useContext(TurnArtifactPaths);
 	const previews = cards.filter(({ session, artifact }) => !turn || turn.sessionId !== session.id || !turn.paths.has(artifact.path));
 	if (previews.length === 0) return null;
@@ -1457,6 +1476,7 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 		<ul className="flex min-w-0 flex-wrap gap-2" data-reply-artifacts="">
 			{previews.map(({ href, session, artifact }) => {
 				const row = { ...artifact, sessionId: session.id, sessionTitle: "", cloud: session.cloud, hostId: session.hostId };
+				const KindIcon = artifactFileIcon(artifact);
 				return (
 					<li key={href} className="w-40 min-w-0">
 						<HoverCard>
@@ -1469,8 +1489,9 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 										<ArtifactTileThumbnail chat key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
 									</span>
 									<span className="flex min-w-0 items-center gap-1.5 px-2 py-1.5">
-										<FileText aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
-										<span className="min-w-0 flex-1 truncate text-xs text-foreground">{artifact.name}</span>
+										<KindIcon aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
+										<span className="min-w-0 flex-1 truncate text-xs text-foreground">{artifactTitle(artifact.name)}</span>
+										<span className="shrink-0 text-xs text-muted-foreground">{artifactTypeLabel(t, artifact)}</span>
 										<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
 									</span>
 								</Pressable>

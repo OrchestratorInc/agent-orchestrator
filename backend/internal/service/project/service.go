@@ -107,19 +107,25 @@ type Service struct {
 	githubRepos    ports.GitHubRepositoryResolver
 	dataDir        string
 	projectFiles   FilesWriter
+	greeter        OrchestratorGreeter
 	supportsChat   func(domain.AgentHarness) bool
 	mode           func(context.Context) (domain.OrchestratorMode, error)
 	// addMu serialises the whole body of Add. Workspace registration performs
 	// filesystem mutations (git init, .gitignore writes, commits) that are not
 	// covered by the store's own writeMu, so path/id conflict checks plus the
 	// subsequent mutation must be atomic from the perspective of concurrent callers.
-	addMu            sync.Mutex
-	workspaceCloneMu sync.Mutex
+	addMu           sync.Mutex
+	workspaceClones sync.Map // *workspaceClone by folder
 }
 
 const maxDisplayNameLen = 100
 
 var _ Manager = (*Service)(nil)
+
+// OrchestratorGreeter has a running orchestrator open its chat.
+type OrchestratorGreeter interface {
+	GreetSetUpOrchestrator(ctx context.Context, id domain.ProjectID)
+}
 
 // Deps captures optional collaborators for project use-cases.
 type Deps struct {
@@ -152,6 +158,8 @@ type Deps struct {
 	// ProjectFiles rewrites REPOS.md and OBJECTIVE.md in a project's live
 	// orchestrator folders. Left nil, only the owned root's copy is written.
 	ProjectFiles FilesWriter
+	// Greeter greets for an orchestrator once its first-open setup is done. Left nil, none does.
+	Greeter OrchestratorGreeter
 	// SupportsChat reports whether an agent has a Chat driver, so a project
 	// whose orchestrator agent has none is not shown as an Orchestrator V2
 	// orchestrator. Left nil, every agent counts as supported.
@@ -184,6 +192,7 @@ func NewWithDeps(d Deps) *Service {
 		dataDir:        d.DataDir,
 		supportsChat:   d.SupportsChat,
 		projectFiles:   d.ProjectFiles,
+		greeter:        d.Greeter,
 		mode:           d.OrchestratorMode,
 	}
 	if s.clock == nil {
@@ -1128,9 +1137,20 @@ func (m *Service) Remove(ctx context.Context, id domain.ProjectID) (RemoveResult
 }
 
 func (m *Service) refuseRegisteredPath(ctx context.Context, path string, id domain.ProjectID, activeProjects []domain.ProjectRecord) error {
+	existing, registered, err := m.registeredProject(ctx, path, activeProjects)
+	if err != nil || !registered {
+		return err
+	}
+	return apierr.Conflict("PATH_ALREADY_REGISTERED", "A project at this path is already registered", map[string]any{
+		"existingProjectId":  existing.ID,
+		"suggestedProjectId": string(m.suggestID(ctx, id)),
+	})
+}
+
+func (m *Service) registeredProject(ctx context.Context, path string, activeProjects []domain.ProjectRecord) (domain.ProjectRecord, bool, error) {
 	existing, registered, err := m.store.FindProjectByPath(ctx, path)
 	if err != nil {
-		return apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+		return domain.ProjectRecord{}, false, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
 	}
 	if !registered {
 		// Existing records retain the user's chosen path. Compare directory
@@ -1146,13 +1166,7 @@ func (m *Service) refuseRegisteredPath(ctx context.Context, path string, id doma
 			}
 		}
 	}
-	if !registered {
-		return nil
-	}
-	return apierr.Conflict("PATH_ALREADY_REGISTERED", "A project at this path is already registered", map[string]any{
-		"existingProjectId":  existing.ID,
-		"suggestedProjectId": string(m.suggestID(ctx, id)),
-	})
+	return existing, registered, nil
 }
 
 func (m *Service) suggestID(ctx context.Context, base domain.ProjectID) domain.ProjectID {

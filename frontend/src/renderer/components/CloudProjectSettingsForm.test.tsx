@@ -143,6 +143,26 @@ describe("Cloud project settings", () => {
 		expect(screen.getByRole("button", { name: `${label} agent` })).toHaveTextContent(agent === "codex" ? "Codex" : "Claude Code");
 	});
 
+	it("saves a Grok effort Codex and Claude Code do not have, and a rename beside it", async () => {
+		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features: [], chatHarnesses: ["claude-code", "codex", "grok"] } });
+		project.config.worker = { agent: "grok", agentConfig: { model: "gpt-6-luna", effort: "minimal" } };
+		mocks.localGet.mockResolvedValue({ data: { selectionMode: "catalog", allowCustom: true, models: [
+			{ id: "gpt-6-luna", label: "GPT 6 Luna", isDefault: true, efforts: ["none", "minimal", "low"], defaultEffort: "low" },
+		] } });
+		const general = mount("general");
+		await userEvent.click(await screen.findByRole("button", { name: "Edit Project name" }));
+		const name = screen.getByRole("textbox", { name: "Project name" });
+		await userEvent.clear(name);
+		await userEvent.type(name, "Renamed");
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { displayName: "Renamed" }));
+		general.unmount();
+		mount();
+		await waitFor(() => expect(screen.getByRole("button", { name: "Worker Effort" })).toHaveTextContent("Minimal"));
+		await userEvent.click(screen.getByRole("button", { name: "Worker Effort" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "None" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { worker: { agent: "grok", agentConfig: { model: "gpt-6-luna", effort: "none", permissions: "", mode: "" } } } }));
+	});
+
 	it("edits an agy reviewer's model and approval, its effort riding in the model id", async () => {
 		project.config.reviewers = [{ harness: "agy", agentConfig: { permissions: "auto" } }];
 		// agy's list names each effort as its own model id and reports no separate levels.

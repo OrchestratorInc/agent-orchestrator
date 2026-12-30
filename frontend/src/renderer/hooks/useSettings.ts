@@ -8,9 +8,10 @@
 
 import { type Query, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
-import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { useEffect } from "react";
+import { apiClient, apiErrorMessage, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "../lib/api-client";
 import { getEventsConnectionState } from "../lib/events-connection";
-import { clientForHost } from "../lib/host-clients";
+import { backgroundCIClient, clientForHost } from "../lib/host-clients";
 import { setArchiveOnMergeSnapshot } from "../lib/archive-on-merge-snapshot";
 import { setOrchestratorModeSnapshot } from "../lib/orchestrator-mode-snapshot";
 import { captureRendererEvent, type ArchiveOnMergeChangeSource } from "../lib/telemetry";
@@ -56,10 +57,11 @@ export interface Settings {
 	commitAttribution?: boolean;
 	/** Every agent gets the user's skills it does not load itself. */
 	skillSharing?: boolean;
+	/** Agents can run scripts in the Browser panel. Absent where the switch would do nothing. */
+	browserScripts?: boolean;
 	/** A worker session is archived once all its pull requests merge. */
 	archiveOnMerge?: boolean;
-	/** Developer mode: the design canvas. New chat sessions get its tools and the app shows the Canvas tab. */
-	canvas?: boolean;
+	backgroundCi?: boolean;
 	/** The daemon's copy of the Notifications revamp switch. Absent on a daemon that predates it. */
 	notificationsRevamp?: boolean;
 	/** Which interface the app shows: V1 (projects) or V2 (bots). Absent on a daemon that predates V2. */
@@ -124,10 +126,11 @@ export function settingsQueryOptions(hostId?: string) {
 				commitAttribution: data?.commitAttribution ?? false,
 				// Absent on a daemon that predates the setting, which hides the row.
 				skillSharing: data?.skillSharing,
+				browserScripts: data?.browserScripts ?? undefined,
 				// Absent on a daemon that predates the setting, which hides the row.
 				archiveOnMerge: data?.archiveOnMerge,
 				// Absent on a daemon that predates the setting, which hides the row.
-				canvas: data?.canvas,
+				backgroundCi: data?.backgroundCi,
 				// Absent on a daemon that predates it, which has nothing to sync.
 				notificationsRevamp: data?.notificationsRevamp,
 				// Absent on a daemon that predates V2, which keeps the switch hidden.
@@ -172,10 +175,21 @@ export function useSettings(hostId?: string, enabled = true) {
 }
 
 /**
- * Drives the local settings poll from one place. Mounted once by the shell; it
+ * Drives the local settings poll from one place. Mounted once at the root; it
  * never re-renders its host (notifyOnChangeProps: []), it only keeps the timer.
  */
 export function useSettingsPolling() {
+	const queryClient = useQueryClient();
+	useEffect(() => {
+		// A read from before the daemon's address was known waits out its retries, up to 16 s: read again once it is.
+		const readNow = (addressChanged: boolean) => {
+			const state = queryClient.getQueryState(settingsQueryKey);
+			if (!hasTrustedApiBaseUrl() || !state || state.data !== undefined || (!addressChanged && state.fetchFailureCount === 0)) return;
+			void queryClient.cancelQueries({ queryKey: settingsQueryKey, exact: true }).then(() => queryClient.refetchQueries({ queryKey: settingsQueryKey, exact: true }));
+		};
+		readNow(false);
+		return subscribeApiBaseUrl(() => readNow(true));
+	}, [queryClient]);
 	useQuery({ ...settingsQueryOptions(), refetchInterval: settingsRefetchInterval, notifyOnChangeProps: [] });
 }
 
@@ -323,12 +337,11 @@ export function useUpdateCommitAttribution() {
 	};
 }
 
-/** Switches sharing the user's skills with every agent. A running session follows at its next resume. */
-export function useUpdateSkillSharing() {
+function useSettingSwitch(path: "/api/v1/settings/skill-sharing" | "/api/v1/settings/browser-scripts") {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({
 		mutationFn: async (enabled: boolean) => {
-			const { data, error } = await apiClient.PATCH("/api/v1/settings/skill-sharing", {
+			const { data, error } = await apiClient.PATCH(path, {
 				body: { enabled },
 			});
 			if (error) throw error;
@@ -344,6 +357,12 @@ export function useUpdateSkillSharing() {
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};
 }
+
+/** Switches sharing the user's skills with every agent. A running session follows at its next resume. */
+export const useUpdateSkillSharing = () => useSettingSwitch("/api/v1/settings/skill-sharing");
+
+/** Switches agents' browser scripts, from the next browser command. */
+export const useUpdateBrowserScripts = () => useSettingSwitch("/api/v1/settings/browser-scripts");
 
 /** Switches archiving worker sessions once all their pull requests merge; a
  * saved change is reported with where it was made. */
@@ -371,26 +390,20 @@ export function useUpdateArchiveOnMerge(source: ArchiveOnMergeChangeSource) {
 	};
 }
 
-/** Switches the design canvas (Developer mode). Sessions already running keep the tools they started with. */
-export function useUpdateCanvas() {
+export function useUpdateBackgroundCI(hostId?: string) {
 	const queryClient = useQueryClient();
+	const key = hostId ? ["settings", hostId] : settingsQueryKey;
 	const mutation = useMutation({
 		mutationFn: async (enabled: boolean) => {
-			const { data, error } = await apiClient.PATCH("/api/v1/settings/canvas", {
+			const { data, error } = await backgroundCIClient(hostId).PATCH("/api/v1/settings/background-ci", {
 				body: { enabled },
 			});
 			if (error) throw error;
 			return data;
 		},
-		// The daemon is the source of truth: refetch instead of assuming the write.
-		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: key, exact: true }),
 	});
-
-	return {
-		update: (enabled: boolean) => mutation.mutate(enabled),
-		saving: mutation.isPending,
-		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
-	};
+	return { update: mutation.mutate, saving: mutation.isPending, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
 }
 
 export type ClaudeInChromeMode = components["schemas"]["ControllersUpdateClaudeInChromeRequest"]["mode"];

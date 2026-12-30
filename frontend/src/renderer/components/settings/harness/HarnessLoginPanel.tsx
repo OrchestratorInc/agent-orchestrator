@@ -397,10 +397,12 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	// while, say so and make the terminal login the main action.
 	useEffect(() => {
 		setStalled(false);
-		if (operation?.status !== "running" || operation.method !== "native" || operation.nativePrompt !== "waiting") return;
+		if (operation?.status !== "running" || operation.method !== "native" || operation.nativePrompt !== "waiting" || operation.loginUrl) return;
 		const timer = window.setTimeout(() => setStalled(true), NATIVE_STALL_MS);
 		return () => window.clearTimeout(timer);
-	}, [operation?.id, operation?.status, operation?.method, operation?.nativePrompt]);
+	}, [operation?.id, operation?.status, operation?.method, operation?.nativePrompt, operation?.loginUrl]);
+	const approvesInBrowser = operation?.method === "native" && Boolean(operation.loginUrl);
+	const connecting = operation?.nativePrompt === "connecting";
 	const needsTerminal = running && (operation?.nativePrompt === "terminal_required" || stalled);
 	const toggleEndpoint = () => {
 		if (locked) return;
@@ -537,6 +539,8 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		: operation?.status === "failed" ? t("settings.harness.loginUi.failed")
 		: operation?.status === "timed_out" ? t("settings.harness.loginUi.timedOut")
 		: operation?.status === "cancelled" ? t("settings.harness.loginUi.cancelled")
+		: running && connecting ? t("settings.harness.perplexityConnecting")
+		: running && approvesInBrowser ? t(operation?.deviceCode ? "settings.harness.loginUi.matchCode" : "settings.harness.loginUi.waiting")
 		: running ? selectedMethodId === "native" ? t(operation?.nativePrompt === "terminal_required" ? "settings.harness.loginUi.nativeFallback" : operation?.nativePrompt === "menu" ? "settings.harness.loginUi.nativeMenu" : stalled ? "settings.harness.loginUi.nativeStalled" : "settings.harness.loginUi.nativeWaiting") : t(method?.secret ? "settings.harness.loginUi.saving" : operation?.deviceCode ? "settings.harness.loginUi.waitingForCode" : "settings.harness.loginUi.waiting") : "";
 
 	const secretPlaceholder = (id: string) => id === "setup_token" ? t("settings.harness.loginUi.setupTokenPlaceholder")
@@ -742,7 +746,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 			{!onTerminal && documentationUrl && !connected && <Button variant="outline" size="sm" disabled={busy || verifying} onClick={() => act(() => aoBridge.app.openExternal(documentationUrl))}><ExternalLink aria-hidden="true" />{t("settings.harness.viewDocumentation")}</Button>}
 			<div className="flex flex-wrap items-center justify-end gap-2">
 				{operation?.loginUrl && running && (agentId !== "claude-code" || operation.acceptsCode) && !(remote && agentId === "codex" && operation.method === "browser") && <Button size="sm" onClick={() => act(() => aoBridge.app.openExternal(operation.loginUrl!))}><ExternalLink aria-hidden="true" />{t("settings.harness.loginUi.openBrowser")}</Button>}
-				{running && operation?.method === "native" && operation.nativePrompt !== "terminal_required" && <Button loading={verifying} loadingLabel={t("settings.harness.health.checking")} variant="outline" size="sm" disabled={busy} onClick={() => void checkNativeSignIn()}><Check aria-hidden="true" />{t("settings.harness.loginUi.nativeCheck")}</Button>}
+				{running && operation?.method === "native" && agentId !== "perplexity" && operation.nativePrompt !== "terminal_required" && <Button loading={verifying} loadingLabel={t("settings.harness.health.checking")} variant="outline" size="sm" disabled={busy} onClick={() => void checkNativeSignIn()}><Check aria-hidden="true" />{t("settings.harness.loginUi.nativeCheck")}</Button>}
 				{needsTerminal && onTerminal && <Button size="sm" disabled={busy} onClick={() => void leave(true)}><Terminal aria-hidden="true" />{t("settings.harness.loginUi.terminal")}</Button>}
 				<Button variant="outline" size="sm" disabled={busy || verifying} onClick={() => void leave()}>{t(connected ? "common.close" : "settings.harness.loginUi.cancel")}</Button>
 			</div>

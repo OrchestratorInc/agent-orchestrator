@@ -27,10 +27,12 @@
 		"ao/no-hover-motion": "error",
 		"ao/no-misaligned-inline-chip": "error",
 		"ao/no-decorative-gradient": "error",
+		"ao/no-ellipsis-copy": "warn",
 		"ao/motion-tokens": "error",
 		"ao/no-uppercase-labels": "error",
 		"ao/no-raw-button": "error",
 		"ao/no-unscoped-has": "error",
+		"ao/require-concentric-row-action": "error",
 		"ao/require-suppression-reason": "error",
 		"no-restricted-imports": [
 			"error",
@@ -148,8 +150,6 @@
 		},
 		{
 			"files": [
-				"src/renderer/components/ArtifactFindScope.tsx",
-				"src/renderer/components/FindBar.tsx",
 				"src/renderer/components/InspectorInfoRow.tsx",
 				"src/renderer/components/PRActions.tsx",
 				"src/renderer/components/PRCardDetails.tsx",

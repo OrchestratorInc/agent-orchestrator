@@ -24,7 +24,7 @@ export function SessionFiles({ session, ...props }: SessionFilesProps) {
 
 function CloudSessionFiles({ orgId, session, ...props }: SessionFilesProps & { orgId: string }) {
 	const { t } = useTranslation();
-	const { client } = useCloudCp();
+	const { client, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const queryClient = useQueryClient();
 	const hostId = cloudHostId(orgId);
 	const workspaceReady = useCloudWorkspaceReady(session);
@@ -37,7 +37,10 @@ function CloudSessionFiles({ orgId, session, ...props }: SessionFilesProps & { o
 		const retryStartup = problem?.phase === "failed" && !isWorkspaceFailure(problem);
 		const restart = () => {
 			setRestartError(undefined);
-			void (retryStartup ? retryCloudSessionStartup : resumeCloudSession)(client, orgId, session.id)
+			const request = retryStartup
+				? retryCloudSessionStartup(client, orgId, session.id)
+				: resumeCloudSession(client, orgId, session.id, { baseUrl, userId });
+			void request
 				.then(() => refreshCloudSessionLifecycle(queryClient))
 				.catch((error: unknown) => setRestartError(retryStartup ? startupRetryErrorText(t, error) : error instanceof Error ? error.message : String(error)));
 		};

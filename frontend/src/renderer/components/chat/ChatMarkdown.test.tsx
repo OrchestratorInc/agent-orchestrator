@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as rtlRender, screen, waitFor, type RenderOptions } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useContext, type ReactElement, type ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as appLinks from "../AppLink";
 import { captureExcerptSnapshot } from "../../lib/chat-excerpt-snapshot";
 import { aoBridge } from "../../lib/bridge";
@@ -65,6 +65,7 @@ vi.mock("../../lib/use-session-link-navigation", async () => {
 // Mermaid needs real SVG layout APIs jsdom lacks; pin the routing boundary and
 // let MermaidBlock.test.tsx own the block's states.
 vi.mock("../../lib/mermaid-diagram", () => ({
+	getCachedMermaidDiagram: () => undefined,
 	isRenderableDiagram: (code: string) => code.trim().length > 0 && code.length <= 20_000,
 	renderMermaidDiagram: vi.fn(async () => '<svg xmlns="http://www.w3.org/2000/svg"><g>diagram</g></svg>'),
 }));
@@ -276,6 +277,13 @@ describe("ChatMarkdown", () => {
 		expect(screen.getByRole("cell", { name: "a.ts" })).toBeInTheDocument();
 		const scroller = table.closest("div");
 		expect(scroller?.className).toContain("overflow-x-auto");
+	});
+
+	it.each([false, true])("wraps long cells and keeps short ones whole (streaming=%s)", (streaming) => {
+		const text = "| n | date | page | note |\n| --- | --- | --- | --- |\n| 1,200 | 2026-01-14 | https://example.com/guides/linux-server/ | two words |\n| `v1.2` | **ok** | `sha256:9f86d081884c7d65` | 12345678<br>abcdefgh |\n| ![build-status-badge](https://example.com/badge.svg) | ![](https://example.com/a.svg) ok | ![a-very-long-image-name](https://example.com/b.svg) done | x |\n\nend";
+		const { container } = renderWithQueries(<ChatMarkdown text={text} streaming={streaming} />);
+		expect([...container.querySelectorAll("td")].map((cell) => cell.getAttribute("data-cell-wrap"))).toEqual(["never", "never", "anywhere", null, "never", "never", "anywhere", null, null, null, null, "never"]);
+		expect(container.querySelector("table")?.closest("[data-no-swipe-nav]")).not.toBeNull();
 	});
 
 	it("renders <br> in a table cell as a line break, not literal text", () => {
@@ -1283,9 +1291,9 @@ describe("ChatMarkdown", () => {
 					</ChatImageSourceProvider>
 				</ChatLinkProvider>,
 			);
-			await userEvent.click(screen.getByRole("button", { name: "plan.md" }));
+			await userEvent.click(screen.getByRole("button", { name: /^Plan/ }));
 			expect(openSession).toHaveBeenCalledWith(workerLink);
-			await userEvent.click(screen.getByRole("button", { name: "Open plan.md, created in this turn" }));
+			await userEvent.click(screen.getByRole("button", { name: "Open Plan, created in this turn" }));
 			expect(openArtifact).toHaveBeenCalledWith({ path: "plan.md" });
 		} finally {
 			vi.unstubAllGlobals();
@@ -1300,7 +1308,7 @@ describe("ChatMarkdown", () => {
 			<ReplyArtifactCards hrefs={["ao://sessions/project/worker-1/artifacts/shot.png"]} />
 		</ChatLinkProvider></QueryClientProvider>;
 		const view = render(cards());
-		expect(screen.queryByRole("button", { name: /shot\.png/ })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /^Shot/ })).not.toBeInTheDocument();
 		view.rerender(cards());
 		expect(reread).toHaveBeenCalledTimes(1);
 		expect(reread).toHaveBeenCalledWith({ queryKey: ["workspaces"] });
@@ -1308,7 +1316,7 @@ describe("ChatMarkdown", () => {
 		vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
 		try {
 			view.rerender(cards());
-			expect(screen.getByRole("button", { name: /shot\.png/ })).toBeInTheDocument();
+			expect(screen.getByRole("button", { name: /^Shot/ })).toBeInTheDocument();
 		} finally {
 			vi.unstubAllGlobals();
 		}
@@ -1876,7 +1884,17 @@ describe("ActivityTitle", () => {
 
 
 describe("ChatMarkdown math", () => {
+	beforeAll(async () => {
+		await import("../../lib/katex");
+	});
 	afterEach(() => useUiStore.setState({ renderMath: false }));
+
+	it.each([false, true])("reads a formula in a cell as its source (streaming=%s)", async (streaming) => {
+		useUiStore.setState({ renderMath: true });
+		const { container } = render(<ChatMarkdown text={"| a | b |\n| --- | --- |\n| $\\frac{a+b}{c+d}$ | $a+b=c$ |\n\nend"} streaming={streaming} />);
+		await waitFor(() => expect(container.querySelectorAll("td .katex")).toHaveLength(2));
+		expect([...container.querySelectorAll("td")].map((cell) => cell.getAttribute("data-cell-wrap"))).toEqual([null, "never"]);
+	});
 
 	it("stops repairing a paused stream's prose once math turns it into a formula", async () => {
 		const { container } = render(<ChatMarkdown text="Paused at $a~b$" streaming />);
