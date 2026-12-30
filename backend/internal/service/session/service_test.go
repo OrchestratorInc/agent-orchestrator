@@ -7171,3 +7171,59 @@ func TestFileSendUnconfirmedPreservesHandle(t *testing.T) {
 		t.Fatalf("delivery failure: %v", err)
 	}
 }
+
+type archivingCommander struct {
+	*fakeCommander
+	store *fakeStore
+	busy  int
+}
+
+func (c *archivingCommander) RestoreWithSettings(ctx context.Context, id domain.SessionID, picks sessionmanager.RestoreSettings) (sessionmanager.RestoreResult, error) {
+	if err := ctx.Err(); err != nil {
+		return sessionmanager.RestoreResult{}, err
+	}
+	if c.busy > 0 {
+		c.busy--
+		return sessionmanager.RestoreResult{}, sessionmanager.ErrOperationInProgress
+	}
+	rec := c.store.sessions[id]
+	rec.IsTerminated = false
+	c.store.sessions[id] = rec
+	c.restoreResult.Session = rec
+	return c.fakeCommander.RestoreWithSettings(ctx, id, picks)
+}
+
+func TestSendRestoringDeliversOnceToAnArchivedWorker(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		kind         domain.SessionKind
+		refusal      error
+		wantRestores int
+		wantSends    int
+	}{
+		{"chat refused during the archive", domain.KindWorker, chatsvc.ErrNoController, 1, 2},
+		{"already archived", domain.KindWorker, sessionmanagerAPIError("SESSION_TERMINATED", "Session is terminated"), 1, 2},
+		{"unclear failure is not sent again", domain.KindWorker, errors.New("connection lost"), 0, 1},
+		{"orchestrator stays archived", domain.KindOrchestrator, chatsvc.ErrNoController, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: tc.kind, Mode: domain.SessionModeChat, IsTerminated: true}
+			fc := &archivingCommander{fakeCommander: &fakeCommander{}, store: st, busy: 1}
+			svc := NewWithDeps(Deps{Manager: fc, Store: st})
+			ctx, hangUp := context.WithCancel(context.Background())
+			sends := 0
+			err := svc.SendRestoring(ctx, "mer-1", func(sendCtx context.Context) error {
+				sends++
+				hangUp()
+				if st.sessions["mer-1"].IsTerminated {
+					return tc.refusal
+				}
+				return sendCtx.Err()
+			})
+			if (err == nil) != (tc.wantRestores == 1) || len(fc.restoredIDs) != tc.wantRestores || sends != tc.wantSends {
+				t.Fatalf("err = %v, restores = %d, sends = %d", err, len(fc.restoredIDs), sends)
+			}
+		})
+	}
+}

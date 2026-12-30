@@ -66,17 +66,24 @@ func (c *ConversationsController) steerOrSend(w http.ResponseWriter, r *http.Req
 		}
 		defer release()
 	}
-	result, err := svc.SteerOrSend(
-		r.Context(),
-		domain.SessionID(chi.URLParam(r, "sessionId")),
-		ports.ChatUserMessage{
-			Text: req.Text, Content: content, ClientMessageID: req.ClientMessageID, UploadedFiles: hasFiles,
-			SenderSessionID: req.SenderSessionID, Origin: domain.MessageOriginHuman,
-			SenderDisplayName: senderName(r, req.SenderName, req.SenderSessionID),
-			SenderHost:        senderHost(r, req.SenderHost, req.SenderSessionID),
-		},
-		req.RecoverOnly,
-	)
+	id := domain.SessionID(chi.URLParam(r, "sessionId"))
+	message := ports.ChatUserMessage{
+		Text: req.Text, Content: content, ClientMessageID: req.ClientMessageID, UploadedFiles: hasFiles,
+		SenderSessionID: req.SenderSessionID, Origin: domain.MessageOriginHuman,
+		SenderDisplayName: senderName(r, req.SenderName, req.SenderSessionID),
+		SenderHost:        senderHost(r, req.SenderHost, req.SenderSessionID),
+	}
+	var result chatsvc.SteerOrSendResult
+	send := func(ctx context.Context) (sendErr error) {
+		result, sendErr = svc.SteerOrSend(ctx, id, message, req.RecoverOnly)
+		return sendErr
+	}
+	var err error
+	if req.RecoverOnly {
+		err = send(r.Context())
+	} else {
+		err = c.Sessions.sendRestoring(r.Context(), id, send)
+	}
 	if err != nil {
 		writeSteerError(w, r, err)
 		return

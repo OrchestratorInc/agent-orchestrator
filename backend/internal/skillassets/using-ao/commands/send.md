@@ -2,6 +2,9 @@
 
 Send a message to a running agent session without killing and respawning it.
 
+A message to an archived worker restores it first, which can take a minute. An
+archived orchestrator refuses the message.
+
 Plain `ao send` delivers a separate message. If a Chat session is busy with a
 running turn, the message is queued and delivered as its own turn after the
 current turn ends; it does not reach the running turn. To correct or redirect

@@ -2928,6 +2928,18 @@ func (c *SessionsController) cleanup(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// sendRestoring brings an archived worker back for a message someone wrote to it.
+func (c *SessionsController) sendRestoring(ctx context.Context, id domain.SessionID, send func(context.Context) error) error {
+	if c != nil {
+		if restorer, ok := c.Svc.(interface {
+			SendRestoring(context.Context, domain.SessionID, func(context.Context) error) error
+		}); ok {
+			return restorer.SendRestoring(ctx, id, send)
+		}
+	}
+	return send(ctx)
+}
+
 func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/send")
@@ -2975,15 +2987,22 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 		options := ports.MessageDeliveryOptions{ClientMessageID: in.ClientMessageID, Content: images, AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name, SenderHost: host}
 		switch sender := c.Svc.(type) {
 		case sessionMessageDeliveryStateSender:
-			delivery, err = sender.SendWithDeliveryState(r.Context(), sessionID(r), message, attachment, options)
+			err = c.sendRestoring(r.Context(), sessionID(r), func(ctx context.Context) (sendErr error) {
+				delivery, sendErr = sender.SendWithDeliveryState(ctx, sessionID(r), message, attachment, options)
+				return sendErr
+			})
 		case sessionMessageOptionsSender:
-			err = sender.SendWithOptions(r.Context(), sessionID(r), message, attachment, options)
+			err = c.sendRestoring(r.Context(), sessionID(r), func(ctx context.Context) error {
+				return sender.SendWithOptions(ctx, sessionID(r), message, attachment, options)
+			})
 		default:
 			apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/send")
 			return
 		}
 	} else {
-		err = c.Svc.Send(r.Context(), sessionID(r), message, attachment)
+		err = c.sendRestoring(r.Context(), sessionID(r), func(ctx context.Context) error {
+			return c.Svc.Send(ctx, sessionID(r), message, attachment)
+		})
 	}
 	if errors.Is(err, chatsvc.ErrControllerHandoff) || errors.Is(err, sessionmanager.ErrInterfaceTransitionInProgress) {
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_INTERFACE_TRANSITION",

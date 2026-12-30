@@ -1530,9 +1530,14 @@ func (s *Service) Restore(ctx context.Context, id domain.SessionID) (RestoreOutc
 }
 
 // RestoreWithSettings restores a terminated session on picks, a model and
-// effort in place of the saved ones; empty picks keep them.
+// effort in place of the saved ones; empty picks keep them. It waits, bounded,
+// for an archive or another restore that is still running.
 func (s *Service) RestoreWithSettings(ctx context.Context, id domain.SessionID, picks RestoreSettings) (RestoreOutcome, error) {
 	res, err := s.manager.RestoreWithSettings(ctx, id, picks)
+	for deadline := time.Now().Add(restoreWaitLimit); errors.Is(err, sessionmanager.ErrOperationInProgress) && time.Now().Before(deadline) && ctx.Err() == nil; {
+		time.Sleep(restoreRetryPoll)
+		res, err = s.manager.RestoreWithSettings(ctx, id, picks)
+	}
 	if err != nil {
 		apiErr := s.relaunchAPIError(ctx, id, err, true)
 		s.emitRelaunchFailed(ctx, "restore_session", id, err, apiErr)
