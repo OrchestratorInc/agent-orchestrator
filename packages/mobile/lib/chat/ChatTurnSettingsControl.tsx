@@ -48,6 +48,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	const modelChoices = splitModelChoices(modelRow?.choices ?? [], snapshot.harness);
 	const parts = turnSettingsParts(snapshot, models, options);
 	const off = Boolean(disabled);
+	const modelOff = off || Boolean(otherAgents?.started);
 
 	// Only a real change is worth a tick and a write.
 	const choose = (row: TurnSettingRow, value: string) => {
@@ -68,7 +69,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	const settingOpen = openMenu?.startsWith("setting:") ?? false;
 	const agentOpen = openMenu?.startsWith("agent") ?? false;
 	const modelMenuOpen = openMenu === "model" || openMenu === "older" || settingOpen || agentOpen;
-	const pending = otherAgents?.pending;
+	const pending = otherAgents?.pending ?? otherAgents?.started;
 	// Another agent's model only records the pick; the switch runs with the
 	// next message. Another model of the agent already picked keeps what was
 	// turned on for it (see repickedSwitch).
@@ -108,7 +109,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 						permissions?.slider.setOpen(false);
 						modelWheel.slider.setOpen(!modelWheel.slider.isOpen());
 					}}
-					enabled={!off && Boolean(modelRow || otherRows.length || otherAgents?.agents.length)}
+					enabled={!modelOff && Boolean(modelRow || otherRows.length || otherAgents?.agents.length)}
 					testTag="chat-model"
 					// The capsule shows the model alone; TalkBack hears what it is a choice of.
 					contentDescription={pending ? `Next message switches to ${otherAgents?.agents.find((agent) => agent.id === pending.harness)?.label ?? pending.harness}, ${pending.modelLabel}` : parts.model ? `Model, ${parts.model}` : "Model"}
@@ -204,7 +205,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 			}
 			// The effort as a speedometer lit to the chosen level; a tap opens the
 			// slider over the composer.
-			effort={effort && (effort.choices.length || effort.toggles) ? <EffortSliderGauge slider={effort.slider} choices={effort.choices} toggles={effort.toggles} onPress={() => { close(); permissions?.slider.setOpen(false); modelWheel?.slider.setOpen(false); }} disabled={off} testID="chat-effort" /> : null}
+			effort={effort && (effort.choices.length || effort.toggles) ? <EffortSliderGauge slider={effort.slider} choices={effort.choices} toggles={effort.toggles} onPress={() => { close(); permissions?.slider.setOpen(false); modelWheel?.slider.setOpen(false); }} disabled={modelOff} testID="chat-effort" /> : null}
 			// The permission mode as its own icon, as desktop's picker leads with
 			// it; a tap opens the picker over the composer, as the effort's does.
 			// In a slot of the button's own size, so the row knows its width from

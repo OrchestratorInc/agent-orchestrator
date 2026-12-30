@@ -40,12 +40,13 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	const modelChoices = splitModelChoices(modelRow?.choices ?? [], snapshot.harness);
 	const parts = turnSettingsParts(snapshot, models, options);
 	const off = Boolean(disabled);
+	const modelOff = off || Boolean(otherAgents?.started);
 	// A SwiftUI menu keeps showing the choice it was given when the save fails
 	// and the setting stays put. Rebuilding the menus then shows the setting as
 	// saved; they have long closed, so nothing visibly moves.
 	const [generation, setGeneration] = useState(0);
 
-	const pending = otherAgents?.pending;
+	const pending = otherAgents?.pending ?? otherAgents?.started;
 	const choose = (row: TurnSettingRow, choice: string | boolean) => {
 		const write = turnSettingWrite(snapshot.settings, row, choice);
 		const saved = write.kind === "option" ? onOption(write.id, write.value) : onSettings(write.settings);
@@ -62,7 +63,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	const capsuleLabel = pending
 		? <ModelCapsuleLabel mark={<HarnessImage harness={pending.harness} />} title={pending.modelLabel} />
 		: <ModelCapsuleLabel mark={snapshot.harness ? <HarnessImage harness={snapshot.harness} /> : null} title={parts.model || "Model"} />;
-	const capsuleModifiers = useTriggerModifiers({ label: pending ? `Next message switches to ${otherAgents?.agents.find((agent) => agent.id === pending.harness)?.label ?? pending.harness}, ${pending.modelLabel}` : parts.model ? `Model, ${parts.model}` : "Model", id: "chat-model", disabled: off });
+	const capsuleModifiers = useTriggerModifiers({ label: pending ? `Next message switches to ${otherAgents?.agents.find((agent) => agent.id === pending.harness)?.label ?? pending.harness}, ${pending.modelLabel}` : parts.model ? `Model, ${parts.model}` : "Model", id: "chat-model", disabled: modelOff });
 	return (
 		<InlineHost style={styles.host} colorScheme={scheme}>
 			{/* Who runs the turn and its effort at the row's start beside attach,
@@ -143,7 +144,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 				    opens the slider over the composer. */}
 				{effort && (effort.choices.length || effort.toggles) ? (
 					<RNHostView matchContents>
-						<EffortSliderGauge slider={effort.slider} choices={effort.choices} toggles={effort.toggles} disabled={off} onPress={() => { permissions?.slider.setOpen(false); modelWheel?.slider.setOpen(false); }} testID="chat-effort" />
+						<EffortSliderGauge slider={effort.slider} choices={effort.choices} toggles={effort.toggles} disabled={modelOff} onPress={() => { permissions?.slider.setOpen(false); modelWheel?.slider.setOpen(false); }} testID="chat-effort" />
 					</RNHostView>
 				) : null}
 				<Spacer minLength={0} />

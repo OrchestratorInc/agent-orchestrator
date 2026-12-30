@@ -57,7 +57,7 @@ export type WheelSetting = { id: string; label: string; kind: "boolean"; on: boo
 export function useChatModelWheel({ snapshot, models, options, disabled, onSettings, onOption, otherAgents, fastOnEffort = false }: ChatTurnSettingsControlProps & { fastOnEffort?: boolean }) {
 	const rows = useMemo(() => turnSettingsRows(snapshot, models, options), [snapshot, models, options]);
 	const modelRow = rows.find((row) => row.kind === "select" && turnSettingTopic(row) === "model");
-	const pending = otherAgents?.pending;
+	const pending = otherAgents?.pending ?? otherAgents?.started;
 	const current = snapshot.harness;
 
 	const agents = useMemo<WheelAgent[]>(() => {
@@ -141,7 +141,7 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 		settings,
 		agentsLocked: Boolean(otherAgents?.disabled),
 		slider,
-		busy: Boolean(disabled),
+		busy: Boolean(disabled || otherAgents?.started),
 		choose,
 		toggleSetting,
 	};

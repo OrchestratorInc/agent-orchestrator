@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionInterfaceTransition } from "../chat/api";
 import type { ConversationSnapshot } from "../chat/types";
-import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, withRunningAgentSwitch } from "./agentSwitch";
+import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, cloudSwitchSettings, runningAgentSwitch, switchModelLabel, withRunningAgentSwitch, withSwitchEffort } from "./agentSwitch";
 import { cloudConversationSnapshot } from "./conversation";
 import { cloudTransitionInput } from "./interfaceTransition";
 import type { CloudClientEvent, CloudProviderConnection, CloudSession } from "./types";
@@ -132,5 +132,33 @@ describe("Cloud's Switched line", () => {
 		]);
 		expect(projected.items).toHaveLength(1);
 		expect(projected.items[0]).toMatchObject({ kind: "activity", summary: "Switched from Claude Code to Codex" });
+	});
+});
+
+describe("what a picked cloud agent starts on", () => {
+	const models = [
+		{ id: "gpt", displayName: "GPT", default: true, efforts: ["low", "medium"], defaultEffort: "low" },
+		{ id: "gpt-old", displayName: "GPT Old", default: false, efforts: ["high"], defaultEffort: "high" },
+	];
+	const agy = [
+		{ id: "gemini-3-low", displayName: "Gemini 3 (Low)", default: false },
+		{ id: "gemini-3-high", displayName: "Gemini 3 (High)", default: true },
+	];
+
+	it("drops a level the model doesn't offer for the model's own", () => {
+		expect(cloudSwitchSettings({ harness: "codex", modelLabel: "", model: "gpt-old", effort: "low" }, models, "medium")).toEqual({ model: "gpt-old", reasoningEffort: "high" });
+		expect(cloudSwitchSettings({ harness: "codex", modelLabel: "" }, [])).toEqual({});
+	});
+
+	it("carries an AGY effort in its model's id", () => {
+		const pick = withSwitchEffort({ harness: "agy", modelLabel: "Gemini 3", model: "gemini-3-high" }, agy, { model: "gemini-3-low" });
+		expect(pick).toEqual({ harness: "agy", modelLabel: "Gemini 3", model: "gemini-3-low" });
+		expect(cloudSwitchSettings(pick, agy, "high")).toEqual({ model: "gemini-3-low" });
+	});
+
+	it("names the model of a switch read from Cloud", () => {
+		const menu = { models: { codex: { models: [], total: 0, defaultLabel: "GPT" } }, chatModels: { codex: models } };
+		expect(switchModelLabel({ harness: "codex", modelLabel: "", model: "gpt-old" }, menu)).toBe("GPT Old");
+		expect(switchModelLabel({ harness: "codex", modelLabel: "" }, menu)).toBe("GPT");
 	});
 });

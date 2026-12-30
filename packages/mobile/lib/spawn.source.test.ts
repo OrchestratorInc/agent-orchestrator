@@ -263,7 +263,7 @@ describe("spawn Ultracode", () => {
 	it("tells a Cloud chat's composer it is one", () => {
 		const composerProps = between(cloudScreen, "<ChatComposer", "/>");
 		expect(composerProps).toMatch(/\n\t+cloud\n/);
-		expect(chatComposer).toContain("const effort = useChatEffort({ ...settingsProps, ultracodeKey: machine ? ultracodeKey(machine, sessionId) : null, cloud });");
+		expect(chatComposer).toContain("const effort = useChatEffort({ ...effortProps, ultracodeKey: machine ? ultracodeKey(machine, sessionId) : null, cloud });");
 	});
 });
 

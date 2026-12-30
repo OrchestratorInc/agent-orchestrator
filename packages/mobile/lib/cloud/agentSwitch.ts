@@ -7,9 +7,13 @@
 // session's interface. As in a local chat, choosing another agent in the
 // composer's model menu only records the choice; the next message starts the
 // switch and then goes to the new agent, which answers it.
-import type { AgentSwitchTarget } from "../agentSwitch";
+import { requestedSwitchModel, type AgentSwitchTarget, type PendingAgentSwitch } from "../agentSwitch";
 import type { SessionInterfaceTransition } from "../chat/api";
-import type { ConversationActivity, ConversationItem, ConversationSnapshot } from "../chat/types";
+import type { AgentSwitchMenu } from "../chat/useAgentSwitchMenu";
+import { readableModelId, turnSettingsRows, turnSettingTopic } from "../chat/turnSettingsModel";
+import type { ChatModel, ConversationActivity, ConversationItem, ConversationSnapshot, TurnSettings } from "../chat/types";
+import { withFallbackEffort } from "../modelEffort";
+import { menuModelName } from "../spawnModel";
 import { mobileInterfaceTransitionIsActive } from "../session/interfaceTransition";
 import { cloudAgentLabel, isAgentConnected } from "./agents";
 import type { CloudProviderConnection } from "./types";
@@ -63,6 +67,35 @@ export function agentSwitchTargetOf(transition: Pick<SessionInterfaceTransition,
 export function agentSwitchSettled(awaiting: string, harness: string | undefined, transition: SessionInterfaceTransition | undefined): boolean {
 	if (awaiting === harness) return true;
 	return Boolean(transition && agentSwitchTargetOf(transition) === awaiting && !mobileInterfaceTransitionIsActive(transition) && transition.phase !== "completed");
+}
+
+/** The effort row of a picked agent's model, read as the composer reads a chat's; none for a model without levels. */
+function switchEffortRow(harness: string, model: string | undefined, models: ChatModel[]) {
+	const rows = turnSettingsRows({ harness, settings: { model }, controller: { state: "ready" }, capabilities: [] } as unknown as ConversationSnapshot, models, []);
+	return rows.find((row) => row.kind === "select" && turnSettingTopic(row) === "effort");
+}
+
+/**
+ * The model and effort a picked agent starts on: what the composer shows while
+ * the switch waits, and what the switch sends. The effort is the one picked,
+ * else the one the chat last ran that agent at (`remembered`), where the model
+ * offers it, else the model's default. An AGY model's id carries its effort.
+ */
+export function cloudSwitchSettings(pick: PendingAgentSwitch, models: ChatModel[], remembered?: string): TurnSettings {
+	const model = requestedSwitchModel(pick.model);
+	const row = switchEffortRow(pick.harness, model, models);
+	const levels = row?.target.kind === "settings" && row.target.key === "reasoningEffort" ? row.choices : [];
+	const reasoningEffort = [pick.effort, remembered].find((level) => level && levels.some((choice) => choice.value === level))
+		?? withFallbackEffort(levels).find((choice) => choice.selected)?.value;
+	return { ...(model ? { model } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) };
+}
+
+/** The pick after its effort was changed: `next` is what the composer's effort control saves. */
+export function withSwitchEffort(pick: PendingAgentSwitch, models: ChatModel[], next: TurnSettings): PendingAgentSwitch {
+	const model = requestedSwitchModel(pick.model);
+	if (next.model && next.model !== model) return { ...pick, model: next.model };
+	// The control saves the model's default as no pick; here it is one, over the remembered level.
+	return { ...pick, effort: next.reasoningEffort ?? switchEffortRow(pick.harness, model, models)?.defaultValue };
 }
 
 /** The agent switch running now, for the transcript's "Switching" line. */
@@ -142,4 +175,12 @@ export function agentSwitchNotice(transition: SessionInterfaceTransition | undef
 	const lead = `Couldn't switch to ${cloudAgentLabel(target)}.`;
 	if (transition.errorDetail) return `${lead} ${transition.errorDetail}`;
 	return transition.sourceHarness ? `${lead} ${cloudAgentLabel(transition.sourceHarness)} keeps the session.` : lead;
+}
+
+/** The model a switch read from Cloud starts on, by name; its agent's default when it names none. */
+export function switchModelLabel(pick: PendingAgentSwitch, menu: Pick<AgentSwitchMenu, "models" | "chatModels">): string {
+	const model = requestedSwitchModel(pick.model);
+	if (!model) return menu.models[pick.harness]?.defaultLabel ?? "Default model";
+	const listed = menu.chatModels?.[pick.harness]?.find((item) => item.id === model);
+	return listed ? menuModelName(listed.displayName) : readableModelId(model);
 }
