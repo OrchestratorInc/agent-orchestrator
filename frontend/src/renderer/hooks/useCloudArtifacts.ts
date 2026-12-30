@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import type { WorkspaceSession } from "../types/workspace";
 import { useCloudCp } from "./useCloudCp";
@@ -59,6 +59,12 @@ export function useCloudArtifactAccess(session: Pick<WorkspaceSession, "id" | "c
 		},
 		select: (access) => access.root,
 	});
+}
+
+/** The session's artifact root if this app already holds one that has not expired. Asks for nothing. */
+export function heldCloudArtifactRoot(queryClient: QueryClient, orgId: string, sessionId: string): string | undefined {
+	return queryClient.getQueriesData<CloudArtifactAccess>({ queryKey: ["cloud-artifact-access"] })
+		.find(([key, access]) => key[2] === orgId && key[3] === sessionId && access && access.expiresAt > Date.now())?.[1]?.root;
 }
 
 /** One artifact file's URL under an access root from useCloudArtifactAccess.
