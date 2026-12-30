@@ -41,7 +41,7 @@ import {
 	CornerDownRight,
 	type AppIcon,
 } from "@/components/app-icons";
-import { createContext, useContext, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { agentLabel } from "../../lib/agent-options";
@@ -59,7 +59,8 @@ import { PRAvatar } from "../PRComments";
 import { Pressable } from "../ui/pressable";
 import type { ConversationActivity, ConversationItem, ConversationMessage } from "../../types/conversation";
 import { FileChip } from "./ChatFileIcon";
-import { ChatMarkdown, FileReference, SessionLabelLink, useChatBrowserOpen, useWorkspaceFile } from "./ChatMarkdown";
+import { CopyButton } from "./CopyButton";
+import { ActivityTitle, ChatMarkdown, FileReference, SessionLabelLink, useChatBrowserOpen, useWorkspaceFile } from "./ChatMarkdown";
 import { firstOwnComment, formatMessageTimestamp, humanBubbleClass, MessageTimestamp, QueuedNote } from "./ChatTimelineItems";
 import { cachedBy, Folded } from "./WorkerUpdates";
 import { readCloudFeedbackText, samePullRequest, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type PullRequestState, type ReviewComment } from "../../../../../packages/shared/chat/pull-request-automation";
@@ -916,14 +917,83 @@ function Reviewers({ authors }: { authors: readonly string[] }) {
 	);
 }
 
+const HEADLINE_LABEL = String.raw`(?:\*\*[^*\n]+\*\*|_[^_\n]+_)`;
+const HEADLINE_LABELS = new RegExp(`^${HEADLINE_LABEL}(?:\\s*[·|]\\s*${HEADLINE_LABEL})+$`);
+const HEADLINE_LABEL_TEXT = /\*\*([^*\n]+)\*\*|_([^_\n]+)_/g;
+const NOT_A_TITLE = /^(?:```|~~~|[<>#|!]|[-*+]\s|\d+[.)]\s)/;
+const HEADLINE_LIMIT = 200;
+
+function firstBlock(text: string): [string, string] {
+	const end = text.search(/\n[ \t]*\n/);
+	return end < 0 ? [text.trim(), ""] : [text.slice(0, end).trim(), text.slice(end).replace(/^\s*\n/, "")];
+}
+
+const TRAILING_PROMPT = /<details>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>\s*(?:<!--[\s\S]*?-->\s*)*$/;
+const ONLY_A_FENCE = /^```[^\n]*\n([\s\S]*?)\n```$/;
+
+type CommentPrompt = { summary: string; text: string };
+type CommentHeadline = { title: string; labels?: string; rest: string; prompt?: CommentPrompt };
+
+/** A closing details block that holds one code fence and nothing else: a reviewer's prompt for the fix. */
+function trailingPrompt(rest: string): { rest: string; prompt?: CommentPrompt } {
+	const found = TRAILING_PROMPT.exec(rest);
+	const fence = found && ONLY_A_FENCE.exec(found[2]!.replace(/<\/?d[ld]>/g, "").trim());
+	const summary = found?.[1]?.replace(/<[^>]*>/g, "").trim();
+	if (!found || !fence || !summary) return { rest };
+	return { rest: rest.slice(0, found.index).trimEnd(), prompt: { summary, text: fence[1]! } };
+}
+
+/** A comment's short opening paragraph as its title, after a reviewer's line of labels ("**Minor** · **Quick win**"). */
+function commentHeadline(body: string): CommentHeadline | null {
+	let [block, rest] = firstBlock(body.replace(/^(?:\s*<!--[\s\S]*?-->)*\s*/, ""));
+	let labels: string | undefined;
+	const bare = block.replace(/<[^>]*>/g, "").trim();
+	if (bare.length <= HEADLINE_LIMIT && HEADLINE_LABELS.test(bare)) {
+		labels = [...bare.matchAll(HEADLINE_LABEL_TEXT)].map((match) => (match[1] ?? match[2] ?? "").trim()).join(" · ");
+		[block, rest] = firstBlock(rest);
+	}
+	if (!block || block.length > HEADLINE_LIMIT || NOT_A_TITLE.test(block)) return null;
+	return { title: block.replace(/^\*\*([^*]+)\*\*$/, "$1"), labels, ...trailingPrompt(rest.replace(/^(?:\s*<!--[\s\S]*?-->)*\s*$/, "")) };
+}
+
+function FeedbackPrompt({ prompt }: { prompt: CommentPrompt }) {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState(false);
+	const boxId = useId();
+	return (
+		<>
+			<Pressable
+				aria-expanded={open}
+				aria-controls={open ? boxId : undefined}
+				onClick={() => setOpen((current) => !current)}
+				className="mt-2 flex items-center gap-1 rounded text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+			>
+				<ChevronRight aria-hidden="true" className={cn("size-icon-xs transition-transform duration-normal motion-reduce:transition-none", open && "rotate-90")} />
+				{prompt.summary}
+			</Pressable>
+			{open ? (
+				<div id={boxId} className="relative mt-1.5 rounded-md border border-border bg-background py-2 pr-9 pl-3">
+					<pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-normal text-muted-foreground">{prompt.text}</pre>
+					<div className="absolute top-1 right-1">
+						<CopyButton compact size="icon-xs" text={prompt.text} label={t("files.copyCode")} />
+					</div>
+				</div>
+			) : null}
+		</>
+	);
+}
+
 /**
- * One comment under the feedback line. The whole row opens where it points: the
- * file at its line when this chat can open it, else the PR's changed files on the
- * forge. The file label is the same control, as a plain button, so keyboard and
- * screen readers reach it; links, buttons and a text selection inside the
+ * One comment under the feedback line: who said it and where, then its title.
+ * The row opens the rest of the comment in place. The file label opens where the
+ * comment points: the file at its line when this chat can open it, else the PR's
+ * changed files on the forge. Links, buttons and a text selection inside the
  * comment keep their own behaviour.
  */
-function FeedbackComment({ comment, prUrl }: { comment: ReviewComment; prUrl?: string }) {
+function FeedbackComment({ comment, prUrl, open: shown, onToggle }: { comment: ReviewComment; prUrl?: string; open: boolean; onToggle: () => void }) {
+	const titleId = useId();
+	const bodyId = useId();
+	const headline = useMemo(() => commentHeadline(comment.body), [comment.body]);
 	const file = useWorkspaceFile(comment.path);
 	const browserOpen = useChatBrowserOpen();
 	const pr = forgeURL(prUrl);
@@ -935,12 +1005,17 @@ function FeedbackComment({ comment, prUrl }: { comment: ReviewComment; prUrl?: s
 		: changes
 			? () => (browserOpen ? browserOpen(changes) : void openLinkInSystemBrowser(changes))
 			: undefined;
-	const openFromRow = (event: MouseEvent<HTMLDivElement>) => {
+	const expands = Boolean(headline?.rest || headline?.prompt);
+	const toggleFromRow = (event: MouseEvent<HTMLDivElement>) => {
 		if ((event.target as HTMLElement).closest("a, button, [role='button'], summary, input, textarea") || window.getSelection()?.toString()) return;
-		open?.();
+		onToggle();
 	};
 	return (
-		<div data-pointer-control={open ? "" : undefined} onClick={open ? openFromRow : undefined} className={cn("min-w-0 p-2", open && "hover:bg-interactive-hover")}>
+		<div
+			data-pointer-control={expands ? "" : undefined}
+			onClick={expands ? toggleFromRow : undefined}
+			className={cn("min-w-0 p-2", expands && "hover:bg-interactive-hover", expands && shown && "bg-interactive-hover")}
+		>
 			<div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
 				<PRAvatar name={comment.author} bot={isBot(comment.author)} size="sm" />
 				<span className="shrink-0 font-medium text-foreground">{loginName(comment.author)}</span>
@@ -954,12 +1029,38 @@ function FeedbackComment({ comment, prUrl }: { comment: ReviewComment; prUrl?: s
 						)}
 					</>
 				) : null}
+				{expands ? (
+					<Pressable
+						aria-expanded={shown}
+						aria-controls={shown ? bodyId : undefined}
+						aria-labelledby={titleId}
+						onClick={onToggle}
+						className="ml-auto shrink-0 rounded hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+					>
+						<ChevronRight aria-hidden="true" className={cn("size-icon-xs transition-transform duration-normal motion-reduce:transition-none", shown && "rotate-90")} />
+					</Pressable>
+				) : null}
 			</div>
-			<div className="mt-0.5 min-w-0 pl-[22px]">
-				<Folded watch={comment.body}>
-					<ChatMarkdown text={comment.body} className="text-control leading-snug" safeOrigin rehypePlugins={GITHUB_HTML} />
-				</Folded>
-			</div>
+			{headline ? (
+				<div className="mt-0.5 min-w-0 px-5.5">
+					<div id={titleId} className="break-words text-sm font-medium leading-snug text-foreground">
+						<ActivityTitle text={headline.title} />
+					</div>
+					{headline.labels ? <div className="truncate text-xs text-passive">{headline.labels}</div> : null}
+					{expands && shown ? (
+						<div id={bodyId} className="mt-2 min-w-0 break-words">
+							{headline.rest ? <ChatMarkdown text={headline.rest} className="text-control leading-snug" safeOrigin rehypePlugins={GITHUB_HTML} /> : null}
+							{headline.prompt ? <FeedbackPrompt prompt={headline.prompt} /> : null}
+						</div>
+					) : null}
+				</div>
+			) : (
+				<div className="mt-0.5 min-w-0 pl-[22px]">
+					<Folded watch={comment.body}>
+						<ChatMarkdown text={comment.body} className="text-control leading-snug" safeOrigin rehypePlugins={GITHUB_HTML} />
+					</Folded>
+				</div>
+			)}
 		</div>
 	);
 }
@@ -1026,6 +1127,7 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 	const headingId = useId();
 	const stateId = useId();
 	const rootRef = useRef<HTMLDivElement>(null);
+	const [openComment, setOpenComment] = useState<number>();
 	// Opening grows the line downward; scroll the chat along with it so the comments come into view.
 	useEffect(() => {
 		const root = rootRef.current;
@@ -1176,8 +1278,15 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 						{opened ? (
 							// One shared surface under the line, right-aligned with it: review summaries, then each comment, then failing checks, then the agent's notes.
 							<div className="mb-1 ml-auto mt-0.5 w-full max-w-lg divide-y divide-border overflow-hidden rounded-lg bg-card">
-								{reviewBodies.map((review, index) => <FeedbackComment key={`review-${index}`} comment={review} prUrl={prUrl} />)}
-								{byFile(comments).map((comment, index) => <FeedbackComment key={index} comment={comment} prUrl={prUrl} />)}
+								{[...reviewBodies, ...byFile(comments)].map((comment, index) => (
+									<FeedbackComment
+										key={index}
+										comment={comment}
+										prUrl={prUrl}
+										open={openComment === index}
+										onToggle={() => setOpenComment((current) => (current === index ? undefined : index))}
+									/>
+								))}
 								{checks.length > 0 ? (
 									<ul className="flex flex-col gap-0.5 p-2">
 										{checks.map((check, index) => <FailedCheckLine key={index} check={check} />)}

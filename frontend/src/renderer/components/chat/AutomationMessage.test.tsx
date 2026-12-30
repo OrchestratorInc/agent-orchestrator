@@ -494,18 +494,23 @@ describe("drawing PR feedback", () => {
 		expect(line).toHaveTextContent("renderer-smoke");
 	});
 
-	it("opens a comment's changes from anywhere on its row, outside a chat that can open the file", async () => {
+	it("opens a comment in place from its row, and its changes from the file label, outside a chat that can open the file", async () => {
 		vi.mocked(openLinkInSystemBrowser).mockClear();
 		draw(reviewComment);
 
 		const line = screen.getByTestId("pull-request-feedback");
 		await userEvent.click(within(line).getByRole("button", { name: /1 comment from illegalcall on #6974/ }));
+		expect(line).not.toHaveTextContent("The switch then shows off.");
 		await userEvent.click(within(line).getByText("A failed turn-on does not undo what it started."));
+		expect(line).toHaveTextContent("The switch then shows off.");
+		expect(openLinkInSystemBrowser).not.toHaveBeenCalled();
+
+		await userEvent.click(within(line).getByRole("button", { name: "ThisComputerAccess.tsx:97" }));
+		expect(openLinkInSystemBrowser).toHaveBeenCalledTimes(1);
 		expect(openLinkInSystemBrowser).toHaveBeenLastCalledWith(`${URL}/files`);
 
-		// The file label is the same control, for the keyboard.
-		await userEvent.click(within(line).getByRole("button", { name: "ThisComputerAccess.tsx:97" }));
-		expect(openLinkInSystemBrowser).toHaveBeenCalledTimes(2);
+		await userEvent.click(within(line).getByRole("button", { name: "A failed turn-on does not undo what it started." }));
+		expect(line).not.toHaveTextContent("The switch then shows off.");
 	});
 
 	it("names the reviewers and says whose each comment is when there are several", async () => {
@@ -698,6 +703,8 @@ describe("drawing PR feedback", () => {
 		await userEvent.click(within(event).getByRole("button", { name: /1 comment from illegalcall on #6974/ }));
 		expect(event).toHaveTextContent("Minor · Quick win");
 		expect(event).toHaveTextContent("Inserting the path into '<root>' breaks the query.");
+		const comment = within(event).getByRole("button", { name: "Inserting the path into '<root>' breaks the query." });
+		await userEvent.click(comment);
 		expect(event).not.toHaveTextContent("<!--");
 		expect(event).not.toHaveTextContent("<picture");
 		expect(event).not.toHaveTextContent("storage.googleapis.com");
@@ -715,8 +722,8 @@ describe("drawing PR feedback", () => {
 
 		await userEvent.click(within(details as HTMLElement).getByText("Prompt for AI Agents"));
 		expect(details).toHaveAttribute("open");
-		await userEvent.click(await within(event).findByRole("button", { name: "Show less" }));
-		expect(details).not.toHaveAttribute("open");
+		await userEvent.click(comment);
+		expect(event.querySelector("details")).toBeNull();
 	});
 });
 
