@@ -1,7 +1,9 @@
 import { agentLabel } from "./agent-options";
 import type { AgentInfo } from "./agent-select-options";
 import type { CloudCpProviderConnection } from "./cloud-cp";
-import { CLOUD_AGENTS } from "../../../../packages/shared/cloud/agents";
+import { CLOUD_AGENTS, offeredCloudAgents } from "../../../../packages/shared/cloud/agents";
+
+export { cloudAgentOffered, offeredCloudAgents as offeredCloudAgentProviders } from "../../../../packages/shared/cloud/agents";
 
 /** The agents AO cloud offers: the ones with a cloud login on the Harness
  * settings page. Each must be accepted by the control plane's
@@ -83,8 +85,9 @@ export function cloudAgentInfos(
 	/** Harnesses a session can start on through a saved custom model endpoint,
 	 * which needs no login of the harness's own. */
 	endpointReady?: ReadonlySet<string>,
+	chatHarnesses?: readonly string[],
 ): AgentInfo[] {
-	return CLOUD_AGENT_PROVIDERS.map((id) => {
+	return offeredCloudAgents(chatHarnesses).map((id) => {
 		const authorized = isCloudHarnessConnected(connections, id) || Boolean(endpointReady?.has(id));
 		return {
 			id,

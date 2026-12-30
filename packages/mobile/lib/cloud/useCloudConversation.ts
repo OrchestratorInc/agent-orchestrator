@@ -6,6 +6,7 @@ import { CLOUD_SETTINGS_WAIT_MS, cloudSettingsReady, lastSentApproval, pickCloud
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { shouldPoll } from "../appStatePoll";
 import { CONTINUE_STOPPED_TURN_PROMPT } from "../chat/turnRetry";
+import type { BotMention } from "../chat/botMentions";
 import type { ChatExcerpt, ConversationSnapshot, InputResponse } from "../chat/types";
 import { isCloudAgent } from "./agents";
 import { useShownCloudChat } from "./chatBranches";
@@ -101,6 +102,8 @@ export type CloudSendOptions = {
 	 * mode, approvals) don't go with it, as on the desktop.
 	 */
 	afterSwitch?: boolean;
+	/** The other Cloud orchestrators the text names. */
+	mentions?: readonly BotMention[];
 	/** Carries on with the turn the person stopped, under the one key its Continue sends with. */
 	continuation?: { idempotencyKey: string };
 };
@@ -250,6 +253,8 @@ export type CloudConversation = {
 	retryStartup(): Promise<void>;
 	/** An older page of the history is being read. */
 	loadingOlder: boolean;
+	/** No older page is on its way: until then a wake can lack the prompt that marks it. */
+	historySettled: boolean;
 	olderError?: string;
 	/** Reads the page before the oldest loaded event (the chat opens on its newest page). */
 	loadOlder(): Promise<void>;
@@ -873,6 +878,7 @@ export function useCloudConversation(input: {
 				...(settings.approvalMode && !sendOptions.afterSwitch ? { approvalMode: settings.approvalMode } : {}),
 				...(sendOptions.composerEpoch !== undefined ? { composerEpoch: sendOptions.composerEpoch } : {}),
 				...(sendOptions.continuation ? { continuation: true } : {}),
+				...(sendOptions.mentions?.length ? { mentions: sendOptions.mentions.map(({ projectId }) => ({ kind: "orchestrator" as const, projectId })) } : {}),
 			}, ...(sendOptions.continuation ? [sendOptions.continuation.idempotencyKey] : []));
 			await loadEvents();
 		} catch (cause) {
@@ -1197,6 +1203,7 @@ export function useCloudConversation(input: {
 		refresh,
 		retryStartup,
 		loadingOlder,
+		historySettled: !recentPending && !loadingOlder,
 		olderError: olderFailure?.chatKey !== undefined && olderFailure.chatKey === chatKey ? olderFailure.message : undefined,
 		loadOlder: loadOlderPage,
 	};

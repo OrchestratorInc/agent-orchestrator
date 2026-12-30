@@ -20,6 +20,7 @@ import {
 	type CardQuestion, type InputAnswers,
 } from "./orchestratorQuestion";
 import { ReplyBubble } from "./ReplyBubbles";
+import { SettledQuestion } from "./SettledQuestion";
 import { toggleInputValue } from "./elicitationModel";
 import type { ConversationActivity, InputResponse } from "./types";
 
@@ -92,12 +93,15 @@ export function OrchestratorQuestionCard({ activity, harness, onResolve }: { act
 	return (
 		<ReplyBubble fills widest={CARD_WIDTH}>
 			<View testID="orchestrator-question" style={styles.card}>
-				<ChatMarkdown text={question.prompt} streaming={false} />
+				<View style={styles.asked}>
+					<ChatMarkdown text={question.asked.title} streaming={false} />
+					{question.asked.context ? <ChatMarkdown quiet text={question.asked.context} streaming={false} /> : null}
+				</View>
 				<View accessibilityRole={question.multi ? undefined : "radiogroup"} style={styles.options}>
 					{question.options.map((option) => (
 						<OptionRow key={option.value} label={option.label} detail={option.description} multi={question.multi} picked={picked(option.value)} disabled={sending} sending={sending && !question.multi && picked(option.value)} onPress={() => pick(option.value)} />
 					))}
-					{question.other ? <OtherAnswer key={question.name} text={written} maxLength={question.other.maxLength} disabled={sending} sending={sending && !question.multi && Boolean(written?.trim())} onChange={setWritten} onSend={sendWritten} /> : null}
+					{question.other ? <OtherAnswer key={question.name} label={question.other.label} text={written} maxLength={question.other.maxLength} disabled={sending} sending={sending && !question.multi && Boolean(written?.trim())} onChange={setWritten} onSend={sendWritten} /> : null}
 				</View>
 				{problem}
 				<CardFooter total={questions.length} at={step}>
@@ -149,7 +153,7 @@ function AnsweredQuestions({ questions, answers, ending }: {
 	return (
 		<ReplyBubble fills widest={CARD_WIDTH}>
 			<View testID="orchestrator-question-answered" style={styles.card}>
-				<ChatMarkdown text={question.prompt} streaming={false} />
+				<SettledQuestion key={question.name} asked={question.asked} />
 				{left ? <Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.label, styles.muted]}>{left}</Text> : (
 					<View style={styles.options}>
 						{question.options.map((option) => <OptionRow key={option.value} label={plainOption(option.label)} multi={question.multi} picked={picked.includes(option.value)} />)}
@@ -200,7 +204,7 @@ function OptionRow({ label, detail, multi, picked, disabled = false, sending = f
 }
 
 /** "Something else": a quiet row that turns into a field. */
-function OtherAnswer({ text, maxLength, disabled, sending, onChange, onSend }: { text?: string; maxLength?: number; disabled: boolean; sending: boolean; onChange(text: string | undefined): void; onSend(): void }) {
+function OtherAnswer({ label, text, maxLength, disabled, sending, onChange, onSend }: { label: string; text?: string; maxLength?: number; disabled: boolean; sending: boolean; onChange(text: string | undefined): void; onSend(): void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("button");
@@ -212,13 +216,13 @@ function OtherAnswer({ text, maxLength, disabled, sending, onChange, onSend }: {
 		return (
 			<Pressable
 				accessibilityRole="button"
-				accessibilityLabel="Something else"
+				accessibilityLabel={label}
 				disabled={disabled}
 				android_ripple={feedback.android_ripple}
 				onPress={() => { setTapped(true); onChange(""); }}
 				style={({ pressed }) => [styles.option, pressed && feedback.pressed, disabled && styles.dim]}
 			>
-				<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.label, styles.muted]}>Something else</Text>
+				<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.label, styles.muted]}>{label}</Text>
 			</Pressable>
 		);
 	}
@@ -227,14 +231,14 @@ function OtherAnswer({ text, maxLength, disabled, sending, onChange, onSend }: {
 		<View ref={field} collapsable={false} style={[styles.option, styles.field]}>
 			<TextInput
 				testID="orchestrator-question-other"
-				accessibilityLabel="Something else"
+				accessibilityLabel={label}
 				autoFocus={tapped}
 				editable={!disabled}
 				value={text}
 				onChangeText={onChange}
 				onFocus={reveal ? () => reveal(field.current) : undefined}
 				onBlur={() => { if (!text) onChange(undefined); }}
-				placeholder="Something else"
+				placeholder={label}
 				placeholderTextColor={t.textTertiary}
 				{...textSelectionColors(t)}
 				maxLength={maxLength}
@@ -297,12 +301,13 @@ function CardAction({ label, primary = false, disabled, sending = false, onPress
 const CARD_WIDTH = 560;
 const ACTION_HEIGHT = 36;
 const ACTION_SLOP = { top: (touchTarget - ACTION_HEIGHT) / 2, bottom: (touchTarget - ACTION_HEIGHT) / 2 };
-const SEND_DISC = 30;
+const SEND_DISC = touchTarget - space.xs * 2;
 
 const makeStyles = (t: Theme) => {
 	const line = { fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight } as const;
 	return StyleSheet.create({
 		card: { gap: space.md },
+		asked: { gap: space.xs },
 		options: { gap: space.xs, marginHorizontal: -space.sm },
 		option: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.md, paddingVertical: space.sm, borderRadius: radius.md, borderCurve: "continuous", backgroundColor: withAlpha(t.textPrimary, 0.05), overflow: "hidden" },
 		optionText: { flex: 1, minWidth: 0, gap: space.hair },
@@ -314,7 +319,7 @@ const makeStyles = (t: Theme) => {
 		field: { paddingVertical: 0, paddingRight: 0 },
 		input: { fontFamily: "DMSans_400Regular", flex: 1, minWidth: 0, minHeight: touchTarget, color: t.textPrimary, fontSize: type.callout.fontSize, paddingVertical: Platform.OS === "android" ? 0 : space.sm, paddingHorizontal: 0 },
 		send: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
-		sendDisc: { width: SEND_DISC, height: SEND_DISC, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: t.accent },
+		sendDisc: { width: SEND_DISC, height: SEND_DISC, borderRadius: radius.md - space.xs, borderCurve: "continuous", alignItems: "center", justifyContent: "center", backgroundColor: t.accent },
 		error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		footer: { flexDirection: "row", alignItems: "center", gap: space.md },
 		dots: { flexDirection: "row", alignItems: "center", gap: space.xs },

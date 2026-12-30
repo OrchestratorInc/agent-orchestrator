@@ -21,6 +21,7 @@ vi.mock("./conversationEvents", () => ({
 		fixture.listeners.add(listener);
 		return () => fixture.listeners.delete(listener);
 	},
+	conversationRowsPushed: () => false,
 }));
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
 // Pacing reads a monotonic clock; here it follows the fake one, so a test can make showing a read cost time.

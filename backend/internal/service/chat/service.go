@@ -59,12 +59,14 @@ type SessionReader interface {
 
 // Service owns the live Chat controllers.
 type Service struct {
+	objectiveSuggestions   ObjectiveSuggestions
 	findMu                 sync.Mutex
 	findCache              map[string]cachedFind
 	store                  Store
 	reader                 SnapshotReader
 	pageReader             SnapshotPageReader
 	sessions               SessionReader
+	reviews                ReviewUse
 	drivers                ports.ChatDriverRegistry
 	activity               ActivityRecorder
 	log                    *slog.Logger
@@ -73,6 +75,7 @@ type Service struct {
 	onAccountChanged       func(domain.SessionID, string, domain.AgentHarness)
 	recheckAccount         func(domain.SessionID, domain.AgentHarness)
 	prChanged              func(domain.SessionID)
+	onInterrupt            func(domain.SessionID)
 	prCreated              func(domain.SessionID, []string)
 	notify                 func(context.Context, ports.NotificationIntent) error
 	resolveNotification    func(context.Context, ports.NotificationResolution) error
@@ -130,6 +133,7 @@ type Service struct {
 	wakeMu             sync.Mutex
 	waking             map[domain.SessionID]int
 	sendHolds          map[domain.SessionID]chan struct{}
+	hibernatedAppends  map[domain.SessionID]int
 	wakeRuns           map[domain.SessionID]*wakeRun
 	backgroundWakes    map[domain.SessionID]*backgroundWake
 	autoResumeMu       sync.Mutex
@@ -341,7 +345,9 @@ type Options struct {
 	Reader     SnapshotReader
 	PageReader SnapshotPageReader
 	Sessions   SessionReader
-	Drivers    ports.ChatDriverRegistry
+	// Reviews decides whether an agent may ask about a review. Nil never asks.
+	Reviews ReviewUse
+	Drivers ports.ChatDriverRegistry
 	// Activity feeds derived session status from turn events. Nil leaves a chat
 	// session reading as idle while it works, so production always wires it.
 	Activity ActivityRecorder
@@ -384,6 +390,10 @@ type Options struct {
 	// session's pull request (`gh pr merge`, `git push`), so the SCM observer
 	// can re-read it early. Nil leaves it to the regular poll.
 	PRChanged func(domain.SessionID)
+	// OnInterrupt is called when a confirmed Stop cancels an active session
+	// turn (never on stale/rejected Stop clicks), allowing daemon-owned
+	// per-session work such as in-flight browser commands to cancel immediately.
+	OnInterrupt func(domain.SessionID)
 	// PRCreated is told the pull requests a finished agent command opened
 	// (`gh pr create`, `glab mr create`), so they are attached to the session
 	// without the agent claiming them. It must not block. Nil leaves them to
@@ -440,6 +450,7 @@ func New(opts Options) *Service {
 		reader:                 opts.Reader,
 		pageReader:             opts.PageReader,
 		sessions:               opts.Sessions,
+		reviews:                opts.Reviews,
 		drivers:                opts.Drivers,
 		activity:               opts.Activity,
 		log:                    log,
@@ -448,6 +459,7 @@ func New(opts Options) *Service {
 		onAccountChanged:       opts.OnAccountChanged,
 		recheckAccount:         opts.RecheckAccount,
 		prChanged:              opts.PRChanged,
+		onInterrupt:            opts.OnInterrupt,
 		prCreated:              opts.PRCreated,
 		notify:                 opts.Notify,
 		resolveNotification:    opts.ResolveNotification,
@@ -476,6 +488,7 @@ func New(opts Options) *Service {
 		probed:                 make(map[domain.AgentHarness]ports.ChatCapabilities),
 		waking:                 make(map[domain.SessionID]int),
 		sendHolds:              map[domain.SessionID]chan struct{}{},
+		hibernatedAppends:      map[domain.SessionID]int{},
 		wakeRuns:               make(map[domain.SessionID]*wakeRun),
 		backgroundWakes:        make(map[domain.SessionID]*backgroundWake),
 		promptSuggestionSlots:  make(chan struct{}, 2),
@@ -1529,7 +1542,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// A fresh generation per launch, so events from the controller this one
 	// replaced can be told apart from the current one's.
 	controller := newController(
-		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
+		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onInterrupt, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
 	if switchKeepsQueue {
 		controller.pendingResume, _ = ctx.Value(resumeSwitchKey{}).(*switchResume)
 	}
@@ -1566,6 +1579,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		}
 		providerTurnID := controller.restoreLiveTurnOwnership(liveRows.Turns)
 		controller.restoreAskQuestions(liveRows.Activities)
+		s.restoreObjectiveQuestions(controller, cfg.ProjectID)
 		if activator, ok := conv.(ports.ChatLiveReconnectActivator); ok {
 			if err := activator.ActivateLiveReconnect(ctx, providerTurnID); err != nil {
 				_ = cleanupUnpublishedConversation(conv, false)
@@ -1597,6 +1611,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			existing = ConversationRows{}
 		} else {
 			controller.restoreAskQuestions(existing.Activities)
+			s.restoreObjectiveQuestions(controller, cfg.ProjectID)
 			existing, err = s.nativeReplayRows(ctx, activeBranch, existing)
 			if err != nil {
 				_ = cleanupUnpublishedConversation(conv, false)
@@ -1978,7 +1993,13 @@ func (s *Service) Send(
 					return domain.ConversationTurn{}, err
 				}
 				msg.ClientPayloadHash = existing.ClientPayloadHash
-				return controller.Send(ctx, msg)
+				admitted, release, admitErr := s.workingController(ctx, id)
+				if admitErr != nil {
+					return domain.ConversationTurn{}, admitErr
+				}
+				turn, sendErr := admitted.Send(ctx, msg)
+				release()
+				return turn, sendErr
 			}
 		}
 	}

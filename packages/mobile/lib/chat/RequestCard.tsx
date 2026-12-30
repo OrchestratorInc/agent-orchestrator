@@ -224,6 +224,7 @@ function QuestionRequest({ model, growth, glide, onResolveInput, onDismiss }: Re
 				<RequestCardFrame
 					eyebrow={model.title}
 					title={current.question}
+					context={current.context}
 					pager={pager}
 					trailing={current.required ? <CloseButton onPress={onDismiss} /> : <SkipButton label="Skip this question" disabled={busy} onPress={skip} />}
 					page={page}

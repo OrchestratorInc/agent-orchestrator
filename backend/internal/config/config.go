@@ -24,6 +24,10 @@ import (
 // the CLI reads it.
 const EnvComputerUse = "AO_COMPUTER_USE"
 
+// EnvBrowserScripts is set to "0" on a chat session's `ao mcp` server when
+// browser scripts are off, so browser_run is not offered.
+const EnvBrowserScripts = "AO_BROWSER_SCRIPTS"
+
 // EnvBackgroundCI is set to "1" on a chat session's `ao mcp` server when
 // Background CI was on as the session started; the server then offers pr_watch.
 const EnvBackgroundCI = "AO_BACKGROUND_CI"
