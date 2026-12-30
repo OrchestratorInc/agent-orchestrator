@@ -70,6 +70,7 @@ type Service struct {
 	reader                 SnapshotReader
 	pageReader             SnapshotPageReader
 	sessions               SessionReader
+	reviews                ReviewUse
 	drivers                ports.ChatDriverRegistry
 	activity               ActivityRecorder
 	log                    *slog.Logger
@@ -347,7 +348,9 @@ type Options struct {
 	Reader     SnapshotReader
 	PageReader SnapshotPageReader
 	Sessions   SessionReader
-	Drivers    ports.ChatDriverRegistry
+	// Reviews decides whether an agent may ask about a review. Nil never asks.
+	Reviews ReviewUse
+	Drivers ports.ChatDriverRegistry
 	// Activity feeds derived session status from turn events. Nil leaves a chat
 	// session reading as idle while it works, so production always wires it.
 	Activity ActivityRecorder
@@ -450,6 +453,7 @@ func New(opts Options) *Service {
 		reader:                 opts.Reader,
 		pageReader:             opts.PageReader,
 		sessions:               opts.Sessions,
+		reviews:                opts.Reviews,
 		drivers:                opts.Drivers,
 		activity:               opts.Activity,
 		log:                    log,

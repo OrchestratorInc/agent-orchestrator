@@ -1291,9 +1291,9 @@ describe("ChatMarkdown", () => {
 					</ChatImageSourceProvider>
 				</ChatLinkProvider>,
 			);
-			await userEvent.click(screen.getByRole("button", { name: "plan.md" }));
+			await userEvent.click(screen.getByRole("button", { name: /^Plan/ }));
 			expect(openSession).toHaveBeenCalledWith(workerLink);
-			await userEvent.click(screen.getByRole("button", { name: "Open plan.md, created in this turn" }));
+			await userEvent.click(screen.getByRole("button", { name: "Open Plan, created in this turn" }));
 			expect(openArtifact).toHaveBeenCalledWith({ path: "plan.md" });
 		} finally {
 			vi.unstubAllGlobals();
@@ -1308,7 +1308,7 @@ describe("ChatMarkdown", () => {
 			<ReplyArtifactCards hrefs={["ao://sessions/project/worker-1/artifacts/shot.png"]} />
 		</ChatLinkProvider></QueryClientProvider>;
 		const view = render(cards());
-		expect(screen.queryByRole("button", { name: /shot\.png/ })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /^Shot/ })).not.toBeInTheDocument();
 		view.rerender(cards());
 		expect(reread).toHaveBeenCalledTimes(1);
 		expect(reread).toHaveBeenCalledWith({ queryKey: ["workspaces"] });
@@ -1316,7 +1316,7 @@ describe("ChatMarkdown", () => {
 		vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
 		try {
 			view.rerender(cards());
-			expect(screen.getByRole("button", { name: /shot\.png/ })).toBeInTheDocument();
+			expect(screen.getByRole("button", { name: /^Shot/ })).toBeInTheDocument();
 		} finally {
 			vi.unstubAllGlobals();
 		}
