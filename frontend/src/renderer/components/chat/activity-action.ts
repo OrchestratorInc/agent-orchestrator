@@ -2,7 +2,7 @@ import { appI18n } from "../../i18n/instance";
 import { isSessionLink } from "../../lib/session-links";
 import { isWebLink } from "../../lib/external-link-policy";
 import type { ActivityStatus, ConversationActivity, ConversationItem } from "../../types/conversation";
-import { aoClaimShownBy, aoKillShownBy, runsAOSpawn } from "./activity-step";
+import { aoClaimShownBy, aoKillShownBy, pullRequestRepo, runsAOSpawn } from "./activity-step";
 
 export type ActivityDisplayState = "running" | "success" | "failed" | "cancelled" | "recovered" | "pending";
 
@@ -296,19 +296,25 @@ export function dropRepeatedTerminations<T extends ConversationItem>(items: T[],
 	return kept.length === items.length ? items : kept;
 }
 
-/** A claim, as its pull request number and whether it failed: from an `ao session claim-pr` call's row. */
+/**
+ * A claim an `ao session claim-pr` call's row shows: its outcome, its pull request number
+ * and, when the call gave a URL, that pull request's repository.
+ */
 export function claimShownBy(item: ConversationItem): string | undefined {
 	if (item.kind !== "activity" || item.activityKind !== "command") return undefined;
 	const outcome = claimOutcome(item.status);
-	const number = outcome && aoClaimShownBy(item);
-	return number ? `${outcome}:${number}` : undefined;
+	const claim = outcome && aoClaimShownBy(item);
+	return claim ? `${outcome}:${claim.repo ?? ""}#${claim.number}` : undefined;
 }
 
-function claimRecorded(item: ConversationItem): string | undefined {
+/** What a call's row must show to repeat this record: its repository's claim, or one by bare number. */
+function claimRecorded(item: ConversationItem): string[] | undefined {
 	if (item.kind !== "activity" || item.activityKind !== "ao_action" || item.detail?.action !== "pull_request.claimed") return undefined;
 	const outcome = claimOutcome(item.status);
 	const number = item.detail.prNumber;
-	return outcome && typeof number === "number" && number > 0 ? `${outcome}:${number}` : undefined;
+	if (!outcome || typeof number !== "number" || number <= 0) return undefined;
+	const repo = pullRequestRepo(text(item.detail.href));
+	return [`${outcome}:#${number}`, ...(repo ? [`${outcome}:${repo}#${number}`] : [])];
 }
 
 function claimOutcome(status: ActivityStatus): "claimed" | "failed" | undefined {
@@ -325,7 +331,7 @@ export const isClaimRecord = (item: ConversationItem) => claimRecorded(item) !==
 export function dropRepeatedClaims<T extends ConversationItem>(items: T[], shown: ReadonlySet<string>): T[] {
 	const kept = items.filter((item) => {
 		const claim = claimRecorded(item);
-		return !claim || !shown.has(claim);
+		return !claim || !claim.some((key) => shown.has(key));
 	});
 	return kept.length === items.length ? items : kept;
 }

@@ -584,10 +584,34 @@ export function aoKillShownBy(activity: StepActivity): string | undefined {
 
 const CLAIMED_PR = "Claimed PR";
 
-/** The pull request number a claim call's row names ("Claimed PR #12"). */
-export function aoClaimShownBy(activity: StepActivity): string | undefined {
+export type ClaimedPullRequest = { number: string; repo?: string };
+
+/** The pull request a claim call's row names ("Claimed PR #12"), when the call made that claim. */
+export function aoClaimShownBy(activity: StepActivity): ClaimedPullRequest | undefined {
 	const step = activityCommandStep(activity);
-	return step.done === CLAIMED_PR ? step.target?.slice(1) : undefined;
+	if (step.done !== CLAIMED_PR || !step.target) return undefined;
+	return everyStage(ranCommand(activity.detail) ?? activity.summary)
+		.flatMap((segment) => claimedBy(segment, 0))
+		.find((claim) => `#${claim.number}` === step.target);
+}
+
+/** The host and repository of a pull request URL, to tell `o/app#12` from `o/lib#12`. */
+export function pullRequestRepo(url: string | undefined): string | undefined {
+	return /^[a-z]+:\/\/([^?#\s]+?)\/pull\/\d+/i.exec(url ?? "")?.[1]?.toLowerCase();
+}
+
+function claimedBy(segment: Segment, depth: number): ClaimedPullRequest[] {
+	if (segment.binary === "ao") {
+		// `--help` only asks how the command works, and `--dry-run` only asks whether it may run.
+		const dryRun = segment.args.find((arg) => arg === "--dry-run" || arg.startsWith("--dry-run="));
+		if (segment.args.includes("--help") || segment.args.includes("-h") || (dryRun && dryRun !== "--dry-run=false")) return [];
+		const values = positionals(segment.args, AO_VALUE_FLAGS);
+		const number = values[0] === "session" && values[1] === "claim-pr" ? issueNumber(values.at(-1)) : undefined;
+		return number ? [{ number, repo: pullRequestRepo(values.at(-1)) }] : [];
+	}
+	if (depth > 1 || !SHELLS.has(segment.binary)) return [];
+	const inline = flagValue(segment.args, ["-c", "-lc", "-ic"]);
+	return inline === undefined ? [] : everyStage(inline).flatMap((inner) => claimedBy(inner, depth + 1));
 }
 
 function killedBy(segment: Segment, depth: number): string[] {
@@ -2367,7 +2391,7 @@ const SEARCH_VALUE_FLAGS = new Set([
 	"-M", "--max-columns", "-j", "--threads", "--max-depth", "-d", "--include", "--exclude",
 	"--exclude-dir", "--type-add", "--sort", "--sortr",
 ]);
-const AO_VALUE_FLAGS = new Set(["--session", "--note", "--artifact", "--pr-created", "--pr-reviewed", "--name", "--prompt", "--harness", "--agent", "--model", "--mode", "--effort", "--message", "-m", "--project", "--branch", "--ms", "--timeout", "--tab", "--format", "--url"]);
+const AO_VALUE_FLAGS = new Set(["--session", "--note", "--artifact", "--pr-created", "--pr-reviewed", "--name", "--prompt", "--harness", "--agent", "--model", "--mode", "--effort", "--message", "-m", "--project", "-p", "--orchestrator", "--host", "--branch", "--ms", "--timeout", "--tab", "--format", "--url"]);
 const AO_BROWSER_OBSERVERS = new Set(["console", "errors", "snapshot", "screenshot", "get", "eval", "text", "find", "wait"]);
 const POLL_FILTER_PROGRAMS = new Set(["echo", "printf", "date", "grep", "egrep", "fgrep", "rg", "jq", "awk", "cut", "tr", "head", "tail", "wc"]);
 const DATABASE_CLIS = new Set(["psql", "sqlite3", "mysql", "mariadb", "redis-cli", "mongosh"]);
