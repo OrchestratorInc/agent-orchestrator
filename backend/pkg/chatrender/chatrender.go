@@ -108,7 +108,8 @@ func ServeMCPWithAsk(ctx context.Context, in io.Reader, out io.Writer, publish P
 // /api/v1/sessions/{sessionId}/conversation/quick-replies does.
 type Suggester func(ctx context.Context, sessionID string, req quickreply.Request) error
 
-// Tools answers the tools ServeTools offers; one left nil is not offered.
+// Tools answers the tools ServeTools offers; one left nil is not offered, and
+// Suggest is offered only beside Ask.
 type Tools struct {
 	Publish Publisher
 	Ask     Asker
