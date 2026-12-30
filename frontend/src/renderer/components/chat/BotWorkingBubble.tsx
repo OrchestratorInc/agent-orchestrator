@@ -51,7 +51,7 @@ export function BotWorkingBubble({ face, phrase, label, time, resting, immediate
 			<div className="bot-working-label chat-bubble flex min-w-0 select-none text-sm leading-body-md">
 				<BotWords key={settled ? "settled" : "first"} text={text} fades={settled} sweepAt={replaces ? sweepAt : undefined} />
 				{time && text === label ? (
-					<span aria-hidden="true" className="ml-2 shrink-0 self-center text-xs tabular-nums text-passive" data-testid="bot-working-time">
+					<span aria-live="off" className="ml-2 shrink-0 self-center text-xs tabular-nums text-passive" data-testid="bot-working-time">
 						{time}
 					</span>
 				) : null}

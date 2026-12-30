@@ -703,12 +703,14 @@ export function CompactionMarker({ activity }: { activity: ConversationActivity 
 			<span aria-hidden="true" className={STEP_MARK_SLOT_CLASS}>
 				<ScrollText className="size-icon-xs" />
 			</span>
-			<span className="shrink-0">{label}</span>
-			{detail ? (
-				<span className="min-w-0 truncate tabular-nums text-passive" title={detail}>
-					{detail}
-				</span>
-			) : null}
+			<span className={bubbles ? "min-w-0" : "contents"}>
+				<span className={bubbles ? undefined : "shrink-0"}>{label}</span>
+				{detail ? (
+					<span className={cn("tabular-nums text-passive", bubbles ? "ml-2" : "min-w-0 truncate")} title={detail}>
+						{detail}
+					</span>
+				) : null}
+			</span>
 		</div>
 	);
 }
