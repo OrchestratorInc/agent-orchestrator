@@ -9159,7 +9159,8 @@ func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
 		"An orchestrator instruction counts as a user request only when it says the human asked for that output. " +
 		"Keep routine summaries, final answers, plans, status notes and test evidence in your chat or terminal reply unless the user explicitly requests them as files." + inThread + "\n\n" +
 		"Write deliverables outside a pull request to `" + dir + "`, never into the git workspace. " +
-		"Put working material (drafts, logs, caches, build output, generator scripts, internal review visuals) in the system temp directory.\n\n" +
+		"Put working material (drafts, logs, caches, build output, generator scripts, internal review visuals) in the system temp directory. " +
+		"Before/after pictures and recordings for a PR/MR go on that PR/MR, never here, and a brief you write asks for them there: `commands/pr.md` says how to attach them.\n\n" +
 		"Run `ao artifact add <path>` once per finished deliverable, registering only the entry file (revisions overwrite the existing file). " +
 		"Saving or attaching a file does not authorize publishing it: run `ao artifact share <path>` only when the user asks for a link or project rules require one (it makes a private link; only the user makes a link public). " +
 		"Read the `commands/artifact.md` guide before creating, revising, or sharing artifacts."

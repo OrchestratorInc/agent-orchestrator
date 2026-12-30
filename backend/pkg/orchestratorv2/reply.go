@@ -17,5 +17,5 @@ func SessionLinkRule(project string) string {
 	return "Never give the user a session's ID or number (\"app-85\", \"session 85\", \"-85\"). Wherever they read about a session, tables and lists included, write its bare link, `ao://sessions/" + project + "/{session-id}`: " +
 		"it shows the session's icon and current title. Add no link text or backticks, and never attach \"'s\". " +
 		"IDs stay in commands, tool calls, messages to agents and code the user asked for. `ao session ls --json` lists them; if you can't find one, write the session's title instead. " +
-		"For a session on another machine, see `commands/session.md`."
+		"For a session on another machine or in Cloud, use the `link` that `ao session get <id> --host <machine> --json` prints; see `commands/session.md`."
 }

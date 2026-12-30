@@ -558,7 +558,7 @@ func scopedWorkspaceFileStatus(ctx context.Context, target workspaceFileTarget, 
 	var args []string
 	switch scope {
 	case WorkspaceDiffStaged:
-		args = []string{"--cached"}
+		args = []string{"--cached", "--ignore-submodules=none"}
 	case WorkspaceDiffUnstaged:
 		args = nil
 	case WorkspaceDiffUncommitted:

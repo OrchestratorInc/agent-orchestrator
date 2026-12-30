@@ -1948,7 +1948,7 @@ func workspaceGitState(ctx context.Context, root, base string) (WorkspaceFileSec
 		return err
 	})
 	g.Go(func() error {
-		statuses, previous, counts, err := workspaceDiffStats(gctx, root, "--cached")
+		statuses, previous, counts, err := workspaceDiffStats(gctx, root, "--cached", "--ignore-submodules=none")
 		if err != nil {
 			return err
 		}
@@ -2422,7 +2422,7 @@ func workspaceFileDiff(ctx context.Context, root, base, rel string, status Works
 	case WorkspaceFileSectionUncommitted:
 		args = append(args, headRevOrEmptyTree(ctx, root))
 	case WorkspaceFileSectionStaged:
-		args = append(args, "--cached")
+		args = append(args, "--cached", "--ignore-submodules=none")
 	case WorkspaceFileSectionUnstaged:
 		// No revision arg: worktree vs index.
 	default:

@@ -220,6 +220,7 @@ func TestOlderForkPointFindsTheNextTurn(t *testing.T) {
 		{ID: "t1", State: domain.TurnStateCompleted},
 		{ID: "t2", State: domain.TurnStateCompleted},
 		{ID: "t2b", State: domain.TurnStateCompleted, RolledBackAt: &now},
+		{ID: "removed-draft", State: domain.TurnStateCancelled},
 		{ID: "t3", State: domain.TurnStateFailed},
 		{ID: "t4", State: domain.TurnStateCompleted},
 	}}

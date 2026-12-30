@@ -375,7 +375,11 @@ func (s *Service) ForkTurn(ctx context.Context, sourceID domain.SessionID, clien
 	if err != nil {
 		return domain.SessionRecord{}, err
 	}
-	release := s.takeNumber(&plan)
+	release, err := s.takeNumber(ctx, &plan)
+	if err != nil {
+		s.dropSeed(ctx, plan)
+		return domain.SessionRecord{}, err
+	}
 	defer release()
 	cfg := ports.SpawnConfig{
 		ProjectID:       plan.source.ProjectID,
@@ -740,15 +744,19 @@ func randomID() string {
 
 // takeNumber holds plan's fork number, moving it past any held by forks of the
 // same root still being made, until the fork is recorded or fails.
-func (s *Service) takeNumber(plan *forkPlan) (release func()) {
+func (s *Service) takeNumber(ctx context.Context, plan *forkPlan) (release func(), err error) {
 	s.numbersMu.Lock()
 	defer s.numbersMu.Unlock()
+	number, err := s.deps.Lineage.NextSessionForkNumber(ctx, plan.root)
+	if err != nil {
+		return nil, err
+	}
 	held := s.numbers[plan.root]
 	if held == nil {
 		held = map[int]bool{}
 		s.numbers[plan.root] = held
 	}
-	plan.number = nextFreeNumber(plan.number, held)
+	plan.number = nextFreeNumber(number, held)
 	plan.name = ForkDisplayName(plan.number, RootTitle(plan.title))
 	held[plan.number] = true
 	root, number := plan.root, plan.number
@@ -759,7 +767,7 @@ func (s *Service) takeNumber(plan *forkPlan) (release func()) {
 		if len(s.numbers[root]) == 0 {
 			delete(s.numbers, root)
 		}
-	}
+	}, nil
 }
 
 // nextFreeNumber is the first number from n that no fork in progress holds.

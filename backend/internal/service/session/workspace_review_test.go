@@ -891,3 +891,63 @@ func TestScopedReadsKeepToTheirScopeWhenBaseHeadIndexAndWorktreeDiffer(t *testin
 		}
 	})
 }
+
+func TestStagedSubmoduleUpdateVisibleWhenSubmodulesIgnored(t *testing.T) {
+	sub := newWorkspaceRepo(t)
+	oldLink := gitHead(t, sub)
+	runGit(t, sub, "commit", "--allow-empty", "-m", "staged")
+	stagedLink := gitHead(t, sub)
+
+	repo := newWorkspaceRepo(t)
+	runGit(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", sub, "lib")
+	runGit(t, repo, "update-index", "--cacheinfo", "160000,"+oldLink+",lib")
+	runGit(t, repo, "commit", "-m", "add lib submodule")
+	runGit(t, filepath.Join(repo, "lib"), "checkout", "--quiet", stagedLink)
+	runGit(t, repo, "add", "lib")
+	writeWorkspaceFile(t, filepath.Join(repo, "lib"), "nested.txt", "dirty\n")
+	runGit(t, repo, "config", "diff.ignoreSubmodules", "all")
+
+	st := newFakeStore()
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: repo}}
+	svc := &Service{store: st}
+	ctx := context.Background()
+
+	manifest, err := svc.GetWorkspaceManifest(ctx, "ao-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Sections.Staged) != 1 || manifest.Sections.Staged[0].Path != "lib" || manifest.Sections.Staged[0].Status != WorkspaceFileModified || manifest.Sections.Staged[0].Additions != 1 || manifest.Sections.Staged[0].Deletions != 1 {
+		t.Fatalf("manifest staged = %+v, want lib modified +1/-1", manifest.Sections.Staged)
+	}
+	if len(manifest.Sections.Unstaged) != 0 {
+		t.Fatalf("manifest unstaged = %+v, want nested submodule edit ignored by Git config", manifest.Sections.Unstaged)
+	}
+
+	files, err := svc.ListWorkspaceFiles(ctx, "ao-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files.Sections.Staged) != 1 || files.Sections.Staged[0].Path != "lib" {
+		t.Fatalf("files staged = %+v, want lib", files.Sections.Staged)
+	}
+	if len(files.Sections.Unstaged) != 0 {
+		t.Fatalf("files unstaged = %+v, want empty", files.Sections.Unstaged)
+	}
+
+	diffs, err := svc.GetWorkspaceDiffs(ctx, "ao-1", WorkspaceDiffInput{Scope: WorkspaceDiffStaged, Paths: []string{"lib"}, ContextLines: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(diffs.Groups) != 1 || !strings.Contains(diffs.Groups[0].Patch, "-Subproject commit "+oldLink) || !strings.Contains(diffs.Groups[0].Patch, "+Subproject commit "+stagedLink) {
+		t.Fatalf("staged diffs = %+v, want both gitlink pointers", diffs.Groups)
+	}
+
+	beforeRev, err := svc.GetWorkspaceFileRevision(ctx, "ao-1", "lib", WorkspaceDiffStaged, WorkspaceBlobBefore, "", "")
+	if err != nil || !beforeRev.Exists || beforeRev.Content != "Subproject commit "+oldLink+"\n" {
+		t.Fatalf("staged before revision = %#v, %v; want %s", beforeRev, err, oldLink)
+	}
+	afterRev, err := svc.GetWorkspaceFileRevision(ctx, "ao-1", "lib", WorkspaceDiffStaged, WorkspaceBlobAfter, "", "")
+	if err != nil || !afterRev.Exists || afterRev.Content != "Subproject commit "+stagedLink+"\n" {
+		t.Fatalf("staged after revision = %#v, %v; want %s", afterRev, err, stagedLink)
+	}
+}

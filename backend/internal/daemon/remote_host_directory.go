@@ -96,6 +96,9 @@ func accountListingAddress(bridge *controllers.BridgeService) (string, string) {
 	}
 	for _, endpoint := range bridge.AdvertisedEndpoints() {
 		if endpoint.Kind == kind && endpoint.Secure {
+			if kind == mobilebridge.KindTailscale && endpoint.Port == 443 {
+				return "https://" + endpoint.Host, state.AccountTokenHash
+			}
 			return "https://" + net.JoinHostPort(endpoint.Host, fmt.Sprint(endpoint.Port)), state.AccountTokenHash
 		}
 	}

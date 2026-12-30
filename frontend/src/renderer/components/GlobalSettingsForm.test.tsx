@@ -27,7 +27,7 @@ vi.mock("../lib/telemetry", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../lib/telemetry")>()),
 	captureRendererEvent: captureRendererEventMock,
 }));
-vi.mock("../lib/shell-context", () => ({ useShell: () => ({ daemonStatus: { state: "ready" } }) }));
+vi.mock("../lib/shell-context", () => ({ useShell: () => ({ daemonStatus: { state: "ready" } }), useShellMaybe: () => null }));
 
 vi.mock("./settings/HarnessSettingsSection", () => ({
 	HarnessSettingsSection: (props: { focusAgentId?: string; hostId?: string; titleHidden?: boolean }) => {
