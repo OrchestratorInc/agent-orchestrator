@@ -67,11 +67,16 @@ import { useTranslation } from "react-i18next";
 import { continuesMentionName, countMentionText, mentionSplitter, mentionText, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import { cn } from "../../lib/utils";
 import type { DictationStage } from "./useDictation";
-import { createDraftFaviconWarmer } from "../../lib/link-preload";
+import { isWebLink } from "../../lib/external-link-policy";
+import { createDraftFaviconWarmer, isPullRequestLink } from "../../lib/link-preload";
+import { AgentAvatar } from "../AgentAvatar";
 import { AppLink } from "../AppLink";
-import { InlineLinkFavicon, MARKDOWN_LINK_CLASS, useChatBrowserOpen } from "./ChatMarkdown";
+import { BubbleReplies } from "./BubbleReplies";
+import { ComposerLinkProvider, InlineLinkFavicon, MARKDOWN_LINK_CLASS, SessionLabelLink, useChatBrowserOpen } from "./ChatMarkdown";
+import { githubLinkLabel, LINK_CHIP_CLASS, LinkSiteChipContent } from "./LinkSiteChip";
 import { markComposerTyping } from "./chat-entrance";
-import { COMPOSER_CHIP_CLASS, ComposerChip, ComposerChipPreview, IMAGE_CHIP_CLASS, IMAGE_CHIP_THUMB_CLASS } from "./ComposerChip";
+import { LinkedSessionMark } from "./LinkedSession";
+import { COMPOSER_CHIP_CLASS, ComposerChip, ComposerChipPreview, ComposerChipSourcesContext, IMAGE_CHIP_CLASS, IMAGE_CHIP_THUMB_CLASS } from "./ComposerChip";
 import { MentionChip } from "./MentionChip";
 import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink } from "./PullRequestLink";
 import {
@@ -213,12 +218,22 @@ function ComposerImageChip({ path }: { path: string }) {
 }
 
 /**
- * A pasted or typed web link drawn the same way a sent user message draws it:
- * inline site favicon + clickable link with hover preview, or a PR state chip
- * for bare GitHub pull request URLs.
+ * A pasted or typed link drawn the same way a sent user message draws it: a chip
+ * for a pull request, an issue, a commit or a place in the app, and for a web link the site's chip in
+ * a bot's chat, else its favicon and address.
  */
 function ComposerLinkChip({ href }: { href: string }) {
 	const chatBrowserOpen = useChatBrowserOpen();
+	const siteChip = useContext(BubbleReplies) || githubLinkLabel(href) !== undefined;
+	if (!isWebLink(href)) {
+		return (
+			<span data-composer-token="link" data-value={href} contentEditable={false} className="select-none">
+				<ComposerLinkProvider>
+					<SessionLabelLink href={href} labelText={href}>{href}</SessionLabelLink>
+				</ComposerLinkProvider>
+			</span>
+		);
+	}
 	const pullRequest = parsePullRequestLink(href);
 	if (pullRequest) {
 		return (
@@ -228,12 +243,13 @@ function ComposerLinkChip({ href }: { href: string }) {
 				data-value={href}
 				contentEditable={false}
 				onBrowserOpen={chatBrowserOpen}
-				hoverPreview={() => <PullRequestHoverCard url={href} onBrowserOpen={chatBrowserOpen} />}
+				title={isPullRequestLink(href) ? undefined : href}
+				hoverPreview={() => <PullRequestHoverCard url={pullRequest.url} onBrowserOpen={chatBrowserOpen} />}
 				target="_blank"
 				rel="noreferrer noopener"
 				className={cn(PULL_REQUEST_CHIP_CLASS, "select-none")}
 			>
-				<PullRequestChipContent href={href} number={pullRequest.number} />
+				<PullRequestChipContent href={pullRequest.url} number={pullRequest.number} />
 			</AppLink>
 		);
 	}
@@ -246,10 +262,16 @@ function ComposerLinkChip({ href }: { href: string }) {
 			onBrowserOpen={chatBrowserOpen}
 			target="_blank"
 			rel="noreferrer noopener"
-			className={cn(MARKDOWN_LINK_CLASS, "[overflow-wrap:anywhere]")}
+			{...(siteChip
+				? { "data-link-chip": "", title: href, className: cn(LINK_CHIP_CLASS, "select-none") }
+				: { className: cn(MARKDOWN_LINK_CLASS, "[overflow-wrap:anywhere]") })}
 		>
-			<InlineLinkFavicon href={href} />
-			{href}
+			{siteChip ? <LinkSiteChipContent url={href} /> : (
+				<>
+					<InlineLinkFavicon href={href} />
+					{href}
+				</>
+			)}
 		</AppLink>
 	);
 }
@@ -408,11 +430,23 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 					kind={this.__kind}
 					value={this.__value}
 					label={this.__display}
-					provider={session?.provider}
+					mark={session?.href ? <ComposerSessionMark href={session.href} provider={session.provider} /> : undefined}
 				/>
 			</ComposerChipPreview>
 		);
 	}
+}
+
+function ComposerSessionMark({ href, provider }: { href: string; provider?: string }) {
+	const { sessionHostId, sessionSourceKind } = useContext(ComposerChipSourcesContext);
+	return (
+		<LinkedSessionMark
+			href={href}
+			sourceHostId={sessionHostId}
+			sourceKind={sessionSourceKind}
+			fallback={provider ? <AgentAvatar provider={provider} decorative className="size-icon-sm! shrink-0 self-center" /> : null}
+		/>
+	);
 }
 
 function $createComposerTokenNode(kind: TokenKind, value: string): ComposerTokenNode {

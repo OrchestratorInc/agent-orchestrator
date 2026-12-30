@@ -321,7 +321,7 @@ func (q *WorkerQuestions) askBlocked(ctx context.Context, project domain.Project
 		if item.Kind != domain.NeedsYouStuck || !reported || !slices.ContainsFunc(workers, func(rec domain.SessionRecord) bool { return rec.ID == item.SessionID }) {
 			continue
 		}
-		if err := q.d.AskReport(ctx, item.SessionID, reportID, cmp.Or(item.Text, "It is blocked. What should it do?")); err != nil {
+		if err := q.d.AskReport(ctx, item.SessionID, reportID, cmp.Or(item.report, "It is blocked. What should it do?")); err != nil {
 			errs = append(errs, errors.Errorf("ask about report %s: %w", reportID, err))
 		}
 	}
@@ -338,6 +338,13 @@ func askSchema(detail json.RawMessage) json.RawMessage {
 }
 
 // QuestionLine is a question card as a notification shows it.
-func QuestionLine(ask domain.PendingInteraction) string {
-	return needsyou.QuestionLine(askSchema(ask.Detail), ask.Summary)
+func QuestionLine(ctx context.Context, ask domain.PendingInteraction, get sessionGetter) string {
+	return needsyou.QuestionLine(namedQuestion(ctx, ask.Detail, ask.Summary, get))
+}
+
+type sessionGetter = func(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
+
+// namedQuestion is a question card's form and summary with session links as titles, for a plain-text copy.
+func namedQuestion(ctx context.Context, detail json.RawMessage, summary string, get sessionGetter) (json.RawMessage, string) {
+	return needsyou.NameQuestion(askSchema(detail), summary, func(text string) string { return domain.NameSessionLinks(ctx, text, get) })
 }

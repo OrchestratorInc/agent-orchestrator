@@ -86,6 +86,13 @@ describe("SessionLinkPreviewCard", () => {
 		expect(screen.getByText("Remote worker")).toBeInTheDocument();
 	});
 
+	it.each([["orchestrator", "v2", true], ["orchestrator", "v1", false], ["worker", "v2", false]] as const)("draws a %s's card in %s with the bot's mascot: %s", (kind, cloudOrchestratorMode, mascot) => {
+		const identity = { name: "Nova", color: "teal", nameSet: true, setUp: true };
+		mocks.source.mockReturnValue(source({ workspaces: [{ ...workspace(session({ kind })), identity, cloudOrchestratorMode }] }));
+		const { container } = render(<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" />);
+		expect(container.querySelector("[data-figure]") !== null).toBe(mascot);
+	});
+
 	it("keeps stale session data visible when the source refresh fails", () => {
 		const stale = session({ title: "Cached worker" });
 		mocks.source.mockReturnValue(source({ isError: true, ready: false, workspaces: [workspace(stale)] }));

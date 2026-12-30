@@ -684,3 +684,72 @@ func TestApplyRepoSetupLeavesAnIndexItCouldNotInstallForTheNextCheck(t *testing.
 		t.Fatalf("pending index left behind: %v", left)
 	}
 }
+
+func TestEmptyCloneSkipsSetupEvenAfterCreatePreview(t *testing.T) {
+	isolateGit(t)
+	svc := New(Deps{GH: func(context.Context, string, ...string) (string, error) {
+		t.Fatal("empty clone setup contacted GitHub")
+		return "", nil
+	}})
+	ctx := t.Context()
+	path := unbornWithStaging(t)
+	create := RepoSetupInput{Path: path, Option: OptionCreateGitHub, Owner: "me"}
+	if _, err := svc.PlanRepoSetup(ctx, create); err != nil {
+		t.Fatal(err)
+	}
+	origin := "https://demo:secret@example.com/team/different-name.git?key=secret"
+	runGit(t, path, "remote", "add", "origin", origin)
+	if facts, err := svc.InspectFolder(ctx, path); err != nil || facts.OriginURL != "https://example.com/team/different-name.git" {
+		t.Fatalf("inspect returned an unsafe origin or failed: %v", err)
+	}
+	check, err := svc.CheckRepo(ctx, path)
+	if err != nil || !check.Ready || !check.HasUncommittedFiles || len(check.Gaps) != 0 || check.Owners != nil {
+		t.Fatalf("check = %+v, %v", check, err)
+	}
+	if _, err := svc.PlanRepoSetup(ctx, create); !errors.Is(err, ErrRepoOptionInvalid) {
+		t.Fatalf("plan = %v", err)
+	}
+	result, err := svc.ApplyRepoSetup(ctx, create)
+	if err != nil || !result.Check.Ready || !result.Check.HasUncommittedFiles || len(result.Steps) != 0 || result.Repository != "" || result.URL != "" {
+		t.Fatalf("stale create = %+v, %v", result, err)
+	}
+	assertStagingUntouched(t, path)
+	if runGit(t, path, "remote", "get-url", "origin") != origin || runGit(t, path, "for-each-ref") != "" {
+		t.Fatal("setup changed origin or created a ref")
+	}
+	empty := t.TempDir()
+	runGit(t, empty, "init", "-b", "trunk")
+	runGit(t, empty, "remote", "add", "origin", origin)
+	if check, err := svc.CheckRepo(ctx, empty); err != nil || !check.Ready || check.HasUncommittedFiles {
+		t.Fatalf("empty clone = %+v, %v", check, err)
+	}
+	writeFile(t, filepath.Join(empty, "local.txt"), "untracked")
+	if check, err := svc.CheckRepo(ctx, empty); err != nil || !check.Ready || !check.HasUncommittedFiles {
+		t.Fatalf("untracked file = %+v, %v", check, err)
+	}
+	seed := t.TempDir()
+	runGit(t, seed, "init", "-b", "trunk")
+	runGit(t, seed, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "Existing history")
+	runGit(t, path, "fetch", seed, "trunk:refs/heads/unrelated")
+	if check, err := svc.CheckRepo(ctx, path); err == nil || check.Ready {
+		t.Errorf("unrelated local history = %+v, %v", check, err)
+	}
+	runGit(t, path, "branch", "-D", "unrelated")
+	runGit(t, path, "fetch", seed, "trunk:refs/ao/preserved/first/child")
+	if check, err := svc.CheckRepo(ctx, path); err != nil || !check.Ready {
+		t.Errorf("preserved session data = %+v, %v", check, err)
+	}
+	runGit(t, path, "fetch", seed, "trunk:refs/tags/v1")
+	if check, err := svc.CheckRepo(ctx, path); err == nil || check.Ready || len(check.Gaps) > 0 {
+		t.Errorf("tag-only history = %+v, %v", check, err)
+	}
+	runGit(t, path, "fetch", seed, "trunk:refs/remotes/origin/trunk", "trunk:refs/remotes/origin/other")
+	if check, err := svc.CheckRepo(ctx, path); err == nil || check.Ready || len(check.Gaps) > 0 {
+		t.Errorf("ambiguous branches = %+v, %v", check, err)
+	}
+	runGit(t, path, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+	if check, err := svc.CheckRepo(ctx, path); err != nil || !check.Ready || len(check.Gaps) != 0 {
+		t.Fatalf("after fetching = %+v, %v", check, err)
+	}
+	assertStagingUntouched(t, path)
+}
