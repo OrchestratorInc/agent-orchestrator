@@ -8,7 +8,7 @@ import { useCloudArtifactAccess, usePinnedArtifactUrl } from "../hooks/useCloudA
 import { useCloudCp } from "../hooks/useCloudCp";
 import { artifactContentUrl } from "../lib/artifact-content-url";
 import { useArtifactFrameEscape } from "../lib/artifact-escape";
-import { artifactKey, savedArtifactKey, canChangeSessionArtifacts, type ArtifactRow } from "../lib/artifacts";
+import { artifactKey, artifactTitle, savedArtifactKey, canChangeSessionArtifacts, type ArtifactRow } from "../lib/artifacts";
 import type { ArtifactMenuAction } from "../lib/artifact-menu";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
@@ -116,7 +116,7 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedF
 				>
 					<header className="flex shrink-0 items-center gap-2 py-1 pl-4 pr-2">
 						<div className="flex min-w-0 flex-1 items-baseline gap-2">
-							<DialogTitle className="min-w-0 truncate text-control outline-none" ref={titleRef} tabIndex={-1}>{artifact.name}</DialogTitle>
+							<DialogTitle className="min-w-0 truncate text-control outline-none" ref={titleRef} tabIndex={-1}>{artifactTitle(artifact.name)}</DialogTitle>
 							<DialogDescription className="min-w-0 shrink-[2] truncate text-caption">{artifact.shared ? projectName : `${projectName} · ${artifact.sessionTitle}`}</DialogDescription>
 						</div>
 						{artifact.shared ? (

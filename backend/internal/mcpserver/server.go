@@ -96,7 +96,7 @@ func newServer(daemon Daemon, cfg SessionConfig, version string) *server {
 		s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
 		s.mcp.AddTool(mediaPostTool, s.callMediaPost)
 		if s.cfg.callerSession() != "" && strings.TrimSpace(s.cfg.SideConversationID) == "" {
-			s.mcp.AddTool(askUserTool, s.callAskUser)
+			s.mcp.AddTool(askUserReviewTool, s.callAskUser)
 		}
 		if strings.TrimSpace(s.cfg.BrowserCapability) != "" {
 			mcp.AddTool(s.mcp, browserTool, s.callBrowser)

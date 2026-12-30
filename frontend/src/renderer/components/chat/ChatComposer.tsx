@@ -81,7 +81,7 @@ import { OptionMenu, OptionMenuContent, OptionMenuLabel, OptionMenuTrigger } fro
 import { ComposerMenuRow } from "./TurnSettingsBar";
 import { ArtifactMenuEntry, ArtifactMenuLoading, type ArtifactFileReader } from "./ComposerArtifactEntry";
 import { LazyChunkBoundary } from "../LazyChunkBoundary";
-import type { ArtifactRow } from "../../lib/artifacts";
+import { artifactTitle, type ArtifactRow } from "../../lib/artifacts";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { formatCapturedFileReferences, type ChatFileReference } from "../../../shared/chat-file-reference";
@@ -4469,7 +4469,7 @@ export const ChatComposer = memo(function ChatComposer({
 							type="button"
 							variant="quiet"
 							size="xs"
-							disabled={controlsDisabled || queuedEditRecovery}
+							disabled={submitting || queuedEditRecovery}
 							onClick={onCancelQueuedEdit}
 						>
 							Cancel edit
@@ -4535,7 +4535,7 @@ export const ChatComposer = memo(function ChatComposer({
 									const artifact = artifactAttachmentRows.get(file.id);
 									if (artifact) {
 										return (
-											<ComposerArtifactTile key={file.id} row={artifact} name={file.name} bytes={bytes} onOpen={artifactOpener(artifact)}>
+											<ComposerArtifactTile key={file.id} row={artifact} name={artifactTitle(file.name)} bytes={bytes} onOpen={artifactOpener(artifact)}>
 												<ComposerTileRemove label={removeLabel} disabled={removeDisabled} busy={removeBusy} onRemove={onRemove} />
 											</ComposerArtifactTile>
 										);
@@ -4571,7 +4571,7 @@ export const ChatComposer = memo(function ChatComposer({
 									const artifact = artifactAttachmentRows.get(file.id);
 									if (artifact) {
 										return (
-											<ComposerArtifactTile key={file.id} row={artifact} name={file.name} status={statusLabel}>
+											<ComposerArtifactTile key={file.id} row={artifact} name={artifactTitle(file.name)} status={statusLabel}>
 												<ComposerTileRemove label={cancelLabel} onRemove={onCancel} />
 											</ComposerArtifactTile>
 										);

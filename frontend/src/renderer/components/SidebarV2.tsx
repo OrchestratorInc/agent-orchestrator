@@ -55,7 +55,7 @@ import { pinSessionMutationKey, unpinSessionMutationKey, usePinSession, useUnpin
 import { formatTimeCompact, formatTimeTerse } from "../lib/format-time";
 import { useTerminateSession } from "../hooks/useTerminateSession";
 import { useResizable } from "../hooks/useResizable";
-import { KEYBOARD_SENSOR_OPTIONS, usePostDragClickGuard, useReorderSensors } from "../hooks/useRowReorder";
+import { KEYBOARD_SENSOR_OPTIONS, REORDER_ACCESSIBILITY, usePostDragClickGuard, useReorderSensors } from "../hooks/useRowReorder";
 import { useLatestCallback } from "../hooks/useStable";
 import { useCloudLocalAuth } from "../hooks/useCloudLocalAuth";
 import { useLocalSignInDialogStore } from "../stores/local-signin-dialog-store";
@@ -72,7 +72,7 @@ import {
 	ContextMenuTrigger,
 } from "./ui/context-menu";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card";
-import { cardQuestions } from "./chat/BotQuestionCard";
+import { asksInTimeline, cardQuestions } from "./chat/BotQuestionCard";
 import { requestChatItemFocus } from "../lib/chat-item-focus";
 import { useBotOpenQuestion, type BotOpenQuestion } from "../hooks/useBotOpenQuestion";
 import { SessionPreviewCardAdapter } from "./SessionsBoardAdapters";
@@ -180,8 +180,8 @@ import { SortableDropLine, type SortableDropOrder } from "./SortableDropLine";
 import { prefetchWrapped } from "./wrapped/prefetch";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
-// sidebar toggle + history arrows above this surface. Windows hangs the sidebar
-// under its custom titlebar.
+// sidebar toggle + history arrows above this surface. Windows and Linux hang the
+// sidebar under WindowTitlebar.
 const isMac = isMacPlatform();
 const noDragStyle = isMac ? ({ WebkitAppRegion: "no-drag" } as React.CSSProperties) : undefined;
 
@@ -2027,6 +2027,7 @@ function OrchestratorsSection({
 	return (
 		<div className="mb-2 flex min-h-0 flex-col overflow-hidden" data-orchestrators-section="">
 			<DndContext
+				accessibility={REORDER_ACCESSIBILITY}
 				autoScroll={autoScroll}
 				collisionDetection={orchestratorCollisions}
 				id={ORCHESTRATORS_DND_ID}
@@ -2068,7 +2069,7 @@ function OrchestratorsSection({
 					testId="sidebar-orchestrators-scroller"
 					wrapperClassName="flex flex-col grow"
 				>
-					<div className={rowsClass}>
+					<div className={rowsClass} data-orchestrators-list="">
 						{pinned.length ? (
 							<OrchestratorPlaceGroup
 								consumeDragClick={dragClickGuard.consumeClick}
@@ -3096,7 +3097,7 @@ function OrchestratorPreviewCard({
 	const openItem = (item: NeedsYouItem, options?: SessionOpenOptions) => {
 		const worker = project.sessions.find((session) => session.id === item.sessionId);
 		if (item.activityId) requestSessionSearchReveal(sessionUiKey(item.sessionId, hostId), { messageId: item.activityId, text: "", docked: true });
-		if (homeKey && worker && opensInPanel(worker) && !options?.mainView) {
+		if (homeKey && worker && worker.id !== orchestrator?.id && opensInPanel(worker) && !options?.mainView) {
 			useUiStore.getState().setInspectorView(homeKey, sessionTabView(worker.id));
 			openPanel();
 		} else {
@@ -3145,14 +3146,13 @@ function OrchestratorPreviewCard({
 
 type QuestionPreview = { id: string; prompt?: string; total: number; inTimeline: boolean };
 
-/** `inTimeline` follows ChatWorkspace's `questionInChat`: only a Bubbles chat draws a form question as a card; the rest go to the dock. */
 function questionPreview({ activity, harness }: BotOpenQuestion, bubbleChat: boolean): QuestionPreview {
 	const questions = cardQuestions(activity, harness, "show");
 	return {
 		id: activity.id,
 		prompt: questions?.[0]?.prompt ?? activity.detail?.message ?? activity.summary,
 		total: questions?.length ?? 0,
-		inTimeline: bubbleChat && Boolean(cardQuestions(activity, harness)),
+		inTimeline: asksInTimeline(activity, harness, bubbleChat),
 	};
 }
 
@@ -3610,6 +3610,7 @@ function SessionReorderList({
 	}, [dragClickGuard, dropOrder, endDrag, onReorder]);
 	return (
 		<DndContext
+			accessibility={REORDER_ACCESSIBILITY}
 			collisionDetection={closestCenter}
 			id={dndId}
 			measuring={SESSION_LIST_MEASURING}

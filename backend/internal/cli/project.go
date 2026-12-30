@@ -144,6 +144,7 @@ type projectConfig struct {
 	Orchestrator          roleOverride         `json:"orchestrator,omitempty"`
 	TrackerIntake         trackerIntakeConfig  `json:"trackerIntake,omitempty"`
 	AutoReview            bool                 `json:"autoReview,omitempty"`
+	ReviewQuestionOff     bool                 `json:"reviewQuestionOff,omitempty"`
 	TerminateOnPRMerge    *bool                `json:"terminateOnPrMerge,omitempty"`
 	// The auto-fix defaults for new sessions round-trip so a CLI edit keeps them.
 	AutoInjectCI     *bool `json:"autoInjectCI,omitempty"`
