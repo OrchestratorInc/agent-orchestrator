@@ -1130,6 +1130,11 @@ html[data-window-translucent="true"] [data-orchestrator-workers-window] > [data-
 	animation-range: exit-crossing 0% exit-crossing 100%;
 }
 
+/* Layout containment keeps the slid window out of the scroller's scrollable overflow without clipping the list. */
+html[data-window-translucent="true"] [data-orchestrators-list] {
+	contain: layout;
+}
+
 @keyframes orchestrator-workers-window {
 	from { transform: translateY(0); }
 	to { transform: translateY(100%); }
