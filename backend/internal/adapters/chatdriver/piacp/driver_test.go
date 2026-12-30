@@ -41,9 +41,11 @@ func TestLaunchUsesPreinstalledAdapterAndPreservesPiEnvironment(t *testing.T) {
 		DataDir:       dataDir,
 		WorkspacePath: filepath.Join(dataDir, "worktree"),
 		Env: map[string]string{
-			"PI_CODING_AGENT_DIR": "/user/pi-config",
-			"ANTHROPIC_API_KEY":   "from-project",
-			"PATH":                "/user/bin",
+			"PI_CODING_AGENT_DIR":    "/user/pi-config",
+			"AO_BROWSER_RUN_COMMAND": filepath.Join(dataDir, "bin", "ao"),
+			"AO_BROWSER_CAPABILITY":  "keep-out",
+			"ANTHROPIC_API_KEY":      "from-project",
+			"PATH":                   "/user/bin",
 		},
 		SystemPrompt: "AO standing instructions",
 	}
@@ -59,9 +61,16 @@ func TestLaunchUsesPreinstalledAdapterAndPreservesPiEnvironment(t *testing.T) {
 			t.Errorf("env[%q] = %q, want %q", key, got, want)
 		}
 	}
-	wantSocketDir := filepath.Join(dataDir, "pi-acp", "session-1", "run")
-	if got := launch.Env["PI_ACP_SOCKET_DIR"]; got != wantSocketDir {
-		t.Fatalf("PI_ACP_SOCKET_DIR = %q, want %q", got, wantSocketDir)
+	file := filepath.Join(launchCfg.WorkspacePath, ".pi", "extensions", "ao-browser", "index.ts")
+	body, err := os.ReadFile(file)
+	if err != nil || !strings.Contains(string(body), "registerTool") || strings.Contains(string(body), "keep-out") || strings.Contains(string(body), dataDir) {
+		t.Fatal("expected a discoverable browser extension without a session path or credential")
+	}
+	socket := launch.Env["PI_ACP_SOCKET_DIR"]
+	again, err := cfg.Launch(context.Background(), launchCfg)
+	if err != nil || filepath.Dir(socket) != filepath.Join(dataDir, "pi-acp", "session-1") ||
+		strings.Contains(socket, "keep-out") || socket == again.Env["PI_ACP_SOCKET_DIR"] {
+		t.Fatal("a fresh controller must not reuse a pi-acp daemon with the old capability")
 	}
 	content, err := os.ReadFile(filepath.Join(instructionDir(launchCfg), "AGENTS.md"))
 	if err != nil {

@@ -8951,6 +8951,8 @@ func (m *Manager) browserSection(browserRun browserRoute) string {
 		invoke := "call Orchestrator's `ao` tool `browser_run` directly"
 		actions := "Use `ao browser` in the shell"
 		switch browserRun {
+		case browserNative:
+			invoke = "call `browser_run` directly"
 		case browserManagedMCP:
 			actions = "The `ao` tool `browser` runs single `ao browser` actions: use it"
 		case browserStdin:
@@ -9392,6 +9394,7 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 		env[EnvDesktopApp] = "1"
 	}
 	setProtectedEnv(env, EnvBrowserCapability, "", caseInsensitive)
+	setProtectedEnv(env, config.EnvBrowserRunCommand, "", caseInsensitive)
 	setProtectedEnv(env, EnvBrowserRuntimeToken, "", caseInsensitive)
 	setProtectedEnv(env, EnvBrowserRuntimeTokenStdin, "", caseInsensitive)
 	// On a self-hosted host, sessions learn the agent browser's URL so `ao
@@ -9568,6 +9571,10 @@ func (m *Manager) prepareChatControllerEnv(
 	rec, err = m.persistBrowserCapabilityVerifier(ctx, rec, expected, verifier)
 	if err != nil {
 		return rec, nil, errors.Errorf("persist browser capability verifier: %w", err)
+	}
+	switch chatBrowserRoute(rec.Harness) {
+	case browserNative, browserToolOnly:
+		env[config.EnvBrowserRunCommand] = m.browserRunCommand(ctx, rec.ID, env)
 	}
 	return rec, env, nil
 }

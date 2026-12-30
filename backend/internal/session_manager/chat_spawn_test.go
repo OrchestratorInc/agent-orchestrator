@@ -1722,6 +1722,7 @@ func TestChatSpawnPersistsBrowserCapabilityBeforeControllerStart(t *testing.T) {
 	project := store.projects[string(chatTestProject)]
 	project.Config.Env = map[string]string{
 		EnvBrowserCapability:        "project-token",
+		"AO_BROWSER_RUN_COMMAND":    "/untrusted/ao",
 		EnvBrowserRuntimeToken:      "runtime-secret",
 		EnvBrowserRuntimeTokenStdin: "1",
 	}
@@ -1749,12 +1750,38 @@ func TestChatSpawnPersistsBrowserCapabilityBeforeControllerStart(t *testing.T) {
 	if got := start.Env[EnvBrowserCapability]; got != "chat-token" {
 		t.Fatalf("controller capability = %q, want issued token", got)
 	}
+	if start.Env["AO_BROWSER_RUN_COMMAND"] != "" {
+		t.Fatal("project supplied its own browser tool executable")
+	}
 	if start.Env[EnvBrowserRuntimeToken] != "" || start.Env[EnvBrowserRuntimeTokenStdin] != "" {
 		t.Fatalf("browser runtime secrets reached Chat controller: token=%q stdin=%q",
 			start.Env[EnvBrowserRuntimeToken], start.Env[EnvBrowserRuntimeTokenStdin])
 	}
 	if got := rec.Metadata.BrowserCapabilityVerifier; got != "chat-verifier" {
 		t.Fatalf("committed verifier = %q, want chat-verifier", got)
+	}
+}
+
+func TestChatExtensionGetsOnlyTheDaemonExecutableForTheCurrentCapability(t *testing.T) {
+	mgr, store, _ := newChatManager(t, &recordingLauncher{})
+	seedChatResumeSession(store, domain.ActivityExited)
+	rec := store.sessions["mer-1"]
+	rec.Harness = domain.HarnessPi
+	store.sessions[rec.ID] = rec
+	exe := filepath.Join(t.TempDir(), "bin", "ao")
+	mgr.executable = func() (string, error) { return exe, nil }
+	mgr.browserCapabilities = &recordingBrowserAuthority{authority: browsersvc.NewAuthority()}
+	project := map[string]string{"AO_BROWSER_RUN_COMMAND": "/untrusted/ao"}
+	for _, enabled := range []bool{true, false} {
+		mgr.SetBrowserScripts(func(context.Context) bool { return enabled }, func() bool { return true })
+		_, env, err := mgr.prepareChatControllerEnv(context.Background(), rec, project, rec.ControllerOwner())
+		want := ""
+		if enabled {
+			want = exe
+		}
+		if err != nil || env["AO_BROWSER_RUN_COMMAND"] != want || env[EnvBrowserCapability] == "" {
+			t.Fatalf("bad browser extension environment (enabled=%t): %v", enabled, err)
+		}
 	}
 }
 

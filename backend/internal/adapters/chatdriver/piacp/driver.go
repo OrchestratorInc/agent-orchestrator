@@ -21,9 +21,12 @@ import (
 	"sync"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -131,6 +134,21 @@ func buildConfig(plugin piPlugin, resolve binaryResolver, log *slog.Logger) acpd
 			// prevents one project's first-start environment (notably
 			// PI_CODING_AGENT_DIR and provider keys) leaking into another.
 			env["PI_ACP_SOCKET_DIR"] = sessionRunDir(cfg)
+			if cfg.DisableTools || cfg.ReadOnly {
+				env[config.EnvBrowserRunCommand] = ""
+			} else if env[config.EnvBrowserRunCommand] != "" {
+				dir := filepath.Join(cfg.WorkspacePath, ".pi", "extensions", "ao-browser")
+				if err := installWorkspaceExtension(dir, "agent-orchestrator: managed browser_run extension", []byte(browsertool.PiExtension)); err != nil {
+					env[config.EnvBrowserRunCommand] = ""
+					if log != nil {
+						log.Warn("Pi chat cannot load the browser extension", "session", cfg.SessionID, "error", err)
+					}
+				} else {
+					// A new controller rotates the capability. pi-acp's idle
+					// daemon would still have the previous launch environment.
+					env["PI_ACP_SOCKET_DIR"] = filepath.Join(filepath.Dir(sessionRunDir(cfg)), "b-"+uuid.NewString()[:8])
+				}
+			}
 			if runtime.GOOS != "windows" {
 				// AO's steering extension listens here (see steer.go).
 				if err := installSteerExtension(cfg.WorkspacePath); err == nil {

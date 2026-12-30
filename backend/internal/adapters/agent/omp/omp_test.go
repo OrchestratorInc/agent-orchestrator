@@ -76,15 +76,18 @@ func TestGetLaunchCommandStartsInteractiveTUIWithPrompt(t *testing.T) {
 
 func TestGetLaunchCommandExplicitlyLoadsManagedExtension(t *testing.T) {
 	workspace := t.TempDir()
+	data := t.TempDir()
 	p := &Plugin{resolvedBinary: "omp"}
 	cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{
+		BrowserRunCommand: filepath.Join(data, "bin", "ao"), DataDir: data, SessionID: "mer-1",
 		WorkspacePath: workspace,
 		Prompt:        "add a health check",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"omp", "--extension", filepath.Join(workspace, ".omp", "extensions", "ao-activity.ts"), "add a health check"}
+	want := []string{"omp", "--extension", filepath.Join(workspace, ".omp", "extensions", "ao-activity.ts"),
+		"--extension", filepath.Join(data, "prompts", "mer-1", "browser-run.ts"), "add a health check"}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("cmd = %#v, want %#v", cmd, want)
 	}

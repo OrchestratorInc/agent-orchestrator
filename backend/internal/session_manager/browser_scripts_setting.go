@@ -35,6 +35,7 @@ const (
 	browserCommands browserRoute = iota
 	browserManagedMCP
 	browserToolOnly
+	browserNative
 	browserStdin
 )
 
@@ -48,19 +49,27 @@ func (m *Manager) browserRoute(ctx context.Context, chat bool) browserRoute {
 		return browserCommands
 	}
 	harness, _ := ctx.Value(promptHarnessKey{}).(domain.AgentHarness)
-	if !chat {
-		switch harness {
-		case domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessKilocode, domain.HarnessOpenInterpreter:
-			return browserToolOnly
-		}
-		return browserStdin
+	if chat {
+		return chatBrowserRoute(harness)
 	}
 	switch harness {
+	case domain.HarnessPi, domain.HarnessOMP:
+		return browserNative
+	case domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessKilocode, domain.HarnessOpenInterpreter:
+		return browserToolOnly
+	}
+	return browserStdin
+}
+
+func chatBrowserRoute(harness domain.AgentHarness) browserRoute {
+	switch harness {
+	case domain.HarnessPi, domain.HarnessOMP:
+		return browserNative
 	// Bridges don't forward ACP servers. These native clients either ignore
 	// session servers or don't pass the browser capability to stdio children.
 	case domain.HarnessAider, domain.HarnessAmp, domain.HarnessCrush, domain.HarnessContinue, domain.HarnessMemcode,
 		domain.HarnessCodewhale, domain.HarnessMastraCode, domain.HarnessTau, domain.HarnessPerplexity,
-		domain.HarnessPi, domain.HarnessUnreal, domain.HarnessStakpak, domain.HarnessOpenInterpreter,
+		domain.HarnessUnreal, domain.HarnessStakpak, domain.HarnessOpenInterpreter,
 		domain.HarnessVibe, domain.HarnessOpenHands:
 		return browserStdin
 	}
