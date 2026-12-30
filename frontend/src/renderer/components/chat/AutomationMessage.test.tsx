@@ -695,7 +695,7 @@ describe("drawing PR feedback", () => {
 		await userEvent.click(within(windows).getByRole("button", { name: "Fix the bug." }));
 		expect(windows).toHaveTextContent("Explanation.");
 
-		const prompted = await open(["Bind the root.", "", "<details>", "<summary><b>Fix</b> if retries < 3</summary>", "<dl>", "<dd>", "", "```", "Keep `<dl>` and `</dl>` in the output.", "```", "", "</dd>", "</dl>", "</details>"].join("\n"));
+		const prompted = await open(["Bind the root.", "", "<details>", "<summary><b>Fix</b> if retries < 3</summary>", "<dl>", "<dd>", "", "```", "Keep `<dl>` and `</dl>` in the output.", "[prior]: https://github.com/o/r/pull/12", "```", "", "</dd>", "</dl>", "</details>"].join("\n"));
 		await userEvent.click(within(prompted).getByRole("button", { name: "Bind the root." }));
 		await userEvent.click(within(prompted).getByRole("button", { name: "Fix if retries < 3" }));
 		expect(prompted).toHaveTextContent("Keep `<dl>` and `</dl>` in the output.");

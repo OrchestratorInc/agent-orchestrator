@@ -922,7 +922,17 @@ const HEADLINE_LABELS = new RegExp(`^${HEADLINE_LABEL}(?:\\s*[·|]\\s*${HEADLINE
 const HEADLINE_LABEL_TEXT = /\*\*([^*\n]+)\*\*|_([^_\n]+)_/g;
 const NOT_A_TITLE = /^(?:```|~~~|[<>#|!]|[-*+]\s|\d+[.)]\s)/;
 const HEADLINE_LIMIT = 200;
-const REFERENCE_DEFINITION = /^ {0,3}\[[^\]\n]+\]:/m;
+const REFERENCE_DEFINITION = /^ {0,3}\[[^\]]+\]:/;
+const FENCE_LINE = /^ {0,3}(?:```|~~~)/;
+
+function hasReferenceDefinition(text: string): boolean {
+	let fenced = false;
+	for (const line of text.split("\n")) {
+		if (FENCE_LINE.test(line)) fenced = !fenced;
+		else if (!fenced && REFERENCE_DEFINITION.test(line)) return true;
+	}
+	return false;
+}
 
 function firstBlock(text: string): [string, string] {
 	const end = text.search(/\n[ \t\r]*\n/);
@@ -986,7 +996,7 @@ function trailingPrompt(rest: string): { rest: string; prompt?: CommentPrompt } 
 
 /** A comment's one-line opening paragraph as its title, after a reviewer's line of labels ("**Minor** · **Quick win**"). */
 function commentHeadline(body: string): CommentHeadline | null {
-	if (REFERENCE_DEFINITION.test(body)) return null;
+	if (hasReferenceDefinition(body)) return null;
 	let [block, rest] = firstBlock(body.slice(afterComments(body)));
 	let labels: string | undefined;
 	const bare = withoutTags(block).trim();
