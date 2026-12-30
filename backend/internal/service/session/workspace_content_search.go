@@ -160,10 +160,12 @@ func grepWorkspace(ctx context.Context, root workspaceGrepRoot, terms []string, 
 	for data := stdout.buffer.Bytes(); len(data) > 0; {
 		name, rest, pathOK := bytes.Cut(data, []byte{0})
 		number, rest, lineOK := bytes.Cut(rest, []byte{0})
-		text, rest, textOK := bytes.Cut(rest, []byte{'\n'})
-		if !pathOK || !lineOK || !textOK {
+		// The output cap can cut the last record. Its text may be short, but a
+		// cut path or line number would open the wrong place.
+		if !pathOK || !lineOK {
 			break
 		}
+		text, rest, _ := bytes.Cut(rest, []byte{'\n'})
 		data = rest
 		line, err := strconv.Atoi(string(number))
 		if err != nil {

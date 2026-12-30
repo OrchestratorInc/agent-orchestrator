@@ -70,15 +70,19 @@ func TestSearchWorkspaceContentCommonTermReachesLaterFiles(t *testing.T) {
 	// before git grep reaches the better declaration in frontend/.
 	writeWorkspaceFile(t, repo, "backend/gen/repeated.go", strings.Repeat("// error "+strings.Repeat("x", 64)+"\n", 10_000))
 	writeWorkspaceFile(t, repo, "frontend/error.ts", "// error handling\n// another error\nexport function handleError() {}\n")
+	// The output cap cuts this line's text, but its path and line are complete.
 	writeWorkspaceFile(t, repo, "truncated.txt", "error "+strings.Repeat("x", workspaceContentOutputLimit)+"\n")
 	svc := workspaceReviewService(t, repo)
 
 	paths, hits := searchContentPaths(t, svc, "error")
-	if want := []string{"frontend/error.ts", "backend/gen/repeated.go"}; !slices.Equal(paths, want) {
+	if want := []string{"frontend/error.ts", "backend/gen/repeated.go", "truncated.txt"}; !slices.Equal(paths, want) {
 		t.Fatalf("paths = %v, want %v", paths, want)
 	}
 	if hits[0].Line != 3 || hits[0].Text != "export function handle\x02Error\x03() {}" {
 		t.Fatalf("best line = %#v", hits[0])
+	}
+	if hits[2].Line != 1 || !strings.HasPrefix(hits[2].Text, "\x02error\x03 xxx") {
+		t.Fatalf("truncated line = %#v", hits[2])
 	}
 }
 
