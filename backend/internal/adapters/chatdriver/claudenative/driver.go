@@ -110,6 +110,18 @@ func (d *driver) Resume(ctx context.Context, r ports.ChatResumeConfig) (ports.Ch
 	return d.open(ctx, cfg, r.ProviderConversationID, r.ReconnectOnly, fresh)
 }
 
+var effectiveUID = os.Geteuid
+
+func allowBypassPermissions(env map[string]string) bool {
+	if effectiveUID() != 0 {
+		return true
+	}
+	if v, ok := env["IS_SANDBOX"]; ok {
+		return strings.TrimSpace(v) != ""
+	}
+	return strings.TrimSpace(os.Getenv("IS_SANDBOX")) != ""
+}
+
 func (d *driver) open(ctx context.Context, cfg ports.ChatStartConfig, id string, reconnect, fresh bool) (ports.ChatConversation, error) {
 	if ports.InRemovedCloudSandbox(cfg.WorkspacePath) {
 		return nil, ports.ErrCloudSandboxRemoved
@@ -140,6 +152,7 @@ func (d *driver) open(ctx context.Context, cfg ports.ChatStartConfig, id string,
 	owner, _ := json.Marshal([]any{filepath.Clean(cfg.WorkspacePath), cfg.ProviderScopeID, cfg.NoFileEdits, cfg.ReadOnly, cfg.DisableTools})
 	init := object{"subtype": "initialize", "forwardSubagentText": true, "perTaskStopAffordance": true, "settings": object{"remoteControlAtStartup": false}}
 	prepared := false
+	bypassBlocked := !allowBypassPermissions(cfg.Env)
 	transport, err := persistenthost.ConnectOrStart(ctx, persistenthost.Config{
 		SessionID: string(cfg.SessionID), DataDir: cfg.DataDir, Workdir: cfg.WorkspacePath, Protocol: persistenthost.ProtocolClaude,
 		OwnershipFingerprint: fmt.Sprintf("%x", sha256.Sum256(owner)), ReconnectOnly: reconnect,
@@ -189,11 +202,18 @@ func (d *driver) open(ctx context.Context, cfg ports.ChatStartConfig, id string,
 			if cfg.Effort != "" {
 				args = append(args, "--effort="+cfg.Effort)
 			}
+			allowBypass := allowBypassPermissions(env)
+			bypassBlocked = !allowBypass
 			mode := permissionMode(cfg.Permissions)
 			if cfg.NoFileEdits || cfg.ReadOnly || cfg.DisableTools {
 				mode = "default"
 			} else {
-				args = append(args, "--allow-dangerously-skip-permissions")
+				if !allowBypass && mode == "bypassPermissions" {
+					return empty, errors.Errorf("%w: Claude Code refuses bypass-permissions when running as root without IS_SANDBOX", ports.ErrChatPermissionModeUnsupported)
+				}
+				if allowBypass {
+					args = append(args, "--allow-dangerously-skip-permissions")
+				}
 				if mode == "auto" {
 					mode = "default"
 				}
@@ -277,6 +297,7 @@ func (d *driver) open(ctx context.Context, cfg ports.ChatStartConfig, id string,
 		return c, nil
 	}
 	c.info.ID = id
+	c.info.BypassBlocked = bypassBlocked
 	c.startReader()
 	if err := c.initialize(ctx, init); err != nil {
 		_ = c.Terminate()

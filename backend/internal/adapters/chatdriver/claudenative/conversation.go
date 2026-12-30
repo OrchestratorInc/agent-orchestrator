@@ -37,6 +37,7 @@ type catalog struct {
 	Commands                      []struct{ Name, Description, ArgumentHint string }
 	Model, Effort, Mode, Endpoint string
 	Permissions                   ports.PermissionMode
+	BypassBlocked                 bool
 }
 type reply struct {
 	ID       string `json:"request_id"`
@@ -61,6 +62,8 @@ type conversation struct {
 	settingsMu      sync.Mutex
 	serversMu       sync.Mutex
 	servers         acp.ClaudeToolServers
+	eventsMu        sync.RWMutex
+	eventsClosed    bool
 	postTurnMCP     sync.Once
 	mu              sync.Mutex
 	calls           map[string]chan reply
@@ -68,6 +71,9 @@ type conversation struct {
 	withdrawing     int
 	requests        map[string]request
 	turn            string
+	latestSteer     string
+	turnUUIDs       map[string]bool
+	inCycle         bool
 	turnModel       string
 	lastServedModel string
 	prepared        object
@@ -150,6 +156,7 @@ func (c *conversation) initialize(ctx context.Context, request object) error {
 	}
 	info := init.catalog
 	info.ID = c.info.ID
+	info.BypassBlocked = c.info.BypassBlocked
 	info.Model, info.Effort, info.Mode = c.cfg.Model, c.cfg.Effort, permissionMode(c.cfg.Permissions)
 	if c.cfg.ReadOnly || c.cfg.NoFileEdits || c.cfg.DisableTools {
 		info.Mode = "default"
@@ -249,6 +256,8 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, turn string) e
 	if turn != "" {
 		c.mu.Lock()
 		c.turn = turn
+		c.latestSteer = turn
+		c.turnUUIDs = map[string]bool{turn: true}
 		c.idle = make(chan struct{})
 		c.accepted = make(chan struct{})
 		c.mu.Unlock()
@@ -270,12 +279,18 @@ func (c *conversation) AcknowledgeProviderEvent(_ context.Context, id string) er
 }
 
 func (c *conversation) startReader() { c.start.Do(func() { go c.read(c.info.ID) }) }
+func (c *conversation) closeEvents() {
+	c.eventsMu.Lock()
+	if !c.eventsClosed {
+		c.eventsClosed = true
+		close(c.events)
+	}
+	c.eventsMu.Unlock()
+}
 func (c *conversation) read(session string) {
 	defer func() {
 		_ = c.detach()
-		c.serversMu.Lock()
-		close(c.events)
-		c.serversMu.Unlock()
+		c.closeEvents()
 	}()
 	var replay int64
 	if c.proc.Claude != nil {
@@ -340,6 +355,11 @@ func (c *conversation) read(session string) {
 }
 
 func (c *conversation) emit(e ports.ChatEvent) {
+	c.eventsMu.RLock()
+	defer c.eventsMu.RUnlock()
+	if c.eventsClosed {
+		return
+	}
 	select {
 	case c.events <- e:
 	case <-c.done:
@@ -392,8 +412,10 @@ func (c *conversation) call(ctx context.Context, id string, data object, operati
 func (c *conversation) detach() error {
 	c.closeOnce.Do(func() {
 		close(c.done)
-		c.closeErr = c.proc.Stdin.Close()
-		c.start.Do(func() { close(c.events) })
+		if c.proc != nil && c.proc.Stdin != nil {
+			c.closeErr = c.proc.Stdin.Close()
+		}
+		c.start.Do(func() { c.closeEvents() })
 	})
 	return c.closeErr
 }
@@ -422,7 +444,7 @@ func (c *conversation) IdleTimeout() time.Duration {
 func (c *conversation) CanHibernate(context.Context) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.ready || c.busy || c.compacting || c.compact != nil || c.turn != "" || len(c.requests) > 0 || c.hasTasks() {
+	if !c.ready || c.busy || c.inCycle || c.compacting || c.compact != nil || c.turn != "" || len(c.requests) > 0 || c.hasTasks() {
 		return false, nil
 	}
 	if !c.taskEndedAt.IsZero() && time.Since(c.taskEndedAt) < taskHibernateGrace {
@@ -481,7 +503,8 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	}
 	c.idle = make(chan struct{})
 	c.accepted = make(chan struct{})
-	c.turn, c.turnModel, c.prepared, c.interrupted = id, c.info.Model, body, false
+	c.turn, c.latestSteer, c.turnModel, c.prepared, c.interrupted = id, id, c.info.Model, body, false
+	c.turnUUIDs = map[string]bool{id: true}
 	return ports.ChatTurnRef{ProviderTurnID: id}, nil
 }
 
@@ -508,9 +531,15 @@ func (c *conversation) clearTurn() {
 		close(c.idle)
 		c.idle = nil
 	}
-	c.turn, c.turnModel, c.prepared, c.accepted = "", "", nil, nil
+	turn := c.turn
+	c.turn, c.latestSteer, c.turnModel, c.prepared, c.accepted = "", "", "", nil, nil
+	clear(c.turnUUIDs)
 	c.withdrawing = 0
-	clear(c.requests)
+	for id, req := range c.requests {
+		if req.turn == turn {
+			delete(c.requests, id)
+		}
+	}
 	clear(c.blockingTasks)
 	c.endSteers()
 }

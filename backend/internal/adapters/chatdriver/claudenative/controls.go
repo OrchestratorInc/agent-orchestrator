@@ -28,6 +28,7 @@ type request struct {
 	Suggestions []object `json:"permission_suggestions"`
 	form        *ports.ChatInputRequest
 	answering   bool
+	turn        string
 }
 
 func deny(reason string) object { return object{"behavior": "deny", "message": reason} }
@@ -110,6 +111,9 @@ func (c *conversation) permission(m frame) ([]ports.ChatEvent, object) {
 			e.Decisions = append(e.Decisions, ports.ChatDecisionOption{ID: "allow_always", Label: "Always allow", Kind: ports.ChatDecisionAllowAlways})
 		}
 		e.Decisions = append(e.Decisions, ports.ChatDecisionOption{ID: "reject_once", Label: "Deny", Kind: ports.ChatDecisionRejectOnce})
+	}
+	if !c.inCycle && m.Parent == "" {
+		r.turn = c.turn
 	}
 	c.requests[m.RequestID] = r
 	return []ports.ChatEvent{e}, nil
@@ -226,6 +230,9 @@ func (c *conversation) ListConfigOptions(context.Context) ([]ports.ChatConfigOpt
 	}
 	if !c.cfg.ReadOnly && !c.cfg.NoFileEdits && !c.cfg.DisableTools {
 		for _, p := range []ports.PermissionMode{ports.PermissionModeDefault, ports.PermissionModeAcceptEdits, ports.PermissionModeAuto, ports.PermissionModeBypassPermissions} {
+			if p == ports.PermissionModeBypassPermissions && c.info.BypassBlocked {
+				continue
+			}
 			value := permissionMode(p)
 			choice := ports.ChatConfigOptionChoice{Value: value, Name: value, PermissionMode: p}
 			if value == "auto" {
@@ -347,12 +354,20 @@ func (c *conversation) requestAutoMode(ctx context.Context) (string, string, err
 }
 
 func (c *conversation) setModeWithFallback(ctx context.Context, value string) error {
+	return c.setModeWithFallbackForRevision(ctx, value, 0)
+}
+
+func (c *conversation) setModeWithFallbackForRevision(ctx context.Context, value string, revision uint64) error {
 	if value != "auto" || c.cfg.DisableTools || c.cfg.NoFileEdits || c.cfg.ReadOnly {
-		return c.set(ctx, "mode", value)
+		return c.setForRevision(ctx, "mode", value, revision)
 	}
 	c.settingsMu.Lock()
 	defer c.settingsMu.Unlock()
 	c.mu.Lock()
+	if revision > 0 && revision < c.revision {
+		c.mu.Unlock()
+		return nil
+	}
 	info := c.info
 	prevRefusal := c.autoModeRefusal
 	c.mu.Unlock()
@@ -363,14 +378,19 @@ func (c *conversation) setModeWithFallback(ctx context.Context, value string) er
 	if err != nil {
 		return err
 	}
-	changed := info.Mode != applied || prevRefusal != refusal
+	c.mu.Lock()
+	if revision > 0 && revision < c.revision {
+		c.mu.Unlock()
+		return nil
+	}
+	changed := c.info.Mode != applied || c.autoModeRefusal != refusal
+	info = c.info
 	info.Mode = applied
 	if applied == "auto" {
 		info.Permissions = ports.PermissionModeAuto
 	} else {
 		info.Permissions = ports.PermissionModeDefault
 	}
-	c.mu.Lock()
 	c.info.Mode = info.Mode
 	c.info.Permissions = info.Permissions
 	c.permissions = info.Permissions
@@ -379,15 +399,25 @@ func (c *conversation) setModeWithFallback(ctx context.Context, value string) er
 	if !changed {
 		return nil
 	}
-	err = c.write(object{"type": "ao_session", "data": info})
+	if err := c.write(object{"type": "ao_session", "data": info}); err != nil {
+		return err
+	}
 	c.emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
-	return err
+	return nil
 }
 
 func (c *conversation) set(ctx context.Context, id, value string) error {
+	return c.setForRevision(ctx, id, value, 0)
+}
+
+func (c *conversation) setForRevision(ctx context.Context, id, value string, revision uint64) error {
 	c.settingsMu.Lock()
 	defer c.settingsMu.Unlock()
 	c.mu.Lock()
+	if revision > 0 && revision < c.revision {
+		c.mu.Unlock()
+		return nil
+	}
 	info := c.info
 	c.mu.Unlock()
 	var req object
@@ -405,7 +435,13 @@ func (c *conversation) set(ctx context.Context, id, value string) error {
 		req = object{"subtype": "apply_flag_settings", "settings": object{"effortLevel": value}}
 		info.Effort = value
 	case "mode":
-		if info.Mode == value || c.cfg.DisableTools || c.cfg.NoFileEdits || c.cfg.ReadOnly {
+		if c.cfg.DisableTools || c.cfg.NoFileEdits || c.cfg.ReadOnly {
+			return nil
+		}
+		if value == "bypassPermissions" && info.BypassBlocked {
+			return errors.Errorf("%w: Claude Code refuses bypass-permissions when running as root without IS_SANDBOX", ports.ErrChatPermissionModeUnsupported)
+		}
+		if info.Mode == value {
 			return nil
 		}
 		req = object{"subtype": "set_permission_mode", "mode": value}
@@ -427,6 +463,10 @@ func (c *conversation) set(ctx context.Context, id, value string) error {
 		}
 	}
 	c.mu.Lock()
+	if revision > 0 && revision < c.revision {
+		c.mu.Unlock()
+		return nil
+	}
 	c.info.Mode, c.info.Model, c.info.Effort = info.Mode, info.Model, info.Effort
 	if id == "model" || (id == "mode" && value == "auto") {
 		c.autoModeRefusal = ""
@@ -434,12 +474,14 @@ func (c *conversation) set(ctx context.Context, id, value string) error {
 	if id == "mode" {
 		c.permissions = permissionFromClaudeMode(value, c.permissions)
 		c.info.Permissions = c.permissions
-		info.Permissions = c.permissions
 	}
+	info = c.info
 	c.mu.Unlock()
-	err = c.write(object{"type": "ao_session", "data": info})
+	if err := c.write(object{"type": "ao_session", "data": info}); err != nil {
+		return err
+	}
 	c.emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
-	return err
+	return nil
 }
 
 func permissionFromClaudeMode(mode string, fallback ports.PermissionMode) ports.PermissionMode {
@@ -473,15 +515,33 @@ func (c *conversation) SetApprovalMode(mode ports.PermissionMode, revision uint6
 	c.revision = revision
 	c.permissions = normalized
 	c.info.Permissions = normalized
-	info := c.info
 	c.mu.Unlock()
-	if c.cfg.NoFileEdits {
-		if c.proc != nil && c.proc.Stdin != nil {
-			_ = c.write(object{"type": "ao_session", "data": info})
-		}
+	if c.proc == nil || c.proc.Stdin == nil {
 		return
 	}
-	if err := c.setModeWithFallback(context.Background(), permissionMode(normalized)); err != nil && c.driver.log != nil {
+	go c.applyApprovalModeAsync(normalized, revision)
+}
+
+func (c *conversation) applyApprovalModeAsync(normalized ports.PermissionMode, revision uint64) {
+	select {
+	case <-c.done:
+		return
+	default:
+	}
+	if c.cfg.NoFileEdits {
+		c.settingsMu.Lock()
+		defer c.settingsMu.Unlock()
+		c.mu.Lock()
+		if revision < c.revision {
+			c.mu.Unlock()
+			return
+		}
+		info := c.info
+		c.mu.Unlock()
+		_ = c.write(object{"type": "ao_session", "data": info})
+		return
+	}
+	if err := c.setModeWithFallbackForRevision(context.Background(), permissionMode(normalized), revision); err != nil && c.driver != nil && c.driver.log != nil {
 		c.driver.log.Warn("Claude Code refused the permission change", "error", err)
 	}
 }

@@ -926,3 +926,139 @@ func TestMCPInitPollsPendingAndSignInHonorsRequiresUserAction(t *testing.T) {
 		replyTo("mcp_status", object{"mcpServers": []object{{"name": "cloud", "status": "connected"}}})
 	})
 }
+
+func TestSetApprovalModeDoesNotBlockAndSkipsStaleRevisions(t *testing.T) {
+	sent, stdin := io.Pipe()
+	r, w := io.Pipe()
+	defer func() { _ = sent.Close(); _ = w.Close(); _ = r.Close() }()
+	c := newConversation(&driver{}, ports.ChatStartConfig{}, &persistenthost.Transport{Stdin: stdin, Stdout: r})
+	c.startReader()
+	defer func() { _ = c.Close() }()
+
+	for range cap(c.events) {
+		c.events <- ports.ChatEvent{Kind: ports.ChatEventMessageDelta, Delta: "x"}
+	}
+	done := make(chan struct{})
+	go func() {
+		c.SetApprovalMode(ports.PermissionModeAcceptEdits, 1)
+		c.SetApprovalMode(ports.PermissionModeDefault, 2)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("SetApprovalMode blocked while events buffer was full")
+	}
+
+	c.mu.Lock()
+	gotPerm, gotRev := c.permissions, c.revision
+	c.mu.Unlock()
+	if gotPerm != ports.PermissionModeDefault || gotRev != 2 {
+		t.Fatalf("permissions=%s rev=%d, want default rev=2", gotPerm, gotRev)
+	}
+}
+
+func TestEmitAfterCloseDoesNotPanic(t *testing.T) {
+	_, stdin := io.Pipe()
+	r, w := io.Pipe()
+	c := newConversation(&driver{}, ports.ChatStartConfig{}, &persistenthost.Transport{Stdin: stdin, Stdout: r})
+	c.startReader()
+	_ = w.Close()
+	for range c.Events() {
+	}
+	c.emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
+}
+
+func TestProviderCycleStreamsTurnlessAndDoesNotEndUserTurn(t *testing.T) {
+	c := newConversation(&driver{}, ports.ChatStartConfig{}, &persistenthost.Transport{})
+	for _, line := range []string{
+		`{"type":"stream_event","event":{"type":"message_start","message":{"id":"cyc1"}}}`,
+		`{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Background done"}}}`,
+		`{"type":"assistant","message":{"id":"cyc1","content":[{"type":"text","text":"Background done"}]}}`,
+		`{"type":"result","subtype":"success","uuid":"cyc-res1","user_message_uuids":["bg-1"]}`,
+	} {
+		var m frame
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatal(err)
+		}
+		c.handle(m)
+	}
+	var turnless []ports.ChatEvent
+	for len(c.events) > 0 {
+		turnless = append(turnless, <-c.events)
+	}
+	if len(turnless) != 3 || turnless[0].Kind != ports.ChatEventMessageDelta || turnless[1].Kind != ports.ChatEventMessageCompleted || turnless[1].Text != "Background done" || turnless[2].Kind != ports.ChatEventUsage {
+		t.Fatalf("unexpected provider cycle events: %+v", turnless)
+	}
+	for _, ev := range turnless {
+		if ev.ProviderTurnID != "" {
+			t.Fatalf("provider cycle event carried turn ID %q: %+v", ev.ProviderTurnID, ev)
+		}
+	}
+
+	c.handle(frame{Type: "stream_event", Event: struct {
+		Type    string
+		Index   int
+		Message struct{ ID string }
+		Delta   block
+	}{Type: "message_start", Message: struct{ ID string }{ID: "cyc2"}}})
+	ref, err := c.SendTurn(t.Context(), ports.ChatUserMessage{Text: "hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.handle(frame{Type: "result", Subtype: "success", UUID: "cyc-res2", Users: []string{"bg-2"}, Queued: 1})
+	if c.turn != ref.ProviderTurnID {
+		t.Fatalf("provider cycle result ended user turn %q", ref.ProviderTurnID)
+	}
+	c.handle(frame{Type: "user", UUID: ref.ProviderTurnID, IsReplay: true})
+	var replyFrame frame
+	if err := json.Unmarshal([]byte(`{"type":"assistant","message":{"id":"u1m","content":[{"type":"text","text":"User reply"}]}}`), &replyFrame); err != nil {
+		t.Fatal(err)
+	}
+	c.handle(replyFrame)
+	c.handle(frame{Type: "result", Subtype: "success", UUID: "u1-res", Users: []string{ref.ProviderTurnID}})
+	if c.turn != "" {
+		t.Fatal("matching result did not complete user turn")
+	}
+	var gotUserReply, gotCompleted bool
+	for len(c.events) > 0 {
+		ev := <-c.events
+		if ev.Kind == ports.ChatEventMessageCompleted && ev.Text == "User reply" && ev.ProviderTurnID == ref.ProviderTurnID {
+			gotUserReply = true
+		}
+		if ev.Kind == ports.ChatEventTurnCompleted && ev.ProviderTurnID == ref.ProviderTurnID && ev.TurnState == domain.TurnStateCompleted {
+			gotCompleted = true
+		}
+	}
+	if !gotUserReply || !gotCompleted {
+		t.Fatalf("missing user turn events: reply=%v completed=%v", gotUserReply, gotCompleted)
+	}
+}
+
+func TestRootWithoutSandboxBlocksBypassPermissions(t *testing.T) {
+	origUID := effectiveUID
+	t.Cleanup(func() { effectiveUID = origUID })
+	t.Setenv("IS_SANDBOX", "")
+	effectiveUID = func() int { return 0 }
+	if allowBypassPermissions(nil) {
+		t.Fatal("allowed bypass as root without IS_SANDBOX")
+	}
+	if !allowBypassPermissions(map[string]string{"IS_SANDBOX": "1"}) {
+		t.Fatal("refused bypass as root with IS_SANDBOX=1")
+	}
+	c := newConversation(&driver{}, ports.ChatStartConfig{}, &persistenthost.Transport{})
+	c.info.BypassBlocked = true
+	opts, _ := c.ListConfigOptions(t.Context())
+	for _, o := range opts {
+		if o.ID == "mode" {
+			for _, ch := range o.Choices {
+				if ch.Value == "bypassPermissions" {
+					t.Fatal("offered bypassPermissions while root without IS_SANDBOX")
+				}
+			}
+		}
+	}
+	if err := c.set(t.Context(), "mode", "bypassPermissions"); !errors.Is(err, ports.ErrChatPermissionModeUnsupported) {
+		t.Fatalf("expected ErrChatPermissionModeUnsupported, got %v", err)
+	}
+}

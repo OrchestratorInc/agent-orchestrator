@@ -31,6 +31,7 @@ type claudeRelay struct {
 	session, inventory []byte
 	turn               string
 	latest             string
+	turnUUIDs          map[string]bool
 	skipped            bool
 	result             string
 	pending            map[string]bool
@@ -57,7 +58,8 @@ func (r *claudeRelay) clientFrame(ctx context.Context, frame []byte) ([]byte, []
 		return nil, nil, nil
 	case "ao_ack":
 		if msg.ID != "" && msg.ID == r.result {
-			r.turn, r.result = "", ""
+			r.turn, r.latest, r.result = "", "", ""
+			clear(r.turnUUIDs)
 			return nil, nil, r.journal.reset(ctx)
 		}
 		return nil, nil, nil
@@ -67,7 +69,7 @@ func (r *claudeRelay) clientFrame(ctx context.Context, frame []byte) ([]byte, []
 		}
 		r.turn = msg.Turn
 		r.latest = msg.Turn
-		r.pending = make(map[string]bool)
+		r.turnUUIDs = map[string]bool{msg.Turn: true}
 		return append(msg.Data, '\n'), nil, nil
 	case "ao_steer", "ao_interrupt":
 		if r.turn != msg.Turn || r.result != "" {
@@ -77,6 +79,10 @@ func (r *claudeRelay) clientFrame(ctx context.Context, frame []byte) ([]byte, []
 			return append(msg.Data, '\n'), nil, nil
 		}
 		r.latest = msg.ID
+		if r.turnUUIDs == nil {
+			r.turnUUIDs = make(map[string]bool)
+		}
+		r.turnUUIDs[msg.ID] = true
 		return append(msg.Data, '\n'), nil, nil
 	case "ao_answer":
 		if !r.pending[msg.ID] {
@@ -85,8 +91,10 @@ func (r *claudeRelay) clientFrame(ctx context.Context, frame []byte) ([]byte, []
 		delete(r.pending, msg.ID)
 		receipt, _ := json.Marshal(map[string]any{"type": "ao_resolved", "request_id": msg.ID, "detail": msg.Detail})
 		receipt = append(receipt, '\n')
-		if _, err := r.journal.append(ctx, receipt); err != nil {
-			return nil, nil, err
+		if r.turn != "" {
+			if _, err := r.journal.append(ctx, receipt); err != nil {
+				return nil, nil, err
+			}
 		}
 		return append(msg.Data, '\n'), receipt, nil
 	}
@@ -116,20 +124,31 @@ func (r *claudeRelay) providerFrame(ctx context.Context, frame []byte) (bool, er
 	if msg.Type == "system" && msg.Subtype == "background_tasks_changed" {
 		r.inventory = frame
 	}
+	switch msg.Type {
+	case "control_request":
+		if msg.RequestID != "" {
+			if r.pending == nil {
+				r.pending = make(map[string]bool)
+			}
+			r.pending[msg.RequestID] = true
+		}
+	case "control_cancel_request":
+		delete(r.pending, msg.RequestID)
+	}
 	if r.turn == "" {
 		return false, nil
 	}
 	switch msg.Type {
 	case "control_response", "keep_alive":
 		return false, nil
-	case "control_request":
-		r.pending[msg.RequestID] = true
-	case "control_cancel_request":
-		delete(r.pending, msg.RequestID)
 	case "result":
-		aborted := msg.Terminal == "aborted_streaming" || msg.Terminal == "aborted_tools"
-		superseded := r.latest != r.turn && (msg.Queued > 0 || (msg.User != "" || len(msg.Users) > 0) && msg.User != r.latest && !slices.Contains(msg.Users, r.latest))
-		if r.result != "" || superseded && !aborted {
+		aborted := msg.Terminal == "aborted_streaming" || msg.Terminal == "aborted_tools" || msg.Terminal == "interrupted"
+		hasPrompts := msg.User != "" || len(msg.Users) > 0
+		matchesLatest := msg.User == r.latest || slices.Contains(msg.Users, r.latest)
+		matchesAny := r.turnUUIDs[msg.User] || slices.ContainsFunc(msg.Users, func(u string) bool { return r.turnUUIDs[u] })
+		foreign := hasPrompts && ((!aborted && !matchesLatest) || (aborted && !matchesAny))
+		superseded := msg.Queued > 0 && !aborted
+		if r.result != "" || foreign || superseded {
 			r.skipped = true
 			return true, nil
 		}

@@ -100,3 +100,54 @@ func TestClaudeReplayUntilMatchingResultCommit(t *testing.T) {
 		t.Fatal("result did not release the prompt")
 	}
 }
+
+func TestClaudeRelayTracksIdlePermissionsAndFiltersForeignResults(t *testing.T) {
+	ctx := t.Context()
+	j, err := openACPPromptJournal(ctx, filepath.Join(t.TempDir(), "prompt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = j.close(context.Background()) }()
+	r := claudeRelay{journal: j}
+	send := func(line string) ([]byte, []byte) {
+		t.Helper()
+		provider, client, err := r.clientFrame(ctx, []byte(line))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return provider, client
+	}
+	receive := func(line string) bool {
+		t.Helper()
+		retained, err := r.providerFrame(ctx, []byte(line+"\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return retained
+	}
+
+	if receive(`{"type":"control_request","request_id":"idle-1","request":{"subtype":"can_use_tool","tool_name":"Bash"}}`) {
+		t.Fatal("idle control_request should not be journaled")
+	}
+	if prov, receipt := send(`{"type":"ao_answer","id":"idle-1","data":{"type":"control_response"}}`); len(prov) == 0 || len(receipt) == 0 {
+		t.Fatal("idle permission answer was dropped")
+	}
+	if j.size != 0 {
+		t.Fatalf("idle permission answer polluted journal: size=%d", j.size)
+	}
+
+	receive(`{"type":"control_request","request_id":"bg-open","request":{"subtype":"can_use_tool","tool_name":"Read"}}`)
+	send(`{"type":"ao_prompt","turn":"u1","data":{"type":"user","uuid":"u1"}}`)
+	if prov, _ := send(`{"type":"ao_answer","id":"bg-open","data":{"type":"control_response"}}`); len(prov) == 0 {
+		t.Fatal("ao_prompt cleared an open background permission request")
+	}
+
+	receive(`{"type":"result","uuid":"cycle-res","user_message_uuids":["bg-notif"],"queued_turn_count":0}`)
+	if !r.skipped || r.result != "" {
+		t.Fatalf("foreign provider-cycle result committed user turn: skipped=%v result=%q", r.skipped, r.result)
+	}
+	receive(`{"type":"result","uuid":"u1-res","user_message_uuids":["u1"],"queued_turn_count":0}`)
+	if r.skipped || r.result != "u1-res" {
+		t.Fatalf("matching user turn result not committed: skipped=%v result=%q", r.skipped, r.result)
+	}
+}

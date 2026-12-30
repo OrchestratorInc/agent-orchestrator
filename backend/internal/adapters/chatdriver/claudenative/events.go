@@ -54,7 +54,10 @@ type frame struct {
 	ToolResult json.RawMessage `json:"tool_use_result"`
 	IsError    bool            `json:"is_error"`
 	Errors     []string
-	Terminal   string `json:"terminal_reason"`
+	Terminal   string   `json:"terminal_reason"`
+	User       string   `json:"user_message_uuid"`
+	Users      []string `json:"user_message_uuids"`
+	Queued     int      `json:"queued_turn_count"`
 	Usage      usage
 	Cost       *float64 `json:"total_cost_usd"`
 	ModelUsage map[string]struct{ ContextWindow int64 }
@@ -120,11 +123,24 @@ func (c *conversation) handle(m frame) {
 	if m.Type == "user" && m.IsReplay && m.Parent == "" {
 		if ch := c.steers[m.UUID]; ch != nil {
 			delete(c.steers, m.UUID)
+			c.latestSteer = m.UUID
+			if c.turnUUIDs == nil {
+				c.turnUUIDs = make(map[string]bool)
+			}
+			c.turnUUIDs[m.UUID] = true
 			ch <- true
 		}
 	}
+	if c.inCycle && m.Parent == "" && m.Type == "user" && m.UUID == turn && turn != "" {
+		c.inCycle = false
+		c.stream = stream{plan: c.stream.plan, order: c.stream.order}
+	}
+	eventTurn := turn
+	if c.inCycle {
+		eventTurn = ""
+	}
 	var events []ports.ChatEvent
-	if c.accepted != nil && m.Parent == "" && (m.Type == "user" && m.UUID == turn || m.Type == "stream_event" || m.Type == "control_request" || m.Type == "system" && m.Subtype == "session_state_changed" && m.State != "" && m.State != "idle") {
+	if c.accepted != nil && !c.inCycle && m.Parent == "" && (m.Type == "user" && m.UUID == turn || m.Type == "stream_event" || m.Type == "control_request" || m.Type == "system" && m.Subtype == "session_state_changed" && m.State != "" && m.State != "idle") {
 		close(c.accepted)
 		c.accepted = nil
 		if c.compact == nil {
@@ -161,6 +177,7 @@ func (c *conversation) handle(m frame) {
 			case "running":
 				events = append(events, ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: domain.ThreadStatusActive}})
 			case "idle":
+				c.inCycle = false
 				events = append(events, ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: domain.ThreadStatusIdle}})
 			}
 		case "status":
@@ -193,18 +210,27 @@ func (c *conversation) handle(m frame) {
 			events = append(events, ports.ChatEvent{Kind: ports.ChatEventRateLimits, RateLimits: &limits})
 		}
 	case "result":
-		if turn != "" && m.Parent == "" {
-			events, rejected = c.finish(m)
-			refreshMCP = !m.replayed && c.info.Models != nil && c.proc != nil && c.proc.Stdin != nil
-			c.clearTurn()
+		if m.Parent == "" {
+			if turn != "" && m.matchesTurn(turn, c.latestSteer, c.turnUUIDs) {
+				c.inCycle = false
+				eventTurn = turn
+				events, rejected = c.finish(m)
+				refreshMCP = !m.replayed && c.info.Models != nil && c.proc != nil && c.proc.Stdin != nil
+				c.clearTurn()
+			} else if turn == "" || c.inCycle {
+				c.inCycle = false
+				eventTurn = ""
+				events = append(events, c.finishCycle(m)...)
+			}
 		}
 	case "stream_event", "assistant", "user":
 		if m.Type == "user" && c.observeTaskLaunch(m) {
 			changed = c.changed
 		}
-		if turn != "" {
-			events = append(events, c.stream.consume(m, c.cfg.WorkspacePath)...)
+		if turn == "" && (m.Type == "stream_event" || m.Type == "assistant") {
+			c.inCycle = true
 		}
+		events = append(events, c.stream.consume(m, c.cfg.WorkspacePath)...)
 	}
 	c.mu.Unlock()
 	if changed != nil {
@@ -222,7 +248,7 @@ func (c *conversation) handle(m frame) {
 		}
 	}
 	for i, e := range events {
-		e.ProviderTurnID = turn
+		e.ProviderTurnID = eventTurn
 		e.ProviderItemID = acp.ProviderItemID(c.cfg.ProviderScopeID, e.ProviderItemID)
 		if e.ProviderEventID == "" {
 			key := m.UUID
@@ -235,6 +261,40 @@ func (c *conversation) handle(m frame) {
 		}
 		c.emit(e)
 	}
+}
+
+func (m frame) matchesTurn(turn, latest string, turnUUIDs map[string]bool) bool {
+	if latest == "" {
+		latest = turn
+	}
+	aborted := m.Terminal == "aborted_streaming" || m.Terminal == "aborted_tools" || m.Terminal == "interrupted"
+	hasPrompts := m.User != "" || len(m.Users) > 0
+	if hasPrompts {
+		if aborted {
+			if m.User == turn || m.User == latest || turnUUIDs[m.User] {
+				return true
+			}
+			return slices.ContainsFunc(m.Users, func(u string) bool { return u == turn || u == latest || turnUUIDs[u] })
+		}
+		if m.Queued > 0 {
+			return false
+		}
+		return m.User == latest || slices.Contains(m.Users, latest)
+	}
+	return aborted || m.Queued == 0
+}
+
+func (c *conversation) finishCycle(m frame) []ports.ChatEvent {
+	c.compacting = false
+	u := m.Usage
+	cached := u.Read + u.Created
+	stats := &ports.ChatUsage{InputTokens: u.Input, CachedTokens: cached, OutputTokens: u.Output, TotalTokens: u.Input + cached + u.Output, TotalsKnown: true, Cost: m.Cost, Currency: "USD", ContextUsed: c.stream.context}
+	for _, model := range m.ModelUsage {
+		stats.ContextWindow = max(stats.ContextWindow, model.ContextWindow)
+	}
+	stats.ContextKnown = stats.ContextWindow > 0 && stats.ContextUsed > 0
+	c.stream = stream{plan: c.stream.plan, order: c.stream.order}
+	return []ports.ChatEvent{{Kind: ports.ChatEventUsage, Usage: stats}}
 }
 
 func (c *conversation) finish(m frame) ([]ports.ChatEvent, bool) {
