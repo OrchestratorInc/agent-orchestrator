@@ -78,6 +78,9 @@ export function useBrowserActivityReveal({
 				onReveal();
 				return;
 			}
+			onPassiveActivity?.();
+			if (!isBrowserVisible()) setBrowserUnseen(uiSessionId, true);
+			return;
 		}
 		if (!agentBrowserActive) return;
 		onPassiveActivity?.();

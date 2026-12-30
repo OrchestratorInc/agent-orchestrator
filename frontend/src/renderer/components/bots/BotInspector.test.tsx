@@ -116,13 +116,14 @@ describe("useBotInspector browser_run integration", () => {
 		const home = { id: "bot-home-1", kind: "orchestrator", mode: "chat", lastUserMessageAt: "2026-12-30T10:00:00Z" } as WorkspaceSession;
 		const { rerenderHome } = renderHarness(home);
 
-		const run = (commandId: string, nextHome = home) => {
-			browserState.agentBrowserActive = true;
+		const run = (commandId: string, nextHome = home, opts?: { active?: boolean; phase?: "started" | "finished" }) => {
+			const active = opts?.active ?? true;
+			browserState.agentBrowserActive = active;
 			browserState.agentBrowserActivity = {
 				viewId: browserState.viewId,
-				active: true,
+				active,
 				action: "run",
-				phase: "started",
+				phase: opts?.phase ?? "started",
 				commandId,
 				startObserved: true,
 			};
@@ -144,6 +145,16 @@ describe("useBotInspector browser_run integration", () => {
 		expect(useUiStore.getState().inspectorSessions["bot-home-1"]?.browserUnseen).toBe(false);
 
 		await userEvent.click(screen.getByRole("button", { name: "close panel" }));
+		run("bot-run-2b", home, { active: false, phase: "finished" });
+		expect(screen.getByTestId("panel-open")).toHaveAttribute("data-open", "false");
+		expect(useUiStore.getState().inspectorSessions["bot-home-1"]?.browserUnseen).toBe(true);
+
+		await userEvent.click(screen.getByRole("button", { name: "open panel" }));
+		expect(useUiStore.getState().inspectorSessions["bot-home-1"]?.browserUnseen).toBe(false);
+
+		await userEvent.click(screen.getByRole("button", { name: "close panel" }));
+		expect(useUiStore.getState().inspectorSessions["bot-home-1"]?.browserUnseen).toBe(false);
+
 		run("bot-run-3", { ...home, lastUserMessageAt: "2026-12-30T10:01:00Z" });
 		expect(screen.getByTestId("panel-open")).toHaveAttribute("data-open", "true");
 	});
