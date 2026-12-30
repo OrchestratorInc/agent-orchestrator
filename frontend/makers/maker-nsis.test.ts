@@ -67,7 +67,7 @@ describe("MakerNSIS", () => {
 
 		expect(existsSync(scriptPath)).toBe(true);
 		const recoveryInclude = readFileSync(scriptPath.replace(".ps1", ".nsh"), "utf8");
-		expect(recoveryInclude).toContain("File /oname=ao-repair-shortcuts.ps1");
+		expect(recoveryInclude).toContain("File /oname=$PLUGINSDIR\\ao-repair-shortcuts.ps1");
 		expect(recoveryInclude).toContain("nsExec::Exec");
 		expect(recoveryInclude).toContain("Pop $0");
 		expect(recoveryInclude).toContain("!macro AOShortcutRecoveryInstall");
