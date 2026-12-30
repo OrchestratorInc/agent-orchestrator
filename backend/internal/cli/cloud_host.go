@@ -257,9 +257,7 @@ func (c *commandContext) sendToCloud(ctx context.Context, method, path string, p
 	session := len(parts) >= 2 && parts[0] == "sessions"
 	var out any
 	switch {
-	case method == http.MethodGet && route == "sessions":
-		out, err = c.cloudSessions(ctx, query)
-	case method == http.MethodGet && route == "orchestrators":
+	case method == http.MethodGet && (route == "sessions" || route == "orchestrators"):
 		out, err = c.cloudSessions(ctx, query)
 	case method == http.MethodGet && session && len(parts) == 2:
 		out, err = c.cloudSession(ctx, parts[1])
@@ -298,7 +296,7 @@ func (c *commandContext) sendToCloud(ctx context.Context, method, path string, p
 	default:
 		return nil, cloudRefusal(fmt.Sprintf("this command is not available on Orchestrator Cloud yet (%s %s)", method, route))
 	}
-	if err != nil && session {
+	if session {
 		err = c.cloudSessionFailure(ctx, parts[1], err)
 	}
 	if err != nil {

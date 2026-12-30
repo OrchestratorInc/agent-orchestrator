@@ -866,7 +866,7 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 		out := sessionListOutput{Data: sessionListEntries(sessions, prSummaries)}
 		out.Meta.HiddenTerminatedCount = hiddenTerminatedCount
 		out.Meta.HiddenOrchestratorCount = hiddenOrchestratorCount
-		out.Meta.Hint = hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount)
+		out.Meta.Hint = c.onHost(hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount))
 		return writeJSON(cmd.OutOrStdout(), out)
 	}
 	return c.writeSessionList(cmd, sessions, prSummaries, hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount, c.deps.Now())
