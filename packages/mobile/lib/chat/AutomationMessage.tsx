@@ -97,8 +97,13 @@ export function OriginMessageView({ message, fallback }: { message: Conversation
 	}
 	const automation = automationOf(message);
 	if (!automation) return <>{fallback}</>;
+	return <AutomationView automation={automation} createdAt={message.createdAt} />;
+}
+
+/** An automation drawn as what it is: a notice line, a PR's event, or the user's own action. */
+export function AutomationView({ automation, createdAt }: { automation: Automation; createdAt: string }) {
 	if (automation.kind === "notice") return <NoticeLine label={NOTICE_LABELS[automation.notice]} />;
-	if ("pr" in automation) return <PullRequestEvent automation={automation} createdAt={message.createdAt} />;
+	if ("pr" in automation) return <PullRequestEvent automation={automation} createdAt={createdAt} />;
 	return <YourAction action={automation} />;
 }
 

@@ -454,37 +454,65 @@ func (s *Store) ListTrackedPRs(ctx context.Context) (map[string]ports.TrackedPR,
 		if !ok {
 			continue
 		}
-		comments, err := s.ListPRComments(ctx, row.PR.URL)
+		watched, err := s.watchedByWorker(ctx, row)
 		if err != nil {
 			return nil, err
 		}
-		reviews, err := s.ListPRReviews(ctx, row.PR.URL)
-		if err != nil {
-			return nil, err
-		}
-		checks, err := s.ListChecks(ctx, row.PR.URL)
-		if err != nil {
-			return nil, err
-		}
-		tracked := ports.TrackedPR{Ref: ref, Handled: row.Handled, PR: watchedFromStored(prRowFromGen(row.PR), len(checks) > 0, comments, reviews)}
-		worker := prwatch.Worker{
-			Fixing: row.Handled && row.ActivityState != domain.ActivityExited,
-			Busy:   row.ActivityState == domain.ActivityActive,
-		}
-		report, found, err := s.GetLatestReportBySession(ctx, row.WorkerID)
-		if err != nil {
-			return nil, err
-		}
-		if found {
-			if report.State.Blocking() {
-				worker.BlockedAt = report.CreatedAt
-			}
-			worker.WaitingUntil = report.WaitingUntil()
-		}
-		tracked.PR.Needs.Worker = worker
-		out[ref.Key()] = tracked
+		out[ref.Key()] = ports.TrackedPR{Ref: ref, Handled: row.Handled, PR: watched}
 	}
 	return out, nil
+}
+
+// ListWorkerPRs returns the PRs the live workers of one project track on any provider, as last observed.
+func (s *Store) ListWorkerPRs(ctx context.Context, projectID domain.ProjectID) ([]ports.WorkerPR, error) {
+	rows, err := s.qr.ListWorkerTrackedPRs(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list tracked PRs: %w", err)
+	}
+	var out []ports.WorkerPR
+	for _, row := range rows {
+		if row.ProjectID == nil || *row.ProjectID != projectID {
+			continue
+		}
+		watched, err := s.watchedByWorker(ctx, row)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ports.WorkerPR{Stored: prRowFromGen(row.PR), Watched: watched})
+	}
+	return out, nil
+}
+
+func (s *Store) watchedByWorker(ctx context.Context, row gen.ListWorkerTrackedPRsRow) (ports.WatchedPR, error) {
+	comments, err := s.ListPRComments(ctx, row.PR.URL)
+	if err != nil {
+		return ports.WatchedPR{}, err
+	}
+	reviews, err := s.ListPRReviews(ctx, row.PR.URL)
+	if err != nil {
+		return ports.WatchedPR{}, err
+	}
+	checks, err := s.ListChecks(ctx, row.PR.URL)
+	if err != nil {
+		return ports.WatchedPR{}, err
+	}
+	watched := watchedFromStored(prRowFromGen(row.PR), len(checks) > 0, comments, reviews)
+	worker := prwatch.Worker{
+		Fixing: row.Handled && row.ActivityState != domain.ActivityExited,
+		Busy:   row.ActivityState == domain.ActivityActive,
+	}
+	report, found, err := s.GetLatestReportBySession(ctx, row.WorkerID)
+	if err != nil {
+		return ports.WatchedPR{}, err
+	}
+	if found {
+		if report.State.Blocking() {
+			worker.BlockedAt = report.CreatedAt
+		}
+		worker.WaitingUntil = report.WaitingUntil()
+	}
+	watched.Needs.Worker = worker
+	return watched, nil
 }
 
 func watchedFromStored(pr domain.PullRequest, hasChecks bool, comments []domain.PullRequestComment, reviews []domain.PullRequestReview) ports.WatchedPR {

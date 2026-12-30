@@ -1,5 +1,7 @@
 import { limitBoardPullRequests } from "@aoagents/product-ui";
 import { BrowserIcon } from "./icons";
+import { artifactTitle } from "../lib/artifacts";
+import { artifactTypeLabel } from "./artifact-file-icon";
 import { mediaCrossOrigin } from "../lib/file-media";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -11,7 +13,7 @@ import { FileText, Sheet } from "@/components/app-icons";
 import { sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { csvPreviewRows, tabularDelimiter } from "../lib/csv-preview";
 import { formatTimeCompact } from "../lib/format-time";
-import { clampPreviewText, parseMarkdownFrontmatter } from "../lib/markdown-frontmatter";
+import { clampPreviewText, parseMarkdownFrontmatter, stripMarkdownFrontmatter } from "../lib/markdown-frontmatter";
 import { IMAGE_CHECKERBOARD, isRasterImagePath, isSvgPath } from "../lib/image-files";
 import { cn } from "../lib/utils";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
@@ -226,7 +228,6 @@ const TABLE_PREVIEW_COLUMNS = 4;
 const PAGE_PREVIEW_WIDTH = 1000;
 const PAGE_PREVIEW_HEIGHT = 625;
 const PAGE_PREVIEW_SCALE = 296 / PAGE_PREVIEW_WIDTH;
-const MARKDOWN_FRONTMATTER = /^(?:\uFEFF)?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;
 
 /** The leading readable text of an artifact, for a hover preview. */
 export function artifactExcerpt(kind: SessionArtifact["kind"], content: string): string {
@@ -238,7 +239,7 @@ export function artifactExcerpt(kind: SessionArtifact["kind"], content: string):
 		const body = (document.body?.textContent ?? "").replace(/\s+/g, " ").trim();
 		text = title && !body.startsWith(title) ? `${title}\n${body}` : body;
 	} else if (kind === "markdown") {
-		text = content.replace(MARKDOWN_FRONTMATTER, "");
+		text = stripMarkdownFrontmatter(content);
 	}
 	text = text.trim();
 	return text.length > ARTIFACT_EXCERPT_CHARS ? `${text.slice(0, ARTIFACT_EXCERPT_CHARS).trimEnd()}…` : text;
@@ -246,7 +247,7 @@ export function artifactExcerpt(kind: SessionArtifact["kind"], content: string):
 
 /** A Markdown artifact's body without frontmatter, cut at a line break near the preview limit. */
 export function markdownPreviewSource(content: string): string {
-	const body = content.replace(MARKDOWN_FRONTMATTER, "").trim();
+	const body = stripMarkdownFrontmatter(content).trim();
 	if (body.length <= MARKDOWN_PREVIEW_CHARS) return body;
 	const cut = body.lastIndexOf("\n", MARKDOWN_PREVIEW_CHARS);
 	return body.slice(0, cut > 0 ? cut : MARKDOWN_PREVIEW_CHARS).trimEnd();
@@ -354,7 +355,7 @@ function ArtifactContentPreview({ artifact, session, remote }: { artifact: Sessi
 	const image = artifact.rawUrl && (isRasterImagePath(artifact.path) || isSvgPath(artifact.path)) ? artifact.rawUrl : undefined;
 	const file = useQuery({ ...sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl), enabled: Boolean(artifact.rawUrl) && !page && !image, staleTime: 30_000 });
 	if (page) return <ArtifactPagePreview url={page} title={artifact.name} />;
-	if (image) return <ArtifactImagePreview name={artifact.name} rawUrl={image} updatedAt={artifact.updatedAt} />;
+	if (image) return <ArtifactImagePreview name={artifactTitle(artifact.name)} rawUrl={image} updatedAt={artifact.updatedAt} />;
 	if (file.isLoading) return <div className="space-y-1.5"><Skeleton className="h-2.5 w-full" /><Skeleton className="h-2.5 w-5/6" /><Skeleton className="h-2.5 w-2/3" /></div>;
 	const content = file.data && !file.data.binary ? file.data.content : "";
 	const delimiter = tabularDelimiter(artifact.path);
@@ -387,14 +388,13 @@ function ArtifactCardBody({ artifact, session, remote }: { artifact: SessionArti
 	const Icon = artifact.kind === "html" ? BrowserIcon : tabularDelimiter(artifact.path) ? Sheet : FileText;
 	const author = session.kind === "orchestrator" ? t("shell.orchestrator") : session.title;
 	return (
-		<div className="space-y-2" role="status" aria-label={artifact.name}>
+		<div className="space-y-2" role="status" aria-label={artifactTitle(artifact.name)}>
 			<div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5">
 				<Icon aria-hidden="true" className="size-icon-sm text-muted-foreground" />
-				<p className="truncate text-sm font-semibold text-foreground">{artifact.name}</p>
+				<p className="truncate text-sm font-semibold text-foreground">{artifactTitle(artifact.name)}</p>
 				<span className="shrink-0 text-xs text-muted-foreground">{relativeTime(artifact.updatedAt, t)}</span>
 				<p className="col-start-2 col-end-4 truncate text-xs text-muted-foreground">
-					{author}
-					{author !== session.id ? <span> · {session.id}</span> : null}
+					{artifactTypeLabel(t, artifact)} · <span>{author}{author !== session.id ? <span> · {session.id}</span> : null}</span>
 				</p>
 			</div>
 			<div className="border-t border-border pt-2">

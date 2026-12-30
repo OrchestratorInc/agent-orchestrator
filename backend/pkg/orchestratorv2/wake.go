@@ -27,8 +27,8 @@ const UserTurnNote = "This is background for you, not for your reply: answer wha
 // SubagentNote keeps the orchestrator quiet about partial results and has it give finished ones as answers.
 const SubagentNote = "The user doesn't see this message or your subagents. If other parts of this work are still running, end this wake silently. Otherwise tell them the answer, without saying how it was found."
 
-// UserStartedLead heads the reports of tasks the user started themselves: context for the orchestrator only.
-const UserStartedLead = "Context only: tasks the user started themselves. The user already knows about these; do not tell them about these tasks or reply about them unless they ask."
+// UserStartedLead heads the reports of tasks the user started themselves or asked a worker for: context for the orchestrator only.
+const UserStartedLead = "Context only: tasks the user started themselves or asked a worker for directly. The user already knows about these; do not tell them about these tasks or reply about them unless they ask."
 
 // UserSteerNote goes with a message the user sent while the orchestrator was doing background work.
 const UserSteerNote = "The user sent this while you were doing background work they cannot see. Answer them first, now, before any other command that is not needed for the answer: write it as plain text, which they see in the chat, without a tag such as " + DigestMarker + ". The chat already shows them you are working, so write nothing until you have the answer. Then finish the background work, and do not repeat the answer when you end it."

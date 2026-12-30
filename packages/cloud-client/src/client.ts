@@ -29,6 +29,7 @@ import type {
   RepositoryRequest,
   OrchestratorMode,
   ProjectRoutineList,
+  NeedsYouList,
   ProjectFollowUpList,
   SetOrchestratorIdentityInput,
   CreateProjectInput,
@@ -80,6 +81,7 @@ import type {
   PutDefaultInterfaceInput,
   RedactedProviderConnection,
   RequestOptions,
+  SavedTerminal,
   Session,
   SessionArtifactAccess,
   SessionRenderAccess,
@@ -299,6 +301,11 @@ export class CloudClient {
     return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/routines/${encodeURIComponent(routineId)}/pause`), {
       method: "POST", body: { paused }, signal: options.signal,
     });
+  }
+
+  /** What an orchestrator's workers wait on the user for, with orchestrator.needs-you. */
+  listNeedsYou(orgId: string, projectId: string, options: RequestOptions = {}): Promise<NeedsYouList> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/needs-you`), options);
   }
 
   /** The reminders and watches the project's orchestrator set up, with orchestrator.follow-ups. */
@@ -849,6 +856,21 @@ export class CloudClient {
         `/sessions/${encodeURIComponent(sessionId)}/interface-transition`,
       ),
       options,
+    );
+  }
+
+  /** The terminal chat a session had before it moved to Chat, with its output when asked for. */
+  getSavedTerminal(
+    orgId: string,
+    sessionId: string,
+    options: RequestOptions & { output?: boolean } = {},
+  ): Promise<SavedTerminal> {
+    return this.request(
+      this.orgPath(
+        orgId,
+        `/sessions/${encodeURIComponent(sessionId)}/saved-terminal${options.output ? "?output=true" : ""}`,
+      ),
+      { signal: options.signal },
     );
   }
 
