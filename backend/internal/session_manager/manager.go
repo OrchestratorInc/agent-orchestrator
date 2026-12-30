@@ -8872,6 +8872,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactPrompt)
 		if !v2Orchestrator && m.moreArtifactsEnabled(ctx) {
 			cfg.AdditionalSections = append(cfg.AdditionalSections, slidesPrompt)
+			cfg.AdditionalSections = append(cfg.AdditionalSections, docsPrompt)
 		}
 	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputArtifact {
@@ -9171,6 +9172,11 @@ func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
 		"Saving or attaching a file does not authorize publishing it: run `ao artifact share <path>` only when the user asks for a link or project rules require one (it makes a private link; only the user makes a link public). " +
 		"Read the `commands/artifact.md` guide before creating, revising, or sharing artifacts."
 }
+
+// docsPrompt is added while the More Artifacts preview is on.
+const docsPrompt = "## Docs\n\n" +
+	"When the user asks for a written document to keep, such as a report, a plan, a spec, a proposal or notes, read the `commands/docs.md` guide and write it as one `<name>.doc.html` artifact: the user sees it as a document and edits it by hand. " +
+	"Files that belong in the repository keep their own format. Make a Word or PDF file only when they ask for that format."
 
 // slidesPrompt is added while the More Artifacts preview is on.
 const slidesPrompt = "## Slides\n\n" +
