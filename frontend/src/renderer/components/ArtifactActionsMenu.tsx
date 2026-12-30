@@ -26,6 +26,7 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { deleteTargets, prepareUnpublish, publishedCheck, warnLinksStillLive } from "../lib/unpublish-artifacts";
 import { usePublishedLinkCount } from "../hooks/usePublishedLinkCount";
 import { useArtifactName, useMoreArtifacts } from "../hooks/useMoreArtifacts";
+import { isSheetPath } from "../lib/sheet-file";
 import { isSlideDeckPath } from "../lib/slide-deck";
 import { cn } from "../lib/utils";
 import { useArtifactsViewStore } from "../stores/artifacts-view-store";
@@ -153,9 +154,9 @@ export function ArtifactActionsMenu({
 	const sharing = useRef(false);
 	const shareAvailable = useShareAvailable();
 	const canShare = Boolean(share) && iconOnly && shareAvailable && !isUnplayableShareVideo(artifact.path);
-	// Slides are not published yet; one already published can still be unpublished.
+	// Slides and sheets are not published yet; one already published can still be unpublished.
 	const moreArtifacts = useMoreArtifacts();
-	const canPublish = canShare && !(moreArtifacts && isSlideDeckPath(artifact.path));
+	const canPublish = canShare && !(moreArtifacts && (isSlideDeckPath(artifact.path) || isSheetPath(artifact.path)));
 	const actionClassName = cn(className, (menuOpen || shareOpen) && "opacity-100 [@media(hover:hover)]:opacity-100");
 	// The artifact directory is on this machine only for a local session.
 	const local = !hostId && !session.cloud;

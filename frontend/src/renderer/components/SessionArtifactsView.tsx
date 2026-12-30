@@ -1099,7 +1099,7 @@ export function SessionArtifactsView({
 	// found shows as a plain page, with the usual zoom bar.
 	const showsSlides = moreArtifacts && !cloud && !remote && barSlides && Boolean(selected && isSlideDeckPath(selected.path));
 	const showsSheet = moreArtifacts && !cloud && !remote && Boolean(selected && isSheetPath(selected.path) && selected.size <= MAX_ARTIFACT_SOURCE_BYTES);
-	const publishOff = moreArtifacts && Boolean(selected && isSlideDeckPath(selected.path));
+	const publishOff = showsSlides || (moreArtifacts && Boolean(selected && isSheetPath(selected.path)));
 	const artifactRow = (artifact: SessionArtifact): ArtifactRow => {
 		const hostLink = hostId ? findHostShareLink(hostShareLinks, hostId, session.id, artifact) : undefined;
 		const shareUrl = artifact.shareUrl ?? hostLink?.url;
