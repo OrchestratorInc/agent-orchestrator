@@ -4216,7 +4216,7 @@ ipcMain.handle("menu:action", (event, action: string) => {
 		case "window.close":
 			return win.close();
 		case "app.quit":
-			return app.quit();
+			return menuQuitWithTelemetry(false);
 		case "help.shortcuts":
 			shell?.focus();
 			return shell?.send(KEYBOARD_SHORTCUTS_HELP_CHANNEL);
@@ -6149,7 +6149,7 @@ void app.whenReady().then(async () => {
 	}
 
 	app.on("activate", () => {
-		if (BaseWindow.getAllWindows().length === 0) {
+		if (!mainWindow) {
 			void createWindow().catch((error) => console.error("failed to recreate main window:", error));
 		}
 	});

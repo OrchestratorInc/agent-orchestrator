@@ -43,7 +43,8 @@ import {
 	sessionWorkspaceFilesQueryOptions,
 	type WorkspaceFilesResponse,
 } from "../hooks/useSessionWorkspaceFiles";
-import type { ArtifactRow } from "../lib/artifacts";
+import { artifactTitle, type ArtifactRow } from "../lib/artifacts";
+import { artifactTypeLabel } from "./artifact-file-icon";
 import { aoBridge } from "../lib/bridge";
 import { formatTimeCompact } from "../lib/format-time";
 import { prAwaitingChecks, prCanMerge, prChecksBreakdownLabel, prDisplayTitle, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prQuickStatus, prRepositoryFromUrl, prReviewers, prSummaryBlockReason, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
@@ -481,7 +482,11 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				)}
 			</div>
 
-			{needsYou?.length ? <NeedsYouSection items={needsYou} onOpen={onOpenNeedsYou} onOpenPR={openPR} /> : null}
+			{needsYou?.length ? (
+				<div className="pb-1.5">
+					<NeedsYouSection items={needsYou} onOpen={onOpenNeedsYou} onOpenPR={openPR} />
+				</div>
+			) : null}
 
 			{/* Primary row: Changes +X -Y */}
 			{showChanges ? (
@@ -848,6 +853,7 @@ function QuickArtifactPreviewTile({
 		cloud: session.cloud,
 		hostId,
 	};
+	const { t } = useTranslation();
 	return (
 		<Pressable
 			className="group flex min-w-0 flex-col gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
@@ -865,8 +871,9 @@ function QuickArtifactPreviewTile({
 					? <ArtifactSnapshotThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={previewLive} row={row} size="16:10" />
 					: <ArtifactThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={previewLive} row={row} />}
 			</span>
-			<span className="truncate text-caption text-muted-foreground group-hover:text-foreground">
-				{artifact.name}
+			<span className="flex min-w-0 gap-1 text-caption text-muted-foreground group-hover:text-foreground">
+				<span className="truncate">{artifactTitle(artifact.name)}</span>
+				<span className="shrink-0 text-passive">{artifactTypeLabel(t, artifact)}</span>
 			</span>
 		</Pressable>
 	);
@@ -1587,12 +1594,12 @@ export function SessionQuickDetailsTrigger({
 }
 
 /** The last row of a capped list, shaped like the rows above it: the chevron sits in their icon column. */
-function QuickShowMore({ expanded, onToggle, testId }: { expanded: boolean; onToggle: () => void; testId: string }) {
+function QuickShowMore({ grouped = false, expanded, onToggle, testId }: { grouped?: boolean; expanded: boolean; onToggle: () => void; testId: string }) {
 	const { t } = useTranslation();
 	return (
 		<Pressable
 			aria-expanded={expanded}
-			className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+			className={cn("group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60", grouped && "rounded-t-none px-2.5 py-2 focus-visible:ring-inset")}
 			data-testid={testId}
 			onClick={onToggle}
 		>
@@ -1625,18 +1632,19 @@ export function NeedsYouSection({ items, onOpen, onOpenPR, tooltipSide = "left" 
 	return (
 		<>
 			<div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />
-			<div className="flex flex-col gap-0.5" data-testid="quick-details-needs-you">
-				<div className="flex items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground" data-quick-details-static-row="">
-					<CircleAlert aria-hidden="true" className="size-icon-sm shrink-0" />
+			<div data-testid="quick-details-needs-you">
+				<div className="flex items-center gap-2 px-2 pt-1.5 pb-1 text-xs text-muted-foreground">
 					<span className="min-w-0 flex-1 truncate">{t("needsYou.title")}</span>
-					<span className="font-mono text-xs tabular-nums text-passive">{items.length}</span>
+					<span className="font-mono tabular-nums text-passive">{items.length}</span>
 				</div>
-				{(expanded ? items : items.slice(0, limit)).map((item) => (
-					<NeedsYouRow item={item} key={item.id} onOpen={onOpen} onOpenPR={onOpenPR} tooltipSide={tooltipSide} />
-				))}
-				{items.length > limit ? (
-					<QuickShowMore expanded={expanded} onToggle={() => setExpanded((current) => !current)} testId="quick-details-needs-you-overflow-toggle" />
-				) : null}
+				<div className="m-0.5 flex flex-col divide-y divide-border overflow-hidden rounded-md bg-foreground/4">
+					{(expanded ? items : items.slice(0, limit)).map((item) => (
+						<NeedsYouRow item={item} key={item.id} onOpen={onOpen} onOpenPR={onOpenPR} tooltipSide={tooltipSide} />
+					))}
+					{items.length > limit ? (
+						<QuickShowMore grouped expanded={expanded} onToggle={() => setExpanded((current) => !current)} testId="quick-details-needs-you-overflow-toggle" />
+					) : null}
+				</div>
 			</div>
 		</>
 	);
@@ -1654,26 +1662,28 @@ function NeedsYouRow({ item, onOpen, onOpenPR, tooltipSide }: {
 	const title = item.title || t(`needsYou.untitled.${item.kind}`);
 	const action = t(`needsYou.action.${look.action}`);
 	const { prUrl } = item;
+	const shownTitle = item.kind === "review" || item.kind === "merge" ? prDisplayTitle(title) : title;
 	const wait = item.since ? formatTimeCompact(item.since) : "";
-	const detail = [item.sessionName, wait].filter(Boolean).join(" · ");
 	return (
-		<div className="flex min-w-0 items-start" data-kind={item.kind} data-testid="quick-details-needs-you-row">
+		<div className="relative hover:bg-interactive-hover" data-kind={item.kind} data-testid="quick-details-needs-you-row">
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<Pressable
-						className="flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1.5 text-sm text-foreground hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60"
-						data-quick-details-row=""
+						className="flex w-full min-w-0 items-start gap-2 rounded-md px-2.5 py-2 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
 						onClick={(event) => (opensInMainView(event) ? onOpen?.(item, { mainView: true }) : onOpen?.(item))}
 					>
 						<span className="flex h-lh shrink-0 items-center"><Icon aria-hidden="true" className={cn("size-icon-sm", look.tone)} /></span>
-						<span className="flex min-w-0 flex-1 flex-col">
-							<span className="flex min-w-0 gap-1">
-								<span className="truncate">{title}</span>
+						<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+							<span className="flex min-w-0 items-end gap-1">
+								<span className="line-clamp-2 min-w-0 break-words">{shownTitle}</span>
 								{item.more ? <span className="shrink-0 text-muted-foreground">{t("needsYou.more", { more: item.more })}</span> : null}
 							</span>
-							{detail ? <span className="truncate text-xs text-muted-foreground">{detail}</span> : null}
+							<span className="flex min-w-0 text-xs text-muted-foreground">
+								<span className="truncate">{item.sessionName}</span>
+								{wait ? <span className="shrink-0 whitespace-pre text-passive">{item.sessionName ? ` · ${wait}` : wait}</span> : null}
+								<span aria-hidden={prUrl ? true : undefined} className={cn("ml-auto shrink-0 pl-2", prUrl ? "invisible" : look.tone)}>{action}</span>
+							</span>
 						</span>
-						{prUrl ? null : <span className={cn("shrink-0", look.tone)}>{action}</span>}
 					</Pressable>
 				</TooltipTrigger>
 				<TooltipContent className="max-w-80 whitespace-pre-wrap break-words" side={tooltipSide}>{item.text || title}</TooltipContent>
@@ -1681,8 +1691,7 @@ function NeedsYouRow({ item, onOpen, onOpenPR, tooltipSide }: {
 			{prUrl ? (
 				<Pressable
 					aria-label={t("needsYou.openPR", { action, title })}
-					className={cn("shrink-0 rounded-md px-2 py-1.5 text-sm hover:underline focus-visible:ring-2 focus-visible:ring-ring/60", look.tone)}
-					data-quick-details-static-row=""
+					className={cn("absolute right-1 bottom-1 rounded-sm px-1.5 py-1 text-xs hover:underline focus-visible:ring-2 focus-visible:ring-ring/60", look.tone)}
 					onClick={(event) => onOpenPR(prUrl, event)}
 				>
 					{action}

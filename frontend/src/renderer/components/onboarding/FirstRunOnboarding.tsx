@@ -206,10 +206,6 @@ export function FirstRunOnboarding({ shellReady = true }: {
 		setOnboardingOpen(open);
 		return () => setOnboardingOpen(false);
 	}, [open, setOnboardingOpen]);
-	const settle = useUiStore((state) => state.settleFirstRunOnboarding);
-	useEffect(() => {
-		if (status === "seen") settle();
-	}, [settle, status]);
 	// Once closed, the startup screen may show again while the daemon starts.
 	useEffect(() => {
 		if (!open) endFirstRunLaunch();

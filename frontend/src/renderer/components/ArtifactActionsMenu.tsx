@@ -18,7 +18,7 @@ import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { cloudArtifactFileUrl, useCloudArtifactAccess } from "../hooks/useCloudArtifacts";
 import { aoBridge } from "../lib/bridge";
 import type { CloudCpClient } from "../lib/cloud-cp";
-import { artifactChangeError, artifactKey, canChangeSessionArtifacts, findHostShareLink, savedArtifactKey } from "../lib/artifacts";
+import { artifactChangeError, artifactKey, artifactTitle, canChangeSessionArtifacts, findHostShareLink, savedArtifactKey } from "../lib/artifacts";
 import { evictArtifactFramesForArtifact } from "../lib/artifact-frame-cache";
 import { fileMediaKind } from "../lib/file-media";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
@@ -318,7 +318,7 @@ export function ArtifactActionsMenu({
 			>
 				{iconOnly ? (verticalDots ? <MoreVertical aria-hidden="true" className="size-icon-sm" /> : <Ellipsis aria-hidden="true" className="size-icon-sm" />) : (
 					<>
-						<span className="truncate">{artifact.name}</span>
+						<span className="truncate">{artifactTitle(artifact.name)}</span>
 						<ChevronDown aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
 					</>
 				)}
@@ -509,7 +509,7 @@ export function ArtifactActionsMenu({
 			<ConfirmDialog
 				busy={remove.isPending}
 				confirmLabel={t("artifacts.delete")}
-				description={`${t(session.cloud ? "artifacts.deleteCloudDescription" : "artifacts.deleteDescription", { name: artifact.name })}${deletesLink ? ` ${t("artifacts.deletePublished")}` : ""}`}
+				description={`${t(session.cloud ? "artifacts.deleteCloudDescription" : "artifacts.deleteDescription", { name: artifactTitle(artifact.name) })}${deletesLink ? ` ${t("artifacts.deletePublished")}` : ""}`}
 				destructive
 				error={remove.error?.message ?? null}
 				onConfirm={() => remove.mutate()}

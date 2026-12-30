@@ -59,12 +59,14 @@ type SessionReader interface {
 
 // Service owns the live Chat controllers.
 type Service struct {
+	objectiveSuggestions   ObjectiveSuggestions
 	findMu                 sync.Mutex
 	findCache              map[string]cachedFind
 	store                  Store
 	reader                 SnapshotReader
 	pageReader             SnapshotPageReader
 	sessions               SessionReader
+	reviews                ReviewUse
 	drivers                ports.ChatDriverRegistry
 	activity               ActivityRecorder
 	log                    *slog.Logger
@@ -124,15 +126,16 @@ type Service struct {
 	viewClosedAt          map[domain.SessionID]time.Time
 	// drafts holds, per session, the expiry of the app's report that its
 	// composer has unsent text (see SetComposerDraft).
-	draftMu         sync.Mutex
-	drafts          map[domain.SessionID]composerDraft
-	draftGen        uint64
-	draftCleared    func(domain.SessionID)
-	wakeMu          sync.Mutex
-	waking          map[domain.SessionID]int
-	sendHolds       map[domain.SessionID]chan struct{}
-	wakeRuns        map[domain.SessionID]*wakeRun
-	backgroundWakes map[domain.SessionID]*backgroundWake
+	draftMu           sync.Mutex
+	drafts            map[domain.SessionID]composerDraft
+	draftGen          uint64
+	draftCleared      func(domain.SessionID)
+	wakeMu            sync.Mutex
+	waking            map[domain.SessionID]int
+	sendHolds         map[domain.SessionID]chan struct{}
+	hibernatedAppends map[domain.SessionID]int
+	wakeRuns          map[domain.SessionID]*wakeRun
+	backgroundWakes   map[domain.SessionID]*backgroundWake
 	// sleptForWake is when a relay last put an exited agent to sleep to wake
 	// it for its messages (exitedWakeRetry).
 	sleptForWake map[domain.SessionID]time.Time
@@ -348,7 +351,9 @@ type Options struct {
 	Reader     SnapshotReader
 	PageReader SnapshotPageReader
 	Sessions   SessionReader
-	Drivers    ports.ChatDriverRegistry
+	// Reviews decides whether an agent may ask about a review. Nil never asks.
+	Reviews ReviewUse
+	Drivers ports.ChatDriverRegistry
 	// Activity feeds derived session status from turn events. Nil leaves a chat
 	// session reading as idle while it works, so production always wires it.
 	Activity ActivityRecorder
@@ -451,6 +456,7 @@ func New(opts Options) *Service {
 		reader:                 opts.Reader,
 		pageReader:             opts.PageReader,
 		sessions:               opts.Sessions,
+		reviews:                opts.Reviews,
 		drivers:                opts.Drivers,
 		activity:               opts.Activity,
 		log:                    log,
@@ -488,6 +494,7 @@ func New(opts Options) *Service {
 		probed:                 make(map[domain.AgentHarness]ports.ChatCapabilities),
 		waking:                 make(map[domain.SessionID]int),
 		sendHolds:              map[domain.SessionID]chan struct{}{},
+		hibernatedAppends:      map[domain.SessionID]int{},
 		wakeRuns:               make(map[domain.SessionID]*wakeRun),
 		backgroundWakes:        make(map[domain.SessionID]*backgroundWake),
 		sleptForWake:           make(map[domain.SessionID]time.Time),
@@ -1579,6 +1586,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		}
 		providerTurnID := controller.restoreLiveTurnOwnership(liveRows.Turns)
 		controller.restoreAskQuestions(liveRows.Activities)
+		s.restoreObjectiveQuestions(controller, cfg.ProjectID)
 		if activator, ok := conv.(ports.ChatLiveReconnectActivator); ok {
 			if err := activator.ActivateLiveReconnect(ctx, providerTurnID); err != nil {
 				_ = cleanupUnpublishedConversation(conv, false)
@@ -1610,6 +1618,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			existing = ConversationRows{}
 		} else {
 			controller.restoreAskQuestions(existing.Activities)
+			s.restoreObjectiveQuestions(controller, cfg.ProjectID)
 			existing, err = s.nativeReplayRows(ctx, activeBranch, existing)
 			if err != nil {
 				_ = cleanupUnpublishedConversation(conv, false)
@@ -1991,7 +2000,13 @@ func (s *Service) Send(
 					return domain.ConversationTurn{}, err
 				}
 				msg.ClientPayloadHash = existing.ClientPayloadHash
-				return controller.Send(ctx, msg)
+				admitted, release, admitErr := s.workingController(ctx, id)
+				if admitErr != nil {
+					return domain.ConversationTurn{}, admitErr
+				}
+				turn, sendErr := admitted.Send(ctx, msg)
+				release()
+				return turn, sendErr
 			}
 		}
 	}

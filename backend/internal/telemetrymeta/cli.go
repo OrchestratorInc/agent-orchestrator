@@ -67,7 +67,7 @@ func CLIActorType(actorType, commandPath string) string {
 		"ao pr watch", "ao pr watch ls", "ao pr watch cancel",
 		"ao routine", "ao routine add", "ao routine list", "ao routine remove", "ao routine pause", "ao routine resume",
 		"ao orchestrator routine", "ao orchestrator routine add", "ao orchestrator routine list", "ao orchestrator routine remove",
-		"ao orchestrator routine pause", "ao orchestrator routine resume", "ao orchestrator set-objective-rules",
+		"ao orchestrator routine pause", "ao orchestrator routine resume", "ao orchestrator set-objective-rules", "ao orchestrator suggest-objective",
 		"ao secrets", "ao skills list", "ao skills fetch", "ao skills save", "ao repo-request", "ao worker", "ao worker pause":
 		return "agent"
 	}

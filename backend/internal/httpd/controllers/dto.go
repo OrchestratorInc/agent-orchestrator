@@ -1695,6 +1695,20 @@ type SessionInterfaceTransitionStatusResponse struct {
 	Transition *SessionInterfaceTransitionView `json:"transition,omitempty"`
 }
 
+// SavedTerminalQuery is the query of GET /api/v1/sessions/{sessionId}/saved-terminal.
+type SavedTerminalQuery struct {
+	Output bool `query:"output" description:"Include the terminal's output."`
+}
+
+// SavedTerminalResponse is the body of GET /api/v1/sessions/{sessionId}/saved-terminal.
+type SavedTerminalResponse struct {
+	MovedAt *time.Time `json:"movedAt,omitempty" description:"When the session left its terminal for Chat. Absent for one that never ran in a terminal."`
+	Kept    bool       `json:"kept" description:"The terminal's output was kept as it closed."`
+	Cols    int        `json:"cols,omitempty" description:"The width the output was drawn for, when known."`
+	Rows    int        `json:"rows,omitempty"`
+	Data    string     `json:"data,omitempty" description:"The terminal's output as it closed, base64. Only with output=true."`
+}
+
 // StartSessionInterfaceTransitionResponse acknowledges an asynchronous handoff.
 type StartSessionInterfaceTransitionResponse struct {
 	OK         bool                           `json:"ok"`
@@ -2871,18 +2885,21 @@ type UsageCloudReportRequest struct {
 
 // UsageCloudHour is one hour of one Cloud session's usage of one model, as the control plane counts it.
 type UsageCloudHour struct {
-	Hour                     time.Time `json:"hour" required:"true"`
-	SessionID                string    `json:"sessionId" required:"true"`
-	SessionTitle             string    `json:"sessionTitle,omitempty"`
-	Harness                  string    `json:"harness,omitempty"`
-	ProjectID                string    `json:"projectId,omitempty"`
-	Upstream                 string    `json:"upstream" required:"true" description:"The model API: anthropic, openai, chatgpt, openrouter or opencode."`
-	Model                    string    `json:"model" required:"true"`
-	Requests                 int64     `json:"requests" minimum:"0"`
-	InputTokens              int64     `json:"inputTokens" minimum:"0" description:"Uncached input."`
-	CacheCreationInputTokens int64     `json:"cacheCreationInputTokens" minimum:"0"`
-	CacheReadInputTokens     int64     `json:"cacheReadInputTokens" minimum:"0"`
-	OutputTokens             int64     `json:"outputTokens" minimum:"0"`
+	Hour                       time.Time `json:"hour" required:"true"`
+	SessionID                  string    `json:"sessionId" required:"true"`
+	SessionTitle               string    `json:"sessionTitle,omitempty"`
+	Harness                    string    `json:"harness,omitempty"`
+	ProjectID                  string    `json:"projectId,omitempty"`
+	Upstream                   string    `json:"upstream" required:"true" description:"The model API: anthropic, openai, chatgpt, openrouter or opencode."`
+	Model                      string    `json:"model" required:"true"`
+	Requests                   int64     `json:"requests" minimum:"0"`
+	InputTokens                int64     `json:"inputTokens" minimum:"0" description:"Uncached input."`
+	CacheCreationInputTokens   int64     `json:"cacheCreationInputTokens" minimum:"0"`
+	CacheCreation1hInputTokens int64     `json:"cacheCreation1hInputTokens,omitempty" minimum:"0" description:"The part of cacheCreationInputTokens written with a one-hour lifetime."`
+	CacheReadInputTokens       int64     `json:"cacheReadInputTokens" minimum:"0"`
+	OutputTokens               int64     `json:"outputTokens" minimum:"0"`
+	ServiceTier                string    `json:"serviceTier,omitempty" description:"The speed tier the requests ran at, such as fast or priority; empty is standard."`
+	RequestInputAboveTokens    int64     `json:"requestInputAboveTokens,omitempty" minimum:"0" description:"A size every request's whole input was larger than, for long-context prices."`
 }
 
 // UsageReportResponse is token and estimated-cost usage over a window, by day or by hour in the requested time zone.
@@ -4844,8 +4861,11 @@ type AskConversationQuestionsRequest struct {
 type AskConversationQuestion struct {
 	Question    string                          `json:"question"`
 	Header      string                          `json:"header,omitempty"`
+	Context     string                          `json:"context,omitempty" description:"A sentence or two of background, shown quieter under the question."`
 	Options     []AskConversationQuestionOption `json:"options,omitempty"`
 	MultiSelect bool                            `json:"multiSelect,omitempty"`
+	ReviewPR    string                          `json:"reviewPr,omitempty" description:"Makes this the question whether to review that pull request. The card offers the agents and models, and is shown only to users who usually review their pull requests."`
+	ReviewAsked bool                            `json:"reviewAsked,omitempty" description:"With reviewPr: the user already asked for the review, so the card is always shown."`
 }
 
 // AskConversationQuestionOption is one choice a question offers.
@@ -4858,9 +4878,17 @@ type AskConversationQuestionOption struct {
 // when the user has not answered within the wait; a pending question's answer
 // is sent to the agent as the user's next message.
 type AskConversationQuestionsResponse struct {
-	Status    string                          `json:"status" enum:"answered,skipped,pending"`
+	Status    string                          `json:"status" enum:"answered,skipped,pending,not_asked"`
 	RequestID string                          `json:"requestId,omitempty"`
 	Answers   []AskConversationQuestionAnswer `json:"answers,omitempty"`
+}
+
+// SuggestObjectiveRequest is an objective an orchestrator suggests for itself. The user's answer in the chat decides
+// whether it is saved.
+type SuggestObjectiveRequest struct {
+	Objective string `json:"objective"`
+	// PRWatch offers to watch pull requests for it.
+	PRWatch bool `json:"prWatch,omitempty"`
 }
 
 // AskConversationQuestionAnswer is the user's answers to one question.

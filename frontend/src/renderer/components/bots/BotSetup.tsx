@@ -19,7 +19,7 @@ import {
 } from "../../lib/bot-setup";
 import { botColorVar } from "../../lib/bot-palette";
 import { sameRepository } from "../../lib/cloud-project-repos";
-import { checkRepos, repoFailuresText } from "../../lib/repo-add";
+import { canAddRepoDirectly, checkRepos, repoFailuresText } from "../../lib/repo-add";
 import { cn } from "../../lib/utils";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../types/workspace";
 import { cloneParentKey, clonePhaseKeys, joinCloneDestination, lastCloneParent, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
@@ -518,7 +518,7 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 				names: paths.map(nameOf),
 				paths,
 				...(setUp.length
-					? { onGitHub: setUp.map((repo) => ({ path: repo.path, name: nameOf(repo.path), repository: repo.repository, url: repo.url, ...(repo.private === undefined ? {} : { private: repo.private }) })) }
+					? { onGitHub: setUp.flatMap((repo) => repo.repository ? [{ ...repo, name: nameOf(repo.path), repository: repo.repository }] : []) }
 					: {}),
 			}),
 		);
@@ -566,7 +566,7 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 			setError(repoFailuresText(failures, t("bots.repos.addFailed")));
 			return;
 		}
-		const pending = checks.filter((item) => !item.check.ready);
+		const pending = checks.filter((item) => !canAddRepoDirectly(item.check));
 		if (pending.length) setToSetUp(pending);
 		else await setRepos(paths, keptSetUp(paths));
 	};

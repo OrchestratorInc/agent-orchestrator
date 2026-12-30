@@ -256,7 +256,7 @@ export function artifactRow(candidate: ComposerArtifactCandidate): Suggestion {
 
 /** Artifacts whose name has the query in it, for a typed `@`. */
 export function matchArtifacts(artifacts: readonly ComposerArtifactCandidate[], query: string, limit: number): Suggestion[] {
-	const needle = query.trim().toLowerCase();
+	const needle = query.trimStart().toLowerCase();
 	if (!needle) return [];
 	return artifacts.filter((candidate) => candidate.name.toLowerCase().includes(needle)).slice(0, limit).map(artifactRow);
 }

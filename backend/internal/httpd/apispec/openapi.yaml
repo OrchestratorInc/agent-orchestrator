@@ -8890,6 +8890,11 @@ paths:
         schema:
           description: Project identifier (registry key).
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnsureChatOrchestratorInput'
       responses:
         "200":
           content:
@@ -9198,6 +9203,52 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
       summary: Replace one repo's own setup
+      tags:
+      - projects
+  /api/v1/projects/{id}/reviews:
+    patch:
+      operationId: setProjectReviews
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetProjectReviewsInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Review every pull request of the project with one reviewer, or turn
+        the question about them on or off
       tags:
       - projects
   /api/v1/projects/{id}/routines:
@@ -15196,6 +15247,60 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: List the models the provider offers for a chat session
+      tags:
+      - conversations
+  /api/v1/sessions/{sessionId}/conversation/objective-suggestion:
+    post:
+      operationId: suggestOrchestratorObjective
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SuggestObjectiveRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Ask the user, in an orchestrator's chat, whether to make a suggested
+        objective its own
       tags:
       - conversations
   /api/v1/sessions/{sessionId}/conversation/output:
@@ -21716,6 +21821,58 @@ paths:
         output exists)
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/saved-terminal:
+    get:
+      operationId: getSavedTerminal
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Include the terminal's output.
+        in: query
+        name: output
+        schema:
+          description: Include the terminal's output.
+          type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedTerminalResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read the terminal chat an orchestrator had before Orchestrator V2 moved
+        it to Chat
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/send:
     post:
       operationId: sendSessionMessage
@@ -22982,6 +23139,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ListWorkspaceFilePathsResponse'
           description: OK
+        "304":
+          description: Not Modified
         "404":
           content:
             application/json:
@@ -27564,6 +27723,9 @@ components:
       type: object
     AskConversationQuestion:
       properties:
+        context:
+          description: A sentence or two of background, shown quieter under the question.
+          type: string
         header:
           type: string
         multiSelect:
@@ -27573,6 +27735,15 @@ components:
             $ref: '#/components/schemas/AskConversationQuestionOption'
           type: array
         question:
+          type: string
+        reviewAsked:
+          description: 'With reviewPr: the user already asked for the review, so the
+            card is always shown.'
+          type: boolean
+        reviewPr:
+          description: Makes this the question whether to review that pull request.
+            The card offers the agents and models, and is shown only to users who
+            usually review their pull requests.
           type: string
       required:
       - question
@@ -27620,6 +27791,7 @@ components:
           - answered
           - skipped
           - pending
+          - not_asked
           type: string
       required:
       - status
@@ -32399,6 +32571,12 @@ components:
       type: object
     ControllersUsageCloudHour:
       properties:
+        cacheCreation1hInputTokens:
+          description: The part of cacheCreationInputTokens written with a one-hour
+            lifetime.
+          format: int64
+          minimum: 0
+          type: integer
         cacheCreationInputTokens:
           format: int64
           minimum: 0
@@ -32425,10 +32603,20 @@ components:
           type: integer
         projectId:
           type: string
+        requestInputAboveTokens:
+          description: A size every request's whole input was larger than, for long-context
+            prices.
+          format: int64
+          minimum: 0
+          type: integer
         requests:
           format: int64
           minimum: 0
           type: integer
+        serviceTier:
+          description: The speed tier the requests ran at, such as fast or priority;
+            empty is standard.
+          type: string
         sessionId:
           type: string
         sessionTitle:
@@ -34625,6 +34813,17 @@ components:
       - selection
       - sourceRole
       type: object
+    DomainStoppedOrchestratorWork:
+      properties:
+        sessionId:
+          type: string
+        stoppedAt:
+          format: date-time
+          type: string
+      required:
+      - sessionId
+      - stoppedAt
+      type: object
     EditConversationMessageRequest:
       properties:
         clientMessageId:
@@ -34703,8 +34902,17 @@ components:
       required:
       - purpose
       type: object
+    EnsureChatOrchestratorInput:
+      properties:
+        keptDraft:
+          description: The terminal's unsent text, as this route returned it in draft,
+            once the caller has saved it for the chat.
+          type: string
+      type: object
     EnsureChatOrchestratorResult:
       properties:
+        draft:
+          type: string
         reason:
           type: string
         reasonCode:
@@ -37138,6 +37346,8 @@ components:
       properties:
         color:
           type: string
+        firstFocus:
+          type: string
         name:
           type: string
         objective:
@@ -37152,6 +37362,8 @@ components:
           type: integer
         setUp:
           type: boolean
+        stoppedWork:
+          $ref: '#/components/schemas/DomainStoppedOrchestratorWork'
         v2Marked:
           type: boolean
       type: object
@@ -37787,6 +37999,8 @@ components:
           type: array
         retention:
           $ref: '#/components/schemas/DomainRetentionConfig'
+        reviewQuestionOff:
+          type: boolean
         reviewerRules:
           type: string
         reviewerRulesFile:
@@ -38793,6 +39007,8 @@ components:
           items:
             $ref: '#/components/schemas/ReposetupRepoGap'
           type: array
+        hasUncommittedFiles:
+          type: boolean
         name:
           type: string
         owners:
@@ -39502,6 +39718,29 @@ components:
       required:
       - path
       - name
+      type: object
+    SavedTerminalResponse:
+      properties:
+        cols:
+          description: The width the output was drawn for, when known.
+          type: integer
+        data:
+          description: The terminal's output as it closed, base64. Only with output=true.
+          type: string
+        kept:
+          description: The terminal's output was kept as it closed.
+          type: boolean
+        movedAt:
+          description: When the session left its terminal for Chat. Absent for one
+            that never ran in a terminal.
+          format: date-time
+          type:
+          - "null"
+          - string
+        rows:
+          type: integer
+      required:
+      - kept
       type: object
     SendConversationMessageRequest:
       properties:
@@ -41671,6 +41910,21 @@ components:
       required:
       - permissions
       type: object
+    SetProjectReviewsInput:
+      properties:
+        ask:
+          type: boolean
+        prUrls:
+          description: The open pull requests the user agreed to. A running worker
+            with any other open one keeps its own review settings.
+          items:
+            type: string
+          type: array
+        reviewer:
+          $ref: '#/components/schemas/DomainReviewerConfig'
+      required:
+      - ask
+      type: object
     SetReviewActivityRequest:
       properties:
         agentSessionId:
@@ -43278,6 +43532,15 @@ components:
       required:
       - runId
       - verdict
+      type: object
+    SuggestObjectiveRequest:
+      properties:
+        objective:
+          type: string
+        prWatch:
+          type: boolean
+      required:
+      - objective
       type: object
     SwitchSessionAgentAccountRequest:
       properties:

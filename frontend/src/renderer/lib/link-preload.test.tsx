@@ -99,6 +99,15 @@ describe("observeLinkForPreload", () => {
 		expect(getMock).not.toHaveBeenCalled();
 	});
 
+	it("reads the PR for a page under it, never the page's own address", async () => {
+		vi.useFakeTimers();
+		getMock.mockResolvedValue({ data: { url: pullRequest(7) }, error: undefined });
+		visibleLink(`${pullRequest(7)}/files?token=secret`);
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(linkPreviewCalls()).toHaveLength(0);
+		expect(prPreviewCalls()).toEqual([["/api/v1/pr-preview", { params: { query: { url: pullRequest(7) } }, signal: expect.any(AbortSignal) }]]);
+	});
+
 	it("loads only the PR, leaving the page fallback until a failed hover", async () => {
 		vi.useFakeTimers();
 		const url = pullRequest(1);
