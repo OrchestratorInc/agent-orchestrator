@@ -39,9 +39,10 @@ On GitHub, `gh` 2.99 or newer uploads PNG, JPEG, GIF, WebP, SVG, MP4, MOV and
 WebM files:
 
 ```sh
-gh pr create --title "<title>" --body-file "$TMPDIR/body.md" \
-  --attach "$TMPDIR/before.png" --attach "$TMPDIR/after.png"
-gh pr edit <number> --attach "$TMPDIR/after.png"
+dir="${TMPDIR:-/tmp}"
+gh pr create --title "<title>" --body-file "$dir/body.md" \
+  --attach "$dir/before.png" --attach "$dir/after.png"
+gh pr edit <number> --attach "$dir/after.png"
 ```
 
 A body that already names the file, as in `![Before](./before.png)`, gets the
@@ -57,15 +58,17 @@ push the files to a separate branch, which leaves your checkout and the PR's
 branch alone, and link them from the PR body:
 
 ```sh
-before=$(git hash-object -w "$TMPDIR/before.png")
-after=$(git hash-object -w "$TMPDIR/after.png")
-tree=$(printf '100644 blob %s\t%s\n' "$before" before.png "$after" after.png | git mktree)
-commit=$(git commit-tree "$tree" -m "PR media")
-git push origin "$commit:refs/heads/<pr-branch>-assets"
+dir="${TMPDIR:-/tmp}"
+before=$(git hash-object -w --no-filters "$dir/before.png") &&
+after=$(git hash-object -w --no-filters "$dir/after.png") &&
+tree=$(printf '100644 blob %s\t%s\n' "$before" before.png "$after" after.png | git mktree) &&
+commit=$(git commit-tree "$tree" -m "PR media") &&
+git push origin "$commit:refs/heads/<pr-branch>-assets" &&
 echo "![Before](https://raw.githubusercontent.com/<owner>/<repo>/$commit/before.png)"
 ```
 
-Keep that branch: the links stop working without it. On a private repository
+Keep the `&&`: a push with an empty `$commit` deletes the branch. Keep that
+branch: the links stop working without it. On a private repository
 such links do not show for reviewers, so do not use this there. On GitLab, upload each file with the
 project uploads API and put the Markdown it returns in the MR. If you cannot
 upload, show the media in the chat, and say in the PR and in your report that it
