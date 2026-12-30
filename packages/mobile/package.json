@@ -88,6 +88,7 @@
         "buildFromSource": [
           "expo-document-picker",
           "expo-image-picker",
+          "expo-notifications",
           "expo-sharing",
           "expo-ui"
         ]
