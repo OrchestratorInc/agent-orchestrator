@@ -24,6 +24,8 @@ func TestCommandMayChangePR(t *testing.T) {
 		"glab -R group/repo mr close 42":      true,
 		`C:\tools\gh.exe pr create --fill`:    true,
 		"git status; git push -u origin HEAD": true,
+		`git -C "/my repo" -c a=b push`:       true,
+		"git -C /repo log --grep push":        false,
 		"gh pr view 3":                        false,
 		"gh api repos/acme/repo/pulls/10655":  false,
 		"gh pr checks":                        false,

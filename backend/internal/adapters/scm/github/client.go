@@ -145,7 +145,6 @@ func NewClient(opts ClientOptions) *Client {
 type RESTResponse struct {
 	StatusCode  int
 	NotModified bool
-	HasNextPage bool
 	ETag        string
 	Body        []byte
 }
@@ -185,8 +184,7 @@ func (c *Client) doRESTWithETag(ctx context.Context, method, path string, q url.
 		return RESTResponse{}, errors.Errorf("github scm: read %s body: %w", path, readErr)
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		hasNext := strings.Contains(resp.Header.Get("Link"), `rel="next"`)
-		return RESTResponse{StatusCode: resp.StatusCode, HasNextPage: hasNext, ETag: resp.Header.Get("ETag"), Body: b}, nil
+		return RESTResponse{StatusCode: resp.StatusCode, ETag: resp.Header.Get("ETag"), Body: b}, nil
 	}
 	if method == http.MethodHead {
 		// Only the error body tells a secondary rate limit from an auth failure.

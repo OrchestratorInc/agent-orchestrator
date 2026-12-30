@@ -1,7 +1,6 @@
 package github
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,7 +8,6 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestHeadChecks_ReadsSuitesStatusesAndWhenChecksCouldStart(t *testing.T) {
@@ -61,7 +59,7 @@ func TestHeadChecks_UsesTheCommitDateWithoutSuites(t *testing.T) {
 }
 
 func TestErrorOriginStack(t *testing.T) {
-	_, err := (&Provider{}).CommitChecksGuard(context.Background(), ports.SCMRepo{}, "", "")
+	_, _, _, err := parsePRURL("")
 	for _, sentinel := range []error{ErrNotFound, ErrAuthFailed, ErrRateLimited, ErrNoToken} {
 		errorstest.RequireStackless(t, sentinel)
 	}

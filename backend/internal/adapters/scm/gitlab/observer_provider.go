@@ -389,6 +389,8 @@ func safeTime(t *time.Time) time.Time {
 // CommitChecksGuard
 // ---------------------------------------------------------------------------
 
+var _ ports.SCMCommitChecksGuard = (*Provider)(nil)
+
 // CommitChecksGuard returns a hash-based guard for the latest pipeline status
 // of a commit, allowing the observer to skip unchanged CI state.
 func (p *Provider) CommitChecksGuard(ctx context.Context, repo ports.SCMRepo, headSHA, etag string) (ports.SCMGuardResult, error) {

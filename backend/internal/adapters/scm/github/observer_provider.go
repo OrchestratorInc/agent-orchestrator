@@ -38,9 +38,6 @@ const (
 	githubReviewThreadMaxPages = 2
 	// githubReviewSummaryLimit bounds submitted decisive reviews used for summary links.
 	githubReviewSummaryLimit = 20
-	// githubCheckRunsMaxPages bounds the pagination when fetching all check runs
-	// for a commit. This prevents unbounded pagination on malformed responses.
-	githubCheckRunsMaxPages = 10
 )
 
 // ParseRepository normalizes a GitHub remote/origin URL into a provider-neutral
@@ -245,116 +242,8 @@ func (p *Provider) currentOwner(ctx context.Context, repo ports.SCMRepo) (string
 	return login, true
 }
 
-// githubCheckRunsPageSize fetches the complete check-run set for a commit in a
-// single REST page when the commit has no more than this many runs. A commit
-// virtually never exceeds GitHub's 100-result cap, so one request carries the
-// whole representation and GitHub's ETag reflects every contributing run.
-const githubCheckRunsPageSize = 100
-
-// restCheckRunsPage is the GitHub list-check-runs response envelope.
-type restCheckRunsPage struct {
-	TotalCount int                  `json:"total_count"`
-	CheckRuns  []restCommitCheckRun `json:"check_runs"`
-}
-
-// restCommitCheckRun is the subset of a GitHub check-run we condition the
-// aggregate CI-state guard on.
-type restCommitCheckRun struct {
-	Name       string `json:"name"`
-	Status     string `json:"status"`
-	Conclusion string `json:"conclusion"`
-}
-
-// CommitChecksGuard checks GitHub's per-commit check-runs guard. It conditions
-// the fast CI-state guard on the complete check-run set rather than a single
-// item: GitHub's ETag for a per_page=1 response only reflects that one run, so
-// a different workflow finishing (or failing, or going pending) can leave the
-// returned item unchanged and GitHub answers 304 even though the aggregate CI
-// state AO displays has changed. Requesting the full page makes the guard
-// represent all runs that contribute to the state, and paginating plus
-// fingerprinting stays correct when a commit carries more than one page of
-// runs. DefaultPRMaxAge remains the safety backstop for PR metadata changes not
-// represented by check-state guards. HEAD skips a body of about 80 KB.
-func (p *Provider) CommitChecksGuard(ctx context.Context, repo ports.SCMRepo, headSHA, etag string) (ports.SCMGuardResult, error) {
-	if strings.TrimSpace(headSHA) == "" {
-		return ports.SCMGuardResult{}, errors.Errorf("%w: empty head sha", ErrNotFound)
-	}
-	q := url.Values{}
-	q.Set("per_page", strconv.Itoa(githubCheckRunsPageSize))
-	resp, err := p.client.doRESTWithETag(ctx, http.MethodHead, repoPath(repo.Owner, repo.Name, "commits", headSHA, "check-runs"), q, etag)
-	if err != nil {
-		return ports.SCMGuardResult{}, err
-	}
-	if resp.NotModified {
-		// GitHub confirmed the whole first page is unchanged, which covers every
-		// run for the overwhelmingly common single-page case.
-		return ports.SCMGuardResult{ETag: firstNonEmptyHeader(resp.ETag, etag), NotModified: true}, nil
-	}
-	if resp.HasNextPage {
-		// The commit has more runs than one page fits; rely on a stable
-		// fingerprint over the complete set instead of a single page's ETag so a
-		// transition on a later page still invalidates the guard.
-		runs, err := p.fetchCommitCheckRuns(ctx, repo, headSHA)
-		if err != nil {
-			return ports.SCMGuardResult{}, err
-		}
-		fp := commitCheckRunsFingerprint(runs)
-		if etag == fp {
-			return ports.SCMGuardResult{ETag: fp, NotModified: true}, nil
-		}
-		return ports.SCMGuardResult{ETag: fp}, nil
-	}
-	// A single page carried the whole representation: GitHub's ETag is the
-	// correct validator, so any run transition yields a fresh ETag.
-	return ports.SCMGuardResult{ETag: firstNonEmptyHeader(resp.ETag, etag)}, nil
-}
-
-// decodeRestCheckRunsPage unmarshals a GitHub list-check-runs body.
-func decodeRestCheckRunsPage(body []byte) (restCheckRunsPage, error) {
-	var page restCheckRunsPage
-	if err := json.Unmarshal(body, &page); err != nil {
-		return restCheckRunsPage{}, errors.Errorf("github scm: decode check runs: %w", err)
-	}
-	return page, nil
-}
-
-// fetchCommitCheckRuns returns every check run of a commit across all pages.
-func (p *Provider) fetchCommitCheckRuns(ctx context.Context, repo ports.SCMRepo, headSHA string) ([]restCommitCheckRun, error) {
-	var runs []restCommitCheckRun
-	for pageNum := 1; pageNum <= githubCheckRunsMaxPages; pageNum++ {
-		q := url.Values{}
-		q.Set("per_page", strconv.Itoa(githubCheckRunsPageSize))
-		q.Set("page", strconv.Itoa(pageNum))
-		resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "commits", headSHA, "check-runs"), q, nil)
-		if err != nil {
-			return nil, err
-		}
-		page, err := decodeRestCheckRunsPage(resp.Body)
-		if err != nil {
-			return nil, err
-		}
-		runs = append(runs, page.CheckRuns...)
-		if len(page.CheckRuns) == 0 || len(runs) >= page.TotalCount {
-			break
-		}
-	}
-	return runs, nil
-}
-
-// commitCheckRunsFingerprint is a stable hash of a commit's complete check-run
-// set, sorted so the order GitHub returns runs in cannot matter. It only hashes
-// the fields that determine the aggregate CI state (name, status, conclusion).
-func commitCheckRunsFingerprint(runs []restCommitCheckRun) string {
-	parts := make([]string, len(runs))
-	for i, r := range runs {
-		parts[i] = strings.Join([]string{r.Name, r.Status, r.Conclusion}, "\x00")
-	}
-	return stableCheckFingerprint(parts)
-}
-
 // stableCheckFingerprint computes a stable SHA256 hash of a sorted string slice.
-// The slice is sorted, joined with "\x1e", then hashed. This shared logic is
-// used by both commitCheckRunsFingerprint and githubFailedFingerprint.
+// The slice is sorted, joined with "\x1e", then hashed.
 func stableCheckFingerprint(parts []string) string {
 	sort.Strings(parts)
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x1e")))

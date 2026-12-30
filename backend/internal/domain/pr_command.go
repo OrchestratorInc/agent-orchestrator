@@ -7,7 +7,7 @@ import (
 )
 
 var (
-	prChangingCommand     = regexp.MustCompile(`\b(?:gh(?:\.exe)?(?:\s+(?:-R|--repo)(?:=|\s+)\S+)?\s+pr\s+(?:merge|close|reopen|ready|review|create|new|edit)|glab(?:\.exe)?(?:\s+(?:-R|--repo)(?:=|\s+)\S+)?\s+mr\s+(?:merge|close|reopen|update|approve|create|new)|gh(?:\.exe)?\s+api\b[^\n;&|]*(?:/pulls/\d+/merge|\bmergePullRequest)|git\s+push)\b`)
+	prChangingCommand     = regexp.MustCompile(`\b(?:gh(?:\.exe)?(?:\s+(?:-R|--repo)(?:=|\s+)\S+)?\s+pr\s+(?:merge|close|reopen|ready|review|create|new|edit)|glab(?:\.exe)?(?:\s+(?:-R|--repo)(?:=|\s+)\S+)?\s+mr\s+(?:merge|close|reopen|update|approve|create|new)|gh(?:\.exe)?\s+api\b[^\n;&|]*(?:/pulls/\d+/merge|\bmergePullRequest)|git(?:\s+(?:-C|-c|--git-dir|--work-tree)(?:=|\s+)(?:"[^"]*"|'[^']*'|\S+))*\s+push)\b`)
 	shellLineContinuation = regexp.MustCompile(`\\\r?\n`)
 )
 
