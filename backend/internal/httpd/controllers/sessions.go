@@ -1399,8 +1399,6 @@ func (c *SessionsController) serveRootedPreviewFile(w http.ResponseWriter, r *ht
 	serveOpenedPreviewFile(w, r, file, info, clean)
 }
 
-var previewThumbnails = imagethumb.New(2)
-
 // servePreviewThumbnail answers ?thumb=N with the image scaled to fit, and
 // false, with file rewound, when the original should be served instead.
 func servePreviewThumbnail(w http.ResponseWriter, r *http.Request, file *os.File, info fs.FileInfo, clean string) bool {
@@ -1416,7 +1414,7 @@ func servePreviewThumbnail(w http.ResponseWriter, r *http.Request, file *os.File
 		w.WriteHeader(http.StatusNotModified)
 		return true
 	}
-	thumb, ok, err := previewThumbnails.Make(r.Context(), file.Name()+"\x00"+etag, edge, file)
+	thumb, ok, err := imageThumbnails.Make(r.Context(), file.Name()+"\x00"+etag, edge, file)
 	if _, seekErr := file.Seek(0, io.SeekStart); seekErr != nil || err != nil || !ok {
 		return false
 	}

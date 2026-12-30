@@ -72,7 +72,7 @@ func (c *SessionsController) artifactFile(w http.ResponseWriter, r *http.Request
 	serveArtifactFile(w, r, renderContentSecurityPolicy, rec.Metadata.ArtifactDir, asset)
 }
 
-var artifactThumbnails = imagethumb.New(2)
+var imageThumbnails = imagethumb.New(2)
 
 var thumbnailExtensions = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".jfif": true, ".gif": true, ".webp": true}
 
@@ -101,7 +101,7 @@ func serveArtifactThumbnail(w http.ResponseWriter, r *http.Request, csp, root, a
 		return true
 	}
 	key := root + "\x00" + clean + "\x00" + etag
-	thumb, ok, err := artifactThumbnails.Make(r.Context(), key, edge, file)
+	thumb, ok, err := imageThumbnails.Make(r.Context(), key, edge, file)
 	if err != nil || !ok {
 		w.Header().Del("Access-Control-Expose-Headers")
 		return false
