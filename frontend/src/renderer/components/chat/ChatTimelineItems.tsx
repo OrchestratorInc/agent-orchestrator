@@ -6421,7 +6421,7 @@ function ResolvedApprovalRow({
 	const detail = activity.detail;
 	const decision = typeof detail?.decision === "string" ? detail.decision : undefined;
 	const chosen = activity.decisions?.find((option) => option.id === decision);
-	const answered = chosen !== undefined && activity.status === "completed" && isAgentQuestion(activity);
+	const answered = chosen !== undefined && (activity.status === "resolved" || activity.status === "completed") && isAgentQuestion(activity);
 	const outcome = answered
 		? { label: t("chat.question.answered", { answer: chosen.label }), success: true }
 		: resolvedApprovalOutcome(activity.status, decision, detail?.resolvedBy, chosen?.kind);

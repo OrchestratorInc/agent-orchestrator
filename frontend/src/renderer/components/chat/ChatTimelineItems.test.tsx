@@ -1656,15 +1656,19 @@ describe("ApprovalCard outside the composer", () => {
 		["a rejected plan from a Cloud worker that sends no tool kind", "", [{ id: "accept", label: "Approve plan" }, { id: "reject", label: "Reject plan" }], "reject", "Cancelled"],
 		["a refused permission", "execute", [{ id: "yes", label: "Yes", kind: "allow_once" as const }, { id: "no", label: "No", kind: "reject_once" as const }], "no", "Cancelled"],
 	])("settles %s as what it was", (_, toolKind, decisions, decision, label) => {
-		render(
+		const card = (status: "resolved" | "completed") => (
 			<ApprovalCard
 				activity={{
 					kind: "activity", id: "approval-1", turnId: "turn-1", sequence: 1, revision: 1,
-					activityKind: "approval", status: "completed", summary: "What about the old jobs?", requestId: "request-1",
+					activityKind: "approval", status, summary: "What about the old jobs?", requestId: "request-1",
 					decisions, detail: { toolKind, decision }, createdAt: "2026-08-08T00:00:00Z",
 				}}
-			/>,
+			/>
 		);
+		// A local chat settles an approval as resolved, a Cloud chat as completed.
+		const { rerender } = render(card("resolved"));
+		expect(screen.getByText(label)).toBeInTheDocument();
+		rerender(card("completed"));
 		expect(screen.getByText(label)).toBeInTheDocument();
 	});
 });
