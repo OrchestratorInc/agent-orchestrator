@@ -1,21 +1,24 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Pencil } from "@/components/app-icons";
 import { apiErrorMessage } from "../../lib/api-client";
-import { BOT_COLORS } from "../../lib/bot-palette";
+import { BOT_COLORS, botLookToken, parseBotLook } from "../../lib/bot-palette";
 import { useSetOrchestratorIdentity, type OrchestratorTarget } from "../../hooks/useProjectBot";
-import { BotLookPopover } from "../bots/BotLookPopover";
+import { BotCharacterPicker } from "../bots/BotCharacterPicker";
+import { BotColorPicker } from "../bots/BotColorPicker";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 
+/** Tells the General page that a look save started ("saving") or settled, for its save status. */
+export const OrchestratorIdentitySaveContext = createContext<(phase: "idle" | "saving" | "saved") => void>(() => {});
+
 /**
- * The top of an orchestrator's General page: the bot, large, whose look opens the character and colour picker
- * (each pick saves at once, as on the phone), with its name under it.
+ * The top of an orchestrator's General page: the character carousel, the name under it, then the colours.
+ * Each pick saves at once, as on the phone.
  */
-export function OrchestratorLookSettings({ projectId, target, name, look, nameField, onSaved }: {
+export function OrchestratorLookSettings({ projectId, target, look, nameField, onSaved }: {
 	projectId: string;
 	target: OrchestratorTarget;
-	name: string;
 	/** The stored look token ("blue" or "blue.tuner"). */
 	look?: string;
 	/** The name, saved with the rest of the page's settings. */
@@ -24,35 +27,45 @@ export function OrchestratorLookSettings({ projectId, target, name, look, nameFi
 }) {
 	const { t } = useTranslation();
 	const write = useSetOrchestratorIdentity(projectId, target);
+	const reportSave = useContext(OrchestratorIdentitySaveContext);
 	const stored = look || BOT_COLORS[0];
 	const [shown, setShown] = useState(stored);
 	const [error, setError] = useState<string>();
 	const seenStored = useRef(stored);
+	const latestEdit = useRef(0);
+	const confirmed = useRef({ look: stored, edit: 0 });
 	useEffect(() => {
 		if (write.isPending || seenStored.current === stored) return;
 		seenStored.current = stored;
+		confirmed.current = { look: stored, edit: latestEdit.current };
 		setShown(stored);
 	}, [stored, write.isPending]);
 
+	const { color, character } = parseBotLook(shown);
 	const change = (next: string) => {
 		if (next === shown) return;
-		const before = shown;
+		const edit = ++latestEdit.current;
 		setShown(next);
 		setError(undefined);
-		write.mutate({ color: next }, {
-			onSuccess: (result) => onSaved?.((result as { project?: unknown } | undefined)?.project),
-			onError: (cause) => {
-				setShown(before);
-				setError(apiErrorMessage(cause, t("settings.project.saveFailed")));
-			},
+		reportSave("saving");
+		write.mutateAsync({ color: next }).then((result) => {
+			if (edit > confirmed.current.edit) confirmed.current = { look: next, edit };
+			reportSave("saved");
+			onSaved?.((result as { project?: unknown } | undefined)?.project);
+		}, (cause) => {
+			reportSave("idle");
+			if (edit !== latestEdit.current) return;
+			setShown(confirmed.current.look);
+			setError(apiErrorMessage(cause, t("settings.project.saveFailed")));
 		});
 	};
 
 	return (
 		<div className="settings-grouped-rows w-full" data-testid="orchestrator-identity">
-			<div className="flex w-full flex-col items-center gap-4 px-6 pt-8 pb-6">
-				<BotLookPopover name={name} look={shown} size="xl" onChange={change} />
+			<div className="flex w-full flex-col items-center gap-3 px-6 py-6">
+				<BotCharacterPicker size="hero" color={shown} value={character} onChange={(next) => change(botLookToken(color, next))} />
 				{nameField}
+				<BotColorPicker value={shown} onChange={(next) => change(botLookToken(next, character))} />
 				{error ? <p role="alert" className="text-xs text-error">{error}</p> : null}
 			</div>
 		</div>
