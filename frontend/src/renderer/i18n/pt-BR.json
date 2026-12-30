@@ -8032,7 +8032,7 @@
 	"cloudError.unreachable": "Não foi possível acessar o AO Cloud. Verifique sua conexão e tente novamente.",
 	"cloudError.forbidden": "Você não tem acesso a isto no AO Cloud. Peça acesso a um administrador do espaço de trabalho.",
 	"cloudError.notFound": "O AO Cloud não tem mais isto. Atualize e tente novamente.",
-	"cloudError.claudeApiKey": "Adicione uma chave de API da Anthropic para o Claude Code em Configurações → Agentes → Cloud.",
+	"cloudError.claudeApiKey": "Adicione uma chave de API da Anthropic para o Claude Code em Configurações → Agentes → Nuvem.",
 	"cloudError.conflict": "Isto mudou no AO Cloud desde que você abriu. Recarregue e tente novamente.",
 	"cloudError.turnFinished": "Este turno já terminou.",
 	"cloudError.rateLimited": "O AO Cloud está ocupado. Aguarde um momento e tente novamente.",

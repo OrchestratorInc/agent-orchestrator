@@ -7743,7 +7743,7 @@
 	"cloudError.unreachable": "无法连接 AO Cloud。请检查网络连接后重试。",
 	"cloudError.forbidden": "你在 AO Cloud 中无权访问此内容。请向工作区管理员申请权限。",
 	"cloudError.notFound": "AO Cloud 中已不存在此内容。请刷新后重试。",
-	"cloudError.claudeApiKey": "请在设置 → 智能体 → Cloud 中为 Claude Code 添加 Anthropic API 密钥。",
+	"cloudError.claudeApiKey": "请在设置 → 智能体 → 云端 中为 Claude Code 添加 Anthropic API 密钥。",
 	"cloudError.conflict": "自你打开后，此内容已在 AO Cloud 中更改。请重新加载后重试。",
 	"cloudError.turnFinished": "此轮次已结束。",
 	"cloudError.rateLimited": "AO Cloud 正忙。请稍候再试。",

@@ -7761,7 +7761,7 @@
 	"cloudError.unreachable": "AO Cloud에 연결할 수 없습니다. 연결을 확인한 후 재시도하세요.",
 	"cloudError.forbidden": "AO Cloud에서 이 항목에 대한 접근 권한이 없습니다. 워크스페이스 관리자에게 권한을 요청하세요.",
 	"cloudError.notFound": "AO Cloud에 더 이상 이 항목이 없습니다. 새로 고친 후 재시도하세요.",
-	"cloudError.claudeApiKey": "설정 → 에이전트 → Cloud에서 Claude Code용 Anthropic API 키를 추가하세요.",
+	"cloudError.claudeApiKey": "설정 → 에이전트 → 클라우드에서 Claude Code용 Anthropic API 키를 추가하세요.",
 	"cloudError.conflict": "연 이후 AO Cloud에서 변경되었습니다. 다시 불러온 후 재시도하세요.",
 	"cloudError.turnFinished": "이 차례는 이미 끝났습니다.",
 	"cloudError.rateLimited": "AO Cloud가 바쁩니다. 잠시 기다린 후 재시도하세요.",

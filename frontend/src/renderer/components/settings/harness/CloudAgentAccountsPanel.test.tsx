@@ -42,9 +42,11 @@ const row = (id: string) => document.querySelector(`[data-agent-account="${id}"]
 describe("CloudAgentAccountsPanel", () => {
 	it.each(["existing_only", "off"] as const)("distinguishes adding a Claude account from renewing one under %s", async (policy) => {
 		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [account({ agent: "claude-code", credentialType: "oauth_token", validationState: "invalid" })] });
-		render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
-			<CloudAgentAccountsPanel agent="claude-code" claudePlanLogin={policy} />
-		</TooltipProvider></QueryClientProvider>);
+		const client = new QueryClient();
+		const panel = (setting: "allowed" | "existing_only" | "off") => <QueryClientProvider client={client}><TooltipProvider>
+			<CloudAgentAccountsPanel agent="claude-code" claudePlanLogin={setting} />
+		</TooltipProvider></QueryClientProvider>;
+		const { rerender } = render(panel(policy));
 		const action = policy === "off" ? "Add API key" : "Sign in again";
 		await userEvent.click(await screen.findByRole("button", { name: action }));
 		if (policy === "existing_only") {
@@ -55,6 +57,13 @@ describe("CloudAgentAccountsPanel", () => {
 		expect(screen.getByLabelText("API key")).toBeInTheDocument();
 		expect(screen.queryByText("Log in with Anthropic")).toBeNull();
 		expect(screen.queryByText("Setup token")).toBeNull();
+		if (policy === "off") {
+			await userEvent.type(screen.getByLabelText("API key"), "example");
+			for (const setting of ["existing_only", "allowed"] as const) {
+				rerender(panel(setting));
+				expect(screen.getByLabelText("API key")).toHaveValue("example");
+			}
+		}
 	});
 
 	beforeEach(async () => {

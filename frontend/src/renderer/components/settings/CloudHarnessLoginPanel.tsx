@@ -109,7 +109,7 @@ export function CloudHarnessLoginPanel({ agent, account, keyOnly, endpoint, onCl
 	const queryClient = useQueryClient();
 	const titleId = useId();
 	const panelRef = useRef<HTMLElement>(null);
-	const methods = loginMethodsFor(agent, keyOnly ? "api_key" : account?.id === "new" ? undefined : account?.credentialType);
+	const methods = loginMethodsFor(agent, keyOnly ? "api_key" : account?.credentialType);
 	const { org } = useCloudOrg(Boolean(endpoint));
 	// The custom base URL row is open, so no key form is.
 	const [endpointOpen, setEndpointOpen] = useState(Boolean(endpoint?.initiallyOpen));

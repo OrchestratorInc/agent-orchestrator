@@ -8295,7 +8295,7 @@
 	"cloudError.unreachable": "Не удалось связаться с AO Cloud. Проверьте подключение и повторите попытку.",
 	"cloudError.forbidden": "У вас нет доступа к этому в AO Cloud. Попросите доступ у администратора рабочего пространства.",
 	"cloudError.notFound": "В AO Cloud этого больше нет. Обновите и повторите попытку.",
-	"cloudError.claudeApiKey": "Добавьте ключ API Anthropic для Claude Code в разделе «Настройки → Агенты → Cloud».",
+	"cloudError.claudeApiKey": "Добавьте ключ API Anthropic для Claude Code в разделе «Настройки → Агенты → Облако».",
 	"cloudError.conflict": "Это изменилось в AO Cloud после открытия. Перезагрузите и повторите попытку.",
 	"cloudError.turnFinished": "Этот ход уже завершён.",
 	"cloudError.rateLimited": "AO Cloud перегружен. Подождите немного и повторите попытку.",
