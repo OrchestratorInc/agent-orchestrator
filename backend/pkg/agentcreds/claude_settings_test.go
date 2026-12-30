@@ -118,8 +118,8 @@ func TestClaudeSettingsAndCredentialsUseTheSameLaunchHome(t *testing.T) {
 			if settings.Model != "home-model" {
 				t.Fatalf("model = %q", settings.Model)
 			}
-			cred, ok := ResolveLocal(context.Background(), ProviderFirstParty, opts.WithClaudeSettings(context.Background()))
-			if !ok || cred.Secret != "home-token" {
+			cred, fingerprint, ok := ResolveLocalWithFingerprint(context.Background(), ProviderFirstParty, opts.WithClaudeSettings(context.Background()))
+			if !ok || cred.Secret != "" || fingerprint != planFingerprint("home-token") {
 				t.Fatal("credential resolution did not use the same launch home as settings")
 			}
 		})

@@ -98,7 +98,7 @@ func TestPluginInvalidationDropsTheCachedCLIReport(t *testing.T) {
 	var plugin ports.AgentAuthCacheInvalidator = &Plugin{}
 	read := func() ports.AgentAuthStatus {
 		t.Helper()
-		report, ok := (&Plugin{}).claudeCLIAuthReport(context.Background(), "claude", "", nil)
+		report, ok := (&Plugin{}).claudeCLIAuthReport(context.Background(), "claude", "", nil, "")
 		if !ok {
 			t.Fatal("CLI report unavailable")
 		}

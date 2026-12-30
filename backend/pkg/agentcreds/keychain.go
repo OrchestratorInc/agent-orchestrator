@@ -1,6 +1,7 @@
 package agentcreds
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -72,7 +73,7 @@ func keychainAccount(opts ResolveOptions) string {
 // That is deliberate: a locked keychain must never be reported as a missing
 // or invalid credential, because the user is very likely signed in perfectly
 // well and simply has the keychain locked.
-func readKeychain(ctx context.Context, opts ResolveOptions) (storedOAuth, bool) {
+func readKeychain(ctx context.Context, opts ResolveOptions, expiryOnly bool) (storedOAuth, bool) {
 	runner := opts.Runner
 	if runner == nil {
 		runner = execCommand
@@ -114,11 +115,15 @@ func readKeychain(ctx context.Context, opts ResolveOptions) (storedOAuth, bool) 
 		return storedOAuth{}, false
 	}
 	if err == nil {
-		if stored, ok := keychainCredential(out); ok {
+		defer clear(out)
+		if stored, ok := keychainCredential(out, expiryOnly); ok {
 			return stored, true
 		}
 	}
 
+	if expiryOnly {
+		return storedOAuth{}, false
+	}
 	// Fall through to "Claude Code", the service Claude Code v2.1.268+ uses
 	// for the /login managed key. The value is a raw sk-ant-api* key, though
 	// a setup token (sk-ant-oat*) could also land here, so the Kind is
@@ -130,34 +135,44 @@ func readKeychain(ctx context.Context, opts ResolveOptions) (storedOAuth, bool) 
 	if apiKeyErr != nil {
 		return storedOAuth{}, false
 	}
-	return keychainCredential(apiKeyOut)
+	defer clear(apiKeyOut)
+	return keychainCredential(apiKeyOut, false)
 }
 
 // keychainCredential reads a value printed by `security find-generic-password -w`:
 // a credentials JSON document, or a bare Claude token (older entries and the
 // managed key). Anything else is no credential, so it is never sent anywhere.
-func keychainCredential(out []byte) (storedOAuth, bool) {
-	value := strings.TrimSpace(string(out))
+func keychainCredential(out []byte, expiryOnly bool) (storedOAuth, bool) {
+	value := bytes.TrimSpace(out)
 	// `security -w` prints a value as hex when it is not plain printable text,
 	// and a newline in a pretty-printed JSON document is enough for that.
-	if decoded, err := hex.DecodeString(value); err == nil {
-		value = strings.TrimSpace(string(decoded))
+	if len(value) > 0 && value[0] != '{' && !bytes.HasPrefix(value, []byte("sk-ant-")) {
+		decoded := make([]byte, hex.DecodedLen(len(value)))
+		defer clear(decoded)
+		if _, err := hex.Decode(decoded, value); err != nil {
+			return storedOAuth{}, false
+		}
+		value = bytes.TrimSpace(decoded)
 	}
-	if stored, ok := oauthTokenFromCredentialsJSON([]byte(value)); ok {
+	if stored, ok := oauthFromCredentialsJSON(value, expiryOnly); ok {
 		return stored, true
 	}
-	if !isBareClaudeToken(value) {
+	if expiryOnly || !isBareClaudeToken(value) {
 		return storedOAuth{}, false
 	}
-	return storedOAuth{token: value, kind: kindForToken(value)}, true
+	if bytes.HasPrefix(value, []byte("sk-ant-oat")) {
+		id := (Credential{Kind: KindOAuthToken, Provider: ProviderFirstParty}).fingerprint(value)
+		return storedOAuth{fingerprint: id, kind: KindOAuthToken}, true
+	}
+	return storedOAuth{apiKey: string(value), kind: KindAPIKey}, true
 }
 
 // isBareClaudeToken reports whether value is a single sk-ant- token. Any
 // whitespace or non-printable byte means the item holds more than the token
 // (a refresh token on another line, trailing notes), so it is rejected rather
 // than sent whole.
-func isBareClaudeToken(value string) bool {
-	if !strings.HasPrefix(value, "sk-ant-") {
+func isBareClaudeToken(value []byte) bool {
+	if !bytes.HasPrefix(value, []byte("sk-ant-")) {
 		return false
 	}
 	for i := 0; i < len(value); i++ {
@@ -166,14 +181,4 @@ func isBareClaudeToken(value string) bool {
 		}
 	}
 	return true
-}
-
-// kindForToken selects the auth header from the token prefix. Claude Code
-// console keys are sk-ant-api* (x-api-key); setup tokens and subscription
-// logins are sk-ant-oat* (Bearer).
-func kindForToken(token string) Kind {
-	if strings.HasPrefix(strings.TrimSpace(token), "sk-ant-oat") {
-		return KindOAuthToken
-	}
-	return KindAPIKey
 }

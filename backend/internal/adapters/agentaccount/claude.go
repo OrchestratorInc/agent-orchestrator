@@ -174,10 +174,9 @@ func (c *Claude) renewalPending(ctx context.Context, home string) bool {
 			env[key] = value
 		}
 	}
-	credential, found := agentcreds.ResolveLocal(ctx, agentcreds.ProviderFirstParty, agentcreds.ResolveOptions{
+	return agentcreds.ClaudeRenewalPending(ctx, agentcreds.ResolveOptions{
 		ConfigDir: home, AllowKeychain: true, Env: func(key string) string { return env[key] },
-	})
-	return found && credential.ExpiredButRenewable(claudeNow())
+	}, claudeNow())
 }
 
 // Identity asks `claude auth status --json` who home is signed in to.

@@ -69,8 +69,7 @@ type Kind string
 const (
 	// KindAPIKey is an Anthropic console key, sent as x-api-key.
 	KindAPIKey Kind = "api_key"
-	// KindOAuthToken is a claude.ai login or `claude setup-token` credential,
-	// sent as a bearer token. Both are the same sk-ant-oat01- class.
+	// KindOAuthToken identifies a login checked only by Claude Code.
 	KindOAuthToken Kind = "oauth_token" //nolint:gosec // Credential kind label, not a credential value.
 	// KindAuthToken is ANTHROPIC_AUTH_TOKEN, sent as a bearer token.
 	KindAuthToken Kind = "auth_token"
@@ -106,14 +105,15 @@ type Credential struct {
 	RefreshExpiresAt time.Time
 }
 
-// ExpiredButRenewable reports whether this is a stored subscription login
-// whose access token is past its recorded expiry while a refresh token
-// remains in date. The provider will reject the access token, but that is not
-// evidence the user is signed out: Claude Code renews it on its next run. A
-// refresh token past its own expiry cannot renew anything, so that login is
-// left for the provider probe to judge.
+// ExpiredButRenewable reports a login Claude Code can renew on its next run.
 func (c Credential) ExpiredButRenewable(now time.Time) bool {
 	return c.Renewable && !c.ExpiresAt.IsZero() && !now.Before(c.ExpiresAt) &&
+		(c.RefreshExpiresAt.IsZero() || now.Before(c.RefreshExpiresAt))
+}
+
+// RenewalDue keeps background checks ten minutes clear of a possible Claude Code renewal.
+func (c Credential) RenewalDue(now time.Time) bool {
+	return c.Renewable && !c.ExpiresAt.IsZero() && !now.Add(10*time.Minute).Before(c.ExpiresAt) &&
 		(c.RefreshExpiresAt.IsZero() || now.Before(c.RefreshExpiresAt))
 }
 
@@ -121,18 +121,20 @@ func (c Credential) ExpiredButRenewable(now time.Time) bool {
 // validation result. The scope fields prevent a verdict from one endpoint or
 // cloud account being reused for another that happens to share the secret.
 func (c Credential) Fingerprint() string {
-	secret := strings.TrimSpace(c.Secret)
-	if secret == "" {
+	return c.fingerprint([]byte(strings.TrimSpace(c.Secret)))
+}
+
+func (c Credential) fingerprint(secret []byte) string {
+	if len(secret) == 0 {
 		return ""
 	}
-	identity := strings.Join([]string{
-		secret,
-		string(c.Kind),
-		string(c.Provider),
-		strings.TrimSpace(c.BaseURL),
-	}, "\x00")
-	sum := sha256.Sum256([]byte(identity))
-	return hex.EncodeToString(sum[:])[:12]
+	h := sha256.New()
+	h.Write(secret)
+	for _, part := range []string{string(c.Kind), string(c.Provider), strings.TrimSpace(c.BaseURL)} {
+		h.Write([]byte{0})
+		h.Write([]byte(part))
+	}
+	return hex.EncodeToString(h.Sum(nil))[:12]
 }
 
 // Model is one model a provider reported, with the capabilities that differ

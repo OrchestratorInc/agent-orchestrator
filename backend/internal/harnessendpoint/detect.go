@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 )
 
 // probeTimeout bounds each request to the endpoint so a slow gateway cannot
@@ -129,6 +130,9 @@ func (s Spec) probeOrder() []AuthStyle {
 }
 
 func listModels(ctx context.Context, client *http.Client, spec Spec, baseURL string, style AuthStyle, key string) ([]string, error) {
+	if agentcreds.IsClaudePlanToken(key) {
+		return nil, ErrNoModelListing
+	}
 	if client == nil {
 		client = ProbeClient
 	}
@@ -136,6 +140,7 @@ func listModels(ctx context.Context, client *http.Client, spec Spec, baseURL str
 	if err != nil {
 		return nil, errors.New("build the model listing request")
 	}
+	request.Header.Set("User-Agent", "agent-orchestrator")
 	request.Header.Set("Accept", "application/json")
 	for name, value := range spec.ModelsHeaders {
 		request.Header.Set(name, value)

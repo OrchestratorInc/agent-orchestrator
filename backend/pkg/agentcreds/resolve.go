@@ -1,6 +1,7 @@
 package agentcreds
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -145,20 +146,41 @@ func envTruthy(value string) bool {
 // provider. ok=false means nothing was found, which is Unknown — never a
 // statement that the user is signed out.
 func ResolveLocal(ctx context.Context, provider Provider, opts ResolveOptions) (Credential, bool) {
-	switch provider {
-	case ProviderFirstParty:
-		return resolveFirstParty(ctx, opts)
-	case ProviderGateway:
-		cred, ok := resolveFirstParty(ctx, opts)
-		if !ok {
-			return Credential{}, false
-		}
-		cred.Provider = ProviderGateway
-		cred.BaseURL = opts.env("ANTHROPIC_BASE_URL")
-		return cred, true
-	default:
-		return Credential{}, false
+	cred, _, ok := ResolveLocalWithFingerprint(ctx, provider, opts)
+	return cred, ok
+}
+
+// ResolveLocalWithFingerprint returns a cache identity and leaves Secret empty for plan logins.
+func ResolveLocalWithFingerprint(ctx context.Context, provider Provider, opts ResolveOptions) (Credential, string, bool) {
+	if !ValidatesProvider(provider) {
+		return Credential{}, "", false
 	}
+	cred := Credential{Provider: provider}
+	if provider == ProviderGateway {
+		cred.BaseURL = opts.env("ANTHROPIC_BASE_URL")
+	}
+	for _, source := range firstPartySources {
+		if secret := opts.env(source.env); secret != "" {
+			cred.Kind, cred.Source = source.kind, source.env
+			if cred.Kind == KindOAuthToken || IsClaudePlanToken(secret) {
+				cred.Kind = KindOAuthToken
+				return cred, cred.fingerprint([]byte(secret)), true
+			}
+			cred.Secret = secret
+			return cred, cred.Fingerprint(), true
+		}
+	}
+	if !opts.DisableStoredCredentials {
+		if stored, source, ok := loadOAuth(ctx, opts, false); ok {
+			cred.Kind, cred.Source, cred.Secret = stored.kind, source, stored.apiKey
+			cred.ExpiresAt, cred.RefreshExpiresAt, cred.Renewable = stored.expiresAt, stored.refreshExpiresAt, stored.renewable
+			if cred.Kind == KindOAuthToken {
+				return cred, stored.fingerprint, true
+			}
+			return cred, cred.Fingerprint(), true
+		}
+	}
+	return Credential{}, "", false
 }
 
 // firstPartySources is the precedence ladder, highest first. apiKeyHelper is
@@ -176,33 +198,9 @@ var firstPartySources = []struct {
 	{"ANTHROPIC_AUTH_TOKEN", KindAuthToken},
 }
 
-func resolveFirstParty(ctx context.Context, opts ResolveOptions) (Credential, bool) {
-	for _, source := range firstPartySources {
-		if secret := opts.env(source.env); secret != "" {
-			return Credential{
-				Kind: source.kind, Secret: secret, Source: source.env, Provider: ProviderFirstParty,
-			}, true
-		}
-	}
-	if opts.DisableStoredCredentials {
-		return Credential{}, false
-	}
-	// Source 5: the subscription login, stored in the keychain on macOS and in
-	// a plain file everywhere else.
-	if stored, source, ok := loadOAuth(ctx, opts); ok {
-		return Credential{
-			Kind: stored.kind, Secret: stored.token, Source: source, Provider: ProviderFirstParty,
-			ExpiresAt: stored.expiresAt, Renewable: stored.renewable, RefreshExpiresAt: stored.refreshExpiresAt,
-		}, true
-	}
-	return Credential{}, false
-}
-
-// storedOAuth is the subscription login Claude Code persisted: the access
-// token plus the expiry metadata stored next to it. The refresh token itself
-// is never retained; only its presence is recorded.
 type storedOAuth struct {
-	token            string
+	apiKey           string
+	fingerprint      string
 	kind             Kind
 	expiresAt        time.Time
 	refreshExpiresAt time.Time
@@ -217,23 +215,13 @@ type storedOAuth struct {
 // third storage backend to implement. The macOS path falls through to the file
 // on any failure, which is the path the other two platforms always take, so
 // non-Mac platforms exercise strictly less code rather than different code.
-func loadOAuth(ctx context.Context, opts ResolveOptions) (stored storedOAuth, source string, ok bool) {
+func loadOAuth(ctx context.Context, opts ResolveOptions, expiryOnly bool) (stored storedOAuth, source string, ok bool) {
 	if opts.goos() == "darwin" && opts.AllowKeychain {
-		if stored, ok := readKeychain(ctx, opts); ok {
+		if stored, ok := readKeychain(ctx, opts, expiryOnly); ok {
 			return stored, "keychain", true
 		}
 		// Absent, locked, or denied. Fall through to the file.
 	}
-	stored, src, ok := readCredentialsFile(ctx, opts)
-	if !ok {
-		return storedOAuth{}, "", false
-	}
-	return stored, src, true
-}
-
-// readCredentialsFile reads ~/.claude/.credentials.json.
-func readCredentialsFile(ctx context.Context, opts ResolveOptions) (stored storedOAuth, source string, ok bool) {
-	_ = ctx
 	dir, err := claudeConfigDir(opts)
 	if err != nil {
 		return storedOAuth{}, "", false
@@ -242,45 +230,75 @@ func readCredentialsFile(ctx context.Context, opts ResolveOptions) (stored store
 	if err != nil {
 		return storedOAuth{}, "", false
 	}
-	stored, ok = oauthTokenFromCredentialsJSON(data)
+	defer clear(data)
+	stored, ok = oauthFromCredentialsJSON(data, expiryOnly)
 	if !ok {
 		return storedOAuth{}, "", false
 	}
 	return stored, "credentials-file", true
 }
 
-// oauthTokenFromCredentialsJSON pulls the access token out of the credential
-// file, tolerating both the nested and flat shapes Claude Code has written.
-// The nested shape also records the access token's expiry (epoch milliseconds)
-// and a refresh token, which together say whether an expired access token is
-// one Claude Code will renew on its own.
-func oauthTokenFromCredentialsJSON(data []byte) (storedOAuth, bool) {
+// ClaudeRenewalPending checks expiry metadata without starting a process that could renew the login.
+func ClaudeRenewalPending(ctx context.Context, opts ResolveOptions, now time.Time) bool {
+	for _, source := range firstPartySources {
+		if opts.env(source.env) != "" {
+			return false
+		}
+	}
+	if opts.DisableStoredCredentials {
+		return false
+	}
+	stored, _, ok := loadOAuth(ctx, opts, true)
+	return ok && (Credential{ExpiresAt: stored.expiresAt, RefreshExpiresAt: stored.refreshExpiresAt, Renewable: stored.renewable}).RenewalDue(now)
+}
+
+type tokenPresent bool
+
+func (present *tokenPresent) UnmarshalJSON(data []byte) error {
+	*present = len(data) > 2 && data[0] == '"'
+	return nil
+}
+
+type loginFingerprint struct {
+	expiryOnly bool
+	value      string
+}
+
+func (id *loginFingerprint) UnmarshalJSON(data []byte) error {
+	if !id.expiryOnly && len(data) > 2 && data[0] == '"' {
+		id.value = (Credential{Kind: KindOAuthToken, Provider: ProviderFirstParty}).fingerprint(bytes.TrimSpace(data[1 : len(data)-1]))
+	}
+	return nil
+}
+
+func oauthFromCredentialsJSON(data []byte, expiryOnly bool) (storedOAuth, bool) {
 	type oauthFields struct {
-		AccessToken           string  `json:"accessToken"`
-		RefreshToken          string  `json:"refreshToken"`
-		ExpiresAt             float64 `json:"expiresAt"`
-		RefreshTokenExpiresAt float64 `json:"refreshTokenExpiresAt"`
+		AccessToken           loginFingerprint `json:"accessToken"`
+		RefreshToken          tokenPresent     `json:"refreshToken"`
+		ExpiresAt             float64          `json:"expiresAt"`
+		RefreshTokenExpiresAt float64          `json:"refreshTokenExpiresAt"`
 	}
 	var payload struct {
 		ClaudeAiOauth oauthFields `json:"claudeAiOauth"`
 		oauthFields
 	}
-	if err := json.Unmarshal(data, &payload); err != nil {
+	payload.AccessToken.expiryOnly = expiryOnly
+	payload.ClaudeAiOauth.AccessToken.expiryOnly = expiryOnly
+	if json.Unmarshal(data, &payload) != nil {
 		return storedOAuth{}, false
 	}
 	for _, candidate := range []oauthFields{payload.ClaudeAiOauth, payload.oauthFields} {
-		token := strings.TrimSpace(candidate.AccessToken)
-		if token == "" {
+		if candidate.AccessToken.value == "" && !(expiryOnly && candidate.ExpiresAt > 0) {
 			continue
 		}
-		stored := storedOAuth{token: token, kind: KindOAuthToken}
+		stored := storedOAuth{fingerprint: candidate.AccessToken.value, kind: KindOAuthToken}
 		if candidate.ExpiresAt > 0 {
 			stored.expiresAt = time.UnixMilli(int64(candidate.ExpiresAt)).UTC()
 		}
 		if candidate.RefreshTokenExpiresAt > 0 {
 			stored.refreshExpiresAt = time.UnixMilli(int64(candidate.RefreshTokenExpiresAt)).UTC()
 		}
-		stored.renewable = strings.TrimSpace(candidate.RefreshToken) != ""
+		stored.renewable = bool(candidate.RefreshToken)
 		return stored, true
 	}
 	return storedOAuth{}, false

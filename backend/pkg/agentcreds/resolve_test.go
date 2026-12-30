@@ -68,13 +68,13 @@ func TestCredentialsFileIsSourceFive(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".credentials.json"), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cred, ok := ResolveLocal(context.Background(), ProviderFirstParty, ResolveOptions{
+	cred, fingerprint, ok := ResolveLocalWithFingerprint(context.Background(), ProviderFirstParty, ResolveOptions{
 		Env: envFrom(nil), ConfigDir: dir, GOOS: "linux",
 	})
 	if !ok {
 		t.Fatal("expected the credentials file to resolve")
 	}
-	if cred.Kind != KindOAuthToken || cred.Secret != "sk-ant-oat01-from-file" {
+	if cred.Kind != KindOAuthToken || cred.Secret != "" || fingerprint != planFingerprint("sk-ant-oat01-from-file") {
 		t.Fatalf("credential = %+v", cred)
 	}
 	if cred.Source != "credentials-file" {
@@ -143,13 +143,13 @@ func TestKeychainFailureFallsThroughToFile(t *testing.T) {
 		[]byte(`{"claudeAiOauth":{"accessToken":"from-file"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cred, ok := ResolveLocal(context.Background(), ProviderFirstParty, ResolveOptions{
+	cred, fingerprint, ok := ResolveLocalWithFingerprint(context.Background(), ProviderFirstParty, ResolveOptions{
 		Env: envFrom(nil), ConfigDir: dir, GOOS: "darwin", AllowKeychain: true,
 		Runner: func(context.Context, string, ...string) ([]byte, error) {
 			return nil, errors.New("security: SecKeychainSearchCopyNext: user interaction is not allowed")
 		},
 	})
-	if !ok || cred.Secret != "from-file" {
+	if !ok || cred.Secret != "" || fingerprint != planFingerprint("from-file") {
 		t.Fatalf("credential = %+v, want the file fallback", cred)
 	}
 }
@@ -221,12 +221,8 @@ func TestKeychainEmptyCredentialsFallsThroughToManagedKey(t *testing.T) {
 	}
 }
 
-// A setup token (sk-ant-oat*) stored under the "Claude Code" keychain service
-// must be classified as KindOAuthToken so the probe sends Bearer, not
-// x-api-key. Sending it under x-api-key would be rejected as an invalid API
-// key even though the credential is valid.
 func TestKeychainSetupTokenFromClassifiedAsOAuth(t *testing.T) {
-	cred, ok := ResolveLocal(context.Background(), ProviderFirstParty, ResolveOptions{
+	cred, fingerprint, ok := ResolveLocalWithFingerprint(context.Background(), ProviderFirstParty, ResolveOptions{
 		Env: envFrom(map[string]string{"HOME": t.TempDir()}), GOOS: "darwin", AllowKeychain: true,
 		Runner: func(_ context.Context, _ string, args ...string) ([]byte, error) {
 			switch {
@@ -248,7 +244,7 @@ func TestKeychainSetupTokenFromClassifiedAsOAuth(t *testing.T) {
 	if cred.Source != "keychain" {
 		t.Fatalf("source = %q, want keychain", cred.Source)
 	}
-	if cred.Secret != "sk-ant-oat01-setup-token" {
+	if cred.Secret != "" || fingerprint != planFingerprint("sk-ant-oat01-setup-token") {
 		t.Fatalf("secret = %q", cred.Secret)
 	}
 }
@@ -344,10 +340,10 @@ func TestResolveLocalReadsCredentialFileSynchronously(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	credential, ok := ResolveLocal(ctx, ProviderFirstParty, ResolveOptions{
+	credential, fingerprint, ok := ResolveLocalWithFingerprint(ctx, ProviderFirstParty, ResolveOptions{
 		Env: envFrom(nil), ConfigDir: dir, GOOS: "linux",
 	})
-	if !ok || credential.Secret != "token" {
+	if !ok || credential.Secret != "" || fingerprint != planFingerprint("token") {
 		t.Fatalf("credential = %+v, ok = %v", credential, ok)
 	}
 }
@@ -447,4 +443,8 @@ func TestExpiredLoginWithoutRefreshTokenIsNotRenewable(t *testing.T) {
 	if env.ExpiredButRenewable(time.Now()) || !env.ExpiresAt.IsZero() {
 		t.Fatal("environment credentials carry no stored expiry")
 	}
+}
+
+func planFingerprint(secret string) string {
+	return (Credential{Kind: KindOAuthToken, Provider: ProviderFirstParty, Secret: secret}).Fingerprint()
 }

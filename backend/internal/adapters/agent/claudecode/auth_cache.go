@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 )
 
@@ -76,47 +77,76 @@ func (c *authCache) invalidate() {
 	c.entry = nil
 	c.mu.Unlock()
 	claudeAuthReports.invalidate()
+	claudeModelReports.invalidate()
 }
 
-// authReportCache remembers what `claude auth status` printed, keyed by
-// authReportCacheKey, so chat starts do not run the CLI once for the launch
-// check and again for model discovery. It shares the verdict cache's TTL and
-// is dropped with it.
-type authReportCache struct {
+var claudeAuthReports cliCache[claudeAuthReport]
+var claudeModelReports cliCache[[]ports.AgentModelInfo]
+
+type cliCache[T any] struct {
 	mu      sync.Mutex
-	entries map[string]authReportEntry
-	ttl     time.Duration
-	now     func() time.Time
+	entries map[string]*cliEntry[T]
 }
 
-type authReportEntry struct {
-	report   claudeAuthReport
-	storedAt time.Time
+type cliEntry[T any] struct {
+	ready   chan struct{}
+	expires time.Time
+	value   T
+	err     error
 }
 
-var claudeAuthReports = &authReportCache{ttl: defaultAuthCacheTTL, now: time.Now}
-
-func (c *authReportCache) get(key string) (claudeAuthReport, bool) {
+func (c *cliCache[T]) load(ctx context.Context, key string, run func() (T, error)) (T, bool, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	entry, ok := c.entries[key]
-	if !ok || c.now().Sub(entry.storedAt) > c.ttl {
-		return claudeAuthReport{}, false
+	now := time.Now()
+	for k, entry := range c.entries {
+		if !entry.expires.IsZero() && !now.Before(entry.expires) {
+			delete(c.entries, k)
+		}
 	}
-	return entry.report, true
-}
-
-func (c *authReportCache) put(key string, report claudeAuthReport) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	if entry := c.entries[key]; entry != nil {
+		c.mu.Unlock()
+		select {
+		case <-entry.ready:
+			return entry.value, true, entry.err
+		case <-ctx.Done():
+			var zero T
+			return zero, false, ctx.Err()
+		}
+	}
 	if c.entries == nil {
-		c.entries = make(map[string]authReportEntry)
+		c.entries = make(map[string]*cliEntry[T])
 	}
-	c.entries[key] = authReportEntry{report: report, storedAt: c.now()}
+	entry := &cliEntry[T]{ready: make(chan struct{})}
+	c.entries[key] = entry
+	c.mu.Unlock()
+
+	entry.value, entry.err = run()
+	c.mu.Lock()
+	ttl := defaultAuthCacheTTL
+	if entry.err != nil {
+		ttl = negativeAuthCacheTTL
+	}
+	entry.expires = time.Now().Add(ttl)
+	if ctx.Err() != nil && c.entries[key] == entry {
+		delete(c.entries, key)
+	}
+	close(entry.ready)
+	c.mu.Unlock()
+	return entry.value, false, entry.err
 }
 
-func (c *authReportCache) invalidate() {
+func (c *cliCache[T]) invalidate() {
 	c.mu.Lock()
 	c.entries = nil
 	c.mu.Unlock()
+}
+
+func (c *cliCache[T]) cached(key string) T {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if entry := c.entries[key]; entry != nil && time.Now().Before(entry.expires) {
+		return entry.value
+	}
+	var zero T
+	return zero
 }
