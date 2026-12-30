@@ -109,6 +109,16 @@ describe("rankSkills", () => {
 		expect(rankSkills(skills, "root cause").map((item) => item.value)).toEqual(["investigate"]);
 	});
 
+	it("matches both spellings of an accent without rewriting the skill ID", () => {
+		const skills = [
+			{ name: "cafe\u0301", displayName: "Coffee" },
+			{ name: "guide", displayName: "Guide", description: "Find a café" },
+		];
+		for (const query of ["café", "cafe\u0301"]) {
+			expect(rankSkills(skills, query).map((item) => item.value)).toEqual(["cafe\u0301", "guide"]);
+		}
+	});
+
 	it("drops non-matches entirely", () => {
 		expect(rankSkills(skills, "zzzz")).toEqual([]);
 	});

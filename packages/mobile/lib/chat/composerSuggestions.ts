@@ -72,15 +72,16 @@ export function replaceComposerSuggestion(text: string, trigger: ComposerSuggest
 }
 
 export function rankComposerSkills(skills: readonly ChatSkill[], query: string): RankedSuggestion[] {
-	const needle = query.trim().toLowerCase();
+	const needle = query.trim().normalize("NFC").toLowerCase();
+	const scoreSkill = (value: string, base: number) => matchScore(value.normalize("NFC"), needle, base);
 	return skills
 		.flatMap((skill) => {
 			if (!skill.name) return [];
 			const scores = [
-				matchScore(skill.name, needle, 0),
-				matchScore(skill.displayName || skill.name, needle, 10),
-				needle ? matchScore(skill.description ?? "", needle, 40) : undefined,
-				needle ? matchScore(skill.inputHint ?? "", needle, 50) : undefined,
+				scoreSkill(skill.name, 0),
+				scoreSkill(skill.displayName || skill.name, 10),
+				needle ? scoreSkill(skill.description ?? "", 40) : undefined,
+				needle ? scoreSkill(skill.inputHint ?? "", 50) : undefined,
 			].filter((value): value is number => value !== undefined);
 			if (!scores.length) return [];
 			const description = firstLine(skill.description);

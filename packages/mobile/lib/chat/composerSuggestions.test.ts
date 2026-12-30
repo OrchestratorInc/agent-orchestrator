@@ -40,6 +40,16 @@ describe("mobile Chat composer suggestions", () => {
 			.toEqual(["app.ts", "deep/src/app.ts", "docs/application.md"]);
 	});
 
+	it("matches both spellings of an accent without rewriting the skill ID", () => {
+		const skills = [
+			{ name: "cafe\u0301", displayName: "Coffee" },
+			{ name: "guide", displayName: "Guide", description: "Find a café" },
+		];
+		for (const query of ["café", "cafe\u0301"]) {
+			expect(rankComposerSkills(skills, query).map((item) => item.value)).toEqual(["cafe\u0301", "guide"]);
+		}
+	});
+
 	it("keys a picker request to the exact active trigger", () => {
 		expect(composerSuggestionKey({ kind: "files", query: "src", start: 8, end: 12 }))
 			.toBe("files:8:12:src");

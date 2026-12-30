@@ -286,6 +286,10 @@ export function skillNamespace(name: string): string | undefined {
 	return colon > 0 ? id.slice(0, colon) : undefined;
 }
 
+export function skillSearchKey(value: string): string {
+	return value.normalize("NFC").toLowerCase();
+}
+
 /**
  * Rank skills for a `/` query.
  *
@@ -294,7 +298,8 @@ export function skillNamespace(name: string): string | undefined {
  * a name match always outranks a description match.
  */
 export function rankSkills(skills: readonly ChatSkill[], query: string): Suggestion[] {
-	const needle = query.trim().toLowerCase();
+	const needle = skillSearchKey(query.trim());
+	const scoreSkill = (value: string, base: number) => looseScore(value.normalize("NFC"), needle, base);
 	const scored: { suggestion: Suggestion; score: number; name: string }[] = [];
 
 	const labelCounts = new Map<string, number>();
@@ -307,12 +312,12 @@ export function rankSkills(skills: readonly ChatSkill[], query: string): Suggest
 	for (const skill of skills) {
 		if (!skill.name) continue;
 		const candidates = [
-			looseScore(skill.name, needle, 0),
-			looseScore(skill.displayName || skill.name, needle, 10),
+			scoreSkill(skill.name, 0),
+			scoreSkill(skill.displayName || skill.name, 10),
 			// Only searched when the user typed something; an empty query must not be
 			// ranked by description text.
-			needle === "" ? null : looseScore(skill.description ?? "", needle, 40),
-			needle === "" ? null : looseScore(skill.inputHint ?? "", needle, 50),
+			needle === "" ? null : scoreSkill(skill.description ?? "", 40),
+			needle === "" ? null : scoreSkill(skill.inputHint ?? "", 50),
 		].filter((value): value is number => value !== null);
 		if (candidates.length === 0) continue;
 

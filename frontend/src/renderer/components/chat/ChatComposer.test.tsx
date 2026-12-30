@@ -2845,20 +2845,30 @@ describe("slash commands", () => {
 		expect(screen.queryByRole("listbox")).toBeNull();
 	});
 
-	it("keeps an exact skill editable when it prefixes another skill", async () => {
+	it.each(["caf\u00e9", "cafe\u0301"])("picks the exact spelling typed when two skills differ only in it: %j", async (typed) => {
 		const { field } = renderComposer({
-			skills: [
-				{ name: "review", displayName: "review", source: "user" },
-				{ name: "review-pr", displayName: "review-pr", source: "user" },
-			],
+			skills: ["caf\u00e9", "cafe\u0301"].map((name) => ({ name, displayName: name, source: "user" })),
 		});
-		await typeInComposer(field, "/review");
+		await typeInComposer(field, `/${typed}`);
+
+		await waitFor(() => expect(field.querySelector('[data-composer-token="skill"]')?.textContent).toBe(`/${typed}`));
+	});
+
+	it.each([
+		["review", "review-pr", "-pr"],
+		["cafe", "cafe\u0301", "\u0301"],
+		["café", "cafe\u0301-pr", "-pr"],
+	])("keeps /%s editable when it prefixes /%s", async (short, longer, suffix) => {
+		const { field } = renderComposer({
+			skills: [short, longer].map((name) => ({ name, displayName: name, source: "user" })),
+		});
+		await typeInComposer(field, `/${short}`);
 
 		expect(field.querySelector('[data-composer-token="skill"]')).toBeNull();
 		expect(screen.getByRole("listbox")).toBeInTheDocument();
-		await typeInComposer(field, "-pr");
+		await typeInComposer(field, suffix);
 		await waitFor(() => {
-			expect(field.querySelector('[data-composer-token="skill"]')).toHaveTextContent("/review-pr");
+			expect(field.querySelector('[data-composer-token="skill"]')).toHaveTextContent(`/${longer}`);
 		});
 	});
 
