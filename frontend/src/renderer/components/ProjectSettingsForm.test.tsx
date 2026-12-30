@@ -525,7 +525,7 @@ describe("ProjectSettingsForm", () => {
 		expect(screen.queryByRole("switch", { name: "Auto review PRs" })).not.toBeInTheDocument();
 	});
 
-	it("in Orchestrator V2 settles a look save that finishes after leaving General", async () => {
+	it("in Orchestrator V2 settles a look save after leaving General, and stops waiting when the page unmounts during one", async () => {
 		mockProject({
 			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
 			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
@@ -537,15 +537,23 @@ describe("ProjectSettingsForm", () => {
 		}));
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 		queryClient.setQueryData(workspaceQueryKey, []);
+		const onSaveState = vi.fn();
 		const page = (section: ProjectSettingsSection) => <QueryClientProvider client={queryClient}>
-			<TestProjectSettings projectId="shop" section={section} asOrchestrator />
+			<ProjectSettingsForm projectId="shop" section={section} onSaveState={onSaveState} asOrchestrator />
 		</QueryClientProvider>;
 		const view = render(page("general"));
 		await userEvent.click(await screen.findByRole("radio", { name: "Teal" }));
 		view.rerender(<TooltipProvider>{page("pullRequests")}</TooltipProvider>);
 		await waitFor(() => expect(screen.queryByRole("radio", { name: "Teal" })).not.toBeInTheDocument());
 		await act(async () => finish());
-		expect(await screen.findByText("Saved")).toBeInTheDocument();
+		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "saved", requestPending: false })));
+
+		patchMock.mockReturnValueOnce(new Promise(() => {}));
+		view.rerender(<TooltipProvider>{page("general")}</TooltipProvider>);
+		await userEvent.click(await screen.findByRole("radio", { name: "Pink" }));
+		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ requestPending: true })));
+		view.unmount();
+		expect(onSaveState).toHaveBeenLastCalledWith({ phase: "idle" });
 	});
 
 	it("in Orchestrator V2 changes the orchestrator's look at once, and puts it back when the save fails", async () => {

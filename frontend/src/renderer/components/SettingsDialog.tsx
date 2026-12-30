@@ -248,6 +248,7 @@ function useSettingsLayer(
 		}
 	}, [pendingProjectSection, projectSaveState]);
 	const closeWhenSavedRef = useRef<(() => void) | null>(null);
+	const submitAfterRequestRef = useRef(false);
 	const globalSettingsWasOpen = useRef(false);
 
 	const activeLabel = !settingsModal ? "" : isProjectSettings
@@ -265,7 +266,7 @@ function useSettingsLayer(
 			if (closeWhenSavedRef.current) return;
 			if (projectSaveState.requestPending) {
 				closeWhenSavedRef.current = finish;
-				if (projectSaveState.dirty && !projectSaveState.unsaveable) (document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
+				submitAfterRequestRef.current = true;
 				return;
 			}
 			// A draft that cannot be saved is dropped; waiting for a save would hang the close.
@@ -294,9 +295,17 @@ function useSettingsLayer(
 		if (!finish) return;
 		if (projectSaveState.phase === "failed" || projectSaveState.replacementError) {
 			closeWhenSavedRef.current = null;
+			submitAfterRequestRef.current = false;
 			return;
 		}
 		if (projectSaveState.requestPending) return;
+		if (submitAfterRequestRef.current) {
+			submitAfterRequestRef.current = false;
+			if (projectSaveState.dirty && !projectSaveState.unsaveable) {
+				(document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
+				return;
+			}
+		}
 		if (projectSaveState.unsaveable || (!projectSaveState.dirty &&
 			(projectSaveState.phase === "saved" || projectSaveState.phase === "idle"))) {
 			closeWhenSavedRef.current = null;

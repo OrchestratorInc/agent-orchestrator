@@ -298,6 +298,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	useEffect(() => {
 		onSaveState?.({ phase: error ? "failed" : mutation.isPending ? showSaving ? "saving" : "pending" : dirty && !intakeIncomplete ? "pending" : identitySave === "saving" ? "saving" : didSave ? "saved" : identitySave, dirty: dirty && !intakeIncomplete, requestPending: mutation.isPending || identitySave === "saving", error, replacementError });
 	}, [dirty, didSave, error, identitySave, intakeIncomplete, mutation.isPending, onSaveState, replacementError, showSaving]);
+	useEffect(() => () => onSaveState?.({ phase: "idle" }), [onSaveState]);
 	useEffect(() => {
 		if (identitySave !== "saved") return;
 		const timeout = window.setTimeout(() => setIdentitySave("idle"), 1800);
