@@ -85,8 +85,9 @@ export function createRendererCloudCpClient(baseUrl: string, account?: string): 
  * Every other refusal opens Upgrade, or the contact-your-admin notice.
  */
 export function handlePlanRefusal(code: string, request: { method: string; path: string }, now = Date.now()): void {
+	const target = refusalTarget(request.path);
 	if (code === FREE_CLOUD_USED_CODE) {
-		noteFreeCloudRefusal(refusalTarget(request.path), now);
+		noteFreeCloudRefusal(target, now);
 		// The allowance and the session's pause changed on the server: read both again.
 		void queryClient.invalidateQueries({ queryKey: ["cloud-billing"] });
 		void queryClient.invalidateQueries({ queryKey: ["cloud-sessions"] });
@@ -94,7 +95,8 @@ export function handlePlanRefusal(code: string, request: { method: string; path:
 		reportPlanRefusal(code, false);
 		return;
 	}
-	reportPlanRefusal(code, openUpgradeAfterPlanRefusal(now, isCloudLimitCode(code) ? "limit_refusal" : "plan_refusal"));
+	const source = isCloudLimitCode(code) ? "limit_refusal" : "plan_refusal";
+	reportPlanRefusal(code, openUpgradeAfterPlanRefusal(now, source, target.orgId));
 }
 
 /** How often a plan refusal may open the Upgrade page; retries must not keep reopening it. */
@@ -107,11 +109,15 @@ let lastUpgradePrompt = 0;
  * usage explain why. Any other org (contract, billing off, or not yet known)
  * has no plans to buy, so it gets a neutral notice to ask its admin instead.
  */
-export function openUpgradeAfterPlanRefusal(now = Date.now(), source: "plan_refusal" | "limit_refusal" = "plan_refusal"): boolean {
+export function openUpgradeAfterPlanRefusal(
+	now = Date.now(),
+	source: "plan_refusal" | "limit_refusal" = "plan_refusal",
+	requestOrgId?: string,
+): boolean {
 	const baseUrl = queryClient.getQueryData<Settings>(settingsQueryKey)?.cloudControlPlaneUrl;
 	const userId = signedInCloudUserId();
 	const org = queryClient.getQueryData<CloudCpOrganization>([...cloudOrgQueryKey, baseUrl, userId]);
-	const selfServe = cachedCloudBillingMode(queryClient, baseUrl, userId, org?.id) === "self_serve";
+	const selfServe = cachedCloudBillingMode(queryClient, baseUrl, userId, org?.id ?? requestOrgId) === "self_serve";
 	if (selfServe) void queryClient.invalidateQueries({ queryKey: ["cloud-billing"] });
 	if (now - lastUpgradePrompt < PLAN_REFUSAL_COOLDOWN_MS) return false;
 	lastUpgradePrompt = now;

@@ -206,17 +206,34 @@ describe("canManageBilling", () => {
 });
 
 describe("cachedCloudBillingMode", () => {
+	describe.each([
+		["server", "https://old", "u-1"],
+		["user", "https://cp", "u-2"],
+	])("same-org %s switch", (_, previousUrl, previousUser) => {
+		it("ignores the previous /me offering even while the org is loading", () => {
+			const client = new QueryClient();
+			client.setQueryData([...cloudMeQueryKey, previousUrl, previousUser], { offering: offering({ billingMode: "contract" }) });
+			client.setQueryData([...cloudMeQueryKey, "https://cp", "u-1"], { offering: offering({}) });
+			expect(cachedCloudBillingMode(client, "https://cp", "u-1", undefined)).toBe("self_serve");
+			expect(cachedCloudBillingMode(client, "https://cp", "u-1", "o1")).toBe("self_serve");
+		});
+
+		it("waits for the new identity's billing summary on a legacy server", () => {
+			const client = new QueryClient();
+			client.setQueryData(cloudBillingSummaryKey(previousUrl, previousUser, "o1"), billing({ exempt: true }));
+			expect(cachedCloudBillingMode(client, "https://cp", "u-1", "o1")).toBeUndefined();
+			client.setQueryData(cloudBillingSummaryKey("https://cp", "u-1", "o1"), billing({}));
+			expect(cachedCloudBillingMode(client, "https://cp", "u-1", "o1")).toBe("self_serve");
+		});
+	});
+
 	it("prefers the active org's offering and only falls back to that identity's summary", () => {
 		const client = new QueryClient();
 		const mode = () => cachedCloudBillingMode(client, "https://cp", "u-1", "o1");
-		client.setQueryData(cloudBillingSummaryKey("https://old", "u-1", "o1"), billing({}));
-		client.setQueryData(cloudBillingSummaryKey("https://cp", "u-2", "o1"), billing({}));
 		client.setQueryData(cloudBillingSummaryKey("https://cp", "u-1", "o2"), billing({}));
 		expect(mode()).toBeUndefined();
 		expect(cachedCloudBillingMode(client, "https://cp", "u-1", undefined)).toBeUndefined();
 		client.setQueryData(cloudBillingSummaryKey("https://cp", "u-1", "o1"), billing({ exempt: true }));
-		client.setQueryData([...cloudMeQueryKey, "https://old", "u-1"], { user, organizations: [org("o1")], offering: offering({}) });
-		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-2"], { user, organizations: [org("o1")], offering: offering({}) });
 		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-1"], { user, organizations: [org("o2")], offering: offering({}) });
 		expect(mode()).toBe("contract");
 		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-1"], {
