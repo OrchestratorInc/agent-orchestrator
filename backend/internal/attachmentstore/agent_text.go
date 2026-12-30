@@ -102,9 +102,18 @@ var attachmentRef = regexp.MustCompile(`\.ao/attachments/((?:attachment|image)-[
 
 // ProjectReferenced copies the session files text names into another checkout.
 func (s *Store) ProjectReferenced(ctx context.Context, id domain.SessionID, checkout, text string) error {
-	for _, match := range attachmentRef.FindAllStringSubmatch(text, -1) {
+	matches := attachmentRef.FindAllStringSubmatch(text, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	root, err := os.OpenRoot(checkout)
+	if err != nil {
+		return errors.Errorf("open checkout: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	for _, match := range matches {
 		name := match[1]
-		if _, err := os.Lstat(filepath.Join(checkout, filepath.FromSlash(WorkspaceDir), name)); err == nil {
+		if _, err := root.Lstat(path.Join(WorkspaceDir, name)); err == nil {
 			continue
 		}
 		file, _, err := s.Open(ctx, id, name)
