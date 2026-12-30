@@ -26365,6 +26365,8 @@ components:
           - command
           - keychain
           type: string
+        usage:
+          type: string
       type: object
     AgentAccountLimitWindow:
       properties:
