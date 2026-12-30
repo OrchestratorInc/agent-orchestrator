@@ -212,6 +212,29 @@ describe("TurnChangedFiles", () => {
 		expect(onOpenFile).toHaveBeenCalledWith("src/a.ts");
 	});
 
+	it("opens an allowed memory file while keeping an unrelated outside file passive", async () => {
+		const onOpenFile = vi.fn();
+		const memory = "/Users/me/.claude/projects/demo/memory/MEMORY.md";
+		const unrelated = "/Users/me/other/notes.md";
+		render(
+			<TurnChangedFiles
+				diff={diff({
+					files: [
+						{ path: memory, additions: 3, deletions: 0, status: "modified", outsideWorkspace: false },
+						{ path: unrelated, additions: 1, deletions: 0, status: "added", outsideWorkspace: true },
+					],
+				})}
+				onOpenFile={onOpenFile}
+			/>,
+		);
+		expect(screen.getAllByText("Outside workspace")).toHaveLength(1);
+		expect(screen.queryByRole("button", { name: /notes\.md/ })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: /Open .*MEMORY\.md in Files/ }));
+		expect(onOpenFile).toHaveBeenCalledWith(memory);
+		await userEvent.click(screen.getByText("notes.md"));
+		expect(onOpenFile).toHaveBeenCalledTimes(1);
+	});
+
 	it("lets a keyboard user reach an outside file's path", async () => {
 		const memory = "/Users/me/.claude/projects/demo/memory/rate-limiting-deferred.md";
 		render(
