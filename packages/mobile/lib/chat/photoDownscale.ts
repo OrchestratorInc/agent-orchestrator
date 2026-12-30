@@ -3,13 +3,17 @@ import { sniffImageMimeType } from "../imageMime";
 import type { ComposerImageAsset } from "./composerImages";
 
 export const PHOTO_LONG_EDGE = 2048;
+/** A long screenshot keeps at least this short edge, so its text stays readable. */
+export const PHOTO_SHORT_EDGE_FLOOR = 1024;
 const PHOTO_QUALITY = 0.82;
 
 export type PickedPhoto = ComposerImageAsset & { width?: number; height?: number };
 
 export function downscaledSize(width: number | undefined, height: number | undefined): { width: number } | { height: number } | undefined {
-	if (!width || !height || Math.max(width, height) <= PHOTO_LONG_EDGE) return undefined;
-	return width >= height ? { width: PHOTO_LONG_EDGE } : { height: PHOTO_LONG_EDGE };
+	if (!width || !height) return undefined;
+	const scale = Math.max(PHOTO_LONG_EDGE / Math.max(width, height), PHOTO_SHORT_EDGE_FLOOR / Math.min(width, height));
+	if (scale >= 1) return undefined;
+	return width >= height ? { width: Math.round(width * scale) } : { height: Math.round(height * scale) };
 }
 
 async function downscalePhoto<T extends PickedPhoto>(photo: T, withBase64: boolean): Promise<T> {
