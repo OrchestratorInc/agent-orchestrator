@@ -38,7 +38,7 @@ const (
 	browserNative
 	browserOptional
 	browserStdin
-	browserAider
+	browserReply
 )
 
 func (m *Manager) browserScriptsAvailable(ctx context.Context) bool {
@@ -69,6 +69,10 @@ func (m *Manager) browserRoute(ctx context.Context, chat bool) browserRoute {
 		domain.HarnessFX, domain.HarnessMemcode:
 		return browserOptional
 	}
+	// The separate Perplexity device service has no terminal session credential.
+	if harness == domain.HarnessPerplexity {
+		return browserCommands
+	}
 	return browserStdin
 }
 
@@ -76,8 +80,8 @@ func chatBrowserRoute(harness domain.AgentHarness) browserRoute {
 	switch harness {
 	case domain.HarnessPi, domain.HarnessOMP, domain.HarnessTau, domain.HarnessUnreal:
 		return browserNative
-	case domain.HarnessAider:
-		return browserAider
+	case domain.HarnessAider, domain.HarnessPerplexity:
+		return browserReply
 	case domain.HarnessAmp:
 		return browserToolOnly
 	case domain.HarnessCrush, domain.HarnessMastraCode, domain.HarnessCodewhale, domain.HarnessVibe, domain.HarnessStakpak, domain.HarnessCline,
@@ -86,7 +90,7 @@ func chatBrowserRoute(harness domain.AgentHarness) browserRoute {
 	// Bridges don't forward ACP servers. These native clients either ignore
 	// session servers or don't pass the browser capability to stdio children.
 	case domain.HarnessContinue,
-		domain.HarnessPerplexity, domain.HarnessOpenHands, domain.HarnessPrimeAgent, domain.HarnessHermes:
+		domain.HarnessOpenHands, domain.HarnessPrimeAgent, domain.HarnessHermes:
 		return browserStdin
 	case domain.HarnessOpenInterpreter:
 		// Its ACP host supports project MCP only with full access.

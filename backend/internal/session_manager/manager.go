@@ -8958,8 +8958,8 @@ func (m *Manager) browserSection(browserRun browserRoute) string {
 			actions = "The `ao` tool `browser` runs single `ao browser` actions: use it"
 		case browserStdin:
 			invoke = stdin
-		case browserAider:
-			invoke = "reply in Aider Chat with only `{\"id\":\"<id from this turn's browser_run file>\",\"browser_run\":{...}}` using the supplied tool arguments"
+		case browserReply:
+			invoke = "reply with only `{\"id\":\"<id from this turn's browser_run file>\",\"browser_run\":{...}}` using the supplied tool arguments"
 		case browserOptional:
 			invoke = "call `browser_run` directly if listed, otherwise " + stdin
 		}
@@ -9598,7 +9598,7 @@ func (m *Manager) prepareChatControllerEnv(
 		return rec, nil, errors.Errorf("persist browser capability verifier: %w", err)
 	}
 	switch chatBrowserRoute(rec.Harness) {
-	case browserNative, browserToolOnly, browserOptional, browserAider:
+	case browserNative, browserToolOnly, browserOptional, browserReply:
 		env[config.EnvBrowserRunCommand] = m.browserRunCommand(ctx, rec.ID, env)
 	case browserManagedMCP:
 		if rec.Harness == domain.HarnessDeepSeek {

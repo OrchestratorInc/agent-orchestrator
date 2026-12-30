@@ -390,6 +390,9 @@ func TestPromptNamesBrowserRunOnlyWhenAvailable(t *testing.T) {
 	if !strings.Contains(promptFor(domain.HarnessAider, true), `"browser_run":`) || !strings.Contains(promptFor(domain.HarnessAider, false), "ao browser run") {
 		t.Fatal("Aider only accepts shell suggestions interactively")
 	}
+	if !strings.Contains(promptFor(domain.HarnessPerplexity, true), `"browser_run":`) || strings.Contains(promptFor(domain.HarnessPerplexity, false), "ao browser run") {
+		t.Fatal("Perplexity device commands do not inherit the bridge environment")
+	}
 	if !strings.Contains(promptFor(domain.HarnessOpenHands, true), "ao browser run") {
 		t.Fatal("OpenHands filters the session capability out of its MCP child")
 	}

@@ -90,13 +90,8 @@ func Parse(r io.Reader, format Format, sink Sink) error {
 			}
 		})
 	case FormatPerplexityEvents:
-		p := &perplexityParser{sink: sink}
-		return scanLines(r, func(line string) {
-			var event perplexityEvent
-			if json.Unmarshal([]byte(line), &event) == nil {
-				p.event(event)
-			}
-		})
+		_, err := parsePerplexity(r, sink, "")
+		return err
 	case FormatJSONLines:
 		p := newEventParser(sink)
 		return scanLines(r, func(line string) {
@@ -511,6 +506,7 @@ func (p *piParser) event(event map[string]any) {
 
 type perplexityEvent struct {
 	Type     string          `json:"type"`
+	Status   string          `json:"status"`
 	ThreadID string          `json:"thread_id"`
 	Code     string          `json:"code"`
 	Error    json.RawMessage `json:"error"`
@@ -533,6 +529,51 @@ type perplexityEvent struct {
 			Description string `json:"description"`
 		} `json:"options"`
 	} `json:"questions"`
+}
+
+// Only one complete answer in a successful turn may request the local tool.
+// Never treat a step, thought, pending question or partial stream as a call.
+func parsePerplexity(r io.Reader, sink Sink, browserID string) (map[string]any, error) {
+	p := &perplexityParser{sink: sink}
+	var held string
+	var candidate map[string]any
+	var completed, invalid bool
+	err := scanLines(r, func(line string) {
+		var event perplexityEvent
+		if json.Unmarshal([]byte(line), &event) != nil {
+			return
+		}
+		if browserID != "" {
+			switch event.Type {
+			case "item.completed":
+				if event.Item.Kind != "answer_markdown" {
+					break
+				}
+				if held != "" {
+					p.text(held)
+					held = ""
+				}
+				if !p.wrote && (event.Item.Status == "" || event.Item.Status == "completed") {
+					if candidate = replyBrowserArgs(browserID, event.Item.Markdown); candidate != nil {
+						held = event.Item.Markdown
+						return
+					}
+				}
+			case "turn.completed":
+				completed = held != "" && event.Status == "completed"
+			case "turn.failed", "turn.awaiting_reply", "turn.cancelled", "interaction.requested", "error":
+				invalid = true
+			}
+		}
+		p.event(event)
+	})
+	if held != "" {
+		if err == nil && completed && !invalid && !p.wrote {
+			return candidate, nil
+		}
+		p.text(held)
+	}
+	return nil, err
 }
 
 type perplexityParser struct {

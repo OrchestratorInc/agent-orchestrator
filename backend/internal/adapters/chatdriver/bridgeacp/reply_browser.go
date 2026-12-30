@@ -8,22 +8,30 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/perplexity"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mcpserver"
 )
 
-// Aider has no function tools. Its --yes-always mode declines shell suggestions
-// requiring explicit consent. Supply one read-only tool definition per turn,
-// and ask the ACP client about the exact script before running it.
-func prepareAiderBrowser(harness domain.AgentHarness, turn Turn, invocation *Invocation) (id, path string, err error) {
-	if harness != domain.HarnessAider || !autonomous(turn.Mode) || turn.Env[config.EnvBrowserRunCommand] == "" {
+// Aider --yes-always declines shell suggestions. Perplexity runs commands
+// through a separate device connection. Neither has session-local MCP.
+// Supply a definition for this turn only, then ask ACP about the exact call.
+func (a *agent) prepareReplyBrowser(ctx context.Context, turn Turn, invocation *Invocation) (id, path string, err error) {
+	harness := a.cfg.Recipe.Harness
+	if (harness != domain.HarnessAider && harness != domain.HarnessPerplexity) ||
+		!autonomous(turn.Mode) || turn.Env[config.EnvBrowserRunCommand] == "" {
+		return "", "", nil
+	}
+	// Never add an attachment to a possible interaction answer.
+	if harness == domain.HarnessPerplexity && turn.NativeID != "" && !perplexity.NothingPending(ctx, a.cfg.Provider, turn.NativeID) {
 		return "", "", nil
 	}
 	tool := mcpserver.BrowserRunDefinition()
@@ -39,13 +47,22 @@ func prepareAiderBrowser(harness domain.AgentHarness, turn Turn, invocation *Inv
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return "", "", err
 	}
-	invocation.Args = append(invocation.Args, "--read", path)
+	a.attachBrowserFile(invocation, path)
 	return id, path, nil
+}
+
+func (a *agent) attachBrowserFile(invocation *Invocation, path string) {
+	if a.cfg.Recipe.Harness == domain.HarnessPerplexity {
+		// Keep the final "-" that reads the prompt from stdin.
+		invocation.Args = slices.Insert(invocation.Args, len(invocation.Args)-1, "--attach", path)
+		return
+	}
+	invocation.Args = append(invocation.Args, "--read", path)
 }
 
 // Only a complete response for this turn is a request. Never interpret a
 // shell block, quoted example, previous request or raw process output.
-func aiderBrowserArgs(id, reply string) map[string]any {
+func replyBrowserArgs(id, reply string) map[string]any {
 	var call map[string]any
 	if id == "" || !jsontext.Value(reply).IsValid() || json.Unmarshal([]byte(reply), &call) != nil {
 		return nil
@@ -67,7 +84,7 @@ func aiderBrowserArgs(id, reply string) map[string]any {
 	return args
 }
 
-func (a *agent) runAiderBrowser(turn Turn, n *notifySink, id string, args map[string]any) error {
+func (a *agent) runReplyBrowser(turn Turn, n *notifySink, id string, args map[string]any) error {
 	title, kind := "browser_run", acpsdk.ToolKindOther
 	n.ToolStarted(id, title, args)
 	client, ok := n.conn.(interface {
@@ -110,18 +127,31 @@ func (a *agent) runAiderBrowser(turn Turn, n *notifySink, id string, args map[st
 		return n.ctx.Err()
 	}
 
-	return a.answerAiderBrowser(turn, n, result)
+	return a.answerReplyBrowser(turn, n, result)
 }
 
-// Give the model one read-only answer turn with the observation and any
-// images. Don't re-send the original request or accept another tool call.
-func (a *agent) answerAiderBrowser(turn Turn, n *notifySink, result *mcp.CallToolResult) error {
+// Return observations to this conversation only. Don't re-send the original
+// request or accept another browser call on the answer turn.
+func (a *agent) answerReplyBrowser(turn Turn, n *notifySink, result *mcp.CallToolResult) error {
 	turn.NativeID = n.nativeID
+	turn.Prompt = "Answer using the browser_run result."
+	if a.cfg.Recipe.Harness == domain.HarnessPerplexity {
+		if !perplexity.NothingPending(n.ctx, a.cfg.Provider, turn.NativeID) {
+			return n.ctx.Err() // The user already has the result via ACP.
+		}
+		// Resume the session created by the request, even after a model switch.
+		turn.NativeModel, turn.NativeEffort, turn.NativeDevice = turn.Model, turn.Effort, turn.Device
+	}
 	invocation, err := a.cfg.Recipe.Build(turn)
 	if err != nil {
 		return err
 	}
-	invocation.Args = append(invocation.Args, "--edit-format", "ask", "--no-suggest-shell-commands")
+	if a.cfg.Recipe.Harness == domain.HarnessAider {
+		invocation.Args = append(invocation.Args, "--edit-format", "ask", "--no-suggest-shell-commands")
+		if err := os.WriteFile(turn.PromptFile, []byte(turn.Prompt), 0o600); err != nil {
+			return err
+		}
+	}
 	dir, err := os.MkdirTemp(turn.StateDir, "result-")
 	if err != nil {
 		return err
@@ -143,10 +173,7 @@ func (a *agent) answerAiderBrowser(turn Turn, n *notifySink, result *mcp.CallToo
 		if err := os.WriteFile(path, data, 0o600); err != nil {
 			return err
 		}
-		invocation.Args = append(invocation.Args, "--read", path)
-	}
-	if err := os.WriteFile(turn.PromptFile, []byte("Answer using the browser_run result."), 0o600); err != nil {
-		return err
+		a.attachBrowserFile(&invocation, path)
 	}
 	return a.runProvider(n.ctx, turn, n, invocation, "")
 }

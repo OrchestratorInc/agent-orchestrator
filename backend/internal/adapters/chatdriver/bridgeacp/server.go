@@ -594,7 +594,7 @@ func (a *agent) run(ctx context.Context, turn Turn, sink *notifySink) error {
 	if err != nil {
 		return err
 	}
-	browserID, spec, err := prepareAiderBrowser(a.cfg.Recipe.Harness, turn, &invocation)
+	browserID, spec, err := a.prepareReplyBrowser(ctx, turn, &invocation)
 	if err != nil {
 		return err
 	}
@@ -640,11 +640,14 @@ func (a *agent) runProvider(ctx context.Context, turn Turn, sink *notifySink, in
 		return errors.Errorf("start %s: %w", filepath.Base(a.cfg.Provider), startErr)
 	}
 	var raw bytes.Buffer
+	var requested map[string]any
 	parsed := make(chan error, 1)
 	go func() {
 		var err error
 		if a.cfg.Recipe.Reply != nil {
 			_, err = io.Copy(&limitedWriter{w: &raw, n: maxLine}, stdout)
+		} else if browserID != "" && a.cfg.Recipe.Format == FormatPerplexityEvents {
+			requested, err = parsePerplexity(stdout, sink, browserID)
 		} else {
 			err = Parse(stdout, a.cfg.Recipe.Format, sink)
 		}
@@ -695,10 +698,13 @@ func (a *agent) runProvider(ctx context.Context, turn Turn, sink *notifySink, in
 			sink.NativeSession(id)
 		}
 	}
+	if requested != nil && exit == nil && sink.failure == "" {
+		return a.runReplyBrowser(turn, sink, browserID, requested)
+	}
 	if a.cfg.Recipe.Reply != nil {
 		reply := a.cfg.Recipe.Reply(turn, before)
-		if args := aiderBrowserArgs(browserID, reply); args != nil {
-			return a.runAiderBrowser(turn, sink, browserID, args)
+		if args := replyBrowserArgs(browserID, reply); args != nil {
+			return a.runReplyBrowser(turn, sink, browserID, args)
 		}
 		if reply == "" {
 			reply = strings.TrimSpace(raw.String())
