@@ -136,7 +136,7 @@ import { aoBridge } from "../../lib/bridge";
 import { isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { clampTerminalFontSize, initialTerminalFontSize, terminalFontSizeStorageKey } from "../../lib/terminal-font-size";
 import { createTerminalMux, muxUrlFromApiBase } from "../../lib/terminal-mux";
-import { isLinuxPlatform, isMacPlatform } from "../../lib/platform";
+import { isMacPlatform } from "../../lib/platform";
 import { handleTerminalTabListKeyDown } from "../../lib/terminal-tabs";
 import { agentLabel } from "../../lib/agent-options";
 import { labelForHost } from "../../lib/host-clients";
@@ -144,7 +144,7 @@ import { sessionHostId } from "../../lib/hosts";
 import type { ApprovalMode } from "../../types/conversation";
 import type { ConversationLocalEcho, UpdateAttachmentLeases } from "../../hooks/useConversation";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
-import { sidebarOccupiesLayout, useUiStore } from "../../stores/ui-store";
+import { useUiStore } from "../../stores/ui-store";
 import type { TerminalTarget } from "../../types/terminal";
 import {
 	isOrchestratorSession,
@@ -273,7 +273,7 @@ import { samePullRequest } from "../../../../../packages/shared/chat/pull-reques
 import { indexSplitReplies } from "../../../../../packages/shared/chat/split-replies";
 import { accountFailure, daemonTurnIds, drawnText, isHumanSteer, joiningAnswer, replacedBotNotices, saidAfter, shownWakeItems, turnFacts, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
-import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
+import { ChatLinkProvider, ChatSubagentLinks, ComposerLinkProvider } from "./ChatMarkdown";
 import { admitArrivals, ChatEntrance, createChatEntranceGate, isChatQuiet } from "./chat-entrance";
 import { notRendered, pageHidden } from "../../lib/page-hidden";
 import { ChatImageSourceProvider } from "./chat-image-source";
@@ -458,7 +458,6 @@ const ShellTerminalTabEntry = memo(function ShellTerminalTabEntry({
 });
 
 const isMac = isMacPlatform();
-const isLinux = isLinuxPlatform();
 
 type MessageEditDraft = ChatDraftInlineEdit;
 
@@ -2697,20 +2696,24 @@ function ChatWorkspaceContent({
 	const composerApproval = useMemo(
 		() =>
 			stablePendingApproval ? (
-				<ApprovalCard
-					activity={stablePendingApproval}
-					onDecide={onDecide}
-					busy={busy || !onDecide}
-					lockedReason={onDecide ? undefined : composerLockedPlaceholder}
-					embedded
-				/>
+				<ComposerLinkProvider>
+					<ApprovalCard
+						activity={stablePendingApproval}
+						onDecide={onDecide}
+						busy={busy || !onDecide}
+						lockedReason={onDecide ? undefined : composerLockedPlaceholder}
+						embedded
+					/>
+				</ComposerLinkProvider>
 			) : undefined,
 		[busy, composerLockedPlaceholder, onDecide, stablePendingApproval],
 	);
 	const composerElicitation = useMemo(
 		() =>
 			stablePendingUserInput && !questionInChat ? (
-				<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} onResolve={onResolveInput} />
+				<ComposerLinkProvider>
+					<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} onResolve={onResolveInput} />
+				</ComposerLinkProvider>
 			) : undefined,
 		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
 	);
@@ -4146,7 +4149,6 @@ function ChatHeader({
 	// Match CenterPane: when the sidebar is off-canvas, the fixed TitlebarNav
 	// cluster sits over the session tab strip. Terminal already reserves that
 	// space; chat must too or the back/forward buttons land on the tab label.
-	const isSidebarOpen = useUiStore(sidebarOccupiesLayout);
 	const clearanceRef = useSidebarChromeClearanceRef<HTMLDivElement>(isMac);
 	const tabListRef = useTabListTabStop<HTMLDivElement>();
 	const header = (
@@ -4154,10 +4156,7 @@ function ChatHeader({
 			leading={<SessionOwnerCrumb ownerName={session?.ownerName} />}
 			fullscreen={fullscreen}
 			actions={headerActions}
-			clearanceClassName={cn(
-				isMac && "session-topbar-titlebar-clearance-mac",
-				!isSidebarOpen && isLinux && "session-topbar-titlebar-clearance-linux",
-			)}
+			clearanceClassName={cn(isMac && "session-topbar-titlebar-clearance-mac")}
 			clearanceRef={clearanceRef}
 			tabsTrailing={tabStripAction}
 			tabs={
@@ -5041,6 +5040,7 @@ export function Timeline({
 	}, []);
 	const hoveredMarkerRef = useRef<number | null>(null);
 	hoveredMarkerRef.current = hoveredMarker;
+	const minimapKeyboardFocus = useRef(false);
 	const [messageEdit, setMessageEdit] = useState<MessageEditDraft | undefined>(
 		() => (draftPersistenceAvailable ? readChatSessionDraft(draftScope).inlineEdit : undefined),
 	);
@@ -7705,6 +7705,7 @@ export function Timeline({
 		// -Infinity, not 0: early in a page's life performance.now() is under 400ms.
 		clearRelatch();
 		readerIntentAt.current = Number.NEGATIVE_INFINITY;
+		minimapKeyboardFocus.current = false;
 		setHoveredMarker(index);
 		// The jump waits for the release: a press between two ticks that turns into a
 		// drag scrubs from where it was pressed, not from the nearest tick's prompt.
@@ -7769,6 +7770,7 @@ export function Timeline({
 	}
 
 	function onScrollbarKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+		minimapKeyboardFocus.current = true;
 		readerInputAt.current = performance.now();
 		cancelScrollFollow();
 		cancelMarkerReaim();
@@ -8117,9 +8119,13 @@ export function Timeline({
 				onFocus={() => {
 					// A press focuses the track too: keep the tick under the pointer.
 					if (drag.current || !minimapEnabled || minimapCrowdedRef.current || scrollbar.current < 0) return;
+					minimapKeyboardFocus.current = true;
 					setHoveredMarker(scrollbar.current);
 				}}
-				onBlur={() => setHoveredMarker(null)}
+				onBlur={() => {
+					// A click hands focus to the composer with the pointer still on the tick.
+					if (minimapKeyboardFocus.current) setHoveredMarker(null);
+				}}
 				onPointerLeave={() => setHoveredMarker(null)}
 					className={cn(
 						"group/scroll absolute inset-y-3 left-1 z-10 w-6 touch-none rounded-full outline-none focus-visible:ring-1 focus-visible:ring-logo-accent/60",

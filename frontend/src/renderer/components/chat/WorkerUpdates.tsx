@@ -483,10 +483,14 @@ function WorkerUpdateRow({ update, initiallyOpen = false, threaded = false, time
 			<AgentFiles files={update} />
 			{artifacts.map((path) => (
 				<p key={path} className="ml-6 flex h-6 min-w-0 items-center gap-1.5 text-muted-foreground">
-					<ChatFileIcon path={path} className="shrink-0" />
-					{/* A listed artifact links to its preview; one the session no longer lists stays a name. */}
+					{/* A listed artifact is a chip onto its preview; one the session no longer lists stays a name. */}
 					<span className="min-w-0 truncate" title={path}>
-						<ArtifactPathCode text={artifactReference(path, update.sessionId)}>{path.split("/").at(-1)}</ArtifactPathCode>
+						<ArtifactPathCode
+							text={artifactReference(path, update.sessionId)}
+							unlisted={<span className="flex min-w-0 items-center gap-1.5"><ChatFileIcon path={path} className="shrink-0" /><span className="min-w-0 truncate">{path.split("/").at(-1)}</span></span>}
+						>
+							{path.split("/").at(-1)}
+						</ArtifactPathCode>
 					</span>
 				</p>
 			))}

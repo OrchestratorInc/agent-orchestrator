@@ -2,7 +2,7 @@ import { useCanGoBack, useRouter } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
+import { isMacPlatform } from "../lib/platform";
 import { sidebarIsVisible, useUiStore } from "../stores/ui-store";
 import { AOMascot } from "./AOMascot";
 import type { AppShortcutId } from "../../shared/shortcuts";
@@ -11,15 +11,13 @@ import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 const isMac = isMacPlatform();
-const isLinux = isLinuxPlatform();
 const noDragStyle = isMac
   ? ({ WebkitAppRegion: "no-drag" } as React.CSSProperties)
   : undefined;
 
 // Sidebar chrome cluster (sidebar toggle + history arrows). It stays fixed while
-// the sidebar expands or collapses. macOS pins it beside the traffic lights;
-// Linux has no traffic lights, so it sits at the sidebar's top-left. (Windows
-// keeps these controls in its own titlebar.)
+// the sidebar expands or collapses. macOS only: it is pinned beside the traffic
+// lights. Windows and Linux keep these controls in WindowTitlebar.
 // The installed router has no useCanGoForward, and deriving one as
 // `__TSR_index < history.length - 1` (the upstream hook's approach) is wrong
 // here: window.history.length also counts entries the router never created —
@@ -113,15 +111,7 @@ export function TitlebarNav({
 
   // Native fullscreen changes only the horizontal traffic-light reserve.
   // Sidebar and route state must never move the navigation centerline.
-  const leftClass = !isMac
-    ? isSidebarOpen
-      ? "left-titlebar-cluster-left-linux"
-      : "left-titlebar-cluster-left-linux-panel"
-    : isFullScreen
-      ? "left-titlebar-cluster-left-fullscreen"
-      : "left-titlebar-cluster-left";
-  const topClass = isMac ? "top-0" : "top-0.75";
-  const heightClass = isMac ? "h-traffic-light-clearance" : "h-toolbar";
+  const leftClass = isFullScreen ? "left-titlebar-cluster-left-fullscreen" : "left-titlebar-cluster-left";
 
   // With the sidebar open the brand sits where the history arrows would be;
   // collapsed, the arrows take its place immediately.
@@ -157,7 +147,7 @@ export function TitlebarNav({
     };
   }, [isFullScreen, showBrand, zoomFactor]);
 
-  if (!isMac && !isLinux) return null;
+  if (!isMac) return null;
 
   const toggle = (
     <TitlebarButton
@@ -175,9 +165,9 @@ export function TitlebarNav({
     <nav
       aria-label={t("shell.titlebarNavLabel")}
       style={inlineSidebarToggle && isSidebarOpen ? { display: "none" } : undefined}
-      className={`fixed ${topClass} ${leftClass} z-titlebar flex ${heightClass} items-center gap-1`}
+      className={`fixed top-0 ${leftClass} z-titlebar flex h-traffic-light-clearance items-center gap-1`}
       data-sidebar-titlebar={sidebarV2 ? "" : undefined}
-      data-sidebar-controls={splitControls ? (isMac && !isFullScreen ? "traffic-lights" : "plain") : undefined}
+      data-sidebar-controls={splitControls ? (isFullScreen ? "plain" : "traffic-lights") : undefined}
       data-slot="titlebar-nav"
     >
       {!splitControls && toggle}
