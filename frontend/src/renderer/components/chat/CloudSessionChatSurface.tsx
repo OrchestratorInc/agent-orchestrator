@@ -83,6 +83,7 @@ import { apiErrorMessage } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, type ChatRetryControl } from "./ChatWorkspace";
 import { HiddenWorkerReportsContext } from "./WorkerUpdates";
+import { useShownConversation } from "../../hooks/useShownConversation";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { useSideChatSurface } from "./sideChatSelection";
 import type { SideChatSendRequest } from "./sideChatBackend";
@@ -114,7 +115,6 @@ import { cloudInboxQueryKey, mentionMetadata, probeCloudInbox } from "../../lib/
 import { clearMentionFocus, mentionFallbackEvents, mentionMessageId, useMentionFocus } from "../../lib/cloud-mention-open";
 import { useCloudInboxSupport } from "../../hooks/useCloudNotifications";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
-import { useShownConversation } from "../../hooks/useShownConversation";
 import { useWindowAttention } from "../../hooks/useWindowAttention";
 import type { CloudCpAside, CloudCpAsideListResponse, CloudCpMentionCandidates, CloudCpNotificationListResponse } from "../../lib/cloud-cp/types";
 import {
