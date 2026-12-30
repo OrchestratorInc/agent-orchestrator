@@ -91,7 +91,7 @@ export default function BoardTabsLayout() {
 				<NativeTabs.Trigger.Label>New task</NativeTabs.Trigger.Label>
 			</NativeTabs.Trigger>
 		</NativeTabs>
-	), [android, router, t, waiting]);
+	), [android, router, t, waiting, words]);
 	if (!android) return tabs;
 	return (
 		<View style={styles.board}>
