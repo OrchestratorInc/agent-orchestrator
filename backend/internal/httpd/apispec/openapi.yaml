@@ -9205,6 +9205,52 @@ paths:
       summary: Replace one repo's own setup
       tags:
       - projects
+  /api/v1/projects/{id}/reviews:
+    patch:
+      operationId: setProjectReviews
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetProjectReviewsInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Review every pull request of the project with one reviewer, or turn
+        the question about them on or off
+      tags:
+      - projects
   /api/v1/projects/{id}/routines:
     get:
       operationId: listProjectRoutines
@@ -27885,6 +27931,15 @@ components:
           type: array
         question:
           type: string
+        reviewAsked:
+          description: 'With reviewPr: the user already asked for the review, so the
+            card is always shown.'
+          type: boolean
+        reviewPr:
+          description: Makes this the question whether to review that pull request.
+            The card offers the agents and models, and is shown only to users who
+            usually review their pull requests.
+          type: string
       required:
       - question
       type: object
@@ -27931,6 +27986,7 @@ components:
           - answered
           - skipped
           - pending
+          - not_asked
           type: string
       required:
       - status
@@ -38013,6 +38069,8 @@ components:
           type: array
         retention:
           $ref: '#/components/schemas/DomainRetentionConfig'
+        reviewQuestionOff:
+          type: boolean
         reviewerRules:
           type: string
         reviewerRulesFile:
@@ -41972,6 +42030,21 @@ components:
           type: string
       required:
       - permissions
+      type: object
+    SetProjectReviewsInput:
+      properties:
+        ask:
+          type: boolean
+        prUrls:
+          description: The open pull requests the user agreed to. A running worker
+            with any other open one keeps its own review settings.
+          items:
+            type: string
+          type: array
+        reviewer:
+          $ref: '#/components/schemas/DomainReviewerConfig'
+      required:
+      - ask
       type: object
     SetReviewActivityRequest:
       properties:
