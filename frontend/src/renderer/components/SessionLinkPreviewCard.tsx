@@ -1,5 +1,7 @@
 import { limitBoardPullRequests } from "@aoagents/product-ui";
 import { BrowserIcon } from "./icons";
+import { artifactTitle } from "../lib/artifacts";
+import { artifactTypeLabel } from "./artifact-file-icon";
 import { mediaCrossOrigin } from "../lib/file-media";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -21,9 +23,11 @@ import { prCanMerge, prCardPresentation, prMergeRoute, sessionPRDisplaySummaries
 import { useSessionLinkSource } from "../lib/use-session-link-navigation";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { LOCAL_HOST } from "../lib/hosts";
-import { isOrchestratorSession, worksOutOfSight, type SessionArtifact, type WorkspaceSession } from "../types/workspace";
+import { isOrchestratorSession, isProjectBotWorkspace, worksOutOfSight, type SessionArtifact, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { AgentAvatar } from "./AgentAvatar";
+import { BotMascot } from "./bots/BotMascot";
+import { showsInV2 } from "./projectbots/ProjectBotsSidebar";
 import { HoverCardContent, useHoverCardDismiss } from "./ui/hover-card";
 import { Skeleton } from "./ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
@@ -119,9 +123,11 @@ function compactPRStatus(
 		: { label: t("pr.card.open"), tone: "neutral" };
 }
 
-function SessionCardBody({ session, detail }: { session: WorkspaceSession; detail?: string }) {
+function SessionCardBody({ session, workspace, detail }: { session: WorkspaceSession; workspace?: WorkspaceSummary; detail?: string }) {
 	const { t } = useTranslation();
-	const orchestratorV2 = useOrchestratorMode(isOrchestratorSession(session)) === "v2";
+	const mode = useOrchestratorMode(isOrchestratorSession(session));
+	const orchestratorV2 = mode === "v2";
+	const bot = workspace && isOrchestratorSession(session) && showsInV2(workspace, mode) && isProjectBotWorkspace(workspace) ? workspace.identity : undefined;
 	const prs = useMemo(() => sessionPRDisplaySummaries(session), [session]);
 	const { visible: visiblePRs, hiddenCount: hiddenPRCount } = useMemo(() => limitBoardPullRequests(prs), [prs]);
 	const status = session.statusReadiness === "unavailable"
@@ -132,7 +138,9 @@ function SessionCardBody({ session, detail }: { session: WorkspaceSession; detai
 	return (
 		<div className="space-y-1.5" role="status" aria-label={`${session.title}, ${status}`}>
 			<div className="flex min-w-0 items-start gap-2">
-				<AgentAvatar provider={session.provider} className="size-6 shrink-0" />
+				{bot
+					? <BotMascot color={bot.color} className="size-6 shrink-0" />
+					: <AgentAvatar provider={session.provider} className="size-6 shrink-0" />}
 				<div className="min-w-0 flex-1">
 					<div className="flex min-w-0 items-baseline gap-1.5">
 						<p className="min-w-0 truncate text-xs font-semibold text-foreground">{session.title}</p>
@@ -209,7 +217,7 @@ export function SessionLinkPreviewCard({
 					onOpen(event);
 				} : undefined}
 			>
-				<SessionCardBody session={session} detail={detail} />
+				<SessionCardBody session={session} workspace={workspace} detail={detail} />
 			</HoverCardContent>
 		);
 	}
@@ -353,7 +361,7 @@ function ArtifactContentPreview({ artifact, session, remote }: { artifact: Sessi
 	const image = artifact.rawUrl && (isRasterImagePath(artifact.path) || isSvgPath(artifact.path)) ? artifact.rawUrl : undefined;
 	const file = useQuery({ ...sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl), enabled: Boolean(artifact.rawUrl) && !page && !image, staleTime: 30_000 });
 	if (page) return <ArtifactPagePreview url={page} title={artifact.name} />;
-	if (image) return <ArtifactImagePreview name={artifact.name} rawUrl={image} updatedAt={artifact.updatedAt} />;
+	if (image) return <ArtifactImagePreview name={artifactTitle(artifact.name)} rawUrl={image} updatedAt={artifact.updatedAt} />;
 	if (file.isLoading) return <div className="space-y-1.5"><Skeleton className="h-2.5 w-full" /><Skeleton className="h-2.5 w-5/6" /><Skeleton className="h-2.5 w-2/3" /></div>;
 	const content = file.data && !file.data.binary ? file.data.content : "";
 	const delimiter = tabularDelimiter(artifact.path);
@@ -386,14 +394,13 @@ function ArtifactCardBody({ artifact, session, remote }: { artifact: SessionArti
 	const Icon = artifact.kind === "html" ? BrowserIcon : tabularDelimiter(artifact.path) ? Sheet : FileText;
 	const author = session.kind === "orchestrator" ? t("shell.orchestrator") : session.title;
 	return (
-		<div className="space-y-2" role="status" aria-label={artifact.name}>
+		<div className="space-y-2" role="status" aria-label={artifactTitle(artifact.name)}>
 			<div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5">
 				<Icon aria-hidden="true" className="size-icon-sm text-muted-foreground" />
-				<p className="truncate text-sm font-semibold text-foreground">{artifact.name}</p>
+				<p className="truncate text-sm font-semibold text-foreground">{artifactTitle(artifact.name)}</p>
 				<span className="shrink-0 text-xs text-muted-foreground">{relativeTime(artifact.updatedAt, t)}</span>
 				<p className="col-start-2 col-end-4 truncate text-xs text-muted-foreground">
-					{author}
-					{author !== session.id ? <span> · {session.id}</span> : null}
+					{artifactTypeLabel(t, artifact)} · <span>{author}{author !== session.id ? <span> · {session.id}</span> : null}</span>
 				</p>
 			</div>
 			<div className="border-t border-border pt-2">

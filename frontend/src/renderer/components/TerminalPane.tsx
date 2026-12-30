@@ -27,6 +27,7 @@ import {
 	type AttachableTerminal,
 	type TerminalSessionState,
 } from "../hooks/useTerminalSession";
+import { useSavedTerminal } from "../hooks/useSavedTerminal";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { useSessionLinkNavigation } from "../lib/use-session-link-navigation";
 import { getApiBaseUrl } from "../lib/api-client";
@@ -60,6 +61,7 @@ import { LazyChunkBoundary } from "./LazyChunkBoundary";
 // static import here put xterm on every route. preloadXtermTerminal() warms the
 // chunk in idle time once the daemon is up.
 const loadXtermTerminal = () => import("./XtermTerminal");
+const SavedTerminalPane = lazy(() => import("./projectbots/SavedTerminalPane").then((module) => ({ default: module.SavedTerminalPane })));
 const XtermTerminal = lazy(() => loadXtermTerminal().then((module) => ({ default: module.XtermTerminal })));
 
 export function preloadXtermTerminal(): void {
@@ -1564,6 +1566,9 @@ function AttachedTerminal({
 	const cloudEnded = Boolean(session?.cloud) && terminalTarget?.kind !== "reviewer" && terminalTarget?.kind !== "shell" &&
 		(sessionAgentExited(session) || (!isSessionActive && !sharedCloudSession));
 	const showEndedState = showEndedStatePreview && (!session?.cloud || cloudEnded) && !isBoxComingUp && !booting && !coverLabel;
+	const savedChatId = showEndedState && canRestoreSession && session?.kind === "orchestrator" ? session.id : undefined;
+	const savedChatHost = { hostId: session?.hostId, cloudOrgId: session?.cloud?.orgId };
+	const showSavedChat = Boolean(useSavedTerminal(savedChatId, savedChatHost).data?.kept) && savedChatId !== undefined;
 
 	if (initFailed) {
 		return (
@@ -1633,6 +1638,15 @@ function AttachedTerminal({
 								<div className="mt-2 text-terminal-dim">{t("terminal.noSessionSelected")}</div>
 							</div>
 						)}
+					</div>
+				)}
+				{showSavedChat && (
+					<div className="absolute inset-0">
+						<LazyChunkBoundary>
+							<Suspense fallback={null}>
+								<SavedTerminalPane sessionId={savedChatId} {...savedChatHost} continued={false} />
+							</Suspense>
+						</LazyChunkBoundary>
 					</div>
 				)}
 				{isCloudConnecting && (

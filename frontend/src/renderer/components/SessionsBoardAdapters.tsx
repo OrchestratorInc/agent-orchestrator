@@ -17,6 +17,7 @@ import {
 import { Archive, Check, Copy, File, GitBranch, RotateCcw, Share2, Trash2 } from "@/components/app-icons";
 import type { MessageKey } from "../i18n";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { artifactTitle } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
 import { clientForHost } from "../lib/host-clients";
 import { commitSessionRename } from "../lib/commit-session-rename";
@@ -616,7 +617,7 @@ function BoardArtifactLinks({
 							>
 								<HoverCardTrigger asChild>
 									<Pressable
-										aria-label={t("shell.openArtifactNamed", { name: artifact.name })}
+										aria-label={t("shell.openArtifactNamed", { name: artifactTitle(artifact.name) })}
 										data-telemetry-id="board.artifact_link"
 										className="flex min-w-0 max-w-full items-center gap-1.5 self-start rounded-sm py-0.5 text-foreground hover:underline"
 										onFocus={() => {
@@ -642,7 +643,7 @@ function BoardArtifactLinks({
 										type="button"
 									>
 										<File aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
-										<span className="-my-[0.15em] truncate py-[0.15em] leading-none">{artifact.name}</span>
+										<span className="-my-[0.15em] truncate py-[0.15em] leading-none">{artifactTitle(artifact.name)}</span>
 									</Pressable>
 								</HoverCardTrigger>
 								<ArtifactPreviewCard artifact={artifact} session={session} />

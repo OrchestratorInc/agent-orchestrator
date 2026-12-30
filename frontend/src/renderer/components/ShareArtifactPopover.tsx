@@ -28,7 +28,7 @@ import { useSettings } from "../hooks/useSettings";
 import { aoBridge } from "../lib/bridge";
 import { useCloseWhenFrameFocused } from "./ui/menu-focus";
 import { publishResultEvent } from "../lib/artifact-telemetry";
-import type { ArtifactRow } from "../lib/artifacts";
+import { artifactTitle, type ArtifactRow } from "../lib/artifacts";
 import { useCloudSession } from "../lib/cloud-session";
 import { clearSignInSource, noteSignInSource, noteUpgradeSource } from "../lib/cloud-telemetry";
 import { captureRendererEvent } from "../lib/telemetry";
@@ -132,11 +132,6 @@ function usePublishing(key: string): boolean {
 function pendingKey(baseUrl: string, file: Pick<CloudShareFile, "sessionId" | "path" | "hostId">): string {
 	// A remote host's session ID can equal one on this computer.
 	return JSON.stringify(file.hostId ? [baseUrl, file.sessionId, file.path, file.hostId] : [baseUrl, file.sessionId, file.path]);
-}
-
-/** The panel names a file without its extension: `report.html` is `report`. A dotfile keeps its name. */
-export function publishTitle(name: string): string {
-	return name.replace(/(?<=[^.])\.[^.]+$/, "");
 }
 
 /** An error's message, without the wrapper Electron puts around one thrown across IPC. */
@@ -1241,7 +1236,7 @@ function SharePanel({
 	const heading = (text: string) => <p className="truncate text-control font-medium text-foreground">{text}</p>;
 	const titled = (action: string) => (
 		<p className="truncate text-control text-foreground" data-share-title="">
-			<span className="font-semibold">{action}</span> <span className="text-muted-foreground">{publishTitle(name)}</span>
+			<span className="font-semibold">{action}</span> <span className="text-muted-foreground">{artifactTitle(name)}</span>
 		</p>
 	);
 	const status = (text: string, role?: "alert" | "status") => (

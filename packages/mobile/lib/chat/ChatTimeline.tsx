@@ -205,8 +205,8 @@ import { AccountHandoffRow, UsageLimitNotice } from "./UsageLimitNotice";
 import { accountHandoffNote } from "./usageLimit";
 import { TurnArtifacts, useTurnArtifactSource } from "./TurnArtifacts";
 import { turnResults } from "./turnArtifactsModel";
-import { ConversationHarness, HostSenderMessage, LatestWorkerUpdates, OpeningBrief, OriginMessageView, PullRequestEvent, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
-import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, sharedFrom, stripSenderPrefix, type PullRequestRef } from "./automationMessages";
+import { AutomationView, ConversationHarness, HostSenderMessage, LatestWorkerUpdates, OpeningBrief, OriginMessageView, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
+import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, sharedFrom, steeredAutomationOf, stripSenderPrefix, type PullRequestRef } from "./automationMessages";
 import { samePullRequest } from "../../../shared/chat/pull-request-automation";
 import { isAutomationSteer, SteerNote } from "./SteerMessage";
 import { SessionStartupStatus } from "./SessionStartup";
@@ -1927,12 +1927,13 @@ const TimelineItem = memo(function TimelineItem({
 			const card = <SharedMessage {...shared} bubble={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]} text={[styles.userText, tintedText]} />;
 			return detail.senderHost ? <HostSenderMessage sender={detail.senderHost} body={shared.body} createdAt={item.createdAt} fallback={card} /> : card;
 		}
+		// AO's own message (a PR nudge, a notice, the user's action) steered into the turn: drawn as it reads between turns.
+		const automation = steeredAutomationOf(item);
+		if (automation) {
+			return <View style={styles.steerRow} testID="steered-automation"><AutomationView automation={automation} createdAt={item.createdAt} />{files(true)}<SteerNote detail={detail} /></View>;
+		}
 		if (isAutomationSteer(detail)) {
 			const sender = detail.senderSessionId?.trim();
-			// AO Cloud's pull request feedback, queued then steered: its event, as it read while queued.
-			if (detail.pullRequestEvent && !sender) {
-				return <View style={styles.steerRow} testID="steered-pull-request-event"><PullRequestEvent automation={detail.pullRequestEvent} createdAt={item.createdAt} />{files(true)}<SteerNote detail={detail} /></View>;
-			}
 			const card = <OriginMessage label={detail.senderDisplayName?.trim() || sender || "Automation"} text={sender ? stripSenderPrefix(text, sender).trim() : text} />;
 			return <View style={styles.steerRow}>{sender ? <OriginMessageView message={item} fallback={card} /> : card}{files(true)}<SteerNote detail={detail} /></View>;
 		}

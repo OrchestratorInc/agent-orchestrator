@@ -19,7 +19,7 @@ import { ORCHESTRATORS_FEATURE, cloudMeQueryKey } from "../../lib/cloud-offering
 import { LOCAL_HOST } from "../../lib/hosts";
 import { queryClient } from "../../lib/query-client";
 import { offlineReason } from "../../lib/remote-host-offline";
-import { checkRepos, repoFailuresText } from "../../lib/repo-add";
+import { canAddRepoDirectly, checkRepos, repoFailuresText } from "../../lib/repo-add";
 import { cloudAgentOffered } from "../../lib/cloud-agents";
 import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
 import { sameRepository } from "../../lib/cloud-project-repos";
@@ -387,6 +387,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const cloudProblem = cloud ? cloudReposProblem(t, draft.cloudPicked) : undefined;
 	const pickedBlocked = Boolean(cloudProblem);
 	const nothingPicked = cloud ? draft.cloudPicked.length === 0 : pickedLocalRows.length === 0;
+	const withoutRepos = nothingPicked || !canMake;
 
 	const cloneRow = async (row: (typeof localRows)[number]): Promise<string | undefined> => {
 		if (row.path || !row.clone) return row.path;
@@ -452,7 +453,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				if (other.length) setStepError(repoFailuresText(other, t("bots.repos.addFailed")));
 				return;
 			}
-			pending = checks.filter((item) => !item.check.ready).map((item) => ({ ...item, hostId }));
+			pending = checks.filter((item) => !canAddRepoDirectly(item.check)).map((item) => ({ ...item, hostId }));
 		} catch (err) {
 			setStepError(apiErrorMessage(err, t("bots.repos.cloneFailed")));
 			return;
@@ -684,20 +685,21 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			heading={t("bots.setup.reposQuestion")}
 			subheading={t("bots.setup.pickMore")}
 			onClose={onClose}
-			// Once made, it is finished with Continue or Add later rather than left without repos.
+			// Once made, it is finished from the footer rather than left without repos.
 			closeDisabled={busy || Boolean(made)}
 			keepOverSettings={Boolean(toSetUp)}
 			footer={toSetUp ? null : (
 				<>
 					<OnboardingBack onClick={onBack} disabled={busy || Boolean(made)} />
-					<Button variant="secondary" disabled={busy || waitingForAgent || (!canMake && !(made && (cloud || hostReady)))} onClick={() => void onCreate(cloud, [])}>
-						{t("bots.setup.later")}
-					</Button>
-					{canMake ? (
-						<Button variant="primary" loading={busy} disabled={busy || waitingForAgent || nothingPicked || pickedBlocked || (cloud && sources.busy)} onClick={() => void continueRepos()}>
+					{withoutRepos ? (
+						<Button variant="primary" loading={busy} disabled={busy || waitingForAgent || (!canMake && !(made && (cloud || hostReady)))} onClick={() => void onCreate(cloud, [])}>
+							{t("bots.setup.later")}
+						</Button>
+					) : (
+						<Button variant="primary" loading={busy} disabled={busy || waitingForAgent || pickedBlocked || (cloud && sources.busy)} onClick={() => void continueRepos()}>
 							{t("bots.setup.continue")}
 						</Button>
-					) : null}
+					)}
 				</>
 			)}
 		>

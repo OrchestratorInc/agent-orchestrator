@@ -2,6 +2,7 @@ import { createContext, useEffect, useMemo, useRef, useState, type FormEvent, ty
 import { useTranslation } from "react-i18next";
 import { ArrowUp, Check } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
+import { reviewOffer } from "../../lib/review-offer";
 import type { ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
@@ -10,11 +11,11 @@ import { BubbleCopyMenu } from "./BubbleCopyMenu";
 import { MessageTimestamp } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
-import { answerText, enumOptions, HISTORY_ACTIONS_CLASS, otherAnswerFields, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
+import { answerText, enumOptions, HISTORY_ACTIONS_CLASS, otherAnswerFields, otherAnswerLabel, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
 
 type Resolve = (requestId: string, action: InputAction, content?: Record<string, unknown>) => Promise<unknown> | void;
 
-/** The open question a bot's chat draws as a timeline card instead of the dock. */
+/** The open question a chat draws as a timeline card instead of the dock. */
 export const BotQuestion = createContext<{
 	id: string;
 	harness?: string;
@@ -28,6 +29,8 @@ type CardQuestion = {
 	multi: boolean;
 	/** The field that takes a "Something else" answer, when the question has one. */
 	other?: string;
+	/** What that field asks for, when the question says so itself. */
+	otherLabel?: string;
 	required: boolean;
 };
 
@@ -54,10 +57,16 @@ export function cardQuestions(activity: ConversationActivity, harness?: string, 
 			options,
 			multi: question[1].type === "array",
 			other: other?.[0],
+			otherLabel: other && otherAnswerLabel(other[1]),
 			required: required.has(question[0]),
 		});
 	}
 	return questions;
+}
+
+/** Whether the chat draws an open question in its timeline: a review offer always, a form a card can draw only in a Bubbles chat. */
+export function asksInTimeline(activity: ConversationActivity, harness: string | undefined, bubbleChat: boolean): boolean {
+	return Boolean(reviewOffer(activity)) || (bubbleChat && Boolean(cardQuestions(activity, harness)));
 }
 
 const blank = (value: unknown) => value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
@@ -196,6 +205,7 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 		answer(question!.multi ? withWritten() : withAnswer(question!.other, draft.trim()));
 	}
 
+	const otherLabel = question.otherLabel ?? t("bots.question.somethingElse");
 	const picked = (value: string) => question.multi
 		? Array.isArray(values[question.name]) && (values[question.name] as string[]).includes(value)
 		: values[question.name] === value;
@@ -222,14 +232,14 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 							<input
 								// oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by the person's own click on the row
 								autoFocus
-								aria-label={t("bots.question.somethingElse")}
+								aria-label={otherLabel}
 								className="h-7 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-passive"
 								disabled={disabled}
 								onChange={(event) => setDraft(event.target.value)}
 								onKeyDown={(event) => {
 									if (event.key === "Escape") setDraft(undefined);
 								}}
-								placeholder={t("bots.question.somethingElse")}
+								placeholder={otherLabel}
 								value={draft}
 							/>
 							<Button type="submit" variant="primary" size="icon-xs" className="rounded-sm" aria-label={t("bots.question.send")} disabled={disabled || !draft?.trim()}>
@@ -237,7 +247,7 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 							</Button>
 						</form>
 					) : (
-						<OptionRow disabled={disabled} label={t("bots.question.somethingElse")} quiet onPick={() => setDraft("")} />
+						<OptionRow disabled={disabled} label={otherLabel} quiet onPick={() => setDraft("")} />
 					)
 				) : null}
 				{error ? <p role="alert" className="px-1.5 pb-1 text-xs text-destructive">{error}</p> : null}
@@ -338,7 +348,7 @@ function OptionText({ label, description, tone }: { label: string; description?:
 }
 
 /** A question card with a reply bubble's hover actions: Copy and the time. */
-function CardRow({ copy, createdAt, children }: { copy: string; createdAt?: string; children: ReactElement }) {
+export function CardRow({ copy, createdAt, children }: { copy: string; createdAt?: string; children: ReactElement }) {
 	return (
 		<div className="group/part flex min-w-0 items-center gap-1" data-bubble-row="">
 			{/* Right-click gives the message's own menu (Copy), not the text selection or the annotation box, as on a bubble. */}

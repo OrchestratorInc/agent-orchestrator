@@ -8,7 +8,7 @@ export type CardQuestion = {
 	options: ReturnType<typeof inputOptions>;
 	multi: boolean;
 	/** The field that takes a "Something else" answer, when the question has one. */
-	other?: { name: string; maxLength?: number };
+	other?: { name: string; label: string; maxLength?: number };
 	required: boolean;
 };
 
@@ -48,9 +48,16 @@ function questionFields(activity: ConversationActivity, harness: string | undefi
 	return undefined;
 }
 
+const writtenAnswerMark = (property: InputProperty) => property._meta?._askUserQuestionCustomAnswer as { isCustomAnswer?: unknown; questionId?: unknown; label?: unknown } | undefined;
+
+function writtenAnswerLabel(property: InputProperty): string {
+	const label = writtenAnswerMark(property)?.label;
+	return typeof label === "string" && label.trim() ? label.trim() : "Something else";
+}
+
 /** The daemon reads the same mark: only a field that carries it takes a written answer. */
 function isWrittenAnswerTo(property: InputProperty, question: string): boolean {
-	const mark = property._meta?._askUserQuestionCustomAnswer as { isCustomAnswer?: unknown; questionId?: unknown } | undefined;
+	const mark = writtenAnswerMark(property);
 	return mark?.isCustomAnswer === true && mark.questionId === question;
 }
 
@@ -62,7 +69,7 @@ export function cardQuestions(activity: ConversationActivity, harness?: string, 
 	const questions = fields?.flatMap(({ prompt, question: [name, property], other }): CardQuestion[] => {
 		const options = inputOptions(property);
 		if (!options.length || (other && (other[1].type !== "string" || (use === "ask" && !isWrittenAnswerTo(other[1], name))))) return [];
-		return [{ name, prompt, options, multi: property.type === "array", other: other && { name: other[0], maxLength: other[1].maxLength }, required: required.includes(name) }];
+		return [{ name, prompt, options, multi: property.type === "array", other: other && { name: other[0], label: writtenAnswerLabel(other[1]), maxLength: other[1].maxLength }, required: required.includes(name) }];
 	});
 	return questions?.length === fields?.length ? questions : undefined;
 }

@@ -372,6 +372,14 @@ export class TerminalLocalEchoController {
 		return { write: this.rollback() };
 	}
 
+	hasDraft(): boolean {
+		return this.draft.length > 0;
+	}
+
+	draftText(): string {
+		return this.draft.map(({ char }) => char).join("");
+	}
+
 	/** Milliseconds until the oldest prediction expires, or null when none are pending. */
 	msUntilTimeout(): number | null {
 		const oldest = this.pending[0] ?? this.slashPending[0];
@@ -408,7 +416,32 @@ export class TerminalLocalEchoController {
 	}
 }
 
+const heldDrafts = new Map<string, { text: () => string; clear: () => void }>();
+/** What reached the remote prompt without Enter, such as a paste. It outlives the terminal's page, as the prompt does. */
+const promptTexts = new Map<string, string>();
+
+/** The unsent text of a cloud session's terminal: what this window put in its prompt, then what it still holds. */
+export function unsentTerminalText(sessionId: string): string {
+	return (promptTexts.get(sessionId) ?? "") + (heldDrafts.get(sessionId)?.text() ?? "");
+}
+
+/** Takes text that is kept elsewhere now out of the terminal's prompt, where it would hold up the move to Chat. */
+export function clearPromptText(sessionId: string): void {
+	if (promptTexts.has(sessionId)) heldDrafts.get(sessionId)?.clear();
+}
+
+/** The prompt's text after input that was sent to it. */
+export function promptTextAfter(text: string, input: string): string {
+	if (input === DEL) return [...text].slice(0, -1).join("");
+	const pasted = input.includes("\x1b[200~");
+	if (!pasted && /[\r\n\x03\x15]/.test(input)) return "";
+	const added = pasted ? input.replace(/\x1b\[20[01]~/g, "").replace(/\r\n?/g, "\n") : input;
+	return !pasted && [...added].some((char) => char < " ") ? text : text + added;
+}
+
 export interface LineBufferedLocalInputMuxOptions {
+	/** The session whose unsent text unsentTerminalText returns. */
+	sessionId?: string;
 	/** Clock override for tests. */
 	now?: () => number;
 }
@@ -438,6 +471,26 @@ export function withLineBufferedLocalInput(
 	let expiryTimer: ReturnType<typeof setTimeout> | null = null;
 	let connectionOpen = false;
 	let disposed = false;
+	const { sessionId } = options;
+	let promptId: string | undefined;
+	const sendToPrompt = (id: string, input: string): void => {
+		promptId = id;
+		if (sessionId) {
+			const text = promptTextAfter(promptTexts.get(sessionId) ?? "", input);
+			if (text) promptTexts.set(sessionId, text);
+			else promptTexts.delete(sessionId);
+		}
+		inner.sendInput(id, input);
+	};
+	const held = {
+		text: () => controller.draftText(),
+		clear: () => {
+			if (promptId === undefined || !connectionOpen) return;
+			emitLocal(controller.discardPredictions().write);
+			sendToPrompt(promptId, "\x15");
+		},
+	};
+	if (sessionId) heldDrafts.set(sessionId, held);
 
 	const emitLocal = (text: string): void => {
 		if (text.length === 0 || disposed) return;
@@ -509,11 +562,11 @@ export function withLineBufferedLocalInput(
 				scheduleExpiry();
 			}
 			if (sendUpstream !== undefined) {
-				inner.sendInput(id, sendUpstream);
+				sendToPrompt(id, sendUpstream);
 				scheduleExpiry();
 			}
 			if (submitUpstream !== undefined) {
-				inner.sendInput(id, submitUpstream);
+				sendToPrompt(id, submitUpstream);
 			}
 		},
 		onData: (id, listener) => {
@@ -541,6 +594,7 @@ export function withLineBufferedLocalInput(
 		dispose: () => {
 			if (disposed) return;
 			disposed = true;
+			if (sessionId && heldDrafts.get(sessionId) === held) heldDrafts.delete(sessionId);
 			clearExpiryTimer();
 			synchronizedOutput.clear();
 			connectionUnsubscribe();
