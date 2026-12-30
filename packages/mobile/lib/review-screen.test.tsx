@@ -68,7 +68,10 @@ vi.mock("expo-router", async () => {
 	return {
 		Stack: { Toolbar },
 		useLocalSearchParams: () => ({ sessionId: "worker-1", prNumber: "12", prUrl: "https://github.com/acme/repo/pull/12", hostId: fixtures.hostId }),
-		useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(() => page.focused ? effect() : undefined, [effect, page.focused]),
+		useFocusEffect: (effect: () => void | (() => void)) => {
+			const { focused } = page;
+			React.useEffect(() => focused ? effect() : undefined, [effect, focused]);
+		},
 		useNavigation: () => ({ setOptions: vi.fn(), getState: () => ({ routes: [], index: 0 }) }),
 		useRouter: () => ({ push: vi.fn(), back: vi.fn(), canGoBack: () => false }),
 	};
