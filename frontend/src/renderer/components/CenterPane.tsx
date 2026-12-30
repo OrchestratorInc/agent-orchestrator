@@ -27,11 +27,11 @@ import { clampTerminalFontSize, initialTerminalFontSize, terminalFontSizeStorage
 import { createTerminalMux, muxUrlFromApiBase } from "../lib/terminal-mux";
 import { getAgentActivityView } from "../lib/session-presentation";
 import { agentLabel } from "../lib/agent-options";
-import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
+import { isMacPlatform } from "../lib/platform";
 import { aoBridge } from "../lib/bridge";
 import { handleTerminalTabListKeyDown } from "../lib/terminal-tabs";
 import { cn } from "../lib/utils";
-import { sidebarOccupiesLayout, useUiStore, type Theme } from "../stores/ui-store";
+import type { Theme } from "../stores/ui-store";
 import type { TerminalTarget } from "../types/terminal";
 import { canArchiveWorkerSession, isOrchestratorSession, type WorkspaceSession } from "../types/workspace";
 import { AgentAvatar } from "./AgentAvatar";
@@ -104,7 +104,6 @@ type AuxiliaryTab =
 	| { key: string; kind: "workspace"; tab: CenterPaneWorkspaceTab };
 
 const isMac = isMacPlatform();
-const isLinux = isLinuxPlatform();
 
 const PANE_DRAG_IGNORE = "[data-terminal-tab-action],input,a";
 
@@ -219,7 +218,6 @@ export function CenterPane({
 		() => remoteBase ? () => createTerminalMux(muxUrlFromApiBase(remoteBase)) : undefined,
 		[remoteBase],
 	);
-	const isSidebarOpen = useUiStore(sidebarOccupiesLayout);
 	const sessionId = session?.id;
 	const splitHiddenTabKeys = useSplitHiddenTabKeys();
 	const closeFocusedSplitPane = useSplitCloseFocused();
@@ -512,10 +510,7 @@ export function CenterPane({
 			leading={<SessionOwnerCrumb ownerName={session?.ownerName} />}
 			fullscreen={isFullscreen}
 			actions={topbarActions}
-			clearanceClassName={cn(
-				!isFullscreen && isMac && "session-topbar-titlebar-clearance-mac",
-				!isFullscreen && !isSidebarOpen && isLinux && "session-topbar-titlebar-clearance-linux",
-			)}
+			clearanceClassName={cn(!isFullscreen && isMac && "session-topbar-titlebar-clearance-mac")}
 			clearanceRef={clearanceRef}
 			tabsTrailing={tabStripAction}
 			hideActions={isFullscreen}

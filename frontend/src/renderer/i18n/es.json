@@ -7983,7 +7983,7 @@
 	"files.unsavedNativeMessage": "Algunos archivos editados tienen cambios que aún no se han guardado.",
 	"files.unsavedNativeDetail": "Si sales ahora, se descartarán los cambios sin guardar de tus archivos de Cloud editados. Quédate para guardarlos primero.",
 	"shell.titlebarNavLabel": "Navegación de la ventana",
-	"titlebar.menuBar": "Barra de menús",
+	"titlebar.appMenu": "Menú de la aplicación",
 	"markdownPreview.loading": "Cargando vista previa del archivo",
 	"markdownPreview.frontmatterReadFailed": "No se pudo leer el frontmatter de este archivo.",
 	"chat.path.openDefaultApp": "Abrir en la app predeterminada",
