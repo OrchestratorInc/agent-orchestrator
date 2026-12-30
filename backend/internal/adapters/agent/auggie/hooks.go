@@ -2,11 +2,13 @@ package auggie
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
@@ -101,10 +103,11 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if err := installAuggieHookScripts(absoluteWorkspace, executable); err != nil {
 		return errors.Errorf("auggie.GetAgentHooks: %w", err)
 	}
-	if err := auggieHooksManager(absoluteWorkspace).Install(ctx, absoluteWorkspace); err != nil {
-		return err
+	manager := auggieHooksManager(absoluteWorkspace)
+	manager.EditSettings = func(settings map[string]json.RawMessage) {
+		browsertool.UpdateMCPSettings(settings, browsertool.Server(browsertool.TerminalCommand(cfg)))
 	}
-	return nil
+	return manager.Install(ctx, absoluteWorkspace)
 }
 
 func installAuggieHookScripts(workspacePath, executable string) error {
