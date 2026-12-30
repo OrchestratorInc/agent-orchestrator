@@ -11,6 +11,7 @@ ao verify --with feature/cart --with '#12'             # several branches or pul
 ao verify --with '#12' --with acme/shop-app#34         # with a change of another repository
 ao verify --url http://127.0.0.1:41234/                # an app that already runs elsewhere
 ao verify --on here                                    # on this computer, whatever is chosen
+ao verify --with-me -- ./approve.sh                    # a person does some of the steps
 ```
 
 ## Where it runs
@@ -113,6 +114,31 @@ ao browser wait --text "Show all products"
 - Read the report before you say it works.
 - Run it in the background when your shell tool has a short time limit. An
   interrupted run stops the app.
+
+## A person does a step
+
+Some steps are a person's in real use: a sign-in on another page, an approval.
+Without anybody there the test does them, with a stand-in for the outside
+service. With `--with-me` the person does them:
+
+```bash
+ao verify say "Orchestrator asks before anything runs"
+ao verify ask "Approve the request" || ao browser click "#approve"
+until ao browser wait --text "Approved"; do sleep 1; done
+```
+
+- `ao verify ask` says what to do and returns at once. The next line waits for
+  the result, as long as the person needs: `--with-me` adds an hour to the test's
+  time limit. Without it `ask` fails, so what follows `||` runs instead.
+- `--with-me` opens the app in this session's Browser tab, also when it runs on
+  another machine. Use it when the person wants to take part. Tell them first
+  what they will be asked and to open the Browser tab, then run it in the
+  background and pass on each `YOUR TURN` line.
+- The person has a browser of their own. The video shows the test's browser, so
+  their clicks are in it only when the recipe's page is a shared screen, such as
+  a desktop app's.
+- Never ask for a real password or a real account of another service: the test
+  is recorded. Use a stand-in or a test account.
 
 ## Several runs on one machine
 

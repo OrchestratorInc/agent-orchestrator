@@ -18,6 +18,10 @@ def desk(*args):
     return json.loads(out) if out else None
 def js(code): return desk("eval", code)
 def text(): return desk("text")
+def web():
+    """The text of the page in the web browser, where the app opens links such as a sign-in page. Empty without one."""
+    try: return desk("browser", "text")
+    except AssertionError: return ""
 
 def until(what, check, seconds=20):
     end = time.time() + seconds
@@ -29,14 +33,18 @@ def until(what, check, seconds=20):
 
 def say(words): run(["ao", "verify", "say", words])  # a subtitle in the video
 def cut(): run(["ao", "verify", "cut"])  # what follows is not in the video
+def ask(words, done, alone, seconds=1800):
+    """A step for the person who takes part (`ao verify --with-me`): it waits until done() is true. Without one, alone() does the step."""
+    if subprocess.run(["ao", "verify", "ask", words]).returncode: alone(); seconds = 60
+    return until(words, done, seconds)
 
-def find(css, name=None): return desk("find", css, *([name] if name else []))
-def point(css, name=None):
-    spot = until(f"{name or css} can be clicked", lambda: (f := find(css, name)) and f["visible"] and not f["disabled"] and f)
+def find(css, name=None, browser=False): return desk(*(["browser"] if browser else []), "find", css, *([name] if name else []))
+def point(css, name=None, browser=False):
+    spot = until(f"{name or css} can be clicked", lambda: (f := find(css, name, browser)) and f["visible"] and not f["disabled"] and f)
     box = json.loads(json.loads(ao("eval", "JSON.stringify((() => { const c = document.querySelector('#screen canvas'), r = c.getBoundingClientRect(); return [r.x, r.y, r.width / c.width]; })())").splitlines()[-1]))
     return round(box[0] + spot["x"] * box[2]), round(box[1] + spot["y"] * box[2])
-def click(css, name=None, pause=0.6):
-    x, y = point(css, name)
+def click(css, name=None, pause=0.6, browser=False):
+    x, y = point(css, name, browser)
     ao("mouse", "move", x, y); time.sleep(pause); ao("mouse", "down"); ao("mouse", "up"); time.sleep(0.3)
 def button(name, **more): click("button", name, **more)
 def write(words): inside("env", "DISPLAY=:9", "xdotool", "type", "--delay", "40", words); time.sleep(0.3)
@@ -47,6 +55,7 @@ def quit_app():
     button("Application menu"); point("[role=menuitem]", "Quit Orchestrator Completely"); time.sleep(1)
     cut(); click("[role=menuitem]", "Quit Orchestrator Completely"); return desk("closed")  # the empty screen is not in the video
 def start_app(): desk("start")
+def close_browser(): inside("pkill", "-f", "user-data-dir=/home/desk/browser"); time.sleep(1)
 
 def open_screen():
     ao("open", URL); until("the screen is connected", lambda: "yes" in ao("eval", "document.body.dataset.ready ?? ''"), 60)

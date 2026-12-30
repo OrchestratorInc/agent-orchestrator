@@ -34,11 +34,17 @@ export DISPLAY=:9
 Xvfb :9 -screen 0 "${AO_DESKTOP_SCREEN}x24" -nolisten tcp >/tmp/xvfb.log 2>&1 &
 until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep 0.2; done
 mkdir -p ~/.config/openbox
-echo '<openbox_config xmlns="http://openbox.org/3.4/rc"><applications><application class="*" type="normal"><decor>no</decor><maximized>yes</maximized></application></applications></openbox_config>' > ~/.config/openbox/rc.xml
+echo '<openbox_config xmlns="http://openbox.org/3.4/rc"><applications><application class="*" type="normal"><decor>no</decor><maximized>yes</maximized></application><application class="Chromium*" type="normal"><decor>yes</decor><maximized>no</maximized><position force="yes"><x>-24</x><y>40</y></position></application></applications></openbox_config>' > ~/.config/openbox/rc.xml
 eval "$(dbus-launch --sh-syntax)"; export DBUS_SESSION_BUS_ADDRESS XDG_CURRENT_DESKTOP=GNOME
 printf '\n' | gnome-keyring-daemon --unlock --components=secrets >/dev/null
 openbox >/tmp/openbox.log 2>&1 &
 x11vnc -display :9 -localhost -rfbport 5900 -forever -shared -nopw -noxdamage -quiet >/tmp/vnc.log 2>&1 &
+
+# A server with a certificate of its own names its authority's file, for the browser. The app gets it in NODE_EXTRA_CA_CERTS.
+if [ -n "${AO_DESKTOP_CA:-}" ]; then
+  mkdir -p ~/.pki/nssdb; certutil -d "sql:$HOME/.pki/nssdb" -N --empty-password
+  certutil -d "sql:$HOME/.pki/nssdb" -A -t C,, -n test -i "$AO_DESKTOP_CA"
+fi
 
 export AO_TELEMETRY_RENDERER=off AO_TELEMETRY_EVENTS=off AO_TELEMETRY_REMOTE=off
 # Skips the first-run tour.

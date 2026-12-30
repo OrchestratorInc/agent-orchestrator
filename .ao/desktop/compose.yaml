@@ -12,6 +12,8 @@ services:
       AO_CLOUD_CONTROL_PLANE_URL: ${AO_CLOUD_CONTROL_PLANE_URL:-http://127.0.0.1:9}
       # Ports on the app's own 127.0.0.1 that lead to other containers: "8081=server:8080 9000=files:9000".
       AO_DESKTOP_FORWARD: ${AO_DESKTOP_FORWARD:-}
+      # A file with one more certificate authority that the browser trusts.
+      AO_DESKTOP_CA: ${AO_DESKTOP_CA:-}
       # The size of the video: 1280x720 at its density.
       AO_DESKTOP_SCREEN: ${AO_DESKTOP_SCREEN:-1920x1080}
       AO_DESKTOP_SCALE: ${AO_DESKTOP_SCALE:-1.5}

@@ -1,20 +1,24 @@
-// Looks at the running desktop app (never clicks in it): `desk text | find <css> [text] | eval <js> | health | start | stop`.
+// Looks at the running desktop app (never clicks in it): `desk text | find <css> [text] | eval <js> | health | start | closed`.
+// `desk browser text | find | eval` looks at the page in the web browser beside it.
 import { spawn } from "node:child_process";
 import { existsSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 
-const CDP = "http://127.0.0.1:9222", DATA = `${homedir()}/.ao/dev`;
+const browser = process.argv[2] === "browser";
+const CDP = `http://127.0.0.1:${browser ? 9223 : 9222}`, DATA = `${homedir()}/.ao/dev`;
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
-const page = async () => (await (await fetch(`${CDP}/json/list`)).json()).find((t) => t.type === "page" && /localhost:|127\.0\.0\.1:|index\.html/.test(t.url));
+const page = async () => (await (await fetch(`${CDP}/json/list`)).json()).find((t) => t.type === "page" && (browser || /localhost:|127\.0\.0\.1:|index\.html/.test(t.url)));
 
 async function evaluate(code) {
 	const target = await page();
-	if (!target) throw new Error("the app has no window");
+	if (!target) throw new Error(browser ? "the browser shows no page" : "the app has no window");
 	const ws = new WebSocket(target.webSocketDebuggerUrl);
 	await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = () => no(new Error("no debugging socket")); });
-	const answer = new Promise((ok) => { ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id === 1) ok(d); }; });
+	// A page that is replaced meanwhile, as in a browser that just starts, never answers.
+	const answer = new Promise((ok, no) => { ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id === 1) ok(d); }; setTimeout(() => no(new Error("the page did not answer")), 5000); });
 	ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: `(async () => { ${code} })()`, awaitPromise: true, returnByValue: true } }));
-	const { result } = await answer; ws.close();
+	const { result, error } = await answer; ws.close();
+	if (error) throw new Error(error.message);
 	if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? "page error");
 	return result.result.value;
 }
@@ -41,7 +45,7 @@ async function waitClosed() {
 	for (let i = 0; i < 120; i++) { if (!(await alive())) { let daemon = "gone"; try { await health(); daemon = "still running"; } catch {} return { app: "closed", daemon }; } await sleep(500); }
 	throw new Error("the app is still open");
 }
-const [command, ...args] = process.argv.slice(2);
+const [command, ...args] = process.argv.slice(browser ? 3 : 2);
 const commands = {
 	text: () => evaluate("return document.body.innerText"),
 	eval: () => evaluate(args[0]),

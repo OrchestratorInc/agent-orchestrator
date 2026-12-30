@@ -29,6 +29,7 @@ const RecipePath = ".ao/verify.json"
 const (
 	defaultReadyTimeout = 5 * time.Minute
 	defaultTestTimeout  = 10 * time.Minute
+	personTimeout       = time.Hour
 	stopTimeout         = time.Minute
 	demoTimeout         = 5 * time.Minute
 	stopGrace           = 10 * time.Second
@@ -133,6 +134,9 @@ type Options struct {
 	// BrowserProgram is agent-browser, which gives the run a browser of its own
 	// when Browser is nil. Without either, nothing is recorded.
 	BrowserProgram string
+	// Show gets the running app's address when a person takes part in the test.
+	// AO_VERIFY_WITH_ME then tells the test so, and it has time to wait for them.
+	Show func(address string)
 	// Log receives progress and the test's own output.
 	Log io.Writer
 	// Env is the environment of the recipe's commands; nil is this process's.
@@ -142,6 +146,9 @@ type Options struct {
 	browserEnv    []string
 	kept          bool
 }
+
+// WithPersonEnv is set for a test that can ask a person to do a step.
+const WithPersonEnv = "AO_VERIFY_WITH_ME"
 
 // Step is one part of a run.
 type Step struct {
@@ -164,8 +171,10 @@ type Result struct {
 	// Machine is the one it ran on, when that is not the computer it was asked
 	// for on.
 	Machine string `json:"machine,omitempty"`
-	Steps   []Step `json:"steps"`
-	Video   string `json:"video,omitempty"`
+	// WithPerson is a run in which a person could do steps of the test.
+	WithPerson bool   `json:"withPerson,omitempty"`
+	Steps      []Step `json:"steps"`
+	Video      string `json:"video,omitempty"`
 	// Recording is the whole recording when Video is a demo made from it.
 	Recording string `json:"recording,omitempty"`
 	Sheet     string `json:"contactSheet,omitempty"`
@@ -313,6 +322,10 @@ func (o *Options) check(ctx context.Context, result *Result, exited chan error) 
 	}
 	defer release()
 	stopRecording := o.record(ctx, result)
+	if o.Show != nil {
+		result.WithPerson = true
+		o.Show(o.Recipe.URL)
+	}
 	result.OK = result.Step(o.Log, "Test it", func() (string, error) { return o.test(ctx, result) })
 	select {
 	case err := <-exited:
@@ -489,11 +502,15 @@ func (o *Options) demo(ctx context.Context, result *Result, video, recording, sh
 	result.Video, result.NoVideo = "", "it could not be made from the recording: "+err.Error()
 }
 
-func (r Recipe) testTimeout() time.Duration {
-	if r.TestTimeoutSeconds > 0 {
-		return time.Duration(r.TestTimeoutSeconds) * time.Second
+func (o *Options) testTimeout() time.Duration {
+	limit := defaultTestTimeout
+	if o.Recipe.TestTimeoutSeconds > 0 {
+		limit = time.Duration(o.Recipe.TestTimeoutSeconds) * time.Second
 	}
-	return defaultTestTimeout
+	if o.Show != nil {
+		limit += personTimeout
+	}
+	return limit
 }
 
 // runTree runs the command and ends what it left running. A command that
@@ -511,7 +528,7 @@ func (o *Options) test(ctx context.Context, result *Result) (string, error) {
 	if strings.TrimSpace(o.Recipe.Test) == "" {
 		return "the app answers; the recipe has no test", nil
 	}
-	limit := o.Recipe.testTimeout()
+	limit := o.testTimeout()
 	log, err := os.Create(filepath.Join(o.OutDir, "test.log"))
 	if err != nil {
 		return "", err
@@ -522,6 +539,9 @@ func (o *Options) test(ctx context.Context, result *Result) (string, error) {
 	defer cancel()
 	cmd := o.command(testCtx, o.Recipe.Test)
 	cmd.Env = append(cmd.Env, o.browserEnv...)
+	if o.Show != nil {
+		cmd.Env = append(cmd.Env, WithPersonEnv+"=1")
+	}
 	out := io.MultiWriter(log, o.Log)
 	cmd.Stdout, cmd.Stderr = out, out
 	err = runTree(cmd)

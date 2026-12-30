@@ -59,7 +59,7 @@ func (o *Options) takeBrowser(ctx context.Context) (release func(), err error) {
 		return nil, err
 	}
 	// Outlasts a test that leaves the browser alone; closes what a killed one left.
-	idle := o.Recipe.testTimeout() + stopTimeout
+	idle := o.testTimeout() + stopTimeout
 	o.browserEnv = []string{
 		BrowserProgramVariable + "=" + o.BrowserProgram,
 		"AGENT_BROWSER_CONFIG=" + config,

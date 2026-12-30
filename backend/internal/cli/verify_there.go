@@ -15,11 +15,13 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -56,12 +58,16 @@ type verifyOrder struct {
 	With      []verify.With   `json:"with,omitempty"`
 	Size      image.Point     `json:"size"`
 	Test      string          `json:"test,omitempty"`
+	// WithMe is a run with a person at this computer, who gets the app's address.
+	WithMe bool `json:"withMe,omitempty"`
 	// Env are this computer's AO_VERIFY_ variables: a recipe can have options.
 	Env []string `json:"env,omitempty"`
 }
 
 type verifyFrame struct {
 	Log string `json:"log,omitempty"`
+	// App is the address there of the running app, for the person who takes part.
+	App string `json:"app,omitempty"`
 	// Result is followed by the files. The others are why there is none.
 	Result    *verify.Result `json:"result,omitempty"`
 	NotTested string         `json:"notTested,omitempty"`
@@ -92,7 +98,7 @@ func (c *commandContext) verifyThere(ctx context.Context, log io.Writer, root st
 	if os.Getenv(agentTokenEnv) != "" {
 		return nil, exitError{code: exitRefused, err: errors.New("a test on another machine is refused while " + agentTokenEnv + " is set: it would run as your signed-in account, not as the token")}
 	}
-	order := verifyOrder{Key: checkoutKey(root), With: slices.Clone(run.with), Size: run.size, Test: run.test}
+	order := verifyOrder{Key: checkoutKey(root), With: slices.Clone(run.with), Size: run.size, Test: run.test, WithMe: run.show != nil}
 	for _, variable := range os.Environ() {
 		if strings.HasPrefix(variable, "AO_VERIFY_") {
 			order.Env = append(order.Env, variable)
@@ -157,7 +163,20 @@ func (c *commandContext) verifyThere(ctx context.Context, log io.Writer, root st
 			_, _ = io.Copy(conn, objects)
 		}
 	}()
-	result, err := receiveVerify(conn, log, run.outDir)
+	forwarding, stopForwarding := context.WithCancel(ctx)
+	defer stopForwarding()
+	var show func(app string)
+	if run.show != nil {
+		show = func(app string) {
+			address, err := there.forwardApp(forwarding, app, log)
+			if err != nil {
+				_, _ = fmt.Fprintln(log, "The app cannot be shown on this computer:", err)
+				return
+			}
+			run.show(log, address)
+		}
+	}
+	result, err := receiveVerify(conn, log, run.outDir, show)
 	if err != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -172,9 +191,29 @@ func (c *commandContext) verifyThere(ctx context.Context, log io.Writer, root st
 	return result, nil
 }
 
+// forwardApp makes the app at this address of --host answer on this computer.
+func (c *commandContext) forwardApp(ctx context.Context, app string, log io.Writer) (string, error) {
+	address, err := url.Parse(app)
+	if err != nil {
+		return "", err
+	}
+	port, err := strconv.Atoi(address.Port())
+	if err != nil {
+		return "", fmt.Errorf("%s has no port", app)
+	}
+	host, serve, err := forwardPort(ctx, port, func(ctx context.Context) (net.Conn, error) { return c.dialHostLoopback(ctx, port) }, log)
+	if err != nil {
+		return "", err
+	}
+	go func() { _ = serve() }()
+	address.Host = host
+	return address.String(), nil
+}
+
 // receiveVerify prints the output of the test that runs at the other end of
-// conn, and puts its files in outDir.
-func receiveVerify(conn net.Conn, log io.Writer, outDir string) (*verify.Result, error) {
+// conn, and puts its files in outDir. show gets the address there of an app that
+// a person takes part in; it is nil when nobody does.
+func receiveVerify(conn net.Conn, log io.Writer, outDir string, show func(app string)) (*verify.Result, error) {
 	in := bufio.NewReader(&watchedConn{conn})
 	for {
 		line, err := in.ReadBytes('\n')
@@ -186,6 +225,9 @@ func receiveVerify(conn net.Conn, log io.Writer, outDir string) (*verify.Result,
 			return nil, fmt.Errorf("an answer that this ao does not know: %w", err)
 		}
 		_, _ = io.WriteString(log, frame.Log)
+		if frame.App != "" && show != nil {
+			show(frame.App)
+		}
 		switch {
 		case frame.NotTested != "":
 			return nil, notTestedError{reason: frame.NotTested}
@@ -347,6 +389,9 @@ func (c *commandContext) verifyOrdered(ctx context.Context, dataDir string, in *
 	place := filepath.Join(lockDir, "checkouts", order.Key)
 	run := verifyRun{with: order.With, folders: map[string]string{}, size: order.Size, test: order.Test,
 		outDir: filepath.Join(place, "report"), branch: order.Checkouts[0].Branch}
+	if order.WithMe {
+		run.show = func(_ io.Writer, address string) { log.send(verifyFrame{App: address}) }
+	}
 	_ = os.RemoveAll(run.outDir)
 	if err := os.MkdirAll(run.outDir, 0o700); err != nil {
 		return "", remove, nil, err

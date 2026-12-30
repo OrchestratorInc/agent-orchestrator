@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -23,8 +24,9 @@ import (
 const otherMachine = "h_box"
 
 // aRemoteHost is another of the account's machines, on which new agents start.
-// It tests with a real `ao verify-host` when tests is true.
-func aRemoteHost(t *testing.T, tests bool) (stop func()) {
+// It tests with a real `ao verify-host` when tests is true. opened gets what a
+// session of this computer shows in its Browser tab.
+func aRemoteHost(t *testing.T, tests bool, opened func(address string)) (stop func()) {
 	t.Helper()
 	cfg := setConfigEnv(t)
 	account := httptest.NewServer(http.NotFoundHandler())
@@ -56,6 +58,14 @@ func aRemoteHost(t *testing.T, tests bool) (stop func()) {
 		t.Fatal(err)
 	}
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/sessions/shop-1/preview" {
+			var shown struct{ URL string }
+			if err := json.NewDecoder(r.Body).Decode(&shown); err != nil {
+				t.Error(err)
+			}
+			opened(shown.URL)
+			return
+		}
 		if r.URL.Path != "/api/v1/settings" {
 			http.NotFound(w, r)
 			return
@@ -113,7 +123,7 @@ func runningApp(t *testing.T) string {
 }
 
 func TestVerifyRunsOnTheMachineThatNewAgentsStartOn(t *testing.T) {
-	aRemoteHost(t, true)
+	aRemoteHost(t, true, nil)
 	shopCheckout(t, runningApp(t))
 	t.Setenv("AO_VERIFY_OPTION", "full")
 	dir := t.TempDir()
@@ -149,8 +159,58 @@ func TestVerifyRunsOnTheMachineThatNewAgentsStartOn(t *testing.T) {
 	}
 }
 
+// A person at this computer reaches the running app, wherever it is, while its
+// test waits for them.
+func TestAPersonTakesPartInATest(t *testing.T) {
+	did := filepath.Join(t.TempDir(), "did")
+	aRemoteHost(t, true, func(address string) {
+		res, err := http.Get(address + "committed.txt") //nolint:gosec,noctx // the app of this test
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = res.Body.Close() }()
+		page, _ := io.ReadAll(res.Body)
+		if err := os.WriteFile(did, page, 0o600); err != nil {
+			t.Error(err)
+		}
+	})
+	root := shopCheckout(t, runningApp(t))
+	script := "#!/bin/sh\n[ \"$AO_VERIFY_WITH_ME\" ] || exit 5\nfor i in $(seq 200); do [ \"$(cat \"$AO_VERIFY_OPTION\" 2>/dev/null)\" = committed ] && exit 0; sleep 0.05; done; exit 6\n"
+	if err := os.WriteFile(filepath.Join(root, "person.sh"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AO_VERIFY_OPTION", did)
+	t.Setenv("AO_SESSION_ID", "shop-1")
+	for _, machine := range []string{"build box", "here"} {
+		_ = os.Remove(did)
+		dir := t.TempDir()
+		out, _, err := executeCLI(t, noBrowserProgram, "verify", "--with-me", "--on", machine, "--out", dir, "--", "./person.sh")
+		if err != nil || !strings.Contains(out, "It is open in the session's Browser tab.") {
+			t.Errorf("%s: err = %v\n%s", machine, err, out)
+		}
+		if report, _ := os.ReadFile(filepath.Join(dir, "report.html")); !strings.Contains(string(report), "A person took part.") {
+			t.Errorf("%s: the report does not say that a person took part", machine)
+		}
+	}
+	if out, _, err := executeCLI(t, noBrowserProgram, "verify", "--on", "here", "--out", t.TempDir(), "--", "./person.sh"); err == nil || !strings.Contains(out, "exit status 5") {
+		t.Errorf("nobody takes part: err = %v\n%s", err, out)
+	}
+}
+
+func TestATestAsksOnlyAPersonWhoTakesPart(t *testing.T) {
+	t.Setenv("AO_VERIFY_WITH_ME", "")
+	if _, _, err := executeCLI(t, noBrowserProgram, "verify", "ask", "Approve it"); ExitCode(err) != 1 {
+		t.Errorf("nobody takes part: err = %v", err)
+	}
+	t.Setenv("AO_VERIFY_WITH_ME", "1")
+	if out, _, err := executeCLI(t, noBrowserProgram, "verify", "ask", "Approve it"); err != nil || out != "YOUR TURN: Approve it\n" {
+		t.Errorf("out = %q, err = %v", out, err)
+	}
+}
+
 func TestVerifySaysWhatDoesNotGoToAnotherMachine(t *testing.T) {
-	aRemoteHost(t, true)
+	aRemoteHost(t, true, nil)
 	root := shopCheckout(t, `{"version":1,"start":"exit 3","url":"http://127.0.0.1:9/"}`)
 	outside := filepath.Join(t.TempDir(), "flow.sh")
 	if err := os.WriteFile(outside, []byte("true"), 0o700); err != nil {
@@ -180,7 +240,7 @@ func TestVerifySaysWhatDoesNotGoToAnotherMachine(t *testing.T) {
 // A test that cannot run is no pass and no failure, and never moves to this
 // computer by itself.
 func TestVerifySaysWhenNothingCanBeTested(t *testing.T) {
-	stop := aRemoteHost(t, false)
+	stop := aRemoteHost(t, false, nil)
 	shopCheckout(t, `{"version":1,"start":"docker compose up","url":"http://127.0.0.1:9/"}`)
 	verify := func(want string, args ...string) {
 		t.Helper()

@@ -76,45 +76,57 @@ func (c *commandContext) forwardPreview(ctx context.Context, cmd *cobra.Command,
 	if c.host == "" {
 		return c.printResult(cmd.OutOrStdout(), map[string]string{"url": app.String()}, app.String())
 	}
+	address, serve, err := forwardPort(ctx, port, dial, cmd.ErrOrStderr())
+	if err != nil {
+		return err
+	}
+	app.Host = address
+	if err := c.printResult(cmd.OutOrStdout(), map[string]string{"url": app.String()}, app.String()); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Forwarding to session %s on %s. Press Ctrl-C to stop.\n", session, c.host)
+	return serve()
+}
+
+// forwardPort opens a port of this computer for the app that dial reaches.
+// serve forwards its connections until ctx ends.
+func forwardPort(ctx context.Context, port int, dial func(context.Context) (net.Conn, error), problems io.Writer) (address string, serve func() error, err error) {
 	// The app's own port, when it is free, keeps addresses in its pages right.
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
 		listener, err = (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	}
 	if err != nil {
-		return err
+		return "", nil, err
 	}
-	app.Host = listener.Addr().String()
-	if err := c.printResult(cmd.OutOrStdout(), map[string]string{"url": app.String()}, app.String()); err != nil {
-		return err
-	}
-	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Forwarding to session %s on %s. Press Ctrl-C to stop.\n", session, c.host)
 	context.AfterFunc(ctx, func() { _ = listener.Close() })
-	for {
-		local, err := listener.Accept()
-		if errors.Is(err, net.ErrClosed) {
-			return nil // ctx ended
-		}
-		if err != nil {
-			return err
-		}
-		go func() {
-			defer func() { _ = local.Close() }()
-			remote, err := dial(ctx)
+	return listener.Addr().String(), func() error {
+		for {
+			local, err := listener.Accept()
+			if errors.Is(err, net.ErrClosed) {
+				return nil // ctx ended
+			}
 			if err != nil {
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "No connection to the app: %v\n", err)
-				return
+				return err
 			}
-			defer func() { _ = remote.Close() }()
-			ended := make(chan struct{}, 2)
-			go func() { _, _ = io.Copy(remote, local); ended <- struct{}{} }()
-			go func() { _, _ = io.Copy(local, remote); ended <- struct{}{} }()
-			select {
-			case <-ended:
-			case <-ctx.Done():
-			}
-		}()
-	}
+			go func() {
+				defer func() { _ = local.Close() }()
+				remote, err := dial(ctx)
+				if err != nil {
+					_, _ = fmt.Fprintf(problems, "No connection to the app: %v\n", err)
+					return
+				}
+				defer func() { _ = remote.Close() }()
+				ended := make(chan struct{}, 2)
+				go func() { _, _ = io.Copy(remote, local); ended <- struct{}{} }()
+				go func() { _, _ = io.Copy(local, remote); ended <- struct{}{} }()
+				select {
+				case <-ended:
+				case <-ctx.Done():
+				}
+			}()
+		}
+	}, nil
 }
 
 // sessionApp is the address of the app that the session shows now, and its port.

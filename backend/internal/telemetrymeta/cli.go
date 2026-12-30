@@ -213,6 +213,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao preview":                                {},
 	"ao verify":                                 {},
 	"ao verify cut":                             {},
+	"ao verify ask":                             {},
 	"ao verify say":                             {},
 	"ao preview clear":                          {},
 	"ao preview forward":                        {},

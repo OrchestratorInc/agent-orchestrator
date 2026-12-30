@@ -31,6 +31,7 @@ const envSessionArtifactsDir = "AO_SESSION_ARTIFACTS_DIR"
 func newVerifyCommand(ctx *commandContext) *cobra.Command {
 	var with, repos []string
 	var run verifyRun
+	var withMe bool
 	var size string
 	cmd := &cobra.Command{
 		Use:   "verify [-- <test command>]",
@@ -57,6 +58,9 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 			"back here. A remote host installs Docker, a recording browser and other programs of the\n" +
 			"recipe's needs first when it lacks them; this computer never does. When the test cannot run\n" +
 			"at all, the command says why and exits 77: nothing was tested, and nothing failed.\n\n" +
+			"--with-me is for a run in which a person does some steps, such as a sign-in or an\n" +
+			"approval. It opens the running app in the session's Browser tab, or prints its address,\n" +
+			"and the test hands over with `ao verify ask`.\n\n" +
 			"--url tests an app that already runs at that address, such as a preview of the branch\n" +
 			"on another machine. Nothing is started or stopped.\n\n" +
 			"In a Cloud session the report and the video are added to the session's artifacts.\n" +
@@ -69,6 +73,7 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
   ao verify --with '#12' --with acme/shop-app#34
   ao verify --repo app=../shop-app
   ao verify --on build-box
+  ao verify --with-me -- ./e2e/approve.sh
   ao verify --url http://127.0.0.1:41234/`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 && cmd.ArgsLenAtDash() != 0 {
@@ -93,6 +98,9 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 			// SIGHUP is a closed terminal, such as an ended session's: the app stops then too.
 			runCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 			defer stop()
+			if withMe {
+				run.show = func(log io.Writer, address string) { ctx.showApp(runCtx, log, address) }
+			}
 			return ctx.verify(runCtx, cmd, run)
 		},
 	}
@@ -102,10 +110,11 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&run.url, "url", "", "test the app that already runs at this address")
 	cmd.Flags().StringVar(&size, "size", "", "the browser page's size, such as 390x844 for a phone (default: 1280x720 in a browser of the run's own)")
 	cmd.Flags().StringVar(&run.machine, "on", "", "test on this machine of your account, by `NAME` or ID from ao hosts, or on this computer with here (default: where new agents start)")
+	cmd.Flags().BoolVar(&withMe, "with-me", false, "a person takes part: show them the running app, and let the test wait for their steps")
 	cmd.MarkFlagsMutuallyExclusive("url", "on")
 	cmd.MarkFlagsMutuallyExclusive("url", "with")
 	cmd.MarkFlagsMutuallyExclusive("url", "repo")
-	cmd.AddCommand(newVerifySayCommand(), newVerifyCutCommand())
+	cmd.AddCommand(newVerifySayCommand(), newVerifyCutCommand(), newVerifyAskCommand())
 	return markJSON(cmd)
 }
 
@@ -140,6 +149,39 @@ func newVerifyCutCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE:  func(*cobra.Command, []string) error { return sayInVideo("") },
 	}
+}
+
+func newVerifyAskCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "ask <step>",
+		Short: "Hand a step of the test over to the person who takes part",
+		Long: "Say what the person who takes part in the `ao verify --with-me` run should do now. The\n" +
+			"command does not wait: the test then waits for what their step changes.\n\n" +
+			"It fails when no person takes part, so that the test does the step itself.",
+		Example: `  ao verify ask "Approve the request" || ao browser click "#approve"
+  until ao browser wait --text "Approved"; do sleep 1; done`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if os.Getenv(verify.WithPersonEnv) == "" {
+				return errors.New("no person takes part (--with-me): the test does this step itself")
+			}
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "YOUR TURN: "+strings.TrimSpace(args[0]))
+			return nil
+		},
+	}
+}
+
+// showApp shows the running app to the person who takes part in its test.
+func (c *commandContext) showApp(ctx context.Context, log io.Writer, address string) {
+	_, _ = fmt.Fprintf(log, "The person who takes part finds the app at %s\n", address)
+	if os.Getenv("AO_SESSION_ID") == "" {
+		return
+	}
+	if err := c.openPreview(ctx, address); err != nil {
+		_, _ = fmt.Fprintln(log, "It did not open in the session's Browser tab:", err)
+		return
+	}
+	_, _ = fmt.Fprintln(log, "It is open in the session's Browser tab.")
 }
 
 // longSubtitle is about two lines below a 1280 x 720 page.
@@ -202,6 +244,8 @@ type verifyRun struct {
 	machine string
 	// branch is the checkout's, which a copy on another machine does not know.
 	branch string
+	// show shows the app to the person who takes part. It is nil when nobody does.
+	show func(log io.Writer, address string)
 }
 
 // hereMachine is this computer as the value of --on.
@@ -332,6 +376,9 @@ func (c *commandContext) verifyHere(ctx context.Context, log io.Writer, root, da
 	}
 	opts := verify.Options{Root: checkout, Checkout: root, OutDir: run.outDir, LockDir: verify.LockDir(dataDir),
 		Recipe: recipe, Repos: result.Repos, Size: run.size, Browser: c.verifyBrowser(), Log: log}
+	if run.show != nil {
+		opts.Show = func(address string) { run.show(log, address) }
+	}
 	if opts.Browser == nil {
 		c.installRecorder(ctx, log)
 		if program, err := c.deps.LookPath("agent-browser"); err == nil {
