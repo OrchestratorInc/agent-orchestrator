@@ -70,7 +70,7 @@ describe("palette registry", () => {
 	it("offers Developer Mode rows only in Developer Mode and Window translucency only on macOS", () => {
 		const regular = buildSettingsCommands(t, { developerMode: false, diagnostics: false }).map((item) => item.id);
 		const developerMac = buildSettingsCommands(t, { developerMode: true, diagnostics: false, mac: true }).map((item) => item.id);
-		for (const id of ["split-panes", "transparency"]) {
+		for (const id of ["split-panes", "orchestrator-v2", "transparency"]) {
 			expect(regular).not.toContain(`setting:${id}`);
 			expect(developerMac).toContain(`setting:${id}`);
 		}
@@ -144,6 +144,11 @@ describe("palette registry", () => {
 		const sound = items.find((item) => item.id === "setting:sound");
 		expect(math).toMatchObject({ toggled: true, keepOpen: true, action: { kind: "run" } });
 		expect(sound).toMatchObject({ toggled: false, keepOpen: true, action: { kind: "run" } });
+	});
+
+	it("opens Orchestrator V2's row rather than flipping it", () => {
+		const command = buildSettingsCommands(t, { developerMode: true, diagnostics: false, prefs }).find((item) => item.id === "setting:orchestrator-v2");
+		expect(command?.action).toEqual({ kind: "open-settings-section", section: "general", focus: "Orchestrator V2" });
 	});
 
 	it("records telemetry when toggling open-orchestrator-on-project-click from the palette", () => {

@@ -129,6 +129,7 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "developer-mode", section: "general", label: "settings.developerMode", keywords: ["advanced", "debug", "experimental"] },
 	{ id: "cli-link", section: "general", label: "settings.cliLink.label", keywords: ["cli", "terminal command", "install"], when: "notWindows" },
 	{ id: "split-panes", section: "general", label: "settings.splitPanes", keywords: ["split", "side by side", "panes", "drag tabs"], when: "developerMode" },
+	{ id: "orchestrator-v2", section: "general", label: "settings.orchestratorMode", keywords: ["v1", "v2", "bots", "orchestrator mode"], when: "developerMode" },
 	{ id: "notifications", section: "notifications", label: "settings.notifications", keywords: [] },
 	{ id: "sound", section: "notifications", label: "settings.soundNotifications", keywords: ["sounds", "chime", "alert sound"], when: "notificationsOn" },
 	{ id: "manage-notifications", section: "notifications", label: "settings.notifications.manage", keywords: ["mute", "notification types", "machines"], when: "notificationsOn" },
