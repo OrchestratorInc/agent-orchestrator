@@ -95,7 +95,7 @@ export function OrchestratorQuestionCard({ activity, harness, onResolve }: { act
 			<View testID="orchestrator-question" style={styles.card}>
 				<View style={styles.asked}>
 					<ChatMarkdown text={question.asked.title} streaming={false} />
-					{question.asked.context ? <Text selectable maxFontSizeMultiplier={fontScaleCap.body} style={styles.detail}>{question.asked.context}</Text> : null}
+					{question.asked.context ? <ChatMarkdown quiet text={question.asked.context} streaming={false} /> : null}
 				</View>
 				<View accessibilityRole={question.multi ? undefined : "radiogroup"} style={styles.options}>
 					{question.options.map((option) => (

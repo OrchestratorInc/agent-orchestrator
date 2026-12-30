@@ -88,7 +88,7 @@ export const ThumbnailImages = createContext<null | { pending: number; ready(): 
  * readable text; the renderer never hides content because a provider used
  * syntax it does not know.
  */
-export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false, continuousSelection = false, fitsText = false, selectionSource, onAddSelection, resolveImage, imagesInPlace = false, nestedScroll = false, diagrams = true }: {
+export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false, continuousSelection = false, fitsText = false, selectionSource, onAddSelection, resolveImage, imagesInPlace = false, nestedScroll = false, diagrams = true, quiet = false }: {
 	text: string;
 	streaming?: boolean;
 	continuousSelection?: boolean;
@@ -120,9 +120,11 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 	 * passive preview (a gallery card), where a fence stays code.
 	 */
 	diagrams?: boolean;
+	/** Smaller and dimmer: background beside the text that matters. Not for `continuousSelection`. */
+	quiet?: boolean;
 }) {
 	const t = useTheme();
-	const styles = useThemedStyles(makeStyles);
+	const styles = useThemedStyles(quiet ? makeQuietStyles : makeStyles);
 	const selectionColor = textSelectionColors(t).selectionColor;
 	// While a reply streams, an unfinished `**bold` reads as bold rather than as asterisks.
 	const shown = streaming ? repairStreamingInline(text) : text;
@@ -183,6 +185,12 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 		<View style={styles.root}>{content}</View>
 	);
 });
+
+/** Quiet Markdown cut to a few lines. Its links are words, a session's its name, since what holds the line takes the tap. */
+export function ChatMarkdownLine({ text, lines }: { text: string; lines: number }) {
+	const styles = useThemedStyles(makeQuietStyles);
+	return <Text numberOfLines={lines} style={styles.body}>{inline(text, styles, false)}</Text>;
+}
 
 // A task's box, in each platform's own checkbox glyph.
 const TASK_DONE = { ios: "checkmark.square", android: "check_box" } as const;
@@ -471,17 +479,26 @@ const CodeBlock = memo(function CodeBlock({ text, language, streaming, nestedScr
 	);
 });
 
-function MarkdownLink({ url, label, style }: { url: string; label: string; style: StyleProp<TextStyle> }) {
-	const provided = useContext(OpenChatLink);
-	const files = useFilesNavigation();
+/** The words a link reads as: a bare session link is the session's name, asked for once when the surface does not know it. */
+function useLinkWords(url: string, label: string): string {
 	const names = useContext(SessionNameOf);
-	const session = sessionLink(url);
-	// A bare link reads as the session it names, asked for once when the surface does not know it; an authored label is kept.
-	const bareSessionId = session && label === url ? session.sessionId : undefined;
+	const bareSessionId = label === url ? sessionLink(url)?.sessionId : undefined;
 	const known = bareSessionId ? names?.name?.(bareSessionId) : undefined;
 	useEffect(() => {
 		if (bareSessionId && !known) names?.want?.(bareSessionId);
 	}, [bareSessionId, known, names]);
+	return bareSessionId ? known || bareSessionId : label;
+}
+
+function LinkWords({ url, label }: { url: string; label: string }) {
+	return <Text>{useLinkWords(url, label)}</Text>;
+}
+
+function MarkdownLink({ url, label, style }: { url: string; label: string; style: StyleProp<TextStyle> }) {
+	const provided = useContext(OpenChatLink);
+	const files = useFilesNavigation();
+	const session = sessionLink(url);
+	const text = useLinkWords(url, label);
 	const file = session || WEB_OR_AO_LINK.test(url) ? undefined : chatFileReference(url);
 	const bare = Boolean(file && isBareFileReference(file.path));
 	const bareTarget = bare && file ? files?.bareFile?.(file.path) : undefined;
@@ -490,7 +507,6 @@ function MarkdownLink({ url, label, style }: { url: string; label: string; style
 		if (bareName && bareTarget === undefined) files?.wantBareFile?.(bareName);
 	}, [bareName, bareTarget, files]);
 	if (session) {
-		const text = bareSessionId ? known || bareSessionId : label;
 		// Without a provider nothing knows which machine the session is on, so it stays words.
 		if (!provided) return <Text>{text}</Text>;
 		return <Text accessibilityRole="link" accessibilityHint="Opens this session's chat" style={style} onPress={() => provided(url)}>{text}</Text>;
@@ -548,7 +564,7 @@ function inline(text: string, styles: ReturnType<typeof makeStyles>, linksPressa
 			const url = g.href ?? g.angle ?? g.session ?? trimBareUrl(g.bare!);
 			if (g.bare) end = match.index + url.length;
 			const label = g.label ?? url;
-			nodes.push(linksPressable ? <MarkdownLink key={`${match.index}-link`} url={url} label={label} style={styles.link} /> : <Text key={`${match.index}-link`} style={styles.link}>{label}</Text>);
+			nodes.push(linksPressable ? <MarkdownLink key={`${match.index}-link`} url={url} label={label} style={styles.link} /> : <LinkWords key={`${match.index}-link`} url={url} label={label} />);
 		} else if (g.code) {
 			nodes.push(<Text key={`${match.index}-code`} style={codeStyle ? [styles.inlineCode, codeStyle] : styles.inlineCode}>{g.code}</Text>);
 		} else if (g.strongEm) {
@@ -648,3 +664,18 @@ const makeStyles = (t: Theme) =>
 		tableHeaderText: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
 		tableCode: { fontSize: type.caption1.fontSize },
 	});
+
+const makeQuietStyles = (t: Theme): ReturnType<typeof makeStyles> => {
+	const styles = makeStyles(t);
+	const quiet = { color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight } as const;
+	return {
+		...styles,
+		body: { ...styles.body, ...quiet },
+		heading: { ...styles.heading, ...quiet },
+		subheading: quiet,
+		minorHeading: quiet,
+		quoteText: { ...styles.quoteText, ...quiet },
+		marker: { ...styles.marker, fontSize: quiet.fontSize, lineHeight: quiet.lineHeight },
+		inlineCode: { ...styles.inlineCode, fontSize: type.caption1.fontSize },
+	};
+};
