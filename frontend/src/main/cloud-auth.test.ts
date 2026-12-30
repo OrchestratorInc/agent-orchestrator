@@ -112,6 +112,7 @@ import {
   signOutCloud,
   selectLinuxKeyring,
   writeAuthStore,
+  type StoredSession,
 } from "./cloud-auth";
 
 describe("native WorkOS authentication", () => {
