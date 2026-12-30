@@ -9,6 +9,8 @@ import { BubbleReplies, humanBubbleClass, MessageTimestamp } from "./ChatTimelin
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
+import { AnsweredReview } from "./ReviewQuestion";
+import { reviewOffer } from "../../lib/review-offer";
 import type { ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
@@ -116,6 +118,8 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 	const showsAnswers = answered && properties.length > 0;
 	const ending = showsAnswers ? null : <p className="text-muted-foreground">{outcome}</p>;
 
+	const offer = reviewOffer(activity);
+	if (offer) return <AnsweredReview activity={activity} offer={offer} content={content} ending={outcome} />;
 	// In a bubbles chat (a bot's) the question reads as the bot's bubble and the
 	// answer as the user's, as if both had been said in the conversation.
 	if (bubbles && cardQuestions(activity, harness, "show")) {
@@ -1098,6 +1102,11 @@ export function otherAnswerFields(properties: PropertyEntry[]): Map<string, stri
 		if (marker.questionId !== name && names.has(marker.questionId)) fields.set(marker.questionId, name);
 	}
 	return fields;
+}
+
+export function otherAnswerLabel(property: PropertyEntry[1]): string | undefined {
+	const marker = isRecord(property._meta) ? property._meta[CUSTOM_ANSWER_META_KEY] : undefined;
+	return isRecord(marker) && typeof marker.label === "string" && marker.label.trim() ? marker.label.trim() : undefined;
 }
 
 function initialValues(properties: PropertyEntry[]): Record<string, InputValue> {

@@ -1158,6 +1158,9 @@ func (*fakeSessionLifecycle) SetBackgroundCIEnabled(func(context.Context) bool) 
 func (*fakeSessionLifecycle) SetClaudeInChrome(func(context.Context) domain.ClaudeInChromeMode, func(domain.ClaudeInChromeMode, map[string]string, string) bool) {
 }
 func (*fakeSessionLifecycle) RefreshClaudeInChrome(context.Context) {}
+
+func (*fakeSessionLifecycle) SetBrowserScripts(func(context.Context) bool, func() bool) {}
+
 func (*fakeSessionLifecycle) ClaudeInChromeProgress() domain.ClaudeInChromeProgress {
 	return domain.ClaudeInChromeProgress{}
 }
@@ -1177,9 +1180,16 @@ func (f *fakeSessionLifecycle) RestoreAll(_ context.Context) error {
 	return f.restoreErr
 }
 
-func (*fakeSessionLifecycle) WaitAgentSwitchWorkers(context.Context) error { return nil }
-func (*fakeSessionLifecycle) WaitBackgroundWorkers(context.Context) error  { return nil }
-func (*fakeSessionLifecycle) StopAgentsForQuit(context.Context) error      { return nil }
+func (*fakeSessionLifecycle) WaitAgentSwitchWorkers(context.Context) error   { return nil }
+func (*fakeSessionLifecycle) WaitBackgroundWorkers(context.Context) error    { return nil }
+func (*fakeSessionLifecycle) StopAgentsForQuit(context.Context) error        { return nil }
+func (*fakeSessionLifecycle) StopOrchestratorsForQuit(context.Context) error { return nil }
+func (*fakeSessionLifecycle) ActiveWorkerIDs(context.Context) ([]domain.SessionID, error) {
+	return nil, nil
+}
+func (*fakeSessionLifecycle) ForceStopWorkersForShutdown(context.Context, string, func(domain.SessionID) (ports.ProcessRoot, bool)) ([]sessionmanager.TerminationReceipt, error) {
+	return nil, nil
+}
 
 func (f *fakeSessionLifecycle) SetShellTerminalCloser(sessionmanager.ShellTerminalCloser) {}
 func (f *fakeSessionLifecycle) SetTerminalInputGate(sessionmanager.TerminalInputGate)     {}

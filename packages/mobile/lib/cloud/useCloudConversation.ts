@@ -6,6 +6,7 @@ import { CLOUD_SETTINGS_WAIT_MS, cloudSettingsReady, lastSentApproval, pickCloud
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { shouldPoll } from "../appStatePoll";
 import { CONTINUE_STOPPED_TURN_PROMPT } from "../chat/turnRetry";
+import type { BotMention } from "../chat/botMentions";
 import type { ChatExcerpt, ConversationSnapshot, InputResponse } from "../chat/types";
 import { isCloudAgent } from "./agents";
 import { useShownCloudChat } from "./chatBranches";
@@ -101,6 +102,8 @@ export type CloudSendOptions = {
 	 * mode, approvals) don't go with it, as on the desktop.
 	 */
 	afterSwitch?: boolean;
+	/** The other Cloud orchestrators the text names. */
+	mentions?: readonly BotMention[];
 	/** Carries on with the turn the person stopped, under the one key its Continue sends with. */
 	continuation?: { idempotencyKey: string };
 };
@@ -873,6 +876,7 @@ export function useCloudConversation(input: {
 				...(settings.approvalMode && !sendOptions.afterSwitch ? { approvalMode: settings.approvalMode } : {}),
 				...(sendOptions.composerEpoch !== undefined ? { composerEpoch: sendOptions.composerEpoch } : {}),
 				...(sendOptions.continuation ? { continuation: true } : {}),
+				...(sendOptions.mentions?.length ? { mentions: sendOptions.mentions.map(({ projectId }) => ({ kind: "orchestrator" as const, projectId })) } : {}),
 			}, ...(sendOptions.continuation ? [sendOptions.continuation.idempotencyKey] : []));
 			await loadEvents();
 		} catch (cause) {

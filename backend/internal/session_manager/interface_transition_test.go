@@ -3003,6 +3003,77 @@ func TestTransitionMessageRetryUsesStableChatIdempotencyKey(t *testing.T) {
 	}
 }
 
+func TestMovedWorkReachesChatBeforeLaterMessagesAndDropsWithAFailedMove(t *testing.T) {
+	manager, store, _, chat, _ := newTransitionManager(t, domain.SessionModeTUI)
+	useFastInterfaceTransitionTimings(manager)
+	ctx := context.Background()
+	move, err := manager.MoveWorkToChat(ctx, "session-1", domain.OrchestratorMoveContinues, "carry on")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnqueueSessionInterfaceTransitionMessage(ctx, move.ID, "typed-during-move", "and then this", time.Now(), ports.MessageDeliveryOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	note := domain.OrchestratorMoveNoteMessageID(domain.OrchestratorMoveContinues, move.ID)
+	deadline := time.Now().Add(3 * time.Second)
+	for pending := true; pending && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if pending, err = manager.MoveNotePending(ctx, move.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, want := fmt.Sprint(chat.relayIDs), fmt.Sprint([]string{note, "typed-during-move"}); got != want {
+		t.Fatalf("relay ids = %v, want %v", got, want)
+	}
+
+	failed := domain.SessionInterfaceTransition{ID: "failed-move", SessionID: "session-1", SourceMode: domain.SessionModeTUI, TargetMode: domain.SessionModeChat,
+		Policy: domain.SessionInterfaceTransitionInterrupt, Phase: domain.SessionInterfaceTransitionFailed}
+	store.transitions[failed.ID] = failed
+	if err := store.EnqueueSessionInterfaceTransitionMessage(ctx, failed.ID, domain.OrchestratorMoveNoteMessageID(domain.OrchestratorMoveContinues, failed.ID), "carry on", time.Now(), ports.MessageDeliveryOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.deliverTransitionMessages(ctx, failed); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := manager.MoveNotePending(ctx, failed.ID); err != nil || pending || len(chat.relayIDs) != 2 {
+		t.Fatalf("a failed move's note: pending=%v err=%v relayed=%v", pending, err, chat.relayIDs)
+	}
+}
+
+func TestTransitionDeliveryOfABusySessionDoesNotHoldAnother(t *testing.T) {
+	manager, store, _, chat, _ := newTransitionManager(t, domain.SessionModeChat)
+	ctx, cancel := context.WithCancel(context.Background())
+	busy := store.sessions["session-1"]
+	busy.ID, busy.Activity.State = "session-0", domain.ActivityActive
+	store.sessions[busy.ID] = busy
+	for _, id := range []domain.SessionID{"session-0", "session-1"} {
+		move := domain.SessionInterfaceTransition{ID: "move-" + string(id), SessionID: id, SourceMode: domain.SessionModeTUI, TargetMode: domain.SessionModeChat, Phase: domain.SessionInterfaceTransitionCompleted}
+		store.transitions[move.ID] = move
+		if err := store.EnqueueSessionInterfaceTransitionMessage(ctx, move.ID, "for-"+string(id), "hello", time.Now(), ports.MessageDeliveryOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = manager.deliverAllTransitionMessages(ctx)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for pending := true; pending; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("a busy session held another session's message")
+		}
+		var err error
+		if pending, err = manager.MoveNotePending(ctx, "move-session-1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cancel()
+	<-done
+	if fmt.Sprint(chat.relayIDs) != "[for-session-1]" {
+		t.Fatalf("relay ids = %v", chat.relayIDs)
+	}
+}
+
 func TestTransitionDeliveryWaitsForFirstTUISignal(t *testing.T) {
 	manager, store, _, _, _ := newTransitionManager(t, domain.SessionModeTUI)
 	rec := store.sessions["session-1"]

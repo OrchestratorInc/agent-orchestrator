@@ -114,10 +114,11 @@ test('the apps\' notification kinds reach the daemon\'s parity test', () => {
   assert.ok(!pickLanes(pr(['packages/shared/theme/palette.ts'])).lanes.includes('go'));
 });
 
-test('the desktop harness marks and the daemon harness list reach the mobile parity test', () => {
+test('the desktop harness marks, the daemon harness list and its base page style reach the mobile parity tests', () => {
   assert.ok(pickLanes(pr(['frontend/src/renderer/assets/agents/codex.svg'])).lanes.includes('mobile'));
   assert.ok(pickLanes(pr(['frontend/src/renderer/components/AgentAvatar.tsx'])).lanes.includes('mobile'));
   assert.ok(pickLanes(pr(['backend/internal/domain/harness.go'])).lanes.includes('mobile'));
+  assert.ok(pickLanes(pr(['backend/internal/renderpage/renderpage.go'])).lanes.includes('mobile'));
   assert.ok(!pickLanes(pr(['frontend/src/renderer/components/AgentAvatarStack.tsx'])).lanes.includes('mobile'));
   assert.ok(!pickLanes(pr(['backend/internal/domain/session.go'])).lanes.includes('mobile'));
 });

@@ -98,6 +98,11 @@ function cachedBy<T>(read: (item: ConversationItem) => T): (item: ConversationIt
 	};
 }
 
+/** AO Cloud's copy of a message that mentioned this orchestrator in another chat. Someone waits for its answer, so it and the reply show. */
+export function isRelayedMention(item: ConversationItem): boolean {
+	return item.kind === "message" && item.role === "user" && item.origin === "automation" && Boolean(item.clientMessageId?.startsWith("orchestrator-mention:"));
+}
+
 /** What a worker sent, when this message is one: a direct `ao send` or a batch of reports. */
 export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
 	// Another agent's message that arrived mid-turn is a steer; the daemon names its sender.
@@ -113,7 +118,8 @@ export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
 			createdAt: item.createdAt,
 		}];
 	}
-	if (item.role !== "user" || item.origin === "human") return [];
+	// A relayed mention names the chat it came from, but a person wrote it, not that chat's agent.
+	if (item.role !== "user" || item.origin === "human" || isRelayedMention(item)) return [];
 	const prefix = SENDER_PREFIX.exec(item.text);
 	const sender = item.senderSessionId?.trim() || prefix?.[1];
 	if (sender) {
@@ -448,6 +454,14 @@ export const automationOf = cachedBy((item): Automation | null =>
 	item.kind !== "message" || item.role !== "user" || item.origin === "human" || item.senderSessionId ? null
 		: item.pullRequestEvent ?? (/^\s*\[from /.test(item.text) ? null : readAutomation(item.text)),
 );
+
+/** What an automation steer is, read as `automationOf` reads a message: null for a person's or an agent's steer. */
+export const steeredAutomationOf = cachedBy((item): Automation | null => {
+	const detail = item.kind === "activity" ? item.detail : undefined;
+	if (detail?.origin !== "automation" || detail.senderSessionId) return null;
+	const text = detail.text ?? "";
+	return detail.pullRequestEvent ?? (/^\s*\[from /.test(text) ? null : readAutomation(text));
+});
 
 /* -------------------------------------------------------------------------- */
 /* pull request feedback                                                       */

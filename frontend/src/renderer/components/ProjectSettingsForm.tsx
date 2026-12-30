@@ -196,7 +196,7 @@ function SettingsBody({ project, readAt, projectId, hostId, hostConnected, onSav
 		intakeRepo: intake.repo ?? "",
 		intakeAssignee: intake.assignee ?? "",
 		intakeLabel: intake.label ?? "",
-		...(asOrchestrator ? { digestEnabled: config.digest?.enabled ?? false } : {}),
+		...(asOrchestrator ? { digestEnabled: config.digest?.enabled ?? false, reviewQuestion: !config.reviewQuestionOff } : {}),
 	};
 	const activeOrchestrator = newestActiveOrchestrator(workspace?.sessions ?? []);
 	const agentsQuery = useAgentReadinessQuery(true, hostId);
@@ -290,6 +290,7 @@ function SettingsBody({ project, readAt, projectId, hostId, hostConnected, onSav
 					}),
 				};
 		next.browserTemporary = values.browserTemporary || undefined;
+		if (asOrchestrator) next.reviewQuestionOff = values.reviewQuestion === false || undefined;
 		if (asOrchestrator) next.digest = blankToUndefined({ ...config.digest, enabled: values.digestEnabled || undefined });
 		const selectionChanged = values.orchestratorAgent !== baseline.orchestratorAgent || values.orchestratorModel !== baseline.orchestratorModel;
 		if (selectionChanged && (hostId ? remoteProjectQuery.isPending || remoteProjectQuery.error : workspaceQuery.isPending || workspaceQuery.error)) {
