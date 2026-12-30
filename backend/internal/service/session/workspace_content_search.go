@@ -124,7 +124,10 @@ func grepWorkspaceRoots(ctx context.Context, roots []workspaceGrepRoot, terms []
 // files, ranking among the first three matching lines in each file.
 // all=true requires every term on the line.
 func grepWorkspace(ctx context.Context, root workspaceGrepRoot, terms []string, all bool) ([]WorkspaceContentHit, error) {
-	args := []string{"grep", "--null", "--line-number", "--ignore-case", "--fixed-strings", "-I", "--no-color", "--max-count=3"}
+	args := []string{
+		"-c", "submodule.recurse=false", "-c", "grep.column=false",
+		"grep", "--null", "--line-number", "--ignore-case", "--fixed-strings", "-I", "--no-color", "--max-count=3",
+	}
 	if root.noIndex {
 		args = append(args, "--no-index", "--exclude-standard")
 	} else {
@@ -167,7 +170,8 @@ func grepWorkspace(ctx context.Context, root workspaceGrepRoot, terms []string, 
 		if root.prefix != "" {
 			rel = root.prefix + "/" + rel
 		}
-		hits = append(hits, WorkspaceContentHit{Path: rel, Line: line, Text: string(fields[2])})
+		text := strings.ToValidUTF8(string(fields[2]), "\uFFFD")
+		hits = append(hits, WorkspaceContentHit{Path: rel, Line: line, Text: text})
 	}
 	return hits, nil
 }

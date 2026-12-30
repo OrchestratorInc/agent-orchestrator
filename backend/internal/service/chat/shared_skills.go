@@ -10,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/receivedskills"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/skillbridge"
 )
 
@@ -86,13 +87,20 @@ func (c *Controller) withSharedSkillInstructions(ctx context.Context, msg ports.
 	return withSharedSkillInstructions(ctx, c.skillSharing, c.dataDir, c.sessionID, c.conv, msg)
 }
 
-// sharedSkillIndex is the session's shared skills, or none while the setting
-// is off: switching it off takes effect in running chats at once.
+// sharedSkillIndex is the session's shared skills. While the setting is off it
+// has only those received from the user's other computers. Switching it off, or
+// a computer taking its skills back, takes effect in running chats at once.
 func sharedSkillIndex(ctx context.Context, enabled func(context.Context) bool, dataDir string, id domain.SessionID) []skillbridge.Skill {
-	if dataDir == "" || enabled == nil || !enabled(ctx) {
+	if dataDir == "" {
 		return nil
 	}
-	return skillbridge.ReadIndex(dataDir, string(id))
+	sharing := enabled != nil && enabled(ctx)
+	return slices.DeleteFunc(skillbridge.ReadIndex(dataDir, string(id)), func(skill skillbridge.Skill) bool {
+		if receivedskills.Holds(dataDir, skill.Path) {
+			return !skill.Exists()
+		}
+		return !sharing
+	})
 }
 
 func withSharedSkillInstructions(

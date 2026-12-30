@@ -76,7 +76,7 @@ This matches AO's existing chat boundary: `ResolveRequest` is already a typed ac
 
 ### 2. Output requires a commit-and-replay barrier
 
-AO's existing `ChatHistoryReader` contract is a strong foundation: settled events have stable `ProviderEventID` values so repeated imports are idempotent (`backend/internal/ports/chat.go:821-831`). The immediate hole is Codex history: `ReadHistory` silently skips running and queued turns (`backend/internal/adapters/chatdriver/codexappserver/history.go:102-124`). That turns “history is not settled yet” into apparent success with missing output.
+AO's existing `ChatHistoryReader` contract is a strong foundation: settled events have stable `ProviderEventID` values so repeated imports are idempotent (`backend/internal/ports/chat.go:821-831`). The immediate hole is Codex history: `ReadHistory` silently skips running and queued turns (`backend/pkg/chatdriver/codexappserver/history.go:102-124`). That turns “history is not settled yet” into apparent success with missing output.
 
 Use this handoff transaction:
 

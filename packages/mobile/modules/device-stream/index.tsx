@@ -1,4 +1,4 @@
-import { requireNativeView } from "expo";
+import { requireNativeView, requireOptionalNativeModule } from "expo";
 import type { ComponentType } from "react";
 import { Platform, type ViewProps } from "react-native";
 import type { DeviceStreamStats } from "../../lib/deviceQuality";
@@ -13,6 +13,9 @@ export type DeviceStreamViewProps = ViewProps & {
 	/** Credentials for that socket; the phone holds them, the page never does. */
 	headers: Record<string, string>;
 	onState?: (event: { nativeEvent: { state: DeviceStreamState } }) => void;
+	/** Degrees clockwise to turn the picture, drawn natively (Android only, see streamTurns). */
+	turn?: 0 | 90 | -90 | 180;
+	/** The stream's frame size as it arrives, before any turn. */
 	onSize?: (event: { nativeEvent: { width: number; height: number } }) => void;
 	/** Every two seconds: how the link is carrying the stream (see useDeviceQuality). */
 	onStats?: (event: { nativeEvent: DeviceStreamStats }) => void;
@@ -24,3 +27,10 @@ const registered = (Platform.OS === "android" || Platform.OS === "ios") && Boole
 
 /** The native view of a device's video (hardware H.264 or MJPEG), or null where the build lacks it. */
 export const DeviceStreamView: ComponentType<DeviceStreamViewProps> | null = registered ? requireNativeView<DeviceStreamViewProps>("AODeviceStream") : null;
+
+/**
+ * Whether the native view turns its own picture: Android's SurfaceView ignores
+ * view transforms, so builds from before the turn prop leave it unturned. iOS
+ * turns the view itself instead.
+ */
+export const streamTurns = Platform.OS === "android" && requireOptionalNativeModule<{ turns?: boolean }>("AODeviceStream")?.turns === true;

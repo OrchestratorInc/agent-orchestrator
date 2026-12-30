@@ -44,6 +44,7 @@ import { formatReplyTime } from "./replyTime";
 import { readSession, sessionReadKey } from "./sessionLookup";
 import {
 	artifactEntry,
+	artifactLink,
 	automationOf,
 	forgeURL,
 	GIT_ACTION_LABELS,
@@ -55,6 +56,7 @@ import {
 	reportBlocks,
 	safeLink,
 	safeMarkdown,
+	sessionLink,
 	splitArtifacts,
 	splitHeadline,
 	workerUpdatesOf,
@@ -97,8 +99,13 @@ export function OriginMessageView({ message, fallback }: { message: Conversation
 	}
 	const automation = automationOf(message);
 	if (!automation) return <>{fallback}</>;
+	return <AutomationView automation={automation} createdAt={message.createdAt} />;
+}
+
+/** An automation drawn as what it is: a notice line, a PR's event, or the user's own action. */
+export function AutomationView({ automation, createdAt }: { automation: Automation; createdAt: string }) {
 	if (automation.kind === "notice") return <NoticeLine label={NOTICE_LABELS[automation.notice]} />;
-	if ("pr" in automation) return <PullRequestEvent automation={automation} createdAt={message.createdAt} />;
+	if ("pr" in automation) return <PullRequestEvent automation={automation} createdAt={createdAt} />;
 	return <YourAction action={automation} />;
 }
 
@@ -111,6 +118,8 @@ const STATES: Record<string, { label: string; attention?: boolean }> = {
 	stuck: { label: "stuck", attention: true },
 	done: { label: "done" },
 };
+
+const BARE_SESSION_LINK = /<?(ao:\/\/sessions\/[^\s<>()*`|'"「」『』（）。，、！？；：…]*[^\s<>()*`|'"「」『』（）。，、！？；：…_~.,;:!?])>?/g;
 
 type WorkerDirectory = { sessions: ReadonlyMap<string, DashboardSession>; config: ServerConfig | null; hostId?: string };
 const WorkerSessions = createContext<WorkerDirectory | null>(null);
@@ -208,6 +217,7 @@ function useOpenSafeLink() {
 function ReportInline({ text, style }: { text: string; style: StyleProp<TextStyle> }) {
 	const styles = useThemedStyles(makeStyles);
 	const openSafeLink = useOpenSafeLink();
+	const { sessions } = useWorkerDirectory();
 	return (
 		<Text style={style}>
 			{inlineRuns(text).map((run, index) => {
@@ -215,10 +225,12 @@ function ReportInline({ text, style }: { text: string; style: StyleProp<TextStyl
 				if (target) {
 					// A label that is not its own URL could name any page; the host says where it goes.
 					const host = target.kind === "web" && run.text !== run.href ? <Text style={styles.linkHost}>{` (${target.host})`}</Text> : null;
-					return <Text key={index}><Text accessibilityRole="link" onPress={() => openSafeLink(run.href!)} suppressHighlighting style={styles.link}>{run.text}</Text>{host}</Text>;
+					// A bare session link reads as the session it names, never as its address.
+					const label = target.kind === "session" && run.text === run.href ? sessions.get(target.sessionId)?.displayName || "a session" : run.text;
+					return <Text key={index}><Text accessibilityRole="link" onPress={() => openSafeLink(run.href!)} suppressHighlighting style={styles.link}>{label}</Text>{host}</Text>;
 				}
 				if (run.code) return <Text key={index} style={styles.inlineCode}>{run.text}</Text>;
-				if (run.strong) return <Text key={index} style={styles.strong}>{run.text}</Text>;
+				if (run.strong) return <ReportInline key={index} text={run.text} style={styles.strong} />;
 				return run.text;
 			})}
 		</Text>
@@ -273,7 +285,13 @@ const WorkerUpdateRow = memo(function WorkerUpdateRow({ update }: { update: Work
 	const openSession = useOpenSession(update);
 	const latest = useContext(LatestWorkerUpdates);
 	const { text, artifacts } = splitArtifacts(update.body);
-	const { headline, detail } = splitHeadline(text);
+	const { sessions } = useWorkerDirectory();
+	const split = splitHeadline(text);
+	const headline = split.headline.replace(BARE_SESSION_LINK, (_match, href: string) => {
+		const target = sessionLink(href);
+		return (target ? sessions.get(target.sessionId)?.displayName : artifactLink(href)?.path.split("/").pop()) || "a session";
+	});
+	const detail = split.detail;
 	const state = update.state ? STATES[update.state] : undefined;
 	const attention = state?.attention && (!latest || latest.has(update.key));
 	// An older report names its sender only by session id; the session supplies its title.

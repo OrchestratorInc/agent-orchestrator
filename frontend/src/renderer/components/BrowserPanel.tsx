@@ -458,6 +458,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const sessionEnded = Boolean(session && !sessionIsActive(session));
 	const {
 		viewId,
+		awaitingPage,
 		navState,
 		slotRef,
 		navigate,
@@ -500,7 +501,9 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	// Inactive panels stay mounted while the inspector is closed or covered by
 	// the launcher, so leaving this set would clear the session panel surface
 	// behind Quick Details.
-	useDocumentFlag("data-browser-native-live", active && Boolean(navState.url) && !poppedOut);
+	// A tab that is still opening leaves the old page up: covering it now would show through the closing menu's layer.
+	const pageLive = (active || pendingNewTab) && Boolean(navState.url) && !navState.error && !awaitingPage;
+	useDocumentFlag("data-browser-native-live", pageLive && !poppedOut);
 	const [urlCopied, setUrlCopied] = useState(false);
 	const [historySuggestions, setHistorySuggestions] = useState<Array<{ url: string; title?: string }>>([]);
 	const historyMenuId = useId();
@@ -705,6 +708,11 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		if (!findOpen || findState.tabId !== activeTabId) return;
 		setFindQuery(findState.query);
 	}, [activeTabId, findOpen, findState.query, findState.tabId]);
+	useEffect(() => {
+		if (!onAgentTab || !findOpen) return;
+		setFindOpen(false);
+		setFindQuery("");
+	}, [findOpen, onAgentTab]);
 	const closeFind = useCallback(() => {
 		setFindOpen(false);
 		setFindQuery("");
@@ -1283,6 +1291,8 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						>
 							{tabs.map((tab) => (
 								<SortableBrowserTopTab
+									agentWorking={agentBrowserActivity?.active === true && agentBrowserActivity.tabId === tab.id}
+									agentWaiting={agentBrowserActivity?.active === false && agentBrowserActivity.turnTabId === tab.id}
 									isLoading={Boolean(tab.isLoading) || (tab.id === activeTabId && isLoading)}
 									key={tab.id}
 									onClose={handleCloseTab}
@@ -1865,7 +1875,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 				"browser-panel flex h-full min-h-browser-min flex-col overflow-hidden border border-border bg-background",
 			)}
 			data-browser-dock-target={poppedOut ? undefined : ""}
-			data-browser-native-page={active && navState.url ? "live" : "empty"}
+			data-browser-native-page={pageLive ? "live" : "empty"}
 			data-testid="browser-panel"
 			onBlurCapture={(event: FocusEvent<HTMLDivElement>) => {
 				if (!viewId || event.currentTarget.contains(event.relatedTarget)) return;
@@ -1938,7 +1948,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					</motion.div>
 				) : null}
 			</AnimatePresence>
-			{findOpen ? (
+			{findOpen && !onAgentTab ? (
 				<div className="browser-panel__find-row" role="search" data-testid="browser-find-row">
 					<Search aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
 					<input
@@ -2024,7 +2034,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					// cascade layer and can never override plain author CSS. Gate that CSS
 					// rule with this data attribute instead, so there's exactly one place
 					// deciding opacity.
-					data-placeholder={!hasNativeBrowser || navState.url === "" ? "true" : undefined}
+					data-placeholder={!hasNativeBrowser || navState.url === "" || awaitingPage ? "true" : undefined}
 					data-testid="browser-viewport"
 				>
 					{/* Only the native-view slot is width-constrained for a device
@@ -2186,6 +2196,8 @@ function BrowserControlTooltip({
 const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 	tab,
 	selected,
+	agentWorking,
+	agentWaiting,
 	isLoading,
 	pendingUrl,
 	onSelect,
@@ -2194,6 +2206,8 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 }: {
 	tab: BrowserViewModel["tabs"][number];
 	selected: boolean;
+	agentWorking: boolean;
+	agentWaiting: boolean;
 	isLoading: boolean;
 	pendingUrl?: string;
 	onSelect: (tabId: string) => void;
@@ -2261,7 +2275,11 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 				icon={<BrowserTabIcon favicon={tab.favicon} isLoading={isLoading} />}
 				label={label.title}
 				onClose={close}
-			/>
+			>
+				{agentWorking || agentWaiting ? (
+					<span aria-hidden="true" className={agentWorking ? "browser-panel__tab-agent-ring" : "browser-panel__tab-agent-ring browser-panel__tab-agent-ring--steady"} />
+				) : null}
+			</TerminalTabFrame>
 		</div>
 	);
 });
