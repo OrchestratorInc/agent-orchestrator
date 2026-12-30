@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -75,6 +77,29 @@ func policyFor(mode ports.PermissionMode) (autoApproveConfig, bool) {
 		return autoApproveConfig{}, false
 	}
 	return config, true
+}
+
+// GetAgentHooks installs the same stdio server for ACP and Terminal. Stakpak
+// reads just the first matching file, so never shadow a home registry.
+func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
+	if err := ctx.Err(); err != nil || cfg.WorkspacePath == "" {
+		return err
+	}
+	exe := cfg.BrowserRunCommand
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	for _, name := range []string{"mcp.toml", "mcp.json"} {
+		if _, err := os.Lstat(filepath.Join(home, ".stakpak", name)); !os.IsNotExist(err) {
+			exe = ""
+		}
+	}
+	server := browsertool.ProjectServer{
+		Stdio: browsertool.Server(exe),
+		Env:   map[string]string{config.EnvMCPClient: adapterID},
+	}
+	return server.Install(filepath.Join(cfg.WorkspacePath, ".stakpak"))
 }
 
 // PreLaunch applies AO's permission mode before every fresh launch and

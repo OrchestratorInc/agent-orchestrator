@@ -12,6 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
@@ -275,7 +276,17 @@ func (s *server) callBrowserRun(ctx context.Context, req *mcp.CallToolRequest) (
 		return mcpToolError(err), nil
 	}
 
-	return formatBrowserRunMCPResult(resp.Result, args.Code, args.Reset), nil
+	result := formatBrowserRunMCPResult(resp.Result, args.Code, args.Reset)
+	// Stakpak's ACP and terminal loops discard all non-text blocks. Preserve
+	// the validated display bytes as a data URL on this transport only.
+	if s.cfg.MCPClient == string(domain.HarnessStakpak) {
+		for i, block := range result.Content {
+			if img, ok := block.(*mcp.ImageContent); ok {
+				result.Content[i] = mcpText("data:" + img.MIMEType + ";base64," + base64.StdEncoding.EncodeToString(img.Data))
+			}
+		}
+	}
+	return result, nil
 }
 
 // browserRunProgressInterval keeps HTTP clients, which may give up on a reply

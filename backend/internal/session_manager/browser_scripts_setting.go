@@ -64,7 +64,7 @@ func (m *Manager) browserRoute(ctx context.Context, chat bool) browserRoute {
 	case domain.HarnessMiMoCode, domain.HarnessMiniMaxCode, domain.HarnessCrush, domain.HarnessGemini, domain.HarnessKimi,
 		domain.HarnessMastraCode, domain.HarnessCodewhale, domain.HarnessVibe, domain.HarnessKiro, domain.HarnessGrok,
 		domain.HarnessKimchi, domain.HarnessCursor, domain.HarnessDevin, domain.HarnessDroid, domain.HarnessFreebuff, domain.HarnessAuggie,
-		domain.HarnessCommandCode:
+		domain.HarnessCommandCode, domain.HarnessStakpak:
 		return browserOptional
 	}
 	return browserStdin
@@ -76,13 +76,13 @@ func chatBrowserRoute(harness domain.AgentHarness) browserRoute {
 		return browserNative
 	case domain.HarnessAmp:
 		return browserToolOnly
-	case domain.HarnessCrush, domain.HarnessMastraCode, domain.HarnessCodewhale, domain.HarnessVibe:
+	case domain.HarnessCrush, domain.HarnessMastraCode, domain.HarnessCodewhale, domain.HarnessVibe, domain.HarnessStakpak:
 		return browserOptional
 	// Bridges don't forward ACP servers. These native clients either ignore
 	// session servers or don't pass the browser capability to stdio children.
 	case domain.HarnessAider, domain.HarnessContinue, domain.HarnessMemcode,
 		domain.HarnessPerplexity,
-		domain.HarnessStakpak, domain.HarnessOpenInterpreter,
+		domain.HarnessOpenInterpreter,
 		domain.HarnessOpenHands, domain.HarnessPrimeAgent:
 		return browserStdin
 	}

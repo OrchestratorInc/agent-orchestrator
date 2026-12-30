@@ -94,6 +94,35 @@ func TestParseVersion(t *testing.T) {
 	}
 }
 
+func TestBrowserServerDoesNotShadowUserRegistry(t *testing.T) {
+	home, ws := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	p := New()
+	cfg := ports.WorkspaceHookConfig{WorkspacePath: ws, ChatMode: true, BrowserRunCommand: filepath.Join(ws, "ao")}
+	if err := p.GetAgentHooks(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(ws, ".stakpak", "mcp.json")
+	raw, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(raw), "--browser-run-only") || !strings.Contains(string(raw), "AO_MCP_CLIENT") {
+		t.Fatalf("expected Stakpak browser server, got %q, %v", raw, err)
+	}
+	if err := os.Mkdir(filepath.Join(home, ".stakpak"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".stakpak", "mcp.toml"), []byte("[mcpServers.mine]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ChatMode = false
+	if err := p.GetAgentHooks(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("project registry still hides the user registry")
+	}
+}
+
 func TestLaunchCommandPassesSystemPromptFileAndModel(t *testing.T) {
 	bin := fakeStakpak(t, `{"sessions":[]}`, "")
 	data := t.TempDir()
