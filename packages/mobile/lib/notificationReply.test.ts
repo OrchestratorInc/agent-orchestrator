@@ -172,6 +172,17 @@ describe("a reply typed in a notification", () => {
 		expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ content: expect.objectContaining({ title: "Reply may not have been sent", body: "Check the chat.\n“ship it”" }) }));
 	});
 
+	it("remembers both of two replies sent at once", async () => {
+		const [first, second] = [typed("one", "turn_finished"), typed("two", "turn_finished")];
+		const { replyFromNotification } = await load();
+		await Promise.all([replyFromNotification(first), replyFromNotification(second)]);
+		vi.resetModules();
+		const relaunched = await load();
+		await relaunched.replyFromNotification(first);
+		await relaunched.replyFromNotification(second);
+		expect(mocks.send).toHaveBeenCalledTimes(2);
+	});
+
 	it("does not send a reply late when the phone stopped the app before it went", async () => {
 		const response = typed("ship it", "turn_finished");
 		const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
