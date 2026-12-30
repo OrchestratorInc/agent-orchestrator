@@ -117,6 +117,7 @@ func TestWorkerGuardNamesTheAgentDefaultItRefuses(t *testing.T) {
 		`{}`:                                         "changing an agent's defaults is not",
 		``:                                           "changing an agent's defaults is not",
 		`{"defaultModel":"` + strings.Repeat("m", maxAgentDefaultsPeek) + `"}`: "changing an agent's defaults is not",
+		`{"defaultModel":"m"}` + strings.Repeat(" ", maxAgentDefaultsPeek):     "changing an agent's defaults is not",
 	} {
 		rec := guardedCall(t, v2, http.MethodPatch, path, "ao-1", body)
 		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "SETTINGS_USER_ONLY") || !strings.Contains(rec.Body.String(), want) {

@@ -207,7 +207,7 @@ func agentDefaultsChange(r *http.Request) string {
 	body, err := peekBodyUpTo(r, maxAgentDefaultsPeek)
 	var req controllers.UpdateHarnessDefaultRequest
 	var changes []string
-	if err == nil && json.Unmarshal(body, &req) == nil {
+	if err == nil && len(body) < maxAgentDefaultsPeek && json.Unmarshal(body, &req) == nil {
 		if req.DefaultModel != nil {
 			changes = append(changes, "default model")
 		}
