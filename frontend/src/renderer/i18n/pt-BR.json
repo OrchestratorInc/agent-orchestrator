@@ -8535,5 +8535,20 @@
 	"artifacts.slides.notes.placeholder": "Escreva o que dizer neste slide",
 	"artifacts.slides.notes.tools": "Formatação das anotações",
 	"artifacts.slides.notes.bullets": "Lista com marcadores",
-	"artifacts.slides.notes.numbers": "Lista numerada"
+	"artifacts.slides.notes.numbers": "Lista numerada",
+	"artifacts.slides.show.fullscreen": "Tela cheia",
+	"artifacts.slides.show.presenter": "Visão do apresentador",
+	"artifacts.slides.show.window": "Visão do apresentador em nova janela",
+	"artifacts.slides.show.refused": "Não foi possível abrir a janela. Tente novamente.",
+	"artifacts.slides.show.position": "{{number}} de {{count}}",
+	"artifacts.slides.show.time": "Tempo de apresentação",
+	"artifacts.slides.show.pause": "Pausar cronômetro",
+	"artifacts.slides.show.resume": "Retomar cronômetro",
+	"artifacts.slides.show.reset": "Zerar cronômetro",
+	"artifacts.slides.show.previous": "Slide anterior",
+	"artifacts.slides.show.next": "Próximo slide",
+	"artifacts.slides.show.last": "Este é o último slide",
+	"artifacts.slides.show.noNotes": "Nenhuma anotação neste slide",
+	"artifacts.slides.show.swap": "Trocar janelas",
+	"artifacts.slides.show.end": "Encerrar apresentação"
 }

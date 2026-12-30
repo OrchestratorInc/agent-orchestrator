@@ -8254,5 +8254,20 @@
 	"artifacts.slides.notes.placeholder": "このスライドで話すことを書く",
 	"artifacts.slides.notes.tools": "ノートの書式",
 	"artifacts.slides.notes.bullets": "箇条書き",
-	"artifacts.slides.notes.numbers": "番号付きリスト"
+	"artifacts.slides.notes.numbers": "番号付きリスト",
+	"artifacts.slides.show.fullscreen": "全画面",
+	"artifacts.slides.show.presenter": "発表者ビュー",
+	"artifacts.slides.show.window": "新しいウィンドウで発表者ビュー",
+	"artifacts.slides.show.refused": "ウィンドウを開けませんでした。もう一度お試しください。",
+	"artifacts.slides.show.position": "{{number}} / {{count}}",
+	"artifacts.slides.show.time": "発表時間",
+	"artifacts.slides.show.pause": "タイマーを一時停止",
+	"artifacts.slides.show.resume": "タイマーを再開",
+	"artifacts.slides.show.reset": "タイマーをリセット",
+	"artifacts.slides.show.previous": "前のスライド",
+	"artifacts.slides.show.next": "次のスライド",
+	"artifacts.slides.show.last": "これが最後のスライドです",
+	"artifacts.slides.show.noNotes": "このスライドにノートはありません",
+	"artifacts.slides.show.swap": "ウィンドウを入れ替え",
+	"artifacts.slides.show.end": "発表を終了"
 }

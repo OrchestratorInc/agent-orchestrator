@@ -8234,5 +8234,20 @@
 	"artifacts.slides.notes.placeholder": "Bu slaytta ne söyleyeceğini yaz",
 	"artifacts.slides.notes.tools": "Not biçimlendirme",
 	"artifacts.slides.notes.bullets": "Madde işaretli liste",
-	"artifacts.slides.notes.numbers": "Numaralı liste"
+	"artifacts.slides.notes.numbers": "Numaralı liste",
+	"artifacts.slides.show.fullscreen": "Tam ekran",
+	"artifacts.slides.show.presenter": "Sunucu görünümü",
+	"artifacts.slides.show.window": "Yeni pencerede sunucu görünümü",
+	"artifacts.slides.show.refused": "Pencere açılamadı. Tekrar dene.",
+	"artifacts.slides.show.position": "{{number}} / {{count}}",
+	"artifacts.slides.show.time": "Sunum süresi",
+	"artifacts.slides.show.pause": "Zamanlayıcıyı duraklat",
+	"artifacts.slides.show.resume": "Zamanlayıcıyı sürdür",
+	"artifacts.slides.show.reset": "Zamanlayıcıyı sıfırla",
+	"artifacts.slides.show.previous": "Önceki slayt",
+	"artifacts.slides.show.next": "Sonraki slayt",
+	"artifacts.slides.show.last": "Bu son slayt",
+	"artifacts.slides.show.noNotes": "Bu slaytta not yok",
+	"artifacts.slides.show.swap": "Pencereleri değiştir",
+	"artifacts.slides.show.end": "Sunumu bitir"
 }

@@ -8535,5 +8535,20 @@
 	"artifacts.slides.notes.placeholder": "Escribe qué decir en esta diapositiva",
 	"artifacts.slides.notes.tools": "Formato de las notas",
 	"artifacts.slides.notes.bullets": "Lista con viñetas",
-	"artifacts.slides.notes.numbers": "Lista numerada"
+	"artifacts.slides.notes.numbers": "Lista numerada",
+	"artifacts.slides.show.fullscreen": "Pantalla completa",
+	"artifacts.slides.show.presenter": "Vista del presentador",
+	"artifacts.slides.show.window": "Vista del presentador en otra ventana",
+	"artifacts.slides.show.refused": "No se pudo abrir la ventana. Inténtalo de nuevo.",
+	"artifacts.slides.show.position": "{{number}} de {{count}}",
+	"artifacts.slides.show.time": "Tiempo de presentación",
+	"artifacts.slides.show.pause": "Pausar el temporizador",
+	"artifacts.slides.show.resume": "Reanudar el temporizador",
+	"artifacts.slides.show.reset": "Restablecer el temporizador",
+	"artifacts.slides.show.previous": "Diapositiva anterior",
+	"artifacts.slides.show.next": "Diapositiva siguiente",
+	"artifacts.slides.show.last": "Esta es la última diapositiva",
+	"artifacts.slides.show.noNotes": "Esta diapositiva no tiene notas",
+	"artifacts.slides.show.swap": "Intercambiar ventanas",
+	"artifacts.slides.show.end": "Terminar la presentación"
 }

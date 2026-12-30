@@ -8254,5 +8254,20 @@
 	"artifacts.slides.notes.placeholder": "이 슬라이드에서 할 말을 적으세요",
 	"artifacts.slides.notes.tools": "노트 서식",
 	"artifacts.slides.notes.bullets": "글머리 기호 목록",
-	"artifacts.slides.notes.numbers": "번호 매기기 목록"
+	"artifacts.slides.notes.numbers": "번호 매기기 목록",
+	"artifacts.slides.show.fullscreen": "전체 화면",
+	"artifacts.slides.show.presenter": "발표자 보기",
+	"artifacts.slides.show.window": "새 창에서 발표자 보기",
+	"artifacts.slides.show.refused": "창을 열지 못했습니다. 다시 시도하세요.",
+	"artifacts.slides.show.position": "{{number}} / {{count}}",
+	"artifacts.slides.show.time": "발표 시간",
+	"artifacts.slides.show.pause": "타이머 일시 정지",
+	"artifacts.slides.show.resume": "타이머 다시 시작",
+	"artifacts.slides.show.reset": "타이머 초기화",
+	"artifacts.slides.show.previous": "이전 슬라이드",
+	"artifacts.slides.show.next": "다음 슬라이드",
+	"artifacts.slides.show.last": "마지막 슬라이드입니다",
+	"artifacts.slides.show.noNotes": "이 슬라이드에 노트가 없습니다",
+	"artifacts.slides.show.swap": "창 바꾸기",
+	"artifacts.slides.show.end": "발표 끝내기"
 }

@@ -8236,5 +8236,20 @@
 	"artifacts.slides.notes.placeholder": "写下这张幻灯片要讲的内容",
 	"artifacts.slides.notes.tools": "备注格式",
 	"artifacts.slides.notes.bullets": "项目符号列表",
-	"artifacts.slides.notes.numbers": "编号列表"
+	"artifacts.slides.notes.numbers": "编号列表",
+	"artifacts.slides.show.fullscreen": "全屏",
+	"artifacts.slides.show.presenter": "演讲者视图",
+	"artifacts.slides.show.window": "在新窗口中打开演讲者视图",
+	"artifacts.slides.show.refused": "无法打开窗口，请重试。",
+	"artifacts.slides.show.position": "{{number}} / {{count}}",
+	"artifacts.slides.show.time": "放映用时",
+	"artifacts.slides.show.pause": "暂停计时",
+	"artifacts.slides.show.resume": "继续计时",
+	"artifacts.slides.show.reset": "重置计时",
+	"artifacts.slides.show.previous": "上一张幻灯片",
+	"artifacts.slides.show.next": "下一张幻灯片",
+	"artifacts.slides.show.last": "这是最后一张幻灯片",
+	"artifacts.slides.show.noNotes": "这张幻灯片没有备注",
+	"artifacts.slides.show.swap": "交换窗口",
+	"artifacts.slides.show.end": "结束放映"
 }

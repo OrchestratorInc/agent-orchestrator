@@ -2,6 +2,9 @@ import { escapeText, sourceTags } from "./artifact-text-edits";
 import { framePathOf } from "./canvas-frame-document";
 import { withoutNotes, writeSlideNotes } from "./slide-notes";
 
+/** The deck's page drawn by deck_mode.js as `deck` says. */
+export const deckPage = (page: string, deck: object) => `${page}#${new URLSearchParams({ "ao-deck": JSON.stringify(deck) }).toString()}`;
+
 /** A deck's source cut at its slides: `gaps[i]` comes before `slides[i]`, and the last gap after the last slide. */
 export type SlideDeck = { gaps: string[]; slides: string[] };
 

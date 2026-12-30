@@ -8254,5 +8254,20 @@
 	"artifacts.slides.notes.placeholder": "Schreibe, was du zu dieser Folie sagst",
 	"artifacts.slides.notes.tools": "Notizen formatieren",
 	"artifacts.slides.notes.bullets": "Aufzählung",
-	"artifacts.slides.notes.numbers": "Nummerierte Liste"
+	"artifacts.slides.notes.numbers": "Nummerierte Liste",
+	"artifacts.slides.show.fullscreen": "Vollbild",
+	"artifacts.slides.show.presenter": "Referentenansicht",
+	"artifacts.slides.show.window": "Referentenansicht in neuem Fenster",
+	"artifacts.slides.show.refused": "Das Fenster konnte nicht geöffnet werden. Versuche es erneut.",
+	"artifacts.slides.show.position": "{{number}} von {{count}}",
+	"artifacts.slides.show.time": "Vortragszeit",
+	"artifacts.slides.show.pause": "Timer anhalten",
+	"artifacts.slides.show.resume": "Timer fortsetzen",
+	"artifacts.slides.show.reset": "Timer zurücksetzen",
+	"artifacts.slides.show.previous": "Vorherige Folie",
+	"artifacts.slides.show.next": "Nächste Folie",
+	"artifacts.slides.show.last": "Dies ist die letzte Folie",
+	"artifacts.slides.show.noNotes": "Keine Notizen zu dieser Folie",
+	"artifacts.slides.show.swap": "Fenster tauschen",
+	"artifacts.slides.show.end": "Präsentation beenden"
 }

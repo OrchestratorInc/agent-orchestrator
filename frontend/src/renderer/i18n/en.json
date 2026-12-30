@@ -8234,5 +8234,20 @@
 	"artifacts.slides.notes.placeholder": "Write what to say on this slide",
 	"artifacts.slides.notes.tools": "Notes formatting",
 	"artifacts.slides.notes.bullets": "Bulleted list",
-	"artifacts.slides.notes.numbers": "Numbered list"
+	"artifacts.slides.notes.numbers": "Numbered list",
+	"artifacts.slides.show.fullscreen": "Full screen",
+	"artifacts.slides.show.presenter": "Presenter view",
+	"artifacts.slides.show.window": "Presenter view in a new window",
+	"artifacts.slides.show.refused": "Couldn't open the window. Try again.",
+	"artifacts.slides.show.position": "{{number}} of {{count}}",
+	"artifacts.slides.show.time": "Time presenting",
+	"artifacts.slides.show.pause": "Pause timer",
+	"artifacts.slides.show.resume": "Resume timer",
+	"artifacts.slides.show.reset": "Reset timer",
+	"artifacts.slides.show.previous": "Previous slide",
+	"artifacts.slides.show.next": "Next slide",
+	"artifacts.slides.show.last": "This is the last slide",
+	"artifacts.slides.show.noNotes": "No notes on this slide",
+	"artifacts.slides.show.swap": "Swap windows",
+	"artifacts.slides.show.end": "End presentation"
 }

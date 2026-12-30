@@ -11117,6 +11117,11 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .session-inspector__toolbar 
 	font-weight: 600;
 }
 
+/* Presenting with notes covers the whole window, so it is solid where the app is see-through. */
+.slide-show {
+	background-color: var(--solid-bg-primary, var(--color-bg-primary));
+}
+
 /* The design canvas fills the rail panel, whose top edge runs just under the
  * tab bar: inside its 1px edge on every side, with corners at the panel's
  * radius less that edge, so the two run parallel and the board clips to it. */

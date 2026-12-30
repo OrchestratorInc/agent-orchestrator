@@ -8808,5 +8808,20 @@
 	"artifacts.slides.notes.placeholder": "Напишите, что сказать на этом слайде",
 	"artifacts.slides.notes.tools": "Форматирование заметок",
 	"artifacts.slides.notes.bullets": "Маркированный список",
-	"artifacts.slides.notes.numbers": "Нумерованный список"
+	"artifacts.slides.notes.numbers": "Нумерованный список",
+	"artifacts.slides.show.fullscreen": "Во весь экран",
+	"artifacts.slides.show.presenter": "Режим докладчика",
+	"artifacts.slides.show.window": "Режим докладчика в новом окне",
+	"artifacts.slides.show.refused": "Не удалось открыть окно. Попробуйте ещё раз.",
+	"artifacts.slides.show.position": "{{number}} из {{count}}",
+	"artifacts.slides.show.time": "Время показа",
+	"artifacts.slides.show.pause": "Приостановить таймер",
+	"artifacts.slides.show.resume": "Продолжить таймер",
+	"artifacts.slides.show.reset": "Сбросить таймер",
+	"artifacts.slides.show.previous": "Предыдущий слайд",
+	"artifacts.slides.show.next": "Следующий слайд",
+	"artifacts.slides.show.last": "Это последний слайд",
+	"artifacts.slides.show.noNotes": "К этому слайду нет заметок",
+	"artifacts.slides.show.swap": "Поменять окна местами",
+	"artifacts.slides.show.end": "Завершить показ"
 }
