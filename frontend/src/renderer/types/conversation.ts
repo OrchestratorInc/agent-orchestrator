@@ -477,6 +477,7 @@ export interface UserInputDetail {
 		type?: "object";
 		required?: string[];
 		properties?: Record<string, Record<string, unknown>>;
+		_meta?: Record<string, unknown>;
 	};
 	url?: string;
 	elicitationId?: string;
@@ -618,6 +619,8 @@ export interface ArtifactRef {
  * text and tool prose never promote an attempt into one of these.
  */
 export interface AOActionDetail {
+	/** On the V2 switch line: the orchestrator was stopped mid-task and picks it up below. */
+	continues?: boolean;
 	action?: string;
 	operationId?: string;
 	sourceSessionId?: string;
@@ -900,6 +903,14 @@ export function isOrchestratorV1Marker(item: ConversationItem): boolean {
 /** Which side a switch line opens: the bot's chat ("v2") or the orchestrator's ("v1"); undefined for any other item. */
 export function orchestratorModeMarker(item: ConversationItem): "v1" | "v2" | undefined {
 	return isOrchestratorV2Marker(item) ? "v2" : isOrchestratorV1Marker(item) ? "v1" : undefined;
+}
+
+/** The last V2 switch line's id while a turn that began before it still runs: V2 starts once that turn ends. */
+export function pendingV2MarkerId({ items, turns }: Pick<ConversationSnapshot, "items" | "turns">): string | undefined {
+	const marker = items.findLast((item) => orchestratorModeMarker(item));
+	if (!marker || !isOrchestratorV2Marker(marker)) return undefined;
+	const running = new Set(turns.filter((turn) => turn.state === "running").map((turn) => turn.id));
+	return items.some((item) => item.sequence < marker.sequence && item.turnId && running.has(item.turnId)) ? marker.id : undefined;
 }
 
 /** The structured changed files on a `file_change`, or none. */

@@ -3139,6 +3139,28 @@ paths:
                 $ref: "#/components/schemas/ProjectRoutineList"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/needs-you:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listNeedsYou
+      tags: [Projects]
+      description: >-
+        What an orchestrator's workers wait on the user for: permission
+        requests first, then the longest wait first. It holds only what is in
+        sessions the caller can open, and leaves out a question the
+        orchestrator still has.
+        Only on a control plane whose offering lists orchestrator.needs-you.
+      responses:
+        "200":
+          description: What waits for the user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NeedsYouList"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/follow-ups:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -4206,6 +4228,28 @@ paths:
                 properties:
                   transition:
                     $ref: "#/components/schemas/SessionInterfaceTransition"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/saved-terminal:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: getSavedTerminal
+      tags: [Sessions]
+      parameters:
+        - name: output
+          in: query
+          description: Include the terminal's output.
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: The terminal chat the session had before it moved to Chat, if any.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedTerminal"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/interface-transition:
@@ -13782,7 +13826,9 @@ components:
             setOrchestratorIdentity also takes objectiveTemplate; without it a
             client sends none. orchestrator.follow-ups when
             listProjectFollowUps and cancelProjectFollowUp answer; without it a
-            client lists no reminders or watches.
+            client lists no reminders or watches. orchestrator.needs-you when
+            listNeedsYou answers; without it a client shows what the session
+            list says.
             shared-composers when everyone who can write in a shared Chat
             session writes at the same time (SessionLiveState.collaboration,
             sessionPublishDraft, sessionReadDraft, sessionPublishSelection,
@@ -14520,7 +14566,14 @@ components:
         cacheCreationInputTokens:
           type: integer
           minimum: 0
-          description: Input tokens written to the prompt cache (Anthropic models).
+          description: Input tokens written to the prompt cache, by vendors that report them.
+        cacheCreation1hInputTokens:
+          type: integer
+          minimum: 0
+          description: >-
+            The part of cacheCreationInputTokens written with a one-hour
+            lifetime, which costs more than the five-minute one. A control
+            plane that does not count it leaves it out.
         cacheReadInputTokens:
           type: integer
           minimum: 0
@@ -14559,6 +14612,9 @@ components:
           type: integer
           minimum: 0
         cacheCreationInputTokens:
+          type: integer
+          minimum: 0
+        cacheCreation1hInputTokens:
           type: integer
           minimum: 0
         cacheReadInputTokens:
@@ -14615,7 +14671,9 @@ components:
         its session. sessionTitle, harness, projectId and projectName are
         empty strings when the caller can no longer see the session (they
         left its organization, say), and the project fields are empty for a
-        session without a project.
+        session without a project. An hour whose requests are priced
+        differently comes as several items, one per serviceTier and
+        requestInputAboveTokens; their counts do not overlap.
       properties:
         hour:
           type: string
@@ -14664,6 +14722,9 @@ components:
         cacheCreationInputTokens:
           type: integer
           minimum: 0
+        cacheCreation1hInputTokens:
+          type: integer
+          minimum: 0
         cacheReadInputTokens:
           type: integer
           minimum: 0
@@ -14673,6 +14734,22 @@ components:
         totalTokens:
           type: integer
           minimum: 0
+        serviceTier:
+          type: string
+          maxLength: 64
+          description: >-
+            The speed tier these requests ran at, as the vendor names it
+            (such as fast, priority, flex or ultrafast). Left out for the
+            standard tier, and by a control plane that does not count tiers.
+        requestInputAboveTokens:
+          type: integer
+          minimum: 0
+          description: >-
+            Each of these requests had more input tokens than this, cached
+            and cache-written input included: vendors charge more for a
+            request whose input is over a model's threshold, which an hour's
+            total cannot show. Left out when no such size was passed, and by
+            a control plane that does not count it.
     CloudAgentHarness:
       type: string
       description: >-
@@ -16593,6 +16670,46 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ProjectFollowUp"
+    NeedsYouItem:
+      type: object
+      required: [id, kind, sessionId, sessionName]
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum: [permission, question, review, merge, failed, stuck]
+        title:
+          type: string
+          description: One short line. Absent when nothing says more than the kind.
+        more:
+          type: integer
+          description: How many further questions the question card has.
+        text:
+          type: string
+          description: The whole text the title is taken from.
+        sessionId:
+          type: string
+          format: uuid
+        sessionName:
+          type: string
+        requestId:
+          type: string
+          description: The question or permission request in the session's chat.
+        prUrl:
+          type: string
+        since:
+          type: string
+          format: date-time
+          description: When it began to wait for the user. Absent when that is not known.
+    NeedsYouList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/NeedsYouItem"
     PauseProjectRoutineInput:
       type: object
       additionalProperties: false
@@ -19837,6 +19954,26 @@ components:
         completedAt:
           type: string
           format: date-time
+    SavedTerminal:
+      type: object
+      additionalProperties: false
+      required: [kept]
+      properties:
+        movedAt:
+          type: string
+          format: date-time
+          description: When the session left its terminal for Chat. Absent for one that never ran in a terminal.
+        kept:
+          type: boolean
+          description: The terminal's output was kept.
+        cols:
+          type: integer
+          description: The width the output was drawn for, when known.
+        rows:
+          type: integer
+        data:
+          type: string
+          description: The terminal's output, base64. Only with output=true.
     SessionInterfaceTransitionStatus:
       type: object
       additionalProperties: false

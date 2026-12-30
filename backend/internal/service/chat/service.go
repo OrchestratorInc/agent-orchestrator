@@ -59,12 +59,14 @@ type SessionReader interface {
 
 // Service owns the live Chat controllers.
 type Service struct {
+	objectiveSuggestions   ObjectiveSuggestions
 	findMu                 sync.Mutex
 	findCache              map[string]cachedFind
 	store                  Store
 	reader                 SnapshotReader
 	pageReader             SnapshotPageReader
 	sessions               SessionReader
+	reviews                ReviewUse
 	drivers                ports.ChatDriverRegistry
 	activity               ActivityRecorder
 	log                    *slog.Logger
@@ -342,7 +344,9 @@ type Options struct {
 	Reader     SnapshotReader
 	PageReader SnapshotPageReader
 	Sessions   SessionReader
-	Drivers    ports.ChatDriverRegistry
+	// Reviews decides whether an agent may ask about a review. Nil never asks.
+	Reviews ReviewUse
+	Drivers ports.ChatDriverRegistry
 	// Activity feeds derived session status from turn events. Nil leaves a chat
 	// session reading as idle while it works, so production always wires it.
 	Activity ActivityRecorder
@@ -445,6 +449,7 @@ func New(opts Options) *Service {
 		reader:                 opts.Reader,
 		pageReader:             opts.PageReader,
 		sessions:               opts.Sessions,
+		reviews:                opts.Reviews,
 		drivers:                opts.Drivers,
 		activity:               opts.Activity,
 		log:                    log,
@@ -1572,6 +1577,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		}
 		providerTurnID := controller.restoreLiveTurnOwnership(liveRows.Turns)
 		controller.restoreAskQuestions(liveRows.Activities)
+		s.restoreObjectiveQuestions(controller, cfg.ProjectID)
 		if activator, ok := conv.(ports.ChatLiveReconnectActivator); ok {
 			if err := activator.ActivateLiveReconnect(ctx, providerTurnID); err != nil {
 				_ = cleanupUnpublishedConversation(conv, false)
@@ -1603,6 +1609,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			existing = ConversationRows{}
 		} else {
 			controller.restoreAskQuestions(existing.Activities)
+			s.restoreObjectiveQuestions(controller, cfg.ProjectID)
 			existing, err = s.nativeReplayRows(ctx, activeBranch, existing)
 			if err != nil {
 				_ = cleanupUnpublishedConversation(conv, false)
