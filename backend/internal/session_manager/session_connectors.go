@@ -76,8 +76,14 @@ func (m *Manager) connectorServers(ctx context.Context, harness domain.AgentHarn
 }
 
 func (m *Manager) browserRunCommand(ctx context.Context, id domain.SessionID, env map[string]string) string {
-	if id == "" || env[EnvSessionID] != string(id) || env[EnvBrowserCapability] == "" ||
-		env[EnvAgentBrowserURL] != "" || !m.browserScriptsAvailable(ctx) {
+	if env[EnvBrowserCapability] == "" {
+		return ""
+	}
+	return m.browserExecutable(ctx, id, env)
+}
+
+func (m *Manager) browserExecutable(ctx context.Context, id domain.SessionID, env map[string]string) string {
+	if id == "" || env[EnvSessionID] != string(id) || env[EnvAgentBrowserURL] != "" || !m.browserScriptsAvailable(ctx) {
 		return ""
 	}
 	exe, err := m.executable()

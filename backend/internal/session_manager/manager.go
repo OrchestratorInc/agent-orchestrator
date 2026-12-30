@@ -9970,6 +9970,12 @@ func (m *Manager) prepareWorkspace(ctx context.Context, agent ports.Agent, id do
 		Config:           agentConfig,
 		ChatMode:         chatMode,
 	}
+	// Chat installs hooks before the controller's launch gate issues the
+	// capability. Only a path may be prepared here. A server started without
+	// the controller's environment cannot advertise or run the tool.
+	if (chatMode && m.browserCapabilities != nil) || env[EnvBrowserCapability] != "" {
+		hookCfg.BrowserRunCommand = m.browserExecutable(ctx, id, env)
+	}
 	restore.apply(&hookCfg)
 	if err := agent.GetAgentHooks(ctx, hookCfg); err != nil {
 		m.cleanupPreparedAgentWorkspace(ctx, agent, id, workspacePath, env)

@@ -9,6 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kimi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 )
 
 type restoreContextAgent struct {
@@ -24,6 +25,32 @@ func (a *restoreContextAgent) GetAgentHooks(_ context.Context, cfg ports.Workspa
 func (a *restoreContextAgent) PrepareRuntimeLaunch(_ context.Context, cfg ports.WorkspaceHookConfig) error {
 	a.runtimeHooks = append(a.runtimeHooks, cfg)
 	return nil
+}
+
+func TestWorkspaceBrowserCommandIsScopedBeforeChatCapabilityIssue(t *testing.T) {
+	issuer := &recordingBrowserAuthority{authority: browsersvc.NewAuthority()}
+	m := New(Deps{DataDir: t.TempDir(), BrowserCapabilities: issuer})
+	exe := filepath.Join(t.TempDir(), "ao")
+	m.executable = func() (string, error) { return exe, nil }
+	m.SetBrowserScripts(func(context.Context) bool { return true }, func() bool { return true })
+	for _, tc := range []struct {
+		chat                 bool
+		id, capability, want string
+	}{
+		{true, "own", "", exe},
+		{true, "different", "", ""},
+		{false, "own", "", ""},
+		{false, "own", "session-capability", exe},
+	} {
+		a := &restoreContextAgent{}
+		env := map[string]string{EnvSessionID: tc.id, EnvBrowserCapability: tc.capability}
+		if err := m.prepareWorkspace(context.Background(), a, "own", t.TempDir(), "", "", ports.AgentConfig{}, env, workspaceRestoreContext{}, tc.chat); err != nil {
+			t.Fatal(err)
+		}
+		if a.hooks[0].BrowserRunCommand != tc.want || env[EnvBrowserCapability] != tc.capability {
+			t.Errorf("unexpected command or changed capability for chat=%t, session=%s", tc.chat, tc.id)
+		}
+	}
 }
 
 func TestFreshWorkspaceHooksHaveNoNativeRestoreContext(t *testing.T) {
