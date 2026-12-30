@@ -355,6 +355,8 @@ export type UiState = {
 	syncHarnessUpdates: boolean;
 	/** The computer new chats start on: this one, or a saved host. */
 	defaultHost: HostId;
+	/** Sends this computer's skills to every connected remote host. Default off. */
+	shareSkillsWithRemoteHosts: boolean;
 	/** Memory and CPU monitoring (card chips, memory light, Diagnostics page). Only takes effect in Developer mode. Default off. */
 	diagnostics: boolean;
 	/** Voice dictation in the chat composer and Settings; off is the kill switch. Default on. */
@@ -488,6 +490,7 @@ export type UiState = {
 	setAutoUpdateRemoteHosts: (enabled: boolean) => void;
 	setSyncHarnessUpdates: (enabled: boolean) => void;
 	setDefaultHost: (hostId: HostId) => void;
+	setShareSkillsWithRemoteHosts: (enabled: boolean) => void;
 	setDiagnostics: (enabled: boolean) => void;
 	setDictation: (enabled: boolean) => void;
 	setSplitPanes: (enabled: boolean) => void;
@@ -637,6 +640,7 @@ const remoteHostsStorageKey = "ao.remoteHosts";
 const autoUpdateRemoteHostsStorageKey = "ao.autoUpdateRemoteHosts";
 const syncHarnessUpdatesStorageKey = "ao.syncHarnessUpdates";
 const defaultHostStorageKey = "ao.defaultHost";
+const shareSkillsWithRemoteHostsStorageKey = "ao.shareSkillsWithRemoteHosts";
 const diagnosticsStorageKey = "ao.diagnostics";
 const dictationStorageKey = "ao.dictation";
 const splitPanesStorageKey = "ao.splitPanes";
@@ -877,6 +881,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	autoUpdateRemoteHosts: getLocalStorage()?.getItem(autoUpdateRemoteHostsStorageKey) === "true",
 	syncHarnessUpdates: getLocalStorage()?.getItem(syncHarnessUpdatesStorageKey) === "true",
 	defaultHost: getLocalStorage()?.getItem(defaultHostStorageKey) || LOCAL_HOST,
+	shareSkillsWithRemoteHosts: getLocalStorage()?.getItem(shareSkillsWithRemoteHostsStorageKey) === "true",
 	diagnostics: initialDiagnostics(),
 	dictation: getLocalStorage()?.getItem(dictationStorageKey) !== "false",
 	splitPanes: getLocalStorage()?.getItem(splitPanesStorageKey) === "true",
@@ -1045,6 +1050,14 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setDefaultHost: (defaultHost) => {
 		getLocalStorage()?.setItem(defaultHostStorageKey, defaultHost);
 		set({ defaultHost });
+	},
+	setShareSkillsWithRemoteHosts: (shareSkillsWithRemoteHosts) => {
+		try {
+			getLocalStorage()?.setItem(shareSkillsWithRemoteHostsStorageKey, String(shareSkillsWithRemoteHosts));
+		} catch {
+			// Best effort: the choice still applies for this run.
+		}
+		set({ shareSkillsWithRemoteHosts });
 	},
 	setDiagnostics: (diagnostics) => {
 		getLocalStorage()?.setItem(diagnosticsStorageKey, String(diagnostics));

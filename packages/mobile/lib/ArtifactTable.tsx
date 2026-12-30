@@ -40,7 +40,7 @@ export function ArtifactTable({ content, path }: { content: string; path: string
 	if (header.length === 0) return <View style={styles.center}><EmptyState icon="file" title="This file has no rows" /></View>;
 	return (
 		// Android: a sideways drag scrolls the table's columns, not the artifact pager it sits in.
-		<ScrollView horizontal nestedScrollEnabled style={styles.screen} contentContainerStyle={styles.scroll} showsHorizontalScrollIndicator>
+		<ScrollView horizontal nestedScrollEnabled style={styles.screen} contentContainerStyle={styles.scroll}>
 			<View style={[styles.table, { width: Math.max(totalWidth, 0) }]}>
 				<View accessibilityRole="header" style={[styles.row, styles.header]}>
 					{header.map((label, column) => {

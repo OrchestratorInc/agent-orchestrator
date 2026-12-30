@@ -2757,6 +2757,9 @@ func TestBeginMergeArchiveFencesAndRefusesInFlightSends(t *testing.T) {
 		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 			return len(s.Turns) == 3 && s.Turns[2].State == domain.TurnStateCompleted
 		})
+		if err := h.svc.DrainQueued(ctx, testSession); err != nil {
+			t.Fatalf("wait for turn release: %v", err)
+		}
 		release, ok, err := h.svc.BeginMergeArchive(ctx, testSession, nil)
 		if err != nil || !ok {
 			t.Fatalf("BeginMergeArchive = %v, %v; want true, nil", ok, err)

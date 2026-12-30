@@ -18,7 +18,7 @@ import { isSvgPath } from "./image-files";
 import { sessionUiKey } from "./hosts";
 import { isArchivedSession } from "./standalone-archive";
 
-/** The largest artifact read as text, so also the largest one that can be edited. */
+/** The largest text artifact that can be edited in the viewer. */
 export const MAX_ARTIFACT_TEXT_BYTES = 256 * 1024;
 /** The largest page whose text can be edited in place. */
 export const MAX_ARTIFACT_SOURCE_BYTES = 8 * 1024 * 1024;
