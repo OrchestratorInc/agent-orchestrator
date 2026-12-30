@@ -28,7 +28,7 @@ import { fileMediaKind } from "../lib/file-media";
 import { officeKind } from "../lib/office-files";
 import { MainViewVisibleContext, useMainViewVisible } from "../lib/main-view-visibility";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
-import { artifactChangeError, savedArtifactKey, canChangeSessionArtifacts, findHostShareLink, MAX_ARTIFACT_SOURCE_BYTES, MAX_ARTIFACT_TEXT_BYTES, type ArtifactRow } from "../lib/artifacts";
+import { artifactChangeError, artifactTitle, savedArtifactKey, canChangeSessionArtifacts, findHostShareLink, MAX_ARTIFACT_SOURCE_BYTES, MAX_ARTIFACT_TEXT_BYTES, type ArtifactRow } from "../lib/artifacts";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { useHasChatSurface } from "../lib/chat-context-bus";
@@ -219,9 +219,10 @@ const ZOOM_CONTROLS_IDLE_MS = 1_500;
  * buttons or the shortcuts), when the pointer nears the bottom edge (over a
  * local framed page, the page reports that through the controller), and when
  * the pointer reaches its own spot, then fades out once idle. Hover or
- * keyboard focus keeps it up. With a file's comment `threads`, it always shows.
+ * keyboard focus keeps it up. With a file's comment `threads`, or `pinned` (a
+ * slide deck's tools are in it), it always shows.
  */
-function ArtifactZoomControls({ controller, endRef, startRef, threads = false }: { controller: ArtifactZoomController; endRef?: (node: HTMLElement | null) => void; startRef?: (node: HTMLElement | null) => void; threads?: boolean }) {
+function ArtifactZoomControls({ controller, endRef, pinned = false, startRef, threads = false }: { controller: ArtifactZoomController; endRef?: (node: HTMLElement | null) => void; pinned?: boolean; startRef?: (node: HTMLElement | null) => void; threads?: boolean }) {
 	const { t } = useTranslation();
 	const { available, zoom } = useArtifactZoomState(controller);
 	const toolbarRef = useRef<HTMLDivElement>(null);
@@ -250,8 +251,8 @@ function ArtifactZoomControls({ controller, endRef, startRef, threads = false }:
 			unsubscribe();
 		};
 	}, [available, controller, reveal]);
-	if (!available && !threads) return <span hidden ref={startRef} />;
-	const visible = shown || held || threads;
+	if (!available && !threads && !pinned) return <span hidden ref={startRef} />;
+	const visible = shown || held || threads || pinned;
 	const release = () => {
 		setHeld(false);
 		reveal();
@@ -263,7 +264,7 @@ function ArtifactZoomControls({ controller, endRef, startRef, threads = false }:
 	const button = ({ label, icon: Icon, disabled, onClick }: (typeof controls)[number]) => (
 		<Tooltip key={label}>
 			<TooltipTrigger asChild>
-				<Button aria-label={label} disabled={disabled} onClick={onClick} size="icon-sm" type="button" variant="quiet">
+				<Button aria-label={label} disabled={disabled} onClick={onClick} size="icon-sm" type="button" variant={pinned ? "ghost" : "quiet"}>
 					<Icon aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</TooltipTrigger>
@@ -274,7 +275,9 @@ function ArtifactZoomControls({ controller, endRef, startRef, threads = false }:
 		<div
 			aria-label={t("artifacts.zoom")}
 			className={cn(
-				"absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-px rounded-lg border border-(--color-border-overlay) bg-overlay p-0.5 text-popover-foreground shadow-(--shadow-popover)",
+				"absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center border shadow-(--shadow-popover)",
+				// A slide deck's bar holds its editing tools: the editor's darker surface, its tools at full strength, its corners its buttons' plus its padding.
+				pinned ? "editor-surface gap-0.5 rounded-(--radius-overlay) p-1" : "gap-px rounded-lg border-(--color-border-overlay) bg-overlay p-0.5 text-popover-foreground",
 				"transition-opacity duration-(--duration-normal) ease-out motion-reduce:transition-none",
 				// Hidden, it still takes the pointer: hovering where it sits brings it
 				// back, even over a framed page whose own pointer moves never reach here.
@@ -297,7 +300,7 @@ function ArtifactZoomControls({ controller, endRef, startRef, threads = false }:
 					{button(controls[0])}
 					<Tooltip>
 						<TooltipTrigger asChild>
-							<Button aria-label={t("artifacts.resetZoom")} className="min-w-10 px-1 tabular-nums" onClick={() => controller.reset()} size="sm" type="button" variant="quiet">
+							<Button aria-label={t("artifacts.resetZoom")} className="min-w-10 px-1 tabular-nums" onClick={() => controller.reset()} size="sm" type="button" variant={pinned ? "ghost" : "quiet"}>
 								{Math.round(zoom * 100)}%
 							</Button>
 						</TooltipTrigger>
@@ -648,7 +651,7 @@ function ArtifactViewerBody({
 							sessionId={sessionId}
 						>
 							{remotePage ? (
-								<HostArtifactPageFrame cacheGroup={`host:${hostId}:${sessionId}:${artifact.path}`} cacheKey={`host:${hostId}:${sessionId}:${artifact.path}:${artifact.updatedAt}`} hostId={hostId} key={`${page}:${artifact.updatedAt}`} path={artifact.path} sessionId={sessionId} title={artifact.name} url={page} />
+								<HostArtifactPageFrame cacheGroup={`host:${hostId}:${sessionId}:${artifact.path}`} cacheKey={`host:${hostId}:${sessionId}:${artifact.path}:${artifact.updatedAt}`} hostId={hostId} key={`${page}:${artifact.updatedAt}`} path={artifact.path} sessionId={sessionId} title={artifactTitle(artifact.name)} url={page} />
 							) : (
 								<LocalArtifactPage artifact={artifact} key={page} page={page} readOnly={readOnly} sessionId={sessionId} toolbarHost={toolbarHost} />
 							)}
@@ -692,7 +695,7 @@ function LocalArtifactPage(props: LocalArtifactPageProps) {
 function LocalHtmlPage({ artifact, page, readOnly, sessionId, toolbarHost }: LocalArtifactPageProps) {
 	return (
 		<ArtifactPageTextEditor enabled={!readOnly && artifact.size <= MAX_ARTIFACT_SOURCE_BYTES} path={artifact.path} rawUrl={artifact.rawUrl} revision={artifact.updatedAt} sessionId={sessionId} toolbarHost={toolbarHost}>
-			{(revision) => <ArtifactPageFrame owner={{ sessionId, path: artifact.path }} revision={revision} src={page} title={artifact.name} />}
+			{(revision) => <ArtifactPageFrame owner={{ sessionId, path: artifact.path }} revision={revision} src={page} title={artifactTitle(artifact.name)} />}
 		</ArtifactPageTextEditor>
 	);
 }
@@ -701,7 +704,7 @@ function LocalHtmlPage({ artifact, page, readOnly, sessionId, toolbarHost }: Loc
 function LocalSlideDeck(props: LocalArtifactPageProps) {
 	const { artifact, page, readOnly, sessionId, toolbarHost } = props;
 	if (!useMoreArtifacts()) return <LocalHtmlPage {...props} />;
-	return <SlideDeckView name={artifact.name} owner={{ sessionId, path: artifact.path }} page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly={readOnly} revision={artifact.updatedAt} sessionId={sessionId} toolbarHost={toolbarHost} />;
+	return <SlideDeckView name={artifactTitle(artifact.name)} owner={{ sessionId, path: artifact.path }} page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly={readOnly} revision={artifact.updatedAt} sessionId={sessionId} toolbarHost={toolbarHost} />;
 }
 
 /** Paths each tracked file was renamed from, so a path one file left is not taken for another's. */
@@ -786,7 +789,7 @@ function CloudHtmlArtifactView({
 			sendMessage={sendMessage}
 			sessionId={sessionId}
 		>
-			<CloudArtifactFrame cacheGroup={`cloud:${sessionId}:${artifact.path}`} cacheKey={`cloud:${sessionId}:${artifact.path}:${artifact.updatedAt}`} onAccessRefused={onAccessRefused} onNavigate={onNavigate} owner={{ sessionId, path: artifact.path, cloud: true }} title={artifact.name} url={url} zoom={zoom} />
+			<CloudArtifactFrame cacheGroup={`cloud:${sessionId}:${artifact.path}`} cacheKey={`cloud:${sessionId}:${artifact.path}:${artifact.updatedAt}`} onAccessRefused={onAccessRefused} onNavigate={onNavigate} owner={{ sessionId, path: artifact.path, cloud: true }} title={artifactTitle(artifact.name)} url={url} zoom={zoom} />
 		</ArtifactPageFeedback>
 	);
 }
@@ -1197,7 +1200,7 @@ export function SessionArtifactsView({
 		const localCommentButton = commentsKind !== null && localCommentsPickable(selected.path) && !noFeedback && !editingFile && previewVersion === null && !showingHtmlSource;
 		return (
 			<ArtifactBarContext.Provider value={bar}>
-			<ArtifactViewerFrame fullscreen={fullscreen} label={selected.name} notesKey={artifactCommentsKey(session.id, selected.path, hostId, selected.id)} onEngagedChange={onViewerEngagedChange} onExitFullscreen={exitFullscreen} onKeyDown={onViewerKeyDown}>
+			<ArtifactViewerFrame fullscreen={fullscreen} label={artifactTitle(selected.name)} notesKey={artifactCommentsKey(session.id, selected.path, hostId, selected.id)} onEngagedChange={onViewerEngagedChange} onExitFullscreen={exitFullscreen} onKeyDown={onViewerKeyDown}>
 				{/* One header row: back, the file's name menu (its view and file actions), an edit's Save, Share, and full screen. */}
 				<div
 					className="flex min-h-9 shrink-0 items-center gap-1 border-b border-border bg-background px-1"
@@ -1341,7 +1344,7 @@ export function SessionArtifactsView({
 						</ListedArtifactPathsContext.Provider>
 						</ArtifactScrollMemoryContext.Provider>
 					)}
-					<ArtifactZoomControls controller={zoomController} endRef={setBarEnd} startRef={setBarStart} threads={barThreads} />
+					<ArtifactZoomControls controller={zoomController} endRef={setBarEnd} pinned={showsSlides} startRef={setBarStart} threads={barThreads} />
 					</ArtifactFindScope>
 					{canStepArtifacts && !editingFile ? ([[-1, "artifacts.previous", showsSlides ? "start-47" : "start-3", ChevronLeft], [1, "artifacts.next", "end-3", ChevronRight]] as const).map(([delta, label, edge, Icon]) => (
 						<div className={cn("pointer-events-none absolute inset-y-0 z-10 flex items-center opacity-0 transition-opacity duration-fast group-hover/viewer:opacity-100 focus-within:opacity-100 motion-reduce:transition-none", edge)} key={label}>

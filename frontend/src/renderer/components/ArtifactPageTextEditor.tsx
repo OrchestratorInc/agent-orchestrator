@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useArtifactPageEdits, type ArtifactPageEdits } from "../hooks/useArtifactPageEdits";
 import { SAME_ESCAPE_MS } from "../lib/artifact-escape";
 import { applyArtifactTextChanges, type ArtifactTextChange } from "../lib/artifact-text-edits";
+import { fillSourceElement } from "../lib/artifact-source-edits";
 import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { useUiStore } from "../stores/ui-store";
 import { useFrameIn } from "./artifact-comments/LocalArtifactPageComments";
@@ -24,6 +25,16 @@ function readChanges(params: Record<string, unknown>): ArtifactTextChange[] | nu
 		&& typeof change.path === "string" && Number.isSafeInteger(change.turn)
 		&& typeof change.before === "string" && typeof change.after === "string");
 	return valid ? changes as ArtifactTextChange[] : null;
+}
+
+/** Text typed into an empty box on the page, as a design edit, or null. */
+type Fill = { path: string; tag: string; text: string };
+
+function readFill(params: Record<string, unknown>): Fill | null {
+	const { path, tag, text } = params;
+	if (typeof path !== "string" || path.length > 2048 || !/^body(>[A-Za-z][A-Za-z0-9-]*:[1-9][0-9]*)+$/.test(path)) return null;
+	if (typeof tag !== "string" || !/^[a-z][a-z0-9-]{0,39}$/.test(tag) || typeof text !== "string" || text.length > 5000) return null;
+	return { path, tag, text };
 }
 
 /**
@@ -46,12 +57,17 @@ export function ArtifactPageTextEditor({ children, path, rawUrl, revision, sessi
 	return <ArtifactPageTextEditing edits={edits} {...props}>{children(edits.shown)}</ArtifactPageTextEditing>;
 }
 
-/** The Edit text button and what it turns on, for the first page among its children. */
-export function ArtifactPageTextEditing({ children, edits, enabled, toolbarHost }: {
+/**
+ * The Edit text button and what it turns on, for the first page among its
+ * children. Managed, editing is always on and the page decides what to edit
+ * (slides, deck_mode.js), so there is no button.
+ */
+export function ArtifactPageTextEditing({ children, edits, enabled, managed = false, toolbarHost }: {
 	children: ReactNode;
 	edits: ArtifactPageEdits;
 	enabled: boolean;
-	toolbarHost: HTMLElement | null;
+	managed?: boolean;
+	toolbarHost?: HTMLElement | null;
 }) {
 	const { t } = useTranslation();
 	const { change, hold, setTyping, stepHistory } = edits;
@@ -60,7 +76,8 @@ export function ArtifactPageTextEditing({ children, edits, enabled, toolbarHost 
 	const frameRef = useRef(frame);
 	frameRef.current = frame;
 	const [wanted, setWanted] = useState(false);
-	const on = wanted && enabled;
+	const commenting = useArtifactCommentsStore((state) => state.pickingFor !== null);
+	const on = enabled && (managed ? !commenting : wanted);
 
 	const setEditing = useCallback((next: boolean) => {
 		setWanted(next);
@@ -68,7 +85,6 @@ export function ArtifactPageTextEditing({ children, edits, enabled, toolbarHost 
 		useArtifactCommentsStore.getState().setPicking(null);
 		hold();
 	}, [hold]);
-	const commenting = useArtifactCommentsStore((state) => state.pickingFor !== null);
 	useEffect(() => {
 		if (commenting) setWanted(false);
 	}, [commenting]);
@@ -78,11 +94,20 @@ export function ArtifactPageTextEditing({ children, edits, enabled, toolbarHost 
 		change({
 			apply: (source) => applyArtifactTextChanges(source, changes),
 			shown: () => frameRef.current === page,
+			onPage: true,
 			onRefused: () => {
 				revert();
 				useUiStore.getState().showGlobalToast(t("artifacts.editText.unavailable"), t("artifacts.editText.unavailableDetail"), "error");
 			},
 			onFailed: revert,
+		});
+	}, [change, t]);
+	const applyFill = useCallback((page: HTMLIFrameElement, fill: Fill) => {
+		change({
+			apply: (source) => fillSourceElement(source, fill, fill.text),
+			shown: () => frameRef.current === page,
+			onPage: true,
+			onRefused: () => useUiStore.getState().showGlobalToast(t("artifacts.editText.unavailable"), t("artifacts.editText.unavailableDetail"), "error"),
 		});
 	}, [change, t]);
 
@@ -98,14 +123,14 @@ export function ArtifactPageTextEditing({ children, edits, enabled, toolbarHost 
 	useEffect(() => {
 		if (!frame || !on) return;
 		const post = (textEdit: object) => frame.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { textEdit } }, "*");
-		const start = () => post({ on: true, accent: noteBridgeTheme().accent });
+		const start = () => post({ on: true, managed, accent: noteBridgeTheme().accent });
 		start();
 		frame.addEventListener("load", start);
 		return () => {
 			frame.removeEventListener("load", start);
 			post({ on: false });
 		};
-	}, [frame, on]);
+	}, [frame, managed, on]);
 
 	const leftByEscapeAt = useRef(Number.NEGATIVE_INFINITY);
 	useEffect(() => {
@@ -115,21 +140,26 @@ export function ArtifactPageTextEditing({ children, edits, enabled, toolbarHost 
 			const { jsonrpc, method, params } = event.data as Record<string, unknown>;
 			if (jsonrpc !== "2.0" || typeof method !== "string" || !params || typeof params !== "object") return;
 			const values = params as Record<string, unknown>;
+			const reported = onRef.current || performance.now() - offAt.current < LAST_REPORT_MS;
 			if (method === "ao/textEdit") {
 				const changes = readChanges(values);
-				if (changes && (onRef.current || performance.now() - offAt.current < LAST_REPORT_MS)) applyChanges(frame, values.id, changes);
+				if (changes && reported) applyChanges(frame, values.id, changes);
+			} else if (method === "ao/textEditFill") {
+				const fill = managed ? readFill(values) : null;
+				if (fill && reported) applyFill(frame, fill);
 			} else if (!onRef.current) return;
 			else if (method === "ao/textEditTyping") setTyping(values.active === true);
 			else if (method === "ao/textEditHistory") stepHistory(values.redo === true);
 			else if (method === "ao/textEditEscape") {
 				leftByEscapeAt.current = performance.now();
-				setWanted(false);
+				if (!managed) setWanted(false);
 			}
 		};
 		// The page itself handles Escape while editing; main's report of the same press must not close the viewer.
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key !== "Escape" || event.target !== frame || event.defaultPrevented) return;
-			if (!onRef.current && performance.now() - leftByEscapeAt.current > SAME_ESCAPE_MS) return;
+			const usedByPage = performance.now() - leftByEscapeAt.current <= SAME_ESCAPE_MS;
+			if (!usedByPage && (managed || !onRef.current)) return;
 			if (Array.from(document.querySelectorAll("[role='menu'][data-state='open']")).some((menu) => menu.getClientRects().length > 0)) return;
 			event.preventDefault();
 			event.stopImmediatePropagation();
@@ -140,11 +170,11 @@ export function ArtifactPageTextEditing({ children, edits, enabled, toolbarHost 
 			window.removeEventListener("message", onMessage);
 			window.removeEventListener("keydown", onKeyDown, true);
 		};
-	}, [applyChanges, frame, setTyping, stepHistory]);
+	}, [applyChanges, applyFill, frame, managed, setTyping, stepHistory]);
 
 	// The same keys with focus outside the page: on the button that turned editing on, or nowhere after a reload.
 	useEffect(() => {
-		if (!on) return;
+		if (!on || managed) return;
 		const onKeyDown = (event: KeyboardEvent) => {
 			const from = event.target;
 			if (event.defaultPrevented || from === frameRef.current) return;
@@ -158,13 +188,13 @@ export function ArtifactPageTextEditing({ children, edits, enabled, toolbarHost 
 		};
 		window.addEventListener("keydown", onKeyDown, true);
 		return () => window.removeEventListener("keydown", onKeyDown, true);
-	}, [on, stepHistory]);
+	}, [managed, on, stepHistory]);
 
 	const label = t(on ? "artifacts.editText.off" : "artifacts.editText.on");
 	return (
 		<div className="contents" ref={wrapperRef}>
 			{children}
-			{enabled && toolbarHost ? createPortal(
+			{enabled && !managed && toolbarHost ? createPortal(
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button aria-label={label} aria-pressed={on} onClick={() => setEditing(!on)} size="icon-sm" type="button" variant="quiet">

@@ -3,11 +3,14 @@
 // params.textEdit ({ on, accent, revert }); ArtifactPageTextEditor.tsx is
 // the host. A click on text edits it in place, and each text node it changed is
 // reported (ao/textEdit) by its place in the page, for the host to write into
-// the page's source. It never contains a closing script tag: it is served inline.
+// the page's source. Managed ({ managed: true }), slides (deck_mode.js) pick
+// what to edit and when, and an empty box can be typed into (ao/textEditFill).
+// It never contains a closing script tag: it is served inline.
 function createTextEditMode(notify, pathOf) {
   var UNEDITABLE = "script,style,textarea,input,select,svg,canvas,video,audio,iframe,object,noscript,template,[data-ao-comment-ui],[contenteditable]:not([contenteditable=false]):not([data-ao-text-editing])";
+  var FILLABLE = "p,h1,h2,h3,h4,h5,h6,li,td,th,blockquote,figcaption,div,span,label";
   var HOVER = "data-ao-text-hover", EDITING = "data-ao-text-editing";
-  var on = false, style = null, hovered = null, active = null, seq = 0, sent = new Map();
+  var on = false, managed = false, style = null, hovered = null, active = null, seq = 0, sent = new Map(), watcher = null;
 
   function holdsText(node) {
     return node.nodeType === 3 && /[^ \t\n\f\r]/.test(node.data);
@@ -21,6 +24,10 @@ function createTextEditMode(notify, pathOf) {
     if (!el || !document.body || !document.body.contains(el) || el === document.body || el.closest(UNEDITABLE) || !hasOwnText(el)) return null;
     while (/^inline/.test(window.getComputedStyle(el).display) && el.parentElement !== document.body && hasOwnText(el.parentElement)) el = el.parentElement;
     return el;
+  }
+  function fillable(el) {
+    return managed && el.nodeType === 1 && el !== document.body && document.body.contains(el) && el.childElementCount === 0 &&
+      !/\S/.test(el.textContent) && el.matches(FILLABLE) && !el.closest(UNEDITABLE);
   }
   function mark(el) {
     if (hovered === el) return;
@@ -37,7 +44,7 @@ function createTextEditMode(notify, pathOf) {
     var parent = node.parentElement, turn = Array.prototype.filter.call(parent.childNodes, holdsText).indexOf(node);
     return { node: node, before: node.data, path: parent.closest(UNEDITABLE) ? "" : pathOf(parent), turn: turn };
   }
-  function begin(el, x, y) {
+  function begin(el, x, y, all) {
     finish(true);
     mark(null);
     var boxes = [el].concat(Array.prototype.slice.call(el.querySelectorAll("*")));
@@ -47,16 +54,22 @@ function createTextEditMode(notify, pathOf) {
       runs: textNodesIn(el).map(runOf),
       boxes: boxes.map(function (box) { return { el: box, children: Array.prototype.slice.call(box.childNodes) }; }),
       lines: /^(pre|break-spaces)/.test(window.getComputedStyle(el).whiteSpace),
+      empty: !/\S/.test(el.textContent),
     };
     notify("ao/textEditTyping", { active: true });
     el.setAttribute(EDITING, "");
     el.setAttribute("contenteditable", "plaintext-only");
     el.focus({ preventScroll: true });
-    var caret = document.caretRangeFromPoint && document.caretRangeFromPoint(x, y);
-    if (!caret || !el.contains(caret.startContainer)) return;
+    var caret = typeof x === "number" && document.caretRangeFromPoint && document.caretRangeFromPoint(x, y);
+    if (!caret || !el.contains(caret.startContainer)) {
+      caret = document.createRange();
+      caret.selectNodeContents(el);
+      if (!all) caret.collapse(false);
+    }
     var selection = document.getSelection();
     selection.removeAllRanges();
     selection.addRange(caret);
+    changed();
   }
   // Typing may split, join or drop text nodes: text in a new one belongs to the node before it.
   function typedText(edit) {
@@ -103,6 +116,13 @@ function createTextEditMode(notify, pathOf) {
     if (edit.attribute === null) edit.el.removeAttribute("contenteditable");
     else edit.el.setAttribute("contenteditable", edit.attribute);
     if (document.activeElement === edit.el) edit.el.blur();
+    if (edit.empty) {
+      var filled = edit.el.textContent;
+      if (!keep || !/\S/.test(filled)) edit.el.replaceChildren();
+      else notify("ao/textEditFill", { path: pathOf(edit.el), tag: edit.el.localName, text: edit.lines ? filled : filled.replace(/\s+/g, " ").trim() });
+      notify("ao/textEditTyping", { active: false });
+      return changed();
+    }
     var after = function (run) {
       var text = typed.get(run.node);
       // The editor writes some spaces as no-break ones.
@@ -111,6 +131,10 @@ function createTextEditMode(notify, pathOf) {
     show(edit, keep ? after : function (run) { return run.before; });
     if (keep) report(edit, after);
     notify("ao/textEditTyping", { active: false });
+    changed();
+  }
+  function changed() {
+    if (watcher) watcher();
   }
   function report(edit, after) {
     var changes = edit.runs.filter(function (run) { return after(run) !== run.before; }).map(function (run) {
@@ -134,7 +158,7 @@ function createTextEditMode(notify, pathOf) {
   }
 
   document.addEventListener("mousemove", function (e) {
-    if (on) mark(e.buttons || within(e) ? null : editableAt(e.target));
+    if (on && !managed) mark(e.buttons || within(e) ? null : editableAt(e.target));
   }, true);
   document.addEventListener("mouseleave", function () { mark(null); });
   // Ahead of the page's own handlers, so a click on text edits it instead of acting on the page.
@@ -144,7 +168,7 @@ function createTextEditMode(notify, pathOf) {
       hide(e);
       var inside = within(e);
       if (!inside || type === "drop" || type === "dragstart" || type === "auxclick" || type === "click") e.preventDefault();
-      if (inside) return;
+      if (inside || managed) return;
       if (type === "mousedown") {
         finish(true);
         // The press keeps no default, which would have moved the keyboard here.
@@ -157,7 +181,9 @@ function createTextEditMode(notify, pathOf) {
   });
   ["keyup", "keypress", "beforeinput", "input", "focus", "focusin", "focusout"].forEach(function (type) {
     document.addEventListener(type, function (e) {
-      if (within(e)) hide(e);
+      if (!within(e)) return;
+      hide(e);
+      if (type === "input") changed();
     }, true);
   });
   document.addEventListener("blur", function (e) {
@@ -180,6 +206,7 @@ function createTextEditMode(notify, pathOf) {
       if (e.key === "Escape") {
         e.preventDefault();
         finish(false);
+        if (managed) notify("ao/textEditEscape", {});
       } else if (e.key === "Enter" && (command || !active.lines)) {
         e.preventDefault();
         finish(true);
@@ -190,6 +217,7 @@ function createTextEditMode(notify, pathOf) {
       return;
     }
     if (e.key === "Escape") {
+      if (managed) return;
       hide(e);
       notify("ao/textEditEscape", {});
     } else if (command && !e.altKey && /^[zy]$/i.test(e.key)) {
@@ -201,6 +229,12 @@ function createTextEditMode(notify, pathOf) {
 
   return {
     on: function () { return on; },
+    active: function () { return active ? active.el : null; },
+    editable: function (el) { return on && el ? (editableAt(el) === el || fillable(el)) : false; },
+    editableAt: function (target) { return on ? editableAt(target) : null; },
+    begin: function (el, x, y, all) { if (on) begin(el, x, y, all); },
+    finish: finish,
+    watch: function (fn) { watcher = fn; },
     apply: function (state) {
       if (typeof state.revert === "number") {
         var refused = sent.get(state.revert);
@@ -209,18 +243,21 @@ function createTextEditMode(notify, pathOf) {
       }
       if (state.on === undefined) return;
       on = state.on === true;
+      managed = on && state.managed === true;
       if (!on) {
         finish(true);
         mark(null);
       }
+      changed();
       if (!style) {
         if (!on) return;
         style = document.createElement("style");
         (document.head || document.documentElement).appendChild(style);
       }
       var accent = typeof state.accent === "string" ? state.accent : "#3b82f6";
+      var outline = managed ? "outline:none!important;" : "outline:2px solid " + accent + "!important;outline-offset:2px!important;";
       style.textContent = on ? "[" + HOVER + "]{outline:1px solid " + accent + "!important;outline-offset:2px!important;cursor:text!important}" +
-        "[" + EDITING + "]{outline:2px solid " + accent + "!important;outline-offset:2px!important;cursor:text!important;-webkit-user-select:text!important;user-select:text!important}" : "";
+        "[" + EDITING + "]{" + outline + "cursor:text!important;-webkit-user-select:text!important;user-select:text!important}" : "";
     },
   };
 }

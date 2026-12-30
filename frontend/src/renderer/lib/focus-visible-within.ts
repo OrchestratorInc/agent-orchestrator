@@ -32,6 +32,10 @@ function clear(): void {
 	for (const element of marked) element.removeAttribute(FOCUS_VISIBLE_WITHIN);
 	marked = [];
 	focused = null;
+	stopWatching();
+}
+
+function stopWatching(): void {
 	if (watch !== undefined) {
 		clearTimeout(watch);
 		watch = undefined;
@@ -47,14 +51,17 @@ export function syncFocusVisibleWithin(doc: Document = document): void {
 	const next = keyboardFocused(doc);
 	// Same element under the same parent: nothing to change.
 	if (next && next === focused && next.parentElement === marked[0]) return;
-	clear();
-	if (!next) return;
+	stopWatching();
+	const wanted: Element[] = [];
+	for (let element = next?.parentElement; element && element !== doc.body && element !== doc.documentElement; element = element.parentElement) wanted.push(element);
+	// Ancestors both foci share keep their mark: re-marking the app shell restyles the whole window.
+	const kept = new Set(wanted);
+	for (const element of marked) if (!kept.has(element)) element.removeAttribute(FOCUS_VISIBLE_WITHIN);
+	const had = new Set(marked);
+	for (const element of wanted) if (!had.has(element)) element.setAttribute(FOCUS_VISIBLE_WITHIN, "");
+	marked = wanted;
 	focused = next;
-	const body = doc.body;
-	for (let element = next.parentElement; element && element !== body && element !== doc.documentElement; element = element.parentElement) {
-		element.setAttribute(FOCUS_VISIBLE_WITHIN, "");
-		marked.push(element);
-	}
+	if (!next) return;
 	if (typeof MutationObserver !== "undefined") {
 		observer = new MutationObserver(() => {
 			if (!focused || !focused.isConnected || focused.parentElement !== marked[0]) syncFocusVisibleWithin(doc);

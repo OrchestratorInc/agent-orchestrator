@@ -897,7 +897,7 @@
   // so in comment mode a click on a link picks it instead of opening it.
   var commentMode = createCommentMode(notify, function () { return zoom; });
   var textEditMode = createTextEditMode(notify, commentMode.pathOf);
-  var deckMode = createDeckMode(notify, textEditMode.on);
+  var deckMode = createDeckMode(notify, textEditMode, commentMode.picking, commentMode.pathOf);
   if (initialDeck) {
     deckMode.apply(initialDeck);
     // The rail is a picture of the slides: nothing in it plays.

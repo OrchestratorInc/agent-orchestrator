@@ -75,8 +75,13 @@ import {
 	Tablet as MynaTablet,
 	Target as MynaTarget,
 	Terminal as MynaTerminal,
+	TextAlignCenter as MynaTextAlignCenter,
+	TextAlignLeft as MynaTextAlignLeft,
+	TextAlignRight as MynaTextAlignRight,
 	TypeBold as MynaTypeBold,
 	TypeItalic as MynaTypeItalic,
+	TypeText as MynaTypeText,
+	TypeUnderline as MynaTypeUnderline,
 	Upload as MynaUpload,
 	User as MynaUser,
 	VolumeHigh as MynaVolumeHigh,
@@ -116,6 +121,10 @@ import {
 	FileJson2 as LucideFileJson2,
 	FilePen as LucideFilePen,
 	Frame as LucideFrame,
+	Pipette as LucidePipette,
+	Shapes as LucideShapes,
+	SquareRoundCorner as LucideSquareRoundCorner,
+	TextAlignJustify as LucideTextAlignJustify,
 	FolderTree as LucideFolderTree,
 	Folders as LucideFolders,
 	GitFork as LucideGitFork,
@@ -546,6 +555,15 @@ export const Mail = fromMyna(MynaMail, "mail", "full");
 export const Rows2 = fromMyna(MynaRows, "rows-2");
 export const Terminal = fromMyna(MynaTerminal, "terminal", "full");
 export const Ungroup = fromLucide(LucideUngroup, "ungroup");
+export const Pipette = fromLucide(LucidePipette, "pipette");
+export const Shapes = fromLucide(LucideShapes, "shapes");
+export const SquareRoundCorner = fromLucide(LucideSquareRoundCorner, "square-round-corner");
+export const TextAlignCenter = fromMyna(MynaTextAlignCenter, "text-align-center", "full");
+export const TextAlignEnd = fromMyna(MynaTextAlignRight, "text-align-end", "full");
+export const TextAlignJustify = fromLucide(LucideTextAlignJustify, "text-align-justify");
+export const TextAlignStart = fromMyna(MynaTextAlignLeft, "text-align-start", "full");
+export const Type = fromMyna(MynaTypeText, "type", "full");
+export const Underline = fromMyna(MynaTypeUnderline, "underline", "full");
 export const UserPlus = fromMyna(MynaUserPlus, "user-plus");
 export const ZoomIn = fromMyna(MynaSearchPlus, "zoom-in");
 export const ZoomOut = fromMyna(MynaSearchMinus, "zoom-out");

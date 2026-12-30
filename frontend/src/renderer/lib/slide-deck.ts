@@ -1,4 +1,5 @@
 import { escapeText, sourceTags } from "./artifact-text-edits";
+import { framePathOf } from "./canvas-frame-document";
 
 /** A deck's source cut at its slides: `gaps[i]` comes before `slides[i]`, and the last gap after the last slide. */
 export type SlideDeck = { gaps: string[]; slides: string[] };
@@ -94,4 +95,45 @@ function blankSlide(slide: string, line: string, { title, text }: { title: strin
 	const [tag] = sourceTags(slide);
 	const open = slide.slice(0, tag!.end).replace(/\sid\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i, "");
 	return `${open}${line}  <h1>${escapeText(title)}</h1>${line}  <p>${escapeText(text)}</p>${line}</section>`;
+}
+
+/** What the deck's bottom bar puts on a slide. */
+export type SlideInsert = "text" | "rectangle" | "ellipse" | "line" | "table" | "frame-wide" | "frame-square" | "frame-tall";
+
+const SHAPE_FILL = "#d4d4d8";
+const LINE_FILL = "#71717a";
+
+function placed(left: number, top: number, width: number, height: number | null, rest: string): string {
+	return `position: absolute; left: ${left}px; top: ${top}px; width: ${width}px;${height === null ? "" : ` height: ${height}px;`} margin: 0; ${rest}`;
+}
+
+function insertMarkup(kind: SlideInsert, text: string, line: string): string {
+	if (kind === "text") return `<p style="${placed(760, 480, 400, null, "font-size: 64px")}">${escapeText(text)}</p>`;
+	if (kind === "rectangle") return `<div style="${placed(760, 340, 400, 400, `background-color: ${SHAPE_FILL}`)}"></div>`;
+	if (kind === "ellipse") return `<div style="${placed(760, 340, 400, 400, `background-color: ${SHAPE_FILL}; border-radius: 50%`)}"></div>`;
+	if (kind === "line") return `<div style="${placed(660, 536, 600, 8, `background-color: ${LINE_FILL}`)}"></div>`;
+	if (kind === "table") {
+		const cell = `<td style="border: 2px solid ${LINE_FILL}; padding: 16px 24px; height: 48px"></td>`;
+		const row = `${line}    <tr>${cell}${cell}${cell}</tr>`;
+		return `<table style="${placed(560, 390, 800, null, "border-collapse: collapse; font-size: 32px")}">${row}${row}${row}${line}  </table>`;
+	}
+	const [width, height] = kind === "frame-wide" ? [640, 360] : kind === "frame-square" ? [400, 400] : [360, 640];
+	return `<div style="${placed((1920 - width) / 2, (1080 - height) / 2, width, height, `border: 4px solid ${LINE_FILL}; box-sizing: border-box`)}"></div>`;
+}
+
+/** The source with something new at the end of the slide seen at `index`, and that element's path, or null when it cannot be put there. */
+export function insertOnSlide(source: string, index: number, slide: string, kind: SlideInsert, text: string): { source: string; path: string } | null {
+	const deck = readSlideDeck(source);
+	const at = deck ? findSlide(deck, index, slide) : -1;
+	if (!deck || at < 0) return null;
+	const close = slide.search(/<\/section\s*>$/i);
+	if (close < 0) return null;
+	const line = /\r?\n[ \t]*$/.exec(deck.gaps[at]!)?.[0] ?? "\n";
+	const slides = [...deck.slides];
+	slides[at] = `${slide.slice(0, close).trimEnd()}${line}  ${insertMarkup(kind, text, line)}${line}${slide.slice(close)}`;
+	const next = sourceOf({ gaps: deck.gaps, slides });
+	const { body } = new DOMParser().parseFromString(next, "text/html");
+	const added = Array.from(body.children).filter((element) => element.matches("section[data-slide]"))[at]?.lastElementChild;
+	const path = added ? framePathOf(added, body) : null;
+	return path ? { source: next, path } : null;
 }

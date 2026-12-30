@@ -1,9 +1,7 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useUiStore } from "../stores/ui-store";
 import { fetchArtifactSource, updateSessionArtifactFile, type ArtifactSource } from "./useSessionWorkspaceFiles";
-import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 const MAX_UNDO = 20;
 
@@ -17,6 +15,8 @@ export interface ArtifactPageChange {
 	apply: (source: string) => string | null;
 	/** The page already shows the change, so it is not reloaded for it. */
 	shown?: () => boolean;
+	/** Made on the page shown, so it is refused once that page has reloaded. */
+	onPage?: boolean;
 	onSaved?: () => void;
 	onRefused: () => void;
 	onFailed?: () => void;
@@ -29,7 +29,6 @@ export interface ArtifactPageChange {
  */
 export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { path: string; rawUrl?: string; revision: string; sessionId: string }) {
 	const { t } = useTranslation();
-	const queryClient = useQueryClient();
 	const [typing, setTyping] = useState(false);
 	// Once editing was on, the file's revision the page shows: one it made itself is not a new one.
 	const [held, setHeld] = useState<string | null>(null);
@@ -63,10 +62,9 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 	const read = useCallback(() => fetchArtifactSource(sessionId, path, rawUrl, t("files.error.loadArtifact")), [path, rawUrl, sessionId, t]);
 	const write = useCallback(async (source: ArtifactSource, next: string) => {
 		const saved = await updateSessionArtifactFile({ content: next, expectedFileFingerprint: source.fingerprint, path, sessionId });
+		// The artifact folder's watch (artifact-file-events.ts) refreshes the file and the list for this write.
 		seen.current = saved.fileFingerprint;
-		void queryClient.invalidateQueries({ queryKey: ["session-artifact-file", rawUrl ?? "", sessionId, path] });
-		void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost() });
-	}, [path, queryClient, rawUrl, sessionId]);
+	}, [path, sessionId]);
 
 	/** Starts keeping the page as it is through the person's own saves. */
 	const hold = useCallback(() => {
@@ -98,16 +96,16 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 		return () => { current = false; };
 	}, [enqueue, held, read, revision]);
 
-	const change = useCallback(({ apply, shown: isShown, onSaved, onRefused, onFailed }: ArtifactPageChange) => {
+	const change = useCallback(({ apply, shown: isShown, onPage, onSaved, onRefused, onFailed }: ArtifactPageChange) => {
 		const from = generation.current;
 		const refuse = () => {
 			onFailed?.();
 			useUiStore.getState().showGlobalToast(t("artifacts.editText.failed"), t("artifacts.editText.changedDetail"), "error");
 		};
 		const attempt = async (retry: boolean): Promise<void> => {
-			if (from !== generation.current || nextSeen.current !== null) return refuse();
+			if ((onPage && from !== generation.current) || nextSeen.current !== null) return refuse();
 			const source = await read();
-			if (from !== generation.current || nextSeen.current !== null) return refuse();
+			if ((onPage && from !== generation.current) || nextSeen.current !== null) return refuse();
 			if (source.fingerprint !== seen.current) {
 				nextSeen.current = source.fingerprint;
 				past.current = [];
