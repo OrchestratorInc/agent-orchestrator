@@ -589,9 +589,9 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	useEffect(() => {
 		if (status !== "ready") return;
 		let timer: ReturnType<typeof setInterval> | undefined;
-		const tick = () => {
+		const tick = (resumed = false) => {
 			if (!shouldPoll(AppState.currentState)) return;
-			if (!sessionRead.current) void refreshSessions();
+			if (resumed || !sessionRead.current) void refreshSessions();
 			void refreshNotifications();
 			void refreshPeople();
 			if (Date.now() - sharedReadAt.current >= SHARED_POLL_MS) void refreshShared();
@@ -603,7 +603,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		start();
 		const sub = AppState.addEventListener("change", (next) => {
 			if (!shouldPoll(next)) return;
-			tick();
+			tick(next === "active");
 			// Projects change rarely, so they are read on return and not on the timer.
 			if (next === "active") void refreshProjects();
 			start();

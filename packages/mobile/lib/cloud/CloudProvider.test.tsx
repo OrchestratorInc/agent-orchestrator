@@ -342,9 +342,15 @@ describe("CloudProvider", () => {
 		fixtures.polling = true;
 		fixtures.client.listProjects.mockImplementation(async () => page([named("Old")]));
 		await mount();
+		let finish!: (value: unknown) => void;
+		fixtures.client.listSessions.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+			.mockResolvedValueOnce(page([{ id: "fresh" }]));
+		const pending = latest!.refreshSessions();
 		fixtures.client.listProjects.mockImplementation(async () => page([named("New")]));
 		await act(async () => { fixtures.appState.forEach((listener) => listener("active")); await flush(); });
 		expect(latest?.projects).toMatchObject([{ identity: { name: "New" } }]);
+		await act(async () => { finish(page([{ id: "before" }])); await pending; });
+		expect(latest?.sessions).toEqual([{ id: "fresh" }]);
 	});
 
 	it("tries the project read again on a later poll when it failed", async () => {
