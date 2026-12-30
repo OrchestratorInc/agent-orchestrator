@@ -9,6 +9,8 @@ const SWIPE_REPLY_ACTION_ATTRIBUTE = "data-swipe-reply-action";
 const SWIPE_REPLY_PX = 64;
 const OVERPULL_PX = 40;
 const AXIS_DECIDE_PX = 8;
+const NOTCH_PX = 40;
+const MIN_ARM_EVENTS = 4;
 const IDLE_MS = 120;
 const MOMENTUM_GAP_MS = 120;
 const FLICK_PX_PER_MS = 0.5;
@@ -29,6 +31,7 @@ type Swipe = {
 	reduced: boolean;
 	sumX: number;
 	sumY: number;
+	steps: number;
 	pull: number;
 	shown: number;
 	velocity: number;
@@ -165,6 +168,8 @@ function attachSwipeToReply(scroller: HTMLElement, template: () => HTMLElement |
 	};
 
 	const track = (s: Swipe, pull: number, timeStamp: number) => {
+		// A mouse wheel notch arrives in one or a few large steps; a trackpad swipe ramps up over many.
+		if (s.steps < MIN_ARM_EVENTS) pull = Math.min(pull, SWIPE_REPLY_PX - 1);
 		const shown = resist(Math.max(0, pull));
 		s.velocity = ((shown - s.shown) / Math.max(1, timeStamp - s.at)) * 1000;
 		s.at = timeStamp;
@@ -191,7 +196,7 @@ function attachSwipeToReply(scroller: HTMLElement, template: () => HTMLElement |
 			const sign = row?.getAttribute(SWIPE_REPLY_ATTRIBUTE) === "left" ? -1 : 1;
 			// Momentum can arrive as a new scroll right after a swipe ends; it is that swipe's.
 			const mode = !row ? "ignored" : performance.now() - lastEndAt <= MOMENTUM_GAP_MS ? "done" : "pending";
-			swipe = { mode, row, path, sign, reduced: prefersReducedMotion(), sumX: 0, sumY: 0, pull: 0, shown: 0, velocity: 0, at: event.timeStamp, speed: 0, peak: 0, sincePeak: 0 };
+			swipe = { mode, row, path, sign, reduced: prefersReducedMotion(), sumX: 0, sumY: 0, steps: 0, pull: 0, shown: 0, velocity: 0, at: event.timeStamp, speed: 0, peak: 0, sincePeak: 0 };
 		}
 		const s = swipe;
 		if (s.mode === "ignored") return;
@@ -199,7 +204,12 @@ function attachSwipeToReply(scroller: HTMLElement, template: () => HTMLElement |
 		if (!s.row) return;
 		// Fingers moving right scroll toward the left edge (negative deltaX).
 		const along = -s.sign * event.deltaX;
+		s.steps += 1;
 		if (s.mode === "pending") {
+			if (Math.abs(event.deltaX) >= NOTCH_PX) {
+				s.mode = "ignored";
+				return;
+			}
 			s.sumX += event.deltaX;
 			s.sumY += event.deltaY;
 			if (Math.abs(s.sumX) + Math.abs(s.sumY) < AXIS_DECIDE_PX) return;

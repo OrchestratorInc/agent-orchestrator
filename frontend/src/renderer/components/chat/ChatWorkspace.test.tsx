@@ -2466,6 +2466,15 @@ describe("ChatWorkspace timeline", () => {
 			expect(row("Then rest").style.transform).toBe("");
 			await lift();
 			expect(excerpts()).toHaveLength(0);
+
+			// A Shift+wheel or tilt-wheel notch: one large step, or a few smaller ones.
+			wheel(bubble, -100);
+			expect(row("Then rest").style.transform).toBe("");
+			await lift();
+			for (let i = 0; i < 3; i++) wheel(bubble, -30);
+			expect(row("Then rest").querySelector("[data-swipe-reply-icon]")).not.toHaveAttribute("data-armed");
+			await lift();
+			expect(excerpts()).toHaveLength(0);
 		});
 
 		it("moves only the bubble the swipe started on, wherever its later events land", async () => {
