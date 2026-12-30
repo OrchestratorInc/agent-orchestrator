@@ -1114,7 +1114,8 @@ The daemon runs two independent HTTP listeners sharing the same chi router:
    Host is a loopback address, `localhost` or a `*.localhost` name.
 2. **LAN Listener (Connect Mobile):** An opt-in second listener that binds
    `0.0.0.0:3011` (or an ephemeral fallback) **only when explicitly enabled**
-   through desktop settings. Bearer-password middleware protects the app API.
+   through desktop settings. It binds `127.0.0.1` instead while **Use Tailscale**
+   is on or the host is tunnel-only. Bearer-password middleware protects the app API.
    Loopback-gated shutdown, telemetry, mobile-control, and browser-control routes
    remain unavailable. Exactly two routes skip the password: `GET /api/v1/identity`
    for host and contract verification, and `POST /hooks/{key}`, which starts an
