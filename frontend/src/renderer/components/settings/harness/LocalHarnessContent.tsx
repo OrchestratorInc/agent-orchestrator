@@ -385,7 +385,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		observer.observe(scroller);
 		const stop = window.setTimeout(() => observer.disconnect(), 1_000);
 		return () => { window.clearTimeout(stop); observer.disconnect(); };
-	}, [expandedDiagnostics, selectedAgentId]);
+	}, [detailRef, expandedDiagnostics, selectedAgentId]);
 
 	useEffect(() => {
 		if (!split || selectedAgentRef.current !== null || rows.length === 0) return;
