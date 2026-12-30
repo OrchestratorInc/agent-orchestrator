@@ -821,6 +821,9 @@ const SlideRail = memo(function SlideRail({ docked, index, onChange, onHistory, 
 
 	return (
 		<nav aria-label={t("artifacts.slides.list")} className={cn("pointer-events-none absolute inset-y-2 left-2 z-10 flex flex-col", docked ? "justify-start" : "justify-center")} ref={navRef}>
+			{docked || !open ? null : (
+				<div aria-hidden="true" className="pointer-events-auto absolute -inset-y-2 -left-2 w-8" onPointerEnter={show} onPointerLeave={hide} />
+			)}
 			{docked ? null : (
 				<SlideGrip count={slides.length} label={t("artifacts.slides.list")} onPointerEnter={show} onPointerLeave={hide} onOpen={show} open={open} ticksRef={ticksRef} />
 			)}
