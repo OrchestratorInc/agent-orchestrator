@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 // CreateOrchestratorDigestItem queues one digest line; false when its report is already queued.
@@ -164,7 +165,7 @@ func (s *Store) WakeTurnReply(ctx context.Context, turnID string) (domain.TurnSt
 func (s *Store) finalTexts(ctx context.Context, turnID string, clean func(string) string) ([]string, error) {
 	for _, skipQuickReplies := range []bool{false, true} {
 		texts, err := s.qr.SelectFinalAssistantTextsForTurn(ctx, gen.SelectFinalAssistantTextsForTurnParams{
-			TurnID: nullableString(turnID), SkipQuickReplies: skipQuickReplies,
+			TurnID: nullableString(turnID), SkipQuickReplies: skipQuickReplies, QuickReplyCalls: quickreply.CallSummaries,
 		})
 		if err != nil {
 			return nil, errors.Errorf("read final reply of turn %s: %w", turnID, err)

@@ -2914,7 +2914,8 @@ ORDER BY a.sequence;
 -- The texts of a turn's assistant messages after its last tool call, oldest
 -- first: what the turn ended by saying. Narration before a tool call is not
 -- part of it, nor are usage, reasoning or system rows, which can come later.
--- With skip_quick_replies, offering quick replies does not count as a tool call.
+-- With skip_quick_replies, offering quick replies (quick_reply_calls, never empty)
+-- does not count as a tool call.
 SELECT message.text FROM conversation_messages AS message
 WHERE message.turn_id = sqlc.arg(turn_id)
   AND message.role = 'assistant'
@@ -2923,7 +2924,7 @@ WHERE message.turn_id = sqlc.arg(turn_id)
     SELECT MAX(activity.sequence) FROM conversation_activities AS activity
     WHERE activity.turn_id = message.turn_id
       AND activity.kind IN ('command', 'file_change', 'mcp_tool', 'ao_action', 'approval', 'user_input')
-      AND NOT (CAST(sqlc.arg(skip_quick_replies) AS BOOLEAN) AND activity.kind = 'mcp_tool' AND activity.summary LIKE '%suggest_replies%')
+      AND NOT (CAST(sqlc.arg(skip_quick_replies) AS BOOLEAN) AND activity.kind = 'mcp_tool' AND activity.summary IN (sqlc.slice('quick_reply_calls')))
   ), 0)
 ORDER BY message.sequence ASC;
 

@@ -5870,7 +5870,7 @@ WHERE message.turn_id = ?1
     SELECT MAX(activity.sequence) FROM conversation_activities AS activity
     WHERE activity.turn_id = message.turn_id
       AND activity.kind IN ('command', 'file_change', 'mcp_tool', 'ao_action', 'approval', 'user_input')
-      AND NOT (CAST(?2 AS BOOLEAN) AND activity.kind = 'mcp_tool' AND activity.summary LIKE '%suggest_replies%')
+      AND NOT (CAST(?2 AS BOOLEAN) AND activity.kind = 'mcp_tool' AND activity.summary IN (/*SLICE:quick_reply_calls*/?))
   ), 0)
 ORDER BY message.sequence ASC
 `
@@ -5878,14 +5878,28 @@ ORDER BY message.sequence ASC
 type SelectFinalAssistantTextsForTurnParams struct {
 	TurnID           sql.NullString
 	SkipQuickReplies bool
+	QuickReplyCalls  []string
 }
 
 // The texts of a turn's assistant messages after its last tool call, oldest
 // first: what the turn ended by saying. Narration before a tool call is not
 // part of it, nor are usage, reasoning or system rows, which can come later.
-// With skip_quick_replies, offering quick replies does not count as a tool call.
+// With skip_quick_replies, offering quick replies (quick_reply_calls, never empty)
+// does not count as a tool call.
 func (q *Queries) SelectFinalAssistantTextsForTurn(ctx context.Context, arg SelectFinalAssistantTextsForTurnParams) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, selectFinalAssistantTextsForTurn, arg.TurnID, arg.SkipQuickReplies)
+	query := selectFinalAssistantTextsForTurn
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.TurnID)
+	queryParams = append(queryParams, arg.SkipQuickReplies)
+	if len(arg.QuickReplyCalls) > 0 {
+		for _, v := range arg.QuickReplyCalls {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:quick_reply_calls*/?", strings.Repeat(",?", len(arg.QuickReplyCalls))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:quick_reply_calls*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}

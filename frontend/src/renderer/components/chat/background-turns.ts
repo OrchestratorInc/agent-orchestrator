@@ -167,9 +167,12 @@ const isSubagentResults = (item: ConversationItem | undefined) =>
 
 const WORK_STEPS: ReadonlySet<string> = new Set(["command", "file_change", "mcp_tool", "ao_action", "approval", "user_input"]);
 
+/** How the coding agents record a call of suggest_replies, as `quickreply.CallSummaries` lists them. */
+const OFFERS_REPLIES = /^(?:Called ao\/|Run mcp_ao_|mcp__ao__|ao(?:: |\/|\.|__?))?suggest_replies$/;
+
 /** suggest_replies only decorates the reply, so one called after it does not make that reply narration. */
 const isWorkStep = (item: ConversationItem) =>
-	item.kind === "activity" && WORK_STEPS.has(item.activityKind) && !(item.activityKind === "mcp_tool" && mcpToolName(item).tool === "suggest_replies");
+	item.kind === "activity" && WORK_STEPS.has(item.activityKind) && !(item.activityKind === "mcp_tool" && (mcpToolName(item).tool === "suggest_replies" || OFFERS_REPLIES.test(item.summary.trim())));
 
 /**
  * The turns AO opened, read from a chat's items before any view drops their
@@ -220,8 +223,9 @@ export type OfferedReplies = { turnId: string; messageId: string; replies: reado
 
 /**
  * The quick replies the user can still pick: those of the last turn that offered any and said something, under the last
- * thing it said, while nothing was said to the user since and they have written nothing. Work or a message that came
- * into the turn after the offer may have led it to another question, so the replies are gone then.
+ * thing it said, while nothing was said to the user since and they have written nothing. Work, a message that came
+ * into the turn or a question it went on from after the offer may have led it to another question, so the replies are
+ * gone then.
  */
 export function offeredReplies({ items, turns }: Pick<ConversationSnapshot, "items" | "turns">, daemonTurns: ReadonlySet<string>): OfferedReplies | undefined {
 	const facts = turnFacts(turns);
@@ -237,6 +241,8 @@ export function offeredReplies({ items, turns }: Pick<ConversationSnapshot, "ite
 		if (!said) continue;
 		if (said.kind === "activity" && said.detail?.orchestratorMessage?.kind !== "tell") return undefined;
 		if (items.some((item) => item.turnId === turn.id && item.sequence > sequence && (isWorkStep(item) || isSteer(item)))) return undefined;
+		const spoken = items.filter((item) => item.turnId === turn.id && item.sequence > sequence && isSpoken(item) && saysSomething(item)) as ConversationMessage[];
+		if (spoken.slice(0, -1).some((message) => asksUser(message.text.trim()))) return undefined;
 		const since = items.filter((item) => item.sequence > said.sequence && item.turnId !== turn.id);
 		const spokeSince = since.some((item) => !item.turnId && saysSomething(item)) ||
 			[...new Set(since.flatMap((item) => item.turnId ?? []))].some((turnId) => ofTurn(turnId).some((item) => item.sequence > said.sequence && saysSomething(item)));

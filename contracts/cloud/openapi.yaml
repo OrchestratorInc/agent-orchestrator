@@ -20814,8 +20814,8 @@ components:
                 description: The button's words; cut at 60 characters.
               text:
                 type: string
-                maxLength: 1000
-                description: The user message it sends; the label when empty.
+                maxLength: 200
+                description: The user message it sends, not starting with /; the label when empty.
               recommended:
                 type: boolean
                 description: The one reply the orchestrator recommends; it is shown first.

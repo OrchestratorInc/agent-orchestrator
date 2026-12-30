@@ -2059,14 +2059,23 @@ describe("Orchestrator V2 chat", () => {
 		});
 
 		it("offers the replies again under the same message id when a send fails", async () => {
-			const onSend = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(undefined);
+			const onSend = vi.fn().mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(undefined);
 			show(localChat(), { onSend });
-			fireEvent.click(screen.getByRole("button", { name: /Merge it/ }));
+			const pick = async (name: RegExp, sends: number) => {
+				await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
+				fireEvent.click(screen.getByRole("button", { name }));
+				await waitFor(() => expect(onSend).toHaveBeenCalledTimes(sends));
+			};
+			await pick(/Merge it/, 1);
 			expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t send your message");
-			await waitFor(() => expect(screen.getByRole("button", { name: /Merge it/ })).toBeEnabled());
-			fireEvent.click(screen.getByRole("button", { name: /Merge it/ }));
+			await pick(/Not yet/, 2);
+			await pick(/Merge it/, 3);
 			await waitFor(() => expect(strip()).not.toBeInTheDocument());
-			expect(onSend.mock.calls[1]![2]).toBe(onSend.mock.calls[0]![2]);
+			const [merge, notYet, mergeAgain] = onSend.mock.calls.map((call) => call[2] as string);
+			expect(merge).toMatch(/\S/);
+			expect(notYet).toMatch(/\S/);
+			expect(notYet).not.toBe(merge);
+			expect(mergeAgain).toBe(merge);
 		});
 
 		it("shows them only under the orchestrator's latest message, until the user writes", () => {
@@ -2110,8 +2119,24 @@ describe("Orchestrator V2 chat", () => {
 			expect(strip()).not.toBeInTheDocument();
 			update(since({ activityKind: "system", summary: "The audit failed.", detail: { event: "steer", senderSessionId: "w1", text: "The audit failed." } }));
 			expect(strip()).not.toBeInTheDocument();
-			update(since({ activityKind: "mcp_tool", summary: "mcp__ao__suggest_replies" }));
+			const answered = (sequence: number, ...more: ConversationItem[]): ConversationSnapshot => {
+				const value = localChat();
+				value.turns[0]!.quickReplies = { replies, sequence };
+				return { ...value, latestSequence: 14, items: [...value.items, ...more] };
+			};
+			const asks = localChat().items.at(-1)!.sequence;
+			const late = (activityKind: ConversationActivity["activityKind"], summary: string) =>
+				answered(asks, { kind: "activity", id: "step", turnId: "you", sequence: 13, revision: 0, activityKind, status: "completed", summary, createdAt: at(1) });
+			for (const summary of ["mcp__ao__suggest_replies", "ao: suggest_replies"]) {
+				update(late("mcp_tool", summary));
+				expect(strip()).toBeInTheDocument();
+			}
+			update(late("mcp_tool", "Inspect suggest_replies validation"));
+			expect(strip()).not.toBeInTheDocument();
+			update(late("reasoning", "Thinking"));
 			expect(strip()).toBeInTheDocument();
+			update(answered(asks - 1, { ...reply("you", 1, "Actually, delete the old branch?"), id: "last", sequence: 14 }));
+			expect(strip()).not.toBeInTheDocument();
 		});
 
 		it("stays under its message when a later wake offers replies the user never sees", () => {

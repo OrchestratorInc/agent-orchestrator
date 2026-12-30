@@ -65,16 +65,23 @@ func TestWakeTurnReplyIsTheTextAfterTheLastToolCall(t *testing.T) {
 		t.Fatalf("reply opening with dots as code = %q %v, want them kept as code", reply, err)
 	}
 
-	start("wake-offer")
-	say("wake-offer", "offer", "D is merged; start E?")
-	if err := s.UpsertActivity(ctx, conversation, "provider-wake-offer", domain.ConversationActivity{
-		ID: "offer-replies", Kind: domain.ActivityKindMCPTool, Status: domain.ActivityStatusCompleted, Summary: "ao.suggest_replies", ProviderItemID: "offer-replies",
-	}, histClock); err != nil {
-		t.Fatal(err)
-	}
-	settle("wake-offer", domain.TurnStateCompleted)
-	if _, reply, err := s.WakeTurnReply(ctx, "wake-offer"); err != nil || reply != "D is merged; start E?" {
-		t.Fatalf("reply written before its quick replies = %q %v, want it kept", reply, err)
+	for i, c := range []struct{ summary, want string }{
+		{"mcp__ao__suggest_replies", "D is merged; start E?"},
+		{"Called ao/suggest_replies", "D is merged; start E?"},
+		{"Inspect suggest_replies validation", ""},
+	} {
+		turn := fmt.Sprintf("wake-offer-%d", i)
+		start(turn)
+		say(turn, turn+"-text", "D is merged; start E?")
+		if err := s.UpsertActivity(ctx, conversation, "provider-"+turn, domain.ConversationActivity{
+			ID: turn + "-call", Kind: domain.ActivityKindMCPTool, Status: domain.ActivityStatusCompleted, Summary: c.summary, ProviderItemID: turn + "-call",
+		}, histClock); err != nil {
+			t.Fatal(err)
+		}
+		settle(turn, domain.TurnStateCompleted)
+		if _, reply, err := s.WakeTurnReply(ctx, turn); err != nil || reply != c.want {
+			t.Fatalf("reply written before %q = %q %v, want %q", c.summary, reply, err, c.want)
+		}
 	}
 
 	start("wake-silent")

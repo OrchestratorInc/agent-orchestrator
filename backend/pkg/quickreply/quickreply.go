@@ -39,6 +39,18 @@ const AskUserNote = " That is for a decision you cannot go on without: for a que
 const ResultText = "The replies will show under your message when this turn ends. Now write that message, with the question in it and without listing the replies, and end your turn. " +
 	"A pick arrives as the user's next message; they may also write something else or not answer."
 
+// CallSummaries are the summaries the coding agents record a call of the tool under.
+var CallSummaries = []string{
+	ToolName, "mcp__ao__" + ToolName, "Called ao/" + ToolName, "Run mcp_ao_" + ToolName,
+	"ao: " + ToolName, "ao/" + ToolName, "ao." + ToolName, "ao_" + ToolName, "ao__" + ToolName,
+}
+
+// IsCall reports whether an mcp_tool activity's summary is a call of the tool,
+// not a step that only mentions it.
+func IsCall(summary string) bool {
+	return slices.Contains(CallSummaries, strings.TrimSpace(summary))
+}
+
 // Reply is one suggestion: the words on the button, and the message it sends.
 type Reply struct {
 	Label       string `json:"label"`

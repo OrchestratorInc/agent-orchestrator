@@ -10011,7 +10011,7 @@ export interface components {
             replies: {
                 /** @description The button's words; cut at 60 characters. */
                 label: string;
-                /** @description The user message it sends; the label when empty. */
+                /** @description The user message it sends, not starting with /; the label when empty. */
                 text: string;
                 /** @description The one reply the orchestrator recommends; it is shown first. */
                 recommended?: boolean;

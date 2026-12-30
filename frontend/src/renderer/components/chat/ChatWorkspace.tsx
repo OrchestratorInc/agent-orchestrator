@@ -3113,21 +3113,24 @@ function ChatWorkspaceContent({
 		!(repliedTo?.turnId === offer.turnId && repliedTo.sent) ? offer : undefined;
 	const offerDisabled = repliedTo?.turnId === offer?.turnId || Boolean(composerDisabled || newWorkDisabled || chatLogin.locked || sendBlockedReason);
 	// A pick that may have arrived goes again under its own id, which the host takes once.
-	const quickReplySend = useRef<{ key: string; id: string; pending: boolean }>(undefined);
+	const quickReplySends = useRef<{ messageId: string; ids: Map<number, string>; pending: boolean }>(undefined);
 	const pickQuickReply = useStableCallback(async (index: number) => {
 		const reply = offerShown?.replies[index];
-		if (!offerShown || !reply || offerDisabled || quickReplySend.current?.pending) return;
-		const key = `${offerShown.messageId}:${index}`;
-		const send = { key, id: quickReplySend.current?.key === key ? quickReplySend.current.id : crypto.randomUUID(), pending: true };
-		quickReplySend.current = send;
+		if (!offerShown || !reply || offerDisabled || quickReplySends.current?.pending) return;
+		const { messageId } = offerShown;
+		const sends = quickReplySends.current?.messageId === messageId ? quickReplySends.current : { messageId, ids: new Map<number, string>(), pending: false };
+		const id = sends.ids.get(index) ?? crypto.randomUUID();
+		sends.ids.set(index, id);
+		sends.pending = true;
+		quickReplySends.current = sends;
 		setBotActionError(undefined);
 		try {
-			await sendWithRoute(undefined, reply.text, undefined, send.id, undefined, undefined, undefined, undefined, undefined, undefined, true);
+			await sendWithRoute(undefined, reply.text, undefined, id, undefined, undefined, undefined, undefined, undefined, undefined, true);
 		} catch (error) {
-			if (SEND_REJECTIONS.has(apiErrorCode(error) ?? "")) quickReplySend.current = undefined;
+			if (SEND_REJECTIONS.has(apiErrorCode(error) ?? "")) sends.ids.delete(index);
 			setBotActionError(t("chat.login.sendFailed"));
 		} finally {
-			send.pending = false;
+			sends.pending = false;
 		}
 	});
 	const quickReplies = useMemo(
