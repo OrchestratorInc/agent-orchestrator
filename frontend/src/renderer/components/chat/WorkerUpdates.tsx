@@ -483,10 +483,14 @@ function WorkerUpdateRow({ update, initiallyOpen = false, threaded = false, time
 			<AgentFiles files={update} />
 			{artifacts.map((path) => (
 				<p key={path} className="ml-6 flex h-6 min-w-0 items-center gap-1.5 text-muted-foreground">
-					<ChatFileIcon path={path} className="shrink-0" />
-					{/* A listed artifact links to its preview; one the session no longer lists stays a name. */}
+					{/* A listed artifact is a chip onto its preview; one the session no longer lists stays a name. */}
 					<span className="min-w-0 truncate" title={path}>
-						<ArtifactPathCode text={artifactReference(path, update.sessionId)}>{path.split("/").at(-1)}</ArtifactPathCode>
+						<ArtifactPathCode
+							text={artifactReference(path, update.sessionId)}
+							unlisted={<span className="flex min-w-0 items-center gap-1.5"><ChatFileIcon path={path} className="shrink-0" /><span className="min-w-0 truncate">{path.split("/").at(-1)}</span></span>}
+						>
+							{path.split("/").at(-1)}
+						</ArtifactPathCode>
 					</span>
 				</p>
 			))}
@@ -807,7 +811,7 @@ export function BackgroundTurnRow({ items, open, onOpenChange, children }: {
 }
 
 /**
- * One sender's agent on a reports line: its mark in a round chip, bitten where the
+ * One sender's agent on a reports line: its bare mark, bitten where the
  * next sits (as a subagent team's are), so two senders read as two marks.
  */
 function ReportLogo({ update, covered }: { update: WorkerUpdate; covered: boolean }) {
@@ -816,10 +820,10 @@ function ReportLogo({ update, covered }: { update: WorkerUpdate; covered: boolea
 	return (
 		<span
 			data-report-logo=""
-			// The next chip's centre is 23px in (18px less the 4px overlap, plus 9px); 1px more is the gap.
-			className={cn("grid size-icon-lg shrink-0 place-items-center rounded-full bg-interactive-active", covered && "[mask-image:radial-gradient(circle_at_23px_50%,transparent_10px,#000_10.5px)]")}
+			// The next mark's centre is 23px in (18px less the 4px overlap, plus 9px); 1px more is the gap.
+			className={cn("grid size-icon-lg shrink-0 place-items-center", covered && "[mask-image:radial-gradient(circle_at_23px_50%,transparent_10px,#000_10.5px)]")}
 		>
-			{provider ? <AgentAvatar provider={provider} decorative className="size-icon-xs" /> : <Bot className="size-icon-xs text-muted-foreground" />}
+			{provider ? <AgentAvatar provider={provider} decorative /> : <Bot className="size-icon-md text-muted-foreground" />}
 		</span>
 	);
 }
@@ -1568,6 +1572,30 @@ function SpawnStateGlyph({ glyph }: { glyph: SpawnGlyph }) {
 
 /** The part of a spawned worker's row that opens its session: logo, name and state. */
 const SPAWN_LINK_CLASS = "group flex min-w-0 items-center gap-1.5 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+
+/** The worker an action names, under that action's row: a link to it, or plain text in its own chat. */
+export function ActionWorkerRow({ sessionId, name: recordedName, harness, href }: { sessionId?: string; name?: string; harness?: string; href?: string }) {
+	const session = useWorkerSession(sessionId);
+	const provider = session?.provider ?? harness;
+	const name = recordedName || session?.title || sessionId;
+	const avatar = provider ? <AgentAvatar provider={provider} decorative className="size-icon-sm shrink-0" /> : null;
+	if (!name) return null;
+	return (
+		<div className="flex min-h-7 min-w-0 max-w-full items-center text-control font-medium text-foreground">
+			{href ? (
+				<SessionLabelLink href={href} preview={{ side: "top", align: "start" }} className={SPAWN_LINK_CLASS}>
+					{avatar}
+					<span className="min-w-0 truncate decoration-foreground/40 underline-offset-2 group-hover:underline group-focus-visible:underline">{name}</span>
+				</SessionLabelLink>
+			) : (
+				<span className="flex min-w-0 items-center gap-1.5">
+					{avatar}
+					<span className="min-w-0 truncate">{name}</span>
+				</span>
+			)}
+		</div>
+	);
+}
 
 /**
  * A spawned worker as a reply arrow: its harness, its name, and a glyph for where

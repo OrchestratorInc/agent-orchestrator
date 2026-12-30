@@ -185,7 +185,7 @@ See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
   tab-specific agent marker. Annotation progress is separate and its
   successful-delivery confirmation clears automatically.
 - Chromium's official DevTools frontend is available from the direct Browser
-  toolbar button, `Ctrl+Shift+I` (Cmd+Option+I on macOS), the titlebar View menu,
+  toolbar button, `Ctrl+Shift+I` (Cmd+Option+I on macOS), the app menu's View list,
   and `ao browser devtools`. It opens in a detached desktop window with normal
   OS close controls and is attached through the same worker-scoped CDP
   multiplexer as the agent, so Elements, Console, Network, Sources, and other

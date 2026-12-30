@@ -97,7 +97,7 @@ export function OrchestratorQuestionCard({ activity, harness, onResolve }: { act
 					{question.options.map((option) => (
 						<OptionRow key={option.value} label={option.label} detail={option.description} multi={question.multi} picked={picked(option.value)} disabled={sending} sending={sending && !question.multi && picked(option.value)} onPress={() => pick(option.value)} />
 					))}
-					{question.other ? <OtherAnswer key={question.name} text={written} maxLength={question.other.maxLength} disabled={sending} sending={sending && !question.multi && Boolean(written?.trim())} onChange={setWritten} onSend={sendWritten} /> : null}
+					{question.other ? <OtherAnswer key={question.name} label={question.other.label} text={written} maxLength={question.other.maxLength} disabled={sending} sending={sending && !question.multi && Boolean(written?.trim())} onChange={setWritten} onSend={sendWritten} /> : null}
 				</View>
 				{problem}
 				<CardFooter total={questions.length} at={step}>
@@ -200,7 +200,7 @@ function OptionRow({ label, detail, multi, picked, disabled = false, sending = f
 }
 
 /** "Something else": a quiet row that turns into a field. */
-function OtherAnswer({ text, maxLength, disabled, sending, onChange, onSend }: { text?: string; maxLength?: number; disabled: boolean; sending: boolean; onChange(text: string | undefined): void; onSend(): void }) {
+function OtherAnswer({ label, text, maxLength, disabled, sending, onChange, onSend }: { label: string; text?: string; maxLength?: number; disabled: boolean; sending: boolean; onChange(text: string | undefined): void; onSend(): void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("button");
@@ -212,13 +212,13 @@ function OtherAnswer({ text, maxLength, disabled, sending, onChange, onSend }: {
 		return (
 			<Pressable
 				accessibilityRole="button"
-				accessibilityLabel="Something else"
+				accessibilityLabel={label}
 				disabled={disabled}
 				android_ripple={feedback.android_ripple}
 				onPress={() => { setTapped(true); onChange(""); }}
 				style={({ pressed }) => [styles.option, pressed && feedback.pressed, disabled && styles.dim]}
 			>
-				<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.label, styles.muted]}>Something else</Text>
+				<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.label, styles.muted]}>{label}</Text>
 			</Pressable>
 		);
 	}
@@ -227,14 +227,14 @@ function OtherAnswer({ text, maxLength, disabled, sending, onChange, onSend }: {
 		<View ref={field} collapsable={false} style={[styles.option, styles.field]}>
 			<TextInput
 				testID="orchestrator-question-other"
-				accessibilityLabel="Something else"
+				accessibilityLabel={label}
 				autoFocus={tapped}
 				editable={!disabled}
 				value={text}
 				onChangeText={onChange}
 				onFocus={reveal ? () => reveal(field.current) : undefined}
 				onBlur={() => { if (!text) onChange(undefined); }}
-				placeholder="Something else"
+				placeholder={label}
 				placeholderTextColor={t.textTertiary}
 				{...textSelectionColors(t)}
 				maxLength={maxLength}

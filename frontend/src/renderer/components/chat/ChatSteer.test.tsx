@@ -984,6 +984,25 @@ describe("ChatWorkspace steering", () => {
 		await waitFor(() => expect(screen.queryByText(/editing/i)).not.toBeInTheDocument());
 	});
 
+	it("moves a queued message out of the dock while the composer edits it", async () => {
+		render(
+			<ChatWorkspace
+				snapshot={{ ...withQueuedMessages(), items: withQueuedMessages().items.filter((item) => item.kind !== "activity" || item.activityKind !== "approval") }}
+				onSend={vi.fn()}
+				onSteer={vi.fn()}
+				onEditQueuedTurn={vi.fn()}
+				onCancelQueuedTurn={vi.fn()}
+			/>,
+		);
+
+		await userEvent.click(within(screen.getByTestId("queued-message-queued-1")).getByRole("button", { name: "Edit queued message" }));
+		await waitFor(() => expect(screen.queryByTestId("queued-message-queued-1")).not.toBeInTheDocument());
+		expect(screen.getByTestId("queued-message-queued-2")).toBeInTheDocument();
+
+		await userEvent.click(screen.getByRole("button", { name: "Cancel edit" }));
+		await waitFor(() => expect(screen.getByTestId("queued-message-queued-1")).toBeInTheDocument());
+	});
+
 	it("moves a steered message from the dock to the timeline before the daemon answers", async () => {
 		let refuse: ((error: Error) => void) | undefined;
 		const onPromoteQueuedTurn = vi.fn(() => new Promise((_resolve, reject) => { refuse = reject; }));
@@ -2005,6 +2024,18 @@ describe("ChatWorkspace steering", () => {
 			view.rerender(<ChatWorkspace snapshot={snapshot(turns, [...opening, ...parallel, said("next", "run", 8, "Both passed.")])} />);
 			expectOrder([screen.getByText("Mac passed."), screen.getByText("Both passed."), live()[0]!]);
 			expect(part()).toBe(waiting);
+		});
+
+		it("draws one working row while a turn beside the active one is still running", () => {
+			const turns = [run, { ...run, id: "a", providerTurnId: "provider-a", requestedAt: at(3), startedAt: at(3) }];
+			const fetching = { kind: "activity" as const, id: "fetch", turnId: "a", sequence: 4, revision: 0, activityKind: "command" as const, status: "running" as const, summary: "curl x", detail: { command: "curl x" }, createdAt: at(4) };
+			const labels = () => [...document.querySelectorAll("[data-testid='live-working-label']")].map((label) => label.textContent);
+			const view = render(<ChatWorkspace snapshot={{ ...chatFixture, turns, items: [...opening, fetching], latestSequence: 4 }} />);
+			expect(labels()).toEqual([expect.stringContaining("Fetching URL")]);
+
+			view.rerender(<ChatWorkspace snapshot={{ ...chatFixture, turns, items: [...opening, fetching, said("next", "run", 5, "Still checking.")], latestSequence: 5 }} />);
+			expect(labels()).toHaveLength(1);
+			expect(document.body).toHaveTextContent("Fetching URL");
 		});
 
 		it("leaves turns that run beside each other whole, and draws the answer last once settled", () => {

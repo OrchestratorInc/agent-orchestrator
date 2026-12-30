@@ -1670,6 +1670,23 @@ describe("SessionChatSurface search reveal", () => {
 		expect(peekSessionSearchReveal("sess-1")).toBeUndefined();
 	});
 
+	it("only brings the chat forward for a docked request, which a chat loaded earlier may not hold yet", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const onSelectChat = vi.fn();
+		requestSessionSearchReveal("sess-1", { messageId: "ask-1", text: "", docked: true });
+		render(
+			<Wrapper client={client}>
+				<SessionChatSurface session={session} onSelectChat={onSelectChat} />
+			</Wrapper>,
+		);
+		await waitFor(() => expect(onSelectChat).toHaveBeenCalled());
+		act(() => requestSessionSearchReveal("sess-1", { messageId: "msg-1", text: "flaky" }));
+		await waitFor(() => expect(screen.getByTestId("annotation-request")).toHaveTextContent("msg-1"));
+		act(() => requestSessionSearchReveal("sess-1", { messageId: "ask-2", text: "", docked: true }));
+		expect(onSelectChat).toHaveBeenCalledTimes(3);
+		expect(screen.getByTestId("annotation-request")).toHaveTextContent("msg-1");
+	});
+
 	// A match on another machine is keyed by host and id. This machine's open
 	// session with the same id must not take it, and that machine's session must.
 	it("takes only its own machine's search target", async () => {
@@ -1881,7 +1898,7 @@ describe("SessionChatSurface link routing", () => {
 			<Wrapper client={queryClient}><SessionChatSurface session={{ ...orchestrator, provisionState }} /></Wrapper>;
 		const view = render(tree());
 		const mounted = screen.getByText(`Mounted ${session.id}`);
-		expect(screen.queryByText("Loading conversation…")).not.toBeInTheDocument();
+		expect(screen.queryByText("Loading conversation")).not.toBeInTheDocument();
 		view.rerender(tree("ready"));
 		expect(useUiStore.getState().provisioningProjectIds.has(session.workspaceId)).toBe(true);
 		conversationState.snapshot = snapshotFor(session.id);

@@ -5040,6 +5040,70 @@ func TestACPDriverRestatesPromptErrorThroughBinding(t *testing.T) {
 	}
 }
 
+type fakePromptErrorTracker struct {
+	started int
+	failed  int
+	err     error
+}
+
+func (f *fakePromptErrorTracker) PromptStarted() { f.started++ }
+func (f *fakePromptErrorTracker) PromptFailed(err error, _ bool) error {
+	f.failed++
+	if f.err != nil {
+		return f.err
+	}
+	return nil
+}
+
+func TestACPDriverPromptErrorTrackerSkipsCancellation(t *testing.T) {
+	tracker := &fakePromptErrorTracker{err: ports.NewChatProviderFailure("disk full", "", nil)}
+	conv := &conversation{
+		promptErrorTracker: tracker,
+		events:             make(chan ports.ChatEvent, 16),
+	}
+	conv.finishPrompt("turn-cancel", acpsdk.PromptResponse{}, context.Canceled)
+	if tracker.failed != 0 {
+		t.Fatalf("PromptFailed called %d times on context.Canceled, want 0", tracker.failed)
+	}
+	conv.finishPrompt("turn-fail", acpsdk.PromptResponse{}, errors.New("unexpected EOF"))
+	if tracker.failed != 1 {
+		t.Fatalf("PromptFailed called %d times on failure, want 1", tracker.failed)
+	}
+}
+
+func TestACPDriverPromptErrorTrackerDefersPersistentDisconnect(t *testing.T) {
+	daemon, host := net.Pipe()
+	defer host.Close()
+	proc := &process{
+		stdin: daemon, stdout: daemon, stop: daemon.Close,
+		terminate: func() error { return nil },
+	}
+	tracker := &fakePromptErrorTracker{err: ports.NewChatProviderFailure("disk full", "", nil)}
+	conv := newConversation(proc, slog.New(slog.DiscardHandler), "", nil, nil)
+	conv.promptErrorTracker = tracker
+	conv.sessionID = "provider-session"
+	conv.activeTurn = "durable-turn"
+	go conv.runTurn(context.Background(), conv.sessionID, preparedTurn{id: conv.activeTurn})
+	_ = host.SetReadDeadline(time.Now().Add(time.Second))
+	request, err := bufio.NewReader(host).ReadBytes('\n')
+	if err != nil || !strings.Contains(string(request), "session/prompt") {
+		t.Fatalf("prompt request: %s, %v", request, err)
+	}
+	_ = host.Close()
+	var sawInconclusive bool
+	for event := range conv.Events() {
+		if event.ControllerState == ports.ChatControllerStopped && errors.Is(event.Err, ports.ErrChatRecoveryInconclusive) {
+			sawInconclusive = true
+		}
+	}
+	if !sawInconclusive {
+		t.Fatal("expected ErrChatRecoveryInconclusive on persistent disconnect")
+	}
+	if tracker.started != 1 || tracker.failed != 0 {
+		t.Fatalf("tracker started=%d failed=%d, want started=1 failed=0", tracker.started, tracker.failed)
+	}
+}
+
 func TestACPDriverNormalizesClaudeRetryStatus(t *testing.T) {
 	agent := &fakeAgent{
 		promptBlock:   true,

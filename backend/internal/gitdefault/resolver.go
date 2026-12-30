@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -77,6 +78,66 @@ func New(binary string, run Runner) *Resolver {
 		run = runCommand
 	}
 	return &Resolver{binary: binary, run: run, lookPath: exec.LookPath}
+}
+
+// UnbornCloneBranch returns an unborn source branch when only other worktrees or AO sessions have history.
+func (r *Resolver) UnbornCloneBranch(ctx context.Context, repo string) string {
+	head, err := r.run(ctx, r.binary, "-C", repo, "symbolic-ref", "--quiet", "HEAD")
+	ref := strings.TrimSpace(string(head))
+	branch, ok := strings.CutPrefix(ref, "refs/heads/")
+	if err != nil || !ok || branch == "" || r.refExists(ctx, repo, ref) {
+		return ""
+	}
+	refs, err := r.run(ctx, r.binary, "-C", repo, "for-each-ref", "--format=%(refname)%09%(worktreepath)")
+	if err != nil {
+		return ""
+	}
+	for _, line := range nonEmptyLines(string(refs)) {
+		name, path, _ := strings.Cut(line, "\t")
+		if strings.HasPrefix(name, "refs/ao/preserved/") {
+			continue
+		}
+		local, ok := strings.CutPrefix(name, "refs/heads/")
+		prefix, _, namespaced := strings.Cut(local, "/")
+		sessionBranch := namespaced && contains(domain.SessionBranchPrefixes, prefix)
+		if name == ref || !ok || (path == "" && !sessionBranch) {
+			return ""
+		}
+	}
+	origin, err := r.run(ctx, r.binary, "-C", repo, "remote", "get-url", "origin")
+	if err != nil || strings.TrimSpace(string(origin)) == "" {
+		return ""
+	}
+	return branch
+}
+
+// CheckUnbornClone verifies that Git can create a worktree before registration.
+func (r *Resolver) CheckUnbornClone(ctx context.Context, repo string) error {
+	refs, err := r.run(ctx, r.binary, "-C", repo, "for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes")
+	if err != nil {
+		return err
+	}
+	if len(refs) != 0 {
+		remote, _, err := r.selectRemote(ctx, repo)
+		if err != nil {
+			return err
+		}
+		if _, ok := r.cachedRemoteHead(ctx, repo, remote); ok {
+			return nil
+		}
+		if _, ok := r.fallbackRemoteBranch(ctx, repo, remote); ok {
+			return nil
+		}
+		return errors.New("cannot resolve the default branch from the fetched branches")
+	}
+	if r.UnbornCloneBranch(ctx, repo) == "" {
+		return errors.New("cannot resolve a starting branch for this checkout")
+	}
+	help, _ := r.run(ctx, r.binary, "-C", repo, "worktree", "add", "-h")
+	if !strings.Contains(string(help), "--orphan") && !strings.Contains(string(help), "--[no-]orphan") {
+		return errors.New("empty clones need Git with worktree add --orphan support (Git 2.42 or newer) on this machine")
+	}
+	return nil
 }
 
 // RecordInitialBranch records the branch AO is about to give its first commit.
