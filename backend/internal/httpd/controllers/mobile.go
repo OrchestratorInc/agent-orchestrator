@@ -330,6 +330,10 @@ func (c *MobileController) Tailscale(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "MOBILE_TAILSCALE", failure.Error(), map[string]any{"reason": failure.Reason, "detail": failure.Detail})
 		return
 	}
+	if errors.Is(err, errLocalOnly) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "MOBILE_TAILSCALE", err.Error(), nil)
+		return
+	}
 	if err != nil {
 		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "MOBILE_TAILSCALE", err.Error(), nil)
 		return
