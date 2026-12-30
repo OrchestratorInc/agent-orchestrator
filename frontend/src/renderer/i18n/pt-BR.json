@@ -7821,6 +7821,7 @@
 	"automations.hook.addressAfterCreate": "Aparece depois de criar.",
 	"automations.hook.copyAddress": "Copiar endereço",
 	"automations.hook.copied": "Copiado",
+	"bots.repoSetup.uncommittedFiles": "As sessões não incluirão os arquivos de {{name}} sem commit. Eles continuarão na pasta original. Para incluí-los, faça um commit local antes de adicionar o repositório. Não é preciso fazer push.",
 	"bots.repoSetup.notGitQuestion": "{{name}} ainda não é um repo Git e não está no GitHub.",
 	"bots.repoSetup.noRemoteQuestion": "{{name}} ainda não está no GitHub.",
 	"bots.repoSetup.createGitHub": "Criar um repo no GitHub e enviar",

@@ -7560,6 +7560,7 @@
 	"automations.hook.addressAfterCreate": "만든 후에 표시됩니다.",
 	"automations.hook.copyAddress": "주소 복사",
 	"automations.hook.copied": "복사됨",
+	"bots.repoSetup.uncommittedFiles": "{{name}}에서 커밋하지 않은 파일은 원래 폴더에 남고 세션에는 포함되지 않습니다. 파일을 포함하려면 저장소를 추가하기 전에 로컬에서 커밋하세요. 푸시할 필요는 없습니다.",
 	"bots.repoSetup.notGitQuestion": "{{name}}은(는) 아직 Git 저장소가 아니며 GitHub에도 없습니다.",
 	"bots.repoSetup.noRemoteQuestion": "{{name}}은(는) 아직 GitHub에 없습니다.",
 	"bots.repoSetup.createGitHub": "GitHub 저장소를 만들고 푸시",

@@ -2,6 +2,7 @@ import { createContext, Fragment, useContext, useEffect, useId, useMemo, useRef,
 import { ChevronDown, ChevronLeft, CornerDownLeft, ExternalLink } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
+import { isWebLink } from "../../lib/external-link-policy";
 import { cn } from "../../lib/utils";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { AnsweredQuestions, cardQuestions, PickBox } from "./BotQuestionCard";
@@ -19,6 +20,7 @@ import { CloseButton } from "../ui/close-button";
 import { Input } from "../ui/input";
 import { ShortcutCaps } from "../ui/kbd";
 import { Pressable } from "../ui/pressable";
+import { SiteLinkChip } from "./LinkSiteChip";
 import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 
@@ -105,6 +107,12 @@ export const HISTORY_ACTIONS_CLASS = "flex shrink-0 items-center gap-0.5 opacity
 /** Request ids of the questions whose answer still waits in the queue behind the running turn. */
 export const QueuedAnswers = createContext<ReadonlySet<string>>(new Set());
 
+function RequestedUrl({ url }: { url: string }) {
+	return isWebLink(url)
+		? <p className="m-0"><SiteLinkChip href={url} /></p>
+		: <p className="break-all text-muted-foreground">{url}</p>;
+}
+
 export function ElicitationHistory({ activity, harness }: { activity: ConversationActivity; harness?: string }) {
 	const { t } = useTranslation();
 	const bubbles = useContext(BubbleReplies);
@@ -149,7 +157,7 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 								<div data-history-question="" className={REPLY_BUBBLE_CLASS}>
 									<ChatMarkdown safeOrigin text={question.prompt} className="whitespace-pre-wrap break-words" />
 									{!form && schema?.description ? <ChatMarkdown safeOrigin text={schema.description} className="whitespace-pre-wrap break-words" /> : null}
-									{!form && activity.detail?.inputMode === "url" && activity.detail.url ? <p className="break-all text-muted-foreground">{activity.detail.url}</p> : null}
+									{!form && activity.detail?.inputMode === "url" && activity.detail.url ? <RequestedUrl url={activity.detail.url} /> : null}
 								</div>
 								<div className={HISTORY_ACTIONS_CLASS} data-bubble-copy="">
 									<div className="size-7 shrink-0">

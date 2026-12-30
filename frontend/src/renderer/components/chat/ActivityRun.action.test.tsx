@@ -42,7 +42,7 @@ describe("AO action batching", () => {
 						},
 						action("3", "session.spawned", { displayName: "Reviewer", harness: "codex", href: "ao://sessions/mer/child" }),
 						action("4", "session.spawned", { displayName: "Worker", harness: "claude" }),
-						action("5", "session.terminated"),
+						action("5", "session.terminated", { targetSessionId: "child-2", href: "ao://sessions/mer/child-2" }),
 						action("6", "pull_request.claimed", { prNumber: 7, prTitle: "Readable", href: "https://github.com/acme/repo/pull/7" }),
 						action("7", "pull_request.created", { prNumber: 8, href: "https://github.com/acme/repo/pull/8" }),
 					]}
@@ -52,28 +52,28 @@ describe("AO action batching", () => {
 		await user.click(screen.getByRole("button", { name: /Ran 2 tool calls · Spawned 2 agents · Terminated an agent/i }));
 		expect(screen.getByRole("button", { name: "Spawned 2 agents" })).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Spawned 2 agents" }));
-		expect(screen.getByRole("button", { name: /Spawned an agent, Completed, Reviewer/i })).toHaveAttribute("aria-expanded", "false");
-		await user.click(screen.getByRole("button", { name: /Spawned an agent, Completed, Reviewer/i }));
-		expect(screen.getByRole("link", { name: "Open worker" })).toHaveAttribute("href", "ao://sessions/mer/child");
-		expect(screen.getByText("Reviewer")).toBeInTheDocument();
-		expect(screen.getByText("codex")).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: /Reviewer/ })).toHaveAttribute("href", "ao://sessions/mer/child");
+		expect(screen.getByText("Worker").closest("a")).toBeNull();
+		expect(screen.queryByText("codex")).not.toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "child-2" })).toHaveAttribute("href", "ao://sessions/mer/child-2");
+		expect(screen.queryByText("Completed")).not.toBeInTheDocument();
+		expect(screen.getByRole("link", { name: /#7/ })).toHaveAttribute("href", "https://github.com/acme/repo/pull/7");
+		expect(screen.queryByText("Readable")).not.toBeInTheDocument();
 		expect(screen.queryByText("unused prose")).not.toBeInTheDocument();
 		expect(screen.getByText("Terminated an agent")).toBeInTheDocument();
 		expect(screen.getByText("Claimed a pull request")).toBeInTheDocument();
 		expect(screen.getByText("Created a pull request")).toBeInTheDocument();
 	});
 
-	it("updates one row when a replay changes revision and status", async () => {
-		const user = userEvent.setup();
+	it("updates one row when a replay changes revision and status", () => {
 		const base = action("9", "session.renamed", { previousDisplayName: "Old", displayName: "New" });
 		const { rerender } = render(<ActivityRow activity={base} />);
-		expect(screen.getAllByRole("button", { name: /Renamed a worker/i })).toHaveLength(1);
-		await user.click(screen.getByRole("button", { name: /Renamed a worker/i }));
+		expect(screen.getAllByText("Renamed a worker")).toHaveLength(1);
 		expect(screen.getByText("Old -> New")).toBeInTheDocument();
 		rerender(<ActivityRow activity={{ ...base, revision: 3, status: "failed", detail: { ...base.detail, error: "name rejected" } }} />);
-		expect(screen.getAllByRole("button", { name: /Renamed a worker/i })).toHaveLength(1);
+		expect(screen.getAllByText("Renamed a worker")).toHaveLength(1);
 		expect(screen.getByText("name rejected")).toBeInTheDocument();
-		expect(screen.getAllByText("Failed").length).toBeGreaterThan(0);
+		expect(screen.getAllByText("Failed")).toHaveLength(1);
 	});
 });
 

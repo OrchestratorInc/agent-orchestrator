@@ -2867,18 +2867,21 @@ type UsageCloudReportRequest struct {
 
 // UsageCloudHour is one hour of one Cloud session's usage of one model, as the control plane counts it.
 type UsageCloudHour struct {
-	Hour                     time.Time `json:"hour" required:"true"`
-	SessionID                string    `json:"sessionId" required:"true"`
-	SessionTitle             string    `json:"sessionTitle,omitempty"`
-	Harness                  string    `json:"harness,omitempty"`
-	ProjectID                string    `json:"projectId,omitempty"`
-	Upstream                 string    `json:"upstream" required:"true" description:"The model API: anthropic, openai, chatgpt, openrouter or opencode."`
-	Model                    string    `json:"model" required:"true"`
-	Requests                 int64     `json:"requests" minimum:"0"`
-	InputTokens              int64     `json:"inputTokens" minimum:"0" description:"Uncached input."`
-	CacheCreationInputTokens int64     `json:"cacheCreationInputTokens" minimum:"0"`
-	CacheReadInputTokens     int64     `json:"cacheReadInputTokens" minimum:"0"`
-	OutputTokens             int64     `json:"outputTokens" minimum:"0"`
+	Hour                       time.Time `json:"hour" required:"true"`
+	SessionID                  string    `json:"sessionId" required:"true"`
+	SessionTitle               string    `json:"sessionTitle,omitempty"`
+	Harness                    string    `json:"harness,omitempty"`
+	ProjectID                  string    `json:"projectId,omitempty"`
+	Upstream                   string    `json:"upstream" required:"true" description:"The model API: anthropic, openai, chatgpt, openrouter or opencode."`
+	Model                      string    `json:"model" required:"true"`
+	Requests                   int64     `json:"requests" minimum:"0"`
+	InputTokens                int64     `json:"inputTokens" minimum:"0" description:"Uncached input."`
+	CacheCreationInputTokens   int64     `json:"cacheCreationInputTokens" minimum:"0"`
+	CacheCreation1hInputTokens int64     `json:"cacheCreation1hInputTokens,omitempty" minimum:"0" description:"The part of cacheCreationInputTokens written with a one-hour lifetime."`
+	CacheReadInputTokens       int64     `json:"cacheReadInputTokens" minimum:"0"`
+	OutputTokens               int64     `json:"outputTokens" minimum:"0"`
+	ServiceTier                string    `json:"serviceTier,omitempty" description:"The speed tier the requests ran at, such as fast or priority; empty is standard."`
+	RequestInputAboveTokens    int64     `json:"requestInputAboveTokens,omitempty" minimum:"0" description:"A size every request's whole input was larger than, for long-context prices."`
 }
 
 // UsageReportResponse is token and estimated-cost usage over a window, by day or by hour in the requested time zone.

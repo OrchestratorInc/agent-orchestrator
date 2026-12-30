@@ -49,10 +49,11 @@ func SystemPrompt(in PromptInput) string {
 		PromptInput
 		Cloud       bool
 		ReplyRule   string
+		LinkRule    string
 		AskReview   string
 		ReviewYes   string
 		ReviewStart string
-	}{in, in.Host == Cloud, ReplyRule, askReview(in.Host), reviewYes, startReview(in.Host, in.ExactReviews, "ao review trigger <id>", "the task's")}
+	}{in, in.Host == Cloud, ReplyRule, SessionLinkRule("{orchestrator-id}"), askReview(in.Host), reviewYes, startReview(in.Host, in.ExactReviews, "ao review trigger <id>", "the task's")}
 	if err := promptTemplate.Execute(&b, data); err != nil {
 		panic(err)
 	}

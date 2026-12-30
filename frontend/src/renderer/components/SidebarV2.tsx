@@ -55,7 +55,7 @@ import { pinSessionMutationKey, unpinSessionMutationKey, usePinSession, useUnpin
 import { formatTimeCompact, formatTimeTerse } from "../lib/format-time";
 import { useTerminateSession } from "../hooks/useTerminateSession";
 import { useResizable } from "../hooks/useResizable";
-import { KEYBOARD_SENSOR_OPTIONS, usePostDragClickGuard, useReorderSensors } from "../hooks/useRowReorder";
+import { KEYBOARD_SENSOR_OPTIONS, REORDER_ACCESSIBILITY, usePostDragClickGuard, useReorderSensors } from "../hooks/useRowReorder";
 import { useLatestCallback } from "../hooks/useStable";
 import { useCloudLocalAuth } from "../hooks/useCloudLocalAuth";
 import { useLocalSignInDialogStore } from "../stores/local-signin-dialog-store";
@@ -2027,6 +2027,7 @@ function OrchestratorsSection({
 	return (
 		<div className="mb-2 flex min-h-0 flex-col overflow-hidden" data-orchestrators-section="">
 			<DndContext
+				accessibility={REORDER_ACCESSIBILITY}
 				autoScroll={autoScroll}
 				collisionDetection={orchestratorCollisions}
 				id={ORCHESTRATORS_DND_ID}
@@ -2068,7 +2069,7 @@ function OrchestratorsSection({
 					testId="sidebar-orchestrators-scroller"
 					wrapperClassName="flex flex-col grow"
 				>
-					<div className={rowsClass}>
+					<div className={rowsClass} data-orchestrators-list="">
 						{pinned.length ? (
 							<OrchestratorPlaceGroup
 								consumeDragClick={dragClickGuard.consumeClick}
@@ -3609,6 +3610,7 @@ function SessionReorderList({
 	}, [dragClickGuard, dropOrder, endDrag, onReorder]);
 	return (
 		<DndContext
+			accessibility={REORDER_ACCESSIBILITY}
 			collisionDetection={closestCenter}
 			id={dndId}
 			measuring={SESSION_LIST_MEASURING}
