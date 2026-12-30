@@ -571,11 +571,6 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 		m.usageFlusher.Flush(ctx)
 	}
 	isFork := m.isSessionFork(ctx, id)
-	var forkNative string
-	if isFork {
-		// Resolve while the session still has its account binding.
-		forkNative = m.forkNativeSessionFile(ctx, rec)
-	}
 	if rec.Harness == domain.HarnessKimi && rec.Metadata.ImportSource != nil {
 		if agent, ok := m.agents.Agent(rec.Harness); ok {
 			if cleaner, ok := agent.(workspaceCleaner); ok {
@@ -599,7 +594,7 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 		return errors.Errorf("delete %s: %w", id, ErrNotFound)
 	}
 	if isFork {
-		m.cleanupForkLeftovers(rec, forkNative)
+		m.cleanupForkLeftovers(rec)
 	}
 	m.cleanupSystemPromptDir(id)
 	m.cleanupAttachments(ctx, id)

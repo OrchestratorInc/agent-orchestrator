@@ -22,4 +22,11 @@ describe("DaemonStartupLoader", () => {
 		expect(status.textContent).toBe("");
 		expect(status.querySelector("img")).not.toBeNull();
 	});
+
+	it("hides a translucent shell only when it stands alone, not beside the saved sidebar", () => {
+		const view = render(<div className="app-shell-root"><DaemonStartupLoader /></div>);
+		expect(view.container.firstElementChild).toHaveAttribute("data-startup-screen");
+		view.rerender(<div className="app-shell-root"><DaemonStartupLoader besideSidebar /></div>);
+		expect(view.container.firstElementChild).not.toHaveAttribute("data-startup-screen");
+	});
 });

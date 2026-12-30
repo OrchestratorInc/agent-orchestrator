@@ -44,13 +44,16 @@ import { createPortal } from "react-dom";
 import { QueryClientContext } from "@tanstack/react-query";
 import { isCloudArtifactFilesQueryKeyOf } from "../../hooks/useCloudArtifacts";
 import { cloudSessionsQueryKey, remoteWorkspaceQueryKey, workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
+import { useTranslation } from "react-i18next";
+import { artifactTitle } from "../../lib/artifacts";
+import { artifactFileIcon, artifactTypeLabel } from "../artifact-file-icon";
 import { LOCAL_HOST } from "../../lib/hosts";
 import Markdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
 import type { Processor } from "unified";
 import { Markdown as WordsMarkdown, type ReactiveIslands } from "@pierre/words/react";
-import { ChevronRight, FileText, WrapText } from "@/components/app-icons";
+import { ChevronRight, WrapText } from "@/components/app-icons";
 import { artifactAtPath } from "../../../../../packages/shared/artifacts/deliverables";
 import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
 import { HoverCard, HoverCardTrigger } from "../ui/hover-card";
@@ -1464,6 +1467,7 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 		const sessionIds = new Set(fresh.flatMap((href) => parseArtifactLink(href)?.sessionId ?? []));
 		void queryClient.invalidateQueries({ predicate: (query) => isCloudArtifactFilesQueryKeyOf(query.queryKey, sessionIds) });
 	}, [unlisted, source.ready, queryClient, remoteHostId, sessionLinkSourceKind]);
+	const { t } = useTranslation();
 	const turn = useContext(TurnArtifactPaths);
 	const previews = cards.filter(({ session, artifact }) => !turn || turn.sessionId !== session.id || !turn.paths.has(artifact.path));
 	if (previews.length === 0) return null;
@@ -1472,6 +1476,7 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 		<ul className="flex min-w-0 flex-wrap gap-2" data-reply-artifacts="">
 			{previews.map(({ href, session, artifact }) => {
 				const row = { ...artifact, sessionId: session.id, sessionTitle: "", cloud: session.cloud, hostId: session.hostId };
+				const KindIcon = artifactFileIcon(artifact);
 				return (
 					<li key={href} className="w-40 min-w-0">
 						<HoverCard>
@@ -1484,8 +1489,9 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 										<ArtifactTileThumbnail chat key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
 									</span>
 									<span className="flex min-w-0 items-center gap-1.5 px-2 py-1.5">
-										<FileText aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
-										<span className="min-w-0 flex-1 truncate text-xs text-foreground">{artifact.name}</span>
+										<KindIcon aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
+										<span className="min-w-0 flex-1 truncate text-xs text-foreground">{artifactTitle(artifact.name)}</span>
+										<span className="shrink-0 text-xs text-muted-foreground">{artifactTypeLabel(t, artifact)}</span>
 										<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
 									</span>
 								</Pressable>

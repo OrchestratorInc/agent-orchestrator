@@ -29,6 +29,7 @@ import { WORKER_STARTING_CODE, cloudWorkerReadRetry, cloudWorkerRequest, cloudWo
 import { useChatMessageFocus, useChatNavigationRequest, type ChatMessageFocusTarget } from "../../hooks/useChatMessageFocus";
 import { useCloudPromptSuggestion } from "../../hooks/useCloudPromptSuggestion";
 import { sessionUiKey } from "../../lib/hosts";
+import { subscribeSessionSearchReveal, takeSessionSearchReveal } from "../../lib/session-search-reveal";
 import { panelTabId } from "../../lib/dock-panels";
 import { useMainViewVisible } from "../../lib/main-view-visibility";
 import { usePRTabs } from "../../lib/pr-tabs";
@@ -1500,6 +1501,15 @@ export function CloudSessionChatSurface({
 	}) => void;
 }) {
 	const cloud = session.cloud;
+	useEffect(() => {
+		if (!onSelectChat) return;
+		const key = sessionUiKey(session.id);
+		const comeForward = () => {
+			if (takeSessionSearchReveal(key)) onSelectChat();
+		};
+		comeForward();
+		return subscribeSessionSearchReveal(key, comeForward);
+	}, [onSelectChat, session.id]);
 	const openSessionLink = useSessionLinkNavigation(undefined, "cloud");
 	const openLinkInBrowser = useSessionBrowserLink(session, onOpenLinkInBrowser);
 	const { client, ready, userId, baseUrl } = useCloudCp(true, { bindAccount: true });
