@@ -141,13 +141,32 @@ func TestClaudeRelayTracksIdlePermissionsAndFiltersForeignResults(t *testing.T) 
 	if prov, _ := send(`{"type":"ao_answer","id":"bg-open","data":{"type":"control_response"}}`); len(prov) == 0 {
 		t.Fatal("ao_prompt cleared an open background permission request")
 	}
-
-	receive(`{"type":"result","uuid":"cycle-res","user_message_uuids":["bg-notif"],"queued_turn_count":0}`)
-	if !r.skipped || r.result != "" {
-		t.Fatalf("foreign provider-cycle result committed user turn: skipped=%v result=%q", r.skipped, r.result)
-	}
 	receive(`{"type":"result","uuid":"u1-res","user_message_uuids":["u1"],"queued_turn_count":0}`)
 	if r.skipped || r.result != "u1-res" {
 		t.Fatalf("matching user turn result not committed: skipped=%v result=%q", r.skipped, r.result)
+	}
+	send(`{"type":"ao_ack","id":"u1-res"}`)
+
+	for _, tc := range []struct {
+		name        string
+		turnID      string
+		cycleResult string
+		turnResult  string
+	}{
+		{"queued=1", "u-q1", `{"type":"result","uuid":"cycle-q1","queued_turn_count":1}`, `{"type":"result","uuid":"turn-q1","user_message_uuids":["u-q1"],"queued_turn_count":0}`},
+		{"queued=0", "u-q0", `{"type":"result","uuid":"cycle-q0","queued_turn_count":0}`, `{"type":"result","uuid":"turn-q0","user_message_uuids":["u-q0"],"queued_turn_count":0}`},
+		{"queued absent + legacy turn result", "u-na", `{"type":"result","uuid":"cycle-na"}`, `{"type":"result","uuid":"turn-na"}`},
+	} {
+		receive(`{"type":"stream_event","event":{"type":"message_start","message":{"id":"cyc"}}}`)
+		send(`{"type":"ao_prompt","turn":"` + tc.turnID + `","data":{"type":"user","uuid":"` + tc.turnID + `"}}`)
+		receive(tc.cycleResult)
+		if !r.skipped || r.result != "" {
+			t.Fatalf("%s: self-started cycle result committed user turn: skipped=%v result=%q", tc.name, r.skipped, r.result)
+		}
+		receive(tc.turnResult)
+		if r.skipped || r.result == "" {
+			t.Fatalf("%s: user turn result not committed: skipped=%v result=%q", tc.name, r.skipped, r.result)
+		}
+		send(`{"type":"ao_ack","id":"` + r.result + `"}`)
 	}
 }

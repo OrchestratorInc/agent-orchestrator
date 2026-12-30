@@ -32,6 +32,7 @@ type claudeRelay struct {
 	turn               string
 	latest             string
 	turnUUIDs          map[string]bool
+	inCycle            bool
 	skipped            bool
 	result             string
 	pending            map[string]bool
@@ -112,6 +113,8 @@ func (r *claudeRelay) providerFrame(ctx context.Context, frame []byte) (bool, er
 		Subtype   string
 		Type      string
 		UUID      string
+		State     string
+		Parent    string   `json:"parent_tool_use_id"`
 		RequestID string   `json:"request_id"`
 		Users     []string `json:"user_message_uuids"`
 		User      string   `json:"user_message_uuid"`
@@ -136,14 +139,42 @@ func (r *claudeRelay) providerFrame(ctx context.Context, frame []byte) (bool, er
 		delete(r.pending, msg.RequestID)
 	}
 	if r.turn == "" {
+		switch {
+		case msg.Type == "stream_event" || msg.Type == "assistant":
+			r.inCycle = true
+		case msg.Type == "system" && msg.Subtype == "session_state_changed":
+			switch msg.State {
+			case "running":
+				r.inCycle = true
+			case "idle":
+				r.inCycle = false
+			}
+		case msg.Type == "result" && msg.Parent == "":
+			r.inCycle = false
+		}
 		return false, nil
+	}
+	if msg.Parent == "" {
+		if msg.Type == "user" && msg.UUID == r.turn {
+			r.inCycle = false
+		} else if msg.Type == "system" && msg.Subtype == "session_state_changed" && msg.State == "idle" {
+			r.inCycle = false
+		}
 	}
 	switch msg.Type {
 	case "control_response", "keep_alive":
 		return false, nil
 	case "result":
+		if msg.Parent != "" {
+			break
+		}
 		aborted := msg.Terminal == "aborted_streaming" || msg.Terminal == "aborted_tools" || msg.Terminal == "interrupted"
 		hasPrompts := msg.User != "" || len(msg.Users) > 0
+		if r.inCycle && !hasPrompts {
+			r.inCycle = false
+			r.skipped = true
+			return true, nil
+		}
 		matchesLatest := msg.User == r.latest || slices.Contains(msg.Users, r.latest)
 		matchesAny := r.turnUUIDs[msg.User] || slices.ContainsFunc(msg.Users, func(u string) bool { return r.turnUUIDs[u] })
 		foreign := hasPrompts && ((!aborted && !matchesLatest) || (aborted && !matchesAny))
@@ -155,6 +186,7 @@ func (r *claudeRelay) providerFrame(ctx context.Context, frame []byte) (bool, er
 		if msg.UUID == "" {
 			return false, errors.New("Claude result has no UUID")
 		}
+		r.inCycle = false
 		r.result = msg.UUID
 	}
 	_, err := r.journal.append(ctx, frame)

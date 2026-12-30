@@ -1014,18 +1014,22 @@ func TestEmitAfterCloseDoesNotPanic(t *testing.T) {
 }
 
 func TestProviderCycleStreamsTurnlessAndDoesNotEndUserTurn(t *testing.T) {
+	decode := func(raw string) frame {
+		t.Helper()
+		var m frame
+		if err := json.Unmarshal([]byte(raw), &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
 	c := newConversation(&driver{}, ports.ChatStartConfig{}, &persistenthost.Transport{})
 	for _, line := range []string{
 		`{"type":"stream_event","event":{"type":"message_start","message":{"id":"cyc1"}}}`,
 		`{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Background done"}}}`,
 		`{"type":"assistant","message":{"id":"cyc1","content":[{"type":"text","text":"Background done"}]}}`,
-		`{"type":"result","subtype":"success","uuid":"cyc-res1","user_message_uuids":["bg-1"]}`,
+		`{"type":"result","subtype":"success","uuid":"cyc-res1"}`,
 	} {
-		var m frame
-		if err := json.Unmarshal([]byte(line), &m); err != nil {
-			t.Fatal(err)
-		}
-		c.handle(m)
+		c.handle(decode(line))
 	}
 	var turnless []ports.ChatEvent
 	for len(c.events) > 0 {
@@ -1040,41 +1044,61 @@ func TestProviderCycleStreamsTurnlessAndDoesNotEndUserTurn(t *testing.T) {
 		}
 	}
 
-	decode := func(raw string) frame {
-		t.Helper()
-		var m frame
-		if err := json.Unmarshal([]byte(raw), &m); err != nil {
-			t.Fatal(err)
-		}
-		return m
-	}
-	c.handle(decode(`{"type":"stream_event","event":{"type":"message_start","message":{"id":"cyc2"}}}`))
-	ref, err := c.SendTurn(t.Context(), ports.ChatUserMessage{Text: "hello"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.handle(decode(`{"type":"result","subtype":"success","uuid":"cyc-res2","user_message_uuids":["bg-2"],"queued_turn_count":1}`))
-	if c.turn != ref.ProviderTurnID {
-		t.Fatalf("provider cycle result ended user turn %q", ref.ProviderTurnID)
-	}
-	c.handle(decode(`{"type":"user","uuid":"` + ref.ProviderTurnID + `","isReplay":true}`))
-	c.handle(decode(`{"type":"assistant","message":{"id":"u1m","content":[{"type":"text","text":"User reply"}]}}`))
-	c.handle(decode(`{"type":"result","subtype":"success","uuid":"u1-res","user_message_uuids":["` + ref.ProviderTurnID + `"]}`))
-	if c.turn != "" {
-		t.Fatal("matching result did not complete user turn")
-	}
-	var gotUserReply, gotCompleted bool
-	for len(c.events) > 0 {
-		ev := <-c.events
-		if ev.Kind == ports.ChatEventMessageCompleted && ev.Text == "User reply" && ev.ProviderTurnID == ref.ProviderTurnID {
-			gotUserReply = true
-		}
-		if ev.Kind == ports.ChatEventTurnCompleted && ev.ProviderTurnID == ref.ProviderTurnID && ev.TurnState == domain.TurnStateCompleted {
-			gotCompleted = true
-		}
-	}
-	if !gotUserReply || !gotCompleted {
-		t.Fatalf("missing user turn events: reply=%v completed=%v", gotUserReply, gotCompleted)
+	for _, tc := range []struct {
+		name        string
+		cycleResult string
+		turnResult  func(turnID string) string
+	}{
+		{
+			name:        "queued=1",
+			cycleResult: `{"type":"result","subtype":"success","uuid":"cyc-q1","queued_turn_count":1}`,
+			turnResult: func(id string) string {
+				return `{"type":"result","subtype":"success","uuid":"u-q1","user_message_uuids":["` + id + `"]}`
+			},
+		},
+		{
+			name:        "queued=0",
+			cycleResult: `{"type":"result","subtype":"success","uuid":"cyc-q0","queued_turn_count":0}`,
+			turnResult: func(id string) string {
+				return `{"type":"result","subtype":"success","uuid":"u-q0","user_message_uuids":["` + id + `"]}`
+			},
+		},
+		{
+			name:        "queued absent + legacy no-id turn result",
+			cycleResult: `{"type":"result","subtype":"success","uuid":"cyc-na"}`,
+			turnResult:  func(string) string { return `{"type":"result","subtype":"success","uuid":"u-na"}` },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c.handle(decode(`{"type":"stream_event","event":{"type":"message_start","message":{"id":"cyc2"}}}`))
+			ref, err := c.SendTurn(t.Context(), ports.ChatUserMessage{Text: "hello"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.handle(decode(tc.cycleResult))
+			if c.turn != ref.ProviderTurnID {
+				t.Fatalf("provider cycle result ended user turn %q", ref.ProviderTurnID)
+			}
+			c.handle(decode(`{"type":"user","uuid":"` + ref.ProviderTurnID + `","isReplay":true}`))
+			c.handle(decode(`{"type":"assistant","message":{"id":"u1m","content":[{"type":"text","text":"User reply"}]}}`))
+			c.handle(decode(tc.turnResult(ref.ProviderTurnID)))
+			if c.turn != "" {
+				t.Fatal("matching result did not complete user turn")
+			}
+			var gotUserReply, gotCompleted bool
+			for len(c.events) > 0 {
+				ev := <-c.events
+				if ev.Kind == ports.ChatEventMessageCompleted && ev.Text == "User reply" && ev.ProviderTurnID == ref.ProviderTurnID {
+					gotUserReply = true
+				}
+				if ev.Kind == ports.ChatEventTurnCompleted && ev.ProviderTurnID == ref.ProviderTurnID && ev.TurnState == domain.TurnStateCompleted {
+					gotCompleted = true
+				}
+			}
+			if !gotUserReply || !gotCompleted {
+				t.Fatalf("missing user turn events: reply=%v completed=%v", gotUserReply, gotCompleted)
+			}
+		})
 	}
 }
 

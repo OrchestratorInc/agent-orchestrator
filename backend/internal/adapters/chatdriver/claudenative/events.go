@@ -175,6 +175,9 @@ func (c *conversation) handle(m frame) {
 			c.busy = m.State != "idle"
 			switch m.State {
 			case "running":
+				if turn == "" {
+					c.inCycle = true
+				}
 				events = append(events, ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: domain.ThreadStatusActive}})
 			case "idle":
 				c.inCycle = false
@@ -211,7 +214,9 @@ func (c *conversation) handle(m frame) {
 		}
 	case "result":
 		if m.Parent == "" {
-			if turn != "" && m.matchesTurn(turn, c.latestSteer, c.turnUUIDs) {
+			hasPrompts := m.User != "" || len(m.Users) > 0
+			cycleNoID := c.inCycle && !hasPrompts
+			if turn != "" && !cycleNoID && m.matchesTurn(turn, c.latestSteer, c.turnUUIDs) {
 				c.inCycle = false
 				eventTurn = turn
 				events, rejected = c.finish(m)
