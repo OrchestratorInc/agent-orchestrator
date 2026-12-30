@@ -37,6 +37,7 @@ const (
 	maxWorkspaceFileBytes        = 256 * 1024
 	maxWorkspaceDiffBytes        = 512 * 1024
 	maxUntrackedLineCountBytes   = 4 * 1024 * 1024
+	maxUntrackedRefreshBytes     = 16 * 1024 * 1024
 	untrackedLineCountChunkBytes = 32 * 1024
 	// AO's agent adapters write this marker into self-ignoring .gitignore
 	// files beside their workspace-local control files. Scratch workspaces have
@@ -296,6 +297,7 @@ func (s *Service) InvalidateWorkspaceCache(id domain.SessionID) {
 // session worktree, annotated with their current git status against the
 // session's recorded base when available.
 func (s *Service) ListWorkspaceFiles(ctx context.Context, id domain.SessionID) (WorkspaceFiles, error) {
+	ctx = withUntrackedLineCountBudget(ctx, maxUntrackedRefreshBytes)
 	rec, err := s.sessionWorkspaceRecord(ctx, id)
 	if err != nil {
 		return WorkspaceFiles{}, err
@@ -431,7 +433,7 @@ func (s *Service) GetWorkspaceFile(ctx context.Context, id domain.SessionID, raw
 		return WorkspaceFileDetail{}, err
 	}
 	if target.scratch {
-		detail, err := scratchWorkspaceFile(target.root, id, target.rel)
+		detail, err := scratchWorkspaceFile(ctx, target.root, id, target.rel)
 		return finalizeWorkspaceFileDetail(detail), err
 	}
 	detail, err := workspaceFileDetail(ctx, id, target.root, target.prefix, target.rel, section, target.compare, target.changes)
@@ -1525,6 +1527,7 @@ func joinWorkspaceRelative(prefix, rel string) string {
 }
 
 func scratchWorkspaceFiles(ctx context.Context, root string) ([]WorkspaceFileSummary, bool, error) {
+	ctx = withUntrackedLineCountBudget(ctx, maxUntrackedRefreshBytes)
 	rootResolved, err := resolvedWorkspaceRoot(root)
 	if err != nil {
 		return nil, false, err
@@ -1601,7 +1604,7 @@ func scratchWorkspaceFiles(ctx context.Context, root string) ([]WorkspaceFileSum
 		additions := 0
 		if !binary {
 			if sniffTruncated {
-				additions, _ = countUntrackedTextLines(rootResolved, rel)
+				additions, _ = countUntrackedTextLines(ctx, rootResolved, rel)
 			} else {
 				additions = textLineCount(content)
 			}
@@ -1704,7 +1707,7 @@ func isStandaloneScratchWorkspace(rec domain.SessionRecord) bool {
 	return rec.IsStandalone() && rec.Kind == domain.KindWorker
 }
 
-func scratchWorkspaceFile(root string, id domain.SessionID, rel string) (WorkspaceFileDetail, error) {
+func scratchWorkspaceFile(ctx context.Context, root string, id domain.SessionID, rel string) (WorkspaceFileDetail, error) {
 	file, info, err := confinedWorkspaceFile(root, rel)
 	if err != nil {
 		return WorkspaceFileDetail{}, err
@@ -1715,7 +1718,11 @@ func scratchWorkspaceFile(root string, id domain.SessionID, rel string) (Workspa
 	}
 	additions := 0
 	if !binary {
-		additions = textLineCount(content)
+		if truncated {
+			additions, _ = countUntrackedTextLines(ctx, root, rel)
+		} else {
+			additions = textLineCount(content)
+		}
 	}
 	detail := WorkspaceFileDetail{
 		SessionID:        id,
@@ -1860,6 +1867,7 @@ func (c workspaceChangeSet) changedPaths() map[string]struct{} {
 }
 
 func workspaceChangeMaps(ctx context.Context, root, base string) (workspaceChangeSet, error) {
+	ctx = withUntrackedLineCountBudget(ctx, maxUntrackedRefreshBytes)
 	var (
 		diffStatuses, statusStatuses map[string]WorkspaceFileStatus
 		diffPrevious, statusPrevious map[string]string
@@ -1903,6 +1911,7 @@ func workspaceChangeMaps(ctx context.Context, root, base string) (workspaceChang
 		previous[rel] = prev
 	}
 	untracked := map[string]struct{}{}
+	var untrackedPaths []string
 	for rel, status := range statuses {
 		if status != WorkspaceFileAdded {
 			continue
@@ -1920,7 +1929,11 @@ func workspaceChangeMaps(ctx context.Context, root, base string) (workspaceChang
 		if _, ok := counts[rel]; ok {
 			continue
 		}
-		additions, ok := countUntrackedTextLines(root, rel)
+		untrackedPaths = append(untrackedPaths, rel)
+	}
+	sort.Strings(untrackedPaths)
+	for _, rel := range untrackedPaths {
+		additions, ok := countUntrackedTextLines(ctx, root, rel)
 		if ok {
 			counts[rel] = [2]int{additions, 0}
 		}
@@ -1970,7 +1983,7 @@ func workspaceGitState(ctx context.Context, root, base string) (WorkspaceFileSec
 		if err != nil {
 			return err
 		}
-		sections.Untracked = buildUntrackedSummaries(root, paths)
+		sections.Untracked = buildUntrackedSummaries(gctx, root, paths)
 		return nil
 	})
 	if base = strings.TrimSpace(base); base != "" && base != "HEAD" {
@@ -2054,7 +2067,7 @@ func workspaceUncommittedFiles(ctx context.Context, root, prefix string, exclude
 		if err != nil {
 			return err
 		}
-		untracked = buildUntrackedSummaries(root, paths)
+		untracked = buildUntrackedSummaries(gctx, root, paths)
 		return nil
 	})
 	if err := g.Wait(); err != nil {
@@ -2141,13 +2154,14 @@ func buildSectionSummaries(root string, statuses map[string]WorkspaceFileStatus,
 // buildUntrackedSummaries turns a set of untracked paths into sorted
 // WorkspaceFileSummary rows, counting text lines the same way the base..
 // worktree Files list treats an untracked added file.
-func buildUntrackedSummaries(root string, paths []string) []WorkspaceFileSummary {
+func buildUntrackedSummaries(ctx context.Context, root string, paths []string) []WorkspaceFileSummary {
+	ctx = withUntrackedLineCountBudget(ctx, maxUntrackedRefreshBytes)
 	sorted := append([]string(nil), paths...)
 	sort.Strings(sorted)
 	files := make([]WorkspaceFileSummary, 0, len(sorted))
 	for _, rel := range sorted {
 		rel = filepath.ToSlash(rel)
-		additions, _ := countUntrackedTextLines(root, rel)
+		additions, _ := countUntrackedTextLines(ctx, root, rel)
 		size, binary := workspaceFileSizeAndBinary(root, rel, WorkspaceFileAdded)
 		files = append(files, WorkspaceFileSummary{Path: rel, Status: WorkspaceFileAdded, Additions: additions, Size: size, Binary: binary})
 	}
@@ -2557,15 +2571,91 @@ func isBinary(data []byte) bool {
 	return bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data)
 }
 
-func countUntrackedTextLines(root, rel string) (int, bool) {
-	file, info, err := confinedWorkspaceFile(root, rel)
-	if err != nil || info.Size() > maxUntrackedLineCountBytes {
-		return 0, false
-	}
-	return countWorkspaceTextLines(file, maxUntrackedLineCountBytes)
+type untrackedCountBudgetKey struct{}
+
+type untrackedCountResult struct {
+	lines int
+	ok    bool
 }
 
-func countWorkspaceTextLines(file string, maxBytes int64) (int, bool) {
+type untrackedLineCountBudget struct {
+	mu        sync.Mutex
+	remaining int64
+	seen      map[string]untrackedCountResult
+}
+
+func withUntrackedLineCountBudget(ctx context.Context, limit int64) context.Context {
+	if ctx.Value(untrackedCountBudgetKey{}) != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, untrackedCountBudgetKey{}, &untrackedLineCountBudget{
+		remaining: limit,
+		seen:      map[string]untrackedCountResult{},
+	})
+}
+
+func untrackedLineCountBudgetFrom(ctx context.Context) *untrackedLineCountBudget {
+	budget, _ := ctx.Value(untrackedCountBudgetKey{}).(*untrackedLineCountBudget)
+	return budget
+}
+
+func (b *untrackedLineCountBudget) consume(n int64) bool {
+	if b == nil {
+		return true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.remaining < n {
+		b.remaining = 0
+		return false
+	}
+	b.remaining -= n
+	return true
+}
+
+func countUntrackedTextLines(ctx context.Context, root, rel string) (int, bool) {
+	if ctx.Err() != nil {
+		return 0, false
+	}
+	file, info, err := confinedWorkspaceFile(root, rel)
+	if err != nil {
+		return 0, false
+	}
+	budget := untrackedLineCountBudgetFrom(ctx)
+	if budget != nil {
+		budget.mu.Lock()
+		if cached, ok := budget.seen[file]; ok {
+			budget.mu.Unlock()
+			return cached.lines, cached.ok
+		}
+		budget.mu.Unlock()
+	}
+	if info.Size() > maxUntrackedLineCountBytes {
+		return 0, false
+	}
+	if budget != nil {
+		budget.mu.Lock()
+		tooLarge := info.Size() > budget.remaining
+		budget.mu.Unlock()
+		if tooLarge {
+			return 0, false
+		}
+	}
+	lines, ok := countWorkspaceTextLines(ctx, file, maxUntrackedLineCountBytes, budget)
+	if budget != nil && ctx.Err() == nil {
+		budget.mu.Lock()
+		if _, exists := budget.seen[file]; !exists {
+			budget.seen[file] = untrackedCountResult{lines: lines, ok: ok}
+		}
+		budget.mu.Unlock()
+	}
+	return lines, ok
+}
+
+func countWorkspaceTextLines(ctx context.Context, file string, maxBytes int64, budget *untrackedLineCountBudget) (int, bool) {
+	if ctx.Err() != nil {
+		return 0, false
+	}
 	handle, err := os.Open(file)
 	if err != nil {
 		return 0, false
@@ -2577,10 +2667,13 @@ func countWorkspaceTextLines(file string, maxBytes int64) (int, bool) {
 	newlines := 0
 	var lastByte byte
 	for {
+		if ctx.Err() != nil {
+			return 0, false
+		}
 		n, err := handle.Read(buf[carryLen:])
 		if n > 0 {
 			totalBytes += int64(n)
-			if totalBytes > maxBytes {
+			if totalBytes > maxBytes || !budget.consume(int64(n)) {
 				return 0, false
 			}
 			added := buf[carryLen : carryLen+n]

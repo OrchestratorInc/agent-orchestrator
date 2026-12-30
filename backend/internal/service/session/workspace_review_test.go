@@ -903,8 +903,13 @@ func TestUntrackedLargeTextFileCountsAllLines(t *testing.T) {
 	writeWorkspaceFile(t, repo, "large.txt", b.String())
 	writeWorkspaceFile(t, repo, "late-binary.dat", strings.Repeat("text line\n", 27000)+"\x00tail\n")
 
-	if lines, ok := countWorkspaceTextLines(filepath.Join(repo, "large.txt"), 1024); ok || lines != 0 {
+	if lines, ok := countWorkspaceTextLines(context.Background(), filepath.Join(repo, "large.txt"), 1024, nil); ok || lines != 0 {
 		t.Fatalf("capped count = (%d, %v), want (0, false)", lines, ok)
+	}
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if lines, ok := countWorkspaceTextLines(canceledCtx, filepath.Join(repo, "large.txt"), maxUntrackedLineCountBytes, nil); ok || lines != 0 {
+		t.Fatalf("canceled count = (%d, %v), want (0, false)", lines, ok)
 	}
 
 	svc := workspaceReviewService(t, repo)
@@ -950,5 +955,48 @@ func TestUntrackedLargeTextFileCountsAllLines(t *testing.T) {
 	}
 	if got := find(stagedManifest.Sections.Staged, "large.txt"); got.Additions != 3072 {
 		t.Fatalf("staged large.txt additions = %d, want 3072", got.Additions)
+	}
+
+	budgetRepo := newWorkspaceRepo(t)
+	writeWorkspaceFile(t, budgetRepo, "a.txt", b.String())
+	writeWorkspaceFile(t, budgetRepo, "b.txt", b.String())
+	budgetSvc := workspaceReviewService(t, budgetRepo)
+	budgetCtx := withUntrackedLineCountBudget(ctx, 400*1024)
+	budgetManifest, err := budgetSvc.GetWorkspaceManifest(budgetCtx, "ao-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := find(budgetManifest.Files, "a.txt"); got.Additions != 3072 {
+		t.Fatalf("budgeted manifest files a.txt = %d, want 3072", got.Additions)
+	}
+	if got := find(budgetManifest.Sections.Untracked, "a.txt"); got.Additions != 3072 {
+		t.Fatalf("budgeted manifest untracked a.txt = %d, want 3072", got.Additions)
+	}
+	if got := find(budgetManifest.Files, "b.txt"); got.Additions != 0 {
+		t.Fatalf("budgeted manifest files b.txt = %d, want 0 once refresh budget is spent", got.Additions)
+	}
+	if got := find(budgetManifest.Sections.Untracked, "b.txt"); got.Additions != 0 {
+		t.Fatalf("budgeted manifest untracked b.txt = %d, want 0 once refresh budget is spent", got.Additions)
+	}
+
+	scratchRoot := t.TempDir()
+	writeWorkspaceFile(t, scratchRoot, "large.txt", b.String())
+	scratchStore := newFakeStore()
+	scratchStore.projects["scratch"] = domain.ProjectRecord{ID: "scratch", Kind: domain.ProjectKindScratch}
+	scratchStore.sessions["scratch-1"] = domain.SessionRecord{ID: "scratch-1", ProjectID: "scratch", Metadata: domain.SessionMetadata{WorkspacePath: scratchRoot}}
+	scratchSvc := &Service{store: scratchStore}
+	scratchList, err := scratchSvc.ListWorkspaceFiles(ctx, "scratch-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := find(scratchList.Files, "large.txt"); got.Additions != 3072 {
+		t.Fatalf("scratch list large.txt additions = %d, want 3072", got.Additions)
+	}
+	scratchDetail, err := scratchSvc.GetWorkspaceFile(ctx, "scratch-1", "large.txt", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scratchDetail.Additions != 3072 || !scratchDetail.ContentTruncated {
+		t.Fatalf("scratch file detail = additions:%d truncated:%v, want 3072 and true", scratchDetail.Additions, scratchDetail.ContentTruncated)
 	}
 }

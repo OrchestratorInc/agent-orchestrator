@@ -17,6 +17,7 @@ import (
 // initial Changes paint. Callers should normally use GetWorkspaceManifest so
 // this work is shared and retained across UI mounts.
 func (s *Service) computeWorkspaceManifest(ctx context.Context, id domain.SessionID) (WorkspaceManifest, error) {
+	ctx = withUntrackedLineCountBudget(ctx, maxUntrackedRefreshBytes)
 	rec, err := s.sessionWorkspaceRecord(ctx, id)
 	if err != nil {
 		return WorkspaceManifest{}, err
@@ -235,7 +236,7 @@ func workspaceGitSections(ctx context.Context, root, base string) (WorkspaceFile
 		if err != nil {
 			return err
 		}
-		sections.Untracked = buildUntrackedSummaries(root, paths)
+		sections.Untracked = buildUntrackedSummaries(gctx, root, paths)
 		return nil
 	})
 	if base = strings.TrimSpace(base); base != "" && base != "HEAD" {
