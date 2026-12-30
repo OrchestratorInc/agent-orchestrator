@@ -293,6 +293,33 @@ func TestCatalogToolsAreListedWithValidSchemas(t *testing.T) {
 	}
 }
 
+func TestOpenHandsCatalogKeepsKindOutOfTheSDKDiscriminator(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions": fixed(200, `{"total":0,"sessions":[]}`),
+	})
+	t.Setenv("AO_MCP_CLIENT", "openhands")
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	reply := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0]
+	var found bool
+	for _, tool := range reply.Result.Tools {
+		if tool.InputSchema.Properties["kind"] != nil {
+			t.Fatalf("%s input conflicts with OpenHands' kind discriminator", tool.Name)
+		}
+		if tool.Name == "automation_create" {
+			found = tool.InputSchema.Properties["aoKind"] != nil && slices.Contains(tool.InputSchema.Required, "aoKind")
+		}
+	}
+	if !found {
+		t.Fatal("required kind was lost from automation_create")
+	}
+	if msg, failed := callTool(t, "session_list", map[string]any{"aoKind": "worker"}); failed {
+		t.Fatal(msg)
+	}
+	if got := daemon.last(t, "GET", "/api/v1/sessions").query; got != "kind=worker&limit=50" {
+		t.Fatalf("query = %q", got)
+	}
+}
+
 func TestReadToolCallsItsRouteAndTrimsTheAnswer(t *testing.T) {
 	daemon := startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/sessions": fixed(200, `{"total":2,"sessions":[{"id":"ao-2","status":"working","activity":{"state":"active"},"artifactFiles":["big"],"provisionSteps":[1,2]},`+

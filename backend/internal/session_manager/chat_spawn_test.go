@@ -1821,6 +1821,10 @@ func TestChatExtensionGetsOnlyTheDaemonExecutableForTheCurrentCapability(t *test
 	if len(servers) != 1 || servers[0].Env[envBrowserScripts] != "0" || servers[0].Env[EnvBrowserCapability] != "" {
 		t.Fatal("DeepSeek must keep the rest of the catalog without a duplicate script tool or a serialized capability")
 	}
+	servers = mgr.aoMCPServers(context.Background(), domain.HarnessOpenHands, rec.Kind, env)
+	if len(servers) != 1 || servers[0].Env["AO_MCP_CLIENT"] != "openhands" || servers[0].Env[EnvBrowserCapability] != "" {
+		t.Fatal("OpenHands needs its compatible stdio schema without serializing the capability")
+	}
 	t.Setenv("KIMI_MCP_TOOL_TIMEOUT_MS", "")
 	rec.Harness = domain.HarnessKimi
 	store.sessions[rec.ID] = rec

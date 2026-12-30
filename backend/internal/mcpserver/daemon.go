@@ -37,6 +37,7 @@ type BrowserDaemon interface {
 
 // SessionConfig holds per-session configuration for an MCP server instance.
 type SessionConfig struct {
+	MCPClient          string
 	SessionID          string
 	SideConversationID string
 	BrowserCapability  string
@@ -56,6 +57,7 @@ type SessionConfig struct {
 // SessionConfigFromEnv captures the current process environment as a SessionConfig.
 func SessionConfigFromEnv() SessionConfig {
 	return SessionConfig{
+		MCPClient:          os.Getenv(config.EnvMCPClient),
 		SessionID:          strings.TrimSpace(os.Getenv("AO_SESSION_ID")),
 		SideConversationID: strings.TrimSpace(os.Getenv("AO_SIDE_CONVERSATION_ID")),
 		BrowserCapability:  strings.TrimSpace(os.Getenv("AO_BROWSER_CAPABILITY")),
