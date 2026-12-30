@@ -78,6 +78,7 @@
 	flex: 1;
 }
 
+.doc-editor :is(li, .doc-editor__check > div) > p:has(+ :is(ul, ol)),
 .doc-editor :is(li, .doc-editor__check > div, td, th, blockquote) > :last-child {
 	margin-bottom: 0;
 }

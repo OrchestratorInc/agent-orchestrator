@@ -394,31 +394,110 @@ function isBare(node: Node, index: number, parent: Node): boolean {
 	return node.attrs.bare === true || (node.attrs.bare === null && parent.type !== nodes.blockquote);
 }
 
+export const childrenOf = (node: Node): Node[] => Array.from({ length: node.childCount }, (_, i) => node.child(i));
+
+type Write = (node: Node, line: string) => string;
+
 /** A node's source: the file's own while nobody changed it, its children's own where only some did. */
-function nodeSource(node: Node, line: string): string {
+const nodeSource: Write = (node, line) => {
 	const known = sources.get(node);
 	if (known !== undefined) return known;
-	const made = buildSource(node, line);
+	const made = buildSource(node, line, nodeSource);
 	sources.set(node, made);
 	return made;
+};
+
+const SPACE_BEFORE = /[ \t\n\r\f]*$/;
+
+/**
+ * Writes the change from `old` to `node` into the source `old` has, so all
+ * around it in the same list or table stays as the file has it. Null when only
+ * building the node again will do.
+ */
+function patchSource(old: Node, node: Node, line: string): string | null {
+	const known = sources.get(old);
+	if (known === undefined || old.isLeaf || old.inlineContent || !old.sameMarkup(node)) return null;
+	if (old.type === nodes.table && /<tr/i.test(old.attrs.lead as string)) return null;
+	const before = childrenOf(old);
+	const after = childrenOf(node);
+	adoptSources(after, before);
+	const opening = [...sourceTags(known)][0];
+	if (!opening) return null;
+	const spans: ({ start: number; end: number; space: string } | null)[] = [];
+	let at = opening.end;
+	for (const [i, child] of before.entries()) {
+		const source = isBare(child, i, old) ? undefined : sources.get(child);
+		if (source === undefined) {
+			spans.push(null);
+			continue;
+		}
+		const start = known.indexOf(source, at);
+		if (start < 0) return null;
+		spans.push({ start, end: start + source.length, space: SPACE_BEFORE.exec(known.slice(at, start))![0] });
+		at = start + source.length;
+	}
+	const lineOf = (space: string) => (space.includes("\n") ? space.slice(space.lastIndexOf("\n")) : line + CHILD_INDENT);
+	const resizable = old.type === nodes.table || old.type === nodes.table_row || old.type === nodes.bullet_list || old.type === nodes.ordered_list || old.type === nodes.check_list;
+	const sectionOf = (index: number) => before[index]!.attrs.section as string | null;
+	let result = "";
+	let from = 0;
+	for (const hunk of pairedHunks(before, after)) {
+		const added = after.slice(hunk.start, hunk.end);
+		const removed = spans.slice(hunk.from, hunk.to);
+		if (removed.length === 1 && added.length === 1) {
+			const span = removed[0];
+			const child = added[0]!;
+			if (!span || isBare(child, hunk.start, node)) return null;
+			if (old.type === nodes.table && child.attrs.section !== sectionOf(hunk.from) && (child.attrs.section !== null || sectionOf(hunk.from) === "thead")) return null;
+			const childLine = lineOf(span.space);
+			result += known.slice(from, span.start) + (patchSource(before[hunk.from]!, child, childLine) ?? nodeSource(child, childLine));
+			from = span.end;
+			continue;
+		}
+		if (!resizable) return null;
+		if (removed.length) {
+			for (const span of removed) {
+				if (!span) return null;
+				result += known.slice(from, span.start).replace(SPACE_BEFORE, "");
+				from = span.end;
+			}
+			continue;
+		}
+		// A new row goes beside the one before it, but never into the head.
+		const first = hunk.from === 0 || (old.type === nodes.table && sectionOf(hunk.from - 1) === "thead");
+		const beside = first ? hunk.from : hunk.from - 1;
+		const place = spans[beside];
+		if (!place) return null;
+		if (old.type === nodes.table) {
+			const section = sectionOf(beside);
+			if (section === "thead" || added.some((row) => row.attrs.section !== null && row.attrs.section !== section)) return null;
+		}
+		const written = added.map((child) => nodeSource(child, lineOf(place.space)));
+		const cutAt = first ? place.start : place.end;
+		result += known.slice(from, cutAt) + written.map((source) => (first ? source + place.space : place.space + source)).join("");
+		from = cutAt;
+	}
+	const patched = result + known.slice(from);
+	sources.set(node, patched);
+	return patched;
 }
 
-function buildSource(node: Node, line: string): string {
+function buildSource(node: Node, line: string, write: Write): string {
 	const { attrs, type } = node;
 	const inner = line + CHILD_INDENT;
 	const children = (parent: Node, at: string) => {
 		const found: string[] = [];
-		parent.forEach((child) => { found.push(at + nodeSource(child, at)); });
+		parent.forEach((child) => { found.push(at + write(child, at)); });
 		return found.join("");
 	};
 	const body = (at: string): string => {
-		if (node.childCount === 1 && !isBare(node.child(0), 0, node) && node.child(0).type === nodes.paragraph) return nodeSource(node.child(0), at);
+		if (node.childCount === 1 && !isBare(node.child(0), 0, node) && node.child(0).type === nodes.paragraph) return write(node.child(0), at);
 		let result = "";
 		let broken = false;
 		node.forEach((child, _offset, index) => {
 			if (isBare(child, index, node)) result += inlineSource(child);
 			else {
-				result += at + nodeSource(child, at);
+				result += at + write(child, at);
 				broken = true;
 			}
 		});
@@ -465,17 +544,17 @@ function buildSource(node: Node, line: string): string {
 			return `${open(tag, { colspan: span(attrs.colspan), rowspan: span(attrs.rowspan) }, attrs.extra)}${body(inner)}</${tag}>`;
 		}
 		case nodes.table:
-			return `${open("table", attrs.extra)}${attrs.lead ? inner + (attrs.lead as string) : ""}${rowsSource(node, inner)}${line}</table>`;
+			return `${open("table", attrs.extra)}${attrs.lead ? inner + (attrs.lead as string) : ""}${rowsSource(node, inner, write)}${line}</table>`;
 		default:
 			throw new RangeError(`No source for ${type.name}`);
 	}
 }
 
 /** The rows in the sections the file has them in. A row added by hand joins the one it was put beside, but never the head. */
-function rowsSource(table: Node, line: string): string {
+function rowsSource(table: Node, line: string, write: Write): string {
 	const rows: { node: Node; section: string | null }[] = [];
 	table.forEach((node) => { rows.push({ node, section: node.attrs.section as string | null }); });
-	if (rows.every(({ section }) => section === null)) return rows.map(({ node }) => line + nodeSource(node, line)).join("");
+	if (rows.every(({ section }) => section === null)) return rows.map(({ node }) => line + write(node, line)).join("");
 	const after = (from: number) => rows.slice(from).find(({ section }) => section !== null && section !== "thead")?.section ?? "tbody";
 	rows.forEach((row, i) => {
 		if (row.section !== null) return;
@@ -491,7 +570,7 @@ function rowsSource(table: Node, line: string): string {
 			result += `${line}<${section}>`;
 			current = section;
 		}
-		result += line + CHILD_INDENT + nodeSource(node, line + CHILD_INDENT);
+		result += line + CHILD_INDENT + write(node, line + CHILD_INDENT);
 	}
 	return `${result}${line}</${current}>`;
 }
@@ -506,8 +585,17 @@ export function adoptSources(made: readonly Node[], known: readonly Node[]): voi
 	}
 }
 
-/** The source two nodes are compared by. */
-export const nodeKey = (node: Node) => nodeSource(node, "\n");
+const keys = new WeakMap<Node, string>();
+const keySource: Write = (node, line) => sources.get(node) ?? buildSource(node, line, keySource);
+
+/** The source two nodes are compared by. It is not what goes in the file: where the node is there is not known yet. */
+export function nodeKey(node: Node): string {
+	const known = sources.get(node) ?? keys.get(node);
+	if (known !== undefined) return known;
+	const made = keySource(node, "\n");
+	keys.set(node, made);
+	return made;
+}
 
 /** Where a run of `a` was replaced by a run of `b`: `a[from, to)` by `b[start, end)`. */
 export type Hunk = { from: number; to: number; start: number; end: number };
@@ -558,6 +646,16 @@ export function diffLists(a: readonly string[], b: readonly string[]): Hunk[] {
 	return hunks;
 }
 
+/** What changed between two lists of nodes, each hunk one node for one, only added or only taken out. */
+function pairedHunks(a: readonly Node[], b: readonly Node[]): Hunk[] {
+	return diffLists(a.map(nodeKey), b.map(nodeKey)).flatMap((hunk) => {
+		const pairs = Math.min(hunk.to - hunk.from, hunk.end - hunk.start);
+		const paired = Array.from({ length: pairs }, (_, i): Hunk => ({ from: hunk.from + i, to: hunk.from + i + 1, start: hunk.start + i, end: hunk.start + i + 1 }));
+		const rest = { ...hunk, from: hunk.from + pairs, start: hunk.start + pairs };
+		return rest.to > rest.from || rest.end > rest.start ? [...paired, rest] : paired;
+	});
+}
+
 /** The space the file puts between its blocks. */
 function gapBetween(gaps: readonly string[]): string {
 	const spaces = gaps.slice(0, -1).filter((gap) => gap.includes("\n") && !gap.trim());
@@ -573,20 +671,23 @@ export function writeDoc(file: DocFile, current: readonly Node[]): DocFile | nul
 	adoptSources(current, file.nodes);
 	const between = gapBetween(file.gaps);
 	const line = `\n${/[ \t]*$/.exec(between)![0]}`;
-	const blocks = current.map((node) => nodeSource(node, line));
 	const was = new Map<number, number>();
 	let next = 0;
 	let shift = 0;
 	const keepUntil = (from: number) => {
 		for (; next < from; next += 1) was.set(next + shift, next);
 	};
-	for (const hunk of diffLists(file.blocks, blocks)) {
+	for (const hunk of pairedHunks(file.nodes, current)) {
 		keepUntil(hunk.from);
-		if (hunk.to - hunk.from === hunk.end - hunk.start) for (let i = hunk.from; i < hunk.to; i += 1) was.set(hunk.start + i - hunk.from, i);
+		if (hunk.to > hunk.from && hunk.end > hunk.start) {
+			was.set(hunk.start, hunk.from);
+			patchSource(file.nodes[hunk.from]!, current[hunk.start]!, line);
+		}
 		next = hunk.to;
 		shift = hunk.end - hunk.to;
 	}
 	keepUntil(file.blocks.length);
+	const blocks = current.map((node) => nodeSource(node, line));
 
 	const gaps: string[] = [];
 	let from = 0;

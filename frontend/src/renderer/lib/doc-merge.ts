@@ -1,7 +1,7 @@
 import { Fragment, Slice, type Attrs, type Node } from "prosemirror-model";
 import type { Transaction } from "prosemirror-state";
 import { ReplaceStep } from "prosemirror-transform";
-import { adoptSources, diffLists, nodeKey, type Hunk } from "./doc-file";
+import { adoptSources, childrenOf, diffLists, nodeKey, type Hunk } from "./doc-file";
 import { docSchema } from "./doc-schema";
 
 /** One change to the open document: a range replaced, or the attributes of the node at `from` set. */
@@ -10,8 +10,6 @@ type Edit = { from: number; to: number; content: Slice } | { from: number; to: n
 type Merge = { edits: Edit[]; both: boolean; deep: boolean };
 
 const { nodes } = docSchema;
-
-const childrenOf = (node: Node): Node[] => Array.from({ length: node.childCount }, (_, i) => node.child(i));
 
 /** Whether two changes to the same list touch the same children. Side by side, or put in at the same place, they do not. */
 function collide(a: Hunk, b: Hunk): boolean {

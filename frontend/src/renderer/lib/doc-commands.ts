@@ -174,6 +174,17 @@ const plainFirst: Command = (state, dispatch) => {
 	return setBlockType(type("paragraph"))(state, dispatch);
 };
 
+/** Backspace at the start of an item goes on in the item above, with no empty line between. */
+const joinItemAbove: Command = (state, dispatch) => {
+	const { $cursor } = state.selection as TextSelection;
+	const depth = $cursor ? $cursor.depth - 1 : 0;
+	if (!$cursor || $cursor.parentOffset || depth < 1 || !ITEMS.includes($cursor.node(depth).type) || $cursor.index(depth) || !$cursor.index(depth - 1)) return false;
+	const above = $cursor.node(depth - 1).child($cursor.index(depth - 1) - 1);
+	if (above.lastChild?.type !== $cursor.parent.type) return false;
+	dispatch?.(state.tr.join($cursor.before(depth), 2).scrollIntoView());
+	return true;
+};
+
 const nextCellOrRow: Command = (state, dispatch, view) => {
 	if (goToNextCell(1)(state, dispatch)) return true;
 	if (!isInTable(state)) return false;
@@ -233,7 +244,7 @@ export function docPlugins(editable: boolean): Plugin[] {
 			"Mod-u": markCommand("underline"),
 			"Mod-e": markCommand("code"),
 			"Shift-Mod-x": markCommand("strike"),
-			Backspace: chainCommands(undoInputRule, plainFirst),
+			Backspace: chainCommands(undoInputRule, plainFirst, joinItemAbove),
 			Enter: chainCommands(leaveCaption, splitListItem(type("list_item"), { extra: null }), splitListItem(type("check_item"), { checked: false, extra: null })),
 			"Mod-Enter": exitCode,
 			"Shift-Enter": lineBreak,

@@ -1,4 +1,4 @@
-import type { Node } from "prosemirror-model";
+import { Fragment, type Node } from "prosemirror-model";
 import { history, undo } from "prosemirror-history";
 import { EditorState, type Transaction } from "prosemirror-state";
 import { describe, expect, it } from "vitest";
@@ -55,14 +55,32 @@ describe("writeDoc", () => {
 	it("rewrites only the block, item or cell that changed", () => {
 		const { file, state } = open(page);
 		expect(write(file, state.apply(replaceText(state.tr, "End", "The end")))).toBe(page.replace("<p>End</p>", "<p>The end</p>"));
-		const item = write(file, state.apply(replaceText(state.tr, "Inner", "Deep")))!;
-		expect(item).toContain("<li   class='a'>One</li>");
-		expect(item).toContain("Deep &amp; more");
-		expect(item.slice(item.indexOf("  <svg"))).toBe(page.slice(page.indexOf("  <svg")));
-		const cell = write(file, state.apply(replaceText(state.tr, "$140", "$90")))!;
-		expect(cell).toContain("<thead>");
-		expect(cell).toContain("<td>Redis</td>");
-		expect(cell).toContain('<td data-n="1">$90</td>');
+		expect(write(file, state.apply(replaceText(state.tr, "Inner", "Deep")))).toBe(page.replace("Inner", "Deep"));
+		expect(write(file, state.apply(replaceText(state.tr, "Redis", "Queue")))).toBe(page.replace("Redis", "Queue"));
+		expect(write(file, state.apply(replaceText(state.tr, "$140", "$90")))).toBe(page.replace("<td data-n=1>$140", '<td data-n="1">$90'));
+	});
+
+	it("adds and takes out a row or an item with the rest of its table or list as it was", () => {
+		const { file } = open(page);
+		const table = file.nodes[4]!;
+		const row = docSchema.nodes.table_row!.create(null, Array.from({ length: 2 }, () => docSchema.nodes.table_cell!.createAndFill()!));
+		const withTable = (rows: Node[]) => writeDoc(file, file.nodes.map((node) => (node === table ? table.copy(Fragment.from(rows)) : node)))!.source;
+		const added = withTable([table.child(0), row, table.child(1)]);
+		expect(added).toContain("<thead><tr><th>Store</th><th>Cost</th></tr></thead><tbody><tr>");
+		expect(added).toContain("</tr><tr><td>Redis</td><td data-n=1>$140</td></tr></tbody></table>");
+		const typed = docSchema.nodes.table_row!.create({ section: "tbody" }, [docSchema.nodes.table_cell!.createAndFill()!, table.child(1).child(1)]);
+		expect(withTable([table.child(0), typed, row])).toContain("<tbody><tr><td></td><td data-n=1>$140</td></tr><tr>");
+		const list = file.nodes[2]!;
+		const shorter = writeDoc(file, file.nodes.map((node) => (node === list ? list.copy(Fragment.from(list.child(1))) : node)))!.source;
+		expect(shorter).toBe(page.replace("\n    <li   class='a'>One</li>", ""));
+	});
+
+	it("leaves nothing behind when an added block is taken out again", () => {
+		const { file } = open(page);
+		const last = file.nodes.at(-1)!;
+		const line = (text: string) => docSchema.nodes.paragraph!.create(null, docSchema.text(text));
+		const longer = writeDoc(file, [...file.nodes.slice(0, -1), line("The end"), line("More")])!;
+		expect(writeDoc(longer, [...file.nodes.slice(0, -1), last])!.source).toBe(page);
 	});
 
 	it("keeps comments and scripts beside a block that is deleted", () => {
