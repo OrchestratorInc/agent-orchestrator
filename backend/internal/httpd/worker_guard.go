@@ -332,12 +332,21 @@ func peekBody(r *http.Request) ([]byte, error) {
 func peekBodyUpTo(r *http.Request, limit int64) ([]byte, error) {
 	original := r.Body
 	body, err := io.ReadAll(io.LimitReader(original, limit))
+	rest := io.Reader(original)
+	if err != nil {
+		rest = failedRead{err}
+	}
 	r.Body = struct {
 		io.Reader
 		io.Closer
-	}{io.MultiReader(bytes.NewReader(body), original), original}
+	}{io.MultiReader(bytes.NewReader(body), rest), original}
 	return body, err
 }
+
+// failedRead repeats a body's read error, which net/http reports only once.
+type failedRead struct{ err error }
+
+func (f failedRead) Read([]byte) (int, error) { return 0, f.err }
 
 // guardSessions is what the worker guard reads about sessions.
 type guardSessions interface {

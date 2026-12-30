@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/go-chi/chi/v5"
 
@@ -124,6 +125,17 @@ func TestWorkerGuardNamesTheAgentDefaultItRefuses(t *testing.T) {
 		if rec := guardedCall(t, v1, http.MethodPatch, path, "ao-1", body); rec.Code != http.StatusOK || rec.Body.String() != body {
 			t.Errorf("%s from a V1 agent = %d %q, want 200 with the body intact", body, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+func TestPeekBodyKeepsTheReadErrorForTheHandler(t *testing.T) {
+	const body = `{"defaultModel":"m"}`
+	req := httptest.NewRequest(http.MethodPatch, "/", iotest.TimeoutReader(strings.NewReader(body)))
+	if _, err := peekBody(req); !errors.Is(err, iotest.ErrTimeout) {
+		t.Fatalf("peek error = %v, want the read error", err)
+	}
+	if got, err := io.ReadAll(req.Body); string(got) != body || !errors.Is(err, iotest.ErrTimeout) {
+		t.Fatalf("the handler read %q, %v, want the body and its read error", got, err)
 	}
 }
 
