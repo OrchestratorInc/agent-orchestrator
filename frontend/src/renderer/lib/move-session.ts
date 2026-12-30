@@ -5,6 +5,7 @@ import { CloudCpError, type CloudCpClient, type CloudCpCreateGitHubProjectReques
 import type { clientForSessionHost } from "./host-clients";
 import { gitRefusalText } from "./cloud-move-state";
 import { isCloudWorkspaceProject, projectRepositoryUrls } from "./cloud-project-repos";
+import type { CarriedOrchestrator } from "./orchestrator-state";
 import { repoKey } from "./repo-key";
 
 type DaemonClient = ReturnType<typeof clientForSessionHost>;
@@ -57,7 +58,9 @@ export type MoveWarning =
 			reason: string;
 	  }
 	/** With no files, they could not be counted. */
-	| ({ kind: "artifacts" } & MoveArtifacts);
+	| ({ kind: "artifacts" } & MoveArtifacts)
+	/** Reminders about a worker, which mean nothing in another place. */
+	| { kind: "reminders"; count: number };
 
 export interface MoveResult {
 	projectId: string;
@@ -232,6 +235,8 @@ export interface MoveCloudRequest {
 	artifactImportId?: string;
 	/** The Cloud session the create made, which a cancel deletes. */
 	cloudSessionId?: string;
+	/** What the destination had before it was given the orchestrator's state. */
+	carried?: CarriedOrchestrator;
 }
 
 /** Cloud refused a move's export because it could not save the latest conversation. */
@@ -316,6 +321,8 @@ export interface MoveDeps {
 	 * stay here. Unset when Cloud cannot take them, which leaves them all here.
 	 */
 	uploadArtifacts?: (importId: string) => Promise<{ importId?: string; left: { path: string; size: number }[] }>;
+	/** Set for an orchestrator: gives Cloud its routines, reminders and settings, once its agent here has stopped and before it starts there. */
+	carryOrchestrator?: (projectId: string) => Promise<CarriedOrchestrator | undefined>;
 	/** Rewords the source daemon's refusal by its code; any recovery guidance is appended after it. */
 	sourceErrorText?: (code: string | undefined, message: string, details?: Record<string, unknown>) => string;
 	/** The message when the source's Orchestrator does not answer; this computer's by default. */
@@ -330,19 +337,31 @@ export interface MoveDeps {
  * session exists a failure resumes the source agent; after the push the error
  * says what was pushed. moveId makes each call safe to retry.
  */
-export async function moveSession(
-	input: {
-		sessionId: string;
-		sourceLabel?: string;
-		target: MoveTarget;
-		createProject?: MoveNewProject;
-		moveId?: string;
-		/** The artifact files as the preview counted them, for a retry that does not export again. */
-		artifacts?: MoveArtifacts;
-		repositories?: boolean;
-	},
-	deps: MoveDeps,
-): Promise<MoveResult> {
+export async function moveSession(input: MoveSessionInput, deps: MoveDeps): Promise<MoveResult> {
+	const state = deps.cloudRequest ?? {};
+	try {
+		return await moveToCloud(input, { ...deps, cloudRequest: state });
+	} catch (error) {
+		if (!state.createUnsettled) {
+			await state.carried?.undo().catch(() => undefined);
+			state.carried = undefined;
+		}
+		throw error;
+	}
+}
+
+interface MoveSessionInput {
+	sessionId: string;
+	sourceLabel?: string;
+	target: MoveTarget;
+	createProject?: MoveNewProject;
+	moveId?: string;
+	/** The artifact files as the preview counted them, for a retry that does not export again. */
+	artifacts?: MoveArtifacts;
+	repositories?: boolean;
+}
+
+async function moveToCloud(input: MoveSessionInput, deps: MoveDeps): Promise<MoveResult> {
 	const { sessionId, target } = input;
 	const { signal } = deps;
 	const moveId = input.moveId ?? crypto.randomUUID();
@@ -513,7 +532,7 @@ export async function moveSession(
 		const completeError = unrecorded ? apiErrorMessage(unrecorded, "Could not mark the session as moved") : undefined;
 		// Files that could be neither counted nor copied are said without a number.
 		const stayed = artifacts?.files ? artifacts : artifacts || !deps.uploadArtifacts ? undefined : { files: 0, bytes: 0 };
-		const left: MoveWarning[] = stayed ? [...warnings, { kind: "artifacts", ...stayed }] : warnings;
+		const left: MoveWarning[] = [...warnings, ...(stayed ? [{ kind: "artifacts" as const, ...stayed }] : []), ...(state.carried?.leftOut ? [{ kind: "reminders" as const, count: state.carried.leftOut }] : [])];
 		return {
 			projectId: request.projectId,
 			sessionId: cloudSessionId,
@@ -600,7 +619,7 @@ export async function moveSession(
 	if (inChat && !target.chat) warnings.push({ kind: "interface", reason: target.harness });
 	const request: CloudSessionRequest = state.current ?? {
 		projectId,
-		kind: "worker",
+		kind: deps.carryOrchestrator ? "orchestrator" : "worker",
 		harness: target.harness,
 		displayName: clipCodeUnits(m.displayName || target.harness, 100),
 		prompt: exported.data.handoffNote,
@@ -613,6 +632,13 @@ export async function moveSession(
 		...(artifactImportId ? { artifactImportId } : {}),
 		...(m.repositories?.length ? { repositories: m.repositories.map((repo) => ({ url: repo.url, commit: repo.tip ?? "" })) } : {}),
 	};
+	if (deps.carryOrchestrator && !state.carried) {
+		try {
+			state.carried = await unlessCancelled(signal, moveCancelled("import", pushed), deps.carryOrchestrator(projectId));
+		} catch (error) {
+			return rollback("import", error instanceof Error && error.cause ? error.cause : error, "Could not move the orchestrator's routines and settings", pushed);
+		}
+	}
 	state.current = request;
 	state.pushed = pushed;
 	return startInCloud(request, pushed);
@@ -735,6 +761,8 @@ export interface MoveHereDeps {
 	onImportUnsettled?: () => void;
 	/** Downloads the session's artifact files for the import here to place, and answers with the ones that did not arrive. */
 	downloadArtifacts?: (files: MoveCloudArtifactFile[]) => Promise<{ files: { path: string; registered: boolean }[]; left: { path: string; size: number }[] }>;
+	/** Set for an orchestrator: gives the project here its routines, reminders and settings, before it starts. */
+	carryOrchestrator?: (projectId: string) => Promise<CarriedOrchestrator | undefined>;
 	/** Aborts once the move is cancelled: it then ends without undoing anything, which the caller does. */
 	signal?: AbortSignal;
 }
@@ -955,12 +983,23 @@ export async function moveSessionHere(
 	// The session starts here in the interface it had in Cloud; this computer
 	// runs it in the terminal when its agent has no Chat here, and says so.
 	const mode = cloudInterface === "chat" ? "chat" : cloudInterface === "terminal" ? "tui" : undefined;
+	let carried: CarriedOrchestrator | undefined;
+	if (deps.carryOrchestrator && !input.importUnsettled) {
+		try {
+			carried = await unlessCancelled(signal, moveCancelled("import", pushed), deps.carryOrchestrator(projectId));
+		} catch (error) {
+			if (error instanceof MoveError) throw error;
+			const cause = error instanceof Error && error.cause ? error.cause : error;
+			throw new MoveError(daemonErrorText(cause, "Could not move the orchestrator's routines and settings"), "import", apiErrorCode(cause), await restart(), pushed);
+		}
+	}
+	const undoCarried = () => carried?.undo().catch(() => undefined);
 	deps.onImport?.(projectId);
 	const importing = deps.daemon.POST("/api/v1/sessions/move/import", {
 		body: {
 			projectId,
 			moveId: input.moveId,
-			manifest: { ...m, ...input.settings, ...(mode ? { mode } : {}) },
+			manifest: { ...m, ...input.settings, ...(mode ? { mode } : {}), ...(deps.carryOrchestrator ? { kind: "orchestrator" as const } : {}) },
 			handoffNote: exported.handoffNote,
 			...(exported.transcript ? { transcript: exported.transcript } : {}),
 			...(downloaded.files.length > 0 ? { artifacts: downloaded.files } : {}),
@@ -981,7 +1020,10 @@ export async function moveSessionHere(
 		);
 	});
 	if (imported.error || !imported.data) {
-		if (signal?.aborted || apiErrorCode(imported.error) === MOVE_CANCELLED) throw moveCancelled("import", pushed);
+		if (signal?.aborted || apiErrorCode(imported.error) === MOVE_CANCELLED) {
+			await undoCarried();
+			throw moveCancelled("import", pushed);
+		}
 		const message = daemonErrorText(imported.error, "Could not start the session on this computer");
 		// Only a refusal proves no session started here. A server error, or a
 		// replay that could not settle an earlier import, does not: an earlier
@@ -997,6 +1039,7 @@ export async function moveSessionHere(
 				"settle",
 			);
 		}
+		await undoCarried();
 		throw new MoveError(message, "import", apiErrorCode(imported.error), await restart(), pushed);
 	}
 
@@ -1008,7 +1051,7 @@ export async function moveSessionHere(
 		projectId,
 		sessionId: imported.data.session.id,
 		conversation: exported.transcript ? "transcript" : "note",
-		warnings: imported.data.warnings ?? [],
+		warnings: [...(imported.data.warnings ?? []), ...(carried?.leftOut ? [appI18n.t("move.warnReminders", { count: carried.leftOut })] : [])],
 		...(exported.moveId ? { exportMoveId: exported.moveId } : {}),
 		...(artifactsLeft.files > 0 ? { artifactsLeft } : {}),
 		...(artifactsUnconfirmed ? { artifactsUnconfirmed } : {}),

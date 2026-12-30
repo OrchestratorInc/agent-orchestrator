@@ -7,6 +7,7 @@ import { useCloudCp } from "./useCloudCp";
 import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
 import { useCloudOffering } from "./useCloudOffering";
 import { useCloudOrg } from "./useCloudOrg";
+import { useOrchestratorMoveCheck } from "./useOrchestratorMoveCheck";
 import { useMoveCancel, type EndedMove } from "./useMoveCancel";
 import { useMoveProgress } from "./useMoveProgress";
 import { useProviderConnections } from "./useProviderConnections";
@@ -27,9 +28,10 @@ import { midTurn } from "../lib/move-runner";
 import { canManageBilling } from "../lib/cloud-offering";
 import { canonicalGitHubUrl, CLOUD_WORKSPACE_LAYOUT, gitHubFullName, MAX_WORKSPACE_REPOSITORIES, repoDirName, workspaceRepositoriesProblem } from "../lib/cloud-project-repos";
 import { CLOUD_ARTIFACTS_FEATURE, CLOUD_BRANCH_FEATURE, CLOUD_MOVE_CANCEL_FEATURE, CLOUD_REPOSITORIES_FEATURE, cloudHarness, matchCloudWorkspace, MoveError, moveSession, stepsReaching, type MoveDeps, type MoveNewProject, type MoveResult, type MoveStep, type MoveTarget } from "../lib/move-session";
+import { carryOrchestratorState, CLOUD_ORCHESTRATOR_MOVE_FEATURE, cloudOrchestratorState, localOrchestratorState } from "../lib/orchestrator-state";
 import { repoKey } from "../lib/repo-key";
 import { additionalReposProblemMessage } from "../components/CloudAdditionalReposEditor";
-import type { WorkspaceSession } from "../types/workspace";
+import { isOrchestratorSession, type WorkspaceSession } from "../types/workspace";
 
 /** The feature AO Cloud advertises once a moved session can resume its conversation. */
 export const CLOUD_TRANSCRIPT_FEATURE = "session.transcriptImport";
@@ -280,12 +282,21 @@ export function useSessionMove(session: WorkspaceSession) {
 	const onCloudDefault = Boolean(cloudDefault && branch && cloudDefault === branch);
 	// An earlier move being finished is not refused: Cloud may already hold its session.
 	const needsPlan = signedIn && !loading && !finishing && moveNeedsPlan(offering.selfServeBilling, billing.data);
+	const orchestrator = isOrchestratorSession(session);
+	const movesOrchestrators = offering.features.includes(CLOUD_ORCHESTRATOR_MOVE_FEATURE);
+	const orchestratorInCloud = orchestrator && !finishing && Boolean(project && (cloudSessions.data ?? []).some((s) => s.projectId === project.id && s.kind === "orchestrator" && !s.isTerminated));
+	const statePlaces = (projectId: string): Parameters<typeof carryOrchestratorState> => [localOrchestratorState(clientForSessionHost(sourceHost), session.workspaceId), cloudOrchestratorState(cloudClient!, org?.id ?? "", projectId)];
+	const orchestratorCheck = useOrchestratorMoveCheck(
+		orchestrator && movesOrchestrators && signedIn && Boolean(project) && !finishing && !orchestratorInCloud,
+		[org?.id, project?.id, session.workspaceId],
+		() => statePlaces(project?.id ?? ""),
+	);
 	const previewError = preview.error ? sourceErrorText(apiErrorCode(preview.error.cause), preview.error.message, apiErrorDetails(preview.error.cause)) : undefined;
 	const unavailable = orgPending
 		? undefined
 		: !signedIn
 		? authenticated ? t("move.orgUnavailable") : t("move.signedOut")
-		: loading || githubPending
+		: loading || githubPending || orchestratorCheck.loading
 			? undefined
 			: cancelPending && step === undefined
 				? t("move.cancelPending", { title: session.title })
@@ -298,8 +309,12 @@ export function useSessionMove(session: WorkspaceSession) {
 			: !project && !newProject && !(finishing && createdProject.current)
 				? // Without an origin there is no repository to look up; the daemon says why.
 					(!repo && previewError) || t("move.noCloudProject")
-				: !offering.features.includes(CLOUD_BRANCH_FEATURE)
+				: !offering.features.includes(CLOUD_BRANCH_FEATURE) || (orchestrator && !movesOrchestrators)
 					? t("move.cloudNeedsUpdate")
+				: orchestratorInCloud
+					? t("moveProject.orchestratorThere", { host: t("remote.aoCloud") })
+				: orchestratorCheck.refusal
+					? orchestratorCheck.refusal
 					: finishing
 						? undefined
 						: !(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(harness) || !cloudAgentOffered(harness, offering.chatHarnesses)
@@ -317,7 +332,7 @@ export function useSessionMove(session: WorkspaceSession) {
 												: undefined;
 	// An empty projectId has the move create newProject.
 	const target: MoveTarget | undefined =
-		org && seeded && (project || newProject || finishing) && !loading && !githubPending && !unavailable
+		org && seeded && (project || newProject || finishing) && !loading && !githubPending && !orchestratorCheck.loading && !unavailable
 			? { orgId: org.id, projectId: createdProject.current ?? project?.id ?? "", harness, chat: offering.chatHarnesses.includes(harness) }
 			: undefined;
 	const changes = (preview.data?.changes ?? []).map((change) => (change.repository ? { ...change, path: `${change.repository}/${change.path}` } : change));
@@ -385,6 +400,7 @@ export function useSessionMove(session: WorkspaceSession) {
 						facts.project = newProject?.request.displayName;
 					},
 					cloudRequest,
+					...(orchestrator ? { carryOrchestrator: (projectId: string) => carryOrchestratorState(...statePlaces(projectId)) } : {}),
 					sourceErrorText,
 					...(hostLabel ? { noAnswerText: t("move.hostNoAnswer", { host: hostLabel }) } : {}),
 					onCreate: ({ request, key, pushed, artifacts, agentWasRunning }) => {
@@ -455,7 +471,7 @@ export function useSessionMove(session: WorkspaceSession) {
 	};
 
 	return {
-		sourceHost, hostLabel, step, steps, result, error, moving, saved, loading: loading || githubPending || orgPending, unavailable,
+		sourceHost, hostLabel, step, steps, result, error, moving, saved, loading: loading || githubPending || orgPending || orchestratorCheck.loading, unavailable,
 		/** Reads what the move would push again, when that is why it cannot run. */
 		checkAgain: previewError !== undefined && unavailable === previewError ? () => void queryClient.resetQueries({ queryKey: previewKey }) : undefined,
 		access: severalUnavailable ? undefined : access, accessRepos, needsPlan, repo, repoName, repoNames, renamedFolders, project, newProject, branch,

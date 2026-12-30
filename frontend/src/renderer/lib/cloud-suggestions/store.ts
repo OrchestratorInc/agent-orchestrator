@@ -23,6 +23,10 @@ export interface PendingMove {
 /** Several sessions moving together (Run N in cloud, Move N). */
 export interface BatchMoveRequest {
 	sessionIds: string[];
+	/** Every session of this project moves instead, the orchestrator first; cloudOrgId when it is in Orchestrator Cloud and moves here. */
+	project?: { id: string; name: string; cloudOrgId?: string };
+	/** Asked for with `ao session move` or `ao project move`: runs without the dialog, and says how it goes there. */
+	cli?: { id: string; cloudOrgId?: string; projectId?: string; waitForSessionId?: string; cancelled?: boolean };
 	suggestion?: CloudSuggestion;
 	surface: CloudSuggestionSurface | "session_header";
 }
@@ -44,6 +48,7 @@ export interface CloudSuggestionsState {
 	signingIn?: { key: string; surface: CloudSuggestionSurface | "session_header"; startedAt: number; sessionIds?: string[]; suggestion?: CloudSuggestion };
 	pendingMove?: PendingMove;
 	batchMove?: BatchMoveRequest;
+	cliMove?: BatchMoveRequest;
 
 	setScope(scope: string): void;
 	setUserEnabled(enabled: boolean): void;
@@ -166,5 +171,6 @@ export function resetCloudSuggestionsStore(): void {
 		signingIn: undefined,
 		pendingMove: undefined,
 		batchMove: undefined,
+		cliMove: undefined,
 	});
 }

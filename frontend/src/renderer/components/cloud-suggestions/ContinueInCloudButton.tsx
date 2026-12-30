@@ -6,11 +6,11 @@ import { apiErrorException } from "../../lib/api-error-exception";
 import { useCloudSession } from "../../lib/cloud-session";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { noteSignInSource } from "../../lib/cloud-telemetry";
-import { canMoveToCloud, openMoveFlow, startSignIn, useCloudSuggestion } from "../../lib/cloud-suggestions/hooks";
+import { canMoveOrchestratorToCloud, canMoveToCloud, openMoveFlow, startSignIn, useCloudSuggestion } from "../../lib/cloud-suggestions/hooks";
 import { isGitHubRemote } from "../../lib/cloud-suggestions/signals/projects";
 import { useCloudSuggestionsStore } from "../../lib/cloud-suggestions/store";
 import { useUiStore } from "../../stores/ui-store";
-import { STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../../types/workspace";
+import { isOrchestratorSession, STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../../types/workspace";
 import { noDragStyle } from "../PageTopbar";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
@@ -30,7 +30,7 @@ export function useContinueInCloud(session: WorkspaceSession): { available: bool
 	// A remote session reads this computer's Cloud setting from cache, never fetching it.
 	const { cloudEnabled } = useCloudGate(!session.hostId);
 	const { status } = useCloudSession();
-	const movable = cloudEnabled && canMoveToCloud(session);
+	const movable = cloudEnabled && (canMoveToCloud(session) || canMoveOrchestratorToCloud(session));
 	const project = useQuery({
 		// Keyed by host for a remote session: project ids repeat across daemons.
 		queryKey: session.hostId ? ["project", session.hostId, session.workspaceId] : ["project", session.workspaceId],
@@ -54,7 +54,7 @@ export function useContinueInCloud(session: WorkspaceSession): { available: bool
 	const available = movable && !bannerShown && typeof repo === "string" && isGitHubRemote(repo);
 
 	const start = () => {
-		if (session.hostId) {
+		if (session.hostId || isOrchestratorSession(session)) {
 			useUiStore.getState().openMoveSession(session);
 			return;
 		}

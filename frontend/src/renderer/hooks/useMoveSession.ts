@@ -7,6 +7,7 @@ import { clientForSessionHost, labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
 import { askMove, clearMove, midTurn, moveKey, moveShown, runMove, useMoveStore, type MoveTarget } from "../lib/move-runner";
 import { cancelMove, commitMove, resumeSource, type DaemonMove, type MoveInput, type MoveResult } from "../lib/host-move";
+import type { CloudCpClient, CloudCpProjectSettingsRequest } from "../lib/cloud-cp";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { projectsWithRepo } from "../lib/repo-hosts";
 import { useUiStore } from "../stores/ui-store";
@@ -15,6 +16,7 @@ import { hostMoveKey } from "./useHostMove";
 import { toWorkspaceSession, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 type Project = components["schemas"]["Project"];
+type CloudIntake = NonNullable<NonNullable<CloudCpProjectSettingsRequest["config"]>["trackerIntake"]>;
 
 export function useMoveTargets(session: { hostId?: string; workspaceId: string } | undefined, { cachedOnly = false } = {}) {
 	const { t } = useTranslation();
@@ -258,12 +260,7 @@ export function useMoveProject() {
 		// Intake stops here first, so it starts no worker that this move leaves behind.
 		const intake = await pauseIntake(from, to);
 		if (intake === null) return stopped(t("moveProject.incomplete", { project: workspace.name }), t("moveProject.intakeNotPaused", { host: sourceLabel }));
-		// The project stays here in part, so its intake runs here again.
-		const restore = async () => {
-			if (!intake) return;
-			const off = await readProject(to).then(({ project }) => !project.config?.trackerIntake?.enabled, () => false);
-			if (off) await setIntake(from, intake).catch(() => undefined);
-		};
+		const restore = () => restoreIntake(from, to, intake);
 		const moved = new Set<string>();
 		// Each pass reads the sessions afresh, so a worker that intake started just before it stopped moves too.
 		for (;;) {
@@ -283,16 +280,7 @@ export function useMoveProject() {
 				moved.add(session.id);
 			}
 		}
-		let intakeMoved = true;
-		if (intake) {
-			// A lost answer may hide a write that landed, so the destination is asked before intake turns back on here.
-			const there = await setIntake(to, intake).then(
-				() => true,
-				() => readProject(to).then(({ project }) => project.config?.trackerIntake?.enabled === true, () => undefined),
-			);
-			if (there === false) await restore();
-			intakeMoved = there === true && await setIntake(from, { ...intake, enabled: false }).then(() => true, () => false);
-		}
+		const intakeMoved = await handOverIntake(from, to, intake);
 		refresh();
 		const note = !intakeMoved ? t("moveProject.intakeFailed", { host: target.label }) : intake ? t("moveProject.intakeMoved", { host: target.label }) : undefined;
 		const done = t("moveProject.done", { project: workspace.name, host: target.label });
@@ -311,8 +299,36 @@ async function liveSessions(workspace: WorkspaceSummary): Promise<WorkspaceSessi
 		.sort((a, b) => Number(isOrchestratorSession(b)) - Number(isOrchestratorSession(a)));
 }
 
-type ProjectRef = { hostId: HostId; projectId: string };
-type Intake = NonNullable<NonNullable<Project["config"]>["trackerIntake"]>;
+/** A project on a computer, or in Orchestrator Cloud when cloud is set. */
+export type ProjectRef = { hostId: HostId; projectId: string; cloud?: { client: Pick<CloudCpClient, "getProject" | "updateProjectSettings">; orgId: string } };
+export type Intake = NonNullable<NonNullable<Project["config"]>["trackerIntake"]>;
+
+/** Where intake paused for a move to Orchestrator Cloud says it goes. */
+const CLOUD_INTAKE_HOST = "cloud";
+
+export async function readIntake(at: ProjectRef): Promise<Intake | undefined> {
+	if (at.cloud) return (await at.cloud.client.getProject(at.cloud.orgId, at.projectId)).project.config?.trackerIntake as Intake | undefined;
+	return (await readProject(at)).project.config?.trackerIntake;
+}
+
+/** The project stays in part, so its intake runs there again. */
+export async function restoreIntake(from: ProjectRef, to: ProjectRef, intake: Intake | undefined): Promise<void> {
+	if (!intake) return;
+	const off = !to.projectId || await readIntake(to).then((there) => !there?.enabled, () => false);
+	if (off) await setIntake(from, intake).catch(() => undefined);
+}
+
+/** Turns intake on at the destination and off at the source. False when it did not all move. */
+export async function handOverIntake(from: ProjectRef, to: ProjectRef, intake: Intake | undefined): Promise<boolean> {
+	if (!intake) return true;
+	// A lost answer may hide a write that landed, so the destination is asked before intake turns back on at the source.
+	const there = await setIntake(to, intake).then(
+		() => true,
+		() => readIntake(to).then((saved) => saved?.enabled === true, () => undefined),
+	);
+	if (there === false) await restoreIntake(from, to, intake);
+	return there === true && await setIntake(from, { ...intake, enabled: false }).then(() => true, () => false);
+}
 
 async function readProject(at: ProjectRef) {
 	const client = clientForSessionHost(at.hostId === LOCAL_HOST ? undefined : at.hostId);
@@ -322,7 +338,12 @@ async function readProject(at: ProjectRef) {
 }
 
 /** Replaces a project's issue intake settings and keeps its other settings. */
-async function setIntake(at: ProjectRef, intake: Intake): Promise<void> {
+export async function setIntake(at: ProjectRef, intake: Intake): Promise<void> {
+	if (at.cloud) {
+		const { enabled = false, provider, repo, assignee, label } = intake;
+		await at.cloud.client.updateProjectSettings(at.cloud.orgId, at.projectId, { config: { trackerIntake: { enabled, provider, repo, assignee, label } as CloudIntake } });
+		return;
+	}
 	const { client, project } = await readProject(at);
 	const { error } = await client.PUT("/api/v1/projects/{id}", {
 		params: { path: { id: project.id } },
@@ -332,16 +353,18 @@ async function setIntake(at: ProjectRef, intake: Intake): Promise<void> {
 }
 
 /** Save the destination in the same write that pauses intake. Only that move can resume it. */
-async function pauseIntake(at: ProjectRef, to: ProjectRef): Promise<Intake | null | undefined> {
+export async function pauseIntake(at: ProjectRef, to: ProjectRef): Promise<Intake | null | undefined> {
 	try {
 		const intake = (await readProject(at)).project.config?.trackerIntake;
 		if (!intake?.enabled && !intake?.moveHostId) return undefined;
-		const hostId = to.hostId === LOCAL_HOST
+		const hostId = to.cloud
+			? CLOUD_INTAKE_HOST
+			: to.hostId === LOCAL_HOST
 			? (await clientForSessionHost(undefined).GET("/api/v1/identity")).data?.hostId
 			: to.hostId;
 		if (!hostId) return null;
 		if (!intake.enabled) {
-			if (intake.moveHostId !== hostId || intake.moveProjectId !== to.projectId) return null;
+			if (intake.moveHostId !== hostId || (to.cloud ? intake.moveProjectId && intake.moveProjectId !== to.projectId : intake.moveProjectId !== to.projectId)) return null;
 			return { ...intake, enabled: true, moveHostId: undefined, moveProjectId: undefined };
 		}
 		await setIntake(at, { ...intake, enabled: false, moveHostId: hostId, moveProjectId: to.projectId });

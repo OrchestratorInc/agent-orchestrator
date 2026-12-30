@@ -57,6 +57,11 @@ export function canMoveToCloud(session: WorkspaceSession): boolean {
 	);
 }
 
+/** An orchestrator on this computer that can move to Orchestrator Cloud with its workers. */
+export function canMoveOrchestratorToCloud(session: WorkspaceSession): boolean {
+	return isOrchestratorSession(session) && !session.cloud && !session.hostId && !session.movedTo && sessionIsActive(session);
+}
+
 /** The local sessions behind ids, as the daemon last listed them, that can move. */
 export function movableSessions(queryClient: QueryClient, ids: readonly string[]): WorkspaceSession[] {
 	const workspaces = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey) ?? [];
