@@ -163,6 +163,8 @@ import { ProviderMark } from "./ProviderMark";
 import { BotMessageAction, BotMessageActions, BotReactionMarker, BotReplyPreview, ChatBotIdentity, REPLY_PREFIX } from "./BotMessageActions";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
+import { BubbleReplies } from "./BubbleReplies";
+import { LINK_CHIP_CLASS, LinkSiteChipContent } from "./LinkSiteChip";
 import { FileDiffCard, FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
 import { ChatFileIcon } from "./ChatFileIcon";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
@@ -1637,11 +1639,7 @@ export const LiveWorkingMarkOverride = createContext<ReactNode>(undefined);
 /** On in a chat whose turns offer Copy only, with no Roll back or Fork (a bot's chat). */
 export const TurnActionsCopyOnly = createContext(false);
 
-/**
- * On in a chat drawn as bubbles (a bot's Bubbles style): the agent's replies sit
- * in bubbles and a settled turn shows no "Worked for". Everything else is the same chat.
- */
-export const BubbleReplies = createContext(false);
+export { BubbleReplies };
 
 /** AO Cloud: how a queued message is deleted while it is being steered. */
 export const PendingSteerDelete = createContext<{
@@ -5362,6 +5360,7 @@ const providerErrorWebUrlPattern = /\bhttps?:\/\/[^\s<>"'`]+/giu;
 const trailingProviderUrlPunctuation = /[),.;!?}\]]+$/u;
 
 function ProviderErrorLink({ href }: { href: string }) {
+	const bubbles = useContext(BubbleReplies);
 	return (
 		<AppLink
 			href={href}
@@ -5371,9 +5370,13 @@ function ProviderErrorLink({ href }: { href: string }) {
 				event.preventDefault();
 				void openLinkInSystemBrowser(href);
 			}}
-			className="text-markdown-link underline decoration-markdown-link/45 underline-offset-2 transition-colors hover:text-markdown-link-hover hover:decoration-markdown-link-hover/75"
+			// In a bot's chat a bare address reads as its site's chip, as it does in a reply; the whole
+			// address is its tooltip and name, so two pages on one site tell apart.
+			{...(bubbles
+				? { "data-link-chip": "", className: LINK_CHIP_CLASS, title: href, "aria-label": href }
+				: { className: "text-markdown-link underline decoration-markdown-link/45 underline-offset-2 transition-colors hover:text-markdown-link-hover hover:decoration-markdown-link-hover/75" })}
 		>
-			{href}
+			{bubbles ? <LinkSiteChipContent url={href} untrusted /> : href}
 		</AppLink>
 	);
 }
@@ -5852,7 +5855,7 @@ export function stripSteerSenderPrefix(text: string, senderSessionId: string): s
 	// AO Cloud names a worker in the prefix by the first 8 hex digits of its session id.
 	const short = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(senderSessionId) ? senderSessionId.replaceAll("-", "").slice(0, 8) : undefined;
 	const ids = short ? `(?:${escape(senderSessionId)}|${escape(short)})` : escape(senderSessionId);
-	const prefix = new RegExp(`^\\[from (?:worker\\s+)?${ids}(?:\\s+"[^"]*")?\\]\\s*`);
+	const prefix = new RegExp(`^(?:\\[(?:from|via) (?:worker\\s+)?${ids}(?:\\s+"[^"]*")?\\]\\s*)+`);
 	return text.replace(prefix, "");
 }
 

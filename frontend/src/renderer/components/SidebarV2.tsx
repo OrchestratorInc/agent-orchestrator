@@ -55,7 +55,7 @@ import { pinSessionMutationKey, unpinSessionMutationKey, usePinSession, useUnpin
 import { formatTimeCompact, formatTimeTerse } from "../lib/format-time";
 import { useTerminateSession } from "../hooks/useTerminateSession";
 import { useResizable } from "../hooks/useResizable";
-import { KEYBOARD_SENSOR_OPTIONS, usePostDragClickGuard, useReorderSensors } from "../hooks/useRowReorder";
+import { KEYBOARD_SENSOR_OPTIONS, REORDER_ACCESSIBILITY, usePostDragClickGuard, useReorderSensors } from "../hooks/useRowReorder";
 import { useLatestCallback } from "../hooks/useStable";
 import { useCloudLocalAuth } from "../hooks/useCloudLocalAuth";
 import { useLocalSignInDialogStore } from "../stores/local-signin-dialog-store";
@@ -180,8 +180,8 @@ import { SortableDropLine, type SortableDropOrder } from "./SortableDropLine";
 import { prefetchWrapped } from "./wrapped/prefetch";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
-// sidebar toggle + history arrows above this surface. Windows hangs the sidebar
-// under its custom titlebar.
+// sidebar toggle + history arrows above this surface. Windows and Linux hang the
+// sidebar under WindowTitlebar.
 const isMac = isMacPlatform();
 const noDragStyle = isMac ? ({ WebkitAppRegion: "no-drag" } as React.CSSProperties) : undefined;
 
@@ -2027,6 +2027,7 @@ function OrchestratorsSection({
 	return (
 		<div className="mb-2 flex min-h-0 flex-col overflow-hidden" data-orchestrators-section="">
 			<DndContext
+				accessibility={REORDER_ACCESSIBILITY}
 				autoScroll={autoScroll}
 				collisionDetection={orchestratorCollisions}
 				id={ORCHESTRATORS_DND_ID}
@@ -2523,8 +2524,8 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	reorder?: SessionReorder;
 }) {
 	const { t } = useTranslation();
-	const { hostId, id: projectId, kind } = project;
-	const folderScope = useMemo(() => folderScopeOf({ hostId, id: projectId, kind }), [hostId, kind, projectId]);
+	const { cloudOrgId, hostId, id: projectId, kind, shared, standaloneAgent } = project;
+	const folderScope = useMemo(() => folderScopeOf({ cloudOrgId, hostId, id: projectId, kind, shared, standaloneAgent }), [cloudOrgId, hostId, kind, projectId, shared, standaloneAgent]);
 	const folders = useProjectFolders(folderScope);
 	const setFolderDraft = useSidebarViewStore((state) => state.setFolderDraft);
 	const namingFolder = useSidebarViewStore((state) => folderScope !== null && state.folderDraft?.scopeKey === folderScope.key);
@@ -3135,7 +3136,7 @@ function OrchestratorPreviewCard({
 			</div>
 			{question ? <OrchestratorPreviewQuestion question={question} /> : null}
 			{needsYou.length > 0 ? (
-				<div className="-mx-2">
+				<div className="-mx-2 -mb-2">
 					<NeedsYouSection items={needsYou} onOpen={openItem} onOpenPR={openItemPR} tooltipSide="right" />
 				</div>
 			) : null}
@@ -3149,7 +3150,7 @@ function questionPreview({ activity, harness }: BotOpenQuestion, bubbleChat: boo
 	const questions = cardQuestions(activity, harness, "show");
 	return {
 		id: activity.id,
-		prompt: questions?.[0]?.prompt ?? activity.detail?.message ?? activity.summary,
+		prompt: questions?.[0]?.asked.title ?? activity.detail?.message ?? activity.summary,
 		total: questions?.length ?? 0,
 		inTimeline: asksInTimeline(activity, harness, bubbleChat),
 	};
@@ -3609,6 +3610,7 @@ function SessionReorderList({
 	}, [dragClickGuard, dropOrder, endDrag, onReorder]);
 	return (
 		<DndContext
+			accessibility={REORDER_ACCESSIBILITY}
 			collisionDetection={closestCenter}
 			id={dndId}
 			measuring={SESSION_LIST_MEASURING}

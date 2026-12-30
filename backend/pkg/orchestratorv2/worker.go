@@ -15,7 +15,7 @@ func WorkerReportsAndQuestions(reportsTo string, host Host) string {
 		wakesBlocked = " It wakes the orchestrator."
 	}
 	return workerReports(reportsTo, false, "When you have a question or need a decision, ask it with your ask-the-user question tool (ao's ask_user, else your own). "+
-		"The user answers it in this chat; unless it is about work they asked you for here themselves, your orchestrator sees it first and answers what it can. Give every question a header of a few words that names the problem or decision, such as \"Disk is full: clear old build files?\". "+
+		"The user answers it in this chat; unless it is about work they asked you for here themselves, your orchestrator sees it first and answers what it can. "+QuestionRule+" Give it a header that names the decision, such as \"Clear old build files?\". "+
 		"When you cannot proceed for another reason, or have no such tool, run", wakesBlocked)
 }
 

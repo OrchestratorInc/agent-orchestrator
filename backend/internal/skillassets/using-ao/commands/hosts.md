@@ -11,7 +11,7 @@ ao login [--no-qr]
 ao logout
 ao hosts
 ao <task|session|project|send|orchestrator|pr|review|automation|search|artifact> ... --host NAME
-ao <session|send|task|project|artifact> ... --host cloud [--org ORG]
+ao <session|spawn|send|task|project|folder|artifact> ... --host cloud [--org ORG]
 ao remote setup USER@HOST [-i KEYFILE] [--port N] [--project PATH]... [--json]
 ao config export [FILE]
 ao config import FILE|- [--dry-run]
@@ -32,7 +32,7 @@ ao remote view-only on|off
 | `logout` | Forget this machine's sign-in. The machine stays on the account. |
 | `hosts` | List the account's machines with `online` or `offline`. Needs `login` first. |
 | `--host NAME` | Run the command on one of the account's machines, by name or ID from `hosts`. |
-| `--host cloud` | Run the command on Orchestrator Cloud with the `login` sign-in: session `ls`, `get` (with `--transcript`), `history`, `wait`, `interrupt`, `answer` and `kill`; subagent `start` (with `--session`), `ls` and `wait`; `send` without `--steer`; task `start` (`--project` required, no `--base`), `status` and `wait`; project `ls` and `get`; artifact `ls` and `get`. Other actions fail with "not available on Orchestrator Cloud yet". `artifact add` runs only on this machine, with any `--host` it fails with "AO_SESSION_ID is required". `--org` picks the organization by ID, slug or name; the default is the one the desktop uses. |
+| `--host cloud` | Run the command on Orchestrator Cloud with the `login` sign-in: session `ls`, `get` (with `--transcript`), `history`, `wait`, `interrupt`, `answer` and `kill`; subagent `start` (with `--session`), `ls` and `wait`; `send` without `--steer`; `spawn` for a worker (`--project` required; no `--base`, `--account`, `--issue`, `--claim-pr`, `--attach` or `--standalone`); folder `list` and, outside an agent session, its changes; task `start` (`--project` required, no `--base`), `status` and `wait`; project `ls` and `get`; artifact `ls` and `get`. Other actions fail with "not available on Orchestrator Cloud yet". `artifact add` runs only on this machine, with any `--host` it fails with "AO_SESSION_ID is required". `--org` picks the organization by ID, slug or name; the default is the one the desktop uses. |
 | `remote setup` | Run on the user's own computer: make a Linux machine ready over SSH. See [below](#set-up-a-machine-over-ssh). |
 | `config export` | Write this machine's settings and its projects' settings as JSON, to a file or to standard output. Never sign-ins, tokens, keys, the values of environment variables, connectors or automations; `notCopied` in the file names what was left out. |
 | `config import` | Apply such a file, or standard input with `-`. It sets only what differs and matches a project by its repository, so add the project first. `--dry-run` shows the changes and writes nothing. Import only a file the user made: a project's setup commands in it run on this machine. |

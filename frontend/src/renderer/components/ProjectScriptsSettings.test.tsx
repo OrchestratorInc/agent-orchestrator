@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { terminateSessionMutationKey } from "../hooks/useTerminateSession";
@@ -40,10 +40,22 @@ it("retains drafts across tabs and saves both ordered lists with the latest unre
 	expect(putMock.mock.calls[0][1].body).toEqual({ displayName: "Renamed", config: {
 		...config, env: { TOKEN: "latest-value" }, postCreate: ["echo first", "echo updated"], preRemove: ["docker compose down", "rm -rf .tmp"],
 	} });
-	await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled());
+	expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
 	await userEvent.click(screen.getByRole("tab", { name: "Cleanup" }));
 	expect(screen.getByLabelText("Step 2")).toHaveValue("rm -rf .tmp");
-	expect(screen.getByRole("button", { name: "Retry cleanup" })).toBeEnabled();
+	await waitFor(() => expect(screen.getByRole("button", { name: "Retry cleanup" })).toBeEnabled());
+});
+
+it("saves a typed command when focus leaves the field, not when only the window loses focus", async () => {
+	renderScripts();
+	const step = await screen.findByLabelText("Step 2");
+	await userEvent.type(step, " --half");
+	fireEvent.blur(step);
+	await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+	expect(putMock).not.toHaveBeenCalled();
+	await userEvent.tab();
+	await waitFor(() => expect(putMock).toHaveBeenCalledOnce());
+	expect(putMock.mock.calls[0][1].body.config.postCreate).toEqual(["echo first", "echo second --half"]);
 });
 
 it("retries cleanup for this project and shows preserved workspaces", async () => {
@@ -51,7 +63,8 @@ it("retries cleanup for this project and shows preserved workspaces", async () =
 	await userEvent.click(await screen.findByRole("tab", { name: "Cleanup" }));
 	await userEvent.click(screen.getByRole("button", { name: "Retry cleanup" }));
 	await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/cleanup", { params: { query: { project: "p" } } }));
-	expect(await screen.findByText(/session-2: workspace has uncommitted changes/)).toBeInTheDocument();
+	expect(await screen.findByText("session-2")).toBeInTheDocument();
+	expect(screen.getByText(/workspace has uncommitted changes/)).toBeInTheDocument();
 });
 
 it("clears resolved archive errors after cleanup retry", async () => {
