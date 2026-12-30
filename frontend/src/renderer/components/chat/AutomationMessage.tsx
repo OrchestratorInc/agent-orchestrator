@@ -41,7 +41,7 @@ import {
 	CornerDownRight,
 	type AppIcon,
 } from "@/components/app-icons";
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { agentLabel } from "../../lib/agent-options";
@@ -943,13 +943,22 @@ function afterComments(text: string): number {
 
 function withoutTags(text: string): string {
 	let plain = "";
-	let open = 0;
-	for (const char of text) {
-		if (char === "<") open += 1;
-		else if (char === ">" && open > 0) open -= 1;
-		else if (open === 0) plain += char;
+	let at = 0;
+	let close = -1;
+	while (at < text.length) {
+		const open = text.indexOf("<", at);
+		if (open < 0) break;
+		if (close < open) close = text.indexOf(">", open);
+		if (close < 0) break;
+		if (/[A-Za-z/!]/.test(text[open + 1]!)) {
+			plain += text.slice(at, open);
+			at = close + 1;
+		} else {
+			plain += text.slice(at, open + 1);
+			at = open + 1;
+		}
 	}
-	return plain;
+	return plain + text.slice(at);
 }
 
 type CommentPrompt = { summary: string; text: string };
@@ -1021,7 +1030,8 @@ function FeedbackPrompt({ prompt }: { prompt: CommentPrompt }) {
  * changed files on the forge. Links, buttons and a text selection inside the
  * comment keep their own behaviour.
  */
-function FeedbackComment({ comment, prUrl, open: shown, onToggle }: { comment: ReviewComment; prUrl?: string; open: boolean; onToggle: () => void }) {
+function FeedbackComment({ comment, prUrl, open: shown, onToggle }: { comment: ReviewComment; prUrl?: string; open: boolean; onToggle: (row: HTMLElement) => void }) {
+	const rowRef = useRef<HTMLDivElement>(null);
 	const titleId = useId();
 	const bodyId = useId();
 	const headline = useMemo(() => commentHeadline(comment.body), [comment.body]);
@@ -1039,10 +1049,12 @@ function FeedbackComment({ comment, prUrl, open: shown, onToggle }: { comment: R
 	const expands = Boolean(headline?.rest || headline?.prompt);
 	const toggleFromRow = (event: MouseEvent<HTMLDivElement>) => {
 		if ((event.target as HTMLElement).closest("a, button, [role='button'], summary, input, textarea") || window.getSelection()?.toString()) return;
-		onToggle();
+		onToggle(event.currentTarget);
 	};
 	return (
 		<div
+			ref={rowRef}
+			data-disclosure={expands ? "" : undefined}
 			data-pointer-control={expands ? "" : undefined}
 			onClick={expands ? toggleFromRow : undefined}
 			className={cn("min-w-0 p-2", expands && "hover:bg-interactive-hover", expands && shown && "bg-interactive-hover")}
@@ -1065,7 +1077,7 @@ function FeedbackComment({ comment, prUrl, open: shown, onToggle }: { comment: R
 						aria-expanded={shown}
 						aria-controls={shown ? bodyId : undefined}
 						aria-labelledby={titleId}
-						onClick={onToggle}
+						onClick={() => rowRef.current && onToggle(rowRef.current)}
 						className="ml-auto shrink-0 rounded hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
 					>
 						<ChevronRight aria-hidden="true" className={cn("size-icon-xs transition-transform duration-normal motion-reduce:transition-none", shown && "rotate-90")} />
@@ -1077,7 +1089,7 @@ function FeedbackComment({ comment, prUrl, open: shown, onToggle }: { comment: R
 					<div id={titleId} className="break-words text-sm font-medium text-foreground">
 						<ChatMarkdown text={headline.title} safeOrigin rehypePlugins={GITHUB_HTML} />
 					</div>
-					{headline.labels ? <div className="truncate text-xs text-passive">{headline.labels}</div> : null}
+					{headline.labels ? <div className="break-words text-xs text-passive">{headline.labels}</div> : null}
 					{expands && shown ? (
 						<div id={bodyId} className="mt-2 min-w-0 break-words">
 							{headline.rest ? <ChatMarkdown text={headline.rest} className="text-control leading-snug" safeOrigin rehypePlugins={GITHUB_HTML} /> : null}
@@ -1159,6 +1171,14 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 	const stateId = useId();
 	const rootRef = useRef<HTMLDivElement>(null);
 	const [openComment, setOpenComment] = useState<string>();
+	const heldRow = useRef<{ row: HTMLElement; top: number } | null>(null);
+	// Closing the comment above the clicked one must not move the clicked row.
+	useLayoutEffect(() => {
+		const held = heldRow.current;
+		heldRow.current = null;
+		const scroller = held?.row.closest<HTMLElement>(".chat-scroll-viewport");
+		if (held && scroller) scroller.scrollTop += held.row.getBoundingClientRect().top - held.top;
+	}, [openComment]);
 	// Opening grows the line downward; scroll the chat along with it so the comments come into view.
 	useEffect(() => {
 		const root = rootRef.current;
@@ -1320,7 +1340,10 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 										comment={comment}
 										prUrl={prUrl}
 										open={openComment === key}
-										onToggle={() => setOpenComment((current) => (current === key ? undefined : key))}
+										onToggle={(row) => {
+											heldRow.current = { row, top: row.getBoundingClientRect().top };
+											setOpenComment((current) => (current === key ? undefined : key));
+										}}
 									/>
 								))}
 								{checks.length > 0 ? (
