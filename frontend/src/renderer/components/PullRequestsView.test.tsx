@@ -39,7 +39,7 @@ describe("SessionPullRequestsList", () => {
 });
 
 describe("PullRequestsView", () => {
-	it("lists pull requests from every project, searches them and opens the session that owns one", async () => {
+	it("lists pull requests from every project, searches and filters them by project, and opens the session that owns one", async () => {
 		const facts = (number: number) => ({ url: `https://github.com/o/r/pull/${number}`, number, state: "open", ci: "passing", review: "none", mergeability: "mergeable", reviewComments: false, updatedAt: `2026-12-0${number}T00:00:00Z` });
 		mocks.workspaces = [
 			{ id: "p1", name: "Web", sessions: [{ id: "s1", title: "Fix login", prs: [facts(1)] }] },
@@ -56,6 +56,11 @@ describe("PullRequestsView", () => {
 		await userEvent.type(screen.getByRole("searchbox", { name: "Search pull requests" }), "zzz");
 		expect(screen.getByText("No pull requests match")).toBeInTheDocument();
 		await userEvent.clear(screen.getByRole("searchbox", { name: "Search pull requests" }));
+		await userEvent.click(screen.getByRole("button", { name: "Filter pull requests" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "API" }));
+		expect(screen.getAllByTestId("pull-request-list-row").map((row) => row.textContent)).toEqual([expect.stringContaining("Add route")]);
+		await userEvent.click(screen.getByRole("button", { name: "Remove filter Project: API" }));
+		expect(screen.getAllByTestId("pull-request-list-row")).toHaveLength(2);
 		await userEvent.click(screen.getByText("Fix login"));
 		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "p1", sessionId: "s1" } });
 	});

@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { GitPullRequest } from "@/components/app-icons";
+import { Filter, GitPullRequest } from "@/components/app-icons";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { formatTimeCompact } from "../lib/format-time";
@@ -12,9 +12,12 @@ import { cn } from "../lib/utils";
 import type { PRState, WorkspaceSession } from "../types/workspace";
 import { EmptyState } from "./EmptyState";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
-import { ToolbarSearch } from "./PageToolbar";
+import { FilterChip, ToolbarSearch } from "./PageToolbar";
 import { prStateIcon } from "./PRPills";
+import { Button } from "./ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Pressable } from "./ui/pressable";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 type PullRequestFilter = PRState | "all";
 
@@ -53,8 +56,12 @@ export function SessionPullRequestsList({ session, prs, onOpen }: { session: Wor
 function PullRequestsTabs({ rows, compact = true, onOpen }: { rows: readonly PullRequestListRow[]; compact?: boolean; onOpen: (row: PullRequestListRow) => void }) {
 	const { t } = useTranslation();
 	const [query, setQuery] = useState("");
+	const [projectId, setProjectId] = useState("");
+	const projectOptions = useMemo(() => [...new Map(rows.flatMap((row) => (row.projectId ? [[row.projectId, { id: row.projectId, name: row.projectName ?? row.projectId }] as const] : []))).values()], [rows]);
+	const projectFilterName = projectOptions.find((option) => option.id === projectId)?.name ?? projectId;
+	const inProject = useMemo(() => (projectId ? rows.filter((row) => row.projectId === projectId) : rows), [projectId, rows]);
 	const needle = query.trim().toLocaleLowerCase();
-	const matched = useMemo(() => (needle ? rows.filter((row) => `${row.title} ${row.projectName ?? ""} ${row.repository ?? ""} #${row.pr.number}`.toLocaleLowerCase().includes(needle)) : rows), [needle, rows]);
+	const matched = useMemo(() => (needle ? inProject.filter((row) => `${row.title} ${row.projectName ?? ""} ${row.repository ?? ""} #${row.pr.number}`.toLocaleLowerCase().includes(needle)) : inProject), [inProject, needle]);
 	const counts = useMemo(() => ({ all: matched.length, ...countPullRequestsByState(matched) }), [matched]);
 	const [status, setStatus] = useState<PullRequestFilter>("all");
 	const shown = useMemo(() => (status === "all" ? matched : matched.filter((row) => row.pr.state === status)), [matched, status]);
@@ -99,9 +106,40 @@ function PullRequestsTabs({ rows, compact = true, onOpen }: { rows: readonly Pul
 				{!compact && rows.length > 0 ? (
 					<div className="ms-auto flex shrink-0 items-center gap-0.5">
 						<ToolbarSearch label={t("pullRequests.search")} query={query} onQueryChange={setQuery} />
+						{projectOptions.length > 1 ? (
+							<DropdownMenu>
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<DropdownMenuTrigger asChild>
+											<Button type="button" size="icon-sm" variant="quiet" aria-label={t("pullRequests.filter.label")} data-active={projectId ? "true" : undefined}>
+												<Filter aria-hidden="true" className="size-icon-sm" />
+											</Button>
+										</DropdownMenuTrigger>
+									</TooltipTrigger>
+									<TooltipContent side="bottom">{t("pullRequests.filter.label")}</TooltipContent>
+								</Tooltip>
+								<DropdownMenuContent align="end" className="max-h-96 min-w-52 overflow-y-auto" data-browser-native-overlay="true">
+									<DropdownMenuLabel>{t("pullRequests.filter.project")}</DropdownMenuLabel>
+									<DropdownMenuRadioGroup value={projectId} onValueChange={setProjectId}>
+										<DropdownMenuRadioItem value="">{t("pullRequests.filter.allProjects")}</DropdownMenuRadioItem>
+										{projectOptions.map((option) => <DropdownMenuRadioItem key={option.id} value={option.id}><span className="truncate">{option.name}</span></DropdownMenuRadioItem>)}
+									</DropdownMenuRadioGroup>
+								</DropdownMenuContent>
+							</DropdownMenu>
+						) : null}
 					</div>
 				) : null}
 			</div>
+			{!compact && projectId ? (
+				<div className="flex shrink-0 flex-wrap items-center gap-1.5 pt-2 pr-4 pl-(--space-4_5)">
+					<FilterChip
+						label={t("pullRequests.filter.project")}
+						value={projectFilterName}
+						removeLabel={t("pullRequests.filter.remove", { filter: `${t("pullRequests.filter.project")}: ${projectFilterName}` })}
+						onRemove={() => setProjectId("")}
+					/>
+				</div>
+			) : null}
 			<div aria-labelledby={tabId(status)} className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto pt-2 pb-4", compact ? "px-1.5" : "px-2")} id={panelId} role="tabpanel">
 				{shown.length === 0 ? (
 					rows.length === 0 && (status === "all" || status === "open") ? (
@@ -115,7 +153,7 @@ function PullRequestsTabs({ rows, compact = true, onOpen }: { rows: readonly Pul
 							title={t("pullRequests.emptyState.title")}
 						/>
 					) : (
-						<p className="mx-auto flex max-w-xs flex-1 items-center justify-center px-3 pb-empty-offset-y text-center text-control text-muted-foreground" data-pull-requests-empty="">{needle ? t("pullRequests.noMatches") : empty[status]}</p>
+						<p className="mx-auto flex max-w-xs flex-1 items-center justify-center px-3 pb-empty-offset-y text-center text-control text-muted-foreground" data-pull-requests-empty="">{needle ? t("pullRequests.noMatches") : (empty[status] ?? t("pullRequests.noMatches"))}</p>
 					)
 				) : (
 					<ul className="flex flex-col gap-0.5" role="list">
