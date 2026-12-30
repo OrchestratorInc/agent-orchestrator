@@ -4,7 +4,7 @@ import { open, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import type { Protocol } from "electron";
-import { fileMediaKind } from "../../../packages/shared/files/file-formats";
+import { fileMediaKind, MAX_TEXT_PREVIEW_BYTES } from "../../../packages/shared/files/file-formats";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import {
 	isUnpreviewableBinaryPath,
@@ -17,8 +17,6 @@ import {
 	type OpenDefaultAppResult,
 } from "../shared/local-file";
 
-/** Matches backend's maxWorkspaceFileBytes (256 KiB). */
-const MAX_LOCAL_TEXT_BYTES = 256 * 1024;
 /** Upper bound on concurrent media URL grants held in memory. */
 const MAX_MEDIA_GRANTS = 256;
 /** Bytes read to detect executable magic headers (DOS/PE headers are at least 64 bytes). */
@@ -255,7 +253,7 @@ export function isBlockedExecutable(
 }
 
 /**
- * Decodes up to MAX_LOCAL_TEXT_BYTES of a file as UTF-8, matching Go's isBinary
+ * Decodes up to MAX_TEXT_PREVIEW_BYTES of a file as UTF-8, matching Go's isBinary
  * rule (NUL byte or invalid UTF-8 => binary). When truncated at the byte limit,
  * trims any trailing incomplete multi-byte UTF-8 sequence before validating.
  */
@@ -414,10 +412,10 @@ export function createLocalFileService(deps: LocalFileServiceDeps): LocalFileSer
 			if (isUnpreviewableBinaryPath(realTarget)) {
 				return { kind: "binary", path: realTarget, size: info.size, mtimeMs: info.mtimeMs };
 			}
-			const readLimit = Math.min(info.size, MAX_LOCAL_TEXT_BYTES + 1);
+			const readLimit = Math.min(info.size, MAX_TEXT_PREVIEW_BYTES + 1);
 			const raw = readLimit > 0 ? await readBoundedBytes(realTarget, readLimit) : new Uint8Array(0);
-			const truncated = raw.length > MAX_LOCAL_TEXT_BYTES || info.size > MAX_LOCAL_TEXT_BYTES;
-			const snippet = truncated ? raw.subarray(0, MAX_LOCAL_TEXT_BYTES) : raw;
+			const truncated = raw.length > MAX_TEXT_PREVIEW_BYTES || info.size > MAX_TEXT_PREVIEW_BYTES;
+			const snippet = truncated ? raw.subarray(0, MAX_TEXT_PREVIEW_BYTES) : raw;
 			const decoded = decodeTextSnippet(snippet, truncated);
 			if (decoded.binary) {
 				return { kind: "binary", path: realTarget, size: info.size, mtimeMs: info.mtimeMs };

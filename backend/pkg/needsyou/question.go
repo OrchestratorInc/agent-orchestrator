@@ -26,7 +26,7 @@ type questionChoice struct {
 }
 
 func (f questionField) header() string {
-	if f.Title == f.Description || f.Title == "Answer" {
+	if f.Title == f.Description || f.Title == "Answer" || strings.HasPrefix(f.Description, f.Title+"\n\n") {
 		return ""
 	}
 	return f.Title

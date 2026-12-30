@@ -20,6 +20,7 @@ import {
 	monospacedDigit,
 	pickerStyle,
 	scrollContentBackground,
+	scrollIndicators,
 	tag,
 	tint,
 	type ModifierConfig,
@@ -73,6 +74,7 @@ export function SettingsForm({ children, testID }: SettingsFormProps) {
 				testID={testID}
 				modifiers={[
 					scrollContentBackground("hidden"),
+					scrollIndicators("hidden"),
 					// Under iOS 26's clear bar the Form keeps clear of the bar itself,
 					// as the app's other pages under it do (useGlassBarInset), rather
 					// than waiting on the system's inset: measured on an iPhone, a page

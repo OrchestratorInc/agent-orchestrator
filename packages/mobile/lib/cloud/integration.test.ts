@@ -704,9 +704,10 @@ describe("spawn sheet sources", () => {
 	});
 
 	it("offers only the agents this account has connected", () => {
-		const catalog = cloudAgentCatalog([connection("codex"), connection("claude-code")]);
+		const catalog = cloudAgentCatalog([connection("codex"), connection("claude-code")], ["claude-code", "codex", "grok"]);
 		// Every agent Cloud runs (the desktop's list), connected or not.
 		expect(catalog.supported.map((agent) => agent.id)).toEqual([...CLOUD_AGENTS]);
+		expect(cloudAgentCatalog([], ["claude-code", "codex"]).supported.map((agent) => agent.id)).not.toContain("grok");
 		expect(catalog.authorized.map((agent) => agent.id)).toEqual(["claude-code", "codex"]);
 		// The picker lists selectable agents only: an unconnected one is not offered.
 		expect(rankAgents(catalog).filter((agent) => agent.selectable).map((agent) => agent.id)).toEqual(["claude-code", "codex"]);

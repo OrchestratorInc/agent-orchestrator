@@ -88,7 +88,7 @@ export const ThumbnailImages = createContext<null | { pending: number; ready(): 
  * readable text; the renderer never hides content because a provider used
  * syntax it does not know.
  */
-export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false, continuousSelection = false, fitsText = false, selectionSource, onAddSelection, resolveImage, imagesInPlace = false, nestedScroll = false, diagrams = true }: {
+export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false, continuousSelection = false, fitsText = false, selectionSource, onAddSelection, resolveImage, imagesInPlace = false, nestedScroll = false, diagrams = true, quiet = false }: {
 	text: string;
 	streaming?: boolean;
 	continuousSelection?: boolean;
@@ -120,9 +120,11 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 	 * passive preview (a gallery card), where a fence stays code.
 	 */
 	diagrams?: boolean;
+	/** Smaller and dimmer: background beside the text that matters. Not for `continuousSelection`. */
+	quiet?: boolean;
 }) {
 	const t = useTheme();
-	const styles = useThemedStyles(makeStyles);
+	const styles = useThemedStyles<MarkdownStyles>(quiet ? makeQuietStyles : makeStyles);
 	const selectionColor = textSelectionColors(t).selectionColor;
 	// While a reply streams, an unfinished `**bold` reads as bold rather than as asterisks.
 	const shown = streaming ? repairStreamingInline(text) : text;
@@ -184,6 +186,12 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 	);
 });
 
+/** Quiet Markdown cut to a few lines. Its links are words, a session's its name, since what holds the line takes the tap. */
+export function ChatMarkdownLine({ text, lines, onLineCount }: { text: string; lines?: number; onLineCount?: (count: number) => void }) {
+	const styles = useThemedStyles(makeQuietStyles);
+	return <Text numberOfLines={lines} style={styles.body} onTextLayout={onLineCount ? (event) => onLineCount(event.nativeEvent.lines.length) : undefined}>{inline(text, styles, false)}</Text>;
+}
+
 // A task's box, in each platform's own checkbox glyph.
 const TASK_DONE = { ios: "checkmark.square", android: "check_box" } as const;
 const TASK_OPEN = { ios: "square", android: "check_box_outline_blank" } as const;
@@ -193,7 +201,7 @@ const TASK_OPEN = { ios: "square", android: "check_box_outline_blank" } as const
  * or the item's number. The continuous selection surface keeps the characters
  * instead, since they are part of the text a reader copies from there.
  */
-function ListMarker({ checked, number, depth, styles }: { checked?: boolean; number?: number; depth: number; styles: ReturnType<typeof makeStyles> }) {
+function ListMarker({ checked, number, depth, styles }: { checked?: boolean; number?: number; depth: number; styles: MarkdownStyles }) {
 	const t = useTheme();
 	if (checked !== undefined) return <FirstLineMarker lineStyle={styles.body} style={styles.markerBox}><AppSymbol name={checked ? TASK_DONE : TASK_OPEN} size={iconSize.md} color={t.textTertiary} accessibilityLabel={checked ? "Done" : "Not done"} /></FirstLineMarker>;
 	if (number !== undefined) return <Text style={styles.marker}>{`${number}.`}</Text>;
@@ -215,7 +223,7 @@ function listMarkerText(item: MarkdownListItem): string {
  * Headings step down in size but stay in the conversation's voice, as on the
  * desktop: an agent's "## Findings" is a paragraph label, not a page title.
  */
-function headingStyle(level: number, styles: ReturnType<typeof makeStyles>): StyleProp<TextStyle> {
+function headingStyle(level: number, styles: MarkdownStyles): StyleProp<TextStyle> {
 	return level <= 1 ? styles.heading : level <= 3 ? [styles.heading, styles.subheading] : [styles.heading, styles.minorHeading];
 }
 
@@ -248,7 +256,7 @@ export function splitRuns(blocks: MarkdownBlock[], splitImages: boolean): Array<
 	return runs;
 }
 
-function hasInlineLink(value: string, styles: ReturnType<typeof makeStyles>, openFiles: boolean): boolean {
+function hasInlineLink(value: string, styles: MarkdownStyles, openFiles: boolean): boolean {
 	return containsLink(inline(value, styles, true, undefined, openFiles));
 }
 
@@ -270,11 +278,11 @@ function containsLink(nodes: ReactNode[]): boolean {
  * 255 spans, so in a long reply the opening paragraphs measured at the gap's
  * height but drew at their own, and the reply's end was cut off.
  */
-function blockGap(block: { kind: string }, index: number, styles: ReturnType<typeof makeStyles>) {
+function blockGap(block: { kind: string }, index: number, styles: MarkdownStyles) {
 	return index > 0 ? <Text style={block.kind === "heading" ? styles.headingGap : styles.proseGap}>{"\n"}</Text> : null;
 }
 
-function SelectableProseGroup({ blocks, selectionColor, styles }: { blocks: Array<Extract<MarkdownBlock, { kind: "paragraph" | "heading" }>>; selectionColor: string; styles: ReturnType<typeof makeStyles> }) {
+function SelectableProseGroup({ blocks, selectionColor, styles }: { blocks: Array<Extract<MarkdownBlock, { kind: "paragraph" | "heading" }>>; selectionColor: string; styles: MarkdownStyles }) {
 	const openFiles = Boolean(useFilesNavigation());
 	return <Text selectable uiTextView selectionColor={selectionColor} style={styles.body}>
 		{blocks.map((block, index) => <Fragment key={index}>
@@ -317,7 +325,7 @@ export const SelectableResponseText = memo(function SelectableResponseText({ blo
  * only the block that grew, not every span of every paragraph above it, each
  * time the paced text moves on.
  */
-const ResponseTextBlock = memo(function ResponseTextBlock({ block, index, last, styles, openFiles }: { block: TextRunBlock; index: number; last: boolean; styles: ReturnType<typeof makeStyles>; openFiles: boolean }) {
+const ResponseTextBlock = memo(function ResponseTextBlock({ block, index, last, styles, openFiles }: { block: TextRunBlock; index: number; last: boolean; styles: MarkdownStyles; openFiles: boolean }) {
 	const text = (value: string) => inline(value, styles, true, undefined, openFiles);
 	const gap = blockGap(block, index, styles);
 	const end = last ? "" : "\n";
@@ -351,7 +359,7 @@ function useStableBlocks(blocks: MarkdownBlock[]): MarkdownBlock[] {
 	return stable;
 }
 
-function SelectableInlineText({ value, selectionColor, style, styles, codeStyle, growing = false }: { value: string; growing?: boolean; selectionColor: string; style: StyleProp<TextStyle>; styles: ReturnType<typeof makeStyles>; codeStyle?: StyleProp<TextStyle> }) {
+function SelectableInlineText({ value, selectionColor, style, styles, codeStyle, growing = false }: { value: string; growing?: boolean; selectionColor: string; style: StyleProp<TextStyle>; styles: MarkdownStyles; codeStyle?: StyleProp<TextStyle> }) {
 	const openFiles = Boolean(useFilesNavigation());
 	const content = inline(value, styles, true, codeStyle, openFiles);
 	// The native UITextView flattens inline children into one accessibility node.
@@ -410,7 +418,7 @@ const MarkdownTable = memo(function MarkdownTable({ headers, align, rows, growin
 	const row = (cells: string[], header: boolean) => headers.map((_, column) => <View key={column} style={[styles.tableCell, column === 0 && styles.tableFirstCell, { width: widths[column], flexGrow: widths[column] }]}>
 		<SelectableInlineText value={cells[column] ?? ""} growing={growing} selectionColor={selectionColor} style={[header ? styles.tableHeaderText : styles.tableText, align[column] && { textAlign: align[column] }]} styles={styles} codeStyle={styles.tableCode} />
 	</View>);
-	return <ScrollView horizontal nestedScrollEnabled={nestedScroll} showsHorizontalScrollIndicator contentContainerStyle={styles.tableScroll}>
+	return <ScrollView horizontal nestedScrollEnabled={nestedScroll} contentContainerStyle={styles.tableScroll}>
 		<View style={styles.table}>
 			<View style={[styles.tableRow, styles.tableHeader]}>{row(headers, true)}</View>
 			{rows.map((cells, index) => <View key={index} style={styles.tableRow}>{row(cells, false)}</View>)}
@@ -464,24 +472,33 @@ const CodeBlock = memo(function CodeBlock({ text, language, streaming, nestedScr
 					<AppSymbol name={copied ? "checkmark" : "copy"} size={iconSize.md} color={copied ? t.green : t.textTertiary} />
 				</Pressable>
 			</View>
-			<ScrollView horizontal={!wrap} nestedScrollEnabled={nestedScroll && !wrap} showsHorizontalScrollIndicator={!wrap} contentContainerStyle={wrap ? styles.codeWrap : undefined}>
+			<ScrollView horizontal={!wrap} nestedScrollEnabled={nestedScroll && !wrap} contentContainerStyle={wrap ? styles.codeWrap : undefined}>
 				<HighlightedCodeText code={text} language={language} streaming={streaming} style={[styles.codeText, wrap && styles.codeTextWrap]} onAddSelection={onAddSelection} />
 			</ScrollView>
 		</View>
 	);
 });
 
-function MarkdownLink({ url, label, style }: { url: string; label: string; style: StyleProp<TextStyle> }) {
-	const provided = useContext(OpenChatLink);
-	const files = useFilesNavigation();
+/** The words a link reads as: a bare session link is the session's name, asked for once when the surface does not know it. */
+function useLinkWords(url: string, label: string): string {
 	const names = useContext(SessionNameOf);
-	const session = sessionLink(url);
-	// A bare link reads as the session it names, asked for once when the surface does not know it; an authored label is kept.
-	const bareSessionId = session && label === url ? session.sessionId : undefined;
+	const bareSessionId = label === url ? sessionLink(url)?.sessionId : undefined;
 	const known = bareSessionId ? names?.name?.(bareSessionId) : undefined;
 	useEffect(() => {
 		if (bareSessionId && !known) names?.want?.(bareSessionId);
 	}, [bareSessionId, known, names]);
+	return bareSessionId ? known || bareSessionId : label;
+}
+
+function LinkWords({ url, label }: { url: string; label: string }) {
+	return <Text>{useLinkWords(url, label)}</Text>;
+}
+
+function MarkdownLink({ url, label, style }: { url: string; label: string; style: StyleProp<TextStyle> }) {
+	const provided = useContext(OpenChatLink);
+	const files = useFilesNavigation();
+	const session = sessionLink(url);
+	const text = useLinkWords(url, label);
 	const file = session || WEB_OR_AO_LINK.test(url) ? undefined : chatFileReference(url);
 	const bare = Boolean(file && isBareFileReference(file.path));
 	const bareTarget = bare && file ? files?.bareFile?.(file.path) : undefined;
@@ -490,7 +507,6 @@ function MarkdownLink({ url, label, style }: { url: string; label: string; style
 		if (bareName && bareTarget === undefined) files?.wantBareFile?.(bareName);
 	}, [bareName, bareTarget, files]);
 	if (session) {
-		const text = bareSessionId ? known || bareSessionId : label;
 		// Without a provider nothing knows which machine the session is on, so it stays words.
 		if (!provided) return <Text>{text}</Text>;
 		return <Text accessibilityRole="link" accessibilityHint="Opens this session's chat" style={style} onPress={() => provided(url)}>{text}</Text>;
@@ -513,7 +529,7 @@ const WEB_OR_AO_LINK = /^(?:https?|ao):\/\//i;
  * a file link is its label as plain words, not a link that does nothing, so a
  * paragraph of them stays one native text (iOS draws a link-holding block apart).
  */
-function inline(text: string, styles: ReturnType<typeof makeStyles>, linksPressable = true, codeStyle?: StyleProp<TextStyle>, openFiles = true): ReactNode[] {
+function inline(text: string, styles: MarkdownStyles, linksPressable = true, codeStyle?: StyleProp<TextStyle>, openFiles = true): ReactNode[] {
 	// Web links, AO's own `ao://` links, and file links (`[a.ts:12](src/a.ts:12)`); a bare session link stops before prose punctuation.
 	// A destination may hold balanced parentheses, as a route group does: `app/(tabs)/index.tsx`.
 	// Bold runs may hold a single `*` or `_` (italic, say) but not a closing pair.
@@ -548,7 +564,7 @@ function inline(text: string, styles: ReturnType<typeof makeStyles>, linksPressa
 			const url = g.href ?? g.angle ?? g.session ?? trimBareUrl(g.bare!);
 			if (g.bare) end = match.index + url.length;
 			const label = g.label ?? url;
-			nodes.push(linksPressable ? <MarkdownLink key={`${match.index}-link`} url={url} label={label} style={styles.link} /> : <Text key={`${match.index}-link`} style={styles.link}>{label}</Text>);
+			nodes.push(linksPressable ? <MarkdownLink key={`${match.index}-link`} url={url} label={label} style={styles.link} /> : <LinkWords key={`${match.index}-link`} url={url} label={label} />);
 		} else if (g.code) {
 			nodes.push(<Text key={`${match.index}-code`} style={codeStyle ? [styles.inlineCode, codeStyle] : styles.inlineCode}>{g.code}</Text>);
 		} else if (g.strongEm) {
@@ -648,3 +664,22 @@ const makeStyles = (t: Theme) =>
 		tableHeaderText: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
 		tableCode: { fontSize: type.caption1.fontSize },
 	});
+
+type ProseStyles = ReturnType<typeof makeStyles>;
+/** The same styles at any size: the token sizes are typed as exact numbers, which the quiet variant changes. */
+type MarkdownStyles = { [Name in keyof ProseStyles]: { [Key in keyof ProseStyles[Name]]: ProseStyles[Name][Key] extends number ? number : ProseStyles[Name][Key] } };
+
+const makeQuietStyles = (t: Theme): MarkdownStyles => {
+	const styles = makeStyles(t);
+	const quiet = { color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight } as const;
+	return {
+		...styles,
+		body: { ...styles.body, ...quiet },
+		heading: { ...styles.heading, ...quiet },
+		subheading: quiet,
+		minorHeading: quiet,
+		quoteText: { ...styles.quoteText, ...quiet },
+		marker: { ...styles.marker, fontSize: quiet.fontSize, lineHeight: quiet.lineHeight },
+		inlineCode: { ...styles.inlineCode, fontSize: type.caption1.fontSize },
+	};
+};
