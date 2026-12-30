@@ -71,6 +71,9 @@ export function SlideNotes({ index, onSave, slide }: { index: number; onSave?: S
 	return bar?.below ? createPortal(panel, bar.below) : panel;
 }
 
+/** In an item with no text yet, the selection is in the item itself. */
+const inList = (node: Node | null | undefined) => Boolean((node instanceof Element ? node : node?.parentElement)?.closest("li"));
+
 function NotesField({ html, index, onFormats, onSave, slide }: {
 	html: string;
 	index: number;
@@ -142,7 +145,7 @@ function NotesField({ html, index, onFormats, onSave, slide }: {
 	const onKeyDown = (event: KeyboardEvent) => {
 		const command = event.metaKey || event.ctrlKey;
 		if (command && !event.altKey && !event.shiftKey && /^[bi]$/i.test(event.key)) document.execCommand(/b/i.test(event.key) ? "bold" : "italic");
-		else if (event.key === "Tab" && !command && document.getSelection()?.anchorNode?.parentElement?.closest("li")) document.execCommand(event.shiftKey ? "outdent" : "indent");
+		else if (event.key === "Tab" && !command && inList(document.getSelection()?.anchorNode)) document.execCommand(event.shiftKey ? "outdent" : "indent");
 		else if (event.key === "Escape") fieldRef.current?.blur();
 		else return;
 		event.preventDefault();
