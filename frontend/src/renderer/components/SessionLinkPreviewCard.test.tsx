@@ -8,7 +8,7 @@ import type { SessionLinkSource } from "../lib/use-session-link-navigation";
 import type { PullRequestFacts, SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { ArtifactLinkPreviewCard, SessionLinkPreviewCard } from "./SessionLinkPreviewCard";
 
-const mocks = vi.hoisted(() => ({ source: vi.fn(), dismiss: vi.fn() }));
+const mocks = vi.hoisted(() => ({ source: vi.fn(), dismiss: vi.fn(), local: [] as WorkspaceSummary[], remote: [] as WorkspaceSummary[], connected: [] as string[], pending: [] as string[] }));
 
 vi.mock("../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => "v1" }));
 vi.mock("./ArtifactThumbnail", () => ({
@@ -16,6 +16,11 @@ vi.mock("./ArtifactThumbnail", () => ({
 }));
 vi.mock("./ArtifactSnapshotThumbnail", () => ({
 	ArtifactSnapshotThumbnail: ({ row }: { row: ArtifactRow }) => <i data-testid="picture" data-drawn-by="snapshot" data-place={row.cloud ? "cloud" : row.hostId ?? "local"} />,
+}));
+
+vi.mock("../hooks/useWorkspaceQuery", () => ({
+	useWorkspaceQuery: () => ({ data: mocks.local, isLoading: false, isError: false, cloudSources: { own: "ready", shared: "ready" } }),
+	useRemoteWorkspaces: () => ({ data: mocks.remote, pendingHostIds: mocks.pending, failedHostIds: [], loadedSessionHostIds: mocks.connected }),
 }));
 
 vi.mock("../lib/use-session-link-navigation", () => ({
@@ -115,8 +120,55 @@ describe("SessionLinkPreviewCard", () => {
 
 		mocks.source.mockReturnValue(source());
 		view.rerender(<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" />);
-		expect(screen.getByRole("status")).toHaveTextContent("Unable to verify");
+		expect(screen.getByRole("status")).toHaveTextContent("Session not found");
+		expect(screen.getByRole("status")).toHaveTextContent("worker-367");
 		expect(screen.queryByText(/sidebar/i)).not.toBeInTheDocument();
+	});
+
+	describe("in a chat on another machine that does not have the session", () => {
+		const here = workspace(session({ title: "On this Mac" }));
+		const onBox = (hostId: string) => ({ ...workspace(session({ title: `On ${hostId}` })), hostId });
+		const show = (href = "ao://sessions/project-a/worker-367") => render(
+			<QueryClientProvider client={new QueryClient()}><SessionLinkPreviewCard href={href} sourceHostId="meow" /></QueryClientProvider>,
+		);
+		beforeEach(() => Object.assign(mocks, { local: [], remote: [], connected: ["meow", "box-b"], pending: [] }));
+
+		it("shows the one other place that has it", () => {
+			mocks.local = [here];
+			show();
+			expect(screen.getByText("On this Mac")).toBeInTheDocument();
+		});
+
+		it("never guesses between two places, connected or not", () => {
+			Object.assign(mocks, { local: [here], remote: [onBox("box-off")] });
+			show();
+			expect(screen.getByRole("status")).toHaveTextContent("More than one place has a session with this ID");
+		});
+
+		it("waits for a machine whose first list may hold it too", () => {
+			Object.assign(mocks, { local: [here], pending: ["box-b"] });
+			show();
+			expect(screen.getByRole("status", { name: "Checking…" })).toBeInTheDocument();
+		});
+
+		it("waits for its own machine's list before looking elsewhere", () => {
+			mocks.local = [here];
+			mocks.source.mockReturnValue(source({ ready: false }));
+			show();
+			expect(screen.queryByText("On this Mac")).not.toBeInTheDocument();
+			expect(screen.getByRole("status")).toHaveTextContent("Not connected");
+		});
+
+		it("says when only a computer that is away has it, or nothing does", () => {
+			mocks.remote = [onBox("box-off")];
+			const view = show();
+			expect(screen.getByRole("status")).toHaveTextContent("Not connected");
+			view.unmount();
+			mocks.remote = [];
+			show();
+			expect(screen.getByRole("status")).toHaveTextContent("Not listed on this computer");
+			expect(screen.getByRole("status")).toHaveTextContent("worker-367");
+		});
 	});
 
 	it("shows open for pending readiness and blocked only for real blockers", () => {
@@ -247,6 +299,13 @@ describe("ArtifactLinkPreviewCard", () => {
 		});
 		expect(new Set(texts).size).toBe(1);
 		expect(texts[0]).toContain(`${type} · Implement worker link previews`);
+	});
+
+	it("reads a file from the machine its session was found on, not the chat's own", () => {
+		Object.assign(mocks, { local: [], remote: [{ ...workspace(session({ artifactFiles: [artifact()] })), hostId: "box-b" }], connected: ["box-b"], pending: [] });
+		mocks.source.mockReturnValue(source());
+		renderWithQuery(<ArtifactLinkPreviewCard href="ao://sessions/project-a/worker-367/artifacts/plans/plan.md" sourceHostId="box-a" />);
+		expect(screen.getByTestId("picture")).toHaveAttribute("data-place", "box-b");
 	});
 
 	it("gives a file without a picture its size instead", () => {

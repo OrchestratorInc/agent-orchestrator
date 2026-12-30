@@ -79,9 +79,10 @@ async function preloadPage(href: string) {
 	if (preview?.faviconUrl) warmImage(preview.faviconUrl, "anonymous");
 }
 
-/** The artifact a link names in its chat's own list, as every preview reads it. */
+/** The artifact a link names in its chat's own list, or in the list of the machine it names. */
 export function linkedArtifactRow(target: ArtifactLinkTarget, sourceHostId?: string): ArtifactRow | undefined {
-	const hostId = sourceHostId && sourceHostId !== LOCAL_HOST ? sourceHostId : undefined;
+	const place = target.hostId ?? sourceHostId;
+	const hostId = place && place !== LOCAL_HOST ? place : undefined;
 	const workspace = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId))?.find((candidate) => candidate.id === target.projectId);
 	const session = workspace?.sessions.find((candidate) => candidate.id === target.sessionId);
 	const artifact = artifactAtPath(session?.artifactFiles, target.path);
