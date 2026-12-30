@@ -822,6 +822,22 @@ func TestWorkerQuestionGoesStraightToTheUser(t *testing.T) {
 			r.wakes("asked", 0)
 		})
 	}
+	t.Run("whether to review a pull request", func(t *testing.T) {
+		r := newQuestionRig(t)
+		r.must(r.store.UpsertActivity(r.ctx, r.chatID, "", domain.ConversationActivity{
+			ID: "review", Kind: domain.ActivityKindUserInput, Status: domain.ActivityStatusPending, Summary: "Want it reviewed?", RequestID: "review", ProviderItemID: "review",
+			Detail: []byte(`{"schema":{"_meta":{"ao/review":{"prs":[]}},"properties":{"question_0":{"type":"string"}}}}`),
+		}, r.now))
+		r.must(r.alerts.Notify(r.ctx, ports.NotificationIntent{Type: domain.NotificationNeedsInput, SessionID: r.worker, ProjectID: "proj"}))
+		r.pass()
+		r.userSees("asked", 1, 1)
+		r.wakes("asked", 0)
+		orchestrator, _, err := r.store.GetSession(r.ctx, r.orchestratorID())
+		r.must(err)
+		if note, _ := r.needsYou().UserMessage(r.ctx, orchestrator); note != "" {
+			t.Fatalf("the orchestrator is asked to pass on an answer only the user gives: %s", note)
+		}
+	})
 	t.Run("a permission request", func(t *testing.T) {
 		r := newQuestionRig(t)
 		r.question("Which region?")

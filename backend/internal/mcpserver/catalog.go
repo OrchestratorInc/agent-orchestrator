@@ -780,7 +780,7 @@ var catalog = []catalogTool{
 	{
 		name: "pending_respond", title: "Answer a pending request", act: true, notSelf: true,
 		desc: "Answers an approval or a question from pending_list. For an approval, give one of its decision ids. " +
-			"For a question, give action accept with content, or decline.",
+			"For a question, give action accept with content, or decline. Only the user answers whether to review a pull request.",
 		props: map[string]any{
 			"sessionId":  otherSessionProp,
 			"requestId":  stringProp("requestId from pending_list."),

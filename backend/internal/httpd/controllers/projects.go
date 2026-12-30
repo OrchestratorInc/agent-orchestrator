@@ -39,6 +39,7 @@ func (c *ProjectsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Put("/projects/{id}/config", c.setConfig)
 	r.Patch("/projects/{id}/permissions", c.setPermissions)
 	r.Delete("/projects/{id}/permissions", c.forgetPermissions)
+	r.Patch("/projects/{id}/reviews", c.setReviews)
 	r.Patch("/projects/{id}/instructions", c.setInstructions)
 	r.Patch("/projects/{id}/identity", c.setIdentity)
 	r.Get("/projects/{id}/repos", c.listRepos)
@@ -333,6 +334,24 @@ func (c *ProjectsController) forgetPermissions(w http.ResponseWriter, r *http.Re
 		return
 	}
 	p, err := c.Mgr.ForgetPermissions(r.Context(), projectID(r))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ProjectResponse{Project: p})
+}
+
+func (c *ProjectsController) setReviews(w http.ResponseWriter, r *http.Request) {
+	if c.Mgr == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/projects/{id}/reviews")
+		return
+	}
+	var in projectsvc.SetReviewsInput
+	if err := decodeJSONStrict(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	p, err := c.Mgr.SetReviews(r.Context(), projectID(r), in)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

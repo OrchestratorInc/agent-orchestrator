@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/access"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/caller"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
@@ -17,6 +19,7 @@ const askRequestPrefix = "ao-ask-"
 
 type askQuestion struct {
 	questions []askuser.Question
+	review    *reviewOffer
 	answered  chan askuser.Response
 	waiting   bool
 	announced bool
@@ -32,11 +35,20 @@ func (s *Service) AskQuestions(ctx context.Context, id domain.SessionID, questio
 	if err != nil {
 		return askuser.Response{}, err
 	}
+	var review *reviewOffer
+	if len(questions) == 1 && questions[0].ReviewPR != "" {
+		if review, err = s.offerReview(ctx, record, questions[0]); err != nil {
+			return askuser.Response{}, err
+		}
+		if review == nil {
+			return askuser.Response{Status: askuser.StatusNotAsked}, nil
+		}
+	}
 	controller, err := s.Controller(id)
 	if err != nil {
 		return askuser.Response{}, err
 	}
-	return controller.AskQuestions(ctx, questions, askuser.Wait(string(record.Harness)))
+	return controller.askWithReview(ctx, questions, review, askuser.Wait(string(record.Harness)))
 }
 
 // AskQuestions draws the questions as a pending question in the chat, the
@@ -44,10 +56,21 @@ func (s *Service) AskQuestions(ctx context.Context, id domain.SessionID, questio
 // A question still open after that stays in the chat, and its answer reaches
 // the agent as the user's next message.
 func (c *Controller) AskQuestions(ctx context.Context, questions []askuser.Question, wait time.Duration) (askuser.Response, error) {
-	question := &askQuestion{questions: questions, answered: make(chan askuser.Response, 1), waiting: true}
-	requestID, err := c.showQuestion(ctx, askRequestPrefix, question)
+	return c.askWithReview(ctx, questions, nil, wait)
+}
+
+func (c *Controller) askWithReview(ctx context.Context, questions []askuser.Question, review *reviewOffer, wait time.Duration) (askuser.Response, error) {
+	questions, err := askuser.Validate(questions)
 	if err != nil {
 		return askuser.Response{}, err
+	}
+	question := &askQuestion{questions: questions, review: review, answered: make(chan askuser.Response, 1), waiting: true}
+	requestID, joined, err := c.showOrJoinQuestion(ctx, question)
+	if err != nil {
+		return askuser.Response{}, err
+	}
+	if joined {
+		return askuser.Response{Status: askuser.StatusPending, RequestID: requestID}, nil
 	}
 
 	timer := time.NewTimer(wait)
@@ -69,6 +92,20 @@ func (c *Controller) AskQuestions(ctx context.Context, questions []askuser.Quest
 	return askuser.Response{Status: askuser.StatusPending, RequestID: requestID}, nil
 }
 
+// showOrJoinQuestion draws question in the chat, or adds its review offer to the review question already open there.
+func (c *Controller) showOrJoinQuestion(ctx context.Context, question *askQuestion) (requestID string, joined bool, err error) {
+	if question.review != nil {
+		c.reviewAskMu.Lock()
+		defer c.reviewAskMu.Unlock()
+		open, err := c.joinReviewQuestion(ctx, question.questions[0], question.review)
+		if err != nil || open != "" {
+			return open, open != "", err
+		}
+	}
+	requestID, err = c.showQuestion(ctx, askRequestPrefix, question)
+	return requestID, false, err
+}
+
 // AskReport asks the user, in a worker's chat, what its blocked report says. The answer is the worker's next message.
 func (s *Service) AskReport(ctx context.Context, id domain.SessionID, reportID, text string) error {
 	if _, err := s.requireChatSession(ctx, id); err != nil {
@@ -82,7 +119,6 @@ func (s *Service) AskReport(ctx context.Context, id domain.SessionID, reportID, 
 }
 
 func (c *Controller) showAskQuestion(ctx context.Context, requestID string, question *askQuestion) error {
-	message, schema := askuser.Form(question.questions)
 	c.mu.Lock()
 	if c.state == ports.ChatControllerStopped {
 		c.mu.Unlock()
@@ -98,7 +134,7 @@ func (c *Controller) showAskQuestion(ctx context.Context, requestID string, ques
 	event := ports.ChatEvent{
 		Kind: ports.ChatEventInputRequested, ProviderTurnID: providerTurnID, ProviderEventID: requestID, RequestID: requestID, ProviderItemID: requestID,
 		ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusPending,
-		Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: message, Schema: schema},
+		Input: reviewInput(question.questions, question.review),
 	}
 	projected, _, err := c.projectEvent(ctx, event)
 	if err != nil || !projected {
@@ -128,7 +164,14 @@ func (c *Controller) restoreAskQuestions(activities []domain.ConversationActivit
 		if c.askQuestions == nil {
 			c.askQuestions = map[string]*askQuestion{}
 		}
-		c.askQuestions[activity.RequestID] = &askQuestion{questions: askuser.FormQuestions(detail.Schema)}
+		var schema struct {
+			Meta map[string]json.RawMessage `json:"_meta"`
+		}
+		var review *reviewOffer
+		if json.Unmarshal(detail.Schema, &schema) == nil && schema.Meta[domain.ReviewQuestionMetaKey] != nil {
+			_ = json.Unmarshal(schema.Meta[domain.ReviewQuestionMetaKey], &review)
+		}
+		c.askQuestions[activity.RequestID] = &askQuestion{questions: askuser.FormQuestions(detail.Schema), review: review}
 	}
 }
 
@@ -147,12 +190,24 @@ func (c *Controller) showQuestion(ctx context.Context, idPrefix string, question
 // the answer as its result; otherwise an accepted answer is returned as a
 // ChatInputAnswerMessage for the caller to send as the user's next message.
 func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, response ports.ChatInputResponse) (bool, error) {
+	c.reviewAskMu.Lock()
 	c.mu.Lock()
 	question := c.askQuestions[requestID]
-	delete(c.askQuestions, requestID)
+	fromAgent := question != nil && question.review != nil && (caller.From(ctx) != "" || access.CallerFrom(ctx).Kind == access.CallerToken)
+	changed := question != nil && response.Action == ports.ChatInputActionAccept && question.review.hasUnseenPR(response.Content)
+	if !changed && !fromAgent {
+		delete(c.askQuestions, requestID)
+	}
 	c.mu.Unlock()
+	c.reviewAskMu.Unlock()
 	if question == nil {
 		return false, nil
+	}
+	if fromAgent {
+		return true, ErrReviewQuestionUserOnly
+	}
+	if changed {
+		return true, ErrReviewQuestionChanged
 	}
 	result := askuser.Response{Status: askuser.StatusSkipped, RequestID: requestID}
 	if response.Action == ports.ChatInputActionAccept {

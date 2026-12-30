@@ -4500,6 +4500,34 @@ func (s *Store) ResolveApproval(
 	return nil
 }
 
+// UpdatePendingInput rewrites a question that is still open, and reports false once it is answered or closed.
+func (s *Store) UpdatePendingInput(ctx context.Context, conversationID, requestID, summary, detailJSON string, now time.Time) (bool, error) {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	rows, err := q.UpdatePendingConversationInput(ctx, gen.UpdatePendingConversationInputParams{
+		Summary: summary, DetailJson: detailJSON, UpdatedAt: now, ConversationID: conversationID, RequestID: requestID,
+	})
+	if err != nil {
+		return false, errors.Errorf("update input %s: %w", requestID, err)
+	}
+	return rows > 0, nil
+}
+
+// LastReviewAnswer reports whether the user has answered a review question in the project, and the reviewer they last chose.
+func (s *Store) LastReviewAnswer(ctx context.Context, project domain.ProjectID) (reviewer domain.ReviewerConfig, answered bool, err error) {
+	raw, err := s.qr.LastReviewAnswer(ctx, optionalProjectID(project))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ReviewerConfig{}, false, nil
+	}
+	if err != nil {
+		return domain.ReviewerConfig{}, false, errors.Errorf("last review answer in %s: %w", project, err)
+	}
+	if raw != "" && (json.Unmarshal([]byte(raw), &reviewer) != nil || !reviewer.Harness.IsKnown()) {
+		reviewer = domain.ReviewerConfig{}
+	}
+	return reviewer, true, nil
+}
+
 // HasPendingConversationInteractions reports whether the durable conversation
 // still contains an actionable approval or structured-input request.
 func (s *Store) HasPendingConversationInteractions(ctx context.Context, conversationID string) (bool, error) {

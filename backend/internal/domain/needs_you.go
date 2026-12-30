@@ -53,6 +53,19 @@ type OpenInteraction struct {
 	CreatedAt time.Time
 }
 
+// ReviewQuestionMetaKey marks a question's schema as asking whether to review pull requests.
+const ReviewQuestionMetaKey = "ao/review"
+
+// AsksForReview reports a question whether to review pull requests, which only the user answers.
+func (i OpenInteraction) AsksForReview() bool {
+	var detail struct {
+		Schema struct {
+			Meta map[string]json.RawMessage `json:"_meta"`
+		} `json:"schema"`
+	}
+	return json.Unmarshal(i.Detail, &detail) == nil && detail.Schema.Meta[ReviewQuestionMetaKey] != nil
+}
+
 // SettledInteraction is when an approval or question that no longer waits opened and settled.
 type SettledInteraction = needsyou.SettledInteraction
 

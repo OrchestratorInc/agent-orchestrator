@@ -82,6 +82,37 @@ func (q *Queries) CountActivePRsByNumber(ctx context.Context, number int64) (int
 	return count, err
 }
 
+const countRecentPRReviewUse = `-- name: CountRecentPRReviewUse :one
+SELECT COUNT(*) AS prs, COUNT(reviewed.pr_url) AS reviewed
+FROM pr
+JOIN sessions ON sessions.id = pr.session_id
+LEFT JOIN (
+    SELECT DISTINCT review_run.pr_url FROM review_run
+    WHERE review_run.trigger_source IN ('manual', 'auto') AND review_run.created_at >= ?1
+) AS reviewed ON reviewed.pr_url = pr.url
+WHERE sessions.kind = 'worker'
+  AND pr.url != ?2
+  AND COALESCE(pr.created_at_provider, pr.updated_at) >= ?1
+`
+
+type CountRecentPRReviewUseParams struct {
+	Since     time.Time
+	ExceptURL string
+}
+
+type CountRecentPRReviewUseRow struct {
+	Prs      int64
+	Reviewed int64
+}
+
+// Reviews an agent started do not count: they say nothing about what the user does.
+func (q *Queries) CountRecentPRReviewUse(ctx context.Context, arg CountRecentPRReviewUseParams) (CountRecentPRReviewUseRow, error) {
+	row := q.db.QueryRowContext(ctx, countRecentPRReviewUse, arg.Since, arg.ExceptURL)
+	var i CountRecentPRReviewUseRow
+	err := row.Scan(&i.Prs, &i.Reviewed)
+	return i, err
+}
+
 const deletePRAlias = `-- name: DeletePRAlias :exec
 DELETE FROM pr_url_alias WHERE alias_url = ?
 `

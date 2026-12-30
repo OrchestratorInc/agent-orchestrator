@@ -608,6 +608,16 @@ func (s *Store) GetPR(ctx context.Context, url string) (domain.PullRequest, bool
 	return prRowFromGen(p), true, nil
 }
 
+// CountRecentPRReviewUse returns how many pull requests workers opened since then, except one, and how many of them the
+// user reviewed, by hand or with Auto review.
+func (s *Store) CountRecentPRReviewUse(ctx context.Context, since time.Time, except string) (prs, reviewed int, err error) {
+	row, err := s.qr.CountRecentPRReviewUse(ctx, gen.CountRecentPRReviewUseParams{Since: since.UTC(), ExceptURL: except})
+	if err != nil {
+		return 0, 0, errors.Errorf("count recent pr reviews: %w", err)
+	}
+	return int(row.Prs), int(row.Reviewed), nil
+}
+
 // FindPR returns the stored row for pr, matched by URL or, after a repository rename, by provider identity.
 func (s *Store) FindPR(ctx context.Context, pr domain.PullRequest) (domain.PullRequest, bool, error) {
 	row, ok, err := s.GetPR(ctx, pr.URL)
