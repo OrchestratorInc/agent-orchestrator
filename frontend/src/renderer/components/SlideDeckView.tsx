@@ -69,6 +69,10 @@ const TOOLBAR_GAP = 8;
 // Below this the rail hides at the edge, opened on hover over the slide; above it, it stays beside the slide.
 const DOCK_MIN_WIDTH = 760;
 const RAIL_CLOSE_DELAY_MS = 60;
+/** How far apart the grip's marks move as the rail opens, against their spacing in the grip. */
+const RAIL_SPREAD = 2.5;
+/** The rail's size against its own as it starts to open from the grip, and as it finishes closing into it. */
+const RAIL_FOLDED = 0.5;
 // The grip's gutter: its inset, its width and a gap before the slide.
 const GRIP_SPACE = 8 + 22 + 4;
 const MAX_GRIP_TICKS = 12;
@@ -720,39 +724,28 @@ const SlideRail = memo(function SlideRail({ docked, index, onChange, onHistory, 
 	const { t } = useTranslation();
 	const listRef = useRef<HTMLOListElement>(null);
 	const navRef = useRef<HTMLElement>(null);
-	const cardRef = useRef<HTMLDivElement>(null);
-	const scrollerRef = useRef<HTMLDivElement>(null);
-	const thumbsRef = useRef<HTMLDivElement>(null);
 	const ticksRef = useRef<HTMLDivElement>(null);
 	const [open, setOpen] = useState(false);
-	// Where things go: the card folded onto the grip, and each slide's mark at its slide (open) or in the grip (closed).
-	const [geometry, setGeometry] = useState<{ fold: string; rows: { open: string; closed: string }[] }>();
+	// Each slide's mark, its size and where it sits: in the grip (closed) or spread a little apart from its middle (open).
+	const [geometry, setGeometry] = useState<{ width: number; height: number; rows: { open: string; closed: string }[] }>();
 	const measure = useCallback(() => {
 		const nav = navRef.current;
-		const card = cardRef.current;
-		const scroller = scrollerRef.current;
-		const thumbs = thumbsRef.current;
 		const marks = Array.from(ticksRef.current?.children ?? [], (mark) => mark.getBoundingClientRect());
-		if (!nav || !card || !scroller || !thumbs || marks.length === 0) return undefined;
+		if (!nav || marks.length === 0) return undefined;
 		const area = nav.getBoundingClientRect();
-		const first = marks[0]!;
-		const pitch = marks[1] ? marks[1].top - first.top : first.height;
-		const left = card.offsetLeft + scroller.offsetLeft + thumbs.offsetLeft - scroller.scrollLeft;
-		const top = card.offsetTop + scroller.offsetTop + thumbs.offsetTop - scroller.scrollTop;
-		// The card folds so each slide's middle lands on its mark's.
-		const scaleX = first.width / THUMB_WIDTH;
-		const scaleY = pitch / (THUMB_HEIGHT + THUMB_GAP);
-		const foldX = first.left + first.width / 2 - area.left - card.offsetLeft - scaleX * (left - card.offsetLeft + THUMB_WIDTH / 2);
-		const foldY = first.top + first.height / 2 - area.top - card.offsetTop - scaleY * (top - card.offsetTop + THUMB_HEIGHT / 2);
+		const { width, height } = marks[0]!;
+		const middle = (marks[0]!.top + marks.at(-1)!.bottom) / 2 - area.top;
 		const count = slides.length;
 		const rows = Array.from({ length: count }, (_, i) => {
 			const mark = marks[count > marks.length ? Math.round((i * (marks.length - 1)) / (count - 1)) : i]!;
+			const x = mark.left - area.left;
+			const y = mark.top - area.top;
 			return {
-				open: `translate(${left}px, ${top + i * (THUMB_HEIGHT + THUMB_GAP)}px)`,
-				closed: `translate(${mark.left - area.left}px, ${mark.top - area.top}px) scale(${mark.width / THUMB_WIDTH}, ${mark.height / THUMB_HEIGHT})`,
+				open: `translate(${x}px, ${middle + (y + height / 2 - middle) * RAIL_SPREAD - height / 2}px)`,
+				closed: `translate(${x}px, ${y}px)`,
 			};
 		});
-		return { fold: `translate(${foldX}px, ${foldY}px) scale(${scaleX}, ${scaleY})`, rows };
+		return { width, height, rows };
 	}, [slides.length]);
 	const remeasure = useCallback(() => setGeometry(measure()), [measure]);
 	const closeTimer = useRef<number | undefined>(undefined);
@@ -777,8 +770,8 @@ const SlideRail = memo(function SlideRail({ docked, index, onChange, onHistory, 
 		return () => observer.disconnect();
 	}, [docked, remeasure]);
 	const shown = docked || open;
-	const motion = cn("motion-reduce:transition-none duration-(--duration-quick)", open ? "ease-out" : "ease-in-out");
-	// The card's pictures, numbers and surface fade as it folds, leaving the marks under it.
+	const motion = cn("motion-reduce:transition-none duration-(--duration-fast)", open ? "ease-out" : "ease-in-out");
+	// The card's pictures, numbers and surface fade in place, over the marks spreading under it.
 	const fading = docked ? undefined : cn("transition-opacity", motion, !open && "opacity-0");
 	const sensors = useReorderSensors();
 	const clickGuard = usePostDragClickGuard();
@@ -827,15 +820,15 @@ const SlideRail = memo(function SlideRail({ docked, index, onChange, onHistory, 
 			{docked ? null : (
 				<SlideGrip count={slides.length} label={t("artifacts.slides.list")} onPointerEnter={show} onPointerLeave={hide} onOpen={show} open={open} ticksRef={ticksRef} />
 			)}
-			{/* The grip's marks, one a slide: opening, each moves out to its slide and grows into it under the card fading in; closing,
-			    they draw back together into the grip as the card folds and fades. */}
+			{/* The grip's marks, one a slide, keep their size: opening, they spread a little apart under the card fading in;
+			    closing, they draw back together into the grip as it fades. */}
 			{docked || !geometry ? null : (
 				<div aria-hidden="true" className="pointer-events-none absolute inset-0">
 					{geometry.rows.map((row, i) => (
 						<span
 							className={cn("absolute top-0 left-0 rounded-full bg-current transition-transform", motion, i === index ? "text-foreground" : "text-muted-foreground")}
 							key={slideId(i)}
-							style={{ width: THUMB_WIDTH, height: THUMB_HEIGHT, transformOrigin: "0 0", transform: open ? row.open : row.closed }}
+							style={{ width: geometry.width, height: geometry.height, transform: open ? row.open : row.closed }}
 						/>
 					))}
 				</div>
@@ -844,7 +837,7 @@ const SlideRail = memo(function SlideRail({ docked, index, onChange, onHistory, 
 			<div
 				className={cn(
 					"relative flex min-h-0 flex-col",
-					!docked && cn(motion, open ? "transition-transform" : "invisible transition-[transform,visibility]"),
+					!docked && cn("transition-[transform,visibility]", motion, !open && "invisible"),
 					shown && "pointer-events-auto",
 				)}
 				onBlur={docked ? undefined : (event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) hide(); }}
@@ -852,11 +845,10 @@ const SlideRail = memo(function SlideRail({ docked, index, onChange, onHistory, 
 				onFocus={docked ? undefined : show}
 				onPointerEnter={docked ? undefined : show}
 				onPointerLeave={docked ? undefined : hide}
-				ref={cardRef}
-				style={docked ? undefined : { transformOrigin: "0 0", transform: open ? "none" : geometry?.fold ?? "scale(0.05)" }}
+				style={docked ? undefined : { transformOrigin: "0 50%", transform: open ? "none" : `scale(${RAIL_FOLDED})` }}
 			>
 				{docked ? null : <div aria-hidden="true" className={cn("pointer-events-none absolute inset-0", floatingSurface, fading)} style={{ borderRadius: RAIL_RADIUS }} />}
-				<div className="relative min-h-0 overflow-y-auto p-3" onScroll={docked ? undefined : remeasure} ref={scrollerRef}>
+				<div className="relative min-h-0 overflow-y-auto p-3">
 					<DndContext collisionDetection={closestCenter} id="slide-reorder" onDragEnd={onDragEnd} sensors={sensors}>
 						<SortableDropLine order={order} />
 						<SortableContext items={ids} strategy={verticalListSortingStrategy}>
@@ -864,7 +856,7 @@ const SlideRail = memo(function SlideRail({ docked, index, onChange, onHistory, 
 								<div aria-hidden="true" className={cn("flex w-4 flex-col text-right text-caption text-muted-foreground tabular-nums", fading)} style={{ gap: THUMB_GAP }}>
 									{ids.map((id, i) => <span className={cn("shrink-0", i === index && "text-foreground")} key={id} style={{ height: THUMB_HEIGHT }}>{i + 1}</span>)}
 								</div>
-								<div className="relative shrink-0" ref={thumbsRef} style={{ width: THUMB_WIDTH }}>
+								<div className="relative shrink-0" style={{ width: THUMB_WIDTH }}>
 									<div className={cn("absolute inset-0", fading)}>{pictures}</div>
 									<ol className={cn("relative flex flex-col", fading)} ref={listRef} style={{ gap: THUMB_GAP }}>
 										{ids.map((id, i) => (
@@ -902,6 +894,7 @@ function SlideGrip({ count, label, onOpen, onPointerEnter, onPointerLeave, open,
 	ticksRef: RefObject<HTMLDivElement | null>;
 }) {
 	const ticks = Math.min(count, MAX_GRIP_TICKS);
+	const arrow = cn("size-icon-xs transition-opacity duration-(--duration-fast) motion-reduce:transition-none", open ? "opacity-0 ease-out" : "ease-in-out");
 	return (
 		<Pressable
 			aria-expanded={open}
@@ -912,12 +905,12 @@ function SlideGrip({ count, label, onOpen, onPointerEnter, onPointerLeave, open,
 			onPointerLeave={onPointerLeave}
 			type="button"
 		>
-			<ChevronUp aria-hidden="true" className="size-icon-xs" />
+			<ChevronUp aria-hidden="true" className={arrow} />
 			{/* Where the marks sit closed; the rail draws them, so they can move out to their slides. */}
 			<div aria-hidden="true" className="invisible flex flex-col items-center gap-1.5" ref={ticksRef}>
 				{Array.from({ length: ticks }, (_, i) => <span className="h-0.5 w-2" key={i} />)}
 			</div>
-			<ChevronDown aria-hidden="true" className="size-icon-xs" />
+			<ChevronDown aria-hidden="true" className={arrow} />
 		</Pressable>
 	);
 }
