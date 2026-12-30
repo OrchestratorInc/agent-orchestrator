@@ -174,8 +174,8 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 		return err
 	}
 	if before.Session.Activity.State == "active" && !opts.steer {
-		return fmt.Errorf("%[1]s is in the middle of a turn, so --wait would return when that turn ends, before this message is answered; "+
-			"run `ao session wait %[1]s` first, or add --steer. The message was not sent", session)
+		return errors.New(c.onHost(fmt.Sprintf("%[1]s is in the middle of a turn, so --wait would return when that turn ends, before this message is answered; "+
+			"run `ao session wait %[1]s` first, or add --steer. The message was not sent", session)))
 	}
 	delivery, err := c.sendMessage(cmd.Context(), opts)
 	if err != nil {
@@ -316,6 +316,10 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 		opts.result.SessionID = session
 	}
 	handle := deliveryHandle(strings.TrimSpace(opts.clientMessageID), opts.files)
+	toCloud := c.onCloud() && !c.daemonHosted()
+	if toCloud && handle == "" {
+		handle = uuid.NewString()
+	}
 	name, sender, host := c.sender(ctx)
 	message := domain.WithoutSenderHeader(opts.message, name, c.fromSession)
 	prefix := "[from " + sender + "] "
@@ -339,6 +343,10 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 			return c.postMessage(ctx, path+"/send", sendAPIRequest{ClientMessageID: handle, Message: message, SenderSessionID: sender, SenderName: name, SenderHost: host, UserAuthored: sender == ""}, raw, opts.files, handle)
 		})
 		if err != nil && !raw.succeeded {
+			var refused apiResponseError
+			if toCloud && len(opts.files) == 0 && (errors.Is(err, errDaemonUnavailable) || errors.As(err, &refused) && refused.StatusCode >= 500) {
+				return "", fmt.Errorf("%w; the message may have arrived; repeat the same command with --steer --client-message-id %s, which cannot deliver it twice", err, handle)
+			}
 			return "", err
 		}
 		var receipt sendAPIResponse
