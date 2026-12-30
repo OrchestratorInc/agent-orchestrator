@@ -4,6 +4,7 @@ import type { ChatConfigOption, ConversationSnapshot } from "./types";
 
 vi.mock("react-native", () => ({ BackHandler: { addEventListener: () => ({ remove: () => {} }) }, Keyboard: { addListener: () => ({ remove: () => {} }) } }));
 
+import { toSnapshot, type WireSnapshot } from "./wire";
 import { pendingSwitchChoices, permissionChoices, permissionsFixed, switchBackMode, useChatPermissions } from "./useChatPermissions";
 
 const snapshot = (over: Partial<ConversationSnapshot> = {}): ConversationSnapshot => ({
@@ -119,6 +120,12 @@ describe("chat permissions", () => {
 
 	it("offers a read-only Codex no looser mode, running or picked", () => {
 		const readOnly = [expect.objectContaining({ label: "Read only", selected: true })];
+		// What this daemon sends, then what 0.16.2 sends for a Codex subagent.
+		for (const settings of [{ readOnly: true }, { approvalMode: "ask" }]) {
+			render({ snapshot: toSnapshot({ ...snapshot({ harness: "codex" }), settings } as unknown as WireSnapshot) });
+			expect(permissions.choices).toEqual(readOnly);
+			act(() => renderer?.unmount());
+		}
 		const running = render({ snapshot: snapshot({ harness: "codex", codexReadOnly: true, settings: { readOnly: true } }) });
 		expect(permissions.choices).toEqual(readOnly);
 		expect(permissions.note).toContain("Start a new session");

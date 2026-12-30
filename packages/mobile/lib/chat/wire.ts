@@ -24,6 +24,8 @@ export type WireSnapshot = Omit<ConversationSnapshot, "items" | "controller" | "
 };
 
 export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
+	// Daemons up to 0.16.2 send "ask" instead of readOnly.
+	const sentAsk = (wire.settings?.approvalMode as string | undefined) === "ask";
 	// The wire's rows become `items`; carried along as well, every page held each
 	// row twice, and every read compared and saved both copies.
 	const { messages: wireMessages, activities: wireActivities, ...page } = wire;
@@ -49,8 +51,8 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		settings: {
 			model: wire.settings?.model || undefined,
 			reasoningEffort: wire.settings?.reasoningEffort || undefined,
-			approvalMode: (wire.settings?.approvalMode as ApprovalMode | undefined) || undefined,
-			readOnly: wire.settings?.readOnly === true || undefined,
+			approvalMode: sentAsk ? undefined : (wire.settings?.approvalMode as ApprovalMode | undefined) || undefined,
+			readOnly: sentAsk || wire.settings?.readOnly === true || undefined,
 			// Fast mode, where the model has one: dropped here, it always read Off,
 			// and the bolt fell back to Off once its save went unconfirmed.
 			fastMode: wire.settings?.fastMode === true || undefined,
