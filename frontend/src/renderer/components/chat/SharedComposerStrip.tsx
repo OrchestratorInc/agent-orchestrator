@@ -32,10 +32,6 @@ export interface SharedComposerStripProps {
 	error?: string;
 }
 
-export function sharedComposerStripShows({ people, collaboration, canWrite, waitingFor }: Pick<SharedComposerStripProps, "people" | "collaboration" | "canWrite" | "waitingFor">): boolean {
-	return people.length > 0 || !canWrite || Boolean(waitingFor) || Boolean(collaboration.writeRequests?.length);
-}
-
 /**
  * The strip above the composer of a session people write in together: who is
  * here or typing, whose draft to look at, whether others may read this

@@ -8,7 +8,8 @@
 
 import { type Query, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
-import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { useEffect } from "react";
+import { apiClient, apiErrorMessage, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "../lib/api-client";
 import { getEventsConnectionState } from "../lib/events-connection";
 import { backgroundCIClient, clientForHost } from "../lib/host-clients";
 import { setArchiveOnMergeSnapshot } from "../lib/archive-on-merge-snapshot";
@@ -174,10 +175,21 @@ export function useSettings(hostId?: string, enabled = true) {
 }
 
 /**
- * Drives the local settings poll from one place. Mounted once by the shell; it
+ * Drives the local settings poll from one place. Mounted once at the root; it
  * never re-renders its host (notifyOnChangeProps: []), it only keeps the timer.
  */
 export function useSettingsPolling() {
+	const queryClient = useQueryClient();
+	useEffect(() => {
+		// A read from before the daemon's address was known waits out its retries, up to 16 s: read again once it is.
+		const readNow = (addressChanged: boolean) => {
+			const state = queryClient.getQueryState(settingsQueryKey);
+			if (!hasTrustedApiBaseUrl() || !state || state.data !== undefined || (!addressChanged && state.fetchFailureCount === 0)) return;
+			void queryClient.cancelQueries({ queryKey: settingsQueryKey, exact: true }).then(() => queryClient.refetchQueries({ queryKey: settingsQueryKey, exact: true }));
+		};
+		readNow(false);
+		return subscribeApiBaseUrl(() => readNow(true));
+	}, [queryClient]);
 	useQuery({ ...settingsQueryOptions(), refetchInterval: settingsRefetchInterval, notifyOnChangeProps: [] });
 }
 

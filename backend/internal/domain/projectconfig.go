@@ -91,6 +91,9 @@ type ProjectConfig struct {
 	// after spawn.
 	AutoReview bool `json:"autoReview,omitempty"`
 
+	// ReviewQuestionOff stops Orchestrator asking whether to review a ready pull request.
+	ReviewQuestionOff bool `json:"reviewQuestionOff,omitempty"`
+
 	// TerminateOnPRMerge controls whether new worker sessions spawned for this project
 	// have PR-merge auto-termination enabled by default. Nil falls back to the
 	// user/global default. Users can still override the per-session toggle after spawn.
@@ -234,6 +237,22 @@ func (c ProjectConfig) ResolveReviewerHarness(worker AgentHarness) ReviewerHarne
 		return ReviewerKimchi
 	}
 	return FallbackReviewerHarness
+}
+
+// WithReviews turns the review question on or off and, given a reviewer, has it review every pull request. The reviewer
+// keeps its saved permission mode unless it names one.
+func (c ProjectConfig) WithReviews(reviewer *ReviewerConfig, ask bool) ProjectConfig {
+	c.ReviewQuestionOff = !ask
+	if reviewer == nil {
+		return c
+	}
+	next := *reviewer
+	if len(c.Reviewers) > 0 && c.Reviewers[0].Harness == next.Harness && next.AgentConfig.Permissions == "" {
+		next.AgentConfig.Permissions = c.Reviewers[0].AgentConfig.Permissions
+	}
+	c.Reviewers = []ReviewerConfig{next}
+	c.AutoReview = true
+	return c
 }
 
 // DefaultWorkerReviewer is the reviewer a project gets when it configures no

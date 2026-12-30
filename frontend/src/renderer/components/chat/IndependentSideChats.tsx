@@ -324,7 +324,7 @@ export function SideComposer({
 						enterSends={enterSends}
 						disabled={dictating}
 						dictating={dictating}
-						finishing={dictation.phase === "finishing"}
+						dictationStage={dictation.stage}
 						label="Side chat question"
 						placeholder={
 							ready
