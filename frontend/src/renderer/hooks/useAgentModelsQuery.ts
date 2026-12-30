@@ -57,7 +57,7 @@ async function requestAgentModels(
 	signal?.throwIfAborted();
 	if (result.error) throw apiErrorException(result.error);
 	const catalog = result.data as AgentModelCatalog;
-	const normalized = agentId === "claude-code" ? { ...catalog, models: foldClaudeAliasDefault(catalog.models) } : catalog;
+	const normalized = agentId === "claude-code" ? { ...catalog, models: catalog.refreshState === "queued" ? [] : foldClaudeAliasDefault(catalog.models) } : catalog;
 	if (mode !== "cached" || catalogOnly) {
 		const snapshot = catalogOnly ? withCachedModelUsage(normalized, readCachedAgentModels(agentId, catalogScope, hostId)) : normalized;
 		cacheAgentModels(snapshot, agentId, catalogScope, hostId);
@@ -162,8 +162,12 @@ function sharedRefresh(agentId: string, scope: string, mode: "refresh" | "revali
 const loginRevisions = new WeakMap<QueryClient, Map<string, number>>();
 const loginScope = (agentId: string, hostId?: string) => JSON.stringify([hostId || LOCAL_HOST, agentId]);
 
+export function agentModelLoginRevision(client: QueryClient, agentId: string, hostId?: string) {
+	return loginRevisions.get(client)?.get(loginScope(agentId, hostId)) ?? 0;
+}
+
 export function agentModelCatalogRevision(client: QueryClient, agentId: string, catalog: AgentModelCatalog | undefined, hostId?: string) {
-	const login = loginRevisions.get(client)?.get(loginScope(agentId, hostId)) ?? 0;
+	const login = agentModelLoginRevision(client, agentId, hostId);
 	// Enriching recency must not run a second CLI, but discovery of the
 	// same model ID can change the levels it accepts.
 	return JSON.stringify([login, catalog?.fetchedAt, catalog?.validatedAt]);

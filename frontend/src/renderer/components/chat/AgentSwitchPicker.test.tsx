@@ -287,6 +287,41 @@ describe("AgentModelPicker", () => {
 	const pickerTrigger = () => screen.getByRole("button", { name: /Agent, model and reasoning effort/ });
 	const modelsLoading = () => screen.queryByRole("menuitem", { name: "Loading models…" });
 
+	it("rechecks Cursor Auto while switching agents and stops when the picker closes", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient();
+		const auto = { id: "auto", displayName: "Auto", default: true };
+		cloudModels.mockReset().mockResolvedValueOnce({ source: "worker", models: [auto] })
+			.mockResolvedValueOnce({ source: "worker", models: [auto, { id: "nova", displayName: "Nova" }] })
+			.mockResolvedValue({ source: "worker", models: [auto] });
+		const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+		const page = render(
+			<QueryClientProvider client={client}>
+				<AgentModelPicker currentHarness="claude-code" current={{ models: [], modelLabel: "Claude Code", efforts: [] }}
+					agentSwitch={{ projectId: "p", cloudOrgId: "org", agents: [{ id: "cursor", label: "Cursor" }],
+						pending: { harness: "cursor" }, onPendingChange: vi.fn() }} />
+			</QueryClientProvider>,
+		);
+		try {
+			fireEvent.keyDown(pickerTrigger(), { key: "Enter" });
+			await advance(50);
+			expect(screen.getByRole("menuitemradio", { name: /Auto/ })).toBeEnabled();
+			await advance(15_000);
+			expect(screen.getByRole("menuitemradio", { name: /Nova/ })).toBeEnabled();
+			expect(cloudModels).toHaveBeenCalledTimes(2);
+			await act(async () => { await client.invalidateQueries({ queryKey: ["cloud-agent-models"] }); });
+			await advance(50);
+			fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+			await advance(600_000);
+			expect(pickerTrigger()).toHaveAttribute("aria-expanded", "false");
+			expect(cloudModels).toHaveBeenCalledTimes(3);
+		} finally {
+			page.unmount();
+			client.clear();
+			vi.useRealTimers();
+		}
+	});
+
 	function openPendingCatalog(cloud: boolean, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
 		const onPendingChange = vi.fn();
 		const picker = (inCloud: boolean) => (

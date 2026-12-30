@@ -16,8 +16,8 @@ function ReadAgainProbe() {
 	return null;
 }
 
-function Probe({ onState }: { onState: (source: string | undefined) => void }) {
-	const { catalog } = useCloudModelCatalog({ orgId: "org-1", agent: "codex", enabled: true });
+function Probe({ onState, agent = "codex" }: { agent?: string; onState: (source: string | undefined) => void }) {
+	const { catalog } = useCloudModelCatalog({ orgId: "org-1", agent, enabled: true });
 	onState(catalog?.source);
 	return null;
 }
@@ -78,9 +78,12 @@ describe("useCloudModelCatalog", () => {
 		await after(10);
 	});
 
-	it("reads the release list less often the longer it stays the release list: 15s, 30s, 60s, 120s, up to 5 minutes", async () => {
-		listUserAgentModels.mockResolvedValue(release);
-		render(<QueryClientProvider client={new QueryClient()}><Probe onState={() => undefined} /></QueryClientProvider>);
+	it.each([
+		{ agent: "codex", catalog: release },
+		{ agent: "cursor", catalog: { source: "worker", models: [{ id: "auto", displayName: "Auto" }] } },
+	])("backs off repeated $agent reads from 15 seconds to five minutes", async ({ agent, catalog }) => {
+		listUserAgentModels.mockResolvedValue(catalog);
+		render(<QueryClientProvider client={new QueryClient()}><Probe agent={agent} onState={() => undefined} /></QueryClientProvider>);
 		let now = 0;
 		const to = async (at: number) => { await after(at - now); now = at; };
 		await to(10);

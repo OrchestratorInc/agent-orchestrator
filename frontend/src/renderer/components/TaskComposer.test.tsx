@@ -3415,6 +3415,96 @@ describe("TaskComposer", () => {
 			await waitFor(() => expect(screen.queryByTestId("model-catalog-notice")).not.toBeInTheDocument());
 		});
 
+		it("withholds the previous Claude pick until the replacement login has models", async () => {
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+			let catalog = claudeCatalog({ stale: false });
+			serveClaude(() => catalog);
+			render(<Wrap queryClient={client}><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+			const picker = () => screen.getByRole("button", { name: "Model" });
+			await userEvent.click(await screen.findByRole("button", { name: "Model" }));
+			await userEvent.click(await screen.findByText("Sonnet 5.5"));
+			await waitForTaskReady();
+			catalog = claudeCatalog({ refreshState: "queued" });
+			await act(async () => { await invalidateAgentModelCatalogs(client, "claude-code"); });
+			await waitFor(() => expect(startTask()).toBeDisabled());
+			expect(picker()).not.toHaveTextContent("Sonnet");
+			fireEvent.click(startTask());
+			expect(h.post).not.toHaveBeenCalled();
+			const reload = () => act(async () => { await client.invalidateQueries({ queryKey: ["agent-models", "claude-code"] }); });
+			catalog = claudeCatalog({ refreshState: "error", refreshError: "offline", models: [] });
+			await reload();
+			expect(startTask()).toBeDisabled();
+			catalog = claudeCatalog({ stale: false, models: [{ id: "opus", label: "Opus 5.6", isDefault: true }] });
+			await reload();
+			await waitFor(() => expect(picker()).toHaveTextContent("Opus 5.6"));
+			await waitForTaskReady();
+		});
+
+		it("keeps a verified Claude choice on expiry and resumes the open picker after a login switch", async () => {
+			vi.useFakeTimers();
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+			const picker = () => screen.getByRole("button", { name: "Model" });
+			const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+			let switchedAt: number | undefined;
+			serveClaude(() => {
+				if (switchedAt === undefined) return claudeCatalog({ inputFingerprint: "A", warningCode: "auth_expired", refreshState: "error" });
+				return Date.now() - switchedAt < 5_000
+					? claudeCatalog({ refreshState: "queued", models: [], refreshRecommended: true })
+					: claudeCatalog({ inputFingerprint: "B", models: [{ id: "opus", label: "Opus 5.6", isDefault: true }] });
+			});
+			try {
+				render(<Wrap queryClient={client}><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+				await advance(20);
+				fireEvent.pointerDown(picker(), { button: 0 });
+				if (!screen.queryByRole("menu")) fireEvent.click(picker());
+				await advance(20);
+				expect(screen.getByText("Sonnet 5.5")).toBeInTheDocument();
+				expect(startTask()).toBeEnabled();
+				switchedAt = Date.now();
+				await act(async () => { await invalidateAgentModelCatalogs(client, "claude-code"); });
+				await advance(20);
+				expect(screen.queryByText("Sonnet 5.5")).toBeNull();
+				expect(startTask()).toBeDisabled();
+				await advance(5_000);
+				expect(startTask()).toBeDisabled();
+				await advance(1_000);
+				expect(screen.getByRole("menuitem", { name: /Opus 5.6/ })).toBeEnabled();
+				expect(startTask()).toBeEnabled();
+				await advance(600_000);
+				expect(localModelReads()).toHaveLength(8);
+				expect(h.post).not.toHaveBeenCalled();
+			} finally {
+				cleanup();
+				client.clear();
+				vi.useRealTimers();
+			}
+		});
+
+		it("does not replay a Claude launch across a login change while capability recovery waits", async () => {
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+			let catalog = claudeCatalog({ stale: false });
+			serveClaude(() => catalog);
+			const recovery = Promise.withResolvers<unknown>();
+			h.post.mockImplementation(async (path: string) => path.endsWith("/models/refresh")
+				? recovery.promise
+				: { error: { code: "MODEL_CAPABILITIES_UNAVAILABLE", message: "Refresh required" } });
+			render(<Wrap queryClient={client}><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+			await userEvent.click(await screen.findByRole("button", { name: "Model" }));
+			await userEvent.click(await screen.findByText("Sonnet 5.5"));
+			await waitForTaskReady();
+			fireEvent.click(startTask());
+			await waitFor(() => expect(h.post.mock.calls.some(([path]) => path.endsWith("/models/refresh"))).toBe(true));
+			catalog = claudeCatalog({ stale: false, models: [{ id: "opus", label: "Opus 5.6", isDefault: true }] });
+			await act(async () => { await invalidateAgentModelCatalogs(client, "claude-code"); });
+			await act(async () => recovery.resolve({ data: claudeCatalog({}) }));
+			await screen.findByText(/couldn't confirm/i);
+			expect(h.post.mock.calls.filter(([path]) => path.endsWith("/delegate"))).toHaveLength(1);
+			expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Opus 5.6");
+		});
+
 		it("stays quiet about an expired login that Claude Code renews on its own", async () => {
 			h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code", { authentication: "configured" })] };
 			serveClaude(() => claudeCatalog({ warning: "the saved Claude Code login token expired", warningCode: "auth_expired" }));
@@ -3659,6 +3749,33 @@ describe("TaskComposer Cloud model catalog", () => {
 		expect(await screen.findByRole("menuitem", { name: "Sonnet 4.6" })).toBeInTheDocument();
 		expect(screen.getByRole("menuitem", { name: "Haiku 4.5" })).toBeInTheDocument();
 		expect(screen.queryByRole("menuitem", { name: "Haiku" })).not.toBeInTheDocument();
+	});
+
+	it("updates an open Cloud Cursor menu after a worker returned only Auto", async () => {
+		vi.useFakeTimers();
+		const client = cloudFixture("cursor");
+		const auto = { id: "auto", displayName: "Auto", default: true };
+		h.cloudListUserAgentModels.mockResolvedValueOnce(accountCatalog([auto]))
+			.mockResolvedValue(accountCatalog([auto, { id: "nova", displayName: "Nova" }]));
+		const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+		try {
+			render(<Wrap queryClient={client}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+			await advance(20);
+			const button = screen.getByRole("button", { name: "Model" });
+			fireEvent.pointerDown(button, { button: 0 });
+			if (!screen.queryByRole("menu")) fireEvent.click(button);
+			await advance(20);
+			expect(screen.getByRole("menuitem", { name: "Auto" })).toBeEnabled();
+			expect(startTask()).toBeEnabled();
+			await advance(15_000);
+			expect(screen.getByRole("menuitem", { name: "Nova" })).toBeEnabled();
+			await advance(600_000);
+			expect(h.cloudListUserAgentModels).toHaveBeenCalledTimes(2);
+		} finally {
+			cleanup();
+			client.clear();
+			vi.useRealTimers();
+		}
 	});
 
 	it("opens a Claude Cloud task on the catalog's default, not the Opus row that sorts first", async () => {

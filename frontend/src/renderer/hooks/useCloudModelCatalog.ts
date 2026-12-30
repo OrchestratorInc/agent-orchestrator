@@ -41,28 +41,33 @@ let focusEpoch = 0;
 focusManager.subscribe((focused) => {
 	if (focused) focusEpoch += 1;
 });
-const releaseStreaks = new WeakMap<object, { epoch: number; base: number }>();
+const unverifiedStreaks = new WeakMap<object, { epoch: number; base: number }>();
+
+function needsCatalogRefresh(agent: unknown, catalog: CloudModelCatalog | undefined) {
+	return catalog?.source === "release" || (agent === "cursor" && catalog?.source === "worker" &&
+		catalog.models.length === 1 && catalog.models[0].id === "auto");
+}
 
 /**
  * How long until a Cloud model list is read again: false once it is the
- * account's own (it does not change by itself), and a doubling wait while it
- * is still the release list. One query serves every picker of an account and
- * agent, so this is one schedule however many pickers are open.
+ * account's own, and a doubling wait for a release or Cursor Auto-only list.
+ * Every picker for the same credential shares this schedule.
  */
 export function unverifiedCatalogRefreshMs(query: Query<CloudModelCatalog, Error, CloudModelCatalog, readonly unknown[]>): number | false {
-	if (query.state.data?.source !== "release") {
-		releaseStreaks.delete(query);
+	const [, , , , agent] = query.queryKey;
+	if (!needsCatalogRefresh(agent, query.state.data)) {
+		unverifiedStreaks.delete(query);
 		return false;
 	}
-	let streak = releaseStreaks.get(query);
+	const count = query.state.dataUpdateCount + query.state.errorUpdateCount;
+	let streak = unverifiedStreaks.get(query);
 	if (!streak || streak.epoch !== focusEpoch) {
 		// The streak's first read is the one in flight, else the one that gave
 		// the list shown.
-		const count = query.state.dataUpdateCount;
 		streak = { epoch: focusEpoch, base: query.state.fetchStatus === "fetching" ? count : count - 1 };
-		releaseStreaks.set(query, streak);
+		unverifiedStreaks.set(query, streak);
 	}
-	const reads = Math.max(1, query.state.dataUpdateCount - streak.base);
+	const reads = Math.max(1, count - streak.base);
 	return Math.min(UNVERIFIED_CATALOG_REFRESH_MS * 2 ** (reads - 1), MAX_UNVERIFIED_CATALOG_REFRESH_MS);
 }
 
@@ -102,7 +107,7 @@ export function cloudModelCatalogQueryOptions(scope: {
 		...(temporary && { gcTime: 0 }),
 		// A release list is read again on focus however fresh, which starts its
 		// reads again at the shortest wait.
-		refetchOnWindowFocus: temporary ? false : (query) => query.state.data?.source === "release" ? "always" : true,
+		refetchOnWindowFocus: temporary ? false : (query) => needsCatalogRefresh(scope.agent, query.state.data) ? "always" : true,
 		refetchOnReconnect: false,
 		refetchInterval: temporary ? false : unverifiedCatalogRefreshMs,
 		retry: false,
@@ -185,12 +190,13 @@ export function useCloudAgentCatalogOptions(orgId: string | undefined, open = fa
 		}
 		return {
 			...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId, agent, connection: agentConnection(data, agent), outageAt }),
+			...(!open && { refetchInterval: false as const }),
 			select: (catalog: CloudModelCatalog) => {
 				const listed = cloudCatalogAsAgentCatalog(agent, catalog);
 				return { ...listed, models: [...listed.models, ...unavailableCloudModels(agent, catalog)] };
 			},
 		};
-	}, [baseUrl, client, data, isError, orgId, outageAt, retryDiscovery, userId]);
+	}, [baseUrl, client, data, isError, open, orgId, outageAt, retryDiscovery, userId]);
 }
 
 /**

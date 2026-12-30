@@ -351,3 +351,44 @@ it("lets the picker prefetch distinct harnesses during discovery without startin
 	page.unmount();
 	client.clear();
 });
+
+it("shares Cursor Auto retries across pickers and retires a delayed listing on key replacement", async () => {
+	vi.useFakeTimers();
+	const client = new QueryClient();
+	const key = providerConnectionsKey(cp.baseUrl, cp.userId);
+	const login = (updatedAt: string) => [{ id: "saved", provider: "cursor", label: "default", validationState: "valid", updatedAt }];
+	client.setQueryData(key, login("A"));
+	const auto = { source: "worker", models: [{ id: "auto", displayName: "Auto" }] };
+	const old = Promise.withResolvers<typeof auto>();
+	const list = cp.client.listUserAgentModels.mockResolvedValueOnce(auto)
+		.mockRejectedValueOnce(new Error("offline")).mockReturnValueOnce(old.promise)
+		.mockResolvedValue({ source: "worker", models: [{ id: "b", displayName: "B" }] });
+	const after = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+	const page = renderHook(() => ({
+		task: useCloudModelCatalog({ orgId: "org", agent: "cursor", enabled: true }),
+		picker: useQuery(useCloudAgentCatalogOptions("org", true)("cursor")!),
+	}), { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+	try {
+		await after(15_020);
+		expect(list).toHaveBeenCalledTimes(2);
+		expect(page.result.current.task.catalog).toEqual(auto);
+		expect(page.result.current.picker.data?.models[0].id).toBe("auto");
+		await after(29_950);
+		expect(list).toHaveBeenCalledTimes(2);
+		await after(50);
+		expect(list).toHaveBeenCalledTimes(3);
+		await act(async () => { client.setQueryData(key, login("B")); });
+		await after(20);
+		await after(20);
+		expect(list.mock.calls[2][2].signal.aborted).toBe(true);
+		old.resolve({ source: "worker", models: [{ id: "a", displayName: "A" }] });
+		await after(600_000);
+		expect(list).toHaveBeenCalledTimes(4);
+		expect(page.result.current.task.catalog?.models[0].id).toBe("b");
+		expect(page.result.current.picker.data?.models[0].id).toBe("b");
+	} finally {
+		page.unmount();
+		client.clear();
+		vi.useRealTimers();
+	}
+});

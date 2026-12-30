@@ -244,6 +244,14 @@ describe("cached model loading", () => {
 		expect(readCachedAgentModels("codex", "second")).toBeUndefined();
 	});
 
+	it("does not restore a previous Claude login from a queued snapshot on restart", () => {
+		cacheAgentModels({ ...catalog, agentId: "claude-code", refreshState: "queued" }, "claude-code", "");
+		const client = new QueryClient();
+		const picker = new QueryObserver(client, agentModelsQueryOptions("claude-code", ""));
+		expect(picker.getCurrentResult().data).toMatchObject({ models: [], refreshState: "queued" });
+		client.clear();
+	});
+
 	it.each(["catalog", "history"])("ignores a cancelled pre-login %s response after login revalidation", async (phase) => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const beforeLogin = { ...catalog, warning: "Not signed in", warningCode: "auth_required" as const };

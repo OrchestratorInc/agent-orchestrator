@@ -200,9 +200,10 @@ func TestClaudeCatalogPollsWhileAnExternalLoginIsRediscovered(t *testing.T) {
 		discoverer.version = "new-login"
 		discoverer.catalog.Models = []ports.AgentModelInfo{{ID: "new-model"}}
 		discoverer.delay = 5 * time.Second
-		for range 2 {
+		for read := range 2 {
 			got, err := svc.ModelCatalog(t.Context(), "claude-code", "", false)
-			if err != nil || got.RefreshState != "refreshing" || !reflect.DeepEqual(modelIDs(got), []string{"model-one"}) {
+			if err != nil || (read == 0 && (got.RefreshState != "refreshing" || !reflect.DeepEqual(modelIDs(got), []string{"model-one"}))) ||
+				(read == 1 && (got.RefreshState != "queued" || len(got.Models) != 0)) {
 				t.Errorf("while rediscovering: state=%s models=%v err=%v", got.RefreshState, modelIDs(got), err)
 			}
 			synctest.Wait()
@@ -347,10 +348,14 @@ func TestInvalidateModelCatalogsClearsAuthWarningAndRediscovers(t *testing.T) {
 		svc.InvalidateModelCatalogs("claude-code")
 
 		queued, err := svc.ModelCatalog(t.Context(), "claude-code", "", false)
-		if err != nil || queued.Warning != "" || queued.WarningCode != "" || queued.RefreshState != "queued" || queued.RetryAt != nil || !reflect.DeepEqual(modelIDs(queued), []string{"opus"}) {
+		if err != nil || queued.Warning != "" || queued.WarningCode != "" || queued.RefreshState != "queued" || queued.RetryAt != nil || len(queued.Models) != 0 {
 			t.Fatalf("while rediscovering: catalog = %+v, err = %v", queued, err)
 		}
 		synctest.Wait()
+		picker, err := svc.Models(t.Context(), "claude-code", "", false)
+		if err != nil || picker.RefreshState != "queued" || len(picker.Models) != 0 {
+			t.Fatalf("persisted queue exposed old choices: %+v, %v", picker, err)
+		}
 		time.Sleep(discoverer.delay)
 		synctest.Wait()
 		saved, ok, err := svc.cachedCatalog(t.Context(), "claude-code", "")
@@ -480,6 +485,11 @@ func TestExpiredClaudeLoginKeepsOnlyItsOwnSavedModels(t *testing.T) {
 				svc.listModelsForRenewedClaudeLogin(context.Background())
 			}
 			signIn(tc.config, tc.token, time.Now().Add(-time.Hour))
+			saved, ok, err := svc.cachedCatalog(t.Context(), "claude-code", "")
+			if err != nil || !ok {
+				t.Fatalf("catalog before expiry: %v, %v", ok, err)
+			}
+			queueCachedModels(t, svc, saved.Catalog)
 			got, err := svc.Models(context.Background(), "claude-code", "", true)
 			if err != nil || got.WarningCode != ports.ModelCatalogWarningAuthExpired {
 				t.Fatalf("after expiry = %#v, %v; want the expired-login code", got, err)

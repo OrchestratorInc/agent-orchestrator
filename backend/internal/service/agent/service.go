@@ -589,6 +589,11 @@ func (s *Service) RefreshModels(ctx context.Context, agentID, scope string, cata
 }
 
 func (s *Service) gateModels(ctx context.Context, agentID string, catalog ports.AgentModelCatalog) ports.AgentModelCatalog {
+	if agentID == string(domain.HarnessClaudeCode) && catalog.RefreshState == "queued" {
+		// Keep the raw list for a matching expired login, never offer it across a pending switch.
+		catalog.Models = []ports.AgentModelInfo{}
+		catalog.RunnableModels = nil
+	}
 	if s.modelGate == nil {
 		return catalog
 	}
@@ -968,7 +973,7 @@ func (s *Service) revalidateModels(ctx context.Context, agentID, scope string) (
 }
 
 // InvalidateModelCatalogs marks existing scopes due and schedules cache-first
-// revalidation. The last successful choices remain visible throughout.
+// revalidation.
 func (s *Service) InvalidateModelCatalogs(agentID string) {
 	s.modelCallMu.Lock()
 	if s.modelInvalidatedAt == nil {
@@ -1229,6 +1234,11 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 		cached.Catalog.RefreshRecommended = true
 		return cached.Catalog, nil
 	}
+	if agentID == string(domain.HarnessClaudeCode) && inputsChanged && cached.RefreshState != "queued" {
+		cached.Catalog = queuedCatalog(cached.Catalog)
+		cached.RefreshState = cached.Catalog.RefreshState
+		_ = s.saveCatalog(persistCtx, projectID, cached.Catalog, generation, 0)
+	}
 	if !s.readyForModelUpdate(agentID) {
 		// Readiness found nothing to discover with: keep serving the saved catalog
 		// rather than recording a failure over it.
@@ -1248,7 +1258,7 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	// Only an explicit user refresh surfaces a loading state. Automatic daily,
 	// wake, and input-change revalidation keeps the last-known-good catalog
 	// visible without causing cache subscribers to show a loader.
-	if mode == modelLoadRefresh {
+	if mode == modelLoadRefresh && !(agentID == string(domain.HarnessClaudeCode) && cached.RefreshState == "queued") {
 		_ = s.persistCatalogState(ctx, cached, hasCached, "refreshing", "", time.Time{}, generation)
 	}
 	call.discovered = true
