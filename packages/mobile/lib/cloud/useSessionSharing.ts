@@ -125,15 +125,19 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	const scope = JSON.stringify([accountId, orgId, projectId, sessionId]);
 	const denied = useRef(false);
 	const version = accountVersion;
-	const visit = useMemo(() => createRef<AbortController>(), [active, client, scope, userId, version]);
+	const owner = useMemo(() => ({
+		active, client, scope, userId, version,
+		visit: createRef<AbortController>(),
+	}), [active, client, scope, userId, version]);
+	const { visit } = owner;
 	useLayoutEffect(() => {
-		if (!active) return;
+		if (!owner.active) return;
 		const controller = new AbortController();
 		visit.current = controller;
 		return () => controller.abort();
-	}, [active, visit]);
+	}, [owner.active, visit]);
 
-	const isCurrent = useCallback(() => version === accountVersion && visit.current?.signal.aborted === false, [version, visit]);
+	const isCurrent = useCallback(() => owner.version === accountVersion && visit.current?.signal.aborted === false, [owner.version, visit]);
 	const lostAccess = useCallback((error: unknown, reading = false) => {
 		if (!isCurrent() || !(error instanceof CloudError)) return false;
 		if (error.status !== 401 && error.status !== 403 && !(reading && error.status === 404)) return false;
@@ -152,7 +156,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		const startedAt = taken.current;
 		setAccess((current) => ({ ...current, loading: current.data === undefined }));
 		try {
-			const result = await client.getShareAccess(orgId, projectId, sessionId, signal).catch((error: unknown) => {
+			const result = await owner.client.getShareAccess(orgId, projectId, sessionId, signal).catch((error: unknown) => {
 				if (teamsUnavailable(error)) return null;
 				throw error;
 			});
@@ -167,7 +171,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 			if (signal.aborted || !isCurrent() || read !== reads.current.access || lostAccess(error, true)) return;
 			setAccess((current) => ({ data: current.data, error, loading: false, visit }));
 		}
-	}, [client, isCurrent, lostAccess, orgId, projectId, sessionId, visit]);
+	}, [isCurrent, lostAccess, orgId, owner.client, projectId, sessionId, visit]);
 
 	/** Reads the links again; resolves to them, or undefined when the read fails (it throws instead with `strict`). */
 	const readLinks = useCallback(async (strict = false): Promise<CloudShareLink[] | undefined> => {
@@ -178,7 +182,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		removed.clear();
 		setAllLinks((current) => ({ ...current, loading: current.data === undefined }));
 		try {
-			const result = await client.listShareLinks(orgId, projectId, signal);
+			const result = await owner.client.listShareLinks(orgId, projectId, signal);
 			if (!isCurrent() || signal.aborted || read !== reads.current.links) return;
 			const links = removed.size ? result.links.filter((link) => !removed.has(link.id)) : result.links;
 			setAllLinks({ data: links, loading: false, visit });
@@ -190,7 +194,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 			if (strict) throw error;
 			return undefined;
 		}
-	}, [client, isCurrent, lostAccess, orgId, projectId, visit]);
+	}, [isCurrent, lostAccess, orgId, owner.client, projectId, visit]);
 
 	useEffect(() => {
 		if (!active) return;
@@ -207,11 +211,11 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 			return;
 		}
 		let current = true;
-		void recallShareLinkUrls(baseUrl, userId, linkIds.split(","), scope).then((found) => {
+		void recallShareLinkUrls(baseUrl, owner.userId, linkIds.split(","), owner.scope).then((found) => {
 			if (current) setUrls(found);
 		});
 		return () => { current = false; };
-	}, [baseUrl, linkIds, scope, userId]);
+	}, [baseUrl, linkIds, owner.scope, owner.userId]);
 
 	const checked = access.visit === visit && allLinks.visit === visit;
 	const broadest = broadestLink(links);
