@@ -12,6 +12,11 @@ import { laneKey, requestLanes, requestPriority, type LanePlace } from "./reques
 // its caller's cancel signal, and the caller is released when either fires even
 // if the native request ignores the abort.
 
+/** A request held until past its `sendBy`: it never went out. */
+export class SendTooLateError extends AoError {
+	constructor() { super("SEND_TOO_LATE", "Your machine took too long to answer."); }
+}
+
 /** How long a request may take unless its caller says otherwise. */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
@@ -61,6 +66,8 @@ export type RequestOptions = RequestInit & {
 	lanePriority?: LanePlace | "immediate";
 	/** False for a request that must not hold a slot: a long-lived stream, or one on its own native client. Defaults to !stream. */
 	lanes?: boolean;
+	/** The time (Date.now()) after which it must no longer go out, however long it waited or the app was paused. */
+	sendBy?: number;
 	/** Called when the request leaves its lane and goes out; its deadline runs from here. */
 	onDispatch?: () => void;
 };
@@ -84,7 +91,7 @@ export async function request<T = Response>(
 	options: RequestOptions = {},
 	read: (response: Response) => Promise<T> = async (response) => response as unknown as T,
 ): Promise<T> {
-	const { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, signal, stream = false, fetch: send = (url, sendInit) => fetch(url, sendInit), lanePriority: priority, lanes = !stream, onDispatch, ...init } = options;
+	const { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, signal, stream = false, fetch: send = (url, sendInit) => fetch(url, sendInit), lanePriority: priority, lanes = !stream, onDispatch, sendBy, ...init } = options;
 	if (signal?.aborted) throw abortError();
 	let release = () => {};
 	if (lanes) {
@@ -100,6 +107,10 @@ export async function request<T = Response>(
 				throw abortError();
 			}
 		}
+	}
+	if (sendBy !== undefined && Date.now() > sendBy) {
+		release();
+		throw new SendTooLateError();
 	}
 	onDispatch?.();
 	const controller = new AbortController();

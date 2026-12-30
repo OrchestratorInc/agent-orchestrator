@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import { AoError } from "../../shared/telemetry/ao-error";
-import { resumeSessionAgent } from "./api";
+import { ApiError, resumeSessionAgent } from "./api";
 import { getConversationPage, resolveInput, sendConversationMessage } from "./chat/api";
 import { cardQuestions, plainOption, withAnswer, type InputAnswers } from "./chat/orchestratorQuestion";
 import type { ConversationActivity } from "./chat/types";
@@ -52,13 +52,12 @@ export function writtenAnswer(activity: ConversationActivity, harness: string | 
 
 async function deliver(config: ServerConfig, data: ReplyData & { sessionId: string }, text: string, clientMessageId: string, sendBy: number): Promise<void> {
 	const send = async (request: () => Promise<unknown>) => {
-		if (Date.now() > sendBy) throw new AoError("REPLY_TOO_LATE", "Your machine took too long to answer.");
 		await request().catch((cause: unknown) => {
-			throw cause instanceof UnreachableError ? new AoError(UNCONFIRMED, "Check the chat.", { cause }) : cause;
+			throw cause instanceof UnreachableError || (cause instanceof ApiError && cause.code === "CHAT_REPLY_UNCONFIRMED") ? new AoError(UNCONFIRMED, "Check the chat.", { cause }) : cause;
 		});
 	};
 	const page = await getConversationPage(config, data.sessionId);
-	const open = page.items.flatMap((item) => item.kind === "activity" && item.status === "pending" && (item.activityKind === "approval" || item.activityKind === "user_input") ? [item] : []);
+	const open = [...(page.openQuestions ?? []), ...page.items].flatMap((item) => item.kind === "activity" && item.status === "pending" && (item.activityKind === "approval" || item.activityKind === "user_input") ? [item] : []);
 	const wake = async () => { if (page.controller.state === "stopped") await resumeSessionAgent(config, data.sessionId); };
 	if (data.type === "needs_input") {
 		const question = open.find(({ id, activityKind }) => activityKind === "user_input" && id === data.questionId);
@@ -67,12 +66,12 @@ async function deliver(config: ServerConfig, data: ReplyData & { sessionId: stri
 		if (!answers) throw new AoError("REPLY_NEEDS_CHAT", OPEN_THE_CHAT);
 		await wake();
 		const { requestId } = question;
-		await send(() => resolveInput(config, data.sessionId, requestId, "accept", answers));
+		await send(() => resolveInput(config, data.sessionId, requestId, "accept", answers, sendBy));
 		return;
 	}
 	if (open.length) throw new AoError("REPLY_NEEDS_CHAT", OPEN_THE_CHAT);
 	await wake();
-	await send(() => sendConversationMessage(config, data.sessionId, { text, clientMessageId }));
+	await send(() => sendConversationMessage(config, data.sessionId, { text, clientMessageId }, sendBy));
 }
 
 const running = new Map<string, Promise<void>>();

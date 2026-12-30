@@ -16,31 +16,36 @@ import type {
 /** The daemon sends a turn's artifacts wrapped as `{ files }`. */
 export type WireTurn = Omit<ConversationTurn, "artifacts"> & { artifacts?: { files?: TurnArtifactChange[] } };
 
-export type WireSnapshot = Omit<ConversationSnapshot, "items" | "controller" | "turns"> & {
+export type WireSnapshot = Omit<ConversationSnapshot, "items" | "controller" | "turns" | "openQuestions"> & {
 	controller: ControllerState;
 	turns?: WireTurn[];
 	messages?: ConversationMessage[];
-	activities?: Array<Omit<ConversationActivity, "detail" | "decisions"> & { detail?: Record<string, unknown> }>;
+	activities?: WireActivity[];
+	openQuestions?: WireActivity[];
 };
+
+type WireActivity = Omit<ConversationActivity, "detail" | "decisions"> & { detail?: Record<string, unknown> };
+
+function toActivity(activity: WireActivity): ConversationActivity {
+	const detail = (activity.detail ?? {}) as ActivityDetail;
+	return {
+		...activity,
+		kind: "activity",
+		activityKind: activity.activityKind as ActivityKind,
+		status: activity.status as ActivityStatus,
+		detail,
+		decisions: readDecisions(detail),
+		inputResponse: activity.activityKind === "user_input" ? readInputResponse(detail) : undefined,
+	};
+}
 
 export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 	// The wire's rows become `items`; carried along as well, every page held each
 	// row twice, and every read compared and saved both copies.
-	const { messages: wireMessages, activities: wireActivities, ...page } = wire;
+	const { messages: wireMessages, activities: wireActivities, openQuestions, ...page } = wire;
 	const messages = (wireMessages ?? []).map((message) => ({ ...message, kind: "message" as const }));
 	const hiddenRows = (wireActivities ?? []).filter(isHiddenActivity).map(({ id, sequence, revision }) => ({ id, sequence, revision }));
-	const activities = (wireActivities ?? []).filter((activity) => !isHiddenActivity(activity)).map((activity): ConversationActivity => {
-		const detail = (activity.detail ?? {}) as ActivityDetail;
-		return {
-			...activity,
-			kind: "activity",
-			activityKind: activity.activityKind as ActivityKind,
-			status: activity.status as ActivityStatus,
-			detail,
-			decisions: readDecisions(detail),
-			inputResponse: activity.activityKind === "user_input" ? readInputResponse(detail) : undefined,
-		};
-	});
+	const activities = (wireActivities ?? []).filter((activity) => !isHiddenActivity(activity)).map(toActivity);
 	return {
 		...page,
 		controller: { state: wire.controller },
@@ -60,11 +65,12 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		},
 		turns: (wire.turns ?? []).map(toTurn),
 		items: [...messages, ...activities].sort((a, b) => a.sequence - b.sequence),
+		...(openQuestions?.length ? { openQuestions: openQuestions.map(toActivity) } : {}),
 		...(hiddenRows.length ? { hiddenRows } : {}),
 	};
 }
 
-function isHiddenActivity(activity: NonNullable<WireSnapshot["activities"]>[number]): boolean {
+function isHiddenActivity(activity: WireActivity): boolean {
 	return activity.detail?.event === "steer_returned";
 }
 

@@ -18,7 +18,7 @@ import { UnreachableError } from "./connectionError";
 import type { AttentionLevel } from "./theme";
 import type { ApprovalMode } from "./spawnApproval";
 import type { ChatSkill } from "./chat/types";
-import { isAbortError, isTimeoutError, request } from "./request";
+import { isAbortError, isTimeoutError, request, SendTooLateError } from "./request";
 import type { RequestPriority } from "./requestLanes";
 
 // ---- Types (subset of AO's DashboardSession we use on the phone) ------------
@@ -621,7 +621,7 @@ export class ApiError extends Error {
 }
 
 /** A request's place in its host's lane (requestLanes.ts); see req. */
-export type RequestLaneOptions = { priority?: RequestPriority | "long" | "upload"; whileHostAnswers?: boolean };
+export type RequestLaneOptions = { priority?: RequestPriority | "long" | "upload"; whileHostAnswers?: boolean; sendBy?: number };
 
 // `priority` overrides the method's place in the host's lane (requestLanes.ts):
 // a POST the app makes on its own, such as the chat's viewing heartbeat, is
@@ -659,6 +659,7 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 			signal: controller.signal,
 			timeoutMs,
 			lanePriority: options?.priority,
+			sendBy: options?.sendBy,
 			onDispatch: () => { startedAt = Date.now(); startedIn = requestStartedIn(); },
 			headers: {
 				...authHeaders(cfg),
@@ -679,6 +680,7 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 		// Leaving a screen/host is not a connectivity failure. The poll owner
 		// invalidates its result before cancelling the shared request lifecycle.
 		if (init?.signal?.aborted) throw abortError();
+		if (e instanceof SendTooLateError) throw e;
 		if (received && !received.ok) {
 			// Headers already prove an auth/contract failure even if its optional
 			// error envelope stalls. Never turn a 401 into a retryable timeout.

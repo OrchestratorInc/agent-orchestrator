@@ -20,7 +20,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
 } }));
 vi.mock("expo-notifications", () => ({ scheduleNotificationAsync: mocks.notify, dismissNotificationAsync: mocks.dismiss }));
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
-vi.mock("./api", () => ({ resumeSessionAgent: mocks.resume }));
+vi.mock("./api", () => ({ resumeSessionAgent: mocks.resume, ApiError: class extends Error { constructor(readonly status: number, message: string, readonly code?: string) { super(message); } } }));
 vi.mock("./chat/api", () => ({ getConversationPage: mocks.page, resolveInput: mocks.resolve, sendConversationMessage: mocks.send }));
 vi.mock("./connectRuntime", () => ({ connectToHost: mocks.connect }));
 vi.mock("./connectionError", () => ({ userFacingError: (error: Error) => error.message, UnreachableError: class extends Error {} }));
@@ -58,7 +58,7 @@ describe("a reply typed in a notification", () => {
 		vi.resetModules();
 		await (await load()).replyFromNotification(response);
 		expect(mocks.send).toHaveBeenCalledTimes(1);
-		expect(mocks.send).toHaveBeenCalledWith(config, "s1", { text: "ship it", clientMessageId: expect.stringContaining(`notification-r${id}-`) });
+		expect(mocks.send).toHaveBeenCalledWith(config, "s1", { text: "ship it", clientMessageId: expect.stringContaining(`notification-r${id}-`) }, expect.any(Number));
 		expect(mocks.notify).not.toHaveBeenCalled();
 	});
 
@@ -89,7 +89,7 @@ describe("a reply typed in a notification", () => {
 	])("answers the question it shows with %s, not a newer one", async (text, answers) => {
 		mocks.page.mockResolvedValue(page([question("q1"), { ...question("q2"), sequence: 9 }]));
 		await (await load()).replyFromNotification(typed(text, "needs_input"));
-		expect(mocks.resolve).toHaveBeenCalledWith(config, "s1", "q1", "accept", answers);
+		expect(mocks.resolve).toHaveBeenCalledWith(config, "s1", "q1", "accept", answers, expect.any(Number));
 		expect(mocks.send).not.toHaveBeenCalled();
 	});
 
@@ -106,24 +106,16 @@ describe("a reply typed in a notification", () => {
 		expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ content: expect.objectContaining({ title: "Reply not sent", body: expect.stringContaining("“yes do it”") }) }));
 	});
 
-	it("sends nothing once its time is up, so an app iOS paused cannot send it later", async () => {
-		mocks.page.mockImplementation(async () => {
-			vi.setSystemTime(Date.now() + 60_000);
-			return page([]);
-		});
-		vi.useFakeTimers({ toFake: ["Date"] });
-		try {
-			await (await load()).replyFromNotification(typed("ship it", "turn_finished"));
-		} finally {
-			vi.useRealTimers();
-		}
-		expect(mocks.send).not.toHaveBeenCalled();
-		expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ content: expect.objectContaining({ title: "Reply not sent" }) }));
+	it("answers an open question older than the page it reads", async () => {
+		mocks.page.mockResolvedValue({ ...page([]), openQuestions: [question("q1")] });
+		await (await load()).replyFromNotification(typed("teal", "needs_input"));
+		expect(mocks.resolve).toHaveBeenCalledTimes(1);
 	});
 
-	it("does not say a reply failed when the machine went quiet after it was sent", async () => {
+	it.each(["the machine went quiet", "the machine could not tell"])("does not say a reply failed when %s after it was sent", async (why) => {
 		const { UnreachableError } = await import("./connectionError");
-		mocks.send.mockRejectedValueOnce(new UnreachableError("timeout"));
+		const { ApiError } = await import("./api");
+		mocks.send.mockRejectedValueOnce(why === "the machine went quiet" ? new UnreachableError("timeout") : new ApiError(409, "unconfirmed", "CHAT_REPLY_UNCONFIRMED"));
 		await (await load()).replyFromNotification(typed("ship it", "turn_finished"));
 		expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ content: expect.objectContaining({ title: "Reply may not have been sent", body: "Check the chat.\n“ship it”" }) }));
 	});
