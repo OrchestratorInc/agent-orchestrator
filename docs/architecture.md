@@ -795,8 +795,8 @@ of anything queued. An agent whose driver has `move_to_background` (Claude Code)
 moves its running commands, subagents and MCP calls to the background, answers,
 and gets each result later in a turn it starts itself. The strip above the
 composer shows that work and can stop it, and stopping a turn ends it too. The
-message waits for a tool Claude can only cancel, such as a web search. For other
-agents, when one tool call has kept the message from the agent for 10 seconds,
+message waits for a tool Claude can only cancel, such as a web search. For every
+agent, when one tool call has kept the message from the agent for 10 seconds,
 the daemon queues the turn's input again, stops the turn, and runs the message on
 its own; the stopped work runs after it. Each stop of the same work triples the
 next wait, to 30 and then at most 90 seconds, so the work can finish. A background turn (a

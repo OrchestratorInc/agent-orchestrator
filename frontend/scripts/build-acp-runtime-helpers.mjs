@@ -15,7 +15,7 @@ function aoAllMovable(session, ids) {
 	return ids.every(id => /^(?:Bash|PowerShell|Agent|Task|mcp__(?!ao__ask_user$).+)$/.test(session.toolUseCache?.[id]?.name ?? ""));
 }
 
-// Moves a command once the tool that kept the message from interrupting has ended.
+// Moves a command once the tool or open request that kept the message from interrupting has ended.
 async function aoMoveWhenAble(session, turn, uuid) {
 	while (turn.steeredEchoes?.has(uuid) && !turn.settled && !session.queryClosed) {
 		await new Promise(resolve => setTimeout(resolve, 500));
@@ -40,7 +40,7 @@ export function patchClaudeSteering(adapterPath) {
         const aoMovesWork = params._meta?.["orchestrator.inc/moveWorkToBackground"] === true;
         const aoInterruptGeneration = params._meta?.["orchestrator.inc/interrupt"] === true && (aoMovesWork ? aoAllMovable(session, aoOpenTools) : aoOpenTools.length === 0 &&
             !Array.from(session.liveBackgroundTasks).some(([id, task]) => !task.endedPerLevel && blocksForeground(session, id)));
-        if (aoMovesWork && !aoInterruptGeneration) setTimeout(() => void aoMoveWhenAble(session, turnInFlight, steeredUuid), 0);
+        if (aoMovesWork && (!aoInterruptGeneration || (session.openUserInputs?.size ?? 0) > 0)) setTimeout(() => void aoMoveWhenAble(session, turnInFlight, steeredUuid), 0);
         userMessage.priority = steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt || aoInterruptGeneration);`)
 		.replace(prompt, `${prompt}
         const aoOpenTools = Array.from(session.emittedToolCalls);

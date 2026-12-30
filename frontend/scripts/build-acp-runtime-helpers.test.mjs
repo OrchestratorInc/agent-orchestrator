@@ -865,6 +865,14 @@ describe("patchClaudeSteering", () => {
 		expect(moves).toBe(0);
 		session.emittedToolCalls.clear();
 		await vi.waitFor(() => expect(moves).toBe(1), { timeout: 2000 });
+
+		session.emittedToolCalls = new Set(["bash"]);
+		session.openUserInputs.add("approval");
+		expect(steer(user, session)).toBe("later");
+		await new Promise(resolve => setTimeout(resolve, 700));
+		expect(moves).toBe(1);
+		session.openUserInputs.clear();
+		await vi.waitFor(() => expect(moves).toBe(2), { timeout: 2000 });
 	});
 });
 

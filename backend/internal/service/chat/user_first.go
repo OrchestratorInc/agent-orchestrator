@@ -79,6 +79,14 @@ func (c *Controller) movesWork() bool {
 	return c.Capabilities().Has(ports.ChatCapabilityMoveToBackground)
 }
 
+// movedWorkNote is empty for a slash command, whose arguments it would change.
+func movedWorkNote(text string) string {
+	if strings.HasPrefix(strings.TrimSpace(text), "/") {
+		return ""
+	}
+	return orchestratorv2.MovedWorkNote
+}
+
 // workingOnItsOwn reports an agent busy with work it started itself, outside any turn.
 func (c *Controller) workingOnItsOwn() bool {
 	c.mu.Lock()
@@ -86,7 +94,8 @@ func (c *Controller) workingOnItsOwn() bool {
 	return c.providerCycle
 }
 
-// stopLosesWork reports work in the agent's background, which stopping a turn would end for good.
+// stopLosesWork reports work in the agent's background, which stopping a turn would end for good. A failed read counts
+// as work, since it cannot rule any out.
 func (c *Controller) stopLosesWork(ctx context.Context) bool {
 	inspector, ok := c.conv.(ports.ChatBackgroundTaskInspector)
 	if !ok || !c.movesWork() {
@@ -94,7 +103,10 @@ func (c *Controller) stopLosesWork(ctx context.Context) bool {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	tasks, _ := inspector.BackgroundTasks(ctx)
+	tasks, err := inspector.BackgroundTasks(ctx)
+	if err != nil && !errors.Is(err, ports.ErrBackgroundTasksPartial) && !errors.Is(err, ports.ErrBackgroundTasksUnsupported) {
+		return true
+	}
 	return slices.ContainsFunc(tasks, func(task ports.ChatBackgroundTask) bool {
 		return task.State == "running" || task.State == "paused"
 	})
@@ -259,7 +271,7 @@ func (c *Controller) preemptLocked(ctx context.Context, lead domain.TurnStart, m
 		return fail(err)
 	}
 	c.bgWG.Go(func() {
-		err := c.interruptTurn(c.bgCtx, lead.TurnID, true, wanted)
+		err := c.interruptTurn(c.bgCtx, lead.TurnID, true, func() bool { return wanted() && !c.stopLosesWork(c.bgCtx) })
 		if err == nil || c.bgCtx.Err() != nil {
 			return
 		}

@@ -33,7 +33,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
@@ -2598,9 +2597,9 @@ func (c *Controller) dispatch(
 	msg.Settings = c.turnSettings()
 	preModel, preEffort := msg.Settings.Model, msg.Settings.Effort
 	msg = excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, msg))
-	msg.MoveWorkToBackground = c.goesFirst(ctx, msg) && c.movesWork()
-	if msg.MoveWorkToBackground && c.workingOnItsOwn() && !strings.HasPrefix(msg.Text, "/") {
-		msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, orchestratorv2.MovedWorkNote)
+	msg.MoveWorkToBackground = c.movesWork() && (c.goesFirst(ctx, msg) || msg.MoveWorkToBackground && c.putsUserFirst(ctx))
+	if msg.MoveWorkToBackground && c.workingOnItsOwn() {
+		msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, movedWorkNote(msg.Text))
 	}
 	deferred, hasDeferredStart := c.conv.(ports.ChatDeferredTurnStarter)
 	if err := c.store.RecordProviderInput(ctx, turnID, msg.Text); err != nil {
@@ -3148,6 +3147,7 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 		}
 	}
 	followers := queuedBatchIDs(batch[1:])
+	msg.MoveWorkToBackground = slices.ContainsFunc(batch, typedByUser)
 	if _, err := c.dispatch(ctx, batch[0].TurnID, msg, c.now(), true, followers, queuedClientIDs(batch)); err != nil {
 		c.log.Error("failed to dispatch queued batch", "session", c.sessionID,
 			"firstTurn", batch[0].TurnID, "count", len(batch), "error", err)
