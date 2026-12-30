@@ -114,16 +114,37 @@ func TestCollectorCountsBackgroundTasksWithoutFinalizingTheWorker(t *testing.T) 
 		}
 	}
 
+	workerRoute := func(provider string) {
+		t.Helper()
+		worker.ProviderHint, worker.UpdatedAt = provider, now
+		_, err := store.UpsertUsageBinding(ctx, worker)
+		mustNoError(t, err)
+	}
+
 	record(40, 6)
 	assertSettled(46)
+	workerRoute("bedrock")
 	record(10, 1)
+	workerRoute("anthropic")
 	record(20, 2)
 	assertSettled(79)
+	events, err := store.ListUsageReportEvents(ctx, time.Time{}, time.Now().Add(time.Hour))
+	mustNoError(t, err)
+	routes := map[string]int{}
+	for _, event := range events {
+		routes[event.BillingProviderID]++
+	}
+	if routes["bedrock"] != 1 || routes["anthropic"] != 2 {
+		t.Fatalf("calls per billing route = %v, want each call kept on its own", routes)
+	}
 
 	models, err := store.ListUsageModelAggregates(ctx, session.ID)
 	mustNoError(t, err)
 	if len(models) != 1 || models[0].ModelID != "claude-x" {
 		t.Fatalf("models = %+v, want claude-x alone", models)
+	}
+	if err := collector.RecordBackgroundTask(ctx, "../../escape", session.Harness, []ports.ChatModelUsage{{Model: "claude-x"}}); err == nil {
+		t.Fatal("a session id that leaves the usage folder was accepted")
 	}
 	after, _, err := store.GetUsageBinding(ctx, session.ID, session.Harness, "worker-root")
 	mustNoError(t, err)
