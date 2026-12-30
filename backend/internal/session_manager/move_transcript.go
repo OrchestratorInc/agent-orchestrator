@@ -296,6 +296,7 @@ func (m *Manager) placeTransferConversation(ctx context.Context, harness domain.
 // and submits launchCfg.Prompt as its next turn.
 func transferRestoreArgv(ctx context.Context, agent ports.Agent, nativeID string, launchCfg ports.LaunchConfig) ([]string, error) {
 	cmd, ok, err := agent.GetRestoreCommand(ctx, ports.RestoreConfig{
+		BrowserRunCommand: launchCfg.BrowserRunCommand,
 		Session: ports.SessionRef{
 			ID:            launchCfg.SessionID,
 			WorkspacePath: launchCfg.WorkspacePath,

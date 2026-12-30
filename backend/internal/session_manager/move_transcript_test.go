@@ -202,10 +202,14 @@ func TestSpawnTransferImportsAnOpenCodeConversation(t *testing.T) {
 	agent := &openCodeTransferAgent{recordingAgent: &recordingAgent{}}
 	workspace := t.TempDir()
 	m := New(Deps{
-		Runtime: &fakeRuntime{}, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{path: workspace},
+		BrowserCapabilities: fixedBrowserCapability("new-session"),
+		Runtime:             &fakeRuntime{}, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{path: workspace},
 		Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st},
 		LookPath: func(string) (string, error) { return "/bin/true", nil },
 	})
+	exe := filepath.Join(t.TempDir(), "ao")
+	m.executable = func() (string, error) { return exe, nil }
+	m.SetBrowserScripts(func(context.Context) bool { return true }, func() bool { return true })
 	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
 		ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessOpenCodeV2,
 		Transfer: &ports.SpawnTransfer{NativeArchive: doc, FallbackPrompt: "NOTE"},
@@ -218,6 +222,9 @@ func TestSpawnTransferImportsAnOpenCodeConversation(t *testing.T) {
 	}
 	if agent.restoreCalls != 1 || rec.Metadata.AgentSessionID != "ses_1" {
 		t.Fatalf("restore calls %d, recorded %q", agent.restoreCalls, rec.Metadata.AgentSessionID)
+	}
+	if agent.lastRestore.BrowserRunCommand != exe {
+		t.Fatal("imported conversation lost the destination session's browser command")
 	}
 }
 
