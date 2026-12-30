@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,8 +91,9 @@ func TestCollectorCountsBackgroundTasksWithoutFinalizingTheWorker(t *testing.T) 
 	})
 	mustNoError(t, err)
 
+	background := filepath.Join(t.TempDir(), "background")
 	collector := usagesvc.NewCollector(store, usagesvc.SourceRoots{
-		ClaudeProjects: t.TempDir(), ClaudeBackground: filepath.Join(t.TempDir(), "background"),
+		ClaudeProjects: t.TempDir(), ClaudeBackground: background,
 	}, nil)
 	ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return now }})
 	record := func(input, output int64) {
@@ -138,13 +140,28 @@ func TestCollectorCountsBackgroundTasksWithoutFinalizingTheWorker(t *testing.T) 
 		t.Fatalf("calls per billing route = %v, want each call kept on its own", routes)
 	}
 
+	file, err := os.OpenFile(filepath.Join(background, "background-"+string(session.ID)+".jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
+	mustNoError(t, err)
+	_, err = file.WriteString(`{"type":"assistant","mess`)
+	mustNoError(t, err)
+	mustNoError(t, file.Close())
+	record(5, 1)
+	ingestAllWatchable(ctx, t, store, ingestor)
+	assertTokenAggregate(t, store, session.ID, 85)
+
 	models, err := store.ListUsageModelAggregates(ctx, session.ID)
 	mustNoError(t, err)
 	if len(models) != 1 || models[0].ModelID != "claude-x" {
 		t.Fatalf("models = %+v, want claude-x alone", models)
 	}
-	if err := collector.RecordBackgroundTask(ctx, "../../escape", session.Harness, []ports.ChatModelUsage{{Model: "claude-x"}}); err == nil {
-		t.Fatal("a session id that leaves the usage folder was accepted")
+	for _, id := range []domain.SessionID{"../../../escape", "a/../../escape", "a/b"} {
+		err := collector.RecordBackgroundTask(ctx, id, session.Harness, []ports.ChatModelUsage{{Model: "claude-x"}})
+		if err == nil || !strings.Contains(err.Error(), "invalid background usage id") {
+			t.Fatalf("session id %q: err = %v, want it refused", id, err)
+		}
+	}
+	if files, err := filepath.Glob(filepath.Join(filepath.Dir(background), "*", "*")); err != nil || len(files) != 1 {
+		t.Fatalf("files = %v err=%v, want the session's own file alone", files, err)
 	}
 	after, _, err := store.GetUsageBinding(ctx, session.ID, session.Harness, "worker-root")
 	mustNoError(t, err)

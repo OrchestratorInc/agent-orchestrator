@@ -851,10 +851,10 @@ func (c *Collector) RecordBackgroundTask(
 			route = binding
 		}
 	}
-	if !filepath.IsLocal(nativeID) {
-		return errors.Errorf("background usage: invalid session id %q", sessionID)
+	path, err := c.backgroundUsagePath(nativeID)
+	if err != nil {
+		return err
 	}
-	path := c.backgroundUsagePath(nativeID)
 	if err := appendBackgroundUsage(path, route.ProviderHint, used, c.now().UTC()); err != nil {
 		return err
 	}
@@ -871,12 +871,17 @@ func backgroundUsageID(sessionID domain.SessionID) string {
 	return "background-" + string(sessionID)
 }
 
-func (c *Collector) backgroundUsagePath(nativeID string) string {
-	return filepath.Join(c.roots.ClaudeBackground, nativeID+".jsonl")
+func (c *Collector) backgroundUsagePath(nativeID string) (string, error) {
+	if !filepath.IsLocal(nativeID) || filepath.Base(nativeID) != nativeID {
+		return "", errors.Errorf("invalid background usage id %q", nativeID)
+	}
+	return filepath.Join(c.roots.ClaudeBackground, nativeID+".jsonl"), nil
 }
 
 func appendBackgroundUsage(path, provider string, used []ports.ChatModelUsage, now time.Time) error {
 	var lines bytes.Buffer
+	// Ends a line an earlier write left unfinished.
+	lines.WriteByte('\n')
 	encoder := json.NewEncoder(&lines)
 	for _, call := range used {
 		model, _, _ := strings.Cut(call.Model, "[")
@@ -2973,10 +2978,10 @@ func pathWithinRoot(ctx context.Context, path, root string) bool {
 // workspace's own project directory.
 func (c *Collector) discoverPath(ctx context.Context, harness domain.AgentHarness, nativeID string, sessionID domain.SessionID, workspace string, direct, useMissCache bool) (string, error) {
 	if harness == domain.HarnessClaudeCode && nativeID == backgroundUsageID(sessionID) {
-		if !filepath.IsLocal(nativeID) {
-			return "", nil
+		path, err := c.backgroundUsagePath(nativeID)
+		if err != nil {
+			return "", err
 		}
-		path := c.backgroundUsagePath(nativeID)
 		info, err := os.Stat(path)
 		if errors.Is(err, os.ErrNotExist) {
 			return "", nil
