@@ -143,7 +143,7 @@ export function useMascot() {
 // Its aspect ratio, as height / width.
 export const MASCOT_ASPECT = 200 / 256;
 // Where the wand tip sits in the artwork, as fractions of its width and height.
-const WAND_TIP_X = 0.944;
+const WAND_TIP_X = 0.941;
 const WAND_TIP_Y = 0.028;
 const LAMP_DOT = 7;
 const LAMP_HALO = 16;

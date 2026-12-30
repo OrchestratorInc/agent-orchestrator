@@ -45,12 +45,13 @@ const BATON_XML = svg(RUTO_BATON);
 const BATON_ON_DARK_XML = svg(RUTO_BATON_ON_DARK);
 
 const FEET = { x: 493, y: 763 };
-// The eyes, a unit wider on each side and above. A blink drops a body-coloured
-// lid over each from the top; its bottom edge, eye-dark, is the closed eye.
-const EYES = [375, 561] as const;
-const EYE_Y = 433;
-const EYE_W = 50;
-const EYE_H = 55;
+// The eyes, three units wider on each side and above so no dark edge shows
+// round a closed lid. A blink drops a body-coloured lid over each from the
+// top; its bottom edge, eye-dark, is the closed eye.
+const EYES = [373, 559] as const;
+const EYE_Y = 431;
+const EYE_W = 54;
+const EYE_H = 57;
 const LID_EDGE = 7;
 const LID = "#43B8F9";
 const PUPIL = "#121111";
