@@ -12,14 +12,14 @@ import { handOverIntake, pauseIntake, readIntake, restoreIntake, setIntake, type
 import type { MoveProgressText } from "../../hooks/useMoveProgress";
 import { useSessionMove, type MoveAccess } from "../../hooks/useSessionMove";
 import { cloudSessionsQueryKey, useCloudSessionsQuery, useWorkspaceQuery, workspaceQueryKeyForHost, workspaceQueryOptions } from "../../hooks/useWorkspaceQuery";
-import { closeCliMove, MOVE_CANCELLED, reportCliMove, useCliMoves, type CliMoveStatus } from "../../hooks/useCliMoves";
+import { closeCliMove, reportCliMove, useCliMoves, type CliMoveStatus } from "../../hooks/useCliMoves";
 import { emitSuggestionEvent } from "../../lib/cloud-suggestions/emit";
 import { canMoveOrchestratorToCloud, canMoveToCloud } from "../../lib/cloud-suggestions/hooks";
 import { useCloudSuggestionsStore, type BatchMoveRequest } from "../../lib/cloud-suggestions/store";
 import { moveErrorText } from "../../lib/cloud-move-state";
-import { cancelText } from "../../lib/move-finish";
+import { cancelText, unsettledMoveHereKey, useMovedHereStore } from "../../lib/move-finish";
 import { midTurn } from "../../lib/move-runner";
-import { MOVE_LOOSE_FILES, MoveError } from "../../lib/move-session";
+import { MOVE_CANCELLED, MOVE_LOOSE_FILES, MoveError } from "../../lib/move-session";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { useNavigateToSession } from "../../lib/navigate-to-session";
 import { planRefusal } from "../../lib/plan-usage";
@@ -58,22 +58,19 @@ interface RowState {
 	completeFailed?: boolean;
 	/** Moved, but leaving something behind it said would move (MoveResult.warnings). */
 	warned?: boolean;
+	finishing?: boolean;
 	canCancel: boolean;
 	cancelTooLate: boolean;
 }
 
-/** One row's move, to Orchestrator Cloud or to this computer. */
 interface RowMove {
 	moving: boolean;
 	repo: string;
-	/** Where the session goes, once known. */
 	projectId?: string;
 	start: (options: { projectId?: string }) => Promise<{ projectId: string; sessionId: string; notes: string[] } | undefined>;
 	cancel: () => Promise<EndedMove | undefined>;
 	createdProjectId: () => string | undefined;
-	/** Why the session cannot move, or did not. */
 	problem?: string;
-	/** Files only the Cloud session has, which a move here deletes with it. */
 	looseFiles?: string[];
 }
 
@@ -104,7 +101,7 @@ export function MoveSessionsDialog() {
 	return (
 		<>
 			{cli ? <MoveSessionsDialogBody key={cli.cli?.id} request={cli} /> : null}
-			{request ? <MoveSessionsDialogBody key={request.project ? `${request.project.cloudOrgId ?? ""}/${request.project.id}` : request.sessionIds.join(",")} request={request} /> : null}
+			{request && !cli ? <MoveSessionsDialogBody key={request.project ? `${request.project.cloudOrgId ?? ""}/${request.project.id}` : request.sessionIds.join(",")} request={request} /> : null}
 		</>
 	);
 }
@@ -117,9 +114,7 @@ function closeDialog() {
 
 function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 	const { t } = useTranslation();
-	const close = closeDialog;
 	const { project, cli } = request;
-	/** One after another until one does not move, instead of each on its own. */
 	const strict = project !== undefined || cli !== undefined;
 	const navigateToSession = useNavigateToSession();
 	const projectMove = useProjectMove(request);
@@ -154,7 +149,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 			if (previous && previous.status === state.status && previous.changes === state.changes && previous.untracked === state.untracked && previous.withheld === state.withheld &&
 				previous.artifactFiles === state.artifactFiles && previous.artifactBytes === state.artifactBytes &&
 				previous.access === state.access && previous.repos === state.repos && previous.completeFailed === state.completeFailed &&
-				previous.warned === state.warned && previous.canCancel === state.canCancel && previous.cancelTooLate === state.cancelTooLate) return current;
+				previous.warned === state.warned && previous.finishing === state.finishing && previous.canCancel === state.canCancel && previous.cancelTooLate === state.cancelTooLate) return current;
 			return { ...current, [id]: state };
 		});
 	}, []);
@@ -162,9 +157,8 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 	const states = sessions.map((session) => rows[session.id]);
 	const ready = sessions.filter((session) => rows[session.id]?.status === "ready" || rows[session.id]?.status === "failed");
 	const checking = projectMove.loading || states.some((state) => !state || state.status === "checking");
-	// A project moves whole or not at all: whatever stops one session stops it before it starts.
 	const blocked = strict && states.some((state) => state?.status === "unavailable");
-	const planProblem = running || finished ? undefined : projectMove.planProblem(ready.length);
+	const planProblem = running || finished ? undefined : projectMove.planProblem(ready.filter((session) => !rows[session.id]?.finishing).length);
 	const canStart = !checking && !blocked && !planProblem && (ready.length > 0 || (project !== undefined && (finished || projectMove.intakePending)));
 	const movedCount = states.filter((state) => state?.status === "moved").length;
 	const failedCount = states.filter((state) => state?.status === "failed").length;
@@ -188,7 +182,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 
 	/** Cancels the running move and starts none of the waiting ones; what moved stays moved. */
 	const cancel = async () => {
-		if (!running) return close();
+		if (!running) return closeDialog();
 		stopped.current = true;
 		setCancelling(true);
 		const session = sessions.find((candidate) => moves.current.get(candidate.id)?.moving);
@@ -197,7 +191,6 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 		if (session && ended) setCancelled((notes) => ({ ...notes, [session.id]: cancelText(ended.move, ended.outcome) }));
 	};
 
-	/** Moves a project's sessions, each one started meanwhile too, then its issue intake. */
 	const startStrict = async () => {
 		stopped.current = false;
 		setCancelled({});
@@ -278,7 +271,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 			if (note && intakeMoved) showGlobalToast(note);
 			return end(intakeMoved ? undefined : note);
 		}
-		close();
+		closeDialog();
 		if (first.current) navigateToSession(first.current.projectId, first.current.sessionId);
 		showGlobalToast(done, note, { tone: "success" });
 	};
@@ -324,7 +317,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 			store.answer(suggestion, "accepted", Date.now(), 0);
 		}
 		if (moved === total && !incomplete && !access) {
-			close();
+			closeDialog();
 			showGlobalToast(t("cloudSuggest.batch.done", { count: moved }), undefined, { tone: "success" });
 		}
 	};
@@ -352,11 +345,10 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 			))}
 		</ul>
 	);
-	// Runs without the dialog, so a command never covers what the person is doing.
 	if (cli) return <div hidden>{list}</div>;
 
 	return (
-		<Dialog open onOpenChange={(open) => !open && !running && close()}>
+		<Dialog open onOpenChange={(open) => !open && !running && closeDialog()}>
 			<DialogContent
 				className={settingsDialogContentClass}
 				data-testid="move-sessions-dialog"
@@ -394,7 +386,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 				</div>
 				<div className={cn(settingsDialogFooterClass, "py-4")}>
 					{finished && ready.length === 0 && !failure ? (
-						<Button type="button" variant="primary" onClick={close}>
+						<Button type="button" variant="primary" onClick={closeDialog}>
 							{t("cloudSuggest.batch.close")}
 						</Button>
 					) : (
@@ -422,7 +414,6 @@ function resolveSessions(workspaces: readonly WorkspaceSummary[] | undefined, id
 	return ids.map((id) => byId.get(id)).filter((session): session is WorkspaceSession => session !== undefined && canMoveToCloud(session));
 }
 
-/** What a whole project's move needs beside its sessions' own: which move, where to, the plan and issue intake. */
 function useProjectMove({ project, cli, sessionIds }: BatchMoveRequest) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -434,12 +425,14 @@ function useProjectMove({ project, cli, sessionIds }: BatchMoveRequest) {
 	const cloudSessions = useCloudSessionsQuery();
 	const sourceOrgId = project?.cloudOrgId ?? cli?.cloudOrgId;
 	const toCloud = !sourceOrgId;
+	const orgId = sourceOrgId ?? org?.id ?? "";
 	const workspace = project && workspaces.data?.find((candidate) => candidate.id === project.id && !candidate.hostId && (candidate.kind === CLOUD_PROJECT_KIND) !== toCloud);
+	const movedHere = useMovedHereStore((state) => state.moves);
+	const here = (id: string): ProjectRef => ({ hostId: LOCAL_HOST, projectId: id });
 	const listed = workspace?.sessions ?? (cli ? workspaces.data?.flatMap((candidate) => (candidate.hostId ? [] : candidate.sessions)).filter((session) => sessionIds.includes(session.id) && Boolean(session.cloud) !== toCloud) : undefined) ?? [];
 	const live = listed
-		.filter((session) => (toCloud ? canMoveToCloud(session) || canMoveOrchestratorToCloud(session) : sessionIsActive(session)))
+		.filter((session) => (toCloud ? canMoveToCloud(session) || canMoveOrchestratorToCloud(session) : sessionIsActive(session) && !movedHere[unsettledMoveHereKey(orgId, session.id)]))
 		.sort((a, b) => Number(isOrchestratorSession(b)) - Number(isOrchestratorSession(a)));
-	// Once a move runs, a session that moved away stays listed with its outcome.
 	const [kept, setKept] = useState<WorkspaceSession[]>();
 	const sessions = kept ? [...kept, ...live.filter((session) => !kept.some((other) => other.id === session.id))] : live;
 	const latest = useRef(sessions);
@@ -449,11 +442,10 @@ function useProjectMove({ project, cli, sessionIds }: BatchMoveRequest) {
 		now.current = listed;
 		if (kept && sessions.length > kept.length) setKept(sessions);
 	});
-	// A project whose sessions all moved before only its intake is left for.
 	const movedTo = workspace?.sessions.find((session) => session.movedTo)?.movedTo;
-	const destination = toCloud ? cloudSessions.data?.find((session) => session.id === movedTo?.sessionId)?.projectId : undefined;
-	const orgId = sourceOrgId ?? org?.id ?? "";
-	const here = (id: string): ProjectRef => ({ hostId: LOCAL_HOST, projectId: id });
+	const destination = toCloud
+		? cloudSessions.data?.find((session) => session.id === movedTo?.sessionId)?.projectId
+		: workspace?.sessions.map((session) => movedHere[unsettledMoveHereKey(orgId, session.id)]?.projectId).find(Boolean);
 	const cloud = (id: string): ProjectRef => ({ ...here(id), cloud: { client, orgId } });
 	const from = toCloud ? here(project?.id ?? "") : cloud(project?.id ?? "");
 	const to = (id = "") => (toCloud ? cloud(id) : here(id));
@@ -469,20 +461,19 @@ function useProjectMove({ project, cli, sessionIds }: BatchMoveRequest) {
 		freeze: () => setKept((current) => current ?? sessions),
 		current: () => latest.current,
 		live: (id: string) => now.current.find((session) => session.id === id),
-		/** Lists the sessions again, for one started while the others moved. */
 		refresh: async () => {
 			await queryClient.refetchQueries({ queryKey: toCloud ? workspaceQueryKeyForHost(LOCAL_HOST) : cloudSessionsQueryKey });
 			await tick();
 		},
-		/** Issue intake stops first, so it starts no session this move leaves behind. Cloud has nowhere to remember a pause, so there it stops at the hand-over. */
 		pauseIntake: async (id?: string): Promise<Intake | null | undefined> =>
 			!project ? undefined : toCloud ? pauseIntake(from, to(id)) : readIntake(from).then((intake) => (intake?.enabled ? intake : undefined), () => null),
 		restoreIntake: async (id: string | undefined, intake: Intake | undefined) => {
 			if (toCloud) await restoreIntake(from, to(id), intake);
 		},
 		handOverIntake: async (id: string, intake: Intake) => {
-			if (!toCloud && !(await setIntake(from, { ...intake, enabled: false }).then(() => true, () => false))) return false;
-			return handOverIntake(from, to(id), intake);
+			if (toCloud) return handOverIntake(from, to(id), intake);
+			if (!(await setIntake(from, { ...intake, enabled: false }).then(() => true, () => false))) return false;
+			return setIntake(to(id), intake).then(() => true, () => setIntake(from, intake).then(() => false, () => false));
 		},
 	};
 }
@@ -520,7 +511,7 @@ function MoveToCloudRow({ session, cancelled, onState }: RowProps) {
 				return result && { projectId: result.projectId, sessionId: result.sessionId, notes: [...(result.completeError ? [t("move.completeFailed")] : []), ...(result.warnings ?? []).map((warning) => moveWarningText(warning, t))] };
 			},
 			problem: move.error ? failureText(move.error) : move.unavailable,
-		}, { status, changes, untracked, withheld, artifactFiles, artifactBytes, access, repos, completeFailed, warned, canCancel: move.canCancel, cancelTooLate: move.cancelTooLate });
+		}, { status, changes, untracked, withheld, artifactFiles, artifactBytes, access, repos, completeFailed, warned, finishing: Boolean(move.saved), canCancel: move.canCancel, cancelTooLate: move.cancelTooLate });
 	});
 	const step = !move.step || move.step === "clone"
 		? t("move.moving")
@@ -540,7 +531,6 @@ function MoveToCloudRow({ session, cancelled, onState }: RowProps) {
 	);
 }
 
-/** A Cloud session in the batch, moving to this computer. */
 function MoveHereRow({ session, orgId, intoProjectId, cancelled, onState }: RowProps & { orgId: string; intoProjectId?: string }) {
 	const { t } = useTranslation();
 	const move = useMoveHere(session, orgId, intoProjectId);

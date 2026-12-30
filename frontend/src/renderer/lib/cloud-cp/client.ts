@@ -1068,9 +1068,7 @@ export interface CloudCpClient {
 	listProjectRoutines(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectRoutineList>;
 	/** POST /orgs/{orgId}/projects/{projectId}/routines/{routineId}/pause */
 	pauseProjectRoutine(orgId: string, projectId: string, routineId: string, paused: boolean, options?: CloudCpRequestOptions): Promise<CloudCpProjectRoutineList>;
-	/** GET /orgs/{orgId}/projects/{projectId}/orchestrator/state: what moves with its V2 orchestrator (orchestrator.move). */
 	getOrchestratorState(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpOrchestratorState>;
-	/** PUT /orgs/{orgId}/projects/{projectId}/orchestrator/state: replaces it, before the orchestrator arrives. */
 	putOrchestratorState(orgId: string, projectId: string, state: CloudCpOrchestratorState, options?: CloudCpRequestOptions): Promise<CloudCpOrchestratorState>;
 	/** GET /orgs/{orgId}/projects/{projectId}/needs-you: what waits for the user there (orchestrator.needs-you). */
 	listNeedsYou(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpNeedsYouList>;

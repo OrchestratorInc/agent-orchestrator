@@ -1968,8 +1968,6 @@ func paneOperations() []operation {
 	}
 }
 
-// cloudMoveOperations are the CLI's moves to and from Orchestrator Cloud, which the desktop app runs.
-// They sit under /api/v1/desktop, which the mobile LAN listener never serves.
 func cloudMoveOperations() []operation {
 	errs := func(ok respUnit) []respUnit {
 		return []respUnit{

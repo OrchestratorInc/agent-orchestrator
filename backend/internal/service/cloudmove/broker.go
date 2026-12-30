@@ -1,7 +1,4 @@
-// Package cloudmove relays `ao session move` and `ao project move` to and from
-// Orchestrator Cloud to the desktop app, which is signed in to Cloud and runs
-// the move. Nothing here is persisted: the app keeps what an interrupted move
-// needs, and running the move again finishes it.
+// Package cloudmove relays the CLI's Orchestrator Cloud moves to the desktop app, which runs them.
 package cloudmove
 
 import (
@@ -39,10 +36,8 @@ type Request struct {
 	ID      string  `json:"id"`
 	Subject Subject `json:"subject"`
 	// CloudOrgID is the Cloud organization the subject is in, when it moves here. Empty moves it to Cloud.
-	CloudOrgID string `json:"cloudOrgId,omitempty" description:"The Cloud organization the subject is in, when it moves to this computer. Absent moves it to Orchestrator Cloud."`
-	// ProjectID picks this computer's project for a move here.
-	ProjectID string `json:"projectId,omitempty" description:"This computer's project, for a move here."`
-	// WaitForSessionID is the session whose turn ends before it moves.
+	CloudOrgID       string `json:"cloudOrgId,omitempty" description:"The Cloud organization the subject is in, when it moves to this computer. Absent moves it to Orchestrator Cloud."`
+	ProjectID        string `json:"projectId,omitempty" description:"This computer's project, for a move here."`
 	WaitForSessionID string `json:"waitForSessionId,omitempty" description:"The session whose turn ends before it moves."`
 }
 
@@ -64,19 +59,16 @@ func (s Status) active() bool { return s.State == StateWaiting || s.State == Sta
 
 // App is what the app says each time it asks for work.
 type App struct {
-	SignedIn bool `json:"signedIn" description:"Signed in to Orchestrator Cloud."`
-	// Running is the move the app runs now.
-	Running string `json:"running,omitempty" description:"ID of the move the app runs now."`
+	SignedIn bool   `json:"signedIn" description:"Signed in to Orchestrator Cloud."`
+	Running  string `json:"running,omitempty" description:"ID of the move the app runs now."`
 }
 
 // Work is what the app does next.
 type Work struct {
-	Move *Request `json:"move,omitempty" description:"A move to start."`
-	// Cancel is the ID of the running move to cancel.
-	Cancel string `json:"cancel,omitempty" description:"ID of the running move to cancel."`
+	Move   *Request `json:"move,omitempty" description:"A move to start."`
+	Cancel string   `json:"cancel,omitempty" description:"ID of the running move to cancel."`
 }
 
-// appGone is how long the app may take between two asks before it counts as closed.
 const appGone = 5 * time.Second
 
 type move struct {
@@ -110,7 +102,6 @@ func (b *Broker) appOpenLocked() bool {
 	return b.parked > 0 || time.Since(b.seen) < appGone
 }
 
-// settleLocked ends a running move whose app is gone.
 func (b *Broker) settleLocked() {
 	if b.current != nil && b.current.status.active() && !b.appOpenLocked() {
 		b.interruptLocked()
@@ -125,7 +116,7 @@ func (b *Broker) interruptLocked() {
 
 // Start hands a move to the app, and refuses at once when the app cannot run it.
 func (b *Broker) Start(req Request) (Status, error) {
-	if req.ID = ""; req.Subject.ID == "" || (req.Subject.Kind != KindSession && req.Subject.Kind != KindProject) {
+	if req.Subject.ID == "" || (req.Subject.Kind != KindSession && req.Subject.Kind != KindProject) {
 		return Status{}, apierr.Invalid("INVALID_MOVE", "kind and id are required", nil)
 	}
 	b.mu.Lock()
@@ -176,6 +167,18 @@ func (b *Broker) Cancel(subject Subject) error {
 	return nil
 }
 
+func (b *Broker) endedLocked(id string) bool {
+	if id == "" {
+		return true
+	}
+	for _, m := range b.last {
+		if m.req.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 // Next waits for work until ctx ends. The app counts as open while it asks.
 func (b *Broker) Next(ctx context.Context, app App) Work {
 	b.mu.Lock()
@@ -192,7 +195,7 @@ func (b *Broker) Next(ctx context.Context, app App) Work {
 	for {
 		if m := b.current; m != nil && m.status.active() {
 			switch {
-			case !m.taken && ctx.Err() == nil:
+			case !m.taken && b.endedLocked(app.Running) && ctx.Err() == nil:
 				m.taken = true
 				req := m.req
 				return Work{Move: &req}

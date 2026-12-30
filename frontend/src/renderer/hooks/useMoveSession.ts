@@ -299,11 +299,9 @@ async function liveSessions(workspace: WorkspaceSummary): Promise<WorkspaceSessi
 		.sort((a, b) => Number(isOrchestratorSession(b)) - Number(isOrchestratorSession(a)));
 }
 
-/** A project on a computer, or in Orchestrator Cloud when cloud is set. */
 export type ProjectRef = { hostId: HostId; projectId: string; cloud?: { client: Pick<CloudCpClient, "getProject" | "updateProjectSettings">; orgId: string } };
 export type Intake = NonNullable<NonNullable<Project["config"]>["trackerIntake"]>;
 
-/** Where intake paused for a move to Orchestrator Cloud says it goes. */
 const CLOUD_INTAKE_HOST = "cloud";
 
 export async function readIntake(at: ProjectRef): Promise<Intake | undefined> {
@@ -311,14 +309,12 @@ export async function readIntake(at: ProjectRef): Promise<Intake | undefined> {
 	return (await readProject(at)).project.config?.trackerIntake;
 }
 
-/** The project stays in part, so its intake runs there again. */
 export async function restoreIntake(from: ProjectRef, to: ProjectRef, intake: Intake | undefined): Promise<void> {
 	if (!intake) return;
 	const off = !to.projectId || await readIntake(to).then((there) => !there?.enabled, () => false);
 	if (off) await setIntake(from, intake).catch(() => undefined);
 }
 
-/** Turns intake on at the destination and off at the source. False when it did not all move. */
 export async function handOverIntake(from: ProjectRef, to: ProjectRef, intake: Intake | undefined): Promise<boolean> {
 	if (!intake) return true;
 	// A lost answer may hide a write that landed, so the destination is asked before intake turns back on at the source.
@@ -340,7 +336,7 @@ async function readProject(at: ProjectRef) {
 /** Replaces a project's issue intake settings and keeps its other settings. */
 export async function setIntake(at: ProjectRef, intake: Intake): Promise<void> {
 	if (at.cloud) {
-		const { enabled = false, provider, repo, assignee, label } = intake;
+		const { enabled = false, provider, repo = "", assignee = "", label = "" } = intake;
 		await at.cloud.client.updateProjectSettings(at.cloud.orgId, at.projectId, { config: { trackerIntake: { enabled, provider, repo, assignee, label } as CloudIntake } });
 		return;
 	}

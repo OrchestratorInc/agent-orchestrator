@@ -85,7 +85,6 @@ export function planUsageBanner(summary: CloudCpBillingSummary): PlanUsageBanner
 	return null;
 }
 
-/** The code Cloud would refuse count more running sessions with, by the plan's own numbers. */
 export function planRefusal(summary: CloudCpBillingSummary | undefined, count: number): string | undefined {
 	if (!summary?.entitled) return undefined;
 	const banner = summary.credits?.overflowEnabled ? null : planUsageBanner(summary);

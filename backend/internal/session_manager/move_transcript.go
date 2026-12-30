@@ -281,10 +281,7 @@ func (m *Manager) placeTransferConversation(ctx context.Context, harness domain.
 	if err != nil {
 		return "", err
 	}
-	// A transcript already in place is from before the moved conversation left:
-	// an orchestrator has the same folder each time. Resuming it would drop
-	// every turn since, so without a place to keep it the moved one counts as
-	// not placed, and the session starts from the note.
+	// A transcript already in place lacks the turns taken elsewhere since, so resuming it would drop them.
 	if res.Existing {
 		return "", errors.Errorf("a conversation %s is already in place here; the moved one was not placed over it", res.NativeID)
 	}

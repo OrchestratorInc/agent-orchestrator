@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { Check, CircleAlert, Loader2 } from "@/components/app-icons";
-import { moveUnsettled, useMoveHere } from "../hooks/useMoveHere";
+import { homePath, moveUnsettled, useMoveHere } from "../hooks/useMoveHere";
 import type { MoveProgressText } from "../hooks/useMoveProgress";
 import { MOVE_STEPS, planRefused, useSessionMove } from "../hooks/useSessionMove";
 
@@ -18,6 +18,7 @@ import { MoveError, moveLeftSessionAsItWas, TRANSCRIPT_NOT_CAPTURED, type MoveAr
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { moveErrorText } from "../lib/cloud-move-state";
 import { cn } from "../lib/utils";
+import { useCloudSuggestionsStore } from "../lib/cloud-suggestions/store";
 import { useUiStore } from "../stores/ui-store";
 import { isOrchestratorSession, type WorkspaceSession } from "../types/workspace";
 import { formatBytes } from "./ReadOnlyFileView";
@@ -40,16 +41,14 @@ import { MoveIllustration } from "./MoveIllustration";
 export function MoveSessionDialog() {
 	const session = useUiStore((state) => state.moveSessionTarget);
 	const close = useUiStore((state) => state.closeMoveSession);
-	// An orchestrator moves with its workers (MoveSessionsDialog).
-	if (!session || isOrchestratorSession(session)) return null;
+	const cliMove = useCloudSuggestionsStore((state) => state.cliMove);
+	if (!session || cliMove || isOrchestratorSession(session)) return null;
 	return session.cloud ? (
 		<MoveHereDialogBody key={session.id} session={session} orgId={session.cloud.orgId} onClose={close} />
 	) : (
 		<MoveSessionDialogBody key={session.id} session={session} onClose={close} />
 	);
 }
-
-const STEPS = MOVE_STEPS;
 
 /** git status --short letters, so a deleted file does not read as one that moves; ?? is an untracked file. */
 const STATUS_LETTER = { added: "A", modified: "M", deleted: "D" } as const;
@@ -381,7 +380,7 @@ function nameFiles(paths: readonly string[]): string {
 	return paths.slice(0, 5).join(", ") + (paths.length > 5 ? ", …" : "");
 }
 
-function MoveStepList({ steps = STEPS, step, error, finished, lastFailed, artifactsProgress, progress, label }: {
+function MoveStepList({ steps = MOVE_STEPS, step, error, finished, lastFailed, artifactsProgress, progress, label }: {
 	steps?: MoveStep[];
 	step: MoveStep;
 	error?: Error;
@@ -437,7 +436,6 @@ function MoveStepList({ steps = STEPS, step, error, finished, lastFailed, artifa
 	);
 }
 
-/** What a move here left in Cloud, for the person. */
 export function movedHereNotes(moved: MoveHereResult, t: TFunction): string[] {
 	return [...(moved.copyInUse ? [t("moveHere.keptInUse")] : moved.keptInCloud ? [t("moveHere.doneKeptInCloud")] : []),
 		...(moved.artifactsLeft ? [t("moveHere.artifactsLeft", { count: moved.artifactsLeft.files, size: formatBytes(moved.artifactsLeft.bytes) }), nameFiles(moved.artifactsLeft.paths ?? [])] : []),
@@ -680,8 +678,4 @@ function moveFailureNote(error: Error, notes: { unknown: string; notRolledBack: 
 					? notes.resumed
 					: notes.rolledBack;
 	return note ? <p className="text-settings-muted">{note}</p> : null;
-}
-
-function homePath(path: string): string {
-	return path.replace(/^\/(?:Users|home)\/[^/]+/, "~");
 }

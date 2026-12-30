@@ -225,9 +225,7 @@ type ClaudeImportOptions struct {
 	ConfigDir string
 	// LaunchCwd is the working directory Claude Code will run in. It must exist.
 	LaunchCwd string
-	// BackupDir is where files this machine already has for the conversation
-	// are copied before they are replaced (under ~/.ao). Without one, a
-	// transcript already in place stays.
+	// BackupDir is where files already in place are copied before they are replaced. Empty keeps them in place.
 	BackupDir string
 }
 
@@ -235,9 +233,7 @@ type ClaudeImportOptions struct {
 type ImportResult struct {
 	NativeID       string `json:"nativeId"`
 	TranscriptPath string `json:"transcriptPath"`
-	// Existing is true when a transcript was already in place and there is no
-	// BackupDir. It is kept untouched, because after a resume it holds turns
-	// the archive lacks.
+	// Existing is true when a transcript already in place was kept.
 	Existing bool `json:"existing"`
 	// RewrittenLines counts records whose source paths were replaced.
 	RewrittenLines int `json:"rewrittenLines"`
@@ -359,8 +355,6 @@ func ImportClaude(ctx context.Context, r io.Reader, opts ClaudeImportOptions) (I
 	return result, nil
 }
 
-// backUpClaude copies those of a conversation's files that are in place into a
-// folder of its own under backupDir, before an import replaces them.
 func backUpClaude(projectDir, id string, files []string, backupDir string) error {
 	dir := filepath.Join(backupDir, id+"-"+strconv.FormatInt(time.Now().UnixNano(), 10))
 	for _, rel := range files {

@@ -12,7 +12,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/cloudmove"
 )
 
-// cloudMoveWait is how long the app's ask for a move is held open.
 const cloudMoveWait = 25 * time.Second
 
 // CloudMoveService relays moves to and from Orchestrator Cloud to the desktop app (internal/service/cloudmove).
@@ -24,9 +23,7 @@ type CloudMoveService interface {
 	Report(id string, status cloudmove.Status) error
 }
 
-// CloudMovesController serves the CLI's moves to and from Orchestrator Cloud,
-// and hands them to the desktop app. Every route sits under /api/v1/desktop,
-// so the mobile LAN listener never serves them.
+// CloudMovesController serves the CLI's moves to and from Orchestrator Cloud.
 type CloudMovesController struct {
 	Svc CloudMoveService
 }

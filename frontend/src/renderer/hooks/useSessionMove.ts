@@ -27,7 +27,7 @@ import { artifactUploader } from "../lib/move-artifacts";
 import { midTurn } from "../lib/move-runner";
 import { canManageBilling } from "../lib/cloud-offering";
 import { canonicalGitHubUrl, CLOUD_WORKSPACE_LAYOUT, gitHubFullName, MAX_WORKSPACE_REPOSITORIES, repoDirName, workspaceRepositoriesProblem } from "../lib/cloud-project-repos";
-import { CLOUD_ARTIFACTS_FEATURE, CLOUD_BRANCH_FEATURE, CLOUD_MOVE_CANCEL_FEATURE, CLOUD_REPOSITORIES_FEATURE, cloudHarness, matchCloudWorkspace, MoveError, moveSession, stepsReaching, type MoveDeps, type MoveNewProject, type MoveResult, type MoveStep, type MoveTarget } from "../lib/move-session";
+import { CLOUD_ARTIFACTS_FEATURE, CLOUD_BRANCH_FEATURE, CLOUD_MOVE_CANCEL_FEATURE, CLOUD_REPOSITORIES_FEATURE, cloudHarness, matchCloudWorkspace, MoveError, moveSession, stepsReaching, type MoveDeps, type MoveNewProject, type MoveResult, type MoveStep, type MoveTarget, undoCarried } from "../lib/move-session";
 import { carryOrchestratorState, CLOUD_ORCHESTRATOR_MOVE_FEATURE, cloudOrchestratorState, localOrchestratorState } from "../lib/orchestrator-state";
 import { repoKey } from "../lib/repo-key";
 import { additionalReposProblemMessage } from "../components/CloudAdditionalReposEditor";
@@ -462,6 +462,7 @@ export function useSessionMove(session: WorkspaceSession) {
 			};
 		});
 		if (!ended) return undefined;
+		await undoCarried(cloudRequest);
 		setStep(undefined);
 		setError(undefined);
 		setResult(undefined);

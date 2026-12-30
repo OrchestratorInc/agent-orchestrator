@@ -120,8 +120,6 @@ func (c *commandContext) moveProject(ctx context.Context, out io.Writer, project
 	return reportProjectMove(out, project, move, asJSON)
 }
 
-// callerIn is the session running this command when it is one of the project's: it
-// moves after its turn, so the command must not wait for it.
 func (c *commandContext) callerIn(ctx context.Context, project string) string {
 	caller := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
 	var sess sessionResponse
@@ -131,16 +129,15 @@ func (c *commandContext) callerIn(ctx context.Context, project string) string {
 	return caller
 }
 
-// moveProjectCloud moves a project's sessions to Orchestrator Cloud, or from it to this machine with --host cloud.
 func (c *commandContext) moveProjectCloud(ctx context.Context, out io.Writer, project, to, toProject string, noWait, asJSON bool) error {
-	req := startCloudMoveRequest{ProjectID: toProject}
+	var req startCloudMoveRequest
 	flags := ""
 	if c.onCloud() {
-		here, err := c.cloudMoveHere(ctx, to)
+		here, err := c.cloudMoveHere(ctx, to, toProject)
 		if err != nil {
 			return err
 		}
-		req.CloudOrgID, flags = here.CloudOrgID, c.hostFlags()
+		req, flags = here, c.hostFlags()
 	} else {
 		if toProject != "" {
 			return usageError{errors.New("usage: --to-project does not go with --to cloud; the sessions move to the Cloud project of their repository")}

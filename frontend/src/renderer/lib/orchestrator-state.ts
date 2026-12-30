@@ -4,18 +4,16 @@ import { apiErrorException } from "./api-error-exception";
 import type { CloudCpClient } from "./cloud-cp";
 import type { clientForSessionHost } from "./host-clients";
 
-/** Orchestrator Cloud takes an orchestrator with its routines, reminders and settings, and gives them back. */
 export const CLOUD_ORCHESTRATOR_MOVE_FEATURE = "orchestrator.move";
 
 export type OrchestratorState = components["schemas"]["OrchestratorState"];
 
-/** One side's copy of a project's orchestrator state. */
 export interface OrchestratorStatePlace {
 	read: () => Promise<OrchestratorState>;
 	write: (state: OrchestratorState) => Promise<OrchestratorState>;
+	switchToV2?: () => Promise<unknown>;
 }
 
-/** Puts back what the destination had, and says how many reminders stay behind. */
 export interface CarriedOrchestrator {
 	undo: () => Promise<void>;
 	leftOut: number;
@@ -37,14 +35,14 @@ export function localOrchestratorState(daemon: ReturnType<typeof clientForSessio
 	};
 }
 
-export function cloudOrchestratorState(cloud: Pick<CloudCpClient, "getOrchestratorState" | "putOrchestratorState">, orgId: string, projectId: string): OrchestratorStatePlace {
+export function cloudOrchestratorState(cloud: Pick<CloudCpClient, "getOrchestratorState" | "putOrchestratorState" | "setOrchestratorMode">, orgId: string, projectId: string): OrchestratorStatePlace {
 	return {
 		read: () => cloud.getOrchestratorState(orgId, projectId) as Promise<OrchestratorState>,
 		write: (state) => cloud.putOrchestratorState(orgId, projectId, state as Parameters<CloudCpClient["putOrchestratorState"]>[2]) as Promise<OrchestratorState>,
+		switchToV2: () => cloud.setOrchestratorMode(orgId, projectId, "v2"),
 	};
 }
 
-/** What the source would send, undefined when it keeps no such state. */
 function movingState(from: OrchestratorStatePlace): Promise<OrchestratorState | undefined> {
 	return from.read().catch((error: unknown) => {
 		if (stateCode(error) === "ORCHESTRATOR_V2_REQUIRED") return undefined;
@@ -52,26 +50,24 @@ function movingState(from: OrchestratorStatePlace): Promise<OrchestratorState | 
 	});
 }
 
-/** Throws the destination's refusal of this orchestrator, before anything stops. */
 export async function checkOrchestratorState(from: OrchestratorStatePlace, to: OrchestratorStatePlace): Promise<void> {
 	const moving = await movingState(from);
 	await to.read().catch((error: unknown) => {
-		if (moving || stateCode(error) !== "ORCHESTRATOR_V2_REQUIRED") throw error;
+		if ((moving && !to.switchToV2) || stateCode(error) !== "ORCHESTRATOR_V2_REQUIRED") throw error;
 	});
 }
 
-/**
- * Gives the destination the orchestrator's routines, reminders and settings
- * before the orchestrator starts there. Routines and reminders the destination
- * already had stay. Undefined when the source keeps no such state.
- */
 export async function carryOrchestratorState(from: OrchestratorStatePlace, to: OrchestratorStatePlace): Promise<CarriedOrchestrator | undefined> {
 	const moving = await movingState(from);
 	if (!moving) return undefined;
-	const before = await to.read();
+	const before = await to.read().catch(async (error: unknown) => {
+		if (!to.switchToV2 || stateCode(error) !== "ORCHESTRATOR_V2_REQUIRED") throw error;
+		await to.switchToV2();
+		return to.read();
+	});
 	const written = await to.write({
 		routines: together(moving.routines, before.routines, (routine) => [routine.name, routine.schedule, routine.instruction]),
-		followUps: together(moving.followUps, before.followUps, (followUp) => [followUp.instruction, Date.parse(followUp.createdAt)]),
+		followUps: together(moving.followUps, before.followUps, (followUp) => [followUp.instruction, followUp.pr ? [followUp.pr, followUp.match] : Date.parse(followUp.createdAt)]),
 		settings: moving.settings,
 		leftOut: [],
 	});

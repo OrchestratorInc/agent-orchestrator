@@ -17,8 +17,7 @@ type OrchestratorState struct {
 	Routines  []CarriedRoutine  `json:"routines"`
 	FollowUps []CarriedFollowUp `json:"followUps"`
 	Settings  CarriedSettings   `json:"settings"`
-	// LeftOut holds the instructions of the open follow-ups that cannot be carried.
-	LeftOut []string `json:"leftOut"`
+	LeftOut   []string          `json:"leftOut"`
 }
 
 // CarriedRoutine is a routine without what belongs to one place.
@@ -69,8 +68,7 @@ type CarriedDigest struct {
 	Enabled bool `json:"enabled"`
 }
 
-// Carried is the routine as it moves, with the first run it still owes. zone is this machine's, for a routine that
-// names none.
+// Carried is the routine as it moves, with the first run it still owes. zone is used when the routine names none.
 func (r OrchestratorRoutine) Carried(run OrchestratorRoutineRun, zone string, local *time.Location, now time.Time) CarriedRoutine {
 	out := CarriedRoutine{
 		Name: r.Name, Schedule: r.Schedule, Timezone: r.Timezone, Instruction: r.Instruction, OnlyIfChanged: r.ChangesOnly(),
@@ -102,8 +100,7 @@ func (r OrchestratorRoutine) Carried(run OrchestratorRoutineRun, zone string, lo
 	return out
 }
 
-// Routine is a carried routine as this machine keeps it, with its last run when it had one. A run it still owes
-// happens here once.
+// Routine is a carried routine as this machine keeps it. A run it still owes happens here once.
 func (c CarriedRoutine) Routine(id string, project ProjectID, now time.Time) (OrchestratorRoutine, *OrchestratorRoutineRun) {
 	r := OrchestratorRoutine{
 		ID: id, Name: c.Name, Schedule: c.Schedule, Timezone: c.Timezone, Instruction: c.Instruction, OnlyIfChanged: &c.OnlyIfChanged,

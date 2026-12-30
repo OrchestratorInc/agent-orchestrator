@@ -23,8 +23,7 @@ type cloudMoveStatus struct {
 	Warnings  []string `json:"warnings,omitempty"`
 	Error     string   `json:"error,omitempty"`
 	Code      string   `json:"code,omitempty"`
-	// URL opens the session that moved to this computer; set by the CLI.
-	URL string `json:"url,omitempty"`
+	URL       string   `json:"url,omitempty"`
 }
 
 func (s cloudMoveStatus) active() bool { return s.State == "waiting" || s.State == "moving" }
@@ -39,7 +38,6 @@ type startCloudMoveRequest struct {
 	WaitForSessionID string `json:"waitForSessionId,omitempty"`
 }
 
-// thisMachine calls this machine's daemon, whose desktop app runs moves to and from Orchestrator Cloud.
 func (c *commandContext) thisMachine() *commandContext {
 	return &commandContext{deps: c.deps, dryRun: c.dryRun}
 }
@@ -50,7 +48,6 @@ func cloudMovePath(kind, id string) string {
 	return "desktop/cloud-moves/" + kind + "s/" + url.PathEscape(id)
 }
 
-// cloudMove is the last move of a session or project to or from Orchestrator Cloud that this machine ran.
 func (c *commandContext) cloudMove(ctx context.Context, kind, id string) (cloudMoveStatus, bool, error) {
 	var res cloudMoveResponse
 	err := c.thisMachine().getJSON(ctx, cloudMovePath(kind, id), &res)
@@ -61,8 +58,7 @@ func (c *commandContext) cloudMove(ctx context.Context, kind, id string) (cloudM
 	return res.Move, err == nil, err
 }
 
-// cloudMoveHere prepares a move from Orchestrator Cloud: only this machine's app can receive it.
-func (c *commandContext) cloudMoveHere(ctx context.Context, to string) (startCloudMoveRequest, error) {
+func (c *commandContext) cloudMoveHere(ctx context.Context, to, project string) (startCloudMoveRequest, error) {
 	if to != "" {
 		dest, err := (&commandContext{deps: c.deps, host: to}).resolveHost(ctx, false)
 		if err != nil {
@@ -78,11 +74,16 @@ func (c *commandContext) cloudMoveHere(ctx context.Context, to string) (startClo
 			return startCloudMoveRequest{}, usageError{errors.Errorf("usage: work in Orchestrator Cloud moves to the machine this runs on; run it on %s", dest.Label)}
 		}
 	}
+	if project != "" {
+		if err := c.thisMachine().getJSON(ctx, "projects/"+url.PathEscape(project), nil); err != nil {
+			return startCloudMoveRequest{}, err
+		}
+	}
 	account, err := c.cloudLogin(ctx, false)
 	if err != nil {
 		return startCloudMoveRequest{}, err
 	}
-	return startCloudMoveRequest{CloudOrgID: account.orgID}, nil
+	return startCloudMoveRequest{CloudOrgID: account.orgID, ProjectID: project}, nil
 }
 
 func (c *commandContext) startCloudMove(ctx context.Context, kind, id string, req startCloudMoveRequest, noWait bool) (cloudMoveStatus, error) {
@@ -108,7 +109,6 @@ func (c *commandContext) awaitCloudMove(ctx context.Context, kind, id string, mo
 	return move, nil
 }
 
-// cancelCloudMove cancels a running move and says how it ended: a session already at its destination stays there.
 func (c *commandContext) cancelCloudMove(ctx context.Context, out io.Writer, id string, move cloudMoveStatus) error {
 	if err := c.thisMachine().deleteJSON(ctx, cloudMovePath("session", id), nil); err != nil {
 		return err

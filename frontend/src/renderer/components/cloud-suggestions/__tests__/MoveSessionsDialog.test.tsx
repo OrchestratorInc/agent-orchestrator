@@ -6,6 +6,7 @@ import { MoveError, type MoveResult } from "../../../lib/move-session";
 import type { WorkspaceSession } from "../../../types/workspace";
 
 const capture = vi.hoisted(() => vi.fn(async (_event: string, _properties?: Record<string, unknown>) => true));
+vi.mock("../../../lib/navigate-to-session", () => ({ useNavigateToSession: () => () => undefined }));
 vi.mock("../../../lib/telemetry", async (importOriginal) => ({ ...(await importOriginal<object>()), captureRendererEvent: capture }));
 vi.mock("../../../lib/cloud-suggestions/daemon", async (importOriginal) => ({ ...(await importOriginal<object>()), reportRequestOutcome: vi.fn(async () => undefined) }));
 
@@ -334,7 +335,7 @@ describe("moving a whole project", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Try again" }));
 		await waitFor(() => expect(screen.queryByTestId("move-sessions-dialog")).not.toBeInTheDocument(), { timeout: 5_000 });
 		expect(started).toEqual(["o1", "w1", "w1", "w2"]);
-		expect(startedInto).toEqual(["", "cp", "cp", "cp"]);
+		expect(startedInto).toEqual(["cp", "cp", "cp", "cp"]);
 	});
 
 	it("moves nothing while one of its sessions cannot move", async () => {

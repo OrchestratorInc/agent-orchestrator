@@ -36,9 +36,7 @@ func localTimeZone(ctx context.Context) string {
 	return resolveTimeZone(ctx, os.Getenv("TZ"), os.Readlink, os.ReadFile)
 }
 
-// MachineZoneName is the IANA name of the zone this machine's clock is in, for a
-// schedule that is read somewhere else. Windows does not name its zone, but the
-// desktop app does.
+// MachineZoneName is the IANA name of this machine's time zone, empty when it is unknown.
 func MachineZoneName(ctx context.Context, dataDir string) string {
 	if zone := localTimeZone(ctx); zone != "" {
 		return zone

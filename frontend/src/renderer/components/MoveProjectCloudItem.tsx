@@ -15,11 +15,6 @@ export function moveProjectCloudEntry(workspace: WorkspaceSummary): MenuEntry[] 
 		: [{ kind: "custom", id: "move-project-cloud", label: "move-project-cloud", render: () => <MoveProjectCloudItem workspace={workspace} /> }];
 }
 
-/**
- * Moves a project's orchestrator and its workers to Orchestrator Cloud, or to
- * this computer. Also offered while workers are left behind by a move that
- * stopped after the orchestrator.
- */
 function MoveProjectCloudItem({ workspace }: { workspace: WorkspaceSummary }) {
 	const { t } = useTranslation();
 	const kit = useMenuKit();

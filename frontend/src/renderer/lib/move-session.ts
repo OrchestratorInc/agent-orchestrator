@@ -59,7 +59,6 @@ export type MoveWarning =
 	  }
 	/** With no files, they could not be counted. */
 	| ({ kind: "artifacts" } & MoveArtifacts)
-	/** Reminders about a worker, which mean nothing in another place. */
 	| { kind: "reminders"; count: number };
 
 export interface MoveResult {
@@ -235,7 +234,6 @@ export interface MoveCloudRequest {
 	artifactImportId?: string;
 	/** The Cloud session the create made, which a cancel deletes. */
 	cloudSessionId?: string;
-	/** What the destination had before it was given the orchestrator's state. */
 	carried?: CarriedOrchestrator;
 }
 
@@ -321,7 +319,6 @@ export interface MoveDeps {
 	 * stay here. Unset when Cloud cannot take them, which leaves them all here.
 	 */
 	uploadArtifacts?: (importId: string) => Promise<{ importId?: string; left: { path: string; size: number }[] }>;
-	/** Set for an orchestrator: gives Cloud its routines, reminders and settings, once its agent here has stopped and before it starts there. */
 	carryOrchestrator?: (projectId: string) => Promise<CarriedOrchestrator | undefined>;
 	/** Rewords the source daemon's refusal by its code; any recovery guidance is appended after it. */
 	sourceErrorText?: (code: string | undefined, message: string, details?: Record<string, unknown>) => string;
@@ -342,12 +339,16 @@ export async function moveSession(input: MoveSessionInput, deps: MoveDeps): Prom
 	try {
 		return await moveToCloud(input, { ...deps, cloudRequest: state });
 	} catch (error) {
-		if (!state.createUnsettled) {
-			await state.carried?.undo().catch(() => undefined);
-			state.carried = undefined;
-		}
+		if (!state.createUnsettled) await undoCarried(state);
 		throw error;
 	}
+}
+
+/** Kept while it is refused: the destination still runs the orchestrator that a cancel deletes. */
+export async function undoCarried(state: MoveCloudRequest): Promise<void> {
+	await state.carried?.undo().then(() => {
+		state.carried = undefined;
+	}, () => undefined);
 }
 
 interface MoveSessionInput {
@@ -761,7 +762,6 @@ export interface MoveHereDeps {
 	onImportUnsettled?: () => void;
 	/** Downloads the session's artifact files for the import here to place, and answers with the ones that did not arrive. */
 	downloadArtifacts?: (files: MoveCloudArtifactFile[]) => Promise<{ files: { path: string; registered: boolean }[]; left: { path: string; size: number }[] }>;
-	/** Set for an orchestrator: gives the project here its routines, reminders and settings, before it starts. */
 	carryOrchestrator?: (projectId: string) => Promise<CarriedOrchestrator | undefined>;
 	/** Aborts once the move is cancelled: it then ends without undoing anything, which the caller does. */
 	signal?: AbortSignal;

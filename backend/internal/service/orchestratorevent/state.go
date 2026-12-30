@@ -29,8 +29,7 @@ func NewStates(store StateStore, mode func(context.Context) domain.OrchestratorM
 	return &States{store: store, mode: mode, zone: zone}
 }
 
-// State is a project's orchestrator state. An open follow-up about a worker means nothing in another place, so it is
-// only named.
+// State is a project's orchestrator state. An open follow-up about a worker is only named.
 func (s *States) State(ctx context.Context, projectID domain.ProjectID) (domain.OrchestratorState, error) {
 	out := domain.OrchestratorState{Routines: []domain.CarriedRoutine{}, FollowUps: []domain.CarriedFollowUp{}, LeftOut: []string{}}
 	project, err := s.project(ctx, projectID)

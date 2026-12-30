@@ -127,15 +127,14 @@ func newSessionMoveCommand(ctx *commandContext) *cobra.Command {
 	return cmd
 }
 
-// moveSessionCloud moves a session to Orchestrator Cloud, or from it to this machine with --host cloud.
 func (c *commandContext) moveSessionCloud(ctx context.Context, out io.Writer, id, to, project string, afterTurn, stopTurn, noWait, asJSON bool) error {
-	req := startCloudMoveRequest{ProjectID: project}
+	var req startCloudMoveRequest
 	if c.onCloud() {
-		here, err := c.cloudMoveHere(ctx, to)
+		here, err := c.cloudMoveHere(ctx, to, project)
 		if err != nil {
 			return err
 		}
-		req.CloudOrgID = here.CloudOrgID
+		req = here
 	} else if project != "" {
 		return usageError{errors.New("usage: --project does not go with --to cloud; the session moves to the Cloud project of its repository")}
 	}

@@ -141,8 +141,7 @@ type APIDeps struct {
 	Panes controllers.PaneService
 	// CloudSuggestions relays cloud suggestions between agents and the desktop app.
 	CloudSuggestions controllers.CloudSuggestionService
-	// CloudMoves hands the CLI's moves to and from Orchestrator Cloud to the desktop app.
-	CloudMoves controllers.CloudMoveService
+	CloudMoves       controllers.CloudMoveService
 	// PaneTerminals lets an agent type into and read its session's shell terminals.
 	PaneTerminals controllers.PaneTerminalService
 	// Devices serves simulators and emulators to sessions; nil answers 501.

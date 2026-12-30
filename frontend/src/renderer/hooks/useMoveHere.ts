@@ -25,11 +25,6 @@ import { orchestratorMoveCheckKey, useOrchestratorMoveCheck } from "./useOrchest
 import { MOVE_STEPS } from "./useSessionMove";
 import { cloudSessionsQueryKey, useCloudProjectsQuery, workspaceQueryKeyForHost, workspaceQueryOptions } from "./useWorkspaceQuery";
 
-/**
- * One Cloud session's move to this computer: where it goes, why it cannot
- * move, and the move itself. Shared by the Move to this computer dialog and
- * the dialog that moves a whole orchestrator.
- */
 export function useMoveHere(session: WorkspaceSession, orgId: string, intoProjectId?: string) {
 	const { t, i18n } = useTranslation();
 	const queryClient = useQueryClient();
@@ -180,7 +175,6 @@ export function useMoveHere(session: WorkspaceSession, orgId: string, intoProjec
 		void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
 	};
 
-	/** Whether Cancel has a move to end, not just the dialog to close. */
 	const cancellable = canCancel && !tooLate && (moving || moveUnsettled(error));
 
 	const cancel = async (): Promise<EndedMove | undefined> => {
@@ -196,12 +190,11 @@ export function useMoveHere(session: WorkspaceSession, orgId: string, intoProjec
 		return ended;
 	};
 
-	/** projectId is where the rest of a batch already went. */
 	const start = async (options: { projectId?: string } = {}): Promise<MoveHereResult | undefined> => {
 		if (!ready || !cloudClient) return undefined;
 		if (step === undefined) {
 			const picked = chosen && !importUnsettled.current ? target?.projectId : undefined;
-			const projectId = options.projectId ?? picked ?? cloned.current ?? target?.projectId;
+			const projectId = savedHere?.projectId ?? options.projectId ?? picked ?? cloned.current ?? target?.projectId;
 			confirmed.current = {
 				cancellable: targets.data?.cancellable === true,
 				projectName: target?.name ?? cloneName,
@@ -340,7 +333,7 @@ export function moveUnsettled(error: Error | undefined): boolean {
 	return error instanceof MoveError && error.followUp !== undefined;
 }
 
-function homePath(path: string): string {
+export function homePath(path: string): string {
 	return path.replace(/^\/(?:Users|home)\/[^/]+/, "~");
 }
 

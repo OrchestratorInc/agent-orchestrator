@@ -70,6 +70,11 @@ func TestBrokerEndsAMoveWhoseAppClosed(t *testing.T) {
 	if _, err := b.Start(Request{Subject: subject}); err != nil {
 		t.Fatal(err)
 	}
+	brief, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if w := b.Next(brief, App{SignedIn: true, Running: "from-before-a-restart"}); w.Move != nil {
+		t.Fatal("an app still running a move got a second one")
+	}
 	b.seen = time.Now().Add(-appGone)
 	if st, _ := b.Status(subject); st.Code != "MOVE_INTERRUPTED" {
 		t.Fatalf("status = %+v", st)

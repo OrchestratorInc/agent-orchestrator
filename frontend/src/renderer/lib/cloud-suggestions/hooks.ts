@@ -57,7 +57,6 @@ export function canMoveToCloud(session: WorkspaceSession): boolean {
 	);
 }
 
-/** An orchestrator on this computer that can move to Orchestrator Cloud with its workers. */
 export function canMoveOrchestratorToCloud(session: WorkspaceSession): boolean {
 	return isOrchestratorSession(session) && !session.cloud && !session.hostId && !session.movedTo && sessionIsActive(session);
 }

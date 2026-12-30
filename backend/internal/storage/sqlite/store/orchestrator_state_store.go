@@ -13,8 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
-// ReplaceOrchestratorState makes a project's routines, open follow-ups and orchestrator settings the given ones, in one
-// transaction. It returns the instructions of the follow-ups that cannot be kept here.
+// ReplaceOrchestratorState replaces a project's orchestrator state and returns the follow-ups that cannot be kept here.
 func (s *Store) ReplaceOrchestratorState(ctx context.Context, projectID domain.ProjectID, state domain.OrchestratorState, now time.Time) ([]string, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -79,8 +78,7 @@ func (s *Store) ReplaceOrchestratorState(ctx context.Context, projectID domain.P
 	return leftOut, err
 }
 
-// MarkOrchestratorMoved is MarkSessionMoved for an orchestrator. Its routines and open follow-ups moved with it, so the
-// same transaction removes them here: none may run in both places.
+// MarkOrchestratorMoved is MarkSessionMoved for an orchestrator, and removes its routines and open follow-ups here.
 func (s *Store) MarkOrchestratorMoved(ctx context.Context, rec domain.SessionRecord, move domain.SessionMove, updatedAt time.Time) (bool, error) {
 	data, err := json.Marshal(move)
 	if err != nil {

@@ -507,7 +507,6 @@ func (s *Service) importMove(ctx context.Context, in MoveImportInput, placed *[]
 	}
 	spawn := s.Spawn
 	if orchestrator {
-		// Its conversation continues only on its own agent, so that becomes the project's choice here.
 		if saved := project.Config.Orchestrator.Harness; saved != "" && saved != m.Harness {
 			s.saveOrchestratorAgent(ctx, project, m.Harness)
 		}
@@ -539,7 +538,6 @@ func (s *Service) importMove(ctx context.Context, in MoveImportInput, placed *[]
 			cfg.Transfer = &ports.SpawnTransfer{NativeArchive: archive, FallbackPrompt: prompt, SystemNote: notice, ConversationRequired: orchestrator}
 			cfg.Prompt = ""
 		}
-		// The copy the source keeps for what is missing here would be a second orchestrator.
 		if orchestrator && incomplete {
 			return MoveImportOutcome{}, errMoveConversation
 		}
@@ -561,7 +559,6 @@ func (s *Service) importMove(ctx context.Context, in MoveImportInput, placed *[]
 			return err
 		}
 		if orchestrator {
-			// Its folder may be the one an earlier orchestrator left, on no branch.
 			now, _, err := s.store.GetSession(ctx, rec.ID)
 			if err != nil {
 				return err
@@ -631,7 +628,6 @@ func (s *Service) importMove(ctx context.Context, in MoveImportInput, placed *[]
 	return out, nil
 }
 
-// errMoveConversation refuses an orchestrator whose conversation cannot go on here.
 var errMoveConversation = apierr.Conflict("MOVE_CONVERSATION_NOT_PLACED", "This computer could not continue the orchestrator's conversation, so it stays where it is.", nil)
 
 // CompleteMove marks the session as moved to AO Cloud, then archives it. A
