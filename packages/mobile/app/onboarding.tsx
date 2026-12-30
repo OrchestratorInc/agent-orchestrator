@@ -11,8 +11,7 @@ import { shouldOfferPushPrompt } from "../lib/push";
 import { completeOnboarding } from "../lib/onboardingNavigation";
 import { useAppSelector } from "../lib/store";
 import { useCloud } from "../lib/cloud/CloudProvider";
-import { Button, MASCOT_ASPECT } from "../lib/ui";
-import MASCOT from "../assets/mascot.png";
+import { Button, MASCOT_ASPECT, useMascot } from "../lib/ui";
 import { useTheme, useThemedStyles } from "../lib/ThemeProvider";
 import type { Theme } from "../lib/theme";
 import { MOBILE_EVENTS } from "../lib/telemetry/events";
@@ -160,6 +159,7 @@ export default function OnboardingScreen() {
 function PairingPicture() {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	const mascot = useMascot();
 	const reduceMotion = useReducedMotion();
 	const pulse = useSharedValue(0);
 	useEffect(() => {
@@ -183,7 +183,7 @@ function PairingPicture() {
 				<AppSymbol name="laptop" size={30} color={t.textPrimary} />
 			</View>
 			<View style={styles.link}>{dots(0)}</View>
-			<Image source={MASCOT} style={styles.mascot} resizeMode="contain" />
+			<Image source={mascot} style={styles.mascot} resizeMode="contain" />
 			<View style={styles.link}>{dots(1)}</View>
 			<View style={styles.device}>
 				<AppSymbol name="phone" size={30} color={t.textPrimary} />

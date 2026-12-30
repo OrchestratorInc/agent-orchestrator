@@ -4,14 +4,13 @@ import { BackHandler, Image, StyleSheet, Text, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
-import MASCOT from "../assets/mascot.png";
 import { completeOnboarding } from "../lib/onboardingNavigation";
 import { askForPushPermission } from "../lib/push";
 import { MOBILE_EVENTS } from "../lib/telemetry/events";
 import { mobileTelemetry } from "../lib/telemetry/runtime";
 import { useTheme, useThemedStyles, useThemeState } from "../lib/ThemeProvider";
 import type { Theme } from "../lib/theme";
-import { Button, MASCOT_ASPECT } from "../lib/ui";
+import { Button, MASCOT_ASPECT, useMascot } from "../lib/ui";
 import { useReducedMotion } from "../lib/useReducedMotion";
 import { radius, space, type } from "../lib/tokens";
 
@@ -74,6 +73,7 @@ export default function AllowNotificationsScreen() {
 function LockScreenPicture() {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	const mascot = useMascot();
 	const { scheme } = useThemeState();
 	// Light mode turns the roles round, as a light lock screen does: a grey
 	// phone with white cards. Dark keeps a dark phone with lighter cards.
@@ -100,7 +100,7 @@ function LockScreenPicture() {
 					<View style={[styles.card, backFill, styles.cardBack1]} />
 					<Animated.View style={[styles.card, cardFill, styles.cardFront, front]}>
 						<View style={styles.appIcon}>
-							<Image source={MASCOT} style={styles.mascot} resizeMode="contain" />
+							<Image source={mascot} style={styles.mascot} resizeMode="contain" />
 						</View>
 						<View style={styles.lines}>
 							<View style={styles.lineRow}>
