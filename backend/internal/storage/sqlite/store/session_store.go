@@ -1450,7 +1450,7 @@ func (s *Store) ListChatHibernationCandidates(ctx context.Context) ([]domain.Ses
 	return ids, nil
 }
 
-// ListLiveSubagents returns every unarchived subagent.
+// ListLiveSubagents returns every unarchived subagent, without the chats a user opened in a tab.
 func (s *Store) ListLiveSubagents(ctx context.Context) ([]domain.LiveSubagent, error) {
 	rows, err := s.qr.ListLiveSubagents(ctx)
 	if err != nil {

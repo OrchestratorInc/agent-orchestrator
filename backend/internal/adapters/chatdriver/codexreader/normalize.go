@@ -6,11 +6,11 @@ import (
 	"strings"
 
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/codexappserver/codexproto"
 )
 
 // Translation from Codex app-server notifications into AO's provider-neutral
@@ -158,7 +158,7 @@ func Normalize(n Notification) []ports.ChatEvent {
 			TurnState:              TurnState(string(p.Turn.Status)),
 		}
 		if p.Turn.Error != nil {
-			ev.Err = ProviderFailure(*p.Turn.Error)
+			ev.Err = providerFailure(*p.Turn.Error, n.DecodeObjectErrors)
 		}
 		return []ports.ChatEvent{ev}
 
@@ -543,13 +543,13 @@ func Normalize(n Notification) []ports.ChatEvent {
 			return []ports.ChatEvent{{
 				Kind:           ports.ChatEventTurnDiff,
 				ProviderTurnID: p.TurnID,
-				Diff:           &ports.ChatTurnDiff{},
+				Diff:           &ports.ChatTurnDiff{UnifiedDiff: p.Diff},
 			}}
 		}
 		ev := ports.ChatEvent{
 			Kind:           ports.ChatEventTurnDiff,
 			ProviderTurnID: p.TurnID,
-			Diff:           &ports.ChatTurnDiff{Files: files},
+			Diff:           &ports.ChatTurnDiff{Files: files, UnifiedDiff: p.Diff},
 		}
 		if truncated {
 			// Carried in Summary because ChatTurnDiff has nowhere to say it, and a
@@ -649,7 +649,7 @@ func Normalize(n Notification) []ports.ChatEvent {
 		var p codexproto.ErrorNotification
 		if err := json.Unmarshal(n.Params, &p); err == nil &&
 			(strings.TrimSpace(p.Error.Message) != "" || p.Error.AdditionalDetails != nil || p.Error.CodexErrorInfo != nil) {
-			failure := ProviderFailure(p.Error)
+			failure := providerFailure(p.Error, n.DecodeObjectErrors)
 			if failure == nil {
 				return nil
 			}
@@ -697,6 +697,10 @@ func Normalize(n Notification) []ports.ChatEvent {
 // ProviderFailure reads why a turn failed. Native reasons distinguish quota exhaustion from throttling and authentication
 // failures even when the provider's display copy does not name the limit.
 func ProviderFailure(turnErr codexproto.TurnError) error {
+	return providerFailure(turnErr, false)
+}
+
+func providerFailure(turnErr codexproto.TurnError, decodeObjects bool) error {
 	detail := ""
 	if turnErr.AdditionalDetails != nil {
 		detail = *turnErr.AdditionalDetails
@@ -705,6 +709,9 @@ func ProviderFailure(turnErr codexproto.TurnError) error {
 	if turnErr.CodexErrorInfo != nil {
 		var reason string
 		_ = json.Unmarshal(*turnErr.CodexErrorInfo, &reason)
+		if decodeObjects {
+			reason = ErrorCode(turnErr.CodexErrorInfo)
+		}
 		switch reason {
 		case "unauthorized":
 			cause = ports.ErrChatAuthRequired
@@ -728,6 +735,24 @@ func ProviderFailure(turnErr codexproto.TurnError) error {
 		return ports.NewChatProviderFailure("Usage limit exceeded", failure.Error(), cause)
 	}
 	return failure
+}
+
+// ErrorCode reads the provider error discriminator.
+func ErrorCode(info *codexproto.CodexErrorInfo) string {
+	if info == nil {
+		return ""
+	}
+	var code string
+	if json.Unmarshal(*info, &code) == nil {
+		return code
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(*info, &object) == nil && len(object) == 1 {
+		for key := range object {
+			return key
+		}
+	}
+	return ""
 }
 
 // TurnIDFallback reads a top-level turnId, which some builds send instead of
@@ -1059,7 +1084,10 @@ func NormalizeItem(params json.RawMessage, completed bool) []ports.ChatEvent {
 		}
 		switch deref(it.Status) {
 		case string(codexproto.CommandExecutionStatusFailed), string(codexproto.CommandExecutionStatusDeclined):
-			ev.ActivityStatus = domain.ActivityStatusFailed
+			// A script waiting while the person has the browser did not fail.
+			if !browserHeldByUser(it) {
+				ev.ActivityStatus = domain.ActivityStatusFailed
+			}
 		case string(codexproto.CollabAgentStatusInterrupted):
 			ev.ActivityStatus = domain.ActivityStatusCancelled
 		}
@@ -1248,7 +1276,17 @@ func activityDetail(it ThreadItem) []byte {
 		detail["arguments"] = commanddetail.TruncatedJSON(it.Arguments)
 	}
 	if len(it.Result) > 0 && !isJSONNull(it.Result) {
-		detail["result"] = commanddetail.TruncatedJSON(it.Result)
+		if isBrowserRun(it) && len(it.Result) > commanddetail.MaxToolPayloadChars {
+			// Kept as output, which a snapshot page cuts to its head and tail.
+			text := browserRunText(it.Result)
+			kept := commanddetail.Head(text, maxBrowserRunTextBytes)
+			detail["output"], detail["outputSource"] = kept, "tool"
+			if len(kept) < len(text) {
+				detail["outputTruncated"] = true
+			}
+		} else {
+			detail["result"] = commanddetail.TruncatedJSON(it.Result)
+		}
 	}
 	if it.Error != nil && it.Error.Message != "" {
 		detail["error"] = it.Error.Message
@@ -1266,6 +1304,44 @@ func activityDetail(it ThreadItem) []byte {
 		return nil
 	}
 	return encodeDetail(detail)
+}
+
+// maxBrowserRunTextBytes fits the browser engine's 256 KiB of script output plus
+// the notices, fences and error text around it.
+const maxBrowserRunTextBytes = 272 * 1024
+
+func isBrowserRun(it ThreadItem) bool {
+	return it.Type == itemMcpToolCall && deref(it.Server) == "ao" && deref(it.Tool) == "browser_run"
+}
+
+// browserHeldByUser reports a script that waited because the user has the browser:
+// an error to the agent, but not a failed call.
+func browserHeldByUser(it ThreadItem) bool {
+	var result struct {
+		Meta map[string]any `json:"_meta"`
+	}
+	return isBrowserRun(it) && json.Unmarshal(it.Result, &result) == nil && result.Meta["ao/userControl"] == "held"
+}
+
+// browserRunText joins a result's text blocks and names each image without its data.
+func browserRunText(raw json.RawMessage) string {
+	var result struct {
+		Content []struct {
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			MimeType string `json:"mimeType"`
+		} `json:"content"`
+	}
+	_ = json.Unmarshal(raw, &result)
+	parts := make([]string, 0, len(result.Content))
+	for _, block := range result.Content {
+		if block.Type == "image" {
+			parts = append(parts, "[image "+block.MimeType+"]")
+		} else if block.Text != "" {
+			parts = append(parts, block.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 func isJSONNull(raw json.RawMessage) bool {

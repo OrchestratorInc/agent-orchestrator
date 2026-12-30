@@ -38,9 +38,12 @@ type AppSettings struct {
 	CommitAttribution bool
 	// SkillSharing gives every agent the user's skills it does not load itself.
 	SkillSharing bool
+	// BrowserScripts lets agents run scripts in the Browser panel. On by default.
+	BrowserScripts bool
 	// Canvas is the design canvas (Developer mode): new chat sessions get the
 	// canvas tools.
-	Canvas bool
+	Canvas       bool
+	BackgroundCI bool
 	// NotificationsRevamp mirrors the app's Notifications revamp preview
 	// (Developer mode). Off by default.
 	NotificationsRevamp bool
@@ -84,7 +87,9 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		ClaudeInChrome:      domain.ClaudeInChromeMode(row.ClaudeInChrome),
 		CommitAttribution:   row.CommitAttribution,
 		SkillSharing:        row.SkillSharing,
+		BrowserScripts:      row.BrowserScripts,
 		Canvas:              row.Canvas,
+		BackgroundCI:        row.BackgroundCI,
 		NotificationsRevamp: row.NotificationsRevamp,
 		OrchestratorMode:    domain.OrchestratorMode(row.OrchestratorMode).WithDefault(),
 		OrchestratorNotifications: domain.OrchestratorNotifications{
@@ -196,12 +201,35 @@ func (s *Store) SetSkillSharing(ctx context.Context, enabled bool, now time.Time
 	return nil
 }
 
+// SetBrowserScripts persists whether agents may run scripts in the Browser panel.
+func (s *Store) SetBrowserScripts(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetBrowserScripts(ctx, gen.SetBrowserScriptsParams{
+		BrowserScripts: enabled,
+		UpdatedAt:      now,
+	}); err != nil {
+		return errors.Errorf("set browser scripts: %w", err)
+	}
+	return nil
+}
+
 // SetCanvas persists whether new chat sessions get the design canvas.
 func (s *Store) SetCanvas(ctx context.Context, enabled bool, now time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.SetCanvas(ctx, gen.SetCanvasParams{Canvas: enabled, UpdatedAt: now}); err != nil {
 		return errors.Errorf("set canvas: %w", err)
+	}
+	return nil
+}
+
+// SetBackgroundCI persists the Background CI switch.
+func (s *Store) SetBackgroundCI(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetBackgroundCI(ctx, gen.SetBackgroundCIParams{BackgroundCI: enabled, UpdatedAt: now}); err != nil {
+		return errors.Errorf("set background-ci: %w", err)
 	}
 	return nil
 }

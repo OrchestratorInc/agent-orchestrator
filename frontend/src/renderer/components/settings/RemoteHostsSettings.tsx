@@ -2,6 +2,7 @@ import { listRemoteHosts } from "../../lib/remote-host-list";
 import { LoaderCircle, Pencil, Server, Trash2 } from "@/components/app-icons";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { aoBridge } from "../../lib/bridge";
 import { disconnectHost } from "../../lib/host-clients";
 import { requestRemoteHostsRefresh } from "../../hooks/useRemoteHosts";
@@ -10,7 +11,9 @@ import { useCloudLocalAuth } from "../../hooks/useCloudLocalAuth";
 import { useUpdateStatus } from "../../hooks/useUpdateStatus";
 import { useCloudSession } from "../../lib/cloud-session";
 import { removeRemoteHost } from "../../lib/remote-host-removal";
+import type { HostSkillSkip } from "../../lib/shared-host-skills";
 import { useSettings } from "../../hooks/useSettings";
+import { useShareSkillsWithHosts, type HostSkillSharing } from "../../hooks/useShareSkillsWithHosts";
 import { useLocalSignInDialogStore } from "../../stores/local-signin-dialog-store";
 import { useUiStore } from "../../stores/ui-store";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -27,6 +30,35 @@ type AddLink = { label: string; url: string; code: string };
 // A link main handed over after this page had already closed, for its next mount.
 let undeliveredLink: AddLink | null = null;
 
+function SkillSharingNote({ sharing }: { sharing: HostSkillSharing | undefined }) {
+	const { t } = useTranslation();
+	if (sharing?.failed) return <span className="mt-0.5 block text-error">{t("remote.shareSkills.failed")}</span>;
+	if (sharing?.sync?.state === "outdated") return <span className="mt-0.5 block text-warning">{t("remote.shareSkills.outdated")}</span>;
+	if (sharing?.sync?.state === "viewOnly") return <span className="mt-0.5 block text-warning">{t("remote.shareSkills.viewOnly")}</span>;
+	return null;
+}
+
+function skillSkipReason(t: TFunction, skip: HostSkillSkip, host: string): string {
+	switch (skip.reason) {
+		case "folder": return t("settings.cloudSkills.skipReason.folder");
+		case "unreadable": return skip.message ? t("remote.shareSkills.skip.unreadableBecause", { reason: skip.message }) : t("remote.shareSkills.skip.unreadable");
+		case "refused": return t("remote.shareSkills.skip.refused", { host, reason: skip.message ?? "" });
+		default: return t(`remote.shareSkills.skip.${skip.reason}`, { host });
+	}
+}
+
+/** What each host was not sent or does not use. A skill that cannot leave this computer is listed once, not for every host. */
+function leftOutSkills(sharing: HostSkillSharing[]): Array<{ key: string; hostId: string; skip: HostSkillSkip }> {
+	const rows = new Map<string, { key: string; hostId: string; skip: HostSkillSkip }>();
+	for (const { hostId, sync } of sharing) {
+		for (const skip of sync?.skipped ?? []) {
+			const key = skip.reason === "folder" || skip.reason === "unreadable" ? skip.folder : `${hostId}/${skip.folder}`;
+			if (!rows.has(key)) rows.set(key, { key, hostId, skip });
+		}
+	}
+	return [...rows.values()];
+}
+
 export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) {
 	const { t } = useTranslation();
 	const enabled = useUiStore((state) => state.remoteHosts);
@@ -36,6 +68,10 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	const syncHarnessUpdates = useUiStore((state) => state.syncHarnessUpdates);
 	const setSyncHarnessUpdates = useUiStore((state) => state.setSyncHarnessUpdates);
 	const setPageOpen = useUiStore((state) => state.setRemoteHostsPageOpen);
+	const shareSkills = useUiStore((state) => state.shareSkillsWithRemoteHosts);
+	const setShareSkills = useUiStore((state) => state.setShareSkillsWithRemoteHosts);
+	const skillSharing = useShareSkillsWithHosts();
+	const leftOut = shareSkills ? leftOutSkills(skillSharing) : [];
 	const { status, signIn } = useCloudSession();
 	const { settings } = useSettings();
 	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
@@ -239,6 +275,11 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 					<Switch aria-label={t("remote.syncHarnessUpdates")} checked={syncHarnessUpdates} onCheckedChange={setSyncHarnessUpdates} />
 				</SettingsRow>
 			) : null}
+			{saved.length > 0 ? (
+				<SettingsRow label={t("remote.shareSkills.label")} description={t("remote.shareSkills.description")}>
+					<Switch aria-label={t("remote.shareSkills.label")} checked={shareSkills} onCheckedChange={setShareSkills} />
+				</SettingsRow>
+			) : null}
 			{saved.map((host) => {
 				const version = hostUpdates[host.url]?.view?.version;
 				const update = hostUpdateAction(hostUpdates[host.url], localVersion);
@@ -255,6 +296,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 							{version ? <span className="tabular-nums">{` · v${version.replace(/^v/i, "")}`}{target && appHost ? ` · ${t("remote.thisComputerVersion", { version: localVersion?.replace(/^v/i, "") })}` : null}{target && !appHost ? <>{" → "}<span className="text-foreground">{`v${target}`}</span></> : null}</span> : null}
 							{update?.kind === "manual" ? <span className="mt-0.5 block text-warning">{t("shell.updateOnThatComputer")}</span> : null}
 							{update?.kind === "failed" ? <span className="mt-0.5 block text-error" role="alert">{update.error || (update.unconfirmed ? t("remote.updateUnconfirmed") : t("shell.updateFailed"))}</span> : null}
+							{shareSkills ? <SkillSharingNote sharing={skillSharing.find((entry) => entry.hostId === host.hostId)} /> : null}
 						</>
 					) : (
 						<>
@@ -294,6 +336,14 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 				</SettingsRow>
 			) : null}
 		</SettingsSection>
+
+		{leftOut.length > 0 ? (
+			<SettingsSection title={t("remote.shareSkills.leftOut")} description={t("settings.cloudSkills.skippedDescription")} grouped>
+				{leftOut.map(({ key, hostId, skip }) => (
+					<SettingsRow key={key} className="wrap-anywhere" label={skip.folder} description={skillSkipReason(t, skip, saved.find((host) => host.hostId === hostId)?.label ?? "")} />
+				))}
+			</SettingsSection>
+		) : null}
 
 		{/* The form wraps the whole section so its rows stay direct children of
 		    the grouped card and pick up the card's dividers. */}

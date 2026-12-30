@@ -1,6 +1,7 @@
 import type { WrappedStats } from "./shared/wrapped";
 import type { GitHubIssueArtifact, GitHubIssueArtifactResult, GitHubIssueChoice } from "./shared/github-issue-artifact";
 import type { TriageResult } from "./main/triage-launch";
+import type { BrowserAgentTurn } from "./main/browser-host/types";
 import type { VaultListResult } from "./main/browser-vault-ipc";
 import type { VaultAuditEntry, VaultItemInput, VaultItemSummary } from "./main/browser-vault-store";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
@@ -653,6 +654,10 @@ const api = {
 		fetch: (url: string) => ipcRenderer.invoke("chatImage:fetch", url) as Promise<{ bytes: Uint8Array; mimeType: string }>,
 		save: (input: { name: string; bytes: Uint8Array }) => ipcRenderer.invoke("chatImage:save", input) as Promise<boolean>,
 	},
+	artifactMedia: {
+		/** Streams an artifact's file to where the person picks: false when they cancel, null for a URL it does not read. An empty name is chosen from the file's type. */
+		save: (input: { url: string; name: string }) => ipcRenderer.invoke("artifactMedia:save", input) as Promise<boolean | null>,
+	},
 	// Cached artifact preview images, rendered once in a hidden window (main/artifact-snapshots.ts).
 	artifactSnapshot: {
 		paint: (job: unknown, userId: string) => ipcRenderer.invoke("artifactSnapshot:paint", job, userId) as Promise<Uint8Array | null>,
@@ -825,6 +830,9 @@ const api = {
 	},
 	browser: {
 		reconnectRuntime: () => ipcRenderer.invoke("browser:runtime:reconnect") as Promise<void>,
+		giveBack: (input: { viewId: string; holdId?: string }) => ipcRenderer.invoke("browser:giveBack", input) as Promise<void>,
+		setAgentTurns: (turns: BrowserAgentTurn[]) =>
+			ipcRenderer.invoke("browser:agentTurns", turns) as Promise<void>,
 		getRuntimeState: () => ipcRenderer.invoke("browser:runtime:state") as Promise<BrowserRuntimeState>,
 		nativeCompositionEnabled: true,
 		ensure: (sessionId: string, createInitialTab = true) => ipcRenderer.invoke("browser:ensure", sessionId, createInitialTab) as Promise<BrowserNavState>,
