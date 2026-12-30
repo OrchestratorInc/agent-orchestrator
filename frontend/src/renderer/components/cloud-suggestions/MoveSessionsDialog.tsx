@@ -191,6 +191,8 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 		if (session && ended) setCancelled((notes) => ({ ...notes, [session.id]: cancelText(ended.move, ended.outcome) }));
 	};
 
+	const problemOf = (message?: string, title?: string) => (project && message && title ? t("moveProject.failedBody", { title, message }) : message);
+
 	const startStrict = async () => {
 		stopped.current = false;
 		setCancelled({});
@@ -208,7 +210,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 			reportCliMove(cli, { moved, total: projectMove.current().length, ...first.current, ...(notes.length ? { warnings: notes } : {}), ...status });
 		const end = async (problem?: string, code?: string, title?: string) => {
 			if (cli) {
-				await tell({ state: "failed", error: problem, code });
+				await tell({ state: "failed", error: problemOf(problem, title), code });
 				if (code !== MOVE_CANCELLED) showGlobalToast(t("moveSession.toastFailed", { title: title ?? project?.name ?? sessions[0]?.title }), problem, "error");
 				return closeCliMove(cli.id);
 			}
@@ -332,7 +334,8 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 		if (checking && !cli.cancelled) return;
 		begun.current = true;
 		if (canStart && !cli.cancelled) return void startStrict();
-		const problem = planProblem ?? sessions.map((session) => (rows[session.id]?.status === "unavailable" ? moves.current.get(session.id)?.problem : undefined)).find(Boolean) ?? "it has no session here that can move";
+		const refused = sessions.find((session) => rows[session.id]?.status === "unavailable");
+		const problem = planProblem ?? problemOf(refused && moves.current.get(refused.id)?.problem, refused?.title) ?? "it has no session here that can move";
 		void reportCliMove(cli, { state: "failed", moved: 0, total: sessions.length, ...(cli.cancelled ? { code: MOVE_CANCELLED } : { error: problem }) }).then(() => closeCliMove(cli.id));
 	});
 

@@ -342,7 +342,7 @@ describe("moving a whole project", () => {
 		scripts.set("w2", { unavailable: "w2 is on the default branch", outcome: "moved" });
 		renderWithApp(<MoveSessionsDialog />, project);
 		openProject({ id: "m1" });
-		await waitFor(() => expect(reports).toEqual([expect.objectContaining({ state: "failed", error: "w2 is on the default branch" })]));
+		await waitFor(() => expect(reports).toEqual([expect.objectContaining({ state: "failed", error: expect.stringMatching(/"[^"]+" did not move: w2 is on the default branch/) })]));
 		expect(started).toEqual([]);
 	});
 
