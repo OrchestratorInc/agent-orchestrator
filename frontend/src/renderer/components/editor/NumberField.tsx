@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { cn } from "../../lib/utils";
 import { GHOST_PILL_CLASS } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { openOnKeyMoveOnly } from "./EditorTool";
 
 /**
  * A number in an editor's toolbar, as quiet as the tools beside it until
@@ -33,7 +34,7 @@ export function NumberField({ className, label, max = Number.POSITIVE_INFINITY, 
 	};
 	return (
 		<Tooltip>
-			<TooltipTrigger asChild>
+			<TooltipTrigger asChild onFocus={openOnKeyMoveOnly}>
 				<label
 					className={cn(
 						GHOST_PILL_CLASS,

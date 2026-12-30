@@ -1,7 +1,20 @@
-import { forwardRef, type ComponentProps, type ReactNode } from "react";
+import { forwardRef, type ComponentProps, type FocusEvent, type ReactNode } from "react";
 import { ChevronDown } from "@/components/app-icons";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+
+const MOVE_KEYS = new Set(["Tab", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
+let movedAt = Number.NEGATIVE_INFINITY;
+if (typeof document !== "undefined") {
+	document.addEventListener("keydown", (event) => {
+		if (MOVE_KEYS.has(event.key)) movedAt = performance.now();
+	}, true);
+}
+
+/** Opens a tooltip on focus only when a key moved focus there, never when a menu opening or closing did. */
+export function openOnKeyMoveOnly(event: FocusEvent<HTMLElement>) {
+	if (performance.now() - movedAt > 100) event.preventDefault();
+}
 
 /**
  * A tool in an editor's toolbar: a ghost button at full text strength with its
@@ -18,7 +31,7 @@ export const EditorTool = forwardRef<HTMLButtonElement, Omit<ComponentProps<type
 }>(function EditorTool({ children, label, menu = false, pressed, side = "top", text, ...props }, ref) {
 	return (
 		<Tooltip>
-			<TooltipTrigger asChild>
+			<TooltipTrigger asChild onFocus={openOnKeyMoveOnly}>
 				<Button
 					{...props}
 					aria-label={label}
