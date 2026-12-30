@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
@@ -170,6 +171,22 @@ func (s *Service) SessionProposals(_ context.Context, sessionID string) []Propos
 		}
 	}
 	slices.SortFunc(out, func(a, b Proposal) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	return out
+}
+
+// OpenProposals returns every proposal that waits for an answer as a request for the user.
+func (s *Service) OpenProposals(context.Context) []domain.OpenInteraction {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []domain.OpenInteraction{}
+	for _, one := range s.proposals {
+		if s.aged(*one).State == ProposalPending {
+			out = append(out, domain.OpenInteraction{
+				SessionID: domain.SessionID(one.SessionID), ID: "connector-" + one.ID, Kind: domain.ActivityKindApproval,
+				Summary: one.Name + ": " + one.Reason, CreatedAt: one.CreatedAt,
+			})
+		}
+	}
 	return out
 }
 

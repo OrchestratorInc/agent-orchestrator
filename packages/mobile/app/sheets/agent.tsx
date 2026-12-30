@@ -6,7 +6,7 @@ import { rankAgents } from "../../lib/agentPicker";
 import { getAgents, refreshAgents } from "../../lib/api";
 import { haptics } from "../../lib/haptics";
 import { releaseSheetResult, takeSheetResult } from "../../lib/sheetResult";
-import { useApp } from "../../lib/store";
+import { hostConfig, useAppSelector, useAppSnapshot } from "../../lib/store";
 import { backOr } from "../../lib/backNavigation";
 
 // The agent picker, as a native form sheet.
@@ -17,8 +17,9 @@ import { backOr } from "../../lib/backNavigation";
 // only to label the trigger row and seed the default.
 export default function AgentSheetRoute() {
 	const router = useRouter();
-	const { config } = useApp();
-	const { resultKey, selected, allowed, mode } = useLocalSearchParams<{ resultKey?: string; selected?: string; allowed?: string; mode?: string }>();
+	const { resultKey, selected, allowed, mode, hostId } = useLocalSearchParams<{ resultKey?: string; selected?: string; allowed?: string; mode?: string; hostId?: string }>();
+	const config = useAppSelector((state) => hostConfig(state, hostId));
+	const getAppState = useAppSnapshot();
 
 	const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof getAgents>> | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -27,7 +28,7 @@ export default function AgentSheetRoute() {
 	useEffect(() => () => releaseSheetResult(resultKey), [resultKey]);
 
 	useEffect(() => {
-		if (!config) return;
+		if (!config || hostConfig(getAppState(), hostId) !== config) return;
 		let cancelled = false;
 		getAgents(config)
 			.then((c) => {
@@ -41,7 +42,7 @@ export default function AgentSheetRoute() {
 		return () => {
 			cancelled = true;
 		};
-	}, [config]);
+	}, [config, getAppState, hostId]);
 
 	async function onRefresh() {
 		if (!config || refreshing) return;
@@ -59,7 +60,7 @@ export default function AgentSheetRoute() {
 	}
 
 	const title = mode === "chat" ? "Chat agent" : "Agent";
-	const allowedSet = useMemo(() => allowed ? new Set(allowed.split("|").filter(Boolean)) : undefined, [allowed]);
+	const allowedSet = useMemo(() => allowed === undefined ? undefined : new Set(allowed.split("|").filter(Boolean)), [allowed]);
 	const agents = useMemo(() => rankAgents(catalog).filter((agent) => !allowedSet || allowedSet.has(agent.id)), [catalog, allowedSet]);
 
 	return (

@@ -215,6 +215,33 @@ func TestListPRFactsForSessionsBatchesBySession(t *testing.T) {
 	if got[second.ID][0].URL != "pr/2a" {
 		t.Fatalf("second session facts = %+v", got[second.ID])
 	}
+
+	checks := []domain.PullRequestCheck{
+		{Name: "build", CommitHash: "head", Status: domain.PRCheckPassed, CreatedAt: now},
+		{Name: "lint", CommitHash: "HEAD", Status: domain.PRCheckQueued, CreatedAt: now},
+		{Name: "e2e", CommitHash: "head", Status: domain.PRCheckCancelled, CreatedAt: now},
+		{Name: "build", CommitHash: "old", Status: domain.PRCheckFailed, CreatedAt: now},
+	}
+	if err := s.WriteSCMObservation(ctx, domain.PullRequest{
+		URL: "pr/2a", SessionID: second.ID, Number: 1, HeadSHA: "head", Title: "fix: list it", Additions: 5, ChangedFiles: 1,
+		UpdatedAt: now, ObservedAt: now,
+	}, checks, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.ListPRFactsForSessions(ctx, []domain.SessionID{first.ID, second.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := got[second.ID][0]
+	if pr.Title != "fix: list it" || pr.Additions != 5 || pr.ChangedFiles != 1 {
+		t.Fatalf("listed facts = %+v", pr)
+	}
+	if want := (domain.PRCheckCounts{Passed: 1, Running: 1, Cancelled: 1}); pr.Checks != want {
+		t.Fatalf("check counts = %+v, want only the head commit's: %+v", pr.Checks, want)
+	}
+	if got[first.ID][0].Checks != (domain.PRCheckCounts{}) {
+		t.Fatalf("first session check counts = %+v, want none", got[first.ID][0].Checks)
+	}
 }
 
 // The session list orders mobile's workers by when something last changed, so

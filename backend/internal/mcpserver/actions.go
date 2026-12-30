@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 )
@@ -84,7 +85,7 @@ func callAction(ctx context.Context, s *server, args map[string]any) (any, error
 	}
 	path, inAPI := strings.CutPrefix(path, "/api/v1/")
 	if !inAPI {
-		return nil, fmt.Errorf("%s: the catalog path %s is outside the API", action.ID, action.Path)
+		return nil, errors.Errorf("%s: the catalog path %s is outside the API", action.ID, action.Path)
 	}
 	var out json.RawMessage
 	if err := s.daemon.DoJSON(ctx, action.Method, path, body, &out); err != nil {

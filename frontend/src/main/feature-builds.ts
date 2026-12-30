@@ -100,22 +100,23 @@ function parseMarker(body: string): MarkerPayload | null {
 	}
 }
 
-async function fetchJson<T>(url: string): Promise<T> {
+async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
 	const res = await fetch(url, {
 		headers: {
 			Accept: "application/vnd.github+json",
 			"X-GitHub-Api-Version": "2022-11-28",
 			"User-Agent": `ao-desktop/${app.getVersion()}`,
 		},
+		...(signal ? { signal } : {}),
 	});
 	if (!res.ok) throw new Error(`GitHub API ${res.status}: ${url}`);
 	return res.json() as Promise<T>;
 }
 
-async function isPrOpen(pr: number): Promise<boolean> {
+async function isPrOpen(pr: number, signal?: AbortSignal): Promise<boolean> {
 	try {
 		const { owner, repo } = resolveRepo();
-		const data = await fetchJson<{ state: string }>(`${GITHUB_API}/repos/${owner}/${repo}/pulls/${pr}`);
+		const data = await fetchJson<{ state: string }>(`${GITHUB_API}/repos/${owner}/${repo}/pulls/${pr}`, signal);
 		return data.state === "open";
 	} catch {
 		// ponytail: unauthenticated GitHub API hits the 60 req/hr limit; per-PR-state
@@ -134,10 +135,10 @@ async function isPrOpen(pr: number): Promise<boolean> {
  * build per PR, newest-first. THROWS on a releases-fetch failure so callers can
  * tell "no live builds" apart from "could not reach GitHub".
  */
-async function collectFeatureBuilds(): Promise<FeatureBuild[]> {
+async function collectFeatureBuilds(signal?: AbortSignal): Promise<FeatureBuild[]> {
 	const { owner, repo } = resolveRepo();
 	// Fetch up to 100 releases; feature builds are always recent so this is plenty.
-	const releases = await fetchJson<GitHubRelease[]>(`${GITHUB_API}/repos/${owner}/${repo}/releases?per_page=100`);
+	const releases = await fetchJson<GitHubRelease[]>(`${GITHUB_API}/repos/${owner}/${repo}/releases?per_page=100`, signal);
 
 	const now = Date.now();
 	const cutoff = now - MAX_AGE_MS;
@@ -174,7 +175,7 @@ async function collectFeatureBuilds(): Promise<FeatureBuild[]> {
 	const openMap = new Map<number, boolean>();
 	await Promise.all(
 		uniquePrs.map(async (pr) => {
-			openMap.set(pr, await isPrOpen(pr));
+			openMap.set(pr, await isPrOpen(pr, signal));
 		}),
 	);
 
@@ -218,11 +219,12 @@ export async function listFeatureBuilds(): Promise<FeatureBuild[]> {
  */
 export async function reconcileFeaturePin(
 	settings: UpdateSettings,
+	signal?: AbortSignal,
 ): Promise<{ settings: UpdateSettings; cleared: boolean }> {
 	if (!settings.feature) return { settings, cleared: false };
 	let builds: FeatureBuild[];
 	try {
-		builds = await collectFeatureBuilds();
+		builds = await collectFeatureBuilds(signal);
 	} catch {
 		return { settings, cleared: false };
 	}

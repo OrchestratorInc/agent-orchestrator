@@ -30,6 +30,8 @@ var backgroundComponents = map[string]struct{}{
 	"trackerintake":   {},
 	"chat_host":       {},
 	"mcp":             {},
+	"review":          {},
+	"agent_accounts":  {},
 }
 
 var backgroundOperationLabels = map[string]string{
@@ -50,6 +52,8 @@ var backgroundOperationLabels = map[string]string{
 	"tracker_spawn":        "Tracker auto-spawn failed",
 	"helper_exit":          "Helper process exited with an error",
 	"helper_panic":         "Helper process panicked",
+	"review_trigger":       "Automatic review start failed",
+	"default_account":      "Default agent account unusable",
 }
 
 // safeAgentID matches AO's fixed harness identifiers (claude-code, codex,
@@ -112,7 +116,10 @@ func CaptureBackground(ctx context.Context, err error, component, operation stri
 		}
 	}
 	fingerprint := telemetrymeta.Fingerprint("background", component, operation, errorType, code, tags["agent"], tags["reason"])
-	captureAsync(ctx, err, withErrorTags(tags, err), fingerprint, telemetrymeta.SafeRoute{}, telemetrymeta.FailureSite{}, operation)
+	// Used only when err carries no stack of its own (a driver or stdlib
+	// error returned as it is): the event then shows who reported it.
+	site := telemetrymeta.CallerFailureSite()
+	captureAsync(ctx, err, withErrorTags(tags, err), fingerprint, telemetrymeta.SafeRoute{}, site, operation)
 }
 
 // captureAsync shares bounded admission across HTTP and background reports.
@@ -149,6 +156,8 @@ func captureAsync(ctx context.Context, err error, tags map[string]string, finger
 // failures that have no error type of their own (a tripped breaker, a
 // quarantine, a provider-reported error event).
 var backgroundReasons = map[string]struct{}{
+	"signed_out":         {},
+	"another_login":      {},
 	"mass_death":         {},
 	"durable_completion": {},
 	"state_record":       {},

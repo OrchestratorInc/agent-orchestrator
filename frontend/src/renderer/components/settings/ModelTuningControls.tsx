@@ -13,6 +13,8 @@ export type ModelTuningControlsProps = {
 	effort: string;
 	/** Supported launch efforts when no model override is selected. */
 	effortsWithoutModel?: readonly string[];
+	/** The effort a session starts at when neither is selected. */
+	defaultEffortWithoutModel?: string;
 	onEffortChange: (value: string) => void;
 	onEffortReset?: (value: string) => void;
 	onValidityChange?: (valid: boolean) => void;
@@ -27,6 +29,7 @@ export function useModelTuning(props: Omit<ModelTuningControlsProps, "variant" |
 		model,
 		effort,
 		effortsWithoutModel,
+		defaultEffortWithoutModel,
 		onEffortChange,
 		onEffortReset = onEffortChange,
 		onValidityChange,
@@ -37,7 +40,7 @@ export function useModelTuning(props: Omit<ModelTuningControlsProps, "variant" |
 	const selected =
 		(concreteModel ? models?.find((item) => item.id === concreteModel) : undefined) ??
 		(concreteModel === "" ? models?.find((item) => item.isDefault && isConcreteModelID(item.id)) : undefined) ??
-		(concreteModel === "" && effortsWithoutModel ? { id: "", label: "", efforts: [...effortsWithoutModel] } : undefined);
+		(concreteModel === "" && effortsWithoutModel ? { id: "", label: "", efforts: [...effortsWithoutModel], defaultEffort: defaultEffortWithoutModel } : undefined);
 	// A model the catalog does not list is still validated against its (empty)
 	// capabilities. Only a listed model whose provider never reports efforts is
 	// treated as unknown, so a saved effort is kept rather than flagged.

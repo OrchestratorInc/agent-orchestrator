@@ -153,8 +153,6 @@ export function createRequestLanes(limit = LANE_LIMIT) {
 	};
 }
 
-export type RequestLanes = ReturnType<typeof createRequestLanes>;
-
 /** The app's lanes, shared by api.ts and the requests that go out beside it. */
 export const requestLanes = createRequestLanes();
 

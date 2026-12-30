@@ -1,11 +1,17 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { invalidatePaints } from "../lib/chat-artifact-paints";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactRow } from "../lib/artifacts";
 import { ArtifactSnapshotThumbnail, ArtifactTileThumbnail } from "./ArtifactSnapshotThumbnail";
 
-const mocks = vi.hoisted(() => ({ request: vi.fn(), state: "content" }));
+const mocks = vi.hoisted(() => ({ userId: "alice", head: vi.fn(), paint: vi.fn(), request: vi.fn(), state: "content" }));
 
-vi.mock("../lib/bridge", () => ({ aoBridge: { artifactSnapshot: { request: mocks.request } } }));
+vi.mock("../lib/bridge", () => ({ aoBridge: { artifactSnapshot: { paint: mocks.paint, request: mocks.request } } }));
+vi.mock("../lib/cloud-cp/renderer-client", () => ({ cloudCpFetch: mocks.head }));
+vi.mock("../hooks/useCloudCp", () => ({
+	useCloudCp: () => ({ ready: true, baseUrl: "https://example.test", userId: mocks.userId }),
+}));
 vi.mock("./ArtifactThumbnail", () => ({
 	ArtifactThumbnail: ({ pageHeight }: { pageHeight?: number }) => <div data-testid="live-thumbnail" data-page-height={pageHeight} data-preview-state={mocks.state} />,
 }));
@@ -58,6 +64,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	invalidatePaints(() => true);
+	vi.restoreAllMocks();
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });
@@ -299,4 +307,75 @@ describe("ArtifactTileThumbnail", () => {
 		await act(() => vi.advanceTimersByTimeAsync(2_000));
 		expect(mocks.request).not.toHaveBeenCalled();
 	});
+});
+
+it("draws the decoded chat tile on remount and never reuses it for a recycled row or another account", async () => {
+	const client = new QueryClient();
+	const file = row({ path: "report.html", kind: "html", cloud: { orgId: "org" } as ArtifactRow["cloud"] });
+	client.setQueryData(["cloud-artifact-access", "https://example.test", "org", "s1"], { root: "https://example.test/files/", expiresAt: Date.now() + 600_000 });
+	const drawImage = vi.fn();
+	vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+	const bitmap = { width: 640, height: 512, close: vi.fn() };
+	vi.stubGlobal("createImageBitmap", async () => bitmap);
+	mocks.paint.mockResolvedValue(new Uint8Array([1]));
+	const tile = (artifact: ArtifactRow) => <QueryClientProvider client={client}><ArtifactTileThumbnail chat row={artifact} /></QueryClientProvider>;
+	const cold = render(tile(file));
+	scrollIntoView();
+	await act(() => vi.advanceTimersByTimeAsync(200));
+	expect(mocks.paint).toHaveBeenCalledWith(expect.objectContaining({ size: "5:4", path: file.path }), "alice");
+	cold.unmount();
+	drawImage.mockClear();
+	const warm = render(tile(file));
+	expect(drawImage).toHaveBeenCalledWith(bitmap, 0, 0);
+	expect(screen.queryByTestId("live-thumbnail")).toBeNull();
+	for (const change of [{ cloud: { orgId: "org", shared: true } }, { updatedAt: "new" }, { id: "different" }, { hostId: "remote" }, { sessionId: "other" }, { cloud: { orgId: "other" } as ArtifactRow["cloud"] }]) {
+		warm.rerender(tile({ ...file, ...change }));
+		expect(warm.container.querySelector("canvas")).toBeNull();
+	}
+	mocks.userId = "bob";
+	warm.rerender(tile(file));
+	expect(warm.container.querySelector("canvas")).toBeNull();
+	mocks.userId = "alice";
+	warm.rerender(tile({ ...file }));
+	mocks.head.mockResolvedValueOnce(new Response(null, { status: 503 })).mockResolvedValueOnce(new Response(null, { status: 403 }));
+	scrollIntoView();
+	await act(() => vi.advanceTimersByTimeAsync(1));
+	expect(warm.container.querySelector("canvas")).toBeTruthy();
+	await act(() => vi.advanceTimersByTimeAsync(2_000));
+	expect(mocks.head).toHaveBeenCalledTimes(2);
+	expect(warm.container.querySelector("canvas")).toBeNull();
+	expect(screen.queryByTestId("live-thumbnail")).toBeNull();
+	expect(bitmap.close).toHaveBeenCalledOnce();
+	warm.unmount();
+	client.clear();
+});
+
+it("keeps local and remote chat images separate across host and theme changes", async () => {
+	const client = new QueryClient();
+	const file = row({ path: "map.png", kind: "file" });
+	const drawImage = vi.fn();
+	vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+	vi.stubGlobal("createImageBitmap", async () => ({ width: 640, height: 512, close: vi.fn() }));
+	mocks.paint.mockResolvedValue(new Uint8Array([1]));
+	const tile = (hostId?: string) => <QueryClientProvider client={client}><ArtifactTileThumbnail chat row={{ ...file, hostId }} /></QueryClientProvider>;
+	const view = render(tile());
+	scrollIntoView();
+	await act(() => vi.advanceTimersByTimeAsync(200));
+	expect(view.container.querySelector("canvas")).toBeTruthy();
+	view.rerender(tile("host"));
+	expect(view.container.querySelector("canvas")).toBeNull();
+	scrollIntoView();
+	await act(() => vi.advanceTimersByTimeAsync(200));
+	expect(view.container.querySelector("canvas")).toBeTruthy();
+	expect(mocks.paint).toHaveBeenLastCalledWith(expect.objectContaining({ hostId: "host", path: "map.png" }), "alice");
+	const theme = document.documentElement.dataset.styleTheme;
+	try {
+		await act(async () => { document.documentElement.dataset.styleTheme = "nord"; });
+		expect(view.container.querySelector("canvas")).toBeNull();
+	} finally {
+		view.unmount();
+		if (theme === undefined) delete document.documentElement.dataset.styleTheme;
+		else document.documentElement.dataset.styleTheme = theme;
+		client.clear();
+	}
 });

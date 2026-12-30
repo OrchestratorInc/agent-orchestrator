@@ -706,11 +706,13 @@ func (i *Ingestor) retrySource(
 ) (IngestResult, error) {
 	failures := source.FailureCount + 1
 	delay := retryDelay(failures)
-	next := now.Add(delay)
-	result := IngestResult{RetryAt: &next}
+	result := IngestResult{}
 	if code == domain.UsageErrorArtifactMissing {
+		delay = missingRetryDelay(failures, source.ID)
 		result.Reconcile = true
 	}
+	next := now.Add(delay)
+	result.RetryAt = &next
 	if _, err := i.store.MarkUsageSourceFailure(ctx, source.ID, failures, code, next, now); err != nil {
 		return result, err
 	}
@@ -736,6 +738,29 @@ func retryDelay(failure int64) time.Duration {
 	default:
 		return 5 * time.Minute
 	}
+}
+
+// missingRetryDelay is retryDelay for a transcript that is not there. A file
+// that stays missing (a removed worktree, a settled session) is looked for
+// ever less often, up to every 6 hours; one that returns is picked up by the
+// watcher. Each source is offset by up to a fifth of the delay, so sources that
+// went missing together do not keep retrying together (#12847).
+func missingRetryDelay(failure, sourceID int64) time.Duration {
+	var delay time.Duration
+	switch {
+	case failure <= 4:
+		return retryDelay(failure)
+	case failure == 5:
+		delay = 15 * time.Minute
+	case failure == 6:
+		delay = time.Hour
+	default:
+		delay = 6 * time.Hour
+	}
+	if sourceID < 0 {
+		sourceID = -sourceID
+	}
+	return delay + delay/5*time.Duration(sourceID%16)/16
 }
 
 type jsonlChunk struct {

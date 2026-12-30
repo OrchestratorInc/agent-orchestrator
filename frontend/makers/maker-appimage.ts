@@ -31,11 +31,11 @@ export default class MakerAppImage extends MakerBase<MakerAppImageConfig> {
 	name = "appimage";
 	defaultPlatforms: ForgePlatform[] = ["linux"];
 
-	isSupportedOnCurrentPlatform(): boolean {
+	override isSupportedOnCurrentPlatform(): boolean {
 		return true;
 	}
 
-	async make({ dir, targetArch, appName }: MakerOptions): Promise<string[]> {
+	override async make({ dir, targetArch, appName }: MakerOptions): Promise<string[]> {
 		const { buildForge } = await import("app-builder-lib");
 		const cfg = this.config ?? {};
 		// Mirror buildForge's own output layout (<dir>/../make) so artifacts land
