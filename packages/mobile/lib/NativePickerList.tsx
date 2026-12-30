@@ -9,7 +9,7 @@ import { refreshControlColors } from "./refreshControlColors";
 import { secondaryForeground } from "./swiftUIStyles";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
-import { iconSize, sheetInset, space, stateOpacity, type } from "./tokens";
+import { duration, iconSize, sheetInset, space, stateOpacity, type } from "./tokens";
 import { ScreenHost } from "./native-host";
 import { usePressFeedback } from "./pressFeedback";
 
@@ -151,6 +151,7 @@ const AndroidOption = memo(function AndroidOption({ option, selected, onSelect }
 			disabled={option.disabled}
 			onPress={option.disabled ? undefined : () => onSelect(option.id)}
 			android_ripple={feedback.android_ripple}
+			unstable_pressDelay={duration.fast}
 			style={[styles.row, !!option.detail && styles.twoLines, option.disabled && styles.disabled]}
 		>
 			<View style={[styles.radio, selected && styles.checked]}>
