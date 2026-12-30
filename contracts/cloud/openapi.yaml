@@ -4262,6 +4262,33 @@ paths:
                 $ref: "#/components/schemas/SessionPinResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/read:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: markSessionRead
+      tags: [Sessions]
+      description: >-
+        Records how far the caller has read the session's chat, for every
+        device they use. Send the time of the newest reply they were shown.
+        The mark is one person's and only moves forward: an earlier time
+        changes nothing, and a time ahead of the server's clock counts as now.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MarkSessionReadInput"
+      responses:
+        "200":
+          description: How far the caller has now read.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionReadResponse"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/paused-auto-resume:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -20395,6 +20422,14 @@ components:
           type: string
           format: date-time
           description: When the caller pinned the session; present only while pinned.
+        readAt:
+          type: string
+          format: date-time
+          description: >-
+            How far the caller has read the session's chat on any of their
+            devices, on the session read, list and rename routes: replies
+            after it are unread. Absent when they never read it, and from
+            older control planes.
         agentUsageLimit:
           $ref: "#/components/schemas/SessionAgentUsageLimit"
         sideChats:
@@ -22649,6 +22684,25 @@ components:
         pinned:
           type: boolean
         pinnedAt:
+          type: string
+          format: date-time
+    MarkSessionReadInput:
+      type: object
+      additionalProperties: false
+      required: [upTo]
+      properties:
+        upTo:
+          type: string
+          format: date-time
+    SessionReadResponse:
+      type: object
+      additionalProperties: false
+      required: [sessionId, readAt]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        readAt:
           type: string
           format: date-time
     UpdateSessionPreferencesInput:
