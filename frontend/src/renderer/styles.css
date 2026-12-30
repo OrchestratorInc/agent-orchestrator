@@ -9946,7 +9946,7 @@ html[data-new-desktop-ui] {
 	--radius-chat-composer: 18px;
 }
 
-html[data-new-desktop-ui] .cursor-chat-composer {
+html[data-new-desktop-ui] .cursor-chat-composer:not(.elicitation-dock) {
 	--composer-inset: 10px;
 	padding: var(--composer-inset);
 }

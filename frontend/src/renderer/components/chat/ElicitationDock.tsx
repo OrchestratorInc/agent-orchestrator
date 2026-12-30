@@ -14,6 +14,7 @@ import { useClipped } from "../../hooks/useClipped";
 import { askedQuestion, type AskedQuestion } from "../../../../../packages/shared/chat/question";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { CommentTarget } from "./AsideMarker";
+import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { AnsweredQuestions, cardQuestions, PickBox } from "./BotQuestionCard";
 import { BubbleReplies, humanBubbleClass, HumanMessage, humanMessageSource, MessageTimestamp, ShowMessageAuthors, SteerMessage } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
@@ -94,7 +95,7 @@ export function ElicitationDock({
 			tabIndex={-1}
 			aria-label="Agent question"
 			data-testid="elicitation-dock"
-			className="elicitation-dock cursor-chat-composer select-text outline-none animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate flex max-h-[min(65vh,32rem)] flex-col overflow-hidden"
+			className="elicitation-dock cursor-chat-composer select-text outline-none animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate flex max-h-[min(65vh,32rem)] flex-col overflow-hidden border border-transparent"
 		>
 			{activity.detail?.inputMode === "url" ? (
 				<URLRequest activity={activity} disabled={submitting || unavailable} onResolve={resolve} />
@@ -279,7 +280,8 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 	const authorName = delivered?.kind === "message" ? delivered.authorName : delivered?.detail?.authorName;
 	const ending = (
 		<p data-history-ending="" className="text-caption text-muted-foreground">
-			{outcome === "Question closed" || showsAnswers ? t("bots.question.unanswered") : outcome}
+			{showReplies && asked.length > 1 ? t("bots.question.skipped")
+				: outcome === "Question closed" || showsAnswers ? t("bots.question.unanswered") : outcome}
 		</p>
 	);
 	return (
@@ -290,13 +292,13 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 				const bubble = (focusId?: string) => (
 					<div data-history-answer="" data-chat-focus-id={focusId} data-chat-message-body="" className={cn(humanBubbleClass(), "ml-auto space-y-1 whitespace-pre-wrap")}>
 						{form || (!schema && fields.length === 1) ? answers.map(([name, property]) => (
-							<p key={name} data-history-value="">{answerText(property, content?.[name])}</p>
+							<GivenAnswer key={name} text={answerText(property, content?.[name])} linked={delivered?.kind === "message"} />
 						)) : (
 							<dl className="space-y-2">
 								{answers.map(([name, property]) => (
 									<div key={name}>
 										<dt className="text-caption text-muted-foreground">{propertyLabel([name, property])}</dt>
-										<dd>{answerText(property, content?.[name])}</dd>
+										<dd><GivenAnswer text={answerText(property, content?.[name])} linked={delivered?.kind === "message"} /></dd>
 									</div>
 								))}
 							</dl>
@@ -307,7 +309,13 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 				const interactive = target?.kind === "message" ? renderHuman?.(target, { body: bubble(), grouped: Boolean(grouped) }) : null;
 				return (
 					<div key={key} data-history-question="" className={showEnding ? "space-y-1" : "space-y-3"}>
-						<div data-history-prompt=""><ChatMarkdown safeOrigin text={prompt} sourceOffset={promptOffsets?.[index]} className="whitespace-pre-wrap" /></div>
+						<div data-history-prompt="">
+							{grouped ? (
+								<ChatMarkdown safeOrigin text={prompt} sourceOffset={promptOffsets?.[index]} className="whitespace-pre-wrap" />
+							) : (
+								<AskedText asked={askedQuestion(prompt, fields[0]?.[1]._meta)} message />
+							)}
+						</div>
 						{!form && schema?.description ? <ChatMarkdown safeOrigin text={schema.description} className="whitespace-pre-wrap" /> : null}
 						{!form && activity.detail?.inputMode === "url" && activity.detail.url ? (
 							<p className="break-all text-muted-foreground">{activity.detail.url}</p>
@@ -338,13 +346,16 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 const BRIEF_ANSWER = 120;
 
 /** What the person answered: the text to find when scanning back, so it wears the chat's own size. */
-function GivenAnswer({ text }: { text: string }) {
+function GivenAnswer({ text, linked }: { text: string; linked: boolean }) {
 	const brief = text.length <= BRIEF_ANSWER && !text.includes("\n");
-	return <Folded watch={text}><DockText text={text} size={CHAT_TEXT_SIZE} className={cn("whitespace-normal text-sm text-foreground [&_p]:whitespace-pre-wrap", brief && "font-medium")} /></Folded>;
+	const value = <p data-history-value="" className={brief ? "font-medium" : undefined}>{text}</p>;
+	return linked
+		? <CollapsibleHumanBody stateKey={text}>{value}</CollapsibleHumanBody>
+		: <Folded watch={text}>{value}</Folded>;
 }
 
 /** A settled question: a quiet line above its answer, cut to two lines with the rest and any background one click away. */
-export function AskedText({ asked }: { asked: AskedQuestion }) {
+export function AskedText({ asked, message = false }: { asked: AskedQuestion; message?: boolean }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const title = useRef<HTMLDivElement>(null);
@@ -352,7 +363,9 @@ export function AskedText({ asked }: { asked: AskedQuestion }) {
 	return (
 		<div className="min-w-0 text-muted-foreground" data-asked-text="">
 			<div className="flex min-w-0 items-start gap-1">
-				<div ref={title} className={cn("min-w-0", !open && "line-clamp-2")}><DockText text={asked.title} className="text-muted-foreground" /></div>
+				<div ref={title} className={cn("min-w-0", !open && "line-clamp-2")}>
+					<DockText text={asked.title} size={message ? CHAT_TEXT_SIZE : undefined} className={message ? "text-foreground" : "text-muted-foreground"} />
+				</div>
 				{clipped || asked.context ? (
 					<Pressable
 						aria-expanded={open}
