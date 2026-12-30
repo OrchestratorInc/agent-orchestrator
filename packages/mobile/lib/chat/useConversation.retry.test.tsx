@@ -918,13 +918,15 @@ it.each(["/attachments", "/messages"])("lets a reviewer photo reply stalled in i
 	expect(conversation.pendingSends).toMatchObject(suffix === "/messages" ? [{ state: "failed" }] : []);
 });
 
-it("stops the stalled upload when the reopened reviewer chat discards the reply", async () => {
+it.each([false, true])("stops the stalled upload when the reopened reviewer chat discards the reply (another reply refused first: %s)", async (another) => {
 	stallUploads("/messages");
 	await act(async () => { renderer = create(<ReviewerHarness />); });
 	await act(async () => { void conversation.send("Look at this", images).catch(() => {}); });
 	await act(async () => renderer!.unmount());
 	await act(async () => { renderer = create(<ReviewerHarness />); });
 	expect(conversation.pendingSends).toMatchObject([{ state: "failed", restored: true }]);
+	if (another) await act(async () => { await expect(conversation.send("Another reply", images)).rejects.toThrow("Resolve the previous message"); });
+	expect(posts("/messages")).toHaveLength(1);
 	expect(posts("/messages")[0][2].signal.aborted).toBe(false);
 	await act(async () => { await conversation.discardSend(conversation.pendingSends[0].id); });
 	expect(posts("/messages")[0][2].signal.aborted).toBe(true);

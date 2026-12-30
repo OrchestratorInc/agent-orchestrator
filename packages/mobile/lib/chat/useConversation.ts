@@ -231,12 +231,8 @@ export type MobileConversation = {
 };
 
 const resolvingFailedSends = new Map<string, string>();
-/**
- * The reviewer send under way in each conversation. Its photos may upload for
- * minutes, so Cancel can stop it. Held outside the hook: Discard in a reopened
- * chat must stop the upload the closed one started, or it could still arrive.
- */
-const reviewerSends = new Map<string, AbortController>();
+/** Reviewer sends under way in each chat. Outside the hook: Discard in a reopened chat must stop the closed one's upload. */
+const reviewerSends = new Map<string, Set<AbortController>>();
 const resolutionListeners = new Set<() => void>();
 
 function subscribeToResolutions(listener: () => void) {
@@ -380,6 +376,7 @@ export function useMobileConversation(
 	// in, restore into or be retried from the next one.
 	const pendingKeyRef = useRef(pendingKey);
 	pendingKeyRef.current = pendingKey;
+	const reviewerSend = useRef<AbortController | undefined>(undefined);
 	// Counts moves between conversations: leaving one and coming back gives the
 	// same key again, so a send that must not outlive its visit checks this too.
 	const pendingVisit = useRef(0);
@@ -953,7 +950,7 @@ export function useMobileConversation(
 						? pending.providerSwitch
 						: undefined;
 					if (providerSwitch) await switchProviderAndSend(route, sessionId, providerSwitch, message);
-					else if (options?.reviewId) await sendReviewerConversationMessage(route, options.reviewId, message, reviewerSends.get(pendingKey)?.signal);
+					else if (options?.reviewId) await sendReviewerConversationMessage(route, options.reviewId, message, reviewerSend.current?.signal);
 					else await sendConversationMessage(route, sessionId, message);
 				}
 			};
@@ -1175,7 +1172,7 @@ export function useMobileConversation(
 				if (attachments?.length) {
 					if (options?.reviewId && !sessionId.trim()) throw new Error("Attachments are unavailable until the worker session is linked.");
 					if (excerpts?.length && !options?.reviewId) await requireConversationExcerptSupport(cfg, sessionId);
-					const paths = await stageConversationAttachments(cfg, sessionId, attachments, options?.reviewId ? reviewerSends.get(pendingKey)?.signal : undefined);
+					const paths = await stageConversationAttachments(cfg, sessionId, attachments, options?.reviewId ? reviewerSend.current?.signal : undefined);
 					message = withAttachmentReferences(message, paths);
 					if (!snapshot?.capabilities?.includes("images")) nativeAttachments = undefined;
 					stillHere();
@@ -1212,14 +1209,16 @@ export function useMobileConversation(
 	);
 	const cancellable = useCallback(async <T,>(action: () => Promise<T>): Promise<T> => {
 		const controller = new AbortController();
-		reviewerSends.set(pendingKey, controller);
+		const sends = reviewerSends.get(pendingKey) ?? new Set();
+		reviewerSends.set(pendingKey, sends.add(controller));
+		reviewerSend.current = controller;
 		try {
 			return await action();
 		} finally {
-			if (reviewerSends.get(pendingKey) === controller) reviewerSends.delete(pendingKey);
+			sends.delete(controller);
 		}
 	}, [pendingKey]);
-	const cancelReviewerSend = useCallback(() => reviewerSends.get(pendingKey)?.abort(), [pendingKey]);
+	const cancelReviewerSend = useCallback(() => reviewerSend.current?.abort(), []);
 	// Each message from the chat composer counts once, delivered or not
 	// (messagesSent.ts). A Retry and an edit count where they happen below. A
 	// message to a reviewer is not one into a session, here or in Cloud.
@@ -1271,7 +1270,7 @@ export function useMobileConversation(
 
 	const discardSend = useCallback((id: string) => withFailedSendClaim(async () => {
 		const discarded = pendingSendsRef.current.find((item) => item.id === id);
-		reviewerSends.get(pendingKey)?.abort();
+		reviewerSends.get(pendingKey)?.forEach((sending) => sending.abort());
 		if (pendingKey) await clearPendingSend(pendingKey, id);
 		setPendingSends((old) => old.filter((item) => item.id !== id));
 		// Plain text only: one with files or quotes cannot come back whole.
