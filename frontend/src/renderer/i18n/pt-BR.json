@@ -3008,6 +3008,7 @@
 	"artifacts.docs.bothKept": "Você e o agente alteraram o mesmo texto",
 	"artifacts.docs.bothKeptDetail": "As duas versões estão no documento. Exclua a que você não quer.",
 	"artifacts.docs.notSavedDetail": "O arquivo mudou de um jeito em que suas edições não se encaixam. Copie-as antes de fechar o documento.",
+	"artifacts.docs.tooBigDetail": "O documento passa de 8 MB. Remova uma imagem para salvá-lo.",
 	"artifacts.slides.list": "Slides",
 	"artifacts.slides.item": "Slide {{number}}",
 	"artifacts.slides.actions": "Ações do slide {{number}}",

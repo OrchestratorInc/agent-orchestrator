@@ -2925,6 +2925,7 @@
 	"artifacts.docs.bothKept": "你和智能体修改了同一段文字",
 	"artifacts.docs.bothKeptDetail": "两个版本都保留在文档中。请删除不需要的那个。",
 	"artifacts.docs.notSavedDetail": "文件已更改，无法合并你的编辑。请在关闭文档前复制它们。",
+	"artifacts.docs.tooBigDetail": "文档超过 8 MB。请删除一张图片后再保存。",
 	"artifacts.slides.list": "幻灯片",
 	"artifacts.slides.item": "幻灯片 {{number}}",
 	"artifacts.slides.actions": "幻灯片 {{number}} 的操作",

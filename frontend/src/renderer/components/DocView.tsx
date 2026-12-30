@@ -104,6 +104,9 @@ function isUnsaved(session: DocSession): boolean {
 	return blocks.length !== nodes.length || blocks.some((node, i) => node !== nodes[i] && !node.eq(nodes[i]!));
 }
 
+/** A file over this size could be written, but never read again to edit it. */
+const isTooBig = (source: string) => source.length > MAX_ARTIFACT_SOURCE_BYTES || new TextEncoder().encode(source).length > MAX_ARTIFACT_SOURCE_BYTES;
+
 function DocEditor({ change, content, onUnsaved, page, readOnly }: {
 	change: ArtifactPageEdits["change"];
 	content: string;
@@ -173,11 +176,13 @@ function DocEditor({ change, content, onUnsaved, page, readOnly }: {
 			session.saving = true;
 			session.unsavedSince = 0;
 			let written: DocFile | null = null;
+			let tooBig = false;
 			latest.current.change({
 				apply: (source) => {
 					if (source !== session.base.source && !takeIn(session, source)) return null;
 					written = writeDoc(session.base, blocksOf(session));
-					return written?.source ?? null;
+					tooBig = written !== null && isTooBig(written.source);
+					return tooBig ? null : written?.source ?? null;
 				},
 				rebase: true,
 				shown: () => true,
@@ -188,7 +193,7 @@ function DocEditor({ change, content, onUnsaved, page, readOnly }: {
 				},
 				onRefused: () => {
 					session.saving = false;
-					latest.current.toast(latest.current.t("artifacts.editText.failed"), latest.current.t("artifacts.docs.notSavedDetail"));
+					latest.current.toast(latest.current.t("artifacts.editText.failed"), latest.current.t(tooBig ? "artifacts.docs.tooBigDetail" : "artifacts.docs.notSavedDetail"));
 				},
 				onFailed: () => { session.saving = false; },
 			});
@@ -202,7 +207,9 @@ function DocEditor({ change, content, onUnsaved, page, readOnly }: {
 			reader.onload = () => {
 				const session = sessionRef.current;
 				if (!session || typeof reader.result !== "string") return;
-				if (session.base.source.length + reader.result.length > MAX_ARTIFACT_SOURCE_BYTES) {
+				// Pictures added before this one may not be saved yet.
+				const open = writeDoc(session.base, blocksOf(session)) ?? session.base;
+				if (isTooBig(open.source + reader.result)) {
 					latest.current.toast(latest.current.t("artifacts.docs.imageTooBig"));
 					return;
 				}

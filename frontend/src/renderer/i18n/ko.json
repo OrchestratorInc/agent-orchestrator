@@ -2943,6 +2943,7 @@
 	"artifacts.docs.bothKept": "나와 에이전트가 같은 텍스트를 변경했습니다",
 	"artifacts.docs.bothKeptDetail": "두 버전이 모두 문서에 있습니다. 필요 없는 쪽을 삭제하세요.",
 	"artifacts.docs.notSavedDetail": "파일이 변경되어 편집한 내용을 반영할 수 없습니다. 문서를 닫기 전에 편집한 내용을 복사하세요.",
+	"artifacts.docs.tooBigDetail": "문서가 8MB를 초과합니다. 저장하려면 이미지를 삭제하세요.",
 	"artifacts.slides.list": "슬라이드",
 	"artifacts.slides.item": "슬라이드 {{number}}",
 	"artifacts.slides.actions": "슬라이드 {{number}} 작업",

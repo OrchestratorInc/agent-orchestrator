@@ -2943,6 +2943,7 @@
 	"artifacts.docs.bothKept": "Du und der Agent habt denselben Text geändert",
 	"artifacts.docs.bothKeptDetail": "Beide Fassungen stehen im Dokument. Lösche die, die du nicht möchtest.",
 	"artifacts.docs.notSavedDetail": "Die Datei wurde so geändert, dass deine Bearbeitungen nicht hineinpassen. Kopiere sie, bevor du das Dokument schließt.",
+	"artifacts.docs.tooBigDetail": "Das Dokument ist größer als 8 MB. Entferne ein Bild, um es zu speichern.",
 	"artifacts.slides.list": "Folien",
 	"artifacts.slides.item": "Folie {{number}}",
 	"artifacts.slides.actions": "Aktionen für Folie {{number}}",

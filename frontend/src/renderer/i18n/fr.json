@@ -3008,6 +3008,7 @@
 	"artifacts.docs.bothKept": "Vous et l'agent avez modifié le même texte",
 	"artifacts.docs.bothKeptDetail": "Les deux versions sont dans le document. Supprimez celle dont vous ne voulez pas.",
 	"artifacts.docs.notSavedDetail": "Le fichier a changé d'une façon incompatible avec vos modifications. Copiez-les avant de fermer le document.",
+	"artifacts.docs.tooBigDetail": "Le document dépasse 8 Mo. Retirez une image pour l’enregistrer.",
 	"artifacts.slides.list": "Diapositives",
 	"artifacts.slides.item": "Diapositive {{number}}",
 	"artifacts.slides.actions": "Actions de la diapositive {{number}}",

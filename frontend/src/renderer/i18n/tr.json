@@ -3468,6 +3468,7 @@
 	"artifacts.docs.bothKept": "Siz ve ajan aynı metni değiştirdiniz",
 	"artifacts.docs.bothKeptDetail": "Her iki sürüm de belgede. İstemediğinizi silin.",
 	"artifacts.docs.notSavedDetail": "Dosya, düzenlemelerinizin uymadığı bir şekilde değişti. Belgeyi kapatmadan önce onları kopyalayın.",
+	"artifacts.docs.tooBigDetail": "Belge 8 MB'tan büyük. Kaydetmek için bir görseli kaldırın.",
 	"artifacts.slides.list": "Slaytlar",
 	"artifacts.slides.item": "Slayt {{number}}",
 	"artifacts.slides.actions": "Slayt {{number}} işlemleri",

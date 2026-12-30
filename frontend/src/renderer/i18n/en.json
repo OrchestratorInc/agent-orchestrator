@@ -3548,6 +3548,7 @@
 	"artifacts.docs.bothKept": "You and the agent changed the same text",
 	"artifacts.docs.bothKeptDetail": "Both versions are in the document. Delete the one you don't want.",
 	"artifacts.docs.notSavedDetail": "The file changed in a way your edits don't fit into. Copy them before you close the document.",
+	"artifacts.docs.tooBigDetail": "The document is over 8 MB. Remove an image to save it.",
 	"artifacts.slides.list": "Slides",
 	"artifacts.slides.item": "Slide {{number}}",
 	"artifacts.slides.actions": "Actions for slide {{number}}",

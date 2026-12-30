@@ -3527,6 +3527,7 @@
 	"artifacts.docs.bothKept": "Вы и агент изменили один и тот же текст",
 	"artifacts.docs.bothKeptDetail": "В документе остались обе версии. Удалите ненужную.",
 	"artifacts.docs.notSavedDetail": "Файл изменился так, что ваши правки в него не вписываются. Скопируйте их, прежде чем закрыть документ.",
+	"artifacts.docs.tooBigDetail": "Документ больше 8 МБ. Удалите изображение, чтобы сохранить его.",
 	"artifacts.slides.list": "Слайды",
 	"artifacts.slides.item": "Слайд {{number}}",
 	"artifacts.slides.actions": "Действия со слайдом {{number}}",
