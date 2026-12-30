@@ -6,7 +6,7 @@ hand.
 
 | Source | What it holds |
 | --- | --- |
-| The `Ruto` section of [`scripts/generate-brand-assets.swift`](../../scripts/generate-brand-assets.swift) | Ruto, the mark, drawn flat on a 1024 grid: the body's outline, the eyes, the baton, the face plate of the one-colour mark, the colours, and the name "Orchestrator" as Geist SemiBold outlines for the lockups. |
+| The `Ruto` section of [`scripts/generate-brand-assets.swift`](../../scripts/generate-brand-assets.swift) | Ruto, the mark, drawn flat on a 1024 grid: the body's outline, the eyes, the baton, the colours, and the name "Orchestrator" as Geist SemiBold outlines for the lockups. |
 | [`AO.icon/icon.json`](AO.icon/icon.json) | The app icon, an Apple Icon Composer document: the tile for the light and the dark appearance, the baton's colour on each, and where Ruto sits on the tile. Both layers are glass, with a specular edge and a shadow: the icon is the one place Ruto has depth, and it comes from this file, not from the drawing. Open `AO.icon` in Icon Composer to tune it; its `Assets/` layers are written by the script. |
 
 ```sh
@@ -36,8 +36,7 @@ Ruto is the logo. The files are in this folder:
 | --- | --- |
 | `ruto.svg` | The colour mark on light backgrounds. |
 | `ruto-on-dark.svg` | The colour mark on dark backgrounds. |
-| `ruto-one-colour-on-light.svg` | One colour on light: Ink, with an open face plate and solid eyes. |
-| `ruto-one-colour-on-dark.svg` | One colour on dark: solid white, with the eyes as holes. |
+| `ruto-one-colour-on-dark.svg` | One colour on dark: solid white, with the eyes as holes. There is no one-colour mark for light backgrounds: on light, use the colour mark. |
 | `lockup-horizontal-on-{light,dark}.svg` | Ruto beside the name. |
 | `lockup-stacked-on-{light,dark}.svg` | Ruto above the name, for square spaces. |
 | `favicon.svg` | Browser tabs. The baton follows the browser's light or dark scheme. |
@@ -58,7 +57,8 @@ Ruto is the logo. The files are in this folder:
 - **Body:** one flat colour, Sky, on every background. No gradient, gloss,
   highlight, chamfered rim or outline, and no other body colour.
 - **Eyes:** always filled, in Ink. They are never holes on a light background.
-  Only the one-colour mark for dark backgrounds cuts them out.
+  Only the one-colour mark for dark backgrounds cuts them out. There is no
+  one-colour mark for light backgrounds: on light, use the colour mark.
 - **Baton:** the only part that changes with the background: Ink on light,
   white on dark.
 - **Name:** "Orchestrator" in Geist SemiBold, tracking -0.02em: Ink on light,
@@ -88,7 +88,7 @@ Ruto is the logo. The files are in this folder:
 
 | File | Used by |
 | --- | --- |
-| `ruto.svg`, `ruto-on-dark.svg`, `ruto-one-colour-on-{light,dark}.svg` | The marks (see "Using the mark"): coordinates on the 1024 grid, in a square view box as wide as Ruto. `ruto.svg` is the vector source of truth for everything below, with the parts in two groups, `baton` and `body`; `packages/mobile/lib/rutoArt.ts` copies the two colour marks. |
+| `ruto.svg`, `ruto-on-dark.svg`, `ruto-one-colour-on-dark.svg` | The marks (see "Using the mark"): coordinates on the 1024 grid, in a square view box as wide as Ruto. `ruto.svg` is the vector source of truth for everything below, with the parts in two groups, `baton` and `body`; `packages/mobile/lib/rutoArt.ts` copies the two colour marks. |
 | `lockup-{horizontal,stacked}-on-{light,dark}.svg`, `favicon.svg` | The lockups and the favicon source. Nothing in this repository reads them yet. |
 | `AO.icon/Assets/{ruto,baton}.svg` | The Icon Composer layers. |
 | `frontend/assets/Assets.car` | macOS 26+ app icon (light, dark, tinted, clear), named by `CFBundleIconName` in `frontend/forge.config.ts`. |

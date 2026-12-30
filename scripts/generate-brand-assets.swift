@@ -60,8 +60,6 @@ let sky = "#43B8F9", ink = "#121111", white = "#f6f5f4"
 // hand, four legs, the trunk.
 let bodyPath = "M295 352a28 28 0 0 1 28-28H663a28 28 0 0 1 28 28V476H727L746 412L808 430L787 529L745 561H691"
     + "V763H628V698H591V763H528V698H458V763H395V698H358V763H295V571H262V661H241L207 627V490Q207 476 221 476H295Z"
-// The open face of the one-colour mark for light backgrounds.
-let facePlatePath = "M331 372a12 12 0 0 1 12-12H643a12 12 0 0 1 12 12V662H331Z"
 let eyesPath = "M376 434V488H424V434ZM562 434V488H610V434Z"
 let eyeWidth = 48.0
 // Shapes carry a stroke in their own colour, which softens every corner by
@@ -119,9 +117,8 @@ func crop(fill: Double) -> String {
 }
 
 let colourOnLight = colourMark(baton: ink), colourOnDark = colourMark(baton: white)
-// One colour. On light the face is an open plate and the eyes stay solid; only
-// on dark are the eyes holes.
-let oneColourOnLight = batonMarkup(ink) + shape(ink, bodyPath + facePlatePath, evenOdd: true) + "<path fill=\"\(ink)\" d=\"\(eyesPath)\"/>"
+// One colour, with the eyes as holes: for dark backgrounds only. There is no
+// one-colour mark for light backgrounds.
 func solid(_ colour: String) -> String { batonMarkup(colour) + shape(colour, bodyPath + eyesPath, evenOdd: true) }
 // Template, monochrome and notification icons, which the system tints.
 let silhouette = svg(solid("#000"))
@@ -371,7 +368,6 @@ func ico(_ images: [CGImage]) -> Data {
 
 write(Data(svg(colourOnLight, viewBox: markBox).utf8), to: "assets/brand/ruto.svg")
 write(Data(svg(colourOnDark, viewBox: markBox).utf8), to: "assets/brand/ruto-on-dark.svg")
-write(Data(svg(oneColourOnLight, viewBox: markBox).utf8), to: "assets/brand/ruto-one-colour-on-light.svg")
 write(Data(svg(solid(white), viewBox: markBox).utf8), to: "assets/brand/ruto-one-colour-on-dark.svg")
 for dark in [false, true] {
     let suffix = dark ? "dark" : "light"
