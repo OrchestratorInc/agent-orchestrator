@@ -2,6 +2,7 @@ package orchestratorv2
 
 import (
 	"cmp"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -22,6 +23,42 @@ var (
 	anyQuestion  = regexp.MustCompile(`？|\?` + askClosers + `(?:[”’」』）】》〉»›]|\s|$)`)
 	sentenceEnd  = regexp.MustCompile(`[.!?](?:[*_)\]"'”’]*)\s+`)
 )
+
+// sessionRef is a link to a session or one of its artifacts: with words of its own, or bare.
+var sessionRef = regexp.MustCompile("!?\\[((?:\\\\.|[^\\]\\\\])*)\\]\\(ao://sessions/[^\\s()]*\\)|<?ao://sessions/([^\\s<>()\\[\\]{}\"'`*|\\\\“”‘’]*)>?")
+
+var linkWordEscape = regexp.MustCompile(`\\(.)`)
+
+// NameSessionLinks is text with each session link as plain words, for a copy that cannot show links: a link's own words,
+// else its session's title, else "a session". A bare artifact link is its file's name. Call it before the text is cut
+// short, or a link cut in half has no title. title may be nil, and returns "" for a session it does not know.
+func NameSessionLinks(text string, title func(sessionID string) string) string {
+	if !strings.Contains(text, "ao://sessions/") {
+		return text
+	}
+	return sessionRef.ReplaceAllStringFunc(text, func(link string) string {
+		if !strings.HasPrefix(strings.TrimPrefix(link, "<"), "ao:") {
+			return linkWordEscape.ReplaceAllString(sessionRef.FindStringSubmatch(link)[1], "$1")
+		}
+		path := sessionRef.FindStringSubmatch(link)[2]
+		ids := strings.TrimRight(path, ".,;:!?_~")
+		after := path[len(ids):]
+		parts := strings.Split(ids, "/")
+		for i, part := range parts {
+			if decoded, err := url.PathUnescape(part); err == nil {
+				parts[i] = decoded
+			}
+		}
+		name := ""
+		switch {
+		case len(parts) > 3 && parts[2] == "artifacts":
+			name = parts[len(parts)-1]
+		case len(parts) == 2 && title != nil:
+			name = strings.Join(strings.Fields(title(parts[1])), " ")
+		}
+		return cmp.Or(name, "a session") + after
+	})
+}
 
 // MentionsQuestion reports a reply with a question anywhere in it.
 func MentionsQuestion(reply string) bool {
@@ -65,6 +102,7 @@ func PlainText(text string) string {
 }
 
 func plainLine(line string) string {
+	line = NameSessionLinks(line, nil)
 	parts := strings.Split(markdownLink.ReplaceAllString(lineMarker.ReplaceAllString(line, ""), "$1"), "`")
 	for i, part := range parts {
 		if i%2 == 0 || i == len(parts)-1 {

@@ -21,7 +21,7 @@ func TestLatestMessageLineReadsFirstPlainLine(t *testing.T) {
 		{"\x1b[31mred\x1b[0m", "[31mred[0m"},
 		{strings.Repeat("a", 400), strings.Repeat("a", latestMessageMaxRunes-1) + "…"},
 	} {
-		if got := latestMessageLine(tc.in); got != tc.want {
+		if got := latestMessageLine(tc.in, nil); got != tc.want {
 			t.Errorf("latestMessageLine(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}

@@ -1,6 +1,10 @@
 package domain
 
-import "github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
+import (
+	"context"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
+)
 
 // MentionsQuestion reports a reply with a question anywhere in it.
 func MentionsQuestion(reply string) bool { return orchestratorv2.MentionsQuestion(reply) }
@@ -11,3 +15,15 @@ func NotificationLine(reply string) string { return orchestratorv2.NotificationL
 
 // PlainText is Markdown as plain text on one line, as a notification shows it.
 func PlainText(text string) string { return orchestratorv2.PlainText(text) }
+
+// NameSessionLinks is text with its session links as those sessions' titles, for a plain-text copy of a message. Call it
+// before the text is cut short.
+func NameSessionLinks(ctx context.Context, text string, get func(context.Context, SessionID) (SessionRecord, bool, error)) string {
+	return orchestratorv2.NameSessionLinks(text, func(id string) string {
+		rec, ok, err := get(ctx, SessionID(id))
+		if err != nil || !ok {
+			return ""
+		}
+		return rec.DisplayName
+	})
+}

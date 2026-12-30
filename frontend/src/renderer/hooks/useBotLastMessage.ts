@@ -1,11 +1,15 @@
-import { useQuery } from "@tanstack/react-query";
-import { assistantMessageTimes, latestBotMessagePreview, shownChatMessages, type BotMessagePreview } from "../lib/bot-message-preview";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { assistantMessageTimes, latestBotMessagePreview, shownChatMessages, type BotMessagePreview, type PreviewableMessage } from "../lib/bot-message-preview";
 import { CLOUD_CHAT_NEWEST } from "../lib/cloud-chat-history";
 import { CLOUD_PREVIEW_EVENT_TYPES, CLOUD_PROMPT_EVENT_TYPES, cloudPreviewMessages, missesPrompts } from "../lib/cloud-message-preview";
+import type { CloudCpSession } from "../lib/cloud-cp/types";
 import { clientForSessionHost } from "../lib/host-clients";
+import { nameSessionLinks } from "../lib/session-links";
+import type { WorkspaceSummary } from "../types/workspace";
 import { useCloudCp } from "./useCloudCp";
 import { toSnapshot } from "./useConversation";
 import { useOrchestratorMode } from "./useOrchestratorMode";
+import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 const BOT_LAST_MESSAGE_REFETCH_MS = 10_000;
 /** Enough of the chat's tail that hidden reports rarely push every shown message out. */
@@ -35,15 +39,16 @@ async function conversationPage(homeSessionId: string, hostId: string | undefine
  * The daemon's last message (this machine's or a host's), read from what the
  * chat shows: in Orchestrator V2 (`hideWakes`) not the replies of turns AO opened.
  */
-async function daemonLastMessage(homeSessionId: string, hostId: string | undefined, hideWakes: boolean, signal?: AbortSignal): Promise<BotMessagePreview | null> {
+async function daemonLastMessage(homeSessionId: string, hostId: string | undefined, hideWakes: boolean, queryClient: QueryClient, signal?: AbortSignal): Promise<BotMessagePreview | null> {
 	let page = await conversationPage(homeSessionId, hostId, { limit: BOT_LAST_MESSAGE_TAIL }, signal);
-	let messages = shownChatMessages(page, hideWakes);
+	const shown = (snapshot: typeof page) => withSessionTitles(shownChatMessages(snapshot, hideWakes), queryClient, hostId, false);
+	let messages = shown(page);
 	let preview = latestBotMessagePreview(messages);
 	if (!preview && hideWakes && page.hasMoreBefore) {
 		// Hidden wakes filled the tail: the last reply the chat shows is further back.
 		const older = await conversationPage(homeSessionId, hostId, { limit: HIDDEN_WAKE_LOOKBACK, beforeSequence: page.oldestSequence }, signal);
 		page = { ...older, items: [...older.items, ...page.items], turns: [...older.turns, ...page.turns] };
-		messages = shownChatMessages(page, hideWakes);
+		messages = shown(page);
 		preview = latestBotMessagePreview(messages);
 	}
 	if (!preview) {
@@ -56,6 +61,19 @@ async function daemonLastMessage(homeSessionId: string, hostId: string | undefin
 	return { ...preview, ...(times.length > 0 || !page.hasMoreBefore || !hideWakes ? { assistantMessageTimes: times } : {}), truncated: page.hasMoreBefore };
 }
 
+/** The preview with the sessions it links to under their titles, from the lists the sidebar already read. */
+function withSessionTitles(messages: PreviewableMessage[], queryClient: QueryClient, hostId: string | undefined, cloud: boolean): PreviewableMessage[] {
+	const titleOf = ({ projectId, sessionId }: { projectId: string; sessionId: string }) => {
+		const workspaces = cloud
+			? queryClient.getQueriesData<WorkspaceSummary[]>({ queryKey: sharedCloudWorkspacesQueryKey }).flatMap(([, shared]) => shared ?? [])
+			: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId)) ?? [];
+		const listed = workspaces.find((workspace) => workspace.id === projectId)?.sessions.find((session) => session.id === sessionId);
+		if (listed || !cloud) return listed?.title;
+		return queryClient.getQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey }).flatMap(([, sessions]) => sessions ?? []).find((session) => session.id === sessionId)?.displayName;
+	};
+	return messages.map((message) => ({ ...message, text: nameSessionLinks(message.text, titleOf) }));
+}
+
 /**
  * The newest message a bot's chat shows (a standalone bot's or a project
  * orchestrator's): a short tail of its home session's conversation reduced by
@@ -65,6 +83,7 @@ async function daemonLastMessage(homeSessionId: string, hostId: string | undefin
  */
 export function useBotLastMessage(homeSessionId: string | undefined, hostId?: string, cloudOrgId?: string, cloudV2 = false) {
 	const { client: cloud } = useCloudCp(Boolean(cloudOrgId));
+	const queryClient = useQueryClient();
 	const localV2 = useOrchestratorMode(!cloudOrgId) === "v2";
 	return useQuery({
 		queryKey: [...botLastMessageQueryKey(homeSessionId ?? "", hostId, cloudOrgId), cloudOrgId ? cloudV2 : localV2],
@@ -81,7 +100,7 @@ export function useBotLastMessage(homeSessionId: string | undefined, hostId?: st
 						const prompts = await cloud.listChatEvents(cloudOrgId, homeSessionId as string, { before: events[0]!.sequence, limit: CLOUD_PROMPT_TAIL, types: CLOUD_PROMPT_EVENT_TYPES }, { signal });
 						events = [...prompts.events, ...events];
 					}
-					const messages = cloudPreviewMessages(events, cloudV2);
+					const messages = withSessionTitles(cloudPreviewMessages(events, cloudV2), queryClient, undefined, true);
 					const preview = latestBotMessagePreview(messages);
 					if (preview) return { ...preview, assistantMessageTimes: assistantMessageTimes(messages), truncated: tail.hasOlder };
 				}
@@ -94,7 +113,7 @@ export function useBotLastMessage(homeSessionId: string | undefined, hostId?: st
 				// session's own activity there is wakes its chat hides.
 				return first ? { text: "", at: first.createdAt, fromUser: true, ...(readsBack ? { assistantMessageTimes: [] } : {}) } : null;
 			}
-			return daemonLastMessage(homeSessionId as string, hostId, localV2, signal);
+			return daemonLastMessage(homeSessionId as string, hostId, localV2, queryClient, signal);
 		},
 		enabled: Boolean(homeSessionId),
 		refetchInterval: homeSessionId ? BOT_LAST_MESSAGE_REFETCH_MS : false,

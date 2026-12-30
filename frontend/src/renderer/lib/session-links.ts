@@ -235,6 +235,21 @@ export function findSessionLinks(text: string): Array<{ start: number; end: numb
 	return matches;
 }
 
+/** Text with each bare session link as its session's title, for a plain-text copy. A link nobody can name stays as written. */
+export function nameSessionLinks(text: string, titleOf: (target: SessionLinkTarget) => string | undefined): string {
+	if (!text.includes(SESSION_LINK_PREFIX)) return text;
+	let named = "";
+	let cursor = 0;
+	for (const { start, end, text: link } of findSessionLinks(text)) {
+		const target = text.slice(0, start).endsWith("](") ? undefined : parseSessionLink(link);
+		const title = target && titleOf(target)?.trim();
+		if (!title) continue;
+		named += text.slice(cursor, start) + title;
+		cursor = end;
+	}
+	return named + text.slice(cursor);
+}
+
 function trimSessionLinkCandidate(value: string, precedingText: string): string {
 	let candidate = value;
 	let previous = "";

@@ -20,6 +20,7 @@ import (
 
 // NeedsYouStore is what NeedsYou reads. It writes nothing: what the user dealt with follows from their messages in the chat.
 type NeedsYouStore interface {
+	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
 	GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error)
 	ListSessions(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error)
 	ListProjectPendingInteractions(ctx context.Context, project domain.ProjectID) ([]domain.OpenInteraction, error)
@@ -308,8 +309,9 @@ func (n *NeedsYou) asks(ctx context.Context, project domain.ProjectRecord, orche
 		}
 		kind, title, text, more := domain.NeedsYouPermission, "", ask.Summary, 0
 		if ask.Kind == domain.ActivityKindUserInput {
-			kind, text = domain.NeedsYouQuestion, needsyou.QuestionText(askSchema(ask.Detail), ask.Summary)
-			title, more = needsyou.QuestionTitle(askSchema(ask.Detail), ask.Summary)
+			schema, summary := namedQuestion(ctx, ask.Detail, ask.Summary, n.store.GetSession)
+			kind, text = domain.NeedsYouQuestion, needsyou.QuestionText(schema, summary)
+			title, more = needsyou.QuestionTitle(schema, summary)
 		}
 		item := workerNeed(rec, kind, ask.ID, text, ask.CreatedAt)
 		item.Title, item.More = cmp.Or(title, item.Title), more
@@ -400,7 +402,7 @@ func (n *NeedsYou) failures(ctx context.Context, workers map[domain.SessionID]do
 			if work.UserWaits || work.LastWrote.After(report.CreatedAt) {
 				continue
 			}
-			item = workerNeed(rec, domain.NeedsYouStuck, string(id), cmp.Or(report.Note, report.Message), report.CreatedAt)
+			item = workerNeed(rec, domain.NeedsYouStuck, string(id), domain.NameSessionLinks(ctx, cmp.Or(report.Note, report.Message), n.store.GetSession), report.CreatedAt)
 			item.tie.Source, item.direct = "report:"+report.ID, report.UserKnows()
 			waiting := report.DeliveryState == domain.ReportPending || report.DeliveryState == domain.ReportClaimed
 			item.handled = delivers && waiting && !n.overdue(report.CreatedAt) && !rec.StartedByUser && !item.direct && report.FilterDecision != domain.ReportFilterHold

@@ -49,6 +49,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workspacewatch"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 const (
@@ -3916,7 +3917,7 @@ func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 			}
 			return &at
 		}(),
-		LatestMessage:                 metadataLatestMessage(s.Metadata),
+		LatestMessage:                 metadataLatestMessage(s.Metadata, nil),
 		LastEventAt:                   s.LastEventAt(),
 		PRs:                           sessionPRFacts(s.PRs),
 		ArtifactFiles:                 sessionArtifactFiles(r, s),
@@ -3929,6 +3930,21 @@ func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 // transcript's newest text. Best-effort: a failed read keeps what the session's
 // own metadata gave, since the line is a glance and not worth failing a list.
 func (c *SessionsController) withLatestMessages(r *http.Request, views []SessionView) []SessionView {
+	title := func(id string) string {
+		if c.Svc == nil {
+			return ""
+		}
+		sess, err := c.Svc.Get(r.Context(), domain.SessionID(id))
+		if err != nil {
+			return ""
+		}
+		return cmp.Or(sess.TerminalTitle, sess.DisplayName)
+	}
+	for i, v := range views {
+		if v.Mode != domain.SessionModeChat && strings.Contains(v.Metadata.LatestAssistantUpdate+v.Metadata.LatestUserPrompt, "ao://sessions/") {
+			views[i].LatestMessage = metadataLatestMessage(v.Metadata, title)
+		}
+	}
 	if c.LatestMessages == nil || len(views) == 0 {
 		return views
 	}
@@ -3950,7 +3966,7 @@ func (c *SessionsController) withLatestMessages(r *http.Request, views []Session
 			continue
 		}
 		if text, ok := texts[views[i].ID]; ok {
-			if line := latestMessageLine(text); line != "" || text == "" {
+			if line := latestMessageLine(text, title); line != "" || text == "" {
 				views[i].LatestMessage = line
 			}
 		}
@@ -3985,11 +4001,11 @@ func (c *SessionsController) withReadStates(r *http.Request, views []SessionView
 
 // metadataLatestMessage is a terminal session's newest turn text as its agent's
 // hooks reported it: the reply, or the prompt before one arrives.
-func metadataLatestMessage(md domain.SessionMetadata) string {
-	if line := latestMessageLine(md.LatestAssistantUpdate); line != "" {
+func metadataLatestMessage(md domain.SessionMetadata, title func(string) string) string {
+	if line := latestMessageLine(md.LatestAssistantUpdate, title); line != "" {
 		return line
 	}
-	return latestMessageLine(md.LatestUserPrompt)
+	return latestMessageLine(md.LatestUserPrompt, title)
 }
 
 // latestMessageMaxRunes bounds the sidebar's one line; the row truncates further.
@@ -3997,9 +4013,9 @@ const latestMessageMaxRunes = 160
 
 // latestMessageLine reduces transcript text to its first readable line, with
 // markdown's leading markers and inline emphasis removed, so a row can show it
-// as plain text.
-func latestMessageLine(text string) string {
-	for _, line := range strings.Split(domain.SanitizeControlChars(text), "\n") {
+// as plain text. title names the sessions it links to.
+func latestMessageLine(text string, title func(string) string) string {
+	for _, line := range strings.Split(orchestratorv2.NameSessionLinks(domain.SanitizeControlChars(text), title), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "```") {
 			continue

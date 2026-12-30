@@ -65,7 +65,7 @@ func (s *Service) notifyTurnFinished(ctx context.Context, sessionID domain.Sessi
 		SessionDisplayName: rec.DisplayName,
 		CreatedAt:          at,
 		SourceKey:          "turn_finished:" + start.TurnID,
-		Body:               replyExcerpt(start.Reply),
+		Body:               replyExcerpt(domain.NameSessionLinks(ctx, start.Reply, s.sessions.GetSession)),
 	}
 	// One reply notification per session: a newer reply reads the one before it,
 	// so replies nobody opens cannot pile up behind the bell's first page.

@@ -1,6 +1,7 @@
 package orchestratorevent
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -337,6 +338,36 @@ func askSchema(detail json.RawMessage) json.RawMessage {
 }
 
 // QuestionLine is a question card as a notification shows it.
-func QuestionLine(ask domain.PendingInteraction) string {
-	return needsyou.QuestionLine(askSchema(ask.Detail), ask.Summary)
+func QuestionLine(ctx context.Context, ask domain.PendingInteraction, get sessionGetter) string {
+	return needsyou.QuestionLine(namedQuestion(ctx, ask.Detail, ask.Summary, get))
+}
+
+type sessionGetter = func(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
+
+// namedQuestion is a question card's form and summary with session links as titles, for a plain-text copy.
+func namedQuestion(ctx context.Context, detail json.RawMessage, summary string, get sessionGetter) (json.RawMessage, string) {
+	schema := askSchema(detail)
+	var form any
+	if bytes.Contains(schema, []byte("ao:")) && json.Unmarshal(schema, &form) == nil {
+		if named, err := json.Marshal(nameSessionsIn(ctx, form, get)); err == nil {
+			schema = named
+		}
+	}
+	return schema, domain.NameSessionLinks(ctx, summary, get)
+}
+
+func nameSessionsIn(ctx context.Context, value any, get sessionGetter) any {
+	switch value := value.(type) {
+	case string:
+		return domain.NameSessionLinks(ctx, value, get)
+	case []any:
+		for i := range value {
+			value[i] = nameSessionsIn(ctx, value[i], get)
+		}
+	case map[string]any:
+		for key := range value {
+			value[key] = nameSessionsIn(ctx, value[key], get)
+		}
+	}
+	return value
 }
