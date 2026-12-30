@@ -1792,6 +1792,7 @@ async function createWindowInternal(): Promise<void> {
 				],
 			}),
 		routeBrowserPartition: (partition, hostId) => routeLoopback(session.fromPartition(partition), hostId),
+		isHostViewOnly: (hostId) => remoteRegistry.isViewOnly(hostId),
 		clipboard: { writeImage: writeClipboardImage },
 		onNativeViewAdded: () => windowComposition?.restackShell(),
 	});

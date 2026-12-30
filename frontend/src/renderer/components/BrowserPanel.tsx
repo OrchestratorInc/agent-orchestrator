@@ -2088,7 +2088,14 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							)}
 							data-testid="browser-preview-error"
 						>
-							{navState.error}
+							{navState.hostViewOnly
+								? t("browser.hostViewOnly", {
+										settings: t("settings.title"),
+										page: t("settings.remoteHosts"),
+										setting: t("remote.shareThisComputer"),
+										access: t("remote.deviceAccess.full"),
+									})
+								: navState.error}
 						</p>
 					) : null}
 				</div>

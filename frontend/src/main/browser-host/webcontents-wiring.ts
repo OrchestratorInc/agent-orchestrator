@@ -243,6 +243,7 @@ export function wireNavEvents(
   recordHistory: (url: string, title: string, incrementVisit: boolean) => void,
   resetFind: () => void,
   hideFailedPage: () => void,
+  refusedByViewOnlyHost: (url: string) => Promise<boolean>,
 ): void {
   const update = () => {
     syncTabs();
@@ -265,6 +266,7 @@ export function wireNavEvents(
     }
   });
   contents.on("did-navigate", (_event, url) => {
+    entry.loadFailure = undefined;
     resetFind();
     entry.navigatingUrl = undefined;
     if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
@@ -344,13 +346,17 @@ export function wireNavEvents(
       if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
       cancelAnnotation(options, entry, "navigation");
       if (isActive()) hideFailedPage();
+      const failure = { error: String(errorDescription || "Unable to load page") };
+      entry.loadFailure = failure;
       syncTabs();
-      entry.state = {
-        ...readNavState(entry),
-        error: String(errorDescription || "Unable to load page"),
-      };
+      entry.state = readNavState(entry);
       if (isActive())
         shellContents(options).send("browser:navState", entry.state);
+      void refusedByViewOnlyHost(validatedURL).then((refused) => {
+        if (!refused || entry.loadFailure !== failure) return;
+        entry.loadFailure = { ...failure, hostViewOnly: true };
+        update();
+      });
     },
   );
 }
