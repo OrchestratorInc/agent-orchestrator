@@ -119,14 +119,17 @@ To reach that machine's orchestrator, read its session from
 `ao orchestrator ls --host <machine ID>`; `ao session ls` leaves orchestrators
 out without `--all`. The `session_send` tool reaches only this machine.
 
-With `--host cloud`, a message to a session in the middle of a turn joins that
-turn, with or without `--steer`. If the connection drops during a send, the
-error gives a `--client-message-id`; the same command with it and `--steer`
-cannot deliver the message twice. With `--attach`, repeat the same files and
-`--client-message-id` without `--steer`. `--recover-only` is not available there.
-A message can close a question that a Cloud session asked its user, so while
-one is open `ao send` sends nothing and exits 3: ask the user, or read and
-answer it with `ao session answer <id> --host cloud`.
+With `--host cloud`, a message to an orchestrator in the middle of a turn joins
+that turn. Any other session keeps a plain message queued until the turn ends:
+add `--steer` to put it in the running turn. If that turn cannot take it, the
+message stays queued and `ao send` says so; with `--wait` it then exits 1
+without waiting. If the connection drops during a send, the error gives a
+`--client-message-id`; the same command with it and `--steer` cannot deliver
+the message twice. With `--attach`, repeat the same files and
+`--client-message-id` without `--steer`. `--recover-only` is not available
+there. A message can close a question that a Cloud session asked its user, so
+while one is open `ao send` sends nothing and exits 3: ask the user, or read
+and answer it with `ao session answer <id> --host cloud`.
 
 ## Steering and recovery
 

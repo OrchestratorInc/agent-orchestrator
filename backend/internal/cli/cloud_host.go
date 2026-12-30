@@ -269,7 +269,7 @@ func (c *commandContext) sendToCloud(ctx context.Context, method, path string, p
 		return c.cloudArtifactFile(ctx, parts[1], strings.Join(parts[3:], "/"))
 	case method == http.MethodPost && session && (len(parts) == 3 && parts[2] == "send" ||
 		len(parts) == 4 && parts[2] == "conversation" && (parts[3] == "steer-or-send" || parts[3] == "messages")):
-		out, err = c.cloudMessage(ctx, parts[1], payload)
+		out, err = c.cloudMessage(ctx, parts[1], payload, parts[len(parts)-1] == "steer-or-send")
 	case method == http.MethodPost && route == "sessions":
 		out, err = c.cloudStartSession(ctx, payload)
 	case method == http.MethodGet && route == "session-folders":
@@ -917,7 +917,7 @@ func (c *commandContext) refuseOverOpenQuestion(ctx context.Context, id, retried
 		"%[1]s has an open question for its user, and a message can close it. %[2]s; `ao session answer %[1]s` shows the question and takes the answer", id, sent)))}
 }
 
-func (c *commandContext) cloudMessage(ctx context.Context, id string, payload []byte) (any, error) {
+func (c *commandContext) cloudMessage(ctx context.Context, id string, payload []byte, steer bool) (any, error) {
 	var req struct {
 		conversationMessageAPIRequest
 		Message string `json:"message"`
@@ -927,6 +927,14 @@ func (c *commandContext) cloudMessage(ctx context.Context, id string, payload []
 	}
 	if req.RecoverOnly {
 		return nil, cloudRefusal("--recover-only is not available on Orchestrator Cloud; send the message again with the same --client-message-id, which cannot deliver it twice")
+	}
+	working := false
+	if steer {
+		before, err := c.cloudSession(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		working = before.Session.Activity.State == "active"
 	}
 	var res struct {
 		Event struct {
@@ -939,7 +947,18 @@ func (c *commandContext) cloudMessage(ctx context.Context, id string, payload []
 	if err := c.cloudSessionRequest(ctx, http.MethodPost, id, "/messages", body, cmp.Or(req.ClientMessageID, uuid.NewString()), &res); err != nil {
 		return nil, err
 	}
-	return map[string]string{"turnId": res.Event.Payload.TurnID, "outcome": "accepted"}, nil
+	turn, outcome := res.Event.Payload.TurnID, "accepted"
+	if working {
+		err := c.cloudSessionCall(ctx, http.MethodPost, id, "/turns/"+url.PathEscape(turn)+"/steer-queued", nil)
+		var refused apiResponseError
+		if err != nil && (!errors.As(err, &refused) || refused.StatusCode >= 500) {
+			return nil, err
+		}
+		if err != nil && refused.ErrorBody.Code != "TURN_NOT_QUEUED" && refused.ErrorBody.Code != "STEER_IN_PROGRESS" {
+			outcome = "queued"
+		}
+	}
+	return map[string]string{"turnId": turn, "outcome": outcome}, nil
 }
 
 type cloudProjectWire struct {

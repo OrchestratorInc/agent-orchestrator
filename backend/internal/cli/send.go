@@ -185,6 +185,15 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 		return err
 	}
 	c.printSendDelivery(opts, delivery)
+	if opts.steer && delivery == "queued" {
+		if opts.result != nil {
+			if err := writeJSON(cmd.OutOrStdout(), opts.result); err != nil {
+				return err
+			}
+		}
+		return errors.New(c.onHost(fmt.Sprintf("the message was sent, but the running turn of %[1]s did not take it, so it is queued behind that turn; do not send it again. "+
+			"Read the answer later with `ao session history %[1]s --limit 1`", session)))
+	}
 	var wait sessionWaitResult
 	waitOpts := sessionWaitOptions{
 		timeout: opts.timeout, interval: 2 * time.Second,
@@ -306,7 +315,7 @@ func (opts sendOptions) usage() error {
 
 // sendMessage sends the message and, for a plain send, returns the daemon's
 // delivery state (empty from a daemon that does not report one). Steering
-// reports its own receipt and returns no state.
+// prints its own receipt and returns its outcome.
 func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (string, error) {
 	if err := opts.usage(); err != nil {
 		return "", err
@@ -379,7 +388,7 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 		}
 		return delivery, nil
 	}
-	return "", c.steerMessage(ctx, path, message, sender, name, host, handle, opts.recoverOnly, opts.result, opts.files)
+	return c.steerMessage(ctx, path, message, sender, name, host, handle, opts.recoverOnly, opts.result, opts.files)
 }
 
 func (c *commandContext) sender(ctx context.Context) (name, session string, host *senderHostAPI) {
@@ -437,7 +446,7 @@ func (c *commandContext) steerMessage(
 	clientMessageID string,
 	recoverOnly bool,
 	into *sendResult, files []string,
-) error {
+) (string, error) {
 	if clientMessageID == "" {
 		clientMessageID = uuid.NewString()
 	}
@@ -449,31 +458,31 @@ func (c *commandContext) steerMessage(
 		var responseErr apiResponseError
 		hasResponseErr := errors.As(err, &responseErr)
 		if recoverOnly && hasResponseErr && responseErr.ErrorBody.Code == "CHAT_MESSAGE_NOT_RECEIVED" {
-			return fmt.Errorf("%w; nothing was delivered under handle %s, so it is safe to send again with --client-message-id %s",
+			return "", fmt.Errorf("%w; nothing was delivered under handle %s, so it is safe to send again with --client-message-id %s",
 				err, clientMessageID, clientMessageID)
 		}
 		if hasResponseErr && responseErr.ErrorBody.Code == "CHAT_STEER_UNCERTAIN" {
 			if recoverOnly {
-				return fmt.Errorf("%w; delivery handle %s remains unresolved and was not resent", err, clientMessageID)
+				return "", fmt.Errorf("%w; delivery handle %s remains unresolved and was not resent", err, clientMessageID)
 			}
-			return fmt.Errorf("%w; recover this delivery without resending it: %s", err, c.onHost(fmt.Sprintf(
+			return "", fmt.Errorf("%w; recover this delivery without resending it: %s", err, c.onHost(fmt.Sprintf(
 				"`ao send --session %s --steer --recover-only --client-message-id %s`",
 				strings.TrimPrefix(sessionPath, "sessions/"), clientMessageID)))
 		}
 		if len(files) > 0 {
-			return err
+			return "", err
 		}
 		if errors.Is(err, errDaemonUnavailable) || !hasResponseErr || responseErr.StatusCode >= 500 {
-			return fmt.Errorf(
+			return "", fmt.Errorf(
 				"%w; outcome is unknown for delivery handle %s; retry safely with --client-message-id %s",
 				err, clientMessageID, clientMessageID)
 		}
-		return err
+		return "", err
 	}
 	if into != nil {
 		into.ClientMessageID = clientMessageID
 		into.Delivery = &result
-		return nil
+		return result.Outcome, nil
 	}
 
 	if result.Outcome == "steered" {
@@ -481,23 +490,26 @@ func (c *commandContext) steerMessage(
 			_, _ = fmt.Fprintf(c.deps.Out,
 				"Recovered steering receipt for turn %s with delivery handle %s; agent action is not confirmed.\n",
 				result.ProviderTurnID, clientMessageID)
-			return nil
+			return result.Outcome, nil
 		}
 		_, _ = fmt.Fprintf(c.deps.Out,
 			"Steering accepted by provider for active turn %s with delivery handle %s; agent action is not confirmed.\n",
 			result.ProviderTurnID, clientMessageID)
-		return nil
+		return result.Outcome, nil
+	}
+	if result.Outcome == "queued" {
+		return result.Outcome, writeSendDelivery(c.deps.Out, strings.TrimPrefix(sessionPath, "sessions/"), result.Outcome)
 	}
 	if result.Outcome == "accepted" {
 		_, _ = fmt.Fprintf(c.deps.Out, "Orchestrator accepted the message for %s; delivery to the agent is not confirmed.\n", strings.TrimPrefix(sessionPath, "sessions/"))
-		return nil
+		return result.Outcome, nil
 	}
 	if result.Duplicate {
 		_, _ = fmt.Fprintln(c.deps.Out, "Message was already accepted; delivery state is unchanged.")
-		return nil
+		return result.Outcome, nil
 	}
 	_, _ = fmt.Fprintf(c.deps.Out,
 		"No active turn to steer. Message accepted as a normal Chat turn in %s state with delivery handle %s; provider delivery is not confirmed.\n",
 		result.State, clientMessageID)
-	return nil
+	return result.Outcome, nil
 }

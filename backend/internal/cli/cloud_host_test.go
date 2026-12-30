@@ -895,6 +895,11 @@ func TestCloudSendToABusySession(t *testing.T) {
 		t.Fatalf("a plain --wait must send nothing and name a command that works: %v", err)
 	}
 	f.extra = func(w http.ResponseWriter, r *http.Request, path string, body map[string]any) bool {
+		if strings.HasSuffix(path, "/steer-queued") {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"code":"TURN_NOT_QUEUED","message":"no longer queued"}`)
+			return true
+		}
 		if r.Method != http.MethodPost || path != messages {
 			return false
 		}
@@ -929,6 +934,49 @@ func TestCloudSendToABusySession(t *testing.T) {
 	}
 	if len(history.Turns) != 1 || !strings.HasPrefix(history.Turns[0].UserRequest, "write a story\n\n[") || !strings.HasSuffix(history.Turns[0].UserRequest, "] the code?") {
 		t.Fatalf("history = %+v", history)
+	}
+}
+
+func TestCloudSteerMovesAQueuedMessageIntoTheRunningTurn(t *testing.T) {
+	for _, tc := range []struct{ name, activity, code, want, outcome string }{
+		{"taken", "active", "", "accepted the message", "accepted"},
+		{"already taken", "active", "TURN_NOT_QUEUED", "accepted the message", "accepted"},
+		{"stays queued", "active", "TURN_NOT_STEERABLE", "queued the message", "queued"},
+		{"idle", "idle", "TURN_NOT_STEERABLE", "accepted the message", "accepted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCloudFake(t)
+			f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", map[string]any{"activityState": tc.activity})
+			steer := "/orgs/org_team/sessions/s1/turns/t9/steer-queued"
+			f.extra = func(w http.ResponseWriter, r *http.Request, path string, _ map[string]any) bool {
+				if path != steer {
+					return false
+				}
+				if tc.code != "" {
+					w.WriteHeader(http.StatusConflict)
+					_, _ = io.WriteString(w, `{"code":"`+tc.code+`","message":"no"}`)
+					return true
+				}
+				w.WriteHeader(http.StatusAccepted)
+				_, _ = io.WriteString(w, `{"event":{}}`)
+				return true
+			}
+			out, err := f.run(t, "send", "s1", "stop", "--steer")
+			if err != nil || !strings.Contains(out, tc.want) {
+				t.Fatalf("send = %q, %v", out, err)
+			}
+			if asked := len(f.find(http.MethodPost, steer)); asked != map[string]int{"active": 1}[tc.activity] {
+				t.Fatalf("asked for the steer %d times", asked)
+			}
+			if tc.outcome != "queued" {
+				return
+			}
+			f.events["s1"] = nil
+			out, err = f.run(t, "send", "s1", "stop", "--steer", "--wait", "--json")
+			if err == nil || !strings.Contains(err.Error(), "do not send it again") || !strings.Contains(err.Error(), "--host cloud --org org_team`") || !strings.Contains(out, `"outcome": "queued"`) {
+				t.Fatalf("wait = %q, %v", out, err)
+			}
+		})
 	}
 }
 
