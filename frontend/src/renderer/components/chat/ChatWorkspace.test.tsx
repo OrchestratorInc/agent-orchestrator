@@ -2229,6 +2229,31 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("All 12 tests passed.")).toBeVisible();
 	});
 
+	it("keeps a long answer visible when a command and a short closing line follow it", () => {
+		const turnId = "answer-then-report";
+		const prompt = { ...humanMessage("Write the prompt"), turnId };
+		const answer = { ...prompt, role: "assistant", origin: "provider" } as const;
+		const command = { kind: "activity", turnId, activityKind: "command", status: "completed", revision: 1, createdAt: prompt.createdAt } as const;
+		const long = "Review the pagination change. ".repeat(20).trim();
+		render(<ChatWorkspace snapshot={{
+			...chatFixtureEmpty,
+			latestSequence: 6,
+			turns: [{ id: turnId, state: "completed", requestedAt: prompt.createdAt }],
+			items: [
+				prompt,
+				{ ...answer, id: "note", sequence: 2, text: "Reading the code." },
+				{ ...command, id: "read", sequence: 3, summary: "cat pagination.ts" },
+				{ ...answer, id: "answer", sequence: 4, text: long },
+				{ ...command, id: "report", sequence: 5, summary: "ao report --done" },
+				{ ...answer, id: "closing", sequence: 6, text: "The prompt above is ready to send." },
+			],
+		}} />);
+		expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
+		expect(screen.queryByText("Reading the code.")).not.toBeInTheDocument();
+		expect(screen.getByText(long)).toBeVisible();
+		expect(screen.getByText("The prompt above is ready to send.")).toBeVisible();
+	});
+
 	it("draws a bubbles chat's settled turn as its reply in a bubble, with no Worked for", () => {
 		const turnId = "turn-bubbles";
 		const snapshot: ConversationSnapshot = {
@@ -2901,6 +2926,33 @@ describe("ChatWorkspace timeline", () => {
 		unmount();
 		show("request-1");
 		expect(screen.queryByRole("radio", { name: /web/ })).toBeNull();
+	});
+
+	it.each([["bubbles", true], ["plain", false]])("keeps a review offer in the conversation after the turn that asked it ended (%s)", (_name, bubbles) => {
+		const at = "2026-08-11T10:01:00Z";
+		const pr = { sessionId: "ao-7", url: "https://github.com/acme/app/pull/7", number: 7, title: "Add a date filter", draft: false, additions: 1, deletions: 0 };
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<BubbleReplies.Provider value={bubbles}>
+					<ChatWorkspace
+						snapshot={{
+							...chatFixtureEmpty, latestSequence: 3,
+							turns: [{ id: "asked", state: "completed", requestedAt: at, startedAt: at, completedAt: at }],
+							items: [
+								{ kind: "message", id: "prompt", turnId: "asked", sequence: 1, revision: 0, role: "user", origin: "human", text: "Add a date filter", streaming: false, createdAt: at },
+								{
+									kind: "activity", id: "offer", turnId: "asked", sequence: 2, revision: 0, activityKind: "user_input", status: "pending", summary: "Want it reviewed?", requestId: "ao-ask-1", createdAt: at,
+									detail: { inputMode: "form", message: "Want it reviewed?", schema: { type: "object", properties: {}, _meta: { "ao/review": { projectId: "app", remember: false, harness: "codex", prs: [pr] } } } },
+								},
+								{ kind: "message", id: "reply", turnId: "asked", sequence: 3, revision: 0, role: "assistant", origin: "daemon", text: "The PR is ready.", streaming: false, createdAt: at },
+							],
+						}}
+						onResolveInput={vi.fn()}
+					/>
+				</BubbleReplies.Provider>
+			</QueryClientProvider>,
+		);
+		expect(screen.getByTestId("review-question-card")).toBeVisible();
 	});
 
 	it("cancels a bubbles chat's open question by its request id when the reader types a message instead", async () => {
@@ -3977,7 +4029,7 @@ describe("ChatWorkspace timeline", () => {
 			render(<QueryClientProvider client={client}><ChatWorkspace snapshot={snapshot} session={chatSession} sessionRole="worker" /></QueryClientProvider>);
 
 			const row = screen.getByTestId("reported-artifact-row");
-			expect(row).toHaveTextContent("report.html");
+			expect(row).toHaveTextContent("Report");
 			expect(row).toHaveTextContent("This page is no longer in the session's artifacts.");
 		} finally {
 			vi.unstubAllGlobals();
@@ -8423,13 +8475,44 @@ describe("automation reports", () => {
 		expect(row && within(row).getByTestId("pull-request-feedback")).toHaveTextContent("Merge conflicts on #8717");
 		const importedRow = container.querySelector<HTMLElement>('[data-chat-focus-id="imported-feedback"]');
 		expect(importedRow && within(importedRow).getByTestId("pull-request-feedback")).toHaveTextContent("Merge conflicts on #8718");
-		const steer = screen.getByTestId("steered-pull-request-event");
+		const steer = screen.getByTestId("steered-automation");
 		expect(steer).toHaveTextContent("Merge conflicts on #8717");
 		expect(steer).toHaveTextContent("Steered");
 		expect(screen.queryByText(/\[from GitHub\]/)).toBeNull();
 		const typedRow = container.querySelector<HTMLElement>('[data-chat-focus-id="typed-feedback"]');
 		expect(typedRow).not.toBeNull();
 		expect(within(typedRow!).queryByTestId("pull-request-feedback")).toBeNull();
+	});
+
+	it("draws a local PR nudge steered into a busy turn as its card, and keeps a person's steer with the same words a bubble", () => {
+		const nudge = [
+			'CI is failing on PR #6974 "feat: link this computer" (ao/remote/this-computer → main).',
+			"",
+			"Failed: renderer-smoke (failed)",
+			"Failure URL: https://github.com/o/r/actions/runs/1/job/2",
+			"",
+			"Log tail (last 1 line):",
+			"```",
+			"npm ERR! smoke failed",
+			"```",
+			"",
+			"Use the included log tail and failure URL first; fetch full CI logs only if you need additional context. Fix the issues and push again.",
+			"PR: https://github.com/o/r/pull/6974",
+		].join("\n");
+		const steer = (id: string, sequence: number, origin: "automation" | "human"): ConversationActivity => ({
+			kind: "activity", id, turnId: "turn-1", sequence, revision: 1, activityKind: "system", status: "completed",
+			summary: `Steered: ${nudge}`, createdAt: `2026-09-28T12:00:0${sequence - 15}Z`, detail: { event: "steer", text: nudge, origin },
+		});
+		const snapshot: ConversationSnapshot = { ...chatFixture, items: [...chatFixture.items, steer("nudge-steer", 15, "automation"), steer("typed-steer", 16, "human")] };
+		const { container } = render(<ChatWorkspace snapshot={snapshot} />);
+		const card = screen.getByTestId("steered-automation");
+		expect(within(card).getByTestId("pull-request-feedback")).toHaveTextContent("#6974");
+		expect(card).toHaveTextContent("Steered");
+		expect(within(card).queryByText(/npm ERR! smoke failed/)).toBeNull();
+		const typedRow = container.querySelector<HTMLElement>('[data-chat-focus-id="typed-steer"]');
+		expect(typedRow).not.toBeNull();
+		expect(within(typedRow!).queryByTestId("pull-request-feedback")).toBeNull();
+		expect(typedRow).toHaveTextContent("Use the included log tail");
 	});
 
 	it("renders browser annotation transport as the user's feedback, without its transport details", () => {
@@ -10819,6 +10902,17 @@ describe("durable queued edits", () => {
 		expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
 		await userEvent.keyboard("{Enter}");
 		expect(save).not.toHaveBeenCalled();
+	});
+
+	it("moves a message waiting in the chat out of the timeline while the composer edits it", async () => {
+		render(<ChatWorkspace snapshot={queuedSnapshot()} onSend={vi.fn()} onEditQueuedTurn={vi.fn()} queuedInChat />);
+		const inChat = () => screen.queryByText("queued text", { selector: ":not([contenteditable] *)" });
+		expect(inChat()).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Edit queued message" }));
+		await waitFor(() => expect(inChat()).not.toBeInTheDocument());
+		expect(screen.getByLabelText("Message the agent")).toHaveTextContent("queued text");
+		await userEvent.click(screen.getByRole("button", { name: "Cancel edit" }));
+		await waitFor(() => expect(inChat()).toBeInTheDocument());
 	});
 
 	it("hides unrelated Cloud detail when an edited queue entry disappears", async () => {
