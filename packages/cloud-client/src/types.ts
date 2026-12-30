@@ -171,6 +171,7 @@ export type SessionKeepAwakeResponse = Schemas["SessionKeepAwakeResponse"];
 export type ProjectSetupSnapshotStatus = Schemas["ProjectSetupSnapshotStatus"];
 export type ProjectSetupSnapshot = Schemas["ProjectSetupSnapshot"];
 export type ProjectNamedCommand = Schemas["ProjectNamedCommand"];
+export type SessionReadResponse = Schemas["SessionReadResponse"];
 export type SessionAgentUsageLimit = Schemas["SessionAgentUsageLimit"];
 export type SessionAgentUsageLimitResponse =
   Schemas["SessionAgentUsageLimitResponse"];
