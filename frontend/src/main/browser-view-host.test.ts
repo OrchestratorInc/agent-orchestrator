@@ -3572,7 +3572,7 @@ describe("browser profile partitions and replacement", () => {
 		const reloadHeld = new Promise<void>((resolve) => {
 			releaseReload = resolve;
 		});
-		const { emit, host, invoke, views } = setupTabHost(store, false, async (viewIndex) => {
+		const { debuggerCommands, emit, host, invoke, views } = setupTabHost(store, false, async (viewIndex) => {
 			if (viewIndex > 0) await reloadHeld;
 		});
 		const nav = (await invoke("browser:ensure", "worker-1")) as BrowserNavState;
@@ -3590,6 +3590,7 @@ describe("browser profile partitions and replacement", () => {
 			oldPage.listeners.get(name)?.(event as never, { type: "keyDown", key: "a" } as never);
 			expect(event.preventDefault).toHaveBeenCalled();
 		}
+		expect(debuggerCommands).toContainEqual({ method: "Input.setIgnoreInputEvents", params: { ignore: true } });
 		place(2, 500);
 		expect(oldPage.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ width: 500 }));
 

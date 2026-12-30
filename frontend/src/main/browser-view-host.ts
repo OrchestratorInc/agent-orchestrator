@@ -3666,7 +3666,17 @@ export function createBrowserViewHost(
     contents.setAudioMuted?.(true);
     contents.on("before-mouse-event", (event) => event.preventDefault());
     contents.on("before-input-event", (event) => event.preventDefault());
+    contents.on("focus", () => shellWebContents.focus());
     if (contents.isFocused?.()) shellWebContents.focus();
+    // Dropped files skip the events above. Claimed, so tab freezing never detaches this.
+    entry.debuggerClaimed = true;
+    const debug = contents.debugger;
+    try {
+      if (!debug.isAttached()) debug.attach("1.3");
+      void debug.sendCommand("Input.setIgnoreInputEvents", { ignore: true }).catch(() => undefined);
+    } catch {
+      // The page is closing, or its debugger is taken.
+    }
   };
 
   // agentTab and viewer: an agent tab's binding and, until it is first shown,
