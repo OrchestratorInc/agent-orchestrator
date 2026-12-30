@@ -10,7 +10,7 @@ import { SYSTEM_GLASS_HEADER } from "./stackScreenOptions";
 import type { AppSymbolName } from "./symbols";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
-import { gutter, iconSize, radius, space, touchTarget } from "./tokens";
+import { fontScaleCap, gutter, iconSize, radius, space, touchTarget } from "./tokens";
 
 type ScrollHandler = (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
 
@@ -92,7 +92,7 @@ function TitleRow({ title, action }: { title: string; action?: ReactNode }) {
 	const styles = useThemedStyles(makeStyles);
 	return (
 		<View style={styles.row}>
-			<Text accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={styles.title}>{title}</Text>
+			<Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.title} adjustsFontSizeToFit minimumFontScale={0.5} style={styles.title}>{title}</Text>
 			{action}
 		</View>
 	);
@@ -106,7 +106,7 @@ function BarTitle({ title, collapsed }: { title: string; collapsed: SharedValue<
 	const t = useTheme();
 	const faded = useAnimatedStyle(() => ({ opacity: withTiming(collapsed.value, { duration: FADE_MS }) }));
 	return (
-		<Animated.Text accessibilityElementsHidden importantForAccessibility="no-hide-descendants" numberOfLines={1} style={[styles.bar, { color: t.textPrimary }, faded]}>
+		<Animated.Text accessibilityElementsHidden importantForAccessibility="no-hide-descendants" numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={[styles.bar, { color: t.textPrimary }, faded]}>
 			{title}
 		</Animated.Text>
 	);
