@@ -20,6 +20,7 @@ import {
 	type CardQuestion, type InputAnswers,
 } from "./orchestratorQuestion";
 import { ReplyBubble } from "./ReplyBubbles";
+import { SettledQuestion } from "./SettledQuestion";
 import { toggleInputValue } from "./elicitationModel";
 import type { ConversationActivity, InputResponse } from "./types";
 
@@ -92,7 +93,10 @@ export function OrchestratorQuestionCard({ activity, harness, onResolve }: { act
 	return (
 		<ReplyBubble fills widest={CARD_WIDTH}>
 			<View testID="orchestrator-question" style={styles.card}>
-				<ChatMarkdown text={question.prompt} streaming={false} />
+				<View style={styles.asked}>
+					<ChatMarkdown text={question.asked.title} streaming={false} />
+					{question.asked.context ? <Text selectable maxFontSizeMultiplier={fontScaleCap.body} style={styles.detail}>{question.asked.context}</Text> : null}
+				</View>
 				<View accessibilityRole={question.multi ? undefined : "radiogroup"} style={styles.options}>
 					{question.options.map((option) => (
 						<OptionRow key={option.value} label={option.label} detail={option.description} multi={question.multi} picked={picked(option.value)} disabled={sending} sending={sending && !question.multi && picked(option.value)} onPress={() => pick(option.value)} />
@@ -149,7 +153,7 @@ function AnsweredQuestions({ questions, answers, ending }: {
 	return (
 		<ReplyBubble fills widest={CARD_WIDTH}>
 			<View testID="orchestrator-question-answered" style={styles.card}>
-				<ChatMarkdown text={question.prompt} streaming={false} />
+				<SettledQuestion key={question.name} asked={question.asked} />
 				{left ? <Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.label, styles.muted]}>{left}</Text> : (
 					<View style={styles.options}>
 						{question.options.map((option) => <OptionRow key={option.value} label={plainOption(option.label)} multi={question.multi} picked={picked.includes(option.value)} />)}
@@ -303,6 +307,7 @@ const makeStyles = (t: Theme) => {
 	const line = { fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight } as const;
 	return StyleSheet.create({
 		card: { gap: space.md },
+		asked: { gap: space.xs },
 		options: { gap: space.xs, marginHorizontal: -space.sm },
 		option: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.md, paddingVertical: space.sm, borderRadius: radius.md, borderCurve: "continuous", backgroundColor: withAlpha(t.textPrimary, 0.05), overflow: "hidden" },
 		optionText: { flex: 1, minWidth: 0, gap: space.hair },
