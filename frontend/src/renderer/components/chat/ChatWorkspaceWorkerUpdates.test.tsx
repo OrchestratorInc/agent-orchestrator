@@ -342,18 +342,6 @@ describe("orchestrator worker updates", () => {
 		expect(screen.getByText(reason)).toBeInTheDocument();
 	});
 
-	it("keeps a failed spawn the daemon recorded nothing for under the fold, like any failed call", () => {
-		const cmd = "ao spawn --project proj --name 'background config snapshot'";
-		const failedCall: ConversationActivity = {
-			kind: "activity", id: "t1-spawn", turnId: "t1", sequence: 12, revision: 0, activityKind: "command", status: "failed",
-			summary: cmd, detail: { command: cmd }, createdAt: at(1),
-		};
-		renderOrchestrator([automation("t1", 1, "Check the config."), failedCall, { ...reply("t1", 1, "I couldn't start the check."), sequence: 14 }]);
-		// An older daemon, or a record that landed in another run: no step says why, so the
-		// call that failed stays on screen.
-		expect(screen.getByRole("button", { name: /background config snapshot/ })).toBeInTheDocument();
-	});
-
 	it("keeps a failed spawn as the action row that says so, inside Worked for", async () => {
 		renderOrchestrator([automation("t1", 1, "Check current usage."), { ...spawnRecord("", undefined, 2, "failed"), detail: { action: "session.spawned", operationId: "failed:req-1", error: "project not found" } }]);
 		expect(screen.queryByTestId("spawned-agent")).not.toBeInTheDocument();

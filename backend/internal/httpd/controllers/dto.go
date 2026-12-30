@@ -5724,6 +5724,36 @@ type LocalSkillsResponse struct {
 	Unreadable []UnreadableLocalSkill `json:"unreadable" description:"Skill folders that exist but could not be read; keep their Cloud copies."`
 }
 
+// ReceivedSkillsDeviceParam names the computer that sent skills to this one.
+type ReceivedSkillsDeviceParam struct {
+	Device string `path:"device" description:"The sending computer's id, as /settings/cloud-skills/local gives it."`
+}
+
+// ReceivedSkillParam names one skill another computer sent.
+type ReceivedSkillParam struct {
+	Device string `path:"device" description:"The sending computer's id, as /settings/cloud-skills/local gives it."`
+	Folder string `path:"folder" description:"The skill's folder name."`
+}
+
+// ReceivedSkillHashParam carries the hash of the skill in the body.
+type ReceivedSkillHashParam struct {
+	Hash string `header:"X-AO-Skill-SHA256" required:"true" description:"SHA-256 over the skill's files, as its bundle route gives it."`
+}
+
+// ReceivedSkillResponse is one skill another computer sent.
+type ReceivedSkillResponse struct {
+	Folder     string `json:"folder"`
+	Name       string `json:"name"`
+	Hash       string `json:"hash" description:"Empty when the last write did not finish; send the skill again."`
+	Bytes      int64  `json:"bytes"`
+	Overridden bool   `json:"overridden" description:"A different skill of this name is installed on this computer, and its sessions use that one."`
+}
+
+// ReceivedSkillsResponse lists the skills one computer sent.
+type ReceivedSkillsResponse struct {
+	Skills []ReceivedSkillResponse `json:"skills"`
+}
+
 // PackSkillRequest names a skill folder or .zip the person picked to add to Cloud.
 type PackSkillRequest struct {
 	Path string `json:"path" description:"Absolute path of the skill folder or .zip file."`

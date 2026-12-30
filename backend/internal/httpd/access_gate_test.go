@@ -83,6 +83,7 @@ func newGateFixture(t *testing.T) *gateFixture {
 	r.Post("/api/v1/access/tokens", ok)
 	r.Get("/api/v1/access/whoami", ok)
 	r.Get("/api/v1/mobile/status", ok)
+	r.Put("/api/v1/received-skills/{device}/{folder}", ok)
 	r.Post("/api/v1/sessions/{sessionId}/activity", ok)
 	r.Post("/api/v1/access/check", gate.check)
 	f.router = r
@@ -165,6 +166,7 @@ func TestGateHoldsATokenToItsGrant(t *testing.T) {
 		"probe is open":                          {gateCall{method: http.MethodGet, path: "/healthz", token: read}, 200, "", ""},
 		"whoami is open":                         {gateCall{method: http.MethodGet, path: "/api/v1/access/whoami", token: read}, 200, "", ""},
 		"route outside the catalog":              {gateCall{method: http.MethodGet, path: "/api/v1/mobile/status", token: manage}, 403, "GRANT_REFUSED", access.ReasonCatalog},
+		"token cannot push skills":               {gateCall{method: http.MethodPut, path: "/api/v1/received-skills/0123456789abcdef0123456789abcdef/deploy", token: manage}, 403, "GRANT_REFUSED", access.ReasonCatalog},
 		"token cannot make tokens":               {gateCall{method: http.MethodPost, path: "/api/v1/access/tokens", token: manage}, 403, "GRANT_REFUSED", access.ReasonCatalog},
 		"unknown route":                          {gateCall{method: http.MethodGet, path: "/api/v1/nope", token: manage}, 404, "ROUTE_NOT_FOUND", ""},
 		"unknown token":                          {gateCall{method: http.MethodGet, path: "/api/v1/sessions", token: access.TokenPrefix + "ff"}, 401, "AGENT_TOKEN_INVALID", ""},
