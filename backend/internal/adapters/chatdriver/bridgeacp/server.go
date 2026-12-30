@@ -594,6 +594,17 @@ func (a *agent) run(ctx context.Context, turn Turn, sink *notifySink) error {
 	if err != nil {
 		return err
 	}
+	browserID, spec, err := prepareAiderBrowser(a.cfg.Recipe.Harness, turn, &invocation)
+	if err != nil {
+		return err
+	}
+	if spec != "" {
+		defer func() { _ = os.Remove(spec) }()
+	}
+	return a.runProvider(ctx, turn, sink, invocation, browserID)
+}
+
+func (a *agent) runProvider(ctx context.Context, turn Turn, sink *notifySink, invocation Invocation, browserID string) error {
 	// A minted id is only adopted after the turn succeeds; a failed first turn may never create it.
 	sink.mintedID = invocation.NativeID
 	procCtx, stopProc := context.WithCancel(ctx)
@@ -679,17 +690,20 @@ func (a *agent) run(ctx context.Context, turn Turn, sink *notifySink) error {
 		}
 		return errors.Errorf("%s exited with an error: %s", filepath.Base(a.cfg.Provider), lastLines(detail, 20))
 	}
-	if a.cfg.Recipe.Reply != nil {
-		reply := a.cfg.Recipe.Reply(turn, before)
-		if reply == "" {
-			reply = strings.TrimSpace(raw.String())
-		}
-		sink.Text(reply)
-	}
 	if sink.nativeID == "" && a.cfg.Recipe.Discover != nil && waitErr == nil {
 		if id := a.cfg.Recipe.Discover(turn, before); id != "" {
 			sink.NativeSession(id)
 		}
+	}
+	if a.cfg.Recipe.Reply != nil {
+		reply := a.cfg.Recipe.Reply(turn, before)
+		if args := aiderBrowserArgs(browserID, reply); args != nil {
+			return a.runAiderBrowser(turn, sink, browserID, args)
+		}
+		if reply == "" {
+			reply = strings.TrimSpace(raw.String())
+		}
+		sink.Text(reply)
 	}
 	return nil
 }
