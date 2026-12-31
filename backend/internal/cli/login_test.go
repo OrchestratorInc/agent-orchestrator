@@ -919,6 +919,18 @@ func TestLogoutForgetsTheSignIn(t *testing.T) {
 	if login, err := readCLILogin(); err != nil || login != nil {
 		t.Fatalf("sign-in still saved: %+v %v", login, err)
 	}
+	path, err := cliLoginPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.exec(t, "logout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOutput(t, out, "could not be read, so this machine was not unlinked")
 }
 
 func TestLogoutUnlinksTheMachine(t *testing.T) {

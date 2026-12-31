@@ -123,7 +123,9 @@ func newLogoutCommand(ctx *commandContext) *cobra.Command {
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			link := logoutNotLinked
-			if login, err := readCLILogin(); err == nil && login != nil {
+			if login, err := readCLILogin(); err != nil {
+				link = logoutUnreadable
+			} else if login != nil {
 				if link, err = ctx.unlinkForLogout(cmd.Context(), login.UserID); err != nil {
 					return err
 				}
@@ -153,6 +155,7 @@ const (
 	logoutUnlinked   logoutLink = "Your account's other devices and Cloud agents can no longer open this machine; devices paired with a code or link still can."
 	logoutAppHidden  logoutLink = logoutUnlinked + " If the Orchestrator app here is signed in, sign out there too, or it links this machine again."
 	logoutAppKeepsIt logoutLink = "This machine stays linked because the Orchestrator app on it is still signed in; signing out there unlinks it."
+	logoutUnreadable logoutLink = "This CLI's sign-in could not be read, so this machine was not unlinked. If it is on your account, run `ao remote devices revoke account`."
 	logoutUnknown    logoutLink = "Orchestrator is not running, so this machine was not unlinked. If it is on your account, start it with `ao serve`, then run `ao remote devices revoke account`."
 )
 
