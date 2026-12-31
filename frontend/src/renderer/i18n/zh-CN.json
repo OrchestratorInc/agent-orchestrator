@@ -1052,6 +1052,8 @@
 	"browser.downloads.clearAll": "全部清除",
 	"browser.openNewTab": "打开新标签",
 	"browser.pickElement": "选择元素",
+	"browser.devToolsDisconnected": "DevTools 已断开连接。重新打开检查器吗？",
+	"browser.annotationSendInterrupted": "无法发送批注。批注已保留，请重新发送。",
 	"browser.devToolsFailed": "无法打开 DevTools",
 	"browser.devToolsUnavailable": "此云浏览器可能已离线或尚不支持 DevTools。",
 	"browser.profile.defaultName": "个人",

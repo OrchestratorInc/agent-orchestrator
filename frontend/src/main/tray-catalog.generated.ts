@@ -12,6 +12,9 @@ export const TRAY_MESSAGE_KEYS = [
 	"settings.title",
 	"browser.profile.defaultName",
 	"browser.devToolsFailed",
+	"browser.devToolsDisconnected",
+	"comment.reopen",
+	"common.close",
 	"browser.devToolsUnavailable"
 ] as const;
 
@@ -29,6 +32,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"settings.title": "Settings",
 		"browser.profile.defaultName": "Personal",
 		"browser.devToolsFailed": "DevTools did not open",
+		"browser.devToolsDisconnected": "DevTools disconnected. Reopen the inspector?",
+		"comment.reopen": "Reopen",
+		"common.close": "Close",
 		"browser.devToolsUnavailable": "This Cloud browser may be offline or may not support DevTools yet."
 	},
 	"zh-CN": {
@@ -42,6 +48,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"settings.title": "设置",
 		"browser.profile.defaultName": "个人",
 		"browser.devToolsFailed": "无法打开 DevTools",
+		"browser.devToolsDisconnected": "DevTools 已断开连接。重新打开检查器吗？",
+		"comment.reopen": "重新打开",
+		"common.close": "关闭",
 		"browser.devToolsUnavailable": "此云浏览器可能已离线或尚不支持 DevTools。"
 	},
 	"ja": {
@@ -55,6 +64,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"settings.title": "設定",
 		"browser.profile.defaultName": "個人",
 		"browser.devToolsFailed": "DevTools を開けませんでした",
+		"browser.devToolsDisconnected": "DevTools の接続が切れました。インスペクターを再度開きますか？",
+		"comment.reopen": "再開",
+		"common.close": "閉じる",
 		"browser.devToolsUnavailable": "このクラウドブラウザはオフラインか、まだ DevTools に対応していない可能性があります。"
 	},
 	"ko": {
@@ -68,6 +80,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"settings.title": "설정",
 		"browser.profile.defaultName": "개인",
 		"browser.devToolsFailed": "DevTools를 열 수 없습니다",
+		"browser.devToolsDisconnected": "DevTools 연결이 끊겼습니다. 검사기를 다시 열까요?",
+		"comment.reopen": "다시 열기",
+		"common.close": "닫기",
 		"browser.devToolsUnavailable": "이 클라우드 브라우저가 오프라인이거나 아직 DevTools를 지원하지 않을 수 있습니다."
 	},
 	"es": {
@@ -81,6 +96,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"settings.title": "Ajustes",
 		"browser.profile.defaultName": "Personal",
 		"browser.devToolsFailed": "No se pudo abrir DevTools",
+		"browser.devToolsDisconnected": "DevTools se desconectó. ¿Volver a abrir el inspector?",
+		"comment.reopen": "Reabrir",
+		"common.close": "Cerrar",
 		"browser.devToolsUnavailable": "Puede que este navegador en la nube esté desconectado o aún no admita DevTools.",
 		"tray.attentionTooltip_many": "{{count}} sesiones requieren atención"
 	},
@@ -95,6 +113,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"settings.title": "Paramètres",
 		"browser.profile.defaultName": "Personnel",
 		"browser.devToolsFailed": "Impossible d’ouvrir DevTools",
+		"browser.devToolsDisconnected": "DevTools a été déconnecté. Rouvrir l’inspecteur ?",
+		"comment.reopen": "Rouvrir",
+		"common.close": "Fermer",
 		"browser.devToolsUnavailable": "Ce navigateur Cloud est peut-être hors ligne ou ne prend pas encore en charge DevTools.",
 		"tray.attentionTooltip_many": "{{count}} sessions nécessitent votre attention"
 	},
@@ -109,6 +130,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"settings.title": "Einstellungen",
 		"browser.profile.defaultName": "Persönlich",
 		"browser.devToolsFailed": "DevTools konnten nicht geöffnet werden",
+		"browser.devToolsDisconnected": "Die Verbindung zu DevTools wurde getrennt. Inspektor erneut öffnen?",
+		"comment.reopen": "Wieder öffnen",
+		"common.close": "Schließen",
 		"browser.devToolsUnavailable": "Dieser Cloud-Browser ist möglicherweise offline oder unterstützt DevTools noch nicht."
 	},
 	"pt-BR": {
@@ -122,6 +146,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"settings.title": "Configurações",
 		"browser.profile.defaultName": "Pessoal",
 		"browser.devToolsFailed": "Não foi possível abrir o DevTools",
+		"browser.devToolsDisconnected": "O DevTools foi desconectado. Reabrir o inspetor?",
+		"comment.reopen": "Reabrir",
+		"common.close": "Fechar",
 		"browser.devToolsUnavailable": "Este navegador na nuvem pode estar offline ou ainda não oferecer suporte ao DevTools.",
 		"tray.attentionTooltip_many": "{{count}} sessões precisam de atenção"
 	},
@@ -136,6 +163,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"settings.title": "Настройки",
 		"browser.profile.defaultName": "Личный",
 		"browser.devToolsFailed": "Не удалось открыть DevTools",
+		"browser.devToolsDisconnected": "Соединение с DevTools потеряно. Снова открыть инспектор?",
+		"comment.reopen": "Открыть снова",
+		"common.close": "Закрыть",
 		"browser.devToolsUnavailable": "Возможно, облачный браузер отключён от сети или пока не поддерживает DevTools.",
 		"tray.attentionTooltip_few": "{{count}} сессии требуют внимания",
 		"tray.attentionTooltip_many": "{{count}} сессий требуют внимания"
@@ -151,6 +181,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"settings.title": "Ayarlar",
 		"browser.profile.defaultName": "Kişisel",
 		"browser.devToolsFailed": "DevTools açılamadı",
+		"browser.devToolsDisconnected": "DevTools bağlantısı kesildi. Denetleyici yeniden açılsın mı?",
+		"comment.reopen": "Yeniden aç",
+		"common.close": "Kapat",
 		"browser.devToolsUnavailable": "Bu bulut tarayıcısı çevrimdışı olabilir veya henüz DevTools desteği sunmuyor olabilir."
 	}
 };

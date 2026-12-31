@@ -980,6 +980,8 @@
 	"browser.downloads.clearAll": "Tümünü temizle",
 	"browser.openNewTab": "Yeni sekme aç",
 	"browser.pickElement": "Öğe seç",
+	"browser.devToolsDisconnected": "DevTools bağlantısı kesildi. Denetleyici yeniden açılsın mı?",
+	"browser.annotationSendInterrupted": "Notlar gönderilemedi. Notlarınız korundu. Tekrar göndermeyi deneyin.",
 	"browser.devToolsFailed": "DevTools açılamadı",
 	"browser.devToolsUnavailable": "Bu bulut tarayıcısı çevrimdışı olabilir veya henüz DevTools desteği sunmuyor olabilir.",
 	"browser.profile.defaultName": "Kişisel",

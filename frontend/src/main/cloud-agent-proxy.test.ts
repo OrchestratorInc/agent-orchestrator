@@ -390,6 +390,25 @@ describe("cloud agent proxy", () => {
 		wss.close();
 	});
 
+	it("detects a silent inspector outage without waiting for a socket close", async () => {
+		const { baseUrl } = await startCp();
+		const wss = new WebSocketServer({ noServer: true, autoPong: false });
+		cp?.on("upgrade", (req, socket, head) => wss.handleUpgrade(req, socket, head, () => {}));
+		proxy = createCloudAgentProxy(() => dataDir, undefined, undefined, 50);
+		const agent = new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1"));
+		const disconnected = vi.fn();
+		proxy.onPageDisconnected(disconnected);
+		const viewer = new WebSocket(`wss://127.0.0.1:${agent.port}/devtools/page/0123456789ABCDEF0123456789ABCDEF?window=7`, { ...trust(agent), origin: agent.origin, headers: { Host: agent.host } });
+		await new Promise<void>((resolve, reject) => viewer.once("open", resolve).once("error", reject));
+		try {
+			await vi.waitFor(() => expect(disconnected.mock.calls).toEqual([["7", true]]));
+		} finally {
+			viewer.terminate();
+			for (const client of wss.clients) client.terminate();
+			wss.close();
+		}
+	});
+
 	it("names only the window that lost its page, and all of them on proxy shutdown", async () => {
 		const { baseUrl } = await startCp();
 		const wss = new WebSocketServer({ noServer: true });

@@ -1052,6 +1052,8 @@
 	"browser.downloads.clearAll": "すべて消去",
 	"browser.openNewTab": "新しいタブを開く",
 	"browser.pickElement": "要素を選択",
+	"browser.devToolsDisconnected": "DevTools の接続が切れました。インスペクターを再度開きますか？",
+	"browser.annotationSendInterrupted": "注釈を送信できませんでした。注釈は保持されています。もう一度送信してください。",
 	"browser.devToolsFailed": "DevTools を開けませんでした",
 	"browser.devToolsUnavailable": "このクラウドブラウザはオフラインか、まだ DevTools に対応していない可能性があります。",
 	"browser.profile.defaultName": "個人",

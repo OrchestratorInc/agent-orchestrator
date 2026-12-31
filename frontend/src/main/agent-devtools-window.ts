@@ -16,6 +16,7 @@ type DevToolsNavigation = { url: string; isMainFrame: boolean; preventDefault():
 type WindowLike = {
 	isDestroyed(): boolean;
 	close(): void;
+	destroy(): void;
 	focus(): void;
 	on(event: "closed", listener: () => void): unknown;
 	webContents: {
@@ -36,6 +37,7 @@ export type AgentDevToolsDeps = {
 	isCloudAgentViewer: (url: string) => boolean;
 	/** Called when a window closes because its front end could not load. */
 	onLoadFailed: () => void;
+	onDisconnected: (reopen: () => void) => void;
 	/** Calls listener with a window's id once its page connection is lost, or never came up (connected: false); with no id, all are. Returns how to stop. */
 	onPageDisconnected?: (listener: (window: string | undefined, connected: boolean) => void) => () => void;
 };
@@ -151,7 +153,16 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 			if (explain) deps.onLoadFailed();
 		};
 		const stopPageDisconnected = deps.onPageDisconnected?.((id, connected) => {
-			if (id === undefined || id === windowId) drop(!connected);
+			if (id !== undefined && id !== windowId) return;
+			if (id === undefined || !connected) return drop(!connected);
+			if (live(urls.key) !== window) return;
+			// A disconnected front end cannot finish an unload reliably. Remove
+			// the dead window even if minimized, then offer a fresh connection.
+			windows.delete(urls.key);
+			window.destroy();
+			deps.onDisconnected(() => {
+				if (!open(viewerUrl, page, title)) deps.onLoadFailed();
+			});
 		});
 		window.on("closed", () => {
 			stopPageDisconnected?.();

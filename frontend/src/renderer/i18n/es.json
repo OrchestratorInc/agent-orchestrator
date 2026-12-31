@@ -1076,6 +1076,8 @@
 	"browser.downloads.clearAll": "Borrar todo",
 	"browser.openNewTab": "Abrir nueva pestaña",
 	"browser.pickElement": "Seleccionar elemento",
+	"browser.devToolsDisconnected": "DevTools se desconectó. ¿Volver a abrir el inspector?",
+	"browser.annotationSendInterrupted": "No se pudieron enviar las anotaciones. Se han conservado. Intenta enviarlas de nuevo.",
 	"browser.devToolsFailed": "No se pudo abrir DevTools",
 	"browser.devToolsUnavailable": "Puede que este navegador en la nube esté desconectado o aún no admita DevTools.",
 	"browser.profile.defaultName": "Personal",

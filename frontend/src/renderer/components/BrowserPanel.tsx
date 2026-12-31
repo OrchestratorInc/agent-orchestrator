@@ -366,7 +366,10 @@ export function useBrowserAnnotationQueue({
 					success: true,
 				});
 			} catch (error) {
-				failureMessage = apiErrorMessage(error, appI18n.t("browser.unableSendAnnotation"));
+				const status = (error as { status?: number } | null)?.status;
+				failureMessage = !status || status === 408 || status >= 500
+					? appI18n.t("browser.annotationSendInterrupted")
+					: apiErrorMessage(error, appI18n.t("browser.unableSendAnnotation"));
 			} finally {
 				endTurn();
 				if (sendGeneration !== generationRef.current || sendSessionId !== sessionIdRef.current) return;

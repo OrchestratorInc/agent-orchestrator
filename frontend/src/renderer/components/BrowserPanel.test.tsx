@@ -2274,14 +2274,14 @@ describe("BrowserPanel", () => {
 	});
 
 	it("sends a Cloud session's annotations to the control plane, and only the rest again after a failure", async () => {
-		const sendSessionMessage = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("Cloud is away.")).mockResolvedValue({});
+		const sendSessionMessage = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValue({});
 		uploadCloudAttachment.mockReset().mockResolvedValue({ id: "file-1", fileName: "annotation-1.png" });
 		const cloud = { client: { sendSessionMessage }, baseUrl: "https://cloud.test", userId: "user-1", orgId: "org-1", attachments: true };
 		const { result } = renderHook(() => useBrowserAnnotationQueue({ sessionId: "sess-1", cloud, navUrl: "https://agent.example/" }));
 		const payload = { ...annotationPayload(`${"word ".repeat(1_200)}end`), snapshot: { mimeType: "image/png", data: "cG5n" } };
 
 		act(() => result.current.enqueue(payload));
-		await waitFor(() => expect(result.current).toMatchObject({ status: "error", error: "Cloud is away." }));
+		await waitFor(() => expect(result.current).toMatchObject({ status: "error", error: "Couldn’t send annotations. Your annotations are kept. Try sending again." }));
 		act(() => result.current.retryQueued());
 		await waitFor(() => expect(result.current.status).toBe("sent"));
 

@@ -136,7 +136,7 @@ async function workerReconnecting(response: Response): Promise<boolean> {
  * controlPlaneUrl, when given, is the configured control plane: the bearer
  * goes only there, and a session named on any other gets no agent browser.
  */
-export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?: ControlPlaneUrlResolver, stalledMs = stalledWriteMs): CloudAgentProxy {
+export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?: ControlPlaneUrlResolver, stalledMs = stalledWriteMs, heartbeatMs = 4_000): CloudAgentProxy {
 	const disconnected = new Set<PageDisconnected>();
 	// Each DevTools window's current connection: a reload can outrun the end of its last one.
 	const pageConnections = new Map<string, () => void>();
@@ -275,6 +275,22 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 				if (socket.destroyed) return void upstream.terminate();
 				(devtools ? devtoolsWss : wss).handleUpgrade(req, socket, head, (accepted) => {
 					client = accepted;
+					// A paused service leaves an idle inspector socket open. Check it
+					// from main even when the inspector renderer is minimized.
+					if (devtools) {
+						let waiting = false;
+						upstream.on("pong", () => { waiting = false; });
+						const timer = setInterval(() => {
+							if (upstream.readyState !== WebSocket.OPEN || upstream.isPaused || upstream.bufferedAmount) {
+								waiting = false;
+								return;
+							}
+							if (waiting) return upstream.terminate();
+							waiting = true;
+							upstream.ping();
+						}, heartbeatMs);
+						upstream.once("close", () => clearInterval(timer));
+					}
 					// A message it cannot take, such as one past maxPayload.
 					accepted.on("error", pageLost);
 					relay(accepted, upstream, stalledMs, pageLost);

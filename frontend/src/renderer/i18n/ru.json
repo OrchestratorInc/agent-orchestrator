@@ -1060,6 +1060,8 @@
 	"browser.downloads.clearAll": "Очистить всё",
 	"browser.openNewTab": "Открыть новую вкладку",
 	"browser.pickElement": "Выбрать элемент",
+	"browser.devToolsDisconnected": "Соединение с DevTools потеряно. Снова открыть инспектор?",
+	"browser.annotationSendInterrupted": "Не удалось отправить заметки. Они сохранены. Попробуйте отправить их снова.",
 	"browser.devToolsFailed": "Не удалось открыть DevTools",
 	"browser.devToolsUnavailable": "Возможно, облачный браузер отключён от сети или пока не поддерживает DevTools.",
 	"browser.profile.defaultName": "Личный",

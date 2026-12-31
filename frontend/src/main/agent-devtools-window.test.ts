@@ -21,10 +21,11 @@ function fakeWindow() {
 		listeners: new Map<string, (...args: never[]) => void>(),
 		loaded: [] as string[],
 		isDestroyed: () => window.destroyed,
-		close: vi.fn(() => {
+		close: vi.fn(() => { window.destroy(); }),
+		destroy: () => {
 			window.destroyed = true;
 			closed?.();
-		}),
+		},
 		focus: vi.fn(),
 		on: (_event: "closed", listener: () => void) => void (closed = listener),
 		webContents: {
@@ -45,9 +46,10 @@ const windowId = (window: { loaded: string[] }) => new URL(`wss://${new URL(wind
 function setup(isCloudAgentViewer = (url: string) => url.startsWith("https://ao-preview-"), session?: Session, failLoads = 0) {
 	const windows: ReturnType<typeof fakeWindow>[] = [];
 	const onLoadFailed = vi.fn();
+	const onDisconnected = vi.fn();
 	const disconnected = new Set<(window: string | undefined, connected: boolean) => void>();
 	const devtools = createAgentDevTools({
-		onLoadFailed,
+		onLoadFailed, onDisconnected,
 		onPageDisconnected: (listener) => { disconnected.add(listener); return () => void disconnected.delete(listener); },
 		createWindow: () => {
 			const window = fakeWindow();
@@ -58,7 +60,7 @@ function setup(isCloudAgentViewer = (url: string) => url.startsWith("https://ao-
 		session: () => session,
 		isCloudAgentViewer,
 	});
-	return { devtools, windows, onLoadFailed, disconnect: (index: number | undefined, connected: boolean) => {
+	return { devtools, windows, onLoadFailed, onDisconnected, disconnect: (index: number | undefined, connected: boolean) => {
 		const id = index === undefined ? undefined : windowId(windows[index]!);
 		for (const listener of [...disconnected]) listener(id, connected);
 	} };
@@ -178,6 +180,18 @@ describe("agent DevTools window", () => {
 		expect(devtools.open(moved, PAGE)).toBe(true);
 		expect(windows).toHaveLength(2);
 		expect(windows[1]?.loaded[0]).toContain(":9999/devtools/inspector.html");
+	});
+
+	it("offers to reopen a disconnected inspector even while minimized", () => {
+		const { devtools, windows, disconnect, onDisconnected } = setup();
+		devtools.open(VIEWER, PAGE);
+		windows[0]!.close.mockImplementationOnce(() => {});
+		disconnect(0, true);
+		expect(windows[0]!.destroyed).toBe(true);
+		expect(onDisconnected).toHaveBeenCalledOnce();
+		onDisconnected.mock.calls[0]![0]();
+		expect(windows).toHaveLength(2);
+		expect(windows[1]!.loaded[0]).toContain("/devtools/inspector.html");
 	});
 
 	it("keeps a replacement open when the window before it loses its page", () => {
