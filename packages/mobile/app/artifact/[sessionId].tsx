@@ -426,11 +426,13 @@ function ArtifactFilmstrip({ backend, sessionId, artifacts, index, versionOf, on
 		setPreviewFailed((previous) => previous[path] === updatedAt ? previous : { ...previous, [path]: updatedAt });
 	}, []);
 	// The first placement happens at once; later ones glide.
-	const placed = useRef(false);
+	const placed = useRef<number | null>(null);
+	const [scrubbing, setScrubbing] = useState(false);
 	useEffect(() => {
 		if (index < 0) return;
-		list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: placed.current });
-		placed.current = true;
+		if (placed.current !== null && Math.abs(index - placed.current) > 1) setScrubbing(true);
+		list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: placed.current !== null });
+		placed.current = index;
 	}, [index]);
 	return (
 		<View style={[styles.strip, { paddingBottom: insets.bottom }]}>
@@ -440,6 +442,8 @@ function ArtifactFilmstrip({ backend, sessionId, artifacts, index, versionOf, on
 				contentContainerStyle={styles.stripContent}
 				data={artifacts}
 				horizontal
+				windowSize={scrubbing ? undefined : 4}
+				onScrollBeginDrag={() => setScrubbing(true)}
 				showsHorizontalScrollIndicator={false}
 				onViewableItemsChanged={onViewableItemsChanged}
 				viewabilityConfig={viewabilityConfig}
