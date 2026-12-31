@@ -1499,7 +1499,6 @@ describe("ChatWorkspace steering", () => {
 			/>,
 		);
 
-		const promptRow = document.querySelector<HTMLElement>('[data-chat-focus-id="u-1"]')!;
 		const pendingRow = document.querySelector<HTMLElement>('[data-chat-focus-id="steer-pending"]')!;
 		expect(pendingRow).toHaveClass("-mt-1.5");
 
@@ -1606,7 +1605,6 @@ describe("ChatWorkspace steering", () => {
 			</BubbleReplies.Provider>,
 		);
 
-		const promptRow = document.querySelector<HTMLElement>('[data-chat-focus-id="u-1"]')!;
 		const steerRow = document.querySelector<HTMLElement>('[data-chat-focus-id="steer-1"]')!;
 		expect(steerRow).not.toHaveClass("-mt-1.5");
 	});
