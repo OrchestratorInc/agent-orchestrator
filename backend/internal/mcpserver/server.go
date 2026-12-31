@@ -62,12 +62,12 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, vers
 }
 
 // ServeRender answers MCP messages with html_render (when render is set),
-// ask_user (when ask is set) and request_secret (when secret is set) as the
-// only tools, for a host with no desktop app to check a page and no catalog or
-// canvas to offer: an AO Cloud worker, whose daemon stand-in answers through
-// its control plane. The tools, their arguments and their answers are the
-// daemon's here.
-func ServeRender(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, version string, render, ask, secret bool) error {
+// ask_user (when ask is set), suggest_replies beside it (when suggest is set)
+// and request_secret (when secret is set) as the only tools, for a host with
+// no desktop app to check a page and no catalog or canvas to offer: an AO
+// Cloud worker, whose daemon stand-in answers through its control plane. The
+// tools, their arguments and their answers are the daemon's here.
+func ServeRender(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, version string, render, ask, suggest, secret bool) error {
 	s := &server{daemon: daemon, cfg: SessionConfigFromEnv()}
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: "ao", Version: version}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
@@ -76,7 +76,7 @@ func ServeRender(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon
 		s.mcp.AddTool(hostedRenderTool, s.callHTMLRender)
 	}
 	if ask {
-		s.mcp.AddTool(askUserTool, s.callAskUser)
+		s.addAskTools(askUserTool, suggest)
 	}
 	if secret {
 		s.mcp.AddTool(requestSecretTool, s.callRequestSecret)
@@ -100,7 +100,7 @@ func newServer(daemon Daemon, cfg SessionConfig, version string) *server {
 		s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
 		s.mcp.AddTool(mediaPostTool, s.callMediaPost)
 		if s.cfg.callerSession() != "" && strings.TrimSpace(s.cfg.SideConversationID) == "" {
-			s.mcp.AddTool(askUserReviewTool, s.callAskUser)
+			s.addAskTools(askUserReviewTool, s.cfg.QuickReplies)
 			s.mcp.AddTool(requestSecretTool, s.callRequestSecret)
 		}
 		if strings.TrimSpace(s.cfg.BrowserCapability) != "" {
@@ -143,7 +143,7 @@ func (s *server) reportedToolName(name string) string {
 
 // IsFixedTool reports whether name is one of the MCP server's built-in tools.
 func IsFixedTool(name string) bool {
-	return name == browserTool.Name || name == browserRunToolName || name == htmlPreviewTool.Name || name == htmlRenderTool.Name || name == mediaPostTool.Name || name == askUserTool.Name || name == requestSecretTool.Name || isCatalogTool(name) || isCanvasTool(name)
+	return name == browserTool.Name || name == browserRunToolName || name == htmlPreviewTool.Name || name == htmlRenderTool.Name || name == mediaPostTool.Name || name == askUserTool.Name || name == suggestRepliesTool.Name || name == requestSecretTool.Name || isCatalogTool(name) || isCanvasTool(name)
 }
 
 // needsCuaTools reports whether a request may need the computer-use tools:

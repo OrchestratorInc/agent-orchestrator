@@ -39,6 +39,8 @@ vi.mock("./DataRetentionSection", () => ({ DataRetentionSection: () => null }));
 vi.mock("./CliLinkSettingsRow", () => ({ CliLinkSettings: () => null }));
 
 import { GeneralSettingsSection } from "./GeneralSettingsSection";
+import { apiClient } from "../../lib/api-client";
+import { aoBridge } from "../../lib/bridge";
 import { TooltipProvider } from "../ui/tooltip";
 
 function renderSection() {
@@ -181,5 +183,25 @@ describe("Archive on merge switch", () => {
 		expect(toggle).toBeChecked();
 		await userEvent.click(toggle);
 		expect(updateArchiveOnMergeMock).toHaveBeenCalledWith(false);
+	});
+});
+
+describe("Local only", () => {
+	it("restarts only after the choice is confirmed and saved", async () => {
+		settingsMock.mockReturnValue(settings({ localOnly: false, localOnlyForced: false }));
+		const relaunch = vi.spyOn(aoBridge.updates, "relaunch").mockResolvedValue(undefined);
+		const patch = vi.spyOn(apiClient, "PATCH").mockResolvedValueOnce({ error: { message: "disk full" }, response: new Response(null, { status: 500 }) } as never).mockResolvedValueOnce({ response: new Response(null, { status: 204 }) } as never);
+		const user = userEvent.setup();
+		renderSection();
+
+		await user.click(screen.getByRole("switch", { name: "Local only" }));
+		expect(patch).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Turn on and restart" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("disk full");
+		expect(relaunch).not.toHaveBeenCalled();
+
+		await user.click(screen.getByRole("button", { name: "Turn on and restart" }));
+		await vi.waitFor(() => expect(relaunch).toHaveBeenCalledOnce());
+		expect(patch).toHaveBeenLastCalledWith("/api/v1/settings/local-only", { body: { enabled: true } });
 	});
 });

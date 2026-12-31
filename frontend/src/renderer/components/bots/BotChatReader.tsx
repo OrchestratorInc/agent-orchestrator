@@ -29,6 +29,8 @@ export type BotChatReaderProps = {
 	home: WorkspaceSession;
 	arrival?: () => Promise<void>;
 	movedAt?: string;
+	/** Something is drawn over the chat, so its replies are not being read. */
+	covered?: boolean;
 	assistantMessageTimes?: readonly number[];
 	/** Setup's question or answers, drawn at the top of the thread. */
 	timelineStart?: ReactNode;
@@ -59,7 +61,7 @@ export type BotChatReaderProps = {
  * (Bubbles: replies in bubbles, no "Worked for"), so switching keeps the chat,
  * its scroll and its draft where they are instead of mounting a new one.
  */
-export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, home, arrival, movedAt, assistantMessageTimes, timelineStart, setupActive, hideStartup, onSetUp, connectorsContainer, subagentContainer, onRevealSubagents, subagentTabs, sideChatContainer, onSideChatTabsChange, onSideChatsChange, onOpenFiles, onOpenArtifact, onOpenLinkInBrowser }: BotChatReaderProps & { style: BotChatStyle }) {
+export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, home, arrival, movedAt, covered = false, assistantMessageTimes, timelineStart, setupActive, hideStartup, onSetUp, connectorsContainer, subagentContainer, onRevealSubagents, subagentTabs, sideChatContainer, onSideChatTabsChange, onSideChatsChange, onOpenFiles, onOpenArtifact, onOpenLinkInBrowser }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	const chatPROwners = useChatPROwners(home, ops.prSessions ?? ops.sessions.data);
@@ -107,7 +109,7 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 						<ChatPROwners.Provider value={chatPROwners}>
 						{home.cloud ? (
 							// An orchestrator in Orchestrator Cloud: the Cloud chat, changed the same way.
-							<CloudSessionChatSurface key={home.id} session={home} {...chat} arrival={arrival} onOpenLinkInBrowser={onOpenLinkInBrowser} />
+							<CloudSessionChatSurface key={home.id} session={home} {...chat} reportsRead={!covered} arrival={arrival} onOpenLinkInBrowser={onOpenLinkInBrowser} />
 						) : (
 							<SessionChatSurface
 								key={home.id}

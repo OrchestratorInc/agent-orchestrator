@@ -100,6 +100,8 @@ type UseBrowserViewOptions = {
 
 export type BrowserViewModel = {
 	viewId: string;
+	/** The page is coming back into the panel and has not drawn yet. */
+	awaitingPage?: boolean;
 	navState: BrowserNavState;
 	slotRef: (node: HTMLDivElement | null) => void;
 	navigate: (url: string) => Promise<void>;
@@ -405,7 +407,7 @@ export function useBrowserView({
 	const activeRef = useRef(active);
 	const poppedOutRef = useRef(poppedOut);
 	const frameRef = useRef<number | null>(null);
-	const appliedLayoutRevisionRef = useRef(0);
+	const [drawnViewId, setDrawnViewId] = useState("");
 	const settleTimerRef = useRef<number | null>(null);
 	// What the last setBounds told main, so a scroll that moved nothing sends nothing.
 	const lastSentBoundsRef = useRef<{ viewId: string; rect: BrowserRect; visible: boolean } | null>(null);
@@ -562,10 +564,8 @@ export function useBrowserView({
 			const gap = node.closest(".session-split")?.querySelector("[data-slot='inspector-gap']");
 			if (gap) observer.observe(gap);
 			observerRef.current = observer;
-			// Ref handoffs run old-node -> null -> new-node in one React commit. Send
-			// the replacement geometry immediately so the native view is restored in
-			// the same event-loop turn instead of remaining parked for a painted frame.
-			measureAndSend();
+			// Returning to the panel, the toolbar is still inline at commit; the first frame has the final rect.
+			if (!poppedOutRef.current) measureAndSend();
 			scheduleMeasure();
 		},
 		[measureAndSend, scheduleMeasure, sendHiddenBounds],
@@ -573,8 +573,7 @@ export function useBrowserView({
 
 	useEffect(() => {
 		return window.ao?.browser.onBoundsApplied((result) => {
-			if (result.viewId !== viewIdRef.current || result.revision <= appliedLayoutRevisionRef.current) return;
-			appliedLayoutRevisionRef.current = result.revision;
+			setDrawnViewId((current) => (result.visible ? result.viewId : current === result.viewId ? "" : current));
 		});
 	}, []);
 
@@ -984,7 +983,9 @@ export function useBrowserView({
 
 	const tabs = useMemo(() => {
 		const byId = new Map(tabsState.tabs.map((tab) => [tab.id, tab]));
-		return tabOrder.map((id) => byId.get(id)).filter((tab): tab is BrowserTabState => Boolean(tab));
+		const ordered = tabOrder.map((id) => byId.get(id)).filter((tab): tab is BrowserTabState => Boolean(tab));
+		// tabOrder learns of a new tab one render late; without it here, that render falls back to the first tab.
+		return [...ordered, ...tabsState.tabs.filter((tab) => !tabOrder.includes(tab.id))];
 	}, [tabOrder, tabsState.tabs]);
 
 	const reorderTabs = useCallback((orderedIds: string[]) => setTabOrder(orderedIds), []);
@@ -1036,18 +1037,8 @@ export function useBrowserView({
 	}, [active, navState.url, poppedOut, scheduleSettleMeasure, sendHiddenBounds]);
 
 	useEffect(() => {
-		if (poppedOutRef.current === poppedOut) return;
 		poppedOutRef.current = poppedOut;
-		if (!hasNativeBrowser || !activeRef.current) {
-			scheduleSettleMeasure();
-			return;
-		}
-		measureAndSend();
-		window.setTimeout(() => {
-			measureAndSend();
-		}, 0);
-		scheduleSettleMeasure();
-	}, [hasNativeBrowser, measureAndSend, poppedOut, scheduleSettleMeasure]);
+	}, [poppedOut]);
 
 	useEffect(() => {
 		if (!hasNativeBrowser) return;
@@ -1754,6 +1745,7 @@ export function useBrowserView({
 	return useMemo<BrowserViewModel>(
 		() => ({
 			viewId: modelViewId,
+			awaitingPage: hasNativeBrowser && drawnViewId !== modelViewId,
 			navState: modelNavState,
 			slotRef,
 			navigate,
@@ -1792,7 +1784,7 @@ export function useBrowserView({
 			annotationAction,
 		}),
 		[
-			modelViewId, modelNavState, slotRef, navigate, navigateFromAddress, cloudSession, goBack, goForward, reload, stop, modelFindState,
+			modelViewId, hasNativeBrowser, drawnViewId, modelNavState, slotRef, navigate, navigateFromAddress, cloudSession, goBack, goForward, reload, stop, modelFindState,
 			modelFindOpenRequest, findInPage, stopFindInPage, modelTabs, modelActiveTabId, modelTabNotice, selectTab,
 			closeTab, muteTab, openTab, openLink, reorderTabs, modelClosedTabs, reopenClosedTab, modelDevtoolsState,
 			modelProfileState, openDevTools, closeDevTools, setDevToolsPlacement, modelAgentBrowserActive,

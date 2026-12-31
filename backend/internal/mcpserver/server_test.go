@@ -16,7 +16,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 type mcpReply struct {
@@ -417,5 +419,42 @@ func TestMCPBrowserNeedsSessionCapability(t *testing.T) {
 		if !reply.Result.IsError {
 			t.Fatalf("accepted non-page action %q", action)
 		}
+	}
+}
+
+func TestMCPOffersQuickRepliesOnlyToAnOrchestratorsOwnChat(t *testing.T) {
+	const path = "/api/v1/sessions/ao-1/conversation/quick-replies"
+	daemon := startFakeDaemon(t, map[string]func() (int, string){"POST " + path: fixed(http.StatusNoContent, "")})
+	list := func() []string {
+		var names []string
+		for _, tool := range withoutCatalog(runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools) {
+			if len(tool.Description) > 2048 {
+				t.Errorf("%s description is %d chars, want at most 2048", tool.Name, len(tool.Description))
+			}
+			names = append(names, tool.Name)
+		}
+		return names
+	}
+	t.Setenv(config.EnvQuickReplies, "")
+	if names := list(); slices.Contains(names, quickreply.ToolName) {
+		t.Fatalf("tools without quick replies = %v", names)
+	}
+	t.Setenv(config.EnvQuickReplies, "1")
+	if names := list(); !slices.Contains(names, quickreply.ToolName) || !slices.Contains(names, askuser.ToolName) {
+		t.Fatalf("tools with quick replies = %v, want suggest_replies beside ask_user", names)
+	}
+
+	call := func(replies string) mcpReply {
+		return runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"suggest_replies","arguments":{"replies":`+replies+`}}}`)[0]
+	}
+	if got := call(`[{"label":"Only one"}]`); !got.Result.IsError || len(daemon.seen()) != 0 {
+		t.Fatalf("one reply = %+v, daemon saw %+v; want it refused before the daemon", got.Result, daemon.seen())
+	}
+	if got := call(`[{"label":"Not now"},{"label":"Merge it","text":"Yes, merge it.","recommended":true}]`); got.Result.IsError || got.Result.Content[0].Text != quickreply.ResultText {
+		t.Fatalf("call = %+v", got.Result)
+	}
+	const want = `{"replies":[{"label":"Merge it","text":"Yes, merge it.","recommended":true},{"label":"Not now","text":"Not now"}]}`
+	if body := strings.TrimSpace(daemon.last(t, http.MethodPost, path).body); body != want {
+		t.Fatalf("daemon got %s, want %s", body, want)
 	}
 }

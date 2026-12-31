@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { IncompatibleRemoteVersionError, checkHostUpdate, checkRemote, pairDevice, readAuthErrorCode, readHostUpdate, readRemoteIdentity, remoteFailureCode, remoteUrl, startHostUpdate, type HostUpdateView, type PairDeviceResult, type RemoteCheck, type RemoteHealth } from "./remote-request";
+import { IncompatibleRemoteVersionError, checkHostUpdate, checkRemote, pairDevice, readAuthErrorCode, readHostUpdate, readRemoteIdentity, remoteFailureCode, remoteUrl, startHostUpdate, type HostUpdateView, type PairDeviceResult, type RemoteCheck, type RemoteHealth, type SavedElsewhere } from "./remote-request";
 import { RemoteCheckLog } from "./remote-check-log";
 import { IDENTITY_CHANGED_MESSAGE, LOCAL_NOT_READY_MESSAGE } from "../shared/remote-host-health";
 import { findRemote, removeSavedRemote, toHostViews, updateSavedRemote, type LendState } from "./remotes-ipc";
@@ -215,18 +215,18 @@ export function registerRemotesIpc(
 		void tail.then(() => { for (const key of keys) if (hostTails.get(key) === tail) hostTails.delete(key); });
 		return result;
 	};
-	const accountID = async () => {
+	const accountID = () => getAccountId();
+	const cloudAccountID = async () => {
 		await requireAccount();
-		const id = await getAccountId();
+		const id = await accountID();
 		if (!id) throw new ExpectedIpcError("Sign in to Orchestrator Cloud to use remote hosts.");
 		return id;
 	};
 	const owned = async (includeRevoking = false) => {
 		const account = await accountID();
 		const entries = await readRemotes(file, includeRevoking);
-		if (!account) return entries;
-		// Legacy rows stay local-only: show them without attributing them to the
-		// signed-in account, while keeping other accounts isolated.
+		// Rows without an account stay local-only: show them without attributing them
+		// to the signed-in account, while keeping other accounts isolated.
 		return entries.filter((item) => !item.accountUserId || item.accountUserId === account);
 	};
 
@@ -283,7 +283,6 @@ export function registerRemotesIpc(
 	};
 
 	const ownedHost = async (hostId: string) => {
-		await accountID();
 		const entry = (await owned()).find((saved) => saved.hostId === hostId);
 		if (!entry) throw new ExpectedIpcError("That computer is not one of your remote hosts.");
 		return entry;
@@ -363,7 +362,6 @@ export function registerRemotesIpc(
 
 	ipcMain.handle("remotes:list", (_event, includeErrorCode?: true) => commits.after(async () => {
 		try {
-			await accountID();
 			const localHostId = await localIdentity();
 			const entries = await owned();
 			return toHostViews(entries.filter((entry) => !localHostId || entry.hostId !== localHostId), lendState);
@@ -380,7 +378,7 @@ export function registerRemotesIpc(
 	const removals: { url: string; hostId?: string; account?: string }[] = [];
 	const removedSince = (earlierRemovals: number, url: string, hostId: string) =>
 		removals.slice(earlierRemovals).some((removed) => removed.url === url || removed.hostId === hostId);
-	const addHost = async (input: RemoteEntry, earlierRemovals: number) => {
+	const addHost = async (input: RemoteEntry, earlierRemovals: number, replaceUrl?: string): Promise<RemoteHealth | SavedElsewhere> => {
 		const account = await accountID();
 		const localHostId = await requireLocalIdentity();
 		refuseSelf(input.hostId, localHostId);
@@ -390,17 +388,22 @@ export function registerRemotesIpc(
 		try {
 			hostId = await identity(input);
 		} catch (error) {
+			if (error instanceof ExpectedIpcError) throw error;
 			checkLog.editFailed("new", remoteFailureCode(error));
-			if (error instanceof IncompatibleRemoteVersionError) return "incompatible" as RemoteHealth;
-			return "offline" as RemoteHealth;
+			if (error instanceof IncompatibleRemoteVersionError) return "incompatible";
+			return "offline";
 		}
 		refuseSelf(hostId, localHostId);
-		const typed: RemoteEntry = { label: input.label, url: input.url, password: input.password, hostId, accountUserId: account };
+		const known = (await owned()).find((saved) => saved.hostId === hostId);
+		const moves = known !== undefined && new URL(known.url).origin !== new URL(input.url).origin;
+		const lent = Boolean(known?.lend?.browser || known?.lend?.screen);
+		if (moves && known.url !== replaceUrl) return { savedElsewhere: { label: known.label, url: known.url, lent } };
+		const typed: RemoteEntry = { label: input.label, url: input.url, password: input.password, hostId, accountUserId: account || undefined };
 		await checkConnectionContext(localHostId, account);
 		const paired = await pairOrReuse(account, typed);
-		if (paired.result === "unauthorized") return "unauthorized" as RemoteHealth;
+		if (paired.result === "unauthorized") return "unauthorized";
 		remember(account, typed, paired, "unsaved");
-		const entry = paired.entry;
+		const entry: RemoteEntry = moves && lent ? { ...paired.entry, lend: { pendingOff: true } } : paired.entry;
 		const health = await checkedProbe(entry, account);
 		if (health === "online") {
 			await commits.run(async () => {
@@ -418,9 +421,9 @@ export function registerRemotesIpc(
 		if (health === "online") await hostsChanged();
 		return health;
 	};
-	ipcMain.handle("remotes:add", async (_event, input: RemoteEntry) => {
+	ipcMain.handle("remotes:add", async (_event, input: RemoteEntry, replaceUrl?: string) => {
 		const earlierRemovals = removals.length;
-		return orderedForHosts([input.url], () => addHost(input, earlierRemovals));
+		return orderedForHosts([input.url], () => addHost(input, earlierRemovals, replaceUrl));
 	});
 	ipcMain.handle("remotes:update", async (_event, url: string, changes: RemoteChanges) => orderedForHosts([url, changes.url ?? url], async () => {
 		const account = await accountID();
@@ -448,6 +451,7 @@ export function registerRemotesIpc(
 			try {
 				actual = await identity(typed);
 			} catch (error) {
+				if (error instanceof ExpectedIpcError) throw error;
 				checkLog.editFailed(typed.hostId ?? "new", remoteFailureCode(error));
 				return error instanceof IncompatibleRemoteVersionError ? "incompatible" : "offline";
 			}
@@ -613,7 +617,7 @@ export function registerRemotesIpc(
 	let startedSyncs = 0;
 	let appliedSync = 0;
 	ipcMain.handle("remotes:syncAccountHosts", async (_event, expectedAccountId: string) => {
-		if (await accountID() !== expectedAccountId) throw new ExpectedIpcError("Account changed during host sync.");
+		if (await cloudAccountID() !== expectedAccountId) throw new ExpectedIpcError("Account changed during host sync.");
 		const sync = ++startedSyncs;
 		const { hosts = [] } = await accountHosts<{ hosts?: AccountHost[] }>("GET", "", { timeoutMs: accountDirectoryTimeoutMs });
 		const applied = await commits.run(async () => {
@@ -640,6 +644,7 @@ export function registerRemotesIpc(
 		const account = await accountID();
 		const entry = (await owned()).find((saved) => saved.url === url);
 		if (!entry?.hostId) throw new ExpectedIpcError("Host does not belong to this account.");
+		if (!account) return false;
 		const { hostId } = entry;
 		const label = fitHostLabel(name);
 		const outcome = await publishInOrder(account, hostId, async () => {
@@ -663,11 +668,11 @@ export function registerRemotesIpc(
 	});
 	ipcMain.handle("remotes:linkAccountHost", async (_event, url: string) => {
 		const earlierRemovals = removals.length;
-		await accountID();
+		await cloudAccountID();
 		// Read before issuing: issuing the token moves it from any other account.
 		const { hostKeys } = await accountHosts<{ hostKeys?: boolean }>("GET", "", { timeoutMs: accountDirectoryTimeoutMs });
 		const issued = await orderedForHosts([url], async () => {
-			const account = await accountID();
+			const account = await cloudAccountID();
 			const entry = (await readRemotes(file)).find((saved) => saved.url === url && (!saved.accountUserId || saved.accountUserId === account));
 			if (!entry?.hostId) throw new ExpectedIpcError("Pair this host before linking it to your account.");
 			const localHostId = await requireLocalIdentity();
@@ -683,6 +688,8 @@ export function registerRemotesIpc(
 				headers: { Authorization: `Bearer ${entry.password}`, "X-AO-Expected-Host-ID": entry.hostId, "X-AO-Account-ID": account },
 				signal: AbortSignal.timeout(8_000),
 			});
+			const refusal = response.ok ? null : await response.json().catch(() => null) as { code?: string } | null;
+			if (refusal?.code === "VIEW_ONLY") throw new ExpectedIpcError("The host was added, but not to your account, because it allows View only. Choose Full access there, then add it again.");
 			if (!response.ok) throw new ExpectedIpcError("The host did not accept account linking. Check its password and version.");
 			const result = await response.json() as { hostId?: string; token?: string; hostKey?: string };
 			if (result.hostId !== entry.hostId || !ACCOUNT_TOKEN.test(result.token ?? "")) throw new ExpectedIpcError("The host returned an invalid account credential.");
@@ -765,7 +772,6 @@ export function registerRemotesIpc(
 		return registry.previewUrl(hostId, sessionId, sourceUrl);
 	});
 	ipcMain.handle("remotes:agentBrowserUrl", async (_event, hostId: string, sessionId: string) => {
-		await requireAccount();
 		return registry.agentBrowserUrl(hostId, sessionId);
 	});
 	// Every artifact a remote session list names, in one call with one account
@@ -794,7 +800,6 @@ export function registerRemotesIpc(
 		return registry.externalUrl(hostId, url);
 	});
 	ipcMain.handle("remotes:loopbackReach", async (_event, hostId: string) => {
-		await requireAccount();
 		return registry.loopbackReach(hostId);
 	});
 

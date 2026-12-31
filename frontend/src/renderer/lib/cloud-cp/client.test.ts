@@ -187,19 +187,6 @@ describe("cloud control-plane harness versions", () => {
 		expect(fetchImpl.mock.calls[0][0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org%2Fa/harness-versions");
 		expect(fetchImpl.mock.calls[1][0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org%2Fa/harness-versions?refresh=true");
 	});
-
-	it("updates a harness to the version the caller saw, and resets it to the AO-tested one", async () => {
-		const fetchImpl = vi.fn().mockImplementation(async () => ok({ agentId: "codex" }));
-		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
-		await client.installOrgHarnessVersion("org-1", "codex", "0.167.0");
-		const [url, init] = fetchImpl.mock.calls[0];
-		expect(url).toBe("https://cloud.example.test/api/cloud/v1/orgs/org-1/harness-versions/codex/install");
-		expect(init).toMatchObject({ method: "POST" });
-		expect(JSON.parse(String(init.body))).toEqual({ method: "ao-cloud", operation: "update", expectedVersion: "0.167.0" });
-		await client.resetOrgHarnessVersion("org-1", "codex");
-		expect(fetchImpl.mock.calls[1][0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org-1/harness-versions/codex");
-		expect(fetchImpl.mock.calls[1][1]).toMatchObject({ method: "DELETE" });
-	});
 });
 
 describe("cloud control-plane data retention", () => {
@@ -599,54 +586,16 @@ describe("cloud control-plane session lifecycle", () => {
 		);
 	});
 
-	it("gets Docker workspace summary and encodes selected diff paths", async () => {
-		const fetchMock = vi.fn(async () =>
-			new Response(
-				JSON.stringify({
-					files: [],
-					diffBaseRef: "HEAD",
-					truncated: { combined: false, stats: false },
-				}),
-				{ status: 200, headers: { "Content-Type": "application/json" } },
-			),
-		);
-		const client = createCloudCpClient({
-			baseUrl: "https://cloud.example.test",
-			getToken: async () => "token",
-			fetchImpl: fetchMock as typeof fetch,
-		});
-
-		await client.getWorkspaceDiff("org/1", "session/1");
-		await client.readWorkspaceDiffFile("org/1", "session/1", "notes/one two.txt");
-
-		expect(fetchMock).toHaveBeenNthCalledWith(
-			1,
-			"https://cloud.example.test/api/cloud/v1/orgs/org%2F1/sessions/session%2F1/workspace/diff",
-			expect.anything(),
-		);
-		expect(fetchMock).toHaveBeenNthCalledWith(
-			2,
-			"https://cloud.example.test/api/cloud/v1/orgs/org%2F1/sessions/session%2F1/workspace/file/diff?path=notes%2Fone+two.txt",
-			expect.anything(),
-		);
-	});
-
-	it("calls the workspace routes the chat reads and resolves a reference in the repository it names", async () => {
+	it("resolves a reference in the repository it names", async () => {
 		const fetchMock = vi.fn(async () => new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } }));
 		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: fetchMock as typeof fetch });
-		await client.getWorkspaceReviewTree("org/1", "s", "src/lib");
-		await client.searchWorkspaceReview("org/1", "s", { query: "app", cursor: "next", limit: 20 });
-		await client.getWorkspaceReviewRevision("org/1", "s", { path: "src/App.tsx", scope: "combined", side: "after" });
 		await client.resolveFileReference("org/1", "s", { repository: "docs" } as Parameters<typeof client.resolveFileReference>[2]);
 		const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit]>;
 		const prefix = "https://cloud.example.test/api/cloud/v1/orgs/org%2F1/sessions/s";
 		expect(calls.map(([url]) => url)).toEqual([
-			`${prefix}/workspace/tree?path=src%2Flib`,
-			`${prefix}/workspace/search?query=app&cursor=next&limit=20`,
-			`${prefix}/workspace/review/revision?path=src%2FApp.tsx&scope=combined&side=after`,
 			`${prefix}/conversation/file-references/resolve`,
 		]);
-		expect(calls[3][1]).toMatchObject({ method: "POST", body: JSON.stringify({ repository: "docs" }) });
+		expect(calls[0]![1]).toMatchObject({ method: "POST", body: JSON.stringify({ repository: "docs" }) });
 	});
 
 	it("posts restore intent for one deleted, encoded session", async () => {

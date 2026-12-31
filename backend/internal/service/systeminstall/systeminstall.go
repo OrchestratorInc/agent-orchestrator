@@ -335,6 +335,9 @@ const maxOutputBytes = 4000
 // realistic expected duration.
 const defaultInstallTimeout = 15 * time.Minute
 
+// perplexityInstallTimeout leaves slow links time for its 80 MB download.
+const perplexityInstallTimeout = 45 * time.Minute
+
 // cleanupTimeout bounds each of a plan's Cleanup steps, which still run after
 // the install itself timed out.
 const cleanupTimeout = 2 * time.Minute
@@ -1439,12 +1442,16 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		return
 	}
 	defer release()
-	ctx, cancel := context.WithTimeout(parent, s.installTimeout)
+	timeout := s.installTimeout
+	if plan.Target == TargetPerplexity {
+		timeout = max(timeout, perplexityInstallTimeout)
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	out := &capturedOutput{max: maxOutputBytes}
 	interrupted := func() bool {
 		if ctx.Err() == context.DeadlineExceeded {
-			s.finishAgentJob(job, StatusFailed, out.String(), fmt.Sprintf("%s timed out after %s", operation, s.installTimeout), "")
+			s.finishAgentJob(job, StatusFailed, out.String(), fmt.Sprintf("%s timed out after %s", operation, timeout), "")
 			return true
 		}
 		if ctx.Err() == context.Canceled {
@@ -1592,7 +1599,12 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		}
 		_, _ = io.WriteString(out, "\nHomebrew built the formula but could not finish relinking it; the installed CLI will be verified.\n")
 	}
-	if runErr != nil && !installConfirmed && !autohandCLIInstalled && !homebrewBuilt {
+	// perplexity update exits non-zero when it installed but could not move a busy device connection.
+	perplexityMayBeUpdated := runErr != nil && operation == AgentOperationUpdate && plan.Target == TargetPerplexity && baseline != nil
+	if perplexityMayBeUpdated {
+		baseline.commandFailed = true
+	}
+	if runErr != nil && !installConfirmed && !autohandCLIInstalled && !homebrewBuilt && !perplexityMayBeUpdated {
 		message := failureSummary(runErr, out)
 		if plan.Target == TargetAutohand && plan.Method == "official-installer" &&
 			strings.Contains(out.String(), "Downloaded Autohand CLI failed to start") &&
@@ -1622,6 +1634,9 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	updaterReport := ""
 	if plan.Script == nil {
 		updaterReport = lastOutputLine(out.String())
+		if updaterReport == "" && runErr != nil {
+			updaterReport = runErr.Error()
+		}
 	}
 	s.runAgentVerification(s.backgroundContext, job, baseline, updaterReport)
 }
