@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -283,6 +284,7 @@ func TestFindMatchesOnlyWholeHangulSyllables(t *testing.T) {
 		{name: "jamo in decomposed", text: norm.NFD.String("한"), query: "\u1161", want: []FindOccurrence{}},
 		{name: "folded sharp s prefix", text: "ß하", query: "s하", want: []FindOccurrence{{Block: 0, Start: 0, End: 2}}},
 		{name: "folded sharp s suffix", text: "하ß", query: "하s", want: []FindOccurrence{{Block: 0, Start: 0, End: 2}}},
+		{name: "combining accent on hangul", text: "한\u0301하", query: "\u0301하", want: []FindOccurrence{}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
