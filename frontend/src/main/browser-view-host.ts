@@ -2545,7 +2545,7 @@ export function createBrowserViewHost(
     if (closedContents) {
       session.tabs.delete(tabId);
       if (wasActive && tab.annotationEnabled) {
-        shellWebContents.send("browser:annotation:canceled", { viewId: session.viewId, reason: "navigation" });
+        shellContents(options).send("browser:annotation:canceled", { viewId: session.viewId, reason: "navigation" });
       }
     }
     if (nextTabId) activateTab(session, nextTabId, false);
