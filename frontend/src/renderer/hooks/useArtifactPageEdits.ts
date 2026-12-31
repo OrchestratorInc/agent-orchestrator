@@ -11,6 +11,11 @@ const handovers = new Set<() => void>();
 // While the page is going away, a change is sent at once (saveSessionArtifactFileNow): later steps would never run.
 let leaving = false;
 let listening = false;
+// Hand-overs running now: what they hand over keeps the window asking if it cannot be saved.
+let handingOver = 0;
+// Files with a handed-over change that was refused or failed: close and quit keep asking until a later save of the
+// file succeeds or the person drops the edit (discardUnsaved).
+const unsavedFiles = new Map<string, () => void>();
 
 function leave(): void {
 	leaving = true;
@@ -162,20 +167,36 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 	 * quit wait for it, and ask once they stop waiting.
 	 */
 	const registerHandover = useCallback((handover: () => void) => {
+		const run = () => {
+			handingOver += 1;
+			try {
+				handover();
+			} finally {
+				handingOver -= 1;
+			}
+		};
 		mine.current.add(handover);
-		handovers.add(handover);
+		handovers.add(run);
 		listenForLeaving();
-		const unflush = registerChatDraftFlusher(handover);
+		const unflush = registerChatDraftFlusher(run);
 		return () => {
 			unflush();
-			handovers.delete(handover);
-			handover();
+			handovers.delete(run);
+			run();
 			mine.current.delete(handover);
 		};
 	}, []);
 
+	const file = `${sessionId}\n${path}`;
+	const discardUnsaved = useCallback(() => {
+		unsavedFiles.get(file)?.();
+		unsavedFiles.delete(file);
+	}, [file]);
+
 	const change = useCallback(({ apply, shown: isShown, onPage, rebase, onSaved, onRefused, onFailed, quiet }: ArtifactPageChange) => {
 		const from = generation.current;
+		const handed = handingOver > 0;
+		let done = false;
 		const refuse = () => {
 			onFailed?.();
 			useUiStore.getState().showGlobalToast(t("artifacts.editText.failed"), t("artifacts.editText.changedDetail"), "error");
@@ -220,6 +241,8 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 			known.current = next;
 			setContent(next);
 			if (!isShown?.()) setReloads((count) => count + 1);
+			done = true;
+			discardUnsaved();
 			onSaved?.();
 		};
 		const failed = (error: unknown) => {
@@ -227,11 +250,19 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 			if (!quiet) throw error;
 		};
 		const opted = mine.current.size > 0;
+		// Kept before the change's own hold goes, so a waiting close never sees the window clear in between.
+		const settle = (release?: () => void) => () => {
+			if (handed && !done && !unsavedFiles.has(file)) unsavedFiles.set(file, holdWindowChatDraftRisk("unsaved-artifact-edits"));
+			release?.();
+		};
 		// Going away with nothing else queued: made on the content known and sent before this returns.
 		if ((leaving || isChatDraftFlushForUnload()) && opted && steps.current === 0 && known.current !== null && seen.current !== null && nextSeen.current === null) {
 			const source = { content: known.current, fingerprint: seen.current };
 			const next = apply(source.content);
-			if (next === null) return onRefused();
+			if (next === null) {
+				settle()();
+				return onRefused();
+			}
 			const sent = saveSessionArtifactFileNow({ content: next, expectedFileFingerprint: source.fingerprint, path, sessionId });
 			// One that outlives the page is safe to leave; a larger one keeps the window asking until it is saved.
 			const release = sent.survives ? undefined : holdWindowChatDraftRisk("unsaved-artifact-edits");
@@ -244,12 +275,12 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 				}
 				saved(source, next);
 			};
-			void enqueue(() => finish().catch(failed)).finally(release);
+			void enqueue(() => finish().catch(failed)).finally(settle(release));
 			return;
 		}
 		const release = opted ? holdWindowChatDraftRisk("unsaved-artifact-edits") : undefined;
-		void enqueue(() => attempt(true).catch(failed)).finally(release);
-	}, [enqueue, path, read, sessionId, t, write]);
+		void enqueue(() => attempt(true).catch(failed)).finally(settle(release));
+	}, [discardUnsaved, enqueue, file, path, read, sessionId, t, write]);
 
 	const stepHistory = useCallback((redo: boolean) => void enqueue(async () => {
 		const [from, to] = redo ? [future, past] as const : [past, future] as const;
@@ -266,12 +297,13 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 		known.current = next;
 		setContent(next);
 		setReloads((count) => count + 1);
-	}), [enqueue, read, t, write]);
+		discardUnsaved();
+	}), [discardUnsaved, enqueue, read, t, write]);
 
 	/** Resolves once every change asked for so far is saved or refused. */
 	const settled = useCallback(() => work.current, []);
 
-	return useMemo(() => ({ change, content, hold, registerHandover, setTyping, settled, shown, stepHistory, typing, unreadable }), [change, content, hold, registerHandover, settled, shown, stepHistory, typing, unreadable]);
+	return useMemo(() => ({ change, content, discardUnsaved, hold, registerHandover, setTyping, settled, shown, stepHistory, typing, unreadable }), [change, content, discardUnsaved, hold, registerHandover, settled, shown, stepHistory, typing, unreadable]);
 }
 
 export type ArtifactPageEdits = ReturnType<typeof useArtifactPageEdits>;

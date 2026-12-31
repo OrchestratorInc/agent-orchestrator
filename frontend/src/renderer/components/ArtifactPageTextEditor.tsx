@@ -83,7 +83,7 @@ export function ArtifactPageTextEditing({ children, edits, enabled, managed = fa
 	toolbarHost?: HTMLElement | null;
 }) {
 	const { t } = useTranslation();
-	const { change, hold, registerHandover, setTyping, stepHistory } = edits;
+	const { change, discardUnsaved, hold, registerHandover, setTyping, stepHistory } = edits;
 	const wrapperRef = useRef<HTMLDivElement>(null);
 	const frame = useFrameIn(wrapperRef);
 	const frameRef = useRef(frame);
@@ -102,25 +102,36 @@ export function ArtifactPageTextEditing({ children, edits, enabled, managed = fa
 		if (commenting) setWanted(false);
 	}, [commenting]);
 
-	const applyChanges = useCallback((page: HTMLIFrameElement, id: unknown, changes: ArtifactTextChange[]) => {
+	// settled: a hand-over of the open edit, told whether it was saved.
+	const applyChanges = useCallback((page: HTMLIFrameElement, id: unknown, changes: ArtifactTextChange[], settled?: (saved: boolean) => void) => {
 		const revert = () => page.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { textEdit: { revert: id } } }, "*");
 		change({
 			apply: (source) => applyArtifactTextChanges(source, changes),
 			shown: () => frameRef.current === page,
 			onPage: true,
+			onSaved: () => settled?.(true),
 			onRefused: () => {
+				settled?.(false);
 				revert();
 				useUiStore.getState().showGlobalToast(t("artifacts.editText.unavailable"), t("artifacts.editText.unavailableDetail"), "error");
 			},
-			onFailed: revert,
+			onFailed: () => {
+				settled?.(false);
+				revert();
+			},
 		});
 	}, [change, t]);
-	const applyFill = useCallback((page: HTMLIFrameElement, fill: Fill) => {
+	const applyFill = useCallback((page: HTMLIFrameElement, fill: Fill, settled?: (saved: boolean) => void) => {
 		change({
 			apply: (source) => fillSourceElement(source, fill, fill.text),
 			shown: () => frameRef.current === page,
 			onPage: true,
-			onRefused: () => useUiStore.getState().showGlobalToast(t("artifacts.editText.unavailable"), t("artifacts.editText.unavailableDetail"), "error"),
+			onSaved: () => settled?.(true),
+			onRefused: () => {
+				settled?.(false);
+				useUiStore.getState().showGlobalToast(t("artifacts.editText.unavailable"), t("artifacts.editText.unavailableDetail"), "error");
+			},
+			onFailed: () => settled?.(false),
 		});
 	}, [change, t]);
 
@@ -136,8 +147,14 @@ export function ArtifactPageTextEditing({ children, edits, enabled, managed = fa
 		const changes = open.changes ?? [];
 		const kept = earlier.filter((each) => !changes.some((change) => change.path === each.path && change.turn === each.turn));
 		handed.current.set(open.id, open.fill ? { fill: open.fill } : { changes: [...kept, ...changes] });
-		if (open.changes) applyChanges(open.page, open.id, open.changes);
-		else if (open.fill) applyFill(open.page, open.fill);
+		// Saved, the page starts the open edit from it; not saved, later reports are measured from the page again.
+		const settled = (saved: boolean) => {
+			if (!saved) return void handed.current.delete(open.id);
+			const textEdit = { saved: { id: open.id, ...(open.fill ? { fill: open.fill } : { changes: open.changes }) } };
+			open.page.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { textEdit } }, "*");
+		};
+		if (open.changes) applyChanges(open.page, open.id, open.changes, settled);
+		else if (open.fill) applyFill(open.page, open.fill, settled);
 	}, [applyChanges, applyFill]);
 	useEffect(() => (managed ? registerHandover(handOver) : undefined), [handOver, managed, registerHandover]);
 
@@ -201,7 +218,8 @@ export function ArtifactPageTextEditing({ children, edits, enabled, managed = fa
 			else if (method === "ao/textEditHistory") stepHistory(values.redo === true);
 			else if (method === "ao/textEditEscape") {
 				leftByEscapeAt.current = performance.now();
-				if (!managed) setWanted(false);
+				if (managed) discardUnsaved();
+				else setWanted(false);
 			}
 		};
 		// The page itself handles Escape while editing; main's report of the same press must not close the viewer.
@@ -219,7 +237,7 @@ export function ArtifactPageTextEditing({ children, edits, enabled, managed = fa
 			window.removeEventListener("message", onMessage);
 			window.removeEventListener("keydown", onKeyDown, true);
 		};
-	}, [applyChanges, applyFill, frame, managed, setTyping, stepHistory]);
+	}, [applyChanges, applyFill, discardUnsaved, frame, managed, setTyping, stepHistory]);
 
 	// The same keys with focus outside the page: on the button that turned editing on, or nowhere after a reload.
 	useEffect(() => {

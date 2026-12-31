@@ -133,6 +133,23 @@ function createTextEditMode(notify, pathOf) {
     if (edit.empty) notify("ao/textEditDraft", { id: edit.id, fill: { path: pathOf(edit.el), tag: edit.el.localName, text: filledText(edit) } });
     else notify("ao/textEditDraft", { id: edit.id, changes: changesOf(edit, afterOf(edit)) });
   }
+  // The host saved a hand-over of the open edit: what it saved is where the edit now starts, for Escape and what is reported next.
+  function adopt(edit, saved) {
+    if (Array.isArray(saved.changes)) {
+      edit.runs.forEach(function (run) {
+        var change = saved.changes.find(function (c) { return c && c.path === run.path && c.turn === run.turn; });
+        if (change && typeof change.after === "string") run.before = change.after;
+      });
+      return;
+    }
+    var nodes = textNodesIn(edit.el);
+    if (!edit.empty || !saved.fill || typeof saved.fill.text !== "string" || nodes.length !== 1) return;
+    var run = runOf(nodes[0]);
+    run.before = saved.fill.text;
+    edit.runs = [run];
+    edit.boxes = [{ el: edit.el, children: [nodes[0]] }];
+    edit.empty = false;
+  }
   function finish(keep) {
     var edit = active;
     if (!edit) return;
@@ -257,6 +274,7 @@ function createTextEditMode(notify, pathOf) {
     finish: finish,
     watch: function (fn) { watcher = fn; },
     apply: function (state) {
+      if (state.saved && active && active.id === state.saved.id) adopt(active, state.saved);
       if (typeof state.revert === "number") {
         var refused = sent.get(state.revert);
         sent.delete(state.revert);
