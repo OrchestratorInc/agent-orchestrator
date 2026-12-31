@@ -775,11 +775,6 @@ func testRenewalSaveRetry(t *testing.T, cloud, shutdown bool) {
 	if got := svc.records[0].OAuth; got.RefreshToken != "refresh-1" {
 		t.Fatalf("the file state changed while it could not be written: %+v", got)
 	}
-	if shutdown {
-		if err := svc.CloseCloudRenewals(t.Context()); err == nil {
-			t.Error("shutdown did not report a sign-in it could not save")
-		}
-	}
 	svc.mu.Lock()
 	svc.path = good
 	svc.mu.Unlock()
@@ -791,6 +786,56 @@ func testRenewalSaveRetry(t *testing.T, cloud, shutdown bool) {
 	saved, err := New(dir, testBaseURL).snapshot(created.ID)
 	if err != nil || saved.OAuth == nil || saved.OAuth.AccessToken != "access-2" || saved.OAuth.RefreshToken != "refresh-2" || fake.tokenCalls.Load() != 2 {
 		t.Fatalf("the next call or shutdown must persist the rotation without renewing again, token calls %d, reload error %v", fake.tokenCalls.Load(), err)
+	}
+}
+
+func unsavedRotation(t *testing.T) (*Service, *savingSource) {
+	t.Helper()
+	svc := New(t.TempDir(), testBaseURL)
+	created, err := svc.Create(t.Context(), httpInput("docs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.saveToken(&svc.records[0], &oauth2.Config{}, &oauth2.Token{AccessToken: "old", RefreshToken: "spent"}); err != nil {
+		t.Fatal(err)
+	}
+	source := svc.tokenSource(created.ID)
+	source.token.RefreshToken, source.unsaved = "rotated", true
+	return svc, source
+}
+
+func TestShutdownReportsARenewedTokenItCannotSave(t *testing.T) {
+	svc, _ := unsavedRotation(t)
+	svc.path = filepath.Join(svc.path, "connectors.json")
+	if err := svc.CloseCloudRenewals(t.Context()); err == nil {
+		t.Error("shutdown did not report a sign-in it could not save")
+	}
+}
+
+func TestShutdownNeverSavesARenewedTokenAfterItReturns(t *testing.T) {
+	svc, source := unsavedRotation(t)
+	before, err := os.ReadFile(svc.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, expire := context.WithCancel(t.Context())
+	closed := make(chan error, 1)
+	source.mu.Lock()
+	go func() { closed <- svc.CloseCloudRenewals(ctx) }()
+	time.Sleep(20 * time.Millisecond)
+	svc.mu.Lock()
+	source.mu.Unlock()
+	time.Sleep(20 * time.Millisecond)
+	expire()
+	if err := <-closed; !errors.Is(err, context.Canceled) {
+		t.Errorf("shutdown past its deadline returned %v", err)
+	}
+	svc.mu.Unlock()
+	source.mu.Lock()
+	defer source.mu.Unlock()
+	after, err := os.ReadFile(svc.path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Errorf("the file changed after shutdown returned: %v", err)
 	}
 }
 

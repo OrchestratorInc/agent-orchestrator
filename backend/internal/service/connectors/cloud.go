@@ -135,9 +135,7 @@ func (s *Service) CloudExport(ctx context.Context, renew bool) ([]CloudConnector
 	return out, ctx.Err()
 }
 
-// cloudSignIns reads or renews the sign-ins an export needs, a few at a time
-// within one budget. The ones tried longest ago go first, so providers that
-// stall cannot keep the same connectors waiting on every export.
+// cloudSignIns tries the longest-waiting sign-ins first, so stalled providers cannot starve the others.
 func (s *Service) cloudSignIns(ctx context.Context, records []record, public map[string]bool, renew bool) map[string]cloudRenewal {
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
@@ -401,17 +399,16 @@ func (s *Service) finishCloudRenewal(ctx context.Context, rec record, source *sa
 	return cloudRenewal{token: next, source: source}
 }
 
-// CloseCloudRenewals starts no more Cloud renewals, waits for the open ones and
-// saves again any renewed sign-in that could not be saved before. It returns an
-// error when one is still not saved.
+// CloseCloudRenewals saves every renewed sign-in, or reports it. The connectors file never changes after it returns.
 func (s *Service) CloseCloudRenewals(ctx context.Context) error {
-	s.mu.Lock()
-	s.closing = true
-	s.mu.Unlock()
+	defer s.closeFile()
 	saved := make(chan error, 1)
 	go func() {
+		s.mu.Lock()
+		s.closing = true
+		s.mu.Unlock()
 		s.renewals.Wait()
-		saved <- s.saveUnsavedTokens(ctx)
+		saved <- s.saveUnsavedTokens()
 	}()
 	select {
 	case err := <-saved:
@@ -421,23 +418,22 @@ func (s *Service) CloseCloudRenewals(ctx context.Context) error {
 	}
 }
 
-func (s *Service) saveUnsavedTokens(ctx context.Context) error {
+func (s *Service) saveUnsavedTokens() error {
 	s.mu.Lock()
 	sources := slices.Collect(maps.Values(s.sources))
 	s.mu.Unlock()
 	failed := make([]error, 0, len(sources))
 	for _, source := range sources {
-		failed = append(failed, source.saveUnsaved(ctx))
+		failed = append(failed, source.saveUnsaved())
 	}
 	return errors.Join(failed...)
 }
 
-func (t *savingSource) saveUnsaved(ctx context.Context) error {
+func (t *savingSource) saveUnsaved() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	// After the deadline another daemon may already own the file.
-	if !t.unsaved || ctx.Err() != nil {
-		return ctx.Err()
+	if !t.unsaved {
+		return nil
 	}
 	current := t.token
 	if err := t.service.keepToken(t, &current); err != nil {

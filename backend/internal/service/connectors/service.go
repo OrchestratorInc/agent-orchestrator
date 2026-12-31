@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -55,6 +56,8 @@ type Service struct {
 	sources  map[string]*savingSource
 	renewals sync.WaitGroup
 	closing  bool
+	fileMu   sync.Mutex // taken after mu, only to replace the file or to stop that
+	fileDone bool
 	lookupIP func(context.Context, string, string) ([]netip.Addr, error)
 
 	sessions       map[string]*sessionUse
@@ -292,11 +295,26 @@ func (s *Service) load() error {
 }
 
 func (s *Service) save(records []record) error {
-	if err := writeFile(s.path, records); err != nil {
+	if err := writeFile(s.path, records, s.replaceFile); err != nil {
 		return err
 	}
 	s.records = records
 	return nil
+}
+
+func (s *Service) replaceFile(from, to string) error {
+	s.fileMu.Lock()
+	defer s.fileMu.Unlock()
+	if s.fileDone {
+		return errors.New("the daemon has shut down")
+	}
+	return os.Rename(from, to)
+}
+
+func (s *Service) closeFile() {
+	s.fileMu.Lock()
+	defer s.fileMu.Unlock()
+	s.fileDone = true
 }
 
 func (s *Service) index(ref string) int {
