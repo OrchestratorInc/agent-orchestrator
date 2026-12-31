@@ -5299,6 +5299,7 @@
 	"remote.github.setUp": "在 {{label}} 上设置 GitHub",
 	"remote.github.title": "{{label}} 上的 GitHub",
 	"remote.github.description": "如果此主机缺少 GitHub CLI，请先安装，然后登录。登录信息保留在主机上。",
+	"remote.github.checkFailed": "无法检查此主机上的 GitHub。",
 	"remote.directoryPicker.newFolder": "新建文件夹",
 	"remote.directoryPicker.folderName": "文件夹名称",
 	"remote.directoryPicker.createFolder": "创建",

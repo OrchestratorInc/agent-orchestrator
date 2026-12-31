@@ -5317,6 +5317,7 @@
 	"remote.github.setUp": "{{label}} で GitHub を設定",
 	"remote.github.title": "{{label}} の GitHub",
 	"remote.github.description": "このホストに GitHub CLI がない場合はインストールし、サインインします。サインイン情報はホストに残ります。",
+	"remote.github.checkFailed": "このホストの GitHub を確認できませんでした。",
 	"remote.directoryPicker.newFolder": "新しいフォルダー",
 	"remote.directoryPicker.folderName": "フォルダー名",
 	"remote.directoryPicker.createFolder": "作成",

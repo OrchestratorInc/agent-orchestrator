@@ -5376,6 +5376,7 @@
 	"remote.github.setUp": "Set up GitHub on {{label}}",
 	"remote.github.title": "GitHub on {{label}}",
 	"remote.github.description": "Install the GitHub CLI on this host if it is missing, then sign in. The sign-in stays on the host.",
+	"remote.github.checkFailed": "Could not check GitHub on this host.",
 	"remote.directoryPicker.newFolder": "New folder",
 	"remote.directoryPicker.folderName": "Folder name",
 	"remote.directoryPicker.createFolder": "Create",

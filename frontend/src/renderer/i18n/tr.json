@@ -5257,6 +5257,7 @@
 	"remote.github.setUp": "{{label}} üzerinde GitHub'ı ayarla",
 	"remote.github.title": "{{label}} üzerinde GitHub",
 	"remote.github.description": "Bu ana makinede GitHub CLI yoksa yükleyin, ardından oturum açın. Oturum bilgileri ana makinede kalır.",
+	"remote.github.checkFailed": "Bu ana makinede GitHub denetlenemedi.",
 	"remote.directoryPicker.newFolder": "Yeni klasör",
 	"remote.directoryPicker.folderName": "Klasör adı",
 	"remote.directoryPicker.createFolder": "Oluştur",

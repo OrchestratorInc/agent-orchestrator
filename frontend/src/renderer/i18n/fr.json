@@ -5468,6 +5468,7 @@
 	"remote.github.setUp": "Configurer GitHub sur {{label}}",
 	"remote.github.title": "GitHub sur {{label}}",
 	"remote.github.description": "Installez la CLI GitHub sur cet hôte si elle manque, puis connectez-vous. La connexion reste sur l’hôte.",
+	"remote.github.checkFailed": "Impossible de vérifier GitHub sur cet hôte.",
 	"remote.directoryPicker.newFolder": "Nouveau dossier",
 	"remote.directoryPicker.folderName": "Nom du dossier",
 	"remote.directoryPicker.createFolder": "Créer",

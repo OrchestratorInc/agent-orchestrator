@@ -77,7 +77,7 @@ import { cn } from "../lib/utils";
 import type { ProjectKind } from "../types/workspace";
 import { CreateProjectAgentSheet, type CreateProjectSetup } from "./CreateProjectAgentSheet";
 import { RemoteDirectoryPicker } from "./RemoteDirectoryPicker";
-import { GitHubSetupPanel, WithGitHubState } from "./FirstRunSteps";
+import { GitHubSetupPanel, HostGitHubCheck, WithGitHubState } from "./FirstRunSteps";
 import { GitHubIcon } from "./GitHubIcon";
 import CloneRepositoryDialog, { type CloneRepositoryDetails, type CloneRepositorySelection } from "./CloneRepositoryDialog";
 import { PathRow } from "./PathRow";
@@ -2239,9 +2239,10 @@ function ProjectImportDialog({
 								</span>
 							) : null}
 							{needsRemote ? (
-								<WithGitHubState hostId={hostId}>
+								<WithGitHubState key={hostId ?? ""} hostId={hostId}>
 								{(gh) => !gh.needsSetup ? (
 								<div className="space-y-3 pt-1">
+										{gh.hostCheck ? <HostGitHubCheck {...gh.hostCheck} /> : null}
 										<div className="space-y-1.5">
 											<Label htmlFor="githubRepoOwner" className="text-label font-medium text-[var(--color-text-import-title)]">{t("createProject.githubOwner")}</Label>
 											<Select
