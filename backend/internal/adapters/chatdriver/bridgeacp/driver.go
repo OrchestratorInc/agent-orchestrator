@@ -84,6 +84,8 @@ func newDriver(recipe Recipe, plugin nativeacp.Plugin, executable func() (string
 		SessionPreamble:    acpdriver.StandingPreamble,
 		SessionCloseWait:   closeWait,
 		PromptErrorFailure: promptErrorFailure(recipe),
+		// LoadSession replays each saved prompt as one chunk.
+		HistoryUserChunkIsMessage: true,
 	}, log)
 }
 

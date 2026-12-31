@@ -105,6 +105,30 @@ func ConnectedDeviceID(ctx context.Context, binary string) string {
 	return device.ID
 }
 
+const (
+	deviceNoteStart = "[Agent Orchestrator] This computer is connected to Perplexity as "
+	deviceNoteEnd   = "`perplexity device edit --switch-mode automatic` allows it."
+)
+
+// DeviceNote asks the agent to move its session to this computer's current device id.
+func DeviceNote(device, folder string) string {
+	return deviceNoteStart + device + ". " +
+		"If this session runs in Cloud, or on a device that is still connected, stay there and ignore this note. " +
+		"If its device is no longer connected, switch to " + device + " with the folder " + folder + " before running anything. " +
+		"If that switch is not allowed, tell the user that " + deviceNoteEnd + "\n\n"
+}
+
+// withoutDeviceNote returns the message the user wrote. Perplexity logs it with the note in front.
+func withoutDeviceNote(text string) string {
+	if !strings.HasPrefix(text, deviceNoteStart) {
+		return text
+	}
+	if _, message, ok := strings.Cut(text, deviceNoteEnd); ok {
+		return strings.TrimSpace(message)
+	}
+	return text
+}
+
 type deviceStatus struct {
 	State     string `json:"state"`
 	ID        string `json:"device_id"`

@@ -612,8 +612,7 @@ func (m *Manager) runInterfaceTransition(
 	// fresh (fresh Chat for TUI→Chat; native terminal or fresh TUI for
 	// Chat→TUI), and the gate would only re-refuse the switch it admitted.
 	degradedIdentityReset := transition.DegradedKind == domain.SessionInterfaceTransitionDegradedIdentityReset
-	if !degradedIdentityReset &&
-		(transition.SourceMode == domain.SessionModeTUI || transition.NativeConversationID == "") {
+	if !degradedIdentityReset {
 		current, found, refreshErr := m.store.GetSession(ctx, rec.ID)
 		if refreshErr != nil || !found {
 			if refreshErr == nil {
@@ -643,6 +642,7 @@ func (m *Manager) runInterfaceTransition(
 			fail(interfaceTransitionErrorCode(recoveryErr), recoveryErr)
 			return
 		}
+		rec = current
 		transition.NativeConversationID = resolvedID
 	}
 	if err := m.moveInterfaceTransitionWithNativeID(
@@ -688,7 +688,14 @@ func (m *Manager) runInterfaceTransition(
 			m.applyImportedConfigEnv(ctx, rec, env)
 			if bridgeErr := storageBridge.PrepareInterfaceHandoffStorage(ctx, ports.SessionRef{
 				ID: string(rec.ID), WorkspacePath: rec.Metadata.WorkspacePath,
-				Metadata: map[string]string{ports.MetadataKeyAgentSessionID: transition.NativeConversationID},
+				Metadata: map[string]string{
+					ports.MetadataKeyAgentSessionID: transition.NativeConversationID,
+					"providerConversationId":        rec.Metadata.ProviderConversationID,
+					"latestUserPrompt":              rec.Metadata.LatestUserPrompt,
+					"latestAssistantUpdate":         rec.Metadata.LatestAssistantUpdate,
+					"model":                         rec.Metadata.Model,
+					"effort":                        rec.Metadata.Effort,
+				},
 			}, transition.SourceMode, transition.TargetMode, transition.NativeConversationID, env); bridgeErr != nil {
 				fail("HANDOFF_STORAGE_BRIDGE_FAILED", bridgeErr)
 				return
@@ -968,7 +975,10 @@ func (m *Manager) nativeConversationID(
 	mode := domain.NormalizeSessionMode(rec.Mode)
 	ref := ports.SessionRef{
 		ID: string(rec.ID), WorkspacePath: rec.Metadata.WorkspacePath,
-		Metadata: map[string]string{ports.MetadataKeyAgentSessionID: rec.Metadata.AgentSessionID},
+		Metadata: map[string]string{
+			ports.MetadataKeyAgentSessionID: rec.Metadata.AgentSessionID,
+			"dataDir":                       m.dataDir,
+		},
 	}
 	id, ok, err := handoff.NativeConversationID(ctx, ref, mode, rec.Metadata.ProviderConversationID)
 	if err != nil {
@@ -1161,7 +1171,7 @@ func (m *Manager) preflightInterfaceTarget(
 			return err
 		}
 		launch := launchSource{env: project.Config.Env}
-		permissions := effectiveAgentConfig(rec.Harness, rec.Kind, project.Config).Permissions
+		permissions := m.importedChatPermissions(ctx, rec, restoredAgentConfig(rec, project.Config).Permissions)
 		if _, err := m.loadHarnessEndpointEnv(rec.Harness, launch.env, envKeysCaseInsensitive); err != nil {
 			return err
 		}
@@ -1330,14 +1340,17 @@ func (m *Manager) prepareSourceHandoff(
 			if !found {
 				return ErrNotFound
 			}
-			if current.Activity.State == domain.ActivityExited || tuiIdleAfterInput(current, lastTerminalInputAt) {
+			if current.Activity.State == domain.ActivityExited {
 				return nil
+			}
+			if tuiIdleAfterInput(current, lastTerminalInputAt) {
+				return m.terminateInterruptedTerminal(ctx, current)
 			}
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-deadline.C:
-				return nil
+				return m.terminateInterruptedTerminal(ctx, current)
 			case <-ticker.C:
 			}
 		}
@@ -1511,6 +1524,14 @@ func tuiIdleAfterInput(rec domain.SessionRecord, lastInputAt time.Time) bool {
 		return false
 	}
 	return lastInputAt.IsZero() || !rec.Activity.LastActivityAt.Before(lastInputAt)
+}
+
+// terminateInterruptedTerminal stops the native session an interrupt switch left running:
+// cancelling the turn does not end a shell command it already started.
+func (m *Manager) terminateInterruptedTerminal(ctx context.Context, rec domain.SessionRecord) error {
+	ctx, cancel := context.WithTimeout(ctx, interfaceTransitionStopLimit)
+	defer cancel()
+	return m.terminateNativeSession(ctx, rec)
 }
 
 func (m *Manager) abortSourceHandoff(transition domain.SessionInterfaceTransition) {
