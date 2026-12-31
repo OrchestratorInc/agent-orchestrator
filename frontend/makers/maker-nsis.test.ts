@@ -116,8 +116,9 @@ describe("MakerNSIS", () => {
 		const includePath = path.join(buildResources, includeName);
 		const cwdIncludePath = path.resolve(includeName);
 		mkdirSync(buildResources, { recursive: true });
-		writeFileSync(includePath, '!macro customInstall\n  StrCpy $0 "build resources"\n!macroend\n');
 		try {
+			writeFileSync(includePath, '!macro customInstall\n  StrCpy $0 "build resources"\n!macroend\n');
+			writeFileSync(cwdIncludePath, '!macro customInstall\n  StrCpy $0 "working directory"\n!macroend\n');
 			const maker = new MakerNSIS({ nsis: { include: includeName } }, ["win32"]);
 			await maker.prepareConfig(makeOptions.targetArch);
 			await maker.make(makeOptions);
