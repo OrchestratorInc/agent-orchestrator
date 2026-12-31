@@ -48,6 +48,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/primeagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/qwen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/stakpak"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/strands"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/tau"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/unrealagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/vibe"
@@ -108,6 +109,7 @@ func Constructors() []adapters.Adapter {
 		dockeragent.New(),
 		stakpak.New(),
 		perplexity.New(),
+		strands.New(),
 	}
 }
 

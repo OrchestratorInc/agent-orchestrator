@@ -134,6 +134,14 @@ var harnessProbeSpecs = map[string]harnessProbeSpec{
 	"open-interpreter": {BinaryName: "interpreter", VersionArg: "--version", ExpectedVersionPrefix: "interpreter 0.0.56"},
 	"tau":              {BinaryName: "tau", VersionArg: "--version", VersionCheck: tau.CheckVersion},
 	"perplexity":       {BinaryName: "perplexity", VersionArg: "--version", ExpectedVersionPrefix: "perplexity "},
+	"strands":          {BinaryName: "strands", VersionArg: "--version", VersionCheck: checkStrandsVersion},
+}
+
+func checkStrandsVersion(version string) error {
+	if version != "0.2.0" {
+		return errors.New("only Strands CLI 0.2.0 is supported")
+	}
+	return nil
 }
 
 func newDoctorCommand(ctx *commandContext) *cobra.Command {

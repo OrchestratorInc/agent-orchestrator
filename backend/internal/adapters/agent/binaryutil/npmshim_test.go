@@ -1,4 +1,4 @@
-package deepseekharness
+package binaryutil
 
 import (
 	"os"
@@ -39,7 +39,7 @@ func TestResolveWindowsShimArgvStartsNodeEntryPointDirectly(t *testing.T) {
 	}
 	shim := writeShim(t, dir, dshShimBody)
 
-	got := resolveWindowsShimArgv([]string{shim, "--profile", "headless", "long task"}, exec.LookPath)
+	got := ResolveWindowsShimArgv([]string{shim, "--profile", "headless", "long task"}, exec.LookPath)
 	want := []string{node, entry, "--profile", "headless", "long task"}
 	if len(got) != len(want) {
 		t.Fatalf("rewritten argv = %#v, want %#v", got, want)
@@ -76,7 +76,7 @@ func TestResolveWindowsShimArgvFallsBackToPathNode(t *testing.T) {
 		return "", os.ErrNotExist
 	}
 
-	got := resolveWindowsShimArgv([]string{shim, "--profile", "headless", "task"}, lookPath)
+	got := ResolveWindowsShimArgv([]string{shim, "--profile", "headless", "task"}, lookPath)
 	if len(got) != 5 || got[0] != pathNode || got[1] != entry {
 		t.Fatalf("rewritten argv = %#v, want node %q then entry %q first", got, pathNode, entry)
 	}
@@ -91,7 +91,7 @@ func TestResolveWindowsShimArgvKeepsArgvWhenEntryIsMissing(t *testing.T) {
 	shim := writeShim(t, dir, dshShimBody)
 
 	original := []string{shim, "--profile", "headless", "task"}
-	if got := resolveWindowsShimArgv(original, exec.LookPath); len(got) != 4 || got[0] != shim {
+	if got := ResolveWindowsShimArgv(original, exec.LookPath); len(got) != 4 || got[0] != shim {
 		t.Fatalf("argv = %#v, want it unchanged so the original path fails with its own error", got)
 	}
 }
@@ -101,7 +101,7 @@ func TestResolveWindowsShimArgvKeepsArgvWhenInterpreterIsNotNode(t *testing.T) {
 	shim := writeShim(t, dir, strings.ReplaceAll(dshShimBody, `SET "_prog=node"`, `SET "_prog=bun"`))
 
 	original := []string{shim, "--profile", "headless", "task"}
-	if got := resolveWindowsShimArgv(original, exec.LookPath); len(got) != 4 || got[0] != shim {
+	if got := ResolveWindowsShimArgv(original, exec.LookPath); len(got) != 4 || got[0] != shim {
 		t.Fatalf("argv = %#v, want it unchanged for a non-Node shim", got)
 	}
 }
@@ -111,7 +111,7 @@ func TestResolveWindowsShimArgvKeepsArgvWhenShimIsUnparseable(t *testing.T) {
 	shim := writeShim(t, dir, "@ECHO off\r\nGOTO start\r\n")
 
 	original := []string{shim, "--profile", "headless", "task"}
-	if got := resolveWindowsShimArgv(original, exec.LookPath); len(got) != 4 || got[0] != shim {
+	if got := ResolveWindowsShimArgv(original, exec.LookPath); len(got) != 4 || got[0] != shim {
 		t.Fatalf("argv = %#v, want it unchanged for an unparseable shim", got)
 	}
 }
@@ -130,7 +130,7 @@ func TestResolveWindowsShimArgvKeepsArgvForNativeBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := resolveWindowsShimArgv([]string{shim, "--profile", "headless", "task"}, exec.LookPath)
+	got := ResolveWindowsShimArgv([]string{shim, "--profile", "headless", "task"}, exec.LookPath)
 	if len(got) != 4 || got[0] != payload {
 		t.Fatalf("argv = %#v, want the native payload %q started directly", got, payload)
 	}
@@ -144,13 +144,13 @@ func TestResolveWindowsShimArgvKeepsNativeBinaryArgv(t *testing.T) {
 	}
 
 	original := []string{native, "--profile", "headless", "task"}
-	if got := resolveWindowsShimArgv(original, exec.LookPath); len(got) != 4 || got[0] != native {
+	if got := ResolveWindowsShimArgv(original, exec.LookPath); len(got) != 4 || got[0] != native {
 		t.Fatalf("argv = %#v, want it unchanged for a native .exe", got)
 	}
 }
 
 func TestResolveWindowsShimArgvKeepsEmptyArgv(t *testing.T) {
-	if got := resolveWindowsShimArgv(nil, exec.LookPath); got != nil {
+	if got := ResolveWindowsShimArgv(nil, exec.LookPath); got != nil {
 		t.Fatalf("argv = %#v, want nil unchanged", got)
 	}
 }

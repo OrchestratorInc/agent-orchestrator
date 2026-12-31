@@ -2949,7 +2949,7 @@
 	"settings.harness.models.saveModelsFailed": "Could not save the endpoint's models.",
 	"settings.harness.models.efforts": "Effort: {{levels}}",
 	"settings.harness.models.empty": "This harness reported no models.",
-	"settings.harness.models.directEntry": "Enter a model ID in New Task. Configure its provider in {{agent}} first.",
+	"settings.harness.models.directEntry": "Set up a provider in {{agent}}, or enter a model ID as the default model above.",
 	"settings.harness.models.notInstalled": "Install {{agent}} to see its models.",
 	"settings.harness.models.needsLogin": "Log in to {{agent}} to load its models.",
 	"settings.harness.models.loadFailed": "Could not load models.",

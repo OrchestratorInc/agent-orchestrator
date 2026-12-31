@@ -2474,7 +2474,8 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 	needsMastraCode := !strings.Contains(schema, "'mastra-code'")
 	needsFreebuff := !strings.Contains(schema, "'freebuff'")
 	needsPerplexity := !strings.Contains(schema, "'perplexity'")
-	if !needsFreebuff && !needsPerplexity && !needsMastraCode && !needsNativeAssistant && !needsMemcode && !needsStakpak && !needsMuse && !needsKimchi && !needsPrimeAgent && !needsOMP && !needsGemini && !needsUnreal && !needsCodewhale && !needsMiMo && !needsDeepSeek && !needsOpenHands && !needsCommandCode && !needsDockerAgent && !needsFX && !needsOpenCodeV2 && !needsMiniMaxCode && !needsOpenInterpreter && !needsTau {
+	needsStrands := !strings.Contains(schema, "'strands'")
+	if !needsStrands && !needsFreebuff && !needsPerplexity && !needsMastraCode && !needsNativeAssistant && !needsMemcode && !needsStakpak && !needsMuse && !needsKimchi && !needsPrimeAgent && !needsOMP && !needsGemini && !needsUnreal && !needsCodewhale && !needsMiMo && !needsDeepSeek && !needsOpenHands && !needsCommandCode && !needsDockerAgent && !needsFX && !needsOpenCodeV2 && !needsMiniMaxCode && !needsOpenInterpreter && !needsTau {
 		return nil
 	}
 	if _, err := db.Exec(`PRAGMA writable_schema = ON`); err != nil {
@@ -2541,6 +2542,12 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 			return errors.Errorf("schema repair: normalize Mastra Code constraint: %w", err)
 		}
 		needsMastraCode = true
+	}
+	if !needsStrands {
+		if _, err := db.Exec(`UPDATE sqlite_master SET sql = replace(sql, '''strands'', ', '') WHERE type = 'table' AND name = 'sessions'`); err != nil {
+			return errors.Errorf("schema repair: normalize Strands constraint: %w", err)
+		}
+		needsStrands = true
 	}
 	if !needsFreebuff {
 		// Freebuff's migration runs after Perplexity's, so it is last before 'fake' on a fresh database.
@@ -2707,6 +2714,9 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 	if needsFreebuff {
 		repairs = append(repairs, replacement{"'fake'))", "'freebuff', 'fake'))"})
 	}
+	if needsStrands {
+		repairs = append(repairs, replacement{"'fake'))", "'strands', 'fake'))"})
+	}
 	for _, r := range repairs {
 		if _, err := db.Exec(
 			`UPDATE sqlite_master
@@ -2788,6 +2798,9 @@ WHERE type = 'table' AND name = 'sessions'`,
 	}
 	if !strings.Contains(schema, "'freebuff'") {
 		return errors.Errorf("schema repair: sessions harness constraint is missing Freebuff")
+	}
+	if !strings.Contains(schema, "'strands'") {
+		return errors.Errorf("schema repair: sessions harness constraint is missing Strands")
 	}
 	return nil
 }

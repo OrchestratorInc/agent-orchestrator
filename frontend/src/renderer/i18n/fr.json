@@ -4290,7 +4290,7 @@
 	"settings.harness.models.saveModelsFailed": "Impossible d'enregistrer les modèles du point de terminaison.",
 	"settings.harness.models.efforts": "Effort : {{levels}}",
 	"settings.harness.models.empty": "Ce harness n’a signalé aucun modèle.",
-	"settings.harness.models.directEntry": "Saisissez un ID de modèle dans Nouvelle tâche. Configurez d’abord son fournisseur dans {{agent}}.",
+	"settings.harness.models.directEntry": "Configurez un fournisseur dans {{agent}}, ou saisissez un ID de modèle comme modèle par défaut ci-dessus.",
 	"settings.harness.models.notInstalled": "Installez {{agent}} pour voir ses modèles.",
 	"settings.harness.models.needsLogin": "Connectez-vous à {{agent}} pour charger ses modèles.",
 	"settings.harness.models.loadFailed": "Impossible de charger les modèles.",

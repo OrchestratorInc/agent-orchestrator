@@ -308,7 +308,7 @@ func Manual(agentID string) ports.AgentModelCatalog {
 func customModelEntryMode(agentID string) ports.CustomModelEntryMode {
 	switch agentID {
 	case "claude-code", "codex", "opencode", "opencode-v2", "grok", "cursor", "qwen", "gemini",
-		"kimi", "muse", "aider", "goose", "autohand", "fx", "unreal-agent", "codewhale", "mimo-code", "deepseek-harness", "openhands", "devin", "hermes", "stakpak", "open-interpreter", "mastra-code":
+		"kimi", "muse", "aider", "goose", "autohand", "fx", "unreal-agent", "codewhale", "mimo-code", "deepseek-harness", "openhands", "devin", "hermes", "stakpak", "open-interpreter", "mastra-code", "strands":
 		return ports.CustomModelEntryDirect
 	case "docker-agent", "minimax-code", "continue", "cline", "kilocode", "vibe", "pi", "tau", "kimchi", "prime-agent":
 		return ports.CustomModelEntryConfigured
@@ -397,6 +397,9 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 		return discoverFXCatalog(ctx, request, func(ctx context.Context, binary string, args []string, dir string, env map[string]string) ([]byte, error) {
 			return modelCommand(ctx, binary, args, dir, env).Output()
 		})
+	}
+	if request.AgentID == "strands" {
+		return discoverStrandsCatalog(ctx, request)
 	}
 	if request.AgentID == "claude-code" {
 		return discoverClaudeCatalog(ctx, request, d.ClaudeModels)
@@ -995,8 +998,8 @@ func hasDiscoverySource(agentID string) bool {
 	// Harnesses whose catalog comes from a daemon-injected surface rather than a
 	// command spec: Codex's app-server, Claude's provider probe, and the ACP
 	// configuration catalog for Cline, DeepSeek Harness, Devin, Docker Agent,
-	// and Muse.
-	case "claude-code", "codex", "deepseek-harness", "devin", "docker-agent", "muse":
+	// and Muse. Strands asks its providers through the installed CLI.
+	case "claude-code", "codex", "deepseek-harness", "devin", "docker-agent", "muse", "strands":
 		return true
 	}
 	if hasConfigDiscoverySource(agentID) {
@@ -1218,6 +1221,9 @@ func CatalogFingerprint(ctx context.Context, agentID, binary, workingDir string,
 func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env map[string]string) string {
 	if agentID == "tau" {
 		return "config=" + fingerprintConfigPaths(tauConfigPaths(env))
+	}
+	if agentID == "strands" {
+		return strandsDiscoveryFingerprint(env)
 	}
 	if agentID == "open-interpreter" {
 		// The native catalog follows the selected provider and account. Include

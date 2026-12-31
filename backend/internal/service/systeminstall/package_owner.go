@@ -116,14 +116,17 @@ func (s requestPlanner) derivedOwnerPlan(target Target, owner derivedOwner) (Pla
 }
 
 // withDerivedOwner lists a confirmed derived owner among a harness's methods.
-// It replaces a listed plan for the same manager, whose package is not the one
-// installed, so method ids stay unique.
+// It replaces a listed plan for the same manager, so method ids stay unique,
+// unless both name the same package: the listed command may pin a version.
 func withDerivedOwner(plans []Plan, derived Plan) []Plan {
 	out := make([]Plan, 0, len(plans)+1)
 	replaced := false
 	for _, plan := range plans {
 		if plan.Method == derived.Method {
 			if !replaced {
+				if plan.Package == derived.Package && plan.PackageCask == derived.PackageCask {
+					derived = plan
+				}
 				out = append(out, derived)
 				replaced = true
 			}

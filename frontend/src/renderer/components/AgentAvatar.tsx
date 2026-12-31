@@ -75,6 +75,8 @@ import qwenLightLogo from "../assets/agents/qwen-light.svg";
 // stakpak/agent (Apache-2.0): the mark from assets/stakpak-dark.png.
 import stakpakLogo from "../assets/agents/stakpak.png";
 import tauLogo from "../assets/agents/tau.png";
+import strandsDarkLogo from "../assets/agents/strands-dark.svg";
+import strandsLightLogo from "../assets/agents/strands-light.svg";
 import unrealAgentDarkLogo from "../assets/agents/unreal-agent-dark.png";
 import unrealAgentLightLogo from "../assets/agents/unreal-agent-light.png";
 import vibeLogo from "../assets/agents/vibe.svg";
@@ -102,6 +104,7 @@ const LOGOS: AgentLogoSources = {
 	fx: { light: fxLightLogo, dark: fxDarkLogo },
 	crush: crushLogo,
 	qwen: { light: qwenLightLogo, dark: qwenDarkLogo },
+	strands: { light: strandsLightLogo, dark: strandsDarkLogo },
 	goose: { light: gooseLightLogo, dark: gooseDarkLogo },
 	continue: { light: continueLightLogo, dark: continueDarkLogo },
 	devin: { light: devinLightLogo, dark: devinDarkLogo },

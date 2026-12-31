@@ -2874,7 +2874,7 @@
 	"settings.harness.models.saveModelsFailed": "Uç noktanın modelleri kaydedilemedi.",
 	"settings.harness.models.efforts": "Akıl yürütme düzeyi: {{levels}}",
 	"settings.harness.models.empty": "Bu aracı ortamı model bildirmedi.",
-	"settings.harness.models.directEntry": "Yeni görevde bir model kimliği girin. Önce sağlayıcısını {{agent}} içinde yapılandırın.",
+	"settings.harness.models.directEntry": "{{agent}} içinde bir sağlayıcı yapılandırın veya yukarıdaki varsayılan model alanına bir model kimliği girin.",
 	"settings.harness.models.notInstalled": "Modellerini görmek için {{agent}} yükleyin.",
 	"settings.harness.models.needsLogin": "Modellerini yüklemek için {{agent}} oturumu açın.",
 	"settings.harness.models.loadFailed": "Modeller yüklenemedi.",

@@ -4240,7 +4240,7 @@
 	"settings.harness.models.saveModelsFailed": "无法保存该端点的模型。",
 	"settings.harness.models.efforts": "推理强度：{{levels}}",
 	"settings.harness.models.empty": "此 Harness 未报告任何模型。",
-	"settings.harness.models.directEntry": "在新建任务中输入模型 ID。请先在 {{agent}} 中配置其提供商。",
+	"settings.harness.models.directEntry": "请在 {{agent}} 中配置提供商，或在上方的默认模型中输入模型 ID。",
 	"settings.harness.models.notInstalled": "安装 {{agent}} 后即可查看其模型。",
 	"settings.harness.models.needsLogin": "登录 {{agent}} 后即可加载其模型。",
 	"settings.harness.models.loadFailed": "无法加载模型。",

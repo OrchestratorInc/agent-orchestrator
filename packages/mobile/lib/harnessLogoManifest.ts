@@ -49,6 +49,7 @@ export const HARNESS_LOGO_MANIFEST: Readonly<Record<string, { light: HarnessLogo
 	"prime-agent": { light: { asset: "prime-agent-light", source: "prime-agent-light.svg", hash: "b54e705bea12e86e" }, dark: { asset: "prime-agent-dark", source: "prime-agent-dark.svg", hash: "de3138c88b04d0f9" } },
 	qwen: { light: { asset: "qwen-light", source: "qwen-light.svg", hash: "122d2e57859a324b" }, dark: { asset: "qwen-dark", source: "qwen-dark.svg", hash: "a9d34b07129628ab" } },
 	stakpak: { light: { asset: "stakpak", source: "stakpak.png", hash: "498b90baae39baa5" } },
+	strands: { light: { asset: "strands-light", source: "strands-light.svg", hash: "72122f2caf0fbf1c" }, dark: { asset: "strands-dark", source: "strands-dark.svg", hash: "df538dbfe74cd283" } },
 	tau: { light: { asset: "tau", source: "tau.png", hash: "ff41098a54802f44" } },
 	"unreal-agent": { light: { asset: "unreal-agent-light", source: "unreal-agent-light.png", hash: "35ef9fb396ae90b5" }, dark: { asset: "unreal-agent-dark", source: "unreal-agent-dark.png", hash: "c7912cc82c845181" } },
 	vibe: { light: { asset: "vibe", source: "vibe.svg", hash: "0130c29f08b57cf6" } },

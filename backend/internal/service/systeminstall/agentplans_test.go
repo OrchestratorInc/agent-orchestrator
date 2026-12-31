@@ -721,6 +721,7 @@ func TestNPMPlanUsesTargetSpecificNodeFloors(t *testing.T) {
 		{name: "auggie accepts node 20", target: TargetAuggie, nodeVersion: "v20.0.0", wantAllowed: true},
 		{name: "auggie rejects node 18", target: TargetAuggie, nodeVersion: "v18.20.0", wantReason: "Node.js 20+"},
 		{name: "claude rejects node 20", target: TargetClaudeCode, nodeVersion: "v20.19.0", wantReason: "Node.js 22+"},
+		{name: "strands rejects node 20", target: TargetStrands, nodeVersion: "v20.19.0", wantReason: "Node.js 22+"},
 		{name: "pi rejects node 22.18", target: TargetPi, nodeVersion: "v22.18.0", wantReason: "Node.js 22.19+"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -920,6 +921,42 @@ func TestCodewhaleInstallPlanIsManualOnly(t *testing.T) {
 	}
 	if !strings.Contains(plan.Reason, "does not automatically install Codewhale") {
 		t.Fatalf("Codewhale reason = %q", plan.Reason)
+	}
+}
+
+func TestStrandsKeepsPinnedInstallSeparateFromReleasePackage(t *testing.T) {
+	s := newTestService("linux", "npm")
+	planner, err := s.newRequestPlanner(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkPin := func(stage string) {
+		t.Helper()
+		for _, operation := range []AgentOperation{AgentOperationInstall, AgentOperationReinstall} {
+			plans := planner.agentMethodPlans(TargetStrands, operation)
+			if len(plans) != 1 {
+				t.Fatalf("%s: %s plans = %+v", stage, operation, plans)
+			}
+			plan := plans[0]
+			if plan.Unsupported || plan.Package != "@strands-agents/cli" || !slices.Contains(plan.Command, "@strands-agents/cli@0.2.0") {
+				t.Fatalf("%s: %s plan lost package identity or release pin: %+v", stage, operation, plan)
+			}
+			if (operation == AgentOperationReinstall) != slices.Contains(plan.Command, "--force") {
+				t.Fatalf("%s: %s reinstall flag = %v", stage, operation, plan.Command)
+			}
+		}
+	}
+	checkPin("before an advisory")
+	binary := writeFileAt(t, filepath.Join(t.TempDir(), "lib", "node_modules", "@strands-agents", "cli", "bin", "strands.js"), "")
+	source := planner.agentMethodPlans(TargetStrands, AgentOperationInstall)[0]
+	s.refreshDerivedOwner(context.Background(), planner, TargetStrands, binary, &source)
+	if _, ok := s.derivedOwnerFor(TargetStrands); !ok {
+		t.Fatal("the advisory did not record npm as the owner")
+	}
+	checkPin("after an advisory")
+	plans := planner.agentMethodPlans(TargetStrands, AgentOperationUpdate)
+	if len(plans) != 1 || !plans[0].Unsupported || len(plans[0].Command) != 0 || plans[0].Script != nil {
+		t.Fatalf("unqualified Strands update was offered: %+v", plans)
 	}
 }
 

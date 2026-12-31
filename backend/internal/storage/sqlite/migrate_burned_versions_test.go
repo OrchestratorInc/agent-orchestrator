@@ -400,6 +400,7 @@ var shippedMigrations = map[int64]string{
 	20261228171300595: "20261228171300595_account_move_resume.sql",
 	20261228190505137: "20261228190505137_review_run_focus.sql",
 	20261229090644238: "20261229090644238_session_artifacts_saved_at.sql",
+	20261229141123275: "20261229141123275_allow_strands_harness.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

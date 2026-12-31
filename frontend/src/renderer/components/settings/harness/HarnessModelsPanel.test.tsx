@@ -80,14 +80,14 @@ describe("HarnessModelsPanel", () => {
 		expect(filter).toHaveValue("model-1");
 	});
 
-	it("explains Mastra Code model-ID entry when its native catalog is freeform", async () => {
+	it.each(["mastra-code", "strands"] as const)("explains %s model-ID entry when its native catalog is freeform", async (agentId) => {
 		h.catalog = { models: [], allowCustom: true, customModelEntry: "direct" };
 		render(
 			<QueryClientProvider client={new QueryClient()}>
-				<HarnessModelsPanel agentId="mastra-code" installed needsLogin={false} onOpenAccount={() => {}} />
+				<HarnessModelsPanel agentId={agentId} installed needsLogin={false} onOpenAccount={() => {}} />
 			</QueryClientProvider>,
 		);
-		expect(await screen.findByText(/Enter a model ID in New Task/)).toBeInTheDocument();
+		expect(await screen.findByText(/enter a model ID as the default model above/)).toBeInTheDocument();
 		expect(screen.queryByText("This harness reported no models.")).not.toBeInTheDocument();
 	});
 
@@ -101,7 +101,7 @@ describe("HarnessModelsPanel", () => {
 			</QueryClientProvider>,
 		);
 		expect(await screen.findByText("This harness reported no models.")).toBeInTheDocument();
-		expect(screen.queryByText(/Enter a model ID in New Task/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/enter a model ID as the default model above/)).not.toBeInTheDocument();
 	});
 
 	it("switches a Cursor model's variants together", async () => {
