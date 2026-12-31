@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useMoreArtifacts } from "../hooks/useMoreArtifacts";
+import { useSharedMoreArtifacts } from "../hooks/useMoreArtifacts";
 import { artifactView, type ArtifactView } from "../lib/artifact-view";
 import type { ArtifactRow } from "../lib/artifacts";
 
@@ -12,5 +12,5 @@ export function WithArtifactView({ row, children }: { row: ArtifactRow; children
 }
 
 function SwitchedView({ draw, view }: { draw: Draw; view: ArtifactView }) {
-	return draw(useMoreArtifacts() ? view : undefined);
+	return draw(useSharedMoreArtifacts() ? view : undefined);
 }

@@ -280,13 +280,13 @@ export function warmSessionArtifactPreviews(
 		};
 		if (artifact.kind === "html") {
 			const own = artifactView(row);
-			const view = own && moreArtifactsOn(queryClient) ? own : undefined;
+			const view = own && moreArtifactsOn() ? own : undefined;
 			warmArtifactSnapshot(row, "16:10", view);
 			warmArtifactSnapshot(row, "5:4", view);
 			continue;
 		}
 		const opensIn = artifactView(row);
-		warmArtifactSnapshot(row, "16:10", opensIn && moreArtifactsOn(queryClient) ? opensIn : undefined);
+		warmArtifactSnapshot(row, "16:10", opensIn && moreArtifactsOn() ? opensIn : undefined);
 		const contentUrl = artifactContentUrl(session.id, artifact.path, artifact.rawUrl);
 		if (!contentUrl) continue;
 		if (isRasterImagePath(artifact.path)) {
