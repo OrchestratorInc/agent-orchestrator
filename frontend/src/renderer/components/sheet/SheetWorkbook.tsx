@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type CSSProperties, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import "@ironcalc/workbook/style.css";
 import { IronCalc, type IronCalcHandle } from "@ironcalc/workbook";
 export { init } from "@ironcalc/workbook";
@@ -6,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Bold, ChevronDown, DecimalsArrowLeft, DecimalsArrowRight, Italic, List, MoreHorizontal, Plus, Redo2, Strikethrough, TextAlignCenter, TextAlignEnd, TextAlignStart, Underline, Undo2 } from "@/components/app-icons";
 import type { SheetView, TabWrite, useSheetEditor } from "../../hooks/useSheetEditor";
 import { subscribeToSnapshotTheme } from "../../lib/artifact-preview";
+import { wheelZoomFactor } from "../../lib/artifact-zoom";
 import { aoBridge } from "../../lib/bridge";
 import { hexOf } from "../../lib/color";
 import { isMacPlatform } from "../../lib/platform";
@@ -34,6 +36,11 @@ const TRY_LIMIT = 2000;
 const ROW_NAMES = 30;
 const COLUMN_NAMES = 28;
 const GAP = 8;
+const MIN_ZOOM = 0.1;
+const MAX_ZOOM = 4;
+/** The sheet is drawn anew this long after the last zoom, or once it is this much smaller than it was drawn. */
+const ZOOM_IDLE_MS = 120;
+const ZOOM_OUT_LIMIT = 0.75;
 const icon = "size-icon-sm";
 
 type AxisSizes = ReturnType<ReturnType<typeof useSheetEditor>["model"]["model"]["getRowSizes"]>;
@@ -53,6 +60,10 @@ function lineAt({ default_size: size, runs }: AxisSizes, offset: number): number
 		at = run.last;
 	}
 	return at + Math.floor((offset - start) / size);
+}
+
+function zoomOf(sheet: Element): number {
+	return Number(getComputedStyle(sheet).getPropertyValue("--ic-zoom")) || 1;
 }
 
 /** The look with what is unset left out, or none at all. */
@@ -242,6 +253,52 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 		observer.observe(root);
 		return () => observer.disconnect();
 	}, [clearCell, root]);
+
+	/** Drawing the grid at a new zoom is too slow for every frame of a pinch, so the drawn sheet is scaled until it pauses. */
+	useEffect(() => {
+		if (!root) return;
+		let drawn = 1;
+		let zoom: number | null = null;
+		let frame = 0;
+		let idle: number | undefined;
+		const sheet = () => root.querySelector<HTMLElement>(".ic-worksheet-sheet-container");
+		const draw = () => {
+			if (zoom === null) return;
+			const to = zoom;
+			drawn = to;
+			flushSync(() => widget.current?.workbook?.setZoom(to * 100));
+		};
+		const scale = () => {
+			frame = 0;
+			if (zoom === null) return;
+			if (zoom < drawn * ZOOM_OUT_LIMIT) draw();
+			sheet()?.style.setProperty("transform", `scale(${zoom})`);
+		};
+		const settle = () => {
+			cancelAnimationFrame(frame);
+			frame = 0;
+			draw();
+			zoom = null;
+			sheet()?.style.removeProperty("transform");
+		};
+		const onWheel = (event: WheelEvent) => {
+			const on = sheet();
+			if (!event.ctrlKey || !on) return;
+			event.preventDefault();
+			event.stopPropagation();
+			if (zoom === null) zoom = drawn = zoomOf(on);
+			zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom * wheelZoomFactor(event)));
+			frame ||= requestAnimationFrame(scale);
+			window.clearTimeout(idle);
+			idle = window.setTimeout(settle, ZOOM_IDLE_MS);
+		};
+		root.addEventListener("wheel", onWheel, { capture: true, passive: false });
+		return () => {
+			root.removeEventListener("wheel", onWheel, { capture: true });
+			cancelAnimationFrame(frame);
+			window.clearTimeout(idle);
+		};
+	}, [root]);
 
 	const grid = useMemo(() => root ? <IronCalc canEdit={!readOnly} model={model.model} ref={widget} rootContainer={root} /> : null, [model, readOnly, root]);
 
@@ -443,7 +500,7 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 		const scroller = target.closest(".ic-worksheet-wrapper");
 		if (!scroller) return;
 		const box = scroller.getBoundingClientRect();
-		const zoom = Number(getComputedStyle(scroller.querySelector(".ic-worksheet-sheet-container")!).getPropertyValue("--ic-zoom")) || 1;
+		const zoom = zoomOf(scroller.querySelector(".ic-worksheet-sheet-container")!);
 		const x = (clientX - box.left) / zoom;
 		const y = (clientY - box.top) / zoom;
 		const row = y < COLUMN_NAMES ? null : lineAt(model.model.getRowSizes(index), y - COLUMN_NAMES + scroller.scrollTop / zoom);
