@@ -712,10 +712,16 @@ export const SessionInspector = memo(function SessionInspector({
 	// opened one. Its chat accepts /btw, so Side chat must be able to open here.
 	// V2 has no Summary: its card holds the session's controls. A bot's page keeps its own.
 	const summaryShown = !orchestratorV2 || summaryTab !== undefined;
+	const keepingEmptyCloudArtifacts = Boolean(
+		session?.cloud
+		&& session.artifactFiles?.length === 0
+		&& (resolvedRequestedView === "artifacts" || storedTabIds.includes("artifacts")),
+	);
 	const hasArtifactsTab = (session?.artifactFiles?.length ?? 0) > 0
 		|| Boolean(session?.artifactFilesPending)
 		|| Boolean(session?.artifactFilesError)
-		|| artifactRequestPending;
+		|| artifactRequestPending
+		|| keepingEmptyCloudArtifacts;
 	const availableViewDefs = (orchestrator ? VIEW_DEFS.filter((entry) =>
 		entry.id === "summary" || entry.id === "browser"
 		// A bot's rail brings its own Files, which its chat's Changes card opens.

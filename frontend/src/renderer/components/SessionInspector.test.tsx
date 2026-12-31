@@ -3440,6 +3440,20 @@ describe("SessionInspector Artifacts section", () => {
     expect(screen.getByRole("tab", { name: "Artifacts" })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("keeps an open Cloud Artifacts tab when its first read returns empty", () => {
+    const cloudMeta = { orgId: "org-1", sandboxProvider: "e2b", desiredState: "running" as const, observedState: "running" as const, runtimeState: "ready" as const };
+    const view = renderWithQuery(
+      <SessionInspector session={session([], { cloud: cloudMeta, artifactFilesPending: true })} view="artifacts" />,
+    );
+    expect(screen.getByRole("tab", { name: "Artifacts" })).toHaveAttribute("aria-selected", "true");
+    view.unmount();
+
+    renderWithQuery(
+      <SessionInspector session={session([], { cloud: cloudMeta, artifactFiles: [] })} view="artifacts" />,
+    );
+    expect(screen.getByRole("tab", { name: "Artifacts" })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("does not render a feedback button on artifact rows", () => {
     renderWithQuery(
       <SessionInspector
