@@ -13,6 +13,7 @@ import { fetchMobileStatus, MOBILE_STATUS_POLL_MS, mobileStatusQueryKey, mobileS
 import { InstallCloudflared } from "./InstallCloudflared";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { isLocalOnly } from "../../lib/local-only";
 import { setUseTailscale, TailscaleFailureNote, UseTailscaleRow } from "./UseTailscaleSection";
 
 type MobileStatus = Awaited<ReturnType<typeof fetchMobileStatus>>;
@@ -106,9 +107,11 @@ export function ThisComputerPairing() {
 						{change.data ? (
 							<span className="mt-3 block" role="alert">
 								<TailscaleFailureNote failure={change.data} onRetry={() => change.mutate({ level: requested })}>
-									<Button type="button" variant="quiet" size="sm" onClick={() => change.mutate({ level: requested, overInternet: true })}>
-										{t("remote.pairOverInternet")}
-									</Button>
+									{!isLocalOnly() && (
+										<Button type="button" variant="quiet" size="sm" onClick={() => change.mutate({ level: requested, overInternet: true })}>
+											{t("remote.pairOverInternet")}
+										</Button>
+									)}
 								</TailscaleFailureNote>
 							</span>
 						) : null}
@@ -153,7 +156,7 @@ export function PairingLinkRows({ status, description }: { status: MobileStatus;
 	if (!status.useTailscale && mobileStatusRefetchInterval(status) !== false) {
 		return <SettingsRow label={label} description={<span role="status">{t("remote.shareThisComputerStarting")}</span>} />;
 	}
-	if (status.useTailscale && !endpoint) return <SettingsRow label={label} description={t("remote.pairingLinkWaitsForTailscale")} />;
+	if (status.useTailscale && !endpoint) return <SettingsRow label={label} description={t(isLocalOnly() ? "settings.localOnly.pairingLinkWaits" : "remote.pairingLinkWaitsForTailscale")} />;
 	if (!endpoint || !pairingCode) return null;
 
 	const link = pairingCodeUrl(

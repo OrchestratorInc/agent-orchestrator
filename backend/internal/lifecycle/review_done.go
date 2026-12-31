@@ -304,12 +304,20 @@ func (m *Manager) StartReviewDoneSweepStaggered(ctx context.Context, interval, s
 	return done
 }
 
-func chatReviewFeedbackState(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, key, sig string, attempt int) (delivered, queued bool, err error) {
-	turn, _, started, found, err := chat.ReviewNoticeChatDelivery(ctx, id, reviewFeedbackClientID(key, sig, attempt))
-	if err == nil && !found {
-		// An attempt an older daemon made was recorded under the legacy id.
-		turn, _, started, found, err = chat.ReviewNoticeChatDelivery(ctx, id, legacyReviewFeedbackClientID(key, sig, attempt))
+// reviewFeedbackDelivery finds the Chat message one attempt to relay review feedback became, under any id it was sent with.
+func reviewFeedbackDelivery(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, key, sig string, attempt int) (turn domain.TurnState, started, found bool, err error) {
+	clientID := reviewFeedbackClientID(key, sig, attempt)
+	// An attempt an older daemon made was recorded under the legacy id.
+	for _, sentAs := range []string{clientID, clientID + ".watch", legacyReviewFeedbackClientID(key, sig, attempt)} {
+		if turn, _, started, found, err = chat.ReviewNoticeChatDelivery(ctx, id, sentAs); found || err != nil {
+			break
+		}
 	}
+	return turn, started, found, err
+}
+
+func chatReviewFeedbackState(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, key, sig string, attempt int) (delivered, queued bool, err error) {
+	turn, started, found, err := reviewFeedbackDelivery(ctx, chat, id, key, sig, attempt)
 	// A cancelled message counts as delivered: either the user withdrew it or
 	// Chat dropped it because the feedback no longer applied, and in neither
 	// case should the same feedback be sent again.
@@ -342,7 +350,7 @@ func (m *Manager) chatReviewRelay(ctx context.Context, rec domain.SessionRecord,
 	if attempts == 0 {
 		return chatRelayNone, nil
 	}
-	turn, _, started, found, err := chat.ReviewNoticeChatDelivery(ctx, rec.ID, reviewFeedbackClientID(key, sig, attempts-1))
+	turn, started, found, err := reviewFeedbackDelivery(ctx, chat, rec.ID, key, sig, attempts-1)
 	switch {
 	case err != nil:
 		return chatRelayNone, err
@@ -392,6 +400,9 @@ func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeC
 		return sendOnceAccounted, nil
 	}
 	clientID := reviewFeedbackClientID(key, sig, attempts)
+	if strings.HasSuffix(ports.ClientMessageIDFromContext(ctx), ".watch") {
+		clientID += ".watch"
+	}
 	handedOff := m.handOffFeedback(rec, clientID, fb)
 	outcome, sendErr := m.guard.Nudge(ports.WithClientMessageID(ctx, clientID), id, msg)
 	if outcome != sessionguard.Sent {
