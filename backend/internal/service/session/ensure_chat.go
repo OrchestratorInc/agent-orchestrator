@@ -623,6 +623,14 @@ func (s *Service) startChatOrchestratorWith(ctx context.Context, project domain.
 			return EnsureChatResult{State: EnsureChatFailed, Session: old, ReasonCode: "CHAT_AGENT_UNAVAILABLE",
 				Reason: "No installed agent can run this orchestrator in Chat. Install or sign in to one that supports Chat, then try again."}, nil
 		}
+		latest, err := s.requireProject(ctx, domain.ProjectID(project.ID))
+		if err != nil {
+			return EnsureChatResult{}, err
+		}
+		if latest.Config.Orchestrator.Harness != project.Config.Orchestrator.Harness {
+			return EnsureChatResult{State: EnsureChatWaiting, Session: old, ReasonCode: "ORCHESTRATOR_AGENT_CHANGED",
+				Reason: "This orchestrator's agent was just changed. Checking the new one."}, nil
+		}
 	}
 	if old != nil {
 		retirer, ok := s.manager.(idleRetirer)
@@ -659,7 +667,7 @@ func (s *Service) startChatOrchestratorWith(ctx context.Context, project domain.
 		var saved bool
 		project, saved = s.saveOrchestratorAgent(ctx, project, harness)
 		if !saved {
-			unsavedHarness = harness
+			unsavedHarness = ports.SavedOpenCode(ctx, s.agentReadiness, harness)
 		}
 	}
 	sess, err := s.spawnOrchestratorLocked(ctx, domain.ProjectID(project.ID), project, false, domain.SessionModeChat, "", unsavedHarness)

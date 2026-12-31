@@ -301,7 +301,16 @@ func TestEnsureChatSkipsAnAgentThatCannotStart(t *testing.T) {
 					st.projects["mer"] = project
 				}
 			}
-			got, err := (&Service{manager: fc, store: store}).EnsureChatOrchestrator(context.Background(), "mer", EnsureChatInput{})
+			svc := &Service{manager: fc, store: store}
+			got, err := svc.EnsureChatOrchestrator(context.Background(), "mer", EnsureChatInput{})
+			if tc.pick != "" {
+				if err != nil || got.State != EnsureChatWaiting || fc.spawned || len(fc.retired) != 0 {
+					t.Fatalf("result = %+v, %v, spawned %v, retired %v; want the pick checked before anything ends", got, err, fc.spawned, fc.retired)
+				}
+				fc.chatAgents[tc.pick] = true
+				fc.startChecks = nil
+				got, err = svc.EnsureChatOrchestrator(context.Background(), "mer", EnsureChatInput{})
+			}
 			for i, check := range fc.startChecks {
 				if i > 0 && (check.Harness == domain.HarnessContinue || check.AgentConfig != (domain.AgentConfig{Permissions: domain.PermissionModeDefault})) {
 					t.Fatalf("check %d = %+v; want another agent, in the role's permission mode and without its model", i, check)
@@ -603,6 +612,23 @@ func TestEnsureChatStartsTheReplacementWhenTheSaveFails(t *testing.T) {
 	}
 	if fc.spawnedCfg.Harness != domain.HarnessCodex {
 		t.Fatalf("replacement harness = %q, want codex", fc.spawnedCfg.Harness)
+	}
+
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{
+		Worker: domain.RoleOverride{Harness: domain.HarnessOpenCode}, Orchestrator: domain.RoleOverride{Harness: "aider"}}}
+	delete(st.sessions, "mer-9")
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeTUI, Harness: "aider"}
+	fc.chatAgents = map[domain.AgentHarness]bool{domain.HarnessOpenCode: true}
+	bothVersions := map[string]domain.AgentReadinessSnapshot{}
+	for _, id := range []string{"opencode", "opencode-v2"} {
+		bothVersions[id] = domain.AgentReadinessSnapshot{ID: id, Installation: domain.AgentInstallationObservation{State: domain.AgentInstallationInstalled}}
+	}
+	svc = &Service{manager: fc, store: store, agentReadiness: &perAgentReadiness{snapshots: bothVersions}}
+	if _, err := svc.EnsureChatOrchestrator(context.Background(), "mer", EnsureChatInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if fc.spawnedCfg.Harness != domain.HarnessOpenCodeV2 {
+		t.Fatalf("replacement harness = %q, want the checked OpenCode 2", fc.spawnedCfg.Harness)
 	}
 }
 
