@@ -5272,6 +5272,25 @@ button.chat-question-option[data-checked]:not(:disabled):hover {
 	background: color-mix(in oklch, var(--color-logo-accent) 26%, transparent);
 }
 
+/* A quick reply under the orchestrator's message: an opaque fill with no outline.
+   The one it recommends is drawn as the person's own bubble: the bot's colour, white text. */
+.chat-quick-reply {
+	background: color-mix(in oklab, var(--foreground) 12%, var(--background));
+}
+
+.chat-quick-reply:not(:disabled):hover {
+	background: color-mix(in oklab, var(--foreground) 16%, var(--background));
+}
+
+.chat-quick-reply[data-recommended] {
+	background: color-mix(in oklch, var(--bot-bubble, var(--color-logo-accent)) 82%, black);
+	color: #fff;
+}
+
+.chat-quick-reply[data-recommended]:not(:disabled):hover {
+	background: color-mix(in oklch, var(--bot-bubble, var(--color-logo-accent)) 72%, black);
+}
+
 /* Under a bot's panel, the Summary sections that follow it (Artifacts, the
    account) read like the panel's own: the same small heading, and the same
    30px from one list to the next heading. Session Summaries are unchanged. */

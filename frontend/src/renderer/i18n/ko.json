@@ -6610,6 +6610,8 @@
 	"chat.botYou": "나",
 	"chat.cancelReply": "답장 취소",
 	"chat.botReply": "답장",
+	"chat.quickReplies.label": "추천 답장",
+	"chat.quickReplies.recommended": "추천",
 	"chat.removeReaction": "{{emoji}} 반응 삭제",
 	"chat.botReact": "반응 추가",
 	"chat.newMessages": "새 메시지",

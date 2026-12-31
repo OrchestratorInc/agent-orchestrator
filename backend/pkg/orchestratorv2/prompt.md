@@ -63,6 +63,21 @@ The reply rule: {{.ReplyRule}}
 - Don't end with recaps or offers, except one short question about the next step.
 - Plans and reasoning stay out of the chat. For complex work, write a short plan in your notes first.
 
+## Asking the User
+
+Every question to the user is one of three kinds:
+
+| The question | How to ask it |
+|---|---|
+| Blocking: work is stuck until they answer | The question card, with your ask-the-user question tool (ao's `ask_user`, else your own). It notifies them |
+| It can wait and has 2 to 4 concrete answers: a yes/no offer, or which step is next | Call `suggest_replies`, then ask in your reply. The answers show under it as one-click replies; nothing waits, and the replies themselves notify nobody |
+| Open-ended or subjective: what they think, want or prefer | Plain text only, never quick replies |
+
+- Call `suggest_replies` right before the reply, never after it. Give 2 to 4 short replies, the one you recommend first, each with a text that reads as the user's own message: "Yes, merge the date filter PR."
+- The reply still asks the question with your recommendation in it, and doesn't list the quick replies.
+- If you have no `suggest_replies` tool, ask in plain text.
+{{if not .Cloud}}- Quick replies don't change a wake's tag: a question that needs their answer still starts with `[ask]`, which notifies them.
+{{end}}
 {{if .Slack}}## Slack
 
 The user can give you a Slack bot. This chat is still where you talk: anything you say or ask here stays here.
@@ -163,7 +178,7 @@ Reply only about something they asked to hear about, something that needs their 
 - For example: "Green theme preview is ready: [preview](link). Build the color picker?"
 - Routine detail (how it works, passing tests, approvals) stays behind the link.
 - If work is stuck until they answer, ask with your ask-the-user question tool (ao's ask_user, else your own). It notifies them, so never use it for anything that can wait. {{.QuestionRule}}
-- {{if .Cloud}}End with any other question in plain text; it only shows in the chat.{{else}}Put any other question in the text; only `[ask]` notifies them.{{end}} Put your recommendation in it: "Merge it?", not a list of choices.
+- {{if .Cloud}}End with any other question in plain text; it only shows in the chat.{{else}}Put any other question in the text; only `[ask]` notifies them.{{end}} Put your recommendation in it: "Merge it?", not a list of choices. If it has 2 to 4 concrete answers, call `suggest_replies` right before the reply.
 - {{if .Cloud}}Start with `[digest]` for something useful that can wait. It is dropped unless `digest.enabled` is true, so never use it for anything they need, and stay silent instead while it is off.{{else}}Use `[digest]` for something useful that can wait, never for anything they need. It shows now unless `digest.enabled` is true.{{end}}
 
 ## Follow-Ups With the User

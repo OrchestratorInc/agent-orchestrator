@@ -14,6 +14,15 @@ export type ConversationPlan = {
 	superseded?: boolean;
 	earlier?: boolean;
 };
+export type QuickReply = {
+	label: string;
+	text: string;
+	recommended?: boolean;
+};
+export type TurnQuickReplies = {
+	replies: QuickReply[];
+	sequence: number;
+};
 export type DiffFile = {
 	path: string;
 	oldPath?: string;
@@ -37,6 +46,7 @@ export type ConversationTurn = {
 	diff?: TurnDiff;
 	artifacts?: TurnArtifactChange[];
 	plan?: ConversationPlan;
+	quickReplies?: TurnQuickReplies;
 	usageLimit?: ConversationUsageLimit;
 	retryOfTurnId?: string;
 	hasRetryAttempt?: boolean;

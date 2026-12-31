@@ -65,6 +65,25 @@ func TestWakeTurnReplyIsTheTextAfterTheLastToolCall(t *testing.T) {
 		t.Fatalf("reply opening with dots as code = %q %v, want them kept as code", reply, err)
 	}
 
+	for i, c := range []struct{ summary, want string }{
+		{"mcp__ao__suggest_replies", "D is merged; start E?"},
+		{"Called ao/suggest_replies", "D is merged; start E?"},
+		{"Inspect suggest_replies validation", ""},
+	} {
+		turn := fmt.Sprintf("wake-offer-%d", i)
+		start(turn)
+		say(turn, turn+"-text", "D is merged; start E?")
+		if err := s.UpsertActivity(ctx, conversation, "provider-"+turn, domain.ConversationActivity{
+			ID: turn + "-call", Kind: domain.ActivityKindMCPTool, Status: domain.ActivityStatusCompleted, Summary: c.summary, ProviderItemID: turn + "-call",
+		}, histClock); err != nil {
+			t.Fatal(err)
+		}
+		settle(turn, domain.TurnStateCompleted)
+		if _, reply, err := s.WakeTurnReply(ctx, turn); err != nil || reply != c.want {
+			t.Fatalf("reply written before %q = %q %v, want %q", c.summary, reply, err, c.want)
+		}
+	}
+
 	start("wake-silent")
 	say("wake-silent", "narration-2", "Let me message B.")
 	activity("wake-silent", "send-2", domain.ActivityKindCommand)

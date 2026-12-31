@@ -1009,7 +1009,7 @@ func (s *Service) moveTargetRefusal(ctx context.Context, project domain.ProjectR
 	if errors.Is(err, sessionmove.ErrBranchCheckedOut) {
 		if sessions, listErr := s.store.ListSessions(ctx, domain.ProjectID(project.ID)); listErr == nil {
 			for _, rec := range sessions {
-				if !rec.IsTerminated && rec.Metadata.Branch == branch {
+				if !rec.IsTerminated && rec.HoldsBranch() && rec.Metadata.Branch == branch {
 					name := rec.DisplayName
 					if name == "" {
 						name = string(rec.ID)

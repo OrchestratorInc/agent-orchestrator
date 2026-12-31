@@ -161,6 +161,7 @@ import { isSessionLink } from "../../lib/session-links";
 import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, ReplyArtifactCards, SessionLabelLink, TurnArtifactPaths, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
+import { QuickReplies, QuickReplyStrip } from "./QuickReplyStrip";
 import { BotMessageAction, BotMessageActions, BotReactionMarker, BotReplyPreview, ChatBotIdentity, REPLY_PREFIX } from "./BotMessageActions";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
@@ -237,7 +238,7 @@ import { WorkspacePathSegments } from "../ChangedFilesList";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { namedPath } from "../../lib/workspace-file-path";
 import { artifactDragProps } from "../../lib/reference-drag";
-import { parseArtifactCommentMessage } from "../../../shared/artifact-comment-batch";
+import { parseArtifactCommentMessage, type ArtifactCommentBatch } from "../../../shared/artifact-comment-batch";
 import { ArtifactCommentsLine } from "./AutomationMessage";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
@@ -1960,7 +1961,11 @@ function QueuedPromptButtons({ action }: { action: QueuedPromptAction }) {
 	);
 }
 
-function parseHumanMessageContent(message: ConversationMessage) {
+/** The first comment the user wrote in the batches a message carries, not one from the file's published link. */
+export const firstOwnComment = (batches: readonly ArtifactCommentBatch[] = []) =>
+	batches.flatMap((batch) => batch.comments).find((comment) => comment.feedback && !comment.shared)?.feedback;
+
+export function parseHumanMessageContent(message: ConversationMessage) {
 	const visibleText = humanVisibleText(splitCloudAttachmentReferences(message.text).text);
 	const outerComments = parseArtifactCommentMessage(visibleText);
 	const carried = outerComments && outerComments.batches.every((batch) => batch.path !== CANVAS_COMMENTS_PATH) ? outerComments : null;
@@ -1974,7 +1979,8 @@ function parseHumanMessageContent(message: ConversationMessage) {
 	const hasAttachments = excerptReferences.length > 0 || stripAttachments;
 	const hasLeadMedia = Boolean(carried) || hasAttachments;
 	const showBubble = Boolean(body) || !hasLeadMedia;
-	return { carried, canvasParts, visibleMessageText, excerptReferences, body, attachments, stagedNames, stripAttachments, hasAttachments, hasLeadMedia, showBubble };
+	const comment = excerptReferences.find((excerpt) => excerpt.comment)?.comment ?? firstOwnComment(outerComments?.batches);
+	return { comment, carried, canvasParts, visibleMessageText, excerptReferences, body, attachments, stagedNames, stripAttachments, hasAttachments, hasLeadMedia, showBubble };
 }
 
 export function humanMessageClusterShape(message: ConversationMessage): { showBubble: boolean; hasLeadMedia: boolean } {
@@ -2516,6 +2522,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 	const botAction = useContext(BotMessageAction);
 	const rowBotActions = botAction && !bubble && !live && !renderingStreaming && message.text.trim().length > 0;
 	const showActions = rowCopy || rowBotActions || rollbackReady || retryReady;
+	const offersReplies = useContext(QuickReplies)?.messageId === message.id && !live && !renderingStreaming;
 	const selectable = !renderingStreaming && !message.streaming;
 	return (
 		<div
@@ -2604,6 +2611,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 			</ArtifactLinkReport.Provider>
 			</CommandSourceContext.Provider>
 			</div>
+			{offersReplies ? <QuickReplyStrip /> : null}
 			{beforeActions ? <div className="mt-2.5">{beforeActions}</div> : null}
 			{showActions ? (
 				// One action row for the completed answer, not one after every prose
@@ -5693,7 +5701,7 @@ function SentQuote({ annotations, onSelect, className }: {
  * changed course without a new exchange starting.
  */
 
-function parseSteerContent(activity: ConversationActivity) {
+export function parseSteerContent(activity: ConversationActivity) {
 	const annotations = steerAnnotations(activity.detail?.content);
 	const rawText = withoutAnnotationPlaceholder(activity.detail?.text ?? activity.summary, annotations.length);
 	const carried = parseArtifactCommentMessage(rawText);
@@ -5711,7 +5719,8 @@ function parseSteerContent(activity: ConversationActivity) {
 	});
 	const hasLeadMedia = Boolean(carried) || annotations.length > 0 || attachments.length > 0 || cloudAttachments.length > 0 || remainingContent.length > 0;
 	const showBubble = Boolean(body) || !hasLeadMedia;
-	return { annotations, carried, senderSessionId, body, attachments, stagedNames, cloudAttachments, remainingContent, hasLeadMedia, showBubble };
+	const comment = annotations.find((annotation) => annotation.comment)?.comment ?? firstOwnComment(carried?.batches);
+	return { comment, annotations, carried, senderSessionId, body, attachments, stagedNames, cloudAttachments, remainingContent, hasLeadMedia, showBubble };
 }
 
 export function steerActivityClusterShape(activity: ConversationActivity): { showBubble: boolean; hasLeadMedia: boolean } {

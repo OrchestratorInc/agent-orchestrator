@@ -1,6 +1,7 @@
-import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, orchestratorMessageText, orchestratorModeMarker, orchestratorTellText, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot, type ConversationTurn } from "../../types/conversation";
+import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, orchestratorMessageText, orchestratorModeMarker, orchestratorTellText, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot, type ConversationTurn, type QuickReply } from "../../types/conversation";
 import { SLACK_NEEDED_EVENT } from "../../../../../packages/shared/chat/slack";
 import { digestLines, isEmptyTell, isPlaceholderText, openQuestionAt, opensWithHiddenTag } from "../../../../../packages/shared/chat/wake-tags";
+import { mcpToolName } from "../../../../../packages/shared/chat/mcp-tool";
 import { botEras, withoutTag } from "../../lib/bot-chat";
 import { automationOf } from "./AutomationMessage";
 import { isPullRequestWatch } from "../../../../../packages/shared/chat/pull-request-automation";
@@ -171,6 +172,13 @@ const isSubagentResults = (item: ConversationItem | undefined) =>
 
 const WORK_STEPS: ReadonlySet<string> = new Set(["command", "file_change", "mcp_tool", "ao_action", "approval", "user_input"]);
 
+/** How the coding agents record a call of suggest_replies, as `quickreply.CallSummaries` lists them. */
+const OFFERS_REPLIES = /^(?:Called ao\/|Run mcp_ao_|mcp__ao__|ao(?:: |\/|\.|__?))?suggest_replies$/;
+
+/** suggest_replies only decorates the reply, so one called after it does not make that reply narration. */
+const isWorkStep = (item: ConversationItem) =>
+	item.kind === "activity" && WORK_STEPS.has(item.activityKind) && !(item.activityKind === "mcp_tool" && (mcpToolName(item).tool === "suggest_replies" || OFFERS_REPLIES.test(item.summary.trim())));
+
 /**
  * The turns AO opened, read from a chat's items before any view drops their
  * opening message: a bot chat hides AO's prompts, which would otherwise make a
@@ -189,7 +197,7 @@ export function daemonTurnIds({ items, turns }: Pick<ConversationSnapshot, "item
 	const eras = botEras(items, orchestratorModeMarker, v2);
 	for (const [index, item] of items.entries()) {
 		if (!item.turnId) continue;
-		if (item.kind === "activity" && WORK_STEPS.has(item.activityKind)) lastStep.set(item.turnId, Math.max(item.sequence, lastStep.get(item.turnId) ?? -1));
+		if (isWorkStep(item)) lastStep.set(item.turnId, Math.max(item.sequence, lastStep.get(item.turnId) ?? -1));
 		if (item.kind === "message" && item.role === "assistant" && item.text.trim() && !isDigestReply(item) && !isPlaceholderReply(item)) lastReply.set(item.turnId, Math.max(item.sequence, lastReply.get(item.turnId) ?? -1));
 		if (seen.has(item.turnId)) continue;
 		seen.add(item.turnId);
@@ -215,6 +223,38 @@ const isTold = (item: ConversationItem) => isOrchestratorMessage(item) && !isPla
 /** A reply or tell with something in it for the user. */
 const saysSomething = (item: ConversationItem) =>
 	(isSpoken(item) && !isDigestReply(item) && !isPlaceholderReply(item)) || isTold(item);
+
+export type OfferedReplies = { turnId: string; messageId: string; replies: readonly QuickReply[] };
+
+/**
+ * The quick replies the user can still pick: those of the last turn that offered any and said something, under the last
+ * thing it said, while nothing was said to the user since and they have written nothing. Work, a message that came
+ * into the turn or a question it went on from after the offer may have led it to another question, so the replies are
+ * gone then.
+ */
+export function offeredReplies({ items, turns }: Pick<ConversationSnapshot, "items" | "turns">, daemonTurns: ReadonlySet<string>): OfferedReplies | undefined {
+	const facts = turnFacts(turns);
+	const ofTurn = (turnId: string) => shownWakeItems(items.filter((item) => item.turnId === turnId), turns.find((entry) => entry.id === turnId), daemonTurns, false, facts);
+	const wrote = (item: ConversationItem) => isUserQueuePrompt(item) || isHumanSteer(item) || isAnsweredQuestion(item);
+	for (let at = turns.length - 1; at >= 0; at -= 1) {
+		const turn = turns[at]!;
+		if (!turn.quickReplies || turn.rolledBack || (turn.state !== "completed" && turn.state !== "recovered")) continue;
+		const { replies, sequence } = turn.quickReplies;
+		const later = new Set(turns.slice(at + 1).map((entry) => entry.id));
+		if (items.some((item) => wrote(item) && (item.sequence > sequence || (item.turnId !== undefined && later.has(item.turnId))))) return undefined;
+		const said = ofTurn(turn.id).findLast(saysSomething);
+		if (!said) continue;
+		if (said.kind === "activity" && said.detail?.orchestratorMessage?.kind !== "tell") return undefined;
+		if (items.some((item) => item.turnId === turn.id && item.sequence > sequence && (isWorkStep(item) || isSteer(item)))) return undefined;
+		const spoken = items.filter((item) => item.turnId === turn.id && item.sequence > sequence && isSpoken(item) && saysSomething(item)) as ConversationMessage[];
+		if (spoken.slice(0, -1).some((message) => asksUser(message.text.trim()))) return undefined;
+		const since = items.filter((item) => item.sequence > said.sequence && item.turnId !== turn.id);
+		const spokeSince = since.some((item) => !item.turnId && saysSomething(item)) ||
+			[...new Set(since.flatMap((item) => item.turnId ?? []))].some((turnId) => ofTurn(turnId).some((item) => item.sequence > said.sequence && saysSomething(item)));
+		return spokeSince ? undefined : { turnId: turn.id, messageId: said.id, replies };
+	}
+	return undefined;
+}
 
 /** A question card the user answered, rather than skipped or let lapse. */
 const isAnsweredQuestion = (item: ConversationItem) =>
