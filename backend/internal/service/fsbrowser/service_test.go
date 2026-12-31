@@ -136,7 +136,10 @@ func TestCreateMakesOneFolderInsideTheParent(t *testing.T) {
 		require.ErrorAs(t, err, &apiErr, name)
 		require.Equal(t, "FS_INVALID_NAME", apiErr.Code, name)
 	}
-	_, err = New().Create(t.Context(), "relative", "app")
-	require.ErrorAs(t, err, &apiErr)
-	require.Equal(t, "FS_PATH_NOT_ABSOLUTE", apiErr.Code)
+	for _, bad := range []string{"relative", path + string(filepath.Separator) + ".."} {
+		_, err = New().Create(t.Context(), bad, "app2")
+		require.ErrorAs(t, err, &apiErr, bad)
+		require.Equal(t, "FS_PATH_NOT_ABSOLUTE", apiErr.Code, bad)
+	}
+	require.NoDirExists(t, filepath.Join(parent, "app2"))
 }
