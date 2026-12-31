@@ -29,7 +29,7 @@ export function LocalOnlyRow() {
 				description={
 					<>
 						{t("settings.localOnly.description")}
-						{on && <span className="mt-1 block">{t(settings.localOnlyForced ? "settings.localOnly.forced" : "settings.localOnly.on")}</span>}
+						{settings.localOnlyForced && <span className="mt-1 block">{t("settings.localOnly.forced")}</span>}
 					</>
 				}
 			>
