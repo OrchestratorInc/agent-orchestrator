@@ -211,8 +211,6 @@ export function useCloudNotifications(
 	};
 }
 
-export type CloudNotifications = ReturnType<typeof useCloudNotifications>;
-
 /**
  * Whether the signed-in control plane has mentions and the personal inbox, as
  * the inbox probe learned it (or the last run did): "unknown" until then.

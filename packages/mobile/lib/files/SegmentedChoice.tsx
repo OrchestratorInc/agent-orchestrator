@@ -1,8 +1,8 @@
-import { Host } from "@expo/ui";
 import { Picker, Text } from "@expo/ui/swift-ui";
 import { accessibilityIdentifier, pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
 import { useThemeState } from "../ThemeProvider";
 import type { SegmentedChoiceProps } from "./SegmentedChoice.types";
+import { InlineHost } from "../native-host";
 
 export type { SegmentedChoiceOption, SegmentedChoiceProps } from "./SegmentedChoice.types";
 
@@ -15,7 +15,7 @@ export function SegmentedChoice<K extends string>({ value, options, onChange, ac
 	const { scheme } = useThemeState();
 	const selected = Math.max(0, options.findIndex((option) => option.key === value));
 	return (
-		<Host matchContents={{ vertical: true }} colorScheme={scheme} style={[{ alignSelf: "stretch" }, style]}>
+		<InlineHost matchContents={{ vertical: true }} colorScheme={scheme} style={[{ alignSelf: "stretch" }, style]}>
 			<Picker
 				label={accessibilityLabel}
 				selection={selected}
@@ -29,6 +29,6 @@ export function SegmentedChoice<K extends string>({ value, options, onChange, ac
 					<Text key={option.key} modifiers={[tag(index)]}>{option.label}</Text>
 				))}
 			</Picker>
-		</Host>
+		</InlineHost>
 	);
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FOCUS_VISIBLE_WITHIN, resetFocusVisibleWithinForTests, syncFocusVisibleWithin } from "./focus-visible-within";
+import { FOCUS_VISIBLE_WITHIN, installFocusVisibleWithin, KEYBOARD_FOCUS, resetFocusVisibleWithinForTests, syncFocusVisibleWithin } from "./focus-visible-within";
 
 function build() {
 	document.body.innerHTML = `<div id="row"><div id="actions"><button id="action">x</button></div></div><button id="other">y</button>`;
@@ -72,5 +72,37 @@ describe("focus-visible-within", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it("rings only the element a key press moved focus to", () => {
+		const { action, other } = build();
+		installFocusVisibleWithin();
+		action.focus();
+		expect(action.hasAttribute(KEYBOARD_FOCUS)).toBe(false);
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }));
+		other.focus();
+		expect(other.hasAttribute(KEYBOARD_FOCUS)).toBe(false);
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+		action.focus();
+		expect(action.hasAttribute(KEYBOARD_FOCUS)).toBe(true);
+		other.focus();
+		expect(action.hasAttribute(KEYBOARD_FOCUS)).toBe(false);
+		expect(other.hasAttribute(KEYBOARD_FOCUS)).toBe(true);
+		const pointerMove = (movementX: number) => document.dispatchEvent(Object.assign(new Event("pointermove"), { movementX, movementY: 0 }));
+		pointerMove(0);
+		action.focus();
+		expect(action.hasAttribute(KEYBOARD_FOCUS)).toBe(true);
+		pointerMove(4);
+		expect(action.hasAttribute(KEYBOARD_FOCUS)).toBe(true);
+		other.focus();
+		expect(other.hasAttribute(KEYBOARD_FOCUS)).toBe(false);
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+		action.focus();
+		other.focus();
+		expect(other.hasAttribute(KEYBOARD_FOCUS)).toBe(true);
+		document.dispatchEvent(new Event("pointerdown"));
+		expect(other.hasAttribute(KEYBOARD_FOCUS)).toBe(false);
+		action.focus();
+		expect(action.hasAttribute(KEYBOARD_FOCUS)).toBe(false);
 	});
 });

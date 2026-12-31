@@ -1,5 +1,5 @@
 import { aoBridge } from "./bridge";
-import { decodePath } from "./workspace-file-path";
+import { decodePath, isBareFileLineReference } from "./workspace-file-path";
 
 export function isModifiedLinkClick(event: Pick<MouseEvent, "metaKey" | "ctrlKey" | "altKey" | "shiftKey">): boolean {
 	return event.metaKey || event.ctrlKey || event.altKey || event.shiftKey;
@@ -62,10 +62,6 @@ export function workspaceFilePath(url: string, workspacePaths: string[]): string
 		.sort((left, right) => right.length - left.length)[0];
 }
 
-export function isWorkspaceFileLink(url: string, workspacePaths: string[]): boolean {
-	return workspaceFilePath(url, workspacePaths) !== undefined;
-}
-
 /**
  * Whether a chat href looks like a local file path worth asking the daemon to
  * resolve. This does not grant filesystem access: the session preview endpoint
@@ -77,9 +73,10 @@ export function isPotentialWorkspaceFileLink(url: string): boolean {
 
 	const path = decodedPath(trimmed);
 	if (!path || hasParentTraversal(path) || path.startsWith("//")) return false;
+	if (isBareFileLineReference(path)) return true;
 	if (/^[a-z][a-z\d+.-]*:/i.test(path) && !/^[a-z]:\//i.test(path)) return false;
 
-	return path.includes("/") || /^\.[^/]+$/.test(path) || /\.[a-z\d][a-z\d._-]*$/i.test(path);
+	return path.includes("/") || /^\.[^/]+$/.test(path) || /\.[a-z\d][a-z\d_-]*$/i.test(path);
 }
 
 export async function openLinkInSystemBrowser(url: string): Promise<void> {

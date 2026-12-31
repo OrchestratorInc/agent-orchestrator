@@ -134,15 +134,19 @@ func mustFileContentJSON(t *testing.T, content []ports.ChatContent) []byte {
 	return b
 }
 
-func TestFileReferenceOwnershipAndCombinedLimit(t *testing.T) {
+func TestFileReferenceOwnershipWithoutCountCap(t *testing.T) {
 	ref := testFileReference()
 	msg := ports.ChatUserMessage{Content: []ports.ChatContent{{Type: "file_reference", FileReference: &ref}}}
 	if validateFileReferenceContent(msg, "other") == nil {
 		t.Fatal("cross-session reference accepted")
 	}
 	msg.Excerpts = make([]ports.ChatExcerptReference, 8)
-	if validateFileReferenceContent(msg, "session") == nil {
-		t.Fatal("combined limit ignored")
+	for range 12 {
+		more := ref
+		msg.Content = append(msg.Content, ports.ChatContent{Type: "file_reference", FileReference: &more})
+	}
+	if err := validateFileReferenceContent(msg, "session"); err != nil {
+		t.Fatalf("21 annotations rejected: %v", err)
 	}
 }
 
@@ -251,5 +255,20 @@ func TestFileReferenceBlankRowsValidateAndDeliverWithoutExtraLines(t *testing.T)
 		if err := validateFileReferenceContent(msg, "session"); err == nil {
 			t.Fatalf("accepted embedded control characters: %q", invalid)
 		}
+	}
+}
+
+func TestRetryStagedImageKeepsWorkspaceFallback(t *testing.T) {
+	image := ports.ChatContent{Type: "image", MIMEType: "image/png", Data: "cG5n", StagedImage: true}
+	raw := string(mustFileContentJSON(t, []ports.ChatContent{image}))
+	if got, err := retryPromptContent(raw, nil); err != nil || len(got) != 0 {
+		t.Fatalf("file-only provider got %+v: %v", got, err)
+	}
+	if got, err := retryPromptContent(raw, ports.ChatCapabilities{ports.ChatCapabilityImages: true}); err != nil || len(got) != 1 || got[0].Data != image.Data {
+		t.Fatalf("native provider got %+v: %v", got, err)
+	}
+	image.StagedImage = false
+	if _, err := retryPromptContent(string(mustFileContentJSON(t, []ports.ChatContent{image})), nil); !errors.Is(err, ErrRetryUnsupported) {
+		t.Fatalf("inline image error = %v", err)
 	}
 }

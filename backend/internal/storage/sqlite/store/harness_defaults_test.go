@@ -2,12 +2,15 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 func TestHarnessDefaultsPersistIndependentlyAndReset(t *testing.T) {
@@ -44,5 +47,46 @@ func TestHarnessDefaultsPersistIndependentlyAndReset(t *testing.T) {
 	}
 	if reset.DefaultSessionMode != initial.DefaultSessionMode || reset.VersionRefresh != initial.VersionRefresh {
 		t.Fatal("harness defaults changed unrelated settings")
+	}
+}
+
+func TestDefaultModelAndStandaloneDefaultPersist(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	s := sqlitetest.MustOpenAt(t, dataDir)
+	initial, err := s.GetAppSettings(ctx)
+	if err != nil || initial.StandaloneDefault != (domain.StandaloneDefault{}) {
+		t.Fatalf("initial standalone default = %+v, %v", initial.StandaloneDefault, err)
+	}
+	value := domain.HarnessDefault{DefaultModel: "gpt-5", DefaultEffort: "high"}
+	if err := s.SetHarnessDefault(ctx, domain.HarnessCodex, value, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	standalone := domain.StandaloneDefault{Agent: domain.HarnessClaudeCode, Model: "opus", Effort: "max"}
+	if err := s.SetStandaloneDefault(ctx, standalone, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.GetAppSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := saved.HarnessDefaults["codex"]; got.DefaultModel != "gpt-5" || got.DefaultEffort != "high" {
+		t.Fatalf("harness default = %+v", got)
+	}
+	if saved.StandaloneDefault != standalone {
+		t.Fatalf("standalone default = %+v", saved.StandaloneDefault)
+	}
+	// Keys written by builds before defaultModel existed never become defaults.
+	raw, err := sql.Open("sqlite", "file:"+filepath.Join(dataDir, "ao.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	if _, err := raw.ExecContext(ctx, `UPDATE app_settings SET harness_defaults = json('{"aider":{"model":"old","effort":"low"}}') WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := s.GetAppSettings(ctx)
+	if err != nil || !legacy.HarnessDefaults["aider"].IsZero() {
+		t.Fatalf("legacy keys = %+v, %v", legacy.HarnessDefaults["aider"], err)
 	}
 }

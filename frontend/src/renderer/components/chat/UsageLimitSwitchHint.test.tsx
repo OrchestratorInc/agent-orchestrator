@@ -6,6 +6,7 @@ type Agent = { id: string; installation: { state: string }; authentication: { st
 const readiness = vi.hoisted(() => ({ agents: undefined as Agent[] | undefined }));
 const hostSettings = vi.hoisted(() => ({ value: undefined as { chatHarnesses?: string[] } | undefined }));
 vi.mock("../../hooks/useAgentReadinessQuery", () => ({
+	useEnsureAgentReadiness: () => true,
 	useAgentReadinessQuery: () => ({ data: readiness.agents ? { agents: readiness.agents } : undefined }),
 }));
 vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: hostSettings.value }) }));

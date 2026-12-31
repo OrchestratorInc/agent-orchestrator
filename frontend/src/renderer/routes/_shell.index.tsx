@@ -1,6 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { HomePage } from "../components/HomePage";
+import { NewChatPage } from "../components/NewChatPage";
+import { useUiStore } from "../stores/ui-store";
+import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
+import { validateNewChatSearch } from "./_shell.new";
 
+// Home is the New session page with the recent orchestrators under its composer.
 export const Route = createFileRoute("/_shell/")({
-	component: HomePage,
+	validateSearch: validateNewChatSearch,
+	component: HomeRoute,
 });
+
+function HomeRoute() {
+	const { project, host, report } = Route.useSearch();
+	const pageKey = useUiStore((state) => state.newChatPageKey);
+	return <NewChatPage key={`home:${host ?? "local"}:${pageKey}`} home projectId={project ?? STANDALONE_WORKSPACE_ID} hostId={host} report={report} />;
+}
