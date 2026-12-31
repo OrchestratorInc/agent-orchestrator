@@ -479,7 +479,8 @@ export function docPlugins(math: () => boolean): Plugin[] {
 		addressLinks,
 		keymap({
 			"Mod-z": undo,
-			"Shift-Mod-z": redo,
+			// Always handled: refused, the key would be tried again without Shift, which undoes.
+			"Shift-Mod-z": chainCommands(redo, () => true),
 			"Mod-y": redo,
 			"Mod-b": markCommand("strong"),
 			"Mod-i": markCommand("em"),
