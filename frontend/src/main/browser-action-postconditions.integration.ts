@@ -1255,9 +1255,10 @@ async function run(): Promise<void> {
 				await agentTurn(false);
 				await settlesAt(1280, "turn end must release the pinned size");
 				const vpAfter = (await replHost.execute(replSessionId, "run", {
-					code: "console.log(globalThis.__agentPage.viewportSize()?.width);",
-				})) as { output: string };
-				assert.notEqual(vpAfter.output.trim(), "1440", "the engine must forget the released size");
+					code: "console.log(JSON.stringify(globalThis.__agentPage.viewportSize()));",
+				})) as { ok: boolean; output: string };
+				assert.equal(vpAfter.ok, true, `vpAfter failed: ${JSON.stringify(vpAfter)}`);
+				assert.deepEqual(JSON.parse(vpAfter.output), { width: 1280, height: 960 }, "the engine must report the panel's size again");
 				process.stdout.write("REPL page size released at turn end passed\n");
 
 				windowContentWidth = 1100;
