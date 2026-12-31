@@ -1,3 +1,4 @@
+import { notifyManager } from "@tanstack/react-query";
 import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
 import { CloudErrorDetails } from "../CloudErrorDetails";
 import type { SendInput } from "../../lib/ui-usage-registry";
@@ -3303,10 +3304,15 @@ export const ChatComposer = memo(function ChatComposer({
 		const showPreparedSend = (files: PreparedSend["files"]) => {
 			if (preparedSend.current || !onPrepareSend || !draftScope || recoveringDelivery || savingQueuedEdit || contextReferences.length > 0) return;
 			const id = crypto.randomUUID();
-			const drop = onPrepareSend(id, { text: body, files, mentions: sendMentions, steer: Boolean(forceSteer) });
-			if (!drop) return;
-			preparedSend.current = { id, drop };
-			setPreparingSend(true);
+			// The box empties in the commit that draws the message, never a frame before it.
+			notifyManager.batch(() => {
+				const drop = onPrepareSend(id, { text: body, files, mentions: sendMentions, steer: Boolean(forceSteer) });
+				if (!drop) return;
+				preparedSend.current = { id, drop };
+				notifyManager.schedule(() => {
+					if (preparedSend.current?.id === id) setPreparingSend(true);
+				});
+			});
 		};
 		// Artifacts still being read attach first, then settle with the other files.
 		// One that could not be read stops the send and keeps the draft, as a file
