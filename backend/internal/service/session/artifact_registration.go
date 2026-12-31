@@ -238,7 +238,8 @@ func artifactVideoBands(dir, path string) (bands domain.ArtifactVideoBands) {
 		return domain.NewArtifactVideoBands(path, 0, domain.ArtifactVideoFacts{})
 	}
 	defer func() { _ = root.Close() }()
-	file, err := root.Open(filepath.FromSlash(path))
+	// O_NONBLOCK: opening a FIFO would otherwise block until a writer appears.
+	file, err := root.OpenFile(filepath.FromSlash(path), os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return domain.NewArtifactVideoBands(path, 0, domain.ArtifactVideoFacts{})
 	}

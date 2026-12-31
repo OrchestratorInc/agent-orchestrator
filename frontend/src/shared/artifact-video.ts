@@ -102,5 +102,6 @@ const CODECS: Record<string, string> = {
 };
 
 function codecName(codec: string | undefined): string {
-	return codec ? CODECS[codec] ?? "other" : "unknown";
+	if (!codec) return "unknown";
+	return Object.hasOwn(CODECS, codec) ? CODECS[codec] : "other";
 }

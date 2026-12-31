@@ -8,6 +8,14 @@ import { boxHeader } from "./share-video-codec";
 /** The largest index read; a video whose index is larger is unknown. */
 const MAX_INDEX = 64 << 20;
 const MAX_TOP_LEVEL = 4096;
+/** Boxes or elements parsed per video, so a crafted file cannot stall the main process; hours of cues fit. */
+const MAX_PARSED = 500_000;
+let parsed = 0;
+
+function countParsed(): void {
+	if (++parsed > MAX_PARSED) throw new Error("The video index has too many entries.");
+}
+
 /** A frame held longer, as in a paused screen recording, counts as this many seconds between keyframes. */
 const MAX_FRAME_SECONDS = 0.25;
 
@@ -40,7 +48,9 @@ async function mp4Facts(handle: FileHandle, size: number): Promise<ArtifactVideo
 		if (!box) return {};
 		if (box.type === "moov") {
 			if (box.size > MAX_INDEX) return {};
-			return movieFacts(await readAt(handle, offset + box.headerSize, box.size - box.headerSize), framesFirst);
+			const movie = await readAt(handle, offset + box.headerSize, box.size - box.headerSize);
+			parsed = 0;
+			return movieFacts(movie, framesFirst);
 		}
 		framesFirst ||= box.type === "mdat";
 		offset += box.size;
@@ -58,6 +68,7 @@ function boxes(body: Buffer): Box[] {
 	for (let at = 0; at + 8 <= body.length; ) {
 		const box = boxHeader(body.subarray(at, at + 16), body.length - at);
 		if (!box) break;
+		countParsed();
 		found.push({ type: box.type, body: body.subarray(at + box.headerSize, at + box.size) });
 		at += box.size;
 	}
@@ -196,6 +207,7 @@ function elements(body: Buffer): Array<{ id: number; body: Buffer }> {
 	for (let at = 0; at < body.length; ) {
 		const element = elementHeader(body.subarray(at, at + 12));
 		if (element?.size === undefined || at + element.headerSize + element.size > body.length) break;
+		countParsed();
 		found.push({ id: element.id, body: body.subarray(at + element.headerSize, at + element.headerSize + element.size) });
 		at += element.headerSize + element.size;
 	}
@@ -229,6 +241,7 @@ async function webmFacts(handle: FileHandle, size: number): Promise<ArtifactVide
 	};
 	let offset: number | undefined = start;
 	for (let visits = 0; offset !== undefined && offset < size && !top.has(CUES) && visits < MAX_TOP_LEVEL; visits++) offset = await read(offset);
+	parsed = 0;
 	const cuesSeek = elements(top.get(SEEK_HEAD) ?? Buffer.alloc(0)).find((seek) => uint(elementAt(seek.body, SEEK_TARGET)) === CUES);
 	const cuesAt = uint(elementAt(cuesSeek?.body, SEEK_POSITION));
 	if (!top.has(CUES) && cuesAt > 0 && start + cuesAt < size) await read(start + cuesAt);
