@@ -146,7 +146,7 @@ export async function persistManualHostEdit(
  * account directory's addresses do, so a typed tunnel is ranked and polled as
  * a tunnel.
  */
-function manualEndpoint(cfg: ServerConfig): Endpoint {
+export function manualEndpoint(cfg: ServerConfig): Endpoint {
 	const secure = cfg.secure === true;
 	return {
 		kind: endpointKindForHost(normalizeServerHost(cfg.host), secure),
