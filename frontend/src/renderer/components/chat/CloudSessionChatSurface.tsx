@@ -103,7 +103,7 @@ import { CloudAttachmentSourceProvider } from "./CloudMessageAttachments";
 import { LOCAL_TURN_PREFIX, recordCloudSend, rememberCloudUpload, sentCloudAttachments, settleCloudSend, useCloudSends, withCloudSends, type CloudSentMessage, type CloudSteerOutcomes, type PreparedSend } from "../../lib/cloud-sent-messages";
 import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
 import { CommandRunsContext, useCommandRuns } from "./CommandRuns";
-import { cloudAttachmentReference, cloudMessageAttachments, splitCloudAttachmentReferences, uploadCloudAttachment} from "../../lib/cloud-attachments";
+import { cloudAttachmentReference, cloudMessageAttachments, splitCloudAttachmentReferences, steerContent, uploadCloudAttachment} from "../../lib/cloud-attachments";
 import { approvalStepDown, CLOUD_SETTINGS_WAIT_MS, cloudSettingsReady, lastSentApproval, pickCloudApproval, savedCloudApproval, settleCloudApproval, storedUnsavedApproval, unreadCloudApproval, type CloudApprovalPick } from "../../../../../packages/shared/chat/cloud-approval";
 import type { ApprovalModeLimits } from "./TurnSettingsBar";
 import { SharedComposerNotice } from "./SharedComposerNotice";
@@ -1091,18 +1091,6 @@ export function cloudAnnotationContent(excerpts: readonly ChatDraftExcerptRefere
 		}),
 		...fileReferences.map((reference) => ({ type: "file_reference", fileReference: reference, annotationId: reference.id, annotationOrder: reference.order })),
 	].sort((a, b) => (a.annotationOrder ?? 0) - (b.annotationOrder ?? 0));
-}
-
-/** A queued message's quotes as a steer row reads them, under excerpt.reference. */
-function steerContent(content: readonly ConversationContentSummary[] | undefined): ConversationContentSummary[] | undefined {
-	if (!content?.length) return undefined;
-	return content.map((block) => block.type !== "excerpt" ? block : {
-		type: "excerpt", text: block.text,
-		excerpt: { selectedText: block.text, reference: {
-			id: block.annotationId, order: block.annotationOrder, conversationId: block.sourceConversationId,
-			messageId: block.sourceMessageId, revision: block.sourceRevision, text: block.text, comment: block.comment, snapshot: block.snapshot,
-		} },
-	});
 }
 
 function latestLoginCandidate(snapshot: ConversationSnapshot) {

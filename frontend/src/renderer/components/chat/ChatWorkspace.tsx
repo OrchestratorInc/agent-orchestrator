@@ -11,6 +11,7 @@ import { moveKey, useMoveStore } from "../../lib/move-runner";
 import type { ChatSelectionFrame } from "../../hooks/useChatSelectionPosition";
 import { FileAnnotationContext, type FileAnnotationContextValue } from "./FileAnnotationPreview";
 import { useChatFind } from "../../hooks/useChatFind";
+import { userSideWords } from "../../lib/chat-message-words";
 import { occurrenceKey, type FindOccurrence } from "../../lib/chat-find";
 import { clearChatFlash, flashChatMessage } from "../../lib/chat-flash";
 import "./chat-find.css";
@@ -10097,9 +10098,7 @@ function groupPreview(group: TimelineGroup): GroupPreview {
 		(item): item is ConversationActivity => item.kind === "activity",
 	);
 	const title = previewText(
-		userMessage?.kind === "message"
-			? userMessage.text
-			: firstActivity?.summary || "Conversation update",
+		(userMessage && userSideWords(userMessage).text) || firstActivity?.summary || "Conversation update",
 		120,
 	);
 	const detailSource =

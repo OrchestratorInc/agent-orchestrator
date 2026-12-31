@@ -42,6 +42,7 @@ import {
 	type AppIcon,
 } from "@/components/app-icons";
 import { createContext, useContext, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { agentLabel } from "../../lib/agent-options";
 import { fileMediaKind } from "../../lib/file-media";
@@ -59,7 +60,7 @@ import { Pressable } from "../ui/pressable";
 import type { ConversationActivity, ConversationItem, ConversationMessage } from "../../types/conversation";
 import { FileChip } from "./ChatFileIcon";
 import { ChatMarkdown, FileReference, SessionLabelLink, useChatBrowserOpen, useWorkspaceFile } from "./ChatMarkdown";
-import { formatMessageTimestamp, humanBubbleClass, MessageTimestamp, QueuedNote } from "./ChatTimelineItems";
+import { firstOwnComment, formatMessageTimestamp, humanBubbleClass, MessageTimestamp, QueuedNote } from "./ChatTimelineItems";
 import { cachedBy, Folded } from "./WorkerUpdates";
 import { readCloudFeedbackText, samePullRequest, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type PullRequestState, type ReviewComment } from "../../../../../packages/shared/chat/pull-request-automation";
 import { firstLineTime, LOGIN, pullRequestLineFacts, pullRequestLineKey, pullRequestRef, readPullRequestMessage } from "../../../../../packages/shared/chat/pull-request-watch";
@@ -623,6 +624,28 @@ function YourAction({ queued, createdAt, children }: { queued?: boolean; created
 			{queued ? <QueuedNote /> : null}
 		</div>
 	);
+}
+
+/** What the user did or asked through AO, as the one line UserActionBody leads with; undefined for what AO itself reports. */
+export function userActionText(action: Automation, t: TFunction): string | undefined {
+	switch (action.kind) {
+		case "fileFeedback":
+			return action.comments.find((comment) => comment.feedback)?.feedback ?? action.comments[0]?.path;
+		case "diffSelection":
+			return action.instruction || action.path;
+		case "gitAction":
+			return t(GIT_ACTIONS[action.action].label, { base: action.base ?? "main" });
+		case "browserFeedback": {
+			const [first] = action.annotations.items;
+			return first && (first.comment || t("chat.automation.visualChanges", { count: first.changes.length }));
+		}
+		case "artifactComments": {
+			const batches = [action.batch, ...(action.more ?? [])];
+			return firstOwnComment(batches) ?? t("artifactComments.local.count", { count: batches.flatMap((batch) => batch.comments).length });
+		}
+		default:
+			return undefined;
+	}
 }
 
 function UserActionBody({ action }: { action: UserAction }) {
