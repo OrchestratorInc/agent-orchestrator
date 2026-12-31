@@ -6125,7 +6125,8 @@ export function Timeline({
 		[subagentPanelEnabled, subagentTurns, unloaded],
 	);
 	const readsSubagentSessions = hasSubagentSpawns || (Boolean(hasOlder) && subagentPanelEnabled);
-	const entriesKnown = subagentsInTabs && (!readsSubagentSessions || readSubagentSessions !== undefined);
+	const subagentsKnown = !timelineHistoryPending && (!readsSubagentSessions || readSubagentSessions !== undefined);
+	const entriesKnown = subagentsInTabs && subagentsKnown;
 	const entries = useStableValue(useMemo(() => entriesKnown ? subagentEntries(subagents, snapshot.harness) : undefined, [entriesKnown, snapshot.harness, subagents]));
 	const onSubagentEntries = subagentTabs?.onChange;
 	useEffect(() => {
@@ -6141,9 +6142,9 @@ export function Timeline({
 	const reportSubagents = subagentPanel?.onAvailableChange;
 	useEffect(() => {
 		if (!reportSubagents) return;
-		reportSubagents(hasSubagents);
-		return () => reportSubagents(false);
-	}, [hasSubagents, reportSubagents]);
+		reportSubagents(hasSubagents || (subagentsKnown ? false : undefined));
+		return () => reportSubagents(undefined);
+	}, [hasSubagents, reportSubagents, subagentsKnown]);
 	const revealSubagents = subagentPanel?.reveal;
 	const openSubagentTab = subagentTabs?.open;
 	const subagentLaunch = useLatestCallback((launchId: string) => subagents.find((ref) => ref.launch.id === launchId)?.launch);
