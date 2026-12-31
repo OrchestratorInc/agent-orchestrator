@@ -195,7 +195,7 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 	const { agentId, catalog, value, mode, effort, onEffortChange, onValidityChange } = props;
 	const models = catalog?.models;
 	const selectedModel = value || models?.find((item) => item.isDefault)?.id || "";
-	const { selected, invalidEffort } = useModelTuning({
+	const { selected, invalidEffort, effortChoices, unverifiedEfforts } = useModelTuning({
 		models,
 		model: selectedModel,
 		effort,
@@ -213,7 +213,7 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 	const blocking = invalidEffort || (Boolean(props.warning) && !models?.length);
 	useEffect(() => onValidityChange(!blocking), [onValidityChange, blocking]);
 	const reported = selected?.efforts?.filter((level) => level && level.toLowerCase() !== "default");
-	const options = reported ?? (effort ? [effort] : []);
+	const options = effortChoices.length > 0 ? effortChoices : (reported ?? (effort ? [effort] : []));
 	// An agent that picks its own model for each mode lists its modes as the models.
 	const modes = catalog?.selectionMode === "mode";
 	const defaultMode = modes ? models?.find((item) => item.isDefault && isConcreteModelID(item.id))?.id : undefined;
@@ -250,7 +250,8 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 			},
 		efforts: modes || variants ? [] : options.map((level) => ({ value: level, label: formatEffortLabel(level, t) })),
 		// Unset follows the model's own default, which the picker names.
-		effort: effort || fallbackEffort(options, selected?.defaultEffort) || selected?.defaultEffort || undefined,
+		effort: effort || (unverifiedEfforts ? undefined : fallbackEffort(options, selected?.defaultEffort) || selected?.defaultEffort || undefined),
+		unverifiedEfforts: !modes && !variants && unverifiedEfforts,
 		onPickEffort: (next) => {
 			// An effort edit must stay attached to the model whose levels were offered.
 			if (!props.onChoice) {
