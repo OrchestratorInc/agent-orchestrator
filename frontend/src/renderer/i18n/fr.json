@@ -1039,8 +1039,6 @@
 	"browser.signins.notReloaded_one": "{{count}} session en cours a encore les anciennes connexions. Réessayez.",
 	"browser.signins.notReloaded_other": "{{count}} sessions en cours ont encore les anciennes connexions. Réessayez.",
 	"browser.signins.notReloaded_many": "{{count}} sessions en cours ont encore les anciennes connexions. Réessayez.",
-	"browser.continueElsewhere.openIn": "Ouvrir dans {{browser}}",
-	"browser.continueElsewhere.openInYourBrowser": "Ouvrir dans votre navigateur",
 	"browser.continueElsewhere.continueIn": "Continuer dans {{browser}}",
 	"browser.continueElsewhere.continueInYourBrowser": "Continuer dans votre navigateur",
 	"browser.continueElsewhere.openedIn": "Ouvert dans {{browser}}",

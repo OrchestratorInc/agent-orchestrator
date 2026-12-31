@@ -1015,8 +1015,6 @@
 	"browser.signins.cleared": "Anmeldungen aus {{project}} gelöscht.",
 	"browser.signins.notReloaded_one": "{{count}} laufende Sitzung hat noch die alten Anmeldungen. Versuche es erneut.",
 	"browser.signins.notReloaded_other": "{{count}} laufende Sitzungen haben noch die alten Anmeldungen. Versuche es erneut.",
-	"browser.continueElsewhere.openIn": "In {{browser}} öffnen",
-	"browser.continueElsewhere.openInYourBrowser": "In deinem Browser öffnen",
 	"browser.continueElsewhere.continueIn": "In {{browser}} fortfahren",
 	"browser.continueElsewhere.continueInYourBrowser": "In deinem Browser fortfahren",
 	"browser.continueElsewhere.openedIn": "In {{browser}} geöffnet",

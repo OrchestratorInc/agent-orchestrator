@@ -8043,7 +8043,6 @@ html[data-new-desktop-ui] .browser-panel__tab-agent-ring {
 	background: var(--color-interactive-active);
 	font-family: var(--font-family-base);
 	font-size: var(--font-size-sm);
-	text-align: center;
 	transition:
 		border-color var(--duration-fast) var(--ease-out),
 		box-shadow var(--duration-fast) var(--ease-out);
@@ -8051,7 +8050,6 @@ html[data-new-desktop-ui] .browser-panel__tab-agent-ring {
 
 .browser-panel__url-input:focus,
 .browser-panel__url-input:focus-visible {
-	text-align: left;
 	border-color: color-mix(in oklab, var(--ring) 60%, var(--color-border));
 	box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring) 45%, transparent);
 	outline: none;
@@ -8067,43 +8065,64 @@ html[data-new-desktop-ui] .browser-panel__tab-agent-ring {
 	height: 23px;
 	border-radius: var(--radius-sm);
 	color: var(--fg-muted);
-	background: var(--surface);
-	box-shadow: 0 1px 4px color-mix(in srgb, black 18%, transparent);
-	opacity: 0;
-	pointer-events: none;
 }
 
 .browser-panel__url-copy {
-	right: 30px;
+	right: 28px;
 }
 
 .browser-panel__url-copy--only {
 	right: 3px;
 }
 
-.browser-panel__url-wrap:hover:not(:has(.browser-panel__url-input:focus)) :is(.browser-panel__url-external, .browser-panel__url-copy),
-:is(.browser-panel__url-external, .browser-panel__url-copy):focus-visible {
-	opacity: 1;
-	pointer-events: auto;
-}
-
-/* The revealed actions float over the field. Reserve their width on that
-   side so a long URL ellipsizes before the buttons instead of running
-   underneath them. */
+/* The buttons always show, so their width is always reserved and the address never moves. */
 .browser-panel__url-input {
+	padding-inline: 10px;
 	text-overflow: ellipsis;
 }
 
-.browser-panel__url-wrap:hover:not(:has(.browser-panel__url-input:focus)):has(.browser-panel__url-copy) > .browser-panel__url-input,
-.browser-panel__url-wrap:has(.browser-panel__url-copy):has(.browser-panel__url-external:focus-visible) > .browser-panel__url-input,
-.browser-panel__url-wrap:has(.browser-panel__url-copy):has(.browser-panel__url-copy:focus-visible) > .browser-panel__url-input {
-	padding-inline-end: 29px;
+.browser-panel__url-wrap:has(.browser-panel__url-copy) > :is(.browser-panel__url-input, .browser-panel__url-label) {
+	padding-inline-end: 30px;
 }
 
-.browser-panel__url-wrap:hover:not(:has(.browser-panel__url-input:focus)):has(.browser-panel__url-external) > .browser-panel__url-input,
-.browser-panel__url-wrap:has(.browser-panel__url-external):has(.browser-panel__url-external:focus-visible) > .browser-panel__url-input,
-.browser-panel__url-wrap:has(.browser-panel__url-external):has(.browser-panel__url-copy:focus-visible) > .browser-panel__url-input {
-	padding-inline-end: 56px;
+.browser-panel__url-wrap:has(.browser-panel__url-external) > :is(.browser-panel__url-input, .browser-panel__url-label) {
+	padding-inline-end: 55px;
+}
+
+/* The domain and title draw over the resting field, which keeps the address for assistive tech. */
+.browser-panel__url-input[data-resting] {
+	color: transparent;
+}
+
+.browser-panel__url-label {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	overflow: hidden;
+	padding-inline: 11px;
+	font-size: var(--font-size-sm);
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+.browser-panel__url-domain,
+.browser-panel__url-title {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.browser-panel__url-domain {
+	flex: 0 0 auto;
+	max-width: 100%;
+	color: var(--fg);
+}
+
+.browser-panel__url-title {
+	flex: 0 1 auto;
+	min-width: 0;
+	color: var(--fg-muted);
 }
 
 .browser-panel__content {

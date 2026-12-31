@@ -1015,8 +1015,6 @@
 	"browser.signins.cleared": "{{project}}에서 로그인 정보를 지웠습니다.",
 	"browser.signins.notReloaded_one": "실행 중인 세션 {{count}}개에 이전 로그인 정보가 남아 있습니다. 다시 시도하세요.",
 	"browser.signins.notReloaded_other": "실행 중인 세션 {{count}}개에 이전 로그인 정보가 남아 있습니다. 다시 시도하세요.",
-	"browser.continueElsewhere.openIn": "{{browser}}에서 열기",
-	"browser.continueElsewhere.openInYourBrowser": "내 브라우저에서 열기",
 	"browser.continueElsewhere.continueIn": "{{browser}}에서 계속",
 	"browser.continueElsewhere.continueInYourBrowser": "내 브라우저에서 계속",
 	"browser.continueElsewhere.openedIn": "{{browser}}에서 열었습니다",

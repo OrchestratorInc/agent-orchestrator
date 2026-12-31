@@ -1018,8 +1018,6 @@
 	"browser.signins.cleared": "Sign-ins cleared from {{project}}.",
 	"browser.signins.notReloaded_one": "{{count}} running session still has the old sign-ins. Try again.",
 	"browser.signins.notReloaded_other": "{{count}} running sessions still have the old sign-ins. Try again.",
-	"browser.continueElsewhere.openIn": "Open in {{browser}}",
-	"browser.continueElsewhere.openInYourBrowser": "Open in your browser",
 	"browser.continueElsewhere.continueIn": "Continue in {{browser}}",
 	"browser.continueElsewhere.continueInYourBrowser": "Continue in your browser",
 	"browser.continueElsewhere.openedIn": "Opened in {{browser}}",
