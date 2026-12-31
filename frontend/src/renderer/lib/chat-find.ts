@@ -82,11 +82,13 @@ export function* findTextRanges(source: string, query: string): Generator<{ star
 	const needle = foldFindText(query).text.trim();
 	if (!needle) return;
 	const folded = foldFindText(source);
+	const hangul = !folded.identity && /\p{Script=Hangul}/u.test(needle);
 	for (let from = 0; from < folded.text.length;) {
 		const start = folded.text.indexOf(needle, from);
 		if (start < 0) break;
 		const end = start + needle.length;
 		if (/^\p{M}/u.test(folded.text.slice(end))) { from = end; continue; }
+		if (hangul && ((start > 0 && folded.starts[start - 1] === folded.starts[start]) || (end < folded.text.length && folded.ends[end - 1] === folded.ends[end]))) { from = start + 1; continue; }
 		yield { start: folded.identity ? start : folded.starts[start], end: folded.identity ? end : folded.ends[end - 1] };
 		from = end;
 		while (!folded.identity && from < folded.text.length && folded.starts[from] < folded.ends[end - 1]) from++;
