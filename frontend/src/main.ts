@@ -11,6 +11,7 @@ import { SideCloseController } from "./main/side-close-controller";
 import { SideLaunchRecovery } from "./main/side-launch-recovery";
 import { launchTriageInTerminal } from "./main/triage-launch";
 import { initializeDesktopLog } from "./main/desktop-log";
+import { localOnly, readLocalOnly, telemetryEnv } from "./main/local-only";
 import { syncMacWindowButtons } from "./main/window-chrome";
 import { MAC_INTERFACE_V2_EDGE_EXTRA, MAC_TRAFFIC_LIGHT_ROW_HEIGHT, MAC_WINDOW_BUTTON_X, MAC_WINDOW_BUTTON_RADIUS } from "./shared/window-chrome";
 import { finishUpdateQuit } from "./main/update-quit";
@@ -354,7 +355,7 @@ import { computerName, registerRemotesIpc, remotesFilePath } from "./main/remote
 import { startLentLinks } from "./main/lent-links";
 import { startLiveCopy } from "./main/browser-live-copy";
 import { sealSavedPasswords, setPasswordCipher, type RemoteEntry } from "./main/remotes-store";
-import { createLocalHostIdentity } from "./main/remote-request";
+import { createLocalHostIdentity, restrictRemotesToOwnNetwork } from "./main/remote-request";
 import { RemoteRegistry } from "./main/remote-registry";
 import { startRemoteProxy } from "./main/remote-proxy";
 import { createLoopbackTunnels } from "./main/loopback-tunnel";
@@ -674,7 +675,7 @@ function menuQuitWithTelemetry(fromShortcut: boolean): void {
 }
 /** Usage analytics on for the renderer: the same conditions that hand out its PostHog bootstrap. */
 function exitFeedbackAnalyticsOn(): boolean {
-	return telemetryPolicyController !== null && !telemetryIdentity.isOptedOut() && desktopPostHogEnabled(process.env, app.isPackaged, import.meta.env.VITE_AO_POSTHOG_KEY?.trim() || DEFAULT_POSTHOG_PROJECT_KEY, existsSync);
+	return telemetryPolicyController !== null && !telemetryIdentity.isOptedOut() && desktopPostHogEnabled(telemetryEnv, app.isPackaged, import.meta.env.VITE_AO_POSTHOG_KEY?.trim() || DEFAULT_POSTHOG_PROJECT_KEY, existsSync);
 }
 function decideExitFeedbackNow() {
 	if (systemSessionEnding || isUpdateRestartRequested() || browserQuitRequested) return null;
@@ -1210,6 +1211,7 @@ function setDaemonStatus(nextStatus: DaemonStatus): void {
 	if (nextStatus.state === "ready") void telemetryIdentity.flush();
 	else telemetryIdentity.invalidate();
 	getShellWebContents()?.send("daemon:status", daemonStatus);
+	if (becameReady && !localOnly && readLocalOnly({}, desktopDataDir)) relaunchApp();
 	if (becameReady) onDaemonReady?.();
 	if (nextStatus.state === "ready") {
 		establishBrowserRuntimeLink();
@@ -4262,7 +4264,7 @@ async function daemonLifetimeSessions(): Promise<number | null> {
 }
 ipcMain.handle("telemetry:getBootstrap", async () => {
 	await telemetryPolicyReady;
-	if (!telemetryPolicyController || !desktopPostHogEnabled(process.env, app.isPackaged, import.meta.env.VITE_AO_POSTHOG_KEY?.trim() || DEFAULT_POSTHOG_PROJECT_KEY, existsSync)) return null;
+	if (!telemetryPolicyController || !desktopPostHogEnabled(telemetryEnv, app.isPackaged, import.meta.env.VITE_AO_POSTHOG_KEY?.trim() || DEFAULT_POSTHOG_PROJECT_KEY, existsSync)) return null;
 	// Opted out: no bootstrap, so the renderer never constructs a PostHog client.
 	if (telemetryIdentity.isOptedOut()) return null;
 	const runFile = runFilePath();
@@ -4549,6 +4551,7 @@ void app.whenReady().then(() => sealSavedPasswords(remotesFilePath())).catch((er
 const remotesLocalIdentity = createLocalHostIdentity(() => daemonStatus.state === "ready" && daemonStatus.port
 	? { port: daemonStatus.port, pid: daemonStatus.pid, generation: daemonAttachmentGeneration }
 	: null);
+restrictRemotesToOwnNetwork(localOnly);
 const remotesIpc = registerRemotesIpc(ipcMain, {
 	file: remotesFilePath(),
 	registry: remoteRegistry,
@@ -4980,6 +4983,9 @@ ipcMain.on("appState:firstRunLaunch", (event) => {
 ipcMain.on("appState:sideBySide", (event) => {
 	event.returnValue = !cliShadowEnabled(process.env, app.isPackaged);
 });
+ipcMain.on("appState:localOnly", (event) => {
+	event.returnValue = localOnly;
+});
 ipcMain.handle("appState:getFirstRunProjectPrompt", async (): Promise<"pending" | "seen"> => {
 	const runFile = runFilePath();
 	return runFile ? readFirstRunProjectPrompt(path.dirname(runFile)) : "seen";
@@ -5071,11 +5077,14 @@ ipcMain.handle("updates:install", (_event, confirmedVersion?: string) => quitAnd
 // already off on the failed path, so quitting can't apply a half-prepared build.
 ipcMain.handle("updates:relaunch", () => {
 	recordUpdateDiagnostic("retry-relaunch-requested");
+	relaunchApp();
+});
+function relaunchApp(): void {
 	exitFeedbackGate.bypass();
 	preserveAgentsOnQuit = true;
 	app.relaunch();
 	desktopQuit.quitCompletely();
-});
+}
 
 // Whether THIS boot is a post-update relaunch, so the startup loader can show
 // "Updating / Restarting" copy instead of the normal "Connecting" phrases. The
@@ -5870,7 +5879,7 @@ void app.whenReady().then(async () => {
 	};
 	const policyController = new DesktopTelemetryController({
 		authority,
-		environmentAllowsEvents: rendererTelemetryEnabled(process.env, app.isPackaged),
+		environmentAllowsEvents: rendererTelemetryEnabled(telemetryEnv, app.isPackaged),
 		transportFactory: () => initMainSentry(app.getVersion(), desktopDataDir, app.getPath("userData"), isDev),
 		clearTransportCache: () => clearMainSentryCache(app.getPath("userData")),
 		clearRendererQueues: clearRendererTelemetryQueues,
@@ -6065,7 +6074,7 @@ void app.whenReady().then(async () => {
 	if (browserQuitRequested) return;
 	// Not awaited: launch must not wait on this network fetch (up to 10 s). It
 	// runs once the window exists so its dialogs attach to it.
-	if (app.isPackaged) {
+	if (app.isPackaged && !localOnly) {
 		void import("./main/desktop-version-floor")
 			.then(({ checkDesktopVersionFloor }) => checkDesktopVersionFloor({
 					parent: () => mainWindow,

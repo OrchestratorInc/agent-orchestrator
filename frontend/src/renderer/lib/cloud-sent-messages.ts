@@ -140,7 +140,7 @@ export type CloudSteerOutcomes = ReadonlyMap<string, { state: "pending" | "steer
 
 export interface PreparedSend extends Pick<ChatComposerDelivery, "mentions" | "excerpts" | "fileReferences"> {
 	text: string;
-	files: { id: string; name: string; mimeType: string; bytes?: number; file?: Blob; data?: string }[];
+	files: { id: string; name: string; mimeType: string; bytes?: number; file?: Blob; data?: string; stagedPath?: string }[];
 	steer: boolean;
 }
 

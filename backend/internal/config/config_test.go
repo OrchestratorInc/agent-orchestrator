@@ -893,3 +893,36 @@ func TestLoadTerminateOnPRMerge(t *testing.T) {
 		})
 	}
 }
+
+func TestLocalOnlyOverridesEveryOtherSetting(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AO_DATA_DIR", dir)
+	t.Setenv("AO_LOCAL_ONLY", "")
+	t.Setenv("AO_TELEMETRY_REMOTE", "posthog")
+	t.Setenv("AO_TELEMETRY_POSTHOG_KEY", "phc_test")
+	t.Setenv("AO_SENTRY_DSN", "https://key@errors.test/1")
+	t.Setenv("AO_CLOUD_CONTROL_PLANE_URL", "https://cloud.test")
+	t.Setenv("AO_HARNESS_UPDATE_CHECKS", "on")
+	check := func(want, forced bool) {
+		t.Helper()
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		outside := cfg.Telemetry.Remote != TelemetryRemoteOff || cfg.Telemetry.SentryDSN != "" || cfg.CloudControlPlaneURL != "" || cfg.HarnessUpdateChecks
+		if cfg.LocalOnly != want || cfg.LocalOnlyForced != forced || outside == want {
+			t.Fatalf("LocalOnly=%v forced=%v outside=%v, want LocalOnly=%v forced=%v", cfg.LocalOnly, cfg.LocalOnlyForced, outside, want, forced)
+		}
+	}
+	check(false, false)
+	if err := SaveLocalOnly(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	check(true, false)
+	if err := SaveLocalOnly(dir, false); err != nil {
+		t.Fatal(err)
+	}
+	check(false, false)
+	t.Setenv("AO_LOCAL_ONLY", "1")
+	check(true, true)
+}
