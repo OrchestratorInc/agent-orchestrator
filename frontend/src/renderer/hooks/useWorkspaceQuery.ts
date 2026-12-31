@@ -1232,7 +1232,7 @@ async function withSharedArtifactFiles(
 	const version = cloudArtifactVersion(session);
 	const withLastFiles = () => {
 		const files = reads.last.get(key);
-		return files ? { ...session, artifactFiles: files } : session;
+		return files ? { ...session, artifactFiles: files } : { ...session, artifactFilesError: true };
 	};
 	const failed = reads.failed.get(key);
 	if (failed?.version === version && Date.now() - failed.at < SHARED_ARTIFACT_RETRY_MS) return withLastFiles();

@@ -190,6 +190,7 @@ describe("cloud sessions shared with this person", () => {
 			const firstRead = listSessionArtifactsMock.mock.calls.length;
 			expect(firstRead).toBeGreaterThan(0);
 			await act(async () => { await result.current.refetch(); });
+			expect(result.current.data?.[0]?.sessions[0]?.artifactFilesError).toBe(true);
 			await act(async () => { await result.current.refetch(); });
 			expect(listSessionArtifactsMock).toHaveBeenCalledTimes(firstRead);
 			now.mockReturnValue(start + SHARED_ARTIFACT_RETRY_MS + 10_000);
@@ -201,6 +202,7 @@ describe("cloud sessions shared with this person", () => {
 				await retryCloudArtifactFiles(result.current.client, "https://cp.example.com", "org-owner", "with-files", true);
 			});
 			await waitFor(() => expect(result.current.data?.[0]?.sessions[0]?.artifactFiles?.[0]?.path).toBe("plan.md"));
+			expect(result.current.data?.[0]?.sessions[0]?.artifactFilesError).toBeUndefined();
 		} finally {
 			now.mockRestore();
 		}

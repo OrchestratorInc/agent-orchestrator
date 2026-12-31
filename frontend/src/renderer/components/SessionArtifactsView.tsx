@@ -9,14 +9,14 @@ import { ChevronLeft, ChevronRight, Code2, Eye, FolderOpen, Maximize2, Minimize2
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import type { OpenArtifactsTargetId } from "../../shared/editor-handoff";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
-import { cloudArtifactFileUrl, cloudArtifactSessionFilesQueryKey, useCloudArtifactAccess, usePinnedArtifactUrl } from "../hooks/useCloudArtifacts";
+import { cloudArtifactFileUrl, useCloudArtifactAccess, usePinnedArtifactUrl } from "../hooks/useCloudArtifacts";
 import { useHostServesMediaVersions, useRestoreArtifactVersion, type CloudArtifactVersions } from "../hooks/useArtifactVersions";
 import { useArtifactFileChanges } from "../hooks/useArtifactFileChanges";
 import { useArtifactName, useMoreArtifacts } from "../hooks/useMoreArtifacts";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { CloudArtifactAccessError, sessionArtifactFileQueryOptions, type ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
-import { cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
+import { cloudSessionsQueryKey, retryCloudArtifactFiles } from "../hooks/useWorkspaceQuery";
 import { isMarkdownFilePath } from "../lib/markdown-frontmatter";
 import { isSheetPath } from "../lib/sheet-file";
 import { isSlideDeckPath } from "../lib/slide-deck";
@@ -1082,10 +1082,8 @@ export function SessionArtifactsView({
 	const listFailed = Boolean(session.artifactFilesError);
 	const retryArtifactList = useCallback(() => {
 		if (!cloud || !cloudOrgId) return;
-		void queryClient.refetchQueries({
-			queryKey: cloudArtifactSessionFilesQueryKey(cloudBaseUrl, cloudOrgId, session.id),
-		});
-	}, [cloud, cloudBaseUrl, cloudOrgId, queryClient, session.id]);
+		void retryCloudArtifactFiles(queryClient, cloudBaseUrl, cloudOrgId, session.id, session.cloud?.shared);
+	}, [cloud, cloudBaseUrl, cloudOrgId, queryClient, session.id, session.cloud?.shared]);
 	useEffect(() => {
 		if (!untilListed.current || (!listed && (listPending || listFailed))) return;
 		untilListed.current = false;
