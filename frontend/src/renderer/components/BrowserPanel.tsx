@@ -83,6 +83,7 @@ import { formatBrowserAnnotationMessages, type BrowserAnnotationSnapshot, type B
 import {
 	annotationBatch,
 	annotationDelivery,
+	annotationImages,
 	isSameAnnotationBatch,
 	noteAnnotationArrival,
 	planAnnotationDelivery,
@@ -284,10 +285,8 @@ export function useBrowserAnnotationQueue({
 				// A send from before the queue was reset may still be running.
 				if (previousTurn) await previousTurn;
 				if (delivery.batch !== annotationBatch(payload)) {
-					const images: BrowserAnnotationSnapshot[] = [
-						...payload.session.screenshots.map(({ mimeType, data }) => ({ mimeType, data })),
-						...(payload.snapshot ? [payload.snapshot] : []),
-					];
+					const pendingImages = annotationImages(delivery, payload);
+					const images: BrowserAnnotationSnapshot[] = pendingImages.map(({ image }) => image);
 					let screenshotPaths: string[] = [];
 					let attachmentIds: string[] = [];
 					if (images.length > 0 && cloudTarget?.attachments) {
@@ -320,8 +319,10 @@ export function useBrowserAnnotationQueue({
 						} catch { /* A disconnected host cannot resolve a preview capability. */ }
 						sendPayload = { ...payload, session: { ...payload.session, page: { ...payload.session.page, url: pageUrl } } };
 					}
-					planAnnotationDelivery(delivery, payload, attachmentIds, (arrived, continued) =>
-						formatBrowserAnnotationMessages(sendPayload, { screenshotPaths, arrived, continued }),
+					planAnnotationDelivery(
+						delivery, payload, attachmentIds,
+						(arrived, continued) => formatBrowserAnnotationMessages(sendPayload, { screenshotPaths, arrived, continued }),
+						screenshotPaths.length ? pendingImages.map(({ key }) => key) : [],
 					);
 				}
 				for (let message = delivery.pending[0]; message; message = delivery.pending[0]) {

@@ -2329,12 +2329,13 @@ describe("BrowserPanel", () => {
 
 	it.each([false, true])("sends only what is new of a failed Cloud batch submitted again with another comment (queue reset: %s)", async (reset) => {
 		const sendSessionMessage = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("Cloud is away.")).mockResolvedValue({});
-		const cloud = { client: { sendSessionMessage }, baseUrl: "https://cloud.test", userId: "user-1", orgId: "org-1", attachments: false };
+		const cloud = { client: { sendSessionMessage }, baseUrl: "https://cloud.test", userId: "user-1", orgId: "org-1", attachments: true };
 		const { result, rerender } = renderHook(({ navUrl }) => useBrowserAnnotationQueue({ sessionId: "sess-1", cloud, navUrl }), {
 			initialProps: { navUrl: "https://agent.example/" },
 		});
+		uploadCloudAttachment.mockReset().mockResolvedValue({ id: "file-1", fileName: "annotation-1.png" });
 		const words = Array.from({ length: 1_500 }, (_, index) => `w${index}`);
-		const payload = annotationPayload(words.join(" "));
+		const payload = { ...annotationPayload(words.join(" ")), snapshot: { mimeType: "image/png", data: "cG5n" } };
 		act(() => result.current.enqueue(payload));
 		await waitFor(() => expect(result.current.status).toBe("error"));
 		if (reset) {
@@ -2347,6 +2348,9 @@ describe("BrowserPanel", () => {
 
 		const calls = sendSessionMessage.mock.calls;
 		expect(calls[2]).toEqual(calls[1]);
+		expect(uploadCloudAttachment).toHaveBeenCalledTimes(1);
+		expect([calls[0], ...calls.slice(2)].flatMap((call) => call[2].attachmentIds ?? [])).toEqual(["file-1"]);
+		expect(calls.at(-1)![2].text).not.toContain("Reference screenshots:");
 		// Every word once and in order: the untried rest goes on where the tried message ended.
 		const comments = [calls[0], ...calls.slice(2)].flatMap((call) => [...(call[2].text as string).matchAll(/^Comment: (.*)$/gm)].map(([, comment]) => comment));
 		expect(comments.length).toBeGreaterThan(3);

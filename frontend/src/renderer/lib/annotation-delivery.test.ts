@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BrowserAnnotationSubmitPayload } from "../../shared/browser-annotations";
-import { annotationDelivery, noteAnnotationArrival, planAnnotationDelivery, type AnnotationDelivery } from "./annotation-delivery";
+import { annotationDelivery, annotationImages, noteAnnotationArrival, planAnnotationDelivery, type AnnotationDelivery } from "./annotation-delivery";
 
 const batch = (...versions: string[]) =>
 	({
@@ -16,6 +16,25 @@ const plan = (delivery: AnnotationDelivery, payload: BrowserAnnotationSubmitPayl
 	);
 
 describe("annotation delivery", () => {
+	it("keeps the failed last part's files and only stages new screenshots when a comment is added", () => {
+		const delivery = annotationDelivery(new Map(), "page");
+		const original = batch("a@1");
+		const image = { mimeType: "image/png", data: "cG5n" };
+		original.snapshot = image;
+		original.session.screenshots = [{ ...image, id: "first", createdAt: "2026-09-10T12:00:00Z" }];
+		planAnnotationDelivery(delivery, original, ["first", "snapshot"], () => [
+			{ text: "part 1", delivers: { "a@1": 10 } },
+			{ text: "part 2", delivers: { "a@1": Infinity } },
+		], annotationImages(delivery, original).map(({ key }) => key));
+		noteAnnotationArrival(delivery);
+		delivery.pending[0]!.attempted = true;
+		const grown = batch("a@1", "b@1");
+		grown.snapshot = image;
+		grown.session.screenshots = [...original.session.screenshots, { ...image, id: "second", createdAt: "2026-09-10T12:01:00Z" }];
+		expect(annotationImages(delivery, grown)).toEqual([{ key: "screenshot:second", image }]);
+		expect(delivery.pending[0]?.attachmentIds).toEqual(["first", "snapshot"]);
+	});
+
 	it("remembers a bounded number of finished pages, and every interrupted one", () => {
 		const deliveries = new Map<string, AnnotationDelivery>();
 		const interrupted = annotationDelivery(deliveries, "interrupted");
