@@ -38,6 +38,7 @@ const (
 	vibeKeyringService     = "ai.mistral.vibe"
 	vibeOIDCKeyringService = "ai.mistral.vibe.oidc"
 	vibeOIDCKeyringEntry   = "cli-oidc:v1:tokens"
+	vibeOIDCSealedEntry    = "cli-oidc:v1:sealed-tokens"
 	vibeKeyringTimeout     = 3 * time.Second
 
 	secretServiceDefaultCollection = "/org/freedesktop/secrets/aliases/default"
@@ -110,6 +111,12 @@ func vibeLocalAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, erro
 
 // Probes the Secret Service by attributes only: never reads a secret or unlocks.
 func vibeKeyringCredentialMethod(ctx context.Context, envVars []string, envFile string) (domain.AgentAccountMethod, bool) {
+	if vibeGOOS == "windows" {
+		if vibeOIDCKeyringSelected(envFile) && vibeSealedSessionSaved(filepath.Dir(envFile)) {
+			return domain.AgentAccountMethodAccount, true
+		}
+		return "", false
+	}
 	if vibeGOOS != "linux" {
 		return "", false
 	}
@@ -128,16 +135,34 @@ func vibeKeyringCredentialMethod(ctx context.Context, envVars []string, envFile 
 			return domain.AgentAccountMethodAPIKey, true
 		}
 	}
+	if vibeOIDCKeyringSelected(envFile) && ctx.Err() == nil && vibeKeyringFound(ctx, collection, vibeOIDCKeyringService, vibeOIDCKeyringEntry) {
+		return domain.AgentAccountMethodAccount, true
+	}
+	return "", false
+}
+
+func vibeOIDCKeyringSelected(envFile string) bool {
 	if strings.EqualFold(vibeSetting(envFile, "VIBE_AUTH_MECHANISM"), "api_key") || vibeSavedAuthMechanism(filepath.Dir(envFile)) == "api_key" {
-		return "", false
+		return false
 	}
 	switch strings.ToLower(vibeSetting(envFile, "VIBE_TOKEN_STORE")) {
 	case "", "keyring":
-		if ctx.Err() == nil && vibeKeyringFound(ctx, collection, vibeOIDCKeyringService, vibeOIDCKeyringEntry) {
-			return domain.AgentAccountMethodAccount, true
-		}
+		return true
 	}
-	return "", false
+	return false
+}
+
+// Windows Vibe seals its browser sign-in into this file and keeps only the key
+// in Credential Manager; sign-out deletes the entry.
+func vibeSealedSessionSaved(vibeHome string) bool {
+	data, err := os.ReadFile(filepath.Join(vibeHome, "oidc_tokens.sealed.json"))
+	if err != nil {
+		return false
+	}
+	var saved struct {
+		Entries map[string]string `json:"entries"`
+	}
+	return json.Unmarshal(data, &saved) == nil && strings.TrimSpace(saved.Entries[vibeOIDCSealedEntry]) != ""
 }
 
 // vibeSavedAuthMechanism returns the sign-in choice Vibe saved at setup. Like
