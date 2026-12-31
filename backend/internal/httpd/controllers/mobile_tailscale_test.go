@@ -476,3 +476,24 @@ func TestMobileTailscaleRouteAnswersAFailedCheckWithItsReason(t *testing.T) {
 		t.Fatalf("error = %+v", got)
 	}
 }
+
+func TestLocalOnlyStaysOffTheNetworkWhenTheSavedConfigIsUnreadable(t *testing.T) {
+	lab := newTailscaleLab(t)
+	lab.bridge.LocalOnly = true
+	if err := os.MkdirAll(filepath.Dir(lab.bridge.ConfigPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lab.bridge.ConfigPath, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lab.bridge.Enable(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := mobilebridge.Load(lab.bridge.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if host := lab.bridge.LAN.(*fakeLAN).bindHost; host != "127.0.0.1" || !st.TailscaleOnly || !st.UseTailscale {
+		t.Fatalf("bound %s with state %+v", host, st)
+	}
+}

@@ -23,6 +23,14 @@ func restoreMobileOnBoot(path string, bs *controllers.BridgeService) error {
 	if err != nil {
 		return errors.Errorf("load mobile bridge state: %w", err)
 	}
+	if bs.LocalOnly {
+		if only := state.WithOnlyTailscale(); only != state {
+			if err := mobilebridge.Save(path, only); err != nil {
+				return errors.Errorf("keep this computer on Tailscale: %w", err)
+			}
+			state = only
+		}
+	}
 	if !state.Enabled && !state.KeepAwake {
 		return nil
 	}

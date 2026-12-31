@@ -78,6 +78,14 @@ type State struct {
 // BindsLoopback reports whether the listener stays off the local network.
 func (s State) BindsLoopback() bool { return s.LoopbackOnly || s.TailscaleOnly }
 
+// WithOnlyTailscale removes every way in but Tailscale, account link included.
+func (s State) WithOnlyTailscale() State {
+	s.UseTailscale, s.TailscaleOnly, s.SecurePairing, s.NoPublicTunnel = true, true, true, true
+	s.LoopbackOnly, s.ServeCleanupPending = false, false
+	s.AccountTokenHash, s.AccountToken, s.AccountTokenOwner = "", "", ""
+	return s
+}
+
 // Path returns the Connect Mobile config file location under the data dir
 // (~/.ao/mobile/config.json).
 func Path(dataDir string) string { return filepath.Join(dataDir, "mobile", "config.json") }

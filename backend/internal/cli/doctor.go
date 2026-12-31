@@ -298,6 +298,18 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 		}
 		checks = append(checks, doctorCheck{Level: level, Section: doctorSectionCore, Name: "daemon", Message: msg})
 	}
+	if cfg.LocalOnly {
+		check := doctorCheck{
+			Level: doctorPass, Section: doctorSectionCore, Name: "local-only",
+			Message: "on; Orchestrator itself contacts only your AI providers, your Git host and your own devices over Tailscale (agents and the tools they run make their own connections)",
+		}
+		if st.State == stateReady {
+			if err := c.checkDaemonLocalOnly(ctx, cfg, serveOptions{}); err != nil {
+				check.Level, check.Message = doctorFail, err.Error()
+			}
+		}
+		checks = append(checks, check)
+	}
 
 	checks = append(checks, c.checkGit(ctx))
 	if runtime.GOOS == "windows" {

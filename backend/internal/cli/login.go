@@ -69,6 +69,7 @@ type cliLogin struct {
 var (
 	errNotSignedIn   = hintedError{errors.New("not signed in"), "run `ao login`"}
 	errSignInExpired = hintedError{errors.New("your sign-in expired"), "run `ao login`"}
+	errLocalOnly     = hintedError{errors.New("this machine does not use Orchestrator Cloud while Local only is on"), "turn it off in Settings > General > Privacy, or run `ao stop`, then `ao serve --local-only=false`"}
 )
 
 // errTunnelNotReady means the wait ran out before the daemon reported an
@@ -116,9 +117,20 @@ func newLoginCommand(ctx *commandContext) *cobra.Command {
 func newLogoutCommand(ctx *commandContext) *cobra.Command {
 	return markJSON(&cobra.Command{
 		Use:   "logout",
-		Short: "Forget this machine's sign-in to your Orchestrator account",
-		Args:  noArgs,
+		Short: "Sign this machine out of your Orchestrator account",
+		Long: "Sign this machine out of your Orchestrator account.\n\n" +
+			"It forgets this CLI's sign-in and unlinks this machine, so your account's other devices and Cloud agents can no longer open it.\n" +
+			"Devices paired with a code or link stay paired. The machine stays linked while the app on it is signed in to the same account.",
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			link := logoutNotLinked
+			if login, err := readCLILogin(); err != nil {
+				link = logoutUnreadable
+			} else if login != nil {
+				if link, err = ctx.unlinkForLogout(cmd.Context(), login.UserID); err != nil {
+					return err
+				}
+			}
 			path, err := cliLoginPath()
 			if err != nil {
 				return err
@@ -132,9 +144,52 @@ func newLogoutCommand(ctx *commandContext) *cobra.Command {
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
-			return ctx.printResult(cmd.OutOrStdout(), map[string]bool{"signedOut": true}, "Signed out. If this machine is on your account, it stays there; `ao remote devices revoke` removes it.")
+			return ctx.printResult(cmd.OutOrStdout(), map[string]bool{"signedOut": true, "unlinked": link == logoutUnlinked || link == logoutAppHidden}, strings.TrimSpace("Signed out. "+string(link)))
 		},
 	})
+}
+
+type logoutLink string
+
+const (
+	logoutNotLinked  logoutLink = ""
+	logoutUnlinked   logoutLink = "Your account's other devices and Cloud agents can no longer open this machine; devices paired with a code or link still can."
+	logoutAppHidden  logoutLink = logoutUnlinked + " If the Orchestrator app here is signed in, sign out there too, or it links this machine again."
+	logoutAppKeepsIt logoutLink = "This machine stays linked because the Orchestrator app on it is still signed in; signing out there unlinks it."
+	logoutUnreadable logoutLink = "This CLI's sign-in could not be read, so this machine was not unlinked. If it is on your account, run `ao remote devices revoke account`."
+	logoutUnknown    logoutLink = "Orchestrator is not running, so this machine was not unlinked. If it is on your account, start it with `ao serve`, then run `ao remote devices revoke account`."
+)
+
+func (c *commandContext) unlinkForLogout(ctx context.Context, accountID string) (logoutLink, error) {
+	var status struct {
+		AccountLinked bool   `json:"accountLinked"`
+		AccountOwner  string `json:"accountOwner"`
+	}
+	err := c.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status)
+	if errors.Is(err, errDaemonNotRunning) {
+		return logoutUnknown, nil
+	}
+	if err != nil {
+		return "", remoteHostDaemonError(err)
+	}
+	if !status.AccountLinked || (status.AccountOwner != "" && status.AccountOwner != accountID) {
+		return logoutNotLinked, nil
+	}
+	var app struct {
+		CloudUserID string `json:"cloudUserId"`
+		IsSignedIn  *bool  `json:"isSignedIn"`
+	}
+	appKnown := c.doJSON(ctx, http.MethodGet, "telemetry/identity", nil, &app) == nil && app.IsSignedIn != nil
+	if appKnown && app.CloudUserID == accountID {
+		return logoutAppKeepsIt, nil
+	}
+	if err := c.doJSON(ctx, http.MethodDelete, "mobile/devices/account", nil, nil); err != nil {
+		return "", remoteHostDaemonError(err)
+	}
+	if !appKnown {
+		return logoutAppHidden, nil
+	}
+	return logoutUnlinked, nil
 }
 
 type accountLink struct {
@@ -162,6 +217,11 @@ func (c *commandContext) runLogin(cmd *cobra.Command, showQR bool) error {
 }
 
 func (c *commandContext) signIn(ctx context.Context, out io.Writer, showQR bool) (accountLink, error) {
+	if cfg, err := config.Load(); err != nil {
+		return accountLink{}, err
+	} else if cfg.LocalOnly {
+		return accountLink{}, errLocalOnly
+	}
 	// The daemon's AO Cloud, not this shell's: its connector asks that one for
 	// the machine's address.
 	var settings struct {
@@ -315,10 +375,14 @@ func cliLoginPath() (string, error) {
 }
 
 func readCLILogin() (*cliLogin, error) {
-	path, err := cliLoginPath()
+	cfg, err := config.Load()
 	if err != nil {
 		return nil, err
 	}
+	if cfg.LocalOnly {
+		return nil, errLocalOnly
+	}
+	path := filepath.Join(cfg.DataDir, "cli-login.json")
 	data, err := os.ReadFile(path) // #nosec G304 -- fixed file under the AO data dir.
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil

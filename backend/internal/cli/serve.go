@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -52,6 +53,7 @@ type serveOptions struct {
 	background bool
 	json       bool
 	timeout    time.Duration
+	localOnly  *bool
 }
 
 // serveResult is the stable `ao serve --json` output. `ao setup` and agents
@@ -79,6 +81,7 @@ type startedProcess struct {
 
 func newServeCommand(ctx *commandContext) *cobra.Command {
 	opts := serveOptions{timeout: defaultServeReadyTimeout}
+	var localOnly bool
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Run the Orchestrator daemon without the desktop app",
@@ -104,6 +107,9 @@ func newServeCommand(ctx *commandContext) *cobra.Command {
 			if err := applyPortFlag(opts.port); err != nil {
 				return err
 			}
+			if cmd.Flags().Changed("local-only") {
+				opts.localOnly = &localOnly
+			}
 			res, err := ctx.serve(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), opts)
 			if err != nil {
 				return err
@@ -118,6 +124,7 @@ func newServeCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().IntVar(&opts.port, "port", 0, "Loopback port for a new daemon (default: AO_PORT, else 3001)")
 	cmd.Flags().BoolVar(&opts.foreground, "foreground", false, "Run (or watch) the daemon in this process until no daemon is left")
 	cmd.Flags().BoolVar(&opts.background, "background", false, "Start the daemon in the background and return once it is ready (the default)")
+	cmd.Flags().BoolVar(&localOnly, "local-only", false, "Keep Orchestrator's own traffic off the internet, except your AI providers and Git host; saved until --local-only=false")
 	ctx.bindJSON(cmd, &opts.json)
 	cmd.Flags().DurationVar(&opts.timeout, "timeout", defaultServeReadyTimeout, "How long to wait for a background or booting daemon to become ready (a --foreground in-process daemon starts without a deadline)")
 	return cmd
@@ -153,13 +160,24 @@ func (c *commandContext) serve(ctx context.Context, out, errOut io.Writer, opts 
 	if err != nil {
 		return nil, err
 	}
+	if opts.localOnly != nil {
+		if cfg.LocalOnlyForced && !*opts.localOnly {
+			return nil, usageError{fmt.Errorf("%s turns Local only on; unset it first", config.EnvLocalOnly)}
+		}
+		if err := config.SaveLocalOnly(cfg.DataDir, *opts.localOnly); err != nil {
+			return nil, err
+		}
+		if cfg, err = config.Load(); err != nil {
+			return nil, err
+		}
+	}
 	if opts.foreground {
 		return nil, c.serveForeground(ctx, out, errOut, cfg, opts)
 	}
 	if res, err := c.existingDaemon(ctx, errOut, cfg, opts); err != nil || res != nil {
 		return res, err
 	}
-	env := serveEnv(os.Environ(), opts.port, telemetryOptedOut(cfg.DataDir), Version)
+	env := serveEnv(os.Environ(), opts.port, cfg.LocalOnly || telemetryOptedOut(cfg.DataDir), Version)
 	noteAnalyticsOnce(errOut, cfg, env)
 	exe, err := c.deps.Executable()
 	if err != nil {
@@ -184,6 +202,9 @@ func (c *commandContext) serve(ctx context.Context, out, errOut io.Writer, opts 
 		// data-dir lock and would take over the moment the winner stops,
 		// so stop and reap it, unless it already exited.
 		stopLosingChild(child, childDone)
+		if err == nil {
+			err = c.checkDaemonLocalOnly(ctx, cfg, opts)
+		}
 	}
 	if res != nil && opts.port != 0 && res.Port != opts.port && res.PID == child.PID {
 		_, _ = fmt.Fprintf(errOut, "warning: port %d was not available; the daemon is serving on port %d\n", opts.port, res.Port)
@@ -225,6 +246,9 @@ func (c *commandContext) existingDaemon(ctx context.Context, errOut io.Writer, c
 		if opts.port != 0 && opts.port != st.Port {
 			_, _ = fmt.Fprintf(errOut, "warning: a daemon is already serving on port %d; --port %d was ignored\n", st.Port, opts.port)
 		}
+		if err := c.checkDaemonLocalOnly(ctx, cfg, opts); err != nil {
+			return nil, err
+		}
 		res := newServeResult(st, true)
 		return &res, nil
 	case stateNotReady:
@@ -233,11 +257,31 @@ func (c *commandContext) existingDaemon(ctx context.Context, errOut io.Writer, c
 		if res != nil && opts.port != 0 && opts.port != res.Port {
 			_, _ = fmt.Fprintf(errOut, "warning: a daemon is already serving on port %d; --port %d was ignored\n", res.Port, opts.port)
 		}
+		if err == nil && res != nil {
+			err = c.checkDaemonLocalOnly(ctx, cfg, opts)
+		}
 		return res, err
 	case stateUnhealthy:
 		return nil, fmt.Errorf("a daemon (pid %d) is running for %s but is not healthy: %s; check it with `ao status` or stop it with `ao stop`", st.PID, cfg.DataDir, st.Error)
 	}
 	return nil, nil
+}
+
+func (c *commandContext) checkDaemonLocalOnly(ctx context.Context, cfg config.Config, opts serveOptions) error {
+	if !cfg.LocalOnly && opts.localOnly == nil {
+		return nil
+	}
+	var settings struct {
+		LocalOnly bool `json:"localOnly"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "settings", nil, &settings); err != nil {
+		return fmt.Errorf("check Local only on the running daemon: %w", err)
+	}
+	if settings.LocalOnly == cfg.LocalOnly {
+		return nil
+	}
+	state := map[bool]string{true: "on", false: "off"}
+	return fmt.Errorf("the running daemon still has Local only %s; run `ao stop`, then `ao serve`, to start it with Local only %s", state[settings.LocalOnly], state[cfg.LocalOnly])
 }
 
 // checkDaemonDataDir refuses a daemon that the run file names but that serves
@@ -361,7 +405,7 @@ func (c *commandContext) serveForegroundLoop(ctx context.Context, out, errOut io
 	}
 	defer func() { _ = os.Remove(marker) }()
 	if res == nil {
-		env := absoluteStatePaths(serveEnv(os.Environ(), opts.port, telemetryOptedOut(cfg.DataDir), Version), cfg)
+		env := absoluteStatePaths(serveEnv(os.Environ(), opts.port, cfg.LocalOnly || telemetryOptedOut(cfg.DataDir), Version), cfg)
 		noteAnalyticsOnce(errOut, cfg, env)
 		// daemon.Run installs its own SIGINT/SIGTERM handler only after the
 		// data-dir lock and store setup; until then serveForeground's handler

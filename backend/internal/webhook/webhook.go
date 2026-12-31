@@ -74,6 +74,7 @@ func load(dataDir string) (Config, bool, error) {
 
 // Dispatcher sends every created notification to the saved webhook.
 type Dispatcher struct {
+	Off     bool
 	dataDir string
 	hostID  string
 	log     *slog.Logger
@@ -342,6 +343,9 @@ func (d *Dispatcher) Run(ctx context.Context, events <-chan domain.NotificationE
 }
 
 func (d *Dispatcher) send(ctx context.Context, p Payload) {
+	if d.Off {
+		return
+	}
 	p.HostID = d.hostID
 	d.mu.Lock()
 	gen, owners, botActive := d.gen, d.owners, d.botActive

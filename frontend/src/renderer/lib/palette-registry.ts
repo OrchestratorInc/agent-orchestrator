@@ -124,6 +124,7 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "copy-on-select", section: "general", label: "settings.terminalCopyOnSelect", keywords: ["terminal copy", "selection", "clipboard"] },
 	{ id: "terminal-clicks", section: "general", label: "settings.terminalClicks", keywords: ["terminal mouse", "mouse reporting", "select text", "option drag"] },
 	{ id: "privacy", section: "general", label: "settings.privacy", keywords: ["data", "tracking"] },
+	{ id: "local-only", section: "general", label: "settings.localOnly.label", keywords: ["offline", "tailscale", "no internet", "self-hosted"] },
 	{ id: "analytics", section: "general", label: "settings.analytics.label", keywords: ["telemetry", "tracking", "opt out", "posthog"] },
 	{ id: "error-events", section: "general", label: "settings.telemetryEvents.label", keywords: ["crash reports", "sentry", "telemetry"] },
 	{ id: "developer-mode", section: "general", label: "settings.developerMode", keywords: ["advanced", "debug", "experimental"] },

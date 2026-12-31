@@ -11,6 +11,7 @@ import { captureRendererEvent } from "../../lib/telemetry";
 import { useTelemetryPolicyStore } from "../../stores/telemetry-policy-store";
 import { useAnalyticsOptOutStore } from "../../stores/analytics-opt-out-store";
 import { CliLinkSettings } from "./CliLinkSettingsRow";
+import { LocalOnlyRow } from "./LocalOnlyRow";
 import { CliShadowSettingsRow } from "./CliShadowSettingsRow";
 import { openChromeAgentsSettings } from "./BrowserChromeSection";
 import { Button } from "../ui/button";
@@ -26,6 +27,7 @@ import { SettingsInlineInput, SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { ThemePaletteSwatch } from "./ThemePaletteSwatch";
 import { Switch } from "../ui/switch";
+import { isLocalOnly } from "../../lib/local-only";
 import { cn } from "../../lib/utils";
 import { IS_DEV } from "../../lib/is-dev";
 import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machine-sim";
@@ -591,6 +593,7 @@ export function GeneralSettingsSection({
 			<DataRetentionSection />
 
 			<SettingsSection title={t("settings.privacy")} grouped>
+				<LocalOnlyRow />
 				<TelemetryEventsRow />
 				<AnalyticsRow />
 			</SettingsSection>
@@ -627,6 +630,7 @@ export function GeneralSettingsSection({
  */
 function AnalyticsRow() {
 	const { t } = useTranslation();
+	const localOnly = isLocalOnly();
 	const optedOut = useAnalyticsOptOutStore((state) => state.optedOut);
 	const loaded = useAnalyticsOptOutStore((state) => state.loaded);
 	const saving = useAnalyticsOptOutStore((state) => state.saving);
@@ -642,14 +646,14 @@ function AnalyticsRow() {
 			label={t("settings.analytics.label")}
 			description={
 				<span className={cn((loadError || saveError) && "text-error")} role={loadError || saveError ? "alert" : undefined}>
-					{t(loadError ? "settings.analytics.loadFailed" : saveError ? "settings.analytics.saveFailed" : "settings.analytics.description")}
+					{t(localOnly ? "settings.localOnly.offWhileOn" : loadError ? "settings.analytics.loadFailed" : saveError ? "settings.analytics.saveFailed" : "settings.analytics.description")}
 				</span>
 			}
 		>
 			<Switch
 				aria-label={t("settings.analytics.label")}
-				checked={!optedOut}
-				disabled={saving || !loaded}
+				checked={!localOnly && !optedOut}
+				disabled={localOnly || saving || !loaded}
 				onCheckedChange={(share) => {
 					void setOptedOut(!share);
 				}}
@@ -660,6 +664,7 @@ function AnalyticsRow() {
 
 function TelemetryEventsRow() {
 	const { t } = useTranslation();
+	const localOnly = isLocalOnly();
 	const view = useTelemetryPolicyStore((state) => state.view);
 	const saving = useTelemetryPolicyStore((state) => state.saving);
 	const saveError = useTelemetryPolicyStore((state) => state.saveError);
@@ -679,11 +684,11 @@ function TelemetryEventsRow() {
 			label={t("settings.telemetryEvents.label")}
 			description={
 				<span className={cn(status === "failed" && "text-error")} role={status === "failed" ? "alert" : undefined}>
-					{t(status ? `settings.telemetryEvents.${status}` : "settings.telemetryEvents.description")}
+					{t(localOnly ? "settings.localOnly.offWhileOn" : status ? `settings.telemetryEvents.${status}` : "settings.telemetryEvents.description")}
 				</span>
 			}
 		>
-			<Switch aria-label={t("settings.telemetryEvents.label")} checked={checked} disabled={saving || !view || blockedEnable} onCheckedChange={(enabled) => { void setEnabled(enabled); }} />
+			<Switch aria-label={t("settings.telemetryEvents.label")} checked={!localOnly && checked} disabled={localOnly || saving || !view || blockedEnable} onCheckedChange={(enabled) => { void setEnabled(enabled); }} />
 		</SettingsRow>
 	);
 }

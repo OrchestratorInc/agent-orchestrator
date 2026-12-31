@@ -21,11 +21,14 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -144,8 +147,13 @@ func asExit(err error, target **exec.ExitError) bool {
 // drives the hidden `ao daemon` command directly and polls for readiness.
 func (e env) startDaemon(t *testing.T) {
 	t.Helper()
+	e.startDaemonEnv(t, e.environ(""))
+}
+
+func (e env) startDaemonEnv(t *testing.T, environ []string) {
+	t.Helper()
 	cmd := exec.Command(aoBin, "daemon")
-	cmd.Env = e.environ("")
+	cmd.Env = environ
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("spawn ao daemon: %v", err)
 	}
@@ -418,4 +426,74 @@ func postShutdown(t *testing.T, port int, mutate func(*http.Request)) int {
 	}
 	defer resp.Body.Close()
 	return resp.StatusCode
+}
+
+func refusingProxy(t *testing.T) (string, func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var hosts []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.UserAgent(), "git/") {
+			mu.Lock()
+			hosts = append(hosts, r.Host)
+			mu.Unlock()
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(hosts)
+	}
+}
+
+func TestE2E_LocalOnlyMakesNoOutsideRequests(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is not installed")
+	}
+	path := filepath.Dir(git)
+	if runtime.GOOS == "windows" {
+		path += string(os.PathListSeparator) + filepath.Join(os.Getenv("SystemRoot"), "System32")
+	}
+	start := func(t *testing.T, extra ...string) (env, func() []string) {
+		e := newEnv(t)
+		proxy, hosts := refusingProxy(t)
+		home := t.TempDir()
+		environ := slices.DeleteFunc(e.environ(""), func(kv string) bool {
+			name, _, _ := strings.Cut(kv, "=")
+			return slices.Contains([]string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "HOME", "USERPROFILE", "PATH"}, strings.ToUpper(name))
+		})
+		environ = append(environ,
+			"HOME="+home, "USERPROFILE="+home, "PATH="+path,
+			"HTTP_PROXY="+proxy, "HTTPS_PROXY="+proxy,
+			"AO_TELEMETRY_REMOTE=posthog", "AO_TELEMETRY_POSTHOG_KEY=phc_test", "AO_TELEMETRY_POSTHOG_HOST=https://analytics.test",
+			"AO_SENTRY_DSN=https://key@errors.test/1",
+			"AO_CLOUD_OFFERING=on", "AO_CLOUD_CONTROL_PLANE_URL=https://cloud.test",
+			"AO_HARNESS_UPDATE_CHECKS=on",
+		)
+		e.startDaemonEnv(t, append(environ, extra...))
+		return e, hosts
+	}
+
+	_, control := start(t)
+	deadline := time.Now().Add(20 * time.Second)
+	for len(control()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the recorder saw no request from a daemon without Local only, so it proves nothing")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	e, hosts := start(t, "AO_LOCAL_ONLY=1")
+	mustContain(t, httpGet(t, e.port, "/api/v1/settings"), `"localOnly":true`)
+	if _, err := os.Stat(filepath.Join(e.dataDir, "local_only")); err != nil {
+		t.Fatalf("the choice was not saved for the desktop app: %v", err)
+	}
+	time.Sleep(5 * time.Second)
+	if got := hosts(); len(got) != 0 {
+		t.Fatalf("a Local only daemon contacted %v", got)
+	}
+	t.Logf("without Local only the same daemon contacted %v", control())
 }

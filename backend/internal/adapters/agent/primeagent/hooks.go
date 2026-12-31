@@ -48,6 +48,9 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if info, err := os.Stat(path); err == nil && info.Mode().Perm() == 0o600 {
+			return ctx.Err()
+		}
 		if err := os.Chmod(path, 0o600); err != nil {
 			return errors.Errorf("prime-agent.GetAgentHooks: set extension mode: %w", err)
 		}

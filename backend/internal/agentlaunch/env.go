@@ -417,7 +417,8 @@ func nodeVersionFromPath(path string) string {
 func preferNodeVersion(paths []string, version string) []string {
 	version = normalizeNodeVersion(version)
 	for i, path := range paths {
-		if normalizeNodeVersion(nodeVersionFromPath(path)) != version {
+		installed := normalizeNodeVersion(nodeVersionFromPath(path))
+		if installed != version && !strings.HasPrefix(installed, version+".") {
 			continue
 		}
 		out := make([]string, 0, len(paths))

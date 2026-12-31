@@ -108,6 +108,8 @@ type Offering struct {
 	// TrackerIntakeEnabled reports the AO_TRACKER_INTAKE gate. Clients need it
 	// to avoid offering a per-project intake control the daemon will ignore.
 	TrackerIntakeEnabled bool
+	LocalOnly            bool
+	LocalOnlyForced      bool
 }
 
 // OfferingFromConfig derives the offering gates from daemon config.
@@ -118,6 +120,8 @@ func OfferingFromConfig(cfg config.Config) Offering {
 		CloudOffering:        cfg.CloudOffering,
 		CloudControlPlaneURL: cfg.CloudControlPlaneURL,
 		TrackerIntakeEnabled: cfg.TrackerIntake,
+		LocalOnly:            cfg.LocalOnly,
+		LocalOnlyForced:      cfg.LocalOnlyForced,
 	}
 }
 
