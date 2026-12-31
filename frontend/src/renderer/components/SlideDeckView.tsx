@@ -8,15 +8,18 @@ import {
 	ChevronDown,
 	ChevronUp,
 	Circle,
+	Download,
 	Frame,
 	Image,
 	Italic,
 	Maximize2,
 	Minimize2,
 	Minus,
+	Monitor,
 	MoreHorizontal,
 	Play,
 	Plus,
+	Presentation,
 	Shapes,
 	Square,
 	SquareRoundCorner,
@@ -32,11 +35,13 @@ import { useArtifactPageEdits } from "../hooks/useArtifactPageEdits";
 import { usePostDragClickGuard, useReorderSensors } from "../hooks/useRowReorder";
 import type { ArtifactFrameOwner } from "../lib/artifact-frame-cache";
 import { DESIGN_PROPS, readPickedElement, type DesignStyle, type PickedElement } from "../lib/canvas-comments";
+import { holdWindowChatDraftRisk } from "../lib/chat-draft-boundary";
 import { colorBehind } from "../lib/color";
 import { removeSourceElement, setSourceAttributes, type SourceStyle } from "../lib/artifact-source-edits";
 import { type DesignEdit, mergeDesignEdits, pxNumber } from "../lib/canvas-design";
 import { documentFonts } from "../lib/local-fonts";
-import { changeSlide, insertOnSlide, readSlideDeck, slideAfter, type SlideChange, type SlideInsert } from "../lib/slide-deck";
+import { openPresenterWindow } from "../lib/presenter-window";
+import { changeSlide, changeSlideNotes, deckPage, drawnDeck, insertOnSlide, readSlideDeck, slideAfter, type SlideChange, type SlideInsert } from "../lib/slide-deck";
 import { cn } from "../lib/utils";
 import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { useUiStore } from "../stores/ui-store";
@@ -51,6 +56,9 @@ import { FontPicker } from "./editor/FontPicker";
 import { IconChoice } from "./editor/IconChoice";
 import { SelectionBox, type Edge, type Handle } from "./editor/SelectionBox";
 import { NumberField } from "./editor/NumberField";
+import { SlideExportDialog } from "./SlideExportDialog";
+import { SlideNotes, type SlideNotesSave } from "./SlideNotes";
+import { SlidePresenter } from "./SlidePresenter";
 import { SortableDropLine } from "./SortableDropLine";
 import { Button } from "./ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "./ui/context-menu";
@@ -72,6 +80,7 @@ const RAIL_CLOSE_DELAY_MS = 60;
 const STAGE_SWAP_TIMEOUT_MS = 3000;
 // How long a deck stays on screen after its file has no slides, as while an agent empties it and writes it again.
 const EMPTY_DECK_GRACE_MS = 2000;
+const EMPTY_DECK_RETRIES = 4;
 // Each opening of a deck, so its stage never takes a parked frame of an earlier version than the source it edits.
 let openings = 0;
 /** How far apart the grip's marks move as the rail opens, against their spacing in the grip. */
@@ -136,8 +145,6 @@ function readPageEdit(values: Record<string, unknown>): PageEdit | null {
 	const edit = readStyleEdit(values);
 	return edit ? { edit, remove: values.remove === true } : null;
 }
-
-const deckPage = (page: string, deck: object) => `${page}#${new URLSearchParams({ "ao-deck": JSON.stringify(deck) }).toString()}`;
 
 /**
  * A local slide deck: the slide being looked at, with every slide small beside
@@ -249,6 +256,35 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 		});
 	}, [change, refused, slides, withRaised]);
 
+	const saveNotes = useCallback(({ before, deck, followed, html, index: at, onLost, onSaved }: SlideNotesSave) => {
+		const attempt = (retries: number) => {
+			let made: ReturnType<typeof changeSlideNotes> = null;
+			let empty = false;
+			change({
+				rebase: "reload",
+				apply: (source) => {
+					made = changeSlideNotes(source, deck, at, before(), html);
+					empty = readSlideDeck(source) === null;
+					return made?.source ?? null;
+				},
+				shown: () => true,
+				onSaved: () => { if (made) onSaved(made.html, made.both); },
+				// A file an agent is writing can be without slides for a moment.
+				onRefused: () => {
+					if (!empty || retries === 0) return onLost(true);
+					const release = holdWindowChatDraftRisk("unsaved-artifact-edits");
+					window.setTimeout(() => {
+						if (followed()) onLost(true);
+						else attempt(retries - 1);
+						release();
+					}, EMPTY_DECK_GRACE_MS / EMPTY_DECK_RETRIES);
+				},
+				onFailed: () => onLost(false),
+			});
+		};
+		attempt(EMPTY_DECK_RETRIES);
+	}, [change]);
+
 	const insert = useCallback((kind: SlideInsert) => {
 		const shown = slides;
 		if (shown?.[index] === undefined) return;
@@ -289,9 +325,22 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 		if (!frame) return;
 		void frame.requestFullscreen?.().then(() => frame.contentWindow?.focus(), () => undefined);
 	}, []);
+	// Presenting with notes: `second` is the other window, null when it is all on this one.
+	const [show, setShow] = useState<{ second: Window | null } | null>(null);
+	const endShow = useCallback(() => setShow(null), []);
+	const presentWithNotes = (inWindow: boolean) => {
+		const second = inWindow ? openPresenterWindow(name) : null;
+		if (inWindow && !second) return useUiStore.getState().showGlobalToast(t("artifacts.slides.show.refused"), undefined, "error");
+		setShow({ second });
+	};
+	const [exporting, setExporting] = useState(false);
+	// Only the desktop app can print a page to a file.
+	const exportPdf = window.ao ? () => setExporting(true) : undefined;
 	const selected = useCallback(() => setSelecting(null), []);
 	const swatches = useColorSwatches(content);
 	const fonts = useMemo(() => (content === null ? [] : documentFonts(content)), [content]);
+	// Notes are not drawn, so a change to them only leaves the pictures alone.
+	const pictured = useMemo(() => (content === null ? null : drawnDeck(content)), [content]);
 	const add = !readOnly ? () => onChange(index, { kind: "add", title: t("artifacts.slides.sampleTitle"), text: t("artifacts.slides.sampleText") }) : undefined;
 	const addLast = !readOnly ? () => onChange(count - 1, { kind: "add", title: t("artifacts.slides.sampleTitle"), text: t("artifacts.slides.sampleText") }) : undefined;
 	const deckRef = useRef<HTMLDivElement>(null);
@@ -306,7 +355,7 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 		observer.observe(deck);
 		return () => observer.disconnect();
 	}, [hasSlides]);
-	const pictures = useMemo(() => content === null ? null : <SlidePictures docked={docked} height={count * (THUMB_HEIGHT + THUMB_GAP)} page={page} source={content} />, [content, count, docked, page]);
+	const pictures = useMemo(() => pictured === null ? null : <SlidePictures docked={docked} height={count * (THUMB_HEIGHT + THUMB_GAP)} page={page} source={pictured} />, [count, docked, page, pictured]);
 
 	// The viewer's bar holds the slide tools while slides are shown, or still loading; a page whose slides can't be found keeps its zoom bar.
 	const setBarSlides = useArtifactBar()?.setSlides;
@@ -361,14 +410,23 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 				/>
 				{readOnly ? null : <InsertTools onInsert={insert} />}
 			</div>
-			{toolbarHost ? createPortal(<DeckBar onAdd={add} onPresent={present} />, toolbarHost) : <DeckBar inline onAdd={add} onPresent={present} />}
+			<SlideNotes edits={edits} index={index} onPick={setPicked} onSave={readOnly ? undefined : saveNotes} slides={slides} />
+			{toolbarHost ? createPortal(<DeckBar onAdd={add} onExport={exportPdf} onPresent={present} onPresentWithNotes={presentWithNotes} />, toolbarHost) : <DeckBar inline onAdd={add} onExport={exportPdf} onPresent={present} onPresentWithNotes={presentWithNotes} />}
+			{exporting ? <SlideExportDialog index={index} name={name} onClose={() => setExporting(false)} page={page} slides={slides} /> : null}
+			{show ? <SlidePresenter index={index} onClose={endShow} onPick={setPicked} page={page} revision={stageRevision} second={show.second} slides={slides} title={name} /> : null}
 		</div>
 	);
 }, sameDeckProps);
 
-/** Add slide and Present, in the viewer's header row; in a row of their own where there is no header. */
-function DeckBar({ inline = false, onAdd, onPresent }: { inline?: boolean; onAdd?: () => void; onPresent: () => void }) {
+/** Add slide, Export as PDF and Present, in the viewer's header row; in a row of their own where there is no header. */
+function DeckBar({ inline = false, onAdd, onExport, onPresent, onPresentWithNotes }: { inline?: boolean; onAdd?: () => void; onExport?: () => void; onPresent: () => void; onPresentWithNotes: (inWindow: boolean) => void }) {
 	const { t } = useTranslation();
+	// What presenting focuses must keep the focus the closing menu would give back to its button.
+	const presenting = useRef(false);
+	const start = (run: () => void) => () => {
+		presenting.current = true;
+		run();
+	};
 	return (
 		<div aria-label={t("artifacts.slides.tools.tools")} className={cn("flex shrink-0 items-center gap-0.5", inline && "order-first h-10 gap-1 px-2")} role="toolbar">
 			{onAdd ? (
@@ -377,9 +435,30 @@ function DeckBar({ inline = false, onAdd, onPresent }: { inline?: boolean; onAdd
 				</EditorTool>
 			) : null}
 			{inline ? <span className="flex-1" /> : null}
-			<EditorTool label={t("artifacts.slides.tools.present")} onClick={onPresent} side="bottom">
-				<Play aria-hidden="true" className="size-icon-sm" />
-			</EditorTool>
+			{onExport ? (
+				<EditorTool label={t("artifacts.slides.pdf.title")} onClick={onExport} side="bottom">
+					<Download aria-hidden="true" className="size-icon-sm" />
+				</EditorTool>
+			) : null}
+			<DropdownMenu>
+				<DropdownMenuTrigger asChild>
+					<EditorTool label={t("artifacts.slides.tools.present")} menu side="bottom">
+						<Play aria-hidden="true" className="size-icon-sm" />
+					</EditorTool>
+				</DropdownMenuTrigger>
+				<DropdownMenuContent
+					align="end"
+					data-browser-native-overlay="true"
+					onCloseAutoFocus={(event) => {
+						if (presenting.current) event.preventDefault();
+						presenting.current = false;
+					}}
+				>
+					<DropdownMenuItem onSelect={start(onPresent)}><Maximize2 aria-hidden="true" />{t("artifacts.slides.show.fullscreen")}</DropdownMenuItem>
+					<DropdownMenuItem onSelect={start(() => onPresentWithNotes(false))}><Presentation aria-hidden="true" />{t("artifacts.slides.show.presenter")}</DropdownMenuItem>
+					<DropdownMenuItem onSelect={start(() => onPresentWithNotes(true))}><Monitor aria-hidden="true" />{t("artifacts.slides.show.window")}</DropdownMenuItem>
+				</DropdownMenuContent>
+			</DropdownMenu>
 		</div>
 	);
 }
