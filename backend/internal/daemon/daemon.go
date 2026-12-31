@@ -1812,7 +1812,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Goals:              goalSvc,
 		FollowUps:          followUpSvc,
 		NeedsYou:           needsYou,
-		Routines:           orchestratorevent.NewRoutineStatuses(store, nil, nil),
+		Routines:           orchestratorevent.NewRoutineStatuses(store, nil, sessionmanager.MachineLocation(ctx)),
 		SessionFolders:     sessionfolder.New(store),
 		NotificationStream: notificationHub,
 		Push:               pushRegistry,
@@ -2174,6 +2174,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				case <-ticker.C:
 				}
 			}
+		}()
+		go func() {
+			defer sentryobs.RecoverBackground()
+			runProviderEventRetention(ctx, done, store, log)
 		}()
 		resumeDone := make(chan struct{})
 		usageLimitResumeDone = resumeDone

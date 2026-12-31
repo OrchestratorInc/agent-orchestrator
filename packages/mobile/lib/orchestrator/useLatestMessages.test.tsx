@@ -68,6 +68,17 @@ describe("each orchestrator's newest message", () => {
 		expect(texts()).toEqual(["Shipped."]);
 	});
 
+	it("does not restore an old preview after the same session has been forgotten and read again", async () => {
+		let finish!: (value: unknown) => void;
+		tail.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+			.mockResolvedValueOnce(page([said(1, "assistant", "Current")]));
+		await show(row({}));
+		act(() => forgetLatestMessages());
+		await show(row({}));
+		await act(async () => { finish(page([said(1, "assistant", "Old")])); });
+		expect(texts()).toEqual(["Current"]);
+	});
+
 	it("reads further back while every reply it has is unread, so the count is whole", async () => {
 		tail.mockResolvedValueOnce(page([said(5, "assistant", "Four."), said(6, "assistant", "Five.")], true));
 		tail.mockResolvedValueOnce(page([said(1, "assistant", "Read."), said(2, "user", "Go on"), said(3, "assistant", "Two."), said(4, "assistant", "Three.")]));
