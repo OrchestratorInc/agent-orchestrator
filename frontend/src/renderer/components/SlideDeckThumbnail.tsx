@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { fetchArtifactSource } from "../hooks/useSessionWorkspaceFiles";
-import { artifactTitle, type ArtifactRow } from "../lib/artifacts";
+import { useArtifactName } from "../hooks/useMoreArtifacts";
+import type { ArtifactRow } from "../lib/artifacts";
 import { deckPage, readSlideDeck } from "../lib/slide-deck";
 
 const SLIDE_WIDTH = 1000;
@@ -13,6 +14,7 @@ const MARGIN = 0.016;
 /** A deck's card: its first slide, whole, drawn as the viewer's rail draws it. A file whose slides cannot be told apart is a "page", as it opens. */
 export function SlideDeckThumbnail({ row, onState }: { row: ArtifactRow; onState: (state: "ready" | "page" | "failed") => void }) {
 	const { t } = useTranslation();
+	const nameOf = useArtifactName();
 	const container = useRef<HTMLSpanElement>(null);
 	const frame = useRef<HTMLIFrameElement>(null);
 	const [drawn, setDrawn] = useState<string>();
@@ -61,7 +63,7 @@ export function SlideDeckThumbnail({ row, onState }: { row: ArtifactRow; onState
 					// oxlint-disable-next-line shadcn/no-inline-styles -- the slide drawn at its own size and scaled to the card, which is measured
 					style={{ width: SLIDE_WIDTH, height: SLIDE_HEIGHT, transform: `translate(-50%, -50%) scale(${scale})` }}
 					tabIndex={-1}
-					title={artifactTitle(row.name)}
+					title={nameOf(row.name)}
 				/>
 			) : null}
 		</span>

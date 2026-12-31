@@ -1,5 +1,5 @@
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { apiClient } from "../lib/api-client";
 import { artifactTitle } from "../lib/artifacts";
 import { useUiStore } from "../stores/ui-store";
