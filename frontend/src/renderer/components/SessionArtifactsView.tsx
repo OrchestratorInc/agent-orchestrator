@@ -9,7 +9,7 @@ import { ChevronLeft, ChevronRight, Code2, Eye, FolderOpen, Maximize2, Minimize2
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import type { OpenArtifactsTargetId } from "../../shared/editor-handoff";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
-import { cloudArtifactFileUrl, useCloudArtifactAccess, usePinnedArtifactUrl } from "../hooks/useCloudArtifacts";
+import { cloudArtifactFileUrl, cloudArtifactSessionFilesQueryKey, useCloudArtifactAccess, usePinnedArtifactUrl } from "../hooks/useCloudArtifacts";
 import { useHostServesMediaVersions, useRestoreArtifactVersion, type CloudArtifactVersions } from "../hooks/useArtifactVersions";
 import { useArtifactFileChanges } from "../hooks/useArtifactFileChanges";
 import { useArtifactName, useMoreArtifacts } from "../hooks/useMoreArtifacts";
@@ -869,7 +869,7 @@ export function SessionArtifactsView({
 		useUiStore.getState().inspectorSessions[uiKey]?.artifactsView,
 		request,
 		session.artifactFiles,
-		Boolean(session.artifactFilesPending),
+		Boolean(session.artifactFilesPending || session.artifactFilesError),
 	));
 	const [selectedPath, setSelectedPath] = useState<string | null>(initial.path);
 	// A file a request opened before the session listed it, until the list has
@@ -904,7 +904,7 @@ export function SessionArtifactsView({
 	const shareAccess = useReconciledShareLinks();
 	// A remote host's daemon lists no links: this computer's records mark its files.
 	const hostShareLinks = useHostShareLinks();
-	const { client: cloudClient } = useCloudCp(cloud);
+	const { client: cloudClient, baseUrl: cloudBaseUrl } = useCloudCp(cloud);
 	// Only the person who started a cloud session shares its files.
 	const cloudUserId = useCloudMeUserId(cloud);
 	const cloudOwner = Boolean(cloudUserId) && session.cloud?.createdByUserId === cloudUserId;
@@ -1079,11 +1079,18 @@ export function SessionArtifactsView({
 	// the list is in without it, it was deleted meanwhile, and the list stays,
 	// even if a file by that name comes back later.
 	const listPending = Boolean(session.artifactFilesPending);
+	const listFailed = Boolean(session.artifactFilesError);
+	const retryArtifactList = useCallback(() => {
+		if (!cloud || !cloudOrgId) return;
+		void queryClient.refetchQueries({
+			queryKey: cloudArtifactSessionFilesQueryKey(cloudBaseUrl, cloudOrgId, session.id),
+		});
+	}, [cloud, cloudBaseUrl, cloudOrgId, queryClient, session.id]);
 	useEffect(() => {
-		if (!untilListed.current || (!listed && listPending)) return;
+		if (!untilListed.current || (!listed && (listPending || listFailed))) return;
 		untilListed.current = false;
 		if (!listed && selectedPath !== null && selectedPath !== awaitedPath) setSelectedPath(null);
-	}, [awaitedPath, listPending, listed, selectedPath]);
+	}, [awaitedPath, listFailed, listPending, listed, selectedPath]);
 	const inPanel = active && !onClose;
 	const shownPath = listed?.path ?? (selectedPath === awaitedPath ? selectedPath : null);
 	useEffect(() => {
@@ -1405,11 +1412,30 @@ export function SessionArtifactsView({
 			    shows once the session lists it; until then, say so rather than
 			    leave the gallery as if nothing was asked. */}
 			{selectedPath !== null && selectedPath === awaitedPath ? (
-				<PanelMessage action={<Button onClick={() => setSelectedPath(null)} size="sm" type="button" variant="secondary">{t("artifacts.back")}</Button>}>
-					{t("artifacts.notListedYet", { name: selectedPath })}
-				</PanelMessage>
+				listFailed ? (
+					<PanelMessage
+						action={
+							<div className="flex items-center gap-2">
+								<RetryButton onClick={retryArtifactList} />
+								<Button onClick={() => setSelectedPath(null)} size="sm" type="button" variant="secondary">{t("artifacts.back")}</Button>
+							</div>
+						}
+					>
+						{t("artifacts.accessError")}
+					</PanelMessage>
+				) : (
+					<PanelMessage action={<Button onClick={() => setSelectedPath(null)} size="sm" type="button" variant="secondary">{t("artifacts.back")}</Button>}>
+						{t("artifacts.notListedYet", { name: selectedPath })}
+					</PanelMessage>
+				)
 			) : artifacts.length === 0 ? (
-				<PanelMessage>{t("artifacts.sessionEmpty")}</PanelMessage>
+				listFailed ? (
+					<PanelMessage action={<RetryButton onClick={retryArtifactList} />}>{t("artifacts.accessError")}</PanelMessage>
+				) : listPending ? (
+					<PanelMessage>{t("files.loading")}</PanelMessage>
+				) : (
+					<PanelMessage>{t("artifacts.sessionEmpty")}</PanelMessage>
+				)
 			) : (
 				<ul ref={grid.listRef} data-artifact-scroll="" className="board-scrollbar grid min-h-0 flex-1 grid-cols-2 content-start gap-3 overflow-y-auto px-3 pb-3 pt-1">
 					<GridSpacer height={grid.before} />

@@ -924,7 +924,8 @@ export function toCloudWorkspaceSession(
 			...(file.previousPaths?.length ? { previousPaths: file.previousPaths } : {}),
 			...(file.sha256 ? { sha256: file.sha256 } : {}),
 		})),
-		...((session.artifactCount ?? 0) > 0 && !session.artifactFiles ? { artifactFilesPending: true } : {}),
+		...((session.artifactCount ?? 0) > 0 && !session.artifactFiles && !session.artifactFilesError ? { artifactFilesPending: true } : {}),
+		...((session.artifactCount ?? 0) > 0 && !session.artifactFiles && session.artifactFilesError ? { artifactFilesError: true } : {}),
 	};
 }
 
@@ -1079,9 +1080,9 @@ function cloudArtifactVersion(session: CloudCpSession): string {
 	return `${session.artifactCount ?? 0}:${session.artifactsUpdatedAt ?? session.updatedAt}`;
 }
 
-/** Each query's data. useQueries keeps the array while no query changes. */
-function queryResultsData<T>(results: { data?: T }[]): (T | undefined)[] {
-	return results.map((result) => result.data);
+/** Each query's data and failed-when-idle state. useQueries keeps the array while no query changes. */
+function queryResultsState<T>(results: { data?: T; isError: boolean; isFetching: boolean }[]): { data: T | undefined; isError: boolean }[] {
+	return results.map((result) => ({ data: result.data, isError: result.isError && !result.isFetching }));
 }
 
 export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}) {
@@ -1113,7 +1114,7 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 	// An archived session's are read too: its artifacts stay listed until the
 	// person deletes them.
 	const withFiles = (list.data ?? []).filter((session) => (session.artifactCount ?? 0) > 0);
-	const fileData = useQueries({
+	const fileStates = useQueries({
 		queries: withFiles.map((session) => ({
 			queryKey: cloudArtifactFilesQueryKey(baseUrl, orgId ?? "", session.id, cloudArtifactVersion(session)),
 			enabled: orgId !== undefined && options.enabled !== false,
@@ -1124,7 +1125,7 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 		})),
 		// useQueries reads subscribed here, beside queries, never per query.
 		subscribed: options.subscribed,
-		combine: queryResultsData,
+		combine: queryResultsState,
 	});
 	// A session keeps its last good list while a new version loads or after a
 	// failed read, so its Artifacts tab and open file stay.
@@ -1133,15 +1134,19 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 	const renameVersion = useOptimisticRenamesVersion();
 	const data = useMemo(() => {
 		if (list.data === undefined) return undefined;
-		const read = new Map(withFiles.map((session, index) => [session.id, fileData[index]] as const));
+		const read = new Map(withFiles.map((session, index) => [session.id, fileStates[index]] as const));
 		return applyOptimisticCloudSessionTitles(list.data.map((session) => {
-			const files = read.get(session.id) ?? lastFiles.current.get(session.id);
-			if (read.get(session.id)) lastFiles.current.set(session.id, read.get(session.id)!);
-			return files && (session.artifactCount ?? 0) > 0 ? { ...session, artifactFiles: files } : session;
+			const state = read.get(session.id);
+			const files = state?.data ?? lastFiles.current.get(session.id);
+			if (state?.data) lastFiles.current.set(session.id, state.data);
+			if ((session.artifactCount ?? 0) === 0) return session;
+			if (files) return { ...session, artifactFiles: files };
+			if (state?.isError) return { ...session, artifactFilesError: true };
+			return session;
 		}));
 		// renameVersion is read outside React by applyOptimisticCloudSessionTitles.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [list.data, fileData, renameVersion]);
+	}, [list.data, fileStates, renameVersion]);
 	return withQueryFields(list, { data });
 }
 

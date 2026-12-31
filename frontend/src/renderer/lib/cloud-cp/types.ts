@@ -1063,6 +1063,8 @@ export interface CloudCpSession {
 	 * useCloudSessionsQuery for a listed session that has any.
 	 */
 	artifactFiles?: CloudCpSessionArtifact[];
+	/** True when the first artifact list read failed and no cached list exists. */
+	artifactFilesError?: boolean;
 	/** Whether the caller pinned the session in their sidebar. A pin is one person's. Absent from older control planes. */
 	pinned?: boolean;
 	/** When the caller pinned the session; present only while pinned. */

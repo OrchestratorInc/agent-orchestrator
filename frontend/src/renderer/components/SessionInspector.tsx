@@ -712,6 +712,10 @@ export const SessionInspector = memo(function SessionInspector({
 	// opened one. Its chat accepts /btw, so Side chat must be able to open here.
 	// V2 has no Summary: its card holds the session's controls. A bot's page keeps its own.
 	const summaryShown = !orchestratorV2 || summaryTab !== undefined;
+	const hasArtifactsTab = (session?.artifactFiles?.length ?? 0) > 0
+		|| Boolean(session?.artifactFilesPending)
+		|| Boolean(session?.artifactFilesError)
+		|| artifactRequestPending;
 	const availableViewDefs = (orchestrator ? VIEW_DEFS.filter((entry) =>
 		entry.id === "summary" || entry.id === "browser"
 		// A bot's rail brings its own Files, which its chat's Changes card opens.
@@ -721,7 +725,7 @@ export const SessionInspector = memo(function SessionInspector({
 		|| (entry.id === "sideChat" && sideChatView !== undefined)
 		|| (entry.id === "subagents" && subagentsView !== undefined)
 		|| (entry.id === "task" && Boolean(taskTabs?.length))
-		|| (entry.id === "artifacts" && ((session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending))
+		|| (entry.id === "artifacts" && hasArtifactsTab)
 		|| (entry.id === "canvas" && canvasShown))
 		: VIEW_DEFS.filter((entry) => (!hostId || entry.id !== "browser" || browserView) && (reviewsAvailable || entry.id !== "reviews")
 			// The host passes a side chat view only where side chats can run.
@@ -733,7 +737,7 @@ export const SessionInspector = memo(function SessionInspector({
 			&& ((entry.id !== "pr" && entry.id !== "pullRequests") || sidebarPRs.length > 0)
 			// Artifacts shows whenever the session lists files, or while an artifact
 			// link waits for the list to refresh.
-			&& (entry.id !== "artifacts" || (session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending)
+			&& (entry.id !== "artifacts" || hasArtifactsTab)
 			// Canvas shows once the agent starts drawing on it.
 			&& (entry.id !== "canvas" || canvasShown)
 			// Background tasks shows once the chat has run one.
