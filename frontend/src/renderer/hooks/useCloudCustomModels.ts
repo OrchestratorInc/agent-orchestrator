@@ -54,23 +54,26 @@ export function useCloudCustomModels(orgId: string | undefined, enabled = true) 
 		staleTime: 30_000,
 		queryFn: ({ signal }) => client.listCustomModelConnections(orgId ?? "", { signal }),
 	});
-	const put = (connection: CloudCpCustomModelConnection) => queryClient.setQueryData<CloudCpCustomModelConnectionList>(queryKey, (list) => list && ({
+	// Answers can arrive out of order, and after the connection was removed.
+	const replace = (connection: CloudCpCustomModelConnection) => queryClient.setQueryData<CloudCpCustomModelConnectionList>(queryKey, (list) => list && ({
 		...list,
-		connections: list.connections.some((item) => item.id === connection.id)
-			? list.connections.map((item) => item.id === connection.id ? connection : item)
-			: [...list.connections, connection],
+		connections: list.connections.map((item) => item.id === connection.id && Date.parse(connection.updatedAt) >= Date.parse(item.updatedAt) ? connection : item),
+	}));
+	const add = (connection: CloudCpCustomModelConnection) => queryClient.setQueryData<CloudCpCustomModelConnectionList>(queryKey, (list) => list && ({
+		...list,
+		connections: [...list.connections.filter((item) => item.id !== connection.id), connection],
 	}));
 	const org = orgId ?? "";
 	return {
 		...query,
 		create: async (body: CloudCpCreateCustomModelConnectionRequest) => {
 			const { connection } = await client.createCustomModelConnection(org, body);
-			put(connection);
+			add(connection);
 			return connection;
 		},
 		update: async (connectionId: string, body: CloudCpUpdateCustomModelConnectionRequest) => {
 			const { connection } = await client.updateCustomModelConnection(org, connectionId, body);
-			put(connection);
+			replace(connection);
 			return connection;
 		},
 		remove: async (connectionId: string) => {
@@ -79,7 +82,7 @@ export function useCloudCustomModels(orgId: string | undefined, enabled = true) 
 		},
 		refresh: async (connectionId: string) => {
 			const { connection } = await client.refreshCustomModelConnection(org, connectionId);
-			put(connection);
+			replace(connection);
 			return connection;
 		},
 	};

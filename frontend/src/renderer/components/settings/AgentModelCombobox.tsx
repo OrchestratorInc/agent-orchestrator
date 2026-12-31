@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Loader2, RefreshCw, Search } from "@/components/app-icons";
-import { Fragment, type ComponentProps, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ComponentProps, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useUiStore } from "../../stores/ui-store";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { useTranslation } from "react-i18next";
@@ -76,6 +76,8 @@ function ScopedModelCombobox({
 	customModelEntry,
 	agentLabel,
 	onRefresh,
+	alwaysShowRefresh = false,
+	refreshedAt,
 	refreshing = false,
 	refreshError,
 	retryAt,
@@ -110,6 +112,8 @@ function ScopedModelCombobox({
 	customModelEntry?: AgentModelCatalog["customModelEntry"];
 	agentLabel?: string;
 	onRefresh?: () => void | Promise<void>;
+	alwaysShowRefresh?: boolean;
+	refreshedAt?: number;
 	refreshing?: boolean;
 	refreshError?: string;
 	retryAt?: string | null;
@@ -211,6 +215,7 @@ function ScopedModelCombobox({
 	const [effortMenuOpen, setEffortMenuOpen] = useState(false);
 	const [awaitingEffort, setAwaitingEffort] = useState(false);
 	const [refreshState, setRefreshState] = useState<"idle" | "pending" | "failed">("idle");
+	useEffect(() => setRefreshState((state) => (state === "failed" ? "idle" : state)), [refreshedAt]);
 	const [recentModelIDs, setRecentModelIDs] = useState(() => readRecentModels(recentScope));
 	const normalizedSearch = normalizeModelSearch(search);
 	const searchIndex = useMemo(() => buildModelSearchIndex(listedModels), [listedModels]);
@@ -337,7 +342,7 @@ function ScopedModelCombobox({
 	};
 	const refreshBusy = refreshing || refreshState === "pending";
 	const showManualRefresh = Boolean(
-		onRefresh && (concreteModels.length === 0 || (normalizedSearch !== "" && rankedModels.length === 0)),
+		onRefresh && (alwaysShowRefresh || concreteModels.length === 0 || (normalizedSearch !== "" && rankedModels.length === 0)),
 	);
 	const runRefresh = async (event: Event) => {
 		event.preventDefault();

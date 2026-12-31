@@ -59,12 +59,16 @@ export function TaskModelPicker({
 	onModelChange,
 	onModeChange,
 	onRefresh,
+	alwaysShowRefresh = false,
+	refreshedAt,
 	showFollowAgentAction,
 	allowNativeSelection = false,
 	footer,
 	modelHint,
 }: TaskComposerModelControl & {
 	onRefresh?: () => Promise<void>;
+	alwaysShowRefresh?: boolean;
+	refreshedAt?: number;
 	showFollowAgentAction: boolean;
 	hostId?: string;
 	/** Offer the native default as a choice and any model ID, as a cloud task can run them. */
@@ -143,6 +147,8 @@ export function TaskModelPicker({
 			modelHint={modelHint}
 			agentLabel={agentLabel}
 			onRefresh={onRefresh}
+			alwaysShowRefresh={alwaysShowRefresh}
+			refreshedAt={refreshedAt}
 			refreshing={refreshing}
 			refreshError={onRefresh ? failure : undefined}
 			retryAt={catalog?.retryAt}
