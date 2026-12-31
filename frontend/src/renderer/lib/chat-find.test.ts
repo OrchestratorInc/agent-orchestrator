@@ -51,5 +51,6 @@ describe("chat find shared contract", () => {
 		expect(findTextOccurrences("한".normalize("NFD"), "\u1161")).toEqual([]);
 		expect(findTextOccurrences("ß하", "s하")).toEqual([{ start: 0, end: 2 }]);
 		expect(findTextOccurrences("하ß", "하s")).toEqual([{ start: 0, end: 2 }]);
+		expect(findTextOccurrences("한\u0301하", "\u0301하")).toEqual([]);
 	});
 });

@@ -121,6 +121,10 @@ describe("local artifact sandbox find bridge", () => {
 		expect(h.sent).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "ao/find-result", params: { generation: 4, total: 1, active: 0 } }, "*");
 		await h.message("ao/find", { generation: 5, query: "하s", active: 0, reveal: false });
 		expect(h.sent).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "ao/find-result", params: { generation: 5, total: 1, active: 0 } }, "*");
+
+		h.doc.body.innerHTML = `<p>한\u0301하</p>`;
+		await h.message("ao/find", { generation: 6, query: "\u0301하", active: 0, reveal: false });
+		expect(h.sent).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "ao/find-result", params: { generation: 6, total: 0, active: 0 } }, "*");
 	});
 	it("tells the host when focus enters and leaves the page's own fields", async () => {
 		vi.useFakeTimers();
