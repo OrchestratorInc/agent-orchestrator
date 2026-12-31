@@ -382,6 +382,7 @@ function DeckBar({ inline = false, onAdd, onPresent }: { inline?: boolean; onAdd
 function FrameShape({ height, width }: { height: string; width: string }) {
 	return (
 		<span aria-hidden="true" className="flex size-icon-sm items-center justify-center">
+			{/* oxlint-disable-next-line shadcn/no-arbitrary-values -- the 1.5px stroke the app's icons draw with */}
 			<span className={cn("rounded-xs border-[1.5px] border-current", width, height)} />
 		</span>
 	);
@@ -391,6 +392,7 @@ function FrameShape({ height, width }: { height: string; width: string }) {
 function CornerShape({ radius }: { radius: number }) {
 	return (
 		<span aria-hidden="true" className="flex size-icon-sm items-end justify-start">
+			{/* oxlint-disable-next-line shadcn/no-arbitrary-values, shadcn/no-inline-styles -- the icons' 1.5px stroke, rounded as much as the corner being picked */}
 			<span className="size-3 border-t-[1.5px] border-l-[1.5px] border-current" style={{ borderTopLeftRadius: Math.min(12, radius / 4) }} />
 		</span>
 	);
@@ -620,12 +622,8 @@ function PickedOverlay({ fonts, frame, onPicture, onResize, onRevert, onStyle, p
 	const toolbarRef = useRef<HTMLDivElement>(null);
 	const stageRect = stage.getBoundingClientRect();
 	const frameRect = frame.getBoundingClientRect();
-	const box = {
-		left: frameRect.left - stageRect.left + picked.rect.x,
-		top: frameRect.top - stageRect.top + picked.rect.y,
-		width: picked.rect.width,
-		height: picked.rect.height,
-	};
+	// oxlint-disable-next-line shadcn/no-inline-styles -- the selection follows the picked box, measured on the slide
+	const box = { left: frameRect.left - stageRect.left + picked.rect.x, top: frameRect.top - stageRect.top + picked.rect.y, width: picked.rect.width, height: picked.rect.height };
 	useLayoutEffect(() => {
 		const toolbar = toolbarRef.current;
 		if (!toolbar) return;
@@ -1016,6 +1014,7 @@ const SlideRail = memo(function SlideRail({ docked, index, onAdd, onChange, onHi
 						<span
 							className={cn("absolute top-0 left-0 rounded-full bg-current", moving("transition-transform"), i === index ? "text-foreground" : "text-muted-foreground")}
 							key={slideId(i)}
+							// oxlint-disable-next-line shadcn/no-inline-styles -- each mark sized and moved to its slide's place as the rail opens
 							style={{ width: geometry.width, height: geometry.height, transform: open ? row.open : row.closed }}
 						/>
 					))}
@@ -1033,19 +1032,25 @@ const SlideRail = memo(function SlideRail({ docked, index, onAdd, onChange, onHi
 				onFocus={docked ? undefined : show}
 				onPointerEnter={docked ? undefined : show}
 				onPointerLeave={docked ? undefined : hide}
+				// oxlint-disable-next-line shadcn/no-inline-styles -- the floating rail unfolds from its grip
 				style={docked ? undefined : { transformOrigin: "0 50%", transform: open ? "none" : `scale(${RAIL_FOLDED})` }}
 			>
+				{/* oxlint-disable-next-line shadcn/no-inline-styles -- the floating rail's corner, concentric with the slide outlines inside it */}
 				{docked ? null : <div aria-hidden="true" className={cn("pointer-events-none absolute inset-0", floatingSurface, fading)} data-slide-rail-surface="" style={{ borderRadius: RAIL_RADIUS }} />}
 				<div className="relative min-h-0 overflow-y-auto p-3">
 					<DndContext collisionDetection={closestCenter} id="slide-reorder" onDragEnd={onDragEnd} sensors={sensors}>
 						<SortableDropLine order={order} />
 						<SortableContext items={ids} strategy={verticalListSortingStrategy}>
 							<div className="flex gap-2">
+								{/* oxlint-disable-next-line shadcn/no-inline-styles -- the rail's slide size and gap, which the slide pictures are drawn at too */}
 								<div aria-hidden="true" className={cn("flex w-4 flex-col text-right text-caption text-muted-foreground tabular-nums", fading)} style={{ gap: THUMB_GAP }}>
+									{/* oxlint-disable-next-line shadcn/no-inline-styles -- the rail's slide size and gap, which the slide pictures are drawn at too */}
 									{ids.map((id, i) => <span className={cn("shrink-0", i === index && "text-foreground")} key={id} style={{ height: THUMB_HEIGHT }}>{i + 1}</span>)}
 								</div>
+								{/* oxlint-disable-next-line shadcn/no-inline-styles -- the rail's slide size and gap, which the slide pictures are drawn at too */}
 								<div className="relative shrink-0" style={{ width: THUMB_WIDTH }}>
 									<div className={cn("absolute inset-0", fading)}>{pictures}</div>
+									{/* oxlint-disable-next-line shadcn/no-inline-styles -- the rail's slide size and gap, which the slide pictures are drawn at too */}
 									<ol className={cn("relative flex flex-col", fading)} ref={listRef} style={{ gap: THUMB_GAP }}>
 										{ids.map((id, i) => (
 											<SlideItem
@@ -1068,6 +1073,7 @@ const SlideRail = memo(function SlideRail({ docked, index, onAdd, onChange, onHi
 				</div>
 				{onAdd ? (
 					<div className={cn("relative pr-3 pb-3 pl-9", fading)}>
+						{/* oxlint-disable-next-line shadcn/no-restyle, shadcn/no-inline-styles -- as wide as a slide in the rail, with the toolbar's icon gap */}
 						<Button className="gap-1" onClick={onAdd} ref={addRef} size="sm" style={{ width: THUMB_WIDTH }} type="button" variant="ghost">
 							<Plus aria-hidden="true" className="size-icon-sm" />
 							{t("artifacts.slides.add")}
@@ -1152,10 +1158,12 @@ function SlideItem({ count, id, index, onChange, onClick, onKeyDown, onPress, pi
 		/>
 	);
 	return (
+		// oxlint-disable-next-line shadcn/no-inline-styles -- the rail's slide size and gap, which the slide pictures are drawn at too
 		<li className={cn("group relative shrink-0", isDragging && "opacity-50")} ref={setNodeRef} style={{ height: THUMB_HEIGHT }}>
 			<span
 				aria-hidden="true"
 				className={cn("pointer-events-none absolute -inset-0.5 border-2", picked ? "border-logo-accent" : "border-transparent group-hover:border-foreground/25")}
+				// oxlint-disable-next-line shadcn/no-inline-styles -- the outline's corner, concentric with the slide picture's
 				style={{ borderRadius: OUTLINE_RADIUS }}
 			/>
 			{onChange ? (
@@ -1168,6 +1176,7 @@ function SlideItem({ count, id, index, onChange, onClick, onKeyDown, onPress, pi
 						<DropdownMenuTrigger asChild>
 							<Button
 								aria-label={t("artifacts.slides.actions", { number: index + 1 })}
+								// oxlint-disable-next-line shadcn/no-restyle -- the slide's actions show on hover, focus or while open, like the sidebar's row actions
 								className="absolute top-1 right-1 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-visible-in-group:opacity-100 data-[state=open]:opacity-100"
 								size="icon-xs"
 								type="button"

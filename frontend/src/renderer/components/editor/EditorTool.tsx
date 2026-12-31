@@ -36,6 +36,7 @@ export const EditorTool = forwardRef<HTMLButtonElement, Omit<ComponentProps<type
 					{...props}
 					aria-label={label}
 					aria-pressed={pressed}
+					// oxlint-disable-next-line shadcn/no-restyle -- a tool with words or a caret keeps the toolbar's tighter inset and icon gap
 					className={menu || text ? "gap-1 px-1.5" : undefined}
 					ref={ref}
 					size={menu || text ? "sm" : "icon-sm"}

@@ -47,11 +47,13 @@ export function ColorMark({ value, className }: { value: ColorValue; className?:
 		<span
 			aria-hidden="true"
 			className={cn(
+				// oxlint-disable-next-line shadcn/no-arbitrary-values -- the swatch's hairline edge, which shows on any colour, light or dark
 				"relative size-4 shrink-0 overflow-hidden rounded-xs shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--foreground)_18%,transparent)]",
-				// oxlint-disable-next-line ao/no-decorative-gradient -- the hatch is the "no colour" swatch, a state, not decoration
+				// oxlint-disable-next-line ao/no-decorative-gradient, shadcn/no-arbitrary-values -- the hatch is the "no colour" swatch, a state, not decoration
 				!css && "bg-[repeating-linear-gradient(135deg,transparent_0_3px,color-mix(in_oklab,var(--foreground)_30%,transparent)_3px_4px)]",
 				className,
 			)}
+			// oxlint-disable-next-line shadcn/no-inline-styles -- the colour the swatch stands for, over a checkerboard when it is see-through
 			style={css ? { background: color && color.a < 1 ? `linear-gradient(${css}, ${css}), ${CHECKER}` : css } : undefined}
 		/>
 	);
@@ -74,11 +76,13 @@ export function ColorPicker({ clearable = false, onChange, swatches, value }: {
 	const [tab, setTab] = useState(swatches.length > 0 || clearable ? "colors" : "custom");
 	const chosen = swatches.find((swatch) => value === swatch.value || sameColor(parseColor(swatch.value), current));
 	return (
+		// oxlint-disable-next-line shadcn/no-restyle -- the picker's tabs and their panel, 4px apart as in the editor toolbars
 		<Tabs className="flex w-60 flex-col gap-1" onValueChange={setTab} value={tab}>
 			<TabsList className="w-full" variant="segmented">
 				<TabsTrigger className="flex-1" value="colors">{t("editControls.color.colors")}</TabsTrigger>
 				<TabsTrigger className="flex-1" value="custom">{t("editControls.color.custom")}</TabsTrigger>
 			</TabsList>
+			{/* oxlint-disable-next-line shadcn/no-restyle -- swatch rows 1px apart, as in option menus */}
 			<TabsContent className="flex max-h-72 flex-col gap-px overflow-y-auto" value="colors">
 				{clearable ? (
 					<SwatchRow checked={value === null} name={t("editControls.color.none")} onPick={() => onChange("", { commit: true })} value={null} />
@@ -93,6 +97,7 @@ export function ColorPicker({ clearable = false, onChange, swatches, value }: {
 					/>
 				))}
 			</TabsContent>
+			{/* oxlint-disable-next-line shadcn/no-restyle -- the custom picker sits 4px in, level with the swatch rows */}
 			<TabsContent className="px-1 pt-1 pb-1" value="custom">
 				<CustomColor color={current ?? WHITE} onChange={onChange} />
 			</TabsContent>
@@ -153,6 +158,7 @@ function CustomColor({ color, onChange }: { color: Rgba; onChange: (css: string,
 			<Area2D
 				label={t("editControls.color.saturation")}
 				onMove={(x, y, commit) => emit({ ...latest.current, s: x, v: 1 - y }, commit)}
+				// oxlint-disable-next-line shadcn/no-inline-styles -- the saturation area of the hue being picked
 				style={{ backgroundColor: `hsl(${hsva.h} 100% 50%)`, backgroundImage: "linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent)" }}
 				thumb={{ x: hsva.s, y: 1 - hsva.v, color: opaque }}
 				valueText={`${Math.round(hsva.s * 100)}%, ${Math.round(hsva.v * 100)}%`}
@@ -301,6 +307,7 @@ function Thumb({ color, x, y }: { color: string; x: number; y: number }) {
 		<span
 			aria-hidden="true"
 			className="pointer-events-none absolute size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full"
+			// oxlint-disable-next-line shadcn/no-inline-styles -- the thumb at the picked place, in the picked colour
 			style={{ left: `${x * 100}%`, top: `${y * 100}%`, backgroundColor: color, boxShadow: THUMB_RING }}
 		/>
 	);
@@ -359,6 +366,7 @@ function Slider({ label, onMove, thumbColor, track, value, valueText }: {
 			aria-valuetext={valueText}
 			className="relative mx-1.5 h-3 touch-none rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			role="slider"
+			// oxlint-disable-next-line shadcn/no-inline-styles -- the slider's track runs through the colours it picks between
 			style={{ background: track }}
 			tabIndex={0}
 		>
@@ -399,6 +407,7 @@ export function ColorButton({ clearable, label, onCancel, onChange, swatches, va
 			</PopoverTrigger>
 			<PopoverContent
 				align="start"
+				// oxlint-disable-next-line shadcn/no-restyle -- a compact editor menu: its rows sit 4px in, so their corners stay concentric with the popover's
 				className="p-1"
 				data-browser-native-overlay="true"
 				onEscapeKeyDown={() => {

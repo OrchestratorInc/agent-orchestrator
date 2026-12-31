@@ -28,6 +28,7 @@ export function IconChoice<T extends string>({ label, onPick, options, side = "t
 			<PopoverContent
 				align="start"
 				aria-label={label}
+				// oxlint-disable-next-line shadcn/no-restyle -- a compact editor menu: its rows sit 4px in, so their corners stay concentric with the popover's, 1px apart as in option menus
 				className="flex items-center gap-px p-1"
 				data-browser-native-overlay="true"
 				role="toolbar"

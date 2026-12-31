@@ -48,6 +48,7 @@ export function FontPicker({ label, onPick, used, value }: {
 			<PopoverTrigger asChild>
 				<EditorTool label={label} menu text={<span className="max-w-28 truncate">{value === "mixed" ? t("editControls.mixed") : current || t("editControls.font.pageFont")}</span>} />
 			</PopoverTrigger>
+			{/* oxlint-disable-next-line shadcn/no-restyle -- a compact editor menu: its rows sit 4px in, so their corners stay concentric with the popover's */}
 			<PopoverContent align="start" className="w-64 p-1" data-browser-native-overlay="true">
 				<FontList
 					current={current}
@@ -125,13 +126,16 @@ function FontList({ current, fonts, onPick, used }: { current: string; fonts: re
 					value={query}
 				/>
 			</div>
+			{/* oxlint-disable-next-line shadcn/no-inline-styles -- the list is as tall as its rows, up to LIST_HEIGHT, for the virtualizer */}
 			<div className="overflow-y-auto overscroll-contain" ref={scrollRef} style={{ height: Math.min(LIST_HEIGHT, Math.max(ROW, entries.length * ROW)) }}>
 				{picks.length === 0 ? (
 					<p className={OPTION_MENU_LABEL}>{fonts.length ? t("editControls.font.noMatches") : t("common.loading")}</p>
 				) : (
+					// oxlint-disable-next-line shadcn/no-inline-styles -- the virtualizer's total height
 					<div id="font-options" role="listbox" aria-label={t("editControls.font.search")} className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
 						{virtualizer.getVirtualItems().map((item) => {
 							const entry = entries[item.index]!;
+							// oxlint-disable-next-line shadcn/no-inline-styles -- each row at the place the virtualizer gives it
 							const style = { height: ROW, transform: `translateY(${item.start}px)` };
 							if (entry.kind === "heading") return <div className={cn(OPTION_MENU_LABEL, "absolute inset-x-0 top-0 flex items-center")} key={item.key} style={style}>{entry.label}</div>;
 							const { font } = entry;
@@ -148,6 +152,7 @@ function FontList({ current, fonts, onPick, used }: { current: string; fonts: re
 									style={style}
 									tabIndex={-1}
 								>
+									{/* oxlint-disable-next-line shadcn/no-inline-styles -- each font's name is shown in that font */}
 									<span className="min-w-0 flex-1 truncate" style={{ fontFamily: fontStack(font) }}>{font.family}</span>
 								</Pressable>
 							);
