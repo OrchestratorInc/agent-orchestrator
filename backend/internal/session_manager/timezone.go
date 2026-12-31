@@ -35,21 +35,40 @@ func localTimeZone(ctx context.Context) string {
 	return resolveTimeZone(ctx, os.Getenv("TZ"), os.Readlink, os.ReadFile)
 }
 
-// MachineLocation is this machine's time zone under its IANA name, which
-// time.Local does not give, or time.Local when the name cannot be resolved.
+// MachineLocation is time.Local under its IANA name, or time.Local itself when no name for the same clock is found.
 func MachineLocation(ctx context.Context) *time.Location {
 	return namedLocation(localTimeZone(ctx), time.Local)
 }
 
-// namedLocation prefers name. resolveTimeZone leaves UTC out, so a machine in it is recognized by its clock.
+// namedLocation is local under name when both keep the same clock. resolveTimeZone leaves UTC out, so that is recognized by its clock.
 func namedLocation(name string, local *time.Location) *time.Location {
-	if loc, err := time.LoadLocation(name); name != "" && err == nil {
+	now := time.Now()
+	if loc, err := time.LoadLocation(name); name != "" && err == nil && sameClock(loc, local, now) {
 		return loc
 	}
-	if abbreviation, _ := time.Now().In(local).Zone(); abbreviation == "UTC" {
+	if abbreviation, _ := now.In(local).Zone(); abbreviation == "UTC" {
 		return time.UTC
 	}
 	return local
+}
+
+// sameClock reports whether a and b have the same offsets and clock changes for a year from now.
+func sameClock(a, b *time.Location, now time.Time) bool {
+	for t, until := now, now.AddDate(1, 0, 0); t.Before(until); {
+		inA, inB := t.In(a), t.In(b)
+		_, offsetA := inA.Zone()
+		_, offsetB := inB.Zone()
+		_, endA := inA.ZoneBounds()
+		_, endB := inB.ZoneBounds()
+		if offsetA != offsetB || !endA.Equal(endB) {
+			return false
+		}
+		if endA.IsZero() {
+			return true
+		}
+		t = endA
+	}
+	return true
 }
 
 func resolveTimeZone(ctx context.Context, tzEnv string, readlink func(string) (string, error), readFile func(string) ([]byte, error)) string {

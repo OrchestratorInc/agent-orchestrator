@@ -16,16 +16,12 @@ export function routineScheduleText({ scheduleText, timezone }: RoutineSchedule,
 	return !zone || sameTimeZone(zone, here) ? shown : `${shown} (${zone})`;
 }
 
-const WEEK_MS = 7 * 24 * 60 * 60_000;
-
-/** The same clock all year, so the old and new names of one zone (Asia/Calcutta, Asia/Kolkata) match. */
-export function sameTimeZone(a: string, b: string): boolean {
+/** Whether two names are one zone (Asia/Kolkata and Asia/Calcutta). */
+function sameTimeZone(a: string, b: string): boolean {
 	if (a === b) return true;
-	const clock = (timeZone: string) => new Intl.DateTimeFormat("en-US", { timeZone, month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" });
 	try {
-		const [first, second, now] = [clock(a), clock(b), Date.now()];
-		// Every week, not two dates: Morocco leaves its usual offset for Ramadan alone.
-		return Array.from({ length: 53 }, (_, week) => now + week * WEEK_MS).every((at) => first.format(at) === second.format(at));
+		const canonical = (timeZone: string) => new Intl.DateTimeFormat("en", { timeZone }).resolvedOptions().timeZone;
+		return canonical(a) === canonical(b);
 	} catch {
 		return false;
 	}

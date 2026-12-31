@@ -125,6 +125,7 @@ describe("useProjectBotOps: when routines run", () => {
 	it.each([
 		["Every day at 9:00 am", "Asia/Calcutta", "Every day at 9:00 am"],
 		["Every 15 minutes", undefined, "Every 15 minutes"],
+		["Every day at 9:00 am", "Asia/Colombo", "Every day at 9:00 am (Asia/Colombo)"],
 		["Every day at 9:00 am (Asia/Kolkata)", "Asia/Kolkata", "Every day at 9:00 am"],
 		["*/15 9-17 * jan-mar mon (UTC)", undefined, "Custom schedule (UTC)"],
 		["Every day at 9:00 am", "Mars/Base", "Every day at 9:00 am (Mars/Base)"],
