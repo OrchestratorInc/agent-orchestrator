@@ -12,7 +12,7 @@ import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
 import { cloudArtifactFileUrl, useCloudArtifactAccess, usePinnedArtifactUrl } from "../hooks/useCloudArtifacts";
 import { useHostServesMediaVersions, useRestoreArtifactVersion, type CloudArtifactVersions } from "../hooks/useArtifactVersions";
 import { useArtifactFileChanges } from "../hooks/useArtifactFileChanges";
-import { useMoreArtifacts } from "../hooks/useMoreArtifacts";
+import { useArtifactName, useMoreArtifacts } from "../hooks/useMoreArtifacts";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { CloudArtifactAccessError, sessionArtifactFileQueryOptions, type ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
@@ -579,6 +579,7 @@ function ArtifactViewerBody({
 	/** The header's file menu, which the shown file view fills with its actions. */
 	menuActions: ArtifactMenuActions;
 }) {
+	const nameOf = useArtifactName();
 	const restore = useRestoreArtifactVersion({ cloud: cloudVersions, hostId, path: artifact.path, rawUrl: artifact.rawUrl, sessionId });
 	const identity = useArtifactIdentity(artifact, publishedFile);
 	const previewing = previewVersion !== null;
@@ -652,7 +653,7 @@ function ArtifactViewerBody({
 							sessionId={sessionId}
 						>
 							{remotePage ? (
-								<HostArtifactPageFrame cacheGroup={`host:${hostId}:${sessionId}:${artifact.path}`} cacheKey={`host:${hostId}:${sessionId}:${artifact.path}:${artifact.updatedAt}`} hostId={hostId} key={`${page}:${artifact.updatedAt}`} path={artifact.path} sessionId={sessionId} title={artifact.name} url={page} />
+								<HostArtifactPageFrame cacheGroup={`host:${hostId}:${sessionId}:${artifact.path}`} cacheKey={`host:${hostId}:${sessionId}:${artifact.path}:${artifact.updatedAt}`} hostId={hostId} key={`${page}:${artifact.updatedAt}`} path={artifact.path} sessionId={sessionId} title={nameOf(artifact.name)} url={page} />
 							) : (
 								<LocalArtifactPage artifact={artifact} key={page} page={page} readOnly={readOnly} sessionId={sessionId} toolbarHost={toolbarHost} />
 							)}
@@ -694,9 +695,10 @@ function LocalArtifactPage(props: LocalArtifactPageProps) {
 }
 
 function LocalHtmlPage({ artifact, page, readOnly, sessionId, toolbarHost }: LocalArtifactPageProps) {
+	const nameOf = useArtifactName();
 	return (
 		<ArtifactPageTextEditor enabled={!readOnly && artifact.size <= MAX_ARTIFACT_SOURCE_BYTES} path={artifact.path} rawUrl={artifact.rawUrl} revision={artifact.updatedAt} sessionId={sessionId} toolbarHost={toolbarHost}>
-			{(revision) => <ArtifactPageFrame owner={{ sessionId, path: artifact.path }} revision={revision} src={page} title={artifact.name} />}
+			{(revision) => <ArtifactPageFrame owner={{ sessionId, path: artifact.path }} revision={revision} src={page} title={nameOf(artifact.name)} />}
 		</ArtifactPageTextEditor>
 	);
 }
@@ -772,6 +774,7 @@ function CloudHtmlArtifactView({
 	sessionId: string;
 	url: string;
 }) {
+	const nameOf = useArtifactName();
 	// The page is in the control plane's opaque origin, so the frame itself
 	// zooms: from the viewer's buttons and shortcuts, not a pinch inside it.
 	const { zoom } = useArtifactZoomTarget();
@@ -790,7 +793,7 @@ function CloudHtmlArtifactView({
 			sendMessage={sendMessage}
 			sessionId={sessionId}
 		>
-			<CloudArtifactFrame cacheGroup={`cloud:${sessionId}:${artifact.path}`} cacheKey={`cloud:${sessionId}:${artifact.path}:${artifact.updatedAt}`} onAccessRefused={onAccessRefused} onNavigate={onNavigate} owner={{ sessionId, path: artifact.path, cloud: true }} title={artifact.name} url={url} zoom={zoom} />
+			<CloudArtifactFrame cacheGroup={`cloud:${sessionId}:${artifact.path}`} cacheKey={`cloud:${sessionId}:${artifact.path}:${artifact.updatedAt}`} onAccessRefused={onAccessRefused} onNavigate={onNavigate} owner={{ sessionId, path: artifact.path, cloud: true }} title={nameOf(artifact.name)} url={url} zoom={zoom} />
 		</ArtifactPageFeedback>
 	);
 }
@@ -820,6 +823,7 @@ export function SessionArtifactsView({
 	request?: ArtifactOpenRequest | null;
 	session: WorkspaceSession;
 }) {
+	const nameOf = useArtifactName();
 	const { t } = useTranslation();
 	const openInBrowser = useContext(AppBrowserLinkContext);
 	const cloud = Boolean(session.cloud);
@@ -1205,7 +1209,7 @@ export function SessionArtifactsView({
 		const localCommentButton = commentsKind !== null && localCommentsPickable(selected.path) && !noFeedback && !editingFile && previewVersion === null && !showingHtmlSource;
 		return (
 			<ArtifactBarContext.Provider value={bar}>
-			<ArtifactViewerFrame fullscreen={fullscreen} label={selected.name} notesKey={artifactCommentsKey(session.id, selected.path, hostId, selected.id)} onEngagedChange={onViewerEngagedChange} onExitFullscreen={exitFullscreen} onKeyDown={onViewerKeyDown}>
+			<ArtifactViewerFrame fullscreen={fullscreen} label={nameOf(selected.name)} notesKey={artifactCommentsKey(session.id, selected.path, hostId, selected.id)} onEngagedChange={onViewerEngagedChange} onExitFullscreen={exitFullscreen} onKeyDown={onViewerKeyDown}>
 				{/* One header row: back, the file's name menu (its view and file actions), an edit's Save, Share, and full screen. */}
 				<div
 					className="flex min-h-9 shrink-0 items-center gap-1 border-b border-border bg-background px-1"

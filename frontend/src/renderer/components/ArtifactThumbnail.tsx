@@ -1,3 +1,4 @@
+import { useArtifactName } from "../hooks/useMoreArtifacts";
 import { useQuery } from "@tanstack/react-query";
 import { artifactFileIcon } from "./artifact-file-icon";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -46,6 +47,7 @@ function versionedUrl(url: string, version: string): string {
 
 /** Gallery previews load near the viewport; local pages keep the isolated inline origin, Cloud and remote pages an opaque sandbox. */
 export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pageHeight = PAGE_HEIGHT, panelVisible = true }: { row: ArtifactRow; previewLive?: boolean; /** Draws a text file's first lines at reading size, for a hover card, instead of a shrunken page. */ excerpt?: boolean; /** Layout height of an HTML page, for tiles taller than 16:10. */ pageHeight?: number; panelVisible?: boolean }) {
+	const nameOf = useArtifactName();
 	const { t } = useTranslation();
 	const container = useRef<HTMLSpanElement>(null);
 	// A hover card is mounted only while it is open, so its excerpt draws at once.
@@ -244,13 +246,13 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 						onThumbnailState={onFrameState}
 						source={cloud ? "cloud" : "host"}
 						thumbnail={{ width, height: pageHeight, fallback: placeholder }}
-						title={row.name}
+						title={nameOf(row.name)}
 						url={page}
 					/>
 				) : pageAvailable ? (
 					<iframe
 						src={page}
-						title={row.name}
+						title={nameOf(row.name)}
 						sandbox="allow-scripts allow-same-origin"
 						loading="eager"
 						tabIndex={-1}
