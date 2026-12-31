@@ -3,8 +3,6 @@ import { annotationSessionFor } from "./annotations";
 import { ensureDebugger } from "./network-capture";
 import type { BrowserEntry } from "./types";
 
-const HIGHLIGHT = { r: 77, g: 141, b: 255, a: 0.35 };
-const HIGHLIGHT_CONFIG = { contentColor: HIGHLIGHT, paddingColor: HIGHLIGHT, borderColor: HIGHLIGHT };
 const AGENT_PAUSE_MS = 300;
 
 // Sent on the outermost frame for an element inside one, with the element as relatedTarget.
@@ -29,7 +27,8 @@ export type ElementPicker = {
 /**
  * Chrome's own element picker (the one DevTools uses), on while a tab is
  * annotating and no comment box is open. The page's preload hears a pick as an
- * event on the element, under a random name the page cannot know.
+ * event on the element, under a random name the page cannot know. Chrome's
+ * highlight has no border, so the preload draws its own under the pointer.
  */
 export function createElementPicker(entry: BrowserEntry, onFailed: () => void): ElementPicker {
   const contents = entry.view.webContents;
@@ -43,8 +42,10 @@ export function createElementPicker(entry: BrowserEntry, onFailed: () => void): 
 
   const setMode = async (mode: "searchForNode" | "none"): Promise<void> => {
     if (contents.debugger?.isAttached())
-      await send("Overlay.setInspectMode", { mode, highlightConfig: HIGHLIGHT_CONFIG });
+      await send("Overlay.setInspectMode", { mode, highlightConfig: {} });
   };
+
+  const sendPointer = (): void => contents.send("browser:annotation:pointer", (on && pointer) || null);
 
   const repoint = (): void => {
     if (on && pointer) contents.sendInputEvent({ type: "mouseMove", ...pointer });
@@ -56,6 +57,7 @@ export function createElementPicker(entry: BrowserEntry, onFailed: () => void): 
     const wanted = entry.annotationEnabled && !agentPause && !annotationSessionFor(entry)?.draft;
     if (wanted === Boolean(on) && !(resend && on !== undefined)) return;
     on = wanted;
+    sendPointer();
     if (!wanted) return setMode("none").catch(() => undefined);
     contents.send("browser:annotation:pickEvent", pickEvent);
     try {
@@ -93,6 +95,8 @@ export function createElementPicker(entry: BrowserEntry, onFailed: () => void): 
   contents.on("before-mouse-event", (_event, mouse) => {
     if (mouse.type === "mouseMove") pointer = { x: mouse.x, y: mouse.y };
     else if (mouse.type === "mouseLeave") pointer = undefined;
+    else return;
+    if (on) sendPointer();
   });
 
   return {

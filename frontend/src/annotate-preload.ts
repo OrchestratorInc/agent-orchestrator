@@ -53,6 +53,8 @@ let nextFrameLookup = 0;
 let followFrame = 0;
 let followTimer: ReturnType<typeof setTimeout> | undefined;
 let followedLayout = "";
+/** Where the mouse is in the tab, before zoom, while the picker is on. */
+let pointer: { x: number; y: number } | null = null;
 type AdjustmentLockName = "ratio" | "paddingHorizontal" | "paddingVertical" | "marginHorizontal" | "marginVertical";
 const emptyAdjustmentLocks = () => ({ ratio: false, paddingHorizontal: false, paddingVertical: false, marginHorizontal: false, marginVertical: false, ratioValue: 0 });
 let adjustmentLocks = emptyAdjustmentLocks();
@@ -215,6 +217,11 @@ ipcRenderer.on("browser:annotation:setMode", (_event, input: BrowserAnnotationPa
 ipcRenderer.on("browser:annotation:pickEvent", (_event, name: string) => {
 	pickEvent = name;
 	window.addEventListener(name, handlePick, true);
+});
+
+ipcRenderer.on("browser:annotation:pointer", (_event, next: typeof pointer) => {
+	pointer = next;
+	if (!followFrame) follow();
 });
 
 ipcRenderer.on("browser:annotation:action", (_event, action: string) => {
@@ -605,6 +612,7 @@ function renderAll(): void {
 	renderSelected();
 	renderMarkers();
 	renderComposer();
+	followedLayout = "";
 	if (!followFrame) follow();
 }
 
@@ -615,18 +623,45 @@ function follow(): void {
 	if (!enabled) return;
 	const targets = [...session.annotations, ...(session.draft ? [session.draft] : [])].map(({ target }) => targetRect(target));
 	const frames = framesToCover();
-	if (targets.length || frames.length) followFrame = requestAnimationFrame(follow);
+	if (targets.length || frames.length || pointer) followFrame = requestAnimationFrame(follow);
 	else followTimer = setTimeout(follow, LOOKUP_MS);
 	if (!host?.isConnected) {
 		// The page replaced its whole document, and the overlay with it.
 		renderAll();
 		shadow?.querySelector<HTMLTextAreaElement>(".composer-note")?.focus();
 	}
-	const layout = JSON.stringify([targets, frames.map(tabRect), hostOrigin(), viewportSize()]);
+	const hovered = hoveredRect();
+	const layout = JSON.stringify([targets, hovered, frames.map(tabRect), hostOrigin(), viewportSize()]);
 	if (layout === followedLayout) return;
 	followedLayout = layout;
 	coverFrames(frames);
+	showBox(".hovered", hovered);
 	refreshPositions();
+}
+
+/** What a click would pick right now. */
+function hoveredRect(): DOMRect | null {
+	if (!pointer || session.draft) return null;
+	const zoom = webFrame.getZoomFactor();
+	let x = pointer.x / zoom;
+	let y = pointer.y / zoom;
+	let root: Document | ShadowRoot | null = document;
+	let element: Element | null = null;
+	while (root) {
+		const inner: Element | null = root.elementFromPoint(x, y);
+		if (!inner || inner === element) break;
+		if (inner === host) return shadow?.elementFromPoint(x, y)?.closest(".frame-cover")?.getBoundingClientRect() ?? null;
+		element = inner;
+		const frame = element as HTMLIFrameElement;
+		if (frame.contentDocument) {
+			const { left, top } = frame.getBoundingClientRect();
+			x -= left + frame.clientLeft;
+			y -= top + frame.clientTop;
+		}
+		root = element.shadowRoot ?? frame.contentDocument ?? null;
+	}
+	const target = element && annotationTarget(element);
+	return target && tabRect(target);
 }
 
 /**
@@ -666,11 +701,13 @@ function coverFrames(frames: HTMLIFrameElement[]): void {
 }
 
 function renderSelected(): void {
-	const highlight = ensureOverlay().querySelector<HTMLElement>(".selected");
-	if (!highlight) return;
-	const rect = session.draft && targetRect(session.draft.target);
-	highlight.hidden = !rect;
-	if (rect) positionBox(highlight, rect);
+	showBox(".selected", session.draft ? targetRect(session.draft.target) : null);
+}
+
+function showBox(selector: ".hovered" | ".selected", rect: DOMRect | null): void {
+	const box = ensureOverlay().querySelector<HTMLElement>(selector)!;
+	box.hidden = !rect;
+	if (rect) positionBox(box, rect);
 }
 
 function renderMarkers(): void {
@@ -1752,7 +1789,7 @@ function ensureOverlay(): ShadowRoot {
 	shadow = host.attachShadow({ mode: "closed" });
 	shadow.addEventListener(pickEvent, handleOverlayPick, true);
 	registerFonts(shadow);
-	shadow.innerHTML = `<style>${overlayStyles()}</style><div class="frame-covers"></div><div class="selected" hidden></div><div class="markers"></div><div class="composer-mount"></div><div class="notice chrome" role="status" hidden></div>`;
+	shadow.innerHTML = `<style>${overlayStyles()}</style><div class="frame-covers"></div><div class="hovered" hidden></div><div class="selected" hidden></div><div class="markers"></div><div class="composer-mount"></div><div class="notice chrome" role="status" hidden></div>`;
 	return shadow;
 }
 
@@ -1791,7 +1828,7 @@ function overlayStyles(): string {
 		color:var(--fg);
 	}
 		.frame-cover{position:fixed;pointer-events:auto}
-		.selected{
+		.hovered,.selected{
 			position:fixed;box-sizing:border-box;border:2px solid #4d8dff;border-radius:var(--radius);
 			background:rgba(77,141,255,.10);pointer-events:none;
 		}
@@ -2046,7 +2083,7 @@ function overlayStyles(): string {
 			padding:var(--pad) 12px;box-shadow:0 8px 22px rgba(0,0,0,.28);
 			font:400 12px/1 "Geist Variable",system-ui,sans-serif;pointer-events:none;
 		}
-		:host([data-original]) .selected,:host([data-original]) .marker,:host([data-original]) .composer{visibility:hidden}
+		:host([data-original]) .hovered,:host([data-original]) .selected,:host([data-original]) .marker,:host([data-original]) .composer{visibility:hidden}
 		@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 	`;
 }
