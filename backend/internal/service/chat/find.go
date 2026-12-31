@@ -269,8 +269,25 @@ func findMessagesLimit(ctx context.Context, conversation domain.ConversationReco
 	return findMessagesAt(ctx, conversation, messages, query, revision, cursor, limit, anchorSequence, anchor)
 }
 
+func splitsHangulGrapheme(folded findText, start, end int) bool {
+	if start > 0 && folded.startAt(start-1) == folded.startAt(start) {
+		r, _ := utf8.DecodeRuneInString(folded.text[start:])
+		if unicode.Is(unicode.Hangul, r) {
+			return true
+		}
+	}
+	if end < len(folded.text) && folded.endAt(end-1) == folded.endAt(end) {
+		r, _ := utf8.DecodeLastRuneInString(folded.text[:end])
+		if unicode.Is(unicode.Hangul, r) {
+			return true
+		}
+	}
+	return false
+}
+
 func findMessagesAt(ctx context.Context, conversation domain.ConversationRecord, messages []domain.ConversationMessage, query, revision, cursor string, limit int, anchorSequence int64, anchor FindAnchor) (FindResult, error) {
 	needle := strings.TrimSpace(foldFindText(query).text)
+	hangul := strings.IndexFunc(needle, func(r rune) bool { return unicode.Is(unicode.Hangul, r) }) >= 0
 	offset, err := findCursorOffset(cursor, revision)
 	if err != nil {
 		return FindResult{}, err
@@ -308,6 +325,11 @@ func findMessagesAt(ctx context.Context, conversation domain.ConversationRecord,
 						from = end
 						continue
 					}
+				}
+				if hangul && splitsHangulGrapheme(folded, start, end) {
+					_, size := utf8.DecodeRuneInString(folded.text[start:])
+					from = start + size
+					continue
 				}
 				hit := FindOccurrence{MessageID: message.ID, Revision: message.Revision, Sequence: message.Sequence, Block: block, Start: folded.startAt(start), End: folded.endAt(end - 1)}
 				if anchored && result.InitialIndex < 0 {
