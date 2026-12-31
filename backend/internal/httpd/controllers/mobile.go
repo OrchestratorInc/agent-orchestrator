@@ -330,6 +330,10 @@ func (c *MobileController) Tailscale(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "MOBILE_TAILSCALE", failure.Error(), map[string]any{"reason": failure.Reason, "detail": failure.Detail})
 		return
 	}
+	if errors.Is(err, errLocalOnly) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "MOBILE_TAILSCALE", err.Error(), nil)
+		return
+	}
 	if err != nil {
 		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "MOBILE_TAILSCALE", err.Error(), nil)
 		return
@@ -413,6 +417,7 @@ type BridgeService struct {
 	// until AO was restarted. Nil in tests that set Tunnel directly.
 	ResolveTunnel func() TunnelController
 
+	LocalOnly bool
 	// ConnectorInstalling reports a cloudflared install in progress, for the
 	// status of a bridge that has no connector yet. Nil in tests.
 	ConnectorInstalling func() bool
@@ -994,6 +999,9 @@ func (b *BridgeService) enableWithPasswordLocked(pw string, noPublicTunnel, loop
 	prevHash := b.LAN.PasswordHash()
 	wasRunning := b.LAN.Running()
 	prevSt, _ := mobilebridge.Load(b.ConfigPath)
+	if b.LocalOnly {
+		prevSt = prevSt.WithOnlyTailscale()
+	}
 
 	b.applyPasswordLogin(prevSt)
 
@@ -1174,6 +1182,9 @@ func (b *BridgeService) IssueAccountTokenForDevice(accountID string) (RemoteHost
 }
 
 func (b *BridgeService) issueAccountToken(password string, device bool, accountID string) (RemoteHostAccountTokenResponse, error) {
+	if b.LocalOnly {
+		return RemoteHostAccountTokenResponse{}, errLocalOnly
+	}
 	b.transitionMu.Lock()
 	defer b.transitionMu.Unlock()
 	state, err := mobilebridge.Load(b.ConfigPath)
@@ -1227,6 +1238,7 @@ func (b *BridgeService) issueAccountToken(password string, device bool, accountI
 
 var (
 	errRemoteAccessOff = errors.New("remote access is off; turn it on before pairing a device")
+	errLocalOnly       = errors.New("this computer is reached only through Tailscale while Local only is on")
 	errPairingCodeUsed = errors.New("the pairing code is used or expired; make a new one")
 )
 
@@ -1599,6 +1611,9 @@ func (b *BridgeService) SetUseTailscale(on bool) (MobileStatusResponse, error) {
 		return MobileStatusResponse{}, err
 	}
 	if !on {
+		if b.LocalOnly {
+			return MobileStatusResponse{}, errLocalOnly
+		}
 		if !st.UseTailscale {
 			return b.Status(), nil
 		}
