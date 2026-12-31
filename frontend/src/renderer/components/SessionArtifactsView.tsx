@@ -867,7 +867,8 @@ export function SessionArtifactsView({
 	const [barStart, setBarStart] = useState<HTMLElement | null>(null);
 	const [barEnd, setBarEnd] = useState<HTMLElement | null>(null);
 	const [barThreads, setBarThreads] = useState(false);
-	const bar = useMemo(() => ({ start: barStart, end: barEnd, setThreads: setBarThreads }), [barEnd, barStart]);
+	const [barSlides, setBarSlides] = useState(false);
+	const bar = useMemo(() => ({ start: barStart, end: barEnd, setThreads: setBarThreads, setSlides: setBarSlides }), [barEnd, barStart]);
 	const [htmlSourcePath, setHtmlSourcePath] = useState<string | null>(initial.htmlSource ? initial.path : null);
 	const [toolbarHost, setToolbarHost] = useState<HTMLElement | null>(null);
 	const [fullscreen, setFullscreen] = useState(Boolean(onClose));
@@ -1080,7 +1081,9 @@ export function SessionArtifactsView({
 	const pinned = usePinnedArtifactUrl(cloud ? cloudRoot : undefined, cloud ? listed?.path : undefined, listed?.updatedAt);
 	const selected = listed && cloud ? { ...listed, rawUrl: pinned.url } : listed;
 	const moreArtifacts = useMoreArtifacts();
-	const showsSlides = moreArtifacts && !cloud && !remote && Boolean(selected && isSlideDeckPath(selected.path));
+	// Only while the deck is on screen as slides: its source, an earlier version, a deck too large to edit, or one whose slides can't be
+	// found shows as a plain page, with the usual zoom bar and Share.
+	const showsSlides = moreArtifacts && !cloud && !remote && barSlides && Boolean(selected && isSlideDeckPath(selected.path));
 	const artifactRow = (artifact: SessionArtifact): ArtifactRow => {
 		const hostLink = hostId ? findHostShareLink(hostShareLinks, hostId, session.id, artifact) : undefined;
 		const shareUrl = artifact.shareUrl ?? hostLink?.url;

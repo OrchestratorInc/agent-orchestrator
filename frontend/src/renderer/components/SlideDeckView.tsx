@@ -278,6 +278,15 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 	}, [hasSlides]);
 	const pictures = useMemo(() => content === null ? null : <SlidePictures docked={docked} height={count * (THUMB_HEIGHT + THUMB_GAP)} page={page} source={content} />, [content, count, docked, page]);
 
+	// The viewer's bar holds the slide tools while slides are shown, or still loading; a page whose slides can't be found keeps its zoom bar.
+	const setBarSlides = useArtifactBar()?.setSlides;
+	const asSlides = content === null ? !unreadable : slides !== null;
+	useLayoutEffect(() => {
+		if (!asSlides || !setBarSlides) return;
+		setBarSlides(true);
+		return () => setBarSlides(false);
+	}, [asSlides, setBarSlides]);
+
 	if (content === null && !unreadable) return null;
 	if (!slides) {
 		return (
