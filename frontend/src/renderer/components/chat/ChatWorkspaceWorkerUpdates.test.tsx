@@ -2315,7 +2315,7 @@ describe("Orchestrator V2 chat", () => {
 			expect(screen.getByText(/may not have received this message/)).toBeInTheDocument();
 		});
 
-		it("keeps room under the user's latest message, a joined one too, so it sits near the top", () => {
+		it("adds the user's latest message under the last one in bubbles, and keeps room under it in the full chat", () => {
 			const heights = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
 			const range = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(1000);
 			const scrolled = vi.spyOn(Element.prototype, "scrollTop", "get").mockReturnValue(0);
@@ -2327,13 +2327,16 @@ describe("Orchestrator V2 chat", () => {
 				summary: "What is the status?", createdAt: at(5), detail: { event: "steer", origin: "human", text: "What is the status?" },
 			};
 			const room = () => Number.parseFloat(screen.getByTestId("chat-prompt-spacer").style.height || "0");
-			const worker = show(running("t3", [human("t3", 3, "Check CI")]), { orchestratorV2: false });
-			expect(room()).toBe(0);
-			worker.unmount();
 			const sent = show(running("t3", [human("t3", 3, "Check CI")]));
-			expect(room()).toBe(800 - 160 - 300);
+			expect(room()).toBe(0);
 			sent.unmount();
-			show(running("t3", [wake, busy, joined]));
+			const joinedBubbles = show(running("t3", [wake, busy, joined]));
+			expect(room()).toBe(0);
+			joinedBubbles.unmount();
+			const full = show(running("t3", [human("t3", 3, "Check CI")]), {}, false);
+			expect(room()).toBe(800 - 160 - 300);
+			full.unmount();
+			show(running("t3", [wake, busy, joined]), {}, false);
 			expect(room()).toBe(800 - 160 - 100);
 			for (const spy of [heights, range, scrolled, tops]) spy.mockRestore();
 		});

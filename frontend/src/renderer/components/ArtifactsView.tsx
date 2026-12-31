@@ -102,16 +102,17 @@ function notesPathShared(row: ArtifactRow, files: readonly ListedArtifact[]): bo
 	return artifactRenameContext(row, listed).pathShared;
 }
 
-// Three previews a row; narrow panels drop to two, then one.
-const ARTIFACT_GRID_CLASS = "grid grid-cols-1 gap-4 @lg:grid-cols-2 @2xl:grid-cols-3";
+// Small cards, up to five a row; each step keeps a card about 190px or wider.
+const ARTIFACT_GRID_CLASS = "grid grid-cols-2 gap-3 @2xl:grid-cols-3 @4xl:grid-cols-4 @5xl:grid-cols-5";
 const MAX_LIVE_PREVIEWS = 4;
 /** How many selected names the bulk delete confirmation lists before "+N more". */
 const MAX_CONFIRM_NAMES = 5;
 /**
- * At most two rows of Recently opened: the gallery's columns are 1, 2 or 3 by
- * the panel's width, so six cards are built and the ones past two rows hidden.
+ * One row of Recently opened: the gallery's columns are 2 to 5 by the panel's
+ * width, so five cards are built and the ones past the first row hidden.
  */
-const MAX_RECENT_GALLERY = 6;
+const MAX_RECENT_GALLERY = 5;
+const RECENT_PAST_ROW_CLASSES = [undefined, undefined, "hidden @2xl:block", "hidden @4xl:block", "hidden @5xl:block"];
 const MAX_RECENT_LIST = 2;
 /** The Artifacts page's sections under All, as collapsedSections names them. */
 const RECENT_SECTION_ID = "recent";
@@ -224,6 +225,7 @@ export function ArtifactsView() {
 				const place = artifactLocation(row, group);
 				return {
 					row,
+					local: place === "local",
 					projectName: withHostLabel(group.isScratchpad ? t("standalone.workspaceName") : group.name, group.hostId && hostLabels.get(group.hostId)),
 					placeName: place === "cloud" ? t("artifacts.locationCloud")
 						: place === "local" ? t("artifacts.locationLocal")
@@ -535,8 +537,8 @@ export function ArtifactsView() {
 	const libraryList = (
 		<ul ref={grid.listRef} aria-label={t("artifacts.title")} className={listClass}>
 			<GridSpacer height={grid.before} />
-			{cards.slice(grid.start, grid.end).map(({ row, projectName, placeName, owner: rowOwner, pinned }) => (
-				<ArtifactCard key={artifactKey(row)} row={row} projectName={projectName} placeName={placeName} owner={rowOwner} pinned={pinned} view={view} previewLive={livePreviews.has(artifactKey(row))} onPreview={openPreview} selection={selectionFor(row, projectName)} />
+			{cards.slice(grid.start, grid.end).map(({ row, projectName, placeName, local, owner: rowOwner, pinned }) => (
+				<ArtifactCard key={artifactKey(row)} row={row} projectName={projectName} placeName={placeName} local={local} owner={rowOwner} pinned={pinned} view={view} previewLive={livePreviews.has(artifactKey(row))} onPreview={openPreview} selection={selectionFor(row, projectName)} />
 			))}
 			<GridSpacer height={grid.after} />
 		</ul>
@@ -544,8 +546,7 @@ export function ArtifactsView() {
 	const recentList = (
 		<ul aria-label={t("artifacts.recentlyOpened.title")} className={listClass}>
 			{recentCards.map((item, index) => {
-				// Past two rows at the gallery's 1, 2 or 3 columns.
-				const hiddenClass = view !== "gallery" ? undefined : index >= 4 ? "hidden @2xl:block" : index >= 2 ? "hidden @lg:block" : undefined;
+				const hiddenClass = view === "gallery" ? RECENT_PAST_ROW_CLASSES[index] : undefined;
 				if ("entry" in item) {
 					return (
 						<ArtifactCard
@@ -554,6 +555,7 @@ export function ArtifactsView() {
 							row={item.row}
 							projectName={t("artifacts.owner.shared")}
 							placeName={t("artifacts.locationCloud")}
+							local={false}
 							owner="shared"
 							pinned={false}
 							view={view}
@@ -574,6 +576,7 @@ export function ArtifactsView() {
 						row={card.row}
 						projectName={card.projectName}
 						placeName={card.placeName}
+						local={card.local}
 						owner={card.owner}
 						pinned={card.pinned}
 						view={view}
@@ -974,10 +977,12 @@ function FilterOption({ checked, onToggle, children }: { checked: boolean; onTog
  * Opening it previews the file on this page; while selecting it toggles.
  */
 // Memoized: a row scrolling into view re-renders the list, and only the new cards need to render.
-const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, owner, pinned, view, previewLive = true, onPreview, selection, className, openedAt, onRemove, sharedPreview }: {
+const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, local, owner, pinned, view, previewLive = true, onPreview, selection, className, openedAt, onRemove, sharedPreview }: {
 	row: ArtifactRow;
 	projectName: string;
 	placeName: string;
+	/** On this machine: the gallery's card leaves the place out, as it does "Yours". */
+	local: boolean;
 	owner: ArtifactOwner;
 	pinned: boolean;
 	view: ArtifactViewMode;
@@ -1124,7 +1129,8 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 			row={row}
 			className={className}
 			previewLive={previewLive}
-			context={context}
+			context={artifactContext(t, row, local ? "" : placeName, owner === "mine" ? undefined : owner)}
+			details={context}
 			onPreview={open}
 			selection={selection}
 			openedAt={openedAt}

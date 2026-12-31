@@ -283,6 +283,16 @@ function sendLocalEcho(clientMessageId: string, input: ConversationSendInput): C
 	};
 }
 
+function sendEchoPlacement(queryClient: QueryClient, sessionId: string, hostId?: string): Pick<ConversationLocalEcho, "backgroundWake" | "queued"> {
+	// Only the live page is read again: older pages keep the controller and
+	// turn states from when the reader scrolled up, so a turn running then
+	// would mark every later send to an idle agent as queued.
+	const live = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(sessionId, hostId))?.pages[0];
+	const backgroundWake = live?.controller.state === "hibernated";
+	const turnActive = live?.turns.some((turn) => turn.state === "running" || turn.state === "queued") ?? false;
+	return { backgroundWake, queued: turnActive && !backgroundWake };
+}
+
 function addConversationLocalEcho(
 	queryClient: QueryClient,
 	targetSessionId: string,
@@ -290,13 +300,17 @@ function addConversationLocalEcho(
 ): void {
 	settleAcceptedSendsWithDroppedConversation(queryClient);
 	// An echo shown while an agent switch ran is replaced by its send's own.
-	queryClient.setQueryData<ConversationLocalEchosBySession>(conversationLocalEchosQueryKey, (current = {}) => ({
-		...current,
-		[targetSessionId]: [
-			...(current[targetSessionId] ?? []).filter((existing) => existing.clientMessageId !== echo.clientMessageId),
-			echo,
-		],
-	}));
+	queryClient.setQueryData<ConversationLocalEchosBySession>(conversationLocalEchosQueryKey, (current = {}) => {
+		const echoes = current[targetSessionId] ?? [];
+		const shown = echoes.find((existing) => existing.clientMessageId === echo.clientMessageId);
+		return {
+			...current,
+			[targetSessionId]: [
+				...echoes.filter((existing) => existing.clientMessageId !== echo.clientMessageId),
+				shown ? { ...echo, createdAt: shown.createdAt } : echo,
+			],
+		};
+	});
 }
 
 const settlingClients = new WeakSet<QueryClient>();
@@ -3085,19 +3099,9 @@ export function useConversationCommands(
 
 	const send = useMutation({
 		onMutate: (variables: ConversationSendMutationInput) => {
-			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(
-				conversationQueryKey(variables.targetSessionId, hostId),
-			);
-			// Only the live page is read again: older pages keep the controller and
-			// turn states from when the reader scrolled up, so a turn running then
-			// would mark every later send to an idle agent as queued.
-			const live = current?.pages[0];
-			const backgroundWake = live?.controller.state === "hibernated";
-			const turnActive = live?.turns.some((turn) => turn.state === "running" || turn.state === "queued") ?? false;
 			addConversationLocalEcho(queryClient, stateKey(variables.targetSessionId), {
 				...sendLocalEcho(variables.clientMessageId, variables.input),
-				backgroundWake,
-				queued: turnActive && !backgroundWake,
+				...sendEchoPlacement(queryClient, variables.targetSessionId, hostId),
 				providerSwitch: switchEcho(variables.input.switchDisplay, variables.input.providerSwitch?.targetHarness, newestCachedSequence(queryClient, variables.targetSessionId, hostId)),
 			});
 			queryClient.setQueryData<ConversationDispatchTrackingBySession>(
@@ -3830,6 +3834,15 @@ export function useConversationCommands(
 			},
 		);
 	});
+	const previewSendCommand = useLatestCallback((clientMessageId: string, text: string, held: boolean) => {
+		if (!sessionId) return;
+		const agentStopped = !terminated && !held && !resumingAgent && conversationControllerState(queryClient, sessionId, hostId) === "stopped";
+		const direct = !terminated && !held && !agentStopped;
+		addConversationLocalEcho(queryClient, stateKey(sessionId), {
+			...sendLocalEcho(clientMessageId, { text }),
+			...(direct ? sendEchoPlacement(queryClient, sessionId, hostId) : held ? { delivery: "held" as const } : {}),
+		});
+	});
 	const echoBeforeSend = useLatestCallback((
 		echo: Pick<ConversationLocalEcho, "clientMessageId" | "text" | "excerpts">,
 		providerSwitch?: { targetHarness: string; display: ConversationSwitchDisplay },
@@ -3979,6 +3992,8 @@ export function useConversationCommands(
 		acknowledgeAcceptedTurn,
 		localEchos: stateSessionId ? localEchosBySession[stateSessionId] ?? NO_LOCAL_ECHOS : NO_LOCAL_ECHOS,
 		acknowledgeLocalEcho,
+		/** Shows a message as its send will, while the files it carries finish uploading. */
+		previewSend: previewSendCommand,
 		/** Shows a message at once while the agent switch it waits for runs. */
 		echoBeforeSend,
 		/** Takes back a message shown before a send that never went out. */

@@ -35,6 +35,42 @@ func localTimeZone(ctx context.Context) string {
 	return resolveTimeZone(ctx, os.Getenv("TZ"), os.Readlink, os.ReadFile)
 }
 
+// MachineLocation is time.Local under its IANA name, or time.Local itself when no name for the same clock is found.
+func MachineLocation(ctx context.Context) *time.Location {
+	return namedLocation(localTimeZone(ctx), time.Local)
+}
+
+// namedLocation is local under name when both keep the same clock. resolveTimeZone leaves UTC out, so that is recognized by its clock.
+func namedLocation(name string, local *time.Location) *time.Location {
+	now := time.Now()
+	if loc, err := time.LoadLocation(name); name != "" && err == nil && sameClock(loc, local, now) {
+		return loc
+	}
+	if abbreviation, _ := now.In(local).Zone(); abbreviation == "UTC" {
+		return time.UTC
+	}
+	return local
+}
+
+// sameClock reports whether a and b have the same offsets and clock changes for a year from now.
+func sameClock(a, b *time.Location, now time.Time) bool {
+	for t, until := now, now.AddDate(1, 0, 0); t.Before(until); {
+		inA, inB := t.In(a), t.In(b)
+		_, offsetA := inA.Zone()
+		_, offsetB := inB.Zone()
+		_, endA := inA.ZoneBounds()
+		_, endB := inB.ZoneBounds()
+		if offsetA != offsetB || !endA.Equal(endB) {
+			return false
+		}
+		if endA.IsZero() {
+			return true
+		}
+		t = endA
+	}
+	return true
+}
+
 func resolveTimeZone(ctx context.Context, tzEnv string, readlink func(string) (string, error), readFile func(string) ([]byte, error)) string {
 	if name := strings.TrimPrefix(strings.TrimSpace(tzEnv), ":"); name != "" {
 		// TZ may also name a zone file directly, e.g. /usr/share/zoneinfo/Asia/Tokyo.

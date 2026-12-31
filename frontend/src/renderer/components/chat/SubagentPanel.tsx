@@ -364,8 +364,11 @@ function SubagentConversation({
 	}, [childHarness, modelsHarness, models, ranModel, t]);
 	const backLabel = parentTitle ?? t("chat.subagent.panel.back");
 	const backButton = useRef<HTMLButtonElement>(null);
+	const quietFocus = useRef(false);
 	useEffect(() => {
-		if (autoFocusBack) backButton.current?.focus();
+		if (!autoFocusBack) return;
+		quietFocus.current = true;
+		backButton.current?.focus();
 	}, [autoFocusBack]);
 	const nestedLaunch = nested?.launches.find((entry) => entry.id === openNested);
 	if (nested && nestedLaunch) {
@@ -395,7 +398,12 @@ function SubagentConversation({
 				{onBack ? (
 					<>
 						<Tooltip>
-							<TooltipTrigger asChild>
+							<TooltipTrigger
+								asChild
+								onFocus={(event) => { if (quietFocus.current) event.preventDefault(); }}
+								// Still the active element when only the window lost focus: coming back stays quiet.
+								onBlur={(event) => { quietFocus.current = document.activeElement === event.currentTarget; }}
+							>
 								<Button ref={backButton} type="button" variant="ghost" size="icon-sm" aria-label={backLabel} onClick={onBack}>
 									<ArrowLeft aria-hidden="true" className="size-icon-sm" />
 								</Button>

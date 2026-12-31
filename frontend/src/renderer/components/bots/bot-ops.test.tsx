@@ -1,14 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceSummary } from "../../types/workspace";
 
 type Reply = { error?: unknown };
 const { api, cloud } = vi.hoisted(() => ({
 	cloud: { userId: "me", listProjectRoutines: vi.fn(), pauseProjectRoutine: vi.fn(async () => ({ routines: [] })) },
 	api: {
-		routines: [] as { id: string; paused: boolean }[],
+		routines: [] as { id: string; paused: boolean; scheduleText: string; timezone?: string }[],
+		hosts: [] as (string | undefined)[],
 		reads: 0,
 		pauses: new Map<string, (reply: Reply) => void>(),
 		repos: [] as { name: string; sourcePath: string; origin: string }[],
@@ -18,10 +19,11 @@ const { api, cloud } = vi.hoisted(() => ({
 }));
 
 vi.mock("../../lib/host-clients", () => ({
-	clientForSessionHost: () => ({
+	clientForSessionHost: (hostId?: string) => ({
 		GET: async (path: string) => {
 			if (path.endsWith("/needs-you")) return api.needsYou ? { data: { items: api.needsYou } } : { error: { code: "ROUTE_NOT_FOUND" } };
 			api.reads += 1;
+			api.hosts.push(hostId);
 			return { data: { routines: api.routines.map((routine) => ({ ...routine })) } };
 		},
 		DELETE: async (_path: string, { params }: { params: { path: { name: string } } }) => {
@@ -42,6 +44,7 @@ vi.mock("../../hooks/useProjectBot", () => ({
 vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloud, userId: cloud.userId }) }));
 vi.mock("../../hooks/useCloudGitHubAppRepositories", () => ({ useCloudGitHubAppRepositories: () => ({ data: [] }) }));
 
+import { routineScheduleText } from "../../../../../packages/shared/orchestrator/routine-schedule";
 import { useProjectBotOps } from "./bot-ops";
 
 const workspace = { id: "proj", name: "Project", sessions: [] } as unknown as WorkspaceSummary;
@@ -57,7 +60,7 @@ const paused = (routines: { data?: { id: string; paused?: boolean }[] }) => Obje
 
 describe("useProjectBotOps: pausing routines", () => {
 	beforeEach(() => {
-		api.routines = [{ id: "a", paused: false }, { id: "b", paused: false }];
+		api.routines = [{ id: "a", paused: false, scheduleText: "Every hour at :00" }, { id: "b", paused: false, scheduleText: "Every hour at :00" }];
 		api.reads = 0;
 		api.pauses.clear();
 	});
@@ -81,11 +84,66 @@ describe("useProjectBotOps: pausing routines", () => {
 		expect(api.reads).toBe(readsBefore);
 
 		// B lands: the list is read again.
-		api.routines = [{ id: "a", paused: false }, { id: "b", paused: true }];
+		api.routines = [{ id: "a", paused: false, scheduleText: "Every hour at :00" }, { id: "b", paused: true, scheduleText: "Every hour at :00" }];
 		await act(async () => api.pauses.get("b")!({}));
 		await waitFor(() => expect(api.reads).toBe(readsBefore + 1));
 		expect(result.current.pausing).toEqual([]);
 		expect(paused(result.current)).toEqual({ a: false, b: true });
+	});
+});
+
+describe("useProjectBotOps: when routines run", () => {
+	const inCloud = { ...workspace, kind: "cloud", cloudOrgId: "org-1", cloudOrchestratorMode: "v2" } as unknown as WorkspaceSummary;
+	const original = process.env.TZ;
+	beforeEach(() => { process.env.TZ = "Asia/Kolkata"; });
+	afterEach(() => {
+		if (original === undefined) delete process.env.TZ;
+		else process.env.TZ = original;
+	});
+
+	it.each([
+		["this computer", workspace, {}, undefined],
+		["a remote machine", workspace, { hostId: "studio" }, "studio"],
+		["Cloud", inCloud, { cloudOrgId: "org-1" }, undefined],
+	])("says the same words and zones for %s, and never a cron expression", async (_place, project, target, host) => {
+		const routines = [
+			{ id: "own", paused: false, scheduleText: "Weekdays at 9:00 am", timezone: "Asia/Kolkata" },
+			{ id: "server", paused: false, scheduleText: "Every day at 3:30 am", timezone: "UTC" },
+			{ id: "older", paused: false, scheduleText: "*/15 9-17 * * 1-5", timezone: "America/New_York" },
+		];
+		api.routines = routines;
+		api.hosts = [];
+		cloud.listProjectRoutines.mockReset().mockResolvedValue({ routines });
+		const { result } = show(project, target);
+		await waitFor(() => expect(result.current.data?.map((r) => r.scheduleText)).toEqual([
+			"Weekdays at 9:00 am", "Every day at 3:30 am (UTC)", "Custom schedule (America/New_York)",
+		]));
+		if ("cloudOrgId" in target) expect(cloud.listProjectRoutines).toHaveBeenCalled();
+		else expect(api.hosts).toContain(host);
+	});
+
+	it.each([
+		["Every day at 9:00 am", "Asia/Calcutta", "Every day at 9:00 am"],
+		["Every 15 minutes", undefined, "Every 15 minutes"],
+		["Every day at 9:00 am", "Asia/Colombo", "Every day at 9:00 am (Asia/Colombo)"],
+		["Every day at 9:00 am (Asia/Kolkata)", "Asia/Kolkata", "Every day at 9:00 am"],
+		["*/15 9-17 * jan-mar mon (UTC)", undefined, "Custom schedule (UTC)"],
+		["Every day at 9:00 am", "Mars/Base", "Every day at 9:00 am (Mars/Base)"],
+	])("shows %j in %s as %j to someone in India", (scheduleText, timezone, want) => {
+		expect(routineScheduleText({ scheduleText, timezone })).toBe(want);
+	});
+
+	it("reads the zone an older daemon writes only into the text, once", async () => {
+		api.routines = [
+			{ id: "a", paused: false, scheduleText: "Every day at 9:00 am (Asia/Calcutta)" },
+			{ id: "b", paused: false, scheduleText: "Every day at 9:00 am (Europe/London)" },
+			{ id: "c", paused: false, scheduleText: "Every day at 9:00 am (Europe/London)", timezone: "Europe/London" },
+			{ id: "d", paused: false, scheduleText: "0 9 * 1,6 *" },
+		];
+		const { result } = show();
+		await waitFor(() => expect(result.current.data?.map((r) => r.scheduleText)).toEqual([
+			"Every day at 9:00 am", "Every day at 9:00 am (Europe/London)", "Every day at 9:00 am (Europe/London)", "Custom schedule",
+		]));
 	});
 });
 

@@ -2190,7 +2190,7 @@ textarea,
 /* The harness list and the open harness own their scroll areas, so the page
    itself does not scroll; the name and tabs stay in view. Other settings
    pages, and a narrow harness list on its own, keep the normal page scroll.
-   Ancestors carry [data-harness-detail-ancestor] from LocalHarnessContent
+   Ancestors carry [data-harness-detail-ancestor] from HarnessPages
    instead of `:has()`, avoiding global `div:has(...)` invalidations across the app. */
 .settings-thin-scrollbar[data-harness-detail-ancestor] {
 	display: flex;
@@ -5293,12 +5293,25 @@ button.chat-question-option[data-checked]:not(:disabled):hover {
 	font-weight: 500;
 }
 
-/* In a chat drawn as bubbles both sides follow one corner rule: a bubble on its
-   own has --radius-chat-bubble at every corner (the class on it, chatBubble.ts);
-   bubbles in a row from the same side tighten the corners where they meet to
-   4px, on that side's edge, so the row reads as one group. Cards (questions,
-   started agents, setup) take the same radius, and what sits in them (their
-   rows) takes it less the card's padding. */
+/* One corner rule in every chat: a message bubble has --radius-chat-bubble at
+   every corner (the class on it, chatBubble.ts), and 4px only where it meets
+   another one from its side, on that side's edge. bubbleColumnRef reads that from
+   the space between them. Cards and everything else never join. */
+[data-bubble-side="bot"][data-joined-above] {
+	border-top-left-radius: 4px;
+}
+
+[data-bubble-side="bot"][data-joined-below] {
+	border-bottom-left-radius: 4px;
+}
+
+[data-bubble-side="user"][data-joined-above] {
+	border-top-right-radius: 4px;
+}
+
+[data-bubble-side="user"][data-joined-below] {
+	border-bottom-right-radius: 4px;
+}
 
 /* In a bubble chat both sides share one spacing, measured from the bubble's
    edge to the text's ink: about 12px at the sides, 11.5px above the tallest
@@ -5311,69 +5324,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	& .chat-human-fold + button:last-child {
 		margin-bottom: -2px;
 	}
-}
-
-/* The bot's bubbles, within one reply (marked on the bubble) and from one reply
-   to the next (a reply that ends on a bubble, then one that starts on one). */
-.chat-reply-bubble[data-bubble-join-above],
-[data-bubble-stack] > [data-bubble-ends] + [data-bubble-starts]:not([data-bubble-user]) [data-bubble-row]:first-child > .chat-reply-bubble {
-	border-top-left-radius: 4px;
-}
-
-.chat-reply-bubble[data-bubble-join-below],
-[data-bubble-stack] > [data-bubble-ends]:has(+ [data-bubble-starts]:not([data-bubble-user])) [data-bubble-row]:last-child > .chat-reply-bubble {
-	border-bottom-left-radius: 4px;
-}
-
-/* A bot's setup greeting and its lines after it, a run of bubbles before its replies. */
-[data-bot-setup-stack] > .chat-reply-bubble + .chat-reply-bubble {
-	border-top-left-radius: 4px;
-}
-
-[data-bot-setup-stack] > .chat-reply-bubble:has(+ .chat-reply-bubble) {
-	border-bottom-left-radius: 4px;
-}
-
-[data-bubble-user] > :where([data-bot-reply-quote]):has(+ div .cursor-chat-human-message) > [data-bot-reply] {
-	border-bottom-right-radius: 4px;
-}
-
-[data-bubble-user] > :where([data-bot-reply-quote]):has(> [data-bot-reply]) + div .cursor-chat-human-message {
-	border-top-right-radius: 4px;
-}
-
-/* The user's: a message with no time stamp between it and the one above. */
-[data-bubble-stack] > [data-bubble-user] + [data-bubble-user][data-bubble-starts] :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
-	border-top-right-radius: 4px;
-}
-
-[data-bubble-stack] > [data-bubble-user]:has(+ [data-bubble-user][data-bubble-starts]) :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
-	border-bottom-right-radius: 4px;
-}
-
-/* Each message the person sends opens its own turn, so a run of them (sent
-   while the bot is busy) is a run of turns, not of siblings in one stack. The
-   turns sit 4px apart (ChatWorkspace's bubbleRowGapAbove), and where the second
-   is marked data-bubble-joined the corners where they meet tighten as above. */
-[data-bubble-joined] > [data-bubble-stack]:first-child > [data-bubble-user]:first-child :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
-	border-top-right-radius: 4px;
-}
-
-[data-bubble-turn]:has(+ [data-bubble-joined]) > [data-bubble-stack] > :nth-last-child(1 of [data-bubble-user]) :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
-	border-bottom-right-radius: 4px;
-}
-
-/* The bot's turns in a row (its tells and replies while the person is away) join
-   the same way, 4px apart, until a time stamp opens a new group. Both rows are
-   marked by ChatWorkspace (bubbleRowGapAbove), so nothing here looks across rows. */
-[data-bubble-bot-joined] > [data-bubble-stack] > [data-bubble-starts]:first-child [data-bubble-row]:first-child > .chat-reply-bubble,
-[data-bubble-bot-joined] > [data-bubble-stack] > :first-child > [data-bubble-starts] [data-bubble-row]:first-child > .chat-reply-bubble {
-	border-top-left-radius: 4px;
-}
-
-[data-bubble-bot-joins-below] > [data-bubble-stack] > [data-bubble-ends]:last-child [data-bubble-row]:last-child > .chat-reply-bubble,
-[data-bubble-bot-joins-below] > [data-bubble-stack] > :last-child > [data-bubble-ends] [data-bubble-row]:last-child > .chat-reply-bubble {
-	border-bottom-left-radius: 4px;
 }
 
 /* Bubbles in a row sit 4px apart. The gap is the rows' own padding (with a
@@ -5529,6 +5479,15 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 		color: inherit;
 	}
 
+	/* Highlight colours are made for the page, not for the bot's colour. */
+	& .chat-code {
+		border-color: color-mix(in srgb, currentColor 30%, transparent);
+	}
+
+	& .chat-code :is(span, code, button) {
+		color: inherit;
+	}
+
 	& .chat-human-fold + button {
 		--bridge-interactive-hover: color-mix(in oklch, var(--bot-bubble) 72%, black);
 		--bridge-interactive-active: color-mix(in oklch, var(--bot-bubble) 64%, black);
@@ -5597,6 +5556,33 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 [data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-part="table"] .chat-md table tr:last-child td {
 	border-bottom: 0;
 	padding-bottom: 2px;
+}
+
+/* Code has no fill of its own inside a bubble either, on both sides: its header and
+   lines sit on the bubble's fill, whether the block is a piece of its own, still
+   being written, or part of a longer message. */
+[data-bubble-turn] :is(.cursor-chat-human-message, [data-chat-focus-bubble]) .chat-code,
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble :is(.chat-code, [data-markdown="code-block"]) {
+	background: transparent;
+}
+
+html [data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-code] {
+	padding: 0;
+}
+
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble:is([data-bubble-part="code"], [data-bubble-part="command"]) :is(.chat-code, [data-markdown="code-block"]) {
+	margin-block: 0;
+	border: 0;
+	border-radius: 0;
+}
+
+/* What a command printed goes under it in the same bubble, past a line across it. */
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble:is([data-bubble-part="code"], [data-bubble-part="command"]) .chat-code[data-excerpt-exclude] {
+	border-top: 1px solid var(--color-border);
+}
+
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble:not([data-bubble-code]) > .chat-code[data-excerpt-exclude] {
+	margin: 4px -11px -5px;
 }
 
 /* A worker the bot started, as a card in the reply column: the reply bubble's fill, every corner round. */
@@ -8043,7 +8029,6 @@ html[data-new-desktop-ui] .browser-panel__tab-agent-ring {
 	background: var(--color-interactive-active);
 	font-family: var(--font-family-base);
 	font-size: var(--font-size-sm);
-	text-align: center;
 	transition:
 		border-color var(--duration-fast) var(--ease-out),
 		box-shadow var(--duration-fast) var(--ease-out);
@@ -8051,7 +8036,6 @@ html[data-new-desktop-ui] .browser-panel__tab-agent-ring {
 
 .browser-panel__url-input:focus,
 .browser-panel__url-input:focus-visible {
-	text-align: left;
 	border-color: color-mix(in oklab, var(--ring) 60%, var(--color-border));
 	box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring) 45%, transparent);
 	outline: none;
@@ -8067,43 +8051,69 @@ html[data-new-desktop-ui] .browser-panel__tab-agent-ring {
 	height: 23px;
 	border-radius: var(--radius-sm);
 	color: var(--fg-muted);
-	background: var(--surface);
-	box-shadow: 0 1px 4px color-mix(in srgb, black 18%, transparent);
-	opacity: 0;
-	pointer-events: none;
 }
 
 .browser-panel__url-copy {
-	right: 30px;
+	right: 28px;
 }
 
 .browser-panel__url-copy--only {
 	right: 3px;
 }
 
-.browser-panel__url-wrap:hover:not(:has(.browser-panel__url-input:focus)) :is(.browser-panel__url-external, .browser-panel__url-copy),
-:is(.browser-panel__url-external, .browser-panel__url-copy):focus-visible {
-	opacity: 1;
-	pointer-events: auto;
-}
-
-/* The revealed actions float over the field. Reserve their width on that
-   side so a long URL ellipsizes before the buttons instead of running
-   underneath them. */
+/* The buttons always show, so their width is always reserved and the address never moves. */
 .browser-panel__url-input {
+	padding-inline: 10px;
 	text-overflow: ellipsis;
 }
 
-.browser-panel__url-wrap:hover:not(:has(.browser-panel__url-input:focus)):has(.browser-panel__url-copy) > .browser-panel__url-input,
-.browser-panel__url-wrap:has(.browser-panel__url-copy):has(.browser-panel__url-external:focus-visible) > .browser-panel__url-input,
-.browser-panel__url-wrap:has(.browser-panel__url-copy):has(.browser-panel__url-copy:focus-visible) > .browser-panel__url-input {
-	padding-inline-end: 29px;
+.browser-panel__url-wrap:has(.browser-panel__url-copy) > :is(.browser-panel__url-input, .browser-panel__url-label) {
+	padding-inline-end: 30px;
 }
 
-.browser-panel__url-wrap:hover:not(:has(.browser-panel__url-input:focus)):has(.browser-panel__url-external) > .browser-panel__url-input,
-.browser-panel__url-wrap:has(.browser-panel__url-external):has(.browser-panel__url-external:focus-visible) > .browser-panel__url-input,
-.browser-panel__url-wrap:has(.browser-panel__url-external):has(.browser-panel__url-copy:focus-visible) > .browser-panel__url-input {
-	padding-inline-end: 56px;
+.browser-panel__url-wrap:has(.browser-panel__url-external) > :is(.browser-panel__url-input, .browser-panel__url-label) {
+	padding-inline-end: 55px;
+}
+
+/* The domain and title draw over the resting field, which keeps the address for assistive tech. */
+.browser-panel__url-input[data-resting] {
+	color: transparent;
+}
+
+.browser-panel__url-label {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	overflow: hidden;
+	padding-inline: 11px;
+	font-size: var(--font-size-sm);
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+.browser-panel__url-domain,
+.browser-panel__url-title {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.browser-panel__url-domain {
+	flex: 0 0 auto;
+	max-width: 100%;
+	color: var(--fg);
+}
+
+.browser-panel__url-title {
+	flex: 0 1 auto;
+	min-width: 0;
+	color: var(--fg-muted);
+}
+
+.browser-panel__url-title::before {
+	content: "|";
+	margin-inline-end: 8px;
 }
 
 .browser-panel__content {
@@ -10015,7 +10025,7 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stac
 	margin-bottom: 1px;
 }
 
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack:has(> *) + .cursor-chat-composer:not([data-composer-tray] *) {
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack:has(> :not(.chat-composer-top-row:empty)) + .cursor-chat-composer:not([data-composer-tray] *) {
 	box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-text-primary) 8%, transparent);
 }
 
@@ -10059,11 +10069,12 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stac
 	background-color: var(--composer-float-fill);
 }
 
-/* Below another box, a strip's corners square off so the column runs straight. */
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > * + :is(.chat-composer-tasks, [data-composer-notice]),
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > * + .chat-composer-top-row > :is(.chat-composer-tasks, .chat-composer-handoff),
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > * + div > .chat-composer-band-tray,
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > * + [data-composer-float-card] :is(.queue-dock, .elicitation-dock, [data-testid="unsent-message-strip"]) {
+/* Below another box, a strip's corners square off so the column runs straight.
+ * The shared row is always mounted, so an empty one is not a box. */
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty) ~ :is(.chat-composer-tasks, [data-composer-notice]),
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty) ~ .chat-composer-top-row > :is(.chat-composer-tasks, .chat-composer-handoff),
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty) ~ div > .chat-composer-band-tray,
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty) ~ [data-composer-float-card] :is(.queue-dock, .elicitation-dock, [data-testid="unsent-message-strip"]) {
 	border-top-left-radius: 0;
 	border-top-right-radius: 0;
 }
