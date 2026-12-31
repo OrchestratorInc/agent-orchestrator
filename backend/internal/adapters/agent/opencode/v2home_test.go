@@ -907,6 +907,7 @@ func TestPrepareV2DataHomeSkipsToolCache(t *testing.T) {
 func TestPrepareV2DataHomeSkipsWorktrees(t *testing.T) {
 	parent := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", parent)
+	t.Setenv("OPENCODE_DB", "")
 	legacy := filepath.Join(parent, "opencode")
 	modules := filepath.Join(legacy, "worktree", "537498", "project", "web", "node_modules")
 	for _, dir := range []string{filepath.Join(modules, ".bin"), filepath.Join(modules, "acorn", "bin"), filepath.Join(legacy, "storage", "worktree")} {
