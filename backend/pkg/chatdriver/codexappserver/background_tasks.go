@@ -22,6 +22,8 @@ var (
 // until completion so a late outcome survives inventory reconciliation.
 const maxPendingBackgroundCommands = 256
 
+const backgroundHistoryTimeout = 750 * time.Millisecond
+
 type backgroundStart struct{ printed bool }
 
 type backgroundCommand struct {
@@ -41,7 +43,7 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 	defer cancel()
 	c.mu.Lock()
 	closed := c.closed
-	needHistory := c.backgroundHistoryPending
+	needHistory := c.backgroundHistoryPending && !time.Now().Before(c.backgroundHistoryRetryAt)
 	c.mu.Unlock()
 	if closed {
 		return nil, errConversationClosed
@@ -580,17 +582,27 @@ type backgroundBoundary struct {
 	idle     bool
 }
 
+func (c *conversation) deferBackgroundHistory() {
+	c.mu.Lock()
+	c.backgroundHistoryRetryAt = time.Now().Add(time.Minute)
+	c.mu.Unlock()
+}
+
 func (c *conversation) readBackgroundBoundary(ctx context.Context) (backgroundBoundary, error) {
+	headers, cancel := context.WithTimeout(ctx, backgroundHistoryTimeout)
+	defer cancel()
 	var response codexproto.ThreadReadResponse
-	if err := c.conn.request(ctx, codexproto.MethodThreadRead, codexproto.ThreadReadParams{ThreadID: c.threadID}, &response); err != nil {
+	if err := c.conn.request(headers, codexproto.MethodThreadRead, codexproto.ThreadReadParams{ThreadID: c.threadID}, &response); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			c.deferBackgroundHistory()
+			return backgroundBoundary{}, nil
+		}
 		return backgroundBoundary{}, errors.Errorf("background thread metadata: %w", err)
 	}
 	thread := response.Thread
 	if thread.ID != c.threadID {
 		return backgroundBoundary{}, errors.Errorf("background history returned %q, requested %q", thread.ID, c.threadID)
 	}
-	headers, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
-	defer cancel()
 	boundary := backgroundBoundary{}
 	params := map[string]any{"threadId": c.threadID, "limit": 8, "itemsView": "notLoaded", "sortDirection": "desc"}
 	seen := make(map[string]bool)
@@ -610,6 +622,7 @@ func (c *conversation) readBackgroundBoundary(ctx context.Context) (backgroundBo
 				return backgroundBoundary{}, nil
 			}
 			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+				c.deferBackgroundHistory()
 				return boundary, nil
 			}
 			return backgroundBoundary{}, errors.Errorf("background turn headers: %w", err)
@@ -632,12 +645,13 @@ func (c *conversation) readBackgroundBoundary(ctx context.Context) (backgroundBo
 			return boundary, nil
 		}
 		if seen[page.NextCursor] || len(page.Data) == 0 {
-			return boundary, nil
+			break
 		}
 		seen[page.NextCursor] = true
 		params["cursor"] = page.NextCursor
 		params["limit"] = 100
 	}
+	c.deferBackgroundHistory()
 	return boundary, nil
 }
 
@@ -655,7 +669,13 @@ func (c *conversation) recoverRecentLaunches(ctx context.Context, turns []codexp
 		} `json:"data"`
 	}
 	params := map[string]any{"threadId": c.threadID, "limit": 32, "sortDirection": "desc", "deferImages": true}
-	if err := c.conn.request(ctx, "thread/items/list", params, &page); err != nil {
+	items, cancel := context.WithTimeout(ctx, backgroundHistoryTimeout)
+	defer cancel()
+	if err := c.conn.request(items, "thread/items/list", params, &page); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			c.deferBackgroundHistory()
+			return nil
+		}
 		var rpcErr *rpcError
 		if !errors.As(err, &rpcErr) || rpcErr.Code != -32601 {
 			return errors.Errorf("background launch items: %w", err)

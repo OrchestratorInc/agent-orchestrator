@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
@@ -1128,12 +1129,59 @@ func TestBackgroundTasksIncompleteLegacyHeaders(t *testing.T) {
 				}
 				srv.respondSequence("thread/turns/list", pages...)
 			}
-			tasks, err := c.BackgroundTasks(t.Context())
-			if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 1 || tasks[0].ID != "p" {
-				t.Fatalf("unverified launch or unavailable inventory: %+v %v", tasks, err)
+			for poll := range 3 {
+				tasks, err := c.BackgroundTasks(t.Context())
+				if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 1 || tasks[0].ID != "p" || !tasks[0].Stoppable {
+					t.Fatalf("poll %d: unverified launch or unavailable inventory: %+v %v", poll, tasks, err)
+				}
+				if scenario == "slow page" || scenario == "page cap" {
+					srv.replyError("thread/turns/list", -32000, "repeated an exhausted scan")
+				}
 			}
 		})
 	}
+}
+
+func TestBackgroundTasksSlowLaunchHistoryKeepsConfirmedJobs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, srv := newTestDriver(t)
+		defer srv.fromClient.Close()
+		opened, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer opened.Close()
+		c := opened.(*conversation)
+		c.backgroundHistoryPending = true
+		completeCodexBackgroundLaunch(c, "server")
+		srv.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"active"}}}`)
+		srv.reply("thread/turns/list", `{"data":[{"id":"current","status":"inProgress"},{"id":"past","status":"completed"}]}`)
+		srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"p","itemId":"server"},{"processId":"q","itemId":"build"}]}`)
+		srv.reply("thread/backgroundTerminals/terminate", `{"terminated":true}`)
+		for poll := range 2 {
+			tasks, err := c.BackgroundTasks(t.Context())
+			if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 1 || tasks[0].ID != "p" || !tasks[0].Stoppable {
+				t.Fatalf("poll %d: tasks=%+v err=%v", poll, tasks, err)
+			}
+			if poll == 0 {
+				request := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/items/list" })
+				srv.push(`{"id":` + string(*request.ID) + `,"result":{"data":[{"turnId":"past","item":{"id":"build","type":"commandExecution"}}]}}`)
+				srv.replyError("thread/items/list", -32000, "retried stalled launch history immediately")
+			}
+		}
+		if err := c.StopBackgroundTask(t.Context(), "q"); !errors.Is(err, ports.ErrBackgroundTaskNotStoppable) {
+			t.Fatalf("foreground build: %v", err)
+		}
+		time.Sleep(time.Minute)
+		srv.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"idle"}}}`)
+		srv.reply("thread/turns/list", `{"data":[{"id":"current","status":"completed"}]}`)
+		if tasks, err := c.BackgroundTasks(t.Context()); !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 2 {
+			t.Fatalf("idle recovery did not retry: tasks=%+v err=%v", tasks, err)
+		}
+		if err := c.StopBackgroundTask(t.Context(), "p"); err != nil {
+			t.Fatalf("confirmed server: %v", err)
+		}
+	})
 }
 
 func TestBackgroundTasksCompletionBeforeLaunchRecovery(t *testing.T) {
