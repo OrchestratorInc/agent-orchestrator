@@ -33,6 +33,33 @@ describe("annotation delivery", () => {
 		expect(delivery.pending.map(({ text }) => text)).toEqual(accepted ? ["b@2"] : ["a@1", "b@2"]);
 	});
 
+	it.each(["forward", "backward"])("finds accepted comments on the second %s history page", async (direction) => {
+		const delivery = annotationDelivery(new Map(), "page");
+		planAnnotationDelivery(delivery, batch("a@1", "b@1"), [], () => [
+			{ text: "both", delivers: { "a@1": Infinity, "b@1": Infinity } },
+		]);
+		const head = delivery.pending[0]!;
+		head.attempted = head.uncertain = true;
+		const changed = batch("a@1", "b@2");
+		let calls = 0;
+		await reconcileAnnotationDelivery(delivery, changed, async (_org, _session, query) => {
+			expect(query?.types).toBeUndefined();
+			if (++calls === 1) {
+				expect(query?.before).toBe(Number.MAX_SAFE_INTEGER);
+				return direction === "forward"
+					? { events: [], hasMore: true, nextAfter: 7 }
+					: { events: [], hasMore: false, nextAfter: 0, hasOlder: true, nextBefore: 9 };
+			}
+			expect(query).toEqual(direction === "forward" ? { after: 7, limit: 500 } : { before: 9, limit: 500 });
+			return {
+				events: [{ type: "chat.user_message", sequence: 8, createdAt: "", sessionId: "s", payload: { clientMessageId: head.key } }],
+				hasMore: false, nextAfter: 8,
+			};
+		}, "org", "s");
+		plan(delivery, changed);
+		expect(delivery.pending.map(({ text }) => text)).toEqual(["b@2"]);
+	});
+
 	it("keeps the failed last part's files and only stages new screenshots when a comment is added", () => {
 		const delivery = annotationDelivery(new Map(), "page");
 		const original = batch("a@1");

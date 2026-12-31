@@ -54,16 +54,27 @@ export async function reconcileAnnotationDelivery(
 ): Promise<string[]> {
 	const head = delivery.pending[0];
 	if (!head?.uncertain || retainedMessages(delivery, new Set(versionsOf(payload))).includes(head)) return [];
+	// Older services reject type filters and answer a newest-page request
+	// with a forward page. Scan without a filter and follow the returned cursor.
 	let before = Number.MAX_SAFE_INTEGER;
+	let after = 0;
 	for (;;) {
-		const page = await read(orgId, sessionId, { types: ["chat.user_message"], before, limit: 500 });
+		const page = await read(orgId, sessionId, after ? { after, limit: 500 } : { before, limit: 500 });
 		if (page.events.some(({ type, payload }) => type === "chat.user_message" &&
 			(payload as { clientMessageId?: unknown } | null)?.clientMessageId === head.key)) {
 			noteAnnotationArrival(delivery);
 			return head.imageKeys;
 		}
-		if (!page.hasOlder || !page.nextBefore || page.nextBefore >= before) return [];
-		before = page.nextBefore;
+		if (after || page.hasOlder === undefined) {
+			if (!page.hasMore) return [];
+			if (!(page.nextAfter > after)) throw new Error("Cloud event cursor did not advance.");
+			after = page.nextAfter;
+		} else {
+			if (!page.hasOlder) return [];
+			const next = page.nextBefore ?? page.events[0]?.sequence;
+			if (!next || next >= before) throw new Error("Cloud event cursor did not advance.");
+			before = next;
+		}
 	}
 }
 
