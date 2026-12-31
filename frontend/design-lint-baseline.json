@@ -507,7 +507,7 @@
 		"src/renderer/components/projectbots/OrchestratorV2Intro.tsx": 1,
 		"src/renderer/components/review/ReviewComments.tsx": 10,
 		"src/renderer/components/settings/AgentAccountsSection.tsx": 1,
-		"src/renderer/components/settings/AgentModelCombobox.tsx": 29,
+		"src/renderer/components/settings/AgentModelCombobox.tsx": 27,
 		"src/renderer/components/settings/ApiKeysSection.tsx": 11,
 		"src/renderer/components/settings/BrowserChromeSection.tsx": 1,
 		"src/renderer/components/settings/BrowserImportDialog.tsx": 5,

@@ -165,7 +165,6 @@ export function EffortMenuItems({ value, choices, onChange, defaultValue = "", d
 		{allowCustomEntry ? (
 			<>
 				<OptionMenuItem
-					className={cn(rowSize, "text-muted-foreground")}
 					onPointerMove={keepInputFocus}
 					onSelect={(event) => {
 						event.preventDefault();
@@ -198,7 +197,7 @@ export function EffortMenuItems({ value, choices, onChange, defaultValue = "", d
 						placeholder={t("settings.models.customEffortPlaceholder")}
 						aria-label={t("settings.models.effort")}
 						maxLength={CUSTOM_EFFORT_MAX_LENGTH}
-						className="h-7 min-w-0 flex-1 text-xs"
+						className="h-7 min-w-0 flex-1"
 					/>
 					<Button type="submit" size="sm" variant="secondary" disabled={!normalizedCustomEffort}>
 						{t("common.apply")}
