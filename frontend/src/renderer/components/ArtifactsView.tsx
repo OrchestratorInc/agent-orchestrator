@@ -102,17 +102,17 @@ function notesPathShared(row: ArtifactRow, files: readonly ListedArtifact[]): bo
 	return artifactRenameContext(row, listed).pathShared;
 }
 
-// Small cards, up to six a row; each step keeps a card about 190px or wider.
-const ARTIFACT_GRID_CLASS = "grid grid-cols-2 gap-3 @2xl:grid-cols-3 @4xl:grid-cols-4 @5xl:grid-cols-5 @7xl:grid-cols-6";
+// Small cards, up to five a row; each step keeps a card about 190px or wider.
+const ARTIFACT_GRID_CLASS = "grid grid-cols-2 gap-3 @2xl:grid-cols-3 @4xl:grid-cols-4 @5xl:grid-cols-5";
 const MAX_LIVE_PREVIEWS = 4;
 /** How many selected names the bulk delete confirmation lists before "+N more". */
 const MAX_CONFIRM_NAMES = 5;
 /**
- * One row of Recently opened: the gallery's columns are 2 to 6 by the panel's
- * width, so six cards are built and the ones past the first row hidden.
+ * One row of Recently opened: the gallery's columns are 2 to 5 by the panel's
+ * width, so five cards are built and the ones past the first row hidden.
  */
-const MAX_RECENT_GALLERY = 6;
-const RECENT_PAST_ROW_CLASSES = [undefined, undefined, "hidden @2xl:block", "hidden @4xl:block", "hidden @5xl:block", "hidden @7xl:block"];
+const MAX_RECENT_GALLERY = 5;
+const RECENT_PAST_ROW_CLASSES = [undefined, undefined, "hidden @2xl:block", "hidden @4xl:block", "hidden @5xl:block"];
 const MAX_RECENT_LIST = 2;
 /** The Artifacts page's sections under All, as collapsedSections names them. */
 const RECENT_SECTION_ID = "recent";

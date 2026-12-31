@@ -2198,7 +2198,7 @@ describe("ArtifactsView Recently opened", () => {
 		});
 	});
 
-	it("shows Recently opened above Library under All: opened links and own opened artifacts, last opened first, six at most", () => {
+	it("shows Recently opened above Library under All: opened links and own opened artifacts, last opened first, five at most", () => {
 		seed([opened("roadmap", "2026-10-10T12:00:00Z"), opened("brief", "2026-10-12T09:00:00Z")]);
 		renderView();
 		expect(screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual(["Recently opened", "Library"]);
@@ -2257,10 +2257,10 @@ describe("ArtifactsView Recently opened", () => {
 		seed([opened("a1", "2026-10-13T00:00:00Z"), opened("a2", "2026-10-13T01:00:00Z"), opened("a3", "2026-10-13T02:00:00Z"), opened("a4", "2026-10-13T03:00:00Z"), opened("a5", "2026-10-13T04:00:00Z"), opened("a6", "2026-10-13T05:00:00Z"), opened("a7", "2026-10-13T06:00:00Z")]);
 		renderView();
 		const items = within(recentList()).getAllByRole("listitem");
-		expect(items).toHaveLength(6);
+		expect(items).toHaveLength(5);
 		expect(items.slice(0, 2).every((item) => !item.className.includes("hidden"))).toBe(true);
 		expect(items[2]).toHaveClass("hidden", "@2xl:block");
-		expect(items[5]).toHaveClass("hidden", "@7xl:block");
+		expect(items[4]).toHaveClass("hidden", "@5xl:block");
 		await user.click(screen.getByRole("button", { name: "List view" }));
 		expect(within(recentList()).getAllByRole("listitem")).toHaveLength(2);
 	});
