@@ -151,7 +151,7 @@ func (t *feedbackTelemetry) takePickup(clientID string) (feedbackPickup, bool) {
 // write or a re-armed merge conflict must not look like a duplicate. Terminal
 // sessions ignore it.
 func scmFeedbackClientID() string {
-	return "scm-feedback:" + uuid.NewString()
+	return domain.SCMFeedbackClientIDPrefix + uuid.NewString()
 }
 
 // holdReason maps a suppressed send to hold_reason.
@@ -167,24 +167,18 @@ func (m *Manager) recordHold(key, sig, reason string, f feedbackFacts) {
 	m.fb.hold(key, sig, reason, m.clock(), f.observedAt)
 }
 
-// holdForInput keeps the nudges that may still be sent while the session waits
-// on the user (urgent ones) and records the rest as held, so their eventual
-// delivery reports how long the wait was. Nothing is sent from here.
-func (m *Manager) holdForInput(ctx context.Context, prURL string, nudges []pendingNudge, reason string) []pendingNudge {
-	kept := nudges[:0]
+// recordInputHolds records the due nudges a session waiting on the user holds
+// back, so their eventual delivery reports how long the wait was. The session
+// guard decides what is actually held: a merge conflict carries the rest.
+func (m *Manager) recordInputHolds(ctx context.Context, prURL string, nudges []pendingNudge, reason string) {
 	for _, n := range nudges {
-		if n.urgent {
-			kept = append(kept, n)
-			continue
-		}
-		if m.delivery == nil || n.fb.kind == "" {
+		if n.urgent || m.delivery == nil || n.fb.kind == "" {
 			continue
 		}
 		if due, _, err := m.nudgeDue(ctx, prURL, n.key, n.sig, n.maxAttempts); err == nil && due {
 			m.recordHold(n.key, n.sig, reason, n.fb)
 		}
 	}
-	return kept
 }
 
 // handOffFeedback registers a feedback message about to be written to a Chat
@@ -238,7 +232,10 @@ func (m *Manager) feedbackDelivered(ctx context.Context, rec domain.SessionRecor
 // ChatTurnsDispatched is told the client message ids of the messages a Chat
 // session just handed to its agent, and reports the SCM feedback among them.
 // It must not block the Chat controller, so the report runs in the background.
-func (m *Manager) ChatTurnsDispatched(_ domain.SessionID, clientMessageIDs []string) {
+func (m *Manager) ChatTurnsDispatched(sessionID domain.SessionID, clientMessageIDs []string) {
+	for _, clientID := range clientMessageIDs {
+		m.ackSubscription(context.Background(), sessionID, clientID)
+	}
 	if m.delivery == nil {
 		return
 	}

@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { formatFileAnnotationMessage, formatFileAnnotationMessages } from "../../../shared/files/file-annotations";
 import {
 	artifactEntry,
+	artifactLink,
 	reportBlocks,
 	safeLink,
 	safeMarkdown,
@@ -20,11 +21,12 @@ import {
 	pullRequestFeedbackSummary,
 	readAutomation,
 	sessionLink,
+	steeredAutomationOf,
 	splitArtifacts,
 	splitHeadline,
 	workerUpdatesOf,
 } from "./automationMessages";
-import type { ConversationItem, ConversationMessage } from "./types";
+import type { ActivityDetail, ConversationItem, ConversationMessage } from "./types";
 
 const PR = 'PR #6974 "feat: link this computer" (ao/remote/this-computer → main)';
 const URL = "https://github.com/o/r/pull/6974";
@@ -167,6 +169,16 @@ describe("reading AO's automation messages", () => {
 		expect(automationOf(message(ciFailing))).toMatchObject({ kind: "ciFailing" });
 	});
 
+	it("reads AO's nudge steered into a busy turn, never a person's steer with its words", () => {
+		const steer = (detail: ActivityDetail): ConversationItem => ({
+			kind: "activity", id: "s1", sequence: 2, revision: 1, activityKind: "system", status: "completed", summary: "Steered", createdAt: "2026-10-20T12:33:00Z",
+			detail: { event: "steer", text: ciFailing, ...detail },
+		});
+		expect(steeredAutomationOf(steer({ origin: "automation" }))).toMatchObject({ kind: "ciFailing", pr: { number: 6974 } });
+		expect(steeredAutomationOf(steer({ origin: "human" }))).toBeNull();
+		expect(steeredAutomationOf(steer({ origin: "automation", senderSessionId: "w-1" }))).toBeNull();
+	});
+
 	it("reads the pull request event AO Cloud sends with its message, not the text", () => {
 		const pr = { number: 8717, url: "https://github.com/acme/app/pull/8717", title: "fix(settings): keep tabs" };
 		const pullRequestEvent = { kind: "mergeConflict" as const, pr };
@@ -211,6 +223,8 @@ describe("worker reports", () => {
 		expect(humanVisibleText(human.text)).toBe("can u check what review agents could be stopped");
 		expect(piggybackedUpdates(human)).toHaveLength(2);
 		expect(workerUpdatesOf(human)).toEqual([]);
+		// A person's message relayed from another chat is not from that chat's agent.
+		expect(workerUpdatesOf(message("@QA ready?", { origin: "automation", clientMessageId: "orchestrator-mention:1", senderSessionId: "w-7", senderDisplayName: "Mia · Release plan" }))).toEqual([]);
 		expect(humanVisibleText("no reports")).toBe("no reports");
 	});
 
@@ -264,6 +278,24 @@ describe("opening a report's links and artifacts", () => {
 		expect(sessionLink("ao://sessions/p")).toBeUndefined();
 		expect(sessionLink("https://github.com")).toBeUndefined();
 	});
+
+	// The same table as the desktop's parseArtifactLink (frontend/src/renderer/lib/session-links.test.ts).
+	it.each([
+		["ao://sessions/p/s/artifacts/plan.md", { projectId: "p", sessionId: "s", path: "plan.md" }],
+		["ao://sessions/p/s/artifacts/plans/my%20plan.md", { projectId: "p", sessionId: "s", path: "plans/my plan.md" }],
+		["ao://sessions/demo-app/demo-app-1/artifacts/weekly-report.html", { projectId: "demo-app", sessionId: "demo-app-1", path: "weekly-report.html" }],
+	])("reads the artifact an ao://sessions/…/artifacts link names: %s", (url, expected) => {
+		expect(artifactLink(url)).toEqual(expected);
+		expect(sessionLink(url)).toBeUndefined();
+	});
+
+	it.each([
+		"ao://sessions/p/s", "ao://sessions/p/s/artifacts", "ao://sessions/p/s/artifacts/", "ao://sessions/p/s/files/plan.md",
+		"ao://sessions/p/s/artifacts/../secret", "ao://sessions/p/s/artifacts/a/%2E%2E/b", "ao://sessions/p/s/artifacts/a%2Fb",
+		"ao://sessions/p/s/artifacts/a%5Cb", "ao://sessions/p/s/artifacts/plan.md?x=1", "ao://sessions/p/s/artifacts/plan.md#top",
+		"ao://sessions/p/s/artifacts/%ZZ", "ao://sessions//s/artifacts/plan.md", "ao://sessions/p/s/artifacts//plan.md",
+		"AO://sessions/p/s/artifacts/plan.md", "https://example.com/artifacts/plan.md",
+	])("refuses an artifact link it cannot place: %s", (url) => expect(artifactLink(url)).toBeUndefined());
 });
 
 describe("text agents and reviewers write", () => {
@@ -308,6 +340,16 @@ describe("making agent and reviewer Markdown safe to draw", () => {
 
 	it("loads nothing an image points at", () => {
 		expect(safeMarkdown("![build badge](https://evil.example/pixel.png)")).toBe("build badge");
+	});
+
+	it("escapes an image it can't read, so the chat can't load it", () => {
+		expect(safeMarkdown("![x](https://gitlab.com/o/r/a(b.png)")).toMatch(/^\\!\[x\]/);
+		expect(safeMarkdown("Wow![1]")).toBe("Wow\\![1]");
+	});
+
+	it("still makes safe the addresses after a link that never closes", () => {
+		expect(safeMarkdown("[x](a[y](https://evil.example/z and <https://evil.example/w>")).toBe("[x](a[y](`https://evil.example/z` and `https://evil.example/w`");
+		expect(safeMarkdown("[a [b](https://evil.example/x)")).toBe("[a b");
 	});
 
 	it("reads an image inside a link as its alt text, then the link as any other", () => {

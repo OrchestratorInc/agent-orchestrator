@@ -42,6 +42,7 @@ func (m *Manager) prepareImportedNativeSession(ctx context.Context, rec domain.S
 	if source.ResumeNativeID == "" {
 		ref, err := preparer.PrepareImportedSession(ctx, ports.ImportedSessionRelocation{
 			NativeSessionID:   source.NativeID,
+			SessionID:         string(rec.ID),
 			ConfigDir:         source.ConfigDir,
 			TranscriptPath:    rec.Metadata.NativeTranscriptPath,
 			SourceCWD:         source.CWD,

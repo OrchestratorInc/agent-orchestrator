@@ -218,7 +218,7 @@ func TestSessionGet_TranscriptACPToolResult(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/conversation") {
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"conversationId": "cnv", "latestSequence": 2, "oldestSequence": 2,
+				"conversationId": "cnv", "latestSequence": 3, "oldestSequence": 2,
 				"activities": []any{map[string]any{
 					"kind": "activity", "sequence": 2, "activityKind": "mcp_tool", "status": "completed",
 					"summary": "Read /repo/main.go", "detail": map[string]any{
@@ -227,6 +227,9 @@ func TestSessionGet_TranscriptACPToolResult(t *testing.T) {
 							"type": "content", "content": map[string]any{"type": "text", "text": fileText},
 						}},
 					},
+				}, map[string]any{
+					"kind": "activity", "sequence": 3, "activityKind": "mcp_tool", "status": "completed",
+					"detail": map[string]any{"outputSource": "tool", "output": "codex browser text"},
 				}},
 			})
 			return
@@ -240,7 +243,7 @@ func TestSessionGet_TranscriptACPToolResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Read /repo/main.go", `input: {"file_path":"/repo/main.go"}`, "output: read complete", "content: package main"} {
+	for _, want := range []string{"Read /repo/main.go", `input: {"file_path":"/repo/main.go"}`, "output: read complete", "content: package main", "output: codex browser text"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("ACP transcript missing %q:\n%s", want, out)
 		}

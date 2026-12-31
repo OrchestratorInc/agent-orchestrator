@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
@@ -112,45 +111,6 @@ func jsonArray(values []string) string {
 		return "[]"
 	}
 	return string(encoded)
-}
-
-// sessionsNamedFor returns, as a JSON array, the sessions whose name holds every
-// typed word, judged by domain.SessionSearchTextHasAllTerms, which marks the
-// same words the snippet marks.
-// Only a name someone gave counts; an unnamed session shows its id, and an id
-// such as agent-orchestrator-7 would otherwise put every unnamed session first
-// for "orchestrator". Empty means no session is named for the query.
-//
-// It reads names, not the index: one short string per session, matched in Go,
-// instead of a second full-text pass per query.
-func (s *Store) sessionsNamedFor(ctx context.Context, terms []domain.SessionSearchHighlightTerm) (string, error) {
-	if len(terms) == 0 {
-		return "", nil
-	}
-	rows, err := s.readDB.QueryContext(ctx, `
-SELECT id, display_name FROM sessions
-WHERE display_name <> '' AND display_name <> id`)
-	if err != nil {
-		return "", errors.Errorf("list session names for search: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var named []string
-	for rows.Next() {
-		var id, name string
-		if err := rows.Scan(&id, &name); err != nil {
-			return "", errors.Errorf("scan session name for search: %w", err)
-		}
-		if domain.SessionSearchTextHasAllTerms(name, terms) {
-			named = append(named, id)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return "", errors.Errorf("iterate session names for search: %w", err)
-	}
-	if len(named) == 0 {
-		return "", nil
-	}
-	return jsonArray(named), nil
 }
 
 // SessionSearchSessionForPR resolves a pasted pull-request URL to the session

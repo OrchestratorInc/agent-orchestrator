@@ -1,0 +1,10 @@
+{
+	"plugins": ["typescript"],
+	"categories": { "correctness": "off" },
+	"ignorePatterns": ["**/*.test.ts", "**/*.test.tsx", "**/src/docs/**", "**/*.gen.ts"],
+	"rules": {
+		"typescript/no-floating-promises": "error",
+		"typescript/no-misused-promises": ["error", { "checksVoidReturn": false }],
+		"typescript/switch-exhaustiveness-check": ["error", { "considerDefaultExhaustiveForUnions": true }]
+	}
+}

@@ -26,7 +26,7 @@ describe("Settings environment navigation", () => {
 	it("opens every Settings page above the Settings list", () => {
 		const settingsLayout = read("../app/settings/_layout.tsx");
 
-		expect(settingsLayout).toContain('export const unstable_settings = { initialRouteName: "index" };');
+		expect(settingsLayout).toContain('export const unstable_settings = { anchor: "index" };');
 	});
 
 	// Each machine's row in Settings opens its page, pushed inside Settings'

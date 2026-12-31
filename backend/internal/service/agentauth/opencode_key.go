@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -142,6 +143,11 @@ func saveOpenCodeV2ProviderKey(ctx context.Context, harness catalogHarness, prov
 	if err != nil {
 		return apierr.Unavailable("AGENT_AUTH_DATA_HOME_UNAVAILABLE", "OpenCode 2's credential home is unavailable.")
 	}
+	unlock, err := opencode.LockV2Credentials(ctx, dataHome)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	payload, id := openCodeV2Credential(providerID, key)
 	if reason, err := runOpenCodeV2Auth(ctx, harness, dataHome, key, payload, "import", "--standalone"); err != nil {
 		return apierr.Unavailable("AGENT_AUTH_IMPORT_FAILED", withReason("OpenCode 2 could not save the key.", reason))
@@ -162,7 +168,9 @@ func runOpenCodeV2Auth(ctx context.Context, harness catalogHarness, dataHome, ke
 	cmd.WaitDelay = 3 * time.Second
 	cmd.Dir = harness.workDir
 	// AO's copy of a key that would override this one stays out of the CLI.
-	cmd.Env = append(providerkeys.EnvList(append(os.Environ(), "NO_COLOR=1", "TERM=dumb"), providerkeys.WithheldForSignIn("opencode-v2")), "XDG_DATA_HOME="+dataHome)
+	overrides := providerkeys.WithheldForSignIn("opencode-v2")
+	opencodev2.SetDataHome(overrides, dataHome)
+	cmd.Env = providerkeys.EnvList(append(os.Environ(), "NO_COLOR=1", "TERM=dumb"), overrides)
 	cmd.Stdin = bytes.NewReader(stdin)
 	var output bytes.Buffer
 	cmd.Stdout = io.Discard

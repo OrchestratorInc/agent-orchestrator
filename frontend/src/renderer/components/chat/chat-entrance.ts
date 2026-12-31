@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useLayoutEffect, useState } from "react";
 import { pageHidden } from "../../lib/page-hidden";
 import type { ConversationItem } from "../../types/conversation";
 
@@ -40,6 +40,26 @@ export interface ChatEntranceGate {
 	 * them lands after the chat is already back on screen.
 	 */
 	returnedAt: number;
+	/** A bot's working rows on screen, the newest last: one fading out can outlive its replacement (useBotWords). */
+	readonly botRows: Set<BotRow>;
+	/** Takes each live row that is fading out off the screen, for when a bot's next row shows. */
+	readonly leavingRows: Set<() => void>;
+	/** The words a send keeps, and when they give way, in epoch ms. */
+	botHold?: { words: BotRowWords; until: number };
+}
+
+export interface BotRowWords {
+	text: string;
+	working: string;
+	resting: boolean;
+}
+
+export interface BotRow {
+	words: BotRowWords;
+	/** Words that neither wait nor are kept: "Waiting on you", setup, a compaction. */
+	immediate: boolean;
+	/** When its light sweep began, in epoch ms, so the next row carries it on. */
+	sweepAt: number;
 }
 
 /**
@@ -54,9 +74,25 @@ export const ARRIVAL_CLOCK_SKEW_MS = 5_000;
  * text fade-in so text already written while away lands immediately.
  */
 export const STREAM_OPEN_QUIET_MS = 1_000;
+export const COMPOSER_TYPING_QUIET_MS = 500;
+
+let composerTypedAt = Number.NEGATIVE_INFINITY;
+
+export function markComposerTyping(): void {
+	composerTypedAt = performance.now();
+}
+
+export function isComposerActivelyTyping(): boolean {
+	const elapsed = performance.now() - composerTypedAt;
+	return elapsed >= 0 && elapsed < COMPOSER_TYPING_QUIET_MS;
+}
+
+export function resetComposerTyping(): void {
+	composerTypedAt = Number.NEGATIVE_INFINITY;
+}
 
 export function createChatEntranceGate(): ChatEntranceGate {
-	return { floor: undefined, settled: false, played: new Set(), seen: undefined, watchingSince: Date.now(), catchUpAt: -Infinity, returnedAt: -Infinity };
+	return { floor: undefined, settled: false, played: new Set(), seen: undefined, watchingSince: Date.now(), catchUpAt: -Infinity, returnedAt: -Infinity, botRows: new Set(), leavingRows: new Set() };
 }
 
 /**
@@ -128,25 +164,4 @@ export function useChatEntrance(key: string, sequence?: number): boolean {
 		gate?.played.add(key);
 	}, [gate, key]);
 	return entering;
-}
-
-/**
- * An entrance the chat asks for after the row mounted: a prompt the reader just
- * sent, which ChatWorkspace flags in a layout effect once the row is in. It
- * plays once per key. The flag stays set until the next send, so a row
- * remounted by windowing or a fold, or the durable row that takes over from a
- * local echo, would otherwise play it again. Without a gate it plays whenever
- * asked, as before.
- */
-export function useRequestedEntrance(key: string, requested: boolean): boolean {
-	const gate = useContext(ChatEntrance);
-	const playedKey = `requested:${key}`;
-	// Set in render, so the row that starts the entrance keeps it through the
-	// re-renders that follow; the gate records it once committed.
-	const playing = useRef(false);
-	if (requested && !playing.current && !gate?.played.has(playedKey)) playing.current = true;
-	useLayoutEffect(() => {
-		if (playing.current) gate?.played.add(playedKey);
-	});
-	return requested && playing.current;
 }

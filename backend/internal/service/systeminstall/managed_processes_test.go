@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestManagedCleanupRetainsDetachedNativeProcessRelease(t *testing.T) {
@@ -233,5 +234,37 @@ func TestBrewCleanupRetainsMutableScriptLauncher(t *testing.T) {
 	s.RunDeferredCleanups(context.Background())
 	if len(*ran) != 0 {
 		t.Fatal("cleaned keg while mutable Node launcher could still load it")
+	}
+}
+
+func TestManagedCleanupPrunesPeriodicallyWithoutProcessProbe(t *testing.T) {
+	f := newManagedCodexFixture(t, nil)
+	if f.update(t, "1.1.0").Status != StatusSucceeded {
+		t.Fatal("fixture update failed")
+	}
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	f.s.now = func() time.Time { return now }
+	probes := 0
+	f.s.commands = commandRunnerFunc(func(context.Context, []string, io.Writer, io.Writer) error {
+		probes++
+		return errors.New("unexpected process snapshot")
+	})
+
+	f.s.RemoveUnusedManagedReleases(context.Background())
+	if got := f.releases.prunes(); got != 1 {
+		t.Fatalf("initial prune count = %d, want 1", got)
+	}
+	now = now.Add(managedReleasePruneInterval - time.Minute)
+	f.s.RemoveUnusedManagedReleases(context.Background())
+	if got := f.releases.prunes(); got != 1 {
+		t.Fatalf("prune count before interval = %d, want 1", got)
+	}
+	now = now.Add(time.Minute)
+	f.s.RemoveUnusedManagedReleases(context.Background())
+	if got := f.releases.prunes(); got != 2 {
+		t.Fatalf("prune count after interval = %d, want 2", got)
+	}
+	if probes != 0 {
+		t.Fatalf("process snapshot calls = %d, want 0 when no extra release exists", probes)
 	}
 }

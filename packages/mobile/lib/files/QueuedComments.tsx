@@ -1,4 +1,3 @@
-import { Host } from "@expo/ui";
 import { List, Text, VStack } from "@expo/ui/swift-ui";
 import {
 	accessibilityElement,
@@ -10,11 +9,13 @@ import {
 	listRowBackground,
 	listStyle,
 	scrollContentBackground,
+	scrollIndicators,
 	truncationMode,
 } from "@expo/ui/swift-ui/modifiers";
 import { StyleSheet } from "react-native";
 import { useTheme, useThemeState } from "../ThemeProvider";
 import { queuedCommentLabel, type QueuedCommentsProps } from "./QueuedComments.types";
+import { ScreenHost } from "../native-host";
 
 export type { QueuedCommentsProps } from "./QueuedComments.types";
 
@@ -27,8 +28,8 @@ export function QueuedComments({ comments, onRemove, disabled = false }: QueuedC
 	const t = useTheme();
 	const { scheme } = useThemeState();
 	return (
-		<Host colorScheme={scheme} style={styles.fill}>
-			<List modifiers={[listStyle("plain"), scrollContentBackground("hidden")]}>
+		<ScreenHost colorScheme={scheme} style={styles.fill}>
+			<List modifiers={[listStyle("plain"), scrollContentBackground("hidden"), scrollIndicators("hidden")]}>
 				<List.ForEach
 					onDelete={(indices) => {
 						// Read the ids before removing any: each removal shifts the rest.
@@ -53,7 +54,7 @@ export function QueuedComments({ comments, onRemove, disabled = false }: QueuedC
 					))}
 				</List.ForEach>
 			</List>
-		</Host>
+		</ScreenHost>
 	);
 }
 

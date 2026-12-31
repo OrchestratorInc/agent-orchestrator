@@ -94,6 +94,7 @@ const (
 	AgentReadinessReasonAuthNotApplicable       = "auth_not_applicable"
 	AgentReadinessReasonAuthCheckUnsupported    = "auth_check_unsupported"
 	AgentReadinessReasonAuthCheckInconclusive   = "auth_check_inconclusive"
+	AgentReadinessReasonAuthNoConnections       = "auth_no_connections"
 	AgentReadinessReasonAuthCheckTimeout        = "auth_check_timeout"
 	AgentReadinessReasonAuthCheckFailed         = "auth_check_failed"
 	AgentReadinessReasonAuthSkippedNotInstalled = "auth_skipped_not_installed"
@@ -158,6 +159,8 @@ type AgentAccountIdentity struct {
 	Name         string `json:"name,omitempty"`
 	Organization string `json:"organization,omitempty"`
 	Plan         string `json:"plan,omitempty"`
+	// Usage is the harness's own one-line summary of the account's balance.
+	Usage string `json:"usage,omitempty"`
 	// Provider is the model provider an API key or login is for, when the
 	// harness supports several (e.g. "zai-coding-plan").
 	Provider string             `json:"provider,omitempty"`
@@ -204,6 +207,9 @@ func (a AgentAccountIdentity) Merge(other AgentAccountIdentity) AgentAccountIden
 	if a.Plan == "" {
 		a.Plan = other.Plan
 	}
+	if a.Usage == "" {
+		a.Usage = other.Usage
+	}
 	if a.Provider == "" {
 		a.Provider = other.Provider
 	}
@@ -220,6 +226,8 @@ func (a AgentAccountIdentity) Merge(other AgentAccountIdentity) AgentAccountIden
 // deliverable email address.
 const maxAccountIdentityRunes = 254
 
+const maxAccountUsageRunes = 1000
+
 // Sanitized trims each field, drops values with control characters or past
 // the length bound, and returns nil when nothing displayable remains.
 func (a AgentAccountIdentity) Sanitized() *AgentAccountIdentity {
@@ -228,6 +236,7 @@ func (a AgentAccountIdentity) Sanitized() *AgentAccountIdentity {
 		Name:         displayAccountField(a.Name),
 		Organization: displayAccountField(a.Organization),
 		Plan:         displayAccountField(a.Plan),
+		Usage:        displayAccountText(a.Usage, maxAccountUsageRunes),
 		Provider:     displayAccountField(a.Provider),
 	}
 	switch a.Method {
@@ -252,8 +261,12 @@ func (a AgentAccountIdentity) Sanitized() *AgentAccountIdentity {
 }
 
 func displayAccountField(value string) string {
+	return displayAccountText(value, maxAccountIdentityRunes)
+}
+
+func displayAccountText(value string, maxRunes int) string {
 	value = strings.TrimSpace(value)
-	if !utf8.ValidString(value) || utf8.RuneCountInString(value) > maxAccountIdentityRunes {
+	if !utf8.ValidString(value) || utf8.RuneCountInString(value) > maxRunes {
 		return ""
 	}
 	for _, r := range value {
@@ -264,12 +277,19 @@ func displayAccountField(value string) string {
 	return value
 }
 
+// HarnessSessionUsage summarizes retained sessions for ranking harnesses.
+type HarnessSessionUsage struct {
+	Count      int
+	LastUsedAt time.Time
+}
+
 // AgentReadinessSnapshot is the daemon-owned readiness view for one harness.
 // EffectiveReadiness is always derived when a snapshot is read.
 type AgentReadinessSnapshot struct {
 	ID                 string                         `json:"id"`
 	Label              string                         `json:"label"`
 	CanStopTurn        bool                           `json:"canStopTurn,omitempty"`
+	BuiltIn            bool                           `json:"builtIn,omitempty" description:"The agent is compiled into Orchestrator, so there is no separate CLI to install."`
 	Installation       AgentInstallationObservation   `json:"installation"`
 	Authentication     AgentAuthenticationObservation `json:"authentication"`
 	EffectiveReadiness AgentEffectiveReadiness        `json:"effectiveReadiness" enum:"ready,not_ready,unknown"`

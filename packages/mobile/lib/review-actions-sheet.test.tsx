@@ -81,6 +81,7 @@ vi.mock("@expo/ui/swift-ui/modifiers", () => {
 		lineLimit: record("lineLimit"),
 		listRowBackground: record("listRowBackground"),
 		scrollContentBackground: record("scrollContentBackground"),
+		scrollIndicators: record("scrollIndicators"),
 		textSelection: record("textSelection"),
 		tint: record("tint"),
 	};
