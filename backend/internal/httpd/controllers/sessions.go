@@ -2968,7 +2968,7 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if repeat {
-			envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CLOUD_MESSAGE_REPEATED", "This message was already handed to the session.", nil)
+			envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CLOUD_MESSAGE_REPEATED", "This computer already tried to deliver this message once and won't try again. It may not have arrived, so check the session first. Sending it again asks the owner again.", nil)
 			return
 		}
 	}

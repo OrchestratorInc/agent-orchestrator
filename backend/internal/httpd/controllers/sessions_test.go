@@ -2332,15 +2332,19 @@ func TestSessionsAPI_CloudTaskRunsOnlyAsTheOwnerApprovedIt(t *testing.T) {
 	if got := message.Digest(); got != "643c52d5e65be6385b89dec0f5b6ae3d1dbfd8fef67afbe68c610d697000b99c" {
 		t.Fatalf("message digest = %s", got)
 	}
-	send := func(text string) ([]byte, int) {
+	sendWith := func(id, text string) ([]byte, int) {
 		t.Helper()
 		raw, err := json.Marshal(map[string]any{"message": text, "clientMessageId": "m1",
-			"cloudApproval": controllers.CloudMessageApproval{CloudTaskApproval: approve("a2", message, "m1"), CloudSessionID: "c1"}})
+			"cloudApproval": controllers.CloudMessageApproval{CloudTaskApproval: approve(id, message, "m1"), CloudSessionID: "c1"}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/send", string(raw))
 		return body, status
+	}
+	send := func(text string) ([]byte, int) {
+		t.Helper()
+		return sendWith("a2", text)
 	}
 	withFile("/api/v1/sessions/ao-1/send", map[string]any{"message": "now rebase", "clientMessageId": "m1",
 		"cloudApproval": controllers.CloudMessageApproval{CloudTaskApproval: approve("a2", message, "m1"), CloudSessionID: "c1"}})
@@ -2351,6 +2355,19 @@ func TestSessionsAPI_CloudTaskRunsOnlyAsTheOwnerApprovedIt(t *testing.T) {
 	}
 	body, status = send("now rebase")
 	assertErrorCode(t, body, status, http.StatusConflict, "CLOUD_MESSAGE_REPEATED")
+
+	svc.sendErr = apierr.Conflict("AGENT_EXITED", "The agent process exited; relaunch it before sending another message", nil)
+	body, status = sendWith("a3", "now rebase")
+	assertErrorCode(t, body, status, http.StatusConflict, "AGENT_EXITED")
+	svc.sendErr, svc.sent = nil, ""
+	body, status = sendWith("a3", "now rebase")
+	assertErrorCode(t, body, status, http.StatusConflict, "CLOUD_MESSAGE_REPEATED")
+	if svc.sent != "" || !strings.Contains(string(body), "may not have arrived") {
+		t.Fatalf("a spent answer sent %q and says %s", svc.sent, body)
+	}
+	if body, status := sendWith("a4", "now rebase"); status != http.StatusOK || svc.sent != "now rebase" {
+		t.Fatalf("a new answer = %d, sent %q: %s", status, svc.sent, body)
+	}
 }
 
 func TestSessionsAPI_SpawnsOMPChat(t *testing.T) {
