@@ -95,7 +95,8 @@ func (c Schedule) describeDays(days, weekdays, months []int) (text string, names
 	if len(months) == 12 {
 		return "Monthly on " + monthDays(days), false
 	}
-	if len(months) == 1 && len(days) == 1 {
+	leapDay := months[0] == 2 && days[0] == 29
+	if len(months) == 1 && len(days) == 1 && !leapDay {
 		return fmt.Sprintf("Yearly on %s %d", time.Month(months[0]), days[0]), true
 	}
 	return "On " + monthDays(days) + " of " + joinWords(monthNames(months)), true

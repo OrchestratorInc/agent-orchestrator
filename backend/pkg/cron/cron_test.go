@@ -102,6 +102,7 @@ func TestDescribe(t *testing.T) {
 		"0 8 1,15 * *":         "Monthly on days 1 and 15 at 8:00 am",
 		"0 8 1-7,20 * *":       "Monthly on days 1 to 7 and 20 at 8:00 am",
 		"0 9 1 1 *":            "Yearly on January 1 at 9:00 am",
+		"0 9 29 2 *":           "On day 29 of February at 9:00 am",
 		"0 9 1 jan,jul *":      "On day 1 of January and July at 9:00 am",
 		"0 9 * 1,6 *":          "Every day at 9:00 am in January and June",
 		"*/30 * * 12 1-5":      "Weekdays, every 30 minutes in December",
