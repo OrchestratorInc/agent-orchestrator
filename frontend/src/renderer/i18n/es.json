@@ -5123,6 +5123,7 @@
 	"chat.draft.recordMessageFailed": "No se pudo registrar la aceptación localmente. Reintenta con el mismo ID de entrega para confirmarla.",
 	"chat.draft.abandonFailed": "No se pudo abandonar la recuperación porque no se pudo borrar su registro local. No se reenviará nada automáticamente.",
 	"chat.draft.abandonedSteer": "Se abandonó la recuperación. Es posible que el contenido anterior ya se haya entregado; volver a enviarlo puede duplicarlo.",
+	"chat.draft.attachmentLimit": "Puedes adjuntar hasta {{max}} archivos.",
 	"chat.draft.attachFailed": "No se pudo adjuntar {{names}}.",
 	"chat.draft.readAttachmentFailed": "No se pudo leer el archivo adjunto guardado. Se conservó tu borrador.",
 	"chat.draft.queueSaveFailed": "No se pudo guardar la edición del mensaje en cola. Se conservó tu borrador.",

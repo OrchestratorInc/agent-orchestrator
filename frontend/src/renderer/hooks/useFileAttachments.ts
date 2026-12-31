@@ -11,7 +11,7 @@ import { isCloudAttachmentReference } from "../lib/cloud-attachment-reference";
 // paste/drop time instead of after submit. Files have no size cap: one too
 // large to inline is streamed to the daemon from disk (lib/attachment-uploads).
 export const MAX_ATTACHMENTS = 8;
-export const ATTACHMENT_LIMIT_MESSAGE = `You can attach up to ${MAX_ATTACHMENTS} files.`;
+export const attachmentLimitMessage = () => appI18n.t("chat.draft.attachmentLimit", { max: MAX_ATTACHMENTS });
 
 const mb = (bytes: number) => Math.round(bytes / (1024 * 1024));
 
@@ -452,7 +452,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 				if (generationRef.current !== generation ||
 					(initialKey && sharedWork && !sharedAttachmentWorkIsCurrent(initialKey, sharedWork))) break;
 				if (attachmentsRef.current.length + results.length >= MAX_ATTACHMENTS) {
-					errors.add(ATTACHMENT_LIMIT_MESSAGE);
+					errors.add(attachmentLimitMessage());
 					break;
 				}
 				if (maxAttachmentBytes === undefined && file.size > INLINE_ATTACHMENT_BYTES) {
@@ -495,7 +495,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		const acceptedFresh: FileAttachment[] = [];
 		for (const a of fresh) {
 			if (accepted.length >= MAX_ATTACHMENTS) {
-				errors.add(ATTACHMENT_LIMIT_MESSAGE);
+				errors.add(attachmentLimitMessage());
 				break;
 			}
 			accepted.push(a);
@@ -585,8 +585,12 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		return added;
 	}, [initialKey, maxAttachmentBytes, onAttachmentsChange, prepareAttachments, prepareEach, reportError]);
 
+	const getPendingAttachments = useCallback(() => initialKey
+		? [...(sharedAttachmentEntries.get(initialKey)?.pending.values() ?? [])].flat()
+		: [...localPending.current], [initialKey]);
+
 	/** Resolves with the attachments this batch actually added, staged when staging is on. */
-	const addFiles = useCallback((files: Iterable<File>, ids?: ReadonlyMap<File, string>): Promise<FileAttachment[]> => {
+	const addFiles = useCallback((files: Iterable<File>, ids?: ReadonlyMap<File, string>, reservedSlots = 0): Promise<FileAttachment[]> => {
 		// Serialize batches. Two paste/drop events can arrive before React publishes
 		// `preparing`; processing both against the same attachment snapshot could
 		// otherwise exceed count/byte caps or overwrite one batch with the other.
@@ -597,7 +601,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 			setError(null);
 			if (sharedKey) notifySharedAttachmentEntry(sharedKey, { error: null });
 		}
-		const pendingFiles = entry ? [...entry.pending.values()].flat() : [...localPending.current];
+		const pendingFiles = getPendingAttachments();
 		const occupied = new Set([...attachmentsRef.current, ...pendingFiles].map(({ id }) => id));
 		const batch: File[] = [];
 		const errors = new Set<string>();
@@ -607,8 +611,8 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 				errors.add("SVG files are not supported for security reasons.");
 			} else if (maxAttachmentBytes !== undefined && file.size > maxAttachmentBytes) {
 				errors.add(`Each file must be under ${mb(maxAttachmentBytes)} MB.`);
-			} else if (occupied.size + batch.length >= MAX_ATTACHMENTS) {
-				errors.add(ATTACHMENT_LIMIT_MESSAGE);
+			} else if (occupied.size + batch.length + reservedSlots >= MAX_ATTACHMENTS) {
+				errors.add(attachmentLimitMessage());
 				break;
 			} else batch.push(file);
 		}
@@ -652,7 +656,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		if (entry) entry.tail = settled;
 		addQueueRef.current = settled;
 		return settled;
-	}, [initialKey, maxAttachmentBytes, processFiles, reportError, startPreviews]);
+	}, [getPendingAttachments, initialKey, maxAttachmentBytes, processFiles, reportError, startPreviews]);
 
 	/**
 	 * Clear the notice about files that were not attached. Their files are gone,
@@ -781,6 +785,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		reconcilePersistedAttachments,
 		restoreAttachments,
 		getAttachments: () => attachmentsRef.current,
+		getPendingAttachments,
 		toPayload,
 		toSettledPayload,
 		attachmentSignature,

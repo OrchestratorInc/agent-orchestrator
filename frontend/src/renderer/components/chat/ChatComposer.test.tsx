@@ -320,6 +320,18 @@ describe("send keys", () => {
 		fireEvent.keyDown(field, { key: "Enter" });
 		await waitFor(() => expect(onSend).toHaveBeenCalledWith("without the file", undefined, expect.any(String)));
 	});
+	it("sends the remaining text when a pending upload is explicitly cancelled after Enter", async () => {
+		const stage = vi.fn(() => new Promise<string[]>(() => undefined));
+		const { field, onSend } = renderComposer({ onStageAttachments: stage, cloudAttachments: { maxBytes: 1024 } });
+		await typeInComposer(field, "keep this");
+		fireEvent.paste(field, { clipboardData: clipboardData([textFile("cancel.txt")]) });
+		await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+		fireEvent.keyDown(field, { key: "Enter" });
+		fireEvent.click(screen.getByLabelText("Cancel attaching cancel.txt"));
+		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		expect(onSend.mock.calls[0]![0]).toBe("keep this");
+		expect(onSend.mock.calls[0]![1]).toBeUndefined();
+	});
 	it("still asks before leaving while a local file is staged", async () => {
 		const sessionId = "composer-local-pending";
 		const stage = vi.fn(() => new Promise<string[]>(() => undefined));

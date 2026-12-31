@@ -135,7 +135,7 @@ import {
 	useFileAttachments,
 	type FileAttachment,
 	MAX_ATTACHMENTS,
-	ATTACHMENT_LIMIT_MESSAGE,
+	attachmentLimitMessage,
 	type FileAttachmentPayload,
 } from "../../hooks/useFileAttachments";
 import type { ChatSkill, ChatSteerOutcome } from "../../types/conversation";
@@ -1057,7 +1057,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const [addMenuView, setAddMenuView] = useState<"root" | "artifacts">("root");
 	const [artifactBrowseOpen, setArtifactBrowseOpen] = useState(false);
 	// Artifacts being read before they attach, and why the last one could not be.
-	const [artifactReads, setArtifactReads] = useState(0);
+	const artifactReads = useRef(0);
 	const [artifactReadError, setArtifactReadError] = useState<string | null>(null);
 	const artifactSessionId = assetSessionId ?? draftSessionId;
 	// The `@` menu attaches an artifact with the same handler as the + menu.
@@ -1066,11 +1066,12 @@ export const ChatComposer = memo(function ChatComposer({
 	const acceptsFilesRef = useRef<() => boolean>(() => false);
 	useLayoutEffect(() => {
 		attachArtifactsRef.current = attachArtifacts;
-		acceptsFilesRef.current = acceptsFiles;
+		acceptsFilesRef.current = () => artifactRoom > 0 && acceptsFiles();
 	});
 	// Reads of picked artifacts a send waits for, and the draft they were picked for.
 	// Each resolves true once its files are attached, false when one could not be read.
 	const pendingArtifactReads = useRef(new Set<Promise<boolean>>());
+	const cancelledDuringSend = useRef(new Set<string>());
 	// Dropped artifacts waiting for their reader, each with what hands its read to a send waiting on it.
 	const queuedArtifactDrops = useRef(new Map<ArtifactRow, (landed: Promise<boolean>) => void>());
 	// Reads that landed while React Activity hid this composer (another session
@@ -1912,8 +1913,8 @@ export const ChatComposer = memo(function ChatComposer({
 		submitting || composerMutation.pending || acceptedMutationWaiting || Boolean(durableDelivery);
 	const editorDisabled = Boolean(dictating || disabled || queuedEditRecovery || (!optimisticSend && (submitting || draftMutationPending)));
 	const attachBlocked = Boolean(disabled) || (!takesNextFiles && draftMutationPending);
-	const attachmentRoom = MAX_ATTACHMENTS - fileAttachments.attachments.length - pendingAttachments.length;
-	const artifactRoom = Math.max(0, attachmentRoom - visibleRetainedAttachments.length - artifactReads);
+	const attachmentRoom = MAX_ATTACHMENTS - fileAttachments.attachments.length - pendingAttachments.length - readingArtifacts.length - droppedArtifacts.length;
+	const artifactRoom = Math.max(0, attachmentRoom - visibleRetainedAttachments.length);
 	const canRecoverDelivery = Boolean(
 		durableDelivery &&
 			(!busy || durableDelivery.state === "accepted") &&
@@ -3246,6 +3247,7 @@ export const ChatComposer = memo(function ChatComposer({
 		try {
 			await performClaimedSubmit(forceSteer, mutationToken);
 		} finally {
+			cancelledDuringSend.current.clear();
 			if (draftScope && mutationToken) cancelChatComposerMutation(draftScope, mutationToken);
 			preparedSend.current?.drop();
 			preparedSend.current = undefined;
@@ -3325,19 +3327,21 @@ export const ChatComposer = memo(function ChatComposer({
 				});
 			});
 		};
-		// Artifacts still being read attach first, then settle with the other files.
-		// One that could not be read stops the send and keeps the draft, as a file
-		// that fails to stage does; its error says which.
+		const attached = fileAttachments.getAttachments();
+		const wanted = new Map([...fileAttachments.getPendingAttachments(), ...attached].map((file) => [file.id, file]));
 		if (pendingArtifactReads.current.size > 0 && (await Promise.all([...pendingArtifactReads.current])).includes(false)) return;
 		if (fileAttachments.hasPendingWork()) {
-			const files = [...fileAttachments.attachments, ...pendingAttachments].sort((a, b) => position(a.id) - position(b.id));
-			showPreparedSend(files);
+			showPreparedSend([...wanted.values()].sort((a, b) => position(a.id) - position(b.id)));
 			await fileAttachments.toSettledPayload();
-			const ready = new Set(fileAttachments.getAttachments().map(({ id }) => id));
-			if (files.some(({ id }) => !ready.has(id))) return;
 		}
 		// A replacement hook can still have staging work owned by the old surface.
 		if (fileAttachments.hasPendingReads()) return;
+		const ready = new Set(fileAttachments.getAttachments().map(({ id }) => id));
+		const missing = [...wanted.values()].filter(({ id }) => !ready.has(id) && !cancelledDuringSend.current.has(id));
+		if (missing.length) {
+			setArtifactReadError(t("chat.draft.attachFailed", { names: missing.map((file) => file.name).join(", ") }));
+			return;
+		}
 		if (textPastes.length > 0 && (await Promise.all(textPastes)).includes(false)) return;
 		if (desktopAnnotations.length > 0 && (await Promise.all(desktopAnnotations)).includes(false)) return;
 		const settledAttachments = fileAttachments.getAttachments();
@@ -4037,7 +4041,7 @@ export const ChatComposer = memo(function ChatComposer({
 			files.some((file) => file.type.startsWith("image/"))
 			? editor.current?.reserveImages()
 			: undefined;
-		return fileAttachments.addFiles(files, ids).then((added) => {
+		return fileAttachments.addFiles(files, ids, artifactReads.current + queuedArtifactDrops.current.size).then((added) => {
 			if (reservation) {
 				editor.current?.fillImages(reservation, added.flatMap((attachment) =>
 					attachment.stagedPath && isInlineImagePath(attachment.stagedPath) ? [attachment.stagedPath] : []));
@@ -4058,7 +4062,7 @@ export const ChatComposer = memo(function ChatComposer({
 	function takeFileInput(): boolean {
 		if (acceptsFileInput()) return true;
 		useUiStore.getState().showGlobalToast(attachmentRoom <= 0
-			? ATTACHMENT_LIMIT_MESSAGE
+			? attachmentLimitMessage()
 			: t("cloudDesktop.annotate.errorBusy"), undefined, "error");
 		return false;
 	}
@@ -4075,12 +4079,12 @@ export const ChatComposer = memo(function ChatComposer({
 		if (disabled || !acceptsFiles()) return Promise.resolve(false);
 		uiUsage.attachmentAdded("picker");
 		setArtifactReadError(null);
-		setArtifactReads((count) => count + rows.length);
+		artifactReads.current += rows.length;
 		setReadingArtifacts((current) => [...current, ...rows]);
 		const owner = artifactOwnerKey.current;
 		const landed = Promise.allSettled(rows.map((row) => read(row))).then(async (results) => {
 			// Settled whatever happens next, so an artifact's tile never stays "Attaching".
-			setArtifactReads((count) => Math.max(0, count - rows.length));
+			artifactReads.current -= rows.length;
 			setReadingArtifacts((current) => current.filter((row) => !rows.includes(row)));
 			if (artifactOwnerKey.current !== owner) return true;
 			const ids = new Map<File, string>();
@@ -4109,8 +4113,9 @@ export const ChatComposer = memo(function ChatComposer({
 			const attaching = files.length > 0 ? attachFilesRef.current(files, ids) : undefined;
 			// After the attach, which clears earlier errors, so this batch's own failure stays shown.
 			if (error) setArtifactReadError(error);
-			await attaching;
-			return failed < 0;
+			const added = await attaching;
+			return failed < 0 && [...ids.values()].every((id) =>
+				added?.some((file) => file.id === id) || cancelledDuringSend.current.has(id));
 		});
 		pendingArtifactReads.current.add(landed);
 		void landed.finally(() => pendingArtifactReads.current.delete(landed));
@@ -4130,7 +4135,7 @@ export const ChatComposer = memo(function ChatComposer({
 			return notePaste();
 		}
 		const taken = [...visibleRetainedAttachments, ...fileAttachments.attachments, ...pendingAttachments, ...files].map((file) => file.name);
-		const textAsFile = !asText && !holdAttachments && !historyBrowse.current && !heldSubmitRef.current && !heldDuringSubmit.current && text.length >= PASTED_TEXT_ATTACHMENT_CHARS && taken.length < MAX_ATTACHMENTS;
+		const textAsFile = !asText && !holdAttachments && !historyBrowse.current && !heldSubmitRef.current && !heldDuringSubmit.current && text.length >= PASTED_TEXT_ATTACHMENT_CHARS && files.length < artifactRoom;
 		if (textAsFile) files.push(new globalThis.File([text], pastedTextFileName(text, taken), { type: "text/plain" }));
 		else notePaste();
 		if (files.length === 0) return;
@@ -4190,7 +4195,7 @@ export const ChatComposer = memo(function ChatComposer({
 	function acceptsReference(reference: DraggedReference): boolean {
 		// An approval in the composer's place has no draft to put it in.
 		if (editorDisabled || approval) return false;
-		if (reference.kind === "artifact") return Boolean(artifactPicker) && acceptsFiles();
+		if (reference.kind === "artifact") return Boolean(artifactPicker) && artifactRoom > 0 && acceptsFiles();
 		if (reference.kind === "session") {
 			if (reference.local && chatRunsElsewhere) return thisMachineId() !== undefined;
 			const target = parseSessionLink(reference.href);
@@ -4601,6 +4606,7 @@ export const ChatComposer = memo(function ChatComposer({
 										const onCancel = () => {
 											const upload = textPasteUploads.current.get(file.id);
 											if (upload) upload.cancelled = true;
+											if (submitInFlight.current && !sendAwaitsDictation.current && !takesNextFiles) cancelledDuringSend.current.add(file.id);
 											fileAttachments.cancelPending(file.id);
 											artifactAttachmentRows.delete(file.id);
 											editor.current?.focus();
@@ -4903,7 +4909,7 @@ export const ChatComposer = memo(function ChatComposer({
 													/>
 													{artifactPicker ? (
 														<ArtifactMenuEntry
-															disabled={!acceptsFiles()}
+															disabled={!acceptsFiles() || artifactRoom === 0}
 															onOpen={() => setAddMenuView("artifacts")}
 														/>
 													) : null}
