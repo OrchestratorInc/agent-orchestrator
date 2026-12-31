@@ -1,7 +1,8 @@
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import type { CloudMe, CloudOrganization, CloudProject } from "./types";
+import type { CloudMe, CloudOrganization, CloudProject, CloudSession } from "./types";
+import { clearSessionPeople, useSessionPeople } from "./peopleStore";
 
 type Fn = Mock<(...args: any[]) => any>;
 const fixtures = vi.hoisted(() => ({
@@ -154,12 +155,128 @@ describe("CloudProvider", () => {
 		let finishOld!: (value: unknown) => void;
 		fixtures.client.listProjects.mockImplementationOnce(() => new Promise((resolve) => { finishOld = resolve; }));
 		const stale = latest!.refreshProjects();
+		let finishSessions!: (value: unknown) => void;
+		fixtures.client.listSessions.mockImplementationOnce(() => new Promise((resolve) => { finishSessions = resolve; }));
+		const pending = latest!.refreshSessions();
+		act(() => latest!.upsertSession({ id: "only-a" } as CloudSession));
 		fixtures.client.getMe.mockImplementation(async () => me("b"));
 		await reResolve();
 		expect(latest).toMatchObject({ org: { id: "b" }, projects: [{ id: "b-p" }] });
 
 		await act(async () => { finishOld(page([project("a-p", "a")])); await stale; await flush(); });
+		await act(async () => { finishSessions(page([{ id: "stale" }])); await pending; });
 		expect(latest?.projects).toEqual([project("b-p", "b")]);
+		expect(latest?.sessions).toEqual([]);
+	});
+
+	it("shares a board read through pagination and preserves newer edits when the last page lands", async () => {
+		await mount();
+		let finish!: (value: unknown) => void;
+		fixtures.client.listSessions.mockClear()
+			.mockResolvedValueOnce({ items: [{ id: "old" }], page: { hasMore: true, nextCursor: "next" } })
+			.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+		const pending = latest!.refreshSessions();
+		await act(flush);
+		const current = { id: "s1", displayName: "new" } as CloudSession;
+		let leave!: () => void;
+		act(() => { leave = latest!.watch(); });
+		await act(async () => {
+			latest!.upsertSession(current);
+			finish(page([{ id: "s1", displayName: "stale" }]));
+			await pending;
+			leave();
+		});
+		expect(latest?.sessions).toEqual([current, { id: "old" }]);
+		expect(fixtures.client.listSessions).toHaveBeenCalledTimes(2);
+		await act(async () => { await latest!.refreshSessions(); });
+		expect(latest?.sessions).toEqual([]);
+	});
+
+	it("cancels a superseded session read and ignores a late response even when the transport completes it", async () => {
+		await mount();
+		let finish!: (value: unknown) => void;
+		fixtures.client.listSessions.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+			.mockResolvedValueOnce(page([{ id: "fresh" }]));
+		const pending = latest!.refreshSessions();
+		const signal = fixtures.client.listSessions.mock.lastCall![1].signal;
+		await act(async () => { await latest!.refreshSessions(); });
+		expect(signal.aborted).toBe(true);
+		await act(async () => { finish(page([{ id: "old" }])); await pending; });
+		expect(latest?.sessions).toEqual([{ id: "fresh" }]);
+	});
+
+	it("keeps visible and shared sessions live while discovering new shares offscreen on the idle cadence", async () => {
+		vi.useFakeTimers();
+		const all = ["known", "other", "visible"];
+		let row!: ReactTestRenderer;
+		let writer: string | undefined;
+		function Row({ id }: { id: string }) {
+			writer = useSessionPeople(id)?.[0]?.state;
+			return null;
+		}
+		try {
+			fixtures.polling = true;
+			fixtures.client.listSessions.mockImplementation(async () => page(all.map((id) => ({ id }))));
+			let shared = ["known"];
+			const participants = vi.fn(async (_org: string, ids: string[]) => ({
+				sessions: ids.filter((id) => shared.includes(id)).map((sessionId) => ({
+					sessionId, participants: [{ userId: "other", state: "working" }],
+				})),
+			}));
+			fixtures.client.listSessionParticipants = participants;
+			await mount();
+			await act(async () => { latest!.watch(); row = create(<Row id="visible" />); });
+			expect(participants.mock.lastCall?.[1]).toEqual(all);
+			await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+			expect(participants.mock.lastCall?.[1]).toEqual(["known", "visible"]);
+			shared = ["other"];
+			act(() => row.update(<Row id="other" />));
+			await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+			expect(writer).toBe("working");
+			expect(participants.mock.lastCall?.[1]).toEqual(["known", "other"]);
+			await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+			expect(participants.mock.lastCall?.[1]).toEqual(all);
+			await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+			expect(participants.mock.lastCall?.[1]).toEqual(["other"]);
+			shared = [];
+			await act(async () => { fixtures.appState.forEach((listener) => listener("active")); await flush(); });
+			expect(participants.mock.lastCall?.[1]).toEqual(all);
+			expect(writer).toBeUndefined();
+		} finally {
+			act(() => row?.unmount());
+			clearSessionPeople();
+			vi.useRealTimers();
+		}
+	});
+
+	it("keeps the live poll across tab handoffs and reads immediately after leaving the board", async () => {
+		vi.useFakeTimers();
+		try {
+			fixtures.polling = true;
+			let name = "First";
+			fixtures.client.listSessions.mockImplementation(async () => page([{ id: "s1", displayName: name }]));
+			await mount();
+			let leave!: () => void;
+			await act(async () => { leave = latest!.watch(); });
+			const previous = latest!.sessions;
+			fixtures.client.listSessions.mockClear();
+			await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+			await act(async () => { leave(); leave = latest!.watch(); });
+			expect(fixtures.client.listSessions).not.toHaveBeenCalled();
+			await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+			expect(fixtures.client.listSessions).toHaveBeenCalledTimes(1);
+			expect(latest!.sessions).toBe(previous);
+			name = "Updated";
+			await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+			expect(latest!.sessions[0]?.displayName).toBe("Updated");
+			act(() => leave());
+			name = "Returned";
+			await act(async () => { leave = latest!.watch(); });
+			expect(latest!.sessions[0]?.displayName).toBe("Returned");
+			act(() => leave());
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("reads the projects and the caller's standalone agents apart, and keeps each project once", async () => {
@@ -270,9 +387,15 @@ describe("CloudProvider", () => {
 		fixtures.polling = true;
 		fixtures.client.listProjects.mockImplementation(async () => page([named("Old")]));
 		await mount();
+		let finish!: (value: unknown) => void;
+		fixtures.client.listSessions.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+			.mockResolvedValueOnce(page([{ id: "fresh" }]));
+		const pending = latest!.refreshSessions();
 		fixtures.client.listProjects.mockImplementation(async () => page([named("New")]));
 		await act(async () => { fixtures.appState.forEach((listener) => listener("active")); await flush(); });
 		expect(latest?.projects).toMatchObject([{ identity: { name: "New" } }]);
+		await act(async () => { finish(page([{ id: "before" }])); await pending; });
+		expect(latest?.sessions).toEqual([{ id: "fresh" }]);
 	});
 
 	it("tries the project read again on a later poll when it failed", async () => {
