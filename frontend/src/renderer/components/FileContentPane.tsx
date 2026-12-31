@@ -59,7 +59,7 @@ import { AppBrowserLinkContext } from "./AppLink";
 import { BrowserIcon } from "./icons";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
-import { MarkdownFileView } from "./markdown/MarkdownFileView";
+import { SwitchedMarkdownFileView } from "./markdown/SwitchedMarkdownFileView";
 import { MarkdownEditor } from "./MarkdownEditor";
 import { SvgFileView } from "./SvgFileView";
 import { TableFileView } from "./TableFileView";
@@ -634,7 +634,7 @@ export function FileContentPane({
 		</>
 	);
 
-	const drawMarkdown = (content: string, presentation?: "part") => <MarkdownFileView content={content} filePath={path} hostId={hostId} sessionId={sessionId} artifactOrigin={artifactOriginOf(source)} presentation={presentation} snapshotSource={source.kind === "snapshot" ? source : undefined} truncated={detail.contentTruncated} version={query.dataUpdatedAt} />;
+	const drawMarkdown = (content: string, presentation?: "part") => <SwitchedMarkdownFileView content={content} filePath={path} hostId={hostId} sessionId={sessionId} artifactOrigin={artifactOriginOf(source)} presentation={presentation} snapshotSource={source.kind === "snapshot" ? source : undefined} truncated={detail.contentTruncated} version={query.dataUpdatedAt} />;
 	const writesDocument = documentView !== undefined && markdownAvailable && editable;
 	const renderedView = missingText ?? (markdownAvailable
 		? writesDocument ? documentView.show(drawMarkdown(detail.content), (markdown) => drawMarkdown(markdown, "part")) : drawMarkdown(detail.content)

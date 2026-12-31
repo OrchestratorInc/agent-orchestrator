@@ -93,6 +93,7 @@ export function MarkdownFileView({
 	artifactOrigin,
 	snapshotSource,
 	presentation = "document",
+	documentLook = false,
 }: {
 	sessionId: string;
 	hostId?: string;
@@ -107,6 +108,8 @@ export function MarkdownFileView({
 	snapshotSource?: Extract<FilesSource,{kind:"snapshot"}>;
 	/** Thumbnails share document styling without nested links or controls. A card is one of a document its viewer edits. A part is only its content, for a document that has the rest around it. */
 	presentation?: "document" | "thumbnail" | "card" | "part";
+	/** The look of documents, from the More Artifacts switch. */
+	documentLook?: boolean;
 }) {
 	const { t } = useTranslation();
 	const fontsReady = useMarkdownFontsReady();
@@ -199,7 +202,7 @@ export function MarkdownFileView({
 					</code>
 				),
 
-			table: ({ node: _node, ...rest }) => <div className="markdown-table board-scrollbar"><table {...rest} /></div>,
+			...(documentLook ? { table: ({ node: _node, ...rest }) => <div className="markdown-table board-scrollbar"><table {...rest} /></div> } : {}),
 
 			// Never reachable in a card, and not greyed out, as in the document.
 			...(card ? { input: ({ node: _node, disabled: _disabled, ...rest }) => <input {...rest} readOnly /> } : {}),
@@ -239,7 +242,7 @@ export function MarkdownFileView({
 				return <span>{children}</span>;
 			},
 		}),
-		[card, onFragmentClick, t, thumbnail],
+		[card, documentLook, onFragmentClick, t, thumbnail],
 	);
 	const remarkPlugins = renderMath ? MATH_REMARK_PLUGINS : REMARK_PLUGINS;
 	if (presentation === "part") {
@@ -256,7 +259,7 @@ export function MarkdownFileView({
 				    into the left gutter (`margin-left: -20px`), so the inline padding
 				    must be wider than that or the scroll container clips the icon.
 				    Once the fonts are ready, inherit the surrounding pane's visibility. */}
-				<div className={cn("markdown-body ao-markdown", thumbnail && "min-h-full")} data-drawn-in-part={long ? "" : undefined} ref={bodyRef} style={fontsReady ? undefined : { visibility: "hidden" }}>
+				<div className={cn("markdown-body ao-markdown", documentLook && "ao-document", thumbnail && "min-h-full")} data-drawn-in-part={long ? "" : undefined} ref={bodyRef} style={fontsReady ? undefined : { visibility: "hidden" }}>
 					{thumbnail ? (
 						<Markdown remarkPlugins={remarkPlugins} rehypePlugins={REHYPE_PLUGINS} components={components}>
 							{body.slice(0, 4000)}

@@ -459,7 +459,7 @@ export function SourceEditor({ draw, edit, onClose, onRun }: { draw: (markdown: 
 								spellCheck={false}
 								value={text}
 							/>
-							{usable && source.kind !== "part" ? <div className="markdown-body ao-markdown doc-source-preview board-scrollbar max-h-48 overflow-auto">{draw(source.written(text))}</div> : null}
+							{usable && source.kind !== "part" ? <div className="markdown-body ao-markdown ao-document doc-source-preview board-scrollbar max-h-48 overflow-auto">{draw(source.written(text))}</div> : null}
 						</>
 					)}
 					<div className="flex justify-end gap-2">

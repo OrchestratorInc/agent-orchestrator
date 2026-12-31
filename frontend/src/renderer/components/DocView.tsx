@@ -181,7 +181,7 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 				const attributes: Record<string, string> = {
 					"aria-label": label("artifacts.docs.label"),
 					"aria-multiline": "true",
-					class: "markdown-body ao-markdown doc-editor",
+					class: "markdown-body ao-markdown ao-document doc-editor",
 					"data-artifact-find-include": "true",
 					role: "textbox",
 				};
@@ -352,7 +352,7 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 				<div ref={hostRef} />
 				{notes ? (
 					<div
-						className="markdown-body ao-markdown doc-footnotes"
+						className="markdown-body ao-markdown ao-document doc-footnotes"
 						onClickCapture={(event) => {
 							const back = event.target instanceof Element ? event.target.closest("[data-footnote-backref]") : null;
 							const label = back?.closest("li")?.id.replace("user-content-fn-", "");

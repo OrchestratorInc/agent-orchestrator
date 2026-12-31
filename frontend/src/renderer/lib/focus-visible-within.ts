@@ -46,8 +46,8 @@ function stopWatching(): void {
 	}
 }
 
-/** An editor redraws what gets an attribute inside it, and would drop the focused control. */
-const markedFrom = (element: Element): Element => element.closest('[contenteditable="true"]') ?? element;
+/** The document editor redraws what gets an attribute inside it, and would drop the focused control. */
+const markedFrom = (element: Element): Element => element.closest(".doc-editor") ?? element;
 
 /** Brings the attributes in line with where keyboard focus is now. */
 export function syncFocusVisibleWithin(doc: Document = document): void {
