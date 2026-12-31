@@ -4460,6 +4460,7 @@
 	"chat.startup.failed": "Falló la configuración de la sesión",
 	"chat.startup.usageLimited": "La cuenta del agente alcanzó su límite de uso, por lo que esta sesión no pudo iniciarse. Los mensajes que enviaste están guardados. Reintenta cuando se restablezca el límite o inicia una sesión nueva con otro modelo, cuenta o agente.",
 	"chat.startup.usageLimitedNoRetry": "La cuenta del agente alcanzó su límite de uso, por lo que esta sesión no pudo iniciarse. Inicia una nueva cuando se restablezca el límite o usa otro modelo, cuenta o agente.",
+	"chat.startup.usageLimitedResumed": "La cuenta del agente alcanzó su límite de uso, por lo que esta sesión no pudo iniciarse. Reintenta cuando se restablezca el límite o inicia una sesión nueva con otro modelo, cuenta o agente. Si tu mensaje aparece como fallido, vuelve a enviarlo cuando se inicie la sesión.",
 	"chat.background.count_one": "{{count}} actualización en segundo plano",
 	"chat.background.count_many": "{{count}} actualizaciones en segundo plano",
 	"chat.background.count_other": "{{count}} actualizaciones en segundo plano",

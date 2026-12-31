@@ -38,11 +38,14 @@ const usageLimitedStart =
 	"The agent's account reached its usage limit, so this session could not start. Any message you sent is saved. Retry after the limit resets, or start a new session with another model, account or agent.";
 const usageLimitedStartNoRetry =
 	"The agent's account reached its usage limit, so this session could not start. Start a new one after the limit resets, or use another model, account or agent.";
+const usageLimitedResumedStart =
+	"The agent's account reached its usage limit, so this session could not start. Retry after the limit resets, or start a new session with another model, account or agent. If your message shows as failed, send it again once the session starts.";
 
 /** The daemon's usage limit message in the user's language, or undefined for any other start error. */
 export function usageLimitedStartText(error: string | undefined, t: TFunction): string | undefined {
 	if (error === usageLimitedStart) return t("chat.startup.usageLimited");
 	if (error === usageLimitedStartNoRetry) return t("chat.startup.usageLimitedNoRetry");
+	if (error === usageLimitedResumedStart) return t("chat.startup.usageLimitedResumed");
 	return undefined;
 }
 

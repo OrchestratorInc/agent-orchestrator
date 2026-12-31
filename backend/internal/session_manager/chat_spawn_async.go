@@ -584,6 +584,9 @@ const (
 		"Any message you sent is saved. Retry after the limit resets, or start a new session with another model, account or agent."
 	usageLimitedStartNoRetryMessage = usageLimitedStart +
 		"Start a new one after the limit resets, or use another model, account or agent."
+	usageLimitedResumedStartMessage = usageLimitedStart +
+		"Retry after the limit resets, or start a new session with another model, account or agent. " +
+		"If your message shows as failed, send it again once the session starts."
 )
 
 func canRetryFailedStart(kind domain.SessionKind) bool {
@@ -608,6 +611,15 @@ func startFailureMessage(kind domain.SessionKind, cause error) string {
 	return cause.Error()
 }
 
+// resumedStartFailureMessage promises no delivery: a failed first dispatch has
+// already settled the opening message, and a retry must not send it twice.
+func resumedStartFailureMessage(cause error) string {
+	if errors.Is(cause, ports.ErrChatUsageLimited) {
+		return usageLimitedResumedStartMessage
+	}
+	return cause.Error()
+}
+
 // retryFailedChatSpawn reuses the published session and durable turn queue.
 // Queueing the opening brief again would send the user's task twice.
 func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRecord, releaseHarness func()) (RestoreResult, bool, error) {
@@ -622,7 +634,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		if err := m.chat.DrainChatQueue(ctx, rec.ID); err != nil {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
-			if _, writeErr := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, startFailureMessage(rec.Kind, err), err); writeErr != nil {
+			if _, writeErr := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, resumedStartFailureMessage(err), err); writeErr != nil {
 				return RestoreResult{}, false, errors.Join(err, writeErr)
 			}
 			return RestoreResult{}, false, err
@@ -630,7 +642,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		if _, err := m.setProvisionState(ctx, rec.ID, domain.SessionProvisionReady, ""); err != nil {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
-			if _, writeErr := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, startFailureMessage(rec.Kind, err), err); writeErr != nil {
+			if _, writeErr := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, resumedStartFailureMessage(err), err); writeErr != nil {
 				return RestoreResult{}, false, errors.Join(err, writeErr)
 			}
 			return RestoreResult{}, false, err
@@ -649,7 +661,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		fail := func(cause error) (RestoreResult, bool, error) {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
-			if _, err := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, startFailureMessage(rec.Kind, cause), cause); err != nil {
+			if _, err := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, resumedStartFailureMessage(cause), cause); err != nil {
 				return RestoreResult{}, false, errors.Join(cause, err)
 			}
 			return RestoreResult{}, false, cause

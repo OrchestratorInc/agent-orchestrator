@@ -4460,6 +4460,7 @@
 	"chat.startup.failed": "Échec de la configuration de la session",
 	"chat.startup.usageLimited": "Le compte de l'agent a atteint sa limite d'utilisation, cette session n'a donc pas pu démarrer. Les messages que vous avez envoyés sont enregistrés. Réessayez après la réinitialisation de la limite, ou démarrez une nouvelle session avec un autre modèle, compte ou agent.",
 	"chat.startup.usageLimitedNoRetry": "Le compte de l'agent a atteint sa limite d'utilisation, cette session n'a donc pas pu démarrer. Démarrez-en une nouvelle après la réinitialisation de la limite, ou utilisez un autre modèle, compte ou agent.",
+	"chat.startup.usageLimitedResumed": "Le compte de l'agent a atteint sa limite d'utilisation, cette session n'a donc pas pu démarrer. Réessayez après la réinitialisation de la limite, ou démarrez une nouvelle session avec un autre modèle, compte ou agent. Si votre message apparaît en échec, renvoyez-le une fois la session démarrée.",
 	"chat.background.count_one": "{{count}} mise à jour en arrière-plan",
 	"chat.background.count_many": "{{count}} mises à jour en arrière-plan",
 	"chat.background.count_other": "{{count}} mises à jour en arrière-plan",
