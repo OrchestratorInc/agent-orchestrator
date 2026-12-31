@@ -32,6 +32,7 @@ import { useArtifactPageEdits } from "../hooks/useArtifactPageEdits";
 import { usePostDragClickGuard, useReorderSensors } from "../hooks/useRowReorder";
 import type { ArtifactFrameOwner } from "../lib/artifact-frame-cache";
 import { DESIGN_PROPS, readPickedElement, type DesignStyle, type PickedElement } from "../lib/canvas-comments";
+import { colorBehind } from "../lib/color";
 import { removeSourceElement, setSourceAttributes, type SourceStyle } from "../lib/artifact-source-edits";
 import { type DesignEdit, mergeDesignEdits, pxNumber } from "../lib/canvas-design";
 import { documentFonts } from "../lib/local-fonts";
@@ -261,7 +262,6 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 	const selected = useCallback(() => setSelecting(null), []);
 	const swatches = useColorSwatches(content);
 	const fonts = useMemo(() => (content === null ? [] : documentFonts(content)), [content]);
-	const pictures = useMemo(() => content === null ? null : <SlidePictures height={count * (THUMB_HEIGHT + THUMB_GAP)} page={page} source={content} />, [content, count, page]);
 	const add = !readOnly ? () => onChange(index, { kind: "add", title: t("artifacts.slides.sampleTitle"), text: t("artifacts.slides.sampleText") }) : undefined;
 	const addLast = !readOnly ? () => onChange(count - 1, { kind: "add", title: t("artifacts.slides.sampleTitle"), text: t("artifacts.slides.sampleText") }) : undefined;
 	const deckRef = useRef<HTMLDivElement>(null);
@@ -276,6 +276,7 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 		observer.observe(deck);
 		return () => observer.disconnect();
 	}, [hasSlides]);
+	const pictures = useMemo(() => content === null ? null : <SlidePictures docked={docked} height={count * (THUMB_HEIGHT + THUMB_GAP)} page={page} source={content} />, [content, count, docked, page]);
 
 	if (content === null && !unreadable) return null;
 	if (!slides) {
@@ -636,6 +637,7 @@ function SlideStage({ children, count, editable, fonts, index, inset, onDeselect
 	swatches: readonly ColorSwatch[];
 }) {
 	const frame = useFrameIn(stageRef);
+	const flips = useThemeFlips();
 	const commenting = useArtifactCommentsStore((state) => state.pickingFor !== null);
 	const edit = editable && !commenting;
 	const [picked, setPicked] = useState<Picked | null>(null);
@@ -676,7 +678,7 @@ function SlideStage({ children, count, editable, fonts, index, inset, onDeselect
 
 	useEffect(() => {
 		if (!frame) return;
-		const send = () => post({ index, edit, inset, accent: noteBridgeTheme().accent, ...(selecting ? { select: selecting.path, typeIn: selecting.typeIn } : {}) });
+		const send = () => post({ index, edit, inset, accent: noteBridgeTheme().accent, background: colorBehind(frame), ...(selecting ? { select: selecting.path, typeIn: selecting.typeIn } : {}) });
 		const onMessage = (event: MessageEvent) => {
 			if (event.source !== frame.contentWindow || !event.data || typeof event.data !== "object") return;
 			const { jsonrpc, method, params } = event.data as Record<string, unknown>;
@@ -719,6 +721,14 @@ function SlideStage({ children, count, editable, fonts, index, inset, onDeselect
 			window.removeEventListener("message", onMessage);
 		};
 	}, [count, edit, flush, frame, index, inset, onDeselect, onHistory, onPick, onRaise, onSave, onSelected, post, selecting]);
+	// The page paints what is around its slide in the colour behind it: again when the theme flips, and full screen, where that is its backdrop.
+	useEffect(() => {
+		if (!frame) return;
+		const paint = () => post({ background: colorBehind(frame) });
+		if (flips > 0) paint();
+		document.addEventListener("fullscreenchange", paint);
+		return () => document.removeEventListener("fullscreenchange", paint);
+	}, [flips, frame, post]);
 	useEffect(() => {
 		if (!edit) onDeselect();
 	}, [edit, onDeselect]);
@@ -748,6 +758,17 @@ function SlideStage({ children, count, editable, fonts, index, inset, onDeselect
 	);
 }
 
+/** Counts flips of the app's theme (data-theme, data-style-theme and class on <html>), so what is painted in its colours can be painted again. */
+function useThemeFlips(): number {
+	const [flips, setFlips] = useState(0);
+	useEffect(() => {
+		const observer = new MutationObserver(() => setFlips((n) => n + 1));
+		observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-style-theme", "class"] });
+		return () => observer.disconnect();
+	}, []);
+	return flips;
+}
+
 /** The slide's page. A new revision loads under the one shown, which stays until the new one has drawn its slide. */
 function StageFrames({ name, owner, page, revision }: { name: string; owner?: ArtifactFrameOwner; page: string; revision: string }) {
 	const [revisions, setRevisions] = useState([revision]);
@@ -775,7 +796,7 @@ function StageFrames({ name, owner, page, revision }: { name: string; owner?: Ar
 	}, [loading, revisions]);
 	const src = deckPage(page, { mode: "stage" });
 	return (
-		<div className="absolute inset-0 isolate" ref={slotsRef}>
+		<div className="absolute inset-0 isolate" data-slide-stage="" ref={slotsRef}>
 			{[...revisions].reverse().map((each, i) => (
 				<div className={cn("absolute inset-0", i > 0 && "pointer-events-none z-10")} key={each}>
 					<ArtifactPageFrame owner={owner} revision={each} src={src} title={name} />
@@ -786,20 +807,33 @@ function StageFrames({ name, owner, page, revision }: { name: string; owner?: Ar
 }
 
 /** Every slide small, in one page. The new page loads under the one shown, which stays until the new one has painted. */
-function SlidePictures({ height, page, source }: { height: number; page: string; source: string }) {
-	const [pages, setPages] = useState([{ id: 0, source }]);
-	const newest = pages.at(-1)!;
-	if (newest.source !== source) setPages([pages[0]!, { id: newest.id + 1, source }]);
+function SlidePictures({ docked, height, page, source }: { docked: boolean; height: number; page: string; source: string }) {
+	const holderRef = useRef<HTMLDivElement>(null);
+	const flips = useThemeFlips();
+	// Around and between the slides the page paints what the rail is drawn on: its panel while it floats, the stage's page while docked. It
+	// loads again when that changes.
+	const [background, setBackground] = useState("");
+	useLayoutEffect(() => {
+		const holder = holderRef.current;
+		const rail = holder?.closest("nav");
+		const under = rail?.querySelector("[data-slide-rail-surface]") ?? rail?.parentElement?.querySelector("[data-slide-stage] iframe") ?? holder;
+		if (under) setBackground(colorBehind(under));
+	}, [docked, flips]);
+	const [pages, setPages] = useState<{ id: number; source: string; background: string }[]>([]);
+	const newest = pages.at(-1);
+	if (background && (newest?.source !== source || newest.background !== background)) {
+		setPages(newest ? [pages[0]!, { id: newest.id + 1, source, background }] : [{ id: 0, source, background }]);
+	}
 	return (
-		<div aria-hidden="true" className="pointer-events-none absolute inset-0 isolate">
-			{pages.map(({ id }) => (
+		<div aria-hidden="true" className="pointer-events-none absolute inset-0 isolate" ref={holderRef}>
+			{pages.map(({ id, background: painted }) => (
 				<iframe
 					className={cn("absolute top-0 left-0 border-0", id === pages[0]!.id && "z-10")}
 					height={height}
 					key={id}
 					onLoad={() => requestAnimationFrame(() => requestAnimationFrame(() => setPages((shown) => shown.filter((each) => each.id >= id))))}
 					sandbox="allow-scripts allow-same-origin"
-					src={deckPage(page, { mode: "rail", width: THUMB_WIDTH, gap: THUMB_GAP, radius: THUMB_RADIUS })}
+					src={deckPage(page, { mode: "rail", width: THUMB_WIDTH, gap: THUMB_GAP, radius: THUMB_RADIUS, background: painted })}
 					tabIndex={-1}
 					title=""
 					width={THUMB_WIDTH}
@@ -968,7 +1002,7 @@ const SlideRail = memo(function SlideRail({ docked, index, onAdd, onChange, onHi
 				onPointerLeave={docked ? undefined : hide}
 				style={docked ? undefined : { transformOrigin: "0 50%", transform: open ? "none" : `scale(${RAIL_FOLDED})` }}
 			>
-				{docked ? null : <div aria-hidden="true" className={cn("pointer-events-none absolute inset-0", floatingSurface, fading)} style={{ borderRadius: RAIL_RADIUS }} />}
+				{docked ? null : <div aria-hidden="true" className={cn("pointer-events-none absolute inset-0", floatingSurface, fading)} data-slide-rail-surface="" style={{ borderRadius: RAIL_RADIUS }} />}
 				<div className="relative min-h-0 overflow-y-auto p-3">
 					<DndContext collisionDetection={closestCenter} id="slide-reorder" onDragEnd={onDragEnd} sensors={sensors}>
 						<SortableDropLine order={order} />

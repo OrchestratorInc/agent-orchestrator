@@ -53,6 +53,30 @@ export function cssOf(color: Rgba): string {
 	return `rgb(${Math.round(color.r)} ${Math.round(color.g)} ${Math.round(color.b)} / ${Math.round(color.a * 100) / 100})`;
 }
 
+/**
+ * The opaque colour seen through an element: its background and its ancestors', laid over one another on white; full screen, its own on its
+ * backdrop. A frame shows a page whose colour scheme is not this one's on a backdrop of its own, so it is told this colour to paint instead.
+ */
+export function colorBehind(element: Element): string {
+	const view = element.ownerDocument.defaultView;
+	if (!view) return "";
+	const full = element.ownerDocument.fullscreenElement === element;
+	const layers: Rgba[] = [];
+	const lay = (css: string) => {
+		const color = parseColor(css);
+		if (color && color.a > 0) layers.push(color);
+	};
+	for (let each: Element | null = element; each && (layers.at(-1)?.a ?? 0) < 1; each = full ? null : each.parentElement) lay(view.getComputedStyle(each).backgroundColor);
+	if (full && (layers.at(-1)?.a ?? 0) < 1) lay(view.getComputedStyle(element, "::backdrop").backgroundColor);
+	const seen = layers.reduceRight((under, over) => ({
+		r: over.r * over.a + under.r * (1 - over.a),
+		g: over.g * over.a + under.g * (1 - over.a),
+		b: over.b * over.a + under.b * (1 - over.a),
+		a: 1,
+	}), { r: 255, g: 255, b: 255, a: 1 });
+	return hexOf(seen);
+}
+
 /** Two colours are the same swatch: equal to the nearest whole channel and percent of alpha. */
 export function sameColor(a: Rgba | null, b: Rgba | null): boolean {
 	if (!a || !b) return false;

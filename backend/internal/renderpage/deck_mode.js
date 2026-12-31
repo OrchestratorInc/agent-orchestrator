@@ -232,7 +232,8 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
       if (rail) slide.style.setProperty("--ao-slide-top", i * (HEIGHT * scale + state.gap) + "px");
     });
     var accent = state.accent || "#3b82f6";
-    var css = "html,body{margin:0!important;padding:0!important;border:0!important;max-width:none!important;height:100%!important;background:transparent!important}" +
+    // Around the slide the host shows through, in the host's own colour: a page whose colour scheme is not the host's would otherwise be drawn on white or black.
+    var css = "html,body{margin:0!important;padding:0!important;border:0!important;max-width:none!important;height:100%!important;background:" + (state.background || "transparent") + "!important}" +
       "html,body{overflow:hidden}body{display:block!important;position:static!important}" +
       "body>:not([data-ao-slide-shown]):not([data-ao-comment-ui]){display:none!important}" +
       ":where(body>[data-ao-slide-shown]){background:" + (canvas || "#fff") + "}" +
@@ -392,7 +393,7 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
     apply: function (next) {
       if (!state) {
         if (next.mode !== "stage" && next.mode !== "rail") return;
-        state = { mode: next.mode, index: -1, width: 112, gap: 12, radius: 0, inset: 0, edit: false, accent: "" };
+        state = { mode: next.mode, index: -1, width: 112, gap: 12, radius: 0, inset: 0, edit: false, accent: "", background: "" };
         style = document.createElement("style");
         style.id = "ao-deck";
         (document.head || document.documentElement).appendChild(style);
@@ -403,6 +404,7 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
       ["index", "width", "gap", "radius", "inset"].forEach(function (key) { if (typeof next[key] === "number" && isFinite(next[key])) state[key] = next[key]; });
       if (typeof next.edit === "boolean") state.edit = next.edit;
       if (typeof next.accent === "string" && /^#[0-9a-f]{3,8}$/i.test(next.accent)) state.accent = next.accent;
+      if (typeof next.background === "string" && /^#[0-9a-f]{3,8}$/i.test(next.background)) state.background = next.background;
       draw();
       if (!editing() || turned) {
         hover(null);
