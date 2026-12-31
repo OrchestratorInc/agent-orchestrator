@@ -528,7 +528,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 				if (action.tool !== "drag") for (const item of read.elements?.values() ?? []) button ??= consequentialLabel(item);
 			}
 			if (!element) continue;
-			if (TEXT_TOOLS.has(action.tool) && isSecretField(element)) {
+			if ((TEXT_TOOLS.has(action.tool) || KEY_TOOLS.has(action.tool)) && isSecretField(element)) {
 				throw new ScopeRefusal("LOCAL_SECRET_FIELD", "That field takes a password, PIN or one-time code. Cloud sessions never type into one. Use request_sign_in so the person signs in themselves.");
 			}
 			if (CLICK_TOOLS.has(action.tool)) button ??= consequentialLabel(element);

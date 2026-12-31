@@ -587,6 +587,15 @@ describe("window scope", () => {
 		expect(secret).toMatchObject({ status: "denied", error: { code: "LOCAL_SECRET_FIELD" } });
 		const byIndex = await harness.step(socket, "c3", "run_steps", { pid: 7, window_id: 1, steps: [{ set_value: { element_index: 2, value: "x" } }] });
 		expect(byIndex.error).toMatchObject({ code: "LOCAL_SECRET_FIELD" });
+		for (const [index, [tool, args]] of ([
+			["press_key", { element_token: "s5:2", key: "h" }],
+			["press_key", { pid: 7, window_id: 1, element_index: 2, key: "backspace" }],
+			["hotkey", { element_token: "s5:2", keys: ["cmd", "c"] }],
+			["run_steps", { pid: 7, window_id: 1, steps: [{ press: { element_index: 2, key: "h" } }] }],
+			["run_steps", { pid: 7, window_id: 1, steps: [{ space: { element_token: "s5:2" } }] }],
+		] as const).entries()) {
+			expect((await harness.step(socket, `key-${index}`, tool, args)).error, JSON.stringify(args)).toMatchObject({ code: "LOCAL_SECRET_FIELD" });
+		}
 		const send = await harness.step(socket, "c4", "click", { element_token: "s5:3" });
 		expect(harness.cards.at(-1)).toMatchObject({ kind: "confirm", reason: "button", label: "Send", step: { key: "cloudLend.stepClickButton", vars: { label: "Send" } } });
 		expect(send.error).toMatchObject({ code: "LOCAL_CONFIRMATION_DENIED" });
