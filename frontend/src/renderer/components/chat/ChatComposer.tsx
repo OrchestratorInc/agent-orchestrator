@@ -2449,9 +2449,15 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!autoFocusKey || !autoFocus || !takesFocus || disabled) return;
 		const typed = takeEarlyTyping(autoFocusKey);
 		if (!typed) return;
-		if (editor.current) editor.current.appendText(typed);
+		if (editor.current) {
+			editor.current.appendText(typed);
+			return;
+		}
 		// An approval stands in the editor's place; the editor takes this text when it returns.
-		else scheduleDraftPersist(textRef.current += typed, readSavedMentions());
+		textRef.current += typed;
+		hasTextRef.current = textRef.current.trim().length > 0;
+		setHasText(hasTextRef.current);
+		scheduleDraftPersist(textRef.current, readSavedMentions());
 	}, [autoFocus, autoFocusKey, disabled, readSavedMentions, scheduleDraftPersist, takesFocus]);
 
 	useEffect(() => {

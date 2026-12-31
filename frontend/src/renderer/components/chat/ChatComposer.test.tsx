@@ -556,14 +556,14 @@ describe("send keys", () => {
 	});
 
 	it("keeps what was typed while its session was opening when an approval stands in the editor's place", () => {
-		writeChatComposerText("session-1", "draft ");
 		vi.spyOn(sessionSwitch, "takeEarlyTyping").mockImplementationOnce(() => "hel");
-		const composer = (approval?: ReactNode) => <ChatComposer onSend={vi.fn()} autoFocusKey="session-1" draftSessionId="session-1" approval={approval} />;
+		const composer = (approval?: ReactNode) => <ChatComposer onSend={vi.fn()} autoFocusKey="approval-session" draftSessionId="approval-session" approval={approval} />;
 		const { rerender, unmount } = render(composer(<button>Approve</button>));
 		rerender(composer());
-		expect(composerWireText(screen.getByLabelText("Message the agent"))).toBe("draft hel");
+		expect(composerWireText(screen.getByLabelText("Message the agent"))).toBe("hel");
+		expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
 		unmount();
-		expect(readChatSessionDraft("session-1").composer.text).toBe("draft hel");
+		expect(readChatSessionDraft("approval-session").composer.text).toBe("hel");
 	});
 
 	it("focuses the message field when the chat composer opens", () => {
