@@ -333,16 +333,22 @@ func TestShareSignInFileKeepsACopyWhenTheTerminalFileCannotBeRead(t *testing.T) 
 		t.Skip("Windows reports a path below a file as missing")
 	}
 	dir := t.TempDir()
-	notADir, acp := filepath.Join(dir, "file"), filepath.Join(dir, "token")
-	for _, path := range []string{notADir, acp} {
-		if err := os.WriteFile(path, []byte("chat"), 0o600); err != nil {
+	notADir, denied, acp := filepath.Join(dir, "file"), filepath.Join(dir, "denied"), filepath.Join(dir, "token")
+	for path, mode := range map[string]os.FileMode{notADir: 0o600, denied: 0, acp: 0o600} {
+		if err := os.WriteFile(path, []byte("chat"), mode); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := shareSignInFile(filepath.Join(notADir, "token"), acp, true, true); err == nil {
-		t.Fatal("an unreadable terminal sign-in was not reported")
+	terminals := []string{filepath.Join(notADir, "token"), dir}
+	if os.Geteuid() != 0 {
+		terminals = append(terminals, denied)
 	}
-	if info, err := os.Lstat(acp); err != nil || !info.Mode().IsRegular() {
-		t.Fatalf("the Chat sign-in was replaced: %v, %v", info, err)
+	for _, terminal := range terminals {
+		if err := shareSignInFile(terminal, acp, true, true); err == nil {
+			t.Errorf("an unreadable terminal sign-in was not reported: %s", terminal)
+		}
+		if info, err := os.Lstat(acp); err != nil || !info.Mode().IsRegular() {
+			t.Fatalf("the Chat sign-in was replaced: %v, %v", info, err)
+		}
 	}
 }

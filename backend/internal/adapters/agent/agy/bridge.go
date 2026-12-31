@@ -108,6 +108,15 @@ func shareSignInFile(cli, acp string, signedIn, replaceCopy bool) error {
 		if !signedIn {
 			return os.Remove(acp)
 		}
+		if err == nil && !terminal.Mode().IsRegular() {
+			return errors.Errorf("%s is not a regular file", cli)
+		}
+		// Stat also succeeds on a file this user may not read.
+		file, err := os.Open(cli)
+		if err != nil {
+			return err
+		}
+		_ = file.Close()
 	}
 	if !signedIn {
 		return nil

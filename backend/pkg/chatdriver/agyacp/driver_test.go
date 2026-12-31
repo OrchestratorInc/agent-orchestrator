@@ -501,6 +501,29 @@ func TestLaunchSharesTheTerminalsFileSignInWithChat(t *testing.T) {
 	if got, err := os.ReadFile(old); err != nil || string(got) != "old copy" {
 		t.Fatalf("old sign-in file = %q, %v; want it left alone", got, err)
 	}
+
+	// The terminal's file links to Chat's, so replacing Chat's would lose both.
+	for _, dir := range []string{chat, terminal} {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{
+		filepath.Join(terminal, token):        filepath.Join(chat, token),
+		filepath.Join(chat, token+"-session"): filepath.Join(terminal, token+"-session"),
+	} {
+		if err := os.WriteFile(target, []byte("shared"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantChat("shared")
+	wantChat("shared")
 }
 
 func TestProbeReportsAMissingServerAsUnavailable(t *testing.T) {
