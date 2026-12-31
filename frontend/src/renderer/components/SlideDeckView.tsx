@@ -36,7 +36,7 @@ import { colorBehind } from "../lib/color";
 import { removeSourceElement, setSourceAttributes, type SourceStyle } from "../lib/artifact-source-edits";
 import { type DesignEdit, mergeDesignEdits, pxNumber } from "../lib/canvas-design";
 import { documentFonts } from "../lib/local-fonts";
-import { changeSlide, insertOnSlide, readSlideDeck, type SlideChange, type SlideInsert } from "../lib/slide-deck";
+import { changeSlide, insertOnSlide, readSlideDeck, slideAfter, type SlideChange, type SlideInsert } from "../lib/slide-deck";
 import { cn } from "../lib/utils";
 import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { useUiStore } from "../stores/ui-store";
@@ -174,11 +174,12 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 	const refused = useCallback(() => useUiStore.getState().showGlobalToast(t("artifacts.slides.changed"), undefined, "error"), [t]);
 
 	// Boxes the page brought to the top of their slide, saved with the next change or once the box is no longer picked.
+	// The change gets the source with them saved in, and the source from before them to find its slide by the text it had.
 	const raised = useRef(new Map<string, StyleEdit>());
-	const withRaised = useCallback((apply: (source: string) => string | null) => {
+	const withRaised = useCallback((apply: (source: string, before: string) => string | null) => {
 		const kept = [...raised.current.values()];
 		raised.current.clear();
-		return (source: string) => apply(kept.reduce((next, each) => setSourceAttributes(next, each, { style: each.style }) ?? next, source));
+		return (source: string) => apply(kept.reduce((next, each) => setSourceAttributes(next, each, { style: each.style }) ?? next, source), source);
 	}, []);
 	const saveRaised = useCallback(() => {
 		if (raised.current.size === 0) return;
@@ -210,8 +211,9 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 		if (slide === undefined) return;
 		let show = at;
 		change({
-			apply: withRaised((source) => {
-				const result = changeSlide(source, at, slide, made);
+			apply: withRaised((source, before) => {
+				const found = slideAfter(before, source, at, slide);
+				const result = found && changeSlide(source, found.index, found.slide, made);
 				if (result) show = result.index;
 				return result?.source ?? null;
 			}),
@@ -225,8 +227,9 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 		if (slide === undefined) return;
 		let added = "";
 		change({
-			apply: withRaised((source) => {
-				const result = insertOnSlide(source, index, slide, kind, t("artifacts.slides.tools.text"));
+			apply: withRaised((source, before) => {
+				const found = slideAfter(before, source, index, slide);
+				const result = found && insertOnSlide(source, found.index, found.slide, kind, t("artifacts.slides.tools.text"));
 				if (result) added = result.path;
 				return result?.source ?? null;
 			}),
@@ -303,7 +306,7 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 					count={count}
 					editable={!readOnly && !presenting}
 					index={index}
-					onHistory={readOnly ? undefined : stepHistory}
+					onHistory={readOnly || presenting ? undefined : stepHistory}
 					onPick={setPicked}
 					onDeselect={saveRaised}
 					onRaise={raise}
@@ -324,7 +327,7 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 					index={index}
 					onAdd={addLast}
 					onChange={readOnly ? undefined : onChange}
-					onHistory={readOnly ? undefined : stepHistory}
+					onHistory={readOnly || presenting ? undefined : stepHistory}
 					onPick={setPicked}
 					pictures={pictures}
 					slides={slides}

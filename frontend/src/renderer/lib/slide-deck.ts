@@ -57,6 +57,19 @@ function findSlide({ slides }: SlideDeck, index: number, slide: string): number 
 	return found >= 0 && slides.indexOf(slide, found + 1) < 0 ? found : -1;
 }
 
+/**
+ * The slide seen at `index` as `slide` in `before`, as it reads in `after`: the
+ * same source with only attributes changed since, such as boxes brought to the
+ * top. Null when `before` changed too much to tell.
+ */
+export function slideAfter(before: string, after: string, index: number, slide: string): { index: number; slide: string } | null {
+	const deck = readSlideDeck(before);
+	const changed = readSlideDeck(after);
+	const at = deck ? findSlide(deck, index, slide) : -1;
+	if (!deck || !changed || at < 0 || changed.slides.length !== deck.slides.length) return null;
+	return { index: at, slide: changed.slides[at]! };
+}
+
 /** One change to the slide seen at `index`. */
 export type SlideChange =
 	| { kind: "add"; title: string; text: string }

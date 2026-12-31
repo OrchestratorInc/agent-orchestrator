@@ -13,7 +13,7 @@ const MARK = "data-ao-source-at";
 const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
 
 /** The start tag in the source that the browser makes the element at `target` from, or null when a script or the parser made it. */
-function findTag(source: string, target: SourceTarget): { tags: Tag[]; at: number } | null {
+function findTag(source: string, target: SourceTarget): { tags: Tag[]; at: number; element: Element } | null {
 	const tags = [...sourceTags(source)];
 	let marked = "";
 	let from = 0;
@@ -27,7 +27,7 @@ function findTag(source: string, target: SourceTarget): { tags: Tag[]; at: numbe
 	const element = elementAtPath(doc, target.path);
 	const at = Number(element?.getAttribute(MARK) ?? Number.NaN);
 	if (!element || element.localName !== target.tag || !Number.isSafeInteger(at) || tags[at]?.name !== target.tag) return null;
-	return { tags, at };
+	return { tags, at, element };
 }
 
 function attributesOf(source: string, tag: Tag): Attribute[] {
@@ -137,8 +137,8 @@ export function setSourceAttributes(source: string, target: SourceTarget, change
 	return result;
 }
 
-/** Where the element whose start tag is `tags[at]` ends: after its own closing tag, with where that tag starts; the start tag alone for a void element. Null when it never closes. */
-function extentOf(source: string, tags: Tag[], at: number): { end: number; inner: number } | null {
+/** Where the element whose start tag is `tags[at]` ends: after its own closing tag, with where that tag starts; the start tag alone for a void element. Null when it never closes, or the page closes it elsewhere. */
+function extentOf(source: string, { tags, at, element }: { tags: Tag[]; at: number; element: Element }): { end: number; inner: number } | null {
 	const open = tags[at]!;
 	if (VOID.has(open.name) || source[open.end - 2] === "/") return { end: open.end, inner: open.end };
 	// A raw element (a script, a style) runs to its own closing tag already.
@@ -149,16 +149,29 @@ function extentOf(source: string, tags: Tag[], at: number): { end: number; inner
 		const tag = tags[i]!;
 		if (tag.name !== open.name) continue;
 		if (!tag.closing) depth += 1;
-		else if (depth === 0) return { end: tag.end, inner: tag.start };
+		else if (depth === 0) return holdsExactly(element, at, i) ? { end: tag.end, inner: tag.start } : null;
 		else depth -= 1;
 	}
 	return null;
 }
 
+/**
+ * Whether the page's element holds the start tags between its own and the
+ * closing tag at `close`, and no others. An end tag the source leaves out, as
+ * in <p>a<p>b</p></p>, closes it earlier than the tags count.
+ */
+function holdsExactly(element: Element, at: number, close: number): boolean {
+	for (const each of element.ownerDocument.querySelectorAll(`[${MARK}]`)) {
+		const index = Number(each.getAttribute(MARK));
+		if (index !== at && (index > at && index < close) !== element.contains(each)) return false;
+	}
+	return true;
+}
+
 /** The source without the target element, from its start tag to the end of its own closing tag, and the line it stood on when it was alone there. Null when it cannot be found exactly. */
 export function removeSourceElement(source: string, target: SourceTarget): string | null {
 	const found = findTag(source, target);
-	const extent = found && extentOf(source, found.tags, found.at);
+	const extent = found && extentOf(source, found);
 	if (!found || !extent) return null;
 	let start = found.tags[found.at]!.start;
 	let end = extent.end;
@@ -174,7 +187,7 @@ export function removeSourceElement(source: string, target: SourceTarget): strin
 /** The source with text written into the target, which holds nothing but space. Null when it holds more, or cannot be found. */
 export function fillSourceElement(source: string, target: SourceTarget, text: string): string | null {
 	const found = findTag(source, target);
-	const extent = found && extentOf(source, found.tags, found.at);
+	const extent = found && extentOf(source, found);
 	if (!found || !extent) return null;
 	const start = found.tags[found.at]!.end;
 	if (extent.inner < start || source.slice(start, extent.inner).trim()) return null;
