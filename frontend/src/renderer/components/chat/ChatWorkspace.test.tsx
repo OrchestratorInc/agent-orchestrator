@@ -3541,7 +3541,7 @@ describe("ChatWorkspace timeline", () => {
 
 	it("keeps a question asked mid-turn above that turn's reply once it settles, past a follow-up queued before it, and one asked after the turn below it", () => {
 		const at = (second: number) => `2026-08-11T10:01:${String(second).padStart(2, "0")}Z`;
-		const question = (id: string, sequence: number, created: number, answer: string) => ({
+		const question = (id: string, sequence: number, created: number, answer: string): ConversationActivity => ({
 			kind: "activity" as const, id, sequence, revision: 0, createdAt: at(created),
 			activityKind: "user_input" as const, status: "resolved" as const, summary: id, requestId: `codex-${id}`,
 			detail: { inputAsync: true, inputMode: "form", message: id, schema: { type: "object", properties: { answer: { type: "string", title: "Answer" } } } },
@@ -5068,7 +5068,8 @@ describe("ChatWorkspace timeline", () => {
 		await waitFor(() => expect(history.getByText("Choose a direction")).toBeVisible());
 		expect(history.getByText("ACP")).toBeVisible();
 		expect(history.getByText("Please tell me the worktree names first.")).toBeVisible();
-		expect(history.queryByRole("button")).not.toBeInTheDocument();
+		expect(history.queryByRole("radio")).not.toBeInTheDocument();
+		expect(history.queryByRole("textbox")).not.toBeInTheDocument();
 	});
 
 	it("retains the earlier reply when the agent asks another question in the same turn", () => {
