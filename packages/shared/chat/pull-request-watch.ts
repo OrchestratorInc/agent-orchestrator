@@ -20,8 +20,10 @@ export function firstLineTime(text: string, lead: string): string | undefined {
 
 /** The pull request a message's first line names, or the one `url` links when that line says only "your PR". */
 export function pullRequestRef(text: string, url?: string): PullRequestRef | undefined {
-	const match = PR_IDENTITY.exec(text.split("\n", 1)[0]!);
+	const line = text.split("\n", 1)[0]!;
+	const match = PR_IDENTITY.exec(line);
 	if (!match) {
+		if (!/\byour PR\b/.test(line)) return undefined;
 		const number = /\/(?:pull|merge_requests)\/(\d+)(?:[/?#]|$)/.exec(url ?? "")?.[1];
 		return number ? { number: Number(number), url } : undefined;
 	}

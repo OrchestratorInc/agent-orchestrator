@@ -1038,7 +1038,8 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 	// Hover lightens the line's text, never a fill behind it.
 	const hoverText = hasDetails ? "group-hover/pr-feedback:text-foreground" : undefined;
 	const prLink = <ForgeLink url={prUrl} className="relative z-[1] font-medium text-foreground" />;
-	const failIcon = <CircleX aria-hidden="true" className="mr-1 inline size-icon-sm align-[calc(0.35em-7px)] text-status-exited" />;
+	const iconClass = "mr-1 inline size-icon-sm align-[calc(0.35em-7px)]";
+	const failIcon = <CircleX aria-hidden="true" className={cn(iconClass, "text-status-exited")} />;
 	const headingParts = { strong: <span className="font-medium text-foreground" />, pr: prLink };
 	const update = last.feedback.kind === "pullRequestUpdate" ? PULL_REQUEST_STATE_STYLE[last.feedback.state] : undefined;
 	const UpdateIcon = update?.icon;
@@ -1101,9 +1102,9 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 		heading = (
 			<>
 				{update && UpdateIcon ? (
-					<UpdateIcon aria-hidden="true" className={cn("mr-1 inline size-icon-sm align-[calc(0.35em-7px)]", update.tone)} />
+					<UpdateIcon aria-hidden="true" className={cn(iconClass, update.tone)} />
 				) : reviews.length > 0 ? (
-					<GitPullRequest aria-hidden="true" className="mr-1 inline size-icon-sm align-[calc(0.35em-7px)] text-status-in-review" />
+					<GitPullRequest aria-hidden="true" className={cn(iconClass, "text-status-in-review")} />
 				) : failIcon}
 				<Trans t={t} i18nKey={label} values={{ number: pr.number }} components={headingParts} />
 			</>
