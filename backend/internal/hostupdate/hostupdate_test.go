@@ -197,7 +197,7 @@ func TestDetectAndUpdateServiceInstallHost(t *testing.T) {
 	if running.Status(t.Context()).Supported {
 		t.Fatal("a host without a service is updatable")
 	}
-	unit := "[Service]\nEnvironment=\"AO_TELEMETRY_APP_VERSION=0.16.3\"\nEnvironment=\"AO_TELEMETRY_REMOTE=off\"\nEnvironment=\"DO_NOT_TRACK=1\"\nEnvironment=\"AO_PORT=3012\"\nEnvironment=\"PATH=/svc/a%%b \\\"c\\\"\"\n"
+	unit := "[Service]\nEnvironment=\"AO_TELEMETRY_APP_VERSION=0.16.3\"\nEnvironment=\"AO_TELEMETRY_REMOTE=off\"\nEnvironment=\"DO_NOT_TRACK=1\"\nEnvironment=\"AO_LOCAL_ONLY=1\"\nEnvironment=\"AO_PORT=3012\"\nEnvironment=\"PATH=/svc/a%%b \\\"c\\\"\"\n"
 	if err := os.WriteFile(cli, []byte(unit), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestDetectAndUpdateServiceInstallHost(t *testing.T) {
 	if !slices.Equal(args[len(args)-len(want):], want) {
 		t.Errorf("command = %q, want %q", args[len(args)-len(want):], want)
 	}
-	for _, pair := range []string{`PATH=/svc/a%b "c"`, "AO_PORT=3012", "DO_NOT_TRACK=1", "AO_TELEMETRY_REMOTE=off"} {
+	for _, pair := range []string{`PATH=/svc/a%b "c"`, "AO_PORT=3012", "DO_NOT_TRACK=1", "AO_LOCAL_ONLY=1", "AO_TELEMETRY_REMOTE=off"} {
 		if !slices.Contains(args, "--setenv="+pair) {
 			t.Errorf("the reinstalled service loses %s: %q", pair, args)
 		}

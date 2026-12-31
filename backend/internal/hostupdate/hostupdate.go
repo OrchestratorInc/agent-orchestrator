@@ -53,7 +53,7 @@ fi`
 )
 
 var (
-	savedEnv        = regexp.MustCompile(`Environment="(PATH|AO_PORT|DO_NOT_TRACK|AO_TELEMETRY_\w+)=((?:[^"\\]|\\.)*)"|<key>(PATH|AO_PORT|DO_NOT_TRACK|AO_TELEMETRY_\w+)</key>\s*<string>([^<]*)</string>`)
+	savedEnv        = regexp.MustCompile(`Environment="(PATH|AO_PORT|AO_LOCAL_ONLY|DO_NOT_TRACK|AO_TELEMETRY_\w+)=((?:[^"\\]|\\.)*)"|<key>(PATH|AO_PORT|AO_LOCAL_ONLY|DO_NOT_TRACK|AO_TELEMETRY_\w+)</key>\s*<string>([^<]*)</string>`)
 	systemdUnescape = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `%%`, "%", `\n`, "\n", `\r`, "\r")
 )
 
