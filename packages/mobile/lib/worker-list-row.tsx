@@ -13,6 +13,7 @@ import { Feather } from "./icons";
 import { toneColor } from "./prView";
 import { statusVisual, type Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
+import { QuestionMark } from "./orchestrator/QuestionMark";
 import { workerRowIndicator, type WorkerRowIndicator, type WorkerRowMarker } from "./workerRowMarker";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { useReducedMotion } from "./useReducedMotion";
@@ -27,7 +28,7 @@ import { BoardRowScope } from "./boardRowVisibility";
 import { LatticeCometLoader } from "./chat/LatticeCometLoader";
 import { normalizeConversationTitle } from "./chat/conversationMenuModel";
 import { useOpenPage } from "./pageNavigation";
-import { iconSize, space, type } from "./tokens";
+import { font, iconSize, radius, space, type } from "./tokens";
 import { userFacingError } from "./connectionError";
 import { reviewRouteForPR } from "./reviewView";
 import { peopleViewer, useSessionPeople } from "./cloud/peopleStore";
@@ -446,7 +447,7 @@ function WorkerRowContents({
 	const quiet = readState === false && (indicator === null || indicator === "merged");
 	const lead = (
 		<View style={styles.lead}>
-			{indicator === "working" ? <LatticeCometLoader color={t.orange} />
+			{indicator === "working" ? <LatticeCometLoader color={t.blue} />
 			: indicator ? <WorkerMarkerIcon marker={indicator} t={t} />
 			: <View testID="worker-status-ring" style={styles.ring} />}
 		</View>
@@ -534,13 +535,13 @@ function WorkerRowContents({
 
 /**
  * The desktop sidebar's marker icons. Each state has its own glyph, so colour is
- * never the only difference: a red alert needs you now, an orange alert is a
- * person's review next, a green pull request is ready to merge, and a merged
+ * never the only difference: an amber question mark is the agent asking you, a
+ * red alert needs you now, an amber alert is a person's review next, a green pull request is ready to merge, and a merged
  * one sits a step below, dimmed.
  */
-const MARKER_ICONS: Record<WorkerRowMarker, { name: "alert-circle" | "git-pull-request" | "git-merge"; tone: (t: Theme) => string; opacity: number }> = {
+const MARKER_ICONS: Record<Exclude<WorkerRowMarker, "input">, { name: "alert-circle" | "git-pull-request" | "git-merge"; tone: (t: Theme) => string; opacity: number }> = {
 	attention: { name: "alert-circle", tone: (t) => t.red, opacity: 1 },
-	review: { name: "alert-circle", tone: (t) => t.orange, opacity: 1 },
+	review: { name: "alert-circle", tone: (t) => t.amber, opacity: 1 },
 	ready: { name: "git-pull-request", tone: (t) => t.green, opacity: 1 },
 	merged: { name: "git-merge", tone: (t) => t.purple, opacity: 0.7 },
 };
@@ -550,9 +551,10 @@ const MARKER_ICONS: Record<WorkerRowMarker, { name: "alert-circle" | "git-pull-r
  * desktop; one already there when the row mounts does not.
  */
 export function WorkerMarkerIcon({ marker, t }: { marker: WorkerRowMarker; t: Theme }) {
-	const { name, tone, opacity } = MARKER_ICONS[marker];
 	const [initialMarker, setInitialMarker] = useState<WorkerRowMarker | null>(marker);
-	const icon = <Feather name={name} size={15} color={tone(t)} strokeWidth={2.25} />;
+	const shape = marker === "input" ? undefined : MARKER_ICONS[marker];
+	const opacity = shape?.opacity ?? 1;
+	const icon = shape ? <Feather name={shape.name} size={15} color={shape.tone(t)} strokeWidth={2.25} /> : <QuestionMark size={16} halo="transparent" />;
 	if (initialMarker === marker) return <View testID="worker-status-marker" style={{ opacity }}>{icon}</View>;
 	if (initialMarker !== null) setInitialMarker(null);
 	return <MarkerPop key={marker} opacity={opacity}>{icon}</MarkerPop>;
@@ -653,21 +655,21 @@ const makeStyles = (t: Theme) =>
 		lead: { alignSelf: "flex-start", width: 16, height: 22, alignItems: "center", justifyContent: "center" },
 		// The desktop's quiet dot for a row with nothing to flag, so every title
 		// still starts on the same column.
-		ring: { width: 9, height: 9, borderRadius: 4.5, borderWidth: 1.5, borderColor: t.textFaint },
+		ring: { width: 9, height: 9, borderRadius: radius.pill, borderWidth: 1.5, borderColor: t.textFaint },
 		body: { flex: 1, minWidth: 0 },
 		titleEditor: { minHeight: 22, flexDirection: "row", alignItems: "center", gap: space.xs },
-		renameInput: { fontFamily: "DMSans_500Medium", flex: 1, minWidth: 0, minHeight: 22, paddingHorizontal: space.none, paddingVertical: space.none, borderWidth: 0, backgroundColor: "transparent", color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15, includeFontPadding: false, textAlignVertical: "center" },
+		renameInput: { fontFamily: font.medium, flex: 1, minWidth: 0, minHeight: 22, paddingHorizontal: space.none, paddingVertical: space.none, borderWidth: 0, backgroundColor: "transparent", color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15, includeFontPadding: false, textAlignVertical: "center" },
 		titleLine: { flexDirection: "row", alignItems: "baseline", gap: space.sm },
 		// The age (or a picker's check), and the unread dot before it, at the title line's end.
 		age: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0, marginLeft: "auto", alignSelf: "center" },
-		unreadDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: t.textPrimary },
-		updated: { fontFamily: "DMSans_400Regular", flexShrink: 0, color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontVariant: ["tabular-nums"] },
-		title: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15 },
-		titleUnread: { fontFamily: "DMSans_600SemiBold", fontWeight: "600" },
-		titleQuiet: { fontFamily: "DMSans_400Regular", fontWeight: "400", color: t.textSecondary },
-		updatedUnread: { fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.textPrimary },
+		unreadDot: { width: 7, height: 7, borderRadius: radius.pill, backgroundColor: t.textPrimary },
+		updated: { fontFamily: font.regular, flexShrink: 0, color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontVariant: ["tabular-nums"] },
+		title: { fontFamily: font.medium, color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15 },
+		titleUnread: { fontFamily: font.semibold, fontWeight: "600" },
+		titleQuiet: { fontFamily: font.regular, fontWeight: "400", color: t.textSecondary },
+		updatedUnread: { fontFamily: font.semibold, fontWeight: "600", color: t.textPrimary },
 		subtitle: { flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0, overflow: "hidden" },
-		meta: { fontFamily: "DMSans_400Regular", flexShrink: 0, color: t.textTertiary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontVariant: ["tabular-nums"] },
+		meta: { fontFamily: font.regular, flexShrink: 0, color: t.textTertiary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontVariant: ["tabular-nums"] },
 		machineChip: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 4, flexShrink: 1000, minWidth: 72, marginLeft: "auto", paddingLeft: space.sm },
 		machineChipWhole: { flexShrink: 0 },
 		machineChipBesidePreview: { flexShrink: 0, minWidth: 0, maxWidth: "35%" },
@@ -675,11 +677,11 @@ const makeStyles = (t: Theme) =>
 		// Gives way before the project and the machine: it is the longest and the least exact.
 		preview: { flexShrink: 1000, minWidth: 0 },
 		shrink: { flexShrink: 1 },
-		pill: { flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0, height: 20, paddingHorizontal: 7, borderRadius: 10 },
+		pill: { flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0, height: 20, paddingHorizontal: 7, borderRadius: radius.pill },
 		// Quiet, as the desktop's muted pill; a square of its height around the symbol.
 		accessTag: { backgroundColor: t.bgElevated, width: 20, paddingHorizontal: 0, justifyContent: "center" },
 		people: { flexDirection: "row", alignItems: "center", flexShrink: 0 },
-		pillText: { fontFamily: "DMSans_500Medium", fontSize: 12, lineHeight: 15, fontWeight: "500", fontVariant: ["tabular-nums"] },
+		pillText: { fontFamily: font.medium, fontSize: 12, lineHeight: 15, fontWeight: "500", fontVariant: ["tabular-nums"] },
 		// A row whose machine can't be reached shows the last thing heard, so it
 		// must not read as live: the spinner and status stay, at a lower voice.
 		lastKnown: { opacity: 0.5 },

@@ -153,7 +153,7 @@ export type BoardSectionZone = "needs_you" | "recent";
 export type BoardSection = { zone: BoardSectionZone; label: string; color: string; data: DashboardSession[] };
 
 export function sectionMeta(t: Theme, zone: BoardSectionZone): { label: string; color: string } {
-	return zone === "needs_you" ? { label: "Needs you", color: t.amber } : { label: "Recent", color: t.textTertiary };
+	return zone === "needs_you" ? { label: "Needs you", color: t.orange } : { label: "Recent", color: t.textTertiary };
 }
 
 /**

@@ -1,39 +1,37 @@
-// Mission Control palette. Color = meaning; most states get none.
+// The app's palette. Orchestrate, the default, is desktop's: every colour below
+// comes from packages/shared/theme/foundations.ts, and a named theme is derived
+// from the shared catalog. Color = meaning, and the meanings are desktop's too:
 //
 //   neutral (accent) = interactive emphasis: primary actions, selected controls
-//   orange           = a working agent (alive, running)
-//   amber            = needs your input / attention
-//   red              = failing / stuck / crashed
+//   blue             = a working agent (alive, running)
+//   orange (coral)   = needs you, and warnings
+//   amber            = in review: a review is pending or commented, or a limit is near
+//   red              = failing / stuck / crashed / exited
 //   green            = mergeable / passed / approved
-//   purple           = merged
-//   neutral (muted)  = terminal states — done, killed
+//   purple           = merged, and nothing else
+//   neutral (muted)  = idle, unknown and terminal states
 //
-// Purple was added for merged, which was the one state that needed its own hue:
-// it borrowed the muted grey shared with "done" and "killed", so a pull request
-// that landed looked like a session that had merely switched off, sitting next
-// to a green that had only just said "mergeable". Purple means exactly that one
-// thing and nothing else.
+// Links, selection and the cursor take the brand blue (`highlight`). A filled
+// button never does, so it cannot be mistaken for a worker state.
 //
-// Blue is the stopped/exited worker treatment, matching the desktop board.
-// Interactive emphasis stays hue-less so a filled button cannot be mistaken
-// for a worker state; only links, selection and the cursor carry a hue.
+// Two phone-only steps, each in one place:
+//  - Surfaces sit one desktop step up (see `orchestrateRoles`): a phone has no
+//    pointer or sidebar to set a card apart, and desktop's card step is too faint.
+//  - A state colour that doesn't read as text on the page is pushed until it does
+//    (see `deriveMobileTheme`). On Orchestrate that is light mode's amber and green.
 //
 // The terminal's ANSI ramp further down is the one exception: a terminal's 16
 // colors are a compatibility surface owned by the agent TUIs, not part of this
 // palette, and agents print in them by name.
 //
-// Two palettes of one shape: neutral zinc surfaces, hue-less prominent
-// actions, a blue reserved for links and focus.
-// Semantic colours are DARKENED for light mode, not reused. A hue tuned for
-// contrast against #0a0a0a is washed out on white, and skipping this is what
-// makes naive light themes look faded.
-//
 // There is deliberately no exported `theme` const. A default would let a screen
 // keep rendering dark while compiling cleanly; without one, `tsc` names every
 // call site that still needs the hook.
 
+import { foundations } from "../../shared/theme/foundations.generated";
 import { DEFAULT_THEME_STYLE, getThemeDefinition, type ThemeStyle } from "../../shared/theme/palettes";
-import { deriveMobileTheme, deriveTerminalTheme } from "./themeDerive";
+import { deriveMobileTheme, deriveTerminalTheme, orchestrateRoles, paletteRoles } from "./themeDerive";
+import { font } from "./tokens";
 
 export type Theme = {
 	bgBase: string;
@@ -58,23 +56,27 @@ export type Theme = {
 	accentBorder: string;
 	accentPressed: string;
 	/**
-	 * The theme's own accent, for links, text selection and the cursor. The
-	 * default palette keeps these hue-less, so it equals `accent` there; a named
-	 * theme puts its signature colour here and nowhere a state could be implied.
+	 * The theme's own accent, for links, text selection and the cursor: the brand
+	 * blue on Orchestrate, a named theme's signature colour otherwise.
 	 */
 	highlight: string;
 	/**
 	 * Android's text-selection fill: the highlight, translucent so the selected
-	 * text stays legible (iOS draws its own tint from `highlight`). The default
-	 * palette keeps it equal to `accentBorder`.
+	 * text stays legible (iOS draws its own tint from `highlight`).
 	 */
 	selection: string;
 
+	/** Needs you, and warnings. */
 	orange: string;
+	/** Working. */
 	blue: string;
+	/** In review. */
 	amber: string;
+	/** Failed or exited. */
 	red: string;
+	/** Ready. */
 	green: string;
+	/** Merged. */
 	purple: string;
 
 	tintOrange: string;
@@ -100,122 +102,8 @@ export type Theme = {
 	fontMono: string;
 };
 
-/** The renderer's mono: `--font-family-mono` starts at Geist Mono. */
-const FONT_MONO = "GeistMono_400Regular";
-
-export const darkTheme: Theme = {
-	// Neutral zinc: a near-black canvas with no blue cast, cards
-	// a single step up, and borders kept to a whisper. Flat rows on the canvas do
-	// the grouping; a card is the only bordered surface.
-	bgBase: "#0a0a0a",
-	bgColumn: "#0a0a0a",
-	// Sheets and flush chrome: iOS's own elevated tone, so a sheet stands off
-	// the dimmed page under it instead of matching it.
-	bgSurface: "#1c1c1e",
-	// Cards & inputs, a clear step up from both the canvas (1.33:1) and a sheet,
-	// so a grouped card reads as one; a smaller step was too faint on a phone.
-	bgElevated: "#27272a",
-	bgElevatedHover: "#303034",
-	bgSubtle: "rgba(255,255,255,0.04)",
-
-	// Metadata reads at 6.4:1 on the canvas and 4.7:1 on a card; the
-	// decorative step at 3.7:1.
-	textPrimary: "#f5f5f5",
-	textSecondary: "#a1a1a1",
-	textTertiary: "#939393",
-	textFaint: "#6b6b6b",
-
-	borderSubtle: "rgba(255,255,255,0.07)",
-	borderDefault: "rgba(255,255,255,0.11)",
-	borderStrong: "rgba(255,255,255,0.17)",
-
-	accent: "#f5f5f5",
-	accentTint: "rgba(245,245,245,0.12)",
-	accentBorder: "rgba(245,245,245,0.26)",
-	accentPressed: "rgba(245,245,245,0.2)",
-	// Links, selection and the cursor take the blue. A filled control never
-	// does, so the hue still cannot be read as a worker state.
-	highlight: "#4b7cf3",
-	selection: "rgba(52,107,241,0.32)",
-
-	orange: "#ff8904",
-	blue: "#60a5fa",
-	amber: "#ffb900",
-	red: "#f8585b",
-	green: "#00d492",
-	purple: "#a684ff",
-
-	tintOrange: "rgba(255,137,4,0.14)",
-	tintBlue: "rgba(96,165,250,0.14)",
-	tintAmber: "rgba(255,185,0,0.14)",
-	tintRed: "rgba(248,88,91,0.14)",
-	tintGreen: "rgba(0,212,146,0.14)",
-	tintPurple: "rgba(166,132,255,0.14)",
-
-	// Near-black ink on the near-white accent.
-	onAccent: "#0a0a0a",
-	onDestructive: "#ffffff",
-	// The page colour: white is under 2.4:1 on these pale fills.
-	onStatus: "#0a0a0a",
-	scrim: "rgba(0,0,0,0.56)",
-
-	fontMono: FONT_MONO,
-};
-
-export const lightTheme: Theme = {
-	// The light canvas: near-white, with grouped cards a clear zinc step
-	// darker (1.16:1) rather than white cards on grey. The step is what
-	// separates a card on a phone; a border alone was too faint to.
-	bgBase: "#fcfcfc",
-	bgColumn: "#fcfcfc",
-	bgSurface: "#ffffff",
-	bgElevated: "#ebebee",
-	bgElevatedHover: "#e2e2e6",
-	bgSubtle: "rgba(0,0,0,0.035)",
-
-	// Secondary 7.5:1, tertiary 5.4:1, faint (decorative) 3.3:1 on the canvas;
-	// tertiary still clears 4.5:1 on a card.
-	textPrimary: "#27272a",
-	textSecondary: "#52525c",
-	textTertiary: "#66666f",
-	textFaint: "#8c8c96",
-
-	// Alpha rather than solid hex, mirroring the dark ramp's structure so a
-	// hairline behaves the same over a card and over the canvas.
-	borderSubtle: "rgba(0,0,0,0.07)",
-	borderDefault: "rgba(0,0,0,0.11)",
-	borderStrong: "rgba(0,0,0,0.18)",
-
-	accent: "#27272a",
-	accentTint: "rgba(39,39,42,0.08)",
-	accentBorder: "rgba(39,39,42,0.24)",
-	accentPressed: "rgba(39,39,42,0.16)",
-	highlight: "#1b4ed8",
-	selection: "rgba(27,78,216,0.24)",
-
-	// Hue kept, darkened for contrast on white — each clears 4.5:1 both on the
-	// canvas and on its own tint, which is where these actually render.
-	orange: "#b23a0a",
-	blue: "#2563eb",
-	amber: "#875900",
-	red: "#c10007",
-	green: "#007a55",
-	purple: "#7f22fe",
-
-	tintOrange: "rgba(178,58,10,0.1)",
-	tintBlue: "rgba(37,99,235,0.1)",
-	tintAmber: "rgba(135,89,0,0.1)",
-	tintRed: "rgba(193,0,7,0.08)",
-	tintGreen: "rgba(0,122,85,0.1)",
-	tintPurple: "rgba(127,34,254,0.1)",
-
-	onAccent: "#ffffff",
-	onDestructive: "#ffffff",
-	onStatus: "#ffffff",
-	scrim: "rgba(0,0,0,0.32)",
-
-	fontMono: FONT_MONO,
-};
+export const darkTheme: Theme = deriveMobileTheme(orchestrateRoles("dark"), "dark", font.mono);
+export const lightTheme: Theme = deriveMobileTheme(orchestrateRoles("light"), "light", font.mono);
 
 export type ColorScheme = "light" | "dark";
 
@@ -226,15 +114,15 @@ const derivedThemes = new Map<string, Theme>();
 
 /**
  * The palette to render. `style` is a named theme from the shared catalog
- * (packages/shared/theme/palettes.ts); the default, Orchestrate, is the
- * hand-tuned palette above rather than a derivation.
+ * (packages/shared/theme/palettes.ts); the default, Orchestrate, comes from
+ * desktop's foundations.
  */
 export function themeFor(scheme: ColorScheme, style: ThemeStyle = DEFAULT_THEME_STYLE): Theme {
 	if (style === DEFAULT_THEME_STYLE) return scheme === "light" ? lightTheme : darkTheme;
 	const key = `${style}:${scheme}`;
 	let theme = derivedThemes.get(key);
 	if (!theme) {
-		theme = deriveMobileTheme(getThemeDefinition(style)[scheme], scheme, FONT_MONO);
+		theme = deriveMobileTheme(paletteRoles(getThemeDefinition(style)[scheme], scheme), scheme, font.mono);
 		derivedThemes.set(key, theme);
 	}
 	return theme;
@@ -269,15 +157,15 @@ export type TerminalTheme = {
 };
 
 const darkTerminal: TerminalTheme = {
-	background: "#0a0a0a",
-	foreground: "#f5f5f5",
-	cursor: "#f59f4c",
+	background: foundations.dark.background.hex,
+	foreground: "#d6d6d6",
+	cursor: foundations.dark["color-status-working"].hex,
 	// Collapsed into the background on purpose, so a TUI that fills a row with
 	// "black" draws an invisible band instead of a bar. Agent TUIs use this slot
 	// only as a fill — as a foreground it would be unreadable on their own dark
 	// canvas — so nothing legitimate is lost, and the user's submitted prompt sits
 	// on the terminal background in both themes rather than in a black stripe.
-	black: "#0a0a0a",
+	black: foundations.dark.background.hex,
 	red: "#f05d5e",
 	green: "#44c97a",
 	yellow: "#e5c34b",
@@ -292,16 +180,17 @@ const darkTerminal: TerminalTheme = {
 	brightBlue: "#79b1ff",
 	brightMagenta: "#d99aee",
 	brightCyan: "#79d4df",
-	brightWhite: "#f5f5f5",
+	brightWhite: "#f4f5f7",
 };
 
 const lightTerminal: TerminalTheme = {
-	background: "#fafafa",
-	foreground: "#24292f",
-	cursor: "#b45309",
+	background: foundations.light.background.hex,
+	foreground: "#3d3d3d",
+	// The foreground, as on desktop: a hue blinks as a low-contrast wash on light.
+	cursor: "#3d3d3d",
 	// See the dark palette: same reasoning, and the reason the prompt band was a
 	// stark black bar on a light canvas.
-	black: "#fafafa",
+	black: foundations.light.background.hex,
 	red: "#a13c37",
 	green: "#2e6b3e",
 	yellow: "#87660f",
@@ -334,31 +223,31 @@ export type AttentionMeta = { label: string; color: string; tint: string; order:
 export function attentionMetaFor(t: Theme): Record<string, AttentionMeta> {
 	return {
 		merge: { label: "Ready to merge", color: t.green, tint: t.tintGreen, order: 0 },
-		action: { label: "Needs you", color: t.amber, tint: t.tintAmber, order: 1 },
-		respond: { label: "Needs you", color: t.amber, tint: t.tintAmber, order: 1 },
+		action: { label: "Needs you", color: t.orange, tint: t.tintOrange, order: 1 },
+		respond: { label: "Needs you", color: t.orange, tint: t.tintOrange, order: 1 },
 		review: { label: "Review", color: t.red, tint: t.tintRed, order: 2 },
-		pending: { label: "In review", color: t.textTertiary, tint: t.bgSubtle, order: 3 },
-		working: { label: "Working", color: t.orange, tint: t.tintOrange, order: 4 },
+		pending: { label: "In review", color: t.amber, tint: t.tintAmber, order: 3 },
+		working: { label: "Working", color: t.blue, tint: t.tintBlue, order: 4 },
 		done: { label: "Done", color: t.textTertiary, tint: t.bgSubtle, order: 5 },
 	};
 }
 
 export type StatusVisual = { color: string; label: string; breathing?: boolean };
 
-// One status maps to one dot color and short label. Mirrors AO's getStatusSpec so
-// the phone speaks the same visual language as the dashboard.
+// One status maps to one dot color and short label. The colors are desktop's
+// `sessionStatusStyles` (packages/product-ui/src/session-presentation.ts).
 export function statusVisual(t: Theme, status?: string | null): StatusVisual {
 	switch (status) {
 		case "spawning":
 			return { color: t.textSecondary, label: "Starting" };
 		case "working":
-			return { color: t.orange, label: "Working", breathing: true };
+			return { color: t.blue, label: "Working", breathing: true };
 		case "detecting":
-			return { color: t.orange, label: "Detecting", breathing: true };
+			return { color: t.blue, label: "Detecting", breathing: true };
 		case "needs_input":
-			return { color: t.amber, label: "Needs input" };
+			return { color: t.orange, label: "Needs input" };
 		case "changes_requested":
-			return { color: t.amber, label: "Changes req." };
+			return { color: t.orange, label: "Changes req." };
 		// Unresolved comments from a non-blocking review (not a formal
 		// changes-requested decision) -- see agent-orchestrator#5765.
 		case "commented":
@@ -370,9 +259,9 @@ export function statusVisual(t: Theme, status?: string | null): StatusVisual {
 		case "ci_failed":
 			return { color: t.red, label: "CI failed" };
 		case "pr_open":
-			return { color: t.textSecondary, label: "PR open" };
+			return { color: t.amber, label: "PR open" };
 		case "review_pending":
-			return { color: t.textSecondary, label: "In review" };
+			return { color: t.amber, label: "In review" };
 		case "approved":
 			return { color: t.green, label: "Approved" };
 		case "mergeable":
@@ -392,9 +281,9 @@ export function statusVisual(t: Theme, status?: string | null): StatusVisual {
 		case "no_signal":
 			return { color: t.textTertiary, label: "No signal" };
 		case "exited":
-			return { color: t.blue, label: "Exited" };
+			return { color: t.red, label: "Exited" };
 		case "draft":
-			return { color: t.textSecondary, label: "Draft PR" };
+			return { color: t.amber, label: "Draft PR" };
 		case "unknown":
 			return { color: t.textTertiary, label: "Unknown" };
 		case "cleanup":

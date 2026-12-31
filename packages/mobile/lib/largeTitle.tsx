@@ -265,7 +265,7 @@ function BarTitle({ title, collapsed, atRest = true }: { title: string; collapse
 const styles = StyleSheet.create({
 	// The ramp's title1 (largeTitle read too big), set as heavy as iOS's (`largeTitleScreenOptions`), in the app's
 	// own face: semibold read thin this big, and the system's Roboto at the same
-	// weight looked foreign beside the DM Sans rows. No `fontWeight`: on Android
+	// weight looked foreign beside the Geist rows. No `fontWeight`: on Android
 	// a bold weight asks for the family's bold style, which expo-font never
 	// registers, and the text fell back to Roboto.
 	bar: { fontFamily: font.bold, fontSize: type.title1.fontSize, lineHeight: type.title1.lineHeight, letterSpacing: type.title1.letterSpacing, transformOrigin: "left center" },

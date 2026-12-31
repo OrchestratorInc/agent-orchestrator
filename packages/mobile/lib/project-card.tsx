@@ -17,7 +17,7 @@ import { rowDividerWidth } from "./divider";
 import { usePressFeedback } from "./pressFeedback";
 import { Spinner } from "./Spinner";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
-import { fontScaleCap, iconSize, radius, space, touchTarget, type } from "./tokens";
+import { font, fontScaleCap, iconSize, radius, space, touchTarget, type } from "./tokens";
 import { Dot } from "./ui";
 import { MachineIdentity } from "./MachineIdentity";
 import { freshnessAccessibilityLabel, type MachineFreshness } from "./machineFreshness";
@@ -312,7 +312,7 @@ export function ProjectPageHeader({
 	const status = orchestratorStatus(t, row.link);
 	const tiles: { label: string; value: number; color?: string }[] = [
 		{ label: "Workers", value: stats.workers },
-		{ label: "Needs you", value: stats.needsYou, color: stats.needsYou ? t.amber : undefined },
+		{ label: "Needs you", value: stats.needsYou, color: stats.needsYou ? t.orange : undefined },
 		{ label: "Ready", value: stats.ready },
 		{ label: "Archived", value: stats.archived },
 	// A strip of zeros says nothing: past the worker count, only what is there.
@@ -389,10 +389,10 @@ const makeStyles = (t: Theme) =>
 		trailingSlot: { flexShrink: 0, justifyContent: "center", paddingLeft: space.md, paddingRight: space.lg },
 		divider: { marginLeft: space.lg, height: rowDividerWidth, backgroundColor: t.borderSubtle },
 
-		project: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: 16, lineHeight: 21, fontWeight: "600", letterSpacing: -0.15 },
+		project: { fontFamily: font.semibold, color: t.textPrimary, fontSize: 16, lineHeight: 21, fontWeight: "600", letterSpacing: -0.15 },
 		nameRow: { flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 },
 		sharedHeader: { flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.lg, paddingTop: space.sm },
-		sharedHeaderText: { fontFamily: "DMSans_400Regular", flexShrink: 1, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		sharedHeaderText: { fontFamily: font.regular, flexShrink: 1, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		nameText: { flexShrink: 1 },
 		// Where the machine sits on an own project's row.
 		sharedBy: { marginLeft: "auto", paddingLeft: space.sm, maxWidth: "55%", textAlign: "right" },
@@ -402,14 +402,14 @@ const makeStyles = (t: Theme) =>
 		projectMachineIdentity: { maxWidth: 132, flexShrink: 1 },
 
 		summaryRow: { flexDirection: "row", alignItems: "center", minWidth: 0 },
-		summaryStrong: { fontFamily: "DMSans_600SemiBold", flexShrink: 0, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
+		summaryStrong: { fontFamily: font.semibold, flexShrink: 0, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
 		statusLabel: { marginLeft: space.xs },
-		summary: { fontFamily: "DMSans_400Regular", flexShrink: 1, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		summary: { fontFamily: font.regular, flexShrink: 1, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 
 		blockerRow: { flexDirection: "row", alignItems: "center", minWidth: 0 },
-		blocker: { fontFamily: "DMSans_400Regular", flexShrink: 0, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-		blockerReason: { fontFamily: "DMSans_500Medium", flexShrink: 0, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
-		blockerWorker: { fontFamily: "DMSans_400Regular", flexShrink: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		blocker: { fontFamily: font.regular, flexShrink: 0, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		blockerReason: { fontFamily: font.medium, flexShrink: 0, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
+		blockerWorker: { fontFamily: font.regular, flexShrink: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 
 		// A soft filled circle on the page, as the old labelled pill was filled;
 		// `overflow` keeps the Android ripple inside it.
@@ -418,12 +418,12 @@ const makeStyles = (t: Theme) =>
 		stats: { flexDirection: "row", marginHorizontal: space.lg, marginTop: space.xxs, borderTopWidth: rowDividerWidth, borderBottomWidth: rowDividerWidth, borderColor: t.borderSubtle },
 		stat: { flex: 1, alignItems: "center", paddingVertical: space.sm, gap: space.none },
 		statValue: { color: t.textPrimary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", fontFamily: t.fontMono, fontVariant: ["tabular-nums"] },
-		statLabel: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		statLabel: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		// A filled card with no outline or shadow, as a Settings group is
 		// (DESIGN.md); `overflow` keeps the Android ripple inside its corners.
 		orchestratorCard: { minHeight: 76, marginHorizontal: space.lg, marginTop: space.md, marginBottom: space.sm, borderRadius: radius.lg, borderCurve: "continuous", overflow: "hidden", backgroundColor: t.bgElevated },
 		orchestratorBody: { paddingLeft: space.lg, paddingVertical: space.sm, gap: space.hair },
 		orchestratorEyebrow: { flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: type.footnote.lineHeight },
-		orchestratorEyebrowText: { fontFamily: "DMSans_500Medium", flex: 1, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
+		orchestratorEyebrowText: { fontFamily: font.medium, flex: 1, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
 		orchestratorTitle: { fontFamily: type.headline.fontFamily, color: t.textPrimary, fontSize: type.headline.fontSize, lineHeight: type.headline.lineHeight, fontWeight: type.headline.fontWeight },
 	});

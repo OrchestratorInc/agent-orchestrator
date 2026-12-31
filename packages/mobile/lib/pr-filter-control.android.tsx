@@ -5,7 +5,7 @@ import { haptics } from "./haptics";
 import type { PRFilterControlProps } from "./pr-filter-control.types";
 import { prFilterLabel, prListFilters, type PRListFilter } from "./prView";
 import { useTheme, useThemeState } from "./ThemeProvider";
-import { gutter, space } from "./tokens";
+import { font, gutter, space } from "./tokens";
 
 export type { PRFilterControlProps } from "./pr-filter-control.types";
 
@@ -45,7 +45,7 @@ export function PRFilterControl({ filter, counts, onChange }: PRFilterControlPro
 						modifiers={[testID(`pr-filter-${item}`)]}
 					>
 						<SegmentedButton.Label>
-							<Text maxLines={1} overflow="ellipsis" style={{ typography: "labelLarge", fontFamily: "DMSans_500Medium" }}>
+							<Text maxLines={1} overflow="ellipsis" style={{ typography: "labelLarge", fontFamily: font.medium }}>
 								{prFilterLabel(item, counts[item])}
 							</Text>
 						</SegmentedButton.Label>

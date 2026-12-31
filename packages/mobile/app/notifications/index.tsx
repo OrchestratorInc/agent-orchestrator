@@ -54,7 +54,7 @@ import { refreshControlColors } from "../../lib/refreshControlColors";
 import { toolbarIcon } from "../../lib/toolbarIcon";
 import { HeaderPillButton, PillHeaderRight } from "../../lib/headerPill";
 import { UnpairedState } from "../../lib/UnpairedState";
-import { iconSize, radius, space, stateOpacity, type } from "../../lib/tokens";
+import { font, iconSize, radius, space, stateOpacity, type } from "../../lib/tokens";
 import { useGlassBarInset } from "../../lib/useHeaderOverlap";
 import { userFacingError } from "../../lib/connectionError";
 import { ToastHost } from "../../lib/Toast";
@@ -805,7 +805,7 @@ const makeStyles = (t: Theme) =>
 			borderCurve: "continuous",
 			backgroundColor: t.bgSubtle,
 		},
-		inlineErrorText: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, flex: 1 },
+		inlineErrorText: { fontFamily: font.regular, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, flex: 1 },
 		machineIdentity: { maxWidth: 112 },
 		row: {
 			minHeight: 76,
@@ -822,16 +822,16 @@ const makeStyles = (t: Theme) =>
 		rowInert: { opacity: stateOpacity.disabled },
 		rowCopy: { flex: 1, gap: space.hair },
 		metaRow: { flexDirection: "row", alignItems: "center", gap: space.sm },
-		kind: { flexShrink: 1, fontFamily: "DMSans_600SemiBold", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
-		time: { fontFamily: "DMSans_400Regular",
+		kind: { flexShrink: 1, fontFamily: font.semibold, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
+		time: { fontFamily: font.regular,
 			color: t.textFaint,
 			fontSize: type.footnote.fontSize,
 			lineHeight: type.footnote.lineHeight,
 			fontVariant: ["tabular-nums"],
 			marginLeft: "auto",
 		},
-		title: { fontFamily: "DMSans_600SemiBold", color: t.textSecondary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight, fontWeight: "600" },
-		titleUnread: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontWeight: "600" },
-		body: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		title: { fontFamily: font.semibold, color: t.textSecondary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight, fontWeight: "600" },
+		titleUnread: { fontFamily: font.semibold, color: t.textPrimary, fontWeight: "600" },
+		body: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		footer: { paddingVertical: space.lg },
 	});

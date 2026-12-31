@@ -77,7 +77,7 @@ export type SettingsIconName = keyof typeof settingsIcons;
 export type SettingsTone = "default" | "good" | "warning" | "bad";
 
 export function settingsToneColor(t: Theme, tone: SettingsTone | undefined): string {
-	return tone === "good" ? t.green : tone === "warning" ? t.amber : tone === "bad" ? t.red : t.textSecondary;
+	return tone === "good" ? t.green : tone === "warning" ? t.orange : tone === "bad" ? t.red : t.textSecondary;
 }
 
 /** A status row's dot: the tone's colour, or a quiet grey when there is nothing to say. */

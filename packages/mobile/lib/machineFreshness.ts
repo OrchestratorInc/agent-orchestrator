@@ -5,7 +5,7 @@
 // machine without naming it, while the board mixed that machine's rows with
 // Cloud's and other machines'. It also keyed its red state on the poll's error,
 // which a failed endpoint race never sets, so a machine that had stopped
-// answering read as an amber "Showing data from 3m ago" instead.
+// answering read as an warning "Showing data from 3m ago" instead.
 //
 // The state belongs to the machine, so it is drawn on the machine: a dot on its
 // filter chip and beside its name on each row. Healthy machines draw nothing.
@@ -76,8 +76,8 @@ export function freshnessTone(freshness: MachineFreshness | undefined): Freshnes
 	return freshness === "unreachable" ? "danger" : freshness === "lagging" ? "warning" : null;
 }
 
-export function freshnessColor(t: Pick<Theme, "red" | "amber" | "textTertiary">, tone: FreshnessTone): string {
-	return tone === "danger" ? t.red : tone === "warning" ? t.amber : t.textTertiary;
+export function freshnessColor(t: Pick<Theme, "red" | "orange" | "textTertiary">, tone: FreshnessTone): string {
+	return tone === "danger" ? t.red : tone === "warning" ? t.orange : t.textTertiary;
 }
 
 /** Spoken after the machine's name, so a screen reader hears what the dot shows. */

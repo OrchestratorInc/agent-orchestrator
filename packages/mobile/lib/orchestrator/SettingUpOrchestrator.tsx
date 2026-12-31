@@ -2,7 +2,7 @@ import { StyleSheet, Text, View } from "react-native";
 import type { BotCharacter } from "../../../shared/orchestrator/bot-look";
 import type { Theme } from "../theme";
 import { useThemedStyles } from "../ThemeProvider";
-import { gutter, space, type } from "../tokens";
+import { font, gutter, space, type } from "../tokens";
 import { WorkingOrchestratorFace } from "./WorkingOrchestratorFace";
 
 /** A new orchestrator in the middle of its page, from its creation until its hello. */
@@ -19,5 +19,5 @@ export function SettingUpOrchestrator({ name, look, character, status }: { name:
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		center: { flex: 1, alignItems: "center", justifyContent: "center", gap: space.lg, padding: gutter },
-		heading: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.title3.fontSize, lineHeight: type.title3.lineHeight, fontWeight: "600", textAlign: "center" },
+		heading: { fontFamily: font.semibold, color: t.textPrimary, fontSize: type.title3.fontSize, lineHeight: type.title3.lineHeight, fontWeight: "600", textAlign: "center" },
 	});

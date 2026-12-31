@@ -1041,8 +1041,8 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	document: { paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.xxxl },
 	code: { padding: space.lg, paddingBottom: space.xxxl },
 	codeText: { fontFamily: t.fontMono, color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-	truncated: { paddingHorizontal: space.lg, paddingVertical: space.sm, backgroundColor: t.tintAmber },
-	truncatedText: { fontFamily: font.regular, color: t.amber, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
+	truncated: { paddingHorizontal: space.lg, paddingVertical: space.sm, backgroundColor: t.tintOrange },
+	truncatedText: { fontFamily: font.regular, color: t.orange, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
 	notice: { position: "absolute", top: space.md, alignSelf: "center", backgroundColor: t.bgElevated, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault, paddingHorizontal: space.lg, paddingVertical: space.sm },
 	noticeText: { fontFamily: font.medium, fontSize: type.footnote.fontSize, color: t.textPrimary },
 });

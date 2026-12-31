@@ -12,7 +12,7 @@ import { haptics } from "../haptics";
 import { statusVisual, type Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { textSelectionColors } from "../textSelection";
-import { gutter, radius, space, type } from "../tokens";
+import { font, gutter, radius, space, type } from "../tokens";
 import { Button } from "../ui";
 import type { OrchestratorBackend } from "./backend";
 import { LiveOrchestratorFace } from "./LiveOrchestratorFace";
@@ -213,15 +213,15 @@ const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		page: { paddingHorizontal: gutter, paddingTop: space.md, paddingBottom: space.xxl, gap: space.md },
 		header: { alignItems: "center", gap: space.xs },
-		name: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.title2.fontSize, lineHeight: type.title2.lineHeight, textAlign: "center", minWidth: 160, paddingVertical: space.xs },
-		machine: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
-		section: { fontFamily: "DMSans_600SemiBold", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, marginTop: space.sm },
-		objective: { fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, minHeight: 80, maxHeight: 220, padding: space.md, borderRadius: radius.md, backgroundColor: t.bgSurface, textAlignVertical: "top" },
+		name: { fontFamily: font.semibold, color: t.textPrimary, fontSize: type.title2.fontSize, lineHeight: type.title2.lineHeight, textAlign: "center", minWidth: 160, paddingVertical: space.xs },
+		machine: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
+		section: { fontFamily: font.semibold, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, marginTop: space.sm },
+		objective: { fontFamily: font.regular, color: t.textPrimary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, minHeight: 80, maxHeight: 220, padding: space.md, borderRadius: radius.md, backgroundColor: t.bgSurface, textAlignVertical: "top" },
 		row: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44, paddingHorizontal: space.md, borderRadius: radius.md, backgroundColor: t.bgSurface },
 		rowPressed: { backgroundColor: t.bgElevated },
-		dot: { width: 8, height: 8, borderRadius: 4 },
-		rowTitle: { flex: 1, fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
-		rowMeta: { flexShrink: 1, fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-		empty: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
-		error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		dot: { width: 8, height: 8, borderRadius: radius.pill },
+		rowTitle: { flex: 1, fontFamily: font.medium, color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+		rowMeta: { flexShrink: 1, fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		empty: { fontFamily: font.regular, color: t.textFaint, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
+		error: { fontFamily: font.regular, color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	});

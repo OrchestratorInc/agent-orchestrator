@@ -2,6 +2,7 @@ import { Host, SegmentedButton, SingleChoiceSegmentedButtonRow, Text } from "@ex
 import { fillMaxWidth, testID as testTag } from "@expo/ui/jetpack-compose/modifiers";
 import { useTheme, useThemeState } from "../ThemeProvider";
 import type { SegmentedChoiceProps } from "./SegmentedChoice.types";
+import { font } from "../tokens";
 
 export type { SegmentedChoiceOption, SegmentedChoiceProps } from "./SegmentedChoice.types";
 
@@ -31,7 +32,7 @@ export function SegmentedChoice<K extends string>({ value, options, onChange, st
 						}}
 					>
 						<SegmentedButton.Label>
-							<Text maxLines={1} overflow="ellipsis" style={{ typography: "labelLarge", fontFamily: "DMSans_500Medium" }}>
+							<Text maxLines={1} overflow="ellipsis" style={{ typography: "labelLarge", fontFamily: font.medium }}>
 								{option.label}
 							</Text>
 						</SegmentedButton.Label>

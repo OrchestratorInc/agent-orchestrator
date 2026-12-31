@@ -951,7 +951,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	updateTop: { flexDirection: "row", alignItems: "center", gap: space.sm },
 	updateName: { flexShrink: 1, fontFamily: font.medium, color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
 	updateState: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-	updateAttention: { fontFamily: font.medium, color: t.amber },
+	updateAttention: { fontFamily: font.medium, color: t.orange },
 	updateHeadline: { marginLeft: LEAD + space.sm, fontFamily: font.regular, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	artifact: { marginLeft: LEAD + space.sm, minHeight: 24, flexDirection: "row", alignItems: "center", gap: space.xs },
 	artifactName: { flexShrink: 1, fontFamily: font.mono, color: t.textSecondary, fontSize: type.footnote.fontSize },
@@ -983,7 +983,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	logText: { fontFamily: font.mono, color: t.textSecondary, fontSize: type.caption2.fontSize, lineHeight: 16 },
 
 	userRow: { alignItems: "flex-end", paddingTop: space.lg, paddingBottom: space.sm },
-	userBubble: { maxWidth: "88%", backgroundColor: userMessageSurfaceStyle(t).backgroundColor, borderRadius: 20, borderCurve: "continuous", paddingHorizontal: space.lg, paddingVertical: space.md },
+	userBubble: { maxWidth: "88%", backgroundColor: userMessageSurfaceStyle(t).backgroundColor, borderRadius: radius.xl, borderCurve: "continuous", paddingHorizontal: space.lg, paddingVertical: space.md },
 	userText: { fontFamily: font.regular, color: userMessageSurfaceStyle(t).foregroundColor, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
 	actionStack: { gap: space.xs },
 	feedbackList: { gap: space.md },

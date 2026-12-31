@@ -4,7 +4,7 @@ import { rowDividerWidth } from "../divider";
 import { usePressFeedback } from "../pressFeedback";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { iconSize, radius, space, touchTarget, type } from "../tokens";
+import { font, iconSize, radius, space, touchTarget, type } from "../tokens";
 import { SOMEONE, sharedNoticeModel } from "./sessionPeople";
 import type { CloudSessionLive } from "./types";
 import type { ComposerLeaseState } from "./useComposerLease";
@@ -80,14 +80,14 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	card: { overflow: "hidden", backgroundColor: t.bgElevated, borderWidth: rowDividerWidth, borderColor: t.borderDefault, borderRadius: radius.lg, borderCurve: "continuous" },
 	row: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.md, paddingRight: space.xxs },
 	text: { flex: 1, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-	status: { fontFamily: "DMSans_500Medium", fontWeight: "500", color: t.textPrimary },
-	detail: { fontFamily: "DMSans_400Regular", color: t.textTertiary },
-	error: { fontFamily: "DMSans_400Regular", color: t.red },
+	status: { fontFamily: font.medium, fontWeight: "500", color: t.textPrimary },
+	detail: { fontFamily: font.regular, color: t.textTertiary },
+	error: { fontFamily: font.regular, color: t.red },
 	action: { minHeight: touchTarget, justifyContent: "center", paddingHorizontal: space.sm, borderRadius: radius.md },
-	actionText: { fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.textPrimary, fontSize: type.footnote.fontSize },
+	actionText: { fontFamily: font.semibold, fontWeight: "600", color: t.textPrimary, fontSize: type.footnote.fontSize },
 	draftScroll: { maxHeight: 120, borderTopWidth: rowDividerWidth, borderTopColor: t.borderSubtle },
 	draft: { paddingHorizontal: space.md, paddingVertical: space.sm },
-	draftText: { fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
-	caretName: { fontFamily: "DMSans_600SemiBold", fontWeight: "600", fontSize: type.caption2.fontSize, color: t.bgBase, backgroundColor: t.textPrimary },
-	caret: { fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.textPrimary },
+	draftText: { fontFamily: font.regular, color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
+	caretName: { fontFamily: font.semibold, fontWeight: "600", fontSize: type.caption2.fontSize, color: t.bgBase, backgroundColor: t.textPrimary },
+	caret: { fontFamily: font.semibold, fontWeight: "600", color: t.textPrimary },
 });

@@ -293,9 +293,9 @@ export function renderTheme(t: Theme, appearance: "light" | "dark"): RenderTheme
 		"--success": t.green,
 		"--warning": t.orange,
 		"--destructive": t.red,
-		"--code": t.blue,
+		"--code": t.highlight,
 		"--link": t.highlight,
-		"--chart-1": t.blue,
+		"--chart-1": t.highlight,
 		// The theme replaces the page's defaults wholesale, so these must be
 		// present too. The app's own family is not loaded inside the page.
 		"--font-sans": "-apple-system, system-ui, sans-serif",

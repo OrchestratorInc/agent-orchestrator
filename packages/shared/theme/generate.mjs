@@ -45,13 +45,26 @@ function stylesheet(standalone) {
 	return blocks.join("\n\n") + "\n";
 }
 
-const durations = Object.fromEntries(Object.entries(base)
-	.filter(([name]) => name.startsWith("duration-"))
-	.map(([name, { value }]) => [name.slice("duration-".length), parseInt(value, 10)]));
-const exports = { MOTION_MS: durations };
+const exports = { MOTION_MS: numbers("duration", parseFloat) };
 for (const [name, { value }] of Object.entries(easing)) {
 	exports[name.toUpperCase().replaceAll("-", "_")] = value.slice("cubic-bezier(".length, -1).split(",").map(Number);
 }
+
+function pixels(value) {
+	const formula = value.replace(/var\(--([\w-]+)\)/g, (_, name) => `(${pixels(base[name].value)})`)
+		.replaceAll("calc", "").replace(/([\d.]+)rem/g, "($1 * 16)").replaceAll("px", "");
+	if (!/^[\d.()+\-*/ ]+$/.test(formula)) throw new Error(`Unsupported length: ${value}`);
+	return Math.round(Function(`return ${formula}`)() * 100) / 100;
+}
+
+function numbers(prefix, convert) {
+	return Object.fromEntries(Object.entries(base)
+		.filter(([name]) => name.startsWith(`${prefix}-`))
+		.map(([name, { value }]) => [name.slice(prefix.length + 1), convert(value)]));
+}
+
+exports.RADIUS_PX = numbers("radius", pixels);
+exports.TRACKING_EM = numbers("tracking", parseFloat);
 
 function output(path, content) {
 	const file = new URL(path, import.meta.url);

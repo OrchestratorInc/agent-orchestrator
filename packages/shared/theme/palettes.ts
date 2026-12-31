@@ -41,7 +41,7 @@ export type ThemeDefinition = {
 
 export const THEMES = [
 	{
-		// Picker swatches only. Desktop uses foundations.ts and mobile still uses lib/theme.ts.
+		// Picker swatches only. Desktop and mobile take Orchestrate from foundations.ts.
 		id: "orchestrate",
 		label: "Orchestrate",
 		dark: {

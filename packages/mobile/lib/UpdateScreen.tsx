@@ -12,7 +12,7 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useTheme, useThemeState } from "./ThemeProvider";
-import { space, type } from "./tokens";
+import { radius, space, type } from "./tokens";
 import { Button } from "./ui";
 import { UpdateMascot } from "./UpdateMascot";
 import { FINALE_MS } from "./updateMascotPose";
@@ -140,8 +140,8 @@ const styles = StyleSheet.create({
 	stage: { flex: 1, alignItems: "center", justifyContent: "center" },
 	copy: { alignItems: "center" },
 	title: { ...type.title2, marginTop: space.xxl, textAlign: "center" },
-	track: { width: BAR_W, height: 3, borderRadius: 1.5, overflow: "hidden", marginTop: space.lg },
-	fill: { height: 3, borderRadius: 1.5 },
+	track: { width: BAR_W, height: 3, borderRadius: radius.pill, overflow: "hidden", marginTop: space.lg },
+	fill: { height: 3, borderRadius: radius.pill },
 	status: { ...type.footnote, marginTop: space.sm, textAlign: "center" },
 	actions: { alignSelf: "stretch", flexDirection: "row", alignItems: "center", gap: space.sm },
 	primary: { flex: 1 },

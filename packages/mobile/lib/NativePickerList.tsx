@@ -18,7 +18,7 @@ export type PickerOption = {
 	title: string;
 	/** A second line under the title. */
 	detail?: string;
-	/** Draws the detail in amber: something the user can act on. */
+	/** Draws the detail in coral: something the user can act on. */
 	warn?: boolean;
 	/** Shown, with its detail, but not choosable. */
 	disabled?: boolean;
@@ -120,9 +120,9 @@ type OptionProps = { option: PickerOption; selected: boolean; onSelect(id: strin
 function IOSOption({ option, selected, onSelect }: OptionProps) {
 	const t = useTheme();
 	// Every detail at one size: a bare string falls back to body size, and a
-	// sheet mixing it with an amber one (accounts with their usage) read uneven.
+	// sheet mixing it with a coral one (accounts with their usage) read uneven.
 	const detail = option.detail
-		? <SwiftUIText modifiers={[font({ textStyle: "footnote" }), foregroundStyle(option.warn ? t.amber : { type: "color", color: "secondaryLabel" })]}>{option.detail}</SwiftUIText>
+		? <SwiftUIText modifiers={[font({ textStyle: "footnote" }), foregroundStyle(option.warn ? t.orange : { type: "color", color: "secondaryLabel" })]}>{option.detail}</SwiftUIText>
 		: undefined;
 	return (
 		<ListItem
@@ -182,7 +182,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	labels: { flex: 1 },
 	label: { ...type.subheadline, includeFontPadding: false, lineHeight: type.callout.lineHeight, color: t.textPrimary },
 	detail: { color: t.textSecondary },
-	warn: { color: t.amber },
+	warn: { color: t.orange },
 	footer: { paddingHorizontal: sheetInset.horizontal, paddingTop: space.lg },
 	section: { fontFamily: type.footnote.fontFamily, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: sheetInset.horizontal, paddingTop: space.lg, paddingBottom: space.xs },
 	empty: { fontFamily: type.footnote.fontFamily, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: sheetInset.horizontal, paddingVertical: space.md },

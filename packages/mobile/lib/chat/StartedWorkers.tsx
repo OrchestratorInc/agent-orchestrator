@@ -4,7 +4,7 @@ import type { DashboardSession } from "../api";
 import { useAppSelector } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { iconSize, space, type } from "../tokens";
+import { font, iconSize, space, type } from "../tokens";
 import { usePressFeedback } from "../pressFeedback";
 import { WorkerMarkerIcon } from "../worker-list-row";
 import { workerRowIndicator, type WorkerRowIndicator } from "../workerRowMarker";
@@ -16,6 +16,7 @@ import { ReplyBubble } from "./ReplyBubbles";
 
 const INDICATOR_LABELS: Record<Exclude<WorkerRowIndicator, null>, string> = {
 	working: "working",
+	input: "needs you",
 	attention: "needs you",
 	review: "needs review",
 	ready: "ready to merge",
@@ -52,7 +53,7 @@ function WorkerCard({ worker }: { worker: StartedWorker }) {
 			>
 				<WorkerLogo session={session} harness={worker.harness} />
 				<Text numberOfLines={1} style={styles.name}>{name}</Text>
-				{indicator === "working" ? <LatticeCometLoader color={t.orange} /> : indicator ? <WorkerMarkerIcon marker={indicator} t={t} /> : null}
+				{indicator === "working" ? <LatticeCometLoader color={t.blue} /> : indicator ? <WorkerMarkerIcon marker={indicator} t={t} /> : null}
 				{open ? <AppSymbol name="chevronForward" size={iconSize.xs} color={t.textTertiary} weight="semibold" /> : null}
 			</Pressable>
 		</ReplyBubble>
@@ -61,5 +62,5 @@ function WorkerCard({ worker }: { worker: StartedWorker }) {
 
 const makeStyles = (t: Theme) => StyleSheet.create({
 	card: { flexDirection: "row", alignItems: "center", gap: space.sm },
-	name: { flexShrink: 1, fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+	name: { flexShrink: 1, fontFamily: font.regular, color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
 });

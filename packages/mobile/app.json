@@ -9,7 +9,7 @@
 		"orientation": "portrait",
 		"icon": "./assets/icon.png",
 		"userInterfaceStyle": "automatic",
-		"backgroundColor": "#0a0b0d",
+		"backgroundColor": "#1c1b1a",
 		"scheme": ["aomobile", "ao-app"],
 		"updates": {
 			"url": "https://u.expo.dev/2d7dec61-2206-4943-8582-a37e160907ea",
@@ -140,7 +140,7 @@
 				"expo-notifications",
 				{
 					"icon": "./assets/notification-icon.png",
-					"color": "#4d8dff"
+					"color": "#338ad3"
 				}
 			],
 			"expo-image",
@@ -151,10 +151,10 @@
 				"expo-font",
 				{
 					"fonts": [
-						"./assets/fonts/dm-sans/DMSans_400Regular.ttf",
-						"./assets/fonts/dm-sans/DMSans_500Medium.ttf",
-						"./assets/fonts/dm-sans/DMSans_600SemiBold.ttf",
-						"./assets/fonts/dm-sans/DMSans_700Bold.ttf",
+						"./node_modules/@expo-google-fonts/geist/400Regular/Geist_400Regular.ttf",
+						"./node_modules/@expo-google-fonts/geist/500Medium/Geist_500Medium.ttf",
+						"./node_modules/@expo-google-fonts/geist/600SemiBold/Geist_600SemiBold.ttf",
+						"./node_modules/@expo-google-fonts/geist/700Bold/Geist_700Bold.ttf",
 						"./node_modules/@expo-google-fonts/geist-mono/400Regular/GeistMono_400Regular.ttf"
 					]
 				}
@@ -164,7 +164,7 @@
 				{
 					"image": "./assets/splash-icon.png",
 					"resizeMode": "contain",
-					"backgroundColor": "#0a0b0d"
+					"backgroundColor": "#1c1b1a"
 				}
 			]
 		],

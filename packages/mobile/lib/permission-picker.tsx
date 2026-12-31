@@ -113,7 +113,7 @@ export function PermissionPickerButton({ slider, choices, disabled, onPress, tes
 			style={({ pressed }) => [buttonStyles.target, (pressed || disabled) && buttonStyles.dim]}
 		>
 			{/* The speedometer's visual size beside it: a 20pt shield reads larger than its half-circle. */}
-			<Icon size={iconSize.md} strokeWidth={2} color={warns(current?.look) ? t.amber : open ? t.textPrimary : t.textSecondary} />
+			<Icon size={iconSize.md} strokeWidth={2} color={warns(current?.look) ? t.orange : open ? t.textPrimary : t.textSecondary} />
 		</Pressable>
 	);
 }
@@ -202,7 +202,7 @@ export function PermissionPicker({ choices, onChoose, visible = true, note }: { 
 									testID={`permission-${choice.value}`}
 									style={({ pressed }) => [styles.tile, choice.selected ? styles.tileSelected : pressed && styles.tilePressed, choice.disabled && styles.tileDisabled]}
 								>
-									<Icon size={iconSize.md} strokeWidth={2} color={warning ? t.amber : choice.selected ? t.textPrimary : t.textSecondary} />
+									<Icon size={iconSize.md} strokeWidth={2} color={warning ? t.orange : choice.selected ? t.textPrimary : t.textSecondary} />
 									<Text style={[styles.title, !choice.selected && styles.titleIdle, warning && styles.warning]} numberOfLines={1}>{choice.label}</Text>
 								</Pressable>
 							);
@@ -225,7 +225,7 @@ const makeStyles = (t: Theme) =>
 		grid: { alignSelf: "stretch", padding: LIST_INSET, gap: TILE_GAP },
 		row: { flexDirection: "row", gap: TILE_GAP },
 		// Under the heading, a line on why the mode shown is not the one asked for.
-		note: { fontFamily: font.regular, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, color: t.amber, textAlign: "center", paddingHorizontal: space.md },
+		note: { fontFamily: font.regular, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, color: t.orange, textAlign: "center", paddingHorizontal: space.md },
 		// A mode the agent picked for a switch cannot run in.
 		tileDisabled: { opacity: 0.4 },
 		tile: {
@@ -247,5 +247,5 @@ const makeStyles = (t: Theme) =>
 		tilePressed: { backgroundColor: t.bgElevatedHover },
 		title: { ...type.subheadline, fontFamily: type.headline.fontFamily, color: t.textPrimary },
 		titleIdle: { color: t.textSecondary },
-		warning: { color: t.amber },
+		warning: { color: t.orange },
 	});

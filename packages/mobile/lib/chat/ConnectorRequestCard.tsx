@@ -8,7 +8,7 @@ import { withAlpha } from "../../../shared/theme/color";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { textSelectionColors } from "../textSelection";
-import { fontScaleCap, iconSize, space, touchTarget, type } from "../tokens";
+import { font, fontScaleCap, iconSize, space, touchTarget, type } from "../tokens";
 import type { CardGlide } from "./cardGlide";
 import { composerGlassSupported } from "./composer-glass";
 import { stopDiscFill } from "./composerStyles";
@@ -225,18 +225,18 @@ function ReadyCard({ model, actions, growth, glide, onDismiss }: CardProps & { m
 const makeStyles = (t: Theme) => {
 	const inset = ANDROID ? stopDiscFill(t) : composerGlassSupported ? withAlpha(t.textPrimary, 0.08) : t.bgElevatedHover;
 	return StyleSheet.create({
-		reason: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, paddingHorizontal: space.lg, paddingBottom: space.sm },
-		note: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: space.lg, paddingTop: space.xs, paddingBottom: space.sm },
+		reason: { fontFamily: font.regular, color: t.textSecondary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, paddingHorizontal: space.lg, paddingBottom: space.sm },
+		note: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: space.lg, paddingTop: space.xs, paddingBottom: space.sm },
 		meta: { flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.lg },
-		metaText: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		metaText: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		scope: { flexDirection: "row", alignItems: "center", gap: space.hair, minHeight: touchTarget },
-		scopeText: { fontFamily: "DMSans_600SemiBold", color: t.textSecondary, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		scopeText: { fontFamily: font.semibold, color: t.textSecondary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		values: { gap: space.md, paddingHorizontal: space.sm, paddingTop: space.xs, paddingBottom: space.sm },
 		value: { gap: space.xs },
-		valueLabel: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.footnote.fontSize, fontWeight: "600", paddingHorizontal: space.sm },
+		valueLabel: { fontFamily: font.semibold, color: t.textPrimary, fontSize: type.footnote.fontSize, fontWeight: "600", paddingHorizontal: space.sm },
 		field: { flexDirection: "row", alignItems: "center", minHeight: touchTarget, borderRadius: touchTarget / 2, borderCurve: "continuous", paddingLeft: space.md, backgroundColor: inset },
 		footField: { margin: space.xs, marginTop: 0 },
-		fieldInput: { fontFamily: "DMSans_400Regular", flex: 1, minHeight: touchTarget, color: t.textPrimary, fontSize: type.subheadline.fontSize, paddingVertical: space.sm, paddingHorizontal: 0, paddingRight: space.md },
+		fieldInput: { fontFamily: font.regular, flex: 1, minHeight: touchTarget, color: t.textPrimary, fontSize: type.subheadline.fontSize, paddingVertical: space.sm, paddingHorizontal: 0, paddingRight: space.md },
 		mono: { fontFamily: t.fontMono },
 		buttons: { gap: space.sm, paddingHorizontal: space.sm, paddingTop: space.sm, paddingBottom: space.sm },
 		pair: { flexDirection: "row", gap: space.sm },

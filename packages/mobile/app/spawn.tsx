@@ -58,7 +58,7 @@ import { useVoiceInput } from "../lib/voice/useVoiceInput";
 import type { Theme } from "../lib/theme";
 import { useTheme, useThemedStyles } from "../lib/ThemeProvider";
 import { Button } from "../lib/ui";
-import { iconSize, radius, space, type } from "../lib/tokens";
+import { font, iconSize, radius, space, type } from "../lib/tokens";
 import { approvalOptions, isApprovalMode, resolveApprovalMode, type ApprovalMode } from "../lib/spawnApproval";
 import { modelSheetRoute } from "../lib/sheetResult";
 import { agentAccountOptions, useAgentAccounts } from "../lib/agentAccounts";
@@ -1481,6 +1481,6 @@ const makeStyles = (t: Theme) =>
 		messages: { gap: space.xs, paddingHorizontal: space.xs },
 		planActions: { flexDirection: "row", gap: space.xs },
 		planAction: { flex: 1 },
-		status: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-		warn: { fontFamily: "DMSans_400Regular", color: t.amber, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		status: { fontFamily: font.regular, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		warn: { fontFamily: font.regular, color: t.orange, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	});

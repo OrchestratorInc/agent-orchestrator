@@ -2,6 +2,8 @@ export const MOTION_MS = {"quick":80,"fast":120,"normal":150,"moderate":200,"slo
 export const EASE_OUT = [0.23,1,0.32,1] as const;
 export const EASE_IN_OUT = [0.77,0,0.175,1] as const;
 export const EASE_DRAWER = [0.32,0.72,0,1] as const;
+export const RADIUS_PX = {"xs":4,"sm":6,"md":8,"lg":10,"control":8,"panel":14,"chat-bubble":14,"full":999,"swatch":2,"window":18,"center-panel":12,"chat-composer":20,"command-item":6,"settings-row":16,"settings-action":16,"settings-dialog-lg":24,"topbar-control":7} as const;
+export const TRACKING_EM = {"tight-xl":-0.025,"tight-lg":-0.015,"tight":-0.01,"wide-xs":0.04,"wide-sm":0.05,"wide":0.06,"wide-md":0.08,"wide-lg":0.09,"wide-xl":0.12} as const;
 export const foundations = {
 	"dark": {
 		"background": {

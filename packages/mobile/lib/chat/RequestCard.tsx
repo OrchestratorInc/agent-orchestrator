@@ -13,7 +13,7 @@ import { textSelectionColors } from "../textSelection";
 import { withAlpha } from "../../../shared/theme/color";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { fontScaleCap, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
+import { font, fontScaleCap, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
 import type { CardGlide } from "./cardGlide";
 import { composerGlassSupported } from "./composer-glass";
 import { COMPOSER_DISC, stopDiscFill } from "./composerStyles";
@@ -509,7 +509,7 @@ export function CodeBlock({ children }: { children: ReactNode }) {
 	return <View style={styles.code}><Text selectable maxFontSizeMultiplier={fontScaleCap.body} style={styles.codeText}>{children}</Text></View>;
 }
 
-const CHOICE_LABEL = ANDROID ? type.body : { ...type.callout, fontFamily: "DMSans_500Medium", fontWeight: "500" as const };
+const CHOICE_LABEL = ANDROID ? type.body : { ...type.callout, fontFamily: font.medium, fontWeight: "500" as const };
 const CHOICE_HINT = ANDROID ? type.subheadline : type.footnote;
 const CHOICE_GAP = ANDROID ? space.lg : space.md;
 /** The longest label that fits half the card; past it, no and yes stack. */
@@ -519,11 +519,11 @@ const makeStyles = (t: Theme) => {
 	const inset = ANDROID ? stopDiscFill(t) : composerGlassSupported ? withAlpha(t.textPrimary, 0.08) : t.bgElevatedHover;
 	return StyleSheet.create({
 		pager: { flexDirection: "row", alignItems: "center", marginLeft: -space.md },
-		pagerText: { fontFamily: "DMSans_600SemiBold", color: t.textSecondary, fontSize: type.footnote.fontSize, fontWeight: "600", fontVariant: ["tabular-nums"] },
+		pagerText: { fontFamily: font.semibold, color: t.textSecondary, fontSize: type.footnote.fontSize, fontWeight: "600", fontVariant: ["tabular-nums"] },
 		trailing: { flexDirection: "row", alignItems: "center" },
 		iconButton: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
 		skip: { minWidth: touchTarget, minHeight: touchTarget, alignItems: "center", justifyContent: "center", paddingHorizontal: space.md, borderRadius: radius.pill, overflow: "hidden" },
-		skipText: { fontFamily: "DMSans_600SemiBold", color: t.textSecondary, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		skipText: { fontFamily: font.semibold, color: t.textSecondary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		option: { minHeight: touchTarget, flexDirection: "row", alignItems: "flex-start", gap: CHOICE_GAP, paddingVertical: space.md, paddingHorizontal: space.lg },
 		optionPressed: { backgroundColor: inset },
 		optionDivider: { position: "absolute", top: 0, left: space.lg + CHOICE_MARK + CHOICE_GAP, right: space.lg, height: rowDividerWidth, backgroundColor: t.borderSubtle },
@@ -532,18 +532,18 @@ const makeStyles = (t: Theme) => {
 		optionHint: { ...CHOICE_HINT, color: t.textSecondary },
 		markLine: { width: CHOICE_MARK, alignItems: "center", justifyContent: "center" },
 		field: { flexDirection: "row", alignItems: "center", margin: space.xs, minHeight: touchTarget, borderRadius: touchTarget / 2, borderCurve: "continuous", paddingLeft: space.md, backgroundColor: inset },
-		fieldInput: { fontFamily: "DMSans_400Regular", flex: 1, minHeight: touchTarget, color: t.textPrimary, fontSize: type.subheadline.fontSize, paddingVertical: space.sm, paddingHorizontal: 0 },
+		fieldInput: { fontFamily: font.regular, flex: 1, minHeight: touchTarget, color: t.textPrimary, fontSize: type.subheadline.fontSize, paddingVertical: space.sm, paddingHorizontal: 0 },
 		send: { width: touchTarget, height: touchTarget, borderRadius: radius.pill, overflow: "hidden", alignItems: "center", justifyContent: "center" },
 		sendDisc: { width: COMPOSER_DISC, height: COMPOSER_DISC, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: t.accent },
 		buttons: { gap: space.sm, paddingHorizontal: space.sm, paddingTop: space.sm, paddingBottom: space.sm },
 		pair: { flexDirection: "row", gap: space.sm },
 		half: { flex: 1 },
-		reason: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, paddingHorizontal: space.lg, paddingBottom: space.sm },
+		reason: { fontFamily: font.regular, color: t.textSecondary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, paddingHorizontal: space.lg, paddingBottom: space.sm },
 		code: { marginHorizontal: space.sm, marginBottom: space.xs, padding: space.md, borderRadius: radius.md, borderCurve: "continuous", backgroundColor: ANDROID ? t.bgBase : composerGlassSupported ? withAlpha(t.textPrimary, 0.06) : t.bgSurface, borderWidth: rowDividerWidth, borderColor: t.borderSubtle },
 		codeText: { fontFamily: t.fontMono, color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		form: { gap: space.md, paddingHorizontal: space.lg, paddingBottom: space.sm },
 		openForm: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.lg, paddingBottom: space.xxs },
-		openFormText: { fontFamily: "DMSans_600SemiBold", color: t.accent, fontSize: type.subheadline.fontSize, fontWeight: "600" },
+		openFormText: { fontFamily: font.semibold, color: t.accent, fontSize: type.subheadline.fontSize, fontWeight: "600" },
 		dim: { opacity: stateOpacity.disabled },
 	});
 };

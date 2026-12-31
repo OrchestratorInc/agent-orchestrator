@@ -108,7 +108,7 @@ function moreToneOf(counts: Map<PRLifecycle, number>): Tone | null {
 	return PR_TONES.merged;
 }
 
-const INDICATOR_WORDS: Record<Exclude<WorkerRowIndicator, null | "attention">, string> = {
+const INDICATOR_WORDS: Record<Exclude<WorkerRowIndicator, null | "input" | "attention">, string> = {
 	working: "Working",
 	review: "Review next",
 	ready: "Ready to merge",
@@ -118,7 +118,7 @@ const INDICATOR_WORDS: Record<Exclude<WorkerRowIndicator, null | "attention">, s
 /**
  * What a screen reader hears for a row: what the lead mark and pill show, in
  * words. The state follows the same source as the mark (the board's display
- * status), so a red "needs you" mark is never read out as "PR open".
+ * status), so a "needs you" mark is never read out as "PR open".
  */
 export function workerRowAccessibilityLabel({ title, project, indicator, displayStatus, statusLabel, pr, machine, updated, unreachable, unread = false, preview = "" }: {
 	title: string;
@@ -137,7 +137,7 @@ export function workerRowAccessibilityLabel({ title, project, indicator, display
 	/** The chat's latest message on one line. */
 	preview?: string;
 }): string {
-	const state = indicator === "attention"
+	const state = indicator === "input" || indicator === "attention"
 		? displayStatus || "Needs you"
 		: indicator === "ready" && pr?.merging
 			? "Merging"

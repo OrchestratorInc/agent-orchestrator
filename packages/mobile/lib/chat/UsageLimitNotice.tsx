@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState } from "react";
 import { AppState, StyleSheet, Text, View } from "react-native";
 import { rowDividerWidth } from "../divider";
 import { Feather } from "../icons";
-import { iconSize, radius, space, type } from "../tokens";
+import { font, iconSize, radius, space, type } from "../tokens";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import type { Theme } from "../theme";
 import { Button } from "../ui";
@@ -73,7 +73,7 @@ export function UsageLimitNotice({ turn }: { turn: ConversationTurn & { usageLim
 
 	return (
 		<View testID="usage-limit-notice" style={styles.notice}>
-			<Feather name="clock" size={iconSize.sm} color={t.amber} style={styles.icon} />
+			<Feather name="clock" size={iconSize.sm} color={t.orange} style={styles.icon} />
 			<View style={styles.body}>
 				<Text style={styles.title}>Usage limit reached</Text>
 				{turn.errorMessage ? <Text selectable style={styles.detail}>{turn.errorMessage}</Text> : null}
@@ -132,9 +132,9 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	handoff: { ...card, marginVertical: space.xs, flexDirection: "row", alignItems: "flex-start", gap: space.sm, borderColor: t.borderDefault, backgroundColor: t.bgSurface, padding: space.sm },
 	icon: { marginTop: space.hair },
 	body: { flex: 1, minWidth: 0, gap: space.xxs },
-	title: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
-	detail: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-	status: { fontFamily: "DMSans_500Medium", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
+	title: { fontFamily: font.semibold, color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
+	detail: { fontFamily: font.regular, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	status: { fontFamily: font.medium, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
 	actions: { flexDirection: "row", flexWrap: "wrap", gap: space.sm, marginTop: space.xs },
-	error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	error: { fontFamily: font.regular, color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 });

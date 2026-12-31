@@ -49,7 +49,7 @@ import { rowDividerWidth } from "../../lib/divider";
 import { SwipeToMerge } from "../../lib/SwipeToMerge";
 import { symbols } from "../../lib/symbols";
 import { toolbarIcon } from "../../lib/toolbarIcon";
-import { iconSize, space, touchTarget, type } from "../../lib/tokens";
+import { font, iconSize, space, touchTarget, type } from "../../lib/tokens";
 import { Button, Dot, EmptyState, ListSectionHeader } from "../../lib/ui";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundary";
@@ -188,7 +188,7 @@ function ReviewDetailContent() {
 	}, [autoReviewFailureId, dismissedAutoFailureId]);
 	useLayoutEffect(() => navigation.setOptions({
 		title: review ? `PR #${review.prNumber}` : "Pull request",
-		headerTitleStyle: { color: t.textPrimary, fontFamily: "DMSans_600SemiBold", fontWeight: "600" },
+		headerTitleStyle: { color: t.textPrimary, fontFamily: font.semibold, fontWeight: "600" },
 	}), [navigation, review?.prNumber, t.textPrimary]);
 	// Memoized: each new element re-registers the header's items, and the page
 	// re-renders on every poll while a review runs.
@@ -725,7 +725,7 @@ function ReviewerStatusRow({
 			stop();
 		};
 	}, [tickMs]);
-	const statusColor = status.kind === "working" ? t.orange : status.kind === "failed" ? t.red : t.textTertiary;
+	const statusColor = status.kind === "working" ? t.blue : status.kind === "failed" ? t.red : t.textTertiary;
 	return (
 		<Pressable accessibilityRole={openMode ? "button" : undefined} accessibilityLabel={openMode ? `Open reviewer ${openMode}. ${status.label}` : undefined} disabled={!openMode || disabled} onPress={onPress} android_ripple={rowFeedback.android_ripple} style={({ pressed }) => [styles.row, { paddingRight: trailingWidth === undefined ? OVERLAY_RESERVE : trailingWidth + OVERLAY_INSET + space.md }, pressed && rowFeedback.pressed]}>
 			<View style={styles.main}>
@@ -802,21 +802,21 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	main: { flex: 1, minWidth: 0, gap: space.hair },
 	trailing: { flexDirection: "row", alignItems: "center", gap: space.xxs },
 	eyebrow: { flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: 17 },
-	eyebrowText: { fontFamily: "DMSans_500Medium", flex: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
-	title: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight, fontWeight: "600", letterSpacing: -0.15 },
+	eyebrowText: { fontFamily: font.medium, flex: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
+	title: { fontFamily: font.semibold, color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight, fontWeight: "600", letterSpacing: -0.15 },
 	statusLine: { flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0 },
-	statusStrong: { fontFamily: "DMSans_600SemiBold", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
+	statusStrong: { fontFamily: font.semibold, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
 	statusWrap: { flexShrink: 1 },
 	statusFacts: { paddingLeft: STATUS_DOT + space.xs },
-	detail: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	detail: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	mono: { fontFamily: t.fontMono },
-	note: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: space.lg, paddingVertical: space.sm },
+	note: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: space.lg, paddingVertical: space.sm },
 	noteError: { color: t.red },
 	inlineNote: { flexDirection: "row", alignItems: "flex-start", gap: space.xs, paddingHorizontal: space.lg, paddingVertical: space.sm, borderBottomWidth: rowDividerWidth, borderBottomColor: t.borderSubtle },
-	inlineNoteText: { flex: 1, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	inlineNoteText: { flex: 1, fontFamily: font.regular, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	// The close glyph keeps its place at the row's end; its touch target spills past it.
 	dismiss: { width: touchTarget, height: touchTarget, marginVertical: -space.md, marginRight: -space.md, alignItems: "center", justifyContent: "center" },
-	inlineNoteStrong: { fontFamily: "DMSans_600SemiBold", fontWeight: "600" },
+	inlineNoteStrong: { fontFamily: font.semibold, fontWeight: "600" },
 	runRow: { paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.xxs, borderBottomWidth: rowDividerWidth, borderBottomColor: t.borderSubtle },
 	runHead: { flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: touchTarget },
 	runVerdict: { flex: 1, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },

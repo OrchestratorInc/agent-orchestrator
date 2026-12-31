@@ -42,7 +42,7 @@ import { LoadingState } from "./LoadingState";
 import { symbols } from "./symbols";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
-import { fontScaleCap, iconSize, radius, space, touchTarget, type } from "./tokens";
+import { font, fontScaleCap, iconSize, radius, space, touchTarget, type } from "./tokens";
 import type { PRDetailsRead } from "./usePRDetails";
 import { Dot, ListSectionHeader } from "./ui";
 
@@ -359,7 +359,7 @@ function ReviewCommentRow({
 	const gitLab = blockOnGitLab(block);
 	const verdict = comment.kind === "summary" && comment.verdict ? comment.verdict : undefined;
 	const tone = verdict ? verdictTone(verdict) : "muted";
-	const verdictColor = tone === "green" ? t.green : tone === "amber" ? t.amber : t.textTertiary;
+	const verdictColor = tone === "green" ? t.green : tone === "amber" ? t.orange : t.textTertiary;
 	const location = commentLocation(comment, !expanded);
 	const age = commentAge(comment.at);
 	const url = comment.url;
@@ -470,25 +470,25 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	rowHead: { paddingLeft: space.lg, paddingRight: space.lg + MENU_RESERVE - space.xs, paddingVertical: space.sm, gap: space.xxs, minHeight: touchTarget },
 	menuSlot: { position: "absolute", right: space.xs, top: space.xxs, height: touchTarget, justifyContent: "center" },
 	who: { flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0 },
-	name: { fontFamily: "DMSans_600SemiBold", fontWeight: "600", flexShrink: 1, color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
-	tag: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight },
-	age: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight, fontVariant: ["tabular-nums"] },
+	name: { fontFamily: font.semibold, fontWeight: "600", flexShrink: 1, color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
+	tag: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight },
+	age: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight, fontVariant: ["tabular-nums"] },
 	where: { flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0, paddingLeft: 20 + space.xs },
 	verdict: { flexDirection: "row", alignItems: "center", gap: space.xxs },
-	verdictText: { fontFamily: "DMSans_500Medium", fontWeight: "500", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	verdictText: { fontFamily: font.medium, fontWeight: "500", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	chip: { flexDirection: "row", alignItems: "center", gap: space.xxs, maxWidth: "60%", paddingHorizontal: space.xs, paddingVertical: 1, borderRadius: radius.xs, backgroundColor: t.bgSubtle },
 	chipText: { flexShrink: 1, fontFamily: t.fontMono, color: t.textSecondary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight },
-	preview: { flex: 1, fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	preview: { flex: 1, fontFamily: font.regular, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	body: { paddingLeft: space.lg + 20 + space.xs, paddingRight: space.lg, paddingBottom: space.md, gap: space.sm },
 	reply: { gap: space.xxs, paddingLeft: space.sm, borderLeftWidth: 2, borderLeftColor: t.borderDefault },
 	actions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm, paddingTop: space.xxs },
 	sentNote: { flexDirection: "row", alignItems: "center", gap: space.xxs, minHeight: 32 },
-	sentText: { fontFamily: "DMSans_500Medium", fontWeight: "500", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	sentText: { fontFamily: font.medium, fontWeight: "500", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	sendAll: { flexDirection: "row", paddingHorizontal: space.lg, paddingBottom: space.sm },
 	loading: { paddingVertical: space.lg, alignItems: "center" },
-	note: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: space.lg, paddingVertical: space.sm },
-	noteText: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	note: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: space.lg, paddingVertical: space.sm },
+	noteText: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	inlineNote: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.lg, paddingVertical: space.xs },
 	error: { color: t.red },
-	rowError: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingLeft: space.lg + 20 + space.xs, paddingRight: space.lg, paddingBottom: space.sm },
+	rowError: { fontFamily: font.regular, color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingLeft: space.lg + 20 + space.xs, paddingRight: space.lg, paddingBottom: space.sm },
 });

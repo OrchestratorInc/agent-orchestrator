@@ -51,7 +51,7 @@ export function toneColor(t: Theme, tone: Tone): string {
 		case "merged":
 			return t.purple;
 		case "warning":
-			return t.amber;
+			return t.orange;
 		case "error":
 			return t.red;
 		case "passive":

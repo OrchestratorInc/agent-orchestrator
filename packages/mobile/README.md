@@ -491,7 +491,7 @@ lib/
   pairingCode.ts     pairing-QR payload parser
   pairFlow.ts        applies a scanned code — race endpoints, verify, store the host
   store.tsx          app state + connection polling
-  theme.ts, ui.tsx   design primitives
+  theme.ts, tokens.ts, ui.tsx   design primitives; colours, corners and motion come from ../shared/theme/foundations.ts
 scripts/             ao-phone-proxy.js — superseded by Connect Mobile, kept for reference; current daemons refuse it
 ```
 

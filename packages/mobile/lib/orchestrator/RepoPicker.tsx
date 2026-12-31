@@ -9,7 +9,7 @@ import { Spinner } from "../Spinner";
 import { textSelectionColors } from "../textSelection";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { iconSize, radius, space, touchTarget, type } from "../tokens";
+import { font, iconSize, radius, space, touchTarget, type } from "../tokens";
 import { Button } from "../ui";
 import { cloudRepoProblem, gitHubPick, linkPick, shownRepositories, type GitHubPick } from "./repoChoices";
 import { baseName } from "../localProject/newLocalProject";
@@ -155,15 +155,15 @@ const makeStyles = (t: Theme) =>
 		rowOn: { backgroundColor: t.bgElevated },
 		dim: { opacity: 0.45 },
 		text: { flex: 1, minWidth: 0 },
-		name: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
-		detail: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		name: { fontFamily: font.medium, color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+		detail: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		check: { width: 22, height: 22, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, borderWidth: 2, borderColor: t.borderStrong },
 		checkOn: { backgroundColor: t.textPrimary, borderColor: t.textPrimary },
 		action: { gap: space.sm },
-		actionLabel: { flex: 1, fontFamily: "DMSans_500Medium", color: t.textSecondary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+		actionLabel: { flex: 1, fontFamily: font.medium, color: t.textSecondary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
 		field: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: touchTarget, paddingHorizontal: space.md, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault },
-		input: { flex: 1, minHeight: touchTarget, paddingVertical: 0, fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.callout.fontSize },
+		input: { flex: 1, minHeight: touchTarget, paddingVertical: 0, fontFamily: font.regular, color: t.textPrimary, fontSize: type.callout.fontSize },
 		loading: { paddingVertical: space.md, alignItems: "center" },
-		note: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: space.xs },
-		error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		note: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: space.xs },
+		error: { fontFamily: font.regular, color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	});

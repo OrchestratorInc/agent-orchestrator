@@ -6,7 +6,7 @@ import type { Host as PairedHost } from "./hosts";
 import { MachineSymbolPicker } from "./MachineSymbolPicker";
 import type { Theme } from "./theme";
 import { useThemeState, useThemedStyles } from "./ThemeProvider";
-import { space, type } from "./tokens";
+import { font, space, type } from "./tokens";
 import type { MachineEditor } from "./useMachineEditor";
 import { useGlassBarInset } from "./useHeaderOverlap";
 
@@ -105,6 +105,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	content: { paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.xxxl },
 	group: { marginTop: space.xl, gap: space.sm },
 	fields: { gap: space.sm },
-	heading: { fontFamily: "DMSans_500Medium", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
-	note: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	heading: { fontFamily: font.medium, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
+	note: { fontFamily: font.regular, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 });

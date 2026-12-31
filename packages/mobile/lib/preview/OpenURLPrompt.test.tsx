@@ -23,7 +23,7 @@ vi.mock("react-native", async () => {
 });
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardAvoidingView: "KeyboardAvoidingView" }));
 vi.mock("../textSelection", () => ({ textSelectionColors: () => ({ selectionColor: "sel" }) }));
-vi.mock("../tokens", () => ({ font: { regular: "r", semibold: "s" }, type: { headline: { fontSize: 17 }, body: { fontSize: 17 }, footnote: { fontSize: 13 } } }));
+vi.mock("../tokens", () => ({ font: { regular: "r", semibold: "s" }, radius: { md: 10, lg: 14 }, type: { headline: { fontSize: 17 }, body: { fontSize: 17 }, footnote: { fontSize: 13 } } }));
 vi.mock("../ThemeProvider", () => ({ useTheme: () => theme, useThemedStyles: (factory: (value: typeof theme) => unknown) => factory(theme) }));
 
 import { OpenURLPrompt } from "./OpenURLPrompt";

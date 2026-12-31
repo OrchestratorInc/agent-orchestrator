@@ -26,7 +26,7 @@ describe("mermaidPageHtml", () => {
 
 	it("does not write a background that is not a plain colour into the stylesheet", () => {
 		const html = page("graph TD; A-->B", "dark", "red; } body { display: none");
-		expect(html).toContain("background: #0a0a0a");
+		expect(html).toContain("background: #1c1b1a");
 		expect(html).not.toContain("display: none");
 	});
 });

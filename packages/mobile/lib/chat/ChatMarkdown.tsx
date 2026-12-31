@@ -17,7 +17,7 @@ import { HighlightedCodeText } from "./HighlightedCodeText";
 import { isMermaidFence } from "./mermaidFence";
 import { allowsUnderscoreEmphasis } from "./inlineEmphasis";
 import { parseBlocks, repairStreamingInline, type MarkdownBlock, type MarkdownListItem, type TableAlign } from "./markdownBlocks";
-import { iconSize, prose, radius, space, touchTarget, type } from "../tokens";
+import { font, iconSize, prose, radius, space, touchTarget, type } from "../tokens";
 import { menuAccessibility, useBubbleText } from "./bubbleText";
 import type { ChatExcerpt } from "./types";
 import { sessionLink } from "./automationMessages";
@@ -615,15 +615,15 @@ function count(text: string, char: string): number {
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		root: { gap: 10 },
-		body: { fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: prose.fontSize, lineHeight: prose.lineHeight },
+		body: { fontFamily: font.regular, color: t.textPrimary, fontSize: prose.fontSize, lineHeight: prose.lineHeight },
 		proseGap: { fontSize: 10, lineHeight: 10 },
 		// A heading opens a section, so it sits further from the text above it.
 		headingGap: { fontSize: 16, lineHeight: 16 },
-		heading: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.title3.fontSize, lineHeight: type.title3.lineHeight, fontWeight: "600", marginTop: space.xs },
+		heading: { fontFamily: font.semibold, color: t.textPrimary, fontSize: type.title3.fontSize, lineHeight: type.title3.lineHeight, fontWeight: "600", marginTop: space.xs },
 		// `##` and `###` label a paragraph: prose size, semibold.
 		subheading: { fontSize: prose.fontSize, lineHeight: prose.lineHeight },
 		minorHeading: { color: t.textSecondary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
-		strong: { fontFamily: "DMSans_600SemiBold", fontWeight: "600" },
+		strong: { fontFamily: font.semibold, fontWeight: "600" },
 		em: { fontStyle: "italic" },
 		strike: { textDecorationLine: "line-through" },
 		link: { color: t.highlight, textDecorationLine: "underline" },
@@ -635,7 +635,7 @@ const makeStyles = (t: Theme) =>
 		// items with inline code or links can render past the right edge.
 		listBody: { flex: 1, minWidth: 0 },
 		// The marker sits on the same line as prose, so it borrows prose leading.
-		marker: { fontFamily: "DMSans_400Regular", width: 20, flexShrink: 0, color: t.textTertiary, fontSize: type.subheadline.fontSize, lineHeight: prose.lineHeight, textAlign: "right" },
+		marker: { fontFamily: font.regular, width: 20, flexShrink: 0, color: t.textTertiary, fontSize: type.subheadline.fontSize, lineHeight: prose.lineHeight, textAlign: "right" },
 		// A drawn marker's column takes the numbered marker's width.
 		markerBox: { width: 20 },
 		bullet: { width: 5, height: 5, borderRadius: radius.pill, backgroundColor: t.textTertiary },
@@ -645,7 +645,7 @@ const makeStyles = (t: Theme) =>
 		inlineMarker: { color: t.textTertiary },
 		taskDone: { color: t.textTertiary, textDecorationLine: "line-through" },
 		quote: { borderLeftWidth: 2, borderLeftColor: t.borderStrong, paddingLeft: space.md },
-		quoteText: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: prose.fontSize, lineHeight: prose.lineHeight },
+		quoteText: { fontFamily: font.regular, color: t.textSecondary, fontSize: prose.fontSize, lineHeight: prose.lineHeight },
 		rule: { height: rowDividerWidth, backgroundColor: t.borderSubtle, marginVertical: space.xxs },
 		codeCard: { borderRadius: radius.md, borderCurve: "continuous", overflow: "hidden", borderWidth: rowDividerWidth, borderColor: t.borderSubtle, backgroundColor: t.bgColumn },
 		codeHeader: { paddingLeft: space.md, flexDirection: "row", alignItems: "center", borderBottomWidth: rowDividerWidth, borderBottomColor: t.borderSubtle },
@@ -659,16 +659,16 @@ const makeStyles = (t: Theme) =>
 		codeTextWrap: { flexShrink: 1 },
 		imageCard: { overflow: "hidden", borderRadius: radius.md, borderCurve: "continuous", borderWidth: rowDividerWidth, borderColor: t.borderSubtle, backgroundColor: t.bgColumn },
 		image: { width: "100%", minHeight: 190, maxHeight: 420 },
-		imageCaption: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: space.sm, paddingVertical: space.xs, borderTopWidth: rowDividerWidth, borderTopColor: t.borderSubtle },
-		imageFallback: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, fontStyle: "italic" },
+		imageCaption: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: space.sm, paddingVertical: space.xs, borderTopWidth: rowDividerWidth, borderTopColor: t.borderSubtle },
+		imageFallback: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, fontStyle: "italic" },
 		tableScroll: { flexGrow: 1 },
 		table: { flexGrow: 1, borderWidth: rowDividerWidth, borderColor: t.borderSubtle, borderRadius: radius.md, borderCurve: "continuous", overflow: "hidden" },
 		tableRow: { flexDirection: "row", borderTopWidth: rowDividerWidth, borderTopColor: t.borderSubtle },
 		tableHeader: { borderTopWidth: 0, backgroundColor: t.bgSubtle },
 		tableCell: { flexShrink: 0, paddingHorizontal: space.sm, paddingVertical: space.xs, borderLeftWidth: rowDividerWidth, borderLeftColor: t.borderSubtle },
 		tableFirstCell: { borderLeftWidth: 0 },
-		tableText: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-		tableHeaderText: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
+		tableText: { fontFamily: font.regular, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		tableHeaderText: { fontFamily: font.semibold, color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
 		tableCode: { fontSize: type.caption1.fontSize },
 	});
 

@@ -9,7 +9,7 @@ import { Feather } from "../icons";
 import { touchTarget } from "../platformTokens";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { iconSize, radius, space, type } from "../tokens";
+import { font, iconSize, radius, space, type } from "../tokens";
 
 /*
  * The desktop's tool-call geometry, at phone scale: a 14pt mark beside 13pt text
@@ -161,11 +161,11 @@ export function BoxCode({ value }: { value: string }) {
 function makeStyles(t: Theme) {
 	return StyleSheet.create({
 		chip: { flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: t.bgSubtle, borderRadius: radius.xs, borderCurve: "continuous", paddingVertical: space.hair, paddingLeft: space.xxs, paddingRight: space.xs },
-		chipText: { flexShrink: 1, minWidth: 0, color: t.textTertiary, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		chipText: { flexShrink: 1, minWidth: 0, color: t.textTertiary, fontFamily: font.regular, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		chipCode: { fontFamily: t.fontMono },
 		box: { borderRadius: radius.sm, borderCurve: "continuous", backgroundColor: t.bgSubtle, overflow: "hidden" },
 		boxHeader: { minHeight: 30, flexDirection: "row", alignItems: "center", paddingLeft: space.md, paddingRight: space.sm },
-		boxLabel: { flex: 1, color: t.textTertiary, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize },
+		boxLabel: { flex: 1, color: t.textTertiary, fontFamily: font.regular, fontSize: type.footnote.fontSize },
 		boxCopy: { padding: space.xxs },
 		boxCode: { color: t.textPrimary, fontFamily: t.fontMono, fontSize: type.footnote.fontSize, lineHeight: 18, paddingHorizontal: space.md, paddingBottom: space.md },
 	});

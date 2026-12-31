@@ -3,7 +3,7 @@ import { paddingAll } from "@expo/ui/jetpack-compose/modifiers";
 import { StyleSheet } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTheme, useThemeState } from "../ThemeProvider";
-import { iconSize, space } from "../tokens";
+import { font, iconSize, space } from "../tokens";
 import { fileDrawable } from "./fileIcons.android";
 import { reviewButtonLabel, type ReviewButtonProps } from "./ReviewButton.types";
 
@@ -35,7 +35,7 @@ export function ReviewButton({ count, onPress, bottomOffset = 0 }: ReviewButtonP
 					<Icon source={fileDrawable("review")} size={iconSize.xl} tint={t.onAccent} contentDescription={label.accessibilityLabel} />
 				</ExtendedFloatingActionButton.Icon>
 				<ExtendedFloatingActionButton.Text>
-					<Text color={t.onAccent} style={{ typography: "labelLarge", fontFamily: "DMSans_600SemiBold" }}>{label.title}</Text>
+					<Text color={t.onAccent} style={{ typography: "labelLarge", fontFamily: font.semibold }}>{label.title}</Text>
 				</ExtendedFloatingActionButton.Text>
 			</ExtendedFloatingActionButton>
 		</Host>

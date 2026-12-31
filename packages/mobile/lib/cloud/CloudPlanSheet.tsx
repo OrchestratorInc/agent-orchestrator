@@ -5,7 +5,7 @@ import { rowDividerWidth } from "../divider";
 import { LoadingState } from "../LoadingState";
 import type { Theme } from "../theme";
 import { useThemedStyles } from "../ThemeProvider";
-import { space, type } from "../tokens";
+import { font, space, type } from "../tokens";
 import { Button, SheetScreen } from "../ui";
 import { useCloud } from "./CloudProvider";
 import { planResetCopy } from "./errors";
@@ -93,10 +93,10 @@ export function CloudPlanSheet({ code, message, resetsAt }: PlanSheetParams) {
 }
 
 const makeStyles = (t: Theme) => StyleSheet.create({
-	reason: { marginTop: space.sm, fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
+	reason: { marginTop: space.sm, fontFamily: font.regular, color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
 	rows: { marginTop: space.lg },
 	loading: { marginTop: space.lg, paddingVertical: space.lg, alignItems: "center", borderTopWidth: rowDividerWidth, borderTopColor: t.borderSubtle },
 	action: { marginTop: space.lg, gap: space.sm },
-	error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-	note: { marginTop: space.md, fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	error: { fontFamily: font.regular, color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	note: { marginTop: space.md, fontFamily: font.regular, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 });

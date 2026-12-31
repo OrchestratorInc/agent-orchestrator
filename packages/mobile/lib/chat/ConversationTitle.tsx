@@ -5,7 +5,7 @@ import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
 import { WorkingOrchestratorFace } from "../orchestrator/WorkingOrchestratorFace";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { fontScaleCap, space, type } from "../tokens";
+import { font, fontScaleCap, space, type } from "../tokens";
 
 /**
  * What the bar leaves the title between its back button and actions menu: two
@@ -66,7 +66,7 @@ export function ConversationTitle({
 	// the bar's buttons ran the title under the actions menu.
 	const { width: windowWidth } = useWindowDimensions();
 	const maxWidth = Math.min(MAX_TITLE_WIDTH, windowWidth - BAR_CHROME);
-	const stateColor = state === "busy" ? t.orange : state === "ready" ? t.green : state === "stopped" ? t.red : t.amber;
+	const stateColor = state === "busy" ? t.blue : state === "ready" ? t.green : state === "stopped" ? t.red : t.orange;
 	const stateLabel = state ? conversationStateLabel(state) : undefined;
 
 	const shownSubtitle = owner ? `by ${owner.name}` : subtitle;
@@ -104,9 +104,9 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	header: { flexDirection: "row", alignItems: "center", gap: space.sm },
 	pressed: { opacity: 0.6 },
 	copy: { minWidth: 0, flexShrink: 1, alignItems: "flex-start", justifyContent: "center" },
-	title: { fontFamily: "DMSans_600SemiBold", maxWidth: "100%", color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600" },
+	title: { fontFamily: font.semibold, maxWidth: "100%", color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600" },
 	subtitleRow: { maxWidth: "100%", minHeight: type.footnote.lineHeight, flexDirection: "row", alignItems: "center", gap: space.xs },
-	subtitle: { fontFamily: "DMSans_400Regular", flexShrink: 1, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	subtitle: { fontFamily: font.regular, flexShrink: 1, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	// A squircle, not a circle: a softened square with the continuous corner curve.
 	dot: { flexShrink: 0, width: DOT, height: DOT, borderRadius: DOT * 0.32, borderCurve: "continuous" },
 });

@@ -5,7 +5,7 @@ import { rowDividerWidth } from "../divider";
 import { usePressFeedback } from "../pressFeedback";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { font, fontScaleCap, gutter, iconSize, space, touchTarget, type } from "../tokens";
+import { font, fontScaleCap, gutter, iconSize, radius, space, touchTarget, type } from "../tokens";
 import type { WorkspaceFileStatus } from "./api";
 import { FILE_ICON_SLOT, FileTypeIcon, FolderTypeIcon, LineCounts } from "./components";
 import { FileRowMenu, type FileRowAction } from "./FileRowMenu";
@@ -136,6 +136,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	detail: { ...type.footnote, color: t.textTertiary },
 	commentCount: { flexDirection: "row", alignItems: "center", gap: space.hair },
 	commentCountText: { ...type.footnote, fontFamily: font.medium, color: t.textSecondary },
-	changeDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: t.amber },
+	changeDot: { width: 7, height: 7, borderRadius: radius.pill, backgroundColor: t.amber },
 	divider: { height: rowDividerWidth, backgroundColor: t.borderSubtle, marginLeft: TEXT_INSET },
 });

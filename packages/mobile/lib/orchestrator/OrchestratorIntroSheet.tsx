@@ -2,7 +2,7 @@ import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import type { Theme } from "../theme";
 import { useThemedStyles } from "../ThemeProvider";
-import { space, type } from "../tokens";
+import { font, space, type } from "../tokens";
 import { Button, SheetScreen } from "../ui";
 import { OrchestratorFace } from "./OrchestratorFace";
 
@@ -47,8 +47,8 @@ export function OrchestratorIntroSheet({ onTurnOn, onNotNow }: { onTurnOn(): Pro
 
 const makeStyles = (t: Theme) => StyleSheet.create({
 	faces: { flexDirection: "row", justifyContent: "center", gap: space.md, marginTop: space.md },
-	title: { marginTop: space.lg, textAlign: "center", fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.title3.fontSize, lineHeight: type.title3.lineHeight },
-	body: { marginTop: space.md, fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
-	error: { marginTop: space.md, fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
+	title: { marginTop: space.lg, textAlign: "center", fontFamily: font.semibold, color: t.textPrimary, fontSize: type.title3.fontSize, lineHeight: type.title3.lineHeight },
+	body: { marginTop: space.md, fontFamily: font.regular, color: t.textSecondary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
+	error: { marginTop: space.md, fontFamily: font.regular, color: t.red, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
 	actions: { marginTop: space.xl, gap: space.sm },
 });

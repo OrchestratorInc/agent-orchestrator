@@ -43,7 +43,7 @@ export function InlineBanner({ tone, inComposer, icon, title: heading, body, act
 	const detail = progress ? undefined : retryDetail(title, body, action);
 	const busy = icon === "busy" || !!progress;
 	const centered = busy && !detail && !action && !secondary;
-	const color = busy ? t.textSecondary : tone === "danger" ? t.red : tone === "warning" ? t.amber : t.textSecondary;
+	const color = busy ? t.textSecondary : tone === "danger" ? t.red : tone === "warning" ? t.orange : t.textSecondary;
 	const stack = Boolean((action && secondary) || ((action || secondary) && (detail || onDismiss)));
 	const fullTitle = inComposer || (tone === "danger" && !detail && !action && !secondary && !onDismiss);
 	const actions = <>

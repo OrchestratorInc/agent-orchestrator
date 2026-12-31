@@ -40,7 +40,7 @@ import { Spinner } from "../lib/Spinner";
 import { useTheme, useThemedStyles } from "../lib/ThemeProvider";
 import { MOBILE_EVENTS } from "../lib/telemetry/events";
 import { mobileTelemetry } from "../lib/telemetry/runtime";
-import { iconSize, onCamera, radius, space, type } from "../lib/tokens";
+import { font, iconSize, onCamera, radius, space, type } from "../lib/tokens";
 import { backOr } from "../lib/backNavigation";
 
 export default function PairScreen() {
@@ -532,8 +532,8 @@ const makeStyles = (t: Theme) =>
 	},
 
 	gate: { flex: 1, alignItems: "center", justifyContent: "center", padding: space.xxl },
-	gateTitle: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.callout.fontSize, fontWeight: "600", marginTop: space.md },
-	gateHint: { fontFamily: "DMSans_400Regular",
+	gateTitle: { fontFamily: font.semibold, color: t.textPrimary, fontSize: type.callout.fontSize, fontWeight: "600", marginTop: space.md },
+	gateHint: { fontFamily: font.regular,
 		color: t.textSecondary,
 		fontSize: type.footnote.fontSize,
 		lineHeight: type.footnote.lineHeight,
@@ -553,8 +553,8 @@ const makeStyles = (t: Theme) =>
 	},
 	noticeLead: { width: iconSize.sm, height: type.subheadline.lineHeight, alignItems: "center", justifyContent: "center" },
 	noticeBody: { flex: 1, gap: space.xxs },
-	noticeTitle: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600" },
-	noticeText: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	noticeTitle: { fontFamily: font.semibold, color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600" },
+	noticeText: { fontFamily: font.regular, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	// Text buttons pad their label for the press state; pulled back by that
 	// padding so the first label lines up with the message above it.
 	noticeActions: { flexDirection: "row", flexWrap: "wrap", columnGap: space.xs, marginLeft: -space.md },

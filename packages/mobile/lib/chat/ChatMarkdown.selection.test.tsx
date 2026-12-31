@@ -506,7 +506,7 @@ it("steps headings down by level, keeping ## and ### semibold at prose size", ()
 	const flat = (style: unknown) => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
 	const headings = ["One", "Two", "Three", "Four"].map((label) => flat(renderer.root.find((node) => (node.type as string) === "UITextView" && node.children.includes(label)).props.style));
 	expect(headings.map((style) => [style.fontSize, style.fontFamily])).toEqual([
-		[18, "DMSans_600SemiBold"], [16, "DMSans_600SemiBold"], [16, "DMSans_600SemiBold"], [14, "DMSans_600SemiBold"],
+		[18, "Geist_600SemiBold"], [16, "Geist_600SemiBold"], [16, "Geist_600SemiBold"], [14, "Geist_600SemiBold"],
 	]);
 	act(() => renderer.unmount());
 });

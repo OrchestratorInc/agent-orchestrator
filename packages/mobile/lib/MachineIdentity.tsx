@@ -6,7 +6,7 @@ import { freshnessAccessibilityLabel, freshnessTone, type MachineFreshness } fro
 import { machineSymbolNames, type MachineAppearance } from "./machineAppearance";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
-import { space, type } from "./tokens";
+import { font, space, type } from "./tokens";
 
 /** A machine's glyph, drawn by the system. It is a picture only: the row or control around it carries the name. */
 export function MachineAvatar({ appearance, size = 22, color }: { appearance: MachineAppearance; size?: number; color?: string; testID?: string }) {
@@ -58,5 +58,5 @@ const styles = StyleSheet.create({
 
 const makeStyles = (t: Theme) => StyleSheet.create({
 	identity: { minWidth: 0, maxWidth: "48%", flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space.xs },
-	name: { flexShrink: 1, color: t.textSecondary, fontFamily: "DMSans_500Medium", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
+	name: { flexShrink: 1, color: t.textSecondary, fontFamily: font.medium, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
 });

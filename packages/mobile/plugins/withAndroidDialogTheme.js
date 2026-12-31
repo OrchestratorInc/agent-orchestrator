@@ -5,31 +5,33 @@ const { withAndroidStyles, withDangerousMod } = require("@expo/config-plugins");
 // React Native draws Alert.alert as an AppCompat AlertDialog, and Expo's base
 // theme leaves that dialog as AppCompat drew it in 2015: a grey slab with
 // square corners and teal, upper-case buttons. This plugin gives it Material
-// 3's shape (28dp corners, inset from the screen edges) in the app's own
+// 3's inset from the screen edges and the app's sheet corner, in the app's own
 // surfaces, ink and family, with sentence-case actions, so a confirmation
 // looks like the rest of the app.
 //
 // A native dialog cannot read the JS palette, so it takes the default palette
-// for the system's light or dark mode. `ANDROID_DIALOG_COLORS` mirrors
-// lib/theme.ts, and a test keeps the two in step.
+// for the system's light or dark mode, from the shared foundations. A test keeps
+// it in step with lib/theme.ts, which picks the same roles.
 
-const FONTS = path.join(__dirname, "..", "assets", "fonts", "dm-sans");
+const { base, dark, light } = require("../../shared/theme/foundations.json");
+
+const FONTS = path.dirname(require.resolve("@expo-google-fonts/geist/package.json"));
 
 /** Font resources, named as Android requires (lowercase, underscores). */
 const FONT_FILES = {
-	ao_dm_sans_regular: "DMSans_400Regular.ttf",
-	ao_dm_sans_medium: "DMSans_500Medium.ttf",
-	ao_dm_sans_semibold: "DMSans_600SemiBold.ttf",
+	ao_geist_regular: "400Regular/Geist_400Regular.ttf",
+	ao_geist_medium: "500Medium/Geist_500Medium.ttf",
+	ao_geist_semibold: "600SemiBold/Geist_600SemiBold.ttf",
 };
 
 const ANDROID_DIALOG_COLORS = {
 	// A card on the dark canvas; a sheet's white on the light one.
-	light: { surface: "#ffffff", title: "#27272a", message: "#52525c", action: "#27272a" },
-	dark: { surface: "#27272a", title: "#f5f5f5", message: "#a1a1a1", action: "#f5f5f5" },
+	light: { surface: light.card.hex, title: light.foreground.hex, message: light["muted-foreground"].hex, action: light.primary.hex },
+	dark: { surface: dark.secondary.hex, title: dark.foreground.hex, message: dark["muted-foreground"].hex, action: dark.primary.hex },
 };
 
 /** The text cursor and selection handles in RN fields: the palette's highlight. */
-const CONTROL_ACCENT = { light: "#1b4ed8", dark: "#4b7cf3" };
+const CONTROL_ACCENT = { light: light["color-brand-logo-text"].hex, dark: dark["color-brand-logo-text"].hex };
 
 function colorsXml(scheme) {
 	const c = ANDROID_DIALOG_COLORS[scheme];
@@ -51,7 +53,7 @@ const BACKGROUND_XML = `<?xml version="1.0" encoding="utf-8"?>
     android:insetTop="24dp"
     android:insetBottom="24dp">
   <shape android:shape="rectangle">
-    <corners android:radius="28dp" />
+    <corners android:radius="${parseInt(base["radius-settings-dialog-lg"].value, 10)}dp" />
     <solid android:color="@color/ao_dialog_surface" />
   </shape>
 </inset>
@@ -67,8 +69,8 @@ const STYLES_XML = `<?xml version="1.0" encoding="utf-8"?>
     <item name="android:textColorPrimary">@color/ao_dialog_title</item>
     <item name="android:textColorSecondary">@color/ao_dialog_message</item>
     <item name="android:textColorAlertDialogListItem">@color/ao_dialog_title</item>
-    <item name="android:fontFamily">@font/ao_dm_sans_regular</item>
-    <item name="fontFamily">@font/ao_dm_sans_regular</item>
+    <item name="android:fontFamily">@font/ao_geist_regular</item>
+    <item name="fontFamily">@font/ao_geist_regular</item>
     <item name="colorAccent">@color/ao_dialog_action</item>
     <item name="android:windowTitleStyle">@style/AoAlertDialog.Title</item>
     <item name="buttonBarButtonStyle">@style/AoAlertDialog.Action</item>
@@ -80,23 +82,23 @@ const STYLES_XML = `<?xml version="1.0" encoding="utf-8"?>
     <item name="android:textAppearance">@style/AoAlertDialog.TitleText</item>
     <!-- On the view as well: AppCompat's title keeps the platform face from
          its own appearance otherwise. -->
-    <item name="android:fontFamily">@font/ao_dm_sans_semibold</item>
-    <item name="fontFamily">@font/ao_dm_sans_semibold</item>
+    <item name="android:fontFamily">@font/ao_geist_semibold</item>
+    <item name="fontFamily">@font/ao_geist_semibold</item>
     <item name="android:textSize">20sp</item>
     <item name="android:textColor">@color/ao_dialog_title</item>
   </style>
   <style name="AoAlertDialog.TitleText" parent="TextAppearance.AppCompat.Title">
     <item name="android:textSize">20sp</item>
-    <item name="android:fontFamily">@font/ao_dm_sans_semibold</item>
-    <item name="fontFamily">@font/ao_dm_sans_semibold</item>
+    <item name="android:fontFamily">@font/ao_geist_semibold</item>
+    <item name="fontFamily">@font/ao_geist_semibold</item>
     <item name="android:textColor">@color/ao_dialog_title</item>
   </style>
   <style name="AoAlertDialog.Action" parent="Widget.AppCompat.Button.ButtonBar.AlertDialog">
     <item name="android:textAllCaps">false</item>
     <item name="textAllCaps">false</item>
     <item name="android:textSize">15sp</item>
-    <item name="android:fontFamily">@font/ao_dm_sans_semibold</item>
-    <item name="fontFamily">@font/ao_dm_sans_semibold</item>
+    <item name="android:fontFamily">@font/ao_geist_semibold</item>
+    <item name="fontFamily">@font/ao_geist_semibold</item>
     <item name="android:textColor">@color/ao_dialog_action</item>
     <item name="android:minWidth">64dp</item>
     <item name="android:paddingStart">16dp</item>

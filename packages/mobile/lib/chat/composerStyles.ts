@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { Platform, StyleSheet, useWindowDimensions } from "react-native";
 import { rowDividerWidth } from "../divider";
 import type { Theme } from "../theme";
-import { fontScaleCap, radius, space, touchTarget, type } from "../tokens";
+import { font, fontScaleCap, radius, space, touchTarget, type } from "../tokens";
 import { composerGlassSupported } from "./composer-glass";
 import { COMPOSER_FIELD_MAX_FLOOR, composerFieldMaxHeight, snapFieldToLines } from "./composerLayout";
 
@@ -111,10 +111,10 @@ export const composerStyleRules = (t: Theme) => StyleSheet.create({
 	// its own: Android's text field brings some from the platform's theme, which
 	// set the text further in than iOS's, and the row already insets the field.
 	//
-	// Android sets DM Sans high in its line, so the placeholder sat 2dp above
+	// Android sets Geist high in its line, so the placeholder sat 2dp above
 	// the plus and the mic; there the text starts that much lower, the field
 	// the same height.
-	input: { fontFamily: "DMSans_400Regular", flex: 1, minHeight: COMPOSER_FIELD_HEIGHT, maxHeight: COMPOSER_FIELD_MAX_HEIGHT, color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: COMPOSER_LINE_HEIGHT, paddingTop: space.md + ANDROID_TEXT_DROP, paddingBottom: space.md - ANDROID_TEXT_DROP, paddingHorizontal: 0, textAlignVertical: "top" },
+	input: { fontFamily: font.regular, flex: 1, minHeight: COMPOSER_FIELD_HEIGHT, maxHeight: COMPOSER_FIELD_MAX_HEIGHT, color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: COMPOSER_LINE_HEIGHT, paddingTop: space.md + ANDROID_TEXT_DROP, paddingBottom: space.md - ANDROID_TEXT_DROP, paddingHorizontal: 0, textAlignVertical: "top" },
 	// iOS wraps the field in `HardwareReturn`, which then holds the field's place in
 	// the row. A row of its own keeps the field's `flex: 1` on the horizontal axis,
 	// so the field still sets its own height.

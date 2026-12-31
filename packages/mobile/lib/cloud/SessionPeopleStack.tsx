@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
 import { useTheme } from "../ThemeProvider";
 import { orderSessionPeople, personInitials, personName, personStateLabel, SESSION_PEOPLE_SHOWN, sessionPeopleLabel, type SessionPerson } from "./sessionPeople";
+import { font } from "../tokens";
 
 const RING = 2;
 const OVERLAP = 6;
@@ -52,7 +53,7 @@ export function SessionPeopleStack({ people, list = people, me, size = DEFAULT_S
 			{shown.map((person, index) => (
 				<View
 					key={person.userId}
-					style={[styles.circle, { width: outer, height: outer, borderRadius: outer / 2, borderWidth: RING, borderColor: person.state === "working" ? t.orange : ring, backgroundColor: t.bgElevated }, index > 0 && { marginLeft: -OVERLAP }]}
+					style={[styles.circle, { width: outer, height: outer, borderRadius: outer / 2, borderWidth: RING, borderColor: person.state === "working" ? t.blue : ring, backgroundColor: t.bgElevated }, index > 0 && { marginLeft: -OVERLAP }]}
 				>
 					<PersonFace person={person} size={size} />
 				</View>
@@ -89,5 +90,5 @@ const styles = StyleSheet.create({
 	row: { flexDirection: "row", alignItems: "center" },
 	circle: { alignItems: "center", justifyContent: "center", overflow: "hidden" },
 	face: { alignItems: "center", justifyContent: "center", overflow: "hidden" },
-	initials: { fontFamily: "DMSans_600SemiBold", fontWeight: "600" },
+	initials: { fontFamily: font.semibold, fontWeight: "600" },
 });

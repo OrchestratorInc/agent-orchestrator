@@ -9,7 +9,7 @@ import { usePressFeedback } from "../pressFeedback";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
-import { iconSize, radius, space, type } from "../tokens";
+import { font, iconSize, radius, space, type } from "../tokens";
 import { ComposerGlass, composerGlassSupported } from "./composer-glass";
 import type { RankedSuggestion } from "./composerSuggestions";
 
@@ -146,11 +146,11 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	row: { minHeight: 56, flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.sm, paddingHorizontal: space.lg },
 	icon: { width: space.xxl, alignItems: "center" },
 	rowCopy: { flex: 1, minWidth: 0 },
-	label: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600" },
+	label: { fontFamily: font.semibold, color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600" },
 	detail: { fontFamily: type.footnote.fontFamily, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, marginTop: space.hair },
 	badge: { fontFamily: type.footnote.fontFamily, color: t.textTertiary, fontSize: type.footnote.fontSize, maxWidth: 96 },
 	separator: { height: rowDividerWidth, backgroundColor: t.borderSubtle, marginHorizontal: space.lg },
 	status: { minHeight: 56, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm, paddingHorizontal: space.lg },
 	statusText: { fontFamily: type.footnote.fontFamily, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-	notice: { fontFamily: type.footnote.fontFamily, color: t.amber, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: space.lg, paddingVertical: space.xs, borderTopWidth: rowDividerWidth, borderTopColor: t.borderSubtle },
+	notice: { fontFamily: type.footnote.fontFamily, color: t.orange, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: space.lg, paddingVertical: space.xs, borderTopWidth: rowDividerWidth, borderTopColor: t.borderSubtle },
 });

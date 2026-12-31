@@ -4,20 +4,26 @@
  *
  * The type:
  *
- *   - **DM Sans** for text and Geist Mono for code. Native chrome the system
- *     draws itself (navigation titles, tab labels) stays in SF Pro / Roboto.
+ *   - **Geist** for text and Geist Mono for code, as on desktop. Native chrome the
+ *     system draws itself (navigation titles, tab labels) stays in SF Pro / Roboto.
  *   - **A compact ramp**: 16/23 reading text, 14/19 secondary copy and a 13pt
  *     floor for metadata. Each step keeps the name of the Apple text style it
  *     scales with, which is what `fontScaleCap` is calibrated against.
  *   - **Weights of 400, 500 and 600 only.** Row titles and labels are medium;
  *     semibold is for titles and the rare emphasised word.
- *   - **No tracking at reading sizes.** DM Sans is spaced for text already; only
+ *   - **No tracking at reading sizes.** Geist is spaced for text already; only
  *     the largest titles tighten a little.
  *
  * Spacing is a 4pt grid with a 2pt half-step for dense rows. Radii, icon sizes
  * and motion follow the same idea: a short ladder of named steps chosen for a
  * job, not a number picked per screen.
+ *
+ * Tracking, corners, durations and the easing curve are desktop's, read from
+ * packages/shared/theme/foundations.ts. Type, spacing, icon and target sizes are
+ * the phone's own scale.
  */
+
+import { EASE_OUT, MOTION_MS, RADIUS_PX, TRACKING_EM } from "../../shared/theme/foundations.generated";
 
 export type TypeToken = {
 	fontFamily: string;
@@ -36,16 +42,16 @@ export type TypeToken = {
  * mapping in one place, and the type ramp below uses it.
  */
 export const font = {
-	regular: "DMSans_400Regular",
-	medium: "DMSans_500Medium",
-	semibold: "DMSans_600SemiBold",
+	regular: "Geist_400Regular",
+	medium: "Geist_500Medium",
+	semibold: "Geist_600SemiBold",
 	/** Display only: the board tabs' large title on Android (see `largeTitle`). */
-	bold: "DMSans_700Bold",
+	bold: "Geist_700Bold",
 	mono: "GeistMono_400Regular",
 } as const;
 
-/** The tracking scale, in em. */
-export const tracking = { tightXl: -0.02, tightLg: -0.01, tight: 0 } as const;
+/** Title tracking, in em. Reading sizes take none. */
+export const tracking = { tightXl: TRACKING_EM["tight-xl"], tightLg: TRACKING_EM["tight-lg"] } as const;
 
 /**
  * The ramp. Use the semantic name, not the number: a screen title is
@@ -66,12 +72,12 @@ export const type = {
 	title1: { fontFamily: font.semibold, fontSize: 26, lineHeight: 32, fontWeight: "600", letterSpacing: 26 * tracking.tightXl },
 	title2: { fontFamily: font.semibold, fontSize: 21, lineHeight: 28, fontWeight: "600", letterSpacing: 21 * tracking.tightLg },
 	title3: { fontFamily: font.semibold, fontSize: 18, lineHeight: 23, fontWeight: "600", letterSpacing: 18 * tracking.tightLg },
-	headline: { fontFamily: font.medium, fontSize: 16, lineHeight: 23, fontWeight: "500", letterSpacing: 16 * tracking.tight },
-	body: { fontFamily: font.regular, fontSize: 16, lineHeight: 23, fontWeight: "400", letterSpacing: 16 * tracking.tight },
-	callout: { fontFamily: font.regular, fontSize: 15, lineHeight: 21, fontWeight: "400", letterSpacing: 15 * tracking.tight },
-	subheadline: { fontFamily: font.regular, fontSize: 14, lineHeight: 19, fontWeight: "400", letterSpacing: 14 * tracking.tight },
-	footnote: { fontFamily: font.regular, fontSize: 13, lineHeight: 17, fontWeight: "400", letterSpacing: 13 * tracking.tight },
-	caption1: { fontFamily: font.medium, fontSize: 12, lineHeight: 16, fontWeight: "500", letterSpacing: 12 * tracking.tight },
+	headline: { fontFamily: font.medium, fontSize: 16, lineHeight: 23, fontWeight: "500", letterSpacing: 0 },
+	body: { fontFamily: font.regular, fontSize: 16, lineHeight: 23, fontWeight: "400", letterSpacing: 0 },
+	callout: { fontFamily: font.regular, fontSize: 15, lineHeight: 21, fontWeight: "400", letterSpacing: 0 },
+	subheadline: { fontFamily: font.regular, fontSize: 14, lineHeight: 19, fontWeight: "400", letterSpacing: 0 },
+	footnote: { fontFamily: font.regular, fontSize: 13, lineHeight: 17, fontWeight: "400", letterSpacing: 0 },
+	caption1: { fontFamily: font.medium, fontSize: 12, lineHeight: 16, fontWeight: "500", letterSpacing: 0 },
 	caption2: { fontFamily: font.medium, fontSize: 11, lineHeight: 14, fontWeight: "500", letterSpacing: 0 },
 } as const satisfies Record<string, TypeToken>;
 
@@ -85,7 +91,7 @@ export const prose: TypeToken = {
 	fontSize: 16,
 	lineHeight: 24,
 	fontWeight: "400",
-	letterSpacing: 16 * tracking.tight,
+	letterSpacing: 0,
 };
 
 export type TypeName = keyof typeof type;
@@ -109,18 +115,29 @@ export const space = {
 export const gutter = space.lg;
 
 /**
- * Radii. Nesting reads as one surface only when the inner radius is the outer
- * radius minus the padding between them — `concentric()` does that arithmetic
- * so a card and its inset children never disagree by a pixel.
+ * Radii: desktop's corner ladder, one rung up. A phone control is about half as
+ * tall again as desktop's, so the same corner reads sharper on it. Each step here
+ * takes the next larger desktop corner, and only `xs`, for marks too small to
+ * press, keeps its own. Change a corner in the shared foundations, not here.
+ *
+ *   xs   desktop xs        tags, checkboxes, inline code
+ *   sm   desktop md        chips and small tiles
+ *   md   desktop lg        buttons, fields, cards
+ *   lg   desktop panel     banners, menus, framed panels
+ *   xl   desktop composer  the composer, bubbles, toasts, grouped lists
+ *   xxl  desktop's largest dialog  full-width sheets
+ *
+ * Nesting reads as one surface only when the inner radius is the outer radius
+ * minus the padding between them.
  */
 export const radius = {
-	xs: 4,
-	sm: 8,
-	md: 12,
-	lg: 16,
-	xl: 20,
-	xxl: 28,
-	pill: 999,
+	xs: RADIUS_PX.xs,
+	sm: RADIUS_PX.md,
+	md: RADIUS_PX.lg,
+	lg: RADIUS_PX.panel,
+	xl: RADIUS_PX["chat-composer"],
+	xxl: RADIUS_PX["settings-dialog-lg"],
+	pill: RADIUS_PX.full,
 } as const;
 
 /**
@@ -176,7 +193,7 @@ export const rowIconWidth = 28;
 
 /**
  * A form sheet's `sheetCornerRadius`: the system's own shape on iOS (unset) and
- * Material 3's bottom-sheet corner on Android. Pass this rather than a number,
+ * `radius.xxl` on Android. Pass this rather than a number,
  * so a sheet keeps the platform's shape.
  */
 export { sheetCornerRadius } from "./platformTokens";
@@ -196,26 +213,19 @@ export const sheetInset = {
 } as const;
 
 /**
- * Motion. Fast and short for anything the user triggers repeatedly; longer
- * only when something enters the screen for the first time.
- *
- * The standard curve is a decelerating ease — quick off the mark, settled at
- * the end — which is what makes a transition feel like the system's own.
+ * Motion, on desktop's steps. Fast and short for anything the user triggers
+ * repeatedly; longer only when something enters the screen for the first time.
  */
 export const duration = {
 	instant: 0,
-	fast: 100,
-	base: 150,
-	slow: 220,
-	slower: 320,
+	fast: MOTION_MS.fast,
+	base: MOTION_MS.normal,
+	slow: MOTION_MS.moderate,
+	slower: MOTION_MS.panel,
 } as const;
 
-export const easingCurve = {
-	/** cubic-bezier control points — quick off the mark, settled at the end. */
-	standard: [0.2, 0, 0, 1] as const,
-	decelerate: [0.2, 0, 0, 1] as const,
-	accelerate: [0.4, 0, 1, 1] as const,
-} as const;
+/** Desktop's entry and exit curve, as cubic-bezier points: quick off the mark, settled at the end. */
+export const easingCurve = EASE_OUT;
 
 /** Spring configs for RN's Animated. */
 export const spring = {

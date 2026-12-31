@@ -136,6 +136,6 @@ const SEARCH_FROM = 20;
 
 const makeStyles = (t: Theme) => StyleSheet.create({
 	more: { fontFamily: type.footnote.fontFamily, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-	notice: { fontFamily: type.footnote.fontFamily, color: t.amber, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	notice: { fontFamily: type.footnote.fontFamily, color: t.orange, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	loading: { marginVertical: space.lg },
 });

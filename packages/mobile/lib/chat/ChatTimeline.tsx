@@ -193,7 +193,7 @@ import {
 	type PageSeams,
 } from "./timelineModel";
 import { stepOutcome } from "./stepOutcome";
-import { duration, fontScaleCap, iconSize, radius, type, space, touchTarget } from "../tokens";
+import { font, duration, fontScaleCap, iconSize, radius, type, space, touchTarget } from "../tokens";
 import { useFilesNavigation } from "../files/navigation";
 import { userFacingError } from "../connectionError";
 import { SentText } from "./SentText";
@@ -2337,7 +2337,7 @@ function CommandBody({ activity }: { activity: ConversationActivity }) {
 		{detail.arguments !== undefined ? <ChatBox label="Arguments" copyText={printable(detail.arguments)}><BoxCode value={printable(detail.arguments)} /></ChatBox> : null}
 		{detail.terminalInput ? <TerminalInput text={detail.terminalInput} truncated={detail.terminalInputTruncated} /> : null}
 		{output ? <ChatBox label={detail.error && !detail.output ? "Error" : "Output"} copyText={output}><BoxCode value={output} /></ChatBox> : null}
-		{detail.outputTruncated || detail.patchOutputTruncated ? <Text style={[styles.partial, { color: t.amber }]}>This output is longer than Orchestrator stores, so it stops early. Open the worktree shell for the full run.</Text> : detail.outputMayBePartial ? <Text style={styles.partial}>{detail.outputSource === "stream" ? "Streamed live; the provider may have omitted the beginning." : "The provider's rolled-up output may omit the beginning."} Open the worktree shell for the full run.</Text> : null}
+		{detail.outputTruncated || detail.patchOutputTruncated ? <Text style={[styles.partial, { color: t.orange }]}>This output is longer than Orchestrator stores, so it stops early. Open the worktree shell for the full run.</Text> : detail.outputMayBePartial ? <Text style={styles.partial}>{detail.outputSource === "stream" ? "Streamed live; the provider may have omitted the beginning." : "The provider's rolled-up output may omit the beginning."} Open the worktree shell for the full run.</Text> : null}
 		{Array.isArray(detail.files) ? <FileList files={detail.files} /> : null}
 	</View>;
 }
@@ -2474,7 +2474,7 @@ function PatchBlock({ patch, truncated, label = "Patch" }: { patch: string; trun
 		<ChatBox label={label} copyText={patch}>
 			<HighlightedCodeText code={patch} language="diff" style={styles.patchCode} />
 		</ChatBox>
-		{truncated ? <Text style={[styles.partial, { color: t.amber }]}>This patch is longer than Orchestrator stores. The complete change remains in the worktree.</Text> : null}
+		{truncated ? <Text style={[styles.partial, { color: t.orange }]}>This patch is longer than Orchestrator stores. The complete change remains in the worktree.</Text> : null}
 	</View>;
 }
 
@@ -2943,7 +2943,7 @@ function ChangedFiles({ turn, changed }: { turn: ConversationTurn; changed: Diff
 					style={({ pressed }) => [styles.fileRow, styles.fileRowTap, pressed && feedback.pressed]}
 				>{row}</Pressable>
 				: <View key={`${file.oldPath}:${file.path}`} style={styles.fileRow}>{row}</View>;
-		})}{turn.diff?.truncated ? <Text style={[styles.partial, { color: t.amber }]}>{files ? "Preview shortened. Open Review changes for the full diff." : "Preview shortened. Open the worktree shell for the full diff."}</Text> : null}</View> : null}
+		})}{turn.diff?.truncated ? <Text style={[styles.partial, { color: t.orange }]}>{files ? "Preview shortened. Open Review changes for the full diff." : "Preview shortened. Open the worktree shell for the full diff."}</Text> : null}</View> : null}
 	</View>;
 }
 
@@ -2958,7 +2958,7 @@ function RequestEcho({ title, detail }: { title: string; detail?: string }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	return <View style={styles.approvalResolved}>
-		<View style={[styles.approvalDot, { backgroundColor: t.amber }]} />
+		<View style={[styles.approvalDot, { backgroundColor: t.orange }]} />
 		<Text style={styles.approvalResolvedLabel}>{title}</Text>
 		{detail ? <Text selectable={ONE_LINE_SELECTABLE} numberOfLines={1} style={styles.approvalResolvedCommand}>{detail}</Text> : null}
 	</View>;
@@ -3004,7 +3004,7 @@ function ApprovalCard({ activity, busy, onDecide, handledBelow }: { activity: Co
 					})
 					.finally(() => setSubmitting(undefined));
 			},
-		}))} /></View> : <Text style={[styles.partial, { color: t.amber }]}>The agent offered no decisions Orchestrator can present. Open diagnostics from the host.</Text>}
+		}))} /></View> : <Text style={[styles.partial, { color: t.orange }]}>The agent offered no decisions Orchestrator can present. Open diagnostics from the host.</Text>}
 		{submitError ? <Text accessibilityRole="alert" selectable style={styles.validation}>{submitError}</Text> : null}
 	</View>;
 }
@@ -3073,7 +3073,7 @@ function UserInputCard({ activity, busy, onResolve, handledBelow }: { activity: 
 		void resolve("accept", values);
 	};
 	return <View style={styles.inputRequest}>
-		<View style={styles.inputRequestStatus}><View style={[styles.inputRequestDot, { backgroundColor: t.amber }]} /><Text style={styles.inputRequestStatusText}>{step.status}</Text></View>
+		<View style={styles.inputRequestStatus}><View style={[styles.inputRequestDot, { backgroundColor: t.orange }]} /><Text style={styles.inputRequestStatusText}>{step.status}</Text></View>
 		{promptCopy ? <Text style={styles.requestCopy}>{promptCopy}</Text> : null}
 		{activity.detail?.inputMode === "url" ? <View style={styles.urlBox}><Text selectable style={styles.urlText}>{url?.href ?? "The provider supplied an unsafe or invalid URL."}</Text></View> : null}
 		{activity.detail?.inputMode !== "url" && schema?.properties ? <View style={styles.form}>
@@ -3096,7 +3096,7 @@ function UserInputCard({ activity, busy, onResolve, handledBelow }: { activity: 
 						haptics.error();
 					});
 			}} /> : <ElicitationAction label={submitting ? "Sending…" : step.primaryLabel} primary reportsOutcome disabled={busy || submitting} onPress={submit} />}
-		</View> : <Text style={[styles.partial, { color: t.amber }]}>This request has no provider identity, so Orchestrator cannot answer it safely. Open diagnostics on the host.</Text>}
+		</View> : <Text style={[styles.partial, { color: t.orange }]}>This request has no provider identity, so Orchestrator cannot answer it safely. Open diagnostics on the host.</Text>}
 	</View>;
 }
 
@@ -3189,17 +3189,17 @@ const makeStyles = (t: Theme) => {
 		content: { paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: space.xxxl },
 		older: { alignSelf: "center", minHeight: touchTarget, justifyContent: "center", alignItems: "center", gap: space.xxs, paddingHorizontal: space.md, marginBottom: space.xs },
 		olderLine: { flexDirection: "row", gap: space.xs, alignItems: "center" },
-		olderReason: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, textAlign: "center" },
-		olderText: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize },
+		olderReason: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, textAlign: "center" },
+		olderText: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize },
 		// A turn's gaps: a reply's foot to the next prompt is the one break between
 		// turns, and a prompt sits close over its own reply. Each was a full 16pt,
 		// which with the copy button's row left a screen-height of air per exchange.
 		userRow: { alignItems: "flex-end", paddingTop: space.md, paddingBottom: space.xs },
-		author: { maxWidth: "88%", paddingHorizontal: space.xxs, paddingBottom: space.xxs, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, color: t.textTertiary },
+		author: { maxWidth: "88%", paddingHorizontal: space.xxs, paddingBottom: space.xxs, fontFamily: font.regular, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, color: t.textTertiary },
 		userBubble: { maxWidth: "88%", backgroundColor: userMessageSurfaceStyle(t).backgroundColor, borderRadius: radius.xl, borderCurve: "continuous", paddingHorizontal: space.lg, paddingVertical: space.md },
 		wholeBubble: { maxWidth: "100%" },
-		userText: { fontFamily: "DMSans_400Regular", color: userMessageSurfaceStyle(t).foregroundColor, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
-		delivery: { fontFamily: "DMSans_400Regular", marginTop: space.xxs, color: t.amber, fontSize: type.footnote.fontSize },
+		userText: { fontFamily: font.regular, color: userMessageSurfaceStyle(t).foregroundColor, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+		delivery: { fontFamily: font.regular, marginTop: space.xxs, color: t.orange, fontSize: type.footnote.fontSize },
 		attachments: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
 		attachmentsSpaced: { marginTop: space.sm },
 		attachmentTile: { overflow: "hidden", borderRadius: radius.sm, backgroundColor: t.bgColumn },
@@ -3208,15 +3208,15 @@ const makeStyles = (t: Theme) => {
 		// alignSelf keeps a chip its own height next to a tile: the row container's
 		// default stretch would otherwise blow it up to the tile's 104/160px.
 		attachmentChip: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: space.xs, borderRadius: radius.sm, overflow: "hidden", borderWidth: rowDividerWidth, borderColor: t.borderSubtle, paddingHorizontal: space.sm, paddingVertical: space.xs },
-		attachmentName: { fontFamily: "DMSans_400Regular", flexShrink: 1, color: t.textSecondary, fontSize: type.footnote.fontSize },
-		attachmentRetry: { fontFamily: "DMSans_600SemiBold", color: t.accent, fontSize: type.footnote.fontSize, fontWeight: "600" },
-		attachmentGone: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize },
+		attachmentName: { fontFamily: font.regular, flexShrink: 1, color: t.textSecondary, fontSize: type.footnote.fontSize },
+		attachmentRetry: { fontFamily: font.semibold, color: t.accent, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		attachmentGone: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize },
 		originMessage: { marginVertical: space.sm, borderLeftWidth: 2, borderLeftColor: t.borderStrong, paddingLeft: space.sm, gap: space.xxs },
 		originHeader: { flexDirection: "row", alignItems: "center", gap: space.xxs },
-		originLabel: { fontFamily: "DMSans_600SemiBold", color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600" },
-		originText: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
+		originLabel: { fontFamily: font.semibold, color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		originText: { fontFamily: font.regular, color: t.textSecondary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
 		originMore: { alignSelf: "flex-start", minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xxs },
-		originMoreText: { fontFamily: "DMSans_600SemiBold", color: t.accent, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		originMoreText: { fontFamily: font.semibold, color: t.accent, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		steerRow: { paddingBottom: space.xs },
 		assistantRow: { paddingTop: space.sm, paddingBottom: space.xs },
 		// What one side says in a row sits as close as the parts of one message do.
@@ -3224,14 +3224,14 @@ const makeStyles = (t: Theme) => {
 		closeBelow: { paddingBottom: space.xxs },
 		ownJoinsAbove: { borderTopRightRadius: radius.xs },
 		ownJoinsBelow: { borderBottomRightRadius: radius.xs },
-		bubbleText: { fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
-		sender: { fontFamily: "DMSans_600SemiBold", color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600", marginBottom: space.xxs },
+		bubbleText: { fontFamily: font.regular, color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+		sender: { fontFamily: font.semibold, color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600", marginBottom: space.xxs },
 		// The glyph lines up with the reply's left edge, and the row ends at its
 		// foot. The target reaches into the row's bottom padding rather than up
 		// over the text, where a long press selects.
 		systemSignal: { ...card, marginVertical: space.xs, flexDirection: "row", alignItems: "flex-start", gap: space.sm, borderColor: t.borderDefault, backgroundColor: t.bgSurface, padding: space.sm },
-		systemTitle: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.footnote.fontSize, fontWeight: "600" },
-		systemDetail: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, marginTop: space.hair },
+		systemTitle: { fontFamily: font.semibold, color: t.textPrimary, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		systemDetail: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, marginTop: space.hair },
 		activityWrap: { minWidth: 0 },
 		activityRow: { minHeight: STEP_ROW_HEIGHT, flexDirection: "row", alignItems: "center", gap: space.sm },
 		// A row with nothing to open is no touch target, so it is only as tall as
@@ -3242,70 +3242,70 @@ const makeStyles = (t: Theme) => {
 		// A step's line: mark, verb, then the target as a quiet chip. The verb holds
 		// its width beside a target, so a long path gives way first.
 		stepLine: { flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.xs },
-		stepVerb: { flexShrink: 1, color: t.textSecondary, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		stepVerb: { flexShrink: 1, color: t.textSecondary, fontFamily: font.regular, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		stepVerbFixed: { flexShrink: 0, maxWidth: "60%" },
-		stepExtra: { color: t.textFaint, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize },
-		stepServer: { flexShrink: 1, color: t.textFaint, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize },
+		stepExtra: { color: t.textFaint, fontFamily: font.regular, fontSize: type.footnote.fontSize },
+		stepServer: { flexShrink: 1, color: t.textFaint, fontFamily: font.regular, fontSize: type.footnote.fontSize },
 		stepStat: { fontFamily: t.fontMono, fontSize: type.footnote.fontSize, fontVariant: ["tabular-nums"], color: t.textFaint },
 		stepExit: { fontFamily: t.fontMono, fontSize: type.footnote.fontSize, fontVariant: ["tabular-nums"], color: t.textFaint },
 		commandBody: { gap: space.xs },
-		activityProgress: { fontFamily: "DMSans_400Regular", maxWidth: "28%", color: t.textFaint, fontSize: type.footnote.fontSize },
-		activityStopped: { fontFamily: "DMSans_600SemiBold", color: t.textFaint, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		activityProgress: { fontFamily: font.regular, maxWidth: "28%", color: t.textFaint, fontSize: type.footnote.fontSize },
+		activityStopped: { fontFamily: font.semibold, color: t.textFaint, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		activityDetail: { marginLeft: space.xl, marginBottom: space.xs, borderLeftWidth: rowDividerWidth, borderLeftColor: t.borderSubtle, paddingLeft: space.md, gap: space.xs },
 		terminalInput: { gap: space.xxs },
 		terminalInputTitle: { flexDirection: "row", alignItems: "center", gap: space.xxs },
-		reviewDecision: { fontFamily: "DMSans_600SemiBold", color: t.green, fontSize: type.footnote.fontSize, fontWeight: "600" },
-		risk: { fontFamily: "DMSans_600SemiBold", color: t.amber, fontSize: type.footnote.fontSize, fontWeight: "600" },
-		reviewRationale: { fontFamily: "DMSans_400Regular", color: t.textPrimary, backgroundColor: t.bgColumn, borderRadius: radius.sm, padding: space.sm, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		reviewDecision: { fontFamily: font.semibold, color: t.green, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		risk: { fontFamily: font.semibold, color: t.orange, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		reviewRationale: { fontFamily: font.regular, color: t.textPrimary, backgroundColor: t.bgColumn, borderRadius: radius.sm, padding: space.sm, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		runWrap: { minWidth: 0 },
 		runSummary: { minHeight: STEP_ROW_HEIGHT, flexDirection: "row", alignItems: "center", gap: space.sm },
-		runText: { fontFamily: "DMSans_400Regular", flexShrink: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-		runFailed: { fontFamily: "DMSans_600SemiBold", color: t.red, fontSize: type.footnote.fontSize, fontWeight: "600" },
-		runStopped: { fontFamily: "DMSans_600SemiBold", color: t.textFaint, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		runText: { fontFamily: font.regular, flexShrink: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		runFailed: { fontFamily: font.semibold, color: t.red, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		runStopped: { fontFamily: font.semibold, color: t.textFaint, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		subagent: { marginLeft: space.xl, marginBottom: space.xxs, borderLeftWidth: rowDividerWidth, borderLeftColor: t.borderStrong, paddingLeft: space.sm },
 		subagentHeader: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xs, paddingVertical: space.xs },
-		subagentLabel: { fontFamily: "DMSans_400Regular", flex: 1, color: t.textFaint, fontSize: type.footnote.fontSize },
-		detailCopy: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		subagentLabel: { fontFamily: font.regular, flex: 1, color: t.textFaint, fontSize: type.footnote.fontSize },
+		detailCopy: { fontFamily: font.regular, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		labelValue: { flexDirection: "row", gap: space.sm },
 		detailLabel: { minWidth: space.huge, color: t.textFaint, fontSize: type.footnote.fontSize, fontFamily: t.fontMono },
 		// Names a block of detail: what the agent typed, a tool's arguments or result.
-		detailHeading: { fontFamily: "DMSans_600SemiBold", color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		detailHeading: { fontFamily: font.semibold, color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		detailValue: { flex: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, fontFamily: t.fontMono },
 		output: { color: t.textSecondary, backgroundColor: t.bgColumn, borderRadius: radius.sm, padding: space.sm, fontFamily: t.fontMono, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		patchCode: { color: t.textPrimary, fontFamily: t.fontMono, fontSize: type.footnote.fontSize, lineHeight: 18, paddingHorizontal: space.md, paddingBottom: space.md },
-		partial: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize },
+		partial: { fontFamily: font.regular, color: t.textFaint, fontSize: type.footnote.fontSize },
 		turnWrap: { paddingTop: space.sm, paddingBottom: space.lg, gap: space.sm },
 		// The leading glyph lines up with the reply's text above it.
 		// A full touch target, so the controls' slop is inside it; the margins
 		// keep its footprint at the controls' size.
 		turnActions: { height: TURN_ACTION_SIZE + 2 * TURN_ACTION_SLOP, marginVertical: -TURN_ACTION_SLOP, flexDirection: "row", alignItems: "center", gap: space.xxs, marginLeft: -(TURN_ACTION_SIZE - iconSize.sm) / 2 },
 		turnAction: turnActionControl,
-		turnTime: { fontFamily: "DMSans_400Regular", paddingHorizontal: space.xs, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontVariant: ["tabular-nums"] },
+		turnTime: { fontFamily: font.regular, paddingHorizontal: space.xs, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontVariant: ["tabular-nums"] },
 		// Full width with a rule under it, matching the desktop's Working / Worked
 		// rows and the setup checklist header, so the line holds through the handoff.
 		// The live row: no divider, since it sits at the turn's open end and moves down with it.
 		liveRow: { minHeight: STEP_ROW_HEIGHT, flexDirection: "row", alignItems: "center", gap: space.sm },
-		liveLabel: { fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		liveLabel: { fontFamily: font.regular, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		liveStep: { flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.xs },
-		liveTime: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize, fontVariant: ["tabular-nums"] },
+		liveTime: { fontFamily: font.regular, color: t.textFaint, fontSize: type.footnote.fontSize, fontVariant: ["tabular-nums"] },
 		statusRow: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xs, paddingVertical: space.xs, borderBottomWidth: rowDividerWidth, borderBottomColor: t.borderDefault },
 		// Even-width digits, so the ticking timer doesn't shift as it counts.
 		turnTimer: { fontVariant: ["tabular-nums"] },
-		turnState: { fontFamily: "DMSans_500Medium", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
+		turnState: { fontFamily: font.medium, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
 		turnErrorWrap: { gap: space.xs },
-		turnErrorHeadline: { fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		turnErrorHeadline: { fontFamily: font.regular, color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		turnErrorToggle: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: space.xxs, minHeight: touchTarget },
-		turnErrorToggleLabel: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize },
+		turnErrorToggleLabel: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize },
 		planCard: { ...card, backgroundColor: t.bgSurface, borderColor: t.borderDefault, overflow: "hidden" },
 		planHeader: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.md },
 		changedHeader: { flexDirection: "row", alignItems: "center", paddingRight: space.sm },
 		changedToggle: { flex: 1, minWidth: 0 },
 		changedTitle: { flexShrink: 1 },
 		changedReview: { minHeight: REVIEW_PILL_HEIGHT, flexDirection: "row", alignItems: "center", gap: space.xxs, paddingHorizontal: space.sm, borderRadius: radius.pill, overflow: "hidden", backgroundColor: t.bgElevatedHover, borderWidth: rowDividerWidth, borderColor: t.borderDefault },
-		changedStat: { fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize },
-		changedReviewText: { fontFamily: "DMSans_500Medium", fontSize: type.footnote.fontSize, color: t.textPrimary },
-		planTitle: { fontFamily: "DMSans_600SemiBold", flex: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, fontWeight: "600" },
-		planLive: { fontFamily: "DMSans_600SemiBold", color: t.orange, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		changedStat: { fontFamily: font.regular, fontSize: type.footnote.fontSize },
+		changedReviewText: { fontFamily: font.medium, fontSize: type.footnote.fontSize, color: t.textPrimary },
+		planTitle: { fontFamily: font.semibold, flex: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		planLive: { fontFamily: font.semibold, color: t.blue, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		planBody: { paddingHorizontal: space.sm, paddingBottom: space.sm, gap: space.xs },
 		fileBody: { paddingHorizontal: space.sm, paddingBottom: space.sm, gap: space.xxs },
 		fileRow: { flexDirection: "row", alignItems: "center", gap: space.xs },
@@ -3319,36 +3319,36 @@ const makeStyles = (t: Theme) => {
 		fileStat: { color: t.textFaint, fontFamily: t.fontMono, fontSize: type.footnote.fontSize },
 		approvalRequest: { marginVertical: space.md, paddingHorizontal: space.hair, paddingTop: space.xs, paddingBottom: space.lg, gap: space.md },
 		approvalStatus: { flexDirection: "row", alignItems: "center", gap: space.sm },
-		approvalDot: { width: 7, height: 7, borderRadius: radius.pill, backgroundColor: t.amber },
-		approvalStatusText: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		approvalDot: { width: 7, height: 7, borderRadius: radius.pill, backgroundColor: t.orange },
+		approvalStatusText: { fontFamily: font.semibold, color: t.textPrimary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		approvalCommandSurface: { flexDirection: "row", alignItems: "flex-start", gap: space.sm, borderRadius: radius.md, borderCurve: "continuous", backgroundColor: t.bgSubtle, paddingHorizontal: space.md, paddingVertical: space.md },
 		approvalActions: { minHeight: 36, paddingTop: space.none },
 		approvalResolved: { minHeight: 38, marginVertical: space.sm, flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.hair },
-		approvalResolvedLabel: { fontFamily: "DMSans_600SemiBold", color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		approvalResolvedLabel: { fontFamily: font.semibold, color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		approvalResolvedCommand: { flex: 1, color: t.textFaint, fontSize: type.footnote.fontSize, fontFamily: t.fontMono },
 		settledRequest: { marginVertical: space.sm, borderLeftWidth: 2, borderLeftColor: t.borderStrong, paddingLeft: space.md, gap: space.md },
 		answeredQuestion: { gap: space.xxs },
-		answerLabel: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-		answerText: { fontFamily: "DMSans_500Medium", fontWeight: "500", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
-		answerEnding: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
-		requestCopy: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		answerLabel: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		answerText: { fontFamily: font.medium, fontWeight: "500", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+		answerEnding: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+		requestCopy: { fontFamily: font.regular, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		inputRequest: { marginVertical: space.md, paddingHorizontal: space.hair, paddingTop: space.xs, paddingBottom: space.xl, gap: space.md },
 		inputRequestStatus: { flexDirection: "row", alignItems: "center", gap: space.sm },
 		inputRequestDot: { width: 7, height: 7, borderRadius: radius.pill },
-		inputRequestStatusText: { fontFamily: "DMSans_600SemiBold", color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		inputRequestStatusText: { fontFamily: font.semibold, color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		inputActions: { minHeight: 36, flexDirection: "row", alignItems: "center", gap: space.hair, paddingTop: space.hair },
 		requestCommand: { flex: 1, color: t.textPrimary, fontFamily: t.fontMono, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		form: { gap: space.sm },
 		urlBox: { backgroundColor: t.bgColumn, borderRadius: radius.sm, padding: space.sm },
 		urlText: { color: t.textSecondary, fontFamily: t.fontMono, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-		validation: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		validation: { fontFamily: font.regular, color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		compaction: { alignSelf: "center", flexDirection: "row", alignItems: "center", gap: space.xs, marginVertical: space.sm, paddingHorizontal: space.sm, paddingVertical: space.xs, borderRadius: radius.pill, backgroundColor: t.bgSubtle },
-		compactionText: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize },
+		compactionText: { fontFamily: font.regular, color: t.textFaint, fontSize: type.footnote.fontSize },
 		errorCard: { ...card, marginVertical: space.sm, flexDirection: "row", gap: space.sm, backgroundColor: t.tintRed, padding: space.md },
-		errorTitle: { fontFamily: "DMSans_600SemiBold", color: t.red, fontSize: type.footnote.fontSize, fontWeight: "600" },
-		errorCopy: { fontFamily: "DMSans_400Regular", marginTop: space.xxs, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		errorTitle: { fontFamily: font.semibold, color: t.red, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		errorCopy: { fontFamily: font.regular, marginTop: space.xxs, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		empty: { paddingVertical: 90, alignItems: "center", paddingHorizontal: space.xxl },
 		emptyMascot: { marginBottom: space.lg },
-		emptyTitle: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.body.fontSize, fontWeight: "600" },
+		emptyTitle: { fontFamily: font.semibold, color: t.textPrimary, fontSize: type.body.fontSize, fontWeight: "600" },
 	});
 };

@@ -9,7 +9,7 @@ import { stateVisualOf } from "./prView";
 import { Spinner } from "./Spinner";
 import type { Theme } from "./theme";
 import { useTheme, useThemeState, useThemedStyles } from "./ThemeProvider";
-import { fontScaleCap, gutter, iconSize, radius, space, type } from "./tokens";
+import { font, fontScaleCap, gutter, iconSize, radius, space, type } from "./tokens";
 
 /**
  * The top of the PR page, as desktop's PR tab heads it: the state as a pill
@@ -102,9 +102,9 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	header: { paddingHorizontal: gutter, paddingTop: space.md, paddingBottom: space.lg, gap: space.sm },
 	topLine: { flexDirection: "row", alignItems: "center", gap: space.sm },
 	pill: { flexDirection: "row", alignItems: "center", gap: space.xxs, minHeight: 26, paddingHorizontal: space.sm, borderRadius: radius.pill, borderCurve: "continuous" },
-	pillLabel: { ...type.caption1, fontFamily: "DMSans_600SemiBold", fontWeight: "600" },
+	pillLabel: { ...type.caption1, fontFamily: font.semibold, fontWeight: "600" },
 	repo: { ...type.footnote, flex: 1, color: t.textSecondary },
-	number: { fontFamily: "DMSans_500Medium", fontWeight: "500", color: t.textTertiary },
+	number: { fontFamily: font.medium, fontWeight: "500", color: t.textTertiary },
 	title: { ...type.title3, color: t.textPrimary },
 	branches: { flexDirection: "row", alignItems: "center", gap: space.xxs, minWidth: 0 },
 	branch: { fontFamily: t.fontMono, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight, color: t.textSecondary, backgroundColor: t.bgSubtle, paddingHorizontal: space.xs, paddingVertical: space.hair, borderRadius: radius.xs, overflow: "hidden" },

@@ -96,7 +96,7 @@ function MessageMenu({ menu, onClosed, onSelectText }: { menu: OpenMenu; onClose
 	const leaving = useRef(false);
 	const shown = () => {
 		menu.setLifted(true);
-		progress.value = withTiming(1, reduceMotion ? { duration: CLOSE_MS } : { duration: duration.slow, easing: Easing.bezier(...easingCurve.standard) });
+		progress.value = withTiming(1, reduceMotion ? { duration: CLOSE_MS } : { duration: duration.slow, easing: Easing.bezier(...easingCurve) });
 	};
 	const finish = (then?: () => void) => {
 		menu.setLifted(false);

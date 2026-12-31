@@ -12,7 +12,7 @@ import { agentSheetRoute, modelSheetRoute } from "../sheetResult";
 import { spawnModelLabel } from "../spawnModel";
 import type { Theme } from "../theme";
 import { useThemedStyles } from "../ThemeProvider";
-import { iconSize, radius, space, type } from "../tokens";
+import { font, iconSize, radius, space, type } from "../tokens";
 import { useEffortSliderSwitch } from "../useEffortSlider";
 
 type Offer = { agents: RankedAgent[]; none?: string };
@@ -140,7 +140,7 @@ const makeStyles = (t: Theme) =>
 		list: { gap: space.xs },
 		row: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 56, paddingHorizontal: space.md, paddingVertical: space.sm, borderRadius: radius.md, backgroundColor: t.bgSurface },
 		rowOn: { backgroundColor: t.bgElevated },
-		title: { flex: 1, minWidth: 0, fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight },
-		value: { flexShrink: 1, fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight },
-		error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		title: { flex: 1, minWidth: 0, fontFamily: font.medium, color: t.textPrimary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight },
+		value: { flexShrink: 1, fontFamily: font.regular, color: t.textSecondary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight },
+		error: { fontFamily: font.regular, color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	});

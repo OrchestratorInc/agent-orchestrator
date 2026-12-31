@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
 import type { Theme } from "../theme";
 import { useThemedStyles } from "../ThemeProvider";
-import { space, type } from "../tokens";
+import { font, space, type } from "../tokens";
 import { ReplyBubble } from "./ReplyBubbles";
 
 const FACE = 20;
@@ -28,7 +28,7 @@ export function OrchestratorBubble({ look, name, note, urgent = false, onOpen, t
 const makeStyles = (t: Theme) => StyleSheet.create({
 	row: { paddingTop: space.sm, paddingBottom: space.xs, alignItems: "flex-start" },
 	header: { flexDirection: "row", alignItems: "center", gap: space.sm, marginBottom: space.xs },
-	name: { flexShrink: 1, fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
+	name: { flexShrink: 1, fontFamily: font.semibold, fontWeight: "600", color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
 	note: { fontFamily: type.footnote.fontFamily, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-	urgent: { color: t.amber },
+	urgent: { color: t.orange },
 });

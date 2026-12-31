@@ -5,7 +5,7 @@ import { haptics } from "../haptics";
 import { usePressFeedback } from "../pressFeedback";
 import type { Theme } from "../theme";
 import { useThemedStyles, useThemeState } from "../ThemeProvider";
-import { fontScaleCap, radius, space, type } from "../tokens";
+import { font, fontScaleCap, radius, space, type } from "../tokens";
 import { isReplyToYourself, messagePreview } from "./messageReactions";
 import { useOrchestratorChat } from "./orchestratorChatContext";
 
@@ -43,7 +43,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	bar: { width: 2.5, borderRadius: radius.pill, backgroundColor: t.textPrimary },
 	barOnTint: { opacity: 0.6 },
 	words: { flexShrink: 1, minWidth: 0 },
-	name: { fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	name: { fontFamily: font.semibold, fontWeight: "600", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	preview: { ...type.footnote, color: t.textSecondary },
 	previewOnTint: { color: "#fff" },
 });

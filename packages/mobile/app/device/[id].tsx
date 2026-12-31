@@ -25,7 +25,7 @@ import { SettingsButtonRow, SettingsForm, SettingsSection } from "../../lib/Sett
 import { HostScope, useApp } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemeState, useThemedStyles } from "../../lib/ThemeProvider";
-import { iconSize, space, type } from "../../lib/tokens";
+import { iconSize, radius, space, type } from "../../lib/tokens";
 import { Button, EmptyState, MASCOT_ASPECT } from "../../lib/ui";
 import { useForeground } from "../../lib/useForeground";
 import { useReleaseGuard, type ReleaseGuard } from "../../lib/useReleaseGuard";
@@ -703,12 +703,12 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// The two floating surfaces share one look: the app's elevated surface with
 	// a hairline, rounded as a pill, so they read as controls over the device.
 	pill: { position: "absolute", left: space.md, right: space.md, height: PILL_HEIGHT, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.xs, borderRadius: PILL_HEIGHT / 2, borderCurve: "continuous", backgroundColor: t.bgElevated, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault },
-	done: { height: 40, paddingHorizontal: space.lg, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: t.bgSurface },
+	done: { height: 40, paddingHorizontal: space.lg, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: t.bgSurface },
 	doneText: { ...type.headline, color: t.textPrimary },
 	titleBlock: { flex: 1, alignItems: "center" },
 	title: { ...type.headline, color: t.textPrimary },
 	subtitle: { ...type.caption1, color: t.textSecondary },
-	pillIcon: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: t.bgSurface },
+	pillIcon: { width: 40, height: 40, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: t.bgSurface },
 	bottomRow: { position: "absolute", left: space.md, right: space.md, flexDirection: "row", justifyContent: "center", alignItems: "center", gap: space.sm },
 	capsule: { height: CAPSULE_HEIGHT, flexDirection: "row", alignItems: "center", borderRadius: CAPSULE_HEIGHT / 2, borderCurve: "continuous", overflow: "hidden", backgroundColor: t.bgElevated, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault },
 	capsuleButton: { height: CAPSULE_HEIGHT, flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.lg },

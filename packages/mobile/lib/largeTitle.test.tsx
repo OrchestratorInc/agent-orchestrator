@@ -105,7 +105,7 @@ describe("useLargeTitle", () => {
 		const title = bar.root.findByType("AnimatedText" as never).props;
 		expect(title).toMatchObject({ children: "Workers", accessibilityRole: "header" });
 		// As heavy as iOS's large title, in the app's own face rather than its semibold.
-		expect(title.style[0]).toMatchObject({ fontFamily: "DMSans_700Bold", fontSize: 26 });
+		expect(title.style[0]).toMatchObject({ fontFamily: "Geist_700Bold", fontSize: 26 });
 		// A bold weight would send Android looking for a bold style of the family, which is not registered.
 		expect(title.style[0]).not.toHaveProperty("fontWeight");
 	});

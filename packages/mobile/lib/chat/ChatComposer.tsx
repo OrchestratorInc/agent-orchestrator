@@ -29,7 +29,7 @@ import { usePressFeedback } from "../pressFeedback";
 import type { ComposerMachineState } from "../machineFreshness";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { fontScaleCap, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
+import { font, fontScaleCap, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
 import { Button } from "../ui";
 import { useReducedMotion } from "../useReducedMotion";
 import { DictationField } from "../voice/DictationField";
@@ -1481,7 +1481,7 @@ function Composer({
 				onAccessibilityTap={onRestoreRequest}
 				style={styles.restore}
 			>
-				<AppSymbol name={request.kind === "approval" ? approvalGlyph : "chat"} size={iconSize.xs} color={t.amber} />
+				<AppSymbol name={request.kind === "approval" ? approvalGlyph : "chat"} size={iconSize.xs} color={t.orange} />
 				<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.restoreText}>{request.title}</Text>
 				<View importantForAccessibility="no-hide-descendants">
 					<Button title="Answer" variant="secondary" onPress={onRestoreRequest} />
@@ -1496,7 +1496,7 @@ function Composer({
 				onAccessibilityTap={connectorRestore.onRestore}
 				style={styles.restore}
 			>
-				<AppSymbol name={connectorGlyph} size={iconSize.xs} color={t.amber} />
+				<AppSymbol name={connectorGlyph} size={iconSize.xs} color={t.orange} />
 				<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.restoreText}>{connectorRestore.title}</Text>
 				<View importantForAccessibility="no-hide-descendants">
 					<Button title="Answer" variant="secondary" onPress={connectorRestore.onRestore} />
@@ -1703,7 +1703,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	chipTouch: { marginVertical: -CHIP_SLOP, paddingVertical: CHIP_SLOP },
 	chipShadow: { position: "absolute", top: CHIP_SLOP, left: 0, right: 0, height: CHIP_HEIGHT, borderRadius: radius.pill, borderCurve: "continuous", boxShadow: FLOATING_SHADOW_TIGHT },
 	// Never shrunk: the chips scroll sideways, so a count is shown whole rather than cut to "+..".
-	chipText: { fontFamily: "DMSans_600SemiBold", flexShrink: 0, color: t.textSecondary, fontSize: type.footnote.fontSize, fontWeight: "600" },
+	chipText: { fontFamily: font.semibold, flexShrink: 0, color: t.textSecondary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 	chipCount: { fontFamily: t.fontMono, flexShrink: 0, fontSize: type.footnote.fontSize },
 	quotes: { maxHeight: 120, flexGrow: 0, marginTop: space.xxs },
 	quote: { minHeight: touchTarget, marginHorizontal: space.sm, flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.sm },
@@ -1729,14 +1729,14 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	roundRetry: { backgroundColor: t.accentTint },
 	dictating: { backgroundColor: t.red },
 	// The way back to a request the user pushed aside to type instead.
-	restore: { flexDirection: "row", alignItems: "center", gap: space.xs, paddingVertical: space.xxs, paddingLeft: space.lg, paddingRight: space.xxs, borderRadius: radius.pill, borderCurve: "continuous", backgroundColor: t.tintAmber },
+	restore: { flexDirection: "row", alignItems: "center", gap: space.xs, paddingVertical: space.xxs, paddingLeft: space.lg, paddingRight: space.xxs, borderRadius: radius.pill, borderCurve: "continuous", backgroundColor: t.tintOrange },
 	machineNote: { flexDirection: "row", alignItems: "center", gap: space.xs + 2, paddingHorizontal: space.lg },
 	machineNoteText: { ...type.footnote, flexShrink: 1, color: t.textSecondary },
-	restoreText: { fontFamily: "DMSans_600SemiBold", flex: 1, minWidth: 0, color: t.amber, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
+	restoreText: { fontFamily: font.semibold, flex: 1, minWidth: 0, color: t.orange, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
 	// The context meter's chip: the bar carries the reading, the label names it.
 	contextTrack: { width: 34, height: 4, borderRadius: radius.pill, overflow: "hidden", backgroundColor: t.bgSubtle },
 	contextFill: { height: 4, borderRadius: radius.pill },
-	contextText: { fontFamily: "DMSans_600SemiBold", fontSize: type.footnote.fontSize, fontWeight: "600" },
+	contextText: { fontFamily: font.semibold, fontSize: type.footnote.fontSize, fontWeight: "600" },
 	tabular: { fontVariant: ["tabular-nums"] },
 	// As tall as the row; it yields before the controls do.
 	steerAction: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
@@ -1747,7 +1747,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	queueDock: { overflow: "hidden", backgroundColor: t.bgElevated, borderWidth: rowDividerWidth, borderColor: t.borderDefault, borderRadius: radius.lg, borderCurve: "continuous" },
 	queueRow: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.md, paddingRight: space.xxs },
 	queueRowDivider: { borderTopWidth: rowDividerWidth, borderTopColor: t.borderSubtle },
-	queueText: { fontFamily: "DMSans_500Medium", flex: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
+	queueText: { fontFamily: font.medium, flex: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
 	queueSteer: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
 	queueDelete: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
 });

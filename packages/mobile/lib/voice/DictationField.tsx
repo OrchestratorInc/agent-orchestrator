@@ -3,7 +3,7 @@ import { StyleSheet, Text, View, type LayoutChangeEvent, type StyleProp, type Vi
 import Animated, { useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { fontScaleCap, space, type } from "../tokens";
+import { font, fontScaleCap, space, type } from "../tokens";
 import { useReducedMotion } from "../useReducedMotion";
 import type { VoiceState } from "./types";
 
@@ -119,5 +119,5 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// The caller gives it the field's own resting height, so swapping the field
 	// for this moves nothing.
 	field: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.sm },
-	label: { flex: 1, minWidth: 0, fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
+	label: { flex: 1, minWidth: 0, fontFamily: font.regular, color: t.textSecondary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
 });
