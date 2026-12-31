@@ -4339,6 +4339,7 @@
 	"chat.startup.failed": "会话设置失败",
 	"chat.startup.usageLimited": "智能体的账户已达到使用上限，因此无法启动此会话。你发送的消息已保存。请在限额重置后重试，或使用其他模型、账户或智能体启动新会话。",
 	"chat.startup.usageLimitedNoRetry": "智能体的账户已达到使用上限，因此无法启动此会话。请在限额重置后启动新会话，或使用其他模型、账户或智能体。",
+	"chat.startup.usageLimitedResumed": "智能体的账户已达到使用上限，因此无法启动此会话。请在限额重置后重试，或使用其他模型、账户或智能体启动新会话。如果你的消息显示为失败，请在会话启动后重新发送。",
 	"chat.background.count_one": "{{count}} 条后台更新",
 	"chat.background.count_other": "{{count}} 条后台更新",
 	"chat.background.waiting_one": "{{count}} 条更新等待中",

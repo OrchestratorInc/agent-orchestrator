@@ -4428,6 +4428,7 @@
 	"chat.startup.failed": "Session setup failed",
 	"chat.startup.usageLimited": "The agent's account reached its usage limit, so this session could not start. Any message you sent is saved. Retry after the limit resets, or start a new session with another model, account or agent.",
 	"chat.startup.usageLimitedNoRetry": "The agent's account reached its usage limit, so this session could not start. Start a new one after the limit resets, or use another model, account or agent.",
+	"chat.startup.usageLimitedResumed": "The agent's account reached its usage limit, so this session could not start. Retry after the limit resets, or start a new session with another model, account or agent. If your message shows as failed, send it again once the session starts.",
 	"chat.background.count_one": "{{count}} background update",
 	"chat.background.count_other": "{{count}} background updates",
 	"chat.background.waiting_one": "{{count}} update waiting",

@@ -4336,6 +4336,7 @@
 	"chat.startup.failed": "Oturum kurulumu başarısız oldu",
 	"chat.startup.usageLimited": "Ajanın hesabı kullanım sınırına ulaştığı için bu oturum başlatılamadı. Gönderdiğiniz mesajlar kaydedildi. Sınır sıfırlandıktan sonra yeniden deneyin veya başka bir model, hesap ya da ajanla yeni bir oturum başlatın.",
 	"chat.startup.usageLimitedNoRetry": "Ajanın hesabı kullanım sınırına ulaştığı için bu oturum başlatılamadı. Sınır sıfırlandıktan sonra yeni bir oturum başlatın veya başka bir model, hesap ya da ajan kullanın.",
+	"chat.startup.usageLimitedResumed": "Ajanın hesabı kullanım sınırına ulaştığı için bu oturum başlatılamadı. Sınır sıfırlandıktan sonra yeniden deneyin veya başka bir model, hesap ya da ajanla yeni bir oturum başlatın. Mesajınız başarısız olarak görünüyorsa oturum başladıktan sonra yeniden gönderin.",
 	"chat.background.count_one": "{{count}} arka plan güncellemesi",
 	"chat.background.count_other": "{{count}} arka plan güncellemesi",
 	"chat.background.waiting_one": "{{count}} güncelleme bekliyor",

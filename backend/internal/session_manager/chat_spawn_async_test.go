@@ -903,6 +903,22 @@ func TestResumeFailedAsyncChatSpawnExistingConversationBypassesLaunchTuning(t *t
 	}
 }
 
+func TestResumeFailedAsyncChatSpawn_UsageLimitDoesNotPromiseToSendAFailedMessage(t *testing.T) {
+	m, st, _ := newChatManager(t, &recordingLauncher{startErr: ports.ErrChatUsageLimited})
+	st.sessions["mer-1"] = domain.SessionRecord{
+		ID: "mer-1", ProjectID: chatTestProject, Kind: domain.KindWorker,
+		Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
+		ProvisionState: domain.SessionProvisionFailed,
+		Metadata:       domain.SessionMetadata{WorkspacePath: t.TempDir(), Branch: "ao/mer-1", ProviderConversationID: "thread-existing"},
+	}
+	if _, err := m.ResumeAgentWithMode(context.Background(), "mer-1"); !errors.Is(err, ports.ErrChatUsageLimited) {
+		t.Fatalf("retry error = %v, want the usage limit", err)
+	}
+	if stored := st.sessions["mer-1"]; stored.ProvisionState != domain.SessionProvisionFailed || stored.ProvisionError != usageLimitedResumedStartMessage {
+		t.Fatalf("provision = %q %q, want failed with advice to resend", stored.ProvisionState, stored.ProvisionError)
+	}
+}
+
 func TestResumeFailedAsyncChatSpawnResetsChecklist(t *testing.T) {
 	for _, live := range []bool{false, true} {
 		for _, failure := range []string{"", "drain", "ready"} {
