@@ -14,6 +14,8 @@ import { Pressable } from "./ui/pressable";
 
 const OPEN_KEY = "ao.slides.notesOpen";
 const SAVE_DELAY_MS = 1_500;
+/** Typing without a pause is saved at least this often. */
+const SAVE_MAX_WAIT_MS = 5_000;
 const FORMATS = [
 	{ command: "bold", icon: Bold, label: "artifacts.slides.tools.bold" },
 	{ command: "italic", icon: Italic, label: "artifacts.slides.tools.italic" },
@@ -141,6 +143,8 @@ function NotesField({ html, index, onFollow, onFormats, onSave, slides }: {
 	const typed = useRef(false);
 	const mounted = useRef(false);
 	const timer = useRef<number | undefined>(undefined);
+	// When the text waiting to be saved began to wait.
+	const waitingSince = useRef<number | null>(null);
 	const [empty, setEmpty] = useState(!html);
 	const latest = useRef({ html, index, onFollow, onSave, slides, t });
 	latest.current = { html, index, onFollow, onSave, slides, t };
@@ -162,7 +166,8 @@ function NotesField({ html, index, onFollow, onFormats, onSave, slides }: {
 		};
 		const later = (field: HTMLElement) => {
 			window.clearTimeout(timer.current);
-			timer.current = window.setTimeout(() => flush(field), SAVE_DELAY_MS);
+			waitingSince.current ??= Date.now();
+			timer.current = window.setTimeout(() => flush(field), Math.max(0, Math.min(SAVE_DELAY_MS, waitingSince.current + SAVE_MAX_WAIT_MS - Date.now())));
 		};
 		/** Saves what was typed. `leaving`: the field is about to show something else, so it cannot try again. */
 		const flush = (field: HTMLElement, leaving = false) => {
@@ -173,6 +178,7 @@ function NotesField({ html, index, onFollow, onFormats, onSave, slides }: {
 			const { onSave: save } = latest.current;
 			if (!save && !leaving) return;
 			typed.current = false;
+			waitingSince.current = null;
 			if (next === before) return;
 			if (!save) return lose(next);
 			if (!leaving) sent.current = next;
@@ -204,6 +210,7 @@ function NotesField({ html, index, onFollow, onFormats, onSave, slides }: {
 			const merged = mergeNotes(before, typed.current ? shown : before, theirs);
 			base.current = theirs;
 			typed.current = merged.html !== theirs;
+			if (!typed.current) waitingSince.current = null;
 			if (merged.html !== shown) {
 				showNotes(field, merged.html);
 				setEmpty(!merged.html);
