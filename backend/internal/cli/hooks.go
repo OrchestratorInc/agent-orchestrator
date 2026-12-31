@@ -354,7 +354,7 @@ func normalizeHookPayload(payload []byte) []byte {
 // hookAgentSessionIDForHarness is shared by worker and reviewer hooks. Cline
 // must not inherit generic task/conversation aliases when its parser rejects them.
 func hookAgentSessionIDForHarness(agent string, payload []byte) string {
-	if agent == "cline" {
+	if agent == "cline" || agent == "jcode" {
 		id, _ := activitydispatch.AgentSessionID(agent, payload)
 		return id
 	}
@@ -1053,6 +1053,11 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	}
 	if agent == string(domain.HarnessOpenInterpreter) && !openinterpreter.IsRootHook(payload) {
 		return nil
+	}
+	if agent == "jcode" && len(bytes.TrimSpace(payload)) == 0 {
+		// JCode runs hooks detached with stdin closed and passes the event
+		// (session_id, cwd, turn fields) as JSON in this variable instead.
+		payload = []byte(os.Getenv("JCODE_HOOK_PAYLOAD"))
 	}
 	if shouldEmitSessionStartContext(agent, event) {
 		c.emitSessionStartContext(agent, event, sessionID)

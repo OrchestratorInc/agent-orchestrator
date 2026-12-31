@@ -128,6 +128,9 @@ func officialSourceFor(target Target, goos, goarch string) (officialSource, bool
 		return officialSource{kind: officialGitHub, ref: "can1357/oh-my-pi"}, true
 	case TargetHermes:
 		return officialSource{kind: officialGitHub, ref: "NousResearch/hermes-agent"}, true
+	case TargetJCode:
+		// jcode.sh/install resolves GitHub's Latest (non-prerelease) release.
+		return officialSource{kind: officialGitHub, ref: "1jehuang/jcode"}, true
 	case TargetStakpak:
 		return officialSource{kind: officialGitHub, ref: "stakpak/agent"}, true
 	case TargetAider:

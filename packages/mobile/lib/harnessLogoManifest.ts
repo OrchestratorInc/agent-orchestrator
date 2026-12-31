@@ -30,6 +30,7 @@ export const HARNESS_LOGO_MANIFEST: Readonly<Record<string, { light: HarnessLogo
 	goose: { light: { asset: "goose-light", source: "goose-light.svg", hash: "4d0758345671e7dc" }, dark: { asset: "goose-dark", source: "goose-dark.svg", hash: "e18718c45bb7598a" } },
 	grok: { light: { asset: "grok-light", source: "grok-light.svg", hash: "22a7a04e438550b0" }, dark: { asset: "grok-dark", source: "grok-dark.svg", hash: "a3ea8b5cca2fb23a" } },
 	hermes: { light: { asset: "hermes", source: "hermes.png", hash: "2e69dd9a8a1d3f9e" } },
+	jcode: { light: { asset: "jcode-light", source: "jcode-light.svg", hash: "ba0321bf5aad419c" }, dark: { asset: "jcode-dark", source: "jcode-dark.svg", hash: "e6093684eed67c44" } },
 	kilocode: { light: { asset: "kilocode-light", source: "kilocode-light.svg", hash: "c97fd9ac53066201" }, dark: { asset: "kilocode-dark", source: "kilocode-dark.svg", hash: "7feb98a2b332145c" } },
 	kimchi: { light: { asset: "kimchi", source: "kimchi.svg", hash: "cab08c981011b29a" } },
 	kimi: { light: { asset: "kimi-light", source: "kimi-light.svg", hash: "804a4eefb8624ddd" }, dark: { asset: "kimi-dark", source: "kimi-dark.svg", hash: "5a17bc2f689253cb" } },

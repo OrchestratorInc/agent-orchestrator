@@ -1,6 +1,7 @@
 package sessionmanager
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -11,6 +12,10 @@ type generationEnvAgent struct{ fakeAgent }
 
 func (generationEnvAgent) AugmentRuntimeLaunchEnv(env map[string]string, dataDir string, id domain.SessionID, launchID string) {
 	env["augmentation"] = dataDir + ":" + string(id) + ":" + launchID + ":" + env[EnvRuntimeLaunchID]
+}
+
+func (generationEnvAgent) AugmentRuntimeArgvEnv(env map[string]string, argv []string) {
+	env["argv"] = strings.Join(argv, " ")
 }
 
 func TestRuntimeLaunchEnvironmentAcrossSpawnAndRestore(t *testing.T) {
@@ -53,6 +58,9 @@ func TestRuntimeLaunchEnvironmentAugmentedAfterGeneration(t *testing.T) {
 		}
 		if env["augmentation"] != "/ao-data:mer-1:launch-new:launch-new" {
 			t.Fatalf("force=%v: augmentation = %q; optional capability must run with the assigned generation", force, env["augmentation"])
+		}
+		if env["argv"] != "fx" {
+			t.Fatalf("force=%v: argv augmentation = %q, want the unwrapped launch command", force, env["argv"])
 		}
 	}
 }

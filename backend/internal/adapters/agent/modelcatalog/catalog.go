@@ -308,7 +308,7 @@ func Manual(agentID string) ports.AgentModelCatalog {
 func customModelEntryMode(agentID string) ports.CustomModelEntryMode {
 	switch agentID {
 	case "claude-code", "codex", "opencode", "opencode-v2", "grok", "cursor", "qwen", "gemini",
-		"kimi", "muse", "aider", "goose", "autohand", "fx", "unreal-agent", "codewhale", "mimo-code", "deepseek-harness", "openhands", "devin", "hermes", "stakpak", "open-interpreter", "mastra-code":
+		"kimi", "muse", "aider", "goose", "autohand", "fx", "unreal-agent", "codewhale", "mimo-code", "deepseek-harness", "openhands", "devin", "hermes", "stakpak", "open-interpreter", "mastra-code", "jcode":
 		return ports.CustomModelEntryDirect
 	case "docker-agent", "minimax-code", "continue", "cline", "kilocode", "vibe", "pi", "tau", "kimchi", "prime-agent":
 		return ports.CustomModelEntryConfigured
@@ -403,6 +403,9 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 	}
 	if request.AgentID == "memcode" || request.AgentID == "freebuff" {
 		return Base(request.AgentID), nil
+	}
+	if request.AgentID == "jcode" {
+		return discoverJCodeCatalog(ctx, request)
 	}
 	if request.AgentID == "codex" {
 		if _, _, _, ok := codexEndpoint(request.Env); ok {
@@ -996,7 +999,7 @@ func hasDiscoverySource(agentID string) bool {
 	// command spec: Codex's app-server, Claude's provider probe, and the ACP
 	// configuration catalog for Cline, DeepSeek Harness, Devin, Docker Agent,
 	// and Muse.
-	case "claude-code", "codex", "deepseek-harness", "devin", "docker-agent", "muse":
+	case "claude-code", "codex", "deepseek-harness", "devin", "docker-agent", "muse", "jcode":
 		return true
 	}
 	if hasConfigDiscoverySource(agentID) {

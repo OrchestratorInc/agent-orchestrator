@@ -1574,6 +1574,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		projectPermission = rolePermission
 	}
 	appPermissions := m.defaultPermissions(ctx, resolvedHarness, cfg.Kind, project.Config)
+	if err := m.checkJCodeWorkerApproval(ctx, resolvedHarness, cfg.Kind, cfg.ParentSessionID, project.Config, cmp.Or(cfg.AgentConfig.Permissions, appPermissions)); err != nil {
+		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+	}
 	inheritsOrchestrator := false
 	if cfg.ParentSessionID != "" {
 		parentHarness, parentPermission, isOrchestrator, sameProject, err := m.inheritedSpawnPermissions(ctx, cfg.ProjectID, cfg.ParentSessionID)
@@ -4606,6 +4609,7 @@ func (m *Manager) terminateNativeSession(ctx context.Context, rec domain.Session
 		}
 		nativeID = resolved
 	}
+	m.quitAgentBestEffort(ctx, agent, rec)
 	return terminator.TerminateNativeSession(ctx, ports.SessionRef{
 		ID:            string(rec.ID),
 		WorkspacePath: rec.Metadata.WorkspacePath,
@@ -4614,6 +4618,59 @@ func (m *Manager) terminateNativeSession(ctx context.Context, rec domain.Session
 			ports.MetadataKeyAgentSessionID: nativeID,
 		},
 	})
+}
+
+var (
+	agentQuitLimit       = 5 * time.Second
+	agentQuitKeyInterval = 500 * time.Millisecond
+)
+
+func (m *Manager) quitAgentBestEffort(ctx context.Context, agent ports.Agent, rec domain.SessionRecord) {
+	quitter, ok := agent.(ports.AgentQuitKeyProvider)
+	handle := runtimeHandle(rec.Metadata)
+	if !ok || handle.ID == "" {
+		return
+	}
+	inspector, canInspect := m.runtime.(ports.RuntimeChildInspector)
+	sender, canSend := m.runtime.(interface {
+		SendInput(context.Context, ports.RuntimeHandle, string) error
+	})
+	if !canInspect || !canSend {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, agentQuitLimit)
+	defer cancel()
+	for ctx.Err() == nil {
+		alive, err := inspector.IsChildAlive(ctx, handle)
+		if err == nil && !alive {
+			return
+		}
+		if err == nil {
+			err = sender.SendInput(ctx, handle, quitter.QuitKey())
+		}
+		if err != nil {
+			m.logger.Warn("agent quit before teardown failed", "sessionID", rec.ID, "error", err)
+			return
+		}
+		_ = sleepContext(ctx, agentQuitKeyInterval)
+	}
+	m.logger.Warn("agent did not quit before teardown", "sessionID", rec.ID)
+}
+
+func (m *Manager) quitNativeSessionBestEffort(ctx context.Context, rec domain.SessionRecord) {
+	if m.agents == nil {
+		return
+	}
+	agent, ok := m.agents.Agent(rec.Harness)
+	if !ok {
+		return
+	}
+	if _, ok := agent.(ports.AgentQuitKeyProvider); !ok {
+		return
+	}
+	if err := m.terminateNativeSession(ctx, rec); err != nil {
+		m.logger.Warn("exit agent: native session stop failed", "sessionID", rec.ID, "error", err)
+	}
 }
 
 func (m *Manager) destroyBrowserBestEffort(ctx context.Context, id domain.SessionID) {
@@ -4951,6 +5008,7 @@ func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn, 
 	if err := m.releaseTerminalRuntime(ctx, rec); err != nil {
 		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, err)
 	}
+	m.quitNativeSessionBestEffort(ctx, rec)
 	if err := m.stopAgentController(ctx, rec); err != nil {
 		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, err)
 	}
@@ -10282,8 +10340,10 @@ func (m *Manager) waitForPromptReadiness(ctx context.Context, agent ports.Agent,
 	defer ticker.Stop()
 
 	blocked := false
+	var matchedSince time.Time
 	for {
 		output, err := m.promptReadinessOutput(ctx, handle, lines, hints.RenderedScreen)
+		matched := false
 		if err == nil {
 			blocked = promptOutputContainsWrapped(output, hints.BlockingPatterns)
 			if !blocked && promptOutputContains(output, hints.Patterns) {
@@ -10292,9 +10352,17 @@ func (m *Manager) waitForPromptReadiness(ctx context.Context, agent ports.Agent,
 					rec, ok, getErr := m.store.GetSession(ctx, domain.SessionID(cfg.SessionID))
 					currentLaunchReady = getErr == nil && ok && !rec.FirstSignalAt.IsZero()
 				}
-				if currentLaunchReady {
-					return nil
-				}
+				matched = currentLaunchReady
+			}
+		}
+		if !matched {
+			matchedSince = time.Time{}
+		} else {
+			if matchedSince.IsZero() {
+				matchedSince = time.Now()
+			}
+			if time.Since(matchedSince) >= hints.Settle {
+				return nil
 			}
 		}
 		select {
@@ -10444,6 +10512,7 @@ func restoreArgv(ctx context.Context, agent ports.Agent, id domain.SessionID, wo
 	metadata[ports.MetadataKeyNativeTranscriptPath] = meta.NativeTranscriptPath
 	ref := ports.SessionRef{
 		ID:            string(id),
+		Env:           env,
 		WorkspacePath: workspacePath,
 		DataDir:       dataDir,
 		Metadata:      metadata,
@@ -10649,6 +10718,9 @@ func (m *Manager) wrapAgentProcessWithLaunchID(agent ports.Agent, id domain.Sess
 	env[EnvRuntimeLaunchID] = launchID
 	if augmenter, ok := agent.(ports.AgentRuntimeLaunchEnv); ok {
 		augmenter.AugmentRuntimeLaunchEnv(env, m.dataDir, id, launchID)
+	}
+	if augmenter, ok := agent.(ports.AgentRuntimeArgvEnv); ok {
+		augmenter.AugmentRuntimeArgvEnv(env, argv)
 	}
 	if !force && !runsSupervised(agent) {
 		return argv, nil

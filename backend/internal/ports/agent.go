@@ -338,6 +338,11 @@ type AgentRuntimeLaunchEnv interface {
 	AugmentRuntimeLaunchEnv(env map[string]string, dataDir string, sessionID domain.SessionID, launchID string)
 }
 
+// AgentRuntimeArgvEnv mirrors launch arguments into the environment for a CLI that ignores some of them.
+type AgentRuntimeArgvEnv interface {
+	AugmentRuntimeArgvEnv(env map[string]string, argv []string)
+}
+
 // AgentTerminalVersionRefresher opts a terminal adapter into unattended upgrades.
 // GetRestoreCommand must name the exact captured conversation, preserve its
 // model/provider, instructions and permission options, and never silently fall
@@ -430,6 +435,13 @@ func SavedOpenCode(ctx context.Context, readiness AgentReadinessProvider, saved 
 // session and leave its transcript resumable.
 type AgentNativeSessionTerminator interface {
 	TerminateNativeSession(ctx context.Context, session SessionRef) error
+}
+
+// AgentQuitKeyProvider is an optional addition to AgentNativeSessionTerminator
+// for a TUI that records a crash unless it exits by itself: AO presses the key
+// until the TUI exits, for a bounded time, before TerminateNativeSession.
+type AgentQuitKeyProvider interface {
+	QuitKey() string
 }
 
 // AgentInterfaceHandoff is an OPTIONAL capability for a TUI adapter whose
@@ -909,6 +921,8 @@ type PromptReadinessHints struct {
 	// dialogs that also show a ready marker. If one is still visible when
 	// Timeout elapses, delivery is abandoned instead of typed into the dialog.
 	BlockingPatterns []string
+	// Settle requires readiness to hold this long, for a CLI that draws its composer before a startup page.
+	Settle time.Duration
 }
 
 // AgentResolver maps a session's harness onto the Agent adapter that drives it,
@@ -1116,7 +1130,9 @@ type RestoreConfig struct {
 	SystemPrompt     string
 	SystemPromptFile string
 	// Env is the environment the runtime layers over the daemon's own for the
-	// resumed process, as LaunchConfig.Env is for a launch.
+	// resumed process, as LaunchConfig.Env is for a launch. It includes
+	// provider state roots, so restore eligibility inspects the same state as
+	// the runtime.
 	Env map[string]string
 }
 
@@ -1136,8 +1152,10 @@ type TerminalMessageInputGuard interface {
 
 // SessionRef identifies an AO session whose agent-owned metadata may be read.
 type SessionRef struct {
-	ID            string
-	Metadata      map[string]string
+	ID       string
+	Metadata map[string]string
+	// Env is the session's provider environment, including native state roots.
+	Env           map[string]string
 	WorkspacePath string
 	// DataDir is AO's isolated state root. Native lifecycle commands must use it
 	// as their stable working/configuration root, never the session worktree.

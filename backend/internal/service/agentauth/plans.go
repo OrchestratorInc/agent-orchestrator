@@ -74,6 +74,7 @@ var plans = []Plan{
 	plan("open-interpreter", ActionLogin, "Log in to Open Interpreter", []string{"interpreter", "login"}, "Native sign-in for the built-in OpenAI provider; other providers use a saved API key", "https://www.openinterpreter.com/docs/terminal/install"),
 	perplexityLoginPlan(),
 	plan("freebuff", ActionLogin, "Log in to Freebuff", []string{"freebuff", "login"}, "Native browser sign-in; the login URL is also printed for copying", "https://freebuff.com"),
+	plan("jcode", ActionLogin, "Log in to jcode", []string{"jcode", "--no-update", "login"}, "Native provider chooser: OAuth (Claude, ChatGPT, Copilot, Gemini…), an API key, or importing an existing login", "https://github.com/1jehuang/jcode"),
 }
 
 func perplexityLoginPlan() Plan {

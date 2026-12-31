@@ -36,6 +36,7 @@ Coding agents start at [AGENTS.md](../AGENTS.md): repo map, checks and hard rule
 | [gemini-cli.md](gemini-cli.md)                         | Gemini CLI setup, permission mapping, and current limits. |
 | [harnesses/unreal-agent.md](harnesses/unreal-agent.md) | Built-in Unreal Agent Chat setup, provider environment, persistence, and current limits.                              |
 | [harnesses/mimo-code.md](harnesses/mimo-code.md)       | MiMo Code TUI setup, permissions, activity hooks, exact restore, and current limits.                                 |
+| [harnesses/jcode.md](harnesses/jcode.md)               | jcode TUI setup, verified sign-in, per-session daemon, hooks, exact restore, and current limits.                     |
 | [harnesses/deepseek-harness.md](harnesses/deepseek-harness.md) | DeepSeek Harness Chat over ACP, headless task mode, credentials, and current limits.                        |
 | [harnesses/command-code.md](harnesses/command-code.md)   | Command Code TUI setup, activity hooks, Chat over `cmd acp`, exact restore, and current limits.                 |
 | [harnesses/mastra-code.md](harnesses/mastra-code.md)     | Mastra Code TUI setup, isolated profile, login, direct model IDs, exact restore, and current limits.             |

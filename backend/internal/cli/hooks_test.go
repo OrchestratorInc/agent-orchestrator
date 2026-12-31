@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/jcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
@@ -3446,6 +3449,68 @@ func TestDroidTaskChildRecordIsScopedToItsAOSession(t *testing.T) {
 		id, dropped := hookSessionIdentity(step.agent, step.aoSession, []byte(step.payload))
 		if id != step.wantID || dropped != step.wantDropped {
 			t.Fatalf("%s = (%q, %v), want (%q, %v)", step.name, id, dropped, step.wantID, step.wantDropped)
+		}
+	}
+}
+
+// JCode runs hooks detached with stdin closed and passes the event as JSON in
+// JCODE_HOOK_PAYLOAD, so the native session id and activity come from there.
+func TestHooks_JCodeReadsPayloadFromEnvironment(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "ao-7")
+	t.Setenv("JCODE_HOOK_PAYLOAD", `{"cwd":"/tmp/ws","event":"session_start","model":"claude-opus-5-5","session_id":"session_snail_1793367671021_d953353552ec79e9","source":"create"}`)
+	cfg := setConfigEnv(t)
+	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
+	writeRunFileFor(t, cfg, srv)
+	if _, stderr, err := executeCLI(t, Deps{In: strings.NewReader(""), ProcessAlive: func(int) bool { return true }}, "hooks", "jcode", "session-start"); err != nil {
+		t.Fatalf("hook: %v: %s", err, stderr)
+	}
+	var request setActivityAPIRequest
+	if err := json.Unmarshal([]byte(capture.body), &request); err != nil {
+		t.Fatalf("body %q: %v", capture.body, err)
+	}
+	if request.AgentSessionID != "session_snail_1793367671021_d953353552ec79e9" || request.State != string(domain.ActivityIdle) {
+		t.Fatalf("request = %+v; want the native id and idle", request)
+	}
+}
+
+// A --resume launch opens empty sessions around the resumed one (jcode v1.11.7
+// order below). Only the resumed id, and later the one /clear opens, may reach
+// the daemon.
+func TestHooks_JCodeResumeKeepsNativeID(t *testing.T) {
+	const resumed = "session_snail_1793367671021_d953353552ec79e9"
+	t.Setenv("AO_SESSION_ID", "ao-7")
+	cfg := setConfigEnv(t)
+	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
+	writeRunFileFor(t, cfg, srv)
+	env := map[string]string{}
+	(&jcode.Plugin{}).AugmentRuntimeArgvEnv(env, []string{"jcode", "--resume", resumed})
+	launch, err := strconv.ParseInt(env["AO_JCODE_RESUMED_AT"], 10, 64)
+	if err != nil {
+		t.Fatalf("resume launch env = %v", env)
+	}
+	t.Setenv("AO_JCODE_RESUMED_AT", env["AO_JCODE_RESUMED_AT"])
+	id := func(afterMillis int64) string {
+		return fmt.Sprintf("session_otter_%d_d953353552ec79e9", launch+afterMillis)
+	}
+	for _, step := range []struct{ source, id, want string }{
+		{"create", id(900), ""},
+		{"create", id(950), ""},
+		{"resume", resumed, resumed},
+		{"create", id(60_000), id(60_000)},
+	} {
+		capture.body = ""
+		t.Setenv("JCODE_HOOK_PAYLOAD", fmt.Sprintf(`{"session_id":%q,"source":%q}`, step.id, step.source))
+		if _, stderr, err := executeCLI(t, Deps{In: strings.NewReader(""), ProcessAlive: func(int) bool { return true }}, "hooks", "jcode", "session-start"); err != nil {
+			t.Fatalf("hook: %v: %s", err, stderr)
+		}
+		var request setActivityAPIRequest
+		if capture.body != "" {
+			if err := json.Unmarshal([]byte(capture.body), &request); err != nil {
+				t.Fatalf("body %q: %v", capture.body, err)
+			}
+		}
+		if request.AgentSessionID != step.want {
+			t.Fatalf("%s %s reported %+v; want id %q", step.source, step.id, request, step.want)
 		}
 	}
 }

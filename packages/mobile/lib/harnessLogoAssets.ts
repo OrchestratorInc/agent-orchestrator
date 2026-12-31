@@ -33,6 +33,7 @@ const LOGOS: Record<string, { light: number; dark?: number }> = {
 	goose: { light: require("../assets/agents/goose-light.png"), dark: require("../assets/agents/goose-dark.png") },
 	grok: { light: require("../assets/agents/grok-light.png"), dark: require("../assets/agents/grok-dark.png") },
 	hermes: { light: require("../assets/agents/hermes.png") },
+	jcode: { light: require("../assets/agents/jcode-light.png"), dark: require("../assets/agents/jcode-dark.png") },
 	kilocode: { light: require("../assets/agents/kilocode-light.png"), dark: require("../assets/agents/kilocode-dark.png") },
 	kimchi: { light: require("../assets/agents/kimchi.png") },
 	kimi: { light: require("../assets/agents/kimi-light.png"), dark: require("../assets/agents/kimi-dark.png") },

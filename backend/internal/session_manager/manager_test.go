@@ -790,6 +790,7 @@ type fakeRuntime struct {
 	outputs            []string
 	outputCalls        int
 	outputErr          error
+	onOutput           func(call int) error
 	interruptErr       error
 	interrupts         []string
 	inputs             []string
@@ -989,6 +990,11 @@ func (r *fakeRuntime) ProbeFencedRuntime(ctx context.Context, ref ports.FencedRu
 }
 func (r *fakeRuntime) GetOutput(_ context.Context, _ ports.RuntimeHandle, _ int) (string, error) {
 	r.outputCalls++
+	if r.onOutput != nil {
+		if err := r.onOutput(r.outputCalls); err != nil {
+			return "", err
+		}
+	}
 	if r.outputErr != nil {
 		return "", r.outputErr
 	}
@@ -2317,6 +2323,62 @@ func TestSpawn_MastraDefaultDoesNotBecomeProjectPermissionCeiling(t *testing.T) 
 			}
 			if got := rt.lastCfg.Env[EnvPermissionMode]; got != string(tc.want) {
 				t.Fatalf("permission environment = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSpawn_JCodeWorkerIsRefusedWhereApprovalIsRequired(t *testing.T) {
+	const ask, edits, auto, bypass = domain.PermissionModeDefault, domain.PermissionModeAcceptEdits, domain.PermissionModeAuto, domain.PermissionModeBypassPermissions
+	for _, tc := range []struct {
+		name          string
+		harness       domain.AgentHarness
+		project, role domain.PermissionMode
+		parentKind    domain.SessionKind
+		parentHarness domain.AgentHarness
+		parent        domain.PermissionMode
+		requested     domain.PermissionMode
+		app           domain.PermissionMode
+		refused       bool
+	}{
+		{name: "nothing set", harness: domain.HarnessJCode},
+		{name: "project auto", harness: domain.HarnessJCode, project: auto},
+		{name: "project asks", harness: domain.HarnessJCode, project: ask, refused: true},
+		{name: "project asks, bypass requested", harness: domain.HarnessJCode, project: ask, requested: bypass, refused: true},
+		{name: "worker role asks for commands", harness: domain.HarnessJCode, project: auto, role: edits, refused: true},
+		{name: "worker role relaxes the project", harness: domain.HarnessJCode, project: ask, role: auto},
+		{name: "orchestrator asks", harness: domain.HarnessJCode, parentKind: domain.KindOrchestrator, parentHarness: domain.HarnessClaudeCode, parent: ask, refused: true},
+		{name: "orchestrator asks, project auto", harness: domain.HarnessJCode, project: auto, parentKind: domain.KindOrchestrator, parentHarness: domain.HarnessClaudeCode, parent: ask, refused: true},
+		{name: "worker parent asks", harness: domain.HarnessJCode, parentKind: domain.KindWorker, parentHarness: domain.HarnessClaudeCode, parent: ask, refused: true},
+		{name: "orchestrator auto", harness: domain.HarnessJCode, parentKind: domain.KindOrchestrator, parentHarness: domain.HarnessClaudeCode, parent: auto},
+		{name: "Codex's default is full access", harness: domain.HarnessJCode, parentKind: domain.KindOrchestrator, parentHarness: domain.HarnessCodex, parent: ask},
+		{name: "worker asks, project auto", harness: domain.HarnessJCode, project: auto, requested: ask, refused: true},
+		{name: "app default asks", harness: domain.HarnessJCode, app: ask, refused: true},
+		{name: "app default asks, auto requested", harness: domain.HarnessJCode, app: ask, requested: auto},
+		{name: "another agent", harness: domain.HarnessClaudeCode, project: ask},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			project := st.projects["mer"]
+			project.Config.AgentConfig.Permissions = tc.project
+			project.Config.Worker.AgentConfig.Permissions = tc.role
+			st.projects["mer"] = project
+			m.defaults = &changingPermissionDefaults{reads: []domain.PermissionMode{tc.app}}
+			cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: tc.harness, AgentConfig: ports.AgentConfig{Permissions: tc.requested}}
+			if tc.parentKind != "" {
+				st.sessions["mer-0"] = domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Kind: tc.parentKind, Harness: tc.parentHarness, Metadata: domain.SessionMetadata{Permissions: tc.parent}}
+				cfg.ParentSessionID = "mer-0"
+			}
+			before := len(st.sessions)
+			_, _, _, err := m.Spawn(ctx, cfg)
+			if tc.refused {
+				if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) || rt.created != 0 || len(st.sessions) != before {
+					t.Fatalf("spawn error = %v, runtimes = %d, sessions = %d; want a refusal that starts nothing", err, rt.created, len(st.sessions))
+				}
+				return
+			}
+			if err != nil || rt.created != 1 {
+				t.Fatalf("spawn error = %v, runtimes = %d; want it started", err, rt.created)
 			}
 		})
 	}
@@ -4035,6 +4097,51 @@ func TestSpawn_AfterStartPromptWaitsForReadinessHint(t *testing.T) {
 	}
 }
 
+func TestSpawn_AfterStartPromptWaitsForReadinessToSettle(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+	rt := &fakeRuntime{outputs: []string{"Ready...", "startup page", "Ready..."}}
+	msg := &fakeMessenger{}
+	m := New(Deps{
+		Runtime: rt,
+		Agents: singleAgent{agent: readinessAgent{
+			afterStartAgent: afterStartAgent{recordingAgent: &recordingAgent{}},
+			hints: ports.PromptReadinessHints{
+				Patterns:     []string{"Ready..."},
+				PollInterval: time.Millisecond,
+				Timeout:      5 * time.Second,
+				Settle:       30 * time.Millisecond,
+			},
+		}},
+		Workspace: &fakeWorkspace{},
+		Store:     st,
+		Messenger: msg,
+		Lifecycle: &fakeLCM{store: st},
+		LookPath:  func(string) (string, error) { return "/bin/true", nil },
+	})
+
+	var lastGap time.Time
+	rt.onOutput = func(call int) error {
+		time.Sleep(20 * time.Millisecond)
+		if call == 2 || call == 4 {
+			lastGap = time.Now()
+		}
+		if call == 4 {
+			return errors.New("read failed")
+		}
+		return nil
+	}
+	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "fix the button"}); err != nil {
+		t.Fatal(err)
+	}
+	if settled := time.Since(lastGap); rt.outputCalls <= 5 || settled < 50*time.Millisecond {
+		t.Fatalf("delivered after %d reads, %v after the last gap: a match before a gap must not count", rt.outputCalls, settled)
+	}
+	if len(msg.msgs) != 1 {
+		t.Fatalf("delivered prompts = %#v, want one", msg.msgs)
+	}
+}
+
 func TestSpawn_AfterStartPromptFallsBackWhenReadinessTimesOut(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
@@ -5054,6 +5161,89 @@ func TestKill_NativeTerminationFailurePreservesRuntimeAndWorkspace(t *testing.T)
 	}
 	if st.sessions[rec.ID].IsTerminated {
 		t.Fatal("session must remain active when native termination fails")
+	}
+}
+
+type quitKeyAgent struct{ nativeTerminatingAgent }
+
+func (*quitKeyAgent) QuitKey() string { return "\x03" }
+
+type quittableRuntime struct {
+	*fakeRuntime
+	exitAfter int
+	order     *[]string
+}
+
+func (r *quittableRuntime) IsChildAlive(context.Context, ports.RuntimeHandle) (bool, error) {
+	if len(r.inputs) >= r.exitAfter {
+		*r.order = append(*r.order, "exited")
+		return false, nil
+	}
+	return true, nil
+}
+
+func TestKill_AgentQuitsBeforeNativeTermination(t *testing.T) {
+	interval, limit := agentQuitKeyInterval, agentQuitLimit
+	agentQuitKeyInterval, agentQuitLimit = time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { agentQuitKeyInterval, agentQuitLimit = interval, limit })
+	for _, tc := range []struct {
+		name      string
+		exitAfter int
+		want      []string
+	}{
+		{"quits", 2, []string{"exited", "TerminateNativeSession"}},
+		{"ignores the key", 1 << 30, []string{"TerminateNativeSession"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			var order []string
+			m.runtime = &quittableRuntime{fakeRuntime: rt, exitAfter: tc.exitAfter, order: &order}
+			m.agents = singleAgent{agent: &quitKeyAgent{nativeTerminatingAgent{wantID: "native-7", sharedLog: &order}}}
+			rec := mkLive("mer-1")
+			rec.Metadata.AgentSessionID = "native-7"
+			st.sessions[rec.ID] = rec
+
+			if _, err := m.Kill(ctx, rec.ID); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(order, tc.want) || rt.destroyed != 1 {
+				t.Fatalf("order = %v, runtime destroyed %d, want %v then one teardown", order, rt.destroyed, tc.want)
+			}
+		})
+	}
+}
+
+func TestExitAgent_QuitsOnlyAgentsWithAQuitKey(t *testing.T) {
+	interval := agentQuitKeyInterval
+	agentQuitKeyInterval = time.Millisecond
+	t.Cleanup(func() { agentQuitKeyInterval = interval })
+	for _, tc := range []struct {
+		name  string
+		agent func(nativeTerminatingAgent) ports.Agent
+		want  []string
+	}{
+		{"quit key", func(a nativeTerminatingAgent) ports.Agent { return &quitKeyAgent{a} }, []string{"exited", "TerminateNativeSession", "Destroy"}},
+		{"no quit key", func(a nativeTerminatingAgent) ports.Agent { return &a }, []string{"Destroy"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			var order []string
+			rt.onDestroy = func(int, ports.RuntimeHandle) { order = append(order, "Destroy") }
+			m.runtime = &quittableRuntime{fakeRuntime: rt, exitAfter: 2, order: &order}
+			m.agents = singleAgent{agent: tc.agent(nativeTerminatingAgent{wantID: "native-7", sharedLog: &order})}
+			rec := mkLive("mer-1")
+			rec.Metadata.AgentSessionID = "native-7"
+			rec.Metadata.RuntimeLaunchID = "launch-1"
+			st.sessions[rec.ID] = rec
+
+			got, err := m.ExitAgent(ctx, rec.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(order, tc.want) || got.IsTerminated || got.Activity.State != domain.ActivityExited {
+				t.Fatalf("order = %v, want %v; session = %+v", order, tc.want, got)
+			}
+		})
 	}
 }
 
