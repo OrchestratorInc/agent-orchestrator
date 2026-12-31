@@ -1,3 +1,4 @@
+import { cloudConversationSnapshot } from "../../../packages/shared/cloud/conversation";
 import { describe, expect, it, vi } from "vitest";
 import {
 	MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH,
@@ -65,6 +66,26 @@ describe("formatBrowserAnnotationMessages", () => {
 		const partOf = (options?: { continued: boolean }) => formatBrowserAnnotationMessages(payload, options).map(({ text }) => /^Part: (.*)$/m.exec(text)?.[1]);
 		expect(partOf()).toEqual([undefined]);
 		expect(partOf({ continued: true })).toEqual(["continued"]);
+	});
+
+	it("projects a queued Cloud handoff as user-authored feedback and keeps quoted examples editable", () => {
+		const session = createBrowserAnnotationSession("https://example.test/", "Settings");
+		session.annotations.push({
+			id: "note", number: 1, kind: "comment", body: "Move this", adjustments: [], target: { context: context() },
+			createdAt: "2026-09-10T12:00:00.000Z", updatedAt: "2026-09-10T12:00:00.000Z",
+		});
+		const text = formatBrowserAnnotationMessages(submitPayload(session))[0]!.text;
+		const snapshot = cloudConversationSnapshot(
+			{ id: "session", orgId: "org", harness: "codex" },
+			[text, `Explain this example:\n${text}`].map((body, index) => ({
+				type: "chat.user_message", sessionId: "session", createdAt: "2026-09-10T12:00:00.000Z",
+				sequence: index + 1, payload: { text: body, turnId: String(index) },
+			})),
+		);
+		expect(snapshot.items[0]).toMatchObject({ origin: "automation", authoredByUser: true, text });
+		expect(parseBrowserAnnotationMessage(text)?.pageTitle).toBe("Settings");
+		expect(snapshot.turns[0]?.state).toBe("queued");
+		expect(snapshot.items[1]).toMatchObject({ origin: "human" });
 	});
 
 	it("builds a compact, structured handoff with precise visual changes", () => {
