@@ -3,11 +3,14 @@ package desktopauth
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
@@ -31,7 +34,25 @@ func listen(dir string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	return winio.ListenPipe(name, &winio.PipeConfig{SecurityDescriptor: "D:P(A;;GA;;;" + sid + ")"})
+	cfg := &winio.PipeConfig{SecurityDescriptor: "D:P(A;;GA;;;" + sid + ")"}
+	listener, err := winio.ListenPipe(name, cfg)
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		return listener, err
+	}
+	// Windows also reports access denied when the previous helper still owns the pipe.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	conn, probeErr := winio.DialPipeContext(ctx, name)
+	if errors.Is(probeErr, windows.ERROR_FILE_NOT_FOUND) {
+		return winio.ListenPipe(name, cfg)
+	}
+	if probeErr == nil {
+		defer func() { _ = conn.Close() }()
+		if sameUser(conn, true) {
+			return nil, syscall.EADDRINUSE
+		}
+	}
+	return nil, err
 }
 
 func dial(ctx context.Context, dir string) (net.Conn, error) {
