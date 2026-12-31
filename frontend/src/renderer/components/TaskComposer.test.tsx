@@ -613,7 +613,7 @@ describe("TaskComposer", () => {
 		await waitFor(() => expect(startTask()).toBeEnabled());
 		expect(screen.queryByText("No agent is ready on this host. Configure one there first.")).not.toBeInTheDocument();
 		fireEvent.click(startTask());
-		expect(await screen.findByText("Installing Claude Code… Your task starts when it finishes.")).toBeInTheDocument();
+		expect(await screen.findByText("Installing Claude Code. Your task starts when it finishes.")).toBeInTheDocument();
 		expect(h.remotePost.mock.calls.some(([path]) => path === "/api/v1/orchestrators/delegate")).toBe(false);
 		jobStatus = "succeeded";
 		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("remote-installed"), { timeout: 3_000 });
@@ -1453,15 +1453,15 @@ describe("TaskComposer", () => {
 		await waitFor(() => expect(screen.getByTestId("agent-field")).toHaveAttribute("data-value", "codex"));
 		fireEvent.click(screen.getByRole("button", { name: "Start task" }));
 
-		expect(await screen.findByText("Installing Codex… Your task starts when it finishes.")).toBeInTheDocument();
+		expect(await screen.findByText("Installing Codex. Your task starts when it finishes.")).toBeInTheDocument();
 		pollFails = true;
 		await new Promise((resolve) => setTimeout(resolve, 1_500));
 		expect(h.post).not.toHaveBeenCalledWith("/api/v1/orchestrators/delegate", expect.anything());
-		expect(screen.getByText("Installing Codex… Your task starts when it finishes.")).toBeInTheDocument();
+		expect(screen.getByText("Installing Codex. Your task starts when it finishes.")).toBeInTheDocument();
 		pollFails = false;
 		jobStatus = "succeeded";
 		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("sess-installed"), { timeout: 3_000 });
-		expect(screen.queryByText("Installing Codex… Your task starts when it finishes.")).not.toBeInTheDocument();
+		expect(screen.queryByText("Installing Codex. Your task starts when it finishes.")).not.toBeInTheDocument();
 	});
 
 	it("offers Sign in again for the default account that lost its login", async () => {

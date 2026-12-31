@@ -1684,7 +1684,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			if (!showsInstallProgress(job)) return;
 			const label = availableAgents?.find((item) => item.id === agentId)?.label || agentLabel(agentId);
 			setInstallingAgent(label);
-			setStatus(t("newTask.agentInstalling", { agent: label, defaultValue: "Installing {{agent}}… Your task starts when it finishes." }));
+			setStatus(t("newTask.agentInstalling", { agent: label, defaultValue: "Installing {{agent}}. Your task starts when it finishes." }));
 			try {
 				while (showsInstallProgress(job) && Date.now() < deadline) {
 					await new Promise((resolve) => setTimeout(resolve, INSTALL_POLL_MS));
