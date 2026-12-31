@@ -610,7 +610,7 @@ func TestVibeReinstallUsesPackageManagerReinstallCommands(t *testing.T) {
 	}
 	plans := planner.agentMethodPlans(TargetVibe, AgentOperationReinstall)
 	want := map[string]string{
-		"uv":   "uv tool install mistral-vibe --force --reinstall",
+		"uv":   "uv tool install --python >=3.12 mistral-vibe --force --reinstall",
 		"pipx": "pipx install --force mistral-vibe",
 	}
 	for _, plan := range plans {
