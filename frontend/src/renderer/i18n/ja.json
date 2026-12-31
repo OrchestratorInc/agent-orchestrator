@@ -7824,6 +7824,7 @@
 	"projectBots.objective.title": "目標",
 	"projectBots.objective.placeholder": "このオーケストレーターは何を目指しますか?",
 	"projectBots.routines.title": "ルーティン",
+	"projectBots.routines.customSchedule": "カスタムスケジュール",
 	"projectBots.routines.next": "次回 {{time}}",
 	"projectBots.routines.lastRan": "前回の実行 {{time}}",
 	"projectBots.routines.skipped": "{{time}} にスキップ: 変更なし",

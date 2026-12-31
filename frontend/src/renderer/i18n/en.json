@@ -7947,6 +7947,7 @@
 	"projectBots.objective.title": "Objective",
 	"projectBots.objective.placeholder": "What should this orchestrator work toward?",
 	"projectBots.routines.title": "Routines",
+	"projectBots.routines.customSchedule": "Custom schedule",
 	"projectBots.routines.next": "Next {{time}}",
 	"projectBots.routines.lastRan": "Last ran {{time}}",
 	"projectBots.routines.skipped": "Skipped {{time}}: nothing changed",

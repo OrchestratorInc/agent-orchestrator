@@ -35,6 +35,23 @@ func localTimeZone(ctx context.Context) string {
 	return resolveTimeZone(ctx, os.Getenv("TZ"), os.Readlink, os.ReadFile)
 }
 
+// MachineLocation is this machine's time zone under its IANA name, which
+// time.Local does not give, or time.Local when the name cannot be resolved.
+func MachineLocation(ctx context.Context) *time.Location {
+	return namedLocation(localTimeZone(ctx), time.Local)
+}
+
+// namedLocation prefers name. resolveTimeZone leaves UTC out, so a machine in it is recognized by its clock.
+func namedLocation(name string, local *time.Location) *time.Location {
+	if loc, err := time.LoadLocation(name); name != "" && err == nil {
+		return loc
+	}
+	if abbreviation, _ := time.Now().In(local).Zone(); abbreviation == "UTC" {
+		return time.UTC
+	}
+	return local
+}
+
 func resolveTimeZone(ctx context.Context, tzEnv string, readlink func(string) (string, error), readFile func(string) ([]byte, error)) string {
 	if name := strings.TrimPrefix(strings.TrimSpace(tzEnv), ":"); name != "" {
 		// TZ may also name a zone file directly, e.g. /usr/share/zoneinfo/Asia/Tokyo.
