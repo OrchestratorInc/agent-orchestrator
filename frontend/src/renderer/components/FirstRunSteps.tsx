@@ -4,6 +4,7 @@ import { motion, useReducedMotion } from "motion/react";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { useHostConnection } from "../hooks/useHostConnection";
 import { useCloseShellTerminal } from "../hooks/useShellTerminals";
 import { isConfirmedGitHubSignOut, useGitHubAuthRequirement, useGitHubAuthTerminal, useStartGitHubAuthTerminal, useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import type { TerminalSessionState } from "../hooks/useTerminalSession";
@@ -98,27 +99,39 @@ export function WithGitHubState({ hostId, children }: { hostId?: string; childre
 	}, []);
 	const answered = (query.isSuccess || query.isError) && (auth.isSuccess || auth.isError);
 	const known = answered || gaveUp;
-	const installed = requirements.find((requirement) => requirement.id === "gh")?.satisfied !== false;
+	// A host's first requirements answer skips the login shell, so its GitHub check can find a gh that answer missed.
+	const installed = (hostId && auth.data?.id === "github-auth") || requirements.find((requirement) => requirement.id === "gh")?.satisfied !== false;
 	const hasGitHub = known && installed && auth.data?.satisfied === true;
 	useEffect(() => {
 		if (hasGitHub && !hostId) completeOnboardingStepIfViewed("github_auth");
 	}, [hasGitHub, hostId]);
 	const needsSetup = !installed || auth.data?.satisfied === false;
-	return <>{children({ known, hasGitHub, needsSetup })}</>;
+	return <>{hostId && hasGitHub ? <FinishedHostLogin hostId={hostId} /> : null}{children({ known, hasGitHub, needsSetup })}</>;
+}
+
+/** Closes a host's login terminal once it is signed in, when the setup panel is already gone. */
+function FinishedHostLogin({ hostId }: { hostId: string }) {
+	const { data: terminal, clear } = useGitHubAuthTerminal(hostId);
+	const { mutate: closeTerminal } = useCloseShellTerminal(hostId);
+	useEffect(() => {
+		if (terminal) closeTerminal(terminal.handleId, { onSuccess: clear });
+	}, [terminal, closeTerminal, clear]);
+	return null;
 }
 
 /** Install the GitHub CLI if it is missing, then sign in, on a remote host when given one. Calls `onReady` once both are done. */
 export function GitHubSetupPanel({ hostId, onReady, onSkip }: { hostId?: string; onReady: () => void; onSkip?: () => void }) {
 	const { t } = useTranslation();
 	const { query, requirements } = useSystemRequirementsGate(hostId);
-	const cliMissing = requirements.find((requirement) => requirement.id === "gh")?.satisfied === false;
 	const [terminalState, setTerminalState] = useState<TerminalSessionState>("idle");
 	const loginRunning = terminalState === "connecting" || terminalState === "attached" || terminalState === "reattaching";
 	const auth = useGitHubAuthRequirement(loginRunning, hostId);
+	const cliMissing = !(hostId && auth.data?.id === "github-auth") && requirements.find((requirement) => requirement.id === "gh")?.satisfied === false;
 	const startLogin = useStartGitHubAuthTerminal(hostId);
 	const terminalQuery = useGitHubAuthTerminal(hostId);
 	const terminal = terminalQuery.data;
 	const { mutate: closeTerminal } = useCloseShellTerminal(hostId);
+	const hostConnected = Boolean(useHostConnection(hostId).baseUrl);
 	const createMux = useCallback(() => createHostTerminalMux(hostId), [hostId]);
 	const openRemoteLoginLink = useCallback((url: string) => void aoBridge.app.openExternal(url).catch(() => undefined), []);
 	const theme = useResolvedTheme();
@@ -222,7 +235,7 @@ export function GitHubSetupPanel({ hostId, onReady, onSkip }: { hostId?: string;
 					{terminal ? (
 						<div className="overflow-hidden rounded-lg border border-[var(--color-border-import-modal)] bg-terminal" data-testid="github-auth-terminal">
 							<div className="h-[220px] min-h-0">
-								<TerminalPane createMux={hostId ? createMux : undefined} onLinkOpen={hostId ? openRemoteLoginLink : undefined} daemonReady={hostId || !shell ? true : shell.daemonStatus.state === "ready"} focusRequested={terminalState === "attached"} fontSize={12} onTerminalStateChange={setTerminalState} terminalTarget={{ kind: "shell", handleId: terminal.handleId, generation: terminal.createdAt, title: terminal.title }} theme={theme} />
+								<TerminalPane createMux={hostId ? createMux : undefined} onLinkOpen={hostId ? openRemoteLoginLink : undefined} daemonReady={hostId ? hostConnected : !shell ? true : shell.daemonStatus.state === "ready"} focusRequested={terminalState === "attached"} fontSize={12} onTerminalStateChange={setTerminalState} terminalTarget={{ kind: "shell", handleId: terminal.handleId, generation: terminal.createdAt, title: terminal.title }} theme={theme} />
 							</div>
 						</div>
 					) : null}

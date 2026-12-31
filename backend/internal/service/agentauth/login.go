@@ -463,7 +463,7 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 	// account login also points the CLI at the account's own folder.
 	overrides := loginEnvironment(agentID)
 	if agentID == "claude-code" {
-		// Claude Code 2.1.330+ prints a short link without the code=true that loginOutput requires.
+		// Claude Code 2.1.330+ prints a short link unless asked for the full one.
 		overrides["CLAUDE_CODE_FULL_SIGN_IN_LINK"] = "1"
 	}
 	for key, value := range opts.AccountEnv {
@@ -485,7 +485,7 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		}
 		output := &loginOutput{service: s, operation: op}
 		cmd.Stdout, cmd.Stderr = output, output
-		if hasRemoteBrowser(ctx) && s.dataDir != "" {
+		if hasRemoteBrowser(ctx) && s.dataDir != "" && !slices.Contains(unshownBrowserLinks, agentID) {
 			// Without the capture the CLI's paste-code or device-code link still works.
 			if browser, stop, err := captureBrowser(loginCtx, filepath.Join(s.dataDir, authWorkspaceRootName), func(link string) {
 				s.mu.Lock()

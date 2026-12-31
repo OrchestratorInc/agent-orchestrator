@@ -50,6 +50,7 @@ import type {
   AgentBrowserTargetProvider,
 } from "./agent-browser-cdp-bridge";
 import { trustPreviewCertificate } from "./preview-certificate";
+import { isLoginBrowserSession } from "../shared/login-browser";
 import { REMOTE_TAB_REPORT, parseRemoteTabReport } from "../shared/remote-tab";
 import { BrowserScreencast } from "./browser-screencast";
 import { type BrowserSiteBlock, classifySiteResponse } from "../shared/browser-site-block";
@@ -1154,6 +1155,8 @@ export function createBrowserViewHost(
         const profileId = session.profileId;
         if (!isCurrentEntry() || !profileId || !options.browserHistoryStore)
           return;
+        // Sign-in addresses carry one-time state and must not reach the disk.
+        if (isLoginBrowserSession(session.sessionId)) return;
         // The agent's pages are not the person's history.
         if (entry.agentTab !== undefined) return;
         void options.browserHistoryStore

@@ -52,7 +52,7 @@ export function RemoteDirectoryPicker({ hostId, hostLabel, connected, initialPat
 			if (error || !data) throw apiErrorException(error, t("remote.directoryPicker.createFailed"));
 			return data.path;
 		},
-		onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ["remote-fs-dirs", hostId] }); },
+		onSettled: () => { void queryClient.invalidateQueries({ queryKey: ["remote-fs-dirs", hostId] }); },
 	});
 	const browse = (next: string) => {
 		setFolderName(undefined);

@@ -3146,6 +3146,14 @@ describe("browser profile partitions and replacement", () => {
 		);
 		expect(await temporary.invoke("browser:history:suggest", { viewId: temporaryNav.viewId, query: "example" })).toEqual([]);
 		expect(history.record).toHaveBeenCalledTimes(1);
+
+		for (const signIn of ["settings-login-browser:1", remoteBrowserSessionId("h_box", "settings-login-browser:2")]) {
+			const login = setupTabHost(fakeBrowserProfileStore(profile, { [signIn]: profile.id }), false, undefined, history);
+			const loginNav = (await login.invoke("browser:ensure", signIn)) as BrowserNavState;
+			await login.invoke("browser:navigate", { viewId: loginNav.viewId, url: "https://claude.ai/oauth/authorize?state=secret" });
+			(login.views[0]!.listeners.get("did-navigate") as ((event: unknown, url: string) => void))({}, "https://claude.ai/oauth/authorize?state=secret");
+		}
+		expect(history.record).toHaveBeenCalledTimes(1);
 	});
 
 	it("bounds and times out history favicon downloads", async () => {

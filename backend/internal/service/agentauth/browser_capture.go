@@ -8,6 +8,10 @@ import (
 
 type remoteBrowserKey struct{}
 
+// unshownBrowserLinks lists harnesses whose sign-in links safeLoginURL refuses,
+// so capturing one would only hide it.
+var unshownBrowserLinks = []string{"cursor", "grok", "kiro"}
+
 // WithRemoteBrowser marks a sign-in started from another computer. Its login
 // page must open there, so the CLI's own browser launch is captured into
 // LoginSnapshot.CallbackURL instead of opening a browser on this computer.
