@@ -74,6 +74,7 @@ var plans = []Plan{
 	plan("open-interpreter", ActionLogin, "Log in to Open Interpreter", []string{"interpreter", "login"}, "Native sign-in for the built-in OpenAI provider; other providers use a saved API key", "https://www.openinterpreter.com/docs/terminal/install"),
 	perplexityLoginPlan(),
 	plan("freebuff", ActionLogin, "Log in to Freebuff", []string{"freebuff", "login"}, "Native browser sign-in; the login URL is also printed for copying", "https://freebuff.com"),
+	plan("pool", ActionSetup, "Log in to Poolside Pool", []string{"pool", "login"}, "Native Poolside login; standalone providers use the documented environment settings. Configured credentials are not verified authorization.", "https://docs.poolside.ai/get-started/log-in"),
 }
 
 func perplexityLoginPlan() Plan {
@@ -391,6 +392,8 @@ func logoutCommand(agentID string) []string {
 		return []string{"cursor-agent", "logout"}
 	case "opencode":
 		return []string{"opencode", "auth", "logout"}
+	case "pool":
+		return []string{"pool", "logout"}
 	case "opencode-v2":
 		return []string{"opencode", "auth", "logout", "--standalone"}
 	case "amp":

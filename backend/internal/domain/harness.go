@@ -51,6 +51,7 @@ const (
 	HarnessTau             AgentHarness = "tau"
 	HarnessPerplexity      AgentHarness = "perplexity"
 	HarnessFreebuff        AgentHarness = "freebuff"
+	HarnessPool            AgentHarness = "pool"
 	// HarnessFake is retained for existing test fixtures and historical session
 	// rows, but is not user-selectable.
 	HarnessFake AgentHarness = "fake"
@@ -65,13 +66,13 @@ var AllHarnesses = []AgentHarness{
 	HarnessCline, HarnessKimi, HarnessMuse, HarnessKiro, HarnessKilocode, HarnessVibe, HarnessPi,
 	HarnessKimchi, HarnessPrimeAgent, HarnessAutohand,
 	HarnessOMP, HarnessFX, HarnessUnreal, HarnessCodewhale, HarnessMiMoCode, HarnessMiniMaxCode, HarnessDeepSeek, HarnessOpenHands,
-	HarnessCommandCode, HarnessMastraCode, HarnessDockerAgent, HarnessMemcode, HarnessHermes, HarnessStakpak, HarnessOpenInterpreter, HarnessTau, HarnessPerplexity, HarnessFreebuff,
+	HarnessCommandCode, HarnessMastraCode, HarnessDockerAgent, HarnessMemcode, HarnessHermes, HarnessStakpak, HarnessOpenInterpreter, HarnessTau, HarnessPerplexity, HarnessFreebuff, HarnessPool,
 }
 
 // ChatOnly reports whether h has no terminal interface, so every session on it
 // runs in Chat.
 func (h AgentHarness) ChatOnly() bool {
-	return h == HarnessUnreal || h == HarnessDockerAgent
+	return h == HarnessUnreal || h == HarnessDockerAgent || h == HarnessPool
 }
 
 // OtherOpenCode is the other OpenCode version's harness, or "" for any other agent.
