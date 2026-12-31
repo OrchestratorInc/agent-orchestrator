@@ -45,6 +45,10 @@ let adjustmentBaseline = new WeakMap<Element, Map<BrowserAdjustmentProperty, str
 let editableTextTargets = new WeakMap<Element, Text>();
 let composerAnchorRect: AnnotationRectLike | null = null;
 const targetElements = new WeakMap<BrowserAnnotationTarget, Element>();
+const nextTargetLookup = new WeakMap<BrowserAnnotationTarget, number>();
+const TARGET_LOOKUP_MS = 500;
+let followFrame = 0;
+let followedLayout = "";
 type AdjustmentLockName = "ratio" | "paddingHorizontal" | "paddingVertical" | "marginHorizontal" | "marginVertical";
 const emptyAdjustmentLocks = () => ({ ratio: false, paddingHorizontal: false, paddingVertical: false, marginHorizontal: false, marginVertical: false, ratioValue: 0 });
 let adjustmentLocks = emptyAdjustmentLocks();
@@ -283,12 +287,10 @@ function clearOpenDraft(): void {
 
 function installListeners(): void {
 	window.addEventListener("scroll", handleScroll, true);
-	window.addEventListener("resize", refreshPositions, true);
 }
 
 function removeListeners(): void {
 	window.removeEventListener("scroll", handleScroll, true);
-	window.removeEventListener("resize", refreshPositions, true);
 }
 
 /** Chrome's element picker, which the app runs, reports what was clicked. */
@@ -307,7 +309,6 @@ function handleMarkerPick(event: Event): void {
 }
 
 function handleScroll(): void {
-	refreshPositions();
 	if (!session.draft) ipcRenderer.send("browser:annotation:scrolled");
 }
 
@@ -597,46 +598,68 @@ function renderAll(): void {
 	renderSelected();
 	renderMarkers();
 	renderComposer();
+	if (!followFrame) follow();
+}
+
+/** A page can move an element without any event, so look every frame while something is shown on one. */
+function follow(): void {
+	followFrame = 0;
+	const targets = [...session.annotations, ...(session.draft ? [session.draft] : [])].map(({ target }) => targetRect(target));
+	if (!enabled || !targets.length) return;
+	followFrame = requestAnimationFrame(follow);
+	if (!host?.isConnected) {
+		// The page replaced its whole document, and the overlay with it.
+		renderAll();
+		shadow?.querySelector<HTMLTextAreaElement>(".composer-note")?.focus();
+	}
+	const layout = JSON.stringify([targets, hostOrigin(), viewportSize()]);
+	if (layout === followedLayout) return;
+	followedLayout = layout;
+	refreshPositions();
 }
 
 function renderSelected(): void {
 	const highlight = ensureOverlay().querySelector<HTMLElement>(".selected");
 	if (!highlight) return;
-	const target = session.draft && (selectedElement ?? resolveTarget(session.draft.target));
-	if (!target) {
-		highlight.hidden = true;
-		return;
-	}
-	highlight.hidden = false;
-	positionBox(highlight, target.getBoundingClientRect());
+	const rect = session.draft && targetRect(session.draft.target);
+	highlight.hidden = !rect;
+	if (rect) positionBox(highlight, rect);
 }
 
 function renderMarkers(): void {
-	const root = ensureOverlay();
-	const markers = root.querySelector<HTMLElement>(".markers")!;
+	const markers = ensureOverlay().querySelector<HTMLElement>(".markers")!;
 	markers.innerHTML = "";
-	const stacks = new Map<string, number>();
 	for (const annotation of session.annotations) {
-		const element = resolveTarget(annotation.target);
-		if (!element) continue;
-		const rect = element.getBoundingClientRect();
-		const origin = hostOrigin();
-		const key = `${Math.round(rect.left)}:${Math.round(rect.top)}`;
-		const offset = stacks.get(key) ?? 0;
-		stacks.set(key, offset + 1);
 		const marker = document.createElement("button");
 		marker.className = "marker chrome";
 		marker.type = "button";
 		marker.textContent = String(annotation.number);
 		marker.title = `Edit ${annotation.kind} ${annotation.number}`;
-		marker.style.left = `${rect.right - 9 + offset * 15 - origin.left}px`;
-		marker.style.top = `${rect.top - 9 - origin.top}px`;
 		marker.addEventListener("click", (event) => {
 			event.stopPropagation();
-			if (!session.draft) openComposer(element, annotation);
+			const element = resolveTarget(annotation.target);
+			if (element && !session.draft) openComposer(element, annotation);
 		});
 		markers.appendChild(marker);
 	}
+	positionMarkers(markers);
+}
+
+function positionMarkers(markers: HTMLElement): void {
+	const origin = hostOrigin();
+	const stacks = new Map<string, number>();
+	session.annotations.forEach((annotation, index) => {
+		const marker = markers.children[index] as HTMLElement | undefined;
+		const rect = targetRect(annotation.target);
+		if (!marker) return;
+		marker.style.visibility = rect ? "" : "hidden";
+		if (!rect) return;
+		const key = `${Math.round(rect.left)}:${Math.round(rect.top)}`;
+		const offset = stacks.get(key) ?? 0;
+		stacks.set(key, offset + 1);
+		marker.style.left = `${rect.right - 9 + offset * 15 - origin.left}px`;
+		marker.style.top = `${rect.top - 9 - origin.top}px`;
+	});
 }
 
 function renderComposer(): void {
@@ -1522,9 +1545,17 @@ function setOriginalPreview(next: boolean): void {
 function resolveTarget(target: BrowserAnnotationTarget): Element | null {
 	const known = targetElements.get(target);
 	if (known?.isConnected) return known;
+	if (performance.now() < (nextTargetLookup.get(target) ?? 0)) return null;
 	const element = findTarget(target.context);
 	if (element) targetElements.set(target, element);
+	else nextTargetLookup.set(target, performance.now() + TARGET_LOOKUP_MS);
 	return element;
+}
+
+/** Null while the element is hidden or gone. */
+function targetRect(target: BrowserAnnotationTarget): DOMRect | null {
+	const rect = resolveTarget(target)?.getBoundingClientRect();
+	return rect && (rect.width || rect.height) ? rect : null;
 }
 
 function findTarget(context: BrowserAnnotationContext): Element | null {
@@ -1561,14 +1592,14 @@ function uniqueQuery(selector: string): Element | null {
 }
 
 function refreshPositions(): void {
-	if (!enabled) return;
 	renderSelected();
-	renderMarkers();
+	positionMarkers(ensureOverlay().querySelector<HTMLElement>(".markers")!);
 	if (!session.draft) return;
 	const form = shadow?.querySelector<HTMLFormElement>(".composer");
 	const textarea = form?.querySelector<HTMLTextAreaElement>(".composer-note");
-	const target = selectedElement ?? resolveTarget(session.draft.target);
-	if (target) composerAnchorRect = copyRect(target.getBoundingClientRect());
+	const rect = targetRect(session.draft.target);
+	// Resizing the element from the panel leaves the panel where it is.
+	if (rect && (rect.left !== composerAnchorRect?.left || rect.top !== composerAnchorRect.top)) composerAnchorRect = copyRect(rect);
 	if (form && textarea && composerAnchorRect) resizeAndPositionComposer(form, textarea, composerAnchorRect, true);
 }
 

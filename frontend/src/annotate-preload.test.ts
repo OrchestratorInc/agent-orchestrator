@@ -111,7 +111,7 @@ function setElementBounds<T extends Element>(element: T, bounds: Bounds): T {
 			bottom: bounds.top + bounds.height,
 			width: bounds.width,
 			height: bounds.height,
-			toJSON: () => ({}),
+			toJSON: () => bounds,
 		}) as DOMRect,
 	});
 	return element;
@@ -121,6 +121,8 @@ function setElementBounds<T extends Element>(element: T, bounds: Bounds): T {
 function pickElement(element: Element): void {
 	element.dispatchEvent(new MouseEvent("picked", { cancelable: true, composed: true }));
 }
+
+const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
 function pressPage(element: Element): MouseEvent[] {
 	const events = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"].map((type) =>
@@ -714,7 +716,7 @@ describe("annotation adjustment preload", () => {
 		expect(marker?.style.left).toBe("201px");
 	});
 
-	it("keeps the outline on an element that stays put while the page scrolls", () => {
+	it("keeps the outline on its element when the page moves it", async () => {
 		const header = setElementBounds(document.createElement("header"), { left: 0, top: 12, width: 320, height: 40 });
 		header.textContent = "Stay";
 		document.body.appendChild(header);
@@ -725,22 +727,22 @@ describe("annotation adjustment preload", () => {
 		// A transformed document makes the fixed overlay scroll with the page.
 		// The element itself is still at the top of the viewport.
 		setElementBounds(host, { left: 0, top: -240, width: 800, height: 4000 });
-		window.dispatchEvent(new Event("scroll"));
+		await nextFrame();
 
 		const box = overlayRoot().querySelector<HTMLElement>(".selected");
 		expect(box?.style.top).toBe("252px");
 
 		setElementBounds(header, { left: 0, top: 12, width: 320, height: 40 });
-		window.dispatchEvent(new Event("scroll"));
+		await nextFrame();
 		expect(box?.style.top).toBe("252px");
 
 		setElementBounds(header, { left: 0, top: 180, width: 320, height: 40 });
-		window.dispatchEvent(new Event("scroll"));
+		await nextFrame();
 		expect(box?.style.top).toBe("420px");
 
 		// Scrolling the element off the top must take the outline with it.
 		setElementBounds(header, { left: 0, top: -48, width: 320, height: 40 });
-		window.dispatchEvent(new Event("scroll"));
+		await nextFrame();
 		expect(box?.style.top).toBe("192px");
 		expect(box?.style.width).toBe("320px");
 		expect(box?.style.height).toBe("40px");
