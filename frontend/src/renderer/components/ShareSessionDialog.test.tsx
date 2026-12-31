@@ -184,6 +184,19 @@ describe("general access", () => {
 		await waitFor(() => expect(onGranted).toHaveBeenCalledWith("ao-app://sessions/project/s1", ORG));
 	});
 
+	it("lets in someone outside the owner's organization, who gets no event, within seconds", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			mocks.client.getSessionAccessRequest.mockResolvedValueOnce({ state: "pending" }).mockResolvedValue({ state: "granted", orgId: ORG });
+			const onGranted = renderLink();
+			expect(await screen.findByText("Request pending")).toBeInTheDocument();
+			await act(() => vi.advanceTimersByTimeAsync(3_000));
+			await waitFor(() => expect(onGranted).toHaveBeenCalledWith("ao-app://sessions/project/s1", ORG));
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("says a session has ended and when the hourly limit lifts, without a retry that can't work", async () => {
 		mocks.client.getSessionAccessRequest.mockResolvedValue({ state: "available" });
 		mocks.client.requestSessionAccess.mockRejectedValue(new CloudCpError("limited", { status: 429, code: "access_request_limit", retryAfterMs: 1_150_000 }));
@@ -199,14 +212,15 @@ describe("general access", () => {
 	});
 
 	it("opens at the requests from a notification and reads them again when another arrives", async () => {
-		mocks.client.listSessionAccessRequests.mockResolvedValue({ maxMode: "trusted", requests: [{ id: LINK_A, name: "Alex", email: "alex@example.test" }] });
-		useAccessRequestStore.getState().show("s1");
+		mocks.client.listSessionAccessRequests.mockResolvedValue({ maxMode: "trusted", requests: [{ id: LINK_A, name: "Alex", email: "alex@example.test" }, { id: LINK_B, name: "Bo", email: "bo@example.test" }] });
+		useAccessRequestStore.getState().show("s1", LINK_B);
 		renderDialog();
-		expect(await screen.findByRole("group", { name: "alex@example.test" })).toBeInTheDocument();
+		expect(await screen.findByRole("group", { name: "bo@example.test" })).toHaveAttribute("aria-current", "true");
+		expect(screen.getByRole("group", { name: "alex@example.test" })).not.toHaveAttribute("aria-current");
 		expect(useAccessRequestStore.getState().sessionId).toBeNull();
 		mocks.client.listSessionAccessRequests.mockResolvedValue({ maxMode: "trusted", requests: [{ id: LINK_B, name: "Bo", email: "bo@example.test" }] });
 		answer("session_access_requested");
-		expect(await screen.findByRole("group", { name: "bo@example.test" })).toBeInTheDocument();
+		await waitFor(() => expect(screen.queryByRole("group", { name: "alex@example.test" })).toBeNull());
 		mocks.client.decideSessionAccessRequest.mockRejectedValue(new CloudCpError("conflict", { status: 409 }));
 		await userEvent.click(screen.getByRole("button", { name: "Reject" }));
 		expect(await screen.findByText(/already answered/)).toBeInTheDocument();

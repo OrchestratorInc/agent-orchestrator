@@ -19,7 +19,8 @@ import {
 	settingsDialogHeaderClass,
 } from "./ui/dialog";
 
-const PENDING_FALLBACK_MS = 30_000;
+const PENDING_POLLS_BEFORE_SLOWING = 40;
+const pendingPollMs = (reads: number) => reads < PENDING_POLLS_BEFORE_SLOWING ? 3_000 : reads < 2 * PENDING_POLLS_BEFORE_SLOWING ? 10_000 : 30_000;
 
 /** A project or session link this person can't open: not shared with them, or they aren't signed in. */
 export type LinkNoAccess = { kind: "session" | "project"; signedOut: boolean; email?: string; projectId?: string; sessionId?: string; rawUrl?: string };
@@ -98,8 +99,8 @@ function RequestDialog({ projectId, sessionId, onGranted, onOpenChange, email }:
 		enabled: ready,
 		retry: false,
 		gcTime: 0,
-		// The answer arrives as an event; this only covers a stream that is down.
-		refetchInterval: (query) => query.state.data?.state === "pending" ? PENDING_FALLBACK_MS : false,
+		// Someone outside the owner's organization may get no event from it.
+		refetchInterval: (query) => query.state.data?.state === "pending" ? pendingPollMs(query.state.dataUpdateCount) : false,
 		queryFn: async ({ signal }) => {
 			try {
 				return await client.getSessionAccessRequest(projectId, sessionId, { signal });

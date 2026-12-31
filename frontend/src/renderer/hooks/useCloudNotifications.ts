@@ -13,6 +13,7 @@ import {
 	mentionsNotification,
 	probeCloudInbox,
 	publishLiveCloudNotificationEvent,
+	SESSION_ACCESS_REQUESTED,
 	subscribeCloudInboxSupport,
 } from "../lib/cloud-notifications";
 import { CloudCpError } from "../lib/cloud-cp/errors";
@@ -378,6 +379,7 @@ function useLegacyStream(enabled: boolean, base: string, orgId: string, userId: 
 				await subscribeNotificationEventsBridged({ baseUrl: base, orgId, after, signal: controller.signal, onEvent: (event) => {
 					after = Math.max(after ?? 0, event.sequence);
 					refresh();
+					if (event.notification?.type === SESSION_ACCESS_REQUESTED) void queryClient.invalidateQueries({ queryKey: ["session-access-inbox"] });
 					void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
 					void queryClient.invalidateQueries({ queryKey: orchestratorChildrenQueryKey });
 				}, onError: refresh });

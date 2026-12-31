@@ -10,11 +10,14 @@ import { PersonAvatar } from "../teams/TeamVisuals";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogHeader, DialogTrigger } from "../ui/dialog";
 
+const scrollIntoView = (row: HTMLElement | null) => row?.scrollIntoView?.({ block: "nearest" });
+
 export function SessionAccessRequests({ orgId, sessionId }: { orgId: string; sessionId: string }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const [open, setOpen] = useState(false);
 	const [selected, select] = useState("");
+	const [askedId, setAskedId] = useState<string | null>(null);
 	const [level, setLevel] = useState<"read" | "write">("read");
 	const [mode, setMode] = useState<"standard" | "trusted">();
 	const { inbox, queryKey, client, active } = useSessionAccessInbox(orgId, sessionId);
@@ -22,6 +25,7 @@ export function SessionAccessRequests({ orgId, sessionId }: { orgId: string; ses
 	useEffect(() => {
 		if (!asked || !active) return;
 		setOpen(true);
+		setAskedId(useAccessRequestStore.getState().requestId);
 		useAccessRequestStore.getState().clear();
 	}, [active, asked]);
 	const decide = useMutation({
@@ -47,6 +51,7 @@ export function SessionAccessRequests({ orgId, sessionId }: { orgId: string; ses
 	return (
 		<Dialog open={open} onOpenChange={(next) => {
 			setOpen(next);
+			setAskedId(null);
 			select("");
 			if (!decide.isPending) decide.reset();
 		}}>
@@ -68,7 +73,7 @@ export function SessionAccessRequests({ orgId, sessionId }: { orgId: string; ses
 					</div>}
 					{!inbox.isError && !count && <p role="status" className="py-6 text-center text-control text-muted-foreground">{inbox.isPending ? t("sessionAccess.loading") : t("sessionAccess.empty")}</p>}
 					{rows.map(({ id, name, email }) => (
-						<div key={id} role="group" aria-label={email} className="border-b border-border py-3 last:border-0">
+						<div key={id} role="group" aria-label={email} aria-current={(count > 1 && id === askedId) || undefined} ref={id === askedId ? scrollIntoView : undefined} className="border-b border-border px-2 py-3 last:border-0 aria-[current]:bg-interactive-active">
 							<div className="flex items-center gap-2">
 								<PersonAvatar name={name} email={email} />
 								<div className="min-w-0 flex-1 text-control">

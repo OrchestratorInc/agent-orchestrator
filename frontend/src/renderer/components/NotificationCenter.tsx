@@ -220,8 +220,10 @@ function opensSession(notification: Pick<CloudCpNotification, "type" | "sessionI
 }
 
 /** Opens Share at the requests once the session a request is about is on screen. */
-function showAccessRequest(notification: Pick<CloudCpNotification, "type" | "sessionId">): void {
-	if (notification.type === SESSION_ACCESS_REQUESTED && notification.sessionId) useAccessRequestStore.getState().show(notification.sessionId);
+function showAccessRequest(notification: Pick<CloudCpNotification, "type" | "sessionId" | "metadata">): void {
+	if (notification.type !== SESSION_ACCESS_REQUESTED || !notification.sessionId) return;
+	const requestId = notification.metadata?.accessRequestId;
+	useAccessRequestStore.getState().show(notification.sessionId, typeof requestId === "string" ? requestId : undefined);
 }
 
 type NotificationOpenChannel = "in_app" | "desktop_os";
