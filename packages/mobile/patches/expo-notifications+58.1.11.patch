@@ -1,5 +1,5 @@
 diff --git a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/presentation/builders/ExpoNotificationBuilder.kt b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/presentation/builders/ExpoNotificationBuilder.kt
-index 769b552..6a36afc 100644
+index 769b552..3dbc94d 100644
 --- a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/presentation/builders/ExpoNotificationBuilder.kt
 +++ b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/presentation/builders/ExpoNotificationBuilder.kt
 @@ -9,7 +9,9 @@ import android.os.Build
@@ -12,7 +12,7 @@ index 769b552..6a36afc 100644
  import androidx.core.app.NotificationCompat
  import androidx.core.app.RemoteInput
  import expo.modules.notifications.notifications.SoundResolver
-@@ -68,15 +70,25 @@ open class ExpoNotificationBuilder(
+@@ -68,12 +70,20 @@ open class ExpoNotificationBuilder(
      for (action in actions) {
        if (action is TextInputNotificationAction) {
          builder.addAction(buildTextInputAction(action))
@@ -33,14 +33,8 @@ index 769b552..6a36afc 100644
 +
    protected fun buildButtonAction(action: NotificationAction): NotificationCompat.Action {
      val intent = createNotificationResponseIntent(context, notification, action)
--    return NotificationCompat.Action.Builder(icon, action.title, intent).build()
-+    return NotificationCompat.Action.Builder(icon, action.title, intent)
-+      .setAuthenticationRequired(!action.opensAppToForeground())
-+      .build()
-   }
- 
-   protected fun buildTextInputAction(action: TextInputNotificationAction): NotificationCompat.Action {
-@@ -86,6 +98,7 @@ open class ExpoNotificationBuilder(
+     return NotificationCompat.Action.Builder(icon, action.title, intent).build()
+@@ -86,6 +96,7 @@ open class ExpoNotificationBuilder(
        .build()
  
      return NotificationCompat.Action.Builder(icon, action.title, intent)
@@ -89,3 +83,43 @@ index f175435..c359a5b 100644
    override fun onMessageReceived(remoteMessage: RemoteMessage) = firebaseMessagingDelegate.onMessageReceived(remoteMessage)
    override fun onNewToken(token: String) = firebaseMessagingDelegate.onNewToken(token)
    override fun onDeletedMessages() = firebaseMessagingDelegate.onDeletedMessages()
+diff --git a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/NotificationsService.kt b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/NotificationsService.kt
+index cdf1e6a..064ccc5 100644
+--- a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/NotificationsService.kt
++++ b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/NotificationsService.kt
+@@ -1,5 +1,7 @@
+ package expo.modules.notifications.service
+ 
++import android.app.KeyguardManager
++import android.app.NotificationManager
+ import android.app.PendingIntent
+ import android.content.BroadcastReceiver
+ import android.content.ComponentName
+@@ -777,6 +779,9 @@ open class NotificationsService : BroadcastReceiver() {
+ 
+   open fun onReceiveNotificationResponse(context: Context, intent: Intent) {
+     val response = getNotificationResponseFromBroadcastIntent(intent)
++    if (!response.action.opensAppToForeground() && context.getSystemService(KeyguardManager::class.java).isDeviceLocked) {
++      return askToUnlockFirst(context, response)
++    }
+     getHandlingDelegate(context).handleNotificationResponse(response)
+     // Auto-cancel on tap does not fire the delete intent. Action buttons do not dismiss.
+     val content = response.notification.notificationRequest.content
+@@ -786,6 +791,17 @@ open class NotificationsService : BroadcastReceiver() {
+     }
+   }
+ 
++  // Android holds a button that asks to unlock and presses it at the next unlock, however late. So a locked tap is refused here.
++  private fun askToUnlockFirst(context: Context, response: NotificationResponse) {
++    val manager = context.getSystemService(NotificationManager::class.java)
++    val shown = manager.activeNotifications.find { it.tag == response.notification.notificationRequest.identifier } ?: return
++    val asking = android.app.Notification.Builder.recoverBuilder(context, shown.notification)
++      .setContentTitle("Unlock your phone, then tap ${response.action.title}")
++      .setOnlyAlertOnce(true)
++      .build()
++    manager.notify(shown.tag, shown.id, asking)
++  }
++
+   open fun onNotificationsDropped(context: Context, intent: Intent) =
+     getHandlingDelegate(context).handleNotificationsDropped()
+ 

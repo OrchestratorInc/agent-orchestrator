@@ -17,7 +17,7 @@ import { APPROVE_ACTION, DENY_ACTION, notificationResponseKey, REPLY_ACTION } fr
 /** The daemon names one of these on a notification that can be answered in place (domain.NotificationAnswer). */
 const REPLY_CATEGORY = "reply";
 const APPROVAL_CATEGORY = "approval";
-/** From Android 12 a notification button can ask for the phone to be unlocked first. */
+/** Approve and Deny are only tried from Android 12. */
 const ANDROID_LOCKED_BUTTONS = 31;
 
 const REPLIED_KEY = "ao.notification.replied.v1";
