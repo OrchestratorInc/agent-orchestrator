@@ -22,6 +22,7 @@ type deviceTestRequestDTO struct {
 	DeviceID    string          `json:"deviceId,omitempty"`
 	Duration    int             `json:"durationSeconds,omitempty"`
 	Status      string          `json:"status"`
+	CancelState string          `json:"cancelState,omitempty"`
 	ExpiresAt   time.Time       `json:"expiresAt"`
 	Result      json.RawMessage `json:"result,omitempty"`
 	CreatedAt   time.Time       `json:"createdAt"`
@@ -236,6 +237,20 @@ func writeDeviceTestRequest(w io.Writer, r deviceTestRequestDTO) error {
 	if _, err := fmt.Fprintf(w, "Request %s  [%s]\n  host: %s  platform: %s\n  test: %s\n",
 		r.ID, r.Status, r.HostID, r.Platform, r.TestPlan); err != nil {
 		return err
+	}
+	switch r.CancelState {
+	case "confirmed":
+		if _, err := fmt.Fprintf(w, "  cancel: confirmed by host\n"); err != nil {
+			return err
+		}
+	case "stopping":
+		if _, err := fmt.Fprintf(w, "  cancel: stop sent, awaiting host confirmation\n"); err != nil {
+			return err
+		}
+	case "unknown":
+		if _, err := fmt.Fprintf(w, "  cancel: stop attempted, host unreachable\n"); err != nil {
+			return err
+		}
 	}
 	if r.BuildRef != "" {
 		if _, err := fmt.Fprintf(w, "  build: %s\n", r.BuildRef); err != nil {

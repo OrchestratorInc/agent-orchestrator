@@ -398,4 +398,145 @@ func TestDeviceTestRequestHostedCreateListGet(t *testing.T) {
 	}
 }
 
+func testRequestObjWithCancel(id, status, platform, cancelState string) string {
+	base := `{"id":"` + id + `","sessionId":"` + testSessionID +
+		`","hostId":"host-mac","platform":"` + platform +
+		`","buildRef":"pr-42","testPlan":"com.test/runner","status":"` + status + `"`
+	if cancelState != "" {
+		base += `,"cancelState":"` + cancelState + `"`
+	}
+	base += `,"expiresAt":"2027-01-01T00:00:00Z","createdAt":"2026-12-29T00:00:00Z","updatedAt":"2026-12-29T00:00:00Z"}`
+	return base
+}
+
+func TestDeviceTestRequestCancelStateHostedGetList(t *testing.T) {
+	cases := []struct {
+		name        string
+		cancelState string
+		wantText    string
+		wantAbsent  string
+	}{
+		{"confirmed", "confirmed", "confirmed by host", "awaiting"},
+		{"stopping", "stopping", "stop sent, awaiting host confirmation", "confirmed by host"},
+		{"unknown", "unknown", "stop attempted, host unreachable", "confirmed by host"},
+		{"absent", "", "", "cancel:"},
+	}
+
+	for _, tc := range cases {
+		t.Run("get_"+tc.name, func(t *testing.T) {
+			t.Setenv("AO_SESSION_ID", testSessionID)
+			cfg := setConfigEnv(t)
+
+			srv, _ := testRequestServer(t, func(method, path, _ string) (int, string) {
+				obj := testRequestObjWithCancel(testRequestID, "stopped", "android", tc.cancelState)
+				return http.StatusOK, `{"request":` + obj + `}`
+			})
+			if err := runfile.Write(cfg.runFile, runfile.Info{
+				PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), Hosted: true,
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+				"device", "test-request", "get", testRequestID,
+			)
+			if err != nil {
+				t.Fatalf("get: %v", err)
+			}
+			if tc.wantText != "" && !strings.Contains(out, tc.wantText) {
+				t.Fatalf("get output missing %q:\n%s", tc.wantText, out)
+			}
+			if tc.wantAbsent != "" && strings.Contains(out, tc.wantAbsent) {
+				t.Fatalf("get output should not contain %q:\n%s", tc.wantAbsent, out)
+			}
+		})
+
+		t.Run("list_"+tc.name, func(t *testing.T) {
+			t.Setenv("AO_SESSION_ID", testSessionID)
+			cfg := setConfigEnv(t)
+
+			srv, _ := testRequestServer(t, func(method, path, _ string) (int, string) {
+				obj := testRequestObjWithCancel(testRequestID, "stopped", "android", tc.cancelState)
+				return http.StatusOK, `{"requests":[` + obj + `]}`
+			})
+			if err := runfile.Write(cfg.runFile, runfile.Info{
+				PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), Hosted: true,
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+				"device", "test-request", "list",
+			)
+			if err != nil {
+				t.Fatalf("list: %v", err)
+			}
+			if tc.wantText != "" && !strings.Contains(out, tc.wantText) {
+				t.Fatalf("list output missing %q:\n%s", tc.wantText, out)
+			}
+			if tc.wantAbsent != "" && strings.Contains(out, tc.wantAbsent) {
+				t.Fatalf("list output should not contain %q:\n%s", tc.wantAbsent, out)
+			}
+		})
+	}
+}
+
+func TestDeviceTestRequestCancelStateJSON(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", testSessionID)
+	cfg := setConfigEnv(t)
+
+	srv, _ := testRequestServer(t, func(method, path, _ string) (int, string) {
+		obj := testRequestObjWithCancel(testRequestID, "stopped", "android", "confirmed")
+		return http.StatusOK, `{"request":` + obj + `}`
+	})
+	if err := runfile.Write(cfg.runFile, runfile.Info{
+		PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), Hosted: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"--json", "device", "test-request", "get", testRequestID,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resp struct {
+		Request struct {
+			CancelState string `json:"cancelState"`
+		} `json:"request"`
+	}
+	if err := json.Unmarshal([]byte(out), &resp); err != nil {
+		t.Fatalf("json parse: %v\nraw: %s", err, out)
+	}
+	if resp.Request.CancelState != "confirmed" {
+		t.Fatalf("cancelState = %q, want %q", resp.Request.CancelState, "confirmed")
+	}
+}
+
+func TestDeviceTestRequestCancelStateJSONOmitted(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", testSessionID)
+	cfg := setConfigEnv(t)
+
+	srv, _ := testRequestServer(t, func(method, path, _ string) (int, string) {
+		obj := testRequestObjWithCancel(testRequestID, "pending", "android", "")
+		return http.StatusOK, `{"request":` + obj + `}`
+	})
+	if err := runfile.Write(cfg.runFile, runfile.Info{
+		PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), Hosted: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"--json", "device", "test-request", "get", testRequestID,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "cancelState") {
+		t.Fatalf("cancelState should be omitted from JSON when empty:\n%s", out)
+	}
+}
+
 var _ = time.Now
