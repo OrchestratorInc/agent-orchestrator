@@ -1665,7 +1665,7 @@ function ShellLayout() {
 	);
 	useEffect(() => {
 		const onBeforeUnload = (event: BeforeUnloadEvent) => {
-			const risks = flushAndGetWindowChatDraftRisks();
+			const risks = flushAndGetWindowChatDraftRisks({ unload: true });
 			if (risks.length === 0) return;
 			aoBridge.app.setChatDraftRisk?.(risks, chatDraftDialogCopy(risks));
 			event.preventDefault();

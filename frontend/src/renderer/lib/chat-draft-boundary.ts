@@ -173,8 +173,20 @@ export function getWindowChatDraftRisks(excludeSessionId?: string): readonly Cha
 	return parseChatDraftBoundaryKinds(active) ?? EMPTY_BOUNDARIES;
 }
 
-export function flushAndGetWindowChatDraftRisks(): readonly ChatDraftBoundaryKind[] {
-	flushPendingChatDrafts();
+let flushingForUnload = false;
+
+/** True while the page flushes because it is unloading (beforeunload): a save must start before the flush returns. */
+export function isChatDraftFlushForUnload(): boolean {
+	return flushingForUnload;
+}
+
+export function flushAndGetWindowChatDraftRisks({ unload = false }: { unload?: boolean } = {}): readonly ChatDraftBoundaryKind[] {
+	flushingForUnload = unload;
+	try {
+		flushPendingChatDrafts();
+	} finally {
+		flushingForUnload = false;
+	}
 	return getWindowChatDraftRisks();
 }
 

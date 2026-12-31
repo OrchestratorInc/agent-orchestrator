@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { holdWindowChatDraftRisk, registerChatDraftFlusher } from "../lib/chat-draft-boundary";
+import { holdWindowChatDraftRisk, isChatDraftFlushForUnload, registerChatDraftFlusher } from "../lib/chat-draft-boundary";
 import { useUiStore } from "../stores/ui-store";
 import { fetchArtifactSource, saveSessionArtifactFileNow, updateSessionArtifactFile, type ArtifactSource } from "./useSessionWorkspaceFiles";
 
@@ -28,8 +28,7 @@ function leave(): void {
 function listenForLeaving(): void {
 	if (listening) return;
 	listening = true;
-	// Capture runs ahead of the shell's beforeunload, which then asks while a save is still on its way.
-	window.addEventListener("beforeunload", leave, { capture: true });
+	// The shell's beforeunload flushes as unloading (isChatDraftFlushForUnload); pagehide covers a page left without it.
 	window.addEventListener("pagehide", leave);
 }
 
@@ -117,7 +116,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 	/** Starts keeping the page as it is through the person's own saves. */
 	const hold = useCallback(() => {
 		setHeld((current) => current ?? revision);
-		enqueue(async () => {
+		void enqueue(async () => {
 			if (seen.current !== null) return;
 			try {
 				const source = await read();
@@ -133,7 +132,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 	useEffect(() => {
 		if (held === null || held === revision) return;
 		let current = true;
-		enqueue(async () => {
+		void enqueue(async () => {
 			const source = await read();
 			if (!current) return;
 			if (source.fingerprint === (nextSeen.current ?? seen.current)) {
@@ -229,7 +228,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 		};
 		const opted = mine.current.size > 0;
 		// Going away with nothing else queued: made on the content known and sent before this returns.
-		if (leaving && opted && steps.current === 0 && known.current !== null && seen.current !== null && nextSeen.current === null) {
+		if ((leaving || isChatDraftFlushForUnload()) && opted && steps.current === 0 && known.current !== null && seen.current !== null && nextSeen.current === null) {
 			const source = { content: known.current, fingerprint: seen.current };
 			const next = apply(source.content);
 			if (next === null) return onRefused();
@@ -252,7 +251,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 		void enqueue(() => attempt(true).catch(failed)).finally(release);
 	}, [enqueue, path, read, sessionId, t, write]);
 
-	const stepHistory = useCallback((redo: boolean) => enqueue(async () => {
+	const stepHistory = useCallback((redo: boolean) => void enqueue(async () => {
 		const [from, to] = redo ? [future, past] as const : [past, future] as const;
 		const next = from.current.at(-1);
 		if (next === undefined) return;
