@@ -1,4 +1,4 @@
-import { act, render as baseRender, screen, waitFor } from "@testing-library/react";
+import { act, render as baseRender, renderHook, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, useState, type ReactElement, type ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
@@ -10,6 +10,7 @@ import { TooltipProvider } from "../ui/tooltip";
 import { closeOneNoteLayer } from "./ArtifactNoteBox";
 import { carryLocalThreads } from "./carry-local-threads";
 import { LocalArtifactThreadsFooter } from "./LocalArtifactThreadsFooter";
+import { useCommentPlaceLabel } from "./comment-place-label";
 
 const testQueryClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 function QueryWrapper({ children }: { children: ReactNode }) {
@@ -370,5 +371,17 @@ describe("LocalArtifactThreadsFooter", () => {
 		const state = useArtifactCommentsStore.getState();
 		expect(state.pending[key]?.comments.map((note) => note.feedback)).toEqual(["Tighten it"]);
 		expect(state.sending).toEqual([]);
+	});
+
+	it("truncates long selection quotes before a split surrogate pair while keeping the stored quote intact", () => {
+		const { result } = renderHook(() => useCommentPlaceLabel());
+		const splitQuote = `${"a".repeat(59)}😀 more`;
+		const exactQuote = `${"b".repeat(60)}😀 more`;
+		const splitLabel = result.current({ kind: "selection", quote: splitQuote });
+		const exactLabel = result.current({ kind: "selection", quote: exactQuote });
+		expect(splitLabel).toBe(`“${"a".repeat(59)}…”`);
+		expect(exactLabel).toBe(`“${"b".repeat(60)}…”`);
+		expect(splitLabel).not.toMatch(/[\uD800-\uDFFF]/);
+		expect(splitQuote).toBe(`${"a".repeat(59)}😀 more`);
 	});
 });
