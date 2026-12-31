@@ -2568,6 +2568,8 @@ function ChatWorkspaceContent({
 	const stableModelReroute = useStableValue(currentModelReroute);
 	const stablePendingApproval = useStableValue(pendingApproval);
 	const stablePendingUserInput = useStableValue(pendingUserInput);
+	const currentPendingRequestIdRef = useRef<string | undefined>(undefined);
+	currentPendingRequestIdRef.current = stablePendingUserInput?.requestId;
 	const hasSavedElicitationDraftsRef = useRef<boolean | null>(null);
 	useEffect(() => {
 		hasSavedElicitationDraftsRef.current = null;
@@ -2777,6 +2779,7 @@ function ChatWorkspaceContent({
 						activity={stablePendingUserInput}
 						harness={snapshot.harness}
 						draftScope={draftPersistenceAvailable ? draftScope : undefined}
+						currentPendingRequestIdRef={currentPendingRequestIdRef}
 						onResolve={onResolveInput}
 					/>
 				</ComposerLinkProvider>

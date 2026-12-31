@@ -46,12 +46,14 @@ export function ElicitationDock({
 	activity,
 	harness,
 	draftScope,
+	currentPendingRequestIdRef,
 	onResolve,
 }: {
 	activity: ConversationActivity;
 	/** The session's agent. Antigravity's question fields are read only when it asked. */
 	harness?: string;
 	draftScope?: ChatDraftScope;
+	currentPendingRequestIdRef?: { current: string | undefined };
 	onResolve?: (
 		requestId: string,
 		action: InputAction,
@@ -100,6 +102,7 @@ export function ElicitationDock({
 					activity={activity}
 					harness={harness}
 					draftScope={draftScope}
+					currentPendingRequestIdRef={currentPendingRequestIdRef}
 					resolvedRef={resolvedRef}
 					disabled={submitting || unavailable}
 					onResolve={resolve}
@@ -488,6 +491,7 @@ function FormRequest({
 	activity,
 	harness,
 	draftScope,
+	currentPendingRequestIdRef,
 	resolvedRef,
 	disabled,
 	onResolve,
@@ -496,6 +500,7 @@ function FormRequest({
 	harness?: string;
 	submitting: boolean;
 	draftScope?: ChatDraftScope;
+	currentPendingRequestIdRef?: { current: string | undefined };
 	resolvedRef: { current: boolean };
 	disabled: boolean;
 	onResolve: (action: InputAction, content?: Record<string, unknown>) => Promise<void>;
@@ -554,7 +559,7 @@ function FormRequest({
 		pendingDraftRef.current = nextDraft;
 		const timer = setTimeout(() => {
 			pendingDraftRef.current = null;
-			if (resolvedRef.current || !isPendingRef.current) return;
+			if (resolvedRef.current || !isPendingRef.current || (currentPendingRequestIdRef && currentPendingRequestIdRef.current !== requestId)) return;
 			const result = writeChatElicitationDraft(draftScope, {
 				requestId,
 				values: nextDraft.values,
@@ -565,12 +570,12 @@ function FormRequest({
 			);
 		}, DRAFT_SAVE_DEBOUNCE_MS);
 		return () => clearTimeout(timer);
-	}, [activeQuestion, draftScope, isPending, requestId, resolvedRef, t, values]);
+	}, [activeQuestion, currentPendingRequestIdRef, draftScope, isPending, requestId, resolvedRef, t, values]);
 
 	useEffect(() => {
 		return () => {
 			// oxlint-disable-next-line react-hooks/exhaustive-deps -- unmount flush must read latest ref values
-			if (!draftScope || !requestId || resolvedRef.current || !isPendingRef.current || !pendingDraftRef.current) return;
+			if (!draftScope || !requestId || resolvedRef.current || !isPendingRef.current || !pendingDraftRef.current || (currentPendingRequestIdRef && currentPendingRequestIdRef.current !== requestId)) return;
 			const pending = pendingDraftRef.current;
 			pendingDraftRef.current = null;
 			writeChatElicitationDraft(draftScope, {
@@ -579,7 +584,7 @@ function FormRequest({
 				activeQuestion: pending.activeQuestion,
 			});
 		};
-	}, [draftScope, requestId, resolvedRef]);
+	}, [currentPendingRequestIdRef, draftScope, requestId, resolvedRef]);
 	const visibleProperties = questionGroups?.[activeQuestion] ?? properties;
 	const hasPreviousQuestion = questionGroups !== undefined && activeQuestion > 0;
 	const hasNextQuestion = questionGroups !== undefined && activeQuestion < questionGroups.length - 1;
