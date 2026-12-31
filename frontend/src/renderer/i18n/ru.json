@@ -2812,6 +2812,7 @@
 	"settings.harness.endpoint.apiKeyNewHost": "Введите API-ключ для нового хоста",
 	"settings.harness.endpoint.memoryOnly": "Хранить ключ только в памяти",
 	"settings.harness.endpoint.protectedNote": "Сохранить ключ в защищённом хранилище учётных данных хоста.",
+	"settings.harness.endpoint.memoryPending": "Сохранённая копия останется, пока вы не сохраните это изменение. После перезапуска демона хоста введите ключ заново.",
 	"settings.harness.endpoint.memoryNote": "Копия не сохраняется. После перезапуска демона хоста введите ключ заново.",
 	"settings.harness.endpoint.migrate": "Ключ всё ещё в старом файле. Выберите способ хранения и сохраните настройки, чтобы возобновить сеансы.",
 	"settings.harness.endpoint.reenter": "Введите ключ заново, чтобы возобновить сеансы. Настройки конечной точки сохранены.",

@@ -4143,6 +4143,7 @@
 	"settings.harness.endpoint.apiKeyNewHost": "Saisissez la clé API pour le nouvel hôte",
 	"settings.harness.endpoint.memoryOnly": "Garder la clé en mémoire uniquement",
 	"settings.harness.endpoint.protectedNote": "Enregistrer la clé dans le coffre d’identifiants sécurisé de l’hôte.",
+	"settings.harness.endpoint.memoryPending": "La copie enregistrée reste en place jusqu’à l’enregistrement de cette modification. Saisissez de nouveau la clé après le redémarrage du démon de l’hôte.",
 	"settings.harness.endpoint.memoryNote": "Aucune copie enregistrée. Saisissez de nouveau la clé après le redémarrage du démon de l’hôte.",
 	"settings.harness.endpoint.migrate": "La clé est encore dans l’ancien fichier. Choisissez le stockage et enregistrez pour reprendre les sessions.",
 	"settings.harness.endpoint.reenter": "Saisissez de nouveau la clé pour reprendre les sessions. Les paramètres du point de terminaison sont conservés.",

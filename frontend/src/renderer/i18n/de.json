@@ -4043,6 +4043,7 @@
 	"settings.harness.endpoint.apiKeyNewHost": "API-Schlüssel für den neuen Host eingeben",
 	"settings.harness.endpoint.memoryOnly": "Schlüssel nur im Arbeitsspeicher behalten",
 	"settings.harness.endpoint.protectedNote": "Schlüssel im geschützten Anmeldedatenspeicher des Hosts sichern.",
+	"settings.harness.endpoint.memoryPending": "Die gespeicherte Kopie bleibt erhalten, bis du diese Änderung speicherst. Gib den Schlüssel nach einem Neustart des Host-Daemons erneut ein.",
 	"settings.harness.endpoint.memoryNote": "Keine gespeicherte Kopie. Nach einem Neustart des Host-Daemons den Schlüssel erneut eingeben.",
 	"settings.harness.endpoint.migrate": "Der bisherige Schlüssel steht noch in der alten Datei. Speicherort wählen und speichern, um Sitzungen fortzusetzen.",
 	"settings.harness.endpoint.reenter": "Schlüssel erneut eingeben, um Sitzungen fortzusetzen. Die Endpunkteinstellungen bleiben erhalten.",

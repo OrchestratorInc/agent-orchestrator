@@ -4093,6 +4093,7 @@
 	"settings.harness.endpoint.apiKeyNewHost": "输入新主机的 API 密钥",
 	"settings.harness.endpoint.memoryOnly": "仅在内存中保留密钥",
 	"settings.harness.endpoint.protectedNote": "将密钥保存到主机的受保护凭据存储中。",
+	"settings.harness.endpoint.memoryPending": "保存此更改之前，已保存的副本仍会保留。主机守护进程重启后，请重新输入密钥。",
 	"settings.harness.endpoint.memoryNote": "不保存副本。主机守护进程重启后，请重新输入密钥。",
 	"settings.harness.endpoint.migrate": "现有密钥仍在旧文件中。请选择存储方式并保存，然后再恢复会话。",
 	"settings.harness.endpoint.reenter": "请重新输入密钥以恢复会话。端点设置已保留。",

@@ -4043,6 +4043,7 @@
 	"settings.harness.endpoint.apiKeyNewHost": "新しいホストの API キーを入力",
 	"settings.harness.endpoint.memoryOnly": "キーをメモリ内だけに保持する",
 	"settings.harness.endpoint.protectedNote": "ホストの保護された資格情報ストアにキーを保存します。",
+	"settings.harness.endpoint.memoryPending": "変更を保存するまで、保存済みのキーは削除されません。ホストのデーモンが再起動したら、キーを再入力してください。",
 	"settings.harness.endpoint.memoryNote": "コピーは保存されません。ホストのデーモンの再起動後にキーを再入力してください。",
 	"settings.harness.endpoint.migrate": "既存のキーは以前のファイルに残っています。保存方法を選んで保存すると、セッションを再開できます。",
 	"settings.harness.endpoint.reenter": "キーを再入力してセッションを再開してください。エンドポイント設定は保持されています。",

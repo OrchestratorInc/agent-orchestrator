@@ -8,6 +8,8 @@ import { Input } from "../../ui/input";
 import { KEY_FIELD_CLASS, KeyWarning } from "../providerKeyUi";
 import { closeLoginMethodOnEscape, LoginMethodRow } from "./harness-ui";
 
+const REFRESH_WAIT_MS = 5000;
+
 export const LOGIN_METHOD_FORM_CLASS = "grid scroll-mb-4 grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 pt-0.5 pr-3 pb-3.5 pl-9";
 
 /** Hostname for compact summaries; falls back to the raw value. */
@@ -106,16 +108,24 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 	// port needs the key entered again, so it is never sent anywhere else.
 	const newHost = Boolean(endpoint.baseUrl) && baseUrl.trim() !== "" && endpointOrigin(baseUrl) !== endpointOrigin(endpoint.baseUrl);
 	const pendingCleanup = endpoint.errorReason === "protected-cleanup";
+	const memoryNote = endpoint.configured && endpoint.keyStorage !== "memory"
+		? "settings.harness.endpoint.memoryPending"
+		: "settings.harness.endpoint.memoryNote";
 	const keepsKey = endpoint.hasApiKey && (!unusable || endpoint.keyStorage === "legacy") && !newHost;
 	const canSave = baseUrl.trim() !== "" && (keepsKey || apiKey.trim() !== "" || (keyOptional && !endpoint.hasApiKey)) && !locked;
 
 	const refresh = async () => {
 		setPending("refresh");
+		let timer: number | undefined;
+		const deadline = new Promise<void>((resolve) => {
+			timer = window.setTimeout(resolve, REFRESH_WAIT_MS);
+		});
 		try {
-			await onRefresh?.();
+			await Promise.race([onRefresh?.(), deadline]);
 		} catch {
 			setError((current) => current || t("settings.harness.health.checkFailed"));
 		} finally {
+			window.clearTimeout(timer);
 			setPending(null);
 		}
 	};
@@ -194,7 +204,7 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 					<label htmlFor={id + "-memory"} className="text-xs leading-4 text-foreground">{t("settings.harness.endpoint.memoryOnly")}</label>
 				</div>
 				{!pendingCleanup ? <p id={id + "-storage"} className="text-xs leading-4 text-muted-foreground">{memoryOnly
-					? t("settings.harness.endpoint.memoryNote")
+					? t(memoryNote)
 					: t("settings.harness.endpoint.protectedNote")}</p> : null}
 			</div> : <p className="col-start-2 text-xs leading-4 text-settings-muted">{storageNote}</p>}
 			{saved ? <div className="col-start-2 flex justify-end">

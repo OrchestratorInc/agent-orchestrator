@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentEndpointStatus } from "../../../hooks/useAgentEndpoint";
 import { CustomEndpointMethod, endpointHost, endpointOrigin, endpointSaved } from "./CustomEndpointMethod";
@@ -148,18 +148,42 @@ describe("CustomEndpointMethod", () => {
 		expect(onChanged).not.toHaveBeenCalled();
 	});
 
+	it.each(["Save", "Remove"])("unlocks the form when a failed %s triggers a stalled refresh", async (action) => {
+		vi.useFakeTimers();
+		try {
+			const { onRefresh } = renderMethod({ ...configured, keyStorage: "protected" });
+			onRefresh.mockReturnValue(new Promise<void>(() => {}));
+			const operation = action === "Save" ? endpointMocks.setAgentEndpoint : endpointMocks.clearAgentEndpoint;
+			operation.mockRejectedValueOnce(new Error("Operation failed"));
+			fireEvent.click(screen.getByRole("checkbox"));
+			await act(async () => { fireEvent.click(screen.getByRole("button", { name: action })); });
+			expect(onRefresh).toHaveBeenCalledOnce();
+			await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+			expect(screen.getByRole("alert")).toHaveTextContent("Operation failed");
+			expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+			expect(screen.getByRole("button", { name: "Remove" })).toBeEnabled();
+			expect(screen.getByRole("checkbox")).toBeChecked();
+			expect(screen.queryByText(/No saved copy/)).not.toBeInTheDocument();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("moves a legacy key to memory only by explicit choice and requires re-entry after restart", async () => {
 		endpointMocks.setAgentEndpoint.mockResolvedValue({ ...configured, keyStorage: "memory" });
 		const { onChanged } = renderMethod({ ...configured, keyStorage: "legacy", error: "Migration required" });
 		const choice = screen.getByRole("checkbox");
 		expect(choice).not.toBeChecked();
 		fireEvent.click(choice);
+		expect(screen.getByText(/saved copy remains/)).toBeInTheDocument();
+		expect(screen.queryByText(/No saved copy/)).not.toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Save" }));
 		await waitFor(() => expect(onChanged).toHaveBeenCalled());
 		expect(endpointMocks.setAgentEndpoint).toHaveBeenCalledWith("claude-code", { baseUrl: configured.baseUrl, keyStorage: "memory" }, "host-a");
 		cleanup();
 		renderMethod({ ...configured, keyStorage: "memory", hasApiKey: false, error: "Missing key", errorReason: "memory-key-missing" });
 		expect(screen.getByText(/Enter the key again to resume sessions/)).toBeInTheDocument();
+		expect(screen.getByText(/No saved copy/)).toBeInTheDocument();
 		expect(screen.getByRole("checkbox")).toBeChecked();
 		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 	});

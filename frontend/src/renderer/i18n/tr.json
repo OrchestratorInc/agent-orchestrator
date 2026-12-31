@@ -2727,6 +2727,7 @@
 	"settings.harness.endpoint.apiKeyNewHost": "Yeni ana bilgisayar için API anahtarını girin",
 	"settings.harness.endpoint.memoryOnly": "Anahtarı yalnızca bellekte tut",
 	"settings.harness.endpoint.protectedNote": "Anahtarı ana makinenin korumalı kimlik bilgisi deposuna kaydet.",
+	"settings.harness.endpoint.memoryPending": "Bu değişikliği kaydedene kadar kayıtlı kopya korunur. Ana makine arka plan hizmeti yeniden başladığında anahtarı tekrar girin.",
 	"settings.harness.endpoint.memoryNote": "Kopya kaydedilmez. Ana makine arka plan hizmeti yeniden başladığında anahtarı tekrar girin.",
 	"settings.harness.endpoint.migrate": "Anahtar hâlâ eski dosyada. Oturumlara devam etmek için depolama yöntemini seçip kaydedin.",
 	"settings.harness.endpoint.reenter": "Oturumlara devam etmek için anahtarı tekrar girin. Uç nokta ayarları korundu.",
