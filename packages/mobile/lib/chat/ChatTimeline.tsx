@@ -56,7 +56,7 @@ import { type Join, type Joins, joinsBetween, joinsWithin } from "./bubbleRuns";
 import { NewMessagesLine } from "./NewMessagesLine";
 import { firstNewReplyId, type ReadingVisit } from "./newMessages";
 import { ReplyBubble, ReplyBubbles } from "./ReplyBubbles";
-import { accountFailure, isBareOrchestratorTurn, orchestratorEraMarker, orchestratorEraSeams, orchestratorEras, type OrchestratorMessage, orchestratorMessageOf, orchestratorMessageText, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat, startedWorkerOf } from "./orchestratorChat";
+import { accountFailure, isBareOrchestratorTurn, orchestratorChatItems, orchestratorEraMarker, orchestratorEraSeams, orchestratorEras, type OrchestratorMessage, orchestratorMessageOf, orchestratorMessageText, orchestratorWorkingWords, saidInOrchestratorChat, startedWorkerOf } from "./orchestratorChat";
 import { StartedWorkers } from "./StartedWorkers";
 import { SettledQuestion } from "./SettledQuestion";
 import { RenderFrame } from "./RenderFrame";
@@ -673,13 +673,13 @@ function Timeline({
 	const orchestrator = useOrchestratorChat();
 	const items = useMemo(() => {
 		const all = readableConversationItems(snapshot, sentTurnId, orchestrator.on || orchestrator.botReplies);
-		const said = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns, true, snapshot.items) : orchestrator.hadOrchestrator ? orchestratorV2Items(all, snapshot.turns, false, snapshot.items) : all;
+		const said = orchestratorChatItems(all, snapshot, orchestrator);
 		// A reaction shows on its message's bubble; one that brought worker reports stays for those.
 		const readable = orchestrator.v2 || orchestrator.hadOrchestrator ? said.filter((item) => !reactionOf(item) || (item.kind === "message" && piggybackedUpdates(item).length > 0)) : said;
 		if (!anchor?.text || snapshot.items.some((item) => matchesSend(item, anchor))) return readable;
 		const optimistic = optimisticSentItem(anchor, newestSequence(snapshot.items));
 		return optimistic ? [...readable, optimistic] : readable;
-	}, [anchor, orchestrator.on, orchestrator.botReplies, orchestrator.v2, orchestrator.hadOrchestrator, sentTurnId, snapshot]);
+	}, [anchor, orchestrator, sentTurnId, snapshot]);
 	// What its chat held before it became an orchestrator keeps the look it had.
 	const eras = useMemo(() => orchestrator.face || orchestrator.hadOrchestrator ? orchestratorEras(items, Boolean(orchestrator.face)) : undefined, [items, orchestrator.face, orchestrator.hadOrchestrator]);
 	const beforeOrchestrator = useMemo(() => eras && new Set(items.filter((_, index) => !eras[index]).map((item) => item.id)), [eras, items]);
@@ -1777,7 +1777,8 @@ function StartupStatus({ startup }: { startup: TimelineStartup }) {
 function AssistantReply({ message, conversationId, completed, above, below }: { message: ConversationMessage; conversationId: string; completed: boolean } & Joins) {
 	// What the agent has written so far, newer than `message` while only its text grows.
 	const live = useLiveReplyText(message);
-	const written = useOrchestratorChat().v2 && live !== message.text ? withoutWakeTag(live) : live;
+	const { v2, hidesWakes } = useOrchestratorChat();
+	const written = (v2 || hidesWakes) && live !== message.text ? withoutWakeTag(live) : live;
 	const text = usePacedReply(message.id, written, message.streaming);
 	const revealing = text.length < written.length;
 	const quotable = completed && !message.streaming && !revealing;

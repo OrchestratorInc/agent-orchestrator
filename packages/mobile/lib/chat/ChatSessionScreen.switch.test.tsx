@@ -57,6 +57,7 @@ const fixtures = vi.hoisted(() => {
 		boardRows: [] as unknown[],
 		presentation: undefined as Record<string, unknown> | undefined,
 		orchestratorMode: "v1",
+		v2On: false,
 		ensureChat: vi.fn(async (_config: unknown, _projectId: string) => ({ state: "ready" })),
 		setWorkerRead: vi.fn(async (..._args: unknown[]) => {}),
 		refreshHost: vi.fn(async (_hostId: string) => {}),
@@ -142,8 +143,9 @@ vi.mock("../ThemeProvider", () => {
 	return { useTheme: () => theme, useThemeState: () => ({ theme, scheme: "dark" }), useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };
 });
 vi.mock("../orchestrator/useWorkerOwners", () => { const none = () => undefined; return { useWorkerOwners: () => none }; });
-vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
-vi.mock("../orchestrator/useOrchestratorPresentation", () => ({ ORCHESTRATOR_V2_EXPERIMENT: "orchestrator-v2", useOrchestratorPresentation: (_hostId: unknown, name: string) => fixtures.presentation ?? { kind: "project", name }, useShownOrchestratorModes: () => () => fixtures.orchestratorMode }));
+vi.mock("../experiments/store", () => ({ useExperiment: () => fixtures.v2On }));
+vi.mock("../orchestratorMode", () => ({ useOrchestratorMode: () => fixtures.orchestratorMode, useOrchestratorModes: () => () => fixtures.orchestratorMode }));
+vi.mock("../orchestrator/useOrchestratorPresentation", async (importOriginal) => ({ ...(await importOriginal<typeof import("../orchestrator/useOrchestratorPresentation")>()), useOrchestratorPresentation: (_hostId: unknown, name: string) => fixtures.presentation ?? { kind: "project", name } }));
 vi.mock("./api", () => ({
 	getWorkspacePaths: vi.fn(),
 	openSessionShell: vi.fn(),
@@ -161,7 +163,12 @@ vi.mock("./ChatMarkdown", async () => ({ ChatLinkProvider: await host("ChatLinkP
 vi.mock("./ChatTimeline", async () => {
 	const { createElement, useContext } = await import("react");
 	const { MessageActionsContext } = await import("./messageActions");
-	return { ChatTimeline: (props: object) => createElement("ChatTimeline", { ...props, messageActions: useContext(MessageActionsContext) }) };
+	const { orchestratorChatItems } = await import("./orchestratorChat");
+	const { useOrchestratorChat } = await import("./orchestratorChatContext");
+	return { ChatTimeline: (props: { snapshot: import("./types").ConversationSnapshot }) => {
+		const chat = useOrchestratorChat();
+		return createElement("ChatTimeline", { ...props, chat, shown: orchestratorChatItems(props.snapshot.items, props.snapshot, chat), messageActions: useContext(MessageActionsContext) });
+	} };
 });
 // The transcript's one-frame deferral is not under test here.
 vi.mock("../useAfterPush", () => ({ useAfterPush: () => true }));
@@ -224,7 +231,7 @@ vi.mock("./TurnArtifacts", async () => {
 });
 // A named host for the recovery context, so tests read the Resume the notice calls.
 vi.mock("./UsageLimitNotice", async () => ({ TurnRecoveryContext: { Provider: await host("TurnRecoveryProvider") } }));
-vi.mock("./automationMessages", () => ({ sessionLink: () => undefined }));
+vi.mock("./automationMessages", async (original) => ({ ...(await original<typeof import("./automationMessages")>()), sessionLink: () => undefined }));
 vi.mock("./sessionLookup", () => ({ readSession: vi.fn(async () => undefined) }));
 
 import { Alert } from "react-native";
@@ -246,6 +253,7 @@ beforeEach(() => {
 	fixtures.boardRows = [];
 	fixtures.presentation = undefined;
 	fixtures.orchestratorMode = "v1";
+	fixtures.v2On = false;
 	fixtures.ensureChat.mockClear();
 	fixtures.setWorkerRead.mockReset().mockResolvedValue(undefined);
 	fixtures.refreshHost.mockReset().mockResolvedValue(undefined);
@@ -736,7 +744,7 @@ describe("A send waiting for the machine's connection", () => {
 
 describe("A new V2 orchestrator's chat", () => {
 	const orchestrator = { id: "orch-1", projectId: "project-1", projectName: "QA", status: "working", mode: "chat" } as never;
-	const greeting = { id: "note", kind: "message", role: "user", origin: "automation", clientMessageId: "orchestrator-greeting:1", sequence: 1, turnId: "hello" };
+	const greeting = { id: "note", kind: "message", role: "user", origin: "automation", text: "Say hello", clientMessageId: "orchestrator-greeting:1", sequence: 1, turnId: "hello" };
 	const hello = { id: "hi", kind: "message", role: "assistant", text: "Hi, I'm QA.", sequence: 2, turnId: "hello" };
 	const show = async (state: string, turns: unknown[], items: unknown[]) => {
 		fixtures.conversation = { ...fixtures.conversation, snapshot: { ...fixtures.conversation.snapshot, controller: { state }, turns, items } };
@@ -820,9 +828,70 @@ describe("A new V2 orchestrator's chat", () => {
 		await show("ready", [], [greeting, hello]);
 		expect(fixtures.ensureChat).not.toHaveBeenCalled();
 		fixtures.orchestratorMode = "v2";
+		fixtures.v2On = true;
 		await show("ready", [], [greeting, hello]);
 		await show("ready", [], [greeting, hello]);
 		expect(fixtures.ensureChat.mock.calls.map(([, projectId]) => projectId)).toEqual(["project-1"]);
+	});
+});
+
+describe("An orchestrator's wakes on its chat screen", () => {
+	const project = { id: "orch-1", projectId: "project-1", projectName: "Shop", mode: "chat" } as unknown as Parameters<typeof ChatSessionScreen>[0]["session"];
+	const said = (id: string, turnId: string, role: string, origin: string, text: string) => ({ kind: "message", id, turnId, role, origin, text });
+	const wake = "Why you woke: Routine 'Example monitor' is due.\nWake key: wk_0000000000000000";
+	const items = [
+		said("ask", "t1", "user", "human", "Watch the example PRs"), said("answer", "t1", "assistant", "provider", "Watching them."),
+		said("quiet-wake", "t2", "user", "automation", wake), said("quiet-reply", "t2", "assistant", "provider", "[digest]"),
+		said("wake", "t3", "user", "automation", wake), said("reply", "t3", "assistant", "provider", "PR 12 needs you."),
+		{ kind: "activity", id: "tell", turnId: "t3", activityKind: "system", summary: "PR 12 needs you.", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "PR 12 needs you." } } },
+	].map((item, sequence) => ({ ...item, sequence }));
+	const open = async (session = project, list: { id: string }[] = items) => {
+		fixtures.conversation = { ...fixtures.conversation, snapshot: { ...fixtures.conversation.snapshot, items: list, turns: ["t0", "t1", "t2", "t3"].map((id) => ({ id, state: "completed", hasEventPrompt: id !== "t1" })) } };
+		await act(async () => { renderer = create(<ChatSessionScreen session={session} />); });
+		const { shown, chat } = find("ChatTimeline")[0].props;
+		return { shown: shown.map((item: { id: string }) => item.id), chat };
+	};
+
+	it.each([false, true])("are hidden on a V2 computer with the phone's switch %s", async (v2On) => {
+		fixtures.orchestratorMode = "v2";
+		fixtures.v2On = v2On;
+		const { shown, chat } = await open();
+		expect(shown).toEqual(["ask", "answer", "tell"]);
+		expect(chat).toMatchObject({ on: true, v2: v2On, face: undefined });
+	});
+
+	it.each([false, true])("leave a V1 computer's chat as it is with the phone's switch %s", async (v2On) => {
+		fixtures.v2On = v2On;
+		expect((await open()).shown).toEqual(items.map((item) => item.id));
+		expect(fixtures.ensureChat).not.toHaveBeenCalled();
+	});
+
+	const history = [said("report", "t0", "user", "automation", "Worker finished"), said("summary", "t0", "assistant", "provider", "The worker is done.")];
+	const line = { kind: "activity", id: "line", activityKind: "system", detail: { event: "orchestrator.v2" } };
+	const back = { ...line, id: "back", detail: { event: "orchestrator.v1" } };
+	const wakeSteps = [{ kind: "activity", id: "step", turnId: "t2", activityKind: "command", status: "completed", summary: "gh pr list" }];
+	const lateReply = { ...line, id: "late", turnId: "t9", detail: { event: "bot_reply", botReply: { name: "QA", projectId: "project-2", sessionId: "orch-2", status: "answered", text: "Looks good." } } };
+	const lateTell = { ...line, id: "late", turnId: "t9", summary: "Done.", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Done." } } };
+
+	it.each([
+		["with no V1/V2 line", [...history, ...items], ["report", "summary", "ask", "answer", "tell"]],
+		["with the line written after them", [...history, ...items, line], ["report", "summary", "ask", "answer", "tell", "line"]],
+		["with the line before them", [...history, line, ...items], ["report", "summary", "line", "ask", "answer", "tell"]],
+		["after the computer went back to V1 and to V2 again", [back, ...history, ...items], ["back", "report", "summary", "ask", "answer", "tell"]],
+		["after a mention's answer that came once the computer was back on V1", [back, lateReply, ...history, ...items], ["back", "late", "report", "summary", "ask", "answer", "tell"]],
+		["after a message recorded once the computer was back on V1", [back, lateTell, ...history, ...items], ["back", "late", "report", "summary", "ask", "answer", "tell"]],
+		["with a wake's prompt not loaded and its reply silent", [...wakeSteps, said("silent", "t2", "assistant", "provider", "[silent] Nothing new."), ...items.slice(4)], ["tell"]],
+		["with a wake's prompt not loaded and its message not recorded yet", [said("now", "t2", "assistant", "provider", "[now] PR 12 needs you.")], []],
+		["when there are none yet", history, ["report", "summary"]],
+	])("are hidden without hiding the V1 turns above, %s", async (_case, list, expected) => {
+		fixtures.orchestratorMode = "v2";
+		expect((await open(project, list.map((item, sequence) => ({ ...item, sequence })))).shown).toEqual(expected);
+	});
+
+	it("leave a worker's chat on a V2 computer as it is", async () => {
+		fixtures.orchestratorMode = "v2";
+		expect((await open({ id: "worker-1", projectId: "project-1" } as unknown as typeof project)).shown).toEqual(items.map((item) => item.id));
+		expect(fixtures.ensureChat).not.toHaveBeenCalled();
 	});
 });
 
