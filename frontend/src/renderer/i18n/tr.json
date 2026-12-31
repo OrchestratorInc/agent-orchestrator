@@ -7798,6 +7798,7 @@
 	"files.unsavedNativeTitle": "Kaydedilmemiş dosya değişiklikleri",
 	"files.unsavedNativeMessage": "Düzenlenen bazı dosyalarda henüz kaydedilmemiş değişiklikler var.",
 	"files.unsavedNativeDetail": "Şimdi ayrılırsan düzenlediğin Cloud dosyalarındaki kaydedilmemiş değişiklikler silinir. Önce kaydetmek için kal.",
+	"files.unsavedArtifactDetail": "Şimdi ayrılırsanız bir yapıta az önce yazdığınız metin kaybolabilir; hâlâ kaydediliyor. Kaydedilene kadar kalın.",
 	"shell.titlebarNavLabel": "Pencere gezinmesi",
 	"titlebar.appMenu": "Uygulama menüsü",
 	"markdownPreview.loading": "Dosya önizlemesi yükleniyor",

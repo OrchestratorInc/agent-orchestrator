@@ -5,6 +5,8 @@
 // reported (ao/textEdit) by its place in the page, for the host to write into
 // the page's source. Managed ({ managed: true }), slides (deck_mode.js) pick
 // what to edit and when, and an empty box can be typed into (ao/textEditFill).
+// Managed, what is typed is also sent as it is typed (ao/textEditDraft), for
+// the host to save should the page go away before the edit is finished.
 // It never contains a closing script tag: it is served inline.
 function createTextEditMode(notify, pathOf) {
   var UNEDITABLE = "script,style,textarea,input,select,svg,canvas,video,audio,iframe,object,noscript,template,[data-ao-comment-ui],[contenteditable]:not([contenteditable=false]):not([data-ao-text-editing])";
@@ -49,6 +51,7 @@ function createTextEditMode(notify, pathOf) {
     mark(null);
     var boxes = [el].concat(Array.prototype.slice.call(el.querySelectorAll("*")));
     active = {
+      id: ++seq,
       el: el,
       attribute: el.getAttribute("contenteditable"),
       runs: textNodesIn(el).map(runOf),
@@ -107,27 +110,44 @@ function createTextEditMode(notify, pathOf) {
       if (run.node.data !== text) run.node.data = text;
     });
   }
+  // The text each run now holds, as the source writes it: the editor writes some spaces as no-break ones.
+  function afterOf(edit) {
+    var typed = typedText(edit);
+    return function (run) {
+      var text = typed.get(run.node);
+      return run.before.indexOf("\u00a0") < 0 ? text.replace(/\u00a0/g, " ") : text;
+    };
+  }
+  function filledText(edit) {
+    var filled = edit.el.textContent;
+    return edit.lines ? filled : filled.replace(/\s+/g, " ").trim();
+  }
+  function changesOf(edit, after) {
+    return edit.runs.filter(function (run) { return after(run) !== run.before; }).map(function (run) {
+      return { path: run.path, turn: run.turn, before: run.before, after: after(run) };
+    });
+  }
+  function draft() {
+    var edit = active;
+    if (!edit || !managed) return;
+    if (edit.empty) notify("ao/textEditDraft", { id: edit.id, fill: { path: pathOf(edit.el), tag: edit.el.localName, text: filledText(edit) } });
+    else notify("ao/textEditDraft", { id: edit.id, changes: changesOf(edit, afterOf(edit)) });
+  }
   function finish(keep) {
     var edit = active;
     if (!edit) return;
     active = null;
-    var typed = typedText(edit);
+    var after = afterOf(edit);
     edit.el.removeAttribute(EDITING);
     if (edit.attribute === null) edit.el.removeAttribute("contenteditable");
     else edit.el.setAttribute("contenteditable", edit.attribute);
     if (document.activeElement === edit.el) edit.el.blur();
     if (edit.empty) {
-      var filled = edit.el.textContent;
-      if (!keep || !/\S/.test(filled)) edit.el.replaceChildren();
-      else notify("ao/textEditFill", { path: pathOf(edit.el), tag: edit.el.localName, text: edit.lines ? filled : filled.replace(/\s+/g, " ").trim() });
+      if (!keep || !/\S/.test(edit.el.textContent)) edit.el.replaceChildren();
+      else notify("ao/textEditFill", { id: edit.id, path: pathOf(edit.el), tag: edit.el.localName, text: filledText(edit) });
       notify("ao/textEditTyping", { active: false });
       return changed();
     }
-    var after = function (run) {
-      var text = typed.get(run.node);
-      // The editor writes some spaces as no-break ones.
-      return run.before.indexOf("\u00a0") < 0 ? text.replace(/\u00a0/g, " ") : text;
-    };
     show(edit, keep ? after : function (run) { return run.before; });
     if (keep) report(edit, after);
     notify("ao/textEditTyping", { active: false });
@@ -137,11 +157,9 @@ function createTextEditMode(notify, pathOf) {
     if (watcher) watcher();
   }
   function report(edit, after) {
-    var changes = edit.runs.filter(function (run) { return after(run) !== run.before; }).map(function (run) {
-      return { path: run.path, turn: run.turn, before: run.before, after: after(run) };
-    });
+    var changes = changesOf(edit, after);
     if (!changes.length) return;
-    var id = ++seq;
+    var id = edit.id;
     sent.set(id, edit);
     if (sent.size > 20) sent.delete(sent.keys().next().value);
     notify("ao/textEdit", { id: id, changes: changes });
@@ -183,7 +201,10 @@ function createTextEditMode(notify, pathOf) {
     document.addEventListener(type, function (e) {
       if (!within(e)) return;
       hide(e);
-      if (type === "input") changed();
+      if (type === "input") {
+        changed();
+        draft();
+      }
     }, true);
   });
   document.addEventListener("blur", function (e) {

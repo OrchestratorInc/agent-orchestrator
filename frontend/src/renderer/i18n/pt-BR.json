@@ -8090,6 +8090,7 @@
 	"files.unsavedNativeTitle": "Alterações de arquivo não salvas",
 	"files.unsavedNativeMessage": "Alguns arquivos editados têm alterações que ainda não foram salvas.",
 	"files.unsavedNativeDetail": "Se você sair agora, as alterações não salvas dos seus arquivos do Cloud editados serão descartadas. Fique para salvá-las primeiro.",
+	"files.unsavedArtifactDetail": "Sair agora pode perder o texto que você acabou de digitar em um artefato, que ainda está sendo salvo. Fique até terminar de salvar.",
 	"shell.titlebarNavLabel": "Navegação da janela",
 	"titlebar.appMenu": "Menu do aplicativo",
 	"markdownPreview.loading": "Carregando visualização do arquivo",

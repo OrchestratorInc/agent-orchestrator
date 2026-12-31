@@ -7818,6 +7818,7 @@
 	"files.unsavedNativeTitle": "Ungespeicherte Dateiänderungen",
 	"files.unsavedNativeMessage": "Einige bearbeitete Dateien haben noch nicht gespeicherte Änderungen.",
 	"files.unsavedNativeDetail": "Wenn du jetzt gehst, werden die ungespeicherten Änderungen in deinen bearbeiteten Cloud-Dateien verworfen. Bleib, um sie zuerst zu speichern.",
+	"files.unsavedArtifactDetail": "Wenn du jetzt gehst, kann gerade in einem Artefakt eingegebener Text verloren gehen, der noch gespeichert wird. Bleib, bis er gespeichert ist.",
 	"shell.titlebarNavLabel": "Fensternavigation",
 	"titlebar.appMenu": "Anwendungsmenü",
 	"markdownPreview.loading": "Dateivorschau wird geladen",

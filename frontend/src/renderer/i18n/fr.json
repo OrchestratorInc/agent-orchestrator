@@ -8090,6 +8090,7 @@
 	"files.unsavedNativeTitle": "Modifications de fichiers non enregistrées",
 	"files.unsavedNativeMessage": "Certains fichiers modifiés ont des modifications qui ne sont pas encore enregistrées.",
 	"files.unsavedNativeDetail": "Si vous partez maintenant, les modifications non enregistrées de vos fichiers Cloud modifiés seront perdues. Restez pour les enregistrer d'abord.",
+	"files.unsavedArtifactDetail": "Partir maintenant peut faire perdre le texte que vous venez de saisir dans un artefact, qui est encore en cours d’enregistrement. Restez le temps qu’il soit enregistré.",
 	"shell.titlebarNavLabel": "Navigation de la fenêtre",
 	"titlebar.appMenu": "Menu de l'application",
 	"markdownPreview.loading": "Chargement de l'aperçu du fichier",

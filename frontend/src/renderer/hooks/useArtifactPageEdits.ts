@@ -1,9 +1,37 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { holdWindowChatDraftRisk, registerChatDraftFlusher } from "../lib/chat-draft-boundary";
 import { useUiStore } from "../stores/ui-store";
-import { fetchArtifactSource, updateSessionArtifactFile, type ArtifactSource } from "./useSessionWorkspaceFiles";
+import { fetchArtifactSource, saveSessionArtifactFileNow, updateSessionArtifactFile, type ArtifactSource } from "./useSessionWorkspaceFiles";
 
 const MAX_UNDO = 20;
+
+// Every editor's hand-over of text typed but not saved yet, for a page about to go away.
+const handovers = new Set<() => void>();
+// While the page is going away, a change is sent at once (saveSessionArtifactFileNow): later steps would never run.
+let leaving = false;
+let listening = false;
+
+function leave(): void {
+	leaving = true;
+	for (const handover of Array.from(handovers)) {
+		try {
+			handover();
+		} catch (error) {
+			console.error(error);
+		}
+	}
+	// The page stayed (the person chose to): changes are queued again.
+	window.setTimeout(() => { leaving = false; });
+}
+
+function listenForLeaving(): void {
+	if (listening) return;
+	listening = true;
+	// Capture runs ahead of the shell's beforeunload, which then asks while a save is still on its way.
+	window.addEventListener("beforeunload", leave, { capture: true });
+	window.addEventListener("pagehide", leave);
+}
 
 function isStale(error: unknown): boolean {
 	const failure = error as { cause?: { code?: string }; code?: string } | null;
@@ -43,6 +71,8 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 	const [held, setHeld] = useState<string | null>(null);
 	const [reloads, setReloads] = useState(0);
 	const [content, setContent] = useState<string | null>(null);
+	// The content as last set, at once: what a change sent while leaving is made on.
+	const known = useRef<string | null>(null);
 	const [unreadable, setUnreadable] = useState(false);
 	const target = `${held ?? revision}${reloads ? `#${reloads}` : ""}`;
 	const [shown, setShown] = useState(target);
@@ -65,14 +95,18 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 	const past = useRef<string[]>([]);
 	const future = useRef<string[]>([]);
 	const work = useRef<Promise<void>>(Promise.resolve());
+	// Steps queued and not finished yet.
+	const steps = useRef(0);
 	const enqueue = useCallback((step: () => Promise<void>) => {
+		steps.current += 1;
 		work.current = work.current.then(step).catch((error: unknown) => {
 			useUiStore.getState().showGlobalToast(t("artifacts.editText.failed"), error instanceof Error ? error.message : undefined, "error");
-		});
+		}).finally(() => { steps.current -= 1; });
+		return work.current;
 	}, [t]);
 	const read = useCallback(() => fetchArtifactSource(sessionId, path, rawUrl, t("files.error.loadArtifact")), [path, rawUrl, sessionId, t]);
-	const write = useCallback(async (source: ArtifactSource, next: string) => {
-		const saved = await updateSessionArtifactFile({ content: next, expectedFileFingerprint: source.fingerprint, path, sessionId });
+	const write = useCallback(async (source: ArtifactSource, next: string, sent?: Promise<{ fileFingerprint: string }>) => {
+		const saved = await (sent ?? updateSessionArtifactFile({ content: next, expectedFileFingerprint: source.fingerprint, path, sessionId }));
 		written.current = saved.fileFingerprint;
 		// The artifact folder's watch (artifact-file-events.ts) refreshes the file and the list for this write.
 		// While the page shown is out of date, the one it reloads to is this write's.
@@ -88,6 +122,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 			try {
 				const source = await read();
 				seen.current = source.fingerprint;
+				known.current = source.content;
 				setContent(source.content);
 			} catch {
 				setUnreadable(true);
@@ -110,11 +145,35 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 			nextSeen.current = source.fingerprint;
 			past.current = [];
 			future.current = [];
+			known.current = source.content;
 			setContent(source.content);
 			setHeld(revision);
 		});
 		return () => { current = false; };
 	}, [enqueue, held, read, revision]);
+
+	// This view's editors' hand-overs: with one, each change counts as unsaved for the window until it is saved or refused.
+	const mine = useRef(new Set<() => void>());
+	/**
+	 * Lets an editor hand over text typed but not saved yet. `handover` asks for
+	 * that change now (change(), at once) and does nothing when there is none.
+	 * It runs on the window's draft flush before a close or quit, when the page
+	 * goes away (reload) and when the returned unregister runs (unmount). Pass a
+	 * stable function. From then until the change is saved or refused, close and
+	 * quit wait for it, and ask once they stop waiting.
+	 */
+	const registerHandover = useCallback((handover: () => void) => {
+		mine.current.add(handover);
+		handovers.add(handover);
+		listenForLeaving();
+		const unflush = registerChatDraftFlusher(handover);
+		return () => {
+			unflush();
+			handovers.delete(handover);
+			handover();
+			mine.current.delete(handover);
+		};
+	}, []);
 
 	const change = useCallback(({ apply, shown: isShown, onPage, rebase, onSaved, onRefused, onFailed, quiet }: ArtifactPageChange) => {
 		const from = generation.current;
@@ -134,12 +193,14 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 					nextSeen.current = null;
 					past.current = [];
 					future.current = [];
+					known.current = source.content;
 					setContent(source.content);
 				}
 			} else if (source.fingerprint !== (nextSeen.current ?? seen.current)) {
 				nextSeen.current = source.fingerprint;
 				past.current = [];
 				future.current = [];
+				known.current = source.content;
 				setContent(source.content);
 				setReloads((count) => count + 1);
 				if (!rebase) return refuse();
@@ -152,17 +213,44 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 				if (retry && isStale(error)) return attempt(false);
 				throw error;
 			}
+			saved(source, next);
+		};
+		const saved = (source: ArtifactSource, next: string) => {
 			past.current = [...past.current, source.content].slice(-MAX_UNDO);
 			future.current = [];
+			known.current = next;
 			setContent(next);
 			if (!isShown?.()) setReloads((count) => count + 1);
 			onSaved?.();
 		};
-		enqueue(() => attempt(true).catch((error: unknown) => {
+		const failed = (error: unknown) => {
 			onFailed?.();
 			if (!quiet) throw error;
-		}));
-	}, [enqueue, read, t, write]);
+		};
+		const opted = mine.current.size > 0;
+		// Going away with nothing else queued: made on the content known and sent before this returns.
+		if (leaving && opted && steps.current === 0 && known.current !== null && seen.current !== null && nextSeen.current === null) {
+			const source = { content: known.current, fingerprint: seen.current };
+			const next = apply(source.content);
+			if (next === null) return onRefused();
+			const sent = saveSessionArtifactFileNow({ content: next, expectedFileFingerprint: source.fingerprint, path, sessionId });
+			// One that outlives the page is safe to leave; a larger one keeps the window asking until it is saved.
+			const release = sent.survives ? undefined : holdWindowChatDraftRisk("unsaved-artifact-edits");
+			const finish = async (): Promise<void> => {
+				try {
+					await write(source, next, sent.saved);
+				} catch (error) {
+					if (isStale(error)) return attempt(false);
+					throw error;
+				}
+				saved(source, next);
+			};
+			void enqueue(() => finish().catch(failed)).finally(release);
+			return;
+		}
+		const release = opted ? holdWindowChatDraftRisk("unsaved-artifact-edits") : undefined;
+		void enqueue(() => attempt(true).catch(failed)).finally(release);
+	}, [enqueue, path, read, sessionId, t, write]);
 
 	const stepHistory = useCallback((redo: boolean) => enqueue(async () => {
 		const [from, to] = redo ? [future, past] as const : [past, future] as const;
@@ -176,6 +264,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 		await write(source, next);
 		from.current = from.current.slice(0, -1);
 		to.current = [...to.current, source.content];
+		known.current = next;
 		setContent(next);
 		setReloads((count) => count + 1);
 	}), [enqueue, read, t, write]);
@@ -183,7 +272,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 	/** Resolves once every change asked for so far is saved or refused. */
 	const settled = useCallback(() => work.current, []);
 
-	return useMemo(() => ({ change, content, hold, setTyping, settled, shown, stepHistory, typing, unreadable }), [change, content, hold, settled, shown, stepHistory, typing, unreadable]);
+	return useMemo(() => ({ change, content, hold, registerHandover, setTyping, settled, shown, stepHistory, typing, unreadable }), [change, content, hold, registerHandover, settled, shown, stepHistory, typing, unreadable]);
 }
 
 export type ArtifactPageEdits = ReturnType<typeof useArtifactPageEdits>;

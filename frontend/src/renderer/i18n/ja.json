@@ -7818,6 +7818,7 @@
 	"files.unsavedNativeTitle": "未保存のファイル変更",
 	"files.unsavedNativeMessage": "編集したファイルの一部に、まだ保存されていない変更があります。",
 	"files.unsavedNativeDetail": "今移動すると、編集した Cloud ファイルの未保存の変更は破棄されます。先に保存するには、このまま留まってください。",
+	"files.unsavedArtifactDetail": "今離れると、アーティファクトに入力したばかりのテキストが失われる可能性があります。まだ保存中です。保存が終わるまでお待ちください。",
 	"shell.titlebarNavLabel": "ウィンドウのナビゲーション",
 	"titlebar.appMenu": "アプリケーションメニュー",
 	"markdownPreview.loading": "ファイルのプレビューを読み込み中",

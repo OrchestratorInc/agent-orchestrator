@@ -27,6 +27,19 @@ function readChanges(params: Record<string, unknown>): ArtifactTextChange[] | nu
 	return valid ? changes as ArtifactTextChange[] : null;
 }
 
+/** What the page reports for one edit, by the edit's id. */
+type Typed = { changes?: ArtifactTextChange[]; fill?: Fill };
+
+/** A later report of an edit already handed over, as changes from the text that hand-over saved. */
+function after(handed: Typed | undefined, changes: ArtifactTextChange[]): ArtifactTextChange[] {
+	if (!handed?.changes) return changes;
+	return changes.flatMap((change) => {
+		const saved = handed.changes!.find((each) => each.path === change.path && each.turn === change.turn);
+		if (!saved) return [change];
+		return saved.after === change.after ? [] : [{ ...change, before: saved.after }];
+	});
+}
+
 /** Text typed into an empty box on the page, as a design edit, or null. */
 type Fill = { path: string; tag: string; text: string };
 
@@ -70,7 +83,7 @@ export function ArtifactPageTextEditing({ children, edits, enabled, managed = fa
 	toolbarHost?: HTMLElement | null;
 }) {
 	const { t } = useTranslation();
-	const { change, hold, setTyping, stepHistory } = edits;
+	const { change, hold, registerHandover, setTyping, stepHistory } = edits;
 	const wrapperRef = useRef<HTMLDivElement>(null);
 	const frame = useFrameIn(wrapperRef);
 	const frameRef = useRef(frame);
@@ -111,12 +124,32 @@ export function ArtifactPageTextEditing({ children, edits, enabled, managed = fa
 		});
 	}, [change, t]);
 
+	// Managed, what is typed in the open box and not reported yet (ao/textEditDraft), and edits handed over while open.
+	const draft = useRef<Typed & { id: number; page: HTMLIFrameElement } | null>(null);
+	const handed = useRef(new Map<number, Typed>());
+	const handOver = useCallback(() => {
+		const open = draft.current;
+		if (!open) return;
+		draft.current = null;
+		// What this edit's report is measured against: every text run as it was last handed over.
+		const earlier = handed.current.get(open.id)?.changes ?? [];
+		const changes = open.changes ?? [];
+		const kept = earlier.filter((each) => !changes.some((change) => change.path === each.path && change.turn === each.turn));
+		handed.current.set(open.id, open.fill ? { fill: open.fill } : { changes: [...kept, ...changes] });
+		if (open.changes) applyChanges(open.page, open.id, open.changes);
+		else if (open.fill) applyFill(open.page, open.fill);
+	}, [applyChanges, applyFill]);
+	useEffect(() => (managed ? registerHandover(handOver) : undefined), [handOver, managed, registerHandover]);
+
 	const onRef = useRef(on);
 	const offAt = useRef(Number.NEGATIVE_INFINITY);
 	useEffect(() => {
 		if (onRef.current && !on) offAt.current = performance.now();
 		onRef.current = on;
-		if (!on) setTyping(false);
+		if (!on) {
+			setTyping(false);
+			draft.current = null;
+		}
 	}, [on, setTyping]);
 	useEffect(() => setTyping(false), [frame, setTyping]);
 
@@ -141,14 +174,30 @@ export function ArtifactPageTextEditing({ children, edits, enabled, managed = fa
 			if (jsonrpc !== "2.0" || typeof method !== "string" || !params || typeof params !== "object") return;
 			const values = params as Record<string, unknown>;
 			const reported = onRef.current || performance.now() - offAt.current < LAST_REPORT_MS;
+			const id = typeof values.id === "number" ? values.id : undefined;
+			const earlier = id === undefined ? undefined : handed.current.get(id);
+			if (id !== undefined && draft.current?.id === id && (method === "ao/textEdit" || method === "ao/textEditFill")) draft.current = null;
 			if (method === "ao/textEdit") {
 				const changes = readChanges(values);
-				if (changes && reported) applyChanges(frame, values.id, changes);
+				const left = changes && after(earlier, changes);
+				if (left?.length && reported) applyChanges(frame, values.id, left);
 			} else if (method === "ao/textEditFill") {
 				const fill = managed ? readFill(values) : null;
-				if (fill && reported) applyFill(frame, fill);
+				if (fill && reported && fill.text !== earlier?.fill?.text) applyFill(frame, fill);
 			} else if (!onRef.current) return;
-			else if (method === "ao/textEditTyping") setTyping(values.active === true);
+			else if (method === "ao/textEditDraft") {
+				if (!managed || id === undefined) return;
+				const changes = Array.isArray(values.changes) && values.changes.length === 0 ? [] : readChanges(values);
+				const fill = values.fill && typeof values.fill === "object" ? readFill(values.fill as Record<string, unknown>) : null;
+				const typed = fill ? { fill } : changes?.length ? { changes: after(handed.current.get(id), changes) } : null;
+				draft.current = typed && (typed.fill || typed.changes?.length) ? { ...typed, id, page: frame } : null;
+			} else if (method === "ao/textEditTyping") {
+				setTyping(values.active === true);
+				if (values.active !== true) {
+					draft.current = null;
+					handed.current.clear();
+				}
+			}
 			else if (method === "ao/textEditHistory") stepHistory(values.redo === true);
 			else if (method === "ao/textEditEscape") {
 				leftByEscapeAt.current = performance.now();

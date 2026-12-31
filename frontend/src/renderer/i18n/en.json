@@ -7940,6 +7940,7 @@
 	"files.unsavedNativeTitle": "Unsaved file changes",
 	"files.unsavedNativeMessage": "Some edited files have changes that are not saved yet.",
 	"files.unsavedNativeDetail": "Leaving now discards the unsaved changes in your edited Cloud files. Stay to save them first.",
+	"files.unsavedArtifactDetail": "Leaving now can lose text you just typed in an artifact, which is still being saved. Stay to finish saving it.",
 	"shell.titlebarNavLabel": "Window navigation",
 	"titlebar.appMenu": "Application menu",
 	"markdownPreview.loading": "Loading file preview",

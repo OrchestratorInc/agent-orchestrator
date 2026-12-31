@@ -7800,6 +7800,7 @@
 	"files.unsavedNativeTitle": "未保存的文件更改",
 	"files.unsavedNativeMessage": "部分已编辑的文件有尚未保存的更改。",
 	"files.unsavedNativeDetail": "现在离开会丢弃已编辑 Cloud 文件中未保存的更改。请留下先保存。",
+	"files.unsavedArtifactDetail": "现在离开可能会丢失刚在产物中输入的文字，它仍在保存中。请留下直到保存完成。",
 	"shell.titlebarNavLabel": "窗口导航",
 	"titlebar.appMenu": "应用菜单",
 	"markdownPreview.loading": "正在加载文件预览",
