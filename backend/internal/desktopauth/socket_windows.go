@@ -43,16 +43,17 @@ func listen(dir string) (net.Listener, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	conn, probeErr := winio.DialPipeContext(ctx, name)
-	if errors.Is(probeErr, windows.ERROR_FILE_NOT_FOUND) {
-		return winio.ListenPipe(name, cfg)
-	}
 	if probeErr == nil {
-		defer func() { _ = conn.Close() }()
-		if sameUser(conn, true) {
+		owned := sameUser(conn, true)
+		_ = conn.Close()
+		if owned {
 			return nil, syscall.EADDRINUSE
 		}
+	} else if !errors.Is(probeErr, windows.ERROR_FILE_NOT_FOUND) {
+		return nil, err
 	}
-	return nil, err
+	// The previous helper may have exited during the probe. Only a free name can bind.
+	return winio.ListenPipe(name, cfg)
 }
 
 func dial(ctx context.Context, dir string) (net.Conn, error) {
