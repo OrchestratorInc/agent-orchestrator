@@ -6,12 +6,12 @@ import type { AgentBrowserDebugger } from "./engine-contract";
  * returns the debugger to give the agent. CDP keys never raise
  * before-input-event, but CDP presses look like a person's, so the agent's are
  * counted as they pass through that debugger. Wheel and moves are not reported.
- * `onAgent` runs for every command the agent sends the page.
+ * `onAgent` runs before every command the agent sends the page.
  */
 export function watchPersonInput(
   contents: Pick<WebContents, "on"> & { debugger?: AgentBrowserDebugger },
   onPerson: () => void,
-  onAgent?: () => void,
+  onAgent?: (method: string) => void,
 ): AgentBrowserDebugger | undefined {
   const agentPresses = new Set<symbol>();
   contents.on("before-mouse-event", (_event, mouse) => {
@@ -27,8 +27,8 @@ export function watchPersonInput(
   const real = contents.debugger;
   if (!real) return undefined;
   const sendCommand: AgentBrowserDebugger["sendCommand"] = (...args) => {
-    onAgent?.();
     const [method, params] = args;
+    onAgent?.(method);
     if (method !== "Input.dispatchMouseEvent" || params?.type !== "mousePressed") return real.sendCommand(...args);
     const press = Symbol();
     agentPresses.add(press);

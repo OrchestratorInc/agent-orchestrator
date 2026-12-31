@@ -4478,6 +4478,55 @@ describe("agent browser runtime", () => {
 		expect(toolbar()).toBe(false);
 	});
 
+	it("runs Chrome's element picker only while annotating with no comment open, never over the agent's clicks", async () => {
+		const { debuggerCommands, host, invoke, runtime, sendFromTab, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		await invoke("browser:navigate", { viewId, url: "http://localhost:4173/" });
+		const tab = views[0]!;
+		const picker = () => debuggerCommands.filter(({ method }) => method === "Overlay.setInspectMode").at(-1)?.params?.mode;
+		const reload = () => tab.listeners.get("did-stop-loading")?.();
+		reload();
+		expect(picker()).toBeUndefined();
+
+		await invoke("browser:annotation:setMode", { viewId, enabled: true });
+		await vi.waitFor(() => expect(picker()).toBe("searchForNode"));
+		sendFromTab("browser:annotation:state", tab.webContents.id, annotationSession());
+		expect(picker()).toBe("none");
+		const { draft: _closed, ...closed } = annotationSession();
+		sendFromTab("browser:annotation:state", tab.webContents.id, closed);
+		await vi.waitFor(() => expect(picker()).toBe("searchForNode"));
+
+		// A pick the page could not open a comment for leaves the picker on.
+		tab.emitDebugger("Overlay.inspectNodeRequested", { backendNodeId: 7 });
+		expect(picker()).toBe("none");
+		await vi.waitFor(() => expect(picker()).toBe("searchForNode"));
+
+		vi.mocked(runtime.runAction).mockImplementationOnce(async (_sessionId, _action, _args, provider) => {
+			await provider.listTargets()[0]!.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed" });
+			return {};
+		});
+		await host.execute("sess-1", "scroll", { direction: "down" });
+		const press = debuggerCommands.findIndex(({ method }) => method === "Input.dispatchMouseEvent");
+		expect(debuggerCommands.slice(0, press).filter(({ method }) => method === "Overlay.setInspectMode").at(-1)?.params?.mode).toBe("none");
+		await vi.waitFor(() => expect(picker()).toBe("searchForNode"));
+
+		sendFromTab("browser:annotation:cancel", tab.webContents.id, { reason: "escape" });
+		expect(picker()).toBe("none");
+		// Chrome turns the last mode it was sent back on when a crashed page reloads.
+		debuggerCommands.length = 0;
+		reload();
+		expect(picker()).toBe("none");
+	});
+
+	it("says annotate failed when the element picker cannot start", async () => {
+		const { invoke, sent, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		await invoke("browser:navigate", { viewId, url: "http://localhost:4173/" });
+		views[0]!.webContents.debugger.attach = () => { throw new Error("Another debugger is attached"); };
+		await invoke("browser:annotation:setMode", { viewId, enabled: true });
+		await vi.waitFor(() => expect(sent).toContainEqual({ channel: "browser:annotation:canceled", payload: { viewId, reason: "failed" } }));
+	});
+
 	it("opens tabs beyond the former session cap", async () => {
 		const { host, mainContentView } = setupHost();
 		await host.execute("sess-1", "tabs");

@@ -79,6 +79,7 @@ vi.stubGlobal("FontFace", MockFontFace);
 Object.defineProperty(document, "fonts", { configurable: true, value: { add: fontMocks.add } });
 
 await import("./annotate-preload");
+electronMocks.listeners.get("browser:annotation:pickEvent")?.({}, "picked");
 
 type Bounds = { left: number; top: number; width: number; height: number };
 
@@ -116,8 +117,18 @@ function setElementBounds<T extends Element>(element: T, bounds: Bounds): T {
 	return element;
 }
 
-function clickPage(element: Element): void {
-	element.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+/** Reports a click the way main does once Chrome's element picker has caught it. */
+function pickElement(element: Element): void {
+	element.dispatchEvent(new MouseEvent("picked", { cancelable: true, composed: true }));
+}
+
+function pressPage(element: Element): MouseEvent[] {
+	const events = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"].map((type) =>
+		new MouseEvent(type, { bubbles: true, cancelable: true, composed: true }));
+	gestureMocks.trustClicks = true;
+	for (const event of events) element.dispatchEvent(event);
+	gestureMocks.trustClicks = false;
+	return events;
 }
 
 const elementPrototypeSpies: Array<{ mockRestore: () => void }> = [];
@@ -135,7 +146,7 @@ function overlayRoot(): ShadowRoot {
 }
 
 function openAdjust(element: Element): ShadowRoot {
-	clickPage(element);
+	pickElement(element);
 	const root = overlayRoot();
 	root.querySelector<HTMLButtonElement>('[data-action="adjust"]')?.click();
 	return root;
@@ -501,7 +512,7 @@ describe("annotation adjustment preload", () => {
 		button.textContent = "Continue";
 		document.body.appendChild(button);
 
-		clickPage(button);
+		pickElement(button);
 		const root = overlayRoot();
 		const form = root.querySelector<HTMLFormElement>(".composer--comment");
 		const row = root.querySelector<HTMLElement>(".composer-input-row");
@@ -536,7 +547,7 @@ describe("annotation adjustment preload", () => {
 		button.textContent = "Continue";
 		document.body.appendChild(button);
 
-		clickPage(button);
+		pickElement(button);
 		const root = overlayRoot();
 		const textarea = root.querySelector<HTMLTextAreaElement>(".composer-note")!;
 		const add = root.querySelector<HTMLButtonElement>('[data-action="add"]')!;
@@ -583,10 +594,10 @@ describe("annotation adjustment preload", () => {
 		button.textContent = "Continue";
 		document.body.appendChild(button);
 
-		clickPage(button);
+		pickElement(button);
 		expect(latestSession().draft).toBeDefined();
 
-		document.body.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+		pressPage(document.body);
 		expect(latestSession().draft).toBeUndefined();
 		expect(overlayRoot().querySelector(".composer")).toBeNull();
 	});
@@ -597,8 +608,8 @@ describe("annotation adjustment preload", () => {
 		button.textContent = "Continue";
 		document.body.appendChild(button);
 
-		clickPage(button);
-		const highlight = overlayRoot().querySelector<HTMLElement>(".hover");
+		pickElement(button);
+		const highlight = overlayRoot().querySelector<HTMLElement>(".selected");
 		expect(highlight?.hidden).toBe(false);
 		expect(highlight?.style.left).toBe("20px");
 		expect(highlight?.style.top).toBe("30px");
@@ -612,7 +623,7 @@ describe("annotation adjustment preload", () => {
 		button.textContent = "Continue";
 		document.body.appendChild(button);
 
-		clickPage(button);
+		pickElement(button);
 		const note = overlayRoot().querySelector<HTMLTextAreaElement>(".composer-note")!;
 		note.value = "keep this in the batch";
 		note.dispatchEvent(new Event("input", { bubbles: true }));
@@ -621,7 +632,7 @@ describe("annotation adjustment preload", () => {
 		expect(latestSession().draft).toBeUndefined();
 		expect(overlayRoot().querySelectorAll(".marker")).toHaveLength(1);
 
-		clickPage(button);
+		pickElement(button);
 		expect(overlayRoot().querySelector(".composer")).not.toBeNull();
 		expect(latestSession().draft).toBeDefined();
 
@@ -661,11 +672,31 @@ describe("annotation adjustment preload", () => {
 		expect(root.querySelector(".element-text")?.textContent).toBe("Welcome back");
 	});
 
+	it("picks one part of a component and finds it again for a saved comment", () => {
+		const component = setElementBounds(document.createElement("div"), { left: 0, top: 0, width: 300, height: 60 });
+		component.id = "pair";
+		component.attachShadow({ mode: "open" }).innerHTML = '<button class="a"><svg></svg></button><button class="b"><svg></svg></button>';
+		document.body.appendChild(component);
+		const [, second] = Array.from(component.shadowRoot!.querySelectorAll("button"));
+		setElementBounds(second!, { left: 120, top: 10, width: 90, height: 40 });
+
+		pickElement(second!.querySelector("svg")!);
+		const target = latestSession().draft!.target;
+		expect(target.context).toMatchObject({ tag: "button", selector: "div#pair >>> button.b:nth-of-type(2)" });
+
+		const session = createBrowserAnnotationSession(window.location.href);
+		session.annotations = [{ id: "one", number: 1, kind: "comment", body: "this one", target: structuredClone(target), adjustments: [], createdAt: "", updatedAt: "" }];
+		setMode(false);
+		setMode(true, session);
+		const marker = overlayRoot().querySelector<HTMLElement>(".marker");
+		expect(marker?.style.left).toBe("201px");
+	});
+
 	it("keeps the outline on an element that stays put while the page scrolls", () => {
 		const header = setElementBounds(document.createElement("header"), { left: 0, top: 12, width: 320, height: 40 });
 		header.textContent = "Stay";
 		document.body.appendChild(header);
-		clickPage(header);
+		pickElement(header);
 
 		const host = document.querySelector<HTMLElement>("[data-ao-annotation-root]");
 		if (!host) throw new Error("annotation overlay was not rendered");
@@ -674,10 +705,8 @@ describe("annotation adjustment preload", () => {
 		setElementBounds(host, { left: 0, top: -240, width: 800, height: 4000 });
 		window.dispatchEvent(new Event("scroll"));
 
-		const box = overlayRoot().querySelector<HTMLElement>(".hover");
+		const box = overlayRoot().querySelector<HTMLElement>(".selected");
 		expect(box?.style.top).toBe("252px");
-		expect(box?.classList.contains("hover--tracking")).toBe(true);
-		expect(overlayRoot().querySelector("style")?.textContent).toContain(".hover--tracking{transition:none}");
 
 		setElementBounds(header, { left: 0, top: 12, width: 320, height: 40 });
 		window.dispatchEvent(new Event("scroll"));
@@ -733,7 +762,7 @@ describe("annotation composer dictation", () => {
 		button.id = id;
 		button.textContent = "Continue";
 		document.body.appendChild(button);
-		clickPage(button);
+		pickElement(button);
 		return overlayRoot();
 	}
 

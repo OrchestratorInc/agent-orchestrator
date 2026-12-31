@@ -165,6 +165,7 @@ import { gateAgentCommands } from "./browser-host/agent-gate";
 import { createBrowserControl } from "./browser-host/browser-control";
 import { createReplSessionManager } from "./browser-host/repl-sessions";
 import { wireJavaScriptDialogs } from "./browser-host/js-dialogs";
+import { createElementPicker } from "./browser-host/element-picker";
 import { watchPersonInput } from "./browser-host/person-input";
 import {
   DESKTOP_FIT_MIN_PANEL_WIDTH,
@@ -1218,7 +1219,10 @@ export function createBrowserViewHost(
       }, 0);
     };
     wireAutomationEvents(view.webContents, entry);
-    entry.agentDebugger = watchPersonInput(view.webContents, () => personActed(session, entry), () => {
+    entry.picker = createElementPicker(entry, () =>
+      cancelAnnotation(options, entry, "failed", session.activeTabId === entry.tabId));
+    entry.agentDebugger = watchPersonInput(view.webContents, () => personActed(session, entry), (method) => {
+      if (method.startsWith("Input.")) entry.picker?.pauseForAgent();
       if (session.agentBrowserCommands > 0) (session.turnTabIds ??= new Set()).add(entry.tabId);
     });
     entry.releaseHeldDialogs = wireJavaScriptDialogs(
@@ -3509,9 +3513,11 @@ export function createBrowserViewHost(
     entry: BrowserEntry,
   ): Promise<NativeImage | undefined> => {
     try {
+      const contents = entry.view.webContents;
       const timedOut = Symbol("annotation-snapshot-timeout");
       const image = await Promise.race([
-        entry.view.webContents.capturePage(),
+        // The picker's highlight stays on screen until the page draws without it.
+        contents.executeJavaScript(TWO_FRAMES).catch(() => undefined).then(() => contents.capturePage()),
         new Promise<typeof timedOut>((resolve) => {
           setTimeout(() => resolve(timedOut), ANNOTATION_SNAPSHOT_TIMEOUT_MS);
         }),
@@ -4176,6 +4182,7 @@ export function createBrowserViewHost(
     const entry = tabsByWebContentsId.get(event.sender.id);
     if (!entry || !isValidAnnotationSession(annotationSession)) return;
     storeAnnotationSession(entry, annotationSession);
+    void entry.picker?.sync();
     if (entries.get(entry.state.viewId)?.activeTabId === entry.tabId)
       pushAnnotationState(options, entry, annotationSession);
   };
@@ -4207,6 +4214,7 @@ export function createBrowserViewHost(
     await withBrowserOperation(browserSession, async () => {
       entry.annotationEnabled = false;
       leaveOtherTabs(browserSession, entry);
+      await entry.picker?.sync();
       // Captured now, before returning: the preload only tears down the
       // highlight overlay after this handler resolves, so the frame we grab
       // here still has the selection ring(s) on it and not the prompt box
@@ -4239,6 +4247,7 @@ export function createBrowserViewHost(
     const viewId = entry?.state.viewId;
     if (!viewId || !entry) return;
     entry.annotationEnabled = false;
+    void entry.picker?.sync();
     const browserSession = entries.get(viewId);
     if (browserSession?.activeTabId !== entry.tabId) return;
     leaveOtherTabs(browserSession, entry);
@@ -4268,6 +4277,7 @@ export function createBrowserViewHost(
     entry.annotationSessions.delete(
       annotationPageKey(entry.view.webContents.getURL()),
     );
+    void entry.picker?.sync();
     entry.view.webContents.send("browser:annotation:setMode", {
       enabled: entry.annotationEnabled,
       ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
@@ -4275,6 +4285,9 @@ export function createBrowserViewHost(
     });
     pushAnnotationState(options, entry);
   };
+
+  const repointAnnotation = (event: IpcMainEvent): void =>
+    tabsByWebContentsId.get(event.sender.id)?.picker?.repoint();
 
   const discardAnnotationFromPage = (event: IpcMainEvent): void => {
     const entry = tabsByWebContentsId.get(event.sender.id);
@@ -4293,6 +4306,7 @@ export function createBrowserViewHost(
     const stored = entry.annotationSessions.get(input.pageKey);
     if (!stored || stored.token !== input.sessionToken) return;
     entry.annotationEnabled = false;
+    void entry.picker?.sync();
     if (input.success) entry.annotationSessions.delete(input.pageKey);
     const active = activeEntry(browserSession) === entry;
     // The page keeps its own copy of the batch and only drops it when handed
@@ -4396,6 +4410,7 @@ export function createBrowserViewHost(
     forwardAnnotationAction,
     forwardAnnotationCancel,
     updateAnnotationState,
+    repointAnnotation,
     discardAnnotationFromPage,
     giveBack: (session, holdId) => control.giveBack(session.sessionId, holdId),
     setAgentTurns,

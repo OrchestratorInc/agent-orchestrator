@@ -307,6 +307,7 @@ export function wireNavEvents(
   contents.on("did-stop-loading", () => {
     entry.navigatingUrl = undefined;
     if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
+    void entry.picker?.sync(true);
     setTabAnnotating(entry, entry.annotationEnabled);
     if (isActive()) {
       if (entry.annotationEnabled) contents.focus();
@@ -385,6 +386,7 @@ export function wireAutomationEvents(
 ): void {
   contents.debugger?.on("detach", () => {
     entry.focusEmulation = undefined;
+    entry.picker?.handleDetach();
   });
   contents.debugger?.on("message", (_event, method, params) => {
     handleNetworkDebuggerEvent(
@@ -392,6 +394,7 @@ export function wireAutomationEvents(
       method,
       params as Record<string, unknown>,
     );
+    entry.picker?.handleDebuggerEvent(method, params as Record<string, unknown>);
   });
 }
 

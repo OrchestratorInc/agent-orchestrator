@@ -3,6 +3,8 @@ export const MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH = 4_096;
 const MAX_ANNOTATION_BODY_LENGTH = 1_400;
 const MAX_TEXT_FIELD_LENGTH = 700;
 const MAX_SELECTOR_DEPTH = 6;
+/** Joins a component's selector to one inside its shadow root. */
+export const SHADOW_COMBINATOR = " >>> ";
 
 export type BrowserAnnotationSize = { width: number; height: number };
 export type BrowserAnnotationRect = BrowserAnnotationSize & { x: number; y: number };
@@ -438,12 +440,21 @@ function quotedField(value: string): string {
 }
 
 function selectorFor(element: Element): string {
-	if (element.id) return `${element.tagName.toLowerCase()}#${cssEscape(element.id)}`;
+	const root = element.getRootNode() as ShadowRoot;
+	const within = selectorWithin(root, element);
+	return root.nodeType === Node.DOCUMENT_FRAGMENT_NODE && root.host ? `${selectorFor(root.host)}${SHADOW_COMBINATOR}${within}` : within;
+}
+
+function selectorWithin(root: ParentNode, element: Element): string {
+	const isUnique = (selector: string) => root.querySelectorAll(selector).length === 1;
+	const byId = `${element.tagName.toLowerCase()}#${cssEscape(element.id)}`;
+	if (element.id && isUnique(byId)) return byId;
 	const testId = element.getAttribute("data-testid");
-	if (testId) return `${element.tagName.toLowerCase()}[data-testid="${cssEscape(testId)}"]`;
+	const byTestId = `${element.tagName.toLowerCase()}[data-testid="${cssEscape(testId ?? "")}"]`;
+	if (testId && isUnique(byTestId)) return byTestId;
 	const parts: string[] = [];
 	let current: Element | null = element;
-	while (current && current.nodeType === Node.ELEMENT_NODE && parts.length < MAX_SELECTOR_DEPTH) {
+	while (current && current.nodeType === Node.ELEMENT_NODE && (parts.length < MAX_SELECTOR_DEPTH || !isUnique(parts.join(" > ")))) {
 		const tag = current.tagName.toLowerCase();
 		if (tag === "html") break;
 		let part = tag;

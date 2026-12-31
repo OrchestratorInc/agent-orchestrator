@@ -6,6 +6,8 @@ import {
 	annotationElementKind,
 	createBrowserAnnotationContext,
 	createBrowserAnnotationSession,
+	SHADOW_COMBINATOR,
+	type BrowserAnnotationContext,
 	type BrowserAnnotationDraft,
 	type BrowserAdjustmentProperty,
 	type BrowserAnnotationCancelReason,
@@ -21,7 +23,7 @@ import { createDictationController } from "./shared/dictation-controller";
 import { dictationIpc } from "./shared/dictation-ipc";
 import { DICTATION_METER_BARS, dictationMeterSteps, drawDictationBars, runDictationMeter } from "./shared/dictation-meter";
 import { isTrustedUserEvent } from "./shared/trusted-event";
-import { cssEase, EASE_IN_OUT, EASE_OUT, MOTION_MS, MOTION_S } from "./renderer/lib/motion";
+import { cssEase, EASE_OUT, MOTION_MS, MOTION_S } from "./renderer/lib/motion";
 
 // The overlay is drawn from HTML and CSS text, which a page's own policy (Trusted
 // Types, style-src) may refuse. 999 is the world Electron runs this preload in.
@@ -33,7 +35,7 @@ webFrame.setIsolatedWorldInfo(999, {
 
 let enabled = false;
 let session = createBrowserAnnotationSession(window.location.href, document.title || undefined);
-let hoveredElement: Element | null = null;
+let pickEvent = "";
 let selectedElement: Element | null = null;
 let host: HTMLDivElement | null = null;
 let shadow: ShadowRoot | null = null;
@@ -42,6 +44,7 @@ let showingOriginal = false;
 let adjustmentBaseline = new WeakMap<Element, Map<BrowserAdjustmentProperty, string>>();
 let editableTextTargets = new WeakMap<Element, Text>();
 let composerAnchorRect: AnnotationRectLike | null = null;
+const targetElements = new WeakMap<BrowserAnnotationTarget, Element>();
 type AdjustmentLockName = "ratio" | "paddingHorizontal" | "paddingVertical" | "marginHorizontal" | "marginVertical";
 const emptyAdjustmentLocks = () => ({ ratio: false, paddingHorizontal: false, paddingVertical: false, marginHorizontal: false, marginVertical: false, ratioValue: 0 });
 let adjustmentLocks = emptyAdjustmentLocks();
@@ -100,7 +103,6 @@ const COMPOSER_CLOSE_MS = MOTION_S.moderate;
 const SPACING_SECTION_MS = MOTION_S.moderate;
 /** The overlay CSS below runs inside web pages, where AO's CSS variables do not exist. */
 const OVERLAY_EASE = cssEase(EASE_OUT);
-const OVERLAY_MOVE_EASE = cssEase(EASE_IN_OUT);
 let adjustmentPanelAnimation: { stop: () => void } | null = null;
 /** While true the panel animation owns the card's edge, so a scroll, resize or
  *  input event mid-flight must not re-anchor the composer underneath it. */
@@ -120,8 +122,13 @@ const COMPOSER_OUTER_RADIUS = COMPOSER_CONTROL_RADIUS + COMPOSER_PAD;
 const COMMENT_CHROME_VERTICAL = COMPOSER_PAD * 2;
 /** Icon for the adjust/options control: palette | sliders | sliders-horizontal | sparkles | settings */
 const ADJUST_ICON = "palette" as const;
-const MARKDOWN_TARGETS =
-	"h1, h2, h3, h4, h5, h6, p, ul, ol, li, blockquote, pre, table, th, td, figure, figcaption, img, hr, details, summary";
+const CONTROLS = [
+	"button", "a", "input", "textarea", "select", "summary", "label",
+	...["button", "link", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "option", "checkbox", "radio", "switch", "slider", "combobox", "textbox", "searchbox"]
+		.map((role) => `[role="${role}"]`),
+].join(", ");
+/** A taller control, such as a card that is one link, gives way to the part pointed at. */
+const MAX_CONTROL_HEIGHT = 120;
 
 type AdjustmentDefinition = {
 	property: BrowserAdjustmentProperty;
@@ -197,6 +204,11 @@ ipcRenderer.on("browser:annotation:setMode", (_event, input: BrowserAnnotationPa
 	}
 });
 
+ipcRenderer.on("browser:annotation:pickEvent", (_event, name: string) => {
+	pickEvent = name;
+	window.addEventListener(name, handlePick, true);
+});
+
 ipcRenderer.on("browser:annotation:action", (_event, action: string) => {
 	if (!enabled) return;
 	if (action === "capture") void captureScreenshot();
@@ -229,7 +241,6 @@ function setEnabled(next: boolean, reason: BrowserAnnotationCancelReason): void 
 	// not restore a selection; reload-while-enabled can still rehydrate draft.
 	if (!next) clearOpenDraft();
 	enabled = next;
-	hoveredElement = null;
 	selectedElement = null;
 	composerAnchorRect = null;
 	if (next) {
@@ -258,48 +269,48 @@ function clearOpenDraft(): void {
 	adjustmentLocks = emptyAdjustmentLocks();
 	composerAnchorRect = null;
 	selectedElement = null;
-	hoveredElement = null;
 	emitState();
 }
 
 function installListeners(): void {
-	document.addEventListener("pointermove", handlePointerMove, true);
 	document.addEventListener("click", handleClick, true);
 	document.addEventListener("keydown", handleKeyDown, true);
-	window.addEventListener("scroll", refreshPositions, true);
+	window.addEventListener("scroll", handleScroll, true);
 	window.addEventListener("resize", refreshPositions, true);
 }
 
 function removeListeners(): void {
-	document.removeEventListener("pointermove", handlePointerMove, true);
 	document.removeEventListener("click", handleClick, true);
 	document.removeEventListener("keydown", handleKeyDown, true);
-	window.removeEventListener("scroll", refreshPositions, true);
+	window.removeEventListener("scroll", handleScroll, true);
 	window.removeEventListener("resize", refreshPositions, true);
 }
 
-function handlePointerMove(event: PointerEvent): void {
-	if (!enabled || isOverlayEvent(event) || session.draft) return;
-	shadow?.querySelector(".hover")?.classList.remove("hover--tracking");
-	const target = annotationTarget(event.target);
-	if (target === hoveredElement) return;
-	hoveredElement = target;
-	renderHover();
+/** Chrome's element picker, which the app runs, reports what was clicked. */
+function handlePick(event: Event): void {
+	const picked = event.composedPath()[0];
+	if (!enabled || session.draft || !(picked instanceof Element) || picked === host) return;
+	const target = annotationTarget(picked);
+	if (!target) return;
+	event.preventDefault();
+	openComposer(target);
+}
+
+function handleMarkerPick(event: Event): void {
+	(event.target as Element).closest<HTMLElement>(".marker")?.click();
+	if (session.draft) event.preventDefault();
+}
+
+function handleScroll(): void {
+	refreshPositions();
+	if (!session.draft) ipcRenderer.send("browser:annotation:scrolled");
 }
 
 function handleClick(event: MouseEvent): void {
-	if (!enabled || isOverlayEvent(event)) return;
-	if (session.draft) {
-		event.preventDefault();
-		event.stopImmediatePropagation();
-		closeComposer();
-		return;
-	}
-	const target = annotationTarget(event.target);
-	if (!target) return;
+	if (!enabled || !session.draft || isOverlayEvent(event)) return;
 	event.preventDefault();
 	event.stopImmediatePropagation();
-	openComposer(target);
+	closeComposer();
 }
 
 function handleKeyDown(event: KeyboardEvent): void {
@@ -316,22 +327,28 @@ function handleKeyDown(event: KeyboardEvent): void {
 	}
 }
 
-function annotationTarget(target: EventTarget | null): Element | null {
-	if (!(target instanceof Element)) return null;
-	const element =
-		target.closest("button, a, input, textarea, select, [role]") ??
-		(target.closest(".markdown-body") ? target.closest(MARKDOWN_TARGETS) : null) ??
-		target.closest("[data-testid], [id], [class]") ??
-		target;
+/** Exactly what was picked, or the control around it. */
+function annotationTarget(picked: Element): Element | null {
+	let control: Element | null = picked;
+	while (control && !control.matches(CONTROLS)) control = parentAcrossShadow(control);
+	const controlRect = control?.getBoundingClientRect();
+	let element = controlRect?.width && controlRect.height && controlRect.height <= MAX_CONTROL_HEIGHT
+		? control
+		: (picked.closest("svg") ?? picked);
+	while (element && !(element.getBoundingClientRect().width && element.getBoundingClientRect().height)) element = parentAcrossShadow(element);
 	return element === document.documentElement || element === document.body ? null : element;
+}
+
+function parentAcrossShadow(element: Element): Element | null {
+	return element.assignedSlot ?? element.parentElement ?? (element.getRootNode() as Partial<ShadowRoot>).host ?? null;
 }
 
 function openComposer(element: Element, annotation?: BrowserSavedAnnotation): void {
 	selectedElement = element;
-	hoveredElement = null;
 	composerAnchorRect = copyRect(element.getBoundingClientRect());
 	adjustmentLocks = emptyAdjustmentLocks();
 	const target: BrowserAnnotationTarget = annotation?.target ?? { context: createBrowserAnnotationContext(element) };
+	targetElements.set(target, element);
 	session.draft = annotation
 		? { id: annotation.id, kind: annotation.kind, body: annotation.body, target, adjustments: annotation.adjustments.map((item) => ({ ...item })) }
 		: { kind: "comment", body: "", target, adjustments: [] };
@@ -377,7 +394,6 @@ function saveDraft(): boolean {
 	adjustmentLocks = emptyAdjustmentLocks();
 	composerAnchorRect = null;
 	selectedElement = null;
-	hoveredElement = null;
 	emitState();
 	renderAll();
 	return true;
@@ -410,7 +426,6 @@ function discardSelected(): void {
 	adjustmentLocks = emptyAdjustmentLocks();
 	composerAnchorRect = null;
 	selectedElement = null;
-	hoveredElement = null;
 	emitState();
 	renderAll();
 }
@@ -423,7 +438,6 @@ function discardAll(): void {
 	if (selectedElement && session.draft) restoreAdjustments(selectedElement, session.draft.adjustments);
 	session = createBrowserAnnotationSession(window.location.href, document.title || undefined);
 	selectedElement = null;
-	hoveredElement = null;
 	adjustmentBaseline = new WeakMap();
 	editableTextTargets = new WeakMap();
 	adjustmentLocks = emptyAdjustmentLocks();
@@ -564,17 +578,15 @@ function syncComposerAddButton(): void {
 function renderAll(): void {
 	if (!enabled) return;
 	ensureOverlay();
-	renderHover();
+	renderSelected();
 	renderMarkers();
 	renderComposer();
 }
 
-function renderHover(): void {
-	const highlight = ensureOverlay().querySelector<HTMLElement>(".hover");
+function renderSelected(): void {
+	const highlight = ensureOverlay().querySelector<HTMLElement>(".selected");
 	if (!highlight) return;
-	const target = session.draft
-		? (selectedElement ?? resolveTarget(session.draft.target))
-		: hoveredElement;
+	const target = session.draft && (selectedElement ?? resolveTarget(session.draft.target));
 	if (!target) {
 		highlight.hidden = true;
 		return;
@@ -1492,11 +1504,18 @@ function setOriginalPreview(next: boolean): void {
 }
 
 function resolveTarget(target: BrowserAnnotationTarget): Element | null {
-	const context = target.context;
+	const known = targetElements.get(target);
+	if (known?.isConnected) return known;
+	const element = findTarget(target.context);
+	if (element) targetElements.set(target, element);
+	return element;
+}
+
+function findTarget(context: BrowserAnnotationContext): Element | null {
 	const exact = uniqueQuery(context.selector);
 	if (exact) return exact;
 	if (context.id) {
-		const byId = document.getElementById(context.id);
+		const byId = uniqueQuery(`#${cssEscape(context.id)}`);
 		if (byId?.tagName.toLowerCase() === context.tag) return byId;
 	}
 	if (context.testId) {
@@ -1513,13 +1532,21 @@ function resolveTarget(target: BrowserAnnotationTarget): Element | null {
 }
 
 function uniqueQuery(selector: string): Element | null {
-	try { const matches = document.querySelectorAll(selector); return matches.length === 1 ? matches[0] : null; } catch { return null; }
+	let root: ParentNode | null = document;
+	let match: Element | null = null;
+	for (const part of selector.split(SHADOW_COMBINATOR)) {
+		try {
+			const matches: NodeListOf<Element> | undefined = root?.querySelectorAll(part);
+			match = matches?.length === 1 ? matches[0] : null;
+		} catch { return null; }
+		root = match?.shadowRoot ?? null;
+	}
+	return match;
 }
 
 function refreshPositions(): void {
 	if (!enabled) return;
-	shadow?.querySelector(".hover")?.classList.add("hover--tracking");
-	renderHover();
+	renderSelected();
 	renderMarkers();
 	if (!session.draft) return;
 	const form = shadow?.querySelector<HTMLFormElement>(".composer");
@@ -1617,8 +1644,9 @@ function ensureOverlay(): ShadowRoot {
 	// Closed, so the page's scripts cannot reach the composer and read what the
 	// user types or dictates into it.
 	shadow = host.attachShadow({ mode: "closed" });
+	shadow.addEventListener(pickEvent, handleMarkerPick, true);
 	registerFonts(shadow);
-	shadow.innerHTML = `<style>${overlayStyles()}</style><div class="hover" hidden></div><div class="markers"></div><div class="composer-mount"></div><div class="notice chrome" role="status" hidden></div>`;
+	shadow.innerHTML = `<style>${overlayStyles()}</style><div class="selected" hidden></div><div class="markers"></div><div class="composer-mount"></div><div class="notice chrome" role="status" hidden></div>`;
 	return shadow;
 }
 
@@ -1656,12 +1684,10 @@ function overlayStyles(): string {
 		font-family:"Geist Variable",system-ui,sans-serif;
 		color:var(--fg);
 	}
-		.hover{
+		.selected{
 			position:fixed;box-sizing:border-box;border:2px solid #4d8dff;border-radius:var(--radius);
 			background:rgba(77,141,255,.10);pointer-events:none;
-			transition:left ${MOTION_MS.moderate}ms ${OVERLAY_MOVE_EASE},top ${MOTION_MS.moderate}ms ${OVERLAY_MOVE_EASE},width ${MOTION_MS.moderate}ms ${OVERLAY_MOVE_EASE},height ${MOTION_MS.moderate}ms ${OVERLAY_MOVE_EASE};
 		}
-		.hover--tracking{transition:none}
 		.marker{
 			position:fixed;width:20px;height:20px;border:2px solid var(--bg);border-radius:50%;
 			background:#74b98a;color:#101512;padding:0;
@@ -1913,7 +1939,7 @@ function overlayStyles(): string {
 			padding:var(--pad) 12px;box-shadow:0 8px 22px rgba(0,0,0,.28);
 			font:400 12px/1 "Geist Variable",system-ui,sans-serif;pointer-events:none;
 		}
-		:host([data-original]) .hover,:host([data-original]) .marker,:host([data-original]) .composer{visibility:hidden}
+		:host([data-original]) .selected,:host([data-original]) .marker,:host([data-original]) .composer{visibility:hidden}
 		@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 	`;
 }

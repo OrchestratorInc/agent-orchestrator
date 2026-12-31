@@ -75,6 +75,7 @@ export function cancelAnnotation(
 ): void {
   if (!entry.annotationEnabled) return;
   entry.annotationEnabled = false;
+  void entry.picker?.sync();
   entry.view.webContents.send("browser:annotation:setMode", { enabled: false });
   if (!inFront) return;
   shellContents(options).send("browser:annotation:canceled", {
@@ -113,6 +114,7 @@ export function storeAnnotationSession(
 
 export function setTabAnnotating(entry: BrowserEntry, enabled: boolean): void {
   entry.annotationEnabled = enabled;
+  void entry.picker?.sync();
   const session = annotationSessionFor(entry);
   entry.view.webContents.send("browser:annotation:setMode", {
     enabled,
