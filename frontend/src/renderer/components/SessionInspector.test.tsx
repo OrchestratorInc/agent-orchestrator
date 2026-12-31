@@ -3427,6 +3427,19 @@ describe("SessionInspector Artifacts section", () => {
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("keeps the Artifacts tab while the cloud artifact list is pending or failed", () => {
+    const view = renderWithQuery(
+      <SessionInspector session={session([], { artifactFilesPending: true })} view="artifacts" />,
+    );
+    expect(screen.getByRole("tab", { name: "Artifacts" })).toHaveAttribute("aria-selected", "true");
+    view.unmount();
+
+    renderWithQuery(
+      <SessionInspector session={session([], { artifactFilesError: true })} view="artifacts" />,
+    );
+    expect(screen.getByRole("tab", { name: "Artifacts" })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("does not render a feedback button on artifact rows", () => {
     renderWithQuery(
       <SessionInspector

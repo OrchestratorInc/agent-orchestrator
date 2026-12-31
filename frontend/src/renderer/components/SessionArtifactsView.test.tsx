@@ -2042,6 +2042,43 @@ describe("SessionArtifactsView comes back as it was left", () => {
 		expect(screen.getByTestId("artifact-view")).toHaveTextContent("viewer:notes.md");
 	});
 
+	it("shows loading, empty, and retryable error states for the cloud artifact list", async () => {
+		cloudAccessMock.mockReturnValue({ data: CLOUD_ROOT, isError: false, refetch: vi.fn() });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const refetchSpy = vi.spyOn(queryClient, "refetchQueries").mockResolvedValue();
+		const wrap = (ui: ReactNode) => <QueryClientProvider client={queryClient}><TooltipProvider>{ui}</TooltipProvider></QueryClientProvider>;
+		const pending = cloudSession();
+		pending.artifactFiles = undefined;
+		pending.artifactFilesPending = true;
+		const view = render(wrap(<SessionArtifactsView session={pending} />));
+		expect(screen.getByText("Loading files...")).toBeInTheDocument();
+
+		const failed = cloudSession();
+		failed.artifactFiles = undefined;
+		failed.artifactFilesError = true;
+		view.rerender(wrap(<SessionArtifactsView session={failed} />));
+		expect(screen.getByText("Couldn’t load this session’s artifacts. Try again.")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(refetchSpy).toHaveBeenCalledWith({
+			queryKey: ["cloud-artifact-files", "https://cp.test", "org-1", failed.id],
+		});
+
+		const empty = cloudSession();
+		empty.artifactFiles = [];
+		view.rerender(wrap(<SessionArtifactsView session={empty} />));
+		expect(screen.getByText("No artifacts in this session yet.")).toBeInTheDocument();
+
+		refetchSpy.mockClear();
+		const waiting = render(wrap(<SessionArtifactsView request={{ key: 9, path: "report.md" }} session={failed} />));
+		expect(screen.getByText("Couldn’t load this session’s artifacts. Try again.")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Back to artifacts" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(refetchSpy).toHaveBeenCalledWith({
+			queryKey: ["cloud-artifact-files", "https://cp.test", "org-1", failed.id],
+		});
+		waiting.unmount();
+	});
+
 	it("brings back a page's zoom, and its source when the source was showing", async () => {
 		const first = renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
 		await userEvent.click(screen.getByRole("button", { name: "Zoom in" }));

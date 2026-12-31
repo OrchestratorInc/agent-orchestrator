@@ -23,7 +23,7 @@ describe("useCloudSessionsQuery artifact files", () => {
 	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 
 	beforeEach(() => {
-		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
 		cloud.listSessions.mockReset();
 		cloud.listSessionArtifacts.mockReset().mockResolvedValue({ artifacts: files });
 	});
@@ -67,8 +67,25 @@ describe("useCloudSessionsQuery artifact files", () => {
 		cloud.listSessionArtifacts.mockRejectedValue(new Error("unavailable"));
 		cloud.listSessions.mockResolvedValue({ items: [session("s-1", { count: 1, artifactsUpdatedAt: "2026-10-16T10:10:00Z" })] });
 		await result.current.refetch();
-		await waitFor(() => expect(cloud.listSessionArtifacts).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(cloud.listSessionArtifacts).toHaveBeenCalledTimes(3));
 		expect(result.current.data?.[0]?.artifactFiles).toEqual(files);
+		expect(result.current.data?.[0]?.artifactFilesError).toBeUndefined();
+	});
+
+	it("marks artifactFilesError on a failed first read without cached files", async () => {
+		cloud.listSessionArtifacts.mockRejectedValue(new Error("unavailable"));
+		cloud.listSessions.mockResolvedValue({ items: [session("s-1", { count: 1, artifactsUpdatedAt: "2026-10-16T10:00:00Z" })] });
+		const { result } = renderHook(() => useCloudSessionsQuery(), { wrapper });
+		await waitFor(() => expect(result.current.data?.[0]?.artifactFilesError).toBe(true));
+		expect(result.current.data?.[0]?.artifactFiles).toBeUndefined();
+	});
+
+	it("preserves a confirmed empty list without setting artifactFilesError", async () => {
+		cloud.listSessionArtifacts.mockResolvedValue({ artifacts: [] });
+		cloud.listSessions.mockResolvedValue({ items: [session("s-1", { count: 1, artifactsUpdatedAt: "2026-10-16T10:00:00Z" })] });
+		const { result } = renderHook(() => useCloudSessionsQuery(), { wrapper });
+		await waitFor(() => expect(result.current.data?.[0]?.artifactFiles).toEqual([]));
+		expect(result.current.data?.[0]?.artifactFilesError).toBeUndefined();
 	});
 
 	it("shows the session list before its file lists arrive", async () => {
