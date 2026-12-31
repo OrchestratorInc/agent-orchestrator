@@ -345,8 +345,14 @@ export const addressLinks = new Plugin({
 			let text = "";
 			child.forEach((node) => { text += node.isText ? node.marks.some((mark) => mark.type === marks.code || (mark.type === link && !isAddress(mark))) ? "x".repeat(node.nodeSize) : node.text!.replace(/[\\*_~`$[\]<>]/g, (sign) => (sign === "_" || sign === "~" || sign === "$" ? sign : ",")) : " "; });
 			const wanted: (Spot & { href: string })[] = [];
+			// Read with the signs as they are: `text` only says where an address is and what goes before it.
+			const hrefOf = (node: Link): string => {
+				const { from, to } = spotOf(node);
+				const read = text.slice(from, to);
+				return node.url.endsWith(read) ? node.url.slice(0, node.url.length - read.length) + child.textBetween(from, to, null, " ") : node.url;
+			};
 			const find = (node: Nodes) => {
-				if (node.type === "link" && node.children.length) wanted.push({ ...spotOf(node), href: node.url });
+				if (node.type === "link" && node.children.length) wanted.push({ ...spotOf(node), href: hrefOf(node) });
 				else if ("children" in node) node.children.forEach(find);
 			};
 			readLine(text).forEach(find);

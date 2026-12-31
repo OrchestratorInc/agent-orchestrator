@@ -303,7 +303,7 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 		return shown.length ? `${shown.map(({ label }) => `[^${label}]`).join(" ")}\n\n${shown.map(({ markdown }) => markdown).join("\n\n")}${drawn.addresses}` : "";
 	}, [drawn, labels]);
 	const drawPart = (part: DocPart, host: HTMLElement): ReactNode => {
-		const { at, kind, markdown, node } = part;
+		const { at, kind, markdown } = part;
 		if (kind === "code") return <CodeTools onRun={run} part={part} />;
 		if (kind === "callout") return <CalloutTitle onRun={run} part={part} />;
 		if (kind === "html") return markdown;
@@ -334,7 +334,11 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 				<Button
 					aria-label={t("artifacts.docs.edit")}
 					className="absolute right-1.5 bottom-1.5 z-1 bg-background opacity-0 transition-opacity group-hover/kept:opacity-100 focus-visible:opacity-100"
-					onClick={() => { if (at() !== undefined) setSourceEdit({ kind: "part", node, anchor: host }); }}
+					onClick={() => {
+						const place = at();
+						const current = place === undefined ? null : sessionRef.current?.view.state.doc.nodeAt(place);
+						if (current) setSourceEdit({ kind: "part", node: current, anchor: host });
+					}}
 					size="icon-sm"
 					title={t("artifacts.docs.edit")}
 					type="button"

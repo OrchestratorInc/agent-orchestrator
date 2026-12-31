@@ -3,6 +3,7 @@ import { history, undo } from "prosemirror-history";
 import { EditorState, type Plugin, type Transaction } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { describe, expect, it } from "vitest";
+import { insertImage, writePart } from "./doc-commands";
 import { childrenOf, placeOf, readDoc, type DocFile } from "./doc-file";
 import { mergeDoc } from "./doc-merge";
 import { docSchema } from "./doc-schema";
@@ -183,6 +184,27 @@ describe("writeDoc", () => {
 	});
 });
 
+describe("the box for a part's source", () => {
+	const change = (source: string, which: number, command: (part: Node) => ReturnType<typeof writePart>) => {
+		const { file, state } = open(source);
+		const parts: Node[] = [];
+		state.doc.descendants((node) => { if (node.isAtom && !node.isText) parts.push(node); });
+		let after = state;
+		command(parts[which]!)(state, (tr) => { after = state.apply(tr); });
+		return write(file, after.doc);
+	};
+
+	it("changes the copy it was opened on", () => {
+		expect(change("One $x$ here\n\nTwo $x$ here\n", 1, (part) => writePart(part, "$y$"))).toBe("One $x$ here\n\nTwo $y$ here\n");
+		expect(change("![a](p.png)\n\n![a](p.png)\n", 1, (part) => insertImage({ src: "q.png", alt: "a" }, part))).toBe("![a](p.png)\n\n![a](q.png)\n");
+	});
+
+	it("keeps the link or bold text a part stands in", () => {
+		expect(change("[![CI](badge.svg)](https://ci.example)\n", 0, (part) => insertImage({ src: "badge.svg", alt: "New" }, part))).toBe("[![New](badge.svg)](https://ci.example)\n");
+		expect(change("An **area $x$ here** now\n", 0, (part) => writePart(part, "$y$"))).toBe("An **area $y$ here** now\n");
+	});
+});
+
 describe("mergeDoc", () => {
 	const merge = (mine: (tr: Transaction) => Transaction, theirSource: string) => {
 		const { file, state } = open(page);
@@ -230,6 +252,14 @@ describe("typed Markdown", () => {
 		const blank = readDoc("")!;
 		return writeDoc(blank, childrenOf(state.doc), blank, new Map())!.source.trimEnd();
 	};
+
+	it("links an address with signs in it to that address", () => {
+		const address = "https://a.example/?filter[name]=*x";
+		const state = EditorState.create({ doc: docSchema.nodes.doc!.create(null, readDoc(`See ${address} now\n`)!.nodes), plugins: [addressLinks] });
+		const hrefs: string[] = [];
+		state.apply(state.tr.insertText("Go ", 1)).doc.descendants((node) => { for (const mark of node.marks) hrefs.push(mark.attrs.href as string); });
+		expect(hrefs).toEqual([address]);
+	});
 
 	it.each([
 		["## Title", "## Title"],

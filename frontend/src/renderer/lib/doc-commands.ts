@@ -194,6 +194,17 @@ export function insertBlock(node: Node): Command {
 	};
 }
 
+/** Where `part` is: the node itself, for another may read the same, or one that does when it was made anew. */
+function placeOfPart(doc: Node, part: Node | null): number {
+	let equal = -1;
+	let same = -1;
+	if (part) doc.descendants((node, pos) => {
+		if (node === part) same = pos;
+		else if (equal < 0 && node.eq(part)) equal = pos;
+	});
+	return same < 0 ? equal : same;
+}
+
 /** Puts what `markdown` says in place of the part at `at`, or in a new block when there is none. */
 export function writePart(part: Node | null, markdown: string): Command {
 	return (state, dispatch) => {
@@ -202,9 +213,9 @@ export function writePart(part: Node | null, markdown: string): Command {
 		const inline = part?.isInline && read.nodes.length === 1 && read.nodes[0]!.inlineContent ? read.nodes[0]!.content : null;
 		if (part?.isInline && !inline) return false;
 		const made = (inline ?? Fragment.from(read.nodes)).toJSON() as object[];
-		const content = made.map((each) => Node.fromJSON(docSchema, each));
-		let at = -1;
-		if (part) state.doc.descendants((node, pos) => { if (at < 0 && node.eq(part)) at = pos; });
+		const around = inline ? part!.marks : [];
+		const content = made.map((each) => Node.fromJSON(docSchema, each)).map((node) => node.mark(around.reduce((set, mark) => mark.addToSet(set), node.marks)));
+		const at = placeOfPart(state.doc, part);
 		if (at < 0) return insertBlock(content[0]!)(state, dispatch);
 		dispatch?.(state.tr.replaceWith(at, at + part!.nodeSize, content).scrollIntoView());
 		return true;
@@ -213,9 +224,8 @@ export function writePart(part: Node | null, markdown: string): Command {
 
 export function insertImage(image: { src: string; alt: string; title?: string | null }, part: Node | null): Command {
 	return (state, dispatch) => {
-		const node = type("image").create(image);
-		let at = -1;
-		if (part) state.doc.descendants((each, pos) => { if (at < 0 && each.eq(part)) at = pos; });
+		const node = type("image").create(image, null, part?.marks);
+		const at = placeOfPart(state.doc, part);
 		if (at < 0 && !state.selection.$from.parent.inlineContent) return insertBlock(type("paragraph").create(null, node))(state, dispatch);
 		dispatch?.((at < 0 ? state.tr.replaceSelectionWith(node) : state.tr.replaceWith(at, at + part!.nodeSize, node)).scrollIntoView());
 		return true;
