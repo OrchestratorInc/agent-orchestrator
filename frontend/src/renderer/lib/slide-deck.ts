@@ -10,9 +10,7 @@ export type SlideDeck = { gaps: string[]; slides: string[] };
 
 const SLIDE_ATTRIBUTE = /\sdata-slide(?=[\s=/>])/i;
 
-export function isSlideDeckPath(path: string): boolean {
-	return /\.slides\.html?$/i.test(path);
-}
+export { isSlideDeckPath } from "../../../../packages/shared/artifacts/artifact-names";
 
 /** The deck's slides, or null when the source has none or the page would not have them where the source does. */
 export function readSlideDeck(source: string): SlideDeck | null {

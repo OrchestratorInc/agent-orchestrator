@@ -6,8 +6,8 @@ import {
 	isAccountBoundSnapshot,
 } from "../../shared/artifact-snapshot";
 import { cloudArtifactFileUrl, heldCloudArtifactRoot } from "../hooks/useCloudArtifacts";
+import { moreArtifactsOn } from "./more-artifacts";
 import { CLOUD_TEXT_ARTIFACT, sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
-import { moreArtifactsOn } from "../hooks/useMoreArtifacts";
 import { sessionDeliverables, sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { artifactContentUrl } from "./artifact-content-url";
 import { artifactView, type ArtifactView } from "./artifact-view";

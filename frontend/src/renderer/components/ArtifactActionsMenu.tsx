@@ -18,7 +18,7 @@ import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { cloudArtifactFileUrl, useCloudArtifactAccess } from "../hooks/useCloudArtifacts";
 import { aoBridge } from "../lib/bridge";
 import type { CloudCpClient } from "../lib/cloud-cp";
-import { artifactChangeError, artifactKey, artifactTitle, canChangeSessionArtifacts, findHostShareLink, savedArtifactKey } from "../lib/artifacts";
+import { artifactChangeError, artifactKey, artifactTitle, canChangeSessionArtifacts, findHostShareLink, isSlidesOrSheet, savedArtifactKey } from "../lib/artifacts";
 import { evictArtifactFramesForArtifact } from "../lib/artifact-frame-cache";
 import { fileMediaKind } from "../lib/file-media";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
@@ -26,7 +26,6 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { deleteTargets, prepareUnpublish, publishedCheck, warnLinksStillLive } from "../lib/unpublish-artifacts";
 import { usePublishedLinkCount } from "../hooks/usePublishedLinkCount";
 import { useArtifactName, useMoreArtifacts } from "../hooks/useMoreArtifacts";
-import { isSlideDeckPath } from "../lib/slide-deck";
 import { cn } from "../lib/utils";
 import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
@@ -153,9 +152,9 @@ export function ArtifactActionsMenu({
 	const sharing = useRef(false);
 	const shareAvailable = useShareAvailable();
 	const canShare = Boolean(share) && iconOnly && shareAvailable && !isUnplayableShareVideo(artifact.path);
-	// Slides are not published yet; one already published can still be unpublished.
+	// Slides and sheets are not published yet; one already published can still be unpublished.
 	const moreArtifacts = useMoreArtifacts();
-	const canPublish = canShare && !(moreArtifacts && isSlideDeckPath(artifact.path));
+	const canPublish = canShare && !(moreArtifacts && isSlidesOrSheet(artifact.path));
 	const actionClassName = cn(className, (menuOpen || shareOpen) && "opacity-100 [@media(hover:hover)]:opacity-100");
 	// The artifact directory is on this machine only for a local session.
 	const local = !hostId && !session.cloud;

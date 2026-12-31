@@ -17,6 +17,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { CloudArtifactAccessError, sessionArtifactFileQueryOptions, type ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
 import { cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
+import { isSheetPath } from "../lib/sheet-file";
 import { isSlideDeckPath } from "../lib/slide-deck";
 import type { ArtifactMenuAction, ArtifactMenuActions } from "../lib/artifact-menu";
 import { commitArtifactFramesInside, moveElement, parkArtifactFramesInside } from "../lib/artifact-frame-cache";
@@ -28,7 +29,7 @@ import { fileMediaKind } from "../lib/file-media";
 import { officeKind } from "../lib/office-files";
 import { MainViewVisibleContext, useMainViewVisible } from "../lib/main-view-visibility";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
-import { artifactChangeError, artifactTitle, savedArtifactKey, canChangeSessionArtifacts, findHostShareLink, MAX_ARTIFACT_SOURCE_BYTES, MAX_ARTIFACT_TEXT_BYTES, type ArtifactRow } from "../lib/artifacts";
+import { artifactChangeError, artifactTitle, savedArtifactKey, canChangeSessionArtifacts, findHostShareLink, isSlidesOrSheet, MAX_ARTIFACT_SOURCE_BYTES, MAX_ARTIFACT_TEXT_BYTES, type ArtifactRow } from "../lib/artifacts";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { useHasChatSurface } from "../lib/chat-context-bus";
@@ -59,6 +60,7 @@ import { CloudArtifactFrame } from "./CloudArtifactFrame";
 import { ArtifactHistoryMenu, ArtifactVersionPreview } from "./ArtifactHistory";
 import { ArtifactPageFrame } from "./ArtifactPageFrame";
 import { ArtifactPageTextEditor } from "./ArtifactPageTextEditor";
+import { SheetFileView } from "./SheetFileView";
 import { SlideDeckView } from "./SlideDeckView";
 import { Button } from "./ui/button";
 import { DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "./ui/dropdown-menu";
@@ -691,6 +693,7 @@ type LocalArtifactPageProps = { artifact: SessionArtifact; page: string; readOnl
 /** A local HTML artifact on its page, or as slides when it is a deck. */
 function LocalArtifactPage(props: LocalArtifactPageProps) {
 	const { artifact } = props;
+	if (isSheetPath(artifact.path) && artifact.size <= MAX_ARTIFACT_SOURCE_BYTES) return <LocalSheet {...props} />;
 	return isSlideDeckPath(artifact.path) && artifact.size <= MAX_ARTIFACT_SOURCE_BYTES ? <LocalSlideDeck {...props} /> : <LocalHtmlPage {...props} />;
 }
 
@@ -708,6 +711,13 @@ function LocalSlideDeck(props: LocalArtifactPageProps) {
 	const { artifact, page, readOnly, sessionId, toolbarHost } = props;
 	if (!useMoreArtifacts()) return <LocalHtmlPage {...props} />;
 	return <SlideDeckView name={artifactTitle(artifact.name)} owner={{ sessionId, path: artifact.path }} page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly={readOnly} revision={artifact.updatedAt} sessionId={sessionId} toolbarHost={toolbarHost} />;
+}
+
+/** Spreadsheets are part of the More Artifacts preview too. */
+function LocalSheet(props: LocalArtifactPageProps) {
+	const { artifact, page, readOnly, sessionId, toolbarHost } = props;
+	if (!useMoreArtifacts()) return <LocalHtmlPage {...props} />;
+	return <SheetFileView name={artifactTitle(artifact.name)} owner={{ sessionId, path: artifact.path }} page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly={readOnly} revision={artifact.updatedAt} sessionId={sessionId} toolbarHost={toolbarHost} />;
 }
 
 /** Paths each tracked file was renamed from, so a path one file left is not taken for another's. */
@@ -1089,7 +1099,8 @@ export function SessionArtifactsView({
 	// Only while the deck is on screen as slides: its source, an earlier version, a deck too large to edit, or one whose slides can't be
 	// found shows as a plain page, with the usual zoom bar.
 	const showsSlides = moreArtifacts && !cloud && !remote && barSlides && Boolean(selected && isSlideDeckPath(selected.path));
-	const publishOff = moreArtifacts && Boolean(selected && isSlideDeckPath(selected.path));
+	const showsSheet = moreArtifacts && !cloud && !remote && Boolean(selected && isSheetPath(selected.path) && selected.size <= MAX_ARTIFACT_SOURCE_BYTES);
+	const publishOff = moreArtifacts && Boolean(selected && isSlidesOrSheet(selected.path));
 	const artifactRow = (artifact: SessionArtifact): ArtifactRow => {
 		const hostLink = hostId ? findHostShareLink(hostShareLinks, hostId, session.id, artifact) : undefined;
 		const shareUrl = artifact.shareUrl ?? hostLink?.url;
@@ -1207,7 +1218,8 @@ export function SessionArtifactsView({
 		const noFeedback = !selected.registered;
 		// Comment mode is only for files where it picks something; selecting text or lines needs no mode.
 		const fullscreenLabel = t(onClose ? "common.close" : fullscreen ? "common.returnToPanel" : "common.maximize");
-		const localCommentButton = commentsKind !== null && localCommentsPickable(selected.path) && !noFeedback && !editingFile && previewVersion === null && !showingHtmlSource;
+		// A sheet's cells are drawn by the app: there is no page to pick from.
+		const localCommentButton = !showsSheet && commentsKind !== null && localCommentsPickable(selected.path) && !noFeedback && !editingFile && previewVersion === null && !showingHtmlSource;
 		return (
 			<ArtifactBarContext.Provider value={bar}>
 			<ArtifactViewerFrame fullscreen={fullscreen} label={nameOf(selected.name)} notesKey={artifactCommentsKey(session.id, selected.path, hostId, selected.id)} onEngagedChange={onViewerEngagedChange} onExitFullscreen={exitFullscreen} onKeyDown={onViewerKeyDown}>
@@ -1356,7 +1368,8 @@ export function SessionArtifactsView({
 					)}
 					<ArtifactZoomControls controller={zoomController} endRef={setBarEnd} pinned={showsSlides} startRef={setBarStart} threads={barThreads} />
 					</ArtifactFindScope>
-					{canStepArtifacts && !editingFile ? ([[-1, "artifacts.previous", showsSlides ? "start-47" : "start-3", ChevronLeft], [1, "artifacts.next", "end-3", ChevronRight]] as const).map(([delta, label, edge, Icon]) => (
+					{/* A sheet has cells under them; its title menu still goes to the other artifacts. */}
+					{canStepArtifacts && !editingFile && !showsSheet ? ([[-1, "artifacts.previous", showsSlides ? "start-47" : "start-3", ChevronLeft], [1, "artifacts.next", "end-3", ChevronRight]] as const).map(([delta, label, edge, Icon]) => (
 						<div className={cn("pointer-events-none absolute inset-y-0 z-10 flex items-center opacity-0 transition-opacity duration-fast group-hover/viewer:opacity-100 focus-within:opacity-100 motion-reduce:transition-none", edge)} key={label}>
 							<Button aria-keyshortcuts={delta === 1 ? "ArrowRight" : "ArrowLeft"} aria-label={t(label)} className="pointer-events-auto" onClick={() => stepArtifact(delta)} size="icon" type="button" variant="media">
 								<Icon aria-hidden="true" className="size-icon-md" />

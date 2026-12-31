@@ -26,11 +26,14 @@ import { LOCAL_HOST } from "../lib/hosts";
 import type { ArtifactView } from "../lib/artifact-view";
 
 const SlideDeckThumbnail = lazy(() => import("./SlideDeckThumbnail").then((module) => ({ default: module.SlideDeckThumbnail })));
+const SheetThumbnail = lazy(() => import("./sheet/SheetThumbnail").then((module) => ({ default: module.SheetThumbnail })));
 
 const PAGE_WIDTH = 1000;
 const PAGE_HEIGHT = 625;
 const MARKDOWN_PAGE_WIDTH = 700;
 const VISIBILITY_MARGIN_PX = 200;
+/** Working out a larger file's own view would hold up the app, so only the snapshot window does: the rows it is given name no size. */
+const LIVE_VIEW_BYTES = 100 * 1024;
 
 function visibleContainerRect(element: HTMLElement): DOMRect | null {
 	if (typeof window === "undefined") return null;
@@ -105,6 +108,7 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 		retry: false,
 	});
 	const pageAvailable = !framed && page && contentUrl ? (pageCheck.isError ? false : pageCheck.data) : undefined;
+	const leftToSnapshot = Boolean(view) && (row.size ?? 0) > LIVE_VIEW_BYTES;
 	const [viewState, setViewState] = useState<"loading" | "ready" | "page">("loading");
 	const onViewState = useCallback((state: "ready" | "page" | "failed") => state === "failed" ? setFailed(true) : setViewState(state), []);
 	const onFrameState = useCallback((state: "loading" | "failed" | "ready") => setFrame({ url: page, state }), [page]);
@@ -215,7 +219,7 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 	// A preview that failed to load for a reason that may pass (the network, an expired access link, a read error).
 	const loadFailed = failed || access.isError || (!framed && Boolean(page) && pageCheck.isError) || (readText && file.isError) || (checkImage && (imageStatus.isError || (imageStatus.data !== undefined && imageStatus.data >= 400))) || frameState === "failed";
 	// What a snapshot of this card may wait for: the preview drawn, nothing worth drawing for good, or a failure to try again later.
-	const previewState = accessPending || imagePending || downscaling || !visible || (readText && file.isPending) || (page && !framed && pageAvailable === undefined) || frameState === "loading" || (view && pageAvailable && !failed && viewState === "loading") || (isVideo && !panelVisible) || (video && !videoReady && !failed)
+	const previewState = accessPending || imagePending || downscaling || !visible || (readText && file.isPending) || (page && !framed && pageAvailable === undefined) || frameState === "loading" || (view && pageAvailable && !failed && !leftToSnapshot && viewState === "loading") || (isVideo && !panelVisible) || (video && !videoReady && !failed)
 		? "loading"
 		: loadFailed ? "error" : unavailable ? "unavailable" : "content";
 	const placeholder = (
@@ -236,7 +240,7 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 	) : null;
 	return (
 		<span inert ref={container} data-preview-state={previewState} className={cn("pointer-events-none absolute inset-0 block overflow-hidden", isMarkdown || plainText || (excerpt && (table || mermaid)) ? "ao-document-surface" : "bg-[var(--solid-muted,var(--muted))]")} aria-hidden="true">
-			{accessPending || imagePending || unavailable ? placeholder : !visible || downscaling ? null : image ? (
+			{accessPending || imagePending || unavailable || (page && leftToSnapshot) ? placeholder : !visible || downscaling ? null : image ? (
 				<img src={imageSrc} alt="" decoding="sync" onError={() => setFailed(true)} className="h-full w-full object-cover object-top" />
 			) : video ? (
 				<>
@@ -256,6 +260,8 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 					/>
 				) : pageAvailable && view === "slides" && viewState !== "page" ? (
 					<Suspense fallback={null}><SlideDeckThumbnail onState={onViewState} row={row} /></Suspense>
+				) : pageAvailable && view === "sheet" && viewState !== "page" ? (
+					<Suspense fallback={null}><SheetThumbnail onState={onViewState} row={row} /></Suspense>
 				) : pageAvailable ? (
 					<iframe
 						src={page}

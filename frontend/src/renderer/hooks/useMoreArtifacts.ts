@@ -1,9 +1,9 @@
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { apiClient } from "../lib/api-client";
 import { artifactTitle } from "../lib/artifacts";
 import { useUiStore } from "../stores/ui-store";
-import { settingsQueryKey, useSettings, type Settings } from "./useSettings";
+import { settingsQueryKey, useSettings } from "./useSettings";
 
 const OFF_RETRY_MS = 5000;
 
@@ -12,11 +12,6 @@ export function useMoreArtifacts(): boolean {
 	const developerMode = useUiStore((state) => state.developerMode);
 	const { settings } = useSettings();
 	return developerMode && settings?.moreArtifacts === true;
-}
-
-/** The same answer outside a component, from the settings already read. */
-export function moreArtifactsOn(queryClient: QueryClient): boolean {
-	return useUiStore.getState().developerMode && queryClient.getQueryData<Settings>(settingsQueryKey)?.moreArtifacts === true;
 }
 
 const fileName = (name: string) => name;

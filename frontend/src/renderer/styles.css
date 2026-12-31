@@ -11127,6 +11127,89 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .session-inspector__toolbar 
 	background-color: var(--solid-bg-primary, var(--color-bg-primary));
 }
 
+/* A spreadsheet's grid is IronCalc's own, in the app's type and colours. Its
+ * canvas reads the --palette-sheet ones, which SheetWorkbook sets as plain hex
+ * for the theme; its bars, tabs and menus give way to the app's. */
+.sheet-view .ic-widget {
+	--toolbar-height: 0px;
+	--navigation-height: 0px;
+	--formula-bar-height: 36px;
+}
+
+.sheet-view.ic-root {
+	--typography-font-family: var(--font-sans);
+	--typography-font-size: 13px;
+	--palette-grey-50: var(--color-interactive-hover);
+	--palette-grey-100: var(--color-interactive-hover);
+	--palette-grey-200: var(--color-interactive-hover);
+	--palette-grey-300: var(--color-border);
+	--palette-grey-400: var(--color-text-muted);
+	--palette-grey-500: var(--color-text-muted);
+	--palette-grey-600: var(--color-text-muted);
+	--palette-grey-700: var(--color-text-primary);
+	--palette-grey-800: var(--color-text-primary);
+	--palette-grey-900: var(--color-text-primary);
+	--palette-surface-elevated: var(--color-overlay);
+	--palette-surface-elevated-border: var(--color-border-overlay);
+	--palette-sheet-default-cell-font-family: var(--font-sans);
+	--palette-sheet-header-font: 500 12px var(--font-sans);
+	--palette-sheet-outline-editing-color: transparent;
+}
+
+.sheet-view :is(.ic-toolbar-wrapper, .ic-sheet-tab-bar-container, .ic-formula-bar-address, .ic-formula-bar-divider) {
+	display: none;
+}
+
+.sheet-view .ic-formula-bar-root {
+	border-top: 0;
+	border-bottom: 1px solid var(--color-border);
+	background: transparent;
+	color: var(--color-text-muted);
+	padding-inline: 92px 8px;
+}
+
+.sheet-view .ic-formula-bar-editor-wrapper::before {
+	position: absolute;
+	overflow: hidden;
+	color: var(--color-text-muted);
+	font-family: var(--font-sans);
+	font-size: var(--typography-font-size);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	inset: 0;
+	content: var(--sheet-hint);
+}
+
+.sheet-view .ic-formula-bar-editor-wrapper .ic-editor-container {
+	background: transparent;
+}
+
+.sheet-view .ironcalc-cell-handle {
+	width: 7px;
+	height: 7px;
+	border-radius: 9999px;
+	margin: -1px 0 0 -1px;
+}
+
+/* Leads to the library's own site, in English. */
+.sheet-view .ic-fh-link {
+	display: none;
+}
+
+.sheet-view__place {
+	top: 5px;
+	width: 80px;
+	height: 26px;
+}
+
+.sheet-view__tools {
+	bottom: 24px;
+	left: 50%;
+	max-width: calc(100% - 24px);
+	transform: translateX(-50%);
+	transition: translate var(--duration-quick) var(--ease-out);
+}
+
 /* The design canvas fills the rail panel, whose top edge runs just under the
  * tab bar: inside its 1px edge on every side, with corners at the panel's
  * radius less that edge, so the two run parallel and the board clips to it. */
