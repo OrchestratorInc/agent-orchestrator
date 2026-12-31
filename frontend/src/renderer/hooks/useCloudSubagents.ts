@@ -72,12 +72,12 @@ export function useCloudSubagents(
 		return {
 			viewOnly,
 			useSessions: (parentId) => {
-				const { data: subagents, isError } = useList(Boolean(parentId));
+				const subagents = useList(Boolean(parentId)).data;
 				return useMemo(() => {
-					if (!subagents) return isError ? NONE : undefined;
+					if (!subagents) return undefined;
 					const children = subagents.filter((subagent) => (subagent.parentId ?? session.id) === parentId);
 					return children.length ? new Map(children.map((subagent) => [subagent.id, cloudSubagentSession(subagent)])) : NONE;
-				}, [isError, parentId, subagents]);
+				}, [parentId, subagents]);
 			},
 			useConversation: (id) => {
 				const queryClient = useQueryClient();
