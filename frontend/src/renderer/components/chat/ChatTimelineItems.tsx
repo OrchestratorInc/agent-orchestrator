@@ -2054,7 +2054,6 @@ export function HumanMessage({
 		attachments,
 		stagedNames,
 		stripAttachments,
-		hasLeadMedia,
 		showBubble,
 	} = parseHumanMessageContent(message);
 	const annotations = excerptReferences.map((excerpt): ChatAnnotationSummaryItem => ({
@@ -2115,9 +2114,7 @@ export function HumanMessage({
 	return (
 		<div
 			className={cn("group/message relative flex flex-col items-end gap-1", !bubbleChat && compactGapAbove && "-mt-1.5")}
-			// Messages in a row read as one group (styles.css); one under a day stamp starts its own.
 			data-bubble-user={besideBubble ? "" : undefined}
-			data-bubble-starts={besideBubble && !timeStamped && !carried && !authorName ? "" : undefined}
 			data-chat-message-id={!queued && !editing ? message.id : undefined}
 			data-chat-focus-id={message.id}
 			data-find-message-id={!queued && !editing && message.origin !== "automation" && message.origin !== "daemon" && !message.continuation ? message.id : undefined}
@@ -2212,11 +2209,8 @@ export function HumanMessage({
 							/* Themes draw sent and queued differently; light theme needs to tell them
 							   apart in CSS because it paints an enclosure only around a sent one. */
 							data-queued={queued || waits ? "" : undefined}
-							className={cn(
-								humanBubbleClass(queued || waits),
-								!bubbleChat && joinedAbove && !hasLeadMedia && "rounded-tr-xs",
-								!bubbleChat && joinedBelow && "rounded-br-xs",
-							)}
+							data-bubble-side="user"
+							className={humanBubbleClass(queued || waits)}
 							ref={besideBubble ? tightBubbleRef : undefined}
 						>
 							<CollapsibleHumanBody stateKey={visibleMessageText}>
@@ -2515,16 +2509,10 @@ export const AssistantMessage = memo(function AssistantMessage({
 	const botAction = useContext(BotMessageAction);
 	const rowBotActions = botAction && !bubble && !live && !renderingStreaming && message.text.trim().length > 0;
 	const showActions = rowCopy || rowBotActions || rollbackReady || retryReady;
-	// Replies in a row read as one group: a reply that opens or closes on a text
-	// bubble joins the reply beside it (styles.css closes the gap and the corners).
-	const startsOnBubble = bubbleParts?.[0]?.kind === "text" && !firstNew && !timeStamped;
-	const endsOnBubble = bubbleParts?.at(-1)?.kind === "text" && artifactLinks.length === 0 && !beforeActions && !showActions;
 	const selectable = !renderingStreaming && !message.streaming;
 	return (
 		<div
 			className="group/message relative"
-			data-bubble-starts={startsOnBubble ? "" : undefined}
-			data-bubble-ends={endsOnBubble ? "" : undefined}
 			data-chat-streaming-output={renderingStreaming ? "" : undefined}
 			// Opening a comment thread on the answer from the threads view lands here.
 			data-chat-focus-id={message.id}
@@ -2552,8 +2540,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 					{bubbleParts.map((part, index) => {
 						const lines = part.kind === "command" ? commandLines(part.text) : part.kind === "code" ? shortCodeLines(part.text) : [];
 						const cards = lines.length > 0 ? lines : undefined;
-						// Bubbles that meet tighten the corners where they join (styles.css).
-						const inBubble = (at: number) => bubbleParts[at]?.kind === "text" || bubbleParts[at]?.kind === "table";
+						const inBubble = part.kind === "text" || part.kind === "table";
 						return (
 						// Each part reads as a message of its own, so each carries its own Copy, shown on hover.
 						// Keyed by where it starts: text streaming into the last part never moves an earlier one.
@@ -2571,10 +2558,9 @@ export const AssistantMessage = memo(function AssistantMessage({
 								// A reply keeps the width its text takes as it arrives, streaming or done, so it
 								// never changes shape when it finishes.
 								data-bubble-streaming={renderingStreaming && index === bubbleParts.length - 1 ? "" : undefined}
-								data-bubble-join-above={inBubble(index) && inBubble(index - 1) ? "" : undefined}
-								data-bubble-join-below={inBubble(index) && inBubble(index + 1) ? "" : undefined}
+								data-bubble-side={inBubble ? "bot" : undefined}
 								// A table sits in a bubble like any text, so it reads as something the bot said.
-								className={part.kind === "text" || part.kind === "table" ? REPLY_BUBBLE_CLASS : "max-w-[min(78%,560px)] min-w-0"}
+								className={inBubble ? REPLY_BUBBLE_CLASS : "max-w-[min(78%,560px)] min-w-0"}
 							>
 								<ChatMarkdown text={part.text} sourceOffset={part.start} streaming={renderingStreaming && index === bubbleParts.length - 1} />
 							</div>
@@ -5717,7 +5703,6 @@ export function SteerMessage({
 		stagedNames,
 		cloudAttachments,
 		remainingContent,
-		hasLeadMedia,
 		showBubble,
 	} = parseSteerContent(activity);
 	const senderProjectId = activity.detail?.senderProjectId?.trim();
@@ -5763,9 +5748,7 @@ export function SteerMessage({
 	return (
 		<div
 			className={cn("relative flex flex-col gap-1", automationSteer ? "items-stretch" : "items-end", !bubbleChat && compactGapAbove && "-mt-1.5")}
-			// Drawn as a user bubble, so it joins the user messages around it (styles.css).
 			data-bubble-user={steerBubble ? "" : undefined}
-			data-bubble-starts={steerBubble ? "" : undefined}
 			data-chat-focus-id={activity.id}
 		>
 			{carried ? carried.batches.map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={activity.createdAt} key={`${index}:${batch.path}`} />) : null}
@@ -5827,7 +5810,7 @@ export function SteerMessage({
 						</div>
 					) : showBubble ? (
 						<BubbleMenu text={bubbleChat ? body : undefined}>
-						<div className={cn("w-fit max-w-[min(78%,560px)] break-words bg-raised text-foreground", CHAT_BUBBLE_SHAPE, !bubbleChat && joinedAbove && !hasLeadMedia && "rounded-tr-xs", !bubbleChat && suppressFooter && "rounded-br-xs")} data-chat-focus-bubble="" ref={bubbleChat ? tightBubbleRef : undefined}>
+						<div className={cn("w-fit max-w-[min(78%,560px)] break-words bg-raised text-foreground", CHAT_BUBBLE_SHAPE)} data-chat-focus-bubble="" data-bubble-side="user" ref={bubbleChat ? tightBubbleRef : undefined}>
 							{body ? (
 								<div className={USER_BODY_CLASS} onCopy={(event) => copyWholeMessageAsTyped(event, body)}>
 									<UserMarkdown text={body} renderText={renderText} />

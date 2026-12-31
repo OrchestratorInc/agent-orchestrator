@@ -84,3 +84,64 @@ export function tightBubbleRef(el: HTMLElement | null) {
 		el.style.width = "";
 	};
 }
+
+/** Two message bubbles this close read as one group; a rounding pixel at each edge still counts. */
+const JOINED_GAP = 4 + 2;
+
+export type PlacedBubble = { side: string | undefined; top: number; bottom: number };
+
+/** The one corner rule of every chat: a bubble's corner is tight only where one from the same side sits right against it. */
+export function joinedCorners(bubbles: readonly PlacedBubble[]): { above: boolean; below: boolean }[] {
+	const meets = (upper: PlacedBubble | undefined, lower: PlacedBubble | undefined) =>
+		Boolean(upper && lower && upper.side === lower.side && Math.abs(lower.top - upper.bottom) <= JOINED_GAP);
+	return bubbles.map((bubble, index) => ({ above: meets(bubbles[index - 1], bubble), below: meets(bubble, bubbles[index + 1]) }));
+}
+
+/** Where an element sits in the layout, without the transforms of an entrance or a windowed row. */
+function layoutTop(el: HTMLElement): number {
+	let top = 0;
+	for (let at: Element | null = el; at instanceof HTMLElement; at = at.offsetParent) top += at.offsetTop;
+	return top;
+}
+
+function placeCorners(column: HTMLElement) {
+	const elements: HTMLElement[] = [];
+	const bubbles: PlacedBubble[] = [];
+	let stacked = 0;
+	for (const row of column.children) {
+		if (!(row instanceof HTMLElement)) continue;
+		// Windowed rows are absolute and stacked with no space between them.
+		const shift = row.style.position === "absolute" ? stacked - layoutTop(row) : 0;
+		stacked += row.offsetHeight;
+		for (const el of row.matches("[data-bubble-side]") ? [row] : row.querySelectorAll<HTMLElement>("[data-bubble-side]")) {
+			if (el.offsetHeight === 0) continue;
+			const top = layoutTop(el) + shift;
+			elements.push(el);
+			bubbles.push({ side: el.dataset.bubbleSide, top, bottom: top + el.offsetHeight });
+		}
+	}
+	joinedCorners(bubbles).forEach(({ above, below }, index) => {
+		elements[index]!.toggleAttribute("data-joined-above", above);
+		elements[index]!.toggleAttribute("data-joined-below", below);
+	});
+}
+
+/**
+ * Ref for a column of messages: tightens its bubbles' corners from the space really
+ * left between them, before the frame paints, whenever a row comes, goes or changes size.
+ */
+export function bubbleColumnRef(column: HTMLElement | null) {
+	if (!column) return;
+	const sizes = new ResizeObserver(() => placeCorners(column));
+	const watchRows = () => {
+		sizes.disconnect();
+		for (const row of column.children) sizes.observe(row, { box: "border-box" });
+	};
+	watchRows();
+	const rows = new MutationObserver(watchRows);
+	rows.observe(column, { childList: true });
+	return () => {
+		sizes.disconnect();
+		rows.disconnect();
+	};
+}

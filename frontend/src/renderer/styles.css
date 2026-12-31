@@ -5293,12 +5293,25 @@ button.chat-question-option[data-checked]:not(:disabled):hover {
 	font-weight: 500;
 }
 
-/* In a chat drawn as bubbles both sides follow one corner rule: a bubble on its
-   own has --radius-chat-bubble at every corner (the class on it, chatBubble.ts);
-   bubbles in a row from the same side tighten the corners where they meet to
-   4px, on that side's edge, so the row reads as one group. Cards (questions,
-   started agents, setup) take the same radius, and what sits in them (their
-   rows) takes it less the card's padding. */
+/* One corner rule in every chat: a message bubble has --radius-chat-bubble at
+   every corner (the class on it, chatBubble.ts), and 4px only where it meets
+   another one from its side, on that side's edge. bubbleColumnRef reads that from
+   the space between them. Cards and everything else never join. */
+[data-bubble-side="bot"][data-joined-above] {
+	border-top-left-radius: 4px;
+}
+
+[data-bubble-side="bot"][data-joined-below] {
+	border-bottom-left-radius: 4px;
+}
+
+[data-bubble-side="user"][data-joined-above] {
+	border-top-right-radius: 4px;
+}
+
+[data-bubble-side="user"][data-joined-below] {
+	border-bottom-right-radius: 4px;
+}
 
 /* In a bubble chat both sides share one spacing, measured from the bubble's
    edge to the text's ink: about 12px at the sides, 11.5px above the tallest
@@ -5311,69 +5324,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	& .chat-human-fold + button:last-child {
 		margin-bottom: -2px;
 	}
-}
-
-/* The bot's bubbles, within one reply (marked on the bubble) and from one reply
-   to the next (a reply that ends on a bubble, then one that starts on one). */
-.chat-reply-bubble[data-bubble-join-above],
-[data-bubble-stack] > [data-bubble-ends] + [data-bubble-starts]:not([data-bubble-user]) [data-bubble-row]:first-child > .chat-reply-bubble {
-	border-top-left-radius: 4px;
-}
-
-.chat-reply-bubble[data-bubble-join-below],
-[data-bubble-stack] > [data-bubble-ends]:has(+ [data-bubble-starts]:not([data-bubble-user])) [data-bubble-row]:last-child > .chat-reply-bubble {
-	border-bottom-left-radius: 4px;
-}
-
-/* A bot's setup greeting and its lines after it, a run of bubbles before its replies. */
-[data-bot-setup-stack] > .chat-reply-bubble + .chat-reply-bubble {
-	border-top-left-radius: 4px;
-}
-
-[data-bot-setup-stack] > .chat-reply-bubble:has(+ .chat-reply-bubble) {
-	border-bottom-left-radius: 4px;
-}
-
-[data-bubble-user] > :where([data-bot-reply-quote]):has(+ div .cursor-chat-human-message) > [data-bot-reply] {
-	border-bottom-right-radius: 4px;
-}
-
-[data-bubble-user] > :where([data-bot-reply-quote]):has(> [data-bot-reply]) + div .cursor-chat-human-message {
-	border-top-right-radius: 4px;
-}
-
-/* The user's: a message with no time stamp between it and the one above. */
-[data-bubble-stack] > [data-bubble-user] + [data-bubble-user][data-bubble-starts] :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
-	border-top-right-radius: 4px;
-}
-
-[data-bubble-stack] > [data-bubble-user]:has(+ [data-bubble-user][data-bubble-starts]) :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
-	border-bottom-right-radius: 4px;
-}
-
-/* Each message the person sends opens its own turn, so a run of them (sent
-   while the bot is busy) is a run of turns, not of siblings in one stack. The
-   turns sit 4px apart (ChatWorkspace's bubbleRowGapAbove), and where the second
-   is marked data-bubble-joined the corners where they meet tighten as above. */
-[data-bubble-joined] > [data-bubble-stack]:first-child > [data-bubble-user]:first-child :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
-	border-top-right-radius: 4px;
-}
-
-[data-bubble-turn]:has(+ [data-bubble-joined]) > [data-bubble-stack] > :nth-last-child(1 of [data-bubble-user]) :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
-	border-bottom-right-radius: 4px;
-}
-
-/* The bot's turns in a row (its tells and replies while the person is away) join
-   the same way, 4px apart, until a time stamp opens a new group. Both rows are
-   marked by ChatWorkspace (bubbleRowGapAbove), so nothing here looks across rows. */
-[data-bubble-bot-joined] > [data-bubble-stack] > [data-bubble-starts]:first-child [data-bubble-row]:first-child > .chat-reply-bubble,
-[data-bubble-bot-joined] > [data-bubble-stack] > :first-child > [data-bubble-starts] [data-bubble-row]:first-child > .chat-reply-bubble {
-	border-top-left-radius: 4px;
-}
-
-[data-bubble-bot-joins-below] > [data-bubble-stack] > [data-bubble-ends]:last-child [data-bubble-row]:last-child > .chat-reply-bubble,
-[data-bubble-bot-joins-below] > [data-bubble-stack] > :last-child > [data-bubble-ends] [data-bubble-row]:last-child > .chat-reply-bubble {
-	border-bottom-left-radius: 4px;
 }
 
 /* Bubbles in a row sit 4px apart. The gap is the rows' own padding (with a
