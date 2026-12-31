@@ -144,6 +144,7 @@ import { isDockableView, panelTabId, panelTabView, registerSidebarTabCloser, use
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { sessionTabId, sessionTabView, shownSidebarTab, sidebarTabState, type SidebarTabState } from "../lib/session-panel";
 import { useSessionTabSessions } from "../hooks/useSessionTabSessions";
+import { useLatestCallback } from "../hooks/useStable";
 import { SessionTabChat } from "./SessionTabChat";
 import { InspectorPanelVisibleContext } from "./InspectorPanelVisibleContext";
 import { prefetchSessionsMenu, SessionsSubmenu } from "./SessionsSubmenu";
@@ -923,7 +924,7 @@ export const SessionInspector = memo(function SessionInspector({
 		const timer = window.setTimeout(() => closeSidebarRef.current(openedByHand.current.waiting), EMPTY_SIDEBAR_CLOSE_MS);
 		return () => window.clearTimeout(timer);
 	}, [isInspectorVisible, nothingLeft, requestedState, uiKey, uiSessionId]);
-	const handleCloseTab = useCallback((target: InspectorView) => {
+	const handleCloseTab = useLatestCallback((target: InspectorView) => {
 		const closingSide = sideTabs.get(target);
 		if (closingSide) {
 			closingSide.close?.();
@@ -970,7 +971,7 @@ export const SessionInspector = memo(function SessionInspector({
 			setInternalView(nextView);
 			onViewChange?.(nextView);
 		}
-	}, [sideTabs, browserView, closeInspectorTab, closeSidebar, onViewChange, openTabIds, uiSessionId, view]);
+	});
 	// A tab dragged to the center pane closes here the same way a click on its
 	// close button does: the neighbour comes forward, or the sidebar closes.
 	const closeTabRef = useRef(handleCloseTab);
@@ -1126,7 +1127,7 @@ export const SessionInspector = memo(function SessionInspector({
 			) : undefined,
 		};
 	};
-	const tabs: InspectorTab[] = openTabIds.flatMap((id) => {
+	const tabs: InspectorTab[] = openTabIds.flatMap((id): InspectorTab[] => {
 		const side = sideTabs.get(id);
 		if (side) return [{ id, label: side.label, icon: <Chat />, renderTab: side.render }];
 		const pr = sidebarPRFor(id);
