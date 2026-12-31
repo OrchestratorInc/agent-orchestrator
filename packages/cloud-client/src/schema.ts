@@ -5039,6 +5039,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/worker/quick-replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Offers one-click replies with the message of the turn an Orchestrator
+         *     V2 orchestrator is running, which is what the suggest_replies tool of
+         *     `ao mcp` calls in a Cloud sandbox. It returns at once: the turn is not
+         *     paused and nobody is notified. The control plane appends a
+         *     chat.activity event for the running turn whose activity is
+         *     {id: "quick-replies", kind: "quick_replies", status: "completed",
+         *     summary: "", detail: {replies: [{label, text, recommended}]}}. The
+         *     newest one of a turn wins. A client shows them under the
+         *     orchestrator's latest message until the user sends anything, and
+         *     sends a picked reply's text as an ordinary user message; a client
+         *     that does not know the kind ignores it. 400 quick_replies_invalid
+         *     without 2 different replies; 409 quick_replies_not_orchestrator from
+         *     a session that is not an orchestrator's; 409 quick_replies_no_active_turn when no turn of
+         *     the session is running on this worker. Requires `worker:connect`.
+         *      */
+        post: operations["suggestWorkerQuickReplies"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/worker/artifacts/share": {
         parameters: {
             query?: never;
@@ -9980,6 +10011,17 @@ export interface components {
             url: string;
             /** Format: date-time */
             expiresAt: string;
+        };
+        WorkerQuickRepliesInput: {
+            /** @description The replies offered; repeats are dropped, and the first 4 are kept. */
+            replies: {
+                /** @description The button's words; cut at 60 characters. */
+                label: string;
+                /** @description The user message it sends, not starting with /; the label when empty. */
+                text: string;
+                /** @description The one reply the orchestrator recommends; it is shown first. */
+                recommended?: boolean;
+            }[];
         };
         WorkerRenderInput: {
             /** @description The page's full HTML, local images already inlined; at most 25 MiB. */
@@ -22506,6 +22548,31 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["WorkerRenderResult"];
                 };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            default: components["responses"]["Error"];
+        };
+    };
+    suggestWorkerQuickReplies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerQuickRepliesInput"];
+            };
+        };
+        responses: {
+            /** @description The replies are on the running turn. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: components["responses"]["WorkerUnauthorized"];
             403: components["responses"]["WorkerScopeRequired"];

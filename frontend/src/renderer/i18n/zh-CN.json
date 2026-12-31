@@ -6577,6 +6577,8 @@
 	"chat.botYou": "你",
 	"chat.cancelReply": "取消回复",
 	"chat.botReply": "回复",
+	"chat.quickReplies.label": "建议的回复",
+	"chat.quickReplies.recommended": "推荐",
 	"chat.removeReaction": "移除 {{emoji}} 回应",
 	"chat.botReact": "添加表情回应",
 	"chat.newMessages": "新消息",

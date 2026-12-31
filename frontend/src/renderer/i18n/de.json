@@ -6595,6 +6595,8 @@
 	"chat.botYou": "Du",
 	"chat.cancelReply": "Antwort abbrechen",
 	"chat.botReply": "Antworten",
+	"chat.quickReplies.label": "Vorgeschlagene Antworten",
+	"chat.quickReplies.recommended": "Empfohlen",
 	"chat.removeReaction": "Reaktion {{emoji}} entfernen",
 	"chat.botReact": "Reaktion hinzufügen",
 	"chat.newMessages": "Neue Nachrichten",

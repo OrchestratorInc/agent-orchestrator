@@ -6595,6 +6595,8 @@
 	"chat.botYou": "あなた",
 	"chat.cancelReply": "返信をキャンセル",
 	"chat.botReply": "返信",
+	"chat.quickReplies.label": "返信の候補",
+	"chat.quickReplies.recommended": "おすすめ",
 	"chat.removeReaction": "{{emoji}} のリアクションを削除",
 	"chat.botReact": "リアクションを追加",
 	"chat.newMessages": "新着メッセージ",

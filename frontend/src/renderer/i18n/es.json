@@ -6811,6 +6811,8 @@
 	"chat.botYou": "Tú",
 	"chat.cancelReply": "Cancelar respuesta",
 	"chat.botReply": "Responder",
+	"chat.quickReplies.label": "Respuestas sugeridas",
+	"chat.quickReplies.recommended": "Recomendado",
 	"chat.removeReaction": "Quitar reacción {{emoji}}",
 	"chat.botReact": "Añadir reacción",
 	"chat.newMessages": "Mensajes nuevos",
