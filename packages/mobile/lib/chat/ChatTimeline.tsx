@@ -207,8 +207,7 @@ import { accountHandoffNote } from "./usageLimit";
 import { TurnArtifacts, useTurnArtifactSource } from "./TurnArtifacts";
 import { turnResults } from "./turnArtifactsModel";
 import { AutomationView, ConversationHarness, HostSenderMessage, LatestWorkerUpdates, OpeningBrief, OriginMessageView, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
-import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, sharedFrom, steeredAutomationOf, stripSenderPrefix, type PullRequestRef } from "./automationMessages";
-import { samePullRequest } from "../../../shared/chat/pull-request-automation";
+import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, samePullRequestLine, sharedFrom, steeredAutomationOf, stripSenderPrefix } from "./automationMessages";
 import { isAutomationSteer, SteerNote } from "./SteerMessage";
 import { SessionStartupStatus } from "./SessionStartup";
 import type { SessionStartupView } from "../session/sessionStartup";
@@ -222,7 +221,7 @@ type TimelineRow =
 	| { kind: "single"; key: string; items: [ConversationItem] }
 	| { kind: "activities"; key: string; items: ConversationActivity[] }
 	// One PR's review comments and failing CI that came in back to back: one line.
-	| { kind: "pullRequestFeedback"; key: string; pullRequest: PullRequestRef; items: ConversationItem[] };
+	| { kind: "pullRequestFeedback"; key: string; items: ConversationItem[] };
 
 /**
  * The groups, with each one that has not changed since the last render kept as
@@ -2208,11 +2207,10 @@ function activityRuns(items: ConversationItem[]): TimelineRow[] {
 			item.activityKind !== "reasoning" &&
 			item.detail?.event === undefined;
 		const previous = rows[rows.length - 1];
-		const pullRequest = pullRequestFeedbackOf(item);
-		if (pullRequest) {
+		if (pullRequestFeedbackOf(item)) {
 			// Keyed by its first message, so the line stays mounted as more arrive.
-			if (previous?.kind === "pullRequestFeedback" && samePullRequest(previous.pullRequest, pullRequest)) previous.items.push(item);
-			else rows.push({ kind: "pullRequestFeedback", key: `pr-feedback:${item.id}`, pullRequest, items: [item] });
+			if (previous?.kind === "pullRequestFeedback" && samePullRequestLine(previous.items[0], item)) previous.items.push(item);
+			else rows.push({ kind: "pullRequestFeedback", key: `pr-feedback:${item.id}`, items: [item] });
 			continue;
 		}
 		if (runnable && previous?.kind === "activities" && previous.items[0]?.turnId === item.turnId) {
