@@ -8125,6 +8125,11 @@ html[data-new-desktop-ui] .browser-panel__tab-agent-ring {
 	color: var(--fg-muted);
 }
 
+.browser-panel__url-title::before {
+	content: "|";
+	margin-inline-end: 8px;
+}
+
 .browser-panel__content {
 	position: relative;
 	flex: 1;
