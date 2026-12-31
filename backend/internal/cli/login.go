@@ -122,9 +122,11 @@ func newLogoutCommand(ctx *commandContext) *cobra.Command {
 			"Devices paired with a code or link stay paired. The machine stays linked while the app on it is signed in to the same account.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			link, err := ctx.unlinkForLogout(cmd.Context())
-			if err != nil {
-				return err
+			link := logoutNotLinked
+			if login, err := readCLILogin(); err == nil && login != nil {
+				if link, err = ctx.unlinkForLogout(cmd.Context(), login.UserID); err != nil {
+					return err
+				}
 			}
 			path, err := cliLoginPath()
 			if err != nil {
@@ -154,37 +156,33 @@ const (
 	logoutUnknown    logoutLink = "Orchestrator is not running, so this machine was not unlinked. If it is on your account, start it with `ao serve`, then run `ao remote devices revoke account`."
 )
 
-func (c *commandContext) unlinkForLogout(ctx context.Context) (logoutLink, error) {
-	login, err := readCLILogin()
-	if err != nil || login == nil {
-		return logoutNotLinked, nil
-	}
+func (c *commandContext) unlinkForLogout(ctx context.Context, accountID string) (logoutLink, error) {
 	var status struct {
 		AccountLinked bool   `json:"accountLinked"`
 		AccountOwner  string `json:"accountOwner"`
 	}
-	err = c.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status)
+	err := c.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status)
 	if errors.Is(err, errDaemonNotRunning) {
 		return logoutUnknown, nil
 	}
 	if err != nil {
 		return "", remoteHostDaemonError(err)
 	}
-	if !status.AccountLinked || (status.AccountOwner != "" && status.AccountOwner != login.UserID) {
+	if !status.AccountLinked || (status.AccountOwner != "" && status.AccountOwner != accountID) {
 		return logoutNotLinked, nil
 	}
 	var app struct {
 		CloudUserID string `json:"cloudUserId"`
 		OptedOut    bool   `json:"optedOut"`
 	}
-	appErr := c.doJSON(ctx, http.MethodGet, "telemetry/identity", nil, &app)
-	if appErr == nil && app.CloudUserID == login.UserID {
+	appKnown := c.doJSON(ctx, http.MethodGet, "telemetry/identity", nil, &app) == nil && !app.OptedOut
+	if appKnown && app.CloudUserID == accountID {
 		return logoutAppKeepsIt, nil
 	}
 	if err := c.doJSON(ctx, http.MethodDelete, "mobile/devices/account", nil, nil); err != nil {
 		return "", remoteHostDaemonError(err)
 	}
-	if appErr != nil || app.OptedOut {
+	if !appKnown {
 		return logoutAppHidden, nil
 	}
 	return logoutUnlinked, nil
