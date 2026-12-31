@@ -11228,9 +11228,14 @@ function isTurnlessClaim(item: ConversationItem | undefined): boolean {
 	return item?.kind === "activity" && item.activityKind === "ao_action" && !item.turnId && aoActionName(item) === "pull_request.claimed";
 }
 
-/** A claim the daemon recorded itself names no turn: it is a step of the turn it landed in. */
+/** A question asked without waiting belongs to the session, so it names no turn even when one is running. */
+function isTurnlessQuestion(item: ConversationItem): boolean {
+	return item.kind === "activity" && item.activityKind === "user_input" && !item.turnId;
+}
+
+/** A claim the daemon recorded itself, or a question asked mid-turn, names no turn: it is a step of the turn it landed in. */
 function landedInTurn(item: ConversationItem, turn: Pick<ConversationTurn, "state" | "startedAt" | "completedAt"> | undefined): boolean {
-	if (!turn || !isTurnlessClaim(item) || outlived.has(item)) return false;
+	if (!turn || !(isTurnlessClaim(item) || isTurnlessQuestion(item)) || outlived.has(item)) return false;
 	const at = Date.parse(item.createdAt);
 	if (!turn.startedAt || !(at >= Date.parse(turn.startedAt))) return false;
 	return turn.state === "running" || (turn.completedAt !== undefined && at <= Date.parse(turn.completedAt));

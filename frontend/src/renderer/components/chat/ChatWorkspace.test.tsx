@@ -3496,6 +3496,49 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("Claimed a pull request")).toBeInTheDocument();
 	});
 
+	it.each([
+		["a Codex question asked without waiting", "codex-async-1", { inputAsync: true }],
+		["an ask_user question stored with no turn", "ao-ask-1", {}],
+	])("keeps %s where it was asked in the running turn, above the work after it", (_name, requestId, extra) => {
+		const turnId = "live-turn-question";
+		const at = (second: number) => `2026-08-11T10:01:${String(second).padStart(2, "0")}Z`;
+		const activity = (id: string, sequence: number, fields: Pick<ConversationActivity, "activityKind" | "status" | "summary" | "detail">) => ({
+			kind: "activity" as const, id, turnId, sequence, revision: 0, createdAt: at(sequence), ...fields,
+		});
+		const say = (id: string, sequence: number, text: string) => ({
+			kind: "message" as const, id, turnId, sequence, revision: 0, role: "assistant" as const, origin: "provider" as const, text, streaming: false, createdAt: at(sequence),
+		});
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			controller: { state: "busy" },
+			latestSequence: 6,
+			turns: [{ id: turnId, state: "running", requestedAt: at(0), startedAt: at(0) }],
+			items: [
+				{ kind: "message", id: "prompt", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Profile the Android build", streaming: false, createdAt: at(1) },
+				say("before", 2, "I need the phone connected."),
+				{
+					...activity("question", 3, {
+						activityKind: "user_input", status: "resolved", summary: "Is the Pixel connected?",
+						detail: { ...extra, inputMode: "form", message: "Is the Pixel connected?", schema: { type: "object", properties: { answer: { type: "string", title: "Answer" } } } },
+					}),
+					turnId: undefined, requestId, inputResponse: { action: "accept" as const, content: { answer: "Pixel selected and unlocked" } },
+				},
+				say("after", 4, "The Pixel is connected, recording a trace."),
+				say("later", 5, "Both traces are in."),
+				activity("trace", 6, { activityKind: "command", status: "completed", summary: "adb shell perfetto", detail: { command: "adb shell perfetto" } }),
+			],
+		};
+
+		render(<ChatWorkspace snapshot={snapshot} />);
+
+		const before = (first: Element, second: Element) => expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		const question = screen.getByText("Pixel selected and unlocked");
+		before(screen.getByText("I need the phone connected."), question);
+		before(question, screen.getByText("The Pixel is connected, recording a trace."));
+		before(question, screen.getByText("Both traces are in."));
+		before(screen.getByText("Both traces are in."), screen.getByTestId("live-working-label"));
+	});
+
 	it("keeps a failed call in view when the settled turn gave no reply", () => {
 		const turnId = "settled-turn-no-reply";
 		const at = "2026-08-11T10:01:00Z";
