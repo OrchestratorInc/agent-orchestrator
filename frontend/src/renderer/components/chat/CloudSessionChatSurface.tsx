@@ -88,6 +88,7 @@ import { apiErrorException } from "../../lib/api-error-exception";
 import { ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, type ChatRetryControl } from "./ChatWorkspace";
 import { HiddenWorkerReportsContext } from "./WorkerUpdates";
 import { useShownConversation } from "../../hooks/useShownConversation";
+import { daemonTurnIds } from "./background-turns";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { useSideChatSurface } from "./sideChatSelection";
 import type { SideChatSendRequest } from "./sideChatBackend";
@@ -904,6 +905,16 @@ export function cloudSetupStartupSteps(session: WorkspaceSession, events: readon
 	];
 }
 
+/** Whether sending starts a worker: the control plane wakes any session meant to be paused, whatever its sandbox last reported. */
+function messageWakesSession(session: WorkspaceSession): boolean {
+	const facts = cloudSessionFacts(session);
+	const delivery = facts && cloudDelivery(facts);
+	if (delivery?.state !== "held") return false;
+	if (delivery.reason === "archived") return true;
+	if (session.cloud?.desiredState === "paused") return !isPlanPausedReason(session.cloud.pausedReason);
+	return delivery.reason === "unknown";
+}
+
 /** The workspace startup failure a Cloud Chat session shows as a failed local start: a failed checkout, Setup or agent start. */
 function workspaceStartupFailure(session: WorkspaceSession): Extract<CloudStartupProblem, { phase: "failed" }> | undefined {
 	const problem = cloudStartupProblem(session);
@@ -1131,7 +1142,7 @@ export function toSnapshot(
 		sentIds,
 		wakingTurnIds,
 		now,
-	}: { partial?: boolean; branches?: CloudChatBranchView; editable?: boolean; sentIds?: ReadonlyMap<string, string>; wakingTurnIds?: ReadonlySet<string>; now?: number } = {},
+	}: { partial?: boolean; branches?: CloudChatBranchView; editable?: boolean; sentIds?: ReadonlyMap<string, string>; wakingTurnIds?: ReadonlyMap<string, string | undefined>; now?: number } = {},
 ): ConversationSnapshot {
 	const snapshot = projectCloudConversation(
 		{
@@ -1248,10 +1259,16 @@ export function toSnapshot(
 	// queued (the shared model's delivery), but for one just sent here to wake it. The promoted message is not the
 	// worker's until chat.turn_started: it cannot be stopped or steered.
 	const facts = cloudSessionFacts(session);
-	const workerComing = facts ? cloudWorkerComingForMessages(cloudDelivery(facts)) : true;
-	const next = snapshot.turns.find((turn) => turn.state === "queued");
+	const delivery = facts && cloudDelivery(facts);
+	const workerComing = delivery ? cloudWorkerComingForMessages(delivery) : true;
+	const queued = snapshot.turns.filter((turn) => turn.state === "queued");
+	// The control plane gives a V2 orchestrator the person's message ahead of queued wakes.
+	const wakes = queued.length > 1 && session.cloud?.orchestratorV2 ? daemonTurnIds({ items, turns: snapshot.turns }) : undefined;
+	const next = queued.find((turn) => !wakes?.has(turn.id)) ?? queued[0];
+	const failedSinceSent = next && delivery?.state === "held" && delivery.reason === "start_failed" &&
+		session.cloud?.startupError?.at !== wakingTurnIds?.get(next.id);
 	if (next && !heldLimit && !snapshot.turns.some((turn) => turn.state === "running") && !cloudSetupStartupSteps(session, events) && !workspaceStartupFailure(session)) {
-		if (workerComing || wakingTurnIds?.has(next.id)) {
+		if (workerComing || (wakingTurnIds?.has(next.id) && !failedSinceSent)) {
 			next.state = "running";
 			next.unclaimed = true;
 			// Its working time starts once a Setup it waited on ended, not when
@@ -2207,14 +2224,12 @@ export function CloudSessionChatSurface({
 	};
 	const showSend = (sent: Omit<CloudSentMessage, "createdAt" | "after">) => {
 		if (!cloud) return;
-		const facts = cloudSessionFacts(session);
-		const delivery = facts && cloudDelivery(facts);
-		const wakes = delivery?.state === "held" && (delivery.reason === "archived" || (delivery.reason === "paused" && !isPlanPausedReason(session.cloud?.pausedReason)));
+		const wakes = messageWakesSession(session);
 		recordCloudSend(queryClient, cloud.orgId, session.id, {
 			...sent,
 			createdAt: new Date().toISOString(),
 			...(eventsQuery.data ? { after: eventsQuery.data.at(-1)?.sequence ?? 0 } : {}),
-			...(sent.kind === "message" && wakes ? { wakes } : {}),
+			...(sent.kind === "message" && wakes ? { wakes, startFailedAt: session.cloud?.startupError?.at } : {}),
 		});
 	};
 	// The live state never came: messages go without waiting until it does.
