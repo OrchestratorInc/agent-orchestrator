@@ -40,7 +40,7 @@ Select reviewers independently in project settings; the [agent catalog](/plugins
 
 ### Review one PR
 
-On **stable v0.16.3**, choose a reviewer for one pass. Substitute the worker's session ID for `mer-1`, use the full PR URL and pick a supported model and effort. Inside the worker, omit the ID to review its own PR.
+On **stable v0.16.3**, choose a reviewer for one pass. Substitute the worker's session ID for `mer-1`, use the full PR URL and pick a supported model and effort. Inside the worker, omit the ID to review its own PR. If an agent runs the command, [your review choices still apply](#reviews-requested-by-agents).
 
 ```bash
 pr=https://github.com/o/r/pull/7
@@ -68,16 +68,34 @@ An Orchestrator verdict on a worker's PR doesn't count as provider approval or a
 
 ### Reviews requested by agents
 
-A worker can run `ao review trigger` on its own PRs. An orchestrator supplies the implementation worker's session ID. These runs are labelled **Requested by agent** in the inspector.
+Even when `ao review trigger` is available, agents need permission to use it. On **stable v0.16.3**, workers ask you or their orchestrator first unless you enabled worker requests.
 
-- The project setting **Workers request a built-in review** (`workersRequestReview`) tells new workers to request a review once their PR is ready and again after each fix. When it is off, workers ask the user or orchestrator first.
-- The reviewer posts required changes as inline comments. Optional suggestions stay in the review summary. For reviews requested by a worker or orchestrator, Orchestrator sends the final verdict to the requesting session when review feedback delivery is enabled. Trigger failures appear in the command result. Human-triggered and scheduled reviews are available in the UI and through `ao review ls`. For a posted GitHub review, the notice waits up to three minutes for Orchestrator to observe the review. It includes the review link and observed inline-comment count, or says the count is unknown if the wait expires. Inline findings go to the worker that owns the PR.
+**Orchestrator V2 on main** needs your consent for the specific PR and reviewer. That covers one pass. A different PR, a different agent or another pass after fixes requires fresh consent unless your instructions or settings already cover it. Your directions for a particular PR take priority.
+
+If you request a review without naming the agent, V2 asks you to choose one. Only you can answer the desktop card. **Review** starts the selected reviews, so there's no need to run the command again.
+
+When an agent runs the command for you, it must specify `--pr` and `--agent`, add `--model` and `--effort` only if you named them, and report a refusal without changing your choices.
+
+### Automatic reviews and worker requests
+
+- Turn on **Auto-review** in a worker's **Reviews** tab to review eligible non-draft PRs when the worker is idle. **Auto review PRs** (`autoReview`) in [Project Settings](/configuration/projects#configuration-fields) sets the default for new workers.
+- Separately, enable **Workers request a built-in review** (`workersRequestReview`) to have new workers request a review when their PR is ready and again after each fix.
+
+### Why didn't V2 ask about a review?
+
+On main, the desktop only offers a review unprompted if more than half of the other PRs your workers opened on that computer in the last 14 days had a manual or automatic review. Agent requests don't count. V2 also skips the offer for reviewed commits, review-only workers, workers with Auto-review on and projects with worker requests enabled. A missing prompt never counts as consent.
+
+A later card may ask about future PRs. **Remember for all** saves the reviewer and enables automatic reviews. **Skip for now** turns off **Ask about reviewing PRs** for the project until you choose **Undo** or re-enable it in Project Settings. You can still request a review directly.
+
+### Review results
+
+The inspector labels reviews started by a worker or orchestrator **Requested by agent**. The reviewer posts required changes as inline comments. Optional suggestions stay in the review summary. For reviews requested by a worker or orchestrator, Orchestrator sends the final verdict to the requesting session when review feedback delivery is enabled. Trigger failures appear in the command result. Human-triggered and scheduled reviews are available in the UI and through `ao review ls`. For a posted GitHub review, the notice waits up to three minutes for Orchestrator to observe the review. It includes the review link and observed inline-comment count, or says the count is unknown if the wait expires. Inline findings go to the worker that owns the PR.
 
 In the inspector's **Reviews** tab, choose the reviewer agent (and offered model/mode), choose **Review now** (**Retry review** after a failed run), then open its Chat or terminal surface. Its summary and inline comments appear under **Comments** in the Reviews tab, in one list per PR with the PR's GitHub reviews, threads, and comments. Open a comment and use **Send to agent**, or **Send all open to agent** from the PR's menu, to send findings to the worker. A reviewer harness can have different permissions from the worker; an experimental reviewer is not automatically sandboxed. If the trigger is unavailable, check the linked PR, reviewer readiness, and the reason shown by the UI. `ao review ls` shows the run state; `ao review cancel` stops a run that should not continue.
 
 Every review run always ends on its own. A run is `queued`, then `launching` while the reviewer starts, then `running` once it has the task, and `cancelling` while a stop is confirmed. It ends `completed` (a verdict was submitted), `failed`, `cancelled`, or `superseded` (a newer commit replaced it). The daemon fails a run whose reviewer never starts working, exits, goes idle without submitting, or runs past its time limit, and force-stops a reviewer that ignores a cancel. `ao review ls` shows the reason for a failed run, for example `failed (turn_ended_without_submit)`; the inspector shows "Last review failed." with **Retry review**.
 
-Turn on **Auto-review** in a session's Reviews tab, or **Auto review PRs** in project settings (`autoReview`) for future workers. It starts only for an eligible PR head while the worker is idle. In **Files**, inspect workspace or PR changes and available commits; local inspection does not automatically publish a review. The mobile review and reviewer views expose the corresponding session results.
+In **Files**, inspect workspace or PR changes and available commits; local inspection does not automatically publish a review. The mobile review and reviewer views expose the corresponding session results.
 
 Automatic review pauses while a PR is a draft. After Orchestrator observes that it is ready, its head becomes eligible on a later sweep once the worker meets the idle gate. Explicit review triggers can still review drafts.
 
