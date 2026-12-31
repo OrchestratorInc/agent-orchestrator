@@ -40455,6 +40455,13 @@ components:
         schedule:
           type: string
         scheduleText:
+          description: The schedule in words, such as Weekdays at 9:00 am, followed
+            by its time zone in brackets when the routine names one.
+          type: string
+        timezone:
+          description: 'IANA time zone the schedule runs in: the routine''s, or this
+            machine''s when it names none. Absent when the machine''s has no known
+            name.'
           type: string
       required:
       - id
