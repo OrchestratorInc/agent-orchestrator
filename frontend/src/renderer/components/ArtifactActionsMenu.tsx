@@ -26,8 +26,6 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { deleteTargets, prepareUnpublish, publishedCheck, warnLinksStillLive } from "../lib/unpublish-artifacts";
 import { usePublishedLinkCount } from "../hooks/usePublishedLinkCount";
 import { useArtifactName, useMoreArtifacts } from "../hooks/useMoreArtifacts";
-import { isSheetPath } from "../lib/sheet-file";
-import { isSlideDeckPath } from "../lib/slide-deck";
 import { cn } from "../lib/utils";
 import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
