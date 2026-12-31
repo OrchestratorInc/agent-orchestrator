@@ -4,7 +4,7 @@ import { ensureDebugger } from "./network-capture";
 import type { BrowserEntry } from "./types";
 
 const AGENT_PAUSE_MS = 300;
-const PAGE_WAIT_MS = 200;
+const CURSOR_WAIT_MS = 200;
 
 const CURSOR_TIP = { x: 4, y: 18 };
 const CURSOR_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M4 18V11a7 7 0 1 1 7 7Z" fill="#2f6be0" stroke="#fff" stroke-width="4" paint-order="stroke" style="filter:drop-shadow(0 1px 1.5px rgb(0 0 0/.35))"/></svg>`;
@@ -23,8 +23,8 @@ export type ElementPicker = {
   sync(resend?: boolean): Promise<void>;
   /** Highlights what is under a mouse that has not moved. */
   repoint(): void;
-  /** The agent's own clicks must reach the page, so they wait for this. */
-  pauseForAgent(): Promise<unknown>;
+  /** The agent's input waits for this to reach the page. Fails while the user writes a comment there. */
+  pauseForAgent(): Promise<void>;
   handleDebuggerEvent(method: string, params: Record<string, unknown>): void;
   handleDetach(): void;
 };
@@ -42,7 +42,8 @@ export function createElementPicker(entry: BrowserEntry, onFailed: () => void): 
   let pointer: { x: number; y: number } | undefined;
   let busy = 0;
   let off: Promise<unknown> = Promise.resolve();
-  let agentPause: ReturnType<typeof setTimeout> | undefined;
+  let agentPaused = false;
+  let resume: ReturnType<typeof setTimeout> | undefined;
 
   const send = <Result>(method: string, params?: Record<string, unknown>) =>
     contents.debugger.sendCommand(method, params) as Promise<Result>;
@@ -52,13 +53,9 @@ export function createElementPicker(entry: BrowserEntry, onFailed: () => void): 
       await send("Overlay.setInspectMode", { mode, highlightConfig: {} });
   };
 
-  // A page that is stuck never answers.
-  const orGiveUp = (answer: Promise<unknown>): Promise<unknown> =>
-    Promise.race([answer.catch(() => undefined), new Promise((resolve) => setTimeout(resolve, PAGE_WAIT_MS))]);
-
   const turnOff = (): void => {
     on = false;
-    off = orGiveUp(setMode("none"));
+    off = setMode("none").catch(() => undefined);
   };
 
   const sendPointer = (): void => contents.send("browser:annotation:pointer", (on && pointer) || null);
@@ -67,7 +64,10 @@ export function createElementPicker(entry: BrowserEntry, onFailed: () => void): 
   // the mouse. So that spot is a corner of the overlay that has our cursor.
   const showCursor = async (): Promise<void> => {
     contents.send("browser:annotation:cursor", CURSOR);
-    await orGiveUp(send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 }));
+    await Promise.race([
+      send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 }),
+      new Promise((resolve) => setTimeout(resolve, CURSOR_WAIT_MS)),
+    ]);
   };
 
   const repoint = (): void => {
@@ -77,7 +77,7 @@ export function createElementPicker(entry: BrowserEntry, onFailed: () => void): 
   // A closing tab has no page any more.
   const sync = async (resend = false, retried = false): Promise<void> => {
     if (!entry.view.webContents) return;
-    const wanted = entry.annotationEnabled && !agentPause && !annotationSessionFor(entry)?.draft;
+    const wanted = entry.annotationEnabled && !agentPaused && !annotationSessionFor(entry)?.draft;
     if (wanted === Boolean(on) && !(resend && on !== undefined)) return;
     if (wanted) on = true;
     else turnOff();
@@ -131,7 +131,7 @@ export function createElementPicker(entry: BrowserEntry, onFailed: () => void): 
 
   contents.on("before-mouse-event", (event, mouse) => {
     if (busy && mouse.type === "mouseMove" && mouse.x === 0 && mouse.y === 0) return;
-    const held = busy > 0 && entry.annotationEnabled && !agentPause;
+    const held = busy > 0 && entry.annotationEnabled && !agentPaused;
     if (held && (mouse.type === "mouseMove" || mouse.type === "mouseDown")) event.preventDefault();
     // Chrome lets a press through to the page unless its picker saw a move first.
     else if (on && mouse.type === "mouseDown") contents.sendInputEvent({ type: "mouseMove", x: mouse.x, y: mouse.y });
@@ -150,15 +150,18 @@ export function createElementPicker(entry: BrowserEntry, onFailed: () => void): 
     handleDetach: () => {
       if (on) setTimeout(() => void sync(true), 0);
     },
-    pauseForAgent: () => {
-      if (!on && !agentPause && !busy) return off;
-      clearTimeout(agentPause);
-      agentPause = setTimeout(() => {
-        agentPause = undefined;
+    pauseForAgent: async () => {
+      agentPaused = true;
+      clearTimeout(resume);
+      void sync();
+      await off;
+      clearTimeout(resume);
+      resume = setTimeout(() => {
+        agentPaused = false;
         void sync();
       }, AGENT_PAUSE_MS);
-      void sync();
-      return off;
+      if (annotationSessionFor(entry)?.draft)
+        throw new Error("The user is writing a comment on this page. Try again later, or use another tab.");
     },
   };
 }

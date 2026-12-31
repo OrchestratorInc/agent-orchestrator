@@ -4501,11 +4501,19 @@ describe("agent browser runtime", () => {
 		expect(picker()).toBe("none");
 		await vi.waitFor(() => expect(picker()).toBe("searchForNode"));
 
-		vi.mocked(runtime.runAction).mockImplementationOnce(async (_sessionId, _action, _args, provider) => {
-			await provider.listTargets()[0]!.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed" });
-			return {};
-		});
-		await host.execute("sess-1", "scroll", { direction: "down" });
+		const agentPresses = async () => {
+			vi.mocked(runtime.runAction).mockImplementationOnce(async (_sessionId, _action, _args, provider) => {
+				await provider.listTargets()[0]!.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed" });
+				return {};
+			});
+			await host.execute("sess-1", "scroll", { direction: "down" });
+		};
+		sendFromTab("browser:annotation:state", tab.webContents.id, annotationSession());
+		await expect(agentPresses()).rejects.toThrow("writing a comment");
+		expect(debuggerCommands.some(({ params }) => params?.type === "mousePressed")).toBe(false);
+		sendFromTab("browser:annotation:state", tab.webContents.id, closed);
+
+		await agentPresses();
 		const press = debuggerCommands.findIndex(({ params }) => params?.type === "mousePressed");
 		expect(debuggerCommands.slice(0, press).filter(({ method }) => method === "Overlay.setInspectMode").at(-1)?.params?.mode).toBe("none");
 		await vi.waitFor(() => expect(picker()).toBe("searchForNode"));
