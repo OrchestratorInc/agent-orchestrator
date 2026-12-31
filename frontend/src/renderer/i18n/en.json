@@ -7920,7 +7920,7 @@
 	"settings.otherComputers.moved": "Moved to {{name}} · {{time}}",
 	"settings.otherComputers.empty": "Add your other computers under Remote hosts to list them here.",
 	"settings.models.unverifiedEfforts": "Unverified — provider did not report effort levels",
-	"settings.models.customEffortPlaceholder": "Custom effort…",
+	"settings.models.customEffortPlaceholder": "Custom effort",
 	"common.apply": "Apply",
 	"cloudSignInLink.title": "Finish signing in",
 	"cloudSignInLink.description": "If Orchestrator didn't open after you signed in, your browser couldn't hand the sign-in back. You can finish it here:",

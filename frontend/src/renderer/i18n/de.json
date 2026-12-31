@@ -7798,7 +7798,7 @@
 	"settings.otherComputers.moved": "Umgezogen zu {{name}} · {{time}}",
 	"settings.otherComputers.empty": "Füge deine anderen Computer unter Remote-Hosts hinzu, damit sie hier erscheinen.",
 	"settings.models.unverifiedEfforts": "Unbestätigt — Anbieter hat keine Stufen gemeldet",
-	"settings.models.customEffortPlaceholder": "Benutzerdefinierter Aufwand…",
+	"settings.models.customEffortPlaceholder": "Benutzerdefinierter Aufwand",
 	"common.apply": "Anwenden",
 	"cloudSignInLink.title": "Anmeldung abschließen",
 	"cloudSignInLink.description": "Falls sich Orchestrator nach der Anmeldung nicht geöffnet hat, konnte dein Browser die Anmeldung nicht zurückgeben. Du kannst sie hier abschließen:",

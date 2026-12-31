@@ -90,17 +90,17 @@ describe("EffortPicker", () => {
 		const change = vi.fn();
 		render(<EffortPicker value="" choices={[{ value: "low" }, { value: "high" }]} unverified agentId="hermes" onChange={change} />);
 		await userEvent.click(screen.getByRole("button", { name: "Effort" }));
-		await userEvent.click(screen.getByRole("menuitem", { name: "Custom effort…" }));
-		await userEvent.type(screen.getByPlaceholderText("Custom effort…"), "High");
+		await userEvent.click(screen.getByRole("menuitem", { name: "Custom effort" }));
+		await userEvent.type(screen.getByPlaceholderText("Custom effort"), "High");
 		await userEvent.click(screen.getByRole("button", { name: "Apply" }));
 		expect(change).toHaveBeenCalledWith("high");
-		expect(screen.queryByPlaceholderText("Custom effort…")).not.toBeInTheDocument();
+		expect(screen.queryByPlaceholderText("Custom effort")).not.toBeInTheDocument();
 	});
 
 	it("omits custom effort entry for harnesses that validate fixed levels", async () => {
 		render(<EffortPicker value="" choices={[{ value: "low" }, { value: "high" }]} unverified agentId="claude-code" onChange={vi.fn()} />);
 		await userEvent.click(screen.getByRole("button", { name: "Effort" }));
-		expect(screen.queryByPlaceholderText("Custom effort…")).not.toBeInTheDocument();
+		expect(screen.queryByPlaceholderText("Custom effort")).not.toBeInTheDocument();
 	});
 
 	it("ignores a prose default description instead of showing it as the label", () => {

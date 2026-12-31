@@ -8070,7 +8070,7 @@
 	"settings.otherComputers.moved": "Déplacé vers {{name}} · {{time}}",
 	"settings.otherComputers.empty": "Ajoutez vos autres ordinateurs dans Hôtes distants pour les voir ici.",
 	"settings.models.unverifiedEfforts": "Non vérifié — le fournisseur n’a pas signalé de niveaux",
-	"settings.models.customEffortPlaceholder": "Effort personnalisé…",
+	"settings.models.customEffortPlaceholder": "Effort personnalisé",
 	"common.apply": "Appliquer",
 	"cloudSignInLink.title": "Terminer la connexion",
 	"cloudSignInLink.description": "Si Orchestrator ne s'est pas ouvert après votre connexion, votre navigateur n'a pas pu lui transmettre la connexion. Vous pouvez la terminer ici :",

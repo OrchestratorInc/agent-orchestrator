@@ -125,9 +125,9 @@ describe("ModelTuningControls", () => {
 		expect(screen.getByRole("menuitemradio", { name: "Low" })).toBeInTheDocument();
 		expect(screen.getByRole("menuitemradio", { name: "Medium" })).toBeInTheDocument();
 		expect(screen.getByRole("menuitemradio", { name: "High" })).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("menuitem", { name: "Custom effort…" }));
-		expect(screen.getByPlaceholderText("Custom effort…")).toHaveFocus();
-		await userEvent.type(screen.getByPlaceholderText("Custom effort…"), "max");
+		await userEvent.click(screen.getByRole("menuitem", { name: "Custom effort" }));
+		expect(screen.getByPlaceholderText("Custom effort")).toHaveFocus();
+		await userEvent.type(screen.getByPlaceholderText("Custom effort"), "max");
 		await userEvent.click(screen.getByRole("button", { name: "Apply" }));
 		expect(change).toHaveBeenLastCalledWith("max");
 		expect(parentSubmit).not.toHaveBeenCalled();
