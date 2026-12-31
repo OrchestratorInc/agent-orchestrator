@@ -1110,34 +1110,30 @@ export const SidebarV2 = memo(function SidebarV2({
 			)}
 		>
 			<SidebarHeader className="gap-0 p-0 px-3 pt-2 group-data-[collapsible=icon]:px-1.5 group-data-[collapsible=icon]:pt-2">
-				{!isIconRail && !isCollapsedRail ? (
+				{!settingsPage && !isIconRail && !isCollapsedRail ? (
 					<div className="flex w-full shrink-0 items-center gap-0.5 pb-2" data-sidebar-nav-strip="">
-						{!settingsPage ? (
-							<>
-								<SidebarStripButton active={selection.isAutomations} label={t("automations.title")} onClick={selection.goAutomations}>
-									<CalendarClock aria-hidden="true" />
-								</SidebarStripButton>
-								<SidebarStripButton active={selection.isArtifacts} label={t("artifacts.title")} onClick={selection.goArtifacts}>
-									<Package aria-hidden="true" />
-								</SidebarStripButton>
-								<SidebarStripButton active={selection.isPullRequests} label={t("pullRequests.title")} onClick={selection.goPullRequests}>
-									<GitPullRequest aria-hidden="true" />
-								</SidebarStripButton>
-								{threads.supported ? (
-									<SidebarStripButton
-										active={selection.isThreads}
-										badge={threads.count > 0}
-										label={threads.count > 0 ? `${t("threads.title")}, ${t("threads.unreadCount", { count: threads.count })}` : t("threads.title")}
-										onClick={selection.goThreads}
-									>
-										<MessagesSquare aria-hidden="true" />
-									</SidebarStripButton>
-								) : null}
-								<SidebarStripButton active={selection.isUsage} data-telemetry-id="sidebar.usage" label={t("usage.title")} onClick={selection.goUsage}>
-									<Gauge aria-hidden="true" />
-								</SidebarStripButton>
-							</>
+						<SidebarStripButton active={selection.isAutomations} label={t("automations.title")} onClick={selection.goAutomations}>
+							<CalendarClock aria-hidden="true" />
+						</SidebarStripButton>
+						<SidebarStripButton active={selection.isArtifacts} label={t("artifacts.title")} onClick={selection.goArtifacts}>
+							<Package aria-hidden="true" />
+						</SidebarStripButton>
+						<SidebarStripButton active={selection.isPullRequests} label={t("pullRequests.title")} onClick={selection.goPullRequests}>
+							<GitPullRequest aria-hidden="true" />
+						</SidebarStripButton>
+						{threads.supported ? (
+							<SidebarStripButton
+								active={selection.isThreads}
+								badge={threads.count > 0}
+								label={threads.count > 0 ? `${t("threads.title")}, ${t("threads.unreadCount", { count: threads.count })}` : t("threads.title")}
+								onClick={selection.goThreads}
+							>
+								<MessagesSquare aria-hidden="true" />
+							</SidebarStripButton>
 						) : null}
+						<SidebarStripButton active={selection.isUsage} data-telemetry-id="sidebar.usage" label={t("usage.title")} onClick={selection.goUsage}>
+							<Gauge aria-hidden="true" />
+						</SidebarStripButton>
 						<span className="flex-1" />
 						<Tooltip>
 							<TooltipTrigger asChild>
