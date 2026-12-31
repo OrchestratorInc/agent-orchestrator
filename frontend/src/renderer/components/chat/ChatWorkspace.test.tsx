@@ -15,7 +15,7 @@ import { Activity, Component, Profiler, StrictMode, useState, type ComponentProp
 import * as fileAttachments from "../../hooks/useFileAttachments";
 import { drawnComposerPlaceholder, placeLexicalCaret, typeInLexicalEditor } from "../../test/lexical";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { activityRevealScrollDelta, ChatWorkspace, CHAT_WELCOME_HEADINGS, ORCHESTRATOR_WELCOME_HEADINGS, SENT_OUTSIDE_TRANSCRIPT, currentScrollMarker, forgetReadingPositions, promptSpacerHeight, promptTopInset, type ChatFindRequest } from "./ChatWorkspace";
+import { activityRevealScrollDelta, ChatWorkspace, CHAT_WELCOME_HEADINGS, ORCHESTRATOR_WELCOME_HEADINGS, SENT_OUTSIDE_TRANSCRIPT, currentScrollMarker, forgetReadingPositions, promptTopInset, type ChatFindRequest } from "./ChatWorkspace";
 import { onComposerSent } from "../../lib/guided-tour-signals";
 import { resetSwipeClaim, swipeClaimed } from "../../lib/swipe-ownership";
 import { AssistantMessage, BubbleReplies, ChatBotIdentity, HideTurnChanges, HumanMessage, LiveWorkingMarkOverride, OriginMessage, QUIET_SETUP_MS, ReportChatSetUp, STALLED_SETUP_MS } from "./ChatTimelineItems";
@@ -1533,21 +1533,18 @@ describe("ChatWorkspace timeline", () => {
 			const view = render(<ChatWorkspace snapshot={chatFixtureLongHistory(8)} />);
 			const log = screen.getByRole("log");
 			const scrollbar = screen.getByTestId("chat-conversation-minimap");
-			const spacer = screen.getByTestId("chat-prompt-spacer");
 			stubGeometry(log, { scrollHeight: 4000, clientHeight: 800, scrollTop: 3200 });
 			fireEvent.scroll(log);
 			expect(scrollbar).toHaveAttribute("aria-valuenow", "100");
-			const spacerHeight = spacer.style.height;
 
 			hidden = true;
 			stubGeometry(log, { scrollHeight: 0, clientHeight: 0, scrollTop: 0 });
 			act(() => observers.resize(log, 0, 0));
 			// A reply lands while Settings is open.
 			view.rerender(<ChatWorkspace snapshot={chatFixtureLongHistory(9)} />);
-			// Measured against zeros, the thumb would sit at the top and the spacer
-			// collapse, and the chat would come back drawn that way before moving.
+			// Measured against zeros, the thumb would sit at the top, and the chat would
+			// come back drawn that way before moving.
 			expect(scrollbar).toHaveAttribute("aria-valuenow", "100");
-			expect(spacer.style.height).toBe(spacerHeight);
 
 			hidden = false;
 			// The browser restores the offset the chat left at; the reply is below it.
@@ -7262,7 +7259,6 @@ describe("ChatWorkspace timeline", () => {
 			log.scrollTop = log.scrollHeight - log.clientHeight - 150;
 			fireEvent.scroll(log);
 			await screen.findByRole("button", { name: "Jump to latest" });
-			expect(Number.parseFloat(screen.getByTestId("chat-prompt-spacer").style.height)).toBeGreaterThan(150);
 			const unpinnedScrollTop = log.scrollTop;
 			const latest = log.querySelector<HTMLElement>('[data-index="59"]')!;
 			expect(latest).toBeInTheDocument();
@@ -7281,50 +7277,6 @@ describe("ChatWorkspace timeline", () => {
 			expect(observedResize).toBe(true);
 			expect(log.scrollTop).toBe(unpinnedScrollTop);
 			expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
-			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-		} finally {
-			window.ResizeObserver = originalObserver;
-		}
-	});
-
-	it.each([1200, 300])("lets the prompt spacer take a disclosure resize to %ipx in the latest turn", async (height) => {
-		stubVirtualTimelineGeometry();
-		const originalObserver = window.ResizeObserver;
-		const observers: TestResizeObserver[] = [];
-		class TestResizeObserver {
-			targets = new Set<Element>();
-			constructor(public callback: ResizeObserverCallback) { observers.push(this); }
-			observe(target: Element) { this.targets.add(target); }
-			unobserve(target: Element) { this.targets.delete(target); }
-			disconnect() { this.targets.clear(); }
-		}
-		window.ResizeObserver = TestResizeObserver as unknown as typeof ResizeObserver;
-		try {
-			render(<ChatWorkspace snapshot={chatFixtureLongHistory(100)} />);
-			const log = screen.getByRole("log");
-			const spacer = screen.getByTestId("chat-prompt-spacer");
-			log.scrollTop = log.scrollHeight - log.clientHeight;
-			fireEvent.scroll(log);
-			const initialSpacer = Number.parseFloat(spacer.style.height) || 0;
-			const initialRange = log.scrollHeight;
-			expect(initialSpacer).toBeGreaterThan(0);
-			const latest = log.querySelector<HTMLElement>('[data-index="99"]')!;
-			expect(latest).toBeInTheDocument();
-			// A disclosure changes row geometry without a new conversation snapshot.
-			act(() => {
-				const entry = { target: latest, borderBoxSize: [{ blockSize: height, inlineSize: 768 }] } as unknown as ResizeObserverEntry;
-				for (const observer of observers) {
-					if (observer.targets.has(latest)) observer.callback([entry], observer as unknown as ResizeObserver);
-				}
-			});
-			// The spacer under the latest prompt gives up or takes back the room in the same
-			// frame, as without windowing, so the view neither slides with each frame of a
-			// fold's animation nor snaps back when React draws the new height.
-			const change = height - 600;
-			const spacerNow = Number.parseFloat(spacer.style.height) || 0;
-			expect(spacerNow).toBe(Math.max(0, initialSpacer - change));
-			// Only what the spacer could not take changes the scroll range.
-			expect(log.scrollHeight).toBe(initialRange + change + spacerNow - initialSpacer);
 			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 		} finally {
 			window.ResizeObserver = originalObserver;
@@ -8126,82 +8078,25 @@ describe("ChatWorkspace timeline", () => {
 		expect(log.scrollTop).toBe(3200);
 	});
 
-	it("keeps a trailing spacer so a dropped prompt can sit near the top", async () => {
-		const snapshot = chatFixtureSettled;
-		const { rerender } = render(<ChatWorkspace snapshot={snapshot} />);
-		const log = screen.getByRole("log");
-		const spacer = screen.getByTestId("chat-prompt-spacer");
-		const anchors = log.querySelectorAll<HTMLElement>("[data-chat-scroll-anchor]");
-		const anchor = anchors[anchors.length - 1];
-		expect(anchor).toBeTruthy();
+	it("lands a sent prompt at the end, above the composer, without opening room under it", () => {
+		vi.stubEnv("MODE", "production");
+		try {
+			const snapshot = chatFixtureLongHistory(8);
+			const view = render(<ChatWorkspace snapshot={snapshot} />);
+			const log = screen.getByRole("log");
+			log.scrollTo = vi.fn();
+			stubGeometry(log, { scrollHeight: 4000, clientHeight: 800, scrollTop: 3200 });
+			fireEvent.scroll(log);
 
-		const contentHeight = 240;
-		Object.defineProperty(spacer, "offsetHeight", {
-			configurable: true,
-			get: () => Number.parseFloat(spacer.style.height || "0") || 0,
-		});
-		Object.defineProperty(log, "clientHeight", {
-			configurable: true,
-			value: 800,
-		});
-		Object.defineProperty(log, "scrollHeight", {
-			configurable: true,
-			get: () => contentHeight + (Number.parseFloat(spacer.style.height || "0") || 0),
-		});
-		Object.defineProperty(log, "scrollTop", {
-			configurable: true,
-			writable: true,
-			value: 0,
-		});
-		log.getBoundingClientRect = () =>
-			({
-				x: 0,
-				y: 0,
-				top: 0,
-				left: 0,
-				bottom: 800,
-				right: 480,
-				width: 480,
-				height: 800,
-				toJSON() {
-					return this;
-				},
-			}) as DOMRect;
-		anchor!.getBoundingClientRect = () =>
-			({
-				x: 0,
-				y: 48,
-				top: 48,
-				left: 0,
-				bottom: 96,
-				right: 480,
-				width: 480,
-				height: 48,
-				toJSON() {
-					return this;
-				},
-			}) as DOMRect;
-
-		await act(async () => {
-			rerender(
-				<ChatWorkspace
-					snapshot={{
-						...snapshot,
-						latestSequence: snapshot.latestSequence + 1,
-					}}
-				/>,
-			);
-		});
-
-		expect(Number.parseFloat(spacer.style.height)).toBe(
-			promptSpacerHeight({
-				viewportHeight: 800,
-				contentHeightWithoutSpacer: contentHeight,
-				anchorOffset: 48,
-				topInset: promptTopInset(800),
-			}),
-		);
-		expect(log.scrollTop).toBe(log.scrollHeight);
+			const localEchos = [{ clientMessageId: "send-at-end", text: "New question", createdAt: "2026-09-09T00:00:00Z" }];
+			view.rerender(<ChatWorkspace snapshot={snapshot} localEchos={localEchos} />);
+			expect(screen.getByText("New question")).toBeInTheDocument();
+			expect(screen.queryByTestId("chat-prompt-spacer")).not.toBeInTheDocument();
+			expect(log.scrollTop).toBe(4000);
+			expect(log.scrollTo).not.toHaveBeenCalled();
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 
 	it("survives a poll without disturbing what the reader opened", async () => {
@@ -10555,28 +10450,8 @@ describe("ChatWorkspace reviewer tabs", () => {
 	});
 });
 
-describe("promptSpacerHeight", () => {
-	it("leaves room below a short prompt and collapses once the reply fills the viewport", () => {
-		expect(
-			promptSpacerHeight({
-				viewportHeight: 800,
-				contentHeightWithoutSpacer: 120,
-				anchorOffset: 40,
-				topInset: promptTopInset(800),
-			}),
-		).toBe(560);
-
-		expect(
-			promptSpacerHeight({
-				viewportHeight: 800,
-				contentHeightWithoutSpacer: 1200,
-				anchorOffset: 40,
-				topInset: promptTopInset(800),
-			}),
-		).toBe(0);
-	});
-
-	it("keeps a prior-chat band above the latest prompt instead of pinning flush to the top", () => {
+describe("promptTopInset", () => {
+	it("keeps a prior-chat band above a parked prompt instead of pinning flush to the top", () => {
 		expect(promptTopInset(800)).toBe(160);
 		expect(promptTopInset(300)).toBe(80);
 	});

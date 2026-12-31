@@ -533,7 +533,7 @@ export interface ChatWorkspaceProps {
 	onFindRequestHandled?: (id: string) => void;
 	snapshot: ConversationSnapshot;
 	promptSuggestion?: ComposerPromptSuggestion;
-	/** Drawn after the last turn, above the prompt spacer: the session's pending browser approval. */
+	/** Drawn after the last turn: the session's pending browser approval. */
 	timelineEnd?: ReactNode;
 	/** Drawn before the first turn, such as a bot's setup answers. */
 	timelineStart?: ReactNode;
@@ -4512,10 +4512,8 @@ function ControllerBand({ notice }: { notice: ControllerNotice }) {
  * Once they scroll up to read, new output must not yank them away — it surfaces a
  * jump control instead.
  *
- * A trailing spacer sizes itself so the latest human prompt can sit near the top
- * of the viewport when following — the Cursor/ChatGPT "drop a prompt and the
- * history moves up" behaviour. As the reply grows the spacer shrinks, which keeps
- * the prompt in place without fighting the reader.
+ * A sent message lands at the end, above the composer, as in a messaging app; the
+ * reply streams in under it and the view follows the end.
  *
  * Finished turns are memoized so a targeted live-event invalidation only redraws
  * the turn that changed. Older pages are prepended explicitly instead of keeping
@@ -4853,7 +4851,6 @@ export function Timeline({
 	// the next capture, so re-capturing every frame would compound their reflow
 	// into drift; the anchor the reader left holds until the run ends or they scroll.
 	const resizeRunAnchor = useRef<{ anchor: { key: string | number | bigint; offset: number }; at: number } | undefined>(undefined);
-	const promptSpacer = useRef<HTMLDivElement>(null);
 	const scrollTrack = useRef<HTMLDivElement>(null);
 	const drag = useRef<{
 		pointerId: number;
@@ -4904,16 +4901,9 @@ export function Timeline({
 	const reducedMotion = useReducedMotion();
 	const reducedMotionRef = useRef(reducedMotion);
 	reducedMotionRef.current = reducedMotion;
-	// Set while the virtualizer applies a size change that the prompt spacer takes
-	// instead of the scroll position (see scrollToFn).
-	const spacerTakesResize = useRef(false);
 	// Set once syncStreamedGrowth exists, for the virtualizer's onChange to call.
 	const followVirtualHeight = useRef<() => void>(() => {});
 	const syncVirtualLayoutToDom = useRef<(instance: Virtualizer<HTMLDivElement, Element>) => void>(() => {});
-	const spacerTakes = useCallback((takes: boolean) => {
-		spacerTakesResize.current = takes && (promptSpacer.current?.offsetHeight ?? 0) > 0;
-		if (spacerTakesResize.current) queueMicrotask(() => { spacerTakesResize.current = false; });
-	}, []);
 	const setPinnedNow = useCallback((next: boolean) => {
 		pinnedRef.current = next;
 		setPinned(next);
@@ -6144,9 +6134,6 @@ export function Timeline({
 	const queuedPromptActions = useContext(QueuedPromptActions);
 	// A message waiting in the chat leaves the running work where it is.
 	const waits = useCallback((group: TimelineGroup) => Boolean(group.turnId && queuedPromptActions?.get(group.turnId)?.waits), [queuedPromptActions]);
-	const lastHumanPromptIndex = useMemo(() => groups.findLastIndex((group) => (groupHasHumanPrompt(group) && !waits(group)) || (hideWakeTurns && group.items.some(isHumanSteer))), [groups, hideWakeTurns, waits]);
-	const lastPromptIndexRef = useRef(lastHumanPromptIndex);
-	lastPromptIndexRef.current = lastHumanPromptIndex;
 	const hoveredGroup = hoveredMarker === null ? undefined : navigableGroups[hoveredMarker];
 	const preview = useMemo(() => hoveredGroup && groupPreview(hoveredGroup), [hoveredGroup]);
 	const virtualized = groups.length > CHAT_VIRTUALIZE_THRESHOLD;
@@ -6275,12 +6262,10 @@ export function Timeline({
 			? Math.max(0, groups.length * (estimatedTurnHeight + turnGap) - CHAT_INITIAL_VIEWPORT_HEIGHT)
 			: 0,
 		anchorTo: virtualized ? "end" : "start",
-		// The virtualizer's distance-from-end excludes the trailing prompt spacer.
 		// Disable end anchoring while unpinned so streamed output cannot mistake the
 		// reader's position for the physical end of the scroll container.
 		scrollEndThreshold: pinned ? 1 : -1,
-		// Appends are followed by syncScrollLayout, which accounts for the
-		// prompt spacer; the virtualizer's own follow would snap past both.
+		// Appends are followed by syncScrollLayout once their rows are measured.
 		followOnAppend: false,
 		// Bootstrap unmeasurable panels until their real geometry is available.
 		observeElementRect: (instance, callback) => observeElementRect(instance, (rect) => {
@@ -6301,8 +6286,6 @@ export function Timeline({
 				measuredVirtualGroups.current.add(group);
 				pendingVirtualLayout.current = true;
 			}
-			// The resize this measure leads to is applied synchronously, right after it.
-			spacerTakes(pinnedRef.current && index >= lastHumanPromptIndex);
 			// A bubbles chat can have a turn with nothing to draw (a routine's wake that only
 			// started its hidden worker). It takes no room, not the estimate, and gives back
 			// the gap that follows it, so the turns around it sit one gap apart.
@@ -6339,7 +6322,7 @@ export function Timeline({
 			if (!instance.scrollElement) return;
 			// A resize restores its anchor after the new row positions reach the DOM.
 			if (viewportResize.current) return;
-			if (adjustments !== 0 && !spacerTakesResize.current && virtualized && virtualContent.current) {
+			if (adjustments !== 0 && virtualized && virtualContent.current) {
 				const total = instance.getTotalSize();
 				if (total > renderedVirtualHeight.current) {
 					virtualContent.current.style.height = `${total}px`;
@@ -6353,19 +6336,12 @@ export function Timeline({
 			// the glide is now, and the glide goes on from there (shiftScroll). The next
 			// scroll event re-syncs the virtualizer's offset.
 			if (isFlying()) {
-				if (adjustments !== 0 && !spacerTakesResize.current) {
+				if (adjustments !== 0) {
 					shiftScroll(adjustments);
 					lastScrollTop.current = instance.scrollElement.scrollTop;
 				} else reaim();
 				return;
 			}
-			// Anchored to the end, the virtualizer moves the view by every change in the
-			// latest prompt's turn: a fold opening or closing, a settled turn folding its
-			// steps away. While the spacer under that prompt is open, the change is the
-			// spacer's to take (syncStreamedGrowth sizes it, as without windowing), so
-			// the view holds still instead of sliding the wrong way and snapping back.
-			// The next scroll event re-syncs the virtualizer's offset.
-			if (spacerTakesResize.current && adjustments !== 0) return;
 			const nextScrollTop = adjustments !== 0 && instance.scrollOffset !== null
 				? Math.max(0, instance.scrollElement.scrollTop + adjustments)
 				: offset + adjustments;
@@ -6809,49 +6785,6 @@ export function Timeline({
 		});
 	}, [virtualized, virtualizer]);
 
-	/**
-	 * Size the trailing spacer so scrolling to the bottom parks the latest human
-	 * prompt below a band of prior chat — matching Cursor, where a little of the
-	 * previous turn stays visible above the new prompt instead of flush to the top.
-	 * Shrinks naturally as that reply grows.
-	 */
-	const syncPromptSpacer = useCallback(() => {
-		const node = scroller.current;
-		const pad = promptSpacer.current;
-		if (!node || !pad || notRendered(node)) return;
-
-		const anchors = scrollContent.current?.querySelectorAll<HTMLElement>(
-			"[data-chat-scroll-anchor]",
-		);
-		const anchor = anchors && anchors.length > 0 ? anchors[anchors.length - 1] : null;
-		const lastPromptIndex = lastPromptIndexRef.current;
-		const virtualAnchor = virtualized && lastPromptIndex >= 0 ? virtualizer.measurementsCache[lastPromptIndex] : undefined;
-		// A just-appended turn is measured in steps: the virtualizer learns its real height
-		// before the DOM does, so for a moment the rendered content still carries the
-		// 600px estimate. Sized from that, the spacer collapses to zero, the browser clamps
-		// scrollTop to the shorter content, and the view jumps up and never comes back.
-		// Wait for the DOM to catch up; the resize that follows re-runs this.
-		if (virtualized && renderedVirtualHeight.current !== virtualizer.getTotalSize()) return;
-		// A bubbles chat adds a message under the last one, as a messaging app does; only a V2
-		// orchestrator's lifts the newest prompt to the top of the view with room under it.
-		const padHeight = pad.offsetHeight;
-		const joinedId = hideWakeTurns ? groupsRef.current[lastPromptIndex]?.items.findLast(isHumanSteer)?.id : undefined;
-		const joined = joinedId ? scrollContent.current?.querySelector<HTMLElement>(`[data-chat-focus-id="${CSS.escape(joinedId)}"]`) : undefined;
-		const nextHeight = (!followsBubbles || hideWakeTurns) && (joined || virtualAnchor || anchor)
-			? promptSpacerHeight({
-					viewportHeight: node.clientHeight,
-					contentHeightWithoutSpacer: node.scrollHeight - padHeight,
-					anchorOffset:
-						(joined ? undefined : virtualAnchor?.start) ?? ((joined ?? anchor)!.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop),
-					topInset: promptTopInset(node.clientHeight),
-				})
-			: 0;
-		const nextStyle = `${nextHeight}px`;
-		if (Math.abs(padHeight - nextHeight) > 0.5 && pad.style.height !== nextStyle) {
-			pad.style.height = nextStyle;
-		}
-	}, [virtualized, virtualizer, followsBubbles, hideWakeTurns]);
-
 	// Opening a chat lands at the end instantly. Long histories measure their rows
 	// over the first frames (and may arrive in more than one snapshot), so keep
 	// snapping briefly after the first real layout instead of animating across them.
@@ -6903,7 +6836,6 @@ export function Timeline({
 		}
 		anchorGeometry.current = null;
 		laidOutKey.current = layoutKey.current;
-		syncPromptSpacer();
 		const node = scroller.current;
 		const relatched = skipRelatchFollow.current;
 		skipRelatchFollow.current = false;
@@ -6929,13 +6861,12 @@ export function Timeline({
 			initialLayoutAt.current = performance.now();
 		}
 		updateScrollbar();
-	}, [syncPromptSpacer, updateScrollbar, followOrSnapToEnd, virtualizer, markWritten, setPinnedNow]);
+	}, [updateScrollbar, followOrSnapToEnd, virtualizer, markWritten, setPinnedNow]);
 
 	const restoreViewportResize = useCallback(() => {
 		const resize = viewportResize.current;
 		const node = scroller.current;
 		if (!resize || !node || (virtualized && renderedVirtualHeight.current !== virtualizer.getTotalSize())) return;
-		syncPromptSpacer();
 		if (pinnedRef.current) followOrSnapToEnd(node);
 		else if (resize.anchor) {
 			const anchor = resize.anchor;
@@ -6946,7 +6877,7 @@ export function Timeline({
 		lastScrollTop.current = node.scrollTop;
 		viewportResize.current = undefined;
 		updateScrollbar();
-	}, [virtualized, virtualizer, syncPromptSpacer, followOrSnapToEnd, markWritten, updateScrollbar]);
+	}, [virtualized, virtualizer, followOrSnapToEnd, markWritten, updateScrollbar]);
 
 	// The composer's floating boxes resized: a reader at the end snaps now, unless new rows in this commit bring their own follow.
 	// So does one at the end without the follow (a fold there released it), or the boxes grow over the last rows.
@@ -6969,21 +6900,16 @@ export function Timeline({
 		return () => { composerReserveRef.current = null; };
 	}, [composerReserveRef, restoreViewportResize, markWritten, updateScrollbar]);
 
-	// Streamed text grows the content without a new sequence. While following, let
-	// the reply fill the prompt spacer first (the view holds still), then follow the
-	// end smoothly once the reply is taller than the viewport.
+	// Streamed text grows the content without a new sequence. While following, the
+	// view follows the end as the reply grows.
 	const syncStreamedGrowth = useCallback(() => {
 		if (!pinnedRef.current || !initialLayoutDone.current) return;
 		const node = scroller.current;
 		if (node && notRendered(node)) return;
 		anchorGeometry.current = null;
-		// Something at the end shrank on its own (a finished plan folding away). The
-		// browser has already clamped scrollTop by the time this observer runs, before
-		// the spacer could grow back, so put the view back now, before paint, instead
-		// of gliding back from the clamped spot. Without a spacer the clamp is already
-		// the end and this writes nothing.
+		// The view moved up under us before this observer ran. Put it back before paint
+		// instead of gliding back from there; a clamp at a shrunk end already is the end.
 		const clampedFrom = node && node.scrollTop < lastScrollTop.current - 1 ? lastScrollTop.current : undefined;
-		syncPromptSpacer();
 		if (node && clampedFrom !== undefined) {
 			node.scrollTop = Math.min(clampedFrom, Math.max(0, node.scrollHeight - node.clientHeight));
 			markWritten(node.scrollTop);
@@ -6991,13 +6917,13 @@ export function Timeline({
 		}
 		if (node) followOrSnapToEnd(node);
 		updateScrollbar();
-	}, [syncPromptSpacer, followOrSnapToEnd, updateScrollbar, markWritten]);
+	}, [followOrSnapToEnd, updateScrollbar, markWritten]);
 
 	// A windowed chat learns a turn's new height (a fold opening or closing) a frame
-	// before React draws it, and the spacer waits for the two to agree. Near the end,
+	// before React draws it. Near the end,
 	// a shrink then clamps the view to the stale height on every frame of the fold's
 	// animation and snaps it back once the animation ends. Take the new height now and
-	// size the spacer against it, as an unwindowed chat already does: following the
+	// keep the view against it, as an unwindowed chat already does: following the
 	// end, always; reading back, only when the shrink would otherwise clamp the view.
 	followVirtualHeight.current = () => {
 		const node = scroller.current;
@@ -7016,7 +6942,6 @@ export function Timeline({
 			if (laidOutKey.current === layoutKey.current) syncStreamedGrowth();
 			return;
 		}
-		syncPromptSpacer();
 		node.scrollTop = Math.min(top, Math.max(0, node.scrollHeight - node.clientHeight));
 		markWritten(node.scrollTop);
 		lastScrollTop.current = node.scrollTop;
@@ -7052,7 +6977,7 @@ export function Timeline({
 	useEffect(() => releaseSettleHold, [releaseSettleHold]);
 	// A settling turn folds all of its steps under "Worked for" in one commit, so
 	// everything under them (the reply, its action row) moves up by their height at
-	// once, and the turn shrinks before the prompt spacer can grow back to take it.
+	// once, and the turn shrinks.
 	// Left alone, the browser or the virtualizer pulls the view up and the follow
 	// glides it back down: the whole chat dips and returns. So note where the turn's
 	// rows were on screen just before the fold...
@@ -7087,8 +7012,7 @@ export function Timeline({
 		};
 	}, [groups]);
 	// ...and put the view back right after, before paint. A reader following the end
-	// stays where they were: only a shrink the spacer cannot take moves the view, and
-	// that lands on the end. For a reader who scrolled up, a row still in the turn
+	// lands on the new end. For a reader who scrolled up, a row still in the turn
 	// (the prompt, a steer, the reply) holds its place; a step that folded away hands
 	// its place to "Worked for", which lands at the top of the view with the reply
 	// under it. A turn that began lower in the view keeps its top where it was
@@ -7099,7 +7023,7 @@ export function Timeline({
 		if (!node) return;
 		const { turn, rows, index, offset } = settle;
 		// The live row popLayout lifted out of the flow still props the scroll height up
-		// where it was, so leave it out while the spacer and the view are worked out.
+		// where it was, so leave it out while the view is worked out.
 		const liveRows = rows.filter((row) => row.isConnected && row.hasAttribute("data-turn-live-row"));
 		for (const row of liveRows) row.style.display = "none";
 		// A windowed list learns the turn's new height on its next measure, a frame
@@ -7107,7 +7031,6 @@ export function Timeline({
 		const wrapper = turn.parentElement;
 		const virtualIndex = Number(wrapper?.dataset.index);
 		if (virtualized && wrapper?.isConnected && Number.isInteger(virtualIndex)) {
-			spacerTakes(settle.following);
 			virtualizer.resizeItem(virtualIndex, Math.round(wrapper.getBoundingClientRect().height) - tuckedBy(wrapper));
 			// A row the same commit added (a message that split the turn) still stands at
 			// the estimate; measure it too, or the end below lands past the real one and
@@ -7121,17 +7044,14 @@ export function Timeline({
 			if (virtualContent.current) virtualContent.current.style.height = `${total}px`;
 			renderedVirtualHeight.current = total;
 		}
-		// The fold changed what the end can reach, so size the spacer before moving.
-		syncPromptSpacer();
 		let held: Element | undefined;
 		if (settle.following) {
 			const end = Math.max(0, node.scrollHeight - node.clientHeight);
 			const readerHeld = performance.now() - readerIntentAt.current < READER_INTENT_HOLD_MS;
-			// When the turn grew past what the prompt spacer can absorb (a long reply
-			// that already scrolled the view), advance scrollTop to the new end before
-			// paint instead of leaving it short for followEnd to glide against the FLIP
-			// slide. Honor an active reader-intent hold (upward wheel/key/touch before
-			// its scroll event clears pinnedRef) so settling never pulls the reader back.
+			// Advance scrollTop to the new end before paint instead of leaving it short
+			// for followEnd to glide against the FLIP slide. Honor an active reader-intent
+			// hold (upward wheel/key/touch before its scroll event clears pinnedRef) so
+			// settling never pulls the reader back.
 			if (!readerHeld) cancelScrollFollow();
 			const top = readerHeld ? Math.min(settle.scrollTop + historyShift.current, end) : end;
 			if (Math.abs(node.scrollTop - top) >= 0.5) node.scrollTop = top;
@@ -7187,14 +7107,13 @@ export function Timeline({
 			}
 			row.animate([{ transform: from }, { transform: "none" }], { duration: SETTLE_SLIDE_MS, easing: SETTLE_EASE });
 		});
-	}, [virtualized, virtualizer, virtualItemKey, spacerTakes, syncPromptSpacer, cancelScrollFollow, markWritten, updateScrollbar, releaseSettleHold, entranceGate]);
+	}, [virtualized, virtualizer, virtualItemKey, cancelScrollFollow, markWritten, updateScrollbar, releaseSettleHold, entranceGate]);
 
 	// Rows above the view come and go: an older page loads in, or a reload re-reads the
 	// chat's pages from its new newest row and drops the oldest ones (every send does
-	// this). The log has no scroll anchoring of its own (it is off for the prompt
-	// spacer), so whatever was added or dropped above would move the rows on screen:
-	// the reader would see some earlier part of the chat, then ride back down to the
-	// end. So hold the first rows they can see where they were. Several are noted, as
+	// this). The log has no scroll anchoring of its own, so whatever was added or
+	// dropped above would move the rows on screen: the reader would see some earlier
+	// part of the chat, then ride back down to the end. So hold the first rows they can see where they were. Several are noted, as
 	// a reload can re-key the first one (a turn whose prompt it dropped).
 	const captureHistoryAnchor = useCallback((): HistoryAnchor | undefined => {
 		const node = scroller.current;
@@ -7239,9 +7158,6 @@ export function Timeline({
 	// that during a height animation makes the whole chat jump under the reader.
 	const syncScrollMetrics = useCallback(() => {
 		anchorGeometry.current = null;
-		// UI-only disclosure resizes must not rewrite the trailing spacer. Doing so
-		// every animation frame changes the scroll range and causes a small jerk when
-		// a panel collapses near the bottom of the viewport.
 		updateScrollbar();
 	}, [updateScrollbar]);
 
@@ -7269,10 +7185,7 @@ export function Timeline({
 			syncScrollLayout();
 			return;
 		}
-		if (pinnedRef.current) {
-			syncPromptSpacer();
-			followOrSnapToEnd(node);
-		}
+		if (pinnedRef.current) followOrSnapToEnd(node);
 		updateScrollbar();
 	};
 	useEffect(() => {
@@ -8114,14 +8027,6 @@ export function Timeline({
 						</div>
 					) : null}
 					{timelineEnd}
-					{/* Pushes the latest prompt toward the top of the viewport when following,
-					    then shrinks as the reply fills the space below it. */}
-					<div
-						ref={promptSpacer}
-						aria-hidden="true"
-						className="chat-prompt-spacer"
-						data-testid="chat-prompt-spacer"
-					/>
 				</div>
 				</PendingV2Marker.Provider>
 			</div>
@@ -10397,7 +10302,6 @@ function retrySourceTurnIds(snapshot: ConversationSnapshot): Set<string> {
 	return sources;
 }
 
-/** How tall the trailing spacer must be to park `anchorOffset` near the top when scrolled to the end. */
 /**
  * How far to scroll so a revealed tool or command match is readable.
  *
@@ -10419,21 +10323,6 @@ export function activityRevealScrollDelta(
 	}
 	if (rect.top >= view.top + padding && rect.top <= view.top + view.height / 2) return 0;
 	return rect.top - (view.top + view.height / 4);
-}
-
-export function promptSpacerHeight({
-	viewportHeight,
-	contentHeightWithoutSpacer,
-	anchorOffset,
-	topInset = 12,
-}: {
-	viewportHeight: number;
-	contentHeightWithoutSpacer: number;
-	anchorOffset: number;
-	topInset?: number;
-}): number {
-	const afterAnchor = Math.max(0, contentHeightWithoutSpacer - anchorOffset);
-	return Math.max(0, Math.round(viewportHeight - topInset - afterAnchor));
 }
 
 /**
