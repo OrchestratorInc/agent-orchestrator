@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowLeftRight, ChevronLeft, ChevronRight, Maximize2, Pause, Play, RotateCcw, X } from "@/components/app-icons";
 import { deckPage } from "../lib/slide-deck";
 import { slideNotes } from "../lib/slide-notes";
+import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 
@@ -13,6 +14,8 @@ const STEPS: Record<string, "next" | "previous" | "first" | "last"> = {
 	ArrowLeft: "previous", ArrowUp: "previous", PageUp: "previous", Backspace: "previous",
 	Home: "first", End: "last",
 };
+/** The largest 16:9 box in a size container. */
+const SLIDE_BOX = "relative aspect-video w-[min(100cqw,calc(100cqh*16/9))] overflow-hidden";
 type Deck = { index: number; onStep: (to: number) => void; page: string; revision: string; slides: readonly string[]; title: string };
 
 function toggleFullscreen(page: Document): void {
@@ -178,7 +181,7 @@ function SpeakerView({ index, onClose, onStep, onSwap, page, revision, slides, t
 			</div>
 			<div className="flex min-h-0 flex-1 gap-4 p-4">
 				<div className="[container-type:size] min-w-0 flex-1" inert>
-					<div className="relative aspect-video w-[min(100cqw,calc(100cqh*16/9))] overflow-hidden border border-border">
+					<div className={cn(SLIDE_BOX, "ring-1 ring-border")}>
 						<DeckFrame index={index} key={`${page} ${revision}`} page={page} title={title} />
 					</div>
 				</div>
@@ -186,7 +189,7 @@ function SpeakerView({ index, onClose, onStep, onSwap, page, revision, slides, t
 					<div className="flex shrink-0 flex-col gap-2">
 						<span className="text-xs text-muted-foreground">{t(index === count - 1 ? "artifacts.slides.show.last" : "artifacts.slides.show.next")}</span>
 						{/* Kept loaded on the last slide, so going back shows it at once. */}
-						<div className="relative aspect-video overflow-hidden border border-border" hidden={index === count - 1} inert>
+						<div className="relative aspect-video overflow-hidden ring-1 ring-border" hidden={index === count - 1} inert>
 							<DeckFrame index={Math.min(index + 1, count - 1)} key={`${page} ${revision}`} page={page} title={title} />
 						</div>
 					</div>
@@ -207,7 +210,11 @@ function AudienceView({ index, onClose, onStep, page, revision, title }: Deck & 
 	const { t } = useTranslation();
 	return (
 		<div className="group relative h-full overflow-hidden">
-			<DeckFrame index={index} key={`${page} ${revision}`} onStep={onStep} page={page} title={title} />
+			<div className="[container-type:size] grid h-full place-items-center">
+				<div className={SLIDE_BOX}>
+					<DeckFrame index={index} key={`${page} ${revision}`} onStep={onStep} page={page} title={title} />
+				</div>
+			</div>
 			<div className="editor-surface absolute right-3 bottom-3 flex items-center gap-0.5 rounded-(--radius-overlay) border p-1 opacity-0 shadow-(--shadow-popover) transition-opacity duration-fast group-hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none">
 				<ShowButton label={t("artifacts.slides.show.fullscreen")} onClick={toggleFullscreen}><Maximize2 aria-hidden="true" className="size-icon-md" /></ShowButton>
 				<ShowButton label={t("artifacts.slides.show.end")} onClick={onClose}><X aria-hidden="true" className="size-icon-md" /></ShowButton>
@@ -238,6 +245,6 @@ function DeckFrame({ index, onStep, page, title }: { index: number; onStep?: (to
 		host.addEventListener("message", onMessage);
 		return () => host.removeEventListener("message", onMessage);
 	}, [index, onStep]);
-	// The page keeps 16px around its slide, which are left outside here.
-	return <iframe className="absolute -inset-4 h-[calc(100%+2rem)] w-[calc(100%+2rem)] max-w-none border-0" ref={frameRef} sandbox="allow-scripts allow-forms allow-same-origin" src={deckPage(page, { mode: "stage", index: first })} title={title} />;
+	// The page keeps 16px around its slide, which are left outside here with 1px of the slide: the page behind it may be white.
+	return <iframe className="absolute -inset-4.25 h-[calc(100%+2.125rem)] w-[calc(100%+2.125rem)] max-w-none border-0" ref={frameRef} sandbox="allow-scripts allow-forms allow-same-origin" src={deckPage(page, { mode: "stage", index: first })} title={title} />;
 }
