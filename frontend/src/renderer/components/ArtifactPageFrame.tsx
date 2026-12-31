@@ -72,7 +72,7 @@ export function ArtifactPageFrame({ src, title, revision = "", owner, className 
 			src,
 			title: titleRef.current,
 			className: classNameRef.current,
-			sandbox: "allow-scripts allow-same-origin",
+			sandbox: "allow-scripts allow-forms allow-same-origin",
 			allow: "clipboard-write",
 			owner: ownerRef.current,
 		});

@@ -44,6 +44,9 @@ caches, build output, logs, and the scripts that generate the deliverable. Do no
 write deliverables into the git workspace, even temporarily or under `docs/` or
 `notes/`.
 
+Before/after pictures and recordings for a PR go on the PR, not here:
+[pr.md](pr.md) says how to attach them.
+
 A chart, table, or diagram that answers a question in a chat goes in the thread
 (`html_render`), not here.
 
@@ -52,7 +55,8 @@ A chart, table, or diagram that answers a question in a chat goes in the thread
 Only registered files are listed as the session's artifacts. Other files stay in
 the directory, so a page's relative links to its images keep working, but they
 are not listed. A session that registers nothing lists the files at the root of
-its artifact directory instead.
+its artifact directory instead, and its done report names them so you can
+register or move them.
 
 Register each finished user-facing deliverable once.
 
@@ -70,6 +74,10 @@ ao artifact add report.html
 A later round on the same thread or topic is a revision, not a new deliverable,
 even when it covers a new detail. Do not write a new file and register it.
 
+- The user can edit an HTML page's text in the viewer, so the file may differ
+  from what you last wrote. Read it again before you change it, and keep their
+  wording. Write visible text as plain HTML, not from a script: only text in the
+  markup can be edited there.
 - Edit or overwrite the existing artifact. To retitle it for the latest state,
   rename it with `mv` to an unused name, for example
   `mv draft-report.html q3-report.html`. Moving it onto another artifact's path

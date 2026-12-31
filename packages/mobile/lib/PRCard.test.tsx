@@ -173,7 +173,10 @@ describe("PRCard", () => {
 		act(() => renderer!.unmount());
 		fixture.platform.OS = "android";
 		vi.stubGlobal("requestAnimationFrame", (callback: () => void) => { callback(); return 0; });
+		vi.stubGlobal("cancelAnimationFrame", () => undefined);
 		render();
+		// No menu under a resting row: each one mounted slows the whole list's scrolling.
+		expect(renderer!.root.findAllByType("MenuView" as never)).toHaveLength(0);
 		act(() => row().props.onPressIn({ nativeEvent: { locationX: 120, locationY: 30 } }));
 		act(() => row().props.onLongPress());
 		expect(fixture.show).toHaveBeenCalledTimes(1);

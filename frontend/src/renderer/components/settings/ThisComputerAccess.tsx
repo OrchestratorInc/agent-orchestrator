@@ -9,29 +9,18 @@ import { apiClient } from "../../lib/api-client";
 import { useCloudSession, watchSignedInAccount } from "../../lib/cloud-session";
 import { linkThisComputer, rememberComputerLabel } from "../../lib/link-this-computer";
 import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
 import { RadioGroup, RadioGroupItem } from "../ui/radio-group";
 import { fetchMobileStatus, heldByAnotherAccount, mobileStatusQueryKey, mobileStatusRefetchInterval, tunnelUrl, waitForTunnel } from "./ConnectMobileContent";
 import { InstallCloudflared } from "./InstallCloudflared";
 import { SettingsInlineInput, SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { DeviceAccessLevels, disableRemoteAccess, PairingLinkRows, setViewOnly, type DeviceAccess } from "./ThisComputerPairing";
 import { UseTailscaleRow } from "./UseTailscaleSection";
 
 type MobileStatus = Awaited<ReturnType<typeof fetchMobileStatus>>;
 
 const CLOUD_ACCESS_LEVELS = ["off", "start", "full"] as const;
-const DEVICE_ACCESS_LEVELS = ["off", "view", "full"] as const;
-type DeviceAccess = (typeof DEVICE_ACCESS_LEVELS)[number];
-
-async function setViewOnly(enabled: boolean) {
-	const changed = await apiClient.POST("/api/v1/mobile/view-only", { body: { enabled } });
-	if (changed.error) throw apiErrorException(changed.error);
-}
-
-async function disableRemoteAccess() {
-	const stopped = await apiClient.POST("/api/v1/mobile/disable");
-	// Disable can report an error after the listener has already stopped.
-	if (stopped.error && (await fetchMobileStatus()).enabled) throw apiErrorException(stopped.error);
-}
 
 /** Puts remote access back the way it was before a turn-on that did not link this computer. */
 async function restoreRemoteAccess(before: MobileStatus) {
@@ -68,6 +57,7 @@ export function ThisComputerAccess() {
 	const [error, setError] = useState("");
 	const [cloudAccessPending, setCloudAccessPending] = useState<CloudAccessLevel | null>(null);
 	const [cloudAccessError, setCloudAccessError] = useState("");
+	const [showLink, setShowLink] = useState(false);
 	const [draftName, setDraftName] = useState<string | null>(null);
 	const renames = useRef({ latest: "", done: Promise.resolve() });
 
@@ -237,24 +227,7 @@ export function ThisComputerAccess() {
 				description={
 					<>
 						<span className="block" role="status">{description}</span>
-						<RadioGroup
-							aria-labelledby="device-access-label"
-							className="mt-2"
-							value={pending ?? level}
-							disabled={!loaded || pending !== null}
-							onValueChange={(next) => change(next as DeviceAccess)}
-						>
-							{DEVICE_ACCESS_LEVELS.map((option) => (
-								<label key={option} className="flex items-start gap-2.5">
-									<RadioGroupItem value={option} className="mt-0.5" />
-									<span className="min-w-0">
-										<span className="block text-sm leading-5 text-settings-label">{t(`remote.deviceAccess.${option}`)}</span>
-										<span className="block">{t(`remote.deviceAccess.${option}Description`)}</span>
-										{option === "full" ? <span className="mt-0.5 block text-warning">{t("remote.deviceAccess.fullWarning")}</span> : null}
-									</span>
-								</label>
-							))}
-						</RadioGroup>
+						<DeviceAccessLevels value={pending ?? level} disabled={!loaded || pending !== null} warning={t("remote.deviceAccess.fullWarning")} onChange={change} />
 						{needsConnector ? (
 							<>
 								<span className="mt-1 block">{t("remote.shareThisComputerNeedsCloudflared")}</span>
@@ -310,6 +283,12 @@ export function ThisComputerAccess() {
 				/>
 			) : null}
 			<UseTailscaleRow />
+			{on && current && showLink ? <PairingLinkRows status={current} description={t("remote.pairingLinkDescriptionSignedIn")} /> : null}
+			{on && current && !showLink ? (
+				<SettingsRow label={t("remote.pairingLink")} description={t("remote.pairingLinkDescriptionSignedIn")}>
+					<Button onClick={() => setShowLink(true)} size="sm" type="button" variant="quiet">{t("remote.showPairingLink")}</Button>
+				</SettingsRow>
+			) : null}
 		</SettingsSection>
 	);
 }

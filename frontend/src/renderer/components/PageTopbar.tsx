@@ -1,13 +1,13 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
+import { isMacPlatform } from "../lib/platform";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { cn } from "../lib/utils";
 import { NotificationCenter } from "./NotificationCenter";
 import { useIsMobile } from "../hooks/use-mobile";
 import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
 import { useSidebarChromeClearanceRef } from "../hooks/useSidebarChromeGeometry";
-import { sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
+import { useUiStore } from "../stores/ui-store";
 
 /**
  * The one page topbar. Every center-panel page (board, automations, archive,
@@ -120,16 +120,6 @@ function AttachTrailingScope({ container, host }: { container: HTMLDivElement; h
 	return null;
 }
 
-// Linux's fixed navigation cluster extends beyond the collapsed sidebar.
-// macOS clearance comes from the center-panel-titlebar CSS; Windows has its
-// own titlebar above the panel.
-function usePageTopbarPaddingLeft() {
-	const isSidebarOpen = useUiStore(sidebarOccupiesLayout);
-	return !isSidebarOpen && isLinuxPlatform()
-		? "calc(var(--size-titlebar-content-offset-linux) - var(--size-center-panel-inline-inset))"
-		: "var(--space-4_5)";
-}
-
 function PageTopbarFrame({ className, ...props }: ComponentProps<"header">) {
 	useTelemetrySurface("topbar");
 	return <header className={cn("flex h-toolbar w-full shrink-0 items-center", className)} data-telemetry-surface="topbar" style={dragStyle} {...props} />;
@@ -148,7 +138,6 @@ export function PageTopbar({
 	/** High-value page actions, right-aligned. */
 	actions?: ReactNode;
 }) {
-	const paddingLeft = usePageTopbarPaddingLeft();
 	// On macOS, the sidebar's live width, so the title's clearance
 	// (styles.css) follows the sidebar's animation instead of switching at once.
 	const clearanceRef = useSidebarChromeClearanceRef<HTMLElement>(isMacPlatform());
@@ -156,7 +145,7 @@ export function PageTopbar({
 		<PageTopbarFrame
 			ref={clearanceRef}
 			className={cn("workspace-topbar-container center-panel-titlebar relative z-chrome gap-3 border-b border-border-strong pr-(--gap-topbar-control)", className)}
-			style={{ ...dragStyle, paddingLeft: isMacPlatform() ? undefined : paddingLeft }}
+			style={{ ...dragStyle, paddingLeft: isMacPlatform() ? undefined : "var(--space-4_5)" }}
 			{...props}
 		>
 			<div className="flex min-w-0 flex-1 items-center gap-2.5">

@@ -1097,6 +1097,22 @@ func (s *Service) DefaultLaunchEnv(ctx context.Context, harness domain.AgentHarn
 	return s.accountLaunchEnv(s.providers[p], account)
 }
 
+// DefaultKnownUnusable reports whether the last reading of harness's default
+// account found it unusable, or the default cannot be told. DefaultLaunchEnv
+// may then run the CLI to choose an account; this never does. A custom endpoint
+// does not use the account's sign-in, so there it is never unusable.
+func (s *Service) DefaultKnownUnusable(ctx context.Context, harness domain.AgentHarness) bool {
+	p, ok := domain.AgentAccountProviderFor(harness)
+	if !ok || s.providers[p] == nil {
+		return false
+	}
+	if active, _ := s.observeEndpointPolicy(p); active {
+		return false
+	}
+	def, err := s.defaultID(ctx, p)
+	return err != nil || s.cachedReading(def).knownUnusable()
+}
+
 // DefaultAccountEnv is the environment of the account marked default for p's
 // harness, signed in or not, with the computer's shared settings brought into
 // its folder first.

@@ -8,6 +8,7 @@ import type { DictationEvent } from "../../../shared/dictation";
 import type { DictationPhase } from "../../../shared/dictation-controller";
 
 export type { DictationPhase };
+export type DictationStage = DictationPhase | "loading";
 
 /** How long a recording that is finishing may hold up the next composer's start. */
 const HANDOFF_TIMEOUT_MS = 8000;
@@ -35,6 +36,7 @@ type DictationTarget = {
  */
 export function useDictation(target: DictationTarget) {
 	const [phase, setPhase] = useState<DictationPhase>("idle");
+	const [engineLoading, setEngineLoading] = useState(false);
 	const [error, setError] = useState<string>();
 	const targetRef = useRef(target);
 	targetRef.current = target;
@@ -62,6 +64,7 @@ export function useDictation(target: DictationTarget) {
 		unsubscribe.current?.();
 		unsubscribe.current = null;
 		setPhase("idle");
+		setEngineLoading(false);
 		if (awaitingSend.current && keep && !completed) {
 			setError(`${failure ?? "Dictation stopped before it finished."} Your message wasn’t sent. Your draft is still here.`);
 		} else if (failure) {
@@ -81,6 +84,13 @@ export function useDictation(target: DictationTarget) {
 			switch (event.type) {
 				case "listening":
 					setPhase("listening");
+					if (!stopRequested.current) {
+						offSoundPlayed.current = false;
+						playDictationSound("on");
+					}
+					break;
+				case "engine":
+					setEngineLoading(!event.ready);
 					break;
 				case "finishing":
 					stopRequested.current = true;
@@ -140,6 +150,7 @@ export function useDictation(target: DictationTarget) {
 
 	useLayoutEffect(() => {
 		setPhase("idle");
+		setEngineLoading(false);
 		const onText = targetRef.current.onText;
 		const onEnd = targetRef.current.onEnd;
 		return () => {
@@ -164,15 +175,13 @@ export function useDictation(target: DictationTarget) {
 		interim.current = "";
 		awaitingSend.current = false;
 		stopRequested.current = false;
-		offSoundPlayed.current = false;
+		offSoundPlayed.current = true;
 		const started = ++generation.current;
 		unsubscribe.current = dictationClient.onEvent((event) => {
 			if (generation.current === started && owns()) onEvent(event);
 		});
 		setError(undefined);
 		setPhase("starting");
-		// Played before the microphone opens, so it can never reach the recording.
-		playDictationSound("on");
 		void dictationClient.start().catch((error: unknown) => {
 			if (generation.current !== started) return;
 			end(true, false, error instanceof Error ? error.message : "Could not start dictation.");
@@ -265,6 +274,7 @@ export function useDictation(target: DictationTarget) {
 
 	return {
 		phase,
+		stage: phase === "listening" && engineLoading ? ("loading" as const) : phase,
 		error,
 		toggle,
 		finish,

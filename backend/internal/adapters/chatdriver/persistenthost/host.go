@@ -614,21 +614,28 @@ func bindConnToContext(ctx context.Context, conn net.Conn) func(error) error {
 // accounting of runtime-less Chat sessions. The host may have exited: the
 // caller looks the pid up in a process table, which leaves out dead ones.
 func HostPID(dataDir, sessionID string) (int, bool) {
+	pid, _, ok := HostPIDWithStart(dataDir, sessionID)
+	return pid, ok
+}
+
+// HostPIDWithStart returns the provider host pid and descriptor start time
+// recorded for sessionID so callers can reject reused PIDs.
+func HostPIDWithStart(dataDir, sessionID string) (int, time.Time, bool) {
 	d, err := readDescriptor(dataDir, sessionID)
 	if err != nil || d.PID <= 0 {
-		return 0, false
+		return 0, time.Time{}, false
 	}
-	return d.PID, true
+	return d.PID, d.StartedAt, true
 }
 
 // SessionHost returns the live host serving sessionID, the latest moment it can have started,
 // and whether it serves only that session.
 func SessionHost(dataDir, sessionID string) (pid int, startedBy time.Time, dedicated bool) {
-	d, err := readDescriptor(dataDir, sessionID)
-	if err != nil || d.PID <= 0 || d.StartedAt.IsZero() || !processalive.Alive(d.PID) {
+	pid, startedBy, ok := HostPIDWithStart(dataDir, sessionID)
+	if !ok || startedBy.IsZero() || !processalive.Alive(pid) {
 		return 0, time.Time{}, false
 	}
-	return d.PID, d.StartedAt, !mayBePoolHost(dataDir, d.PID)
+	return pid, startedBy, !mayBePoolHost(dataDir, pid)
 }
 
 // Shutdown terminates current session ownership and waits for it to end.
