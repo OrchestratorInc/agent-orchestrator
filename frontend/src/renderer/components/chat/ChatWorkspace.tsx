@@ -11,6 +11,7 @@ import { moveKey, useMoveStore } from "../../lib/move-runner";
 import type { ChatSelectionFrame } from "../../hooks/useChatSelectionPosition";
 import { FileAnnotationContext, type FileAnnotationContextValue } from "./FileAnnotationPreview";
 import { useChatFind } from "../../hooks/useChatFind";
+import { userSideWords } from "../../lib/chat-message-words";
 import { occurrenceKey, type FindOccurrence } from "../../lib/chat-find";
 import { clearChatFlash, flashChatMessage } from "../../lib/chat-flash";
 import "./chat-find.css";
@@ -305,6 +306,7 @@ import { asksInTimeline, BotQuestion, BotQuestionCard } from "./BotQuestionCard"
 import { ReviewQuestionCard } from "./ReviewQuestion";
 import { reviewOffer } from "../../lib/review-offer";
 import { useBotCall } from "./BotWorkingBubble";
+import { bubbleColumnRef } from "./chatBubble";
 import { ChatLoginBand, type ChatLoginBandProps } from "./ChatLoginBand";
 import { ImportedAgentBlocked, ReauthBanner, ThreadStateBanner, VersionSwitchChip } from "./ChatStatusBanners";
 import { HostAwayBanner } from "../HostOfflineStatus";
@@ -4840,6 +4842,14 @@ export function Timeline({
 	// A shared Cloud session with comments: the composer's column, with room beside it for their icons.
 	const commentColumn = Boolean(useContext(CommentMarkersContext));
 	const virtualContent = useRef<HTMLDivElement>(null);
+	const bubbleColumn = useCallback((node: HTMLDivElement | null) => {
+		virtualContent.current = node;
+		const stop = bubbleColumnRef(node);
+		return () => {
+			stop?.();
+			virtualContent.current = null;
+		};
+	}, []);
 	const [virtualScrollMargin, setVirtualScrollMargin] = useState(20);
 	const measuredVirtualGroups = useRef(new WeakSet<TimelineGroup>());
 	const pendingVirtualLayout = useRef(false);
@@ -6502,20 +6512,19 @@ export function Timeline({
 	const continuesTurn = useMemo(() => groups.map((_, index) => continuesTurnAbove(groups, index)), [groups]);
 	const rowGapsAbove = useMemo(
 		() => (paddedRows
-			? groups.map((group, index): { gap: number; joined?: "user" | "bot" } => {
-				if (plainJoinedAbove[index]) return { gap: 4 };
+			? groups.map((group, index) => {
+				if (plainJoinedAbove[index]) return 4;
 				const above = bubbleRowGapAbove(
 					groups[index - 1],
 					group,
 					Boolean(bubbleChatEnabled && botEraGroups[index - 1]),
 					Boolean(bubbleChatEnabled && botEraGroups[index]),
 					timeStamped,
-					firstNewMessageId,
 				);
-				return continuesTurn[index] && above.gap === CHAT_TURN_GAP ? { ...above, gap: CHAT_ROW_GAP } : above;
+				return continuesTurn[index] && above === CHAT_TURN_GAP ? CHAT_ROW_GAP : above;
 			})
 			: undefined),
-		[paddedRows, groups, plainJoinedAbove, bubbleChatEnabled, botEraGroups, timeStamped, firstNewMessageId, continuesTurn],
+		[paddedRows, groups, plainJoinedAbove, bubbleChatEnabled, botEraGroups, timeStamped, continuesTurn],
 	);
 	const renderedGroups = virtualized
 		? virtualRows.map((row) => ({ group: groups[row.index]!, row, index: row.index }))
@@ -7929,7 +7938,7 @@ export function Timeline({
 						</div>
 					) : null}
 					{showTimelineStart ? <div ref={timelineStartBox} className="min-w-0">{timelineStart}</div> : null}
-					<div ref={virtualContent} className={virtualized ? "relative w-full" : paddedRows ? "flex min-w-0 flex-col" : "contents"}
+					<div ref={bubbleColumn} className={virtualized ? "relative w-full" : paddedRows ? "flex min-w-0 flex-col" : "contents"}
 						style={virtualized ? { height: virtualHeight } : undefined}>
 					{renderedGroups.map(({ group, row, index }) => {
 						const renderTurn = (turn: TimelineGroup, joinedAboveTurn = false, joinedBelowTurn = false) => {
@@ -8023,20 +8032,16 @@ export function Timeline({
 								key={group.key}
 								ref={virtualizer.measureElement}
 								data-index={index}
-								// A turn drawn as bubbles: its bubbles take the tailed shape (styles.css).
+								// A turn drawn as bubbles: its bubbles take the shape in styles.css.
 								data-bubble-turn={(botEraLook ? botEraLook.bubbles : bubbleReplies) && botEraGroups[index] ? "" : undefined}
 								style={{
 									...(row ? {
 										position: "absolute", top: 0, left: 0, width: "100%",
 										transform: `translateY(${row.start - virtualScrollMargin}px)`,
 									} as const : !group.live ? { contain: "layout style" } as const : undefined),
-									paddingTop: rowGapsAbove?.[index].gap,
-									...(rowGapsAbove && index > 0 ? { "--bubble-row-gap": `${rowGapsAbove[index].gap}px` } as CSSProperties : undefined),
+									paddingTop: rowGapsAbove?.[index],
+									...(rowGapsAbove && index > 0 ? { "--bubble-row-gap": `${rowGapsAbove[index]}px` } as CSSProperties : undefined),
 								}}
-								// A message straight under one from the same side: the corners where they meet tighten (styles.css).
-								data-bubble-joined={rowGapsAbove?.[index].joined === "user" ? "" : undefined}
-								data-bubble-bot-joined={rowGapsAbove?.[index].joined === "bot" ? "" : undefined}
-								data-bubble-bot-joins-below={rowGapsAbove?.[index + 1]?.joined === "bot" ? "" : undefined}
 								data-chat-scroll-anchor={groupHasHumanPrompt(group) && !waits(group) ? "" : undefined}
 								data-chat-turn={group.key}
 								// Drawn 8px up (18px turn gap less the 10px row gap); measureElement gives it back.
@@ -10093,9 +10098,7 @@ function groupPreview(group: TimelineGroup): GroupPreview {
 		(item): item is ConversationActivity => item.kind === "activity",
 	);
 	const title = previewText(
-		userMessage?.kind === "message"
-			? userMessage.text
-			: firstActivity?.summary || "Conversation update",
+		(userMessage && userSideWords(userMessage).text) || firstActivity?.summary || "Conversation update",
 		120,
 	);
 	const detailSource =
@@ -10129,20 +10132,17 @@ function stampable(item: ConversationItem): boolean {
 }
 
 /**
- * The space above a turn in a bubbles chat, and which side's bubbles join the turn above:
- * one side's run reads as one group, unless a time stamp (a quiet spell, a new day) or the
- * "New messages" line opens the turn.
+ * The space above a turn in a bubbles chat: one side's run reads as one group, unless a
+ * time stamp (a quiet spell, a new day) opens the turn. The corners follow it (bubbleColumnRef).
  */
-function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGroup, aboveBubbles: boolean, bubbles: boolean, timeStamped: ReadonlySet<string>, firstNewMessageId: string | undefined): { gap: number; joined?: "user" | "bot" } {
-	if (!above) return { gap: 0 };
-	if (!aboveBubbles || !bubbles) return { gap: CHAT_TURN_GAP };
+function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGroup, aboveBubbles: boolean, bubbles: boolean, timeStamped: ReadonlySet<string>): number {
+	if (!above) return 0;
+	if (!aboveBubbles || !bubbles) return CHAT_TURN_GAP;
 	const last = endsOnOutcome(above) ? "bot" : above.items.map(bubbleSide).findLast(Boolean);
 	const first = group.items.map(bubbleSide).find(Boolean) ?? (group.live ? "bot" : undefined);
 	const firstMessage = group.items.find(stampable);
-	if (!last || !first || (firstMessage && timeStamped.has(firstMessage.id))) return { gap: CHAT_TURN_GAP };
-	if (first === "user" && last === "user") return { gap: 4, joined: "user" };
-	if (first === last && !groupHasHumanPrompt(group)) return firstMessage && firstMessage.id === firstNewMessageId ? { gap: 4 } : { gap: 4, joined: "bot" };
-	return { gap: 12 };
+	if (!last || !first || (firstMessage && timeStamped.has(firstMessage.id))) return CHAT_TURN_GAP;
+	return first === last && (first === "user" || !groupHasHumanPrompt(group)) ? 4 : 12;
 }
 
 function groupHasHumanPrompt(group: TimelineGroup): boolean {
