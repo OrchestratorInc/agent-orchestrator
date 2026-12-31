@@ -171,10 +171,16 @@ export function steppedOffMissingPlace(): boolean {
 	return skipped.size > 0;
 }
 
+/** Ends a step off the open page that the person cancelled. */
+export function stayOnPlace(): void {
+	leaving = undefined;
+	skipped.clear();
+}
+
 /**
  * Steps off a restored page that cannot be shown: on in the same direction, else back to where the person was,
  * else to the nearest page the other way, else Home. A page already stepped off on this trip is not tried again.
- * It stays in the list, since it may only be out of reach for now.
+ * It stays in the list, since it may only be out of reach for now, so Home is added after the newest page.
  */
 export function leaveMissingPlace(id: string): boolean {
 	if (!tracked || !onRestoredPlace(id)) return false;
@@ -186,7 +192,9 @@ export function leaveMissingPlace(id: string): boolean {
 	const target = (heading < 0 ? behind : ahead) ?? untried.find((place) => place.at === cameFrom)?.at ?? behind ?? ahead;
 	leaving = id;
 	if (target === undefined) {
-		tracked.push("/");
+		const newest = lastPlaceIndex();
+		if (current < newest) tracked.go(newest - current);
+		else tracked.push("/");
 		return true;
 	}
 	heading = target < current ? -1 : 1;

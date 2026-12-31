@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readRecentPlaces, writeRecentPlaces } from "../../main/recent-places";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "./bridge";
-import { lastPlaceIndex, leaveMissingPlace, onRestoredPlace, restoreRecentPlaces, steppedOffMissingPlace, trackRecentPlaces } from "./recent-places";
+import { lastPlaceIndex, leaveMissingPlace, onRestoredPlace, restoreRecentPlaces, stayOnPlace, steppedOffMissingPlace, trackRecentPlaces } from "./recent-places";
 
 const ONE = "/projects/shop/sessions/one";
 const TWO = "/projects/shop/sessions/two";
@@ -150,6 +150,39 @@ it("goes to the nearest page ahead before Home, keeping the list", async () => {
 	expect(await travel(() => leaveMissingPlace("three"))).toBe("/projects/gone");
 	expect(await travel(() => leaveMissingPlace("gone"))).toBe(TWO);
 	expect(readRecentPlaces(dir)?.places).toHaveLength(4);
+});
+
+it("keeps every unreachable page when it falls back to Home", async () => {
+	const places = [REMOTE, "/host/h1/project/docs/session/four", "/host/h1/project/docs/session/five"];
+	writeRecentPlaces(dir, { at: 2, places: places.map((href, at) => ({ at, href })) });
+	await relaunch();
+	const leaveUntilHome = () => {
+		leaveMissingPlace("h1");
+		return history.location.href;
+	};
+	await vi.waitFor(() => expect(leaveUntilHome()).toBe("/"));
+	expect(readRecentPlaces(dir)).toEqual({ at: 3, places: [...places, "/"].map((href, at) => ({ at, href })) });
+});
+
+it.each([
+	{ step: "to another page", places: [ONE, REMOTE] },
+	{ step: "to Home", places: [REMOTE] },
+])("asks once per attempt when the person cancels a step $step", async ({ places }) => {
+	writeRecentPlaces(dir, { at: places.length - 1, places: places.map((href, at) => ({ at, href })) });
+	await relaunch();
+	const ask = vi.fn(async () => {
+		stayOnPlace();
+		return true;
+	});
+	const unblock = history.block({ blockerFn: ask, enableBeforeUnload: false });
+	for (const asked of [1, 2]) {
+		expect(leaveMissingPlace("h1")).toBe(true);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(ask).toHaveBeenCalledTimes(asked);
+		expect(history.location.href).toBe(REMOTE);
+		expect(steppedOffMissingPlace()).toBe(false);
+	}
+	unblock();
 });
 
 it("leaves a first run on its own start page", async () => {

@@ -1,4 +1,5 @@
 import { useLeaveMissingPlace } from "../hooks/useLeaveMissingPlace";
+import { stayOnPlace } from "../lib/recent-places";
 import { ChatPROwners, useChatPROwners } from "../hooks/usePullRequestPreview";
 import { WorkerLabelContext } from "./WorkerLabelContext";
 import type { CloudErrorCopy } from "../lib/cloud-error-copy";
@@ -2069,6 +2070,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 			// only in its composer, so their risks are asked about with this one's.
 			const decision = await confirmUnsafeDraftLeave(paneDraftSignature ? (parseChatDraftBoundaryKinds(paneDraftSignature.split(",")) ?? []) : []);
 			if (decision.kind === "cancelled") {
+				stayOnPlace();
 				if (hostId && !remoteHostsEnabled) setRemoteHosts(true);
 				return true;
 			}
