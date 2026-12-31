@@ -3539,6 +3539,70 @@ describe("ChatWorkspace timeline", () => {
 		before(screen.getByText("Both traces are in."), screen.getByTestId("live-working-label"));
 	});
 
+	it("keeps a question asked mid-turn above that turn's reply once it settles, past a follow-up queued before it, and one asked after the turn below it", () => {
+		const at = (second: number) => `2026-08-11T10:01:${String(second).padStart(2, "0")}Z`;
+		const question = (id: string, sequence: number, created: number, answer: string) => ({
+			kind: "activity" as const, id, sequence, revision: 0, createdAt: at(created),
+			activityKind: "user_input" as const, status: "resolved" as const, summary: id, requestId: `codex-${id}`,
+			detail: { inputAsync: true, inputMode: "form", message: id, schema: { type: "object", properties: { answer: { type: "string", title: "Answer" } } } },
+			inputResponse: { action: "accept" as const, content: { answer } },
+		});
+		const message = (id: string, turnId: string, sequence: number, role: "user" | "assistant", text: string) => ({
+			kind: "message" as const, id, turnId, sequence, revision: 0, role, origin: role === "user" ? "human" as const : "provider" as const, text, streaming: false, createdAt: at(sequence),
+		});
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			latestSequence: 7,
+			turns: [
+				{ id: "asked", state: "completed", requestedAt: at(0), startedAt: at(0), completedAt: at(20) },
+				{ id: "follow-up", state: "queued", requestedAt: at(3) },
+			],
+			items: [
+				message("prompt", "asked", 1, "user", "Profile the Android build"),
+				message("before", "asked", 2, "assistant", "I need the phone connected."),
+				message("queued", "follow-up", 3, "user", "Then do iOS"),
+				question("Is the Pixel connected?", 4, 4, "Pixel selected and unlocked"),
+				message("after", "asked", 5, "assistant", "Recording a trace."),
+				message("reply", "asked", 6, "assistant", "The long frame starts when a code block is measured."),
+				question("Anything else to profile?", 7, 30, "Not today"),
+			],
+		};
+
+		render(<ChatWorkspace snapshot={snapshot} />);
+
+		const before = (first: Element, second: Element) => expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		const reply = screen.getByText("The long frame starts when a code block is measured.");
+		before(screen.getByRole("button", { name: /Worked for/ }), screen.getByText("Pixel selected and unlocked"));
+		before(screen.getByText("Pixel selected and unlocked"), reply);
+		before(reply, screen.getByText("Not today"));
+	});
+
+	it("keeps a question asked after the turn's reply below that reply when the turn settles", () => {
+		const at = (second: number) => `2026-08-11T10:01:${String(second).padStart(2, "0")}Z`;
+		const snapshot = (state: "running" | "completed"): ConversationSnapshot => ({
+			...chatFixtureEmpty,
+			...(state === "running" ? { controller: { state: "busy" as const } } : {}),
+			latestSequence: 3,
+			turns: [{ id: "asked", state, requestedAt: at(0), startedAt: at(0), ...(state === "completed" ? { completedAt: at(20) } : {}) }],
+			items: [
+				{ kind: "message", id: "prompt", turnId: "asked", sequence: 1, revision: 0, role: "user", origin: "human", text: "Profile the Android build", streaming: false, createdAt: at(1) },
+				{ kind: "message", id: "reply", turnId: "asked", sequence: 2, revision: 0, role: "assistant", origin: "provider", text: "The trace is ready.", streaming: false, createdAt: at(2) },
+				{
+					kind: "activity", id: "question", sequence: 3, revision: 0, createdAt: at(3),
+					activityKind: "user_input", status: "resolved", summary: "Profile iOS too?", requestId: "codex-last",
+					detail: { inputAsync: true, inputMode: "form", message: "Profile iOS too?", schema: { type: "object", properties: { answer: { type: "string", title: "Answer" } } } },
+					inputResponse: { action: "accept", content: { answer: "Yes, iOS next" } },
+				},
+			],
+		});
+
+		const { rerender } = render(<ChatWorkspace snapshot={snapshot("running")} />);
+		const below = () => expect(screen.getByText("The trace is ready.").compareDocumentPosition(screen.getByText("Yes, iOS next")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		below();
+		rerender(<ChatWorkspace snapshot={snapshot("completed")} />);
+		below();
+	});
+
 	it("keeps a failed call in view when the settled turn gave no reply", () => {
 		const turnId = "settled-turn-no-reply";
 		const at = "2026-08-11T10:01:00Z";

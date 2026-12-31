@@ -9028,10 +9028,15 @@ const TurnGroup = memo(function TurnGroup({
 		{ joinedBelowLast: joinedBelowTurn && !finalRun && botRuns.length === 0 },
 	));
 	// Settled steers still carry the reports they delivered.
-	if (outcome) body.push(...renderRunsWithCards(noticeRuns));
+	const askedAfterReply = (run: TimelineRun) => {
+		const item = run.items[0];
+		return finalRun !== undefined && item?.kind === "activity" && item.activityKind === "user_input" && item.sequence > finalRun.items[0]!.sequence;
+	};
+	if (outcome) body.push(...renderRunsWithCards(noticeRuns.filter((run) => !askedAfterReply(run))));
 	// Under the reply, so the reply streams in above the tree, and above the reply's
 	// copy and undo row, which belongs to the whole turn.
 	if (finalRun) body.push(...cardsBefore(finalRun), finalReply && spawnTree ? renderSingleRun(finalRun, spawnTree) : renderRun(finalRun));
+	if (outcome) body.push(...renderRunsWithCards(noticeRuns.filter(askedAfterReply)));
 	if (spawnTree && !finalReply) body.push(spawnTree);
 	body.push(...renderWorkerRuns(botRuns));
 	const endsTurn = Boolean(outcome) && !group.earlierSegment;
@@ -10622,9 +10627,10 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 	const groups: TimelineGroup[] = [];
 	const groupForTurn = new Map<string, TimelineGroup>();
 
+	const askedIn = turnsQuestionsWereAskedIn(snapshot, undrawnTurns);
 	let previousTurnId: string | undefined;
 	for (const item of snapshot.items) {
-		const ownTurnId = carriedInto.get(item) ?? item.turnId;
+		const ownTurnId = carriedInto.get(item) ?? item.turnId ?? askedIn.get(item.id);
 		const turnId = ownTurnId ?? (previousTurnId && !undrawnTurns?.has(previousTurnId) && landedInTurn(item, byTurn.get(previousTurnId)) ? previousTurnId : undefined);
 		previousTurnId = turnId;
 		if (turnId === undefined) {
@@ -11228,17 +11234,49 @@ function isTurnlessClaim(item: ConversationItem | undefined): boolean {
 	return item?.kind === "activity" && item.activityKind === "ao_action" && !item.turnId && aoActionName(item) === "pull_request.claimed";
 }
 
-/** A question asked without waiting belongs to the session, so it names no turn even when one is running. */
-function isTurnlessQuestion(item: ConversationItem): boolean {
-	return item.kind === "activity" && item.activityKind === "user_input" && !item.turnId;
-}
-
-/** A claim the daemon recorded itself, or a question asked mid-turn, names no turn: it is a step of the turn it landed in. */
+/** A claim the daemon recorded itself names no turn: it is a step of the turn it landed in. */
 function landedInTurn(item: ConversationItem, turn: Pick<ConversationTurn, "state" | "startedAt" | "completedAt"> | undefined): boolean {
-	if (!turn || !(isTurnlessClaim(item) || isTurnlessQuestion(item)) || outlived.has(item)) return false;
+	if (!turn || !isTurnlessClaim(item) || outlived.has(item)) return false;
 	const at = Date.parse(item.createdAt);
 	if (!turn.startedAt || !(at >= Date.parse(turn.startedAt))) return false;
 	return turn.state === "running" || (turn.completedAt !== undefined && at <= Date.parse(turn.completedAt));
+}
+
+const NO_QUESTION_TURNS: ReadonlyMap<string, string> = new Map();
+
+/**
+ * A question asked without waiting belongs to the session, so the daemon stores it
+ * with no turn even while one runs. It is drawn in the turn that was under way when
+ * it was asked: by time, or by where the turn's rows are when a turn has no times.
+ * Between overlapping turns, the one whose row it follows wins, else the latest.
+ */
+function turnsQuestionsWereAskedIn(snapshot: ConversationSnapshot, undrawn?: ReadonlySet<string>): ReadonlyMap<string, string> {
+	const questions = snapshot.items.filter((item) => item.kind === "activity" && item.activityKind === "user_input" && !item.turnId && !carriedInto.has(item));
+	if (questions.length === 0) return NO_QUESTION_TURNS;
+	const rows = new Map<string, { first: number; last: number }>();
+	for (const item of snapshot.items) {
+		const turnId = carriedInto.get(item) ?? item.turnId;
+		if (!turnId) continue;
+		const seen = rows.get(turnId);
+		rows.set(turnId, { first: Math.min(seen?.first ?? item.sequence, item.sequence), last: Math.max(seen?.last ?? item.sequence, item.sequence) });
+	}
+	const asked = new Map<string, string>();
+	for (const question of questions) {
+		const at = Date.parse(question.createdAt);
+		const before = snapshot.items.findLast((item) => item.sequence < question.sequence && (carriedInto.get(item) ?? item.turnId));
+		const runningThen = snapshot.turns.filter((turn) => {
+			const span = rows.get(turn.id);
+			if (!span || span.first > question.sequence || turn.rolledBack || undrawn?.has(turn.id)) return false;
+			const started = turn.startedAt ? Date.parse(turn.startedAt) : Number.NaN;
+			const completed = turn.completedAt ? Date.parse(turn.completedAt) : Number.NaN;
+			if (!Number.isFinite(at) || !Number.isFinite(started)) return turn.state === "running" || span.last > question.sequence;
+			return at >= started && (turn.state === "running" || (Number.isFinite(completed) ? at <= completed : span.last > question.sequence));
+		});
+		const beside = before && (carriedInto.get(before) ?? before.turnId);
+		const turn = runningThen.find((entry) => entry.id === beside) ?? runningThen.at(-1);
+		if (turn) asked.set(question.id, turn.id);
+	}
+	return asked;
 }
 
 function isHumanRun(item: ConversationItem | undefined): boolean {
