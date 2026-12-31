@@ -78,6 +78,7 @@ type providerPool struct {
 	claude   map[int64]*pooledSession
 	writeMu  sync.Mutex
 	owner    *host
+	log      io.Writer
 	dir      string
 	desc     Descriptor
 	mu       sync.Mutex
@@ -90,16 +91,23 @@ type providerPool struct {
 	closing  bool
 }
 
+type queuedFrame struct {
+	data     []byte
+	reserved *int
+}
+
 type pooledSession struct {
-	channel int64
-	env     map[string]string
-	pool    *providerPool
-	host    *host
-	release func()
-	ready   chan struct{}
-	queue   [][]byte
-	queued  int
-	drained chan struct{}
+	channel           int64
+	env               map[string]string
+	pool              *providerPool
+	host              *host
+	release           func()
+	ready             chan struct{}
+	queue             []queuedFrame
+	historyBytes      int
+	historyErrorBytes int
+	queued            int
+	drained           chan struct{}
 }
 
 func newProviderPool(owner *host, dir string, d Descriptor) *providerPool {
@@ -215,11 +223,19 @@ func (s *pooledSession) run() {
 					break
 				}
 				frame := s.queue[0]
-				s.queue[0] = nil
+				s.queue[0] = queuedFrame{}
 				s.queue = s.queue[1:]
-				s.queued -= len(frame)
+				if frame.reserved == nil {
+					s.queued -= len(frame.data)
+				}
 				s.pool.mu.Unlock()
-				if err := h.receive(frame); err != nil {
+				err := h.receive(frame.data)
+				if frame.reserved != nil {
+					s.pool.mu.Lock()
+					*frame.reserved -= len(frame.data)
+					s.pool.mu.Unlock()
+				}
+				if err != nil {
 					_ = s.Close()
 					return
 				}
@@ -237,21 +253,38 @@ func (s *pooledSession) Close() error {
 
 // Keep a slow controller off the shared reader and bound its backlog by bytes.
 func (s *pooledSession) send(frame []byte) {
+	s.enqueue(frame, nil)
+}
+
+func (s *pooledSession) enqueue(frame []byte, reserved *int) {
 	select {
 	case <-s.host.shutdown:
 		return
 	default:
 	}
-	if s.queued > 0 && s.queued+len(frame) > maxDetachedBytes {
-		_ = s.Close()
+	if reserved != nil {
+		*reserved += len(frame)
+	} else if s.queued > 0 && s.queued+len(frame) > maxDetachedBytes {
+		s.closeForBacklog("ordinary", len(frame), maxDetachedBytes)
 		return
+	} else {
+		s.queued += len(frame)
 	}
-	s.queue = append(s.queue, frame)
-	s.queued += len(frame)
+	s.queue = append(s.queue, queuedFrame{data: frame, reserved: reserved})
 	select {
 	case s.ready <- struct{}{}:
 	default:
 	}
+}
+
+func (s *pooledSession) closeForBacklog(queue string, incoming, limit int) {
+	s.host.shutdownOnce.Do(func() {
+		if log := s.pool.log; log != nil {
+			_, _ = fmt.Fprintf(log, "%s chat host closing pooled session: backlog limit exceeded protocol=%s queue=%s queued_bytes=%d history_bytes=%d history_error_bytes=%d incoming_bytes=%d limit_bytes=%d\n",
+				time.Now().UTC().Format(time.RFC3339Nano), s.pool.desc.Protocol, queue, s.queued, s.historyBytes, s.historyErrorBytes, incoming, limit)
+		}
+		close(s.host.shutdown)
+	})
 }
 
 func (p *providerPool) close() {

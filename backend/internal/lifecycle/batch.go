@@ -301,7 +301,7 @@ func (m *Manager) flushFeedback(ctx context.Context, id domain.SessionID) error 
 			return err
 		}
 	}
-	m.prepareSubscriptions(ctx, id, prs, parked, parkedConflict)
+	m.prepareSubscriptions(ctx, rec, prs, parked, parkedConflict)
 	if toChat {
 		return m.flushChat(ctx, rec, prs, parked || len(prs) > 0, parkedConflict, chat)
 	}
@@ -743,6 +743,7 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 	for _, d := range due {
 		m.react.seen[d.n.key] = d.n.sig
 		m.react.attempts[d.n.key]++
+		m.react.recordToldLocked(d.n.key, id)
 		sent[d.n.key] = d.n.sig
 		if d.pr.url != "" && !slices.Contains(prURLs, d.pr.url) {
 			prURLs = append(prURLs, d.pr.url)

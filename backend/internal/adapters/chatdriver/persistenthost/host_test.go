@@ -1587,3 +1587,133 @@ func TestSharedClaudeIsolatesApprovalsAndReconnect(t *testing.T) {
 		t.Fatal("different accounts shared a host")
 	}
 }
+
+func TestCodexHistoryReplyDoesNotCloseBusySession(t *testing.T) {
+	h := &host{shutdown: make(chan struct{})}
+	s := &pooledSession{host: h, ready: make(chan struct{}, 1)}
+	var log bytes.Buffer
+	p := &providerPool{
+		log:     &log,
+		calls:   map[int64]codexCall{1: {session: s, method: "thread/resume", id: json.RawMessage("42")}},
+		threads: map[string]*pooledSession{"thread": s},
+	}
+	s.pool = p
+	usage := []byte(`{"method":"thread/tokenUsage/updated","params":{"threadId":"thread"}}` + "\n")
+	goal := []byte(`{"method":"thread/goal/cleared","params":{"threadId":"thread"}}` + "\n")
+	reply := []byte(`{"id":1,"result":"` + strings.Repeat("x", maxDetachedBytes) + `"}`)
+	p.dispatchCodex(reply)
+	p.dispatchCodex(usage)
+	p.dispatchCodex(goal)
+	select {
+	case <-h.shutdown:
+		t.Fatal("history response closed the live controller")
+	default:
+	}
+	if len(s.queue) != 3 || !bytes.HasPrefix(s.queue[0].data, []byte(`{"id":42,"result":`)) || !bytes.Equal(s.queue[1].data, usage) || !bytes.Equal(s.queue[2].data, goal) {
+		t.Fatal("lost or reordered frames")
+	}
+	s.send(make([]byte, maxDetachedBytes-s.queued))
+	p.calls[1] = codexCall{session: s, method: "thread/read", id: json.RawMessage("43")}
+	p.dispatchCodex(reply)
+	if len(s.queue) != 5 || s.queued != maxDetachedBytes {
+		t.Fatal("the full notification queue left no room for a reply error")
+	}
+	var rejected codexFrame
+	if err := json.Unmarshal(s.queue[4].data, &rejected); err != nil || string(rejected.ID) != "43" || len(rejected.Error) == 0 {
+		t.Fatal("overlapping read did not receive its own RPC error")
+	}
+	p.dispatchCodex(usage)
+	select {
+	case <-h.shutdown:
+		if !strings.Contains(log.String(), "backlog limit exceeded") || !strings.Contains(log.String(), "incoming_bytes=") || strings.Contains(log.String(), "threadId") {
+			t.Fatalf("expected backlog diagnostics without frame contents, got %q", log.String())
+		}
+	default:
+		t.Fatal("unbounded notifications")
+	}
+}
+
+func TestCodexHistoryPressurePreservesNotificationsDuringDelivery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		writer, reader := net.Pipe()
+		defer reader.Close()
+		defer writer.Close()
+		h := &host{client: writer, shutdown: make(chan struct{})}
+		provider := new(bytes.Buffer)
+		p := &providerPool{
+			owner: &host{stdin: struct {
+				io.Writer
+				io.Closer
+			}{provider, nil}},
+			calls: make(map[int64]codexCall),
+		}
+		s := &pooledSession{pool: p, host: h, ready: make(chan struct{}, 1)}
+		defer s.Close()
+		p.sessions = map[string]*pooledSession{h.token: s}
+		reply := []byte(`{"id":1,"result":"` + strings.Repeat("x", 24<<20) + `"}`)
+		dispatch := func(method, id string) {
+			p.calls[1] = codexCall{session: s, method: method, id: json.RawMessage(id)}
+			p.dispatchCodex(reply)
+		}
+		dispatch("thread/read", "4")
+		dispatch("thread/items/list", "5")
+		event := []byte(`{"method":"account/rateLimits/updated","params":{"data":"` + strings.Repeat("y", 9<<20) + `"}}` + "\n")
+		p.dispatchCodex(event)
+		select {
+		case <-h.shutdown:
+			t.Fatal("overlapping history replies exhausted the notification budget")
+		default:
+		}
+		go s.run()
+		synctest.Wait()
+		dispatch("thread/turns/list", "6")
+		decoder := json.NewDecoder(reader)
+		for _, want := range []struct {
+			id, method string
+			rejected   bool
+		}{
+			{"4", "", false}, {"5", "", true}, {"", "account/rateLimits/updated", false}, {"6", "", true},
+		} {
+			var f codexFrame
+			if err := decoder.Decode(&f); err != nil || string(f.ID) != want.id || f.Method != want.method || (len(f.Error) > 0) != want.rejected {
+				t.Fatalf("got id=%s method=%q error=%s decode=%v, want %+v", f.ID, f.Method, f.Error, err, want)
+			}
+		}
+		synctest.Wait()
+		if s.historyBytes != 0 || s.historyErrorBytes != 0 || s.queued != 0 {
+			t.Fatal("delivered frames still consume queue space")
+		}
+		if _, err := s.Write([]byte(`{"id":7,"method":"thread/read"}`)); err != nil {
+			t.Fatal(err)
+		}
+		var request codexFrame
+		if err := json.Unmarshal(provider.Bytes(), &request); err != nil {
+			t.Fatal(err)
+		}
+		p.dispatchCodex([]byte(`{"id":` + string(request.ID) + `,"result":{}}`))
+		var next codexFrame
+		if err := decoder.Decode(&next); err != nil || string(next.ID) != "7" || string(next.Result) != "{}" {
+			t.Fatalf("next request failed: %v, %v", next, err)
+		}
+	})
+}
+
+func TestCodexHistoryReplyExceedsRemainingQueueBudget(t *testing.T) {
+	h := &host{shutdown: make(chan struct{})}
+	s := &pooledSession{host: h, ready: make(chan struct{}, 1)}
+	p := &providerPool{calls: map[int64]codexCall{1: {session: s, method: "thread/turns/list", id: json.RawMessage("5")}}}
+	s.send(make([]byte, maxDetachedBytes-8))
+	p.dispatchCodex([]byte(`{"id":1,"result":{"data":[]}}`))
+	select {
+	case <-h.shutdown:
+		t.Fatal("read closed the session when the notification queue was nearly full")
+	default:
+	}
+	if len(s.queue) != 2 {
+		t.Fatal("history response lost")
+	}
+	var reply codexFrame
+	if err := json.Unmarshal(s.queue[1].data, &reply); err != nil || string(reply.ID) != "5" || len(reply.Error) != 0 || string(reply.Result) != `{"data":[]}` {
+		t.Fatalf("expected successful history reply, got %s (decode error %v)", s.queue[1].data, err)
+	}
+}

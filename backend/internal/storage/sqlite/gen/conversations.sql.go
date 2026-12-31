@@ -7105,12 +7105,14 @@ WHERE t.conversation_id = ?1
   AND t.branch_id = c.active_branch_id
   AND t.state = 'completed' AND t.rolled_back_at IS NULL
   AND t.provider_turn_id <> ''
-  AND EXISTS (
-    SELECT 1 FROM conversation_provider_events e
-    JOIN conversation_branches b ON b.id = c.active_branch_id
-    WHERE e.conversation_id = c.id AND e.branch_id = c.active_branch_id
+  AND t.provider_turn_id IN (
+    SELECT json_extract(e.payload_json, '$.providerTurnId')
+    FROM conversations owner
+    JOIN conversation_branches b ON b.id = owner.active_branch_id
+    JOIN conversation_provider_events e ON e.branch_id = b.id AND e.conversation_id = owner.id
+    WHERE owner.id = ?1
       AND e.method = 'turn.completed'
-      AND json_extract(e.payload_json, '$.providerTurnId') = t.provider_turn_id
+      AND (?3 = '' OR json_extract(e.payload_json, '$.providerTurnId') = ?3)
       AND json_extract(e.payload_json, '$.turnState') = 'completed'
       AND json_extract(e.payload_json, '$.error') IS NULL
       AND COALESCE(json_extract(e.payload_json, '$.providerConversationId'), '') IN ('', b.provider_conversation_id)

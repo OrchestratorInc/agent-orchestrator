@@ -141,7 +141,7 @@ const TAIL_OUTPUT_LIMIT = 64;
 export async function getConversationTail(cfg: ServerConfig, sessionId: string, limit: number, beforeSequence?: number): Promise<ConversationPage> {
 	const query = new URLSearchParams({ limit: String(limit), outputLimit: String(TAIL_OUTPUT_LIMIT) });
 	if (beforeSequence !== undefined) query.set("beforeSequence", String(beforeSequence));
-	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/conversation?${query.toString()}`);
+	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/conversation?${query.toString()}`, undefined, undefined, { priority: "prefetch" });
 	return toSnapshot((await res.json()) as WireSnapshot);
 }
 

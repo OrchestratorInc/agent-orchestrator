@@ -308,7 +308,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 				if o.URL != "" && review.URL == "" {
 					msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
 				}
-				nudges = append(nudges, pendingNudge{key: "review:" + o.URL + ":" + review.ID, sig: string(review.State), msg: msg, maxAttempts: reviewMaxNudge,
+				nudges = append(nudges, pendingNudge{key: reviewNudgeKey(o.URL, review.ID), sig: string(review.State), msg: msg, maxAttempts: reviewMaxNudge,
 					fb: base.with(deliverytelemetry.FeedbackChangesRequested, review.SubmittedAt)})
 			}
 		}
@@ -1368,6 +1368,7 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	defer m.react.mu.Unlock()
 	m.react.seen[key] = sig
 	m.react.attempts[key] = attempts + 1
+	m.react.recordToldLocked(key, id)
 	if strings.HasPrefix(key, "ci:") {
 		delete(m.react.ciResend, prURL)
 	}
