@@ -8117,6 +8117,7 @@
 	"projectBots.objective.title": "Objetivo",
 	"projectBots.objective.placeholder": "¿Hacia qué debería trabajar este orquestador?",
 	"projectBots.routines.title": "Rutinas",
+	"projectBots.routines.customSchedule": "Horario personalizado",
 	"projectBots.routines.next": "Próxima {{time}}",
 	"projectBots.routines.lastRan": "Última ejecución {{time}}",
 	"projectBots.routines.skipped": "Omitida {{time}}: nada cambió",

@@ -7827,6 +7827,7 @@
 	"projectBots.objective.title": "目标",
 	"projectBots.objective.placeholder": "这个编排器应朝什么目标努力?",
 	"projectBots.routines.title": "例行任务",
+	"projectBots.routines.customSchedule": "自定义时间表",
 	"projectBots.routines.next": "下次 {{time}}",
 	"projectBots.routines.lastRan": "上次运行 {{time}}",
 	"projectBots.routines.skipped": "{{time}} 已跳过：无变化",
