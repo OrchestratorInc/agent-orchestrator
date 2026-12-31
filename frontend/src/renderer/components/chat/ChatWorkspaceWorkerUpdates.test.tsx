@@ -1999,6 +1999,176 @@ describe("Orchestrator V2 chat", () => {
 		expect(screen.queryByText("Nothing new.")).not.toBeInTheDocument();
 	});
 
+	describe("quick replies", () => {
+		const replies = [{ label: "Merge it", text: "Yes, merge the links fix.", recommended: true }, { label: "Not yet", text: "Not yet" }];
+		const session = { id: "s1", workspaceId: "p1", workspaceName: "p", title: "Nova", provider: "claude-code", kind: "orchestrator", mode: "chat", status: "idle", updatedAt: at(1), prs: [], cloud: { orgId: "o1", orchestratorV2: true } } as unknown as WorkspaceSession;
+		const event = (sequence: number, type: string, payload: Record<string, unknown>): CloudCpClientEvent => ({ sessionId: "s1", sequence, type, payload, createdAt: at(sequence) });
+		const offer = (turnId: string, detail: unknown = { replies }) => ({ turnId, activity: { id: "quick-replies", kind: "quick_replies", status: "completed", summary: "", detail } });
+		const asked = "The links fix is ready. Merge it?";
+		const cloudEvents = [
+			event(1, "chat.user_message", { turnId: "you", text: "How is it going?" }),
+			event(2, "chat.turn_started", { turnId: "you" }),
+			event(3, "chat.activity", offer("you")),
+			event(4, "chat.assistant_delta", { turnId: "you", itemId: "a", text: asked, attempt: 1 }),
+			event(5, "chat.turn_completed", { turnId: "you" }),
+		];
+		const localChat = (): ConversationSnapshot => {
+			const value = snapshot([{ ...automation("you", 1, "How is it going?"), origin: "human" }, reply("you", 1, asked)]);
+			value.turns[0]!.quickReplies = { replies, sequence: 11 };
+			return value;
+		};
+		const later = (item: ConversationItem, state: ConversationTurn["state"] = "completed"): ConversationSnapshot => {
+			const value = localChat();
+			return { ...value, latestSequence: item.sequence, items: [...value.items, item], turns: [...value.turns, { id: item.turnId!, state, requestedAt: item.createdAt }] };
+		};
+		const show = (value: ConversationSnapshot, props: Partial<ComponentProps<typeof ChatWorkspace>> = {}) => {
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			queryClient.setQueryData(workspaceQueryKey, []);
+			const chat = (next: ConversationSnapshot, more = props) => (
+				<QueryClientProvider client={queryClient}>
+					<TooltipProvider>
+						<BubbleReplies.Provider value>
+							<ChatWorkspace snapshot={{ ...next, items: botChatItems(next.items) }} wakeTurnIds={daemonTurnIds(next)} sessionRole="orchestrator" orchestratorV2 onSend={vi.fn()} {...more} />
+						</BubbleReplies.Provider>
+					</TooltipProvider>
+				</QueryClientProvider>
+			);
+			const view = render(chat(value));
+			return (next: ConversationSnapshot, more?: typeof props) => view.rerender(chat(next, { ...props, ...more }));
+		};
+		const strip = () => screen.queryByRole("group", { name: "Suggested replies" });
+
+		it.each([
+			["a local or remote chat", localChat],
+			["a Cloud chat", () => toSnapshot(session, cloudEvents)],
+		])("sends a pick once as the user's message in %s", async (_name, chat) => {
+			let accept = () => {};
+			const onSend = vi.fn(() => new Promise<void>((resolve) => { accept = resolve; }));
+			show(chat(), { onSend });
+			const chips = within(strip()!).getAllByRole("button");
+			expect(chips.map((chip) => chip.textContent)).toEqual(["Merge it, Recommended", "Not yet"]);
+			expect(strip()!.closest("[data-chat-message-role='assistant']")).toHaveTextContent(asked);
+			fireEvent.click(chips[0]!);
+			fireEvent.click(chips[0]!);
+			fireEvent.click(chips[1]!);
+			expect(chips.every((chip) => (chip as HTMLButtonElement).disabled)).toBe(true);
+			await act(async () => accept());
+			expect(onSend).toHaveBeenCalledTimes(1);
+			expect((onSend.mock.calls as unknown[][])[0]!.slice(0, 2)).toEqual(["Yes, merge the links fix.", undefined]);
+			expect(strip()).not.toBeInTheDocument();
+		});
+
+		it("offers the replies again under the same message id when a send fails", async () => {
+			const onSend = vi.fn().mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"))
+				.mockRejectedValueOnce(Object.assign(new Error("switching"), { code: "CHAT_INTERFACE_TRANSITION" })).mockResolvedValueOnce(undefined);
+			show(localChat(), { onSend });
+			const pick = async (name: RegExp, sends: number) => {
+				await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
+				fireEvent.click(screen.getByRole("button", { name }));
+				await waitFor(() => expect(onSend).toHaveBeenCalledTimes(sends));
+			};
+			await pick(/Merge it/, 1);
+			expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t send your message");
+			await pick(/Not yet/, 2);
+			await pick(/Merge it/, 3);
+			await pick(/Merge it/, 4);
+			await waitFor(() => expect(strip()).not.toBeInTheDocument());
+			const [merge, notYet, ...mergeAgain] = onSend.mock.calls.map((call) => call[2] as string);
+			expect(merge).toMatch(/\S/);
+			expect(notYet).toMatch(/\S/);
+			expect(notYet).not.toBe(merge);
+			expect(mergeAgain).toEqual([merge, merge]);
+		});
+
+		it("shows them only under the orchestrator's latest message, until the user writes", () => {
+			const update = show(localChat());
+			expect(strip()).toBeInTheDocument();
+			update(localChat(), { localEchos: [{ clientMessageId: "c1", text: "Hold on", createdAt: at(2) }] });
+			expect(strip()).not.toBeInTheDocument();
+			update(later({ ...automation("next", 2, "Hold on"), origin: "human" }, "queued"));
+			expect(strip()).not.toBeInTheDocument();
+			update(later(automation("wake", 2, "Why you woke: the audit finished.")));
+			expect(strip()).toBeInTheDocument();
+			update(later({ kind: "activity", id: "told", turnId: "wake", sequence: 23, revision: 0, activityKind: "system", status: "completed", summary: "Audit is clean.", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Audit is clean." } }, createdAt: at(2) }));
+			expect(strip()).not.toBeInTheDocument();
+		});
+
+		it("sits under a wake's message, and not under one the user never sees", () => {
+			const wake = [
+				event(6, "chat.user_message", { turnId: "wake", origin: "automation", text: "Why you woke: Audit finished." }),
+				event(7, "chat.turn_started", { turnId: "wake" }),
+				event(8, "chat.activity", offer("wake")),
+				event(9, "chat.assistant_delta", { turnId: "wake", itemId: "b", text: "[ask] Audit is clean. Merge it?", attempt: 1 }),
+				event(10, "chat.turn_completed", { turnId: "wake" }),
+			];
+			const told = event(11, "chat.activity", { turnId: "wake", activity: { id: "t", kind: "system", status: "completed", summary: "Audit is clean. Merge it?", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Audit is clean. Merge it?", wakeKey: "w" } } } });
+			const update = show(toSnapshot(session, wake));
+			expect(strip()).not.toBeInTheDocument();
+			update(toSnapshot(session, [...wake, told]));
+			expect(strip()!.closest("[data-orchestrator-message='tell']")).toHaveTextContent("Audit is clean. Merge it?");
+		});
+
+		it("goes once the turn that offered them works on or takes in another message", () => {
+			const update = show(localChat());
+			const since = (item: Partial<ConversationActivity>, text = "The audit failed. Delete the old branch?"): ConversationSnapshot => {
+				const value = localChat();
+				const step = { kind: "activity", id: "step", turnId: "you", sequence: 13, revision: 0, status: "completed", createdAt: at(1), ...item } as ConversationActivity;
+				return { ...value, latestSequence: 14, items: [...value.items, step, { ...reply("you", 1, text), id: "last", sequence: 14 }] };
+			};
+			expect(strip()).toBeInTheDocument();
+			update(since({ activityKind: "command", summary: "git branch" }));
+			expect(screen.getByText("The audit failed. Delete the old branch?")).toBeInTheDocument();
+			expect(strip()).not.toBeInTheDocument();
+			update(since({ activityKind: "system", summary: "The audit failed.", detail: { event: "steer", senderSessionId: "w1", text: "The audit failed." } }));
+			expect(strip()).not.toBeInTheDocument();
+			const answered = (sequence: number, ...more: ConversationItem[]): ConversationSnapshot => {
+				const value = localChat();
+				value.turns[0]!.quickReplies = { replies, sequence };
+				return { ...value, latestSequence: 14, items: [...value.items, ...more] };
+			};
+			const asks = localChat().items.at(-1)!.sequence;
+			const late = (activityKind: ConversationActivity["activityKind"], summary: string) =>
+				answered(asks, { kind: "activity", id: "step", turnId: "you", sequence: 13, revision: 0, activityKind, status: "completed", summary, createdAt: at(1) });
+			for (const summary of ["mcp__ao__suggest_replies", "ao: suggest_replies"]) {
+				update(late("mcp_tool", summary));
+				expect(strip()).toBeInTheDocument();
+			}
+			update(late("mcp_tool", "Inspect suggest_replies validation"));
+			expect(strip()).not.toBeInTheDocument();
+			update(late("reasoning", "Thinking"));
+			expect(strip()).toBeInTheDocument();
+			update(answered(asks - 1, { ...reply("you", 1, "Actually, delete the old branch?"), id: "last", sequence: 14 }));
+			expect(strip()).not.toBeInTheDocument();
+		});
+
+		it("stays under its message when a later wake offers replies the user never sees", () => {
+			const update = show(localChat());
+			const silent = later(automation("wake", 2, "Why you woke: the audit finished."));
+			silent.items = [...silent.items, reply("wake", 2, "[silent] Nothing new.")];
+			silent.turns[1]!.quickReplies = { replies: [{ label: "Yes", text: "Yes" }, { label: "No", text: "No" }], sequence: 21 };
+			update(silent);
+			expect(within(strip()!).getByRole("button", { name: /Merge it/ })).toBeInTheDocument();
+		});
+
+		it("can't be picked while messages can't be sent, as when the host is away", () => {
+			const onSend = vi.fn();
+			show(localChat(), { onSend, hostAway: true, sendBlockedReason: "Can't reach the host" });
+			const chip = screen.getByRole("button", { name: /Merge it/ });
+			expect(chip).toBeDisabled();
+			fireEvent.click(chip);
+			expect(onSend).not.toHaveBeenCalled();
+		});
+
+		it("ignores replies it cannot draw", () => {
+			const events = (detail: unknown) => cloudEvents.map((entry) => (entry.sequence === 3 ? event(3, "chat.activity", offer("you", detail)) : entry));
+			const update = show(toSnapshot(session, events({ replies: [{ label: "Only one", text: "Only one" }, { label: 3 }, null] })));
+			expect(screen.getByText(asked)).toBeInTheDocument();
+			expect(strip()).not.toBeInTheDocument();
+			update(toSnapshot(session, events("later format")));
+			expect(strip()).not.toBeInTheDocument();
+		});
+	});
+
 	it("draws no bubble or working row for Cloud wakes and feedback that end in an ellipsis, or for one before a reply, live or replayed", () => {
 		const session = { id: "s1", workspaceId: "p1", workspaceName: "p", title: "Nova", provider: "claude-code", kind: "orchestrator", mode: "chat", status: "working", updatedAt: at(1), prs: [], cloud: { orgId: "o1", orchestratorV2: true } } as unknown as WorkspaceSession;
 		const event = (sequence: number, type: string, payload: Record<string, unknown>): CloudCpClientEvent => ({ sessionId: "s1", sequence, type, payload, createdAt: at(sequence) });

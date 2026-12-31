@@ -70,6 +70,7 @@ These are not taste. `src/renderer/design-system-guard.test.ts` fails CI on text
 
 ## Other invariants
 
+- A change to how the chat shows a message must also be right in the sidebar row's last-message preview. Both read a message through `src/renderer/lib/chat-message-words.ts`; put the rule in the chat function it calls, never in `bot-message-preview.ts`.
 - User-visible text goes through i18n. Add each key to `en.json` **and** every other catalog in `src/renderer/i18n/`; tests fail on a missing key or on hardcoded English JSX.
 - Never hand-edit `src/api/schema.ts` or `src/renderer/routeTree.gen.ts`.
 - Changes to main, preload or IPC need an Electron restart; the renderer hot reloads.

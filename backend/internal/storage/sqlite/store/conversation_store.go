@@ -16,6 +16,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/quickreply"
 )
 
 // Conversation persistence for Chat sessions.
@@ -4480,6 +4481,29 @@ func (s *Store) SetTurnArtifacts(
 	return rows > 0, nil
 }
 
+// SetTurnQuickReplies records the one-click replies offered with a provider
+// turn's message, replacing any earlier ones. It reports whether a turn matched.
+func (s *Store) SetTurnQuickReplies(ctx context.Context, conversationID, providerTurnID string, replies []quickreply.Reply) (bool, error) {
+	if providerTurnID == "" {
+		return false, nil
+	}
+	encoded, err := json.Marshal(domain.ConversationQuickReplies{Replies: replies})
+	if err != nil {
+		return false, errors.Errorf("encode quick replies for %s: %w", providerTurnID, err)
+	}
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	rows, err := q.UpdateConversationTurnQuickReplies(ctx, gen.UpdateConversationTurnQuickRepliesParams{
+		QuickRepliesJson: string(encoded),
+		ConversationID:   conversationID,
+		ProviderTurnID:   providerTurnID,
+	})
+	if err != nil {
+		return false, errors.Errorf("set quick replies for %s: %w", providerTurnID, err)
+	}
+	return rows > 0, nil
+}
+
 // ResolveApproval marks an approval answered. It only matches a still-pending
 // row, so a card the user left on screen cannot answer a newer request.
 func (s *Store) ResolveApproval(
@@ -6042,6 +6066,12 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 			turn.Artifacts = &artifacts
 		}
 	}
+	if row.QuickRepliesJson != "" {
+		var quick domain.ConversationQuickReplies
+		if err := json.Unmarshal([]byte(row.QuickRepliesJson), &quick); err == nil && len(quick.Replies) > 0 {
+			turn.QuickReplies = &quick
+		}
+	}
 	if row.PlanJson != "" {
 		var plan domain.ConversationPlan
 		// Dropped rather than surfaced half decoded, the same rule the diff follows: a
@@ -6133,6 +6163,35 @@ func (s *Store) ProviderEventsSince(
 		return nil, errors.Errorf("select provider events for %s: %w", conversationID, err)
 	}
 	return rows, nil
+}
+
+// PruneProviderEvents settles the rows received before before in the next
+// window of archive rows after afterID. It deletes rows no replay can bring
+// back, empties the payloads of the rest, and returns the id of the window's
+// last old row to continue from; it returns afterID when the window has none.
+func (s *Store) PruneProviderEvents(ctx context.Context, afterID int64, before time.Time, window int64) (next, deleted int64, err error) {
+	end, err := s.qr.SelectProviderEventWindowEnd(ctx, gen.SelectProviderEventWindowEndParams{
+		AfterID: afterID, WindowRows: window, Before: before.UTC(),
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return afterID, 0, nil
+	}
+	if err != nil {
+		return afterID, 0, errors.Errorf("read provider event window: %w", err)
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	err = s.inTx(ctx, "prune provider events", func(q *gen.Queries) error {
+		if deleted, err = q.DeleteSettledProviderEvents(ctx, gen.DeleteSettledProviderEventsParams{AfterID: afterID, ThroughID: end, Before: before.UTC()}); err != nil {
+			return err
+		}
+		_, err = q.ClearSettledProviderEventPayloads(ctx, gen.ClearSettledProviderEventPayloadsParams{AfterID: afterID, ThroughID: end, Before: before.UTC()})
+		return err
+	})
+	if err != nil {
+		return afterID, 0, err
+	}
+	return end, deleted, nil
 }
 
 type steerRetryInput struct {

@@ -73,19 +73,49 @@ func TestLatestReturnsOnlyTheNewestMissedRun(t *testing.T) {
 
 func TestDescribe(t *testing.T) {
 	cases := map[string]string{
-		"30 18 * * *":   "Every day at 6:30 pm",
-		"0 9 * * 1-5":   "Weekdays at 9:00 am",
-		"0 9,17 * * *":  "Every day at 9:00 am and 5:00 pm",
-		"15 10 * * mon": "Every Monday at 10:15 am",
-		"0 8 1 * *":     "Monthly on day 1 at 8:00 am",
-		"*/30 * * * *":  "Every 30 minutes",
-		"0 */2 * * *":   "Every 2 hours at :00",
-		"0 9 1-7 * 1":   "0 9 1-7 * 1",
-		"0 9 * 1,6 *":   "0 9 * 1,6 *",
+		"30 3 * * *":           "Every day at 3:30 am",
+		"30 18 * * *":          "Every day at 6:30 pm",
+		"0 0 * * *":            "Every day at 12:00 am",
+		"0 9,17 * * *":         "Every day at 9:00 am and 5:00 pm",
+		"0 */8 * * *":          "Every day at 12:00 am, 8:00 am and 4:00 pm",
+		"0 9,10,14,18 * * *":   "Every day at 9:00 am, 10:00 am, 2:00 pm and 6:00 pm",
+		"0 9 * * 0-6":          "Every day at 9:00 am",
+		"0 9 * * 1-5":          "Weekdays at 9:00 am",
+		"0 9 * * MON-FRI":      "Weekdays at 9:00 am",
+		"0 9 * * 1,2,3,4,5":    "Weekdays at 9:00 am",
+		"0 9 * * 6,7":          "Weekends at 9:00 am",
+		"15 10 * * mon":        "Every Monday at 10:15 am",
+		"0 9 * * 1-3":          "Every Monday to Wednesday at 9:00 am",
+		"0 9 * * 1,3,5":        "Every Monday, Wednesday, Friday at 9:00 am",
+		"0 9,17 * * 1,7":       "Every Sunday, Monday at 9:00 am and 5:00 pm",
+		"* * * * *":            "Every minute",
+		"*/15 * * * *":         "Every 15 minutes",
+		"0,30 * * * *":         "Every 30 minutes",
+		"15 * * * *":           "Every hour at :15",
+		"*/45 * * * *":         "Every hour at :00 and :45",
+		"0 */2 * * *":          "Every 2 hours at :00",
+		"0 */5 * * *":          "Every 5 hours from 12:00 am to 8:00 pm",
+		"0 9-17 * * 1-5":       "Weekdays, every hour from 9:00 am to 5:00 pm",
+		"*/15 9-17 * * 1-5":    "Weekdays, every 15 minutes from 9:00 am to 5:45 pm",
+		"5,35 9,12,18 * * *":   "Every day at :05 and :35 past 9 am, 12 pm and 6 pm",
+		"0 8 1 * *":            "Monthly on day 1 at 8:00 am",
+		"0 8 1,15 * *":         "Monthly on days 1 and 15 at 8:00 am",
+		"0 8 1-7,20 * *":       "Monthly on days 1 to 7 and 20 at 8:00 am",
+		"0 9 1 1 *":            "Yearly on January 1 at 9:00 am",
+		"0 9 29 2 *":           "On day 29 of February at 9:00 am",
+		"0 9 1 jan,jul *":      "On day 1 of January and July at 9:00 am",
+		"0 9 * 1,6 *":          "Every day at 9:00 am in January and June",
+		"*/30 * * 12 1-5":      "Weekdays, every 30 minutes in December",
+		"0 9 1-7 * 1":          "On days 1 to 7 of the month and every Monday at 9:00 am",
+		"0 9 1 * 1-5":          "On day 1 of the month and weekdays at 9:00 am",
+		"0 9 1-31 * 1":         "Every day at 9:00 am",
+		"  30   3  *  *  *   ": "Every day at 3:30 am",
+		"0 25 * * *":           "0 25 * * *",
+		"@daily":               "@daily",
 	}
 	for expr, want := range cases {
 		if got := Describe(expr); got != want {
-			t.Fatalf("Describe(%q) = %q, want %q", expr, got, want)
+			t.Errorf("Describe(%q) = %q, want %q", expr, got, want)
 		}
 	}
 }
