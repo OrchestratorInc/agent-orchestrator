@@ -40,12 +40,16 @@ func runFakePerplexity(dir string, args []string) int {
 			return 3
 		}
 		fmt.Println(`{"signed_in":true,"email":"dev@example.test","capabilities":{"plan":{"tier":"pro"}}}`)
-	case call == "computer usage --non-interactive":
+	case strings.HasPrefix(call, "computer usage "):
 		if _, err := os.Stat(filepath.Join(dir, "usage-fails")); err == nil {
 			return 1
 		}
 		if _, err := os.Stat(filepath.Join(dir, "usage-hangs")); err == nil {
 			time.Sleep(time.Minute)
+		}
+		if call == "computer usage --json" {
+			fmt.Println(`{"balance":{"kind":"seat","seat_used":1.0,"seat_total":5.0,"pool_used":0.0,"pool_depleted":false,"pool_cap":null},"included":null}`)
+			return 0
 		}
 		fmt.Println("This seat: 1.00 credit used of 5.00 credits\n- Organization pool: 0.00 credits used\n- Usage and billing: https://www.perplexity.ai/account/usage")
 	case call == "device status --json":

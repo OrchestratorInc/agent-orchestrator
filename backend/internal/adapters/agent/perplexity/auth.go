@@ -37,11 +37,11 @@ func (p *Plugin) authStatus(ctx context.Context, readUsage bool) (ports.AgentAut
 	}
 	usageCtx, cancelUsage := context.WithTimeout(ctx, 8*time.Second)
 	defer cancelUsage()
-	usage := make(chan string, 1)
+	usage := make(chan accountUsage, 1)
 	if readUsage {
-		go func() { usage <- accountUsage(usageCtx, binary) }()
+		go func() { usage <- readAccountUsage(usageCtx, binary) }()
 	} else {
-		usage <- ""
+		usage <- accountUsage{}
 	}
 	var identity domain.AgentAccountIdentity
 	status, steps, err := authprobe.CLIStatusWithDiagnostics(ctx, binary, [][]string{accountStatusArgs}, 15*time.Second, func(output []byte) (ports.AgentAuthStatus, bool) {
@@ -65,34 +65,17 @@ func (p *Plugin) authStatus(ctx context.Context, readUsage bool) (ports.AgentAut
 	case "connected":
 		steps = append(steps, domain.NewAgentAuthDiagnostic("perplexity device status", "perplexity_connected"))
 	}
+	var balance accountUsage
 	select {
-	case identity.Usage = <-usage:
+	case balance = <-usage:
 	case <-usageCtx.Done():
 		select {
-		case identity.Usage = <-usage:
+		case balance = <-usage:
 		default:
 		}
 	}
+	identity.Usage, identity.UsageDetails = balance.text, balance.details
 	return status, identity, steps, nil
-}
-
-// accountUsage reads the text output because only it covers every kind of plan.
-func accountUsage(ctx context.Context, binary string) string {
-	cmd := process.CommandContext(ctx, binary, "computer", "usage", "--non-interactive")
-	process.ConfigureTreeCancellation(cmd)
-	cmd.WaitDelay = 100 * time.Millisecond
-	output, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	var lines []string
-	for line := range strings.Lines(string(output)) {
-		line = strings.TrimPrefix(strings.TrimSpace(line), "- ")
-		if line != "" && !strings.Contains(line, "https://") {
-			lines = append(lines, line)
-		}
-	}
-	return strings.Join(lines, " · ")
 }
 
 // ConnectedDeviceID is the id Perplexity knows this computer by, or empty when it is not known to be connected.

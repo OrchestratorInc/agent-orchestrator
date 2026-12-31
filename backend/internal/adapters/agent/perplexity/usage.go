@@ -1,0 +1,151 @@
+package perplexity
+
+import (
+	"context"
+	"encoding/json"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/process"
+)
+
+// accountUsage is the account's balance in the CLI's own words and as amounts.
+type accountUsage struct {
+	text    string
+	details *domain.AgentAccountBalance
+}
+
+// readAccountUsage reads both outputs of `perplexity computer usage`. Only the
+// JSON gives exact amounts and reset times, and only the text covers every kind
+// of plan and the Engineering bonus (2026.12.26).
+func readAccountUsage(ctx context.Context, binary string) accountUsage {
+	report := make(chan []byte, 1)
+	go func() { report <- usageOutput(ctx, binary, "--json") }()
+	lines := usageLines(usageOutput(ctx, binary, "--non-interactive"))
+	return accountUsage{text: strings.Join(lines, " · "), details: parseUsage(<-report, lines)}
+}
+
+func usageOutput(ctx context.Context, binary, format string) []byte {
+	cmd := process.CommandContext(ctx, binary, "computer", "usage", format)
+	process.ConfigureTreeCancellation(cmd)
+	cmd.WaitDelay = 100 * time.Millisecond
+	output, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	return output
+}
+
+func usageLines(output []byte) []string {
+	var lines []string
+	for line := range strings.Lines(string(output)) {
+		line = strings.TrimPrefix(strings.TrimSpace(line), "- ")
+		if line != "" && !strings.Contains(line, "https://") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+type includedReport struct {
+	PercentUsed *float64   `json:"percent_used"`
+	ResetsAt    *time.Time `json:"resets_at"`
+}
+
+func (r *includedReport) usage(kind domain.AgentIncludedUsageKind) (domain.AgentIncludedUsage, bool) {
+	if r == nil || r.PercentUsed == nil {
+		return domain.AgentIncludedUsage{}, false
+	}
+	return domain.AgentIncludedUsage{Kind: kind, UsedPercent: min(max(*r.PercentUsed, 0), 100), ResetsAt: r.ResetsAt}, true
+}
+
+const engineeringPrefix = "Perplexity for Engineering:"
+
+var engineeringLine = regexp.MustCompile(`^` + engineeringPrefix + ` ([\d,]+(?:\.\d+)?) credits? used, ([\d,]+(?:\.\d+)?) credits? total$`)
+
+// parseUsage is nil when any part of the balance is not recognized, so that the
+// CLI's own words are shown instead of an incomplete breakdown.
+func parseUsage(output []byte, lines []string) *domain.AgentAccountBalance {
+	var report struct {
+		Balance *struct {
+			Kind         string   `json:"kind"`
+			Credits      *float64 `json:"credits"`
+			SeatUsed     *float64 `json:"seat_used"`
+			SeatTotal    *float64 `json:"seat_total"`
+			PoolUsed     *float64 `json:"pool_used"`
+			PoolCap      *float64 `json:"pool_cap"`
+			PoolDepleted bool     `json:"pool_depleted"`
+		} `json:"balance"`
+		Included *struct {
+			Kind string `json:"kind"`
+			includedReport
+			Instant     *includedReport `json:"instant"`
+			HigherModes *includedReport `json:"higher_modes"`
+		} `json:"included"`
+		IncludedError json.RawMessage `json:"included_error"`
+	}
+	if json.Unmarshal(output, &report) != nil {
+		return nil
+	}
+	var usage domain.AgentAccountBalance
+	if balance := report.Balance; balance != nil {
+		switch {
+		case balance.Kind == "credits" && balance.Credits != nil:
+			usage.Credits = balance.Credits
+		case balance.Kind == "seat" && balance.SeatUsed != nil && balance.SeatTotal != nil:
+			usage.Seat = &domain.AgentCreditAllowance{Used: *balance.SeatUsed, Total: *balance.SeatTotal}
+			if balance.PoolUsed != nil {
+				usage.Pool = &domain.AgentCreditPool{Used: *balance.PoolUsed, Cap: balance.PoolCap, Depleted: balance.PoolDepleted}
+			}
+		default:
+			return nil
+		}
+	}
+	if included := report.Included; included != nil {
+		if included.Kind != string(domain.AgentIncludedUsageWeekly) {
+			return nil
+		}
+		for _, part := range []struct {
+			kind   domain.AgentIncludedUsageKind
+			report *includedReport
+		}{
+			{domain.AgentIncludedUsageWeekly, &included.includedReport},
+			{domain.AgentIncludedUsageInstant, included.Instant},
+			{domain.AgentIncludedUsageHigherModes, included.HigherModes},
+		} {
+			if item, ok := part.report.usage(part.kind); ok {
+				usage.Included = append(usage.Included, item)
+			}
+		}
+		if len(usage.Included) == 0 {
+			return nil
+		}
+	}
+	usage.IncludedUnavailable = len(report.IncludedError) > 0 && string(report.IncludedError) != "null"
+	for _, line := range lines {
+		if !strings.HasPrefix(line, engineeringPrefix) {
+			continue
+		}
+		match := engineeringLine.FindStringSubmatch(line)
+		if match == nil {
+			return nil
+		}
+		used, usedErr := parseCredits(match[1])
+		total, totalErr := parseCredits(match[2])
+		if usedErr != nil || totalErr != nil {
+			return nil
+		}
+		usage.Bonus = &domain.AgentCreditAllowance{Used: used, Total: total}
+	}
+	if report.Balance == nil && usage.Bonus == nil && len(usage.Included) == 0 && !usage.IncludedUnavailable {
+		return nil
+	}
+	return &usage
+}
+
+func parseCredits(value string) (float64, error) {
+	return strconv.ParseFloat(strings.ReplaceAll(value, ",", ""), 64)
+}
