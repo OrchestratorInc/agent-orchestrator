@@ -370,11 +370,6 @@ export function isExploratoryTool(activity: StepActivity): boolean {
 
 const TOOL_KIND_ICONS: Partial<Record<string, StepIcon>> = { read: "read", search: "search", fetch: "web" };
 
-/**
- * Parse a web search query into a clean domain chip (when `site:` is used) and
- * human-scannable query terms with raw search operators (`site:`, `OR`, `AND`,
- * `filetype:`, quotes, negative filters) stripped. The raw query stays in `targetTitle`.
- */
 function webSearchDetailQuery(
 	detail: StepActivity["detail"] | undefined,
 	input?: (key: string) => string | undefined,
@@ -490,6 +485,11 @@ function webSearchPageURL(detail: StepActivity["detail"] | undefined): string | 
 	return action && WEB_SEARCH_PAGE_ACTION_TYPES.has(action.type) ? action.url : undefined;
 }
 
+/**
+ * Parse a web search query into a clean domain chip (when `site:` is used) and
+ * human-scannable query terms with raw search operators (`site:`, `OR`, `AND`,
+ * `filetype:`, quotes, negative filters) stripped. The raw query stays in `targetTitle`.
+ */
 function parseWebSearchQuery(raw: string): { site?: string; query?: string } {
 	const siteMatch = /(?:^|\s)site:([^\s"')]+)/i.exec(raw);
 	let site: string | undefined;
