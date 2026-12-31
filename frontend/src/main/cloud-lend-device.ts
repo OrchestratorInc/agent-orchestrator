@@ -105,6 +105,14 @@ export function createCloudLendDevice(deps: CloudLendDeviceDeps) {
 		return { ...current, account, token: encrypted.toString("base64") };
 	};
 
+	const readToken = (current: Stored): string | undefined => {
+		try {
+			return current.token && deps.decrypt(Buffer.from(current.token, "base64"));
+		} catch {
+			return undefined;
+		}
+	};
+
 	return {
 		async status(): Promise<CloudLendStatus> {
 			const [current, account] = await Promise.all([load(), deps.account()]);
@@ -122,7 +130,7 @@ export function createCloudLendDevice(deps: CloudLendDeviceDeps) {
 				if (on) {
 					const account = await deps.account();
 					if (!account) throw new AoError("CLOUD_LEND_SIGNED_OUT", "Sign in to Orchestrator Cloud to use this.");
-					if (!current.token || current.account !== account) current = await register(current, account);
+					if (!readToken(current) || current.account !== account) current = await register(current, account);
 				}
 				return { ...current, rows: { screen: on, browser: false } };
 			});
@@ -131,11 +139,9 @@ export function createCloudLendDevice(deps: CloudLendDeviceDeps) {
 		async device(): Promise<{ deviceId: string; token: string } | null> {
 			const [current, account] = await Promise.all([load(), deps.account()]);
 			if (!current.token || !account || current.account !== account) return null;
-			try {
-				return { deviceId: current.deviceId, token: deps.decrypt(Buffer.from(current.token, "base64")) };
-			} catch {
-				return null;
-			}
+			const token = readToken(current);
+			if (!token) throw new AoError("CLOUD_LEND_KEY_UNREADABLE", "This computer can't read its lending key.");
+			return { deviceId: current.deviceId, token };
 		},
 		/** AO Cloud revoked the token: forget it and switch every row off. */
 		forget(): Promise<void> {

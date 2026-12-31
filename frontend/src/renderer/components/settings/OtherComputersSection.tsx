@@ -63,6 +63,7 @@ function CloudLendRow() {
 		if (error) return <span className="text-error" role="alert">{error}</span>;
 		if (view && !view.signedIn) return t("settings.otherComputers.cloudSignedOut");
 		if (view?.screen && view.state === "connected") return t("settings.otherComputers.connected");
+		if (view?.screen && view.state === "no-key") return <span className="text-error">{t("settings.otherComputers.cloudKeyUnreadable")}</span>;
 		if (view?.screen && view.state === "unreachable") return <span className="text-error">{t("settings.otherComputers.unreachable")}</span>;
 		return t("settings.otherComputers.cloudDescription");
 	};

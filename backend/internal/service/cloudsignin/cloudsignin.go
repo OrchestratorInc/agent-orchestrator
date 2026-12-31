@@ -17,8 +17,12 @@ import (
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
-// linkWait bounds how long the sign-in provider may take to issue a link.
-const linkWait = 30 * time.Second
+const (
+	// linkWait bounds how long the sign-in provider may take to issue a link.
+	linkWait = 30 * time.Second
+	// linkLeft is how long a link must still work to be given out again.
+	linkLeft = time.Minute
+)
 
 // Errors Start returns.
 var (
@@ -38,10 +42,14 @@ type Service struct {
 	// Executable is the ao to run.
 	Executable func() (string, error)
 
+	// starting lets one caller at a time get a link, so a second one gets the same.
+	starting sync.Mutex
+
 	mu      sync.Mutex
 	attempt int
 	stop    context.CancelFunc
 	outcome domain.CloudSignInOutcome
+	link    domain.CloudSignInLink
 }
 
 // event is one line of `ao login --events`.
@@ -88,9 +96,11 @@ func (s *Service) savedUser() (string, bool) {
 	return login.UserID, login.RefreshToken == ""
 }
 
-// Start asks the sign-in provider for a new link and code, ending an earlier attempt. The sign-in is kept only
-// if it is for the account this machine is linked to.
+// Start gives the link and code of the sign-in still waiting, so two devices can show the same one, or asks the
+// sign-in provider for a new one. The sign-in is kept only if it is for the account this machine is linked to.
 func (s *Service) Start(ctx context.Context) (domain.CloudSignInLink, error) {
+	s.starting.Lock()
+	defer s.starting.Unlock()
 	switch state, _ := s.State(); state {
 	case domain.CloudSignInSignedIn:
 		return domain.CloudSignInLink{}, ErrSignedIn
@@ -106,12 +116,18 @@ func (s *Service) Start(ctx context.Context) (domain.CloudSignInLink, error) {
 	}
 	run, stop := context.WithCancel(context.WithoutCancel(ctx))
 	s.mu.Lock()
+	if s.stop != nil && time.Until(s.link.ExpiresAt) > linkLeft {
+		link := s.link
+		s.mu.Unlock()
+		stop()
+		return link, nil
+	}
 	if s.stop != nil {
 		s.stop()
 	}
 	s.attempt++
 	attempt := s.attempt
-	s.stop, s.outcome = stop, domain.CloudSignInPending
+	s.stop, s.outcome, s.link = stop, domain.CloudSignInPending, domain.CloudSignInLink{}
 	s.mu.Unlock()
 
 	cmd := aoprocess.CommandContext(run, executable, "login", "--events", "--for-account", s.Owner())
@@ -159,6 +175,11 @@ func (s *Service) Start(ctx context.Context) (domain.CloudSignInLink, error) {
 	select {
 	case link, ok := <-links:
 		if ok && link.URL != "" && link.Code != "" {
+			s.mu.Lock()
+			if s.stop != nil {
+				s.link = link
+			}
+			s.mu.Unlock()
 			return link, nil
 		}
 		err = ErrNoLink
@@ -175,7 +196,7 @@ func (s *Service) finish(attempt int, outcome domain.CloudSignInOutcome) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.attempt == attempt {
-		s.outcome, s.stop = outcome, nil
+		s.outcome, s.stop, s.link = outcome, nil, domain.CloudSignInLink{}
 	}
 }
 

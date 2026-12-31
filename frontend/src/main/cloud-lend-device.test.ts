@@ -59,6 +59,17 @@ describe("cloud lend device", () => {
 		await expect(device.setScreen(true)).rejects.toMatchObject({ code: "CLOUD_LEND_SIGNED_OUT" });
 	});
 
+	it("says when the key can't be read, and makes a new one only when switched on again", async () => {
+		const { deps, device, request } = await setup();
+		await device.setScreen(true);
+		deps.decrypt = () => { throw new Error("keychain changed"); };
+		await expect(device.device()).rejects.toMatchObject({ code: "CLOUD_LEND_KEY_UNREADABLE" });
+		expect(request).toHaveBeenCalledTimes(1);
+		await device.setScreen(false);
+		await device.setScreen(true);
+		expect(request).toHaveBeenCalledTimes(2);
+	});
+
 	it("refuses without a keychain, and when AO Cloud refuses", async () => {
 		const noKeychain = await setup({ encrypt: () => null });
 		await expect(noKeychain.device.setScreen(true)).rejects.toMatchObject({ code: "CLOUD_LEND_NO_KEYCHAIN" });

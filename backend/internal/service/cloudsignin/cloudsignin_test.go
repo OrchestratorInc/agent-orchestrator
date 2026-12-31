@@ -20,7 +20,7 @@ func TestSignInGivesAFreshLinkOnlyToASignedOutMachine(t *testing.T) {
 	script := `#!/bin/sh
 [ "$*" = "login --events --for-account user_1" ] || exit 9
 n=$(cat "` + dir + `/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "` + dir + `/n"
-echo '{"event":"link","link":"https://auth.example/device","code":"CODE-'$n'","expiresInSeconds":300}'
+echo '{"event":"link","link":"https://auth.example/device","code":"CODE-'$n'","expiresInSeconds":'$(cat "` + dir + `/lasts")'}'
 while [ ! -e "` + dir + `/answer" ]; do sleep 0.02; done
 cat "` + dir + `/answer"
 `
@@ -60,10 +60,14 @@ cat "` + dir + `/answer"
 		t.Fatal(err)
 	}
 
-	for _, code := range []string{"CODE-1", "CODE-2"} {
+	// A second device gets the same link while it works, and a new one when it is about to run out.
+	for _, want := range []struct{ code, lasts string }{{"CODE-1", "30"}, {"CODE-2", "300"}, {"CODE-2", "300"}} {
+		if err := os.WriteFile(filepath.Join(dir, "lasts"), []byte(want.lasts), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		link, err := service.Start(context.Background())
-		if err != nil || link.Code != code || time.Until(link.ExpiresAt) < 4*time.Minute {
-			t.Fatalf("link = %+v, %v; want %s", link, err, code)
+		if err != nil || link.Code != want.code {
+			t.Fatalf("link = %+v, %v; want %s", link, err, want.code)
 		}
 	}
 	if state, outcome := service.State(); state != domain.CloudSignInSignedOut || outcome != domain.CloudSignInPending {

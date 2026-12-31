@@ -117,6 +117,7 @@ export function installCloudLend(options: CloudLendMainOptions) {
 		ready,
 		/** Sign-in changed: a new account never uses the old one's socket. */
 		refresh: () => void refresh().catch((error: unknown) => options.log("[cloud-lend] refresh failed", error)),
+		wake: () => lend?.wake(),
 		dispose() {
 			disposed = true;
 			lend?.dispose();

@@ -95,8 +95,8 @@ adds no new party.
   shows the session, the task (from the person's message), the agent's
   `--why`, and the first step. The choices are **Allow once · For 15
   minutes · For this task · Deny**.
-  - A grant is bound to the task. It ends when the person's turn ends,
-    even if time is left.
+  - A grant is bound to the task. It ends when the person's turn ends
+    or the connection to AO Cloud closes, even if time is left.
   - A grant has a **step budget of 30 actions** by default, which the card can
     raise. Reaching it pauses the grant.
   - A grant covers **named apps** (screen tier, by bundle ID). Later it will
@@ -135,10 +135,15 @@ tier and from the DOM on the browser tier:
   security changes, including OAuth consent; uploading files; opening
   downloaded files or installers.
 
-Detection is a heuristic, not a guarantee. The screen tier asks before Return
-and other commit keys, text with a line break, text that looks like a key, and
-a button whose label says it sends, buys, deletes or the like. A button worded
+Detection is a heuristic, not a guarantee. The screen tier asks before every
+key press except moving around, the safe chords (select all, copy, find, undo,
+zoom) and editing in a text field it knows; before a drag, text with a line
+break or tab, text that looks like a key, and a button whose label says it
+sends, buys, deletes or the like in one of the app's languages. A button worded
 another way ("Reserve now") runs under a live grant without another card.
+
+Text on a card shows the characters a person couldn't see written out, and says
+when it is cut.
 
 A click that names no element from a read, such as one at a point, is refused
 until the session has read that window, and then always asks.

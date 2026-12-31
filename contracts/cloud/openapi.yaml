@@ -11548,7 +11548,7 @@ paths:
     get:
       operationId: getComputerRequest
       tags: [Local Hands]
-      summary: Read one request, and whether its machine is signed in now.
+      summary: Read one request, and whether its machine is reachable and signed in now.
       security:
         - bearerAuth: []
       responses:
@@ -11595,7 +11595,7 @@ paths:
           description: "`not_found`: it isn't the caller's, or ran out."
           $ref: "#/components/responses/Error"
         "409":
-          description: "`COMPUTER_REQUEST_CHANGED`: another task than the one shown, or already answered. `HOST_SIGNED_OUT`: sign in on the machine first. `HOST_REFUSED`: another machine answers at its address."
+          description: "`COMPUTER_REQUEST_CHANGED`: another task than the one shown, or already answered. `SESSION_ENDED`: the session that asked has ended, so nothing can run. `HOST_SIGNED_OUT`: sign in on the machine first. `HOST_REFUSED`: another machine answers at its address."
           $ref: "#/components/responses/Error"
         "503":
           description: "`HOST_OFFLINE`: the machine was signed out when it was asked, and is offline now, so it can't be allowed yet."
@@ -11612,7 +11612,8 @@ paths:
       description: |
         The machine asks the sign-in provider for a new link and code, which
         go to this answer only. They are not stored, and no session can read
-        them. A new link replaces the last one. The machine keeps the sign-in
+        them. Asked again while a link still works, the machine gives the same
+        one, so two devices can show it. The machine keeps the sign-in
         only if it is the account the machine is already linked to.
       security:
         - bearerAuth: []
@@ -12820,6 +12821,9 @@ components:
         signedOut:
           type: boolean
           description: The machine's own Orchestrator is signed out, so nothing runs before a sign-in.
+        offline:
+          type: boolean
+          description: The machine can't be reached now. Only on one request. Nothing runs by itself when it comes back; the session has to ask again.
         signIn:
           type: string
           enum: [pending, done, wrong_account, expired, failed]

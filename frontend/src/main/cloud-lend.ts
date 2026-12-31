@@ -6,7 +6,7 @@
 // AO Cloud and the sandbox can't switch any of it on or widen it.
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import {
-	batchSteps, CLICK_TOOLS, consequentialLabel, type ElementInfo, isSecretField, LEND_TOOLS, namedElement, otherSelector, parseElements, planCall,
+	batchSteps, CLICK_TOOLS, consequentialLabel, type ElementInfo, isPressable, isSecretField, isTextField, KEY_TOOLS, LEND_TOOLS, namedElement, otherSelector, parseElements, planCall,
 	readsIn, ScopeRefusal, type Snapshot, TEXT_TOOLS, tokenSnapshot, windowIdOf, type WindowRef,
 } from "./cloud-lend-scope";
 import type { TrayMessageKey } from "./tray-catalog.generated";
@@ -19,6 +19,8 @@ export type GrantChoice = "once" | "minutes" | "task" | "deny";
 export type LendStep = {
 	key: Exclude<Extract<TrayMessageKey, `cloudLend.step${string}`>, "cloudLend.stepInApp">;
 	vars?: Record<string, string | number>;
+	/** What a batch types and presses, in order. */
+	parts?: LendStep[];
 };
 
 /** What the person is asked. */
@@ -74,7 +76,7 @@ export type CloudLendDeps = {
 	/** Sessions using this computer now, for the menu-bar "In use" item. */
 	inUse(sessions: SessionRef[]): void;
 	/** The socket's state, for Settings. */
-	state?(state: "connected" | "unreachable" | "off"): void;
+	state?(state: "connected" | "unreachable" | "no-key" | "off"): void;
 	now?(): number;
 	newId?(): string;
 	log?(message: string, error?: unknown): void;
@@ -117,7 +119,18 @@ const SENSITIVE_APPS = [
 	"1password", "1password 7", "bitwarden", "dashlane", "mail", "microsoft outlook", "outlook",
 ];
 
-const COMMIT_KEY = /return|enter|linefeed|[\r\n]/i;
+const MODIFIERS = new Set(["cmd", "command", "meta", "super", "win", "windows", "ctrl", "control", "alt", "option", "opt", "shift", "fn"]);
+/** Keys that only move around or close something. */
+const MOVE_KEYS = new Set(["tab", "escape", "esc", "up", "down", "left", "right", "arrowup", "arrowdown", "arrowleft", "arrowright", "uparrow", "downarrow", "leftarrow", "rightarrow", "home", "end", "pageup", "pagedown"]);
+/** Select all, copy, find, undo and zoom, with Command or Control alone. */
+const SAFE_CHORD_KEYS = new Set(["a", "c", "f", "z", "0", "=", "-"]);
+const COMMIT_KEY = /return|enter|linefeed/;
+/** Pings come every 25 seconds; after three missed ones the connection is dead. */
+const SILENCE_MS = 80_000;
+const ALIVE_CHECK_MS = 20_000;
+/** Typed text a card shows whole; longer text shows its start and end. */
+const TYPED_CHARS = 300;
+const BATCH_TYPED_CHARS = 80;
 
 export class LendRefusal extends Error {
 	constructor(readonly status: "denied" | "failed" | "paused", readonly code: string, message: string) {
@@ -184,23 +197,41 @@ type Resolved = {
 	names: string[];
 	/** The label of a button the step clicks that sends, pays or deletes something. */
 	button?: string;
-	/** It clicks somewhere in a window whose last read shows no elements. */
+	/** It clicks or drags somewhere in a window whose last read shows no elements. */
 	unseen?: boolean;
+	/** It presses or types something that may send, confirm or delete. */
+	commits?: boolean;
 	/** The reads its element numbers and points were checked against. */
 	reads?: { window?: WindowRef; read?: Snapshot }[];
 	/** How many of the grant's steps it takes: a batch counts each of its actions. */
 	steps?: number;
 };
 
-/** Keys and text that commit something (send, submit): always confirmed. */
-export function commitsSomething(tool: string, args: Record<string, unknown>): boolean {
-	if (tool === "press_key" || tool === "hotkey") {
-		// A chord such as cmd+return commits too.
-		return [args.key, args.keys].flat().some((key) => typeof key === "string" && COMMIT_KEY.test(key));
+/**
+ * Whether a key press may send, confirm or delete. Only keys known to do no
+ * such thing pass: moving around, the safe chords, and editing in a text field.
+ */
+function keyCommits(args: Record<string, unknown>, element?: ElementInfo): boolean {
+	const given = [args.key, args.keys, args.modifier, args.modifiers].flat().filter((key) => key !== undefined && key !== null);
+	const names = given.flatMap((key) => (typeof key === "string" ? key.toLowerCase().split("+") : [""]))
+		.map((name) => (name.trim().length > 1 ? name.replace(/[\s_-]/g, "") : name.trim()));
+	const keys = names.filter((name) => !MODIFIERS.has(name));
+	const modifiers = names.filter((name) => MODIFIERS.has(name));
+	if (!keys.length || keys.includes("")) return true;
+	if (keys.every((key) => MOVE_KEYS.has(key))) return false;
+	if (modifiers.some((name) => name !== "shift")) {
+		return !(modifiers.length === 1 && /^(cmd|command|meta|super|ctrl|control)$/.test(modifiers[0]) && keys.every((key) => SAFE_CHORD_KEYS.has(key)));
 	}
-	if (tool === "type_text" || tool === "set_value") {
+	return !element || !isTextField(element) || keys.some((key) => COMMIT_KEY.test(key));
+}
+
+/** Keys and text that may commit something (send, submit, delete): always confirmed. */
+export function commitsSomething(tool: string, args: Record<string, unknown>, element?: ElementInfo): boolean {
+	if (KEY_TOOLS.has(tool)) return keyCommits(args, element);
+	if (TEXT_TOOLS.has(tool)) {
 		const text = typeof args.text === "string" ? args.text : typeof args.value === "string" ? args.value : "";
-		return /[\r\n]/.test(text);
+		// A line break or tab leaves the field, and a space presses a button.
+		return /\p{Cc}/u.test(text) || (!!element && isPressable(element) && /\s/.test(text));
 	}
 	// Steps are read as the tool they run as: {"tool": "return"} presses Return.
 	if (tool === "run_steps") return batchSteps(args).some((step) => commitsSomething(step.tool, step.args));
@@ -230,9 +261,16 @@ export function looksLikeBlob(tool: string, args: Record<string, unknown>): bool
 	});
 }
 
-function describeStep(tool: string, args: Record<string, unknown>, button?: string, point?: boolean): LendStep {
+function describeStep(tool: string, args: Record<string, unknown>, button?: string, point?: boolean, typedChars = TYPED_CHARS): LendStep {
 	switch (tool) {
-		case "type_text": case "set_value": return { key: "cloudLend.stepType", vars: { text: JSON.stringify(String(args.text ?? args.value ?? "").slice(0, 80)) } };
+		case "type_text": case "set_value": {
+			const chars = Array.from(String(args.text ?? args.value ?? ""));
+			if (chars.length <= typedChars) return { key: "cloudLend.stepType", vars: { text: JSON.stringify(chars.join("")) } };
+			const half = Math.floor(typedChars / 2);
+			return { key: "cloudLend.stepTypeLong", vars: {
+				start: JSON.stringify(chars.slice(0, half).join("")), end: JSON.stringify(chars.slice(-half).join("")), count: chars.length,
+			} };
+		}
 		case "press_key": case "hotkey": {
 			const keys = [args.key, ...(Array.isArray(args.keys) ? args.keys : [])].filter((key) => typeof key === "string").join("+");
 			return { key: "cloudLend.stepPress", vars: { key: keys.replace(/[\p{C}\s]+/gu, " ").slice(0, 40) } };
@@ -246,7 +284,11 @@ function describeStep(tool: string, args: Record<string, unknown>, button?: stri
 		case "bring_to_front": return { key: "cloudLend.stepFront" };
 		case "get_window_state": return { key: "cloudLend.stepLook" };
 		case "list_windows": return { key: "cloudLend.stepWindows" };
-		default: return { key: "cloudLend.stepBatch", vars: { count: Array.isArray(args.steps) ? args.steps.length : 0 } };
+		default: return {
+			key: "cloudLend.stepBatch", vars: { count: Array.isArray(args.steps) ? args.steps.length : 0 },
+			parts: batchSteps(args).filter((step) => TEXT_TOOLS.has(step.tool) || KEY_TOOLS.has(step.tool))
+				.map((step) => describeStep(step.tool, step.args, undefined, false, BATCH_TYPED_CHARS)),
+		};
 	}
 }
 
@@ -259,6 +301,8 @@ export function startCloudLend(deps: CloudLendDeps) {
 	const seen = new Set<string>();
 	const running = new Map<string, Running>();
 	const sessions = new Map<string, SessionRef>();
+	/** Sessions the person allowed one step in this turn: they may ask for a sign-in too. */
+	const allowedOnce = new Set<string>();
 	// One card at a time per session: a second step waits for the first answer.
 	const asking = new Map<string, Promise<unknown>>();
 	/** The step whose sign-in the person is doing now. While set, no other step runs. */
@@ -270,6 +314,8 @@ export function startCloudLend(deps: CloudLendDeps) {
 	let generation = 0;
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let backoff = 1_000;
+	let alive: ReturnType<typeof setInterval> | undefined;
+	let heardAt = 0;
 
 	const ranOn = (app?: string) => ({ deviceId, name: deps.name(), ...(app ? { app } : {}) });
 
@@ -315,6 +361,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 	const stopAll = (message: string) => {
 		const refusal = new LendRefusal("failed", "LOCAL_STOPPED", message);
 		abortSteps(refusal);
+		allowedOnce.clear();
 		for (const grant of [...grants.values()]) endGrant(grant);
 	};
 
@@ -434,6 +481,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 		}
 		let button: string | undefined;
 		let unseen = false;
+		let commits = false;
 		const reads: Resolved["reads"] = [];
 		for (const action of plan.actions) {
 			const other = otherSelector(action);
@@ -448,19 +496,20 @@ export function startCloudLend(deps: CloudLendDeps) {
 			const oneWindow = action.window?.windowId || listed.filter((item) => windowIdOf(item.pid) === action.window?.pid).length === 1;
 			const window = oneWindow ? action.window : undefined;
 			const element = elementOf(known, action.token, action.index, window);
-			if (!action.token && (action.index !== undefined || CLICK_TOOLS.has(action.tool))) reads.push({ window, read: lastRead(known, window) });
+			if (!action.token && (action.index !== undefined || CLICK_TOOLS.has(action.tool) || action.tool === "drag")) reads.push({ window, read: lastRead(known, window) });
 			if (!element && (TEXT_TOOLS.has(action.tool) || action.token || action.index !== undefined)) {
 				throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${action.tool}: this computer can't tell which element that is. Read the window with get_window_state and use an element_token from it.`);
 			}
+			commits ||= commitsSomething(action.tool, action.args, element);
 			if (CLICK_TOOLS.has(action.tool)) button ??= consequentialLabel(namedElement(action.args));
-			if (!element && CLICK_TOOLS.has(action.tool)) {
+			if (action.tool === "drag" || (!element && CLICK_TOOLS.has(action.tool))) {
 				// Nothing read says what is there, so it always asks, and names a button there that sends or pays.
 				const read = lastRead(known, window);
 				if (!read) {
 					throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${action.tool}: this computer doesn't know what is there. Read that window by pid and window_id with get_window_state first, and use an element_token from it if you can.`);
 				}
 				unseen = true;
-				for (const item of read.elements?.values() ?? []) button ??= consequentialLabel(item);
+				if (action.tool !== "drag") for (const item of read.elements?.values() ?? []) button ??= consequentialLabel(item);
 			}
 			if (!element) continue;
 			if (TEXT_TOOLS.has(action.tool) && isSecretField(element)) {
@@ -468,7 +517,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 			}
 			if (CLICK_TOOLS.has(action.tool)) button ??= consequentialLabel(element);
 		}
-		return { app, names, button, unseen, reads, steps: Math.max(1, plan.actions.length) };
+		return { app, names, button, unseen, commits, reads, steps: Math.max(1, plan.actions.length) };
 	};
 
 	const outOfScope = (grant: LendGrant, message: string): never => {
@@ -486,7 +535,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 	/** Finds or asks for the grant this step runs under, checks it covers the step, and counts the step. */
 	const admit = async (call: Call, args: Record<string, unknown>, resolved: Resolved, signal: AbortSignal): Promise<LendGrant> => {
 		if (signal.aborted) throw signal.reason;
-		const { app, names, button, unseen, steps = 1 } = resolved;
+		const { app, names, button, unseen, commits, steps = 1 } = resolved;
 		if (steps > STEP_BUDGET) throw new LendRefusal("denied", "LOCAL_BUDGET_EXHAUSTED", `One call takes at most ${STEP_BUDGET} steps.`);
 		const step = describeStep(call.tool, args, button, unseen);
 		let grant = sessionGrant(call.session.id);
@@ -528,7 +577,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 			}
 			grant.stepBudget += STEP_BUDGET;
 		}
-		const reason: ConfirmReason | undefined = commitsSomething(call.tool, args) ? "submit" : button ? "button" : looksLikeBlob(call.tool, args) ? "blob" : unseen ? "point" : undefined;
+		const reason: ConfirmReason | undefined = commits ? "submit" : button ? "button" : looksLikeBlob(call.tool, args) ? "blob" : unseen ? "point" : undefined;
 		if (reason) {
 			const allowed = await waitForPerson(call, signal, () => deps.confirm({
 				kind: "confirm", session: call.session, why: call.why, step, app: app ?? "", reason, ...(button ? { label: button } : {}),
@@ -537,7 +586,10 @@ export function startCloudLend(deps: CloudLendDeps) {
 		}
 		if (!live(grant)) throw new LendRefusal("failed", "LOCAL_STOPPED", "The grant ended while the person was asked.");
 		grant.stepsUsed += steps;
-		if (grant.once) grant.state = "ended";
+		if (grant.once) {
+			grant.state = "ended";
+			allowedOnce.add(call.session.id);
+		}
 		reportGrant(grant);
 		return grant;
 	};
@@ -551,7 +603,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 		const app = typeof args.app === "string" ? args.app.replace(/[\p{C}\s]+/gu, " ").trim().slice(0, 80) : "";
 		if (!app) throw new LendRefusal("denied", "LOCAL_OUT_OF_SCOPE", "Name what the person signs in to with app.");
 		const grant = sessionGrant(call.session.id);
-		if (!grant) throw new LendRefusal("denied", "LOCAL_OUT_OF_SCOPE", "Look at the app's window first, so the person can allow this session to use it.");
+		if (!grant && !allowedOnce.has(call.session.id)) throw new LendRefusal("denied", "LOCAL_OUT_OF_SCOPE", "Look at the app's window first, so the person can allow this session to use it.");
 		signingIn = call.callId;
 		abortSteps(new LendRefusal("paused", "LOCAL_SIGN_IN", "The person is signing in on this computer. Try again when they're done."), call.callId);
 		snapshots.clear();
@@ -564,7 +616,8 @@ export function startCloudLend(deps: CloudLendDeps) {
 				return answer;
 			});
 			if (!done || !answered) {
-				if (answered) endGrant(grant);
+				allowedOnce.delete(call.session.id);
+				if (answered && grant) endGrant(grant);
 				throw new LendRefusal("denied", "LOCAL_SIGN_IN_CANCELLED", `The person didn't sign in to ${app}. Ask them in chat whether it is still needed.`);
 			}
 		} finally {
@@ -679,6 +732,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 				const sessionId = String(message.sessionId ?? "");
 				const ended = new LendRefusal("failed", "LOCAL_STOPPED", "The turn that asked for this step ended.");
 				for (const run of running.values()) if (run.sessionId === sessionId) run.controller.abort(ended);
+				allowedOnce.delete(sessionId);
 				for (const grant of [...grants.values()]) {
 					if (grant.sessionId === sessionId && grant.endsWithTurn) endGrant(grant);
 				}
@@ -707,7 +761,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 		dial(mine).catch((error: unknown) => {
 			deps.log?.("[cloud-lend] could not connect", error);
 			if (mine !== generation) return;
-			deps.state?.("unreachable");
+			deps.state?.((error as { code?: string })?.code === "CLOUD_LEND_KEY_UNREADABLE" ? "no-key" : "unreachable");
 			scheduleReconnect();
 		});
 	};
@@ -725,17 +779,21 @@ export function startCloudLend(deps: CloudLendDeps) {
 		const opened = deps.connect(url.toString(), { authorization: `Bearer ${device.token}` });
 		socket = opened;
 		deviceId = device.deviceId;
+		let refused = false;
 		opened.on("open", () => {
 			if (socket !== opened) return;
 			connected = true;
+			heardAt = now();
+			alive = setInterval(checkAlive, ALIVE_CHECK_MS);
 			deps.state?.("connected");
 			send({
 				type: "hello", version: PROTOCOL_VERSION, deviceId: device.deviceId, name: deps.name(),
-				rows: deps.rows(), grants: [...grants.values()].filter(live),
+				rows: deps.rows(), grants: [],
 			});
 		});
 		opened.on("message", (data) => {
 			if (socket !== opened) return;
+			heardAt = now();
 			// Each frame holds whole lines of JSON.
 			for (const line of String(data).split("\n")) {
 				if (!line.trim()) continue;
@@ -746,27 +804,44 @@ export function startCloudLend(deps: CloudLendDeps) {
 				}
 			}
 		});
-		opened.on("error", (error) => deps.log?.("[cloud-lend] socket error", error));
-		opened.on("close", (code) => {
-			if (socket !== opened) return;
-			socket = undefined;
-			connected = false;
-			// Steps in flight can't report back; the grants stay, so a
-			// reconnect continues them.
-			abortSteps(new LendRefusal("failed", "LOCAL_OFFLINE", "The connection to AO Cloud closed."));
-			deps.state?.(code === CLOSE_REVOKED || code === CLOSE_REPLACED ? "off" : "unreachable");
-			if (code === CLOSE_REVOKED) {
-				stopAll("This computer was removed from Cloud lending.");
-				deps.revoked();
-				return;
-			}
-			// Another copy of the app took over this computer's socket.
-			if (code === CLOSE_REPLACED) {
-				stopAll("Another copy of Orchestrator is lending this computer's screen.");
-				return;
-			}
-			scheduleReconnect();
+		opened.on("error", (error) => {
+			// AO Cloud answers 401 only for a key that was removed or replaced.
+			refused ||= /server response: 401\b/.test(error.message);
+			deps.log?.("[cloud-lend] socket error", error);
 		});
+		opened.on("close", (code) => {
+			if (socket === opened) closed(refused ? CLOSE_REVOKED : code);
+		});
+	};
+
+	const closed = (code?: number) => {
+		socket = undefined;
+		connected = false;
+		clearInterval(alive);
+		// Steps in flight can't report back, and the end of a turn may go
+		// unheard until the next connection, so every grant ends here too.
+		abortSteps(new LendRefusal("failed", "LOCAL_OFFLINE", "The connection to AO Cloud closed."));
+		deps.state?.(code === CLOSE_REVOKED || code === CLOSE_REPLACED ? "off" : "unreachable");
+		if (code === CLOSE_REVOKED) {
+			stopAll("This computer was removed from Cloud lending.");
+			deps.revoked();
+			return;
+		}
+		// Another copy of the app took over this computer's socket.
+		if (code === CLOSE_REPLACED) {
+			stopAll("Another copy of Orchestrator is lending this computer's screen.");
+			return;
+		}
+		stopAll("The connection to AO Cloud closed.");
+		scheduleReconnect();
+	};
+
+	/** Redials a connection AO Cloud has gone quiet on, as after sleep: nothing else notices. */
+	const checkAlive = () => {
+		if (!socket || !connected || now() - heardAt < SILENCE_MS) return;
+		const quiet = socket;
+		closed();
+		quiet.close(1000, "no pings");
 	};
 
 	connect();
@@ -782,6 +857,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 				socket?.close(1000, "rows off");
 				socket = undefined;
 				connected = false;
+				clearInterval(alive);
 				deps.state?.("off");
 				return;
 			}
@@ -796,9 +872,15 @@ export function startCloudLend(deps: CloudLendDeps) {
 			stopAll("The person stopped this session using their computer.");
 		},
 		grants: () => [...grants.values()],
+		/** The computer woke up: check the connection now, or stop waiting to redial. */
+		wake() {
+			if (socket) checkAlive();
+			else if (retry) connect();
+		},
 		dispose() {
 			stopped = true;
 			cancelReconnect();
+			clearInterval(alive);
 			stopAll(`${deps.name()} stopped lending its screen.`);
 			socket?.close(1000, "quit");
 			socket = undefined;

@@ -28,6 +28,7 @@ const KEYS = [
 	"cloudLend.grantDetail",
 	"cloudLend.stepInApp",
 	"cloudLend.stepType",
+	"cloudLend.stepTypeLong",
 	"cloudLend.stepPress",
 	"cloudLend.stepClick",
 	"cloudLend.stepDoubleClick",

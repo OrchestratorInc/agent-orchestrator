@@ -5875,7 +5875,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Read one request, and whether its machine is signed in now. */
+        /** Read one request, and whether its machine is reachable and signed in now. */
         get: operations["getComputerRequest"];
         put?: never;
         /**
@@ -5907,7 +5907,8 @@ export interface paths {
          * Have the request's signed-out machine start a sign-in, and get its link.
          * @description The machine asks the sign-in provider for a new link and code, which
          *     go to this answer only. They are not stored, and no session can read
-         *     them. A new link replaces the last one. The machine keeps the sign-in
+         *     them. Asked again while a link still works, the machine gives the same
+         *     one, so two devices can show it. The machine keeps the sign-in
          *     only if it is the account the machine is already linked to.
          *
          */
@@ -6336,6 +6337,8 @@ export interface components {
             state: "waiting" | "allowed" | "denied";
             /** @description The machine's own Orchestrator is signed out, so nothing runs before a sign-in. */
             signedOut: boolean;
+            /** @description The machine can't be reached now. Only on one request. Nothing runs by itself when it comes back; the session has to ask again. */
+            offline?: boolean;
             /**
              * @description How the newest sign-in link went. Only on one request.
              * @enum {string}
@@ -24150,7 +24153,7 @@ export interface operations {
             };
             /** @description `not_found`: it isn't the caller's, or ran out. */
             404: components["responses"]["Error"];
-            /** @description `COMPUTER_REQUEST_CHANGED`: another task than the one shown, or already answered. `HOST_SIGNED_OUT`: sign in on the machine first. `HOST_REFUSED`: another machine answers at its address. */
+            /** @description `COMPUTER_REQUEST_CHANGED`: another task than the one shown, or already answered. `SESSION_ENDED`: the session that asked has ended, so nothing can run. `HOST_SIGNED_OUT`: sign in on the machine first. `HOST_REFUSED`: another machine answers at its address. */
             409: components["responses"]["Error"];
             /** @description `HOST_OFFLINE`: the machine was signed out when it was asked, and is offline now, so it can't be allowed yet. */
             503: components["responses"]["Error"];

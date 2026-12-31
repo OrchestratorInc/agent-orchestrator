@@ -353,6 +353,7 @@ import { parseOpenFolderPathArg } from "./main/open-folder-arg";
 import { computerName, registerRemotesIpc, remotesFilePath } from "./main/remotes-main";
 import { startLentLinks } from "./main/lent-links";
 import { installCloudLend } from "./main/cloud-lend-main";
+import { showBoxInWindow } from "./main/cloud-lend-ui";
 import type { LendSocket } from "./main/cloud-lend";
 import { WebSocket as LendWebSocket } from "ws";
 import { startLiveCopy } from "./main/browser-live-copy";
@@ -5522,7 +5523,10 @@ const cloudLend = installCloudLend({
 	connect: (url, headers) =>
 		new LendWebSocket(url, { headers, perMessageDeflate: false, handshakeTimeout: 10_000, maxPayload: 4 << 20 }) as unknown as LendSocket,
 	computerUse: lentComputerUse,
-	showMessageBox: (options) => dialog.showMessageBox(options),
+	showMessageBox: (options) => (process.platform === "darwin" ? showBoxInWindow(options, () => new BaseWindow({
+		width: 520, height: 80, title: app.getName(), backgroundColor: nativeTheme.shouldUseDarkColors ? "#1e1e1e" : "#ececec",
+		alwaysOnTop: true, closable: false, minimizable: false, maximizable: false, fullscreenable: false, resizable: false,
+	}), (window, box) => dialog.showMessageBox(window, box)) : dialog.showMessageBox(options)),
 	locale: () => cachedUiLocale,
 	inUse: (sessions, stop) => trayController?.setLendInUse(sessions.map((session) => ({ title: session.title || session.id })), stop),
 	changed: () => {
@@ -5884,6 +5888,7 @@ void app.whenReady().then(async () => {
 	});
 	powerMonitor.on("suspend", () => recordUpdateDiagnostic("power-suspend"));
 	powerMonitor.on("resume", () => recordUpdateDiagnostic("power-resume"));
+	powerMonitor.on("resume", () => cloudLend.wake());
 	// Nothing says when secure storage comes back (a keychain unlocked, say), so
 	// a Cloud sign-in waiting on it is checked again when the person returns.
 	powerMonitor.on("unlock-screen", () => recheckSavedSignIn(cloudDataDir()));

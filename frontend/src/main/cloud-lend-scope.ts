@@ -15,6 +15,7 @@ export const LEND_TOOLS = new Set([
 
 const CLICK_TOOLS = new Set(["click", "double_click", "right_click"]);
 const TEXT_TOOLS = new Set(["type_text", "set_value"]);
+const KEY_TOOLS = new Set(["press_key", "hotkey"]);
 
 // run_steps step names, as the daemon's batchTool reads them.
 const STEP_KEYS = new Set(["tool", "args", "wait_for", "expect", "timeout_ms"]);
@@ -121,7 +122,7 @@ export function namedElement(args: Record<string, unknown>): ElementInfo {
 /** A second way of pointing at an element beside its token or index, which the driver might follow instead. */
 export function otherSelector(action: LendAction): string | undefined {
 	if (action.token && action.index !== undefined && Number(action.token.split(":")[1]) !== action.index) return "element_index";
-	const clicksElement = CLICK_TOOLS.has(action.tool) && (action.token || action.index !== undefined);
+	const clicksElement = (CLICK_TOOLS.has(action.tool) || KEY_TOOLS.has(action.tool)) && (action.token || action.index !== undefined);
 	if (!TEXT_TOOLS.has(action.tool) && !clicksElement) return undefined;
 	const given = [action.args, record(action.args.target)];
 	return ["role", "name", "label", "title", "x", "y"].find((key) => given.some((item) => isSet(item, key)));
@@ -273,19 +274,59 @@ export function readsIn(result: unknown, depth = 0): Record<string, unknown>[] {
 		.flatMap(([, item]) => readsIn(item, depth + 1))];
 }
 
-const SECRET_LABEL = /\b(pass(word|code|phrase)?|pin|one[- ]?time|otp|2fa|verification code|security code|auth(entication)? code|cvv|cvc|card number)\b/i;
+/** Whole words of any alphabet; Chinese, Japanese and Korean have no spaces, so theirs match anywhere. */
+const words = (spaced: string[], unspaced: string[]) =>
+	new RegExp(`(?<![\\p{L}\\p{N}])(?:${spaced.join("|")})(?![\\p{L}\\p{N}])|${unspaced.join("|")}`, "iu");
+
+/** A label without invisible characters, wide letters or Turkish i, which hide a word from the lists below. */
+const plainLabel = (label: string) => label.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/[İı]/g, "i");
+
+// The app's ten languages: English, German, Spanish, French, Portuguese, Russian and Turkish, then Chinese, Japanese and Korean.
+const SECRET_LABEL = words([
+	"pass(word|code|phrase)?|pin|one[- ]?time|otp|2fa|verification code|security code|auth(entication)? code|cvv|cvc|card number",
+	"passwort|kennwort|(einmal|sicherheits|bestätigungs|verifizierungs|prüf)[- ]?(code|passwort|kennwort)|kartennummer",
+	"contraseña|clave|código de (verificación|seguridad|confirmación|acceso|autenticación|un solo uso)|número de (la )?tarjeta",
+	"mot de passe|code (de (vérification|sécurité|confirmation|validation)|à usage unique|secret)|numéro de (la )?carte",
+	"senha|código de (verificação|segurança|confirmação|acesso|autenticação|uso único)|número do cartão",
+	"пароль|одноразов\\p{L}+|код (подтверждения|безопасности|проверки|доступа|из смс)|пин(-код)?|номер карты",
+	"parola|şifre|tek kullanimlik\\p{L}*|(doğrulama|güvenlik|onay) kodu|kart numarasi",
+], ["密码", "口令", "验证码", "校验码", "安全码", "卡号", "パスワード", "暗証番号", "認証コード", "確認コード", "ワンタイム", "カード番号", "비밀번호", "인증 ?번호", "인증 ?코드", "보안 ?코드", "확인 ?코드", "일회용", "카드 ?번호"]);
+
+const TEXT_ROLE = /text ?(field|area|box)|search ?field|combo ?box|^(edit|entry|text)\b/i;
+
+/** An element that takes typed text, so a key pressed in it types or edits. */
+export function isTextField(element: ElementInfo): boolean {
+	return TEXT_ROLE.test(element.role);
+}
+
+/** An element a typed space presses. */
+export function isPressable(element: ElementInfo): boolean {
+	return /button|link|menuitem|check ?box|radio|switch|tab\b/i.test(element.role);
+}
 
 /** A field the agent must never type into: a password, PIN or one-time code. */
 export function isSecretField(element: ElementInfo): boolean {
-	return /securetextfield/i.test(element.role) || (/text(field|area)|combobox|searchfield/i.test(element.role) && SECRET_LABEL.test(element.label));
+	return /secure ?text ?field|password/i.test(element.role) || (isTextField(element) && SECRET_LABEL.test(plainLabel(element.label)));
 }
 
-const CONSEQUENTIAL_LABEL = /\b(send|pay|buy|purchase|order|check ?out|delete|remove|erase|trash|submit|post|publish|transfer|confirm|approve|accept|sign|merge|deploy|share|invite|unsubscribe|reply all)\b/i;
+const CONSEQUENTIAL_LABEL = words([
+	"send|pay|buy|purchase|order|check ?out|delete|remove|erase|trash|submit|post|publish|transfer|confirm|approve|accept|sign|merge|deploy|share|invite|unsubscribe|reply all",
+	"(ab)?senden|(ab)?schicken|(be)?zahlen|kaufen|bestellen|zur kasse|löschen|entfernen|papierkorb|einreichen|posten|veröffentlichen|überweisen|übertragen|bestätigen|genehmigen|akzeptieren|annehmen|unterschreiben|signieren|teilen|einladen|abbestellen|allen antworten",
+	"enviar|pagar|comprar|pedir|eliminar|borrar|quitar|papelera|publicar|transferir|confirmar|aprobar|aceptar|firmar|fusionar|desplegar|compartir|invitar|cancelar (la )?suscripción|responder a todos",
+	"envoyer|soumettre|payer|acheter|commander|supprimer|effacer|retirer|corbeille|publier|transférer|virer|confirmer|valider|approuver|accepter|signer|fusionner|déployer|partager|inviter|se désabonner|répondre à tous",
+	"excluir|apagar|remover|lixeira|postar|aprovar|aceitar|assinar|mesclar|implantar|compartilhar|partilhar|convidar|cancelar (a )?inscrição|responder a todos",
+	"отправить|оплатить|заплатить|купить|заказать|оформить заказ|удалить|стереть|убрать|(в )?корзин\\p{L}+|опубликовать|перевести|подтвердить|одобрить|принять|подписать|слить|развернуть|поделиться|пригласить|отписаться|ответить всем",
+	"gönder|öde|satin al|sipariş ver|sil|kaldir|çöp|yayinla|paylaş|aktar|havale|onayla|kabul et|imzala|birleştir|dağit|davet et|abonelikten çik|tümünü yanitla",
+], [
+	"发送", "提交", "支付", "付款", "购买", "下单", "订购", "结算", "删除", "移除", "清空", "发布", "发表", "转账", "确认", "批准", "同意", "接受", "签署", "合并", "部署", "分享", "共享", "邀请", "退订", "回复全部",
+	"送信", "提出", "支払", "購入", "注文", "削除", "消去", "ゴミ箱", "公開", "投稿", "送金", "振込", "確認", "確定", "承認", "同意", "承諾", "署名", "マージ", "デプロイ", "共有", "招待", "登録解除", "全員に返信",
+	"보내기", "전송", "제출", "결제", "지불", "구매", "주문", "삭제", "제거", "지우기", "휴지통", "게시", "발행", "송금", "이체", "확인", "승인", "동의", "수락", "서명", "병합", "배포", "공유", "초대", "구독 ?취소", "전체 ?답장",
+]);
 
 /** A button whose click sends, pays for, deletes or publishes something. */
 export function consequentialLabel(element: ElementInfo): string | undefined {
 	if (!/button|link|menuitem/i.test(element.role)) return undefined;
-	return CONSEQUENTIAL_LABEL.test(element.label) ? element.label.trim().slice(0, 80) : undefined;
+	return CONSEQUENTIAL_LABEL.test(plainLabel(element.label)) ? element.label.trim().slice(0, 80) : undefined;
 }
 
-export { CLICK_TOOLS, TEXT_TOOLS, id as windowIdOf };
+export { CLICK_TOOLS, KEY_TOOLS, TEXT_TOOLS, id as windowIdOf };

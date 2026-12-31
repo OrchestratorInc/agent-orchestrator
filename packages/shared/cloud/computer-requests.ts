@@ -8,6 +8,8 @@ export type ComputerRequest = {
 	digest: string;
 	state: "waiting" | "allowed" | "denied";
 	signedOut: boolean;
+	/** Only on one request: its machine can't be reached now. */
+	offline?: boolean;
 	signIn?: "pending" | "done" | "wrong_account" | "expired" | "failed";
 	outsideFeedback: boolean;
 	askedAt: string;
@@ -28,6 +30,8 @@ export type ComputerSignInLink = { url: string; code: string; expiresAt: string 
 
 export const COMPUTER_REQUESTS_PATH = "/api/cloud/v1/me/computer-requests";
 export const COMPUTER_REQUESTS_POLL_MS = 5_000;
+/** How often an app the person isn't using asks. */
+export const COMPUTER_REQUESTS_AWAY_POLL_MS = 30_000;
 /** How often to ask an AO Cloud that has no such route whether it does now. */
 export const COMPUTER_REQUESTS_ABSENT_POLL_MS = 10 * 60_000;
 
@@ -35,9 +39,8 @@ export const COMPUTER_REQUESTS_ABSENT_POLL_MS = 10 * 60_000;
 export const computerRequestsAbsent = (status: number) => status === 404 || status === 501;
 
 /** What the owner should see next: a task to answer, else one they allowed that has not run. */
-export function nextComputerRequest(requests: readonly ComputerRequest[], hidden: ReadonlySet<string>): ComputerRequest | undefined {
-	return requests.find((request) => request.state === "waiting")
-		?? requests.find((request) => request.state === "allowed" && !hidden.has(request.id));
+export function nextComputerRequest(requests: readonly ComputerRequest[]): ComputerRequest | undefined {
+	return requests.find((request) => request.state === "waiting") ?? requests.find((request) => request.state === "allowed");
 }
 
 /** The details that change what runs, beside its text. */

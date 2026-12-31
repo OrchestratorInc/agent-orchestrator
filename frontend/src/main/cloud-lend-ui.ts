@@ -3,8 +3,9 @@
 // them, and they show even when Orchestrator is hidden), and the menu-bar
 // item. Deny is the default button and Escape answers it.
 import type { MessageBoxOptions } from "electron";
+import { visibleText } from "../../../packages/shared/cloud/visible-text";
 import type { AppLocale } from "../shared/ui-locale";
-import { STEP_BUDGET, type GrantChoice, type LendCard } from "./cloud-lend";
+import { STEP_BUDGET, type GrantChoice, type LendCard, type LendStep } from "./cloud-lend";
 import { trayCatalogs, type TrayMessageKey } from "./tray-catalog.generated";
 
 type Key = Extract<TrayMessageKey, `cloudLend.${string}`>;
@@ -12,7 +13,7 @@ type Key = Extract<TrayMessageKey, `cloudLend.${string}`>;
 export function cloudLendText(locale: AppLocale) {
 	const catalog = trayCatalogs[locale] ?? trayCatalogs.en;
 	return (key: Key, vars: Record<string, string | number> = {}) =>
-		(catalog[key] ?? trayCatalogs.en[key]).replace(/\{\{(\w+)\}\}/g, (match, name: string) => String(vars[name] ?? match));
+		(catalog[key] ?? trayCatalogs.en[key]).replace(/\{\{(\w+)\}\}/g, (match, name: string) => visibleText(String(vars[name] ?? match)));
 }
 
 const clip = (text: string, limit = 300) => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text);
@@ -21,8 +22,10 @@ const clip = (text: string, limit = 300) => (text.length > limit ? `${text.slice
 export function cardDialog(card: LendCard, locale: AppLocale): { options: MessageBoxOptions; answer(response: number): GrantChoice | boolean } {
 	const t = cloudLendText(locale);
 	const session = clip(card.session.title || card.session.id, 80);
-	const does = "step" in card ? t(card.step.key, card.step.vars) : "";
-	const step = "step" in card ? clip(card.app ? t("cloudLend.stepInApp", { step: does, app: card.app }) : does) : "";
+	const does = (step: LendStep) => t(step.key, step.vars);
+	const step = "step" in card
+		? [card.app ? t("cloudLend.stepInApp", { step: does(card.step), app: clip(card.app, 80) }) : does(card.step), ...(card.step.parts ?? []).map((part) => `• ${does(part)}`)].join("\n")
+		: "";
 	const warning = "sensitive" in card && card.sensitive ? `\n\n⚠ ${t("cloudLend.sensitive", { app: card.app })}` : "";
 	const yesNo = (message: string, detail: string): ReturnType<typeof cardDialog> => ({
 		options: { type: "question", message, detail, buttons: [t("cloudLend.allow"), t("cloudLend.deny")], defaultId: 1, cancelId: 1, noLink: true },
@@ -81,6 +84,30 @@ export async function showCard(
 ): Promise<GrantChoice | boolean> {
 	const { options, answer } = cardDialog(card, locale);
 	if (signal.aborted) return answer(options.cancelId ?? 0);
-	const { response } = await showMessageBox({ ...options, signal });
+	const closed = new Promise<{ response: number }>((resolve) => {
+		signal.addEventListener("abort", () => resolve({ response: options.cancelId ?? 0 }), { once: true });
+	});
+	const { response } = await Promise.race([showMessageBox({ ...options, signal }), closed]);
 	return answer(signal.aborted ? (options.cancelId ?? 0) : response);
+}
+
+/**
+ * Shows a box in a small window of its own. On macOS a box without a window
+ * blocks the whole main process and can't be closed from code, so Stop and the
+ * end of the turn would wait for the person's answer.
+ */
+export async function showBoxInWindow<Window extends { destroy(): void }>(
+	options: MessageBoxOptions,
+	open: () => Window,
+	show: (window: Window, options: MessageBoxOptions) => Promise<{ response: number }>,
+): Promise<{ response: number }> {
+	const window = open();
+	const close = () => window.destroy();
+	options.signal?.addEventListener("abort", close, { once: true });
+	try {
+		return await show(window, options);
+	} finally {
+		options.signal?.removeEventListener("abort", close);
+		if (!options.signal?.aborted) close();
+	}
 }

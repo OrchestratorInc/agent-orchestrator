@@ -1,18 +1,19 @@
 import { useIsFocused, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
+import { View } from "react-native";
 import {
 	COMPUTER_REQUESTS_ABSENT_POLL_MS, COMPUTER_REQUESTS_POLL_MS, computerRequestsAbsent, nextComputerRequest, type ComputerRequest,
 } from "../../../shared/cloud/computer-requests";
+import { visibleText } from "../../../shared/cloud/visible-text";
 import { InlineBanner } from "../InlineBanner";
 import { useForeground } from "../useForeground";
 import { useCloud } from "./CloudProvider";
 import { CloudError } from "./errors";
 
-const NONE: ReadonlySet<string> = new Set();
 // Shared by every page, so opening one doesn't ask an older Cloud again.
 let absentUntil = 0;
 
-/** The next task waiting for this person's answer, or allowed and not run yet: any session's, or `sessionId`'s. */
+/** Every task waiting for this person's answer, else one allowed and not run yet: any session's, or `sessionId`'s. */
 export function ComputerRequestBanner({ sessionId }: { sessionId?: string }) {
 	const { client, status, account } = useCloud();
 	const router = useRouter();
@@ -45,18 +46,28 @@ export function ComputerRequestBanner({ sessionId }: { sessionId?: string }) {
 	}, [accountId, client, watching]);
 
 	if (status !== "ready" || !listed || listed.accountId !== accountId) return null;
-	const request = nextComputerRequest(sessionId ? listed.requests.filter((item) => item.sessionId === sessionId) : listed.requests, NONE);
-	if (!request) return null;
-	const waiting = request.state === "waiting";
+	const requests = sessionId ? listed.requests.filter((item) => item.sessionId === sessionId) : listed.requests;
+	const waiting = requests.filter((request) => request.state === "waiting");
+	const allowed = waiting.length ? undefined : nextComputerRequest(requests);
+	const shown = allowed ? [allowed] : waiting;
+	if (!shown.length) return null;
 	return (
-		<InlineBanner
-			tone="warning"
-			icon="desktop"
-			title={waiting ? `${request.sessionName} wants to do a task on ${request.computer}` : `Allowed once on ${request.computer}`}
-			body={waiting ? undefined : `For ${request.sessionName}. You can still take it back.`}
-			action={waiting ? "Review" : "View"}
-			onPress={() => router.push({ pathname: "/sheets/computer-request", params: { id: request.id } })}
-			accessibilityRole="alert"
-		/>
+		<View>
+			{shown.map((request) => {
+				const [session, computer] = [visibleText(request.sessionName), visibleText(request.computer)];
+				return (
+					<InlineBanner
+						key={request.id}
+						tone="warning"
+						icon="desktop"
+						title={allowed ? `Allowed once on ${computer}` : `${session} wants to do a task on ${computer}`}
+						body={allowed ? `For ${session}. You can still take it back.` : undefined}
+						action={allowed ? "View" : "Review"}
+						onPress={() => router.push({ pathname: "/sheets/computer-request", params: { id: request.id } })}
+						accessibilityRole="alert"
+					/>
+				);
+			})}
+		</View>
 	);
 }

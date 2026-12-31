@@ -5,6 +5,7 @@ import { Alert, Linking, ScrollView, StyleSheet, Text, View } from "react-native
 import {
 	COMPUTER_REQUESTS_POLL_MS, computerRequestDetails, signInLinkSite, type ComputerRequest, type ComputerSignInLink,
 } from "../../../shared/cloud/computer-requests";
+import { visibleText } from "../../../shared/cloud/visible-text";
 import { backOr } from "../backNavigation";
 import { LoadingState } from "../LoadingState";
 import type { Theme } from "../theme";
@@ -92,19 +93,22 @@ export function ComputerRequestSheet({ id }: { id: string }) {
 		return <View style={SHEET_SCROLL_CONTENT}><SheetHeader title="Task on your machine" />{error ? <Text style={styles.error}>{error}</Text> : <LoadingState label="Loading the task" />}</View>;
 	}
 	const allowed = request.state === "allowed";
-	const details = computerRequestDetails(request);
+	const details = visibleText(computerRequestDetails(request));
+	const [computer, sessionName, target, task] = [request.computer, request.sessionName, request.target, request.text].map(visibleText);
+	const hiddenText = [request.text, request.target, request.sessionName, request.computer, computerRequestDetails(request)].some((given) => visibleText(given) !== given);
 	const site = link && signInLinkSite(link);
 	const problem = (request.signIn && SIGN_IN_PROBLEMS[request.signIn]) ?? (link && !site ? SIGN_IN_PROBLEMS.failed : undefined);
 	const signingIn = link && site && request.signedOut && !problem;
 	return (
 		<View style={styles.sheet}>
 			<ScrollView style={styles.sheet} contentContainerStyle={[SHEET_SCROLL_CONTENT, styles.content]}>
-				<SheetHeader title={`${request.sessionName} wants to do a task on ${request.computer}`} subtitle={request.projectName} />
+				<SheetHeader title={`${sessionName} wants to do a task on ${computer}`} subtitle={visibleText(request.projectName)} />
 				<Text style={styles.note}>
-					{request.action === "start" ? `It wants to start a session in ${request.target} there:` : `It wants to send this message to its session ${request.target} there:`}
+					{request.action === "start" ? `It wants to start a session in ${target} there:` : `It wants to send this message to its session ${target} there:`}
 				</Text>
 				{details ? <Text style={styles.note}>{details}</Text> : null}
-				<Text style={styles.task} selectable>{request.text}</Text>
+				<Text style={styles.task} selectable>{task}</Text>
+				{hiddenText ? <Text style={styles.warning} accessibilityRole="alert">{`This task has characters that can't be seen. They are written out in ⟦ ⟧; the agent on ${computer} receives them too.`}</Text> : null}
 				<Text style={styles.note} selectable>{`Machine ${request.hostId}`}</Text>
 				{request.outsideFeedback ? <Text style={styles.warning}>Someone else has commented on its pull request. Check that this request is what you want.</Text> : null}
 				{signingIn ? (
@@ -115,9 +119,11 @@ export function ComputerRequestSheet({ id }: { id: string }) {
 					</View>
 				) : (
 					<Text style={styles.note}>
-						{allowed ? `Allowed. It runs on ${request.computer} once, within 15 minutes. You can still take it back.`
-							: request.signedOut ? `${request.computer} is signed out of Orchestrator. Sign it in first, then allow the task. Only you can do this; the session never sees the link or the code.`
-								: `If you allow it, only this exact task runs on ${request.computer}, once, within 15 minutes. It works there like your own sessions.`}
+						{allowed ? request.offline ? `Allowed, but ${computer} is offline. Nothing runs by itself when it comes back: the session has to try again within 15 minutes. You can still take it back.`
+							: `Allowed. It runs on ${computer} once, within 15 minutes. You can still take it back.`
+							: request.signedOut ? `${computer} is signed out of Orchestrator. Sign it in first, then allow the task. Only you can do this; the session never sees the link or the code.`
+								: request.offline ? `${computer} is offline. Nothing runs by itself when it comes back: once you allow the task, the session has to try again within 15 minutes.`
+									: `If you allow it, only this exact task runs on ${computer}, once, within 15 minutes. It works there like your own sessions.`}
 					</Text>
 				)}
 				{problem ? <Text style={styles.error} accessibilityRole="alert">{problem}</Text> : null}

@@ -2,9 +2,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-	COMPUTER_REQUESTS_ABSENT_POLL_MS, COMPUTER_REQUESTS_POLL_MS, computerRequestDetails, nextComputerRequest, signInLinkSite,
+	COMPUTER_REQUESTS_ABSENT_POLL_MS, COMPUTER_REQUESTS_AWAY_POLL_MS, COMPUTER_REQUESTS_POLL_MS, computerRequestDetails, nextComputerRequest, signInLinkSite,
 	type ComputerRequest, type ComputerSignInLink,
 } from "../../../../packages/shared/cloud/computer-requests";
+import { visibleText } from "../../../../packages/shared/cloud/visible-text";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useEdgeFade } from "../hooks/useEdgeFade";
@@ -17,6 +18,7 @@ import { Button } from "./ui/button";
 
 const NOTIFICATION_CHARS = 500;
 const SIGN_IN_POLL_MS = 3_000;
+const ONLINE_POLL_MS = 15_000;
 /** Longer than a double-click, so its second click never answers what the first one brought up. */
 const SETTLE_MS = 700;
 
@@ -34,11 +36,14 @@ export function ComputerRequestPrompt() {
 		queryKey: listKey,
 		queryFn: () => listComputerRequests(baseUrl, userId),
 		enabled: ready && userId !== "",
-		refetchInterval: (query) => (query.state.data === null ? COMPUTER_REQUESTS_ABSENT_POLL_MS : COMPUTER_REQUESTS_POLL_MS),
+		refetchInterval: (query) => (query.state.data === null ? COMPUTER_REQUESTS_ABSENT_POLL_MS
+			: document.hasFocus() ? COMPUTER_REQUESTS_POLL_MS : COMPUTER_REQUESTS_AWAY_POLL_MS),
 		refetchIntervalInBackground: true,
 	});
 	const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
-	const open = ready ? requests.data ?? [] : [];
+	const [aside, setAside] = useState<ReadonlySet<string>>(new Set());
+	const [chosen, setChosen] = useState<string>();
+	const open = (ready ? requests.data ?? [] : []).filter((request) => request.state === "waiting" || (request.state === "allowed" && !hidden.has(request.id)));
 
 	const notified = useRef(new Set<string>());
 	useEffect(() => {
@@ -47,31 +52,55 @@ export function ComputerRequestPrompt() {
 			notified.current.add(request.id);
 			void aoBridge.notifications.show({
 				id: `computer-request:${request.id}`,
-				title: t("computerRequest.title", { name: request.sessionName, computer: request.computer }),
-				body: `“${request.text.slice(0, NOTIFICATION_CHARS)}”`,
+				title: t("computerRequest.title", { name: visibleText(request.sessionName), computer: visibleText(request.computer) }),
+				body: `“${visibleText(request.text.slice(0, NOTIFICATION_CHARS))}”`,
 				type: "needs_input",
 			});
 		}
 	}, [requests.data, t]);
 
-	const current = nextComputerRequest(open, hidden);
-	if (!current) return null;
+	if (!open.length) return null;
+	const fresh = open.filter((request) => !aside.has(request.id));
+	const current = open.find((request) => request.id === chosen) ?? nextComputerRequest(fresh);
+	if (!current) {
+		return (
+			// oxlint-disable-next-line shadcn/no-arbitrary-values -- the toasts' layer, above dialogs
+			<div data-browser-native-overlay="true" data-state="open" className="fixed bottom-3 left-3 z-[calc(var(--z-overlay)+1)] rounded-panel border border-border-strong bg-settings-menu p-1 shadow-lg">
+				<Button type="button" size="sm" variant="ghost" onClick={() => setAside(new Set())}>{t("computerRequest.waiting", { total: open.length })}</Button>
+			</div>
+		);
+	}
+	const index = open.indexOf(current);
 	return (
 		<ComputerRequestCard
 			key={current.id}
 			request={current}
 			baseUrl={baseUrl}
 			account={userId}
-			onChanged={() => queryClient.invalidateQueries({ queryKey: listKey })}
+			index={index}
+			total={open.length}
+			onNext={() => setChosen(open[(index + 1) % open.length].id)}
+			onLater={() => {
+				setChosen(undefined);
+				setAside(new Set(open.map((request) => request.id)));
+			}}
+			onChanged={() => {
+				setChosen(undefined);
+				return queryClient.invalidateQueries({ queryKey: listKey });
+			}}
 			onHide={() => setHidden((ids) => new Set([...ids, current.id]))}
 		/>
 	);
 }
 
-function ComputerRequestCard({ request: listed, baseUrl, account, onChanged, onHide }: {
+function ComputerRequestCard({ request: listed, baseUrl, account, index, total, onNext, onLater, onChanged, onHide }: {
 	request: ComputerRequest;
 	baseUrl: string;
 	account: string;
+	index: number;
+	total: number;
+	onNext: () => void;
+	onLater: () => void;
 	onChanged: () => Promise<unknown>;
 	onHide: () => void;
 }) {
@@ -97,9 +126,9 @@ function ComputerRequestCard({ request: listed, baseUrl, account, onChanged, onH
 	const live = useQuery({
 		queryKey: ["computer-request", baseUrl, account, listed.id],
 		queryFn: () => getComputerRequest(baseUrl, account, listed.id),
-		enabled: checksSignIn,
-		refetchInterval: link ? SIGN_IN_POLL_MS : COMPUTER_REQUESTS_POLL_MS,
+		refetchInterval: link ? SIGN_IN_POLL_MS : checksSignIn ? COMPUTER_REQUESTS_POLL_MS : ONLINE_POLL_MS,
 	});
+	const offline = live.data?.offline === true;
 	const signedOut = checksSignIn && (live.data?.signedOut ?? true);
 	const outcome = live.data?.signIn;
 	const site = link && signInLinkSite(link);
@@ -122,8 +151,12 @@ function ComputerRequestCard({ request: listed, baseUrl, account, onChanged, onH
 	});
 
 	const allowed = listed.state === "allowed";
-	const title = t("computerRequest.title", { name: listed.sessionName, computer: listed.computer });
-	const details = computerRequestDetails(listed);
+	const computer = visibleText(listed.computer);
+	const title = t("computerRequest.title", { name: visibleText(listed.sessionName), computer });
+	const details = visibleText(computerRequestDetails(listed));
+	const target = visibleText(listed.target);
+	const task = visibleText(listed.text);
+	const hiddenText = [listed.text, listed.target, listed.sessionName, listed.computer, computerRequestDetails(listed)].some((given) => visibleText(given) !== given);
 	const failed = outcome === "wrong_account" ? t("computerRequest.wrongAccount")
 		: outcome === "expired" ? t("computerRequest.linkExpired")
 			: outcome === "failed" ? t("computerRequest.signInFailed") : undefined;
@@ -145,23 +178,30 @@ function ComputerRequestCard({ request: listed, baseUrl, account, onChanged, onH
 		>
 			<div role="status" className="flex items-start gap-2.5">
 				<CloudMark />
-				<div className="flex min-w-0 flex-col gap-0.5">
+				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 					<p className="font-medium text-foreground">{title}</p>
-					<p className="truncate text-xs text-muted-foreground" title={listed.hostId}>{t("computerRequest.where", { project: listed.projectName, host: listed.hostId })}</p>
+					<p className="truncate text-xs text-muted-foreground" title={listed.hostId}>{t("computerRequest.where", { project: visibleText(listed.projectName), host: listed.hostId })}</p>
 				</div>
 			</div>
+			{total > 1 ? (
+				<div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+					<p>{t("computerRequest.position", { index: index + 1, total })}</p>
+					<Button type="button" size="sm" variant="ghost" disabled={settling || answer.isPending} onClick={onNext}>{t("computerRequest.next")}</Button>
+				</div>
+			) : null}
 			<div className="flex min-h-24 flex-col gap-1">
 				<p className="text-xs text-muted-foreground">
-					{t(listed.action === "start" ? "computerRequest.start" : "computerRequest.message", { target: listed.target })}
+					{t(listed.action === "start" ? "computerRequest.start" : "computerRequest.message", { target })}
 				</p>
 				{details ? <p className="break-words text-xs text-muted-foreground">{details}</p> : null}
 				<blockquote className="flex min-h-0 flex-col border-l-2 border-border-strong pl-2.5">
 					<div ref={text} onScroll={checkRead} className="edge-fade harness-list-scrollbar max-h-80 min-h-0 overflow-y-auto overscroll-contain pr-2">
-						<p className="whitespace-pre-wrap break-words text-foreground">{listed.text}</p>
+						<p className="whitespace-pre-wrap break-words text-foreground">{task}</p>
 					</div>
 				</blockquote>
 				{readToEnd || allowed ? null : <p className="text-xs leading-snug text-warning">{t("computerRequest.readToEnd")}</p>}
 			</div>
+			{hiddenText ? <p role="alert" className="text-xs leading-snug text-warning">{t("computerRequest.hiddenText", { computer })}</p> : null}
 			{listed.outsideFeedback ? <p className="text-xs leading-snug text-warning">{t("cloudAccess.outsideFeedback")}</p> : null}
 			{waitingForSignIn ? (
 				<div className="flex flex-col gap-1 text-xs leading-snug text-muted-foreground">
@@ -171,14 +211,16 @@ function ComputerRequestCard({ request: listed, baseUrl, account, onChanged, onH
 				</div>
 			) : (
 				<p className="text-xs leading-snug text-muted-foreground">
-					{t(allowed ? "computerRequest.allowed" : signedOut ? "computerRequest.signedOut" : "computerRequest.scope", { computer: listed.computer })}
+					{t(allowed ? offline ? "computerRequest.allowedOffline" : "computerRequest.allowed"
+						: signedOut ? "computerRequest.signedOut" : offline ? "computerRequest.offline" : "computerRequest.scope", { computer })}
 				</p>
 			)}
 			{failed ? <p role="alert" className="text-xs leading-snug text-error">{failed}</p> : null}
 			{link && !site ? <p role="alert" className="text-xs leading-snug text-error">{t("computerRequest.signInFailed")}</p> : null}
 			{signIn.error ? <p role="alert" className="text-xs leading-snug text-error">{signIn.error.message}</p> : null}
 			<div className="flex flex-wrap justify-end gap-2">
-				{allowed ? <Button type="button" size="sm" variant="ghost" disabled={settling} onClick={onHide}>{t("computerRequest.hide")}</Button> : null}
+				{allowed ? <Button type="button" size="sm" variant="ghost" disabled={settling} onClick={onHide}>{t("computerRequest.hide")}</Button>
+					: <Button type="button" size="sm" variant="ghost" disabled={settling || answer.isPending} onClick={onLater}>{t("computerRequest.later")}</Button>}
 				<Button type="button" size="sm" variant={allowed ? "secondary" : "ghost"} disabled={settling || answer.isPending} onClick={() => answer.mutate(false)}>
 					{t(allowed ? "computerRequest.withdraw" : "cloudAccess.deny")}
 				</Button>

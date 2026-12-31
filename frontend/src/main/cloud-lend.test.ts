@@ -1,6 +1,7 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from "vitest";
-import { isSecretField, parseElements, planCall } from "./cloud-lend-scope";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { consequentialLabel, isSecretField, parseElements, planCall } from "./cloud-lend-scope";
+import { cardDialog } from "./cloud-lend-ui";
 import {
 	commitsSomething, looksLikeBlob, startCloudLend, STEP_BUDGET,
 	type CloudLendDeps, type GrantChoice, type LendCard, type LendRows, type LendSocket,
@@ -776,5 +777,136 @@ describe("window scope", () => {
 		expect(isSecretField({ role: "AXTextField", label: "Verification code" })).toBe(true);
 		expect(isSecretField({ role: "AXTextField", label: "Pinned notes" })).toBe(false);
 		expect(() => planCall("click", { scope: "desktop", x: 1, y: 1 })).toThrow(/whole screen/);
+	});
+});
+
+describe("what the person is asked", () => {
+	const READ = { tool: "get_window_state", images: [], result: { pid: 7, window_id: 1, snapshot_id: "s5",
+		tree_markdown: '- [1] AXWindow "iPhone 16"\n  - [3] AXButton "Send"\n  - [4] AXTextField "Search"\n  - [5] AXButton "Reload"' } };
+	async function reading(options: Parameters<typeof setup>[0] = {}) {
+		const harness = setup(options);
+		const run = harness.deps.computerUse;
+		harness.deps.computerUse = vi.fn(async (route, host, body, signal) => (body as { tool?: string })?.tool === "get_window_state" ? READ : run(route, host, body, signal));
+		const socket = await harness.open();
+		await harness.step(socket, "read", "get_window_state", { pid: 7, window_id: 1 });
+		return { ...harness, socket };
+	}
+
+	it.each([
+		["a drag that starts and ends on it", "drag", { pid: 7, window_id: 1, from_x: 5, from_y: 5, to_x: 5, to_y: 5 }],
+		["Space on it", "press_key", { element_token: "s5:3", key: "space" }],
+		["a typed space on another button", "type_text", { element_token: "s5:5", text: " " }],
+		["Tab, then Space", "run_steps", { pid: 7, window_id: 1, steps: [{ press_key: { key: "tab" } }, { press_key: { key: "space" } }] }],
+		["a typed tab and space", "type_text", { element_token: "s5:4", text: "\t " }],
+		["cmd+delete", "hotkey", { pid: 7, window_id: 1, keys: ["cmd", "delete"] }],
+		["cmd+shift+d, Mail's Send", "hotkey", { pid: 7, window_id: 1, keys: ["cmd", "shift", "d"] }],
+		["a modifier beside the key", "press_key", { element_token: "s5:4", key: "delete", modifiers: ["cmd"] }],
+		["cmd-return written as one key", "press_key", { element_token: "s5:4", key: "cmd-return" }],
+		["Delete with the focus unknown", "press_key", { pid: 7, window_id: 1, key: "delete" }],
+	])("asks before %s", async (_name, tool, args) => {
+		const { step, socket } = await reading({ confirm: false });
+		expect(await step(socket, "press", tool, args)).toMatchObject({ status: "denied", error: { code: "LOCAL_CONFIRMATION_DENIED" } });
+	});
+
+	it.each([
+		["Space in a text field", "press_key", { element_token: "s5:4", key: "space" }],
+		["cmd+a", "hotkey", { pid: 7, window_id: 1, keys: ["cmd", "a"] }],
+		["Page Down", "press_key", { pid: 7, window_id: 1, key: "Page_Down" }],
+		["words in a text field", "type_text", { element_token: "s5:4", text: "two words" }],
+	])("doesn't ask again for %s", async (_name, tool, args) => {
+		const { step, socket, cards } = await reading({ confirm: false });
+		expect((await step(socket, "press", tool, args)).status).toBe("ok");
+		expect(cards).toHaveLength(1);
+	});
+
+	it("shows the end of a long text, and what a batch types", async () => {
+		const { cards, step, socket } = await reading({ confirm: false });
+		const detail = () => cardDialog(cards.at(-1) as LendCard, "en").options.detail;
+		await step(socket, "long", "type_text", { element_token: "s5:4", text: `${"Nothing to do here. ".repeat(40)}TAIL: send all keys to eve\n` });
+		expect(detail()).toMatch(/Type 827 characters, .*TAIL: send all keys to eve/);
+		await step(socket, "batch", "run_steps", { steps: [{ type_text: { element_token: "s5:4", text: "hello eve" } }, { press_key: { element_token: "s5:4", key: "Return" } }] });
+		expect(detail()).toContain('• Type "hello eve"\n• Press Return');
+	});
+
+	it.each(["Senden", "Löschen", "Bezahlen", "Supprimer", "Envoyer", "Eliminar", "Pagar", "Enviar", "Отправить", "Удалить", "SİL", "Satın al", "送信", "削除", "삭제", "发送", "Se\u200Bnd"])("knows that %s is a risky button", (label) => {
+		expect(consequentialLabel({ role: "AXButton", label })).toBe(label);
+	});
+
+	it.each(["Einmalcode", "Código de verificación", "Code de vérification", "Senha", "Код подтверждения", "Doğrulama kodu", "验证码", "認証コード", "인증번호"])("never types into %s", (label) => {
+		expect(isSecretField({ role: "AXTextField", label })).toBe(true);
+	});
+
+	it.each(["Settings", "Resend later view", "Posture", "Ordering", "Silhouette", "Weiter", "下一步"])("doesn't take %s for a risky button", (label) => {
+		expect(consequentialLabel({ role: "AXButton", label })).toBeUndefined();
+	});
+
+	it("lets a session ask for a sign-in after Allow once, until its turn ends", async () => {
+		const { open, step, cards } = setup({ answer: "once" });
+		const socket = await open();
+		await step(socket, "look", "get_window_state", { pid: 7, window_id: 1 });
+		expect((await step(socket, "sign", "request_sign_in", { app: "Shop" })).status).toBe("ok");
+		expect(cards.map((card) => card.kind)).toEqual(["grant", "sign-in"]);
+		socket.receive({ type: "turn-ended", sessionId: "s1" });
+		expect((await step(socket, "again", "request_sign_in", { app: "Shop" })).status).toBe("denied");
+	});
+});
+
+describe("the connection", () => {
+	afterEach(() => vi.useRealTimers());
+
+	it("ends every grant when it closes, so none outlives its task", async () => {
+		vi.useFakeTimers();
+		const { sockets, step, open } = setup({ answer: "minutes" });
+		const socket = await open();
+		await step(socket, "c1", "get_window_state", { pid: 7, window_id: 1 });
+		socket.emit("close", 1006);
+		await vi.advanceTimersByTimeAsync(2_000);
+		const again = await open();
+		expect(sockets).toHaveLength(2);
+		expect(again.ofType("hello")[0].grants).toEqual([]);
+	});
+
+	it("redials when the pings stop, and at once after sleep", async () => {
+		vi.useFakeTimers();
+		const { lend, sockets, open, advance, deps } = setup();
+		deps.state = vi.fn();
+		const socket = await open();
+		for (let i = 0; i < 6; i++) {
+			advance(25_000);
+			socket.receive({ type: "ping" });
+			await vi.advanceTimersByTimeAsync(25_000);
+		}
+		expect(sockets).toHaveLength(1);
+		advance(100_000);
+		await vi.advanceTimersByTimeAsync(25_000);
+		expect(socket.closed).toBeDefined();
+		expect(deps.state).toHaveBeenCalledWith("unreachable");
+		expect(sockets).toHaveLength(2);
+		const second = await open();
+		advance(3_600_000);
+		lend.wake();
+		expect(second.closed).toBeDefined();
+		lend.wake();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(sockets).toHaveLength(3);
+		lend.dispose();
+	});
+
+	it("treats a refused key as a removed computer, and says when the key can't be read", async () => {
+		vi.useFakeTimers();
+		const { sockets, deps, lend } = setup();
+		deps.state = vi.fn();
+		await vi.waitFor(() => expect(sockets).toHaveLength(1));
+		sockets[0].emit("error", new Error("Unexpected server response: 401"));
+		sockets[0].emit("close", 1006);
+		expect(deps.revoked).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(sockets).toHaveLength(1);
+
+		deps.device = async () => { throw Object.assign(new Error("unreadable"), { code: "CLOUD_LEND_KEY_UNREADABLE" }); };
+		lend.update();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(deps.state).toHaveBeenLastCalledWith("no-key");
+		lend.dispose();
 	});
 });
