@@ -39,11 +39,8 @@ export function resetUserBrowserForTest(): void {
 }
 
 /** "Continue in Chrome", or the default browser's name, or a generic label. */
-export function continueLabel(t: TFunction, browser: UserBrowserInfo | null, verb: "continue" | "open"): string {
-	if (verb === "continue") {
-		return browser?.name ? t("browser.continueElsewhere.continueIn", { browser: browser.name }) : t("browser.continueElsewhere.continueInYourBrowser");
-	}
-	return browser?.name ? t("browser.continueElsewhere.openIn", { browser: browser.name }) : t("browser.continueElsewhere.openInYourBrowser");
+function continueLabel(t: TFunction, browser: UserBrowserInfo | null): string {
+	return browser?.name ? t("browser.continueElsewhere.continueIn", { browser: browser.name }) : t("browser.continueElsewhere.continueInYourBrowser");
 }
 
 type OpenState = { status: "idle" | "opening" } | { status: "opened"; name: string } | { status: "failed" };
@@ -168,7 +165,7 @@ export function BrowserSiteBlockRow({ viewId, siteBlock }: { viewId: string; sit
 							type="button"
 							variant="primary"
 						>
-							{continueLabel(t, browser, "continue")}
+							{continueLabel(t, browser)}
 						</Button>
 					)}
 					<Button

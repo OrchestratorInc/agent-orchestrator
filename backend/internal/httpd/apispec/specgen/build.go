@@ -270,6 +270,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateOrchestratorModeRequest":             "UpdateOrchestratorModeRequest",
 	"ControllersUpdateSessionRetentionRequest":             "UpdateSessionRetentionRequest",
 	"ControllersUpdateAccountHandoffRequest":               "UpdateAccountHandoffRequest",
+	"ControllersUpdateLocalOnlyRequest":                    "UpdateLocalOnlyRequest",
 	"ControllersUpdateArchiveOnMergeRequest":               "UpdateArchiveOnMergeRequest",
 	"ControllersConversationSnapshotResponse":              "ConversationSnapshotResponse",
 	"ControllersConversationOutputResponse":                "ConversationOutputResponse",
@@ -2607,6 +2608,17 @@ func shellTerminalOperations() []operation {
 			reqBody: controllers.UpdateAccountHandoffRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/settings/local-only", id: "updateLocalOnly", tag: "settings",
+			summary: "Save whether the daemon keeps its own traffic off the internet from its next start",
+			reqBody: controllers.UpdateLocalOnlyRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},

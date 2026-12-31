@@ -14,8 +14,11 @@ Telemetry is not wholly anonymous.
 Share usage analytics and Share error events are on by default in production
 desktop releases for fresh installs and existing users, unless a user turned
 either choice off or an environment setting disables it. Both can be turned
-off at any time in Settings > General > Privacy. A packaged desktop release
-also enables telemetry for the daemon it starts.
+off at any time in Settings > General > Privacy. Local only, in the same place
+(`ao serve --local-only` or `AO_LOCAL_ONLY=1` for a daemon), turns off both and
+every other desktop and daemon request in this document, whatever the other
+settings say. A paired phone follows it once it next connects to that computer.
+A packaged desktop release also enables telemetry for the daemon it starts.
 Source checkouts, locally packaged builds, repo-built Docker images and forks
 have no default PostHog key and send no product telemetry by default. Sentry
 retains its separate policy below.

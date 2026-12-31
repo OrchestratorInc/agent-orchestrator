@@ -729,7 +729,7 @@ describe("BrowserPanel", () => {
 		expect(within(toolbar).getByRole("button", { name: /back/i })).toBeInTheDocument();
 	});
 
-	it("keeps the normal toolbar and full URL while maximized", async () => {
+	it("keeps the normal toolbar while maximized, with the full URL on click", async () => {
 		const url = "https://www.google.com/search?q=agent+orchestrator";
 		hookState.navState = { ...hookState.navState, url };
 		const user = userEvent.setup();
@@ -737,9 +737,9 @@ describe("BrowserPanel", () => {
 		const toolbar = screen.getByTestId("browser-toolbar");
 		const input = screen.getByRole("textbox", { name: /browser url/i });
 
-		expect(input).toHaveValue(url);
-		expect(input).not.toHaveClass("text-center");
+		expect(input).toHaveValue("google.com");
 		await user.click(input);
+		expect(input).toHaveValue(url);
 
 		expect(toolbar).not.toHaveClass("browser-panel__toolbar--url-takeover");
 		expect(within(toolbar).getByRole("button", { name: /back/i })).toBeInTheDocument();
@@ -861,17 +861,6 @@ describe("BrowserPanel", () => {
 		writeText.mockRestore();
 	});
 
-	it("never hands an agent tab's host-local page to the person's browser", async () => {
-		const url = "http://localhost:5173/";
-		hookState.navState = { ...hookState.navState, url };
-		const agentTab = { id: "a1", url, title: "", active: true, remote: { tabId: "R1" } };
-		hookState.tabs = [agentTab];
-		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={{ ...session, hostId: "h_workbox" }} />);
-
-		await openBrowserControls();
-		expect(screen.getByRole("menuitem", { name: /^Open in (your browser|Chrome)$/ })).toHaveAttribute("data-disabled");
-	});
-
 	it("opens an agent tab's public page in the system browser", async () => {
 		const url = "https://github.com/aoagents/ao";
 		hookState.navState = { ...hookState.navState, url };
@@ -915,38 +904,11 @@ describe("BrowserPanel", () => {
 		expect(useUiStore.getState().globalToast?.placement).toBe("top-center");
 	});
 
-	it("opens the page in the person's own browser from the controls menu", async () => {
-		hookState.navState = { ...hookState.navState, url: "https://shop.test/cart" };
-		vi.spyOn(window.ao!.browser, "openInUserBrowser").mockResolvedValue({ name: "Chrome", chrome: true });
-		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
-
-		await openBrowserControls();
-		await userEvent.click(screen.getByRole("menuitem", { name: /^Open in (your browser|Chrome)$/ }));
-
-		expect(window.ao!.browser.openInUserBrowser).toHaveBeenCalledWith("42:sess-1");
-		await waitFor(() => expect(useUiStore.getState().globalToast?.title).toBe("Opened in Chrome"));
-	});
-
-	it("offers to open a page elsewhere only for ordinary web pages", async () => {
-		hookState.navState = { ...hookState.navState, url: "" };
-		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
-
-		await openBrowserControls();
-		expect(screen.getByRole("menuitem", { name: /^Open in (your browser|Chrome)$/ })).toHaveAttribute("data-disabled");
-	});
-
 	it("disables screenshots until the active tab has a page", async () => {
 		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
 
 		await openBrowserControls();
 		expect(screen.getByRole("menuitem", { name: "Take a screenshot" })).toHaveAttribute("data-disabled");
-	});
-
-	it("opens download history from the browser controls menu", async () => {
-		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
-		await openBrowserControls();
-		await userEvent.click(screen.getByRole("menuitem", { name: "Downloads" }));
-		expect(useUiStore.getState().settingsModal).toEqual({ scope: "global", section: "browserProfiles" });
 	});
 
 	it("restores the shared Downloads tooltip when its menu returns focus", async () => {
@@ -1173,7 +1135,7 @@ describe("BrowserPanel", () => {
 		await userEvent.keyboard("{Enter}");
 		const input = screen.getByLabelText("Custom width");
 		expect(input).toHaveFocus();
-		expect(screen.getByRole("menu")).toBeInTheDocument();
+		expect(screen.getAllByRole("menu")).toHaveLength(2);
 	});
 
 	// Regression: the reviewer flagged that the original 6-device list should
@@ -1218,8 +1180,9 @@ describe("BrowserPanel", () => {
 
 		await openDevicePresets();
 
-		const menu = screen.getByRole("menu");
-		expect(menu.getAttribute("data-browser-native-overlay")).toBe("true");
+		const menus = screen.getAllByRole("menu");
+		expect(menus).toHaveLength(2);
+		for (const menu of menus) expect(menu.getAttribute("data-browser-native-overlay")).toBe("true");
 	});
 
 	it("restores the shared tooltip when the dropdown returns focus to its trigger", async () => {

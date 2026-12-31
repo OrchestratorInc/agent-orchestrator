@@ -2075,6 +2075,7 @@ function ChatWorkspaceContent({
 	const stableInterrupt = useStableCallback(onInterrupt);
 	const stableContinueTurn = useStableCallback(onContinueTurn);
 	const stableSteer = useStableCallback(onSteer);
+	const stablePrepareSend = useStableCallback(onPrepareSend);
 	const onSteerRef = useRef(onSteer);
 	onSteerRef.current = onSteer;
 	const beginQueuedEdit = useCallback(
@@ -3633,7 +3634,7 @@ function ChatWorkspaceContent({
 										parkUnsentSends={parkUnsentSends}
 										steerOutcomes={steerOutcomes}
 										steerHistoryRead={steerHistoryRead}
-										onPrepareSend={newWorkDisabled ? undefined : onPrepareSend}
+										onPrepareSend={newWorkDisabled || !onPrepareSend ? undefined : stablePrepareSend}
 									/>}
 								</div>
 								{conversationEmpty && composerTray ? <div className="chat-composer-tray flex items-center">{composerTray}</div> : null}
@@ -6843,12 +6844,11 @@ export function Timeline({
 		// scrollTop to the shorter content, and the view jumps up and never comes back.
 		// Wait for the DOM to catch up; the resize that follows re-runs this.
 		if (virtualized && renderedVirtualHeight.current !== virtualizer.getTotalSize()) return;
-		// A bubbles chat adds a message under the last one, as a messaging app does; only a V2
-		// orchestrator's lifts the newest prompt to the top of the view with room under it.
+		// A bubbles chat adds a message under the last one, as a messaging app does.
 		const padHeight = pad.offsetHeight;
 		const joinedId = hideWakeTurns ? groupsRef.current[lastPromptIndex]?.items.findLast(isHumanSteer)?.id : undefined;
 		const joined = joinedId ? scrollContent.current?.querySelector<HTMLElement>(`[data-chat-focus-id="${CSS.escape(joinedId)}"]`) : undefined;
-		const nextHeight = (!followsBubbles || hideWakeTurns) && (joined || virtualAnchor || anchor)
+		const nextHeight = !followsBubbles && (joined || virtualAnchor || anchor)
 			? promptSpacerHeight({
 					viewportHeight: node.clientHeight,
 					contentHeightWithoutSpacer: node.scrollHeight - padHeight,
@@ -9040,10 +9040,15 @@ const TurnGroup = memo(function TurnGroup({
 		{ joinedBelowLast: joinedBelowTurn && !finalRun && belowReplyRuns.length === 0 },
 	));
 	// Settled steers still carry the reports they delivered.
-	if (outcome) body.push(...renderRunsWithCards(noticeRuns));
+	const askedAfterReply = (run: TimelineRun) => {
+		const item = run.items[0];
+		return finalRun !== undefined && item?.kind === "activity" && item.activityKind === "user_input" && item.sequence > finalRun.items[0]!.sequence;
+	};
+	if (outcome) body.push(...renderRunsWithCards(noticeRuns.filter((run) => !askedAfterReply(run))));
 	// Under the reply, so the reply streams in above the tree, and above the reply's
 	// copy and undo row, which belongs to the whole turn.
 	if (finalRun) body.push(...cardsBefore(finalRun), finalReply && spawnTree ? renderSingleRun(finalRun, spawnTree) : renderRun(finalRun));
+	if (outcome) body.push(...renderRunsWithCards(noticeRuns.filter(askedAfterReply)));
 	if (spawnTree && !finalReply) body.push(spawnTree);
 	body.push(...renderWorkerRuns(belowReplyRuns));
 	const endsTurn = Boolean(outcome) && !group.earlierSegment;
@@ -10634,9 +10639,10 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 	const groups: TimelineGroup[] = [];
 	const groupForTurn = new Map<string, TimelineGroup>();
 
+	const askedIn = turnsQuestionsWereAskedIn(snapshot, undrawnTurns);
 	let previousTurnId: string | undefined;
 	for (const item of snapshot.items) {
-		const ownTurnId = carriedInto.get(item) ?? item.turnId;
+		const ownTurnId = carriedInto.get(item) ?? item.turnId ?? askedIn.get(item.id);
 		const turnId = ownTurnId ?? (previousTurnId && !undrawnTurns?.has(previousTurnId) && landedInTurn(item, byTurn.get(previousTurnId)) ? previousTurnId : undefined);
 		previousTurnId = turnId;
 		if (turnId === undefined) {
@@ -11249,6 +11255,44 @@ function landedInTurn(item: ConversationItem, turn: Pick<ConversationTurn, "stat
 	const at = Date.parse(item.createdAt);
 	if (!turn.startedAt || !(at >= Date.parse(turn.startedAt))) return false;
 	return turn.state === "running" || (turn.completedAt !== undefined && at <= Date.parse(turn.completedAt));
+}
+
+const NO_QUESTION_TURNS: ReadonlyMap<string, string> = new Map();
+
+/**
+ * A question asked without waiting belongs to the session, so the daemon stores it
+ * with no turn even while one runs. It is drawn in the turn that was under way when
+ * it was asked: by time, or by where the turn's rows are when a turn has no times.
+ * Between overlapping turns, the one whose row it follows wins, else the latest.
+ */
+function turnsQuestionsWereAskedIn(snapshot: ConversationSnapshot, undrawn?: ReadonlySet<string>): ReadonlyMap<string, string> {
+	const questions = snapshot.items.filter((item) => item.kind === "activity" && item.activityKind === "user_input" && !item.turnId && !carriedInto.has(item));
+	if (questions.length === 0) return NO_QUESTION_TURNS;
+	const rows = new Map<string, { first: number; last: number }>();
+	for (const item of snapshot.items) {
+		const turnId = carriedInto.get(item) ?? item.turnId;
+		if (!turnId) continue;
+		const seen = rows.get(turnId);
+		rows.set(turnId, { first: Math.min(seen?.first ?? item.sequence, item.sequence), last: Math.max(seen?.last ?? item.sequence, item.sequence) });
+	}
+	const asked = new Map<string, string>();
+	for (const question of questions) {
+		const at = Date.parse(question.createdAt);
+		const before = snapshot.items.findLast((item) => item.sequence < question.sequence && (carriedInto.get(item) ?? item.turnId));
+		const runningThen = snapshot.turns.filter((turn) => {
+			const span = rows.get(turn.id);
+			if (!span || turn.rolledBack || undrawn?.has(turn.id)) return false;
+			const started = turn.startedAt ? Date.parse(turn.startedAt) : Number.NaN;
+			const completed = turn.completedAt ? Date.parse(turn.completedAt) : Number.NaN;
+			const spans = span.first <= question.sequence && (turn.state === "running" || span.last > question.sequence);
+			if (!Number.isFinite(at) || !Number.isFinite(started)) return spans;
+			return at >= started && (turn.state === "running" || (Number.isFinite(completed) ? at <= completed : spans));
+		});
+		const beside = before && (carriedInto.get(before) ?? before.turnId);
+		const turn = runningThen.find((entry) => entry.id === beside) ?? runningThen.at(-1);
+		if (turn) asked.set(question.id, turn.id);
+	}
+	return asked;
 }
 
 function isHumanRun(item: ConversationItem | undefined): boolean {
