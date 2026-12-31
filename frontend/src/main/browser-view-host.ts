@@ -2436,12 +2436,12 @@ export function createBrowserViewHost(
       // an agent tab is involved (below): then the words so far are kept.
       if (previous.annotationEnabled && previous.annotationDictation)
         previous.view.webContents.send("browser:annotation:stopDictation");
-      // Annotating is on in one tab only: in front of another, a pick would
-      // click the agent's page.
-      if (previous.agentTab !== undefined || next.agentTab !== undefined) {
-        cancelAnnotation(options, previous, "navigation", true);
-        pushAnnotationState(options, next);
+    }
+    if (previous !== next && (previous?.agentTab !== undefined || next.agentTab !== undefined)) {
+      for (const entry of session.tabs.values()) {
+        if (entry !== next) cancelAnnotation(options, entry, "navigation", true);
       }
+      pushAnnotationState(options, next);
     }
     next.driver().show(true);
     if (session.devtools && (
@@ -2542,7 +2542,12 @@ export function createBrowserViewHost(
       (!replacement || isBlankBrowserEntry(replacement));
     // A destroyed guest's native view must not be laid out as the previous
     // active tab. Remove it before activating the surviving opener.
-    if (closedContents) session.tabs.delete(tabId);
+    if (closedContents) {
+      session.tabs.delete(tabId);
+      if (wasActive && tab.annotationEnabled) {
+        shellWebContents.send("browser:annotation:canceled", { viewId: session.viewId, reason: "navigation" });
+      }
+    }
     if (nextTabId) activateTab(session, nextTabId, false);
     const wasCapturing = tab.networkCapture?.active;
     disposeNetworkCapture(tab, "tab-closed");

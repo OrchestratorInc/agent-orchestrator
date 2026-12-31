@@ -6953,6 +6953,19 @@ describe("agent browser runtime", () => {
 			expect(sent).toContainEqual({ channel: "browser:annotation:canceled", payload: { viewId, reason: "navigation" } });
 		});
 
+		it("ends a background picker when an agent tab becomes active through another personal tab", async () => {
+			const { invoke, views, viewId, sent } = await openAgent();
+			await invoke("browser:selectTab", { viewId, tabId: "t1" });
+			await invoke("browser:annotation:setMode", { viewId, enabled: true });
+			await invoke("browser:openTab", { viewId, url: "https://second.example/" });
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			expect(views[0].webContents.send).toHaveBeenCalledWith("browser:annotation:setMode", { enabled: false, saveDraft: true });
+			expect(sent).toContainEqual({ channel: "browser:annotation:canceled", payload: { viewId, reason: "navigation" } });
+			await invoke("browser:selectTab", { viewId, tabId: "t1" });
+			views[0].listeners.get("did-stop-loading")?.();
+			expect(views[0].webContents.send).toHaveBeenLastCalledWith("browser:annotation:setMode", expect.objectContaining({ enabled: false }));
+		});
+
 		it("keeps the annotations of an agent page's hash routes apart", async () => {
 			const { invoke, agent, viewId, sent, sendFromTab } = await openAgent();
 			await invoke("browser:selectTab", { viewId, tabId: "a1" });
