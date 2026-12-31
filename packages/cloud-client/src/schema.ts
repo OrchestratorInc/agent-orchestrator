@@ -19157,7 +19157,7 @@ export interface operations {
             query?: {
                 /** @description The message forwards text its sender did not write, such as a pull request's comment. The control plane does not take it as only the sender's own words. Not for a continuation (422). A control plane that does not know it ignores it. */
                 quotesOthers?: boolean;
-                /** @description Questions the agent asked without waiting stay open and can still be answered after this message. Without it, a person's message closes the ones its sender may answer. While the running turn waits on a question that is not async, the message stays queued: steering it into that turn would cancel the question. A control plane that does not know it ignores it. */
+                /** @description Questions the agent asked without waiting stay open and can still be answered after this message. Without it, a person's message closes the ones its sender may answer. While the running turn waits on a question that is not async or on an approval, the message stays queued: steering it into that turn would cancel the request. A control plane that does not know it ignores it. */
                 keepQuestionsOpen?: boolean;
             };
             header: {
@@ -20538,7 +20538,7 @@ export interface operations {
     steerQueuedMessage: {
         parameters: {
             query?: {
-                /** @description A running turn that waits on a question that is not async is not steered, which would cancel the question (TURN_NOT_STEERABLE; the message stays queued). A control plane that does not know it ignores it. */
+                /** @description A running turn that waits on a question that is not async or on an approval is not steered, which would cancel the request (TURN_NOT_STEERABLE; the message stays queued). A control plane that does not know it ignores it. */
                 keepQuestionsOpen?: boolean;
             };
             header: {
