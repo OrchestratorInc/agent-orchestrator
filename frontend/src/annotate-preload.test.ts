@@ -672,6 +672,28 @@ describe("annotation adjustment preload", () => {
 		expect(root.querySelector(".element-text")?.textContent).toBe("Welcome back");
 	});
 
+	it("keeps presses and focus changes from the page while a comment is open", () => {
+		const seen: string[] = [];
+		const record = (event: Event) => seen.push(event.type);
+		for (const type of ["pointerdown", "mousedown", "click", "focusin"]) document.addEventListener(type, record, true);
+		const button = setElementBounds(document.createElement("button"), { left: 20, top: 40, width: 80, height: 30 });
+		document.body.appendChild(button);
+
+		pickElement(button);
+		button.dispatchEvent(new FocusEvent("focusin", { bubbles: true, composed: true }));
+		button.click();
+		expect(latestSession().draft).toBeDefined();
+		expect(seen).toEqual(["click"]);
+
+		expect(pressPage(button).every((event) => event.defaultPrevented)).toBe(true);
+		expect(latestSession().draft).toBeUndefined();
+		expect(seen).toEqual(["click"]);
+
+		pressPage(button);
+		expect(seen).toEqual(["click", "pointerdown", "mousedown", "click"]);
+		for (const type of ["pointerdown", "mousedown", "click", "focusin"]) document.removeEventListener(type, record, true);
+	});
+
 	it("picks one part of a component and finds it again for a saved comment", () => {
 		const component = setElementBounds(document.createElement("div"), { left: 0, top: 0, width: 300, height: 60 });
 		component.id = "pair";

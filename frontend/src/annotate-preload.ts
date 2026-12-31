@@ -224,6 +224,15 @@ ipcRenderer.on("browser:annotation:stopDictation", () => dictation.stop());
 
 window.addEventListener("beforeunload", cleanupOverlay);
 
+// Added before the page's scripts run, so these come first and the page does
+// not react (close its menu, open a link) while the comment box is open.
+const PRESS_EVENTS = ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "dblclick", "auxclick", "contextmenu"];
+const FOCUS_EVENTS = ["focus", "blur", "focusin", "focusout"];
+for (const type of PRESS_EVENTS) window.addEventListener(type, handlePress, true);
+for (const type of FOCUS_EVENTS) window.addEventListener(type, handleFocus, true);
+window.addEventListener("keydown", handleKeyDown, true);
+let pressStartedOnPage = false;
+
 function sanitizeSessionAdjustments(): void {
 	for (const annotation of session.annotations)
 		annotation.adjustments = annotation.adjustments.filter((item) => SUPPORTED_ADJUSTMENT_PROPERTIES.has(item.property));
@@ -273,15 +282,11 @@ function clearOpenDraft(): void {
 }
 
 function installListeners(): void {
-	document.addEventListener("click", handleClick, true);
-	document.addEventListener("keydown", handleKeyDown, true);
 	window.addEventListener("scroll", handleScroll, true);
 	window.addEventListener("resize", refreshPositions, true);
 }
 
 function removeListeners(): void {
-	document.removeEventListener("click", handleClick, true);
-	document.removeEventListener("keydown", handleKeyDown, true);
 	window.removeEventListener("scroll", handleScroll, true);
 	window.removeEventListener("resize", refreshPositions, true);
 }
@@ -306,23 +311,34 @@ function handleScroll(): void {
 	if (!session.draft) ipcRenderer.send("browser:annotation:scrolled");
 }
 
-function handleClick(event: MouseEvent): void {
-	if (!enabled || !session.draft || isOverlayEvent(event)) return;
-	event.preventDefault();
+function handlePress(event: Event): void {
+	if (!enabled || !session.draft || !isTrustedUserEvent(event)) return;
+	const onPage = !isOverlayEvent(event);
+	if (event.type === "pointerdown") pressStartedOnPage = onPage;
+	if (!onPage) return;
 	event.stopImmediatePropagation();
-	closeComposer();
+	// The app's own right-click menu still opens.
+	if (event.type !== "contextmenu") event.preventDefault();
+	// Not the rest of a double-click that picked, or a drag that began in the box.
+	if (event.type === "click" && pressStartedOnPage && (event as MouseEvent).detail < 2) closeComposer();
+}
+
+function handleFocus(event: Event): void {
+	if (enabled && session.draft && event.target !== window) event.stopImmediatePropagation();
 }
 
 function handleKeyDown(event: KeyboardEvent): void {
 	if (!enabled || isOverlayEvent(event)) return;
 	if (event.key === "Escape") {
 		event.preventDefault();
+		event.stopImmediatePropagation();
 		// Escape belongs to dictation while it runs, as in the chat composer.
 		if (dictation.phase !== "idle") finishDictation();
 		else if (session.draft) closeComposer();
 		else setEnabled(false, "escape");
 	} else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
 		event.preventDefault();
+		event.stopImmediatePropagation();
 		void submitBatch();
 	}
 }
@@ -1641,6 +1657,8 @@ function ensureOverlay(): ShadowRoot {
 	host.setAttribute("data-ao-annotation-root", "");
 	host.style.cssText = "position:fixed;inset:0;z-index:2147483647;pointer-events:none";
 	(document.documentElement ?? document.body).appendChild(host);
+	// A press on the overlay is not a click outside the page's open menu.
+	for (const type of PRESS_EVENTS) host.addEventListener(type, (event) => event.stopPropagation());
 	// Closed, so the page's scripts cannot reach the composer and read what the
 	// user types or dictates into it.
 	shadow = host.attachShadow({ mode: "closed" });
