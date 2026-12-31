@@ -45,9 +45,7 @@ export const cellKey = (row: number, column: number) => row * MAX_COLUMNS + colu
 export const keyRow = (key: number) => Math.floor(key / MAX_COLUMNS);
 export const keyColumn = (key: number) => key % MAX_COLUMNS;
 
-export function isSheetPath(path: string): boolean {
-	return /\.sheet\.html?$/i.test(path);
-}
+export { isSheetPath } from "../../../../packages/shared/artifacts/artifact-names";
 
 /** Excel's own rule for a sheet's name, which the formula engine keeps. */
 export const isTabName = (name: string) => /^[^\\/*?:[\]]{1,31}$/.test(name) && name.trim() === name && !/^'|'$/.test(name);

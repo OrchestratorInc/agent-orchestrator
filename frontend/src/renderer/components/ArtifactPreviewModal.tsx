@@ -8,7 +8,7 @@ import { useCloudArtifactAccess, usePinnedArtifactUrl } from "../hooks/useCloudA
 import { useCloudCp } from "../hooks/useCloudCp";
 import { artifactContentUrl } from "../lib/artifact-content-url";
 import { useArtifactFrameEscape } from "../lib/artifact-escape";
-import { artifactKey, artifactTitle, savedArtifactKey, canChangeSessionArtifacts, type ArtifactRow } from "../lib/artifacts";
+import { artifactKey, artifactTitle, savedArtifactKey, canChangeSessionArtifacts, isSlidesOrSheet, type ArtifactRow } from "../lib/artifacts";
 import type { ArtifactMenuAction } from "../lib/artifact-menu";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
@@ -76,7 +76,7 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedF
 	const togglePinnedArtifact = useArtifactsViewStore((state) => state.togglePinnedArtifact);
 	const share = useArtifactShareFile(artifact);
 	// Slides and sheets are not published yet.
-	const publishOff = useMoreArtifacts() && Boolean(artifact && (isSlideDeckPath(artifact.path) || isSheetPath(artifact.path)));
+	const publishOff = useMoreArtifacts() && Boolean(artifact && isSlidesOrSheet(artifact.path));
 	const startSession = useStartSessionFromArtifact();
 	const cloudUserId = useCloudMeUserId(Boolean(artifact?.cloud));
 	const own = Boolean(artifact && !artifact.shared && canChangeSessionArtifacts(artifact.cloud, cloudUserId));

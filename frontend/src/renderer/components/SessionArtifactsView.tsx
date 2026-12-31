@@ -29,7 +29,7 @@ import { fileMediaKind } from "../lib/file-media";
 import { officeKind } from "../lib/office-files";
 import { MainViewVisibleContext, useMainViewVisible } from "../lib/main-view-visibility";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
-import { artifactChangeError, artifactTitle, savedArtifactKey, canChangeSessionArtifacts, findHostShareLink, MAX_ARTIFACT_SOURCE_BYTES, MAX_ARTIFACT_TEXT_BYTES, type ArtifactRow } from "../lib/artifacts";
+import { artifactChangeError, artifactTitle, savedArtifactKey, canChangeSessionArtifacts, findHostShareLink, isSlidesOrSheet, MAX_ARTIFACT_SOURCE_BYTES, MAX_ARTIFACT_TEXT_BYTES, type ArtifactRow } from "../lib/artifacts";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { useHasChatSurface } from "../lib/chat-context-bus";
@@ -1099,7 +1099,7 @@ export function SessionArtifactsView({
 	// found shows as a plain page, with the usual zoom bar.
 	const showsSlides = moreArtifacts && !cloud && !remote && barSlides && Boolean(selected && isSlideDeckPath(selected.path));
 	const showsSheet = moreArtifacts && !cloud && !remote && Boolean(selected && isSheetPath(selected.path) && selected.size <= MAX_ARTIFACT_SOURCE_BYTES);
-	const publishOff = showsSlides || (moreArtifacts && Boolean(selected && isSheetPath(selected.path)));
+	const publishOff = moreArtifacts && Boolean(selected && isSlidesOrSheet(selected.path));
 	const artifactRow = (artifact: SessionArtifact): ArtifactRow => {
 		const hostLink = hostId ? findHostShareLink(hostShareLinks, hostId, session.id, artifact) : undefined;
 		const shareUrl = artifact.shareUrl ?? hostLink?.url;
