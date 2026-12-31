@@ -99,7 +99,7 @@ function sampleDescriptionCodec(body: Buffer): BrowserLimitedCodec | undefined {
  * A box's type, size and header size, from its first bytes, with remaining
  * bytes left in what holds it; undefined for a box that doesn't fit there.
  */
-function boxHeader(bytes: Buffer, remaining: number): { type: string; size: number; headerSize: number } | undefined {
+export function boxHeader(bytes: Buffer, remaining: number): { type: string; size: number; headerSize: number } | undefined {
 	if (bytes.length < 8) return undefined;
 	let size = bytes.readUInt32BE(0);
 	let headerSize = 8;

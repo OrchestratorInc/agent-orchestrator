@@ -1228,12 +1228,12 @@ project name, raw error message, or the people a link is shared with.
 | --- | --- | --- |
 | `ao.artifacts.session_started` | New artifact on the Artifacts page starts its session (formerly `ao.renderer.artifact_create_succeeded`) | `scope` |
 | `ao.artifacts.session_start_failed` | Starting that session fails (formerly `ao.renderer.artifact_create_failed`) | `scope`, `error_code`, `http_status` |
-| `ao.artifacts.registered` | The daemon registers new artifacts for a session (`ao artifact add`). One event per content category and size band among them; registering a path again sends nothing | `source`, `content_category`, `size_bucket`, `count` |
+| `ao.artifacts.registered` | The daemon registers new artifacts for a session (`ao artifact add`). One event per content category and size band among them, and for videos per set of video bands; registering a path again sends nothing | `source`, `content_category`, `size_bucket`, `count`, `launcher`, and for a video the `video_*` bands below |
 | `ao.artifacts.register_failed` | The daemon refuses an `ao artifact add` | `source`, `reason` |
 | `ao.artifacts.publish_clicked` | The Publish popover opens: you click the toolbar's Publish, Published or Republish button, or Publish in the ⋯ menu, before any sign-in check or upload. Opening it on a published file to copy the link counts too, with `already_published` true | `already_published`, `signed_in` |
 | `ao.artifacts.sign_in_prompt_shown` | The Publish popover asks you to sign in, once per popover | `reason` |
 | `ao.artifacts.sign_in_clicked` | You click its Sign in button | none |
-| `ao.artifacts.published` | A publish or republish succeeds | `is_republish` |
+| `ao.artifacts.published` | A publish or republish from the desktop app succeeds | `is_republish`, `content_category`, `session_location`, and for a video the `video_*` bands below |
 | `ao.artifacts.publish_failed` | A publish attempt fails | `is_republish`, `reason` |
 | `ao.artifacts.publish_cancelled` | You cancel a publish before its upload finishes | `is_republish` |
 | `ao.artifacts.publish_blocked` | The Publish popover opens on a refusal, before any attempt: the link limit, or a file type that cannot be published yet (once per popover) | `is_republish`, `reason` |
@@ -1264,6 +1264,10 @@ project name, raw error message, or the people a link is shared with.
 - `size_bucket` is `xs` (under 10 KB), `s` (under 100 KB), `m` (under 1 MB),
   `l` (under 10 MB), or `xl`. A bundle directory's size is that of the files in
   it. It is omitted when the daemon could not list the files.
+- `launcher` on `registered` is `desktop` when the desktop app started the
+  daemon and `cli` when it was started from the command line, as on a server.
+- `session_location` on `published` is where the file's session runs:
+  `this_computer`, `another_computer` (a connected machine) or `cloud`.
 - `reason` on `register_failed` is `outside_dir` (not in the session's
   artifact directory), `not_found`, `not_registrable` (not a file or bundle
   directory), `session_not_found` (the session was deleted while its artifacts
@@ -1300,6 +1304,42 @@ project name, raw error message, or the people a link is shared with.
 - `action` on `recent_removed` is `remove` (one link) or `clear` (the whole
   list); `count` is how many links left it.
 
+A video, on `registered` and `published`, also carries these bands. They are
+read from the file's headers on the computer that sends the event, never from
+its frames, and the exact values stay there. Each is `unknown` when the headers
+do not say or cannot be read. Unless noted, a value on an edge is in the higher
+band.
+
+| Property | Values | Meaning |
+| --- | --- | --- |
+| `video_size` | `lt_10mb`, `10_50mb`, `50_100mb`, `100_250mb`, `250_500mb`, `500mb_1gb`, `1_2gb`, `gte_2gb` | File size; 1 MB is 1,048,576 bytes, as in `size_bucket`, which keeps its meaning |
+| `video_length` | `lt_1m`, `1_5m`, `5_15m`, `15_30m`, `30_60m`, `gte_60m` | Length in minutes |
+| `video_side` | `lte_1280`, `1281_1920`, `1921_2560`, `2561_3840`, `gt_3840` | The longer side in pixels; an edge is in the lower band |
+| `video_bitrate` | `lt_2mbps`, `2_4mbps`, `4_8mbps`, `8_16mbps`, `16_32mbps`, `gte_32mbps` | File size over length, sound included, in millions of bits a second |
+| `video_container` | `mp4` (mp4, m4v), `mov`, `webm`, `mkv`, `avi` | From the file's extension |
+| `video_codec` | `h264`, `hevc`, `vp8`, `vp9`, `av1`, `prores`, `other` | The first video track's format |
+| `video_keyframe_gap` | `lte_2s`, `2_5s`, `5_10s`, `10_30s`, `gt_30s` | The longest time between keyframes; each edge allows 0.1 s more, for rounding, and is in the lower band |
+| `video_index` | `start`, `end`, `none` | Where an MP4 or QuickTime index is; `none` is a fragmented MP4, or a WebM or MKV without cues or a length |
+| `video_range` | `hdr` (PQ, HLG or Dolby Vision), `sdr` | From an MP4 or QuickTime file's colour box |
+
+- AVI files are never read, so only their size and container are known. A WebM
+  or MKV with cues has an `unknown` `video_index`, and every WebM or MKV an
+  `unknown` `video_range`.
+- A recording streamed to a file often states no length, so its
+  `video_length`, `video_bitrate` and `video_keyframe_gap` are `unknown`. The
+  gap is also `unknown` when every frame is a keyframe.
+- A frame held longer than 0.25 s, as in a still screen recording, counts as
+  0.25 s of `video_keyframe_gap`, except for a WebM on `published`, whose gaps
+  are those of its cues.
+- A cloud session's published video carries only its size and container: the
+  file never reaches the app.
+- A video inside a bundle directory, or used by a published HTML page, is not
+  described: the event is for the bundle or the page.
+- App versions before these properties send none of them.
+
+`published` counts publishes from the desktop app only. The phone app and `ao
+artifact share` do not send it.
+
 `ao.renderer.cloud_signed_in` also carries `source`: `artifact_publish` when
 the sign-in finished within 30 minutes of clicking Sign in in the Publish
 popover, while the popover stayed open, and `other` otherwise. That note is
@@ -1332,8 +1372,9 @@ The `ao.artifacts.registered` and `ao.artifacts.register_failed` events are
 sent by the daemon that registered the file, so they follow that daemon's
 telemetry setting; cloud sessions register artifacts in AO Cloud and do not
 send them. One registration sends `ao.artifacts.registered` once per content
-category and size band, so it has no per-minute cap; the daily cap of 200
-still applies. The other events are sent by the desktop app at most once per
+category, size band and set of video bands, so it has no per-minute cap; the
+daily cap of 200 still applies. A registration that includes a video sends its
+events once the headers are read, after `ao artifact add` has its answer. The other events are sent by the desktop app at most once per
 action or per open, never on re-renders, and stop when Share usage analytics
 is off. A kill-switch entry written against an old event name still silences
 the renamed event.

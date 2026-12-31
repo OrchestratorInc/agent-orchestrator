@@ -1,4 +1,5 @@
-import type { CloudSharePublishResult } from "../../shared/cloud-share";
+import { artifactContentCategory, type ArtifactVideoBands } from "../../shared/artifact-video";
+import type { CloudShareFile, CloudSharePublishResult } from "../../shared/cloud-share";
 
 // Closed vocabularies for the artifact publish funnel. Only these enums leave
 // the machine: never a file name, path, URL, title, session name, content or
@@ -36,6 +37,17 @@ export const ARTIFACT_RECENT_OPEN_FAILURES = ["not_found", "error"] as const;
 /** How opened links left Recently opened: one removed, or the list cleared. */
 export const ARTIFACT_RECENT_REMOVE_ACTIONS = ["remove", "clear"] as const;
 
+/** Where a published file's session runs. */
+export const ARTIFACT_SESSION_LOCATIONS = ["this_computer", "another_computer", "cloud"] as const;
+const SESSION_LOCATIONS = { local: "this_computer", host: "another_computer", cloud: "cloud" } as const;
+
+type PublishResultProperties = {
+	is_republish: boolean;
+	reason?: ArtifactPublishFailure;
+	content_category?: string;
+	session_location?: (typeof ARTIFACT_SESSION_LOCATIONS)[number];
+} & Partial<ArtifactVideoBands>;
+
 /**
  * The event for a publish attempt's result: published, cancelled by the
  * person (not a failure), or failed with its category.
@@ -43,10 +55,16 @@ export const ARTIFACT_RECENT_REMOVE_ACTIONS = ["remove", "clear"] as const;
 export function publishResultEvent(
 	result: CloudSharePublishResult,
 	isRepublish: boolean,
-): [event: string, properties: { is_republish: boolean; reason?: ArtifactPublishFailure }] {
+	file: Pick<CloudShareFile, "path" | "source">,
+): [event: string, properties: PublishResultProperties] {
 	switch (result.status) {
 		case "published":
-			return ["ao.artifacts.published", { is_republish: isRepublish }];
+			return ["ao.artifacts.published", {
+				is_republish: isRepublish,
+				content_category: artifactContentCategory(file.path.slice(file.path.lastIndexOf("/") + 1)),
+				session_location: SESSION_LOCATIONS[file.source ?? "local"],
+				...result.video,
+			}];
 		case "cancelled":
 			return ["ao.artifacts.publish_cancelled", { is_republish: isRepublish }];
 		case "signed_out":

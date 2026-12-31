@@ -66,12 +66,8 @@ func readBoxHeader(r io.ReaderAt, start, limit int64, visits *int) (boxHeader, b
 		if _, err := r.ReadAt(head[8:16], start+8); err != nil {
 			return boxHeader{}, false
 		}
-		// Posted videos are capped far below 4 GiB, so a box whose size needs
-		// the high word cannot fit; the low word widens to int64 losslessly.
-		if binary.BigEndian.Uint32(head[8:12]) != 0 {
-			return boxHeader{}, false
-		}
-		boxSize = int64(binary.BigEndian.Uint32(head[12:16]))
+		// A size past int64 turns negative and fails the bounds check below.
+		boxSize = int64(binary.BigEndian.Uint32(head[8:12]))<<32 | int64(binary.BigEndian.Uint32(head[12:16]))
 		body = start + 16
 	}
 	if boxSize < body-start || boxSize > limit-start {

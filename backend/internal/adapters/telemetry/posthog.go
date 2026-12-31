@@ -201,9 +201,13 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 	"ao.daemon.write_lock_held": {"caller": {}, "duration_ms": {}},
 
 	// Artifact registrations: where they came from, their content category and
-	// size band and how many, or why the daemon refused one. Never a name,
-	// path or session.
-	"ao.artifacts.registered":      {"source": {}, "content_category": {}, "size_bucket": {}, "count": {}},
+	// size band and how many, a video's bands, or why the daemon refused one.
+	// Never a name, path or session.
+	"ao.artifacts.registered": {
+		"source": {}, "content_category": {}, "size_bucket": {}, "count": {}, "launcher": {},
+		"video_size": {}, "video_length": {}, "video_side": {}, "video_bitrate": {}, "video_container": {},
+		"video_codec": {}, "video_keyframe_gap": {}, "video_index": {}, "video_range": {},
+	},
 	"ao.artifacts.register_failed": {"source": {}, "reason": {}},
 
 	// count is direct human Chat messages; steer_count and send_count are the
@@ -1096,8 +1100,10 @@ func validArtifactValue(key string, value any) bool {
 		return domain.ValidArtifactSizeBucket(text)
 	case "reason":
 		return domain.ValidArtifactRegisterFailure(text)
+	case "launcher":
+		return text == "desktop" || text == "cli"
 	}
-	return false
+	return domain.ValidArtifactVideoValue(key, text)
 }
 
 func sanitizeRemotePayload(name string, payload map[string]any) map[string]any {

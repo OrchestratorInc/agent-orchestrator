@@ -14,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mediadetect"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
@@ -77,7 +78,7 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, wo
 	files, err := sessionartifacts.ListRegistered(ctx, dir, registered)
 	// Sent before a failed listing returns: the registration itself went through.
 	if knownOK {
-		s.emitArtifactsRegistered(source, paths, bundles, known, files)
+		s.reportArtifactsRegistered(dir, source, paths, bundles, known, files)
 	}
 	if err != nil {
 		return ArtifactRegistration{}, errors.Errorf("list artifacts of %s: %w", id, err)
@@ -201,15 +202,87 @@ func (s *Service) registeredArtifactPaths(ctx context.Context, id domain.Session
 	return known, true
 }
 
+// reportArtifactsRegistered sends ao.artifacts.registered for the newly
+// registered paths. With a video among them it does so in the background:
+// reading a video's headers must not hold up the registration.
+func (s *Service) reportArtifactsRegistered(dir, source string, paths []string, bundles, known map[string]bool, files []domain.SessionArtifactFile) {
+	isVideo := func(path string) bool {
+		return !known[path] && !bundles[path] && domain.ArtifactContentCategory(path) == "video"
+	}
+	if !slices.ContainsFunc(paths, isVideo) {
+		s.emitArtifactsRegistered(source, paths, bundles, known, files, nil)
+		return
+	}
+	go func() {
+		videos := map[string]domain.ArtifactVideoBands{}
+		for _, path := range paths {
+			if _, done := videos[path]; !done && isVideo(path) {
+				videos[path] = artifactVideoBands(dir, path)
+			}
+		}
+		s.emitArtifactsRegistered(source, paths, bundles, known, files, videos)
+	}()
+}
+
+// artifactVideoBands reads the headers of the video at path in dir, never its
+// frames. What cannot be read is unknown.
+func artifactVideoBands(dir, path string) (bands domain.ArtifactVideoBands) {
+	var size int64
+	defer func() {
+		if recover() != nil {
+			bands = domain.NewArtifactVideoBands(path, size, domain.ArtifactVideoFacts{})
+		}
+	}()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return domain.NewArtifactVideoBands(path, 0, domain.ArtifactVideoFacts{})
+	}
+	defer func() { _ = root.Close() }()
+	file, err := root.Open(filepath.FromSlash(path))
+	if err != nil {
+		return domain.NewArtifactVideoBands(path, 0, domain.ArtifactVideoFacts{})
+	}
+	defer func() { _ = file.Close() }()
+	stat, err := file.Stat()
+	if err != nil || !stat.Mode().IsRegular() {
+		return domain.NewArtifactVideoBands(path, 0, domain.ArtifactVideoFacts{})
+	}
+	size = stat.Size()
+	info, ok := mediadetect.InspectVideo(file, size)
+	if !ok {
+		return domain.NewArtifactVideoBands(path, size, domain.ArtifactVideoFacts{})
+	}
+	facts := domain.ArtifactVideoFacts{
+		Seconds: info.Seconds, LongerSide: max(info.Width, info.Height), Codec: info.Codec, KeyframeGap: info.KeyframeGap, Index: "start",
+	}
+	switch {
+	case info.NoIndex:
+		facts.Index = "none"
+	case info.IndexAtEnd:
+		facts.Index = "end"
+	case info.Matroska:
+		// Where a WebM or MKV file keeps its cues is not reported.
+		facts.Index = ""
+	}
+	if !info.Matroska {
+		facts.Range = mediadetect.VideoRange(file, size)
+	}
+	return domain.NewArtifactVideoBands(path, size, facts)
+}
+
 // emitArtifactsRegistered sends one ao.artifacts.registered per content
 // category and size band among the newly registered paths, with how many
-// there were and where they came from. bundles holds the paths registration
-// found to be bundle directories, so an empty one, or one the listing missed,
-// still counts as a bundle. A path's size is read from files, the listing this
-// registration already made; the band is left out when the listing does not
-// have it. Never a path, name or session.
-func (s *Service) emitArtifactsRegistered(source string, paths []string, bundles, known map[string]bool, files []domain.SessionArtifactFile) {
-	type group struct{ category, size string }
+// there were and where they came from; videos, by path, are split further by
+// their bands. bundles holds the paths registration found to be bundle
+// directories, so an empty one, or one the listing missed, still counts as a
+// bundle. A path's size is read from files, the listing this registration
+// already made; the band is left out when the listing does not have it. Never
+// a path, name or session.
+func (s *Service) emitArtifactsRegistered(source string, paths []string, bundles, known map[string]bool, files []domain.SessionArtifactFile, videos map[string]domain.ArtifactVideoBands) {
+	type group struct {
+		category, size string
+		video          domain.ArtifactVideoBands
+	}
 	counts := map[group]int{}
 	for _, path := range paths {
 		if known[path] {
@@ -217,7 +290,7 @@ func (s *Service) emitArtifactsRegistered(source string, paths []string, bundles
 		}
 		known[path] = true
 		size, listed := registeredSize(path, files)
-		g := group{category: domain.ArtifactContentCategory(path)}
+		g := group{category: domain.ArtifactContentCategory(path), video: videos[path]}
 		if bundles[path] {
 			g.category = domain.ArtifactBundleCategory
 		}
@@ -233,6 +306,14 @@ func (s *Service) emitArtifactsRegistered(source string, paths []string, bundles
 		payload := map[string]any{"source": source, "content_category": g.category, "count": counts[g]}
 		if g.size != "" {
 			payload["size_bucket"] = g.size
+		}
+		if s.daemonLauncher != "" {
+			payload["launcher"] = s.daemonLauncher
+		}
+		if g.video != (domain.ArtifactVideoBands{}) {
+			for key, band := range g.video.Properties() {
+				payload[key] = band
+			}
 		}
 		s.telemetry.Emit(context.Background(), ports.TelemetryEvent{
 			Name:       "ao.artifacts.registered",

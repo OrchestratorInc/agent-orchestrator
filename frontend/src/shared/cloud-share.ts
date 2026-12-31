@@ -1,3 +1,5 @@
+import type { ArtifactVideoBands } from "./artifact-video";
+
 // Types the cloudShare IPC carries between the renderer and the main process.
 // Publishing an artifact as a share link runs only in the main
 // process, which holds the sign-in token. A local file is read inside the
@@ -397,7 +399,8 @@ export const MAX_SCANNED_PAGE = 32 << 20;
 export const MAX_LISTED_PAGE_FILE_SKIPS = 100;
 
 export type CloudSharePublishResult =
-	| { status: "published"; share: CloudShareLink; replaced: boolean; pageFiles?: CloudSharePageFiles }
+	/** video is a published video's bands for telemetry. */
+	| { status: "published"; share: CloudShareLink; replaced: boolean; pageFiles?: CloudSharePageFiles; video?: ArtifactVideoBands }
 	/** The person cancelled before the upload finished; nothing was published. */
 	| { status: "cancelled" }
 	/** The file changed since it was inspected; nothing was uploaded. Show this inspection instead. */
