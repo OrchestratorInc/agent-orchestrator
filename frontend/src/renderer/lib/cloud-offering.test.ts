@@ -8,6 +8,7 @@ import {
 	CLOUD_MAX_ATTACHMENT_BYTES,
 	billingModeFromSummary,
 	cachedCloudBillingMode,
+	cachedCloudOffersFeature,
 	canManageBilling,
 	cloudMeQueryKey,
 	offeringKindFor,
@@ -212,6 +213,49 @@ describe("cachedCloudBillingMode", () => {
 		expect(cachedCloudBillingMode(client)).toBe("contract");
 		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-1"], { user, organizations: [], offering: offering({ billingMode: "self_serve" }) });
 		expect(cachedCloudBillingMode(client)).toBe("self_serve");
+	});
+});
+
+describe("cachedCloudOffersFeature", () => {
+	it("reads only the /me of the control plane asked about", () => {
+		const client = new QueryClient();
+		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences", "target")).toBe(false);
+		client.setQueryData([...cloudMeQueryKey, "https://other", "u-1"], { user, organizations: [], offering: offering({ features: ["session.browserPreferences"] }) });
+		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences", "target")).toBe(false);
+		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-1"], { user, organizations: [], offering: offering({ features: ["session.browserPreferences"] }) });
+		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences", "target")).toBe(true);
+	});
+	it("uses the create's organization instead of the token's active organization", () => {
+		const client = new QueryClient();
+		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-1"], {
+			user,
+			activeOrganizationId: "active",
+			organizations: [
+				org("active", { offering: offering({}) }),
+				org("target", { offering: offering({ features: ["session.browserPreferences"] }) }),
+			],
+		});
+		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences", "target")).toBe(true);
+		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences", "active")).toBe(false);
+	});
+	it("answers from the account asked for, or the latest /me without one", () => {
+		const client = new QueryClient();
+		const features = ["session.browserPreferences"];
+		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-1"], { user, organizations: [], offering: offering({ features }) }, { updatedAt: 1 });
+		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-2"], { user, organizations: [], offering: offering({}) }, { updatedAt: 2 });
+		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences", "target")).toBe(false);
+		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences", "target", "u-1")).toBe(true);
+		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences", "target", "u-2")).toBe(false);
+	});
+	it("does not answer for an organization /me does not list", () => {
+		const client = new QueryClient();
+		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-1"], {
+			user,
+			activeOrganizationId: "active",
+			organizations: [org("active", { offering: offering({ features: ["session.browserPreferences"] }) })],
+		});
+		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences", "active")).toBe(true);
+		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences", "unlisted")).toBe(false);
 	});
 });
 
