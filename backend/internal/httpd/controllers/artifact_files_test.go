@@ -692,12 +692,11 @@ func TestUpdateArtifactFileRefusesAStaleEdit(t *testing.T) {
 func TestUpdateArtifactFileRefusesAnAgentWriteDuringTheSave(t *testing.T) {
 	srv, dir := deleteArtifactFileServer(t, map[string]string{"notes.md": "# notes"}, "notes.md")
 	file := filepath.Join(dir, "notes.md")
-	artifactTempWritten = func() {
+	t.Cleanup(controllers.SetArtifactTempWritten(func() {
 		if err := os.WriteFile(file, []byte("agent wrote this"), 0o600); err != nil {
 			t.Error(err)
 		}
-	}
-	t.Cleanup(func() { artifactTempWritten = nil })
+	}))
 
 	status, out := putArtifactFile(t, srv, map[string]string{"path": "notes.md", "content": "mine", "expectedFileFingerprint": artifactSHA("# notes")})
 	details, _ := out["details"].(map[string]any)
