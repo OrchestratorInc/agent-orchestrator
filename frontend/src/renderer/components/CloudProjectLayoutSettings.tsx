@@ -410,7 +410,7 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 	const [phase, setPhase] = useState<"idle" | "creating" | "uploading" | "saving">("idle");
 	const [pending, setPending] = useState<FolderToUpload | null>(null);
 	// Kept across a failed upload, so a retry pushes to the repository already made.
-	const [created, setCreated] = useState<{ folder: string; repository: CreatedFolderRepository } | null>(null);
+	const [created, setCreated] = useState<{ path: string; repository: CreatedFolderRepository } | null>(null);
 	// note: what became of a repository made for the folder (emptyRepositoryNotice).
 	const [error, setError] = useState<{ message: string; detail?: string; note?: string } | null>(null);
 	const busy = phase !== "idle";
@@ -444,7 +444,7 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 			if (mounted.current) setChoosing(null);
 		}
 	};
-	const madeForPending = pending !== null && created?.folder === pending.path ? created.repository : undefined;
+	const madeForPending = pending !== null && created?.path === pending.path ? created.repository : undefined;
 	const nameInvalid = pending !== null && !madeForPending && !isValidGitHubRepositoryName(pending.name.trim());
 	// Checked before anything is made: a repository the workspace cannot take
 	// would be left on GitHub.
@@ -459,7 +459,7 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 			if (!repository) {
 				setPhase("creating");
 				repository = await createFolderRepository(client, project.orgId, { name: pending.name.trim(), owner: owner || undefined });
-				setCreated({ folder: pending.path, repository });
+				setCreated({ path: pending.path, repository });
 			}
 			setPhase("uploading");
 			await pushFolderToCreatedRepository(pending.path, repository);
