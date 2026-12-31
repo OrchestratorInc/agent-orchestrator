@@ -2,25 +2,22 @@ import { useCanGoBack, useRouter } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
+import { isMacPlatform } from "../lib/platform";
 import { sidebarIsVisible, useUiStore } from "../stores/ui-store";
 import { AOMascot } from "./AOMascot";
 import type { AppShortcutId } from "../../shared/shortcuts";
 import { BuildInfoTooltip } from "./BuildInfoTooltip";
 import { Button } from "./ui/button";
-import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 const isMac = isMacPlatform();
-const isLinux = isLinuxPlatform();
 const noDragStyle = isMac
   ? ({ WebkitAppRegion: "no-drag" } as React.CSSProperties)
   : undefined;
 
 // Sidebar chrome cluster (sidebar toggle + history arrows). It stays fixed while
-// the sidebar expands or collapses. macOS pins it beside the traffic lights;
-// Linux has no traffic lights, so it sits at the sidebar's top-left. (Windows
-// keeps these controls in its own titlebar.)
+// the sidebar expands or collapses. macOS only: it is pinned beside the traffic
+// lights. Windows and Linux keep these controls in WindowTitlebar.
 // The installed router has no useCanGoForward, and deriving one as
 // `__TSR_index < history.length - 1` (the upstream hook's approach) is wrong
 // here: window.history.length also counts entries the router never created —
@@ -44,12 +41,11 @@ export function useCanGoForward(): boolean {
   return canGoForward;
 }
 
-export function TitlebarBrand({ onHome, brandRef }: { onHome?: () => void; brandRef?: React.Ref<HTMLSpanElement> }) {
-  const { t } = useTranslation();
+function TitlebarBrand({ brandRef }: { brandRef: React.Ref<HTMLSpanElement> }) {
   const label = (
     <span className="inline-flex min-w-0 items-center gap-1.5">
-      <AOMascot className="h-5.5 w-5.5 shrink-0 -translate-y-[1.5px]" />
-      <span className="min-w-0 truncate -translate-y-px" data-brand-label="">Orchestrator</span>
+      <AOMascot className="h-5.5 w-5.5 shrink-0" />
+      <span className="min-w-0 truncate" data-brand-label="">Orchestrator</span>
     </span>
   );
   return (
@@ -58,30 +54,21 @@ export function TitlebarBrand({ onHome, brandRef }: { onHome?: () => void; brand
       data-sidebar-brand=""
       ref={brandRef}
     >
-      <BuildInfoTooltip>
-        {onHome ? (
-          <Pressable
-            aria-label={t("shell.goHome")}
-            className="inline-flex min-w-0 rounded-md focus-visible:ring-2 focus-visible:ring-sidebar-ring"
-            data-telemetry-id="sidebar.home"
-            onClick={onHome}
-          >
-            {label}
-          </Pressable>
-        ) : label}
-      </BuildInfoTooltip>
+      <BuildInfoTooltip>{label}</BuildInfoTooltip>
     </span>
   );
 }
 
 export function TitlebarNav({
-  onHome,
+  inlineSidebarToggle = false,
+  sidebarV2 = false,
   onBack,
   historyLocked = false,
   isFullScreen = false,
   zoomFactor = 1,
 }: {
-  onHome?: () => void;
+  inlineSidebarToggle?: boolean;
+  sidebarV2?: boolean;
   onBack?: () => void;
   historyLocked?: boolean;
   isFullScreen?: boolean;
@@ -94,8 +81,8 @@ export function TitlebarNav({
   const canGoBack = useCanGoBack();
   const canGoForward = useCanGoForward();
   // The brand and the arrows swap instantly with the sidebar toggle.
-  const showBrand = isSidebarOpen;
-  const splitControls = Boolean(onHome && showBrand);
+  const showBrand = isSidebarOpen && !sidebarV2;
+  const splitControls = sidebarV2 && isSidebarOpen;
   // The sidebar's minimum width is measured from the brand label. Nudge the
   // sidebar's resize re-clamp so a stored or default width narrower than the
   // label grows to fit it. The label stays mounted while the sidebar is shut,
@@ -111,7 +98,7 @@ export function TitlebarNav({
     reclampPending.current = false;
     window.dispatchEvent(new Event("resize"));
   }, [showBrand]);
-  const chromeKey = `${isFullScreen}:${zoomFactor}:${Boolean(onHome)}`;
+  const chromeKey = `${isFullScreen}:${zoomFactor}:${sidebarV2}`;
   const lastChromeKey = useRef(chromeKey);
   useEffect(() => {
     if (lastChromeKey.current === chromeKey) return;
@@ -122,29 +109,20 @@ export function TitlebarNav({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chromeKey]);
 
-  if (!isMac && !isLinux) return null;
   // Native fullscreen changes only the horizontal traffic-light reserve.
   // Sidebar and route state must never move the navigation centerline.
-  const leftClass = !isMac
-    ? isSidebarOpen
-      ? "left-titlebar-cluster-left-linux"
-      : "left-titlebar-cluster-left-linux-panel"
-    : isFullScreen
-      ? "left-titlebar-cluster-left-fullscreen"
-      : "left-titlebar-cluster-left";
-  const topClass = isMac ? "top-0" : "top-0.75";
-  const heightClass = isMac ? "h-traffic-light-clearance" : "h-toolbar";
+  const leftClass = isFullScreen ? "left-titlebar-cluster-left-fullscreen" : "left-titlebar-cluster-left";
 
   // With the sidebar open the brand sits where the history arrows would be;
   // collapsed, the arrows take its place immediately.
-  const arrowsVisible = !showBrand;
+  const arrowsVisible = !isSidebarOpen;
 
   // The brand sits in this fixed row, not inside the sidebar, so it does not
   // shrink when a small window caps the sidebar narrower than the label. Cap it
   // to the sidebar's right edge so it truncates instead of overlapping the tabs.
   const brandRef = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    if (!showBrand || splitControls) return;
+    if (!showBrand) return;
     const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
     const brand = brandRef.current;
     if (!sidebar || !brand) return;
@@ -167,7 +145,9 @@ export function TitlebarNav({
       observer.disconnect();
       brand.style.removeProperty("max-width");
     };
-  }, [isFullScreen, showBrand, splitControls, zoomFactor]);
+  }, [isFullScreen, showBrand, zoomFactor]);
+
+  if (!isMac) return null;
 
   const toggle = (
     <TitlebarButton
@@ -184,9 +164,10 @@ export function TitlebarNav({
   return (
     <nav
       aria-label={t("shell.titlebarNavLabel")}
-      className={`fixed ${topClass} ${leftClass} z-titlebar flex ${heightClass} items-center gap-1`}
-      data-sidebar-titlebar={onHome ? "" : undefined}
-      data-sidebar-controls={splitControls ? (isMac && !isFullScreen ? "traffic-lights" : "plain") : undefined}
+      style={inlineSidebarToggle && isSidebarOpen ? { display: "none" } : undefined}
+      className={`fixed top-0 ${leftClass} z-titlebar flex h-traffic-light-clearance items-center gap-1`}
+      data-sidebar-titlebar={sidebarV2 ? "" : undefined}
+      data-sidebar-controls={splitControls ? (isFullScreen ? "plain" : "traffic-lights") : undefined}
       data-slot="titlebar-nav"
     >
       {!splitControls && toggle}
@@ -201,7 +182,7 @@ export function TitlebarNav({
           inert={!showBrand}
           style={{ width: showBrand ? "auto" : "0px", opacity: showBrand ? 1 : 0 }}
         >
-          <TitlebarBrand brandRef={brandRef} onHome={onHome} />
+          {!sidebarV2 && <TitlebarBrand brandRef={brandRef} />}
         </div>
         <div
           aria-hidden={arrowsVisible ? undefined : true}

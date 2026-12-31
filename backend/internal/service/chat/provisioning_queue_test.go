@@ -221,6 +221,50 @@ func TestProvisioningSendPiggybacksReportsOnlyOnRecordedTurn(t *testing.T) {
 	}
 }
 
+func TestSendSettlesPiggybackedReportsAfterItsRequestEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		conv func(cancel context.CancelFunc) ports.ChatConversation
+		err  error
+		want domain.ReportDeliveryState
+	}{
+		{name: "refused", err: context.Canceled, want: domain.ReportPending, conv: func(cancel context.CancelFunc) ports.ChatConversation {
+			return &expiringSendConversation{
+				deferredConversation: &deferredConversation{fakeConversation: newFakeConversation()}, expire: cancel,
+			}
+		}},
+		{name: "accepted", want: domain.ReportAcknowledged, conv: func(cancel context.CancelFunc) ports.ChatConversation {
+			return &deferredConversation{fakeConversation: newFakeConversation(), start: func(string) error {
+				cancel()
+				return nil
+			}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			h := newHarnessWithConversation(t, tc.conv(cancel))
+			now := time.Now().UTC()
+			h.svc.SetReportCoordinator(reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{Store: h.st}))
+			if _, err := h.st.CreateReport(ctx, domain.ReportRecord{
+				ID: "report", SessionID: testSession, ProjectID: testProject, State: domain.ReportCheckpoint, Note: "note",
+				CreatedAt: now, AvailableAt: now.Add(time.Hour), DeliveryState: domain.ReportPending, RepeatCount: 1,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+				Text: "hello", ClientMessageID: "hello", Origin: domain.MessageOriginHuman,
+			}); !errors.Is(err, tc.err) {
+				t.Fatalf("send = %v, want %v", err, tc.err)
+			}
+			report, _, err := h.st.GetReport(context.Background(), "report")
+			if err != nil || report.DeliveryState != tc.want {
+				t.Fatalf("report = %s, err = %v, want %s", report.DeliveryState, err, tc.want)
+			}
+		})
+	}
+}
+
 // The queue is for sessions that are starting. A session with no controller for
 // any other reason has a real reason, and accepting a message it will never
 // dispatch would be worse than refusing it.

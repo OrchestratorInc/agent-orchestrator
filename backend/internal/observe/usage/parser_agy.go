@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -32,7 +33,6 @@ const (
 	agyUsageMessageID      = 7
 	agyUsageThinkingOutput = 9
 	agyUsageResponseID     = 11
-	agyModelLearnRows      = 8
 )
 
 var agyKnownModels = map[uint64]string{
@@ -56,10 +56,23 @@ var agyKnownModels = map[uint64]string{
 	1026: "claude-opus-4-6",
 	1035: "claude-sonnet-4-6",
 	1402: "claude-opus-5-5",
+	1427: "gemini-4-carbon-high",
+	1525: "gemini-4-hydrogen-high",
+	1526: "gemini-4-hydrogen-medium",
+	1527: "gemini-4-hydrogen-low",
+	1528: "gemini-4-hydrogen-xhigh",
+	1532: "gemini-4-neon-high",
+	1533: "gemini-4-neon-medium",
+	1534: "gemini-4-neon-low",
+	1535: "gemini-4-neon-xhigh",
+	1556: "gemini-helium-high",
+	1557: "gemini-helium-medium",
+	1558: "gemini-helium-low",
 }
 
 var agyCatalogAliases = map[string]string{
-	"gemini-3.1-pro": "gemini-3.1-pro-preview",
+	"gemini-3.1-pro":           "gemini-3.1-pro-preview",
+	"claude-opus-4-6-thinking": "claude-opus-4-6",
 }
 
 var agyThinkingSuffixes = []string{"-extra-low", "-minimal", "-low", "-medium", "-xhigh", "-high"}
@@ -77,10 +90,17 @@ type agyCallRecord struct {
 	CreatedAt      int64  `json:"created_at,omitempty"`
 }
 
-func readAgyGenerations(ctx context.Context, db *sql.DB, _ string, after int64, limit int) ([]jsonlRecord, error) {
-	names, err := learnAgyModelNames(ctx, db)
-	if err != nil {
-		return nil, err
+type agyParserState struct {
+	Names map[uint64]string `json:"names"`
+}
+
+func readAgyGenerations(ctx context.Context, db *sql.DB, state *parserStateEnvelope, after int64, limit int) ([]jsonlRecord, error) {
+	var names map[uint64]string
+	if state.Agy != nil {
+		names = state.Agy.Names
+	}
+	if names == nil {
+		names = make(map[uint64]string)
 	}
 	rows, err := db.QueryContext(ctx, `SELECT idx, data FROM gen_metadata WHERE idx >= ? ORDER BY idx LIMIT ?`, after, limit)
 	if err != nil {
@@ -95,18 +115,16 @@ func readAgyGenerations(ctx context.Context, db *sql.DB, _ string, after int64, 
 			return nil, err
 		}
 		cursor := idx + 1
-		calls := decodeAgyCalls(data)
+		enum, name, ok := agyConfigModel(data)
+		if ok && enum != 0 {
+			names[enum] = name
+		}
+		calls := decodeAgyCalls(data, enum, name)
 		if len(calls) == 0 {
 			pending = append(pending, jsonlRecord{Data: []byte(`{}`), Offset: cursor})
 			continue
 		}
 		for _, call := range calls {
-			if call.Model == "" {
-				call.Model = names[call.ModelEnum]
-			}
-			if call.Model == "" {
-				call.Model = agyKnownModels[call.ModelEnum]
-			}
 			encoded, err := json.Marshal(call)
 			if err != nil {
 				return nil, err
@@ -118,13 +136,25 @@ func readAgyGenerations(ctx context.Context, db *sql.DB, _ string, after int64, 
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if state.Agy == nil && after > 0 {
+		if len(records) == 0 && len(names) == 0 {
+			return nil, nil
+		}
+		previous, err := learnAgyModelNames(ctx, db, after)
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(previous, names)
+		names = previous
+	}
+	state.Agy = &agyParserState{Names: names}
 	if len(records) == 0 {
 		return records, nil
 	}
-	return stampAgyCalls(ctx, db, records)
+	return stampAgyCalls(ctx, db, records, names)
 }
 
-func stampAgyCalls(ctx context.Context, db *sql.DB, records []jsonlRecord) ([]jsonlRecord, error) {
+func stampAgyCalls(ctx context.Context, db *sql.DB, records []jsonlRecord, names map[uint64]string) ([]jsonlRecord, error) {
 	rows, err := db.QueryContext(ctx, `SELECT metadata FROM steps WHERE metadata IS NOT NULL`)
 	if err != nil {
 		return nil, err
@@ -162,6 +192,12 @@ func stampAgyCalls(ctx context.Context, db *sql.DB, records []jsonlRecord) ([]js
 		var call agyCallRecord
 		if string(record.Data) == `{}` || json.Unmarshal(record.Data, &call) != nil {
 			continue
+		}
+		if call.Model == "" {
+			call.Model = names[call.ModelEnum]
+		}
+		if call.Model == "" {
+			call.Model = agyKnownModels[call.ModelEnum]
 		}
 		if at, ok := times[call.ResponseID]; ok {
 			call.CreatedAt = at
@@ -222,8 +258,8 @@ func agyTimestamp(message []byte, number protowire.Number) (int64, bool) {
 	return int64(seconds)*1000 + int64(nanos)/1e6, true //nolint:gosec // bounded above.
 }
 
-func learnAgyModelNames(ctx context.Context, db *sql.DB) (map[uint64]string, error) {
-	rows, err := db.QueryContext(ctx, `SELECT data FROM gen_metadata ORDER BY idx LIMIT ?`, agyModelLearnRows)
+func learnAgyModelNames(ctx context.Context, db *sql.DB, before int64) (map[uint64]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT data FROM gen_metadata WHERE idx < ? ORDER BY idx`, before)
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +270,7 @@ func learnAgyModelNames(ctx context.Context, db *sql.DB) (map[uint64]string, err
 		if err := rows.Scan(&data); err != nil {
 			return nil, err
 		}
-		if enum, name, ok := agyConfigModel(data); ok {
+		if enum, name, ok := agyConfigModel(data); ok && enum != 0 {
 			names[enum] = name
 		}
 	}
@@ -263,7 +299,7 @@ func agyConfigModel(data []byte) (uint64, string, bool) {
 	return enum, name, name != ""
 }
 
-func decodeAgyCalls(data []byte) []agyCallRecord {
+func decodeAgyCalls(data []byte, configEnum uint64, configName string) []agyCallRecord {
 	generation, ok := protoFirstBytes(data, agyFieldGeneration)
 	if !ok {
 		return nil
@@ -272,7 +308,6 @@ func decodeAgyCalls(data []byte) []agyCallRecord {
 	if err != nil {
 		return nil
 	}
-	_, configName, _ := agyConfigModel(data)
 	var calls []agyCallRecord
 	seen := make(map[string]bool)
 	add := func(usage []byte) {
@@ -286,7 +321,9 @@ func decodeAgyCalls(data []byte) []agyCallRecord {
 			}
 			seen[call.ResponseID] = true
 		}
-		call.Model = configName
+		if configEnum == 0 || call.ModelEnum == 0 || configEnum == call.ModelEnum {
+			call.Model = configName
+		}
 		calls = append(calls, call)
 	}
 	for _, field := range fields {

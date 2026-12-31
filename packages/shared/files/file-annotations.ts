@@ -27,6 +27,8 @@ export type FileAnnotationTarget = {
 	elementPath?: string;
 	/** What the page finds `element` again by, when it can tell it from every other. */
 	elementSignature?: string;
+	/** What a published link's page takes for its text, though none shows: an SVG's own styles. */
+	elementLinkText?: string;
 	scope?: string;
 	workspaceVersion?: string;
 	fileFingerprint?: string;

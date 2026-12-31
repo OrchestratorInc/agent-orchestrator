@@ -6,14 +6,6 @@
 // than guessed; the control plane may send more, and nothing here validates
 // responses strictly (its contract lags the server in places).
 
-export type CloudErrorEnvelope = {
-	error: string;
-	code: string;
-	message: string;
-	requestId: string;
-	details?: Record<string, unknown>;
-};
-
 export type CloudPageInfo = { hasMore: boolean; nextCursor?: string };
 export type CloudPage<T> = { items: T[]; page: CloudPageInfo };
 
@@ -80,9 +72,30 @@ export type CloudProject = {
 	standalone?: boolean;
 	/** A standalone agent's own project: its owner's one worker, with no orchestrator. Only its owner lists it. */
 	standaloneAgent?: boolean;
+	/** An orchestrator made on its own: its owner's, listed only for them. */
+	privateOrchestrator?: boolean;
+	/** The orchestrator's name, look and objective. Absent from an older control plane. */
+	identity?: unknown;
+	/** Which orchestrator the project runs, for everyone in it. Absent from an older control plane. */
+	orchestratorMode?: "v1" | "v2";
+	createdByUserId?: string;
 	config: CloudProjectConfig;
 	createdAt: string;
 	updatedAt: string;
+};
+
+/** One of a project's repositories, its main one first. */
+export type CloudProjectRepository = { name: string; url: string; fullName?: string; githubRepositoryId?: string };
+
+export type CloudProjectRoutine = {
+	id: string;
+	name: string;
+	scheduleText: string;
+	timezone: string;
+	paused: boolean;
+	lastResult?: string;
+	/** Orchestrator's own, for the objective; a client lists only the others. */
+	objectiveManaged?: boolean;
 };
 
 export type CloudGitHubInstallation = {
@@ -97,6 +110,8 @@ export type CloudGitHubInstallation = {
 	lastError?: string;
 	createdAt: string;
 	updatedAt: string;
+	/** The caller's GitHub authorization ended: its repositories return once they authorize again. */
+	userAuthorizationRequired?: boolean;
 };
 
 export type CloudGitHubRepository = {
@@ -154,6 +169,8 @@ export type CloudSession = {
 	currentModel?: string;
 	/** The effort its turns run at now: its owner's Chat pick, else the one it launched with. Absent for the model's default. */
 	currentReasoningEffort?: string;
+	/** The approval mode a turn sent without one runs with, from its project's settings; absent when the session's mode decides it. */
+	currentApprovalMode?: CloudApprovalMode;
 	interfaceMode: CloudInterfaceMode;
 	activityState: string;
 	status: string;
@@ -176,6 +193,8 @@ export type CloudSession = {
 	/** Whether the signed-in person pinned it. A pin is one person's. */
 	pinned?: boolean;
 	pinnedAt?: string;
+	/** How far they read its chat on any of their devices; an older control plane sends none. */
+	readAt?: string;
 	/** Who started it (for a spawned worker, its orchestrator's starter). */
 	createdByUserId?: string;
 	/** How many artifact files it holds, and when they last changed; absent on an older control plane. */
@@ -447,24 +466,8 @@ export type CreateCloudStandaloneAgentInput = Omit<CreateCloudSessionInput, "pro
 
 // ---- Chat -------------------------------------------------------------------
 
-export type CloudClientEvent = {
-	sessionId: string;
-	sequence: number;
-	type: string;
-	/** Raw payload; its shape depends on `type`. */
-	payload: unknown;
-	createdAt: string;
-};
-
-export type CloudChatEventsPage = {
-	events: CloudClientEvent[];
-	hasMore: boolean;
-	nextAfter: number;
-	/** Only on a page read with `before`: older events remain above the after cursor. Absent, the control plane read forward. */
-	hasOlder?: boolean;
-	/** Only on a page read with `before`: the cursor for the next older page. */
-	nextBefore?: number;
-};
+export type { CloudClientEvent } from "../../../shared/cloud/conversation-types";
+export type { CloudChatEventsPage } from "../../../shared/cloud/chat-history";
 
 export type CloudApprovalMode = "default" | "accept-edits" | "auto" | "bypass-permissions";
 
@@ -481,7 +484,17 @@ export type CloudSendMessageInput = {
 	approvalMode?: CloudApprovalMode;
 	/** The composer lease's grant, when someone else has the session open (CloudComposerLease). */
 	composerEpoch?: number;
+	/** Carries on with the turn the person stopped (offering turn-continue). */
+	continuation?: boolean;
+	/** The organization's other orchestrators the text names (offering mentions.orchestrators). */
+	mentions?: { kind: "orchestrator"; projectId: string }[];
 };
+
+/** An orchestrator the caller can mention in a Cloud chat. */
+export type CloudMentionOrchestrator = { projectId: string; name: string; look: string };
+
+/** A session's conversation branches; `hiddenTurnIds` are on the ones not shown. */
+export type CloudChatBranches = { activeBranchId: string; hiddenTurnIds: string[] };
 
 export type CloudChatModel = {
 	unavailableReason?: string;
@@ -530,11 +543,11 @@ export type CloudProviderConnection = {
 /** A plan's limits, from its Stripe product. Session-hours are counted per running session. */
 export type CloudPlanLimits = {
 	plan: string;
-	/** Sessions with a sandbox, running or paused, orchestrators included. */
+	/** Retired, not shown: no plan limits how many sessions exist. */
 	maxActiveSandboxes: number;
-	/** How many of them may run at once; 0 on a plan set up before running caps. */
+	/** Sessions running at once, orchestrators and workers together; 0 on a plan set up before running caps. */
 	maxRunningSandboxes?: number;
-	/** Running slots kept for orchestrators. */
+	/** Retired, not shown: orchestrators take the same running slots as workers. */
 	orchestratorSlots: number;
 	windowHours: number;
 	windowSessionHours: number;

@@ -55,6 +55,13 @@ describe("macOS title-bar drag regions", () => {
 		}
 	});
 
+	it("keeps the panel's band layer under the page and out of the bare panel", () => {
+		const band = rules().find((rule) => rule.selector === ".panel-topbar-drag-band");
+		expect(band?.body).toMatch(/z-index:\s*-1;/);
+		expect(band?.body).toMatch(/height:\s*var\(--size-toolbar\);/);
+		expect(rules().find((rule) => rule.selector === ".center-panel-shell--bare .panel-topbar-drag-band")?.body).toMatch(/display:\s*none;/);
+	});
+
 	it("never makes a whole header or action cluster no-drag", () => {
 		// A full-height container with no-drag kills drag and double-click in
 		// every gap between its controls (the inspector strip bug).
@@ -103,5 +110,23 @@ describe("top bar action clusters on macOS", () => {
 			expect(appRegion(cluster)).toBeFalsy();
 		}
 		expect(within(controls).getAllByRole("button").map(appRegion)).toEqual(["no-drag", "no-drag"]);
+	});
+
+	it("drags the band before the page draws a header, under any header that does", async () => {
+		const { PageTopbar, PageTopbarSurface } = await import("./components/PageTopbar");
+		const appRegion = (element: HTMLElement) => (element.style as CSSStyleDeclaration & { WebkitAppRegion?: string }).WebkitAppRegion;
+		const { rerender } = render(<PageTopbarSurface notifications><p>Loading</p></PageTopbarSurface>);
+		const band = screen.getByTestId("panel-topbar-drag-band");
+		expect(appRegion(band)).toBe("drag");
+		expect(band).toHaveAttribute("aria-hidden", "true");
+		rerender(<PageTopbarSurface notifications><PageTopbar /></PageTopbarSurface>);
+		expect(screen.getByTestId("panel-topbar-drag-band").compareDocumentPosition(screen.getByRole("banner")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it("leaves the band to the OS title bar off macOS", async () => {
+		mockIsMac.mockReturnValue(false);
+		const { PageTopbarSurface } = await import("./components/PageTopbar");
+		render(<PageTopbarSurface notifications><p>Loading</p></PageTopbarSurface>);
+		expect(screen.queryByTestId("panel-topbar-drag-band")).not.toBeInTheDocument();
 	});
 });

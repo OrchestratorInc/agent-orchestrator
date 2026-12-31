@@ -472,3 +472,18 @@ func TestResolveSkipsGHCredentialRetryForNonGitHubRemote(t *testing.T) {
 		t.Fatalf("ls-remote calls = %d, want 1 (no gh retry for non-GitHub remote)", lsRemoteCalls)
 	}
 }
+
+func TestUnbornCloneRequiresOrphanWorktreeSupport(t *testing.T) {
+	repo := t.TempDir()
+	runGit(t, repo, "init")
+	runGit(t, repo, "remote", "add", "origin", t.TempDir())
+	r := New("git", func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+		if strings.HasSuffix(strings.Join(args, " "), "worktree add -h") {
+			return []byte("usage: git worktree add [-f] [--detach] <path> [<commit-ish>]"), errors.New("exit status 129")
+		}
+		return runCommand(ctx, binary, args...)
+	})
+	if err := r.CheckUnbornClone(t.Context(), repo); err == nil || !strings.Contains(err.Error(), "--orphan") {
+		t.Fatalf("older Git passed readiness: %v", err)
+	}
+}

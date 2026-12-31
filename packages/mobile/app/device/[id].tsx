@@ -1,3 +1,4 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { MachineOfflineState } from "../../lib/MachineOfflineState";
 import { Feather } from "../../lib/icons";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
@@ -5,13 +6,16 @@ import { useIsFocused } from "expo-router/react-navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MenuView, type MenuAction, type MenuComponentRef, type NativeActionEvent } from "@expo/ui/community/menu";
-import { ActivityIndicator, Alert, Image, Platform, Pressable, StatusBar, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from "react-native";
+import { Alert, Image, Platform, Pressable, StatusBar, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from "react-native";
 import { ApiError, closeSessionDevice, getDeviceStatus, getSessionDevices, openSessionDevice, pressSessionDeviceButton, withOpenedLease, type DeviceStatus, type DeviceSummary, type SessionDeviceLease, type SessionDevices } from "../../lib/api";
 import { authHeaders } from "../../lib/config";
-import { userFacingError } from "../../lib/connectionError";
-import { clampPoint, missingPlatforms, phoneConnecting, phoneProblem, deviceAvccURL, deviceInputURL, deviceMjpegURL, deviceSocketHeaders, deviceVideoURL, emptyFrameLayers, fetchDeviceFrame, frameFailed, frameLoaded, withFrame, encodeButton, encodeTouch, openDeviceInput, type DeviceButton, type TouchPhase } from "../../lib/deviceInput";
+import { daemonDetail, userFacingError } from "../../lib/connectionError";
+import { clampPoint, creatableDevices, missingPlatforms, phoneConnecting, phoneProblem, deviceAvccURL, deviceInputURL, deviceMjpegURL, deviceSocketHeaders, deviceVideoURL, emptyFrameLayers, fetchDeviceFrame, frameFailed, frameLoaded, withFrame, encodeButton, encodeTouch, openDeviceInput, type DeviceButton, type TouchPhase } from "../../lib/deviceInput";
 import { DeviceTouchRipple, type RipplePoint } from "../../lib/DeviceTouchRipple";
-import { DeviceStreamView } from "../../modules/device-stream";
+import { DeviceStreamView, streamTurns } from "../../modules/device-stream";
+import { foldPose, rawPoint, screenTurn, type ScreenTurn } from "../../../shared/devices/device-screen";
+import { useHubScreen } from "../../lib/useHubScreen";
+import { fitBox, turnedBox } from "../../lib/turnedBox";
 import { useDeviceQuality } from "../../lib/deviceQuality";
 import { haptics } from "../../lib/haptics";
 import { PlatformLogo } from "../../lib/PlatformLogo";
@@ -27,7 +31,7 @@ import { useForeground } from "../../lib/useForeground";
 import { useReleaseGuard, type ReleaseGuard } from "../../lib/useReleaseGuard";
 import { useWakeOnShow } from "../../lib/useWakeOnShow";
 import { UpdateMascot } from "../../lib/UpdateMascot";
-import MASCOT from "../../assets/mascot.png";
+import MASCOT from "../../assets/mascot-tight-on-dark.png";
 
 // Screenshots stand in for the desktop's live stream: React Native's Image
 // cannot render MJPEG, and a still every few hundred milliseconds is enough to
@@ -44,6 +48,8 @@ const SOCKET_RETRY_MAX_MS = 30_000;
 const SCREEN_MASCOT = 112;
 /** How often a device waiting for room on the machine asks again. */
 const ROOM_RETRY_MS = 4_000;
+/** Marks the picker's key of a device to be made, beside those of listed ones. */
+const NEW_KEY = "new:";
 /** Lost stream connections in a row, without a frame, before the screen says so. */
 const STREAM_FAILURES_SHOWN = 3;
 
@@ -58,17 +64,22 @@ function SessionDeviceContent() {
 	const sessionID = String(rawID ?? "");
 	const navigation = useNavigation();
 	const router = useRouter();
+	// Read via useApp() so device requests queue ahead of selector-driven covered chats on resume.
 	const { config, currentHostId, connection } = useApp();
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const [held, setHeld] = useState<SessionDevices | undefined>(undefined);
 	const [error, setError] = useState<string>();
 	const foreground = useForeground();
-	// Bumped by a release: the poll starts over, so a read already on its way
+	// Bumped by a release or an open: the poll starts over, so a read already on its way
 	// cannot bring the released (sleeping) lease back, which the screen would
 	// then wake.
 	const [pollEpoch, setPollEpoch] = useState(0);
+	const pollReads = useRef<AbortController>(undefined);
+	const restartPoll = () => {
+		pollReads.current?.abort();
+		setPollEpoch((epoch) => epoch + 1);
+	};
 	// Here rather than in the device view, which a platform switch remounts: a
 	// start answered after its device was released must not bring it back.
 	const releases = useReleaseGuard();
@@ -77,6 +88,7 @@ function SessionDeviceContent() {
 	useEffect(() => {
 		if (!hostMatches || !config || !sessionID || !foreground) return;
 		const controller = new AbortController();
+		pollReads.current = controller;
 		const stop = startSerialPoll(() => getSessionDevices(config, sessionID, { signal: controller.signal })
 			.then((next) => { if (controller.signal.aborted) return; setHeld(next); setError(undefined); })
 			.catch((cause) => { if (!controller.signal.aborted) setError(userFacingError(cause)); }), LEASE_POLL_MS);
@@ -98,10 +110,17 @@ function SessionDeviceContent() {
 	if (!config && connection === "closed") return <View style={styles.center}><MachineOfflineState message="The device shows once the app reconnects." /></View>;
 	if (!config || lease === undefined) {
 		return <View style={styles.center}>
-			{error ? <EmptyState icon="alert-triangle" title="Couldn't load the device" message={error} /> : <ActivityIndicator color={t.accent} />}
+			{error ? <EmptyState icon="alert-triangle" title="Couldn't load the device" message={error} /> : <LoadingState label="Loading device" />}
 		</View>;
 	}
-	if (!lease) return <DevicePicker config={config} sessionID={sessionID} onOpened={(opened) => setHeld((current) => withOpenedLease(current, opened))} />;
+	// Running now: shown from the open's own answer rather than the next read,
+	// and a read already on its way cannot bring back what was there before it
+	// (the sleeping lease, or no device).
+	const onOpened = (opened: SessionDeviceLease) => {
+		restartPoll();
+		setHeld((current) => withOpenedLease(current, opened));
+	};
+	if (!lease) return <DevicePicker config={config} sessionID={sessionID} onOpened={onOpened} releases={releases} />;
 	return <DeviceLive
 		key={lease.device.platform}
 		config={config}
@@ -111,19 +130,13 @@ function SessionDeviceContent() {
 		leases={held?.leases ?? [lease]}
 		onReleased={(platform) => {
 			releases.released(platform);
+			restartPoll();
 			setHeld((current) => {
 				const left = (current?.leases ?? []).filter((l) => l.device.platform !== platform);
 				return { lease: left.at(-1) ?? null, leases: left };
 			});
-			setPollEpoch((epoch) => epoch + 1);
 		}}
-		onOpened={(opened) => {
-			// Running now: shown from the open's own answer rather than the next
-			// read, and a read already on its way cannot bring the sleeping lease
-			// back.
-			setHeld((current) => withOpenedLease(current, opened));
-			setPollEpoch((epoch) => epoch + 1);
-		}}
+		onOpened={onOpened}
 		onShow={(platform) => setPicked({ platform, newestKey })}
 		releases={releases}
 		sessionID={sessionID}
@@ -133,14 +146,15 @@ function SessionDeviceContent() {
 /**
  * No device yet, or it was given back: the machine's simulators and emulators,
  * running ones first, to open one for this session as the desktop does. One
- * another session holds says so and cannot be taken.
+ * another session holds says so and cannot be taken. A new one can be made too,
+ * when the machine can.
  */
-function DevicePicker({ config, sessionID, onOpened }: {
+function DevicePicker({ config, sessionID, onOpened, releases }: {
 	config: NonNullable<ReturnType<typeof useApp>["config"]>;
 	sessionID: string;
 	onOpened: (lease: SessionDeviceLease) => void;
+	releases: ReleaseGuard;
 }) {
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const [status, setStatus] = useState<DeviceStatus>();
 	const [loadError, setLoadError] = useState<string>();
@@ -148,28 +162,34 @@ function DevicePicker({ config, sessionID, onOpened }: {
 	const [opening, setOpening] = useState<string>();
 	const foreground = useForeground();
 
+	// Paused while one is made: it would be listed beside the row or button that
+	// is making it.
+	const paused = !foreground || opening?.startsWith(NEW_KEY) === true;
 	useEffect(() => {
-		if (!foreground) return;
+		if (paused) return;
 		const controller = new AbortController();
 		const stop = startSerialPoll(() => getDeviceStatus(config, { signal: controller.signal })
 			.then((next) => { setStatus(next); setLoadError(undefined); })
 			.catch((cause) => { if (!controller.signal.aborted) setLoadError(userFacingError(cause)); }), DEVICES_POLL_MS);
 		return () => { controller.abort(); stop(); };
-	}, [config, foreground]);
+	}, [config, paused]);
 
-	const open = (device: DeviceSummary) => {
-		haptics.tap();
-		setOpening(device.id);
+	const open = (key: string, device: Parameters<typeof openSessionDevice>[2]) => {
+		setOpening(key);
 		setOpenError(undefined);
-		void openSessionDevice(config, sessionID, { deviceId: device.id, platform: device.platform })
-			.then((lease) => { if (lease) onOpened(lease); })
-			.catch((cause) => setOpenError(userFacingError(cause)))
+		const stillHeld = releases.heldSince(device.platform);
+		void openSessionDevice(config, sessionID, device)
+			.then((lease) => { if (lease && stillHeld()) onOpened(lease); })
+			.catch((cause) => {
+				const makeFailure = cause instanceof ApiError && cause.code === "DEVICE_MAKE_FAILED" ? daemonDetail(cause) : undefined;
+				setOpenError(makeFailure ?? userFacingError(cause));
+			})
 			.finally(() => setOpening(undefined));
 	};
 
 	if (!status) {
 		return <View style={styles.center}>
-			{loadError ? <EmptyState icon="alert-triangle" title="Couldn't load devices" message={loadError} /> : <ActivityIndicator color={t.accent} />}
+			{loadError ? <EmptyState icon="alert-triangle" title="Couldn't load devices" message={loadError} /> : <LoadingState label="Loading devices" />}
 		</View>;
 	}
 	const missing = missingPlatforms(status.platforms);
@@ -177,6 +197,29 @@ function DevicePicker({ config, sessionID, onOpened }: {
 	if (!status.enabled || status.state === "off") return <View style={styles.center}><EmptyState icon="smartphone" title="Device support is off" message="Turn it on from a session's Device tab on the desktop." /></View>;
 	if (status.state === "installing") return <View style={styles.center}><EmptyState icon="smartphone" title="Installing device tools…" busy /></View>;
 	if (status.state === "error") return <View style={styles.center}><EmptyState icon="alert-triangle" title="Device support could not start." message={status.error} /></View>;
+	const creatable = creatableDevices(status, sessionID).map((device) => ({ ...device, key: `${NEW_KEY}${device.platform}` }));
+	const make = ({ key, platform }: (typeof creatable)[number]) => open(key, { own: true, platform });
+	const footer = [openError, missing].filter(Boolean).join("\n\n") || undefined;
+	if (status.devices.length === 0 && creatable.length > 0) {
+		const making = creatable.find((device) => device.key === opening);
+		if (making) return <View style={styles.center}><EmptyState title={`Making a new ${making.name}…`} busy /></View>;
+		return <View style={styles.center}>
+			<EmptyState
+				icon="smartphone"
+				title="No simulators or emulators found"
+				message={footer}
+				action={creatable.map((device) => (
+					<Button
+						key={device.key}
+						title={`New ${device.name}`}
+						icon="plus"
+						variant={creatable.length > 1 ? "secondary" : undefined}
+						onPress={() => make(device)}
+					/>
+				))}
+			/>
+		</View>;
+	}
 	if (status.devices.length === 0) {
 		return <View style={styles.center}>{!status.platforms.some((platform) => platform.available)
 			? <EmptyState icon="smartphone" title="No phones connected" message={["Plug in an Android phone with USB debugging on.", missing].filter(Boolean).join("\n\n")} />
@@ -199,16 +242,27 @@ function DevicePicker({ config, sessionID, onOpened }: {
 				value={takenByOther ? `In use by ${owner}` : problem ? problem.short : device.booted && !device.physical ? "Running" : device.version}
 				disabled={takenByOther || problem !== undefined || opening !== undefined}
 				loading={opening === device.id}
-				onPress={() => open(device)}
+				onPress={() => { haptics.tap(); open(device.id, { deviceId: device.id, platform: device.platform }); }}
 				testID={`device-option-${device.id}`}
 			/>
 		);
 	};
-	const footer = [openError, missing].filter(Boolean).join("\n\n") || undefined;
+	const newRows = creatable.map((device) => (
+		<SettingsButtonRow
+			key={device.key}
+			icon="add"
+			label={`New ${device.name}`}
+			disabled={opening !== undefined}
+			loading={opening === device.key}
+			onPress={() => { haptics.tap(); make(device); }}
+			testID={`device-${device.key}`}
+		/>
+	));
+	const hasVirtual = virtual.length + newRows.length > 0;
 	return (
 		<SettingsForm testID="device-picker">
-			{phones.length > 0 ? <SettingsSection title="Connected phones" footer={virtual.length === 0 ? footer : undefined}>{phones.map(row)}</SettingsSection> : null}
-			{virtual.length > 0 ? <SettingsSection title={phones.length > 0 ? "Emulators and simulators" : "Open a device"} footer={footer}>{virtual.map(row)}</SettingsSection> : null}
+			{phones.length > 0 ? <SettingsSection title="Connected phones" footer={hasVirtual ? undefined : footer}>{phones.map(row)}</SettingsSection> : null}
+			{hasVirtual ? <SettingsSection title={phones.length > 0 ? "Emulators and simulators" : "Open a device"} footer={footer}>{virtual.map(row)}{newRows}</SettingsSection> : null}
 		</SettingsForm>
 	);
 }
@@ -284,6 +338,17 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 	const { report: reportStream } = useDeviceQuality(config, sessionID, target);
 	const socket = useRef<WebSocket | null>(null);
 	const size = useRef({ width: 0, height: 0 });
+	const [box, setBox] = useState({ width: 0, height: 0 });
+	// The room the device has between the bars: its box is fitted in here, as an
+	// aspect ratio alone stretched a device wider than the room (a Duo opened).
+	const [room, setRoom] = useState({ width: 0, height: 0 });
+	const hub = useHubScreen(device.id, () => setActionError(`${device.name} couldn't change its pose.`));
+	const hubRef = useRef(hub);
+	hubRef.current = hub;
+	const screenInfo = device.platform === "ios" ? hub.screen : undefined;
+	// iOS turns the stream's view; Android's native view turns its own picture.
+	const turn: ScreenTurn = NativeStream && (Platform.OS === "ios" || streamTurns) ? screenTurn(screenInfo) : 0;
+	const unfolds = foldPose(screenInfo) === "closed";
 
 	useEffect(() => {
 		if (NativeStream) return;
@@ -317,8 +382,11 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 			const ws = openDeviceInput(config, deviceInputURL(config, sessionID, device.platform, device.id, named));
 			socket.current = ws;
 			ws.onopen = () => { failures = 0; setLive(true); };
+			// The hub's word on the simulator's screen and on fold requests.
+			if (device.platform === "ios") ws.onmessage = (event) => hubRef.current.onMessage(event.data);
 			ws.onclose = () => {
 				if (stopped || socket.current !== ws) return;
+				hubRef.current.onSocketClosed();
 				setLive(false);
 				retry = setTimeout(connect, Math.min(SOCKET_RETRY_MS * 2 ** Math.min(failures, 5), SOCKET_RETRY_MAX_MS));
 				failures += 1;
@@ -332,6 +400,7 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 			const ws = socket.current;
 			socket.current = null;
 			ws?.close();
+			hubRef.current.onSocketClosed();
 		};
 	}, [config, device.id, device.platform, foreground, named, off, sessionID]);
 
@@ -340,10 +409,16 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 		if (payload !== null && ws?.readyState === WebSocket.OPEN) ws.send(payload);
 	}, []);
 	const touch = useCallback((phase: TouchPhase, event: GestureResponderEvent) => {
-		const point = clampPoint(event.nativeEvent.locationX, event.nativeEvent.locationY, size.current.width, size.current.height);
+		const shown = clampPoint(event.nativeEvent.locationX, event.nativeEvent.locationY, size.current.width, size.current.height);
+		const point = rawPoint(turn, shown.x, shown.y);
 		send(encodeTouch(device.platform, phase, point.x, point.y, event.nativeEvent.timestamp));
 		if (phase === "begin") setRipple({ x: event.nativeEvent.locationX, y: event.nativeEvent.locationY, id: ++rippleCount.current });
-	}, [device.platform, send]);
+	}, [device.platform, send, turn]);
+	const fold = () => {
+		haptics.tap();
+		setActionError(undefined);
+		hub.fold(unfolds ? "open" : "closed", send);
+	};
 	const press = (button: DeviceButton) => {
 		haptics.tap();
 		const viaSocket = () => send(encodeButton(device.platform, button));
@@ -450,10 +525,20 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 		if (off) setStreamFailures(0);
 	}, [off]);
 	const streamTrouble = !off && streamFailures >= STREAM_FAILURES_SHOWN;
+	const stageTop = insets.top + PILL_HEIGHT + space.lg;
+	const stageBottom = Math.max(insets.bottom, space.md) + CAPSULE_HEIGHT + space.lg;
+	const shownAspect = turn === 90 || turn === -90 ? 1 / aspect : aspect;
+	const fitted = fitBox(room, shownAspect);
 
 	return <View style={styles.screen}>
 		<StatusBar hidden animated />
-		<View style={[styles.stage, { paddingTop: insets.top + PILL_HEIGHT + space.lg, paddingBottom: Math.max(insets.bottom, space.md) + CAPSULE_HEIGHT + space.lg }]}>
+		<View
+			onLayout={(event: LayoutChangeEvent) => {
+				const { width, height } = event.nativeEvent.layout;
+				setRoom({ width: width - 2 * space.md, height: height - stageTop - stageBottom });
+			}}
+			style={[styles.stage, { paddingTop: stageTop, paddingBottom: stageBottom }]}
+		>
 			{/* The frame stays whatever the device is doing: AO starting it, asleep, or
 			    live. Never unmounted: React Native reuses the native stream view, and a
 			    reused one connected but drew nothing. An empty url stops the stream
@@ -461,16 +546,20 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 			    runs: off, Start and its info mark take their own taps. */}
 			<View
 				accessibilityLabel={`${device.name} screen`}
-				onLayout={(event: LayoutChangeEvent) => { size.current = event.nativeEvent.layout; }}
+				onLayout={(event: LayoutChangeEvent) => {
+					const { width, height } = event.nativeEvent.layout;
+					size.current = { width, height };
+					setBox({ width, height });
+				}}
 				onMoveShouldSetResponder={() => !off}
 				onResponderGrant={(event) => touch("begin", event)}
 				onResponderMove={(event) => touch("move", event)}
 				onResponderRelease={(event) => touch("end", event)}
 				onResponderTerminate={(event) => touch("end", event)}
 				onStartShouldSetResponder={() => !off}
-				style={[styles.device, { aspectRatio: aspect, borderRadius: device.platform === "ios" ? 40 : 24 }]}
+				style={[styles.device, fitted ?? { aspectRatio: shownAspect }, { borderRadius: device.platform === "ios" ? 40 : 24 }]}
 			>
-				{NativeStream ? <NativeStream
+				{NativeStream ? <View pointerEvents="none" style={turnedBox(box, Platform.OS === "ios" ? turn : 0)}><NativeStream
 					headers={device.platform === "android" ? deviceSocketHeaders(config) : authHeaders(config)}
 					mode={streamMode}
 					onSize={(event) => { const { width, height } = event.nativeEvent; if (width && height) setAspect(width / height); }}
@@ -483,8 +572,11 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 					onStats={(event) => reportStream(event.nativeEvent)}
 					pointerEvents="none"
 					style={StyleSheet.absoluteFill}
+					turn={Platform.OS === "android" ? turn : undefined}
 					url={off || !foreground ? "" : streamMode === "h264" ? deviceVideoURL(config, sessionID, device.id, named) : streamMode === "avcc" ? deviceAvccURL(config, sessionID, device.id, named) : deviceMjpegURL(config, sessionID, device.id, named)}
-				/> : null}
+				/></View> : null}
+				{/* Dark while the simulator changes display or turns, as Simulator's own window is. */}
+				{hub.changing && !off ? <View pointerEvents="none" style={styles.screenCover} /> : null}
 				{/* Over the screen while it shows nothing live: Ruto at work while AO
 				    boots the device or its stream connects (no touch target there: a
 				    touch starting on it would be measured from its own corner), Ruto
@@ -492,7 +584,7 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 				{loading ? (
 					<View accessible={!streamTrouble} accessibilityLabel={lease.starting ? `Starting ${device.name}` : `Connecting to ${device.name}`} pointerEvents="box-none" style={styles.screenCover}>
 						<View pointerEvents="none">
-							<UpdateMascot finale={false} shadowColor="rgba(255,255,255,0.08)" size={SCREEN_MASCOT} />
+							<UpdateMascot finale={false} onDark shadowColor="rgba(255,255,255,0.08)" size={SCREEN_MASCOT} />
 						</View>
 						{streamTrouble ? (
 							// Only the info mark takes touches here: the stream keeps retrying.
@@ -581,6 +673,11 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 					<Feather name={icon} size={iconSize.sm} color={t.textPrimary} />
 					{named ? null : <Text style={styles.capsuleLabel}>{label}</Text>}
 				</Pressable>)}
+				{/* A simulator that folds (iPhone Duo): one button that folds it when open and opens it when folded. */}
+				{screenInfo?.foldable ? <Pressable accessibilityRole="button" accessibilityLabel={unfolds ? "Unfold" : "Fold"} disabled={!live || hub.folding !== undefined} onPress={fold} style={({ pressed }) => [styles.capsuleButton, named && styles.capsuleIconButton, styles.capsuleDivider, (!live || hub.folding !== undefined || pressed) && styles.dimmed]}>
+					<Feather name={unfolds ? "book-open" : "smartphone"} size={iconSize.sm} color={t.textPrimary} />
+					{named ? null : <Text style={styles.capsuleLabel}>{unfolds ? "Unfold" : "Fold"}</Text>}
+				</Pressable> : null}
 			</View>
 		</View>
 	</View>;

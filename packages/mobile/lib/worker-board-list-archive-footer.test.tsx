@@ -5,7 +5,7 @@ import type { DashboardSession } from "./api";
 
 const fixtures = vi.hoisted(() => ({ theme: new Proxy({}, { get: () => "#000000" }), archiveActive: [] as boolean[] }));
 
-vi.mock("expo-router", () => ({ useFocusEffect: vi.fn(), useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("expo-router", () => ({ useIsFocused: () => true, useFocusEffect: vi.fn(), useRouter: () => ({ push: vi.fn() }) }));
 
 // A host stub: the list's props are what these tests read, not its rows.
 vi.mock("react-native", () => ({
@@ -21,6 +21,8 @@ vi.mock("react-native-keyboard-controller", () => ({
 	useWindowDimensions: () => ({ width: 390, height: 844 }),
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaListener: "SafeAreaListener" }));
+vi.mock("./orchestrator/useWorkerOwners", () => { const none = () => undefined; return { useWorkerOwners: () => none }; });
+vi.mock("./orchestrator/useOrchestratorPresentation", () => { const nameOf = (project: { name: string }) => project.name; return { useOrchestratorNames: () => nameOf }; });
 vi.mock("./store", () => ({ useApp: () => ({
 	projects: [], allProjects: [], currentHostId: "mac", connection: "open", hostStates: [],
 	kill: vi.fn(), renameWorker: vi.fn(), setWorkerPinned: vi.fn(), restore: vi.fn(), resumeAgent: vi.fn(),

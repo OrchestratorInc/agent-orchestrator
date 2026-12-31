@@ -29,10 +29,11 @@ async function expectDragCopies(page: Page, target: Locator, text: string) {
 }
 
 test("inspector details can be drag-selected and copied @T0", async ({ page }) => {
-	await page.goto("/#/projects/ao-demo/sessions/demo-ci-failed");
+	await page.goto("/#/projects/ao-demo/sessions/demo-needs-input");
 	const inspector = await openInspector(page);
-	const text = "The review requirement is satisfied, but failing checks still block this PR.";
-	await expectDragCopies(page, inspector.getByText(text, { exact: true }), text);
+	await inspector.getByRole("button", { name: /^PR #318/ }).click();
+	const text = "Resolve reviewer feedback on terminal polish";
+	await expectDragCopies(page, inspector.getByRole("heading", { name: text }), text);
 });
 
 test("Markdown file content and error copy can be drag-selected and copied @T0", async ({ page }) => {

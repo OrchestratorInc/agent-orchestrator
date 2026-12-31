@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -502,12 +503,16 @@ func TestGetRestoreCommandDoesNotBridgeDuringPreflight(t *testing.T) {
 }
 
 func TestNativeConversationExistsRequiresPersistedSteps(t *testing.T) {
-	home := t.TempDir()
+	name := "Run%20Notes #"
+	if runtime.GOOS != "windows" {
+		name += "?"
+	}
+	home := filepath.Join(t.TempDir(), name)
 	path := filepath.Join(home, "antigravity-acp", "conversations", "native-id.db")
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path))
+	db, err := sql.Open("sqlite", importFileURI(path)+"?mode=rwc")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -523,7 +528,7 @@ func TestNativeConversationExistsRequiresPersistedSteps(t *testing.T) {
 	if err != nil || exists {
 		t.Fatalf("empty conversation exists = %v, err = %v; want false, nil", exists, err)
 	}
-	db, err = sql.Open("sqlite", "file:"+filepath.ToSlash(path))
+	db, err = sql.Open("sqlite", importFileURI(path)+"?mode=rwc")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -537,6 +542,11 @@ func TestNativeConversationExistsRequiresPersistedSteps(t *testing.T) {
 	exists, err = plugin.NativeConversationExists(context.Background(), ports.SessionRef{}, "native-id", map[string]string{"GEMINI_HOME": home})
 	if err != nil || !exists {
 		t.Fatalf("persisted conversation exists = %v, err = %v; want true, nil", exists, err)
+	}
+	t.Chdir(filepath.Dir(home))
+	exists, err = plugin.NativeConversationExists(context.Background(), ports.SessionRef{}, "native-id", map[string]string{"GEMINI_HOME": name})
+	if err != nil || !exists {
+		t.Fatalf("relative GEMINI_HOME conversation exists = %v, err = %v; want true, nil", exists, err)
 	}
 }
 

@@ -32,13 +32,18 @@ type NativeSessionConfig struct {
 	Logger  *slog.Logger
 }
 
+type nativeSessionSource interface {
+	sessionSource
+	ListRunningHarnesses(ctx context.Context) ([]domain.AgentHarness, error)
+}
+
 // NativeSessionObserver turns what a hookless harness reports about its live
 // sessions into the activity signals its hooks would have sent. It compares
 // message times with the session's durable message cursor, so a poll missed
 // mid-turn or a daemon restart neither loses a turn nor reports one twice.
 type NativeSessionObserver struct {
 	dataDir  string
-	sessions sessionSource
+	sessions nativeSessionSource
 	sink     activitySink
 	agents   ports.AgentResolver
 	tick     time.Duration
@@ -47,7 +52,7 @@ type NativeSessionObserver struct {
 }
 
 // NewNativeSessionObserver builds a native session observer.
-func NewNativeSessionObserver(sessions sessionSource, sink activitySink, agents ports.AgentResolver, cfg NativeSessionConfig) *NativeSessionObserver {
+func NewNativeSessionObserver(sessions nativeSessionSource, sink activitySink, agents ports.AgentResolver, cfg NativeSessionConfig) *NativeSessionObserver {
 	o := &NativeSessionObserver{
 		dataDir:  cfg.DataDir,
 		sessions: sessions,
@@ -81,7 +86,25 @@ func (o *NativeSessionObserver) Poll(ctx context.Context) error {
 	if o.agents == nil || o.dataDir == "" {
 		return nil
 	}
-	sessions, err := o.sessions.ListAllSessions(context.WithoutCancel(ctx))
+	readCtx := context.WithoutCancel(ctx)
+	harnesses, err := o.sessions.ListRunningHarnesses(readCtx)
+	if err != nil {
+		return err
+	}
+	sources := make(map[domain.AgentHarness]ports.NativeSessionObserver)
+	for _, harness := range harnesses {
+		agent, ok := o.agents.Agent(harness)
+		if !ok {
+			continue
+		}
+		if source, ok := agent.(ports.NativeSessionObserver); ok {
+			sources[harness] = source
+		}
+	}
+	if len(sources) == 0 {
+		return nil
+	}
+	sessions, err := o.sessions.ListLiveSessions(readCtx)
 	if err != nil {
 		return err
 	}
@@ -93,11 +116,7 @@ func (o *NativeSessionObserver) Poll(ctx context.Context) error {
 		byHarness[session.Harness] = append(byHarness[session.Harness], session)
 	}
 	for harness, records := range byHarness {
-		agent, ok := o.agents.Agent(harness)
-		if !ok {
-			continue
-		}
-		source, ok := agent.(ports.NativeSessionObserver)
+		source, ok := sources[harness]
 		if !ok {
 			continue
 		}
@@ -121,7 +140,7 @@ func (o *NativeSessionObserver) Poll(ctx context.Context) error {
 // matchNativeSession finds the session running in rec's workspace. Once AO holds
 // a native identity only that session matches: another worker sharing the
 // workspace must never take over the durable id, transcript, or kill target.
-// Before that, the newest session is taken.
+// Before that, the newest session is taken, unless it names another launch.
 func matchNativeSession(rec domain.SessionRecord, snapshots []ports.NativeSessionSnapshot) (ports.NativeSessionSnapshot, bool) {
 	workspace := canonicalPath(rec.Metadata.WorkspacePath)
 	if workspace == "" {
@@ -138,6 +157,9 @@ func matchNativeSession(rec domain.SessionRecord, snapshots []ports.NativeSessio
 			if snapshot.AgentSessionID == bound {
 				return snapshot, true
 			}
+			continue
+		}
+		if snapshot.SessionID != "" && (snapshot.SessionID != rec.ID || snapshot.LaunchID != rec.Metadata.RuntimeLaunchID) {
 			continue
 		}
 		if !found || snapshot.StartedAt.After(match.StartedAt) {

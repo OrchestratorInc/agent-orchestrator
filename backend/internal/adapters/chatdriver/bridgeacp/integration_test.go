@@ -18,6 +18,9 @@ import (
 
 // TestMain lets the test binary stand in for `ao chat-host` and `ao chat-bridge`.
 func TestMain(m *testing.M) {
+	if dir := os.Getenv(fakePerplexityEnv); dir != "" {
+		os.Exit(runFakePerplexity(dir, os.Args[1:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == Command {
 		os.Exit(serveFromArgs(os.Args[2:]))
 	}

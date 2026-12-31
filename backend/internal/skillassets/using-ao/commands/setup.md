@@ -2,6 +2,16 @@
 
 Use this when the user asks you to set up Orchestrator, add their first project, or get them started. Run the steps yourself. Ask the user only for what you cannot find out, and offer choices instead of asking for a path.
 
+## Install `ao` if it is missing
+
+Run `ao version`, then `~/.local/bin/ao version`. Orchestrator's `ao` prints a version, commit and build date (`0.16.2 commit … built …`); another program can have the same name. If neither is Orchestrator's, install the CLI. On macOS and Linux this needs no desktop app and no `sudo`:
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+It installs under `~/.ao/host` and writes `~/.local/bin/ao`, unless another program's `ao` is already there. It ends by printing the `ao` command to use. When that is a full path, such as `~/.local/bin/ao setup`, use that path for every `ao` command: plain `ao` is missing or a different one. To upgrade later, run `ao update` or the installer again, then restart a running daemon: `ao stop`, then `ao serve`, or `ao service install` if the service is installed. Install the desktop app instead only when the user wants its UI, or on Windows.
+
 ## One command: `ao setup`
 
 Choose the repository first, as in manual step 3. `ao project ls` needs a running daemon, so start one with `ao serve` (it reuses a running one, and `ao setup` reuses it too), then run `ao project ls`; if the user named no repository, offer a few recent ones. Then run `ao setup --path <repo> --json`. It does manual steps 1, 2 and 4 for you (daemon, agent, registration) and lists what needs a person. Without `--path` it uses `AO_PROJECT_ID`'s project when you run inside an Orchestrator session, and otherwise the git repository around the current directory, so pass `--path` whenever you mean a different repository. If `ao setup` isn't available, follow the manual steps.
@@ -55,9 +65,9 @@ On macOS the user can then open the app with `open "/Applications/Agent Orchestr
 ## Manual steps
 
 1. **Check the install.** `ao status` must report the daemon ready. In `ao doctor`, fix `FAIL` lines; a `WARN` for an agent the user does not use needs no action.
-2. **Check the agent.** `ao agent ls --refresh` must show the agent the user wants as `installed` and `authorized`. You cannot install an agent or sign in for the user. If it is not ready, send them to **Settings → Agents** in the app, which installs and signs in each agent, then run the check again.
+2. **Check the agent.** `ao agent ls --refresh` must show the agent the user wants as `installed` (or `built in`, for an agent that ships with Orchestrator) and `authorized`. `configured (unverified)` is also enough: a sign-in is saved, and the first task confirms it. You cannot install an agent or sign in for the user. If it is not ready, send them to **Settings → Agents** in the app, which installs and signs in each agent, then run the check again.
 3. **Choose the repository.** Run `ao project ls` first: the project may already exist. If the user named no repository, find a few recent Git repositories on disk and ask which one to use. For a repository that is not on disk yet, run `git clone`, then register the clone.
-4. **Register it**, unless it is already a project. `ao project add` on a registered path fails with `PATH_ALREADY_REGISTERED`: use the existing project, whose path `ao project get <id>` shows. It keeps its saved agents, so if the user wants different ones, set them with `ao project set-config <id> --worker-agent <agent> --orchestrator-agent <agent>`. An orchestrator that is already running keeps the agent it started with.
+4. **Register it**, unless it is already a project. `ao project add` on a registered path fails with `PATH_ALREADY_REGISTERED`: use the existing project, whose path `ao project get <id>` shows. It keeps its saved agents, so if the user wants different ones, set them with `ao project set-config <id> --worker-agent <agent> --orchestrator-agent <agent>`. An orchestrator that is already running keeps the agent it started with. In Orchestrator V2, `unreal-agent` can be the worker agent but not the orchestrator agent, so pick another for that.
 
    ```bash
    ao project add --path <absolute-path> --name <name> --worker-agent <agent> --orchestrator-agent <agent>
@@ -87,10 +97,12 @@ On macOS the user can then open the app with `open "/Applications/Agent Orchestr
 
 Outside an Orchestrator session (no `AO_SESSION_ID`), run `ao skills install` so the agents the user starts themselves get this guide. Sessions Orchestrator starts already have it.
 
-End by telling the user what to do in the desktop app, not in a shell. On first launch the app links `ao` onto the user's `PATH` only when no other `ao` is there and one of `~/.local/bin`, `/usr/local/bin`, `/opt/homebrew/bin` (macOS) or `~/bin` is on `PATH` and writable without a password; it never does on Windows, from an AppImage, or on macOS when the app is not in Applications. So give them an `ao` command only when `command -v ao` finds one. Inside an Orchestrator session that check proves nothing, because sessions always have `ao` on their `PATH`: ask the user whether `ao` runs in their own terminal instead. Otherwise, on macOS or a Linux `.deb` or `.rpm` install, they can get it with **Install** beside **ao command** in **Settings → General** (inside a session, link `ao://settings/general#ao-command`; see [links.md](links.md)), then **Add to PATH** if the row offers it.
+If they installed only the CLI (`install.sh`, no app), end with the project id, the task id if you started one, and the commands that follow it, by the full path the installer printed (by default `~/.local/bin/ao`): `~/.local/bin/ao task wait <task-id> --until done` (for a task in a terminal session, `~/.local/bin/ao task status <task-id>` instead: it can't be waited on this way), `~/.local/bin/ao session ls`, and `~/.local/bin/ao stop` to stop the daemon (sessions keep running; `ao session kill <session-id>` ends one). Say that the work is on the workers' own branches (`ao session ls` shows each one), not on their checked-out branch, and that with no GitHub remote they merge it themselves. If the installer printed a different command (another `ao` comes first on `PATH`, or `~/.local/bin/ao` is not its launcher), keep using that one. Otherwise plain `ao` works once the folder is on their PATH, and the installer printed the line that adds it.
+
+If the user has the desktop app, end by telling them what to do in the app, not in a shell. On first launch the app links `ao` onto the user's `PATH` only when no other `ao` is there and one of `~/.local/bin`, `/usr/local/bin`, `/opt/homebrew/bin` (macOS) or `~/bin` is on `PATH` and writable without a password; it never does on Windows, from an AppImage, or on macOS when the app is not in Applications. So give them an `ao` command only when `command -v ao` finds one. Inside an Orchestrator session that check proves nothing, because sessions always have `ao` on their `PATH`: ask the user whether `ao` runs in their own terminal instead. Otherwise, on macOS or a Linux `.deb` or `.rpm` install, they can get it with **Install** beside **ao command** in **Settings → General** (inside a session, link `ao://settings/general#ao-command`; see [links.md](links.md)), then **Add to PATH** if the row offers it. The rest of this section is for app users.
 
 - Their project is in the sidebar. Its board has **New task**, which starts a worker, and **Orchestrator**, which opens the project's main agent.
-- Link each session you started as `ao://sessions/{project-id}/{session-id}` so they can open it. See [session.md](session.md).
+- Give each session you started as its bare link, `ao://sessions/{project-id}/{session-id}`, never its ID, so they can open it. See [session.md](session.md).
 - Say what you changed that they did not ask for, such as a default branch you set.
 
 ## What needs the user

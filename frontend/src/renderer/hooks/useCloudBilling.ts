@@ -7,8 +7,9 @@ import type { CloudCpBillingSummary, CloudCpPublicPlans } from "../lib/cloud-cp/
 import { useCloudSession } from "../lib/cloud-session";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudGate } from "./useCloudGate";
-import { cloudBillingQueryKey } from "../lib/cloud-offering";
+import { cloudBillingQueryKey, cloudMeQueryKey } from "../lib/cloud-offering";
 import { useCloudOffering } from "./useCloudOffering";
+import { orgCoderConfigQueryKey } from "./useOrgCoderConfig";
 import { refreshCloudSessionLifecycle } from "./useWorkspaceQuery";
 
 export { cloudBillingQueryKey };
@@ -43,12 +44,17 @@ export function useCloudBilling(options: { pollUntil?: number; refreshMs?: numbe
 						: false,
 	});
 	// A trial or plan that just started resumes the sessions the control plane
-	// paused for the free hour: read the sessions again so the resume shows at once.
+	// paused for the free hour, and may bring the org's own Coder: read the
+	// sessions, the offering and that connection again so both show at once.
 	const queryClient = useQueryClient();
 	const summary = query.data;
 	useEffect(() => {
 		if (!summary || orgId === "") return;
-		noteBillingEntitlement(orgId, summary, () => void refreshCloudSessionLifecycle(queryClient));
+		noteBillingEntitlement(orgId, summary, () => {
+			void refreshCloudSessionLifecycle(queryClient);
+			void queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });
+			void queryClient.invalidateQueries({ queryKey: orgCoderConfigQueryKey });
+		});
 	}, [orgId, queryClient, summary]);
 	return withQueryFields(query, { orgId, offering });
 }
