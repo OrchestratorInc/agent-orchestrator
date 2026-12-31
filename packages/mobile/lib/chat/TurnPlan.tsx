@@ -21,7 +21,6 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-na
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 
 import { AppSymbol } from "../AppSymbol";
-import { Feather } from "../icons";
 import { LAYOUT_MS } from "../motion";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
@@ -154,7 +153,7 @@ function TurnPlanPanel({ plan, live }: TurnPlanProps) {
 				android_ripple={feedback.android_ripple}
 				style={({ pressed }) => [styles.header, pressed && feedback.pressed]}
 			>
-				<PlanMark done={allDone} />
+				<PlanMark done={done} total={steps.length} />
 				<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.title}>Plan</Text>
 				<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.current}>{currentStep}</Text>
 				{/* Tabular so the count does not jitter the header as it climbs. */}
@@ -240,15 +239,23 @@ function HeaderChevron({ open, color }: { open: boolean; color: string }) {
 	);
 }
 
-/** The header's mark: the list icon while there is work left, a filled tick once it is all done. */
-function PlanMark({ done }: { done: boolean }) {
+/** Arc length of the header ring (r = 6). */
+const RING = 2 * Math.PI * 6;
+
+/** The header's mark, as on desktop: a ring that fills as steps are done, a filled tick once all are. */
+function PlanMark({ done, total }: { done: number; total: number }) {
 	const t = useTheme();
-	if (!done) return <Feather name="list-checks" size={17} color={t.textTertiary} />;
-	// A finished plan is completed work, not an actionable success, so the tick takes
-	// the success hue at reduced strength rather than full green.
+	if (done < total) {
+		return (
+			<Svg width={18} height={18} viewBox="0 0 16 16">
+				<Circle cx={8} cy={8} r={6} fill="none" stroke={t.textFaint} strokeWidth={1.5} />
+				{done > 0 ? <Circle cx={8} cy={8} r={6} fill="none" stroke={t.textSecondary} strokeWidth={1.5} strokeLinecap="round" strokeDasharray={`${(RING * done) / total} ${RING}`} transform="rotate(-90 8 8)" /> : null}
+			</Svg>
+		);
+	}
 	return (
 		<Svg width={18} height={18} viewBox="0 0 18 18">
-			<Circle cx={9} cy={9} r={9} fill={t.green} fillOpacity={0.7} />
+			<Circle cx={9} cy={9} r={9} fill={t.green} />
 			<Path d="M5.6 9.3 7.9 11.6 12.5 6.8" fill="none" stroke={t.bgSurface} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
 		</Svg>
 	);
@@ -264,27 +271,25 @@ function StepMark({ status, live, slotHeight }: { status: PlanStep["status"]; li
 	return (
 		<View style={[styles.markSlot, { height: slotHeight }]}>
 			{status === "pending" ? (
-				// Not started: a dashed ring, present but quiet.
+				// Not started: a thin ring, present but quiet.
 				<Svg width={16} height={16} viewBox="0 0 16 16">
-					<Circle cx={8} cy={8} r={6.75} fill="none" stroke={t.textFaint} strokeWidth={1.25} strokeDasharray="2.6 2.7" />
+					<Circle cx={8} cy={8} r={6.75} fill="none" stroke={t.textFaint} strokeWidth={1.25} />
 				</Svg>
 			) : status === "in_progress" ? (
 				// In progress: the system spinner, neutral like the turn's own Working
 				// indicator, only while the turn runs: a turn that is stopped or fails, and
 				// a plan the agent keeps across turns, leave a step in progress, and a
-				// spinner there would say the agent is still at it. Otherwise a faint ring
-				// with an arc on it.
-				live ? <Spinner size={16} color={t.textSecondary} /> : (
+				// spinner there would say the agent is still at it. Otherwise a faint ring.
+				live ? <Spinner size={16} color={t.textPrimary} /> : (
 					<Svg width={16} height={16} viewBox="0 0 16 16">
 						<Circle cx={8} cy={8} r={6.75} fill="none" stroke={t.textPrimary} strokeOpacity={0.18} strokeWidth={1.5} />
-						<Circle cx={8} cy={8} r={6.75} fill="none" stroke={t.textPrimary} strokeWidth={1.5} strokeLinecap="round" strokeDasharray="12 43" />
 					</Svg>
 				)
 			) : (
-				// Done: an outlined circle with a tick, in the finished rows' quiet tone.
+				// Done: a filled disc with a tick, in the finished rows' quiet tone.
 				<Svg width={16} height={16} viewBox="0 0 16 16">
-					<Circle cx={8} cy={8} r={6.75} fill="none" stroke={t.textTertiary} strokeWidth={1.25} />
-					<Path d="M5.3 8.2 7.2 10.1 10.8 6.3" fill="none" stroke={t.textTertiary} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
+					<Circle cx={8} cy={8} r={7.5} fill={t.textTertiary} />
+					<Path d="M5 8.2 7.1 10.3 11 6.1" fill="none" stroke={t.bgSurface} strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" />
 				</Svg>
 			)}
 		</View>
@@ -336,5 +341,5 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	markSlot: { width: 16, alignItems: "center", justifyContent: "center" },
 	stepText: { ...type.subheadline, flex: 1, color: t.textSecondary },
 	stepActive: { color: t.textPrimary },
-	stepDone: { color: t.textTertiary, textDecorationLine: "line-through" },
+	stepDone: { color: t.textTertiary },
 });

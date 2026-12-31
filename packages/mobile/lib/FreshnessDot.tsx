@@ -6,8 +6,8 @@ import { useTheme } from "./ThemeProvider";
 const SIZE = 7;
 
 /**
- * The mark a machine wears when its rows may not be current: amber while it
- * lags, red once it can't be reached. A live machine wears nothing. A picture
+ * The mark a machine wears when its rows may not be current: quiet while it
+ * lags, orange once it can't be reached. A live machine wears nothing. A picture
  * only; the label beside it carries the words for screen readers.
  */
 export function FreshnessDot({ tone, testID }: { tone: FreshnessTone | null; testID?: string }) {

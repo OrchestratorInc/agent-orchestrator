@@ -1,11 +1,11 @@
 import { prCanMerge, prHasNoChecks, prMergeQueueEntry, prSummaryBlockReason, type PRBlockReason } from "../../shared/pr/pr-readiness";
 import type { PRMergeQueueEntry, SessionPRSummary } from "./api";
 
-export type MergeTone = "green" | "purple" | "amber" | "red" | "muted";
+export type MergeTone = "green" | "purple" | "amber" | "orange" | "red" | "muted";
 
 export type MergeReadiness = {
 	canMerge: boolean;
-	/** Theme hue by meaning: green mergeable, purple merged, red failing/conflict. */
+	/** Theme hue by meaning: green mergeable, purple merged, red failing/conflict, amber in review, orange asked of you. */
 	tone: MergeTone;
 	/** Short status, desktop's wording. */
 	label: string;
@@ -22,11 +22,11 @@ const blocked: Record<PRBlockReason, { tone: MergeTone; label: string; reason: s
 	draft: { tone: "muted", label: "Draft", reason: "Mark it ready for review to merge." },
 	conflict: { tone: "red", label: "Merge conflict", reason: "Merging opens once the conflict with the base branch is resolved." },
 	checks: { tone: "red", label: "Checks failing", reason: "Merging opens once the failing checks pass." },
-	cancelled: { tone: "red", label: "Checks cancelled", reason: "A check was cancelled and nothing replaced it. Re-run it to get a result." },
+	cancelled: { tone: "muted", label: "Checks cancelled", reason: "A check was cancelled and nothing replaced it. Re-run it to get a result." },
 	checking: { tone: "muted", label: "Checks running", reason: "Waiting for checks and mergeability." },
-	changes: { tone: "amber", label: "Changes requested", reason: "Merging opens once the requested changes are addressed." },
+	changes: { tone: "orange", label: "Changes requested", reason: "Merging opens once the requested changes are addressed." },
 	review: { tone: "amber", label: "Review required", reason: "Merging opens once a required review approves it." },
-	threads: { tone: "amber", label: "Unresolved threads", reason: "Merging opens once the open review threads are resolved." },
+	threads: { tone: "orange", label: "Unresolved threads", reason: "Merging opens once the open review threads are resolved." },
 };
 
 const queueState: Record<PRMergeQueueEntry["state"], string> = {
@@ -56,7 +56,7 @@ export function mergeReadiness(pr: MergeFacts, now = Date.now()): MergeReadiness
 	const blockReason = prSummaryBlockReason(facts, now);
 	if (blockReason) return { canMerge: false, ...blocked[blockReason], blockReason };
 	if (!prCanMerge(facts, { noChecks: prHasNoChecks(facts, now) })) {
-		return { canMerge: false, tone: "amber", label: "Blocked", reason: "GitHub doesn't allow merging this pull request yet." };
+		return { canMerge: false, tone: "orange", label: "Merge blocked", reason: "GitHub doesn't allow merging this pull request yet." };
 	}
 	if (!pr.url || !pr.headSha) return { canMerge: false, ...blocked.checking, blockReason: "checking" };
 	return { canMerge: true, tone: "green", label: "Ready to merge", reason: "No merge conflict, checks are passing, and the review requirement is satisfied." };

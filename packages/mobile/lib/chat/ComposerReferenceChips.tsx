@@ -7,10 +7,13 @@ import { haptics } from "../haptics";
 import { Feather } from "../icons";
 import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
 import { usePressFeedback } from "../pressFeedback";
+import { toneColor } from "../prView";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { font, fontScaleCap, iconSize, radius, space, touchTarget, type } from "../tokens";
+import { PR_GLYPHS, PR_TONES } from "../workerRowPullRequest";
 import type { ComposerReference } from "./composerReferences";
+import { usePullRequestState } from "./pullRequestState";
 
 const CHIP_HEIGHT = 32;
 const CHIP_MAX_WIDTH = 220;
@@ -26,7 +29,7 @@ export const ComposerReferenceChips = memo(function ComposerReferenceChips({ ref
 			<ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
 				{references.map((reference) => (
 					<View key={reference.href} style={styles.chip}>
-						{reference.look ? <OrchestratorFace look={reference.look} size={iconSize.lg} /> : reference.kind === "session" ? <AgentLogo harness={reference.harness} size={iconSize.sm} /> : <Feather name="git-pull-request" size={iconSize.xs} color={t.accent} />}
+						{reference.look ? <OrchestratorFace look={reference.look} size={iconSize.lg} /> : reference.kind === "session" ? <AgentLogo harness={reference.harness} size={iconSize.sm} /> : <PullRequestGlyph href={reference.href} />}
 						<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.title}>{reference.title}</Text>
 						<Pressable
 							hitSlop={{ top: (touchTarget - CHIP_HEIGHT) / 2, bottom: (touchTarget - CHIP_HEIGHT) / 2, left: space.xs, right: space.xs }}
@@ -44,6 +47,12 @@ export const ComposerReferenceChips = memo(function ComposerReferenceChips({ ref
 		</View>
 	);
 });
+
+function PullRequestGlyph({ href }: { href: string }) {
+	const t = useTheme();
+	const state = usePullRequestState(href) ?? "open";
+	return <Feather name={PR_GLYPHS[state]} size={iconSize.xs} color={toneColor(t, PR_TONES[state])} />;
+}
 
 const makeStyles = (t: Theme) => StyleSheet.create({
 	tray: { flexGrow: 0, flexShrink: 0 },

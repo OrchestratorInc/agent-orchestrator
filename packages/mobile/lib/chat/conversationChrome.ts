@@ -108,20 +108,17 @@ export function quotaWarning(limits?: ConversationRateLimits): {
 	return { percent: worst.percent, severity: worst.severity, label: worst.label, resetsInSeconds: worst.resetsInSeconds };
 }
 
-export function elapsedLabel(startedAt: string | undefined, nowMs: number): string | undefined {
+export function workingElapsedLabel(startedAt: string | undefined, nowMs: number): string | undefined {
 	if (!startedAt) return undefined;
-	const elapsed = Math.max(0, nowMs - Date.parse(startedAt));
-	if (!Number.isFinite(elapsed)) return undefined;
-	const seconds = Math.floor(elapsed / 1000);
-	if (seconds < 60) return `${seconds}s`;
-	const minutes = Math.floor(seconds / 60);
-	if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
-	return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+	const elapsed = nowMs - Date.parse(startedAt);
+	return Number.isFinite(elapsed) ? turnDurationLabel(elapsed) : undefined;
 }
 
-export function workingElapsedLabel(startedAt: string | undefined, nowMs: number): string | undefined {
-	const label = elapsedLabel(startedAt, nowMs);
-	return label === "0s" ? "1s" : label;
+export function turnDurationLabel(ms: number): string {
+	if (ms < 60_000) return `${Math.max(1, Math.floor(ms / 1000))}s`;
+	const minutes = Math.floor(ms / 60_000);
+	if (minutes < 60) return `${minutes}m`;
+	return minutes % 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes / 60}h`;
 }
 
 export function resetLabel(seconds?: number): string | undefined {

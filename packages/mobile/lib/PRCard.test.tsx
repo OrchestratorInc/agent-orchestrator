@@ -145,9 +145,9 @@ describe("PRCard", () => {
 		render({ summary });
 		const text = renderer!.root.findAllByType("Text" as never).map((node) => node.children.join("")).join("|");
 		expect(text).toContain("Build the menu only when it opens");
-		expect(text).toContain("android-build failed");
+		expect(text).toContain("1 failing");
 		expect(text).not.toMatch(/review required/i);
-		expect(row().props.accessibilityLabel).toBe("Build the menu only when it opens. Pull request 42. android-build failed.");
+		expect(row().props.accessibilityLabel).toBe("Build the menu only when it opens. Pull request 42. 1 failing.");
 	});
 
 	// A screen reader hears what the row shows: the scope that fills the line

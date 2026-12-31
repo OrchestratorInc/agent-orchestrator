@@ -7,7 +7,7 @@ import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { font, iconSize, space, type } from "../tokens";
 import { usePressFeedback } from "../pressFeedback";
 import { WorkerMarkerIcon } from "../worker-list-row";
-import { workerRowIndicator, type WorkerRowIndicator } from "../workerRowMarker";
+import { isWorkingIndicator, workerRowIndicator, type WorkerRowIndicator } from "../workerRowMarker";
 import { useOpenSession, useSession, WorkerLogo } from "./AutomationMessage";
 import { LatticeCometLoader } from "./LatticeCometLoader";
 import type { StartedWorker } from "./orchestratorChat";
@@ -16,6 +16,7 @@ import { ReplyBubble } from "./ReplyBubbles";
 
 const INDICATOR_LABELS: Record<Exclude<WorkerRowIndicator, null>, string> = {
 	working: "working",
+	fixing_ci: "fixing CI failures",
 	input: "needs you",
 	attention: "needs you",
 	review: "needs review",
@@ -53,7 +54,7 @@ function WorkerCard({ worker }: { worker: StartedWorker }) {
 			>
 				<WorkerLogo session={session} harness={worker.harness} />
 				<Text numberOfLines={1} style={styles.name}>{name}</Text>
-				{indicator === "working" ? <LatticeCometLoader color={t.blue} /> : indicator ? <WorkerMarkerIcon marker={indicator} t={t} /> : null}
+				{isWorkingIndicator(indicator) ? <LatticeCometLoader color={indicator === "fixing_ci" ? t.validating : t.blue} /> : indicator ? <WorkerMarkerIcon marker={indicator} t={t} /> : null}
 				{open ? <AppSymbol name="chevronForward" size={iconSize.xs} color={t.textTertiary} weight="semibold" /> : null}
 			</Pressable>
 		</ReplyBubble>

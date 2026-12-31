@@ -22,6 +22,7 @@ import { menuAccessibility, useBubbleText } from "./bubbleText";
 import type { ChatExcerpt } from "./types";
 import { sessionLink } from "./automationMessages";
 import { chatFileReference, isBareFileReference } from "./fileLinks";
+import { chatLinkChip, LinkChip } from "./LinkChip";
 import { useFilesNavigation } from "../files/navigation";
 import { sameJson } from "../keepUnchanged";
 
@@ -526,6 +527,8 @@ function MarkdownLink({ url, label, style }: { url: string; label: string; style
 		return <Text accessibilityRole="link" accessibilityHint={`Opens ${target}`} style={style} onPress={() => { haptics.tap(); files.openFile(target, undefined, file.line); }}>{label}</Text>;
 	}
 	const open = provided ?? defaultOpenChatLink;
+	const chip = chatLinkChip(url, label);
+	if (chip) return <LinkChip chip={chip} onPress={() => open(url)} />;
 	return <Text accessibilityRole="link" style={style} onPress={() => open(url)}>{label}</Text>;
 }
 
@@ -627,7 +630,7 @@ const makeStyles = (t: Theme) =>
 		em: { fontStyle: "italic" },
 		strike: { textDecorationLine: "line-through" },
 		link: { color: t.highlight, textDecorationLine: "underline" },
-		inlineCode: { color: t.accent, fontFamily: t.fontMono, fontSize: type.subheadline.fontSize, backgroundColor: t.bgSubtle },
+		inlineCode: { color: t.highlight, fontFamily: t.fontMono, fontSize: type.subheadline.fontSize, backgroundColor: t.bgSubtle },
 		selectionCode: { color: t.textPrimary, fontFamily: t.fontMono, fontSize: type.footnote.fontSize, lineHeight: 20, backgroundColor: t.bgSubtle },
 		list: { gap: space.xxs },
 		listRow: { flexDirection: "row", alignItems: "flex-start", gap: space.sm, paddingRight: space.xxs },

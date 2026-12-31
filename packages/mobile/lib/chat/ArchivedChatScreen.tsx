@@ -22,6 +22,7 @@ import { useRefreshActions } from "../useRefreshActions";
 import { workerActionSymbol } from "../worker-action-model";
 import { artifactLink, sessionLink } from "./automationMessages";
 import { ChatLinkProvider } from "./ChatMarkdown";
+import { PullRequestStatesProvider, pullRequestStatesKey } from "./pullRequestStates";
 import { ChatTimeline } from "./ChatTimeline";
 import { useChatPushTiming } from "./chatPushTiming";
 import { errorBanner } from "./conversationBanners";
@@ -55,6 +56,7 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 	const unreachable = useAppSelector((state) => state.unreachable);
 	const linkHealth = useAppSelector((state) => state.linkHealth);
 	const projectName = useAppSelector((state) => conversationProjectLabel(session, state.projects));
+	const pullRequestStates = useAppSelector((state) => pullRequestStatesKey(state.sessions));
 	const sessionNamesKey = useAppSelector((state) => state.sessions.map((item) => `${item.id}\u0000${item.displayName ?? ""}`).join("\n"));
 	const waitForConnection = useCallback((hostId?: string) => getAppState().waitForConnection(hostId), [getAppState]);
 	const conversation = useMobileConversation(config, machine, session.id, {
@@ -179,6 +181,7 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 		content = <Centered><EmptyState icon="warning" iconColor={t.red} title="Couldn't load the conversation" message={conversation.error} action={<Button title="Retry" icon="refresh" loading={conversationRetry.retrying} onPress={conversationRetry.retry} />} /></Centered>;
 	} else {
 		content = timelineMounted ? (
+			<PullRequestStatesProvider statesKey={pullRequestStates} config={config}>
 			<ChatLinkProvider onLinkOpen={openLink} sessionName={nameOfSession}>
 				<ChatTimeline
 					snapshot={snapshot}
@@ -194,6 +197,7 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 					emptyHeading="No messages"
 				/>
 			</ChatLinkProvider>
+			</PullRequestStatesProvider>
 		) : null;
 	}
 

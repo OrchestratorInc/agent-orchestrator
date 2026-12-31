@@ -13,8 +13,9 @@ import { Feather } from "./icons";
 import { toneColor } from "./prView";
 import { statusVisual, type Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
+import { withAlpha } from "../../shared/theme/color";
 import { QuestionMark } from "./orchestrator/QuestionMark";
-import { workerRowIndicator, type WorkerRowIndicator, type WorkerRowMarker } from "./workerRowMarker";
+import { isWorkingIndicator, workerRowIndicator, type WorkerRowIndicator, type WorkerRowMarker } from "./workerRowMarker";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { useReducedMotion } from "./useReducedMotion";
 import { workerRowAccessibilityLabel, workerRowPullRequest, type WorkerRowPullRequest } from "./workerRowPullRequest";
@@ -447,9 +448,9 @@ function WorkerRowContents({
 	const quiet = readState === false && (indicator === null || indicator === "merged");
 	const lead = (
 		<View style={styles.lead}>
-			{indicator === "working" ? <LatticeCometLoader color={t.blue} />
+			{isWorkingIndicator(indicator) ? <LatticeCometLoader color={indicator === "fixing_ci" ? t.validating : t.blue} />
 			: indicator ? <WorkerMarkerIcon marker={indicator} t={t} />
-			: <View testID="worker-status-ring" style={styles.ring} />}
+			: <View testID="worker-status-ring" style={[styles.ring, unread && styles.ringUnread]} />}
 		</View>
 	);
 	return (
@@ -459,8 +460,8 @@ function WorkerRowContents({
 			<View style={styles.line}>
 				{/* The row's state at a glance, as the desktop sidebar draws it: the
 				    lattice while the agent works, an icon only for what asks something
-				    of the user, and a quiet ring for everything else. */}
-				{indicator === "working" && rowKey ? <BoardRowScope rowKey={rowKey}>{lead}</BoardRowScope> : lead}
+				    of the user, and a quiet ring for everything else, filled while unread. */}
+				{isWorkingIndicator(indicator) && rowKey ? <BoardRowScope rowKey={rowKey}>{lead}</BoardRowScope> : lead}
 				<View style={styles.body}>
 					{isRenaming ? (
 						<View style={styles.titleEditor}>
@@ -483,8 +484,6 @@ function WorkerRowContents({
 								style={styles.renameInput}
 							/>
 							{renameSaving ? <Spinner size={iconSize.md} accessibilityLabel="Saving worker name" /> : null}
-							{/* At the line's end, where it sits before the age. */}
-							{unread ? <View testID="worker-unread-dot" style={styles.unreadDot} /> : null}
 						</View>
 					) : (
 						<View style={styles.titleLine}>
@@ -492,17 +491,12 @@ function WorkerRowContents({
 								{row.title}
 							</Text>
 							{/* When it last changed, quiet at the line's end, as a mail list dates
-							    its rows. The unread dot stays where a picker hides the time or
-							    puts its check there. */}
+							    its rows. */}
 							{trailing !== undefined ? (
-								<View style={styles.age}>
-									{unread ? <View testID="worker-unread-dot" style={styles.unreadDot} /> : null}
-									{trailing}
-								</View>
-							) : updated || unread ? (
+								<View style={styles.age}>{trailing}</View>
+							) : updated ? (
 								<View testID="worker-age" style={styles.age}>
-									{unread ? <View testID="worker-unread-dot" style={styles.unreadDot} /> : null}
-									{updated ? <Text testID="worker-updated" style={[styles.updated, unread && styles.updatedUnread]} numberOfLines={1}>{updated}</Text> : null}
+									<Text testID="worker-updated" style={[styles.updated, unread && styles.updatedUnread]} numberOfLines={1}>{updated}</Text>
 								</View>
 							) : null}
 						</View>
@@ -660,9 +654,9 @@ const makeStyles = (t: Theme) =>
 		titleEditor: { minHeight: 22, flexDirection: "row", alignItems: "center", gap: space.xs },
 		renameInput: { fontFamily: font.medium, flex: 1, minWidth: 0, minHeight: 22, paddingHorizontal: space.none, paddingVertical: space.none, borderWidth: 0, backgroundColor: "transparent", color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15, includeFontPadding: false, textAlignVertical: "center" },
 		titleLine: { flexDirection: "row", alignItems: "baseline", gap: space.sm },
-		// The age (or a picker's check), and the unread dot before it, at the title line's end.
+		// The age (or a picker's check) at the title line's end.
 		age: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0, marginLeft: "auto", alignSelf: "center" },
-		unreadDot: { width: 7, height: 7, borderRadius: radius.pill, backgroundColor: t.textPrimary },
+		ringUnread: { borderWidth: 0, backgroundColor: withAlpha(t.textSecondary, 0.6) },
 		updated: { fontFamily: font.regular, flexShrink: 0, color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontVariant: ["tabular-nums"] },
 		title: { fontFamily: font.medium, color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15 },
 		titleUnread: { fontFamily: font.semibold, fontWeight: "600" },

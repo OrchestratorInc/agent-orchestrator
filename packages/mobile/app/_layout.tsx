@@ -33,6 +33,7 @@ import { warmMainQueueModules } from "../lib/warmMainQueueModules";
 import { CloudProvider } from "../lib/cloud/CloudProvider";
 import { CloudRenderAccessRoot } from "../lib/cloud/renderAccess";
 import { appFonts } from "../lib/appFonts";
+import { linkGlyphFont } from "../lib/chat/linkGlyphs";
 import { symbolFonts } from "../lib/symbolFonts";
 import { ThemeProvider, useTheme, useThemeState } from "../lib/ThemeProvider";
 import { loadThemeSettings, readThemeSettingsSync, type ThemeSettings } from "../lib/themeStore";
@@ -117,10 +118,10 @@ export default function RootLayout() {
 	// with no way out and nothing on screen to say why. A missing family is worth
 	// losing to a system fallback; it is not worth losing the app to.
 	// Android embeds Geist and Geist Mono natively via the expo-font plugin
-	// (matching their exact filenames), so only Material Symbols load at runtime.
+	// (matching their exact filenames), so only Material Symbols and the chat's link glyphs load at runtime.
 	// iOS keeps useFonts for the Geist_* family-name aliases RN Text resolves.
 	const [fontsReady, fontError] = useFonts(
-		Platform.OS === "android" ? symbolFonts : { ...appFonts, GeistMono_400Regular, ...symbolFonts },
+		Platform.OS === "android" ? { ...symbolFonts, ...linkGlyphFont } : { ...appFonts, GeistMono_400Regular, ...symbolFonts, ...linkGlyphFont },
 	);
 	const fontsSettled = fontsReady || fontError != null;
 	// The stored theme and folded board sections are read synchronously via

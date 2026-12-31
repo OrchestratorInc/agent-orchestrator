@@ -173,7 +173,7 @@ describe("PR composer prompt statuses", () => {
 			"Mergeable",
 			"Approved",
 		]);
-		expect(prReviewPromptHeadline(pr(), summary)).toEqual({ text: "Ready to merge", tone: "success" });
+		expect(prReviewPromptHeadline(pr(), summary)).toEqual({ key: "ready", text: "Ready to merge", tone: "success" });
 	});
 
 	it("colors conflicts and failing checks as errors", () => {
@@ -195,7 +195,7 @@ describe("PR composer prompt statuses", () => {
 	} as SessionPRSummary;
 
 		expect(prReviewPromptStatuses(pr(), summary).map(({ tone }) => tone)).toEqual(["error", "error", "neutral"]);
-		expect(prReviewPromptHeadline(pr(), summary)).toEqual({ text: "Has conflicts", tone: "error" });
+		expect(prReviewPromptHeadline(pr(), summary)).toEqual({ key: "conflict", text: "Merge conflict", tone: "error" });
 	});
 
 	it("uses the available session facts while the rich PR summary is loading", () => {
@@ -205,7 +205,7 @@ describe("PR composer prompt statuses", () => {
 			"Mergeable",
 			"Review pending",
 		]);
-		expect(prReviewPromptHeadline(pullRequest)).toEqual({ text: "Mergeable", tone: "success" });
+		expect(prReviewPromptHeadline(pullRequest)).toEqual({ key: "ready", text: "Ready to merge", tone: "success" });
 	});
 });
 
@@ -334,24 +334,24 @@ describe("prRowStatus", () => {
 	});
 
 	it("names the failing check, or counts them", () => {
-		expect(prRowStatus(pr(), rich({ ci: { state: "failing", failingChecks: [{ name: "android-build" }] } }))).toEqual({ text: "android-build failed", tone: "error" });
-		expect(prRowStatus(pr(), rich({ ci: { state: "failing", failingChecks: [{ name: "a" }, { name: "b" }] } }))).toEqual({ text: "2 checks failed", tone: "error" });
-		expect(prRowStatus(pr({ ciStatus: "failing" }))).toEqual({ text: "Checks failed", tone: "error" });
+		expect(prRowStatus(pr(), rich({ ci: { state: "failing", failingChecks: [{ name: "android-build" }] } }))).toEqual({ key: "failing", text: "1 failing", tone: "error" });
+		expect(prRowStatus(pr(), rich({ ci: { state: "failing", failingChecks: [{ name: "a" }, { name: "b" }] } }))).toEqual({ key: "failing", text: "2 failing", tone: "error" });
+		expect(prRowStatus(pr({ ciStatus: "failing" }))).toEqual({ key: "failing", text: "Checks failing", tone: "error" });
 	});
 
 	it("puts conflicts first, then failures, then review feedback", () => {
 		const conflicted = rich({ mergeability: { state: "conflicting", reasons: [] }, ci: { state: "failing", failingChecks: [] } });
-		expect(prRowStatus(pr(), conflicted)).toEqual({ text: "Merge conflicts", tone: "error" });
+		expect(prRowStatus(pr(), conflicted)).toEqual({ key: "conflict", text: "Merge conflict", tone: "error" });
 		const both = rich({ ci: { state: "failing", failingChecks: [] }, review: { decision: "changes_requested", hasUnresolvedHumanComments: true, unresolvedBy: [] } });
 		expect(prRowStatus(pr(), both)?.tone).toBe("error");
-		expect(prRowStatus(pr(), rich({ review: { decision: "changes_requested", hasUnresolvedHumanComments: false, unresolvedBy: [] } }))).toEqual({ text: "Changes requested", tone: "warning" });
-		expect(prRowStatus(pr({ unresolvedThreads: 2 }))).toEqual({ text: "Unresolved comments", tone: "warning" });
+		expect(prRowStatus(pr(), rich({ review: { decision: "changes_requested", hasUnresolvedHumanComments: false, unresolvedBy: [] } }))).toEqual({ key: "changes", text: "Changes requested", tone: "warning" });
+		expect(prRowStatus(pr({ unresolvedThreads: 2 }))).toEqual({ key: "threads", text: "Unresolved threads", tone: "warning" });
 	});
 
 	it("reports running checks quietly and a mergeable approval in green", () => {
-		expect(prRowStatus(pr(), rich({ ci: { state: "pending", failingChecks: [] } }))).toEqual({ text: "Checks running", tone: "neutral" });
-		expect(prRowStatus(pr({ mergeability: { state: "mergeable", mergeable: true } }), rich({ review: { decision: "approved", hasUnresolvedHumanComments: false, unresolvedBy: [] }, mergeability: { state: "mergeable", reasons: [] } }))).toEqual({ text: "Ready to merge", tone: "success" });
-		expect(prRowStatus(pr({ reviewDecision: "approved" }))).toEqual({ text: "Approved", tone: "success" });
+		expect(prRowStatus(pr(), rich({ ci: { state: "pending", failingChecks: [] } }))).toEqual({ key: "running", text: "Checks running", tone: "neutral" });
+		expect(prRowStatus(pr({ mergeability: { state: "mergeable", mergeable: true } }), rich({ review: { decision: "approved", hasUnresolvedHumanComments: false, unresolvedBy: [] }, mergeability: { state: "mergeable", reasons: [] } }))).toEqual({ key: "ready", text: "Ready to merge", tone: "success" });
+		expect(prRowStatus(pr({ reviewDecision: "approved" }))).toEqual({ key: "passing", text: "Approved", tone: "success" });
 	});
 
 	// The board re-polls every few seconds and places the row in its section;
@@ -360,7 +360,7 @@ describe("prRowStatus", () => {
 	it("follows the board when the summary is stale", () => {
 		const staleRunning = rich({ ci: { state: "pending", failingChecks: [] }, review: { decision: "approved", hasUnresolvedHumanComments: false, unresolvedBy: [] }, mergeability: { state: "blocked", reasons: [] } });
 		const boardReady = pr({ ciStatus: "passing", reviewDecision: "approved", mergeability: { state: "mergeable", mergeable: true } });
-		expect(prRowStatus(boardReady, staleRunning)).toEqual({ text: "Ready to merge", tone: "success" });
+		expect(prRowStatus(boardReady, staleRunning)).toEqual({ key: "ready", text: "Ready to merge", tone: "success" });
 
 		const staleFailing = rich({ ci: { state: "failing", failingChecks: [{ name: "android-build" }] } });
 		expect(prRowStatus(pr({ ciStatus: "passing", reviewDecision: "pending", mergeability: { state: "blocked" } }), staleFailing)).toBeNull();
@@ -371,8 +371,8 @@ describe("prRowStatus", () => {
 	// while the board still says the checks fail.
 	it("takes the failing check names from the summary only while the board says failing", () => {
 		const failing = rich({ ci: { state: "failing", failingChecks: [{ name: "android-build" }] } });
-		expect(prRowStatus(pr({ ciStatus: "failing" }), failing)).toEqual({ text: "android-build failed", tone: "error" });
-		expect(prRowStatus(pr({ ciStatus: "failing" }), rich())).toEqual({ text: "Checks failed", tone: "error" });
+		expect(prRowStatus(pr({ ciStatus: "failing" }), failing)).toEqual({ key: "failing", text: "1 failing", tone: "error" });
+		expect(prRowStatus(pr({ ciStatus: "failing" }), rich())).toEqual({ key: "failing", text: "Checks failing", tone: "error" });
 	});
 
 	// A repo that requires up-to-date branches: another PR merges, GitHub says
@@ -382,7 +382,7 @@ describe("prRowStatus", () => {
 		const approved = { decision: "approved" as const, hasUnresolvedHumanComments: false, unresolvedBy: [] };
 		const staleMergeable = rich({ review: approved, mergeability: { state: "mergeable", reasons: [] } });
 		const behind = pr({ ciStatus: "passing", reviewDecision: "approved", mergeability: { state: "unknown", mergeable: false } });
-		expect(prRowStatus(behind, staleMergeable)).toEqual({ text: "Approved", tone: "success" });
+		expect(prRowStatus(behind, staleMergeable)).toEqual({ key: "passing", text: "Approved", tone: "success" });
 	});
 
 	it("falls back to a summary fact only where the board has none", () => {
@@ -391,10 +391,10 @@ describe("prRowStatus", () => {
 		// same source, so a different answer there is only older.
 		expect(prRowStatus(pr({ mergeability: { state: "unknown", mergeable: false } }), conflicted)).toBeNull();
 		expect(prRowStatus(pr({ mergeability: { state: "blocked" } }), conflicted)).toBeNull();
-		expect(prRowStatus(pr(), conflicted)).toEqual({ text: "Merge conflicts", tone: "error" });
+		expect(prRowStatus(pr(), conflicted)).toEqual({ key: "conflict", text: "Merge conflict", tone: "error" });
 		// Cloud's board rows carry no unresolved-thread count.
 		const commented = rich({ review: { decision: "review_required", hasUnresolvedHumanComments: true, unresolvedBy: [] } });
-		expect(prRowStatus(pr(), commented)).toEqual({ text: "Unresolved comments", tone: "warning" });
+		expect(prRowStatus(pr(), commented)).toEqual({ key: "threads", text: "Unresolved threads", tone: "warning" });
 		expect(prRowStatus(pr({ unresolvedThreads: 0 }), commented)).toBeNull();
 	});
 

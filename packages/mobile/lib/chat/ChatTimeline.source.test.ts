@@ -237,7 +237,7 @@ describe("sent human message actions", () => {
 	});
 
 	it("keeps the bubble text unselectable so the long-press opens the menu", () => {
-		expect(human).toContain("<SentText style={[styles.userText, tintedText]} text={body} />");
+		expect(human).toContain("<SentText style={[styles.userText, tintedText]} tinted={Boolean(tint)} text={body} />");
 		expect(human).not.toContain("<Text selectable");
 		expect(human).not.toContain("<SentText selectable");
 	});
@@ -280,7 +280,7 @@ describe("a turn's action row", () => {
 		expect(actions).toContain("maxFontSizeMultiplier={fontScaleCap.chrome}");
 	});
 	it("is drawn once per turn, under the final reply, and the summary no longer rolls back", () => {
-		expect(source).toContain("{renderRows(partition.final)}{actions}{summary}");
+		expect(source).toContain("{renderRows(partition.final)}{endsTurn && partition.settled ? <TurnOutcomeLine turn={group.turn} /> : null}{actions}{summary}");
 		expect(source).not.toContain("styles.responseActions");
 		const summary = source.slice(source.indexOf("function TurnSummary"), source.indexOf("function ChangedFiles"));
 		expect(summary).not.toContain("TurnRollbackButton");

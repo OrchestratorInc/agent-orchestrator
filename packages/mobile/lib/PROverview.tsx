@@ -3,6 +3,9 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { checkKeys, prReviewers, type PRReviewer } from "../../shared/pr/pr-readiness";
 import type { PRCheck, SessionPRSummary } from "./api";
 import { AppSymbol } from "./AppSymbol";
+import { Feather, type FeatherIconName } from "./icons";
+import { LineCounts } from "./LineCounts";
+import { Spinner } from "./Spinner";
 import { rowDividerWidth } from "./divider";
 import { openGitHub } from "./openGitHub";
 import type { MergeTone } from "./prMerge";
@@ -111,22 +114,20 @@ function ChecksBlock({ pr, loaded }: { pr: SessionPRSummary; loaded: boolean }) 
 	);
 }
 
-const checkGlyph: Record<PRCheck["status"], { name: AppSymbolName; tone: "red" | "muted" | "blue" | "green" }> = {
-	failed: { name: "error", tone: "red" },
-	cancelled: { name: "close", tone: "muted" },
-	in_progress: { name: "timer", tone: "blue" },
-	queued: { name: "timer", tone: "blue" },
-	unknown: { name: "info", tone: "muted" },
-	passed: { name: "checkCircle", tone: "green" },
-	skipped: { name: "close", tone: "muted" },
+const checkGlyph: Record<Exclude<PRCheck["status"], "in_progress">, { name: FeatherIconName; tone: "red" | "muted" | "green" }> = {
+	failed: { name: "x-circle", tone: "red" },
+	cancelled: { name: "circle-slash", tone: "muted" },
+	queued: { name: "clock", tone: "muted" },
+	unknown: { name: "circle", tone: "muted" },
+	passed: { name: "check-circle", tone: "green" },
+	skipped: { name: "circle-slash", tone: "muted" },
 };
 
 function CheckRow({ check }: { check: PRCheck }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
-	const glyph = checkGlyph[check.status];
-	const color = glyph.tone === "red" ? t.red : glyph.tone === "blue" ? t.blue : glyph.tone === "green" ? t.green : t.textTertiary;
+	const glyph = check.status === "in_progress" ? undefined : checkGlyph[check.status];
 	const status = check.status === "cancelled" ? "cancelled" : check.status === "failed" ? "failed" : check.status.replace("_", " ");
 	const url = check.url;
 	return (
@@ -138,28 +139,28 @@ function CheckRow({ check }: { check: PRCheck }) {
 			android_ripple={feedback.android_ripple}
 			style={({ pressed }) => [styles.row, pressed && feedback.pressed]}
 		>
-			<AppSymbol name={glyph.name} size={iconSize.sm} color={color} />
+			{glyph ? <Feather name={glyph.name} size={iconSize.sm} color={glyph.tone === "red" ? t.red : glyph.tone === "green" ? t.green : t.textTertiary} /> : <Spinner size={iconSize.sm} color={t.blue} />}
 			<Text maxFontSizeMultiplier={fontScaleCap.body} style={styles.checkName} numberOfLines={1}>{check.name}</Text>
 			{url ? <AppSymbol name="chevronForward" size={iconSize.xs} color={t.textTertiary} /> : null}
 		</Pressable>
 	);
 }
 
-const reviewerGlyph: Record<PRReviewer["status"], { name: AppSymbolName; label: string; tone: "green" | "red" | "muted" | "amber" }> = {
-	approved: { name: "checkCircle", label: "Approved", tone: "green" },
-	changes_requested: { name: "fileText", label: "Changes requested", tone: "red" },
-	commented: { name: "chat", label: "Commented", tone: "muted" },
-	pending: { name: "history", label: "Pending", tone: "amber" },
+const reviewerGlyph: Record<PRReviewer["status"], { name: FeatherIconName; label: string; tone: "green" | "orange" | "muted" }> = {
+	approved: { name: "check-circle", label: "Approved", tone: "green" },
+	changes_requested: { name: "file-diff", label: "Changes requested", tone: "orange" },
+	commented: { name: "circle", label: "Commented", tone: "muted" },
+	pending: { name: "clock", label: "Review pending", tone: "orange" },
 };
 
 function ReviewerRow({ reviewer }: { reviewer: PRReviewer }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const glyph = reviewerGlyph[reviewer.status];
-	const color = glyph.tone === "green" ? t.green : glyph.tone === "red" ? t.red : glyph.tone === "amber" ? t.amber : t.textTertiary;
+	const color = glyph.tone === "green" ? t.green : glyph.tone === "orange" ? t.orange : t.textTertiary;
 	return (
 		<View style={styles.row} accessible accessibilityLabel={`${reviewer.login}, ${glyph.label}`}>
-			<AppSymbol name={glyph.name} size={iconSize.sm} color={color} />
+			<Feather name={glyph.name} size={iconSize.sm} color={color} />
 			<Text maxFontSizeMultiplier={fontScaleCap.body} style={styles.reviewer} numberOfLines={1}>{reviewer.login}{reviewer.bot ? <Text style={styles.quiet}> bot</Text> : null}</Text>
 			<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={[styles.rowValue, reviewer.status !== "commented" && { color }]}>{glyph.label}</Text>
 		</View>
@@ -182,7 +183,7 @@ function FilesRow({ pr, onPress }: { pr: SessionPRSummary; onPress: () => void }
 			<AppSymbol name="fileText" size={iconSize.sm} color={t.textSecondary} />
 			<Text maxFontSizeMultiplier={fontScaleCap.body} style={styles.rowLabel}>Files changed</Text>
 			<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.rowValue}>
-				<Text style={{ color: t.green }}>+{pr.additions}</Text> <Text style={{ color: t.red }}>−{pr.deletions}</Text>{`  ${pr.changedFiles}`}
+				<LineCounts additions={pr.additions} deletions={pr.deletions} />{`  ${pr.changedFiles.toLocaleString()}`}
 			</Text>
 			<AppSymbol name="chevronForward" size={iconSize.xs} color={t.textTertiary} />
 		</Pressable>
@@ -206,6 +207,7 @@ function toneColor(t: Theme, tone: MergeTone): string {
 		case "green": return t.green;
 		case "purple": return t.purple;
 		case "amber": return t.amber;
+		case "orange": return t.orange;
 		case "red": return t.red;
 		default: return t.textSecondary;
 	}

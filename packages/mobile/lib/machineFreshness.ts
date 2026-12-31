@@ -36,7 +36,7 @@ export type FreshnessInput = {
 
 /**
  * The phone having no network is not the machine's fault, so it never lights a
- * machine's dot: every machine would turn red at once and the cause would be
+ * machine's dot: every machine would turn orange at once and the cause would be
  * nowhere on screen. The page says it once instead (see `phoneOffline`).
  */
 export function machineFreshness(host: FreshnessInput, phone: PhoneNetwork, now: number): MachineFreshness {
@@ -76,8 +76,8 @@ export function freshnessTone(freshness: MachineFreshness | undefined): Freshnes
 	return freshness === "unreachable" ? "danger" : freshness === "lagging" ? "warning" : null;
 }
 
-export function freshnessColor(t: Pick<Theme, "red" | "orange" | "textTertiary">, tone: FreshnessTone): string {
-	return tone === "danger" ? t.red : tone === "warning" ? t.orange : t.textTertiary;
+export function freshnessColor(t: Pick<Theme, "orange" | "textTertiary">, tone: FreshnessTone): string {
+	return tone === "danger" ? t.orange : t.textTertiary;
 }
 
 /** Spoken after the machine's name, so a screen reader hears what the dot shows. */

@@ -108,7 +108,7 @@ describe("WorkerEnvironmentFilter on Android", () => {
 
 // The machine's state on its chip: after the name, since Material keeps the
 // leading place for the check.
-it("puts a red or warning dot after the name of a machine that may not be current", async () => {
+it("puts an orange or quiet dot after the name of a machine that may not be current", async () => {
 	await act(async () => {
 		renderer = create(<WorkerEnvironmentFilter
 			environments={[{ id: "mac", name: "Mac", freshness: "unreachable" }, { id: "pc", name: "PC", freshness: "lagging" }, { id: "vm", name: "VM", freshness: "live" }]}
@@ -119,8 +119,8 @@ it("puts a red or warning dot after the name of a machine that may not be curren
 	});
 	const dot = (index: number) => chips()[index].findAllByType("View" as never)[0];
 	expect(dot(1).props.testID).toBe("worker-environment-freshness-mac");
-	expect(dot(1).props.style).toContainEqual({ backgroundColor: "#red" });
-	expect(dot(2).props.style).toContainEqual({ backgroundColor: "#orange" });
+	expect(dot(1).props.style).toContainEqual({ backgroundColor: "#orange" });
+	expect(dot(2).props.style).toContainEqual({ backgroundColor: "#textTertiary" });
 	expect(dot(3)).toBeUndefined();
 	expect(chips().map((chip) => chip.props.accessibilityLabel)).toEqual(["All machines", "Mac, can't reach", "PC, updates delayed", "VM"]);
 	expect(chips()[1].findByType("AppSymbol" as never).props.name).toBe("checkmark");

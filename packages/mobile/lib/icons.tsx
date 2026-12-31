@@ -46,7 +46,6 @@ import Globe from "lucide-react-native/icons/globe";
 import KeyRound from "lucide-react-native/icons/key-round";
 import Link from "lucide-react-native/icons/link";
 import List from "lucide-react-native/icons/list";
-import ListChecks from "lucide-react-native/icons/list-checks";
 import Code from "lucide-react-native/icons/code";
 import Eye from "lucide-react-native/icons/eye";
 import ExternalLink from "lucide-react-native/icons/external-link";
@@ -90,6 +89,8 @@ import Smartphone from "lucide-react-native/icons/smartphone";
 import Terminal from "lucide-react-native/icons/terminal";
 import Wrench from "lucide-react-native/icons/wrench";
 import Info from "lucide-react-native/icons/info";
+import CircleSlash from "lucide-react-native/icons/circle-slash";
+import CircleStop from "lucide-react-native/icons/circle-stop";
 import CircleX from "lucide-react-native/icons/circle-x";
 import User from "lucide-react-native/icons/user";
 import WifiOff from "lucide-react-native/icons/wifi-off";
@@ -169,7 +170,6 @@ export const glyphs = {
 	"layers": Layers,
 	"link": Link,
 	"list": List,
-	"list-checks": ListChecks,
 	"list-tree": ListTree,
 	"message-circle": MessageCircle,
 	"maximize-2": Maximize2,
@@ -215,6 +215,8 @@ export const glyphs = {
 	"folder-open": FolderOpen,
 	"file-search": FileSearch,
 	"circle-dot": CircleDot,
+	"circle-slash": CircleSlash,
+	"circle-stop": CircleStop,
 	"tag": Tag,
 	"folder-plus": FolderPlus,
 	"file-plus": FilePlus,

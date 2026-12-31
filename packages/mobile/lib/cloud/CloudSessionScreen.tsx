@@ -12,6 +12,9 @@ import { ambiguousMention, BOT_MENTION_SWITCH_COPY, mentionedBots, type Composer
 import { ChatComposer, CHIP_PERSON_SIZE } from "../chat/ChatComposer";
 import { artifactLink, sessionLink } from "../chat/automationMessages";
 import { ChatLinkProvider } from "../chat/ChatMarkdown";
+import { conversationMark } from "../chat/conversationHeaderModel";
+import { workerRowIndicator } from "../workerRowMarker";
+import { PullRequestStatesProvider, pullRequestStatesKey } from "../chat/pullRequestStates";
 import { SwitchModelSourceContext, type SwitchModelSource } from "../chat/ProviderSwitchMarker";
 import { ChatTimeline, type TimelineStartup } from "../chat/ChatTimeline";
 import { TurnRecoveryContext, type TurnRecovery } from "../chat/UsageLimitNotice";
@@ -762,6 +765,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	}, [cardShowing, navigation]);
 
 	// "41 free min left", the desktop's chip beside the title, short enough for the bar.
+	const headerMark = conversationMark({ state: headerState, indicator: orchestratorFace || !session ? null : workerRowIndicator(cloudSessionRow(session)), waiting: Boolean(request || chatQuestion) });
 	const faceWorking = Boolean(orchestratorFace) && focused && agentWorking && !request && !chatQuestion;
 	const freeHourLeft = freeHour && !freeHourPaused ? freeHourShortLabel(freeHour.minutesLeft) : undefined;
 	useLayoutEffect(() => {
@@ -776,12 +780,13 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 					subtitle={[standaloneAgent ? "Standalone" : orchestratorFace ? "Cloud" : projectName ?? "Cloud", accessLabel, freeHourLeft].filter(Boolean).join(" · ")}
 					harness={harness || undefined}
 					state={headerState}
+					mark={headerMark}
 					face={orchestratorFace?.look}
 					working={faceWorking}
 				/>
 			),
 		});
-	}, [accessLabel, faceWorking, freeHourLeft, harness, headerState, navigation, orchestratorFace, projectName, standaloneAgent, title]);
+	}, [accessLabel, faceWorking, freeHourLeft, harness, headerMark, headerState, navigation, orchestratorFace, projectName, standaloneAgent, title]);
 	// The conversation scrolls up under a clear bar, as a local chat's does.
 	useLayoutEffect(() => {
 		if (!CLEAR_HEADER) return;
@@ -796,6 +801,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	const prNumber = pr?.number;
 	// Every PR the session raised, as a chip over the composer (one opens its
 	// review, several a list), with each one's title and checks once Cloud has answered.
+	const pullRequestStates = useMemo(() => pullRequestStatesKey(sessions.map(cloudSessionRow)), [sessions]);
 	const sessionRow = useMemo(() => session ? cloudSessionRow(session) : undefined, [session]);
 	const hasPullRequests = Boolean(sessionRow && (sessionRow.prs?.length || sessionRow.pr));
 	const reviewSummaries = useCloudPRSummaries(hasPullRequests && session ? [session.id] : NO_IDS);
@@ -1181,6 +1187,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	// (see KeyboardMotionScope).
 	return (
 		<OrchestratorChatContext.Provider value={orchestratorChat}>
+		<PullRequestStatesProvider statesKey={pullRequestStates} config={null}>
 		{/* Not padded for the keyboard: the timeline makes its own room, and the
 		    composer floats and rides the keys, as a local chat's do (FloatingComposerLayout). */}
 		<FloatingComposerLayout
@@ -1325,6 +1332,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 			}
 			overlay={switchCard}
 		/>
+		</PullRequestStatesProvider>
 		</OrchestratorChatContext.Provider>
 	);
 }

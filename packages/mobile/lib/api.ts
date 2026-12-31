@@ -1980,6 +1980,14 @@ export async function dequeuePR(cfg: ServerConfig, pr: { number: number; url: st
 	});
 }
 
+/** The state of any pull request the machine's GitHub account can read. Throws on a daemon without the route. */
+export async function getPullRequestState(cfg: ServerConfig, url: string): Promise<"open" | "draft" | "merged" | "closed"> {
+	const res = await req(cfg, `${API}/pr-preview?${new URLSearchParams({ url })}`);
+	const state = (await res.json())?.state;
+	if (state !== "open" && state !== "draft" && state !== "merged" && state !== "closed") throw new Error("Unknown pull request state");
+	return state;
+}
+
 export async function getSessionPR(cfg: ServerConfig, sessionId: string): Promise<SessionPRSummary[]> {
 	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/pr`);
 	const data = await res.json();

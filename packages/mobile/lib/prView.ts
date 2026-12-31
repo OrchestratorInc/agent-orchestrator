@@ -9,7 +9,8 @@
 // `import type` only: pulling a value out of ./api would chain through
 // ./config into AsyncStorage and react-native, and this module must stay
 // importable by a plain unit test.
-import type { DashboardPR, DashboardSession, SessionPRSummary } from "./api";
+import type { DashboardPR, DashboardSession, PRCheck, SessionPRSummary } from "./api";
+import { checkToneKey } from "../../shared/pr/pr-readiness";
 import { prMergeKey } from "./prMergeTracker";
 import type { Theme } from "./theme";
 
@@ -232,13 +233,15 @@ export function prRowLifecycle(pr: DashboardPR, summary?: SessionPRSummary): PRL
  * row with. The board re-polls every few seconds while the summary is fetched
  * once per visit, so a summary fact would leave "Checks running" on a row the
  * board had just moved under Ready to merge. The summary fills in only what the
- * board lacks: the failing checks' names, shown while the board still says
- * failing, and any fact the board row does not carry.
+ * board lacks: how many checks are failing or done, while the board still agrees
+ * on their state, and any fact the board row does not carry.
  */
-export function prRowStatus(pr: DashboardPR, summary?: SessionPRSummary): { text: string; tone: Tone } | null {
+export function prRowStatus(pr: DashboardPR, summary?: SessionPRSummary): PRQuickStatus | null {
 	const life = prRowLifecycle(pr, summary);
 	if (life === "merged" || life === "closed") return null;
 
+	const queued = queuedStatus(summary);
+	if (queued) return queued;
 	const ci = pr.ciStatus ?? summary?.ci?.state;
 	// The board's "unknown" is an answer, not a gap: the summary derives its
 	// state from the same source, so a different one there is only older. A
@@ -251,19 +254,13 @@ export function prRowStatus(pr: DashboardPR, summary?: SessionPRSummary): { text
 	// Cloud's board rows carry no unresolved-thread count.
 	const unresolved = pr.unresolvedThreads !== undefined ? pr.unresolvedThreads > 0 : Boolean(summary?.review?.hasUnresolvedHumanComments);
 
-	if (merge === "conflicting") return { text: "Merge conflicts", tone: "error" };
-	if (ci === "failing") {
-		const names = (summary?.ci?.failingChecks ?? []).map((check) => check.name).filter(Boolean);
-		if (names.length === 1) return { text: `${names[0]} failed`, tone: "error" };
-		return { text: names.length > 1 ? `${names.length} checks failed` : "Checks failed", tone: "error" };
-	}
-	if (review === "changes_requested") return { text: "Changes requested", tone: "warning" };
-	if (unresolved) return { text: "Unresolved comments", tone: "warning" };
-	if (ci === "pending") return { text: "Checks running", tone: "neutral" };
+	const checks = summary && summary.ci?.state === ci ? summary.ci : undefined;
+	const blocking = prBlockingStatus({ ci: ci ?? "unknown", merge, review, threads: unresolved }, checks);
+	if (blocking) return blocking;
 	// Ready exactly when the row's section says so: prListSectionKey reads the
 	// same board flag.
 	if (review === "approved") {
-		return pr.mergeability?.mergeable === true ? { text: "Ready to merge", tone: "success" } : { text: "Approved", tone: "success" };
+		return pr.mergeability?.mergeable === true ? { key: "ready", text: "Ready to merge", tone: "success" } : { key: "passing", text: "Approved", tone: "success" };
 	}
 	return null;
 }
@@ -370,23 +367,70 @@ export function prReviewPromptStatuses(pr: DashboardPR, summary?: SessionPRSumma
 	return [{ text: facts.state === "draft" ? "Draft" : "Open", tone: "passive" }];
 }
 
-/** A concise headline whose color reflects the most actionable PR state. */
-export function prReviewPromptHeadline(pr: DashboardPR, summary?: SessionPRSummary): { text: string; tone: Tone } {
-	const facts = prPromptFacts(pr, summary);
-	if (facts.state === "merged") return { text: "Merged", tone: "merged" };
-	if (facts.state === "closed") return { text: "Closed", tone: "passive" };
-	if (facts.mergeability.state === "conflicting") return { text: "Has conflicts", tone: "error" };
-	if (facts.ci.state === "failing") return { text: "CI failing", tone: "error" };
-	if (facts.review.decision === "changes_requested") return { text: "Changes requested", tone: "warning" };
-	if (facts.review.hasUnresolvedHumanComments) return { text: "Comments to resolve", tone: "warning" };
-	if (facts.mergeability.state === "mergeable" && facts.ci.state === "passing" && facts.review.decision === "approved") {
-		return { text: "Ready to merge", tone: "success" };
+/** Which status a PR reads as, so an icon follows the state and not its words. */
+export type PRStatusKey = "merged" | "closed" | "draft" | "conflict" | "cancelled" | "failing" | "changes" | "threads" | "running" | "ready" | "passing" | "review" | "queued" | "open";
+export type PRQuickStatus = { key: PRStatusKey; text: string; tone: Tone };
+type ListedCI = { checks?: readonly PRCheck[]; failingChecks?: readonly unknown[] };
+
+/** In the queue a PR is on its way to merging, whatever a direct merge would say. */
+function queuedStatus(summary?: SessionPRSummary): PRQuickStatus | null {
+	const entry = summary?.mergeQueue;
+	return entry ? { key: "queued", text: "In merge queue", tone: entry.state === "unmergeable" ? "warning" : "neutral" } : null;
+}
+
+/** What stands in an open PR's way, or its running checks: desktop's `prQuickStatus` in its order and words. */
+function prBlockingStatus(facts: { ci: string; merge?: string; review?: string; threads: boolean }, ci?: ListedCI): PRQuickStatus | null {
+	const counts = checkCounts(ci?.checks);
+	const total = counts.passed + counts.failed + counts.running;
+	const failed = counts.failed || (ci?.checks?.length ? 0 : ci?.failingChecks?.length ?? 0);
+	// The provider calls a run with a cancelled check failing; the checks that ran say how it stands.
+	const spared = facts.ci === "failing" && counts.cancelled > 0 && failed === 0;
+	const state = spared ? (total === 0 ? "cancelled" : counts.running > 0 ? "pending" : "passing") : facts.ci;
+	if (facts.merge === "conflicting") return { key: "conflict", text: "Merge conflict", tone: "error" };
+	if (state === "cancelled") return { key: "cancelled", text: "Checks cancelled", tone: "neutral" };
+	if (state === "failing" || (state === "pending" && failed > 0)) {
+		if (failed === 0) return { key: "failing", text: "Checks failing", tone: "error" };
+		return { key: "failing", text: counts.running > 0 ? `${failed} failing · ${counts.running} running` : `${failed} failing`, tone: "error" };
 	}
-	if (facts.mergeability.state === "mergeable") return { text: "Mergeable", tone: "success" };
-	if (facts.mergeability.state === "blocked") return { text: "Blocked", tone: "warning" };
-	if (facts.mergeability.state === "unstable") return { text: "Unstable", tone: "warning" };
-	if (facts.state === "draft") return { text: "Draft", tone: "passive" };
-	return { text: "Ready for review", tone: "neutral" };
+	if (facts.review === "changes_requested") return { key: "changes", text: "Changes requested", tone: "warning" };
+	// Desktop's short status skips open threads; its PR page names them so.
+	if (facts.threads) return { key: "threads", text: "Unresolved threads", tone: "warning" };
+	if (state === "pending") return { key: "running", text: total > 0 ? `${counts.passed}/${total} checks passed` : "Checks running", tone: "neutral" };
+	return null;
+}
+
+function checkCounts(checks: readonly PRCheck[] = []): { passed: number; failed: number; running: number; cancelled: number } {
+	const counts = { passed: 0, failed: 0, running: 0, cancelled: 0 };
+	for (const { status } of checks) {
+		const key = checkToneKey[status];
+		if (status === "cancelled") counts.cancelled += 1;
+		else if (status === "unknown") counts.running += 1;
+		else if (key !== "skipped") counts[key] += 1;
+	}
+	return counts;
+}
+
+/** A PR's one status, in desktop's order, words and tones (its `prQuickStatus`). */
+export function prReviewPromptHeadline(pr: DashboardPR, summary?: SessionPRSummary): PRQuickStatus {
+	const facts = prPromptFacts(pr, summary);
+	if (facts.state === "merged") return { key: "merged", text: "Merged", tone: "merged" };
+	if (facts.state === "closed") return { key: "closed", text: "Closed", tone: "error" };
+	if (facts.state === "draft") return { key: "draft", text: "Draft", tone: "passive" };
+	const queued = queuedStatus(summary);
+	if (queued) return queued;
+	const blocking = prBlockingStatus({
+		ci: facts.ci.state,
+		merge: facts.mergeability.state,
+		review: facts.review.decision,
+		threads: facts.review.hasUnresolvedHumanComments,
+	}, summary?.ci);
+	if (blocking) return blocking;
+	if (facts.mergeability.state === "mergeable") return { key: "ready", text: "Ready to merge", tone: "success" };
+	const { passed, failed, running } = checkCounts(summary?.ci.checks);
+	if (facts.ci.state !== "unknown" && passed > 0 && failed + running === 0) return { key: "passing", text: `${passed}/${passed} checks passed`, tone: "success" };
+	if (facts.ci.state === "passing") return { key: "passing", text: "Checks passing", tone: "success" };
+	if (facts.review.decision === "review_required") return { key: "review", text: "Review required", tone: "neutral" };
+	return { key: "open", text: "Open", tone: "passive" };
 }
 
 // Lifecycle ordering, matching desktop's comparePRDisplaySummaries. Drafts sit

@@ -6,6 +6,10 @@ import { WorkingOrchestratorFace } from "../orchestrator/WorkingOrchestratorFace
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { font, fontScaleCap, space, type } from "../tokens";
+import { WorkerMarkerIcon } from "../worker-list-row";
+import { isWorkingIndicator } from "../workerRowMarker";
+import { conversationMarkLabel, type ConversationMark } from "./conversationHeaderModel";
+import { LatticeCometLoader } from "./LatticeCometLoader";
 
 /**
  * What the bar leaves the title between its back button and actions menu: two
@@ -18,7 +22,7 @@ const DOT = 7;
 /** A V2 orchestrator's face: as tall as the title's two lines, so it reads as the chat's avatar. */
 const FACE = 36;
 
-/** The agent's state in a word: the dot shows it, screen readers hear this. */
+/** The agent's state in a word, for screen readers. */
 export function conversationStateLabel(state: string): string {
 	switch (state) {
 		case "busy": return "Working";
@@ -34,10 +38,10 @@ export function conversationStateLabel(state: string): string {
 /**
  * What screen readers hear for the header: the title, the project line, the
  * agent by name (the logo inside is not announced, and an unknown harness's
- * logo is only an initial) and the state the dot shows.
+ * logo is only an initial) and the state the mark shows.
  */
-export function conversationTitleAccessibilityLabel(title: string, subtitle: string, harness?: string | null, state?: string): string {
-	return [title, subtitle, harness ? agentLabel(harness) : undefined, state ? conversationStateLabel(state) : undefined].filter(Boolean).join(", ");
+export function conversationTitleAccessibilityLabel(title: string, subtitle: string, harness?: string | null, state?: string, mark: ConversationMark = null): string {
+	return [title, subtitle, harness ? agentLabel(harness) : undefined, conversationMarkLabel(mark) ?? (state ? conversationStateLabel(state) : undefined)].filter(Boolean).join(", ");
 }
 
 export function ConversationTitle({
@@ -45,6 +49,7 @@ export function ConversationTitle({
 	subtitle,
 	harness,
 	state,
+	mark = null,
 	face,
 	working = false,
 	owner,
@@ -53,6 +58,7 @@ export function ConversationTitle({
 	subtitle: string;
 	harness?: string | null;
 	state?: string;
+	mark?: ConversationMark;
 	/** A V2 orchestrator's look token: its face leads instead of the agent's logo. */
 	face?: string;
 	/** That orchestrator is at work, not waiting on the reader, and its chat is on screen: the face moves. */
@@ -66,11 +72,9 @@ export function ConversationTitle({
 	// the bar's buttons ran the title under the actions menu.
 	const { width: windowWidth } = useWindowDimensions();
 	const maxWidth = Math.min(MAX_TITLE_WIDTH, windowWidth - BAR_CHROME);
-	const stateColor = state === "busy" ? t.blue : state === "ready" ? t.green : state === "stopped" ? t.red : t.orange;
-	const stateLabel = state ? conversationStateLabel(state) : undefined;
 
 	const shownSubtitle = owner ? `by ${owner.name}` : subtitle;
-	const label = conversationTitleAccessibilityLabel(title, shownSubtitle, harness, state);
+	const label = conversationTitleAccessibilityLabel(title, shownSubtitle, harness, state, mark);
 	// The lead mark and the two lines, as the bar's direct children either way.
 	const body = [
 		face ? <WorkingOrchestratorFace key="mark" look={face} size={FACE} working={working} /> : <AgentLogo key="mark" harness={harness} size={22} />,
@@ -80,7 +84,9 @@ export function ConversationTitle({
 			{/* Always laid out, a line tall: a row that appeared with the first
 			    state or project shifted the title up. */}
 			<View style={styles.subtitleRow}>
-				{stateLabel ? <View style={[styles.dot, { backgroundColor: stateColor }]} /> : null}
+				{mark === "quiet" ? <View style={styles.dot} />
+				: isWorkingIndicator(mark) ? <LatticeCometLoader color={mark === "fixing_ci" ? t.validating : t.blue} />
+				: mark ? <WorkerMarkerIcon marker={mark} t={t} /> : null}
 				{owner ? <OrchestratorFace look={owner.look} size={12} /> : null}
 				{shownSubtitle ? <Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.subtitle}>{shownSubtitle}</Text> : null}
 			</View>
@@ -108,5 +114,5 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	subtitleRow: { maxWidth: "100%", minHeight: type.footnote.lineHeight, flexDirection: "row", alignItems: "center", gap: space.xs },
 	subtitle: { fontFamily: font.regular, flexShrink: 1, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	// A squircle, not a circle: a softened square with the continuous corner curve.
-	dot: { flexShrink: 0, width: DOT, height: DOT, borderRadius: DOT * 0.32, borderCurve: "continuous" },
+	dot: { flexShrink: 0, width: DOT, height: DOT, borderRadius: DOT * 0.32, borderCurve: "continuous", backgroundColor: t.textTertiary },
 });

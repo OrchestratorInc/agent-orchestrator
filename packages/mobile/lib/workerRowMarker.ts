@@ -4,7 +4,7 @@ import { kanbanColumnOf } from "./agentsView";
 /**
  * What leads a worker row, the desktop sidebar's rule (`getSessionRowIndicator`
  * in the renderer's session-presentation): the working lattice while the agent
- * works, then an icon only for what the user has something to do about, and a
+ * works, rose while it fixes failing checks, then an icon only for what the user has something to do about, and a
  * quiet ring for everything else.
  *
  *  - "input", amber question mark: the agent waits on your answer. A question is
@@ -16,7 +16,11 @@ import { kanbanColumnOf } from "./agentsView";
  *  - "merged", dimmed purple merge: landed, nothing left to do
  */
 export type WorkerRowMarker = "input" | "attention" | "ready" | "review" | "merged";
-export type WorkerRowIndicator = "working" | WorkerRowMarker | null;
+export type WorkerRowIndicator = "working" | "fixing_ci" | WorkerRowMarker | null;
+
+export function isWorkingIndicator(indicator: WorkerRowIndicator): indicator is "working" | "fixing_ci" {
+	return indicator === "working" || indicator === "fixing_ci";
+}
 
 type MarkerSession = DashboardSession;
 
@@ -69,5 +73,6 @@ export function workerRowMarker(session: MarkerSession): WorkerRowMarker | null 
 }
 
 export function workerRowIndicator(session: MarkerSession): WorkerRowIndicator {
-	return workerRowWorking(session) ? "working" : workerRowMarker(session);
+	if (workerRowWorking(session)) return session.displayStatus === "Fixing CI failures" ? "fixing_ci" : "working";
+	return workerRowMarker(session);
 }

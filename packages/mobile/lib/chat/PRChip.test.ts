@@ -21,7 +21,7 @@ describe("the composer's pull request chip", () => {
 	// Started from the PR page and left: the chat's chip no longer offers a
 	// merge that is already running.
 	it("says Merging… in the merged colour while a merge runs", () => {
-		expect(prChipHeadline(ready, undefined, true)).toEqual({ text: "Merging…", tone: "merged" });
+		expect(prChipHeadline(ready, undefined, true)).toEqual({ key: "merged", text: "Merging…", tone: "merged" });
 		expect(prChipAccessibilityLabel(ready, undefined, undefined, true)).toBe("Pull request 42, Merging…");
 	});
 });

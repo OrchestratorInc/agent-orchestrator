@@ -7,6 +7,8 @@ const { AgentLogo, Text, View } = vi.hoisted(() => ({
 }));
 
 vi.mock("../AgentLogo", () => ({ AgentLogo }));
+vi.mock("../worker-list-row", () => ({ WorkerMarkerIcon: "WorkerMarkerIcon" }));
+vi.mock("./LatticeCometLoader", () => ({ LatticeCometLoader: "LatticeCometLoader" }));
 vi.mock("../orchestrator/OrchestratorFace", () => ({ OrchestratorFace: "OrchestratorFace" }));
 vi.mock("../orchestrator/WorkingOrchestratorFace", () => ({ WorkingOrchestratorFace: "WorkingOrchestratorFace" }));
 vi.mock("react-native", () => ({
@@ -17,7 +19,7 @@ vi.mock("react-native", () => ({
 	View,
 }));
 vi.mock("../ThemeProvider", () => ({
-	useTheme: () => ({ green: "green", orange: "orange", red: "red", amber: "amber" }),
+	useTheme: () => ({ green: "green", orange: "orange", red: "red", amber: "amber", blue: "blue", validating: "rose" }),
 	useThemedStyles: (factory: (theme: Record<string, string>) => unknown) => factory({
 		textPrimary: "white",
 		textSecondary: "silver",
@@ -25,6 +27,7 @@ vi.mock("../ThemeProvider", () => ({
 	}),
 }));
 
+import { conversationMark } from "./conversationHeaderModel";
 import { ConversationTitle, conversationStateLabel, conversationTitleAccessibilityLabel } from "./ConversationTitle";
 
 type Element = { type: unknown; props: Record<string, unknown> & { children?: unknown } };
@@ -59,15 +62,24 @@ describe("ConversationTitle", () => {
 		expect(textsOf(element)).toEqual(["Fix flaky test", "by QA"]);
 	});
 
-	// The bar shows the state as a dot only; the word is for screen readers.
-	it("shows the state as a dot, and names it only to screen readers", () => {
-		const element = ConversationTitle({ title: "Say hi", subtitle: "meetyou", state: "busy" }) as unknown as Element;
+	// The bar shows the state as a mark only; the word is for screen readers.
+	it("shows the worker row's mark, and names it only to screen readers", () => {
+		const element = ConversationTitle({ title: "Say hi", subtitle: "meetyou", state: "busy", mark: "working" }) as unknown as Element;
 		expect(textsOf(element)).toEqual(["Say hi", "meetyou"]);
 		expect(element.props).toMatchObject({
 			accessible: true,
 			accessibilityRole: "header",
 			accessibilityLabel: "Say hi, meetyou, Working",
 		});
+	});
+
+	it("shows the question mark, not the working lattice, while the chat waits on the reader", () => {
+		expect(conversationMark({ state: "busy", indicator: "working", waiting: true })).toBe("input");
+		expect(conversationMark({ state: "busy", indicator: null, waiting: false })).toBe("working");
+		expect(conversationMark({ state: "ready", indicator: "working", waiting: false })).toBeNull();
+		expect(conversationMark({ state: "hibernated", indicator: "ready", waiting: false })).toBe("quiet");
+		const element = ConversationTitle({ title: "Say hi", subtitle: "meetyou", state: "busy", mark: "input" }) as unknown as Element;
+		expect(element.props.accessibilityLabel).toBe("Say hi, meetyou, Needs input");
 	});
 
 	it("leaves the state out until the conversation reports one", () => {

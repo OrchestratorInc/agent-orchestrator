@@ -4,8 +4,10 @@ import { StyleSheet, Text, View } from "react-native";
 import type { PRStateAction, SessionPRSummary } from "./api";
 import { AppSymbol } from "./AppSymbol";
 import { Feather } from "./icons";
+import { LineCounts } from "./LineCounts";
 import { prHeaderMeta, prStateActionLabel, prStateActions, prStateLabel } from "./prPageView";
 import { stateVisualOf } from "./prView";
+import { PR_GLYPHS } from "./workerRowPullRequest";
 import { Spinner } from "./Spinner";
 import type { Theme } from "./theme";
 import { useTheme, useThemeState, useThemedStyles } from "./ThemeProvider";
@@ -49,7 +51,7 @@ export const PRHeader = memo(function PRHeader({ pr, now, canChangeState, changi
 					<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.meta} numberOfLines={1}>{meta.join(" · ")}</Text>
 					{pr.additions || pr.deletions ? (
 						<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.meta} accessibilityLabel={`${pr.additions} added, ${pr.deletions} removed`}>
-							{" · "}<Text style={{ color: t.green }}>+{pr.additions}</Text> <Text style={{ color: t.red }}>−{pr.deletions}</Text>
+							{" · "}<LineCounts additions={pr.additions} deletions={pr.deletions} />
 						</Text>
 					) : null}
 				</View>
@@ -74,7 +76,7 @@ function StatePill({ pr, canChange, changing, onAction }: { pr: SessionPRSummary
 			accessibilityLabel={actions.length ? `Change the state of PR #${pr.number}, now ${label}` : label}
 			accessibilityState={changing ? { busy: true } : undefined}
 		>
-			{changing ? <Spinner size={iconSize.xs} color={visual.color} /> : <Feather name={pr.state === "merged" ? "git-merge" : "git-pull-request"} size={iconSize.xs} color={visual.color} />}
+			{changing ? <Spinner size={iconSize.xs} color={visual.color} /> : <Feather name={PR_GLYPHS[pr.state]} size={iconSize.xs} color={visual.color} />}
 			<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={[styles.pillLabel, { color: visual.color }]}>{label}</Text>
 			{actions.length ? <AppSymbol name="chevronDown" size={iconSize.xs} color={visual.color} /> : null}
 		</View>

@@ -74,17 +74,21 @@ export type ThemeRoles = {
 	failed: string;
 	ready: string;
 	merged: string;
+	validating: string;
 	scrim: string;
 };
 
 /**
  * Orchestrate, from desktop's foundations. Surfaces take the next desktop step up:
- * the page is `background`, a sheet is `card`, and a card or field is `secondary`.
+ * the page is `background`, a sheet is `card`, and a card or field is `secondary` in
+ * dark. In light `secondary` barely leaves the page, so a card takes the step under
+ * it, desktop's selected sidebar row.
  */
 export function orchestrateRoles(scheme: ColorScheme): ThemeRoles {
 	const f = foundations[scheme];
 	const hairline = Number.parseInt(f.border.hex.slice(7), 16) / 255;
-	const card = f.secondary.hex;
+	const dark = scheme === "dark";
+	const card = dark ? f.secondary.hex : f["sidebar-accent"].hex;
 	return {
 		bgBase: f.background.hex,
 		bgColumn: f.background.hex,
@@ -96,9 +100,9 @@ export function orchestrateRoles(scheme: ColorScheme): ThemeRoles {
 		muted: f["muted-foreground"].hex,
 		passive: f["color-text-passive"].hex,
 		faint: mixColor(f["color-text-passive"].hex, f.background.hex, 0.2),
-		// Desktop has one hairline. A phone also outlines unfilled controls and
-		// marks quotes with it, so it steps up from the same value.
-		borders: [f.border.hex, withAlpha(f.border.hex, hairline * 1.5), withAlpha(f.border.hex, hairline * 2.5)],
+		// Desktop has one hairline, drawn a whole pixel wide. A phone's is a third of a
+		// point and also outlines controls, so it steps up from the same value.
+		borders: [withAlpha(f.border.hex, hairline * 1.5), withAlpha(f.border.hex, hairline * 2), withAlpha(f.border.hex, hairline * 2.5)],
 		primary: f.primary.hex,
 		onPrimary: f["primary-foreground"].hex,
 		link: f["color-brand-logo-text"].hex,
@@ -108,7 +112,8 @@ export function orchestrateRoles(scheme: ColorScheme): ThemeRoles {
 		failed: f["color-status-exited"].hex,
 		ready: f["color-status-ready"].hex,
 		merged: f["color-status-merged"].hex,
-		scrim: scheme === "dark" ? "rgba(0,0,0,0.56)" : "rgba(0,0,0,0.32)",
+		validating: f["color-status-validating"].hex,
+		scrim: dark ? "rgba(0,0,0,0.56)" : "rgba(0,0,0,0.32)",
 	};
 }
 
@@ -140,6 +145,7 @@ export function paletteRoles(p: ThemePalette, scheme: ColorScheme): ThemeRoles {
 		failed: p.red,
 		ready: p.green,
 		merged: p.purple,
+		validating: mixColor(p.red, p.purple, 0.5),
 		scrim: dark ? "rgba(0,0,0,0.6)" : "rgba(0,0,0,0.45)",
 	};
 }
@@ -194,6 +200,7 @@ export function deriveMobileTheme(r: ThemeRoles, scheme: ColorScheme, fontMono: 
 		red,
 		green,
 		purple,
+		validating: readable(r.validating),
 
 		tintOrange: tint(orange),
 		tintBlue: tint(blue),

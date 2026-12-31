@@ -108,8 +108,9 @@ function moreToneOf(counts: Map<PRLifecycle, number>): Tone | null {
 	return PR_TONES.merged;
 }
 
-const INDICATOR_WORDS: Record<Exclude<WorkerRowIndicator, null | "input" | "attention">, string> = {
+export const INDICATOR_WORDS: Record<Exclude<WorkerRowIndicator, null | "input" | "attention">, string> = {
 	working: "Working",
+	fixing_ci: "Fixing CI failures",
 	review: "Review next",
 	ready: "Ready to merge",
 	merged: "Merged",

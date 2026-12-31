@@ -9,14 +9,16 @@
 //   red              = failing / stuck / crashed / exited
 //   green            = mergeable / passed / approved
 //   purple           = merged, and nothing else
+//   rose             = the agent is fixing failing checks
 //   neutral (muted)  = idle, unknown and terminal states
 //
 // Links, selection and the cursor take the brand blue (`highlight`). A filled
 // button never does, so it cannot be mistaken for a worker state.
 //
 // Two phone-only steps, each in one place:
-//  - Surfaces sit one desktop step up (see `orchestrateRoles`): a phone has no
-//    pointer or sidebar to set a card apart, and desktop's card step is too faint.
+//  - Surfaces sit one desktop step up and hairlines are stronger (see
+//    `orchestrateRoles`): a phone has no pointer or sidebar to set a card apart, and
+//    desktop's card step is too faint.
 //  - A state colour that doesn't read as text on the page is pushed until it does
 //    (see `deriveMobileTheme`). On Orchestrate that is light mode's amber and green.
 //
@@ -78,6 +80,8 @@ export type Theme = {
 	green: string;
 	/** Merged. */
 	purple: string;
+	/** The agent is fixing failing checks. */
+	validating: string;
 
 	tintOrange: string;
 	tintBlue: string;
@@ -247,7 +251,7 @@ export function statusVisual(t: Theme, status?: string | null): StatusVisual {
 		case "needs_input":
 			return { color: t.orange, label: "Needs input" };
 		case "changes_requested":
-			return { color: t.orange, label: "Changes req." };
+			return { color: t.orange, label: "Changes requested" };
 		// Unresolved comments from a non-blocking review (not a formal
 		// changes-requested decision) -- see agent-orchestrator#5765.
 		case "commented":
@@ -261,11 +265,11 @@ export function statusVisual(t: Theme, status?: string | null): StatusVisual {
 		case "pr_open":
 			return { color: t.amber, label: "PR open" };
 		case "review_pending":
-			return { color: t.amber, label: "In review" };
+			return { color: t.amber, label: "Review pending" };
 		case "approved":
 			return { color: t.green, label: "Approved" };
 		case "mergeable":
-			return { color: t.green, label: "Mergeable" };
+			return { color: t.green, label: "Ready" };
 		// Merged used to drop out of the success hue into the same muted grey as
 		// "done" and "killed", which made a landed pull request look like a session
 		// that had merely switched off. It has its own hue now: one state, one colour.
@@ -285,7 +289,7 @@ export function statusVisual(t: Theme, status?: string | null): StatusVisual {
 		case "draft":
 			return { color: t.amber, label: "Draft PR" };
 		case "unknown":
-			return { color: t.textTertiary, label: "Unknown" };
+			return { color: t.textTertiary, label: "Unknown status" };
 		case "cleanup":
 			return { color: t.textTertiary, label: "Cleanup" };
 		case "killed":

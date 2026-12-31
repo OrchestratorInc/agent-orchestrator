@@ -18,8 +18,8 @@ describe("merge readiness", () => {
 	});
 
 	it("blocks with desktop's label and sentence", () => {
-		expect(mergeReadiness({ ...ready(), review: { ...ready().review, hasUnresolvedHumanComments: true } })).toMatchObject({ canMerge: false, tone: "amber", label: "Unresolved threads", blockReason: "threads", reason: "Merging opens once the open review threads are resolved." });
-		expect(mergeReadiness({ ...ready(), review: { ...ready().review, decision: "changes_requested" } })).toMatchObject({ canMerge: false, tone: "amber", label: "Changes requested", reason: "Merging opens once the requested changes are addressed." });
+		expect(mergeReadiness({ ...ready(), review: { ...ready().review, hasUnresolvedHumanComments: true } })).toMatchObject({ canMerge: false, tone: "orange", label: "Unresolved threads", blockReason: "threads", reason: "Merging opens once the open review threads are resolved." });
+		expect(mergeReadiness({ ...ready(), review: { ...ready().review, decision: "changes_requested" } })).toMatchObject({ canMerge: false, tone: "orange", label: "Changes requested", reason: "Merging opens once the requested changes are addressed." });
 		expect(mergeReadiness({ ...ready(), review: { ...ready().review, decision: "review_required" } })).toMatchObject({ canMerge: false, tone: "amber", label: "Review required" });
 		expect(mergeReadiness({ ...ready(), ci: { state: "failing", failingChecks: [] } })).toMatchObject({ canMerge: false, tone: "red", label: "Checks failing", reason: "Merging opens once the failing checks pass." });
 		expect(mergeReadiness({ ...ready(), mergeability: { state: "conflicting", reasons: [] } })).toMatchObject({ canMerge: false, tone: "red", label: "Merge conflict" });
@@ -27,12 +27,12 @@ describe("merge readiness", () => {
 		expect(mergeReadiness({ ...ready(), state: "draft" })).toMatchObject({ canMerge: false, tone: "muted", label: "Draft", reason: "Mark it ready for review to merge." });
 	});
 
-	it("says Blocked when GitHub refuses without a known reason", () => {
-		expect(mergeReadiness({ ...ready(), mergeability: { state: "blocked", reasons: [] } })).toMatchObject({ canMerge: false, tone: "amber", label: "Blocked", reason: "GitHub doesn't allow merging this pull request yet." });
+	it("says Merge blocked when GitHub refuses without a known reason", () => {
+		expect(mergeReadiness({ ...ready(), mergeability: { state: "blocked", reasons: [] } })).toMatchObject({ canMerge: false, tone: "orange", label: "Merge blocked", reason: "GitHub doesn't allow merging this pull request yet." });
 	});
 
 	it("says Checks cancelled for a cancelled run", () => {
-		expect(mergeReadiness({ ...ready(), ci: { state: "unknown", failingChecks: [{ name: "build", status: "cancelled" }] } })).toMatchObject({ canMerge: false, tone: "red", label: "Checks cancelled", blockReason: "cancelled" });
+		expect(mergeReadiness({ ...ready(), ci: { state: "unknown", failingChecks: [{ name: "build", status: "cancelled" }] } })).toMatchObject({ canMerge: false, tone: "muted", label: "Checks cancelled", blockReason: "cancelled" });
 	});
 
 	it("says Queued with the position", () => {

@@ -51,6 +51,7 @@ import { FloatingComposerLayout } from "./FloatingComposerLayout";
 import { useSwitchPermissionModes } from "./useSwitchPermissionModes";
 import { keyboardDragOffset } from "../session/keyboardInset";
 import { ChatLinkProvider } from "./ChatMarkdown";
+import { PullRequestStatesProvider, pullRequestStatesKey } from "./pullRequestStates";
 import { ChatTimeline } from "./ChatTimeline";
 import { composerOpening } from "./composerOpening";
 import { useCardGlide } from "./cardGlide";
@@ -59,7 +60,8 @@ import { useComposerPadding } from "./useComposerPadding";
 import { ProviderSwitchLine } from "./ProviderSwitchMarker";
 import { useChatKeyboard } from "./useChatKeyboard";
 import { ConversationTitle } from "./ConversationTitle";
-import { conversationProjectLabel } from "./conversationHeaderModel";
+import { conversationMark, conversationProjectLabel } from "./conversationHeaderModel";
+import { workerRowIndicator } from "../workerRowMarker";
 import { chatSheetRoute, type ChatSheetEntry } from "./chatSheetRegistry";
 import { conversationMenuGroups, type CloudConversationMenuAction, type ConversationMenuAction, type ConversationMenuGroup } from "./conversationMenuModel";
 import { shouldAutoResume } from "./autoResume";
@@ -199,6 +201,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		(a, b) => a?.id === b?.id && a?.unread === b?.unread && a?.replyAt === b?.replyAt,
 	);
 	const projectName = useAppSelector((state) => conversationProjectLabel(session, state.projects));
+	const pullRequestStates = useAppSelector((state) => pullRequestStatesKey(state.sessions));
 	const sessionNamesKey = useAppSelector((state) => state.sessions.map((item) => `${item.id}\u0000${item.displayName ?? ""}`).join("\n"));
 	// With Orchestrator V2 on, a V2 orchestrator's chat reads as its messages, not its working turns.
 	const orchestratorOn = useOrchestratorV2();
@@ -767,6 +770,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	}, [cardShowing, connectorShowing, navigation]);
 	// Android's title pill leads with the way back (see `HeaderPill`).
 	const goBack = useCallback(() => backOr(router), [router]);
+	const headerMark = conversationMark({ state: headerState, indicator: "projectName" in session ? null : workerRowIndicator(session), waiting: Boolean(request || chatQuestion) });
 	const faceWorking = Boolean(orchestratorFace) && chatFocused && headerState === "busy" && !request && !chatQuestion;
 	useLayoutEffect(() => {
 		navigation.setOptions({
@@ -777,6 +781,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 						subtitle={headerSubtitle}
 						harness={headerHarness}
 						state={headerState}
+						mark={headerMark}
 						face={orchestratorFace?.look}
 						working={faceWorking}
 						owner={headerOwner}
@@ -785,7 +790,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 				return PILL_HEADER ? <HeaderPill onBack={goBack}>{heading}</HeaderPill> : heading;
 			},
 		});
-	}, [faceWorking, goBack, headerHarness, headerOwner, headerState, headerSubtitle, navigation, orchestratorFace?.look, title, t]);
+	}, [faceWorking, goBack, headerHarness, headerMark, headerOwner, headerState, headerSubtitle, navigation, orchestratorFace?.look, title, t]);
 	// The route keeps its options when it swaps this screen for the terminal,
 	// which sets only `title`. A `headerTitle` left here outranks it, so the bar
 	// stayed on this screen's last state: the Chat controller the switch stopped,
@@ -1460,6 +1465,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	return (
 		<ScreenActiveContext.Provider value={chatViewing}>
 		<OrchestratorChatContext.Provider value={orchestratorChat}>
+		<PullRequestStatesProvider statesKey={pullRequestStates} config={isCloudHost(currentHostId) ? null : config}>
 		{/* Not padded for the keyboard: the timeline moves its content with the
 		    keyboard on the UI thread (ChatTimeline's `keyboardOffset`).
 		    A drag down the conversation that reaches the keyboard moves it with
@@ -1668,6 +1674,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 			</View>
 			</>}
 		/>
+		</PullRequestStatesProvider>
 		</OrchestratorChatContext.Provider>
 		</ScreenActiveContext.Provider>
 	);

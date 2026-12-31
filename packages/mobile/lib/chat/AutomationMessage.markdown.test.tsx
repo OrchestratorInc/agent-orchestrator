@@ -86,9 +86,9 @@ function draw(item: ConversationMessage) {
 	if (line) act(() => line.findAll((node) => (node.type as unknown) === "Pressable")[0]!.props.onPress());
 	return {
 		// ChatMarkdown draws through UITextView as well as Text; a link is whatever claims the role.
-		links: renderer!.root.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "link").map(textOf),
+		links: renderer!.root.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "link").map((node) => textOf(node).replace(/^\u202f.\u00a0|\u202f$/g, "")),
 		images: renderer!.root.findAll((node) => (node.type as unknown) === "Image"),
-		text: textOf(renderer!.root),
+		text: textOf(renderer!.root).replace(/[\u202f\u00a0]/g, ""),
 	};
 }
 

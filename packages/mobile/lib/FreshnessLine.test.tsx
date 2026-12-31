@@ -69,7 +69,7 @@ describe("FreshnessLine", () => {
 		expect(render({ hostId: "mac", onRetry: vi.fn() })).toBeUndefined();
 	});
 
-	it("names an unreachable machine in red, with its age and Retry, as a polite live region", () => {
+	it("names an unreachable machine in orange, with its age and Retry, as a polite live region", () => {
 		fixtures.app.hostStates = [snapshot("mac", { connection: "closed", linkTracker: failing(UNREACHABLE_AFTER_FAILURES, UNREACHABLE_AFTER_MS) })];
 		fixtures.app.getPrimaryLastSyncAt = (id: string) => (id === "mac" ? NOW - 180_000 : undefined);
 		const onRetry = vi.fn();
@@ -77,7 +77,7 @@ describe("FreshnessLine", () => {
 		expect(text(line).props.children).toBe("Can't reach Studio · updated 3m ago");
 		expect(text(line).props.accessibilityLiveRegion).toBe("polite");
 		expect(line.props.accessibilityRole).toBe("alert");
-		expect(dot(line).props.style).toContainEqual({ backgroundColor: "#red" });
+		expect(dot(line).props.style).toContainEqual({ backgroundColor: "#orange" });
 		act(() => retry(line).props.onPress());
 		expect(onRetry).toHaveBeenCalledOnce();
 		expect(fixtures.tap).toHaveBeenCalledOnce();
@@ -99,11 +99,11 @@ describe("FreshnessLine", () => {
 		expect(text(render({ hostId: "mac" })!).props.children).toBe("Can't reach Studio · updated 3m ago");
 	});
 
-	it("says it is reconnecting in the warning colour after a single unanswered poll", () => {
+	it("says it is reconnecting in a quiet colour after a single unanswered poll", () => {
 		fixtures.app.hostStates = [snapshot("mac", { linkTracker: recordPoll(EMPTY_LINK_TRACKER, "no-answer", NOW - 2_000) })];
 		const line = render({ hostId: "mac", onRetry: vi.fn() })!;
 		expect(text(line).props.children).toBe("Reconnecting to Studio…");
-		expect(dot(line).props.style).toContainEqual({ backgroundColor: "#orange" });
+		expect(dot(line).props.style).toContainEqual({ backgroundColor: "#textTertiary" });
 	});
 
 	it("puts the phone being offline first, without Retry, on any page", () => {

@@ -70,7 +70,7 @@ import { caretNotation, commandOutputText } from "./ansi";
 import { userMessageSurfaceStyle } from "./chatChrome";
 import { MenuRowWidthScope, useMenuRowWidth } from "../useMenuRowWidth";
 import { requestPresentation } from "./chatPresentation";
-import { workingElapsedLabel } from "./conversationChrome";
+import { turnDurationLabel, workingElapsedLabel } from "./conversationChrome";
 import { activityStepLabel, groupSimilarActivities, isFailedCall, nonzeroExit, repeatableLabel, runMark, stepFiles, stepInProgress, summarizeSubgroup, type StepLabel } from "../../../shared/chat/activity-summary";
 import { SLACK_NEEDED_EVENT } from "../../../shared/chat/slack";
 import { runGlyph, stepGlyph, stepTargetIsCode } from "./stepGlyph";
@@ -79,6 +79,7 @@ import { liveStepText } from "../../../shared/chat/activity-summary";
 import { newLiveStepMemory, pickLiveStep, waitsOnReader, type LiveStep, type LiveStepMemory } from "./liveStep";
 import { ShimmerText } from "./ShimmerText";
 import { BoxCode, ChatBox, STEP_ICON, STEP_ROW_HEIGHT, STEP_ROW_HOLD, STEP_ROW_SLOP, StepBodyLine, StepChip, stepTargetFiles, TreeRail } from "./stepVisuals";
+import { TURN_OUTCOME_LABELS } from "../../../shared/chat/turn-outcome";
 import { errorActivityDuplicatesTurn, providerErrorCopy, turnErrorCopy } from "./providerError";
 import { ElicitationAction, ElicitationActionRow } from "./elicitation-native-controls";
 import { primaryDecisionId } from "./approvalDecisions";
@@ -1749,7 +1750,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, onFol
 		{showsLive || emptyEarlier ? null : <TurnStatusRow turn={group.turn} foldable={partition.settled && partition.work.length > 0} open={workedOpen} onToggle={() => onToggleWorked(group.key)} />}
 		{partition.settled ? (workedOpen ? <FoldBody style={{ gap: space.xs, paddingBottom: space.xs }}>{renderRows(partition.work, false)}</FoldBody> : null) : renderRows(work)}
 		{showsLive ? <LiveStatusRow turn={group.turn} step={live.step} stepStartedAt={live.stepStartedAt} blocked={blocked} writing={writing} /> : null}
-		{renderRows(partition.notices)}{renderRows(partition.final)}{actions}{summary}{roomEnd(roomStyle)}
+		{renderRows(partition.notices)}{renderRows(partition.final)}{endsTurn && partition.settled ? <TurnOutcomeLine turn={group.turn} /> : null}{actions}{summary}{roomEnd(roomStyle)}
 	</View>;
 });
 
@@ -1875,11 +1876,11 @@ const TimelineItem = memo(function TimelineItem({
 			const content = (
 				<>
 					<SentResponseQuotes content={item.content} onTint={Boolean(tint)} />
-					{body ? <SentText style={[styles.userText, tintedText]} text={body} /> : null}
+					{body ? <SentText style={[styles.userText, tintedText]} tinted={Boolean(tint)} text={body} /> : null}
 					{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}
 					{item.files?.length ? <MessageFiles files={item.files} spaced={Boolean(body) || attachments.length > 0} /> : null}
 					{embedded.length > 0 ? <View style={[styles.attachments, Boolean(body) && styles.attachmentsSpaced]}>{embedded.map((file, index) => <StagedAttachment key={index} name={file.name!} tileSize={0} />)}</View> : null}
-					{delivery ? <Text style={styles.delivery}>{delivery}</Text> : null}
+					{delivery ? <Text style={[styles.delivery, (item.delivery === "uncertain" || item.delivery === "failed") && styles.deliveryTrouble]}>{delivery}</Text> : null}
 				</>
 			);
 			const slackLabel = fromSlackLabel(item);
@@ -1978,7 +1979,7 @@ const TimelineItem = memo(function TimelineItem({
 		// This row never measures, so it sizes from the current estimate rather
 		// than a width inherited on mount, and follows the window when it turns.
 		const steerWidth = { maxWidth: Math.floor(rowEstimate * 0.88) };
-		const steered = <>{body ? <SentText selectable={!inOrchestratorTurn} style={[styles.userText, tintedText]} text={body} /> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}{files(Boolean(body) || attachments.length > 0)}</>;
+		const steered = <>{body ? <SentText selectable={!inOrchestratorTurn} style={[styles.userText, tintedText]} tinted={Boolean(tint)} text={body} /> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}{files(Boolean(body) || attachments.length > 0)}</>;
 		return <View style={[styles.userRow, joined]}>
 			{slackLabel ? <Text style={styles.author} testID="chat-message-slack">{slackLabel}</Text> : null}
 			{inOrchestratorTurn
@@ -2191,10 +2192,10 @@ function StagedAttachment({ name, source, tileSize }: { name: string; source?: A
 
 function deliveryCopy(state?: string): string | undefined {
 	switch (state) {
-		case "queued": return "Queued — sends when the agent finishes";
+		case "queued": return "Queued — will send when the agent is idle";
 		case "sending": return "Sending…";
-		case "uncertain": return "Delivery unconfirmed — check the conversation before retrying";
-		case "failed": return "Not sent";
+		case "uncertain": return "Delivery uncertain — not retried automatically";
+		case "failed": return "Not delivered";
 		default: return undefined;
 	}
 }
@@ -2267,16 +2268,16 @@ function ActivityRow({ activity, repeats }: { activity: ConversationActivity; re
  * ChatTimeline.tsx", "Searched for `useTheme`", "Checked CI": the verb and target
  * come from the shared step wording, so the phone names work as the desktop does.
  */
-function StepLine({ activity, step, failed, fallback }: { activity: ConversationActivity; step?: StepLabel; failed?: boolean; fallback?: string }) {
+function StepLine({ activity, step, fallback }: { activity: ConversationActivity; step?: StepLabel; fallback?: string }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const glyph = step?.orchestrator || activity.activityKind === "ao_action" ? "bot" : step ? stepGlyph(step.icon) : "activity";
 	const verb = step?.verb ?? fallback ?? activity.summary;
 	return <View style={styles.stepLine}>
-		<Feather name={glyph} size={STEP_ICON} color={failed ? t.red : t.textFaint} />
+		<Feather name={glyph} size={STEP_ICON} color={t.textFaint} />
 		{/* A step's verb holds its width and its target gives way; a row with no step
 		    keeps its whole summary, which can be a sentence. */}
-		<Text numberOfLines={step ? 1 : activity.detail?.event === "session.model_unavailable" ? undefined : 2} style={[styles.stepVerb, step?.target ? styles.stepVerbFixed : null, failed && { color: t.red }]}>{verb}</Text>
+		<Text numberOfLines={step ? 1 : activity.detail?.event === "session.model_unavailable" ? undefined : 2} style={[styles.stepVerb, step?.target ? styles.stepVerbFixed : null]}>{verb}</Text>
 		<StepTargetChips step={step} />
 		{step?.server ? <Text numberOfLines={1} style={styles.stepServer}>{step.server}</Text> : null}
 	</View>;
@@ -2367,7 +2368,7 @@ function GenericActivityRow({ activity, repeats = [] }: { activity: Conversation
 				hitSlop={STEP_ROW_SLOP} pressRetentionOffset={STEP_ROW_HOLD} android_ripple={feedback.android_ripple}
 				style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}
 			>
-				<StepLine activity={activity} step={step} failed={failed} />
+				<StepLine activity={activity} step={step} />
 				{/* Red alone would be the only sign the command failed. */}
 				<StepState activity={activity} failed={failed} />
 				{expandable ? <FoldChevron open={open} color={t.textFaint} size={iconSize.xs} /> : null}
@@ -2396,7 +2397,7 @@ function McpToolRow({ activity }: { activity: ConversationActivity }) {
 	const progress = !step?.target && detail.progress ? lastLine(detail.progress) : undefined;
 	return <View style={styles.activityWrap}>
 		<Pressable disabled={!body} accessibilityRole={body ? "button" : undefined} accessibilityState={body ? { expanded: open } : undefined} onPress={toggleOpen} hitSlop={STEP_ROW_SLOP} pressRetentionOffset={STEP_ROW_HOLD} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}>
-			<StepLine activity={activity} step={step} failed={failed} />
+			<StepLine activity={activity} step={step} />
 			{progress ? <Text numberOfLines={1} style={styles.activityProgress}>{progress}</Text> : null}
 			<StepState activity={activity} failed={failed} />
 			{body ? <FoldChevron open={open} color={t.textFaint} size={iconSize.xs} /> : null}
@@ -2443,7 +2444,7 @@ function FileChangeActivity({ activity }: { activity: ConversationActivity }) {
 	const expandable = files.length > 0 || Boolean(fallbackPatch);
 	return <View style={styles.activityWrap}>
 		<Pressable disabled={!expandable} accessibilityRole={expandable ? "button" : undefined} accessibilityState={expandable ? { expanded: open } : undefined} onPress={toggleOpen} hitSlop={STEP_ROW_SLOP} pressRetentionOffset={STEP_ROW_HOLD} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}>
-			<StepLine activity={activity} step={step} failed={failed} />
+			<StepLine activity={activity} step={step} />
 			{files.length > 0 && !stepInProgress(activity) ? <DiffStat additions={files.reduce((sum, file) => sum + file.additions, 0)} deletions={files.reduce((sum, file) => sum + file.deletions, 0)} /> : null}
 			<StepState activity={activity} failed={failed} />
 			{expandable ? <FoldChevron open={open} color={t.textFaint} size={iconSize.xs} /> : null}
@@ -2645,7 +2646,8 @@ function NestedAgentRun({ nodes }: { nodes: ActivityNode[] }) {
 /**
  * The turn's status row, which sits between the prompt and the work: the lattice
  * and a ticking "12s" while the turn runs (no "Working", like the desktop: the
- * lattice is the liveness), then "Worked for 20s" once it settles. When there is
+ * lattice is the liveness), then "Worked for 20s" once it settles, however it
+ * ended: TurnOutcomeLine says that under the turn. When there is
  * folded work the settled row is the toggle that reveals it.
  */
 function TurnStatusRow({ turn, foldable, open, onToggle }: { turn: ConversationTurn; foldable: boolean; open: boolean; onToggle(): void }) {
@@ -2682,23 +2684,21 @@ function TurnStatusRow({ turn, foldable, open, onToggle }: { turn: ConversationT
 		? "Rolled back"
 		: turn.state === "completed"
 			? duration ? `Worked for ${duration}` : "Work completed"
-			: turn.state === "failed"
-				? duration ? `Failed after ${duration}` : "Turn failed"
-				: turn.state === "interrupted"
-					? duration ? `Stopped after ${duration}` : "Turn stopped"
-					: turn.state === "cancelled"
-						? "Turn cancelled"
-						// Replayed history carries no real duration, so it names only the
-						// work it folds, and with none there is nothing to say.
-						: turn.state === "recovered"
-							? foldable ? "Work recovered" : ""
-							: workingDuration ?? "";
+			: turn.state === "failed" || turn.state === "interrupted"
+				? duration ? `Worked for ${duration}` : foldable ? "Worked" : ""
+				: turn.state === "cancelled"
+					? "Turn cancelled"
+					// Replayed history carries no real duration, so it names only the
+					// work it folds, and with none there is nothing to say.
+					: turn.state === "recovered"
+						? foldable ? "Work recovered" : ""
+						: workingDuration ?? "";
 	// A settled turn with nothing to name draws no row: an unlabelled one was a
 	// blank band the height of a touch target, with only its divider showing.
 	if (!running && !label) return null;
 	const text = <Text
 		accessibilityLabel={running ? (workingDuration ? `Working for ${workingDuration}` : "Working") : undefined}
-		style={[styles.turnState, running && styles.turnTimer, turn.state === "failed" && { color: t.red }]}
+		style={[styles.turnState, running && styles.turnTimer]}
 	>{label}</Text>;
 	// One element throughout, so a settling turn changes the row rather than
 	// remounting it. The row is a touch target tall, as is the startup checklist
@@ -2834,6 +2834,24 @@ function LiveStatusRow({ turn, step, stepStartedAt, blocked, writing }: {
 		{open && step ? <StepBodyLine><LiveStepDetail step={step} /></StepBodyLine> : null}
 	</View>;
 }
+
+/** How a turn that did not finish ended, in the desktop's words. A usage limit says so in its own notice. */
+function TurnOutcomeLine({ turn }: { turn: ConversationTurn }) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	const cloud = useCloudChat();
+	const { state } = turn;
+	if (turn.rolledBack || (state === "failed" && turn.usageLimit)) return null;
+	if (state !== "failed" && state !== "interrupted" && state !== "recovered") return null;
+	const failed = state === "failed";
+	return <View style={styles.turnOutcome}>
+		<Feather name={TURN_OUTCOME_ICONS[state]} size={iconSize.sm} color={failed ? t.red : t.textTertiary} />
+		{/* Someone else in a shared Cloud session may have stopped it, and the phone is not told who. */}
+		<Text style={[styles.turnOutcomeText, failed && styles.turnOutcomeFailed]}>{cloud && state === "interrupted" ? "The agent was interrupted" : TURN_OUTCOME_LABELS[state]}</Text>
+	</View>;
+}
+
+const TURN_OUTCOME_ICONS = { failed: "alert-circle", interrupted: "circle-stop", recovered: "rotate-ccw" } as const;
 
 function TurnSummary({ turn, plan, replyText }: { turn: ConversationTurn; plan?: ConversationPlan; replyText?: string }) {
 	const styles = useThemedStyles(makeStyles);
@@ -3168,7 +3186,7 @@ function sentenceCase(value: string): string { return value ? value[0].toUpperCa
 function lastLine(value: string): string { return value.trimEnd().split("\n").at(-1) ?? ""; }
 
 
-function elapsed(start?: string, end?: string): string | undefined { if (!start || !end) return undefined; const ms = Date.parse(end) - Date.parse(start); if (!Number.isFinite(ms) || ms < 0) return undefined; const seconds = Math.round(ms / 1000); return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`; }
+function elapsed(start?: string, end?: string): string | undefined { if (!start || !end) return undefined; const ms = Date.parse(end) - Date.parse(start); if (!Number.isFinite(ms) || ms < 0) return undefined; return turnDurationLabel(ms); }
 /** The Review pill's drawn height; its hit slop makes up the rest of a touch target. */
 const REVIEW_PILL_HEIGHT = 32;
 
@@ -3199,7 +3217,7 @@ const makeStyles = (t: Theme) => {
 		userBubble: { maxWidth: "88%", backgroundColor: userMessageSurfaceStyle(t).backgroundColor, borderRadius: radius.xl, borderCurve: "continuous", paddingHorizontal: space.lg, paddingVertical: space.md },
 		wholeBubble: { maxWidth: "100%" },
 		userText: { fontFamily: font.regular, color: userMessageSurfaceStyle(t).foregroundColor, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
-		delivery: { fontFamily: font.regular, marginTop: space.xxs, color: t.orange, fontSize: type.footnote.fontSize },
+		delivery: { fontFamily: font.regular, marginTop: space.xxs, color: t.textSecondary, fontSize: type.footnote.fontSize },
 		attachments: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
 		attachmentsSpaced: { marginTop: space.sm },
 		attachmentTile: { overflow: "hidden", borderRadius: radius.sm, backgroundColor: t.bgColumn },
@@ -3260,7 +3278,8 @@ const makeStyles = (t: Theme) => {
 		runWrap: { minWidth: 0 },
 		runSummary: { minHeight: STEP_ROW_HEIGHT, flexDirection: "row", alignItems: "center", gap: space.sm },
 		runText: { fontFamily: font.regular, flexShrink: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-		runFailed: { fontFamily: font.semibold, color: t.red, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		deliveryTrouble: { color: t.orange },
+		runFailed: { fontFamily: font.semibold, color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		runStopped: { fontFamily: font.semibold, color: t.textFaint, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		subagent: { marginLeft: space.xl, marginBottom: space.xxs, borderLeftWidth: rowDividerWidth, borderLeftColor: t.borderStrong, paddingLeft: space.sm },
 		subagentHeader: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xs, paddingVertical: space.xs },
@@ -3291,6 +3310,9 @@ const makeStyles = (t: Theme) => {
 		statusRow: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xs, paddingVertical: space.xs, borderBottomWidth: rowDividerWidth, borderBottomColor: t.borderDefault },
 		// Even-width digits, so the ticking timer doesn't shift as it counts.
 		turnTimer: { fontVariant: ["tabular-nums"] },
+		turnOutcome: { flexDirection: "row", alignItems: "center", gap: space.xs },
+		turnOutcomeText: { flexShrink: 1, fontFamily: font.regular, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		turnOutcomeFailed: { fontFamily: font.medium, color: t.red, fontWeight: "500" },
 		turnState: { fontFamily: font.medium, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
 		turnErrorWrap: { gap: space.xs },
 		turnErrorHeadline: { fontFamily: font.regular, color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },

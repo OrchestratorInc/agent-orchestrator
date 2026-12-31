@@ -183,7 +183,7 @@ describe("theme-aware helpers", () => {
 		expect(statusVisual(darkTheme, "no_signal").label).toBe("No signal");
 		expect(statusVisual(darkTheme, "exited").label).toBe("Exited");
 		expect(statusVisual(darkTheme, "draft").label).toBe("Draft PR");
-		expect(statusVisual(darkTheme, "unknown").label).toBe("Unknown");
+		expect(statusVisual(darkTheme, "unknown").label).toBe("Unknown status");
 	});
 
 	// Regression: an unresolved comment from a non-blocking review used to

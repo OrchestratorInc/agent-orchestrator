@@ -791,17 +791,14 @@ describe("an unread worker row", () => {
 
 	const title = (r: ReactTestRenderer) => flat(r.root.findAllByType("Text" as never).find((t) => t.props.numberOfLines === 1)!.props.style);
 	const time = (r: ReactTestRenderer) => flat(r.root.findByProps({ testID: "worker-updated" }).props.style);
-	const dots = (r: ReactTestRenderer) => r.root.findAllByProps({ testID: "worker-unread-dot" }).length;
+	const filled = (r: ReactTestRenderer) => flat(r.root.findByProps({ testID: "worker-status-ring" }).props.style).backgroundColor !== undefined;
 
-	it("puts a dot before its time, sets title and time at full strength, and says Unread", () => {
+	it("fills its lead ring, sets title and time at full strength, and says Unread", () => {
 		const h = handlers();
 		const unread = render({ status: "idle", unread: true, replyAt: "2026-12-15T10:00:00Z" }, h);
 		const read = render({ status: "idle", unread: false, replyAt: "2026-12-15T10:00:00Z", readAt: "2026-12-15T10:01:00Z" }, h);
-		expect(dots(unread)).toBe(1);
-		expect(dots(read)).toBe(0);
-		// The lead ring stays the quiet ring: the dot by the time is the one mark.
-		const ring = (r: ReactTestRenderer) => flat(r.root.findByProps({ testID: "worker-status-ring" }).props.style);
-		expect(ring(unread).backgroundColor).toBeUndefined();
+		expect(filled(unread)).toBe(true);
+		expect(filled(read)).toBe(false);
 		expect(title(unread)).toMatchObject({ fontWeight: "600", color: "primary" });
 		expect(time(unread)).toMatchObject({ fontWeight: "600", color: "primary" });
 		expect(time(read).fontWeight).not.toBe("600");
@@ -828,7 +825,7 @@ describe("an unread worker row", () => {
 		}
 	});
 
-	it("keeps its dot where a picker hides the time or puts a check in its place", () => {
+	it("keeps its ring filled where a picker hides the time or puts a check in its place", () => {
 		const unread = { ...session, status: "idle", unread: true, replyAt: "2026-12-15T10:00:00Z" } as DashboardSession;
 		const read = { ...session, status: "idle", unread: false, replyAt: "2026-12-15T10:00:00Z", readAt: "2026-12-15T10:01:00Z" } as DashboardSession;
 		const body = (props: Parameters<typeof WorkerRowBody>[0]) => {
@@ -843,14 +840,14 @@ describe("an unread worker row", () => {
 			body({ session: read, showAge: false }),
 			body({ session: read, trailing: check }),
 		];
-		expect(rows.map(dots)).toEqual([1, 1, 0, 0]);
+		expect(rows.map(filled)).toEqual([true, true, false, false]);
 		// The check still takes the time's place.
 		expect(rows[1].root.findAllByType("Check" as never)).toHaveLength(1);
 		expect(rows[1].root.findAllByProps({ testID: "worker-updated" })).toHaveLength(0);
 		act(() => rows.forEach((r) => r.unmount()));
 	});
 
-	it("keeps its dot while the worker is renamed", () => {
+	it("keeps its ring filled while the worker is renamed", () => {
 		const h = handlers();
 		const editing = (over: Partial<DashboardSession>) => {
 			let renderer!: ReactTestRenderer;
@@ -860,15 +857,15 @@ describe("an unread worker row", () => {
 		const unread = editing({ status: "idle", unread: true, replyAt: "2026-12-15T10:00:00Z" });
 		const read = editing({ status: "idle", unread: false, replyAt: "2026-12-15T10:00:00Z", readAt: "2026-12-15T10:01:00Z" });
 		expect(unread.root.findAllByProps({ accessibilityLabel: "Worker name" }).length).toBeGreaterThan(0);
-		expect(dots(unread)).toBe(1);
-		expect(dots(read)).toBe(0);
+		expect(filled(unread)).toBe(true);
+		expect(filled(read)).toBe(false);
 		act(() => { unread.unmount(); read.unmount(); });
 	});
 
 	it("draws a row as before where the machine keeps no read state", () => {
 		const h = handlers();
 		const renderer = render({ status: "idle", unread: undefined }, h);
-		expect(dots(renderer)).toBe(0);
+		expect(filled(renderer)).toBe(false);
 		expect(title(renderer)).toMatchObject({ fontWeight: "500", color: "primary" });
 		expect(time(renderer).color).toBe("faint");
 		act(() => renderer.unmount());

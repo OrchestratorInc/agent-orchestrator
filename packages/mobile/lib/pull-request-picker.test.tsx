@@ -53,7 +53,7 @@ const row = (number: number, title: string, status: string, tone: PullRequestRow
 	lifecycle: "open",
 	glyph: "git-pull-request",
 	glyphTone,
-	status: { text: status, tone },
+	status: { key: "open", text: status, tone },
 	accessibilityLabel: `Pull request ${number}, ${title}, ${status}`,
 });
 const FIVE = [

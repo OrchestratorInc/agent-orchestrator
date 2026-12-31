@@ -13,7 +13,7 @@ vi.mock("react-native", () => ({
 	View: "View",
 }));
 vi.mock("./ThemeProvider", () => {
-	const theme = { textSecondary: "gray", red: "red", amber: "amber", textTertiary: "silver" };
+	const theme = { textSecondary: "gray", red: "red", orange: "orange", amber: "amber", textTertiary: "silver" };
 	return {
 		useTheme: () => theme,
 		useThemedStyles: (factory: (value: typeof theme) => unknown) => factory(theme),
@@ -55,7 +55,7 @@ describe("MachineIdentity", () => {
 		const identity = renderer.root.findByProps({ testID: "machine-identity" });
 		expect(identity.props.accessibilityLabel).toBe("Machine Mac, can't reach");
 		const dot = renderer.root.find((node) => node.props.testID === "machine-identity-freshness" && (node.type as unknown) === "View");
-		expect(dot.props.style).toContainEqual({ backgroundColor: "red" });
+		expect(dot.props.style).toContainEqual({ backgroundColor: "orange" });
 		expect(dot.props.accessibilityElementsHidden).toBe(true);
 	});
 

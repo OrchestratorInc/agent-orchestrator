@@ -4,13 +4,15 @@ import { StyleSheet, Text, View } from "react-native";
 import type { PRBlockReason } from "../../shared/pr/pr-readiness";
 import type { PRMergeMethod } from "./api";
 import { AppSymbol } from "./AppSymbol";
+import { Feather, type FeatherIconName } from "./icons";
 import { rowDividerWidth } from "./divider";
 import { mergeMethodLabel } from "./prMergeMethod";
 import type { MergeReadiness, MergeTone } from "./prMerge";
 import type { PRNextStep } from "./prNextStep";
 import { ReviewActionButton } from "./review-action-button";
 import { SwipeToMerge } from "./SwipeToMerge";
-import { symbols, type AppSymbolName } from "./symbols";
+import { Spinner } from "./Spinner";
+import { symbols } from "./symbols";
 import type { Theme } from "./theme";
 import { useTheme, useThemeState, useThemedStyles } from "./ThemeProvider";
 import { font, fontScaleCap, gutter, iconSize, radius, space, touchTarget, type } from "./tokens";
@@ -69,7 +71,7 @@ export function PRNextStepDock({ step, readiness, number, bottomInset, method, o
 			body = <StatusBar glyph={blockGlyph(readiness.blockReason)} tone={readiness.tone} label={step.label} reason={step.reason} accessibilityLabel={`Can't merge PR #${number} yet: ${step.label}.`} />;
 			break;
 		case "queued":
-			body = <StatusBar glyph="timer" tone="muted" label={step.label} reason={readiness.reason} accessibilityLabel={`PR #${number}: ${step.label}.`} trailing={step.canRemove
+			body = <StatusBar glyph="clock" tone="muted" label={step.label} reason={readiness.reason} accessibilityLabel={`PR #${number}: ${step.label}.`} trailing={step.canRemove
 				? <ReviewActionButton label="Remove" accessibilityLabel="Remove from queue" icon={symbols.close} tone="outlined" busy={busy === "dequeue"} disabled={disabled || Boolean(busy)} onPress={onDequeue} />
 				: null} />;
 			break;
@@ -112,7 +114,7 @@ function MethodPicker({ method, onMethod, disabled }: { method: PRMergeMethod; o
 }
 
 /** In the swipe's place when there is nothing to swipe: what the PR is waiting on, and why. */
-function StatusBar({ glyph, tone, label, reason, accessibilityLabel, trailing }: { glyph: AppSymbolName; tone: MergeTone; label: string; reason?: string; accessibilityLabel: string; trailing?: ReactNode }) {
+function StatusBar({ glyph, tone, label, reason, accessibilityLabel, trailing }: { glyph: StatusGlyph; tone: MergeTone; label: string; reason?: string; accessibilityLabel: string; trailing?: ReactNode }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const color = toneColor(t, tone);
@@ -120,7 +122,7 @@ function StatusBar({ glyph, tone, label, reason, accessibilityLabel, trailing }:
 		<View style={styles.status}>
 			<View style={styles.statusMain} accessible accessibilityLabel={reason ? `${accessibilityLabel} ${reason}` : accessibilityLabel}>
 				<View style={[styles.statusGlyph, { backgroundColor: toneTint(t, tone) }]}>
-					<AppSymbol name={glyph} size={iconSize.md} color={color} />
+					{glyph === "spinner" ? <Spinner size={iconSize.md} color={color} /> : <Feather name={glyph} size={iconSize.md} color={color} />}
 				</View>
 				<View style={styles.statusText}>
 					<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.statusLabel, { color }]} numberOfLines={1}>{label}</Text>
@@ -132,16 +134,15 @@ function StatusBar({ glyph, tone, label, reason, accessibilityLabel, trailing }:
 	);
 }
 
-function blockGlyph(reason: PRBlockReason | undefined): AppSymbolName {
+type StatusGlyph = FeatherIconName | "spinner";
+
+function blockGlyph(reason: PRBlockReason | undefined): StatusGlyph {
 	switch (reason) {
-		case "checks":
-		case "cancelled": return "error";
-		case "conflict": return "warning";
-		case "checking": return "timer";
-		case "changes": return "fileText";
-		case "review": return "history";
-		case "threads": return "chat";
-		default: return "info";
+		case "checking": return "spinner";
+		case "cancelled": return "circle-slash";
+		case "review": return "clock";
+		case "draft": return "git-pull-request-draft";
+		default: return "alert-circle";
 	}
 }
 
@@ -150,6 +151,7 @@ function toneColor(t: Theme, tone: MergeTone): string {
 		case "green": return t.green;
 		case "purple": return t.purple;
 		case "amber": return t.amber;
+		case "orange": return t.orange;
 		case "red": return t.red;
 		default: return t.textSecondary;
 	}
@@ -160,6 +162,7 @@ function toneTint(t: Theme, tone: MergeTone): string {
 		case "green": return t.tintGreen;
 		case "purple": return t.tintPurple;
 		case "amber": return t.tintAmber;
+		case "orange": return t.tintOrange;
 		case "red": return t.tintRed;
 		default: return t.bgSubtle;
 	}

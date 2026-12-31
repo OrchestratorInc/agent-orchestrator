@@ -15,6 +15,7 @@ import { openGitHub } from "./openGitHub";
 import { prCardMenuIcons } from "./pr-card-menu-icons";
 import { usePressFeedback } from "./pressFeedback";
 import type { Theme } from "./theme";
+import { PR_GLYPHS } from "./workerRowPullRequest";
 import { prRowLifecycle, prRowStatus, prRowTitle, prTitle, stateVisualOf, toneColor } from "./prView";
 import { reviewRouteForPR, workerRouteForSession } from "./reviewView";
 import { useTheme, useThemeState, useThemedStyles } from "./ThemeProvider";
@@ -129,7 +130,7 @@ export const PRCard = memo(function PRCard({
 			style={({ pressed }) => [styles.row, groupedRowCorners(position), menuWidth.style, pressed && feedback.pressed]}
 		>
 			<View style={styles.glyph}>
-				<Feather name="git-pull-request" size={iconSize.lg} color={state.color} />
+				<Feather name={PR_GLYPHS[state.label]} size={iconSize.lg} color={state.color} />
 			</View>
 			<View style={[styles.content, !ends && styles.divided]}>
 				<View style={styles.copy}>

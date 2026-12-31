@@ -1,5 +1,5 @@
 import type { DashboardPR, DashboardSession, SessionPRSummary } from "./api";
-import { prResolvedLifecycle, prReviewPromptHeadline, type PRLifecycle, type Tone } from "./prView";
+import { prResolvedLifecycle, prReviewPromptHeadline, type PRLifecycle, type PRQuickStatus, type Tone } from "./prView";
 import { leadOrdered, PR_GLYPHS, PR_TONES, withTrackedMerges, workerRowPullRequest, type TrackedMergeOf, type WorkerRowPullRequest } from "./workerRowPullRequest";
 
 /**
@@ -19,7 +19,7 @@ export type PullRequestRow = {
 	/** The lifecycle's tone, for the glyph: open green, draft quiet, merged purple, closed red. */
 	glyphTone: Tone;
 	/** The one status that decides what to do next, as the composer's chip says it. */
-	status: { text: string; tone: Tone };
+	status: PRQuickStatus;
 	accessibilityLabel: string;
 };
 
@@ -35,8 +35,8 @@ export type SessionPullRequests = {
 };
 
 type SummaryFor = (number: number) => SessionPRSummary | undefined;
-const MERGING: PullRequestRow["status"] = { text: "Merging…", tone: "merged" };
-const MERGED: PullRequestRow["status"] = { text: "Merged", tone: "merged" };
+const MERGING: PullRequestRow["status"] = { key: "merged", text: "Merging…", tone: "merged" };
+const MERGED: PullRequestRow["status"] = { key: "merged", text: "Merged", tone: "merged" };
 
 /** The session's real pull requests (a number above zero), in lead order. */
 export function sessionPullRequests(session: Pick<DashboardSession, "pr" | "prs">): DashboardPR[] {
