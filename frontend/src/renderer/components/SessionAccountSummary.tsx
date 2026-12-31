@@ -286,7 +286,7 @@ function LocalSessionAccountSummary({ session, hostId }: { session: WorkspaceSes
  * the same shape, so the composer's account chip and the inspector's row show
  * and move a Cloud session's account as they do a local one's. Only the
  * session's creator sees it: the accounts are theirs, and only they may move it. */
-export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLogin = false, liveUserId }: { readLogin?: boolean; liveUserId?: string } = {}) {
+export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLogin = false, readCatalog = false, liveUserId }: { readLogin?: boolean; readCatalog?: boolean; liveUserId?: string } = {}) {
 	const { t } = useTranslation();
 	const { agentAccounts, isError: offeringError, isLoading: offeringLoading } = useCloudOffering();
 	const { loading: cloudStarting } = useCloudCp(Boolean(session.cloud));
@@ -306,12 +306,24 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 	const shown = Boolean(meUserId) && ownsAccounts && CLOUD_ACCOUNT_SWITCH_HARNESSES.includes(session.provider);
 	const readBinding = ownsAccounts && (shown || readLogin);
 	const accounts = useCloudAgentAccounts(readBinding);
-	const current = useCloudSessionAgentAccount(readBinding ? orgId : undefined, readBinding ? session.id : undefined, session.provider);
+	const catalogProvider = readCatalog && !session.isTerminated && CLOUD_ACCOUNT_SWITCH_HARNESSES.includes(session.provider);
+	const sharedCatalog = catalogProvider && session.cloud?.shared === true;
+	const catalogBinding = catalogProvider && (sharedCatalog || agentAccounts);
+	const readSession = readBinding || catalogBinding;
+	const current = useCloudSessionAgentAccount(
+		readSession ? orgId : undefined, readSession ? session.id : undefined, session.provider, sharedCatalog && session.runtimeConnected === true,
+	);
 	const actions = useCloudAgentAccountActions();
 	const providerAccounts = useMemo(
 		() => (accounts.data ?? []).filter((account) => account.agent === session.provider),
 		[accounts.data, session.provider],
 	);
+	const agentMismatch = Boolean(catalogBinding && current.data?.agent && current.data.agent !== session.provider);
+	const catalog = catalogBinding && current.data?.agent === session.provider ? current.data : undefined;
+	const boundAccountId = catalog?.accountId;
+	const effectiveAccount = !shown ? undefined : boundAccountId
+		? providerAccounts.find((account) => account.id === boundAccountId)
+		: providerAccounts.find((account) => account.isDefault);
 	const letters = useMemo(
 		() => accountLetters(providerAccounts.map((account) => ({ id: account.id, name: account.name || undefined, email: account.email || undefined, provider: account.agent }))),
 		[providerAccounts],
@@ -349,7 +361,17 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 	const loading = shown && (accounts.isLoading || current.isLoading);
 	const bound = savedId && current.fetchStatus === "idle" && accounts.isSuccess && accounts.fetchStatus === "idle"
 		? providerAccounts.find((account) => account.id === savedId) : undefined;
-	return { shown, loading, ownerLoading, bindingPending, bindingId, bound, agentAccounts, ownLogin, meUserId, choice, label, moving, status, dialog, error, clearError };
+	return {
+		shown, loading, ownerLoading, bindingPending, bindingId, bound, agentAccounts, ownLogin, meUserId, choice, label, moving, status, dialog, error, clearError,
+		catalogAccountId: effectiveAccount?.id ?? boundAccountId ?? "default",
+		boundAccountId,
+		legacyCatalogAccount: catalog?.modelCatalogRevision ? undefined : effectiveAccount,
+		bindingRevision: catalog?.boundAt ?? "",
+		modelCatalogRevision: catalog?.modelCatalogRevision,
+		agentMismatch,
+		accountBindingReady: catalogBinding ? current.isFetched && !agentMismatch : !(catalogProvider && offeringLoading),
+		legacySharedCatalog: sharedCatalog && current.isSuccess && !catalog?.modelCatalogRevision,
+	};
 }
 
 function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) {

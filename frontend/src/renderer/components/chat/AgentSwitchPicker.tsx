@@ -155,6 +155,8 @@ export interface AgentSwitchProps {
 	/** Which agents settings "Manage agents" opens: a Cloud session's are the Cloud ones. */
 	harnessView?: "local" | "cloud";
 	account?: AccountChoice;
+	/** The live Cloud session's model list is being refreshed for its committed account. */
+	modelsRefreshing?: boolean;
 }
 
 export interface AccountChoice {
@@ -402,7 +404,7 @@ export function AgentModelPicker({
 	// No saved model means the agent's own default, which Claude Code leaves unset.
 	const savedCatalog = useQuery({ ...catalogOptions(currentHarness), enabled: Boolean(loadingModels) }).data;
 	// Until the agent reports its own models, its list fills the menu; picks wait for the agent.
-	const starting = loadingModels && savedCatalog && !current.models.some((model) => model.id)
+	const starting = !agentSwitch.modelsRefreshing && loadingModels && savedCatalog && !current.models.some((model) => model.id)
 		? otherAgentSource(
 			currentHarness,
 			offeredCatalogModels(savedCatalog, hostSettings?.harnessDefaults?.[currentHarness]?.disabledModels, [savedModel]),
@@ -470,7 +472,9 @@ export function AgentModelPicker({
 	const problem = settable && !hasModels ? catalogProblem(shownCatalog) : undefined;
 	const waiting = loading && !pending && source.efforts.length === 0 && source.fast === undefined && source.thinking === undefined;
 	const loadingCatalog = (!pending && loadingModels) || shownCatalogQuery.isPending || isRefreshingCatalog(shownCatalog);
+	const refreshing = !pending && agentSwitch.modelsRefreshing;
 	const modelState = !settable ? "switch"
+		: refreshing ? "loading"
 		: hasModels ? "ready"
 		: problem || shownCatalogQuery.isError || shownCatalog?.refreshState === "error" ? "error"
 		: waiting ? "waiting"
@@ -762,7 +766,7 @@ export function AgentModelPicker({
 	const catalogStatus = modelState === "loading" ? (
 		<OptionMenuItem disabled className="gap-2 text-xs text-muted-foreground">
 			<Loader2 aria-hidden="true" className="size-icon-xs animate-spin" />
-			<span role="status">{t("settings.models.loading")}</span>
+			<span role="status">{refreshing ? t("settings.models.refreshing") : t("settings.models.loading")}</span>
 		</OptionMenuItem>
 	) : modelsProblem ? (
 		<>
@@ -789,12 +793,17 @@ export function AgentModelPicker({
 	) : null;
 
 	return (
-		// Not modal, so one click on the composer both closes the menu and focuses it.
-		<OptionMenu open={open} onOpenChange={setOpen} modal={false}>
+		<>
+			<span className="sr-only" role={open ? undefined : "status"} aria-live="polite">
+				{refreshing && !open ? t("settings.models.refreshing") : ""}
+			</span>
+			{/* Not modal, so one click on the composer both closes the menu and focuses it. */}
+			<OptionMenu open={open} onOpenChange={setOpen} modal={false}>
 			<OptionMenuTrigger variant="ghost"
 				ref={management.triggerRef}
 				disabled={disabled && agentSwitch.disabled}
 				lockedReason={lockedReason}
+				aria-busy={refreshing || undefined}
 				onPointerEnter={warmCatalogs}
 				onFocus={warmCatalogs}
 				aria-label={terminal
@@ -831,10 +840,10 @@ export function AgentModelPicker({
 					<>
 						{chipAccount ? <ProviderMarkWithAccount provider={shownHarness} name={chipAccount.name} email={chipAccount.email} color={chipAccount.color} letters={chipAccount.letters} />
 							: <ProviderMark provider={terminal ? currentHarness : shownHarness} className="size-icon-sm" />}
-						{loadingModels && !savedLabel && !pending && !terminal ? (
+						{(agentSwitch.modelsRefreshing || (loadingModels && !savedLabel)) && !pending && !terminal ? (
 							<span className="flex items-center gap-1.5 text-muted-foreground">
 								<Loader2 aria-hidden="true" className="size-icon-xs animate-spin" />
-								{t("settings.models.loading")}
+								{agentSwitch.modelsRefreshing ? t("settings.models.refreshing") : t("settings.models.loading")}
 							</span>
 						) : <>
 						<span data-composer-model="" className={cn("min-w-0 max-w-[28ch] truncate", shownUltra && !terminal ? "ultra-text" : undefined)}>
@@ -999,7 +1008,8 @@ export function AgentModelPicker({
 				</ModelMenuChoices>
 				{pending ? pendingFooter : null}
 			</OptionMenuContent>
-		</OptionMenu>
+			</OptionMenu>
+		</>
 	);
 }
 

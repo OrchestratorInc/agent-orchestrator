@@ -12370,7 +12370,20 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
-        ClientEvent: components["schemas"]["PaneSplitEvent"] | components["schemas"]["UserMessageEvent"] | components["schemas"]["UserMessageEditedEvent"] | components["schemas"]["ChatBranchActivatedEvent"] | components["schemas"]["ChatCompactedEvent"] | components["schemas"]["AssistantDeltaEvent"] | components["schemas"]["TurnStartedEvent"] | components["schemas"]["TurnCompletedEvent"] | components["schemas"]["TurnInterruptedEvent"] | components["schemas"]["TurnAbortedEvent"] | components["schemas"]["InterruptRequestedEvent"] | components["schemas"]["TurnSteeredEvent"] | components["schemas"]["TurnSteerRequestedEvent"] | components["schemas"]["TurnSteerFailedEvent"] | components["schemas"]["ScriptStepEvent"] | components["schemas"]["AgentSwitchedEvent"] | components["schemas"]["AsideReplyEvent"] | components["schemas"]["AsideCreatedEvent"] | components["schemas"]["AsideResolvedEvent"] | components["schemas"]["AsideReopenedEvent"] | components["schemas"]["AsideReplyEditedEvent"] | components["schemas"]["AsideReplyDeletedEvent"] | components["schemas"]["AsideDeletedEvent"] | components["schemas"]["ChatInputRequestedEvent"] | components["schemas"]["ChatInputResolvedEvent"];
+        /** @description The active model catalog's account credentials changed. The revision is opaque and scoped to this session; it contains no account identity or credential data. */
+        SessionModelCatalogChangedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "session.models.catalog.changed";
+            payload: {
+                modelCatalogRevision: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ClientEvent: components["schemas"]["PaneSplitEvent"] | components["schemas"]["UserMessageEvent"] | components["schemas"]["UserMessageEditedEvent"] | components["schemas"]["ChatBranchActivatedEvent"] | components["schemas"]["ChatCompactedEvent"] | components["schemas"]["AssistantDeltaEvent"] | components["schemas"]["TurnStartedEvent"] | components["schemas"]["TurnCompletedEvent"] | components["schemas"]["TurnInterruptedEvent"] | components["schemas"]["TurnAbortedEvent"] | components["schemas"]["InterruptRequestedEvent"] | components["schemas"]["TurnSteeredEvent"] | components["schemas"]["TurnSteerRequestedEvent"] | components["schemas"]["TurnSteerFailedEvent"] | components["schemas"]["ScriptStepEvent"] | components["schemas"]["AgentSwitchedEvent"] | components["schemas"]["SessionModelCatalogChangedEvent"] | components["schemas"]["AsideReplyEvent"] | components["schemas"]["AsideCreatedEvent"] | components["schemas"]["AsideResolvedEvent"] | components["schemas"]["AsideReopenedEvent"] | components["schemas"]["AsideReplyEditedEvent"] | components["schemas"]["AsideReplyDeletedEvent"] | components["schemas"]["AsideDeletedEvent"] | components["schemas"]["ChatInputRequestedEvent"] | components["schemas"]["ChatInputResolvedEvent"];
         ClientEventPage: {
             events: components["schemas"]["ClientEvent"][];
             hasMore: boolean;
@@ -12604,6 +12617,8 @@ export interface components {
              * @description When the session started running on it.
              */
             boundAt?: string;
+            /** @description Opaque, session-scoped revision for this session's active agent model catalog. Changes when the effective account's credentials change. It contains no account identity or credential data and is not comparable across sessions. Older control planes omit it. */
+            modelCatalogRevision?: string;
         };
         SwitchSessionAgentAccountInput: {
             /** Format: uuid */

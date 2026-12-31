@@ -58,7 +58,7 @@ vi.mock("../../hooks/useAgentModelsQuery", async (importOriginal) => ({
 	}),
 }));
 
-function open(pending?: PendingAgentSwitch, terminal = false, harness = "claude-code", extra: Partial<PickerSource> = {}, loading = false, loadingModels = false, savedModel?: string, account?: AccountChoice) {
+function open(pending?: PendingAgentSwitch, terminal = false, harness = "claude-code", extra: Partial<PickerSource> = {}, loading = false, loadingModels = false, savedModel?: string, account?: AccountChoice, modelsRefreshing = false) {
 	const onPendingChange = vi.fn();
 	const client = new QueryClient();
 	const current: PickerSource = {
@@ -80,7 +80,7 @@ function open(pending?: PendingAgentSwitch, terminal = false, harness = "claude-
 				loading={loading}
 				loadingModels={loadingModels}
 				savedModel={savedModel}
-				agentSwitch={{ projectId: "p", pending, onPendingChange, account }}
+				agentSwitch={{ projectId: "p", pending, onPendingChange, account, modelsRefreshing }}
 			/>
 		</QueryClientProvider>,
 	);
@@ -97,6 +97,18 @@ describe("AgentModelPicker", () => {
 		hostSettings.value = undefined;
 		window.localStorage.clear();
 		forgetLastModels();
+	});
+
+	it("announces a live Cloud model refresh and marks its trigger busy", async () => {
+		const user = userEvent.setup();
+		open(undefined, false, "codex", { models: [], modelId: "gpt-6-luna", modelLabel: "GPT-6 Luna" }, false, false, undefined, undefined, true);
+		const trigger = screen.getByRole("button", { name: /Agent, model and reasoning effort/ });
+		expect(trigger).toHaveAttribute("aria-busy", "true");
+		expect(trigger).toHaveTextContent("Refreshing...");
+		expect(screen.getByRole("status")).toHaveTextContent("Refreshing...");
+		await user.click(trigger);
+		expect(await screen.findByRole("menuitem", { name: "Refreshing..." })).toBeVisible();
+		expect(screen.getByRole("status")).toHaveTextContent("Refreshing...");
 	});
 
 	it("lists the running agent's models under the agent rail, with its effort", async () => {

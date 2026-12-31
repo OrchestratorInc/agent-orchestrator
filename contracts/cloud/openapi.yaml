@@ -25794,6 +25794,33 @@ components:
         createdAt:
           type: string
           format: date-time
+    SessionModelCatalogChangedEvent:
+      type: object
+      additionalProperties: false
+      required: [sessionId, sequence, type, payload, createdAt]
+      description: >-
+        The active model catalog's account credentials changed. The revision is
+        opaque and scoped to this session; it contains no account identity or
+        credential data.
+      properties:
+        sessionId:
+          type: string
+        sequence:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+        type:
+          const: session.models.catalog.changed
+        payload:
+          type: object
+          additionalProperties: false
+          required: [modelCatalogRevision]
+          properties:
+            modelCatalogRevision:
+              type: string
+        createdAt:
+          type: string
+          format: date-time
     ClientEvent:
       oneOf:
         - $ref: "#/components/schemas/PaneSplitEvent"
@@ -25812,6 +25839,7 @@ components:
         - $ref: "#/components/schemas/TurnSteerFailedEvent"
         - $ref: "#/components/schemas/ScriptStepEvent"
         - $ref: "#/components/schemas/AgentSwitchedEvent"
+        - $ref: "#/components/schemas/SessionModelCatalogChangedEvent"
         - $ref: "#/components/schemas/AsideReplyEvent"
         - $ref: "#/components/schemas/AsideCreatedEvent"
         - $ref: "#/components/schemas/AsideResolvedEvent"
@@ -26257,6 +26285,13 @@ components:
           type: string
           format: date-time
           description: When the session started running on it.
+        modelCatalogRevision:
+          type: string
+          description: >-
+            Opaque, session-scoped revision for this session's active agent
+            model catalog. Changes when the effective account's credentials
+            change. It contains no account identity or credential data and is
+            not comparable across sessions. Older control planes omit it.
     SwitchSessionAgentAccountInput:
       type: object
       additionalProperties: false

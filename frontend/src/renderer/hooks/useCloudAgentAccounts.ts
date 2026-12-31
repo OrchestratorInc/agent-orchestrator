@@ -11,7 +11,7 @@ import type { TFunction } from "i18next";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { appI18n } from "../i18n";
 import { agentLabel } from "../lib/agent-options";
-import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits, type CloudCpClient, type CloudCpUpdateAgentAccountRequest } from "../lib/cloud-cp";
+import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits, type CloudCpClient, type CloudCpSessionAgentAccount, type CloudCpUpdateAgentAccountRequest } from "../lib/cloud-cp";
 import { cancelAccountLimitsRefresh, useAccountLimitsRefresh } from "./useAccountLimitsRefresh";
 import { useCloudCp } from "./useCloudCp";
 import { providerConnectionsKey } from "./useProviderConnections";
@@ -69,10 +69,13 @@ export function useCloudAgentAccountLimits(enabled = true) {
 }
 
 /** The account a Cloud session's agent runs on. */
-export function useCloudSessionAgentAccount(orgId: string | undefined, sessionId: string | undefined, agent?: string) {
+export function useCloudSessionAgentAccount(orgId: string | undefined, sessionId: string | undefined, agent?: string, watchBinding = false) {
 	const { client, ready, baseUrl, userId } = useCloudCp(Boolean(orgId && sessionId), { bindAccount: true });
-	return useQuery({
+	return useQuery<CloudCpSessionAgentAccount>({
 		queryKey: cloudSessionAccountKey(baseUrl, userId, orgId ?? "", sessionId ?? "", agent),
+		refetchInterval: watchBinding ? ({ state }) =>
+			state.error instanceof CloudCpError && (state.error.status === 403 || state.error.status === 404) ? false : 60_000
+			: false,
 		refetchOnReconnect: "always",
 		enabled: ready && Boolean(orgId && sessionId),
 		queryFn: ({ signal }) => client.getSessionAgentAccount(orgId ?? "", sessionId ?? "", { signal }),
