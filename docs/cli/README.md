@@ -433,6 +433,10 @@ can stand in only for the same account. Run `ao login` to renew it. Running
 `ao logout` leaves the desktop signed in and can unlink this machine from the
 CLI account. A named machine (`--host NAME`) still needs the CLI login.
 
+`ao hosts` cannot use an API key. If `AO_API_KEY` is set, even to an empty
+value, `ao hosts` requires a CLI login. Unset `AO_API_KEY` for this command
+to use the desktop sign-in.
+
 `ao login` keeps the sign-in in `cli-login.json` in the data directory, readable
 only by you. It does not add this machine to the account; `ao remote on` does.
 To move a machine to another account, sign in to that account with `ao login`,

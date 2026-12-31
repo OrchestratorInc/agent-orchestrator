@@ -35,6 +35,10 @@ only for the same account. Ask the user before changing accounts. `ao logout`
 leaves the desktop signed in and can unlink this machine from the CLI account.
 Where supported, `AO_API_KEY` still takes priority.
 
+`ao hosts` cannot use an API key. If `AO_API_KEY` is set, even to an empty
+value, `ao hosts` requires a CLI login. Unset `AO_API_KEY` for this command
+to use the desktop sign-in.
+
 ## Commands
 
 | Command | What it does |

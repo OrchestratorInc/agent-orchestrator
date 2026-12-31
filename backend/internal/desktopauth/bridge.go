@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -80,16 +81,15 @@ func Lookup(ctx context.Context, dir string, request Request) Credential {
 // paired with its caller even if the caller disconnects during a refresh.
 func Serve(dir string, in io.Reader, out io.Writer) error {
 	listener, err := listen(dir)
-	if err != nil {
+	if err != nil && !errors.Is(err, syscall.EADDRINUSE) {
 		return err
 	}
-	defer func() { _ = listener.Close() }()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	responses := make(chan Credential)
-	done := make(chan struct{})
-	defer close(done)
 	go func() {
 		defer close(responses)
-		defer func() { _ = listener.Close() }()
+		defer cancel()
 		decoder := json.NewDecoder(in)
 		for {
 			var c Credential
@@ -98,11 +98,26 @@ func Serve(dir string, in io.Reader, out io.Writer) error {
 			}
 			select {
 			case responses <- c:
-			case <-done:
+			case <-ctx.Done():
 				return
 			}
 		}
 	}()
+	for delay := 100 * time.Millisecond; errors.Is(err, syscall.EADDRINUSE); delay = min(2*delay, 2*time.Second) {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(delay):
+			listener, err = listen(dir)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	closeListener := func() { _ = listener.Close() }
+	defer closeListener()
+	stop := context.AfterFunc(ctx, closeListener)
+	defer stop()
 	for {
 		conn, err := listener.Accept()
 		if errors.Is(err, net.ErrClosed) {

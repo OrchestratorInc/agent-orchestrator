@@ -84,3 +84,52 @@ func TestStaleSocket(t *testing.T) {
 	}
 	defer restarted.Close()
 }
+
+func TestBridgeRelaunch(t *testing.T) {
+	dir := t.TempDir()
+	old, err := listen(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if err := old.(*net.UnixListener).SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	app, helper := net.Pipe()
+	defer app.Close()
+	defer helper.Close()
+	done := make(chan error, 1)
+	go func() { done <- Serve(dir, helper, helper) }()
+
+	probe, err := old.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.Close()
+	old.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for {
+		if conn, err := dial(ctx, dir); err == nil {
+			conn.Close()
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("replacement exited before taking over: %v", err)
+		case <-ctx.Done():
+			t.Fatal("replacement never acquired the socket")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	app.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("bridge did not stop with the app")
+	}
+}
