@@ -8405,6 +8405,7 @@
 	"projectBots.objective.title": "Цель",
 	"projectBots.objective.placeholder": "К чему должен стремиться этот оркестратор?",
 	"projectBots.routines.title": "Рутины",
+	"projectBots.routines.customSchedule": "Особое расписание",
 	"projectBots.routines.next": "Далее {{time}}",
 	"projectBots.routines.lastRan": "Последний запуск {{time}}",
 	"projectBots.routines.skipped": "Пропущено {{time}}: ничего не изменилось",

@@ -7869,6 +7869,7 @@
 	"projectBots.objective.title": "Ziel",
 	"projectBots.objective.placeholder": "Worauf soll dieser Orchestrator hinarbeiten?",
 	"projectBots.routines.title": "Routinen",
+	"projectBots.routines.customSchedule": "Eigener Zeitplan",
 	"projectBots.routines.next": "Nächste {{time}}",
 	"projectBots.routines.lastRan": "Zuletzt ausgeführt {{time}}",
 	"projectBots.routines.skipped": "Übersprungen {{time}}: nichts geändert",

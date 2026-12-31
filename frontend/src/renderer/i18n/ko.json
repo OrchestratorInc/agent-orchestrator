@@ -7869,6 +7869,7 @@
 	"projectBots.objective.title": "목표",
 	"projectBots.objective.placeholder": "이 오케스트레이터는 무엇을 목표로 해야 하나요?",
 	"projectBots.routines.title": "루틴",
+	"projectBots.routines.customSchedule": "사용자 지정 일정",
 	"projectBots.routines.next": "다음 {{time}}",
 	"projectBots.routines.lastRan": "마지막 실행 {{time}}",
 	"projectBots.routines.skipped": "{{time}} 건너뜀: 변경 없음",

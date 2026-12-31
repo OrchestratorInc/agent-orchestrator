@@ -7849,6 +7849,7 @@
 	"projectBots.objective.title": "Hedef",
 	"projectBots.objective.placeholder": "Bu orkestratör neye doğru çalışmalı?",
 	"projectBots.routines.title": "Rutinler",
+	"projectBots.routines.customSchedule": "Özel zamanlama",
 	"projectBots.routines.next": "Sonraki {{time}}",
 	"projectBots.routines.lastRan": "Son çalışma {{time}}",
 	"projectBots.routines.skipped": "{{time}} atlandı: değişiklik yok",

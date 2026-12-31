@@ -13865,7 +13865,10 @@ export interface components {
             /** @enum {string} */
             runAs: "worker" | "orchestrator";
             schedule: string;
+            /** @description The schedule in words, such as Weekdays at 9:00 am, followed by its time zone in brackets when the routine names one. */
             scheduleText: string;
+            /** @description IANA time zone the schedule runs in: the routine's, or this machine's when it names none. Absent when the machine's has no known name. */
+            timezone?: string;
         };
         SaveMediaArtifactRequest: {
             /** @description Name for the file. Characters a file system refuses are replaced. */
