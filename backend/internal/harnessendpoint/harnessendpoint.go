@@ -334,10 +334,11 @@ func (s *Store) path(agentID string) (string, error) {
 	if s == nil || s.root == "" {
 		return "", errors.New("harness endpoint store is unavailable")
 	}
-	if _, ok := specs[agentID]; !ok {
+	spec, ok := specs[agentID]
+	if !ok {
 		return "", ErrUnsupported
 	}
-	return filepath.Abs(filepath.Join(s.root, agentID, fileName))
+	return filepath.Abs(filepath.Join(s.root, spec.AgentID, fileName))
 }
 
 // Load returns the stored config for agentID.

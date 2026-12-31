@@ -94,6 +94,26 @@ func TestForDataDir(t *testing.T) {
 	}
 }
 
+func TestEndpointStorageUsesRegisteredAgentID(t *testing.T) {
+	const alias = "fixture-agent"
+	specs[alias] = specs["codex"]
+	t.Cleanup(func() { delete(specs, alias) })
+	store := ForDataDir(t.TempDir())
+	in := Input{BaseURL: "https://gateway.example.com", APIKey: "fixture-key"}
+	if _, err := store.Save(alias, in, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, found, err := store.Load("codex"); err != nil || !found || cfg.APIKey != in.APIKey {
+		t.Fatal("the registered harness must own the endpoint and its key")
+	}
+	if err := store.Delete("codex"); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := store.Load(alias); err != nil || found {
+		t.Fatal("removal left a separate endpoint under the lookup name")
+	}
+}
+
 func TestSaveKeepsStoredKeyWhenOmitted(t *testing.T) {
 	store := NewStore(t.TempDir())
 	if _, err := store.Save("claude-code", Input{BaseURL: "https://a.example.com", APIKey: "sk-keep"}, testNow); err != nil {
