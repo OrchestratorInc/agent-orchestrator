@@ -57,19 +57,19 @@ test("question replies remain readable after another question and a reload @T0",
 	await expect(page.getByRole("log", { name: "Conversation" })).toBeVisible({ timeout: 15_000 });
 	const dock = page.getByTestId("elicitation-composer-dock");
 	await expect(dock.getByText(prompt)).toBeVisible();
-	// The borderless Other field shows focus on its row, by Tab and by its 0 key.
+	// The Other field shows focus on its own edge, by Tab and by its 0 key.
 	const other = dock.getByRole("textbox", { name: "Other" });
-	const otherRowShadow = () => other.locator("xpath=../..").evaluate((row) => getComputedStyle(row).boxShadow);
-	await expect.poll(otherRowShadow).toBe("none");
+	const otherEdge = () => other.evaluate((field) => getComputedStyle(field).borderTopColor);
+	const restingEdge = await otherEdge();
 	await dock.getByRole("radio", { name: /fix\/login/ }).focus();
 	await page.keyboard.press("Tab");
 	await expect(other).toBeFocused();
-	await expect.poll(otherRowShadow).not.toBe("none");
+	await expect.poll(otherEdge).not.toBe(restingEdge);
 	await dock.getByRole("radio", { name: /fix\/login/ }).focus();
-	await expect.poll(otherRowShadow).toBe("none");
+	await expect.poll(otherEdge).toBe(restingEdge);
 	await page.keyboard.press("0");
 	await expect(other).toBeFocused();
-	await expect.poll(otherRowShadow).not.toBe("none");
+	await expect.poll(otherEdge).not.toBe(restingEdge);
 	await dock.getByRole("radio", { name: /fix\/login/ }).check();
 	// A choice and an Other answer are alternatives: typing replaces the pick.
 	await dock.getByRole("textbox", { name: "Other" }).fill(feedback);

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render as rtlRender, screen, waitFor, type RenderOptions } from "@testing-library/react";
+import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, type RenderOptions } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useContext, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -32,6 +32,7 @@ import {
 	SETTLED_MARKDOWN_CACHE_MAX_CHARS,
 	UserMarkdown,
 } from "./ChatMarkdown";
+import { BubbleReplies } from "./BubbleReplies";
 import { ChatPathMenuContext } from "../ChatPathMenu";
 import { ChatEntrance, createChatEntranceGate, STREAM_OPEN_QUIET_MS } from "./chat-entrance";
 import { TurnResults } from "./ChatTimelineItems";
@@ -47,7 +48,7 @@ vi.mock("../SessionLinkPreviewCard", () => ({
 	},
 }));
 
-const linkSource = vi.hoisted(() => ({ reads: 0, ready: true, workspaces: [] as Array<{ id: string; sessions: Array<{ id: string; title?: string; provider?: string; url?: string; artifactFiles?: Array<{ path: string }> }> }> }));
+const linkSource = vi.hoisted(() => ({ reads: 0, ready: true, workspaces: [] as Array<{ id: string; name?: string; identity?: object; cloudOrchestratorMode?: string; sessions: Array<{ id: string; title?: string; provider?: string; url?: string; artifactFiles?: Array<{ path: string }> }> }> }));
 // Like the real source, this reads through the query client, so a render
 // without one fails here as it would in the app.
 vi.mock("../../lib/use-session-link-navigation", async () => {
@@ -65,6 +66,7 @@ vi.mock("../../lib/use-session-link-navigation", async () => {
 // Mermaid needs real SVG layout APIs jsdom lacks; pin the routing boundary and
 // let MermaidBlock.test.tsx own the block's states.
 vi.mock("../../lib/mermaid-diagram", () => ({
+	getCachedMermaidDiagram: () => undefined,
 	isRenderableDiagram: (code: string) => code.trim().length > 0 && code.length <= 20_000,
 	renderMermaidDiagram: vi.fn(async () => '<svg xmlns="http://www.w3.org/2000/svg"><g>diagram</g></svg>'),
 }));
@@ -217,7 +219,7 @@ describe("ChatMarkdown", () => {
 		expect(after).toHaveBeenCalledExactlyOnceWith("ao://sessions/project/session");
 	});
 
-	it("draws a session a person named as the composer's session chip, and leaves an agent's a link", () => {
+	it("draws a session a person named as the composer's session chip, and an agent's as a link chip", () => {
 		linkSource.workspaces = [{ id: "project", sessions: [{ id: "session", title: "Fix login redirect", provider: "codex" }] }];
 		const text = "compare with [Fix login](ao://sessions/project/session) and ao://sessions/project/session";
 		const { container, unmount } = renderWithQueries(
@@ -237,7 +239,9 @@ describe("ChatMarkdown", () => {
 
 		const agent = renderWithQueries(<ChatLinkProvider onSessionLinkOpen={vi.fn()}><ChatMarkdown text={text} /></ChatLinkProvider>);
 		expect(agent.container.querySelector("[data-message-token]")).toBeNull();
-		expect(screen.getByRole("link", { name: "Fix login" })).not.toHaveClass("bg-interactive-active");
+		expect(screen.getByRole("link", { name: "Fix login" })).toHaveAttribute("data-link-chip", "");
+		const agentBare = screen.getByRole("link", { name: "ao://sessions/project/session" });
+		expect(agentBare.querySelector("[data-chip-label]")).toHaveTextContent(/^Fix login redirect$/);
 	});
 
 	it("renders headings as headings rather than literal hashes", () => {
@@ -842,6 +846,53 @@ describe("ChatMarkdown", () => {
 		expect(open).toHaveBeenCalledWith("ao://sessions/project/worker-94");
 	});
 
+	it("marks a session's chip with its agent's logo, and Orchestrator's while the session is unknown", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-94", title: "Trace session sharing", provider: "codex" }] }];
+		renderWithSessionLinkHandler("Ask [the worker](ao://sessions/project/worker-94) or [another](ao://sessions/project/worker-999).", vi.fn());
+		const [known, unknown] = screen.getAllByRole("link");
+		expect(known).toHaveAttribute("data-chat-chip", "");
+		expect(known).toHaveTextContent(/^the worker$/);
+		// Orchestrator's mascot is the fallback, not the mark of a session the chat knows.
+		// The agent's logo, not Orchestrator's mascot, which stays the fallback.
+		const mark = (link: HTMLElement) => link.querySelector("img")?.getAttribute("src");
+		expect(mark(known)).toBeTruthy();
+		expect(mark(unknown)).toBeTruthy();
+		expect(mark(known)).not.toBe(mark(unknown));
+	});
+
+	it("draws an orchestrator's chip with its bot's mascot and name, and with its agent's logo outside V2", () => {
+		const identity = { name: "Nova", color: "teal", nameSet: true, setUp: true };
+		const sessions = [{ id: "docs-orchestrator", title: "Docs orchestrator", provider: "codex" }, { id: "docs-1", title: "Fix links", provider: "codex" }];
+		const text = "ao://sessions/docs/docs-orchestrator and [the lead](ao://sessions/docs/docs-orchestrator) and ao://sessions/docs/docs-1";
+		for (const [cloudOrchestratorMode, name] of [["v2", "Nova"], ["v1", "Docs orchestrator"]]) {
+			linkSource.workspaces = [{ id: "docs", identity, cloudOrchestratorMode, sessions }];
+			const view = renderWithQueries(<ChatLinkProvider onSessionLinkOpen={vi.fn()}><ChatMarkdown text={text} /><UserMarkdown text="Ask ao://sessions/docs/docs-orchestrator" /></ChatLinkProvider>);
+			const [bare, worded, worker, sent] = screen.getAllByRole("link");
+			const mascot = (link?: HTMLElement) => Boolean(link?.querySelector("[data-figure]"));
+			expect([bare, worded, worker, sent].map(mascot)).toEqual(name === "Nova" ? [true, true, false, true] : [false, false, false, false]);
+			expect(bare!.querySelector("[data-chip-label]")).toHaveTextContent(name!);
+			expect(sent!.querySelector("[data-chip-label]")).toHaveTextContent(name!);
+			expect(worded).toHaveTextContent(/^the lead$/);
+			view.unmount();
+		}
+	});
+
+	it("chips a place in the app with its name, or the link's own words", async () => {
+		linkSource.workspaces = [{ id: "docs", name: "Docs site", sessions: [] }];
+		const onOpen = vi.fn();
+		renderWithSessionLinkHandler([
+			"ao://settings/remote-hosts", "ao://settings/nowhere", "ao://artifacts", "ao://automations", "ao://projects/docs", "ao://projects/docs/settings/scripts", "ao://projects/gone/settings", "[your connectors](ao://settings/connectors)",
+		].join(" and "), onOpen);
+		const links = screen.getAllByRole("link");
+		for (const link of links) expect(link).toHaveAttribute("data-link-chip", "");
+		expect(links.slice(0, -1).map((link) => link.querySelector("[data-chip-label]")?.textContent)).toEqual([
+			"Settings › Remote hosts", "Settings", "Artifacts", "Automations", "Docs site", "Docs site › Settings › Scripts", "Project settings",
+		]);
+		expect(links.at(-1)).toHaveTextContent(/^your connectors$/);
+		await userEvent.click(links[0]!);
+		expect(onOpen).toHaveBeenCalledWith("ao://settings/remote-hosts");
+	});
+
 	it("names an inline session ID while streaming, as once settled", () => {
 		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-94", title: "Trace session sharing" }] }];
 		renderWithQueries(<ChatLinkProvider onSessionLinkOpen={vi.fn()}><ChatMarkdown streaming text="Ask `worker-94` now." /></ChatLinkProvider>);
@@ -912,6 +963,43 @@ describe("ChatMarkdown", () => {
 		expect(link).not.toHaveAttribute("data-slot", "hover-card-trigger");
 		expect(screen.getByRole("link", { name: "site" })).toHaveAttribute("data-slot", "hover-card-trigger");
 		expect(container.querySelectorAll("[data-link-favicon]")).toHaveLength(1);
+	});
+
+	it.each([
+		["the full migration guide for context isolation and sandboxed preloads", "https://example.com/x", "\nhttps://example.com/x"],
+		["the pull request that fixes the crash when a window closes early", "https://github.com/o/r/pull/12", ""],
+		["the worker that is fixing the broken links in the CLI guide", "ao://sessions/project/worker-1", ""],
+		["the plan for moving every setting into one page", "ao://sessions/project/worker-1/artifacts/plan.md", ""],
+		["the page where you connect GitHub, Slack and other tools", "ao://settings/connectors", ""],
+	])("keeps the words a bot's chip may cut off in its tooltip: %s", (words, href, address) => {
+		renderWithQueries(<BubbleReplies.Provider value><ChatMarkdown text={`[${words}](${href})`} /></BubbleReplies.Provider>);
+		const link = screen.getByRole("link");
+		expect(link).toHaveAttribute("data-link-chip", "");
+		expect(link).toHaveAttribute("title", `${words}${address}`);
+	});
+
+	it("links only pull requests and in-app links in safe-origin text", () => {
+		renderWithQueries(<ChatMarkdown safeOrigin text={"PR https://github.com/o/r/pull/12, [the fix](https://github.com/o/r/pull/13), [https://github.com/login](https://github.com/o/r/pull/14). Not https://example.com/x, [a login](https://github.com/login), https://github.com/o/r/commit/3f2a91c or [pull](https://github.com.evil.example/o/r/pull/15)."} />);
+		expect(screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+			["#12", "https://github.com/o/r/pull/12"],
+			["the fix", "https://github.com/o/r/pull/13"],
+			["o/r#14", "https://github.com/o/r/pull/14"],
+		]);
+	});
+
+	it.each([
+		["[**bold** and `a > b`](https://example.com/x)", true, false],
+		["[**the full migration guide** for context isolation and `sandboxed` preloads](https://example.com/x)", true, false],
+		["[**bold** and `a > b`](ao://sessions/project/worker-1)", true, true],
+		["[**the worker** that is fixing the broken links in the `CLI` guide](ao://sessions/project/worker-1)", true, false],
+	])("draws a formatted link the same while streaming as once settled: %s", (text, botChip, chip) => {
+		for (const streaming of [true, false]) {
+			for (const bubbles of [true, false]) {
+				const view = renderWithQueries(<BubbleReplies.Provider value={bubbles}><ChatMarkdown streaming={streaming} text={text} /></BubbleReplies.Provider>);
+				expect(screen.getByRole("link").hasAttribute("data-link-chip")).toBe(bubbles ? botChip : chip);
+				view.unmount();
+			}
+		}
 	});
 
 	it("keeps a web link's icon in one unbreakable unit that adds no text to the link", () => {
@@ -987,6 +1075,105 @@ describe("ChatMarkdown", () => {
 		expect(link).toHaveAttribute("href", href);
 		await userEvent.setup().click(link);
 		expect(onSessionLinkOpen).toHaveBeenCalledWith(href);
+	});
+
+	it("chips a listed artifact's path by the file's name, and keeps a link's own words", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", artifactFiles: [{ path: "plans/q3.md" }] }] }];
+		renderWithSessionLinkHandler("Guide: `/tmp/ao/artifacts/worker-1/plans/q3.md`, and [the plan](/tmp/ao/artifacts/worker-1/plans/q3.md).", vi.fn());
+		const [bare, worded] = screen.getAllByRole("link");
+		expect(bare).toHaveAttribute("data-chat-chip", "");
+		expect(bare.querySelector("[data-chip-label]")).toHaveTextContent(/^q3\.md$/);
+		expect(worded).toHaveAttribute("data-chat-chip", "");
+		expect(worded).toHaveTextContent(/^the plan$/);
+	});
+
+	it("chips a bare artifact name its session lists, and leaves other names as code", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", artifactFiles: [{ path: "release-notes.md" }, { path: "a/dup.md" }, { path: "b/dup.md" }] }] }];
+		renderWithQueries(
+			<ChatLinkProvider sessionId="worker-1" onSessionLinkOpen={vi.fn()}>
+				<ChatMarkdown text="Wrote `release-notes.md`, `dup.md` and `missing.md`." />
+			</ChatLinkProvider>,
+		);
+		const link = screen.getByRole("link", { name: "release-notes.md" });
+		expect(link).toHaveAttribute("data-chat-chip", "");
+		expect(link).toHaveAttribute("href", "ao://sessions/project/worker-1/artifacts/release-notes.md");
+		renderWithQueries(<ChatLinkProvider sessionId="worker-1" onSessionLinkOpen={vi.fn()}><ChatMarkdown text="See `release-notes.md:12`." /></ChatLinkProvider>);
+		const atLine = screen.getByRole("link", { name: "release-notes.md:12" });
+		expect(atLine).toHaveAttribute("href", "ao://sessions/project/worker-1/artifacts/release-notes.md");
+		expect(atLine.querySelector("[data-chip-label]")).toHaveTextContent(/^release-notes\.md$/);
+		atLine.remove();
+		// Two artifacts of one name, or none: no guess, the name stays code.
+		expect(screen.getAllByRole("link")).toHaveLength(1);
+		expect(screen.getByText("dup.md").tagName).toBe("CODE");
+		expect(screen.getByText("missing.md").tagName).toBe("CODE");
+	});
+
+	it("reads the workspace list for a file's name, never for dotted code", () => {
+		const chat = (text: string) => renderWithQueries(<ChatLinkProvider sessionId="worker-1" onSessionLinkOpen={vi.fn()}><ChatMarkdown text={text} /></ChatLinkProvider>);
+		linkSource.reads = 0;
+		chat("`window.location`, `process.env`, `obj.prop` and `1.5`");
+		expect(linkSource.reads).toBe(0);
+		chat("`release-notes.md`");
+		expect(linkSource.reads).toBeGreaterThan(0);
+	});
+
+	it("keeps an artifact link's own words even when they end in its file's name", () => {
+		renderWithSessionLinkHandler("[Read plans/q3.md](/tmp/ao/artifacts/worker-9/q3.md) and [plans/q3.md](/tmp/ao/artifacts/worker-9/plans/q3.md)", vi.fn());
+		const [worded, bare] = screen.getAllByRole("link");
+		expect(worded).toHaveAttribute("data-chat-chip", "");
+		expect(worded).toHaveTextContent(/^Read plans\/q3\.md$/);
+		expect(bare.querySelector("[data-chip-label]")).toHaveTextContent(/^q3\.md$/);
+		cleanup();
+		// A written path whose link is already its in-app route still reads as the file's name.
+		renderWithSessionLinkHandler("[/tmp/ao/artifacts/worker-1/plans/q3.md](ao://sessions/project/worker-1/artifacts/plans/q3.md)", vi.fn());
+		expect(screen.getByRole("link").querySelector("[data-chip-label]")).toHaveTextContent(/^q3\.md$/);
+	});
+
+	it("names a listed artifact by its file when its link's words are its full path, written plain or as code", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", artifactFiles: [{ path: "plans/q3.md" }] }] }];
+		renderWithSessionLinkHandler("[/tmp/ao/artifacts/worker-1/plans/q3.md](/tmp/ao/artifacts/worker-1/plans/q3.md), [`/tmp/ao/artifacts/worker-1/plans/q3.md`](/tmp/ao/artifacts/worker-1/plans/q3.md) and [`/tmp/ao/artifacts/worker-9/q3.md`](/tmp/ao/artifacts/worker-9/q3.md)", vi.fn());
+		const links = screen.getAllByRole("link");
+		expect(links).toHaveLength(3);
+		expect(links[0]).toHaveAttribute("href", "ao://sessions/project/worker-1/artifacts/plans/q3.md");
+		for (const link of links) {
+			expect(link).toHaveAttribute("data-chat-chip", "");
+			expect(link.querySelector("[data-chip-label]")).toHaveTextContent(/^q3\.md$/);
+		}
+		cleanup();
+		// Words of its own stay, as code or not.
+		renderWithSessionLinkHandler("[Read `plans/q3.md`](/tmp/ao/artifacts/worker-1/plans/q3.md)", vi.fn());
+		expect(screen.getByRole("link")).toHaveTextContent(/^Read plans\/q3\.md$/);
+	});
+
+	it.each([
+		["See https://example.com/docs then needle.", "https://example.com/docs", "example.com"],
+		["See <https://example.com/caf\u00c9> then needle.", "https://example.com/caf\u00c9", "example.com"],
+		["Read `/tmp/ao/artifacts/worker-1/plans/q3.md` then needle.", "/tmp/ao/artifacts/worker-1/plans/q3.md", "q3.md"],
+		["Read [/tmp/ao/artifacts/worker-1/My Guide.md](</tmp/ao/artifacts/worker-1/My Guide.md>) then needle.", "/tmp/ao/artifacts/worker-1/My Guide.md", "My Guide.md"],
+	])("keeps find offsets and quotes on a shortened chip's own source: %s", (source, written, label) => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", artifactFiles: [{ path: "plans/q3.md" }, { path: "My Guide.md" }] }] }];
+		const { container } = renderWithQueries(<BubbleReplies.Provider value><ChatLinkProvider onSessionLinkOpen={vi.fn()}><ChatMarkdown text={source} /></ChatLinkProvider></BubbleReplies.Provider>);
+		expect(container.querySelector("[data-chip-label]")).toHaveTextContent(label);
+		expect(renderedFindBlocks(container).map((block) => block.text)).toEqual(findBlocks(source, true));
+		const range = document.createRange();
+		range.selectNodeContents(container.querySelector("[data-chip-text]")!);
+		expect(captureExcerptSnapshot(container, range, source).snapshot.rawText).toBe(written);
+	});
+
+	it("never nests a session link inside a session chip whose words are code", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", title: "Audit usage" }] }];
+		renderWithSessionLinkHandler("Ask [`worker-1`](ao://sessions/project/worker-1).", vi.fn());
+		const links = screen.getAllByRole("link");
+		expect(links).toHaveLength(1);
+		expect(links[0]).toHaveAttribute("data-chat-chip", "");
+		expect(links[0]!.querySelector("a")).toBeNull();
+	});
+
+	it("chips a link into an artifacts folder the session doesn't list, named by its file", () => {
+		renderWithSessionLinkHandler("[/tmp/ao/artifacts/worker-9/notes.md](/tmp/ao/artifacts/worker-9/notes.md)", vi.fn());
+		const link = screen.getByRole("link");
+		expect(link).toHaveAttribute("data-chat-chip", "");
+		expect(link.querySelector("[data-chip-label]")).toHaveTextContent(/^notes\.md$/);
 	});
 
 	it("offers path actions on an absolute artifact reference while preserving its artifact link", async () => {
@@ -1066,6 +1253,16 @@ describe("ChatMarkdown", () => {
 		expect(container).toHaveTextContent("Approve deployment or the guide");
 		expect(screen.queryByRole("link", { name: "Approve deployment" })).not.toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "the guide" })).toHaveAttribute("href", "ao://sessions/project/worker-1/artifacts/guide.md");
+	});
+
+	it("keeps a listed artifact's bare name or path written as code inert in safe-origin text", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", artifactFiles: [{ path: "release-notes.md" }, { path: "plans/q3.md" }] }] }];
+		renderWithQueries(<ChatLinkProvider sessionId="worker-1" onSessionLinkOpen={vi.fn()} onFileOpen={vi.fn()}>
+			<ChatMarkdown safeOrigin text="Wrote `release-notes.md` and `/tmp/ao/artifacts/worker-1/plans/q3.md`." />
+		</ChatLinkProvider>);
+		expect(screen.queryByRole("link")).not.toBeInTheDocument();
+		expect(screen.getByText("release-notes.md").tagName).toBe("CODE");
+		expect(screen.getByText("/tmp/ao/artifacts/worker-1/plans/q3.md").tagName).toBe("CODE");
 	});
 
 	it("opens a listed artifact's file linked with a line, a query or a Windows path as that artifact", () => {
@@ -1251,7 +1448,10 @@ describe("ChatMarkdown", () => {
 				body: "Filed it\nartifact: issue#42.md", createdAt: "2026-10-28T12:00:00Z",
 			}]} />
 		</ChatLinkProvider>);
-		expect(screen.getByRole("link", { name: "worker-1/why?.md" })).toHaveAttribute("href", "ao://sessions/project/worker-1/artifacts/why%3F.md");
+		// Inline code reads as the artifact's chip, named by its file.
+		const chip = screen.getByRole("link", { name: "worker-1/why?.md" });
+		expect(chip.querySelector("[data-chip-label]")).toHaveTextContent(/^why\?\.md$/);
+		expect(chip).toHaveAttribute("href", "ao://sessions/project/worker-1/artifacts/why%3F.md");
 		expect(screen.getByRole("link", { name: "issue#42.md" })).toHaveAttribute("href", "ao://sessions/project/worker-1/artifacts/issue%2342.md");
 	});
 
@@ -1290,9 +1490,9 @@ describe("ChatMarkdown", () => {
 					</ChatImageSourceProvider>
 				</ChatLinkProvider>,
 			);
-			await userEvent.click(screen.getByRole("button", { name: "plan.md" }));
+			await userEvent.click(screen.getByRole("button", { name: /^Plan/ }));
 			expect(openSession).toHaveBeenCalledWith(workerLink);
-			await userEvent.click(screen.getByRole("button", { name: "Open plan.md, created in this turn" }));
+			await userEvent.click(screen.getByRole("button", { name: "Open Plan, created in this turn" }));
 			expect(openArtifact).toHaveBeenCalledWith({ path: "plan.md" });
 		} finally {
 			vi.unstubAllGlobals();
@@ -1307,7 +1507,7 @@ describe("ChatMarkdown", () => {
 			<ReplyArtifactCards hrefs={["ao://sessions/project/worker-1/artifacts/shot.png"]} />
 		</ChatLinkProvider></QueryClientProvider>;
 		const view = render(cards());
-		expect(screen.queryByRole("button", { name: /shot\.png/ })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /^Shot/ })).not.toBeInTheDocument();
 		view.rerender(cards());
 		expect(reread).toHaveBeenCalledTimes(1);
 		expect(reread).toHaveBeenCalledWith({ queryKey: ["workspaces"] });
@@ -1315,7 +1515,7 @@ describe("ChatMarkdown", () => {
 		vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
 		try {
 			view.rerender(cards());
-			expect(screen.getByRole("button", { name: /shot\.png/ })).toBeInTheDocument();
+			expect(screen.getByRole("button", { name: /^Shot/ })).toBeInTheDocument();
 		} finally {
 			vi.unstubAllGlobals();
 		}

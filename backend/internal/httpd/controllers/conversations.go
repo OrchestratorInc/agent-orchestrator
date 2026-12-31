@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -168,12 +169,14 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/side-chats/launch/retire", c.retireSideLaunch)
 	r.Post("/sessions/{sessionId}/chat-view", c.setChatView)
 	r.Get("/sessions/{sessionId}/conversation", c.snapshot)
+	r.Get("/sessions/{sessionId}/conversation/output", c.activityOutput)
 	r.Get("/sessions/{sessionId}/task", c.taskStatus)
 	r.Post("/sessions/{sessionId}/conversation/messages", c.send)
 	r.Post("/sessions/{sessionId}/conversation/prompt-suggestion", c.promptSuggestion)
 	r.Post("/sessions/{sessionId}/conversation/approvals/{requestId}/resolve", c.resolve)
 	r.Post("/sessions/{sessionId}/conversation/inputs/{requestId}/resolve", c.resolveInput)
 	r.Post("/sessions/{sessionId}/conversation/questions", c.askQuestions)
+	r.Post("/sessions/{sessionId}/conversation/objective-suggestion", c.suggestObjective)
 	r.Post("/sessions/{sessionId}/conversation/interrupt", c.interrupt)
 	r.Post("/sessions/{sessionId}/stop-turn", c.stopTurn)
 	r.Get("/sessions/{sessionId}/subagent-result", c.subagentResult)
@@ -1235,17 +1238,38 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CONVERSATION_CURSOR_INVALID", "settledThrough must be a positive integer", nil)
 		return
 	}
-	var snapshot chatsvc.Snapshot
-	if paged, ok := c.Svc.(pagedConversationService); ok {
-		snapshot, err = paged.SnapshotPage(r.Context(), session, before, after, limit)
-	} else {
-		snapshot, err = c.Svc.Snapshot(r.Context(), session)
-	}
+	response, err := c.readPage(r.Context(), session, before, after, limit, outputLimit, settledThrough, query.Get("settledDigest"))
 	if err != nil {
 		writeConversationErrorWithCode(w, r, err, "CONVERSATION_READ_FAILED", "Conversation read failed")
 		return
 	}
-	response := conversationTailResponse(snapshot, settledThrough, query.Get("settledDigest"))
+	envelope.WriteJSON(w, http.StatusOK, response)
+}
+
+var errConversationsUnavailable = errors.New("conversations are not available")
+
+// ReadPage is the conversation page GET /sessions/{id}/conversation serves, for
+// a caller that already validated the cursors: the event stream builds the rows
+// it pushes from the same read, so a pushed row is byte-for-byte a page row.
+func (c *ConversationsController) ReadPage(ctx context.Context, session domain.SessionID, before, after, limit, outputLimit int64) (ConversationSnapshotResponse, error) {
+	return c.readPage(ctx, session, before, after, limit, outputLimit, 0, "")
+}
+
+func (c *ConversationsController) readPage(ctx context.Context, session domain.SessionID, before, after, limit, outputLimit, settledThrough int64, settledDigest string) (ConversationSnapshotResponse, error) {
+	if c.Svc == nil {
+		return ConversationSnapshotResponse{}, errConversationsUnavailable
+	}
+	var snapshot chatsvc.Snapshot
+	var err error
+	if paged, ok := c.Svc.(pagedConversationService); ok {
+		snapshot, err = paged.SnapshotPage(ctx, session, before, after, limit)
+	} else {
+		snapshot, err = c.Svc.Snapshot(ctx, session)
+	}
+	if err != nil {
+		return ConversationSnapshotResponse{}, err
+	}
+	response := conversationTailResponse(snapshot, settledThrough, settledDigest)
 	if outputLimit > 0 {
 		for _, activity := range response.Activities {
 			capActivityOutput(activity.Detail, int(outputLimit))
@@ -1256,7 +1280,41 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 	response.SupportsExcerpts = true
 	response.SupportsFileReferences = true
 	response.SupportsSteerExcerpts = true
-	envelope.WriteJSON(w, http.StatusOK, response)
+	return response, nil
+}
+
+// activityOutput serves the whole output of the activity at one sequence, for
+// a client whose page cut it to its head and tail. It reads the same one-row
+// page a client would read for it, and answers with only the output: the rest
+// of that page is metadata the client already holds.
+func (c *ConversationsController) activityOutput(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/conversation/output")
+		return
+	}
+	sequence, err := strconv.ParseInt(r.URL.Query().Get("sequence"), 10, 64)
+	if err != nil || sequence < 1 || sequence == math.MaxInt64 {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CONVERSATION_CURSOR_INVALID", "sequence must be a positive integer", nil)
+		return
+	}
+	var after int64
+	if sequence > 1 {
+		after = sequence - 1
+	}
+	page, err := c.ReadPage(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), sequence+1, after, 1, 0)
+	if err != nil {
+		writeConversationErrorWithCode(w, r, err, "CONVERSATION_READ_FAILED", "Conversation read failed")
+		return
+	}
+	for _, activity := range page.Activities {
+		if activity.Sequence != sequence {
+			continue
+		}
+		output, _ := activity.Detail["output"].(string)
+		envelope.WriteJSON(w, http.StatusOK, ConversationOutputResponse{ID: activity.ID, Revision: activity.Revision, Output: output})
+		return
+	}
+	envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "CONVERSATION_OUTPUT_NOT_FOUND", "no activity at that sequence", nil)
 }
 
 // outputElision joins the head and tail of a cut command output.
@@ -1565,10 +1623,12 @@ func (c *ConversationsController) askQuestions(w http.ResponseWriter, r *http.Re
 			options = append(options, askuser.Option{Label: option.Label, Description: option.Description})
 		}
 		questions = append(questions, askuser.Question{
-			Question: question.Question, Header: question.Header, Options: options, MultiSelect: question.MultiSelect,
+			Question: question.Question, Header: question.Header, Context: question.Context, Options: options, MultiSelect: question.MultiSelect,
+			ReviewPR: question.ReviewPR, ReviewAsked: question.ReviewAsked,
 		})
 	}
-	if _, err := askuser.Validate(questions); err != nil {
+	questions, err := askuser.Validate(questions)
+	if err != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_QUESTIONS_INVALID", err.Error(), nil)
 		return
 	}
@@ -1584,6 +1644,30 @@ func (c *ConversationsController) askQuestions(w http.ResponseWriter, r *http.Re
 	envelope.WriteJSON(w, http.StatusOK, AskConversationQuestionsResponse{
 		Status: answer.Status, RequestID: answer.RequestID, Answers: answers,
 	})
+}
+
+func (c *ConversationsController) suggestObjective(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(interface {
+		SuggestObjective(ctx context.Context, id domain.SessionID, objective string, prWatch bool) error
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/objective-suggestion")
+		return
+	}
+	var req SuggestObjectiveRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	err := svc.SuggestObjective(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), strings.TrimSpace(req.Objective), req.PRWatch)
+	if errors.Is(err, chatsvc.ErrNotOrchestrator) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "NOT_ORCHESTRATOR", err.Error(), nil)
+		return
+	}
+	if err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (c *ConversationsController) stopTurn(w http.ResponseWriter, r *http.Request) {
@@ -1694,6 +1778,12 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	switch {
 	case errors.Is(err, chatsvc.ErrFileReferenceInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_FILE_REFERENCE_INVALID", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrReviewQuestionInvalid):
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_QUESTIONS_INVALID", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrReviewQuestionUserOnly):
+		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "CHAT_REVIEW_USER_ONLY", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrReviewQuestionChanged):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_QUESTION_CHANGED", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrOrchestratorPermissionsFixed):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_ORCHESTRATOR_PERMISSIONS_FIXED", err.Error(), nil)
 	case errors.Is(err, ports.ErrSessionNotFound):
@@ -2036,6 +2126,7 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 			HasRetryAttempt: turn.HasRetryAttempt,
 			HasHumanPrompt:  turn.HasHumanPrompt,
 			HasEventPrompt:  turn.HasEventPrompt,
+			UserPrompted:    turn.UserPrompted,
 			ErrorMessage:    turn.ErrorMessage,
 			FailureCode:     string(turn.FailureCode),
 			UsageLimit:      usageLimitPayload(turn.UsageLimit),

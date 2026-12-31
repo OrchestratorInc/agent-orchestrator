@@ -46,9 +46,11 @@ const (
 	PRSubscriptionNoChecksGrace = 2 * time.Minute
 	PRSubscriptionReadyGrace    = 45 * time.Second
 	// PRSubscriptionReviewQuiet is how long a PR must go without a push before review_addressed fires.
-	PRSubscriptionReviewQuiet  = 5 * time.Minute
-	MaxPRSubscriptionNoteChars = 1000
-	MaxActivePRSubscriptions   = 25
+	PRSubscriptionReviewQuiet = 5 * time.Minute
+	// PRSubscriptionReviewTextGrace outlasts the observer's review interval, so a verdict and its review wake once.
+	PRSubscriptionReviewTextGrace = 3 * time.Minute
+	MaxPRSubscriptionNoteChars    = 1000
+	MaxActivePRSubscriptions      = 25
 )
 
 // PRSubscriptionDeclined is the summary of a review_addressed watch the session canceled itself. Orchestrator does not
@@ -131,6 +133,13 @@ type PRSubscriptionBaseline struct {
 	ReviewIDs              []string  `json:"reviewIds,omitempty"`
 	CommentIDs             []string  `json:"commentIds,omitempty"`
 	ConversationCommentIDs []string  `json:"conversationCommentIds,omitempty"`
+	// Known is what the session was already told before the watch began, once KnownRead is set. Reported is what the
+	// watch's own delivery tells it.
+	KnownRead bool     `json:"knownRead,omitempty"`
+	Known     []string `json:"known,omitempty"`
+	Reported  []string `json:"reported,omitempty"`
+	// ReviewTextWaitAt is when changes were requested before the review itself was read.
+	ReviewTextWaitAt time.Time `json:"reviewTextWaitAt,omitzero"`
 
 	Review PRReviewBaseline `json:"review,omitzero"`
 }

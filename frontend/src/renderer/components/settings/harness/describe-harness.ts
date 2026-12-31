@@ -111,6 +111,7 @@ export function describeHarness(input: HarnessDescribeInput) {
 		account.organization,
 		account.provider,
 	].filter(Boolean).join(" · ") || undefined : undefined;
+	const accountUsage = account?.usage;
 	const rowAuthWorkflow = input.authWorkflow;
 	const authBusy = Boolean((rowAuthWorkflow && rowAuthWorkflow.phase !== "finished") || authState?.pending);
 	const needsLogin = needsHarnessLogin(authPlan, authStatus);
@@ -179,7 +180,7 @@ export function describeHarness(input: HarnessDescribeInput) {
 	return {
 		agentId, plan, job, isInstalled, isBuiltIn, isUnusedBuiltIn, availableMethods, installMethod, methodId, maintenanceMethod, canUpdate, manualOnly, updateReason,
 		advisoryQuery, advisory, updateUnknown, updateAvailable, currentVersion, busy, failed, jobFailed, currentOperation, readinessAgent,
-		authPlan, authState, authStatus, authSummary, authTone, renewsOnRun, loginUnconfirmed, perplexityNotConnected, perplexityFolderMissing, canConnect, unverifiedProvider, accountDescription, rowAuthWorkflow, authBusy, needsLogin, showSetup, isSetupAction, isDocumentationAction, canRelogin,
+		authPlan, authState, authStatus, authSummary, authTone, renewsOnRun, loginUnconfirmed, perplexityNotConnected, perplexityFolderMissing, canConnect, unverifiedProvider, accountDescription, accountUsage, rowAuthWorkflow, authBusy, needsLogin, showSetup, isSetupAction, isDocumentationAction, canRelogin,
 		showUpdate, hasDiagnostics, installWarning, rowError, versionText, versionUnverified, updatedAt: input.updatedAt, progressLabel, installationPending, installNote, listTone, statusLabel,
 	};
 }

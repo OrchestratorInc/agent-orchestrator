@@ -32,8 +32,8 @@ var builtInV2PromptHash = sync.OnceValue(func() string {
 		AdditionalSections: []string{
 			workspaceOrchestratorPrompt(nil),
 			ownedRootPrompt(domain.KindOrchestrator, nil),
-			placeholder.orchestratorV2SkillPointer(true),
-			remoteBrowser.orchestratorV2SkillPointer(true),
+			placeholder.orchestratorV2SkillPointer(true, true),
+			remoteBrowser.orchestratorV2SkillPointer(true, true),
 			computerUsePrompt(user, ""),
 			computerUsePrompt(user, user),
 			placeholder.artifactPrompt(user, true),
@@ -84,7 +84,6 @@ var v2Words = []string{
 	"`ao project get ", "`ao orchestrator get ",
 	"`ao project set-config ", "`ao orchestrator set-config ",
 	"## Project Context\n\n- Project: ", "## Where You Work\n\n- Orchestrator ID: ",
-	"This project leaves starting a review to people", "Your rules leave starting a review to people",
 	"This project asks workers to request it", "Your rules ask you to request it",
 	"## Project Rules", "## Your Rules",
 	"questions about the project's commands and workflow", "questions about your commands and workflow",

@@ -72,9 +72,12 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 	if err := s.ClaimChatControllerGeneration(ctx, session.ID, "gen-1"); err != nil {
 		t.Fatal(err)
 	}
-	msg := domain.ConversationMessage{ID: "u1", Text: "Thanks", Origin: domain.MessageOriginHuman}
+	msg := domain.ConversationMessage{ID: "u1", Text: "[now] explain this tag", Origin: domain.MessageOriginHuman}
 	if _, err := s.AppendUserMessage(ctx, conversation.ID, session.ID, "gen-1", msg, "turn-u1", histClock); err != nil {
 		t.Fatal(err)
+	}
+	if got, err := s.SessionLatestMessages(ctx, []domain.SessionID{session.ID}); err != nil || got[session.ID] != "[now] explain this tag" {
+		t.Fatalf("preview = %v, %v; want the person's prompt as they wrote it", got, err)
 	}
 	if err := s.AdoptProviderTurn(ctx, conversation.ID, session.ID, "gen-1", "turn-a1", "provider-turn", histClock.Add(time.Second)); err != nil {
 		t.Fatal(err)
@@ -134,7 +137,7 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 		}
 	}
 	wake("1", "[digest] A merged the schema change.")
-	expect("Orchestrator V1 hides nothing", "[digest] A merged the schema change.")
+	expect("Orchestrator V1 hides only the tag", "A merged the schema change.")
 	if err := s.SetOrchestratorMode(ctx, domain.OrchestratorModeV2, at); err != nil {
 		t.Fatal(err)
 	}
@@ -152,6 +155,23 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 	expect("silent reply", "Checkout is blocked.")
 	turn("5", domain.MessageOriginHuman, "Nothing new since the merge.")
 	expect("plain reply in the user's turn", "Nothing new since the merge.")
+	turn("dots", domain.MessageOriginHuman, "**…**")
+	expect("reply of only an ellipsis", "Nothing new since the merge.")
+	wake("told-dots", "…")
+	deliver("told-dots", "…", `{"kind":"tell","text":"…"}`)
+	expect("tell of only an ellipsis", "Nothing new since the merge.")
+	wake("told-after-dots", "…")
+	deliver("told-after-dots", "…", `{"kind":"tell","text":"…","detail":"Nightly is green."}`)
+	expect("tell that opens with an ellipsis", "Nightly is green.")
+	wake("digest-dots", "…")
+	deliver("digest-dots", "While you were away", `{"kind":"digest","text":"While you were away","items":["…","Audit is clean."]}`)
+	expect("digest whose first line is only an ellipsis", "Audit is clean.")
+	wake("digest-only-dots", "…")
+	deliver("digest-only-dots", "While you were away", `{"kind":"digest","text":"While you were away","items":["…","..."]}`)
+	expect("digest of only ellipses", "Audit is clean.")
+	turn("code-dots", domain.MessageOriginHuman, "    ...")
+	expect("ellipsis indented as code", "    ...")
+	turn("ends-in-dots", domain.MessageOriginHuman, "Nothing new since the merge.")
 
 	open := func(n string) {
 		t.Helper()
@@ -214,6 +234,29 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 			t.Fatalf("TurnFromSubagent(%s) = %v, %v; want %v", id, got, err, want)
 		}
 	}
+	switched := func(n, event, item string) {
+		t.Helper()
+		at = at.Add(time.Minute)
+		if err := s.UpsertActivity(ctx, conversation.ID, "", domain.ConversationActivity{
+			ID: "switch-" + n, Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Summary: event,
+			Detail: json.RawMessage(`{"event":"` + event + `"}`), ProviderItemID: domain.OrchestratorMarkerProviderItemID(item, int64(len(n))),
+		}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	turn("9", domain.MessageOriginHuman, "[digest] D is green.")
+	switched("1", domain.OrchestratorV1Event, domain.OrchestratorV1ProviderItemID)
+	if err := s.SetOrchestratorMode(ctx, domain.OrchestratorModeV1, at); err != nil {
+		t.Fatal(err)
+	}
+	expect("a digest reply from V2, back in V1", "[note] All green.")
+	wake("10", "[digest] E merged.")
+	expect("a reply tagged in V1", "E merged.")
+	switched("22", domain.OrchestratorV2Event, domain.OrchestratorV2ProviderItemID)
+	if err := s.SetOrchestratorMode(ctx, domain.OrchestratorModeV2, at); err != nil {
+		t.Fatal(err)
+	}
+	expect("the same reply, back in V2", "E merged.")
 	turn("8", domain.MessageOriginHuman, "[silent](https://x.dev) is documented.")
 	expect("a link that reads like a tag", "[silent](https://x.dev) is documented.")
 }

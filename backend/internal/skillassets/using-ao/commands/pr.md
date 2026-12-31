@@ -26,6 +26,55 @@ session's branch or lives under the session's namespace.
 Link the provider issue in the body when there is one. Include a concise summary,
 the tests you ran, and known risks or follow-ups.
 
+### Pictures and recordings
+
+Before/after pictures and recordings are proof for the PR's reviewers, not
+artifacts. Write them to the system temp directory, attach them to the PR, and
+show them in the chat with `ao media`. Do not write them to the artifact
+directory or register them unless the human asked to keep the files. Do not
+commit them to the PR's branch. Leave out private data: anyone who can read the
+PR can see them.
+
+On GitHub, `gh` 2.99 or newer uploads PNG, JPEG, GIF, WebP, SVG, MP4, MOV and
+WebM files:
+
+```sh
+dir="${TMPDIR:-/tmp}"
+gh pr create --title "<title>" --body-file "$dir/body.md" \
+  --attach "$dir/before.png" --attach "$dir/after.png"
+gh pr edit <number> --attach "$dir/after.png"
+```
+
+A body that already names the file, as in `![Before](./before.png)`, gets the
+uploaded link in its place, so tables work; a path in a `--body-file` is read
+from that file's folder. Other files are added at the end of the body. If some
+uploads fail, the command exits non-zero but `gh pr create` has still made the
+PR and printed its URL: add the missing files with `gh pr edit`, and do not
+create it again.
+
+When `gh pr create --help` does not list `--attach`, follow the repository's own
+way to attach media if it documents one. Otherwise, on a public repository,
+push the files to a separate branch, which leaves your checkout and the PR's
+branch alone, and link them from the PR body:
+
+```sh
+dir="${TMPDIR:-/tmp}"
+before=$(git hash-object -w --no-filters "$dir/before.png") &&
+after=$(git hash-object -w --no-filters "$dir/after.png") &&
+tree=$(printf '100644 blob %s\t%s\n' "$before" before.png "$after" after.png | git mktree) &&
+commit=$(git commit-tree "$tree" -m "PR media") &&
+git push origin "${commit}:refs/heads/<pr-branch>-assets" &&
+echo "![Before](https://raw.githubusercontent.com/<owner>/<repo>/$commit/before.png)"
+```
+
+Keep the `&&`: a push with an empty `$commit` deletes the branch. Keep that
+branch: the links stop working without it. On a private repository
+such links do not show for reviewers, so do not use this there. On GitLab, upload each file with the
+project uploads API and put the Markdown it returns in the MR. If you cannot
+upload, show the media in the chat, and say in the PR and in your report that it
+is missing and why, such as a `gh` that needs an update. Do not register it
+instead.
+
 Right after creating it, run
 `ao session claim-pr "$AO_SESSION_ID" <pr-url> --no-takeover`, unless it already
 shows on this session: branch attribution runs on a poll and can lag. Use the full
@@ -90,6 +139,10 @@ Orchestrator wakes this session once, with the current PR state and your
 `note`. Prefer `ci_finished` over `ci_passed` when waiting on CI so you also
 wake on failures (even when auto-fix CI is off) and on repos with no checks
 configured. Subscribe again after a new push if you still need the result.
+When this session is sent the same event anyway (failing CI, a review, a
+comment, a conflict), the watch joins that message, which then ends with your
+note. A new watch on `approved`, `changes_requested` or `merge_conflict` skips
+what this session was already told and waits for the next one.
 
 In Chat sessions, call the `pr_watch` tool (`pr_watch_list` / `pr_watch_cancel`
 to inspect or cancel). Omit `pr` when this session owns one open PR. Supported

@@ -8,6 +8,7 @@ import { useSharedValue } from "react-native-reanimated";
 import { useRefreshActions } from "../useRefreshActions";
 import { backOr } from "../backNavigation";
 import { CloudChatScope } from "../chat/cloudRenderSource";
+import { ambiguousMention, BOT_MENTION_SWITCH_COPY, mentionedBots, type ComposerBot } from "../chat/botMentions";
 import { ChatComposer, CHIP_PERSON_SIZE } from "../chat/ChatComposer";
 import { artifactLink, sessionLink } from "../chat/automationMessages";
 import { ChatLinkProvider } from "../chat/ChatMarkdown";
@@ -97,13 +98,16 @@ import { OrchestratorChatContext } from "../chat/orchestratorChatContext";
 import type { ResponseQuoteRequest } from "../chat/responseQuotes";
 import { useExperiment } from "../experiments/store";
 import { SettingUpPage } from "../orchestrator/SettingUpPage";
-import { markCloudRepliesRead } from "../orchestrator/unreadReplies";
+import { latestShownMessage } from "../orchestrator/latestMessage";
+import { markCloudRepliesRead, readUntilOf } from "../orchestrator/unreadReplies";
+import { useMarkChatRead } from "../chat/useMarkChatRead";
 import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorNames, useOrchestratorPresentation } from "../orchestrator/useOrchestratorPresentation";
 import { queuedMessageActions } from "./queuedMessages";
 import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups, SHARE_FEATURE } from "./sessionMenu";
 import { useCloudStartup } from "./startup";
 import { cloudTurnLifecycle } from "./turnLifecycle";
 import { useCloudConversation } from "./useCloudConversation";
+import { ORCHESTRATOR_MENTIONS_FEATURE, useCloudComposerBots } from "./useCloudComposerBots";
 import { useComposerLease } from "./useComposerLease";
 import { SharedComposerNotice } from "./SharedComposerNotice";
 import { SessionPeopleStack, showSessionPeople } from "./SessionPeopleStack";
@@ -279,6 +283,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	const composerMeasured = useSharedValue(false);
 	// Whether `composerHeight` is a padding to open the conversation with (see ChatSessionScreen).
 	const [composerPadded, setComposerPadded] = useState(false);
+	const [timelineShown, setTimelineShown] = useState(false);
 	const [composerOpens] = useState(() => composerOpening("cloud"));
 	// Whether the composer is a request card, read where it lays out (above the card's own state).
 	const composerIsCard = useRef(false);
@@ -325,18 +330,36 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	const { name: faceName, look: faceLook, character: faceCharacter } = orchestratorFace ?? {};
 	// A new orchestrator, until its hello: its face, not a workspace's checklist.
 	const settingUp = useOrchestratorSetup(snapshot ?? undefined, { orchestrator: Boolean(orchestratorFace), starting: Boolean(startup), failed: terminated || Boolean(startup?.failed), justMade });
+	const bots = useCloudComposerBots(client, orgId, sessionId, !isShared && !readOnly && !terminated && org?.offering?.features?.includes(ORCHESTRATOR_MENTIONS_FEATURE) === true);
 	const orchestratorChat = useMemo(() => ({
+		lookOf: (projectId: string) => bots?.find((bot) => bot.projectId === projectId)?.look,
 		on: orchestratorOn,
+		botReplies: true,
 		v2: faceName !== undefined,
 		tint: faceLook ? botBubbleHex(faceLook, scheme) : undefined,
 		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
 		settingUp,
-	}), [faceCharacter, faceLook, faceName, orchestratorOn, scheme, settingUp]);
-	// Cloud keeps no read mark: this phone remembers what it showed, for the unread count.
+	}), [bots, faceCharacter, faceLook, faceName, orchestratorOn, scheme, settingUp]);
+	// This phone remembers what it showed, so its own count clears at once.
 	const shownReplyAt = useMemo(() => (orchestratorFace && snapshot ? Math.max(0, ...snapshot.items.map((item) => Date.parse(item.createdAt) || 0)) : 0), [orchestratorFace, snapshot]);
 	const readingId = focused ? session?.id : undefined;
 	const visit = useReadingVisit(orchestratorFace && snapshot ? `cloud.${sessionId}` : undefined, onScreen && foreground && current === "chat", snapshot?.latestSequence);
 	useEffect(() => { if (readingId && shownReplyAt) void markCloudRepliesRead(readingId, shownReplyAt); }, [readingId, shownReplyAt]);
+	// Cloud keeps the mark for the person's other devices.
+	const newestReply = useMemo(() => {
+		const newest = orchestratorFace && snapshot ? Math.max(0, ...(latestShownMessage(snapshot, true)?.replies ?? [])) : 0;
+		return newest ? new Date(newest).toISOString() : undefined;
+	}, [orchestratorFace, snapshot]);
+	const reportRead = useCallback(async (id: string, upTo: string) => {
+		if (!ownOrgId) return;
+		// An older control plane has no read marks: nothing to try again.
+		await client.markSessionRead(ownOrgId, id, upTo).catch((error: unknown) => { if (!(error instanceof CloudError && error.status === 404)) throw error; });
+	}, [client, ownOrgId]);
+	useMarkChatRead(
+		timelineShown && onScreen && foreground && current === "chat",
+		ownOrgId && session && newestReply && conversation.historySettled ? { id: session.id, unread: Date.parse(newestReply) > readUntilOf(session.readAt), replyAt: newestReply } : undefined,
+		reportRead,
+	);
 	const title = orchestratorFace?.name || session?.displayName?.trim() || (session?.kind === "orchestrator" ? "Orchestrator" : cloudAgentLabel(harness));
 	const headerState = snapshot?.controller.state ?? (terminated ? "stopped" : undefined);
 	// Whether this view has seen the agent connected or working: after that, the
@@ -552,6 +575,9 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		const sources = composerUploadSources(images, resources, cloudUploadDeps.readBytes);
 		if (sources.length && (!attachmentLimit || !orgId)) throw new AoError("CLOUD_ATTACHMENTS_UNAVAILABLE", "This organization's plan doesn't take attachments.");
 		if (sources.length > MAX_CLOUD_ATTACHMENTS) throw new AoError("CLOUD_ATTACHMENTS_TOO_MANY", `A message can carry up to ${MAX_CLOUD_ATTACHMENTS} files.`);
+		refuseAmbiguousMention(text, bots);
+		const mentions = mentionedBots(text, bots);
+		if (mentions.length && (pendingSwitch || agentSwitchRunning || switchedTo)) throw new AoError("BOT_MENTION_DURING_SWITCH", BOT_MENTION_SWITCH_COPY);
 		const attachmentIds: string[] = [];
 		for (const source of sources) {
 			const uploaded = await uploadCloudSource(client, { orgId: orgId!, sessionId }, source, attachmentLimit!, cloudUploadDeps.sha256);
@@ -562,10 +588,10 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		// before the switched session is read, is the new agent's too.
 		const afterSwitch = Boolean(pendingSwitch) || Boolean(agentSwitchRunning) || Boolean(switchedTo);
 		if (pendingSwitch) await startAgentSwitch(pendingSwitch);
-		await sendMessage(text, attachmentIds, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}), ...(excerpts?.[0] ? { excerpt: excerpts[0] } : {}) });
+		await sendMessage(text, attachmentIds, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}), ...(excerpts?.[0] ? { excerpt: excerpts[0] } : {}), ...(mentions.length ? { mentions } : {}) });
 		leaseRef.current.sent();
 		return `${Date.now()}`;
-	}, [agentSwitchRunning, attachmentLimit, client, orgId, pendingSwitch, sendMessage, sessionId, startAgentSwitch, switchedTo]);
+	}, [agentSwitchRunning, attachmentLimit, bots, client, orgId, pendingSwitch, sendMessage, sessionId, startAgentSwitch, switchedTo]);
 	// Each message from the composer counts once, delivered or not (messagesSent.ts).
 	const send = useCallback(
 		(...args: Parameters<typeof sendUntracked>) => trackMessageSent("chat", () => sendUntracked(...args)),
@@ -672,6 +698,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		// A picked agent takes the next message, so it starts the switch as a send does
 		// (and is counted there).
 		if (pendingSwitch) return send(text);
+		refuseAmbiguousMention(text, bots);
 		// A steer with no turn left to join is sent as a message: the new agent's, after a switch.
 		const afterSwitch = Boolean(agentSwitchRunning) || Boolean(switchedTo);
 		return trackMessageSent("chat", async () => {
@@ -679,7 +706,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 			leaseRef.current.sent();
 			return `${Date.now()}`;
 		});
-	}, [agentSwitchRunning, pendingSwitch, send, steerTurn, switchedTo]);
+	}, [agentSwitchRunning, bots, pendingSwitch, send, steerTurn, switchedTo]);
 
 	// The worker's Plan mode (Claude Code), as a switch among the composer's settings.
 	const planOn = Boolean(conversation.settings.plan);
@@ -1185,6 +1212,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 								topInset={bannersHeight}
 								bottomInset={composerHeight}
 								insetsPending={!composerPadded}
+								onShownChange={setTimelineShown}
 								keyboardOffset={chatKeyboard.listKeyboardOffset}
 								composerGrowth={composerFieldGrowth}
 								cardGlide={cardGlide}
@@ -1218,6 +1246,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 					machine={CLOUD_HOST_ID}
 					// Desktop offers Ultracode on a machine's own chats only.
 					cloud
+					bots={bots}
 					config={null}
 					snapshot={shownSnapshot ?? snapshot}
 					// The starting session's brief, else the message the worker takes
@@ -1295,6 +1324,12 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 
 const NO_SKILLS: never[] = [];
 const NO_MODELS: never[] = [];
+
+/** A mention that could mean another orchestrator sends nothing until one is picked. */
+function refuseAmbiguousMention(text: string, bots: readonly ComposerBot[] | undefined) {
+	const name = ambiguousMention(text, bots);
+	if (name) throw new AoError("BOT_MENTION_AMBIGUOUS", `It isn't clear which orchestrator @${name} is. Pick it again from the @ list.`);
+}
 
 /** What a send or steer presents in a session someone else has open: the lease's grant while holding it. */
 function leaseGrant(lease: { shared: boolean; holding: boolean; epoch?: number }): { composerEpoch?: number } {

@@ -243,7 +243,7 @@ export type CloudAttachment = {
 	size: number;
 };
 export type TimelineMention = {
-	kind: "person" | "team";
+	kind: "person" | "team" | "orchestrator";
 	id: string;
 	name: string;
 };

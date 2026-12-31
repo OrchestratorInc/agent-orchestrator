@@ -317,6 +317,8 @@ export const aoBridge: AoBridge =
 		browser: {
 			nativeCompositionEnabled: false,
 			reconnectRuntime: async () => undefined,
+			giveBack: async () => undefined,
+			setAgentTurns: async () => undefined,
 			getRuntimeState: async () => ({ connected: false, connecting: false, rejected: false }),
 			ensure: async (sessionId: string) => ({
 				viewId: `preview:${sessionId}`,
@@ -505,6 +507,7 @@ export const aoBridge: AoBridge =
 		appState: {
 			firstRunLaunch: () => false,
 			sideBySide: () => false,
+			localOnly: () => false,
 			getMigration: async () => ({ status: "pending" }),
 			setMigration: async () => undefined,
 			getExperimentCohort: async () => null,
