@@ -55,6 +55,8 @@ let followTimer: ReturnType<typeof setTimeout> | undefined;
 let followedLayout = "";
 /** Where the mouse is in the tab, before zoom, while the picker is on. */
 let pointer: { x: number; y: number } | null = null;
+/** The page's dialogs, the last one opened at the end. */
+let modals: HTMLDialogElement[] = [];
 type AdjustmentLockName = "ratio" | "paddingHorizontal" | "paddingVertical" | "marginHorizontal" | "marginVertical";
 const emptyAdjustmentLocks = () => ({ ratio: false, paddingHorizontal: false, paddingVertical: false, marginHorizontal: false, marginVertical: false, ratioValue: 0 });
 let adjustmentLocks = emptyAdjustmentLocks();
@@ -217,6 +219,7 @@ ipcRenderer.on("browser:annotation:setMode", (_event, input: BrowserAnnotationPa
 ipcRenderer.on("browser:annotation:pickEvent", (_event, name: string) => {
 	pickEvent = name;
 	window.addEventListener(name, handlePick, true);
+	shadow?.addEventListener(name, handleOverlayPick, true);
 });
 
 ipcRenderer.on("browser:annotation:pointer", (_event, next: typeof pointer) => {
@@ -1703,7 +1706,7 @@ function refreshPositions(): void {
 	const textarea = form?.querySelector<HTMLTextAreaElement>(".composer-note");
 	const rect = targetRect(session.draft.target);
 	// Resizing the element from the panel leaves the panel where it is.
-	if (rect && (rect.left !== composerAnchorRect?.left || rect.top !== composerAnchorRect.top)) composerAnchorRect = copyRect(rect);
+	if (rect && (!session.draft.adjustments.length || rect.left !== composerAnchorRect?.left || rect.top !== composerAnchorRect.top)) composerAnchorRect = copyRect(rect);
 	if (form && textarea && composerAnchorRect) resizeAndPositionComposer(form, textarea, composerAnchorRect, true);
 }
 
@@ -1806,8 +1809,10 @@ function ensureOverlay(): ShadowRoot {
 
 /** Above the page's dialogs and popovers. While a modal dialog is open, only what is inside it can be used. */
 function raiseOverlay(event?: Event): void {
-	if (!host || event?.target === host) return;
-	const parent = [...document.querySelectorAll("dialog")].filter((dialog) => dialog.matches(":modal")).at(-1) ?? document.documentElement;
+	const toggled = event?.target;
+	if (toggled instanceof HTMLDialogElement) modals = [...modals.filter((dialog) => dialog !== toggled && dialog.isConnected), toggled];
+	if (!host || toggled === host) return;
+	const parent = modals.filter((dialog) => dialog.matches(":modal")).at(-1) ?? document.documentElement;
 	if (host.parentElement !== parent) parent.appendChild(host);
 	else host.hidePopover?.();
 	host.showPopover?.();

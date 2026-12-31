@@ -4236,6 +4236,8 @@ export function createBrowserViewHost(
         ...(snapshot ? { snapshot } : {}),
       };
       shellWebContents.send("browser:annotation:submitted", forwarded);
+      const front = browserSession.tabs.get(browserSession.activeTabId);
+      if (front?.annotationEnabled) pushAnnotationState(options, front);
     });
   };
 
