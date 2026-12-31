@@ -10,7 +10,7 @@ import (
 
 // A turn the provider rejected (for example a model the account cannot use)
 // leaves the session idle. `ao session history` must show that the request
-// failed and why, not "no completed turns yet", or the caller resends blind.
+// failed and why, not "no finished turns yet", or the caller resends blind.
 func TestChatHandoffTurnsReportAFailedTurnWithItsError(t *testing.T) {
 	turns := []domain.ConversationTurn{{
 		ID: "t1", State: domain.TurnStateFailed,
@@ -26,6 +26,7 @@ func TestChatHandoffTurnsReportAFailedTurnWithItsError(t *testing.T) {
 		t.Fatalf("chatHandoffTurns = %+v, want the failed turn", got)
 	}
 	if got[0].UserRequest != "set up tests for ops.py" ||
+		!got[0].Failed || got[0].ErrorMessage != turns[0].ErrorMessage ||
 		!strings.HasPrefix(got[0].AgentResponse, "(turn failed: ") ||
 		!strings.Contains(got[0].AgentResponse, "is not available for this account") {
 		t.Fatalf("failed turn = %+v", got[0])
