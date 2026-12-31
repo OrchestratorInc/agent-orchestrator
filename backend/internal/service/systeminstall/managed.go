@@ -748,11 +748,13 @@ func (s *Service) managedReleaseUsage(target Target) managedReleaseUsage {
 	record, ok := s.readManagedRecord(target)
 	targetDir := s.managedTargetDir(target)
 	entries, err := os.ReadDir(filepath.Join(targetDir, "versions"))
+	// Target before time: a switch in between leaves the old target, which the check under the gate rejects.
+	current := s.currentManagedRelease(targetDir)
 	link, linkErr := os.Lstat(filepath.Join(targetDir, "current"))
 	if !ok || err != nil || linkErr != nil || len(entries) < 2 {
 		return managedReleaseUsage{}
 	}
-	use := managedReleaseUsage{record: record, current: s.currentManagedRelease(targetDir), switched: link.ModTime()}
+	use := managedReleaseUsage{record: record, current: current, switched: link.ModTime()}
 	for _, entry := range entries {
 		use.releases = append(use.releases, entry.Name())
 	}
