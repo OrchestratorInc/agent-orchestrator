@@ -3577,6 +3577,39 @@ describe("ChatWorkspace timeline", () => {
 		before(reply, screen.getByText("Not today"));
 	});
 
+	it("keeps a mid-turn question in its turn when the turn's prompt is on an older page", () => {
+		const at = (second: number) => `2026-08-11T10:01:${String(second).padStart(2, "0")}Z`;
+		const say = (id: string, sequence: number, text: string): ConversationMessage => ({
+			kind: "message", id, turnId: "asked", sequence, revision: 0, role: "assistant", origin: "provider", text, streaming: false, createdAt: at(sequence),
+		});
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			hasMoreBefore: true,
+			oldestSequence: 4,
+			latestSequence: 6,
+			turns: [{ id: "asked", state: "completed", requestedAt: at(0), startedAt: at(0), completedAt: at(20) }],
+			items: [
+				{
+					kind: "activity", id: "question", sequence: 4, revision: 0, createdAt: at(4),
+					activityKind: "user_input", status: "resolved", summary: "Is the Pixel connected?", requestId: "codex-paged",
+					detail: { inputAsync: true, inputMode: "form", message: "Is the Pixel connected?", schema: { type: "object", properties: { answer: { type: "string", title: "Answer" } } } },
+					inputResponse: { action: "accept", content: { answer: "Pixel selected and unlocked" } },
+				},
+				say("after", 5, "Recording a trace."),
+				say("reply", 6, "The long frame starts when a code block is measured."),
+			],
+		};
+
+		render(<ChatWorkspace snapshot={snapshot} />);
+
+		const log = within(screen.getByRole("log", { name: "Conversation" }));
+		const answer = log.getByText("Pixel selected and unlocked");
+		const reply = log.getAllByText("The long frame starts when a code block is measured.").find((node) => node.hasAttribute("data-excerpt-kind"));
+		if (!reply) throw new Error("missing rendered reply");
+		expect(log.getByRole("button", { name: /Worked for/ }).compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(answer.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
 	it("keeps a question asked after the turn's reply below that reply when the turn settles", () => {
 		const at = (second: number) => `2026-08-11T10:01:${String(second).padStart(2, "0")}Z`;
 		const snapshot = (state: "running" | "completed"): ConversationSnapshot => ({

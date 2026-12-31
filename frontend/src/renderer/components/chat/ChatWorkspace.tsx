@@ -11266,11 +11266,12 @@ function turnsQuestionsWereAskedIn(snapshot: ConversationSnapshot, undrawn?: Rea
 		const before = snapshot.items.findLast((item) => item.sequence < question.sequence && (carriedInto.get(item) ?? item.turnId));
 		const runningThen = snapshot.turns.filter((turn) => {
 			const span = rows.get(turn.id);
-			if (!span || span.first > question.sequence || turn.rolledBack || undrawn?.has(turn.id)) return false;
+			if (!span || turn.rolledBack || undrawn?.has(turn.id)) return false;
 			const started = turn.startedAt ? Date.parse(turn.startedAt) : Number.NaN;
 			const completed = turn.completedAt ? Date.parse(turn.completedAt) : Number.NaN;
-			if (!Number.isFinite(at) || !Number.isFinite(started)) return turn.state === "running" || span.last > question.sequence;
-			return at >= started && (turn.state === "running" || (Number.isFinite(completed) ? at <= completed : span.last > question.sequence));
+			const spans = span.first <= question.sequence && (turn.state === "running" || span.last > question.sequence);
+			if (!Number.isFinite(at) || !Number.isFinite(started)) return spans;
+			return at >= started && (turn.state === "running" || (Number.isFinite(completed) ? at <= completed : spans));
 		});
 		const beside = before && (carriedInto.get(before) ?? before.turnId);
 		const turn = runningThen.find((entry) => entry.id === beside) ?? runningThen.at(-1);
