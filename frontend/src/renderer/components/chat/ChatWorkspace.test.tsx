@@ -3597,7 +3597,12 @@ describe("ChatWorkspace timeline", () => {
 		});
 
 		const { rerender } = render(<ChatWorkspace snapshot={snapshot("running")} />);
-		const below = () => expect(screen.getByText("The trace is ready.").compareDocumentPosition(screen.getByText("Yes, iOS next")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		const below = () => {
+			const log = within(screen.getByRole("log", { name: "Conversation" }));
+			const reply = log.getAllByText("The trace is ready.").find((node) => node.hasAttribute("data-excerpt-kind"));
+			if (!reply) throw new Error("missing rendered reply");
+			expect(reply.compareDocumentPosition(log.getByText("Yes, iOS next")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		};
 		below();
 		rerender(<ChatWorkspace snapshot={snapshot("completed")} />);
 		below();
