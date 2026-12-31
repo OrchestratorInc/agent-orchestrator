@@ -43,11 +43,18 @@ function readOpen(): boolean {
 }
 
 /** The shown slide's speaker notes, under the stage. Without `onSave` they are only read, and a slide with none shows nothing. */
-export function SlideNotes({ index, onSave, slides }: { index: number; onSave?: SaveSlideNotes; slides: readonly string[] }) {
+export function SlideNotes({ index, onPick, onSave, slides }: { index: number; onPick: (index: number) => void; onSave?: SaveSlideNotes; slides: readonly string[] }) {
 	const { t } = useTranslation();
 	const bar = useArtifactBar();
 	const [open, setOpen] = useState(readOpen);
 	const [formats, setFormats] = useState<ReadonlySet<Format>>(new Set());
+	// One field for each slide picked; it is kept when the slide written on moves, and the view goes with it.
+	const [field, setField] = useState({ index, key: 0 });
+	if (field.index !== index) setField({ index, key: field.key + 1 });
+	const onFollow = (to: number) => {
+		setField({ ...field, index: to });
+		onPick(to);
+	};
 	const slide = slides[index]!;
 	const html = useMemo(() => slideNotes(slide), [slide]);
 	if (!onSave && !html) return null;
@@ -79,7 +86,7 @@ export function SlideNotes({ index, onSave, slides }: { index: number; onSave?: 
 					</div>
 				) : null}
 			</div>
-			{open ? <NotesField html={html} index={index} key={index} onFormats={setFormats} onSave={onSave} slides={slides} /> : null}
+			{open ? <NotesField html={html} index={index} key={field.key} onFollow={onFollow} onFormats={setFormats} onSave={onSave} slides={slides} /> : null}
 		</section>
 	);
 	return bar?.below ? createPortal(panel, bar.below) : panel;
@@ -115,9 +122,11 @@ function showNotes(field: HTMLElement, html: string): void {
 	}
 }
 
-function NotesField({ html, index, onFormats, onSave, slides }: {
+function NotesField({ html, index, onFollow, onFormats, onSave, slides }: {
 	html: string;
 	index: number;
+	/** The slide being written on is at another place now. */
+	onFollow: (index: number) => void;
 	onFormats: (formats: ReadonlySet<Format>) => void;
 	onSave?: SaveSlideNotes;
 	slides: readonly string[];
@@ -133,8 +142,8 @@ function NotesField({ html, index, onFormats, onSave, slides }: {
 	const mounted = useRef(false);
 	const timer = useRef<number | undefined>(undefined);
 	const [empty, setEmpty] = useState(!html);
-	const latest = useRef({ html, onSave, slides, t });
-	latest.current = { html, onSave, slides, t };
+	const latest = useRef({ html, index, onFollow, onSave, slides, t });
+	latest.current = { html, index, onFollow, onSave, slides, t };
 
 	const work = useMemo(() => {
 		const tell = (both: boolean) => {
@@ -204,15 +213,19 @@ function NotesField({ html, index, onFormats, onSave, slides }: {
 		};
 		const catchUp = (field: HTMLElement) => {
 			if (sent.current !== null) return;
-			const { html: theirs, slides: deck } = latest.current;
-			const moved = deck !== from.current.deck && placeOfSlide(deck, from.current.deck, index) !== index;
-			if (moved) flush(field, true);
-			from.current = { deck, index };
-			if (moved || base.current === null) take(field, theirs, theirs);
+			const { html: shown, index: at, onFollow: follow, slides: deck } = latest.current;
+			const place = deck === from.current.deck ? at : placeOfSlide(deck, from.current.deck, from.current.index);
+			const following = place !== at && place >= 0 && (typed.current || document.activeElement === field);
+			const left = place !== at && !following;
+			if (left) flush(field, true);
+			from.current = { deck, index: following ? place : at };
+			const theirs = following ? slideNotes(deck[place]!) : shown;
+			if (following) follow(place);
+			if (left || base.current === null) take(field, theirs, theirs);
 			else if (theirs !== base.current) take(field, base.current, theirs);
 		};
 		return { catchUp, flush, later };
-	}, [index]);
+	}, []);
 
 	useLayoutEffect(() => {
 		if (fieldRef.current) work.catchUp(fieldRef.current);
