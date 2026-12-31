@@ -7735,6 +7735,23 @@ export interface paths {
         patch: operations["updateHarnessDefault"];
         trace?: never;
     };
+    "/api/v1/settings/local-only": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Save whether the daemon keeps its own traffic off the internet from its next start */
+        patch: operations["updateLocalOnly"];
+        trace?: never;
+    };
     "/api/v1/settings/new-agents-host": {
         parameters: {
             query?: never;
@@ -13865,7 +13882,10 @@ export interface components {
             /** @enum {string} */
             runAs: "worker" | "orchestrator";
             schedule: string;
+            /** @description The schedule in words, such as Weekdays at 9:00 am, followed by its time zone in brackets when the routine names one. */
             scheduleText: string;
+            /** @description IANA time zone the schedule runs in: the routine's, or this machine's when it names none. Absent when the machine's has no known name. */
+            timezone?: string;
         };
         SaveMediaArtifactRequest: {
             /** @description Name for the file. Characters a file system refuses are replaced. */
@@ -14844,6 +14864,10 @@ export interface components {
                 [key: string]: components["schemas"]["HarnessDefault"];
             };
             localEnabled: boolean;
+            /** @description This daemon runs with Local only on: no analytics, error reports, Cloud, tunnel, phone push, price downloads or update checks of its own, and other devices reach it only over Tailscale. */
+            localOnly: boolean;
+            /** @description AO_LOCAL_ONLY turned Local only on, so the saved choice cannot turn it off. */
+            localOnlyForced: boolean;
             /** @description ID of the remote host that new chats and ao verify on this computer run on (Settings, Remote hosts). Empty is this computer. The app keeps it in step with its own choice. */
             newAgentsHost: string;
             /** @description Developer mode: the app's Notifications revamp preview is on. The app keeps it in step with its own switch. While it is off the daemon records no notification when a session finishes replying to the user. */
@@ -15619,6 +15643,9 @@ export interface components {
             disabledModels?: null | string[];
             /** @enum {null|string} */
             permissions?: "" | "default" | "accept-edits" | "auto" | "bypass-permissions" | null;
+        };
+        UpdateLocalOnlyRequest: {
+            enabled: null | boolean;
         };
         UpdateMemoryFileRequest: {
             content: string;
@@ -46274,6 +46301,55 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateLocalOnly: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateLocalOnlyRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

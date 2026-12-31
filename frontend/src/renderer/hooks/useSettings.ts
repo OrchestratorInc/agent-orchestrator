@@ -73,6 +73,8 @@ export interface Settings {
 	accountHandoff?: boolean;
 	/** The daemon's copy of the machine that new agents start on; empty is this one. Absent on a daemon that predates it. */
 	newAgentsHost?: string;
+	localOnly?: boolean;
+	localOnlyForced?: boolean;
 }
 
 const settingsReadTimeoutMs = 10_000;
@@ -143,6 +145,8 @@ export function settingsQueryOptions(hostId?: string) {
 				accountHandoff: data?.accountHandoff ?? false,
 				// Absent on a daemon that predates it, which has nothing to sync.
 				newAgentsHost: data?.newAgentsHost,
+				localOnly: data?.localOnly,
+				localOnlyForced: data?.localOnlyForced,
 			};
 		},
 	};

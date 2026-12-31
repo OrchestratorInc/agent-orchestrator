@@ -1,5 +1,5 @@
 import { TriangleAlert } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { agentAccountLabel, agentAccountProviderHarness, agentAccountProviderNames, describeAccountProblem, type AgentAccount, type AgentAccountLimitWindow } from "../../hooks/useAgentAccounts";
 import { agentTone } from "../../lib/agent-tone";
@@ -19,7 +19,7 @@ export function usedTone(used: number): string | null {
 }
 
 export function UsageLimits({ accounts, now, illustration = true }: { accounts: readonly AgentAccount[]; now: Date; illustration?: boolean }) {
-	const { t, i18n } = useTranslation();
+	const { t } = useTranslation();
 	const providers = useMemo(() => groupAccounts(accounts), [accounts]);
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 
@@ -38,25 +38,41 @@ export function UsageLimits({ accounts, now, illustration = true }: { accounts: 
 	return (
 		<div className="flex flex-col gap-10">
 			{providers.map((entry) => (
-				<section key={entry.provider} aria-labelledby={`usage-limits-${entry.provider}`} className="flex flex-col gap-4">
-					<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-						<h2 id={`usage-limits-${entry.provider}`} className="inline-flex items-center gap-2 text-control font-medium text-foreground">
-							<AgentAvatar provider={agentAccountProviderHarness[entry.provider]} decorative className="size-4" />
-							{agentAccountProviderNames[entry.provider]}
-						</h2>
-						<span className="text-xs text-muted-foreground">{t("usage.limits.accounts", { count: entry.accounts.length })}</span>
-						{entry.checkedAt ? (
-							<span className="ms-auto text-xs text-muted-foreground">{t("usage.limits.checked", { value: formatRelativeTime(entry.checkedAt, now, i18n.language) })}</span>
-						) : null}
-					</div>
-					<div className="grid grid-cols-[minmax(7rem,auto)_5.5rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3">
-						{entry.accounts.map((account, index) => (
-							<AccountLimitRows key={account.id} account={account} peers={entry.accounts} harness={agentAccountProviderHarness[entry.provider]} first={index === 0} now={now} />
-						))}
-					</div>
-				</section>
+				<LimitProviderSection key={entry.provider} id={`usage-limits-${entry.provider}`} heading="h2" agent={agentAccountProviderHarness[entry.provider]} name={agentAccountProviderNames[entry.provider]} count={entry.accounts.length} checkedAt={entry.checkedAt} now={now}>
+					{entry.accounts.map((account, index) => (
+						<AccountLimitRows key={account.id} account={account} peers={entry.accounts} harness={agentAccountProviderHarness[entry.provider]} first={index === 0} now={now} />
+					))}
+				</LimitProviderSection>
 			))}
 		</div>
+	);
+}
+
+export function LimitProviderSection({ id, heading: Heading, agent, name, count, checkedAt, now, children }: {
+	id: string;
+	heading: "h2" | "h3";
+	agent: string;
+	name: string;
+	count: number;
+	checkedAt?: string | null;
+	now: Date;
+	children: ReactNode;
+}) {
+	const { t, i18n } = useTranslation();
+	return (
+		<section aria-labelledby={id} className="flex flex-col gap-4">
+			<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+				<Heading id={id} className="inline-flex items-center gap-2 text-control font-medium text-foreground">
+					<AgentAvatar provider={agent} decorative className="size-icon-md" />
+					{name}
+				</Heading>
+				<span className="text-xs text-muted-foreground">{t("usage.limits.accounts", { count })}</span>
+				{checkedAt ? (
+					<span className="ms-auto text-xs text-muted-foreground">{t("usage.limits.checked", { value: formatRelativeTime(checkedAt, now, i18n.language) })}</span>
+				) : null}
+			</div>
+			<div className="grid grid-cols-[minmax(7rem,auto)_5.5rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3">{children}</div>
+		</section>
 	);
 }
 
@@ -90,13 +106,16 @@ function AccountLimitRows({ account, peers, harness, first, now }: { account: Ag
 					</span>
 				) : null}
 			</div>
-			{windows.map((window) => <LimitWindowRow key={window.id} window={window} fetchedAt={account.limits?.fetchedAt} harness={harness} now={now} />)}
+			{windows.map((window) => {
+				const countdown = formatCountdown(window.resetsAt, now);
+				return <LimitWindowRow key={window.id} window={window} label={window.label} observedAt={fetchedAt} harness={harness} now={now} resets={countdown ? t("usage.limits.resetsIn", { value: countdown }) : ""} />;
+			})}
 			{windows.length === 0 && !issue ? <p className="col-span-full text-xs text-muted-foreground">{t("usage.limits.noWindows")}</p> : null}
 		</>
 	);
 }
 
-export function LimitWindowBar({ label, percent, used, usedAtReset, harness }: {
+function LimitWindowBar({ label, percent, used, usedAtReset, harness }: {
 	label: string;
 	percent: string;
 	used: number;
@@ -123,7 +142,7 @@ export function LimitWindowBar({ label, percent, used, usedAtReset, harness }: {
 	);
 }
 
-export function LimitWindowPace({ pace, usedAtReset, now }: { pace: LimitPace; usedAtReset: number | null; now: Date }) {
+function LimitWindowPace({ pace, usedAtReset, now }: { pace: LimitPace; usedAtReset: number | null; now: Date }) {
 	const { t, i18n } = useTranslation();
 	const runsOutIn = pace.runsOutAt ? formatCountdown(pace.runsOutAt.toISOString(), now) : null;
 	return (
@@ -136,23 +155,32 @@ export function LimitWindowPace({ pace, usedAtReset, now }: { pace: LimitPace; u
 	);
 }
 
-function LimitWindowRow({ window, fetchedAt, harness, now }: { window: AgentAccountLimitWindow; fetchedAt?: string; harness: string; now: Date }) {
+export function LimitWindowRow({ window, label, observedAt, harness, now, resets, resetTitle }: {
+	window: Pick<AgentAccountLimitWindow, "usedPercent" | "resetsAt" | "durationMinutes">;
+	label: string;
+	observedAt?: string;
+	harness: string;
+	now: Date;
+	resets: string;
+	resetTitle?: string;
+}) {
 	const { t, i18n } = useTranslation();
-	const used = Math.round(usedPercent(window.usedPercent));
-	const pace = fetchedAt ? limitWindowPace(window, fetchedAt) : null;
+	// A window that has reset since the reading starts again from nothing.
+	const hasReset = window.resetsAt ? Date.parse(window.resetsAt) <= now.getTime() : false;
+	const used = hasReset ? 0 : Math.round(usedPercent(window.usedPercent));
+	const pace = !hasReset && observedAt ? limitWindowPace(window, observedAt) : null;
 	const usedAtReset = pace ? Math.min(100, pace.atReset) : null;
-	const countdown = formatCountdown(window.resetsAt, now);
 	const percent = new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 0 }).format(used / 100);
 	return (
 		<>
-			<span className="truncate text-control text-foreground">{window.label}</span>
+			<span className="truncate text-control text-foreground">{label}</span>
 			<span className="text-end">
 				<span className="text-heading-sm tabular-nums text-foreground">{percent}</span>
 				<span className="ms-1 text-xs text-muted-foreground">{t("usage.limits.used")}</span>
 			</span>
-			<LimitWindowBar label={window.label} percent={percent} used={used} usedAtReset={usedAtReset} harness={harness} />
-			<span className="whitespace-nowrap text-end text-xs tabular-nums text-muted-foreground">
-				{countdown ? t("usage.limits.resetsIn", { value: countdown }) : ""}
+			<LimitWindowBar label={label} percent={percent} used={used} usedAtReset={usedAtReset} harness={harness} />
+			<span className="whitespace-nowrap text-end text-xs tabular-nums text-muted-foreground" title={hasReset ? undefined : resetTitle}>
+				{hasReset ? t("usage.cloudLimits.resetSince") : resets}
 			</span>
 			{pace ? <LimitWindowPace pace={pace} usedAtReset={usedAtReset} now={now} /> : null}
 		</>
