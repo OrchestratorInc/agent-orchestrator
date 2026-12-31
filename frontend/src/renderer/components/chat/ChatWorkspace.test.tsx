@@ -3163,7 +3163,7 @@ describe("ChatWorkspace timeline", () => {
 			</BubbleReplies.Provider>,
 		);
 		const row = screen.getByText("Second ask").closest("[data-chat-turn]");
-		expect(row).not.toHaveAttribute("data-bubble-joined");
+		expect(row).toHaveStyle({ paddingTop: "12px" });
 	});
 
 	it("does not stop a bubbles chat's turn on Escape: it has no Stop", () => {
