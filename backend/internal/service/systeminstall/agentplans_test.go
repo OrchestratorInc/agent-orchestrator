@@ -609,13 +609,13 @@ func TestVibeReinstallUsesPackageManagerReinstallCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	plans := planner.agentMethodPlans(TargetVibe, AgentOperationReinstall)
-	want := map[string]string{
-		"uv":   "uv tool install --python >=3.12 mistral-vibe --force --reinstall",
-		"pipx": "pipx install --force mistral-vibe",
+	want := map[string][]string{
+		"uv":   {"uv", "tool", "install", "--python", ">=3.12", "mistral-vibe", "--force", "--reinstall"},
+		"pipx": {"pipx", "install", "--force", "mistral-vibe"},
 	}
 	for _, plan := range plans {
-		if got := strings.Join(plan.Command, " "); got != want[plan.Method] {
-			t.Errorf("%s reinstall command = %q, want %q", plan.Method, got, want[plan.Method])
+		if !slices.Equal(plan.Command, want[plan.Method]) {
+			t.Errorf("%s reinstall command = %q, want %q", plan.Method, plan.Command, want[plan.Method])
 		}
 	}
 }
