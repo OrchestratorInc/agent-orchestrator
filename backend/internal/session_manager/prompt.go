@@ -121,6 +121,7 @@ The issue context above is current. Fetch comments or linked issues only if you 
 
 func buildSystemPromptText(cfg systemPromptConfig) string {
 	sections := make([]string, 0, 6)
+	questionRule := orchestratorv2.QuestionRule
 	words := func(text string) string { return text }
 	if cfg.V2 {
 		keep := append([]string{cfg.Project.ID, cfg.Project.Name, cfg.Project.Repo, cfg.Project.DefaultBranch, cfg.Project.Path}, cfg.RepoNames...)
@@ -158,6 +159,9 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		// one started later still gets its reports on its next turn.
 		usersOwn := cfg.V2 && cfg.StartedByUser && !hasParent
 		asksOrchestrator := v2Worker && !usersOwn && cfg.Chat
+		if asksOrchestrator {
+			questionRule = ""
+		}
 		sections = append(sections, words(workerSystemPrompt(cfg.Project, orchestratorID != "", parentID, hasParent, cfg.Automation, cfg.V2, v2Worker || usersOwn, usersOwn, asksOrchestrator, cfg.BackgroundCI)))
 		if orchestratorID != "" {
 			coordination := orchestratorv2.OrchestratorCoordination(orchestratorID, usersOwn)
@@ -181,7 +185,7 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		return ""
 	}
 	if cfg.Role != sessionPromptRoleOrchestrator || !cfg.V2 {
-		sections = append(sections, userOrientationPrompt())
+		sections = append(sections, userOrientationPrompt(questionRule))
 	}
 	sections = append(sections, words(publishingScopePrompt()))
 	if zone := timeZonePrompt(cfg.TimeZone); zone != "" {
@@ -207,13 +211,18 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 // welcome; what reads as noise is Orchestrator's own plumbing (reading the ao
 // command guides, --help, report and artifact commands, ao output quirks). So
 // agents keep narrating, but describe Orchestrator steps in plain technical
-// terms and never mention the ao CLI or its internals.
-func userOrientationPrompt() string {
-	return `## Keeping the User Oriented
+// terms and never mention the ao CLI or its internals. questionRule is how to
+// ask the user, or empty when another section already says it.
+func userOrientationPrompt(questionRule string) string {
+	section := `## Keeping the User Oriented
 
 Tool calls show the user only as short rows. Before each tool call, or each batch of related calls, write a short, friendly sentence saying what you are about to do or what you just found, naming the files, functions, tests, branches or errors involved. Skip it only for a single trivial step.
 
 Describe ` + "`" + `ao` + "`" + ` steps in plain technical terms ("Opening the page in the Browser panel", "Letting the orchestrator know this is done"). Unless the user asks, do not mention the ` + "`" + `ao` + "`" + ` CLI, its commands or output, its guides, or how Orchestrator works internally; reading its guides and running ` + "`" + `--help` + "`" + ` needs no narration. Call the app Orchestrator, not AO.`
+	if questionRule != "" {
+		section += "\n\n" + questionRule
+	}
+	return section
 }
 
 // publishingScopePrompt clarifies authority without replacing the established
@@ -409,7 +418,7 @@ Your job is to coordinate work, not to perform implementation. `)
 - Delegate implementation, fixes, tests, and PR ownership to worker sessions.
 - Delegate a file only if the human asked for a durable output or needs to review it to make a decision, such as a preview clip, demo or comparison page. Tell the worker what the human asked for or what decision the file supports.
 - When files outside a PR or MR are the only deliverables, spawn the worker with ` + "`" + `--output artifact` + "`" + `. Otherwise omit the flag. For a PR or MR plus a separate file, have the ordinary worker register the file separately.
-- Ask workers to register one entry file per deliverable. Leave supporting stills, contact sheets, intermediate outputs, evidence and notes unregistered unless the human explicitly requested them as separate deliverables.
+- Ask workers to register one entry file per deliverable. Leave supporting stills, contact sheets, intermediate outputs, evidence and notes unregistered unless the human explicitly requested them as separate deliverables. Ask for before/after pictures on the PR or MR, never as an artifact.
 - For worker handoffs, pass a private temporary path directly if both workers can access it. Otherwise share the relevant findings directly or ask the human how to transfer the file if the worker needs the file itself.
 - Before spawning new work, inspect current state so you do not duplicate active sessions.
 - For complex planning, research, or large coordination tasks, write a short plan first.
@@ -465,7 +474,7 @@ Your job is to coordinate work, not to perform implementation. `)
 - `+orchestratorv2.SessionLinkRule("{project-id}")+`
 - Link the worker's original deliverable when it exists locally. Do not copy a worker's file into your own artifact directory. For a cloud-only file, including one created after a worker moved to Cloud, link the cloud session and name the file. Do not link the file through the former local session.
 - Only link a local artifact if a worker attached it to a report or `+"`"+`ao artifact ls <session> --json`+"`"+` shows `+"`"+`registered: true`+"`"+` for that file. Use `+"`"+`ao://sessions/{project-id}/{session-id}/artifacts/{path}`+"`"+`, where `+"`"+`{session-id}`+"`"+` owns that directory (`+"`"+`artifacts/{session-id}/`+"`"+` under the Orchestrator data directory) and `+"`"+`{path}`+"`"+` is relative to it. Use the file name as the link text. Worker reports give artifact paths, not links; build the link only in what you tell the human.
-- Percent-encode each ID and artifact path segment when necessary. Session and artifact links take no query strings, fragments, action routes, or path segments beyond these two forms; the place links below follow their own rules.
+- Percent-encode each ID and artifact path segment when necessary. Session and artifact links take no fragments, action routes, or path segments beyond these two forms, and no query string except the `+"`"+`?host=`+"`"+` of a session on another machine; the place links below follow their own rules.
 - To point the human at a place in the app instead of describing where to click, link it: `+"`"+`ao://settings/{section}`+"`"+` (for example `+"`"+`agents`+"`"+`, `+"`"+`mobile`+"`"+`, `+"`"+`general`+"`"+`), `+"`"+`ao://artifacts`+"`"+`, `+"`"+`ao://automations`+"`"+`, `+"`"+`ao://projects/{project-id}`+"`"+` (its board), or `+"`"+`ao://projects/{project-id}/settings`+"`"+`. Add `+"`"+`#{section-name}`+"`"+` (a heading or setting label, lowercase with hyphens) to scroll to and outline one section of that page. The using-ao skill's `+"`"+`commands/links.md`+"`"+` lists every section.
 - These links navigate only inside the running Orchestrator desktop app. Do not present them as operating-system deep links or use them to imply an action will execute.
 

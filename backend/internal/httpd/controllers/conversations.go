@@ -1623,7 +1623,7 @@ func (c *ConversationsController) askQuestions(w http.ResponseWriter, r *http.Re
 			options = append(options, askuser.Option{Label: option.Label, Description: option.Description})
 		}
 		questions = append(questions, askuser.Question{
-			Question: question.Question, Header: question.Header, Options: options, MultiSelect: question.MultiSelect,
+			Question: question.Question, Header: question.Header, Context: question.Context, Options: options, MultiSelect: question.MultiSelect,
 			ReviewPR: question.ReviewPR, ReviewAsked: question.ReviewAsked,
 		})
 	}

@@ -88,6 +88,29 @@ describe("BotChatSurface", () => {
 		expect(screen.queryByTestId("setup")).toBeNull();
 	});
 
+	it("asks nothing of an orchestrator made on another client, even where it once did", () => {
+		const madeElsewhere = { ...orchestrator, setUp: true };
+		window.localStorage.setItem("ao.bots.setup.p1", "{}");
+		const { unmount } = render(<BotChatSurface bot={madeElsewhere} panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.queryByTestId("setup")).not.toBeInTheDocument();
+		expect(screen.getByRole("status")).toHaveTextContent("Setting up Web");
+		unmount();
+		window.localStorage.setItem("ao.bots.setup.p1", "{}");
+		resetBotSetupCache();
+		state.last = { fromUser: false };
+		render(<BotChatSurface bot={madeElsewhere} panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.queryByTestId("setup")).not.toBeInTheDocument();
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
+	});
+
+	it("keeps an unanswered question open once its first visit marked the orchestrator set up", () => {
+		show();
+		cleanup();
+		resetBotSetupCache();
+		render(<BotChatSurface bot={{ ...orchestrator, setUp: true }} panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.getByTestId("setup")).toBeInTheDocument();
+	});
+
 	it("leaves the opening of a chat made in the onboarding on this computer to the orchestrator itself", () => {
 		const chat = show({ page: true, repos: { names: ["web"] }, done: true });
 		expect(chat).toBeEmptyDOMElement();

@@ -69,8 +69,7 @@ vi.mock("../lib/store", () => ({
 vi.mock("../lib/cloud/CloudProvider", () => ({
 	useCloud: () => ({ client: { getMe: async () => { if (!fixtures.cloud) throw new Error("no cloud"); return {}; } } }),
 }));
-vi.mock("../lib/ui", () => ({ Button: host("Button"), MASCOT_ASPECT: 1 }));
-vi.mock("../assets/mascot.png", () => ({ default: 1 }));
+vi.mock("../lib/ui", () => ({ Button: host("Button"), useMascot: () => 1 }));
 vi.mock("../lib/ThemeProvider", () => {
 	const theme = new Proxy({}, { get: (_target, key) => `#${String(key)}` });
 	return { useTheme: () => theme, useThemedStyles: (make: (t: unknown) => unknown) => make(theme) };

@@ -392,6 +392,22 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	background: var(--color-bg-primary);
 }
 
+/* Trims a line box to its capitals and baseline, so gaps measure from the ink. The padding keeps descenders inside a clipped box. */
+@utility ink-trim {
+	text-box: trim-both cap alphabetic;
+	padding-block: 0.3em;
+	margin-block: -0.3em;
+}
+
+/* Two lines at most. Chromium leaves the end untrimmed when the text fills exactly the clamped lines, so the height is capped too. */
+@utility ink-clamp-2 {
+	display: -webkit-box;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	max-height: calc(1lh + 1cap + 0.6em);
+}
+
 /* Full-viewport modal/sheet scrim — dim + blur everything behind pop panels. */
 @utility dialog-overlay {
 	position: fixed;
@@ -3810,6 +3826,13 @@ body.is-resizing-x [data-slot="inspector-container"] {
 	}
 }
 
+/* The computer-use preview floats on the Quick Details card's surface. */
+[data-slot="computer-use-preview"] {
+	--quick-details-fill: color-mix(in oklch, var(--background) 45%, var(--card));
+	background-color: var(--quick-details-fill);
+	border-radius: var(--quick-details-radius, calc(var(--radius-md) + 6px));
+}
+
 [data-slot="quick-details-card"][data-state="collapsed"] {
 	opacity: 0;
 	transform: translateX(calc(100% + 14px));
@@ -4992,6 +5015,11 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 
 .queue-dock-enter {
 	animation: queue-dock-in var(--duration-moderate) var(--ease-out) both;
+}
+
+/* Every control in the question dock sits 8px inside its 1px edge, so its corner is the dock's less both. */
+.elicitation-dock {
+	--radius-control: calc(var(--composer-float-radius, var(--radius-chat-composer)) - 1px - var(--space-2));
 }
 
 /* A question already waiting when its chat opens is drawn in place (ChatComposer's useDockEntrance). */
@@ -8015,7 +8043,6 @@ html[data-new-desktop-ui] .browser-panel__tab-agent-ring {
 	background: var(--color-interactive-active);
 	font-family: var(--font-family-base);
 	font-size: var(--font-size-sm);
-	text-align: center;
 	transition:
 		border-color var(--duration-fast) var(--ease-out),
 		box-shadow var(--duration-fast) var(--ease-out);
@@ -8023,7 +8050,6 @@ html[data-new-desktop-ui] .browser-panel__tab-agent-ring {
 
 .browser-panel__url-input:focus,
 .browser-panel__url-input:focus-visible {
-	text-align: left;
 	border-color: color-mix(in oklab, var(--ring) 60%, var(--color-border));
 	box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring) 45%, transparent);
 	outline: none;
@@ -8039,43 +8065,69 @@ html[data-new-desktop-ui] .browser-panel__tab-agent-ring {
 	height: 23px;
 	border-radius: var(--radius-sm);
 	color: var(--fg-muted);
-	background: var(--surface);
-	box-shadow: 0 1px 4px color-mix(in srgb, black 18%, transparent);
-	opacity: 0;
-	pointer-events: none;
 }
 
 .browser-panel__url-copy {
-	right: 30px;
+	right: 28px;
 }
 
 .browser-panel__url-copy--only {
 	right: 3px;
 }
 
-.browser-panel__url-wrap:hover:not(:has(.browser-panel__url-input:focus)) :is(.browser-panel__url-external, .browser-panel__url-copy),
-:is(.browser-panel__url-external, .browser-panel__url-copy):focus-visible {
-	opacity: 1;
-	pointer-events: auto;
-}
-
-/* The revealed actions float over the field. Reserve their width on that
-   side so a long URL ellipsizes before the buttons instead of running
-   underneath them. */
+/* The buttons always show, so their width is always reserved and the address never moves. */
 .browser-panel__url-input {
+	padding-inline: 10px;
 	text-overflow: ellipsis;
 }
 
-.browser-panel__url-wrap:hover:not(:has(.browser-panel__url-input:focus)):has(.browser-panel__url-copy) > .browser-panel__url-input,
-.browser-panel__url-wrap:has(.browser-panel__url-copy):has(.browser-panel__url-external:focus-visible) > .browser-panel__url-input,
-.browser-panel__url-wrap:has(.browser-panel__url-copy):has(.browser-panel__url-copy:focus-visible) > .browser-panel__url-input {
-	padding-inline-end: 29px;
+.browser-panel__url-wrap:has(.browser-panel__url-copy) > :is(.browser-panel__url-input, .browser-panel__url-label) {
+	padding-inline-end: 30px;
 }
 
-.browser-panel__url-wrap:hover:not(:has(.browser-panel__url-input:focus)):has(.browser-panel__url-external) > .browser-panel__url-input,
-.browser-panel__url-wrap:has(.browser-panel__url-external):has(.browser-panel__url-external:focus-visible) > .browser-panel__url-input,
-.browser-panel__url-wrap:has(.browser-panel__url-external):has(.browser-panel__url-copy:focus-visible) > .browser-panel__url-input {
-	padding-inline-end: 56px;
+.browser-panel__url-wrap:has(.browser-panel__url-external) > :is(.browser-panel__url-input, .browser-panel__url-label) {
+	padding-inline-end: 55px;
+}
+
+/* The domain and title draw over the resting field, which keeps the address for assistive tech. */
+.browser-panel__url-input[data-resting] {
+	color: transparent;
+}
+
+.browser-panel__url-label {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	overflow: hidden;
+	padding-inline: 11px;
+	font-size: var(--font-size-sm);
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+.browser-panel__url-domain,
+.browser-panel__url-title {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.browser-panel__url-domain {
+	flex: 0 0 auto;
+	max-width: 100%;
+	color: var(--fg);
+}
+
+.browser-panel__url-title {
+	flex: 0 1 auto;
+	min-width: 0;
+	color: var(--fg-muted);
+}
+
+.browser-panel__url-title::before {
+	content: "|";
+	margin-inline-end: 8px;
 }
 
 .browser-panel__content {
@@ -10525,6 +10577,12 @@ html[data-new-desktop-ui] :where([data-slot="input"], [data-slot="textarea"], .s
 	outline: none;
 }
 
+/* A typed own answer reads as the picked row, so its field keeps only the focus edge. */
+html[data-new-desktop-ui] [data-own-answer-picked] {
+	--field-fill: transparent;
+	--field-edge: transparent;
+}
+
 /* Heights: 32px fields, 28px compact and search fields. */
 html[data-new-desktop-ui] :is(.settings-field-control:not(textarea), [data-slot="select-trigger"]:not([data-size="auto"], [data-size="wrap"], [data-field]), [data-field="field"]) {
 	height: var(--size-control-form);
@@ -10903,7 +10961,7 @@ html[data-new-desktop-ui] [data-slot="dialog-content"] .button-raised:not(.butto
  * and top bar), so it reads as a piece of the shell resting on the darker
  * centre panel. Docked mode drops the transient shadow; floating mode keeps
  * --shadow-popover. */
-html[data-new-desktop-ui] [data-slot="quick-details-card"] {
+html[data-new-desktop-ui] :is([data-slot="quick-details-card"], [data-slot="computer-use-preview"]) {
 	--quick-details-radius: calc(var(--radius-overlay-row) + 1px + 6px);
 	border-color: color-mix(in oklab, var(--foreground) 5%, transparent);
 	/* Opaque, the frame is --sidebar (the dark swap sets it on body; the centre
@@ -10923,15 +10981,15 @@ html[data-new-desktop-ui] [data-slot="quick-details-card"][data-mode="docked"] {
  * chat, so it stays opaque: the same tint over a solid stand-in for the dark
  * material (#444, measured from the frame), and the white-pushed sidebar in
  * default light. */
-html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) [data-slot="quick-details-card"] {
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) :is([data-slot="quick-details-card"], [data-slot="computer-use-preview"]) {
 	--quick-details-fill: color-mix(in srgb, var(--sidebar) 75%, #444);
 }
 
-html[data-new-desktop-ui][data-window-translucent="true"][data-style-theme]:not([data-theme="light"]) [data-slot="quick-details-card"] {
+html[data-new-desktop-ui][data-window-translucent="true"][data-style-theme]:not([data-theme="light"]) :is([data-slot="quick-details-card"], [data-slot="computer-use-preview"]) {
 	--quick-details-fill: color-mix(in srgb, var(--background) 75%, #444);
 }
 
-html[data-new-desktop-ui][data-window-translucent="true"][data-theme="light"]:not([data-style-theme]) [data-slot="quick-details-card"] {
+html[data-new-desktop-ui][data-window-translucent="true"][data-theme="light"]:not([data-style-theme]) :is([data-slot="quick-details-card"], [data-slot="computer-use-preview"]) {
 	--quick-details-fill: color-mix(in srgb, var(--sidebar), white 75%);
 }
 
@@ -10956,7 +11014,8 @@ html[data-new-desktop-ui] [data-slot="quick-details-card"] [data-quick-details-r
 	background-color: color-mix(in oklab, var(--foreground) 12%, transparent);
 }
 
-html[data-new-desktop-ui] [data-slot="quick-details-card"] [data-testid="quick-details-actions-trigger"] {
+html[data-new-desktop-ui] [data-slot="quick-details-card"] [data-testid="quick-details-actions-trigger"],
+html[data-new-desktop-ui] [data-slot="computer-use-preview"] [data-testid="computer-use-preview-dismiss"] {
 	border-radius: var(--radius-overlay-row);
 }
 
@@ -11074,7 +11133,7 @@ html[data-window-hidden="true"] *::after {
 
 [data-working-offscreen] .session-spinner,
 html[data-window-inactive="true"] .session-spinner,
-[data-working-offscreen] :is(.sidebar-title-shimmer, .sidebar-title-shimmer > span),
+[data-working-offscreen] :is(.sidebar-title-shimmer, .sidebar-title-shimmer > span, .chat-working-sweep, .chat-working-sweep > span),
 html[data-window-inactive="true"] :is(
 	.multi-step-loader__dot,
 	.chat-working-shimmer,

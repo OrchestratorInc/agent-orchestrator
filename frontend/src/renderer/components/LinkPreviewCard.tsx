@@ -6,10 +6,8 @@ import { cn } from "../lib/utils";
 import { useResolvedTheme } from "../stores/ui-store";
 import { openLinkInSystemBrowser } from "../lib/external-link-policy";
 import type { LinkPreview } from "../hooks/useLinkPreview";
-import { HoverCardContent } from "./ui/hover-card";
+import { PreviewCard, PreviewCardContent, PreviewCardDescription, PreviewCardPicture } from "./PreviewCard";
 import { Skeleton } from "./ui/skeleton";
-
-const BODY_CLASS = "flex items-start gap-2 px-2.5 py-2";
 
 function parseLink(url: string): { domain: string; path: string } {
 	try {
@@ -25,17 +23,14 @@ function linkDomain(url: string): string {
 	return parseLink(url).domain;
 }
 
-function PreviewImage({ src, alt, className }: { src: string; alt: string; className?: string }) {
+/** The page's own picture, in the 1200 by 630 shape pages are asked to provide. */
+function PreviewImage({ src }: { src: string }) {
 	const [failed, setFailed] = useState(false);
 	if (failed) return null;
 	return (
-		<img
-			src={src}
-			alt={alt}
-			referrerPolicy="no-referrer"
-			onError={() => setFailed(true)}
-			className={className}
-		/>
+		<PreviewCardPicture className="aspect-40/21">
+			<img src={src} alt="" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} className="size-full object-cover" />
+		</PreviewCardPicture>
 	);
 }
 
@@ -170,34 +165,20 @@ function openLinkProps(url: string, onBrowserOpen?: (url: string) => void): Open
 	};
 }
 
-function LinkPreviewDomain({ domain, faviconUrl, faviconDarkUrl, pending, linkProps, status }: {
-	domain: string;
-	faviconUrl?: string;
-	faviconDarkUrl?: string;
-	pending?: boolean;
-	linkProps?: OpenLinkProps;
-	status?: string;
-}) {
-	return (
-		<div className="flex items-center gap-1.5 text-caption leading-4 text-muted-foreground">
-			<LinkFavicon faviconUrl={faviconUrl} faviconDarkUrl={faviconDarkUrl} pending={pending} />
-			{linkProps ? (
-				<a {...linkProps} className="min-w-0 truncate hover:underline focus-visible:underline">{domain}</a>
-			) : (
-				<span className="min-w-0 truncate">{domain}</span>
-			)}
-			{status ? <span role="status" className="ml-auto shrink-0 text-passive">{status}</span> : null}
-		</div>
-	);
-}
+const LINK_CLASS = "hover:underline focus-visible:underline";
 
 export function LinkPreviewCardLoading({ url }: { url: string }) {
 	const { t } = useTranslation();
 	return (
-		<div data-testid="link-preview-loading" role="status" aria-label={t("session.statusChecking")} className={cn(BODY_CLASS, "flex-col gap-1")}>
-			<LinkPreviewDomain domain={linkDomain(url)} pending />
-			<Skeleton className="h-3 w-4/5" />
-		</div>
+		<PreviewCard
+			data-testid="link-preview-loading"
+			role="status"
+			aria-label={t("session.statusChecking")}
+			icon={<LinkFavicon pending className="" />}
+			title={linkDomain(url)}
+		>
+			<Skeleton className="-mt-1 h-2.5 w-4/5" />
+		</PreviewCard>
 	);
 }
 
@@ -209,12 +190,15 @@ export function LinkPreviewFallback({ url, preview, onBrowserOpen }: {
 }) {
 	const { t } = useTranslation();
 	const { domain, path } = parseLink(preview?.url || url);
-	const linkProps = openLinkProps(url, onBrowserOpen);
 	return (
-		<div data-testid="link-preview-fallback" className={cn(BODY_CLASS, "flex-col gap-0.5")}>
-			<LinkPreviewDomain domain={domain} faviconUrl={preview?.faviconUrl} faviconDarkUrl={preview?.faviconDarkUrl} linkProps={linkProps} status={t("artifactLink.noPreview")} />
-			{path ? <div className="w-full truncate font-mono text-caption leading-4 text-passive">{path}</div> : null}
-		</div>
+		<PreviewCard
+			data-testid="link-preview-fallback"
+			icon={<LinkFavicon faviconUrl={preview?.faviconUrl} faviconDarkUrl={preview?.faviconDarkUrl} className="" />}
+			title={<a {...openLinkProps(url, onBrowserOpen)} className={LINK_CLASS}>{domain}</a>}
+			meta={<span role="status">{t("artifactLink.noPreview")}</span>}
+		>
+			{path ? <p className="ink-trim truncate font-mono text-caption text-muted-foreground">{path}</p> : null}
+		</PreviewCard>
 	);
 }
 
@@ -225,34 +209,28 @@ export function LinkPreviewCard({ url, preview, onBrowserOpen }: {
 }) {
 	const linkProps = openLinkProps(url, onBrowserOpen);
 	if (!preview.title && !preview.description) return <LinkPreviewFallback url={url} preview={preview} onBrowserOpen={onBrowserOpen} />;
+	const domain = linkDomain(preview.url || url);
 	return (
-		<div data-testid="link-preview-card" className={BODY_CLASS}>
-			<div className="min-w-0 flex-1 space-y-0.5">
-				<LinkPreviewDomain domain={linkDomain(preview.url || url)} faviconUrl={preview.faviconUrl} faviconDarkUrl={preview.faviconDarkUrl} linkProps={linkProps} />
-				{preview.title && (
-					<a {...linkProps} className="line-clamp-2 text-xs font-medium leading-4 text-popover-foreground hover:underline focus-visible:underline">
-						{preview.title}
-					</a>
-				)}
-				{preview.description && (
-					<div className="line-clamp-1 text-caption leading-4 text-muted-foreground">{preview.description}</div>
-				)}
-			</div>
-			{preview.imageUrl && (
-				<PreviewImage key={preview.imageUrl} src={preview.imageUrl} alt="" className="size-10 shrink-0 rounded-sm object-cover" />
-			)}
-		</div>
+		<PreviewCard
+			data-testid="link-preview-card"
+			picture={preview.imageUrl ? <PreviewImage key={preview.imageUrl} src={preview.imageUrl} /> : null}
+			icon={<LinkFavicon faviconUrl={preview.faviconUrl} faviconDarkUrl={preview.faviconDarkUrl} className="" />}
+			title={<a {...linkProps} className={LINK_CLASS}>{preview.title || domain}</a>}
+			meta={preview.title ? <a {...linkProps} className={LINK_CLASS}>{domain}</a> : null}
+		>
+			{preview.description ? <PreviewCardDescription>{preview.description}</PreviewCardDescription> : null}
+		</PreviewCard>
 	);
 }
 
 /** The hover overlay for a web link: settles into content or the compact fallback. */
-export function LinkPreviewHoverCard({ url, query, onBrowserOpen, ...contentProps }: Omit<ComponentProps<typeof HoverCardContent>, "children"> & {
+export function LinkPreviewHoverCard({ url, query, onBrowserOpen, ...contentProps }: Omit<ComponentProps<typeof PreviewCardContent>, "children"> & {
 	url: string;
 	query: { data?: LinkPreview; isPending: boolean };
 	onBrowserOpen?: (url: string) => void;
 }) {
 	return (
-		<HoverCardContent collisionPadding={8} {...contentProps} className="w-64">
+		<PreviewCardContent {...contentProps}>
 			{query.data ? (
 				<LinkPreviewCard url={url} preview={query.data} onBrowserOpen={onBrowserOpen} />
 			) : query.isPending ? (
@@ -260,6 +238,6 @@ export function LinkPreviewHoverCard({ url, query, onBrowserOpen, ...contentProp
 			) : (
 				<LinkPreviewFallback url={url} onBrowserOpen={onBrowserOpen} />
 			)}
-		</HoverCardContent>
+		</PreviewCardContent>
 	);
 }
