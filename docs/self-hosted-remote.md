@@ -57,7 +57,8 @@ with `sudo`. Other Linux works too with glibc 2.34 or newer and `apt-get` or
    new machines only while its window is open.
 
 The VM keeps your sign-in, so `ao hosts` and `--host` work there;
-`~/.local/bin/ao logout` removes it and the VM stays on your account. Re-run the install command to upgrade without deleting sessions; a
+`~/.local/bin/ao logout` removes it and stops your account's devices from
+opening the VM until you run `ao remote on` again. Re-run the install command to upgrade without deleting sessions; a
 linked VM stays linked and skips the sign-in. The
 installer uses `~/.ao/host`; it does not copy agent or GitHub credentials from
 your laptop.

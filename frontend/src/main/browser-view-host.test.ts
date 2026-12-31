@@ -5055,6 +5055,28 @@ describe("agent browser runtime", () => {
 		);
 	});
 
+	it("shows a popup its page opened blank, and keeps the empty state for AO's own blank tab", async () => {
+		const { emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://shop.example.test/" });
+		const shown = () => views.at(-1)!.setVisible.mock.calls.at(-1)?.[0];
+		const navState = () => invoke("browser:stop", viewId) as Promise<{ url: string }>;
+
+		views[0].webContents.openWindow("about:blank");
+		await vi.waitFor(async () => expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t2" }));
+		expect(await navState()).toMatchObject({ url: "about:blank" });
+		expect(await invoke("browser:getTabs", viewId)).toMatchObject({ tabs: [{ id: "t1" }, { id: "t2", blankPopup: true }] });
+		expect(shown()).toBe(true);
+
+		await invoke("browser:clear", viewId);
+		expect(await navState()).toMatchObject({ url: "" });
+
+		await invoke("browser:openTab", { viewId });
+		expect(await navState()).toMatchObject({ url: "" });
+		expect(shown()).toBe(false);
+	});
+
 	it("refuses a human pointer action while the agent's tab is behind the person's", async () => {
 		const { emit, host, invoke } = setupTabHost();
 		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };

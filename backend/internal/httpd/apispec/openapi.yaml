@@ -15688,6 +15688,60 @@ paths:
       summary: Rewrite the durable queue order for undispatched turns
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/conversation/quick-replies:
+    post:
+      operationId: suggestSessionConversationReplies
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SuggestConversationRepliesRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Offer one-click replies under the message of the turn an orchestrator
+        is running, without waiting for the user
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/conversation/settings:
     patch:
       operationId: setSessionConversationTurnSettings
@@ -24481,6 +24535,40 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Choose one harness's offered models and default model
+      tags:
+      - settings
+  /api/v1/settings/local-only:
+    patch:
+      operationId: updateLocalOnly
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateLocalOnlyRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Save whether the daemon keeps its own traffic off the internet from
+        its next start
       tags:
       - settings
   /api/v1/settings/notifications-revamp:
@@ -33322,6 +33410,31 @@ components:
       - turnId
       - prompt
       type: object
+    ConversationQuickRepliesResponse:
+      properties:
+        replies:
+          items:
+            $ref: '#/components/schemas/ConversationQuickReply'
+          type: array
+        sequence:
+          format: int64
+          type: integer
+      required:
+      - replies
+      - sequence
+      type: object
+    ConversationQuickReply:
+      properties:
+        label:
+          type: string
+        recommended:
+          type: boolean
+        text:
+          type: string
+      required:
+      - label
+      - text
+      type: object
     ConversationRateLimitsPayload:
       properties:
         planLabel:
@@ -33604,6 +33717,8 @@ components:
           $ref: '#/components/schemas/ConversationPlanResponse'
         providerTurnId:
           type: string
+        quickReplies:
+          $ref: '#/components/schemas/ConversationQuickRepliesResponse'
         reasoningEffort:
           type: string
         requestedAt:
@@ -39665,6 +39780,13 @@ components:
         schedule:
           type: string
         scheduleText:
+          description: The schedule in words, such as Weekdays at 9:00 am, followed
+            by its time zone in brackets when the routine names one.
+          type: string
+        timezone:
+          description: 'IANA time zone the schedule runs in: the routine''s, or this
+            machine''s when it names none. Absent when the machine''s has no known
+            name.'
           type: string
       required:
       - id
@@ -42179,6 +42301,15 @@ components:
           type: object
         localEnabled:
           type: boolean
+        localOnly:
+          description: 'This daemon runs with Local only on: no analytics, error reports,
+            Cloud, tunnel, phone push, price downloads or update checks of its own,
+            and other devices reach it only over Tailscale.'
+          type: boolean
+        localOnlyForced:
+          description: AO_LOCAL_ONLY turned Local only on, so the saved choice cannot
+            turn it off.
+          type: boolean
         notificationsRevamp:
           description: 'Developer mode: the app''s Notifications revamp preview is
             on. The app keeps it in step with its own switch. While it is off the
@@ -42239,6 +42370,8 @@ components:
       - cloudEnabled
       - cloudControlPlaneUrl
       - trackerIntakeEnabled
+      - localOnly
+      - localOnlyForced
       type: object
     ShareLinkAccessRequest:
       properties:
@@ -43498,6 +43631,15 @@ components:
       - runId
       - verdict
       type: object
+    SuggestConversationRepliesRequest:
+      properties:
+        replies:
+          items:
+            $ref: '#/components/schemas/ConversationQuickReply'
+          type: array
+      required:
+      - replies
+      type: object
     SuggestObjectiveRequest:
       properties:
         objective:
@@ -44173,6 +44315,15 @@ components:
           type:
           - "null"
           - string
+      type: object
+    UpdateLocalOnlyRequest:
+      properties:
+        enabled:
+          type:
+          - "null"
+          - boolean
+      required:
+      - enabled
       type: object
     UpdateMemoryFileRequest:
       properties:

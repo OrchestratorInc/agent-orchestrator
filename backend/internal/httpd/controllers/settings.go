@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
@@ -77,6 +78,7 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Patch("/settings/session-retention", c.setSessionRetention)
 	r.Patch("/settings/account-handoff", c.setAccountHandoff)
 	r.Patch("/settings/archive-on-merge", c.setArchiveOnMerge)
+	r.Patch("/settings/local-only", c.setLocalOnly)
 	r.Patch("/settings/harness-defaults/{agent}", c.setHarnessDefault)
 	r.Put("/settings/standalone-default", c.setStandaloneDefault)
 }
@@ -520,6 +522,27 @@ func (c *SettingsController) setArchiveOnMerge(w http.ResponseWriter, r *http.Re
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
 }
 
+func (c *SettingsController) setLocalOnly(w http.ResponseWriter, r *http.Request) {
+	if c.DataDir == "" {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/local-only")
+		return
+	}
+	var req UpdateLocalOnlyRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if req.Enabled == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"LOCAL_ONLY_INVALID", "enabled must be true or false", nil)
+		return
+	}
+	if err := config.SaveLocalOnly(c.DataDir, *req.Enabled); err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsResponse {
 	// Reported so the client can warn that choosing chat narrows which agents are
 	// available, instead of letting the user discover it at spawn time.
@@ -556,6 +579,8 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		ArchiveOnMerge:       snapshot.ArchiveOnMerge,
 		CloudControlPlaneURL: offering.CloudControlPlaneURL,
 		TrackerIntakeEnabled: offering.TrackerIntakeEnabled,
+		LocalOnly:            offering.LocalOnly,
+		LocalOnlyForced:      offering.LocalOnlyForced,
 	}
 }
 

@@ -10,9 +10,10 @@
 // ponytail: parses the daemon's prompt text, as the desktop does; structured rows on the message would end the guess on both clients.
 
 import type { ConversationItem } from "./types";
-import { readCloudFeedbackText, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type ReviewComment } from "../../../shared/chat/pull-request-automation";
+import { readCloudFeedbackText, samePullRequest, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type PullRequestState, type ReviewComment } from "../../../shared/chat/pull-request-automation";
+import { firstLineTime, LOGIN, pullRequestLineFacts, pullRequestLineKey, pullRequestRef, readPullRequestMessage } from "../../../shared/chat/pull-request-watch";
 
-export type { FailedCheck, PullRequestRef, ReviewComment };
+export type { FailedCheck, PullRequestAutomation, PullRequestRef, PullRequestState, ReviewComment };
 
 /* -------------------------------------------------------------------------- */
 /* worker reports                                                              */
@@ -211,33 +212,7 @@ export type Automation =
 	| PullRequestAutomation
 	| { kind: "notice"; notice: AutomationNotice };
 
-// `PR #12 "title" (source → target)`, as lifecycle's prIdentity writes it.
-const PR_IDENTITY = /PR #(\d+)(?: ("(?:[^"\\\n]|\\.)*"))?(?: \([^\n]*? → [^\n]*?\))?/;
 const PR_LINE = /\nPR: (\S+)\s*$/;
-// A GitHub or GitLab login, or the daemon's stand-in. Never markup.
-const LOGIN = String.raw`[\w.-]+(?:\[bot\])?|unknown reviewer`;
-// The forge time lifecycle ends a nudge's first line with, in providerEventTime's
-// UTC RFC 3339. AO writes it after the PR identity, whose title is quoted and
-// whose branch names hold no spaces, so a title cannot end the line with one.
-const EVENT_TIME = String.raw`(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\.$`;
-
-function firstLineTime(text: string, lead: string): string | undefined {
-	return new RegExp(String.raw` ${lead} ${EVENT_TIME}`).exec(text.split("\n", 1)[0]!)?.[1];
-}
-
-function pullRequest(text: string, url?: string): PullRequestRef | undefined {
-	const match = PR_IDENTITY.exec(text.split("\n", 1)[0]!);
-	if (!match) return undefined;
-	let title: string | undefined;
-	if (match[2]) {
-		try {
-			title = JSON.parse(match[2]) as string;
-		} catch {
-			title = match[2].slice(1, -1);
-		}
-	}
-	return { number: Number(match[1]), title, url };
-}
 
 // One check as lifecycle's formatCIFailureMessage writes it. The log tail's fence is
 // longer than any backtick run inside it, so a log line cannot end the section.
@@ -284,27 +259,27 @@ function changesRequested(text: string): { body: string; url?: string } | null {
 	return { body: bodyAt < 0 ? "" : rest.slice(bodyAt + "\n\nReview body:\n".length).trim(), url: url?.[1] };
 }
 
-function readPullRequestNudge(text: string): Automation | null {
+function readPullRequestUpdate(text: string): PullRequestAutomation | null {
 	const prURL = PR_LINE.exec(text)?.[1];
 	if (text.startsWith("There are merge conflicts on ")) {
-		const pr = pullRequest(text, prURL);
+		const pr = pullRequestRef(text, prURL);
 		return pr ? { kind: "mergeConflict", pr } : null;
 	}
 	if (text.startsWith("CI is failing on ")) {
-		const pr = pullRequest(text, prURL);
+		const pr = pullRequestRef(text, prURL);
 		const checks = pr ? failedChecks(text) : null;
 		return pr && checks ? { kind: "ciFailing", pr, checks } : null;
 	}
 	const announced = /^The following (\d+) unresolved review comment\(s\) are on /.exec(text);
 	if (announced) {
-		const pr = pullRequest(text, prURL);
+		const pr = pullRequestRef(text, prURL);
 		const comments = pr ? reviewComments(text, Number(announced[1])) : null;
 		return pr && comments ? { kind: "reviewComments", pr, comments, at: firstLineTime(text, "Newest comment posted at") } : null;
 	}
 	const reviewer = new RegExp(String.raw`^A changes-requested review from @(${LOGIN}) is on `).exec(text);
 	if (reviewer) {
 		const review = changesRequested(text.replace(PR_LINE, ""));
-		const pr = review ? pullRequest(text, review.url ?? prURL) : undefined;
+		const pr = review ? pullRequestRef(text, review.url ?? prURL) : undefined;
 		return pr && review ? { kind: "changesRequested", pr, author: reviewer[1], body: review.body, at: firstLineTime(text, "Submitted at") } : null;
 	}
 	// AO's own reviewer, before its findings became GitHub reviews; only old history carries these.
@@ -449,7 +424,7 @@ function readNotice(text: string): Automation | null {
 export function readAutomation(text: string): Automation | null {
 	const trimmed = text.trim();
 	// AO Cloud's own wording, for its feedback brought back by a session moved here.
-	return readUserAction(trimmed) ?? readPullRequestNudge(trimmed) ?? readCloudFeedbackText(trimmed) ?? readNotice(trimmed);
+	return readUserAction(trimmed) ?? readPullRequestMessage(trimmed, readPullRequestUpdate) ?? readCloudFeedbackText(trimmed) ?? readNotice(trimmed);
 }
 
 // A message an agent sent is the agent's, whatever its text says. A pull request
@@ -471,26 +446,30 @@ export const steeredAutomationOf = cachedBy((item): Automation | null => {
 /* pull request feedback                                                       */
 /* -------------------------------------------------------------------------- */
 
-export type PullRequestFeedback = Extract<Automation, { kind: "reviewComments" | "ciFailing" }>;
-
 /**
- * Review comments and failing CI: what a PR asks the agent to fix. Only AO's own
- * nudges count, so a human message that reads like one stays a bubble and the
- * feedback after it cannot hide behind it.
+ * What AO reports of a PR: review comments, failing CI, changes requested,
+ * merge conflicts, a watch's result. Only AO's own nudges count, so a human
+ * message that reads like one stays a bubble and the feedback after it cannot
+ * hide behind it.
  */
-function feedbackOf(item: ConversationItem | undefined): PullRequestFeedback | null {
+function feedbackOf(item: ConversationItem | undefined): PullRequestAutomation | null {
 	if (item?.kind !== "message" || item.origin !== "automation") return null;
 	const automation = automationOf(item);
-	return automation?.kind === "reviewComments" || automation?.kind === "ciFailing" ? automation : null;
+	return automation && "pr" in automation ? automation : null;
 }
 
 /**
- * The PR a message carries review comments or failing CI for, when it is AO's
- * nudge. Compare two with `samePullRequest`: the same number in another
- * repository is another PR.
+ * The PR a message carries feedback for, when it is AO's nudge. Compare two
+ * with `samePullRequest`: the same number in another repository is another PR.
  */
 export function pullRequestFeedbackOf(item: ConversationItem | undefined): PullRequestRef | undefined {
 	return feedbackOf(item)?.pr;
+}
+
+/** Whether two messages draw as one line, as the desktop groups them. */
+export function samePullRequestLine(a: ConversationItem | undefined, b: ConversationItem | undefined): boolean {
+	const [first, second] = [feedbackOf(a), feedbackOf(b)];
+	return Boolean(first && second && samePullRequest(first.pr, second.pr) && pullRequestLineKey(first) === pullRequestLineKey(second));
 }
 
 // The same check twice in one report (the daemon can list a check run twice) is
@@ -530,24 +509,52 @@ export type PullRequestFeedbackSummary = {
 	at: string;
 	/** Every comment, file by file. */
 	comments: FeedbackComment[];
+	/** How many comments the line counts: a watch can count comments it does not carry. */
+	commentCount: number;
 	/** The newest CI report's failing checks: an older report's check may pass since. */
 	checks: FailedCheck[];
+	/** How many checks the line counts, with those a watch left unnamed. */
+	checkCount: number;
 	/** Who commented, people before bots. */
 	authors: string[];
+	/** Who requested changes; an empty name is AO's own reviewer. */
+	reviewers: string[];
+	/** Each review's summary, when it has one. */
+	reviews: FeedbackComment[];
+	approvers: string[];
+	/** The agent's notes on the PR watches the messages answer. */
+	notes: string[];
+	/** The newest message, which says what a line without comments or checks is about. */
+	last: PullRequestAutomation;
 };
 
+type PullRequestEntry = { id: string; feedback: PullRequestAutomation; at: string };
+
 /**
- * A PR's review comments and failing CI that came in back to back, as the one
- * line the desktop draws them as: "3 comments from coderabbitai on #9120".
+ * What AO reported of a PR back to back, as the one line the desktop draws it
+ * as: "3 comments from coderabbitai on #9120".
  */
 export function pullRequestFeedbackSummary(messages: readonly ConversationItem[]): PullRequestFeedbackSummary | null {
-	const each = messages.flatMap((message) => {
+	return summaryOf(messages.flatMap((message) => {
 		const feedback = feedbackOf(message);
-		if (!feedback || message.kind !== "message") return [];
-		// When it happened on the forge, not when AO delivered it: AO holds PR
-		// nudges while the agent works, so delivery can lag by a lot.
-		return [{ id: message.id, feedback, at: (feedback.kind === "reviewComments" && feedback.at) || message.createdAt }];
-	});
+		return feedback ? [entryOf(message.id, feedback, message.createdAt)] : [];
+	}));
+}
+
+/** The same line for one event, such as one steered into the running turn. */
+export function pullRequestEventSummary(feedback: PullRequestAutomation, createdAt: string): PullRequestFeedbackSummary {
+	return summaryOf([entryOf("event", feedback, createdAt)])!;
+}
+
+// When it happened on the forge, not when AO delivered it: AO holds PR
+// nudges while the agent works, so delivery can lag by a lot.
+function entryOf(id: string, feedback: PullRequestAutomation, createdAt: string): PullRequestEntry {
+	return { id, feedback, at: ("at" in feedback && feedback.at) || createdAt };
+}
+
+const peopleFirst = (logins: Iterable<string>) => [...new Set(logins)].sort((a, b) => Number(isBotLogin(a)) - Number(isBotLogin(b)));
+
+function summaryOf(each: readonly PullRequestEntry[]): PullRequestFeedbackSummary | null {
 	const last = each.at(-1);
 	if (!last) return null;
 	// A forge time and a delivery time differ in their fractional seconds, so compare instants, not strings.
@@ -555,20 +562,29 @@ export function pullRequestFeedbackSummary(messages: readonly ConversationItem[]
 	const comments = each.flatMap(({ id, feedback }) => (feedback.kind === "reviewComments"
 		? feedback.comments.map((comment, index): FeedbackComment => ({ ...comment, key: `${id}:${index}` }))
 		: []));
-	const report = [...each].reverse().find(({ feedback }) => feedback.kind === "ciFailing")?.feedback;
+	const requested = each.flatMap(({ id, feedback }) => (feedback.kind === "changesRequested" ? [{ id, feedback }] : []));
+	const report = each.findLast(({ feedback }) => feedback.kind === "ciFailing")?.feedback;
 	const pr: PullRequestRef = { number: last.feedback.pr.number };
 	for (const { feedback } of each) {
 		if (feedback.pr.title) pr.title = feedback.pr.title;
 		if (feedback.pr.url) pr.url = feedback.pr.url;
 		if (feedback.pr.repository) pr.repository = feedback.pr.repository;
 	}
-	const authors = [...new Set(comments.map((comment) => comment.author))].sort((a, b) => Number(isBotLogin(a)) - Number(isBotLogin(b)));
+	const { unread, unlistedChecks, reviewers, approvers, notes } = pullRequestLineFacts(each.map(({ feedback }) => feedback));
+	const checks = report?.kind === "ciFailing" ? uniqueChecks(report.checks) : [];
 	return {
 		pr,
 		at,
 		comments: byFile(comments),
-		checks: report?.kind === "ciFailing" ? uniqueChecks(report.checks) : [],
-		authors,
+		commentCount: comments.length || (unread?.count ?? 0),
+		checks,
+		checkCount: checks.length + unlistedChecks,
+		authors: peopleFirst([...comments.map((comment) => comment.author), ...(unread?.authors ?? []), ...reviewers]),
+		reviewers: peopleFirst(requested.flatMap(({ feedback }) => feedback.authors ?? [feedback.author ?? ""])),
+		reviews: requested.flatMap(({ id, feedback }) => (feedback.body.trim() ? [{ key: `${id}:review`, author: feedback.author ?? "", body: feedback.body }] : [])),
+		approvers: peopleFirst(approvers),
+		notes,
+		last: last.feedback,
 	};
 }
 
