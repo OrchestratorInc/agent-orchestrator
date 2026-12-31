@@ -147,6 +147,8 @@ var projectConfigNotCopied = map[string]string{
 var (
 	copiedSecret = regexp.MustCompile(`(?i)(?:token|secret|passwd|password|passphrase|api[_-]?key|private[_-]?key|credentials?)[a-z0-9_-]*["'\\]*\s*[:=]\s*["'\\]*[^\s"'\\$<{]` +
 		`|--?(?:token|secret|password|api-key)\s+["']?[^\s"'$<{-]` +
+		// curl's name:password, but not Docker's uid:gid.
+		`|(?:^|[\s"'])(?:-u|--user|--proxy-user)[\s=]*["'\\]*[^\s:"'\\$<{]*[^\s:"'\\$<{0-9][^\s:"'\\$<{]*:[^\s"'\\$<{]` +
 		`|\b(?:bearer|basic)\s+[a-z0-9._~+/=-]{12,}` +
 		`|\b(?:sk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|akia|asia|aiza|eyj)[a-z0-9_-]{12,}` +
 		`|-----begin|hooks\.slack\.com/services/|https?://[^\s/@]+@|[a-z][a-z0-9+.-]*://[^\s/@]+:[^\s/@]*@`)

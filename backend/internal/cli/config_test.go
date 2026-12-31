@@ -200,6 +200,7 @@ func TestUnsafeToCopy(t *testing.T) {
 	for _, private := range []string{
 		"DB=postgres://app:" + "pw1@db/x", "export API_KEY=abc", "tool --pass" + "word hunter2", `{"client_secret":"abc"}`, "Authorization: Basic " + strings.Repeat("A1", 8),
 		"AKIA" + strings.Repeat("A1", 8), "https://hooks.slack.com" + "/services/T0/B0/abc", "-----BEGIN " + "PRIVATE KEY-----", "/home/dev/run.sh", "sh ~/x && cp /Users/dev/.env .",
+		"curl " + "--user deploy:" + "pw1 https://x", "curl " + "-u'deploy:" + "pw1' https://x",
 	} {
 		if unsafeToCopy(private) == "" {
 			t.Errorf("%q would be copied", private)
@@ -208,6 +209,7 @@ func TestUnsafeToCopy(t *testing.T) {
 	for _, plain := range []string{
 		"A token must never reach the log. Ask before auth changes.", "npm ci && npm run build", "echo $GITHUB_TOKEN | wc -c", "TOKEN=$TOKEN ./x", "docs/rules.md",
 		"git@github.com:example/calc.git", "https://github.com/example/calc.git", "claude-opus-5",
+		"docker run -u 1000:1000 x", "docker run --user $(id -u):$(id -g) x", "curl " + "-u $NAME:$PASS https://x", "systemctl --user start x",
 	} {
 		if reason := unsafeToCopy(plain); reason != "" {
 			t.Errorf("%q would stay behind: %s", plain, reason)
