@@ -17,6 +17,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 const (
@@ -719,5 +720,33 @@ func callReport(ctx context.Context, s *server, args map[string]any) (any, error
 	}
 	var out json.RawMessage
 	err := s.daemon.DoJSON(ctx, http.MethodPost, "reports", body, &out)
-	return out, err
+	if err != nil || body["state"] != string(domain.ReportDone) {
+		return out, err
+	}
+	reminder := s.unregisteredArtifactsReminder(ctx, caller)
+	if reminder == "" {
+		return out, nil
+	}
+	var report struct {
+		ID       string `json:"id"`
+		Reminder string `json:"reminder"`
+	}
+	if err := json.Unmarshal(out, &report); err != nil {
+		return nil, err
+	}
+	report.Reminder = reminder
+	return report, nil
+}
+
+// unregisteredArtifactsReminder is best effort: the report is already recorded.
+func (s *server) unregisteredArtifactsReminder(ctx context.Context, sessionID string) string {
+	var res struct {
+		Session struct {
+			ArtifactFiles []domain.SessionArtifactFile `json:"artifactFiles"`
+		} `json:"session"`
+	}
+	if err := s.daemon.DoJSON(ctx, http.MethodGet, "sessions/"+url.PathEscape(sessionID), nil, &res); err != nil {
+		return ""
+	}
+	return sessionartifacts.UnregisteredReminder(res.Session.ArtifactFiles)
 }

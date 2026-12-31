@@ -213,6 +213,9 @@ func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
+	if handled, err := renameHeldFile(tmpName, path); handled {
+		return err
+	}
 	return os.Rename(tmpName, path)
 }
 

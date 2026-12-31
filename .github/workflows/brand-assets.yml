@@ -1,0 +1,79 @@
+name: Brand assets
+
+# Every icon, logo and mascot file is written by
+# scripts/generate-brand-assets.swift (see assets/brand/README.md). The script
+# needs macOS 26 with Xcode 26, so this runs it for any pull request that
+# changes a brand source, drafts included: the outputs are uploaded as the
+# "brand-assets" artifact, to commit from a machine that cannot run the
+# script, and the job fails while the committed outputs differ from them.
+
+on:
+  pull_request:
+    paths:
+      - assets/brand/**
+      - scripts/generate-brand-assets.swift
+      - frontend/scripts/generate-awake-tray-icon.swift
+      - .github/workflows/brand-assets.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: brand-assets-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  generate:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show the toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+      - name: Generate
+        run: |
+          set -o pipefail
+          swift scripts/generate-brand-assets.swift | tee "$RUNNER_TEMP/generate.log"
+      - name: Collect the outputs
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/brand-assets"
+          sed -nE 's/^(wrote|kept) ([^ ]+).*/\2/p' "$RUNNER_TEMP/generate.log" | while read -r pattern; do
+            for path in $pattern; do
+              mkdir -p "$RUNNER_TEMP/brand-assets/$(dirname "$path")"
+              cp -R "$path" "$RUNNER_TEMP/brand-assets/$path"
+            done
+          done
+      - name: Render the app icon in every appearance
+        if: always()
+        run: |
+          ictool="$(dirname "$(xcode-select -p)")/Applications/Icon Composer.app/Contents/Executables/ictool"
+          mkdir -p "$RUNNER_TEMP/app-icon-appearances"
+          for platform in macOS iOS; do
+            for rendition in Default Dark TintedLight TintedDark ClearLight ClearDark; do
+              "$ictool" assets/brand/AO.icon --export-image --output-file "$RUNNER_TEMP/app-icon-appearances/$platform-$rendition.png" \
+                --platform "$platform" --rendition "$rendition" --width 512 --height 512 --scale 1
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: brand-assets
+          path: ${{ runner.temp }}/brand-assets
+          include-hidden-files: true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-icon-appearances
+          path: ${{ runner.temp }}/app-icon-appearances
+      - name: Fail if the committed outputs differ
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --short
+            git diff --stat
+            echo "::error::Committed brand outputs differ from what scripts/generate-brand-assets.swift writes. Commit the files in the brand-assets artifact."
+            exit 1
+          fi
