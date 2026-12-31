@@ -4254,7 +4254,10 @@ function ReviewPanel({
 	const failedRuns = failedReviewRuns(openReviewStates, autoReviewEnabled);
 	const reviewFailure = failedRuns[0];
 	const retriesFailure = failedRuns.some((run) => !request?.prUrl || run.prUrl === request.prUrl);
-	const failedPR = openReviewStates.length > 1 ? openReviewStates.find((review) => review.prUrl === reviewFailure?.prUrl)?.prNumber : undefined;
+	const failedPR = openReviewStates.length > 1 ? openReviewStates.find((review) => review.prUrl === reviewFailure?.prUrl) : undefined;
+	const failedPRLabel = failedPR
+		? reviewPRNames(sortedPRs(session).filter((pr) => pr.state === "open" || pr.state === "draft"))({ url: failedPR.prUrl, number: failedPR.prNumber })
+		: undefined;
 	const cloudFailure = reviewFailure ? cloudRuns?.find((run) => run.id === reviewFailure.id) : undefined;
 	const reviewRunning = reviewIsRunning(openReviewStates);
 	// Auto-review does not lock the reviewer or Review now: a manual pass reuses one
@@ -4441,7 +4444,7 @@ function ReviewPanel({
 					<ReviewStatusLine
 						activeHarness={activeReviewerHarness}
 						failed={Boolean(reviewFailure)}
-						failedPR={failedPR}
+						failedPR={failedPRLabel}
 						failureCode={cloudFailure?.failureCode}
 						failureMessage={cloudFailure?.failureMessage}
 						hasOpenPR={hasOpenPR}
@@ -4460,17 +4463,19 @@ function ReviewPanel({
 	);
 }
 
+/** Names a pull request in the Reviews panel: its number, after its repository when several are open across repositories. */
+function reviewPRNames(openPRs: WorkspaceSession["prs"]) {
+	const repositories = prsSpanRepositories(openPRs) ? prRepositoryLabels(openPRs) : undefined;
+	return (pr: { url: string; number: number }) => `${repositories?.get(prRepositoryFromUrl(pr.url) ?? "") ?? ""}#${pr.number}`;
+}
+
 function ReviewRequestFields({ disabled, request, reviewStates }: { disabled: boolean; request: ReviewRequest; reviewStates: PRReviewState[] }) {
 	const { t } = useTranslation();
 	const hintId = useId();
 	const { openPRs } = request;
-	const repositories = prRepositoryLabels(openPRs);
-	const spans = prsSpanRepositories(openPRs);
-	const label = (pr: WorkspaceSession["prs"][number]) => {
-		const repository = spans ? repositories.get(prRepositoryFromUrl(pr.url) ?? "") : undefined;
-		const title = reviewStates.find((review) => review.prUrl === pr.url)?.title;
-		return [`${repository ?? ""}#${pr.number}`, title].filter(Boolean).join(" ");
-	};
+	const name = reviewPRNames(openPRs);
+	const label = (pr: WorkspaceSession["prs"][number]) =>
+		[name(pr), reviewStates.find((review) => review.prUrl === pr.url)?.title].filter(Boolean).join(" ");
 	return (
 		<>
 			{openPRs.length > 1 || request.closed ? (
@@ -4545,7 +4550,7 @@ function ReviewStatusLine({
 	activeHarness: string;
 	failed: boolean;
 	/** The pull request the failure belongs to, when several are open. */
-	failedPR?: number;
+	failedPR?: string;
 	/** Why a Cloud review never started. */
 	failureCode?: string;
 	failureMessage?: string;
@@ -4607,9 +4612,9 @@ function ReviewStatusLine({
 			? t(CLOUD_REVIEW_FAILURE_KEYS[failureCode as keyof typeof CLOUD_REVIEW_FAILURE_KEYS])
 			: failureMessage;
 		return (
-			<p className={cn(lineClass, "text-error")} role="status">
+			<p className={cn(lineClass, "text-error", failedPR && !failedPR.startsWith("#") && "flex-wrap gap-y-0")} role="status">
 				<span className="min-w-0">{reason || t("inspector.review.lastFailed")}</span>
-				{failedPR ? <span className="shrink-0 tabular-nums text-passive">· #{failedPR}</span> : null}
+				{failedPR ? <span className="max-w-full shrink-0 wrap-anywhere tabular-nums text-passive">· {failedPR}</span> : null}
 			</p>
 		);
 	}
