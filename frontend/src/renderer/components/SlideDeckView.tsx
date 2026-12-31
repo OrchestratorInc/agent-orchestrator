@@ -70,6 +70,8 @@ const TOOLBAR_GAP = 8;
 const DOCK_MIN_WIDTH = 760;
 const RAIL_CLOSE_DELAY_MS = 60;
 const STAGE_SWAP_TIMEOUT_MS = 3000;
+// How long a deck stays on screen after its file has no slides, as while an agent empties it and writes it again.
+const EMPTY_DECK_GRACE_MS = 2000;
 /** How far apart the grip's marks move as the rail opens, against their spacing in the grip. */
 const RAIL_SPREAD = 2.5;
 /** The rail's size against its own as it starts to open from the grip, and as it finishes closing into it. */
@@ -164,9 +166,28 @@ function sameDeckProps(before: SlideDeckViewProps, after: SlideDeckViewProps): b
 export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, path, rawUrl, readOnly, revision, sessionId, toolbarHost }: SlideDeckViewProps) {
 	const { t } = useTranslation();
 	const edits = useArtifactPageEdits({ path, rawUrl, revision, sessionId });
-	const { change, content, hold, stepHistory, unreadable } = edits;
+	const { change, hold, stepHistory, typing, unreadable } = edits;
 	useEffect(() => hold(), [hold]);
-	const slides = useMemo(() => (content === null ? null : readSlideDeck(content)?.slides ?? null), [content]);
+	const readSlides = useMemo(() => (edits.content === null ? null : readSlideDeck(edits.content)?.slides ?? null), [edits.content]);
+	// A file without slides for a moment, as an agent empties it and writes it again, keeps the last good deck and what is being typed
+	// on it, until a readable one arrives. One that stays without slides, once nothing is being typed, shows as a page.
+	const [good, setGood] = useState<{ content: string; slides: string[]; shown: string } | null>(null);
+	if (readSlides && edits.content !== null && (good === null || good.content !== edits.content || good.shown !== edits.shown)) setGood({ content: edits.content, slides: readSlides, shown: edits.shown });
+	const gap = !readSlides && edits.content !== null && good !== null;
+	const [gapOver, setGapOver] = useState(false);
+	useEffect(() => {
+		if (!gap) {
+			setGapOver(false);
+			return;
+		}
+		if (typing || gapOver) return;
+		const timer = window.setTimeout(() => setGapOver(true), EMPTY_DECK_GRACE_MS);
+		return () => window.clearTimeout(timer);
+	}, [gap, gapOver, typing]);
+	const kept = gap && !gapOver ? good : null;
+	const content = kept ? kept.content : edits.content;
+	const slides = kept ? kept.slides : readSlides;
+	const stageRevision = kept ? kept.shown : edits.shown;
 	const [picked, setPicked] = useState(0);
 	const [selecting, setSelecting] = useState<Selecting | null>(null);
 	const count = slides?.length ?? 0;
@@ -319,7 +340,7 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 					fonts={fonts}
 				>
 					<ArtifactPageTextEditing edits={edits} enabled={!readOnly && !presenting} managed>
-						<StageFrames name={name} owner={owner} page={page} revision={edits.shown} />
+						<StageFrames name={name} owner={owner} page={page} revision={stageRevision} />
 					</ArtifactPageTextEditing>
 				</SlideStage>
 				<SlideRail

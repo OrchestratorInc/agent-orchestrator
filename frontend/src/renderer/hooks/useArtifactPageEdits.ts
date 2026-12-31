@@ -17,9 +17,18 @@ export interface ArtifactPageChange {
 	shown?: () => boolean;
 	/** Made on the page shown, so it is refused once that page has reloaded. */
 	onPage?: boolean;
+	/**
+	 * `apply` checks what it changes for itself, so it is given a newer file too
+	 * instead of being refused for it. "reload" reloads the page shown to that
+	 * file, as for any change from elsewhere; "adopt" takes it as seen with no
+	 * reload, for a view drawn from `content` itself. Unset, it is refused.
+	 */
+	rebase?: "reload" | "adopt";
 	onSaved?: () => void;
 	onRefused: () => void;
 	onFailed?: () => void;
+	/** A failure to save is not told again: this is one more try. */
+	quiet?: boolean;
 }
 
 /**
@@ -63,7 +72,9 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 	const write = useCallback(async (source: ArtifactSource, next: string) => {
 		const saved = await updateSessionArtifactFile({ content: next, expectedFileFingerprint: source.fingerprint, path, sessionId });
 		// The artifact folder's watch (artifact-file-events.ts) refreshes the file and the list for this write.
-		seen.current = saved.fileFingerprint;
+		// While the page shown is out of date, the one it reloads to is this write's.
+		if (nextSeen.current === null) seen.current = saved.fileFingerprint;
+		else nextSeen.current = saved.fileFingerprint;
 	}, [path, sessionId]);
 
 	/** Starts keeping the page as it is through the person's own saves. */
@@ -96,23 +107,33 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 		return () => { current = false; };
 	}, [enqueue, held, read, revision]);
 
-	const change = useCallback(({ apply, shown: isShown, onPage, onSaved, onRefused, onFailed }: ArtifactPageChange) => {
+	const change = useCallback(({ apply, shown: isShown, onPage, rebase, onSaved, onRefused, onFailed, quiet }: ArtifactPageChange) => {
 		const from = generation.current;
 		const refuse = () => {
 			onFailed?.();
 			useUiStore.getState().showGlobalToast(t("artifacts.editText.failed"), t("artifacts.editText.changedDetail"), "error");
 		};
 		const attempt = async (retry: boolean): Promise<void> => {
-			if ((onPage && from !== generation.current) || nextSeen.current !== null) return refuse();
+			const outdated = () => (onPage && from !== generation.current) || (nextSeen.current !== null && !rebase);
+			if (outdated()) return refuse();
 			const source = await read();
-			if ((onPage && from !== generation.current) || nextSeen.current !== null) return refuse();
-			if (source.fingerprint !== seen.current) {
+			if (outdated()) return refuse();
+			if (rebase === "adopt") {
+				// Also when a newer file is only waiting to be shown: a later reload must not take an older fingerprint back as seen.
+				if (source.fingerprint !== seen.current || nextSeen.current !== null) {
+					seen.current = source.fingerprint;
+					nextSeen.current = null;
+					past.current = [];
+					future.current = [];
+					setContent(source.content);
+				}
+			} else if (source.fingerprint !== (nextSeen.current ?? seen.current)) {
 				nextSeen.current = source.fingerprint;
 				past.current = [];
 				future.current = [];
 				setContent(source.content);
 				setReloads((count) => count + 1);
-				return refuse();
+				if (!rebase) return refuse();
 			}
 			const next = apply(source.content);
 			if (next === null) return onRefused();
@@ -130,7 +151,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 		};
 		enqueue(() => attempt(true).catch((error: unknown) => {
 			onFailed?.();
-			throw error;
+			if (!quiet) throw error;
 		}));
 	}, [enqueue, read, t, write]);
 
@@ -150,7 +171,10 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 		setReloads((count) => count + 1);
 	}), [enqueue, read, t, write]);
 
-	return useMemo(() => ({ change, content, hold, setTyping, shown, stepHistory, unreadable }), [change, content, hold, shown, stepHistory, unreadable]);
+	/** Resolves once every change asked for so far is saved or refused. */
+	const settled = useCallback(() => work.current, []);
+
+	return useMemo(() => ({ change, content, hold, setTyping, settled, shown, stepHistory, typing, unreadable }), [change, content, hold, settled, shown, stepHistory, typing, unreadable]);
 }
 
 export type ArtifactPageEdits = ReturnType<typeof useArtifactPageEdits>;
