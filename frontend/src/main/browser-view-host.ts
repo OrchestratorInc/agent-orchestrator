@@ -621,6 +621,7 @@ export function createBrowserViewHost(
       if (before?.turn === turn) continue;
       // The agent stopped: a dialog it left open is the person's to answer.
       if (!turn && !replSessions.hasActiveRun(sessionId)) for (const tab of session.tabs.values()) tab.releaseHeldDialogs?.();
+      if (!turn) replSessions.releasePageSizes(sessionId);
       if (!control.hold(sessionId)) session.turnTabIds = undefined;
       session.turnTabId = undefined;
       if (!options.mainWindow.isDestroyed?.()) emitAgentBrowserActivity(session, "turn");
