@@ -683,6 +683,8 @@ type Manager struct {
 	// backgroundCI reports the Background CI setting; nil is off.
 	backgroundCIMu sync.Mutex
 	backgroundCI   func(context.Context) bool
+	// slack reports whether AO Cloud offers Slack bots; nil is no.
+	slack func() bool
 	// claudeInChrome applies the app's Claude in Chrome choice; see
 	// claude_in_chrome.go.
 	claudeInChrome claudeInChromeState

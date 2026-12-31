@@ -1072,6 +1072,15 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	}
 	sessMgr.SetBrowserScripts(settingsSvc.BrowserScriptsEnabled, scriptsAvailable)
 	sessMgr.SetBackgroundCIEnabled(settingsSvc.BackgroundCIEnabled)
+	slack := slackOffer{path: filepath.Join(cfg.DataDir, "slack-offered"), controlPlaneURL: cfg.CloudControlPlaneURL, changed: func() {
+		go func() {
+			defer sentryobs.RecoverBackground()
+			if err := sessMgr.RefreshOrchestratorPrompts(ctx, ""); err != nil && ctx.Err() == nil {
+				log.Warn("refresh orchestrator prompts after AO Cloud changed its Slack offer", "err", err)
+			}
+		}()
+	}}
+	sessMgr.SetSlackOffered(slack.offered)
 	sessionSvc.SetBackgroundCIEnabled(settingsSvc.BackgroundCIEnabled)
 	lcStack.LCM.SetBackgroundCIEnabled(settingsSvc.BackgroundCIEnabled)
 	lcStack.LCM.SetPRRefresher(reviewRefresher.RequestReviewRefresh)
@@ -1173,9 +1182,16 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	}, nil)
 	followUpSvc.SetSerialize(reportCoordinator.Exclusive)
 	slackSendClient := newSlackSendClient()
-	slackSendSvc := slacksend.New(slacksend.Deps{Session: store.GetSession, Mode: settingsSvc.OrchestratorMode, Record: chatSvc.RecordSlackSent, Needed: chatSvc.RecordSlackNeeded, Logger: log,
+	slackSendSvc := slacksend.New(slacksend.Deps{Session: store.GetSession, Mode: settingsSvc.OrchestratorMode, Record: chatSvc.RecordSlackSent, Needed: chatSvc.RecordSlackNeeded, Offered: slack.offered, Logger: log,
 		Post: func(ctx context.Context, projectID domain.ProjectID, message domain.SlackSent) (string, error) {
-			return sendSlackMessage(ctx, slackSendClient, cfg.CloudControlPlaneURL, hostIdentity.HostID, mobilebridge.Path(cfg.DataDir), projectID, message)
+			to, err := sendSlackMessage(ctx, slackSendClient, cfg.CloudControlPlaneURL, hostIdentity.HostID, mobilebridge.Path(cfg.DataDir), projectID, message)
+			var refused *apierr.Error
+			if errors.As(err, &refused) && refused.Code == "SLACK_UNAVAILABLE" {
+				if err := slack.note(false); err != nil {
+					log.Warn("remember that AO Cloud does not offer Slack", "err", err)
+				}
+			}
+			return to, err
 		}})
 	chatSvc.SetReportCoordinator(reportCoordinator)
 	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator)
@@ -2005,7 +2021,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if !cfg.LocalOnly {
 		go func() {
 			defer sentryobs.RecoverBackground()
-			runRemoteHostAddressPublisher(ctx, bs, cfg.CloudControlPlaneURL, log)
+			runRemoteHostAddressPublisher(ctx, bs, slack, log)
 		}()
 	}
 

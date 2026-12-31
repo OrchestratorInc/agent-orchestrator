@@ -36,14 +36,17 @@ The user's chat shows "Sent to #dev in Slack" with the text for each message sen
 ## When it fails
 
 Nothing is sent unless the command says so. Tell the user what it answered, and
-don't send to another place instead.
+don't send to another place instead, unless the table says so.
 
 | Answer | Meaning |
 | --- | --- |
 | `SLACK_NO_BOT` | The user has not added a Slack bot for this orchestrator. The orchestrator's owner can add it from this chat or its settings. Say you are not in Slack yet, and offer to send it once you are |
+| `SLACK_UNAVAILABLE`, `SLACK_SEND_UNAVAILABLE` | AO Cloud has no Slack bots for them. Use another Slack connection the user gave you, if you have one |
 | `SLACK_NOT_IN_CHANNEL` | They have to invite the bot to that channel in Slack |
 | `SLACK_CHANNEL_NOT_ALLOWED` | The bot's settings leave that channel out |
 | `SLACK_NOT_ALLOWED` | Someone who asked may not use this bot |
+| `SLACK_NOBODY_ASKED` | It is not known who asked for this work. Have the user ask for the message in this chat |
+| `SLACK_OWN_ORCHESTRATOR_ONLY` | Another session ran it. Only the orchestrator can, from its own session |
 | `SLACK_OWNER_DM_ONLY` | `me` is the bot owner's direct messages, and someone else asked |
 | `SLACK_OTHER_WORKSPACE` | Orchestrator may not be used in the bot's Slack workspace any more |
 | `SLACK_COMPUTER_NOT_LINKED` | This computer is not linked to their account. Its owner can link it in Settings, under Remote hosts |

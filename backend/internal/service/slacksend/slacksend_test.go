@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -19,15 +20,15 @@ func TestSend(t *testing.T) {
 	mode := domain.OrchestratorModeV2
 	var posted, recorded []domain.SlackSent
 	var postErr, recordErr error
-	needed := 0
+	needed, offered := 0, true
 	svc := New(Deps{
 		Session: func(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
 			rec, ok := sessions[id]
 			return rec, ok, nil
 		},
 		Mode: func(context.Context) domain.OrchestratorMode { return mode },
-		Post: func(_ context.Context, project domain.ProjectID, message domain.SlackSent) (string, error) {
-			if project != "p1" || message.ID == "" {
+		Post: func(ctx context.Context, project domain.ProjectID, message domain.SlackSent) (string, error) {
+			if project != "p1" || message.ID == "" || ctx.Err() != nil {
 				t.Errorf("posted for %s: %+v", project, message)
 			}
 			posted = append(posted, message)
@@ -44,14 +45,21 @@ func TestSend(t *testing.T) {
 			needed++
 			return recordErr
 		},
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Offered: func() bool { return offered },
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	send := func(id domain.SessionID, to, text string) error {
-		_, err := svc.Send(context.Background(), id, to, text)
+		_, err := svc.Send(caller.With(context.Background(), string(id)), id, to, text)
 		return err
 	}
 	if send("worker", "dev", "hi") == nil || send("gone", "dev", "hi") == nil || send("orch", " ", "hi") == nil || send("orch", "dev", " ") == nil {
 		t.Fatal("a send that must be refused was not")
+	}
+	for _, from := range []string{"", "worker", "other-orch"} {
+		var refused *apierr.Error
+		if _, err := svc.Send(caller.With(context.Background(), from), "orch", "dev", "hi"); !errors.As(err, &refused) || refused.Code != "SLACK_OWN_ORCHESTRATOR_ONLY" {
+			t.Fatalf("sent by %q: %v", from, err)
+		}
 	}
 	mode = domain.OrchestratorModeV1
 	if send("orch", "dev", "hi") == nil || len(posted) != 0 {
@@ -69,12 +77,17 @@ func TestSend(t *testing.T) {
 			t.Fatalf("%s: %v", code, err)
 		}
 	}
+	offered = false
+	var unavailable *apierr.Error
+	if err := send("orch", "dev", "hi"); !errors.As(err, &unavailable) || unavailable.Code != "SLACK_SEND_UNAVAILABLE" {
+		t.Fatalf("not linked while Slack is not offered: %v", err)
+	}
 	if needed != 2 || len(recorded) != 0 {
 		t.Fatalf("offered Slack %d times, recorded %+v", needed, recorded)
 	}
-	// Once it is in Slack the chat says so, whoever has gone, and a chat that cannot does not undo it.
+	// The post outlives its caller, and once it is in Slack the chat says so, and a chat that cannot does not undo it.
 	postErr, recordErr = nil, errors.New("database is locked")
-	gone, cancel := context.WithCancel(context.Background())
+	gone, cancel := context.WithCancel(caller.With(context.Background(), "orch"))
 	cancel()
 	to, err := svc.Send(gone, "orch", " dev ", " It works ")
 	if err != nil || to != "#dev" || len(recorded) != 1 || recorded[0].To != "#dev" || recorded[0].Text != "It works" {

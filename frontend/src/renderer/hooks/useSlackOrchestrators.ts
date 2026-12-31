@@ -23,7 +23,7 @@ const REFUSED_POLL_MS = 3_000;
 const saysUnlinked = (status: MobileStatus, accountId: string) =>
 	status.accountLinked === false || status.accountLinkRefused === true || heldByAnotherAccount(status, accountId);
 
-/** The person's own V2 orchestrators: Cloud ones of the organization, their other machines' and, once it says which computer it is, this one's. */
+/** The person's own V2 orchestrators, nothing read without an orgId: Cloud ones of the organization, their other machines' and, once it says which computer it is, this one's. */
 export function useSlackOrchestrators(orgId: string) {
 	const { t } = useTranslation();
 	const accountId = useCloudSession().session?.user.id ?? "";
@@ -36,10 +36,11 @@ export function useSlackOrchestrators(orgId: string) {
 	const thisComputer = useQuery({
 		queryKey: mobileStatusQueryKey,
 		queryFn: fetchMobileStatus,
+		enabled: Boolean(orgId),
 		// A computer linked again counts as refused until its next address publish.
 		refetchInterval: ({ state }) => (state.data?.accountLinkRefused ? REFUSED_POLL_MS : false),
 	});
-	const accountHosts = useQuery({ ...accountHostsQuery(cloudBaseUrl, accountId), enabled: Boolean(cloudBaseUrl && accountId), refetchOnMount: "always" });
+	const accountHosts = useQuery({ ...accountHostsQuery(cloudBaseUrl, accountId), enabled: Boolean(orgId && cloudBaseUrl && accountId), refetchOnMount: "always" });
 
 	const hereId = thisComputer.data?.hostId || undefined;
 	const computer = (hostId: string | undefined): SlackComputer => {

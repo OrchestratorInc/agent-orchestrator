@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -26,7 +27,9 @@ type Deps struct {
 	Record func(context.Context, domain.SessionID, domain.SlackSent) error
 	// Needed has the orchestrator's chat offer to add it to Slack.
 	Needed func(context.Context, domain.SessionID) error
-	Logger *slog.Logger
+	// Offered reports whether AO Cloud offers Slack at all.
+	Offered func() bool
+	Logger  *slog.Logger
 }
 
 // Service sends in Slack for Orchestrator V2 orchestrators.
@@ -36,7 +39,8 @@ type Service struct{ deps Deps }
 func New(deps Deps) *Service { return &Service{deps: deps} }
 
 // Send sends text to a Slack channel, or to the user when to is
-// domain.SlackToOwner, and returns where it went.
+// domain.SlackToOwner, and returns where it went. Only the orchestrator itself
+// may: another session has no say in what goes out in its name.
 func (s *Service) Send(ctx context.Context, id domain.SessionID, to, text string) (string, error) {
 	to, text = strings.TrimSpace(to), strings.TrimSpace(text)
 	if to == "" || text == "" {
@@ -55,13 +59,25 @@ func (s *Service) Send(ctx context.Context, id domain.SessionID, to, text string
 	if rec.Kind != domain.KindOrchestrator || rec.ProjectID == "" {
 		return "", apierr.Invalid("SLACK_ORCHESTRATOR_REQUIRED", "Only a project's orchestrator can send in Slack", nil)
 	}
+	if caller.From(ctx) != string(id) {
+		return "", apierr.Forbidden("SLACK_OWN_ORCHESTRATOR_ONLY", "Only the orchestrator itself can send in Slack, from its own session")
+	}
+	// An interrupted command must not leave a message in Slack that the chat does not show.
+	asking := ctx
+	ctx = context.WithoutCancel(ctx)
 	message := domain.SlackSent{ID: uuid.NewString(), To: to, Text: text}
 	message.To, err = s.deps.Post(ctx, rec.ProjectID, message)
-	// The chat says what came of it even if the caller has gone.
-	recording, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	recording, cancel := context.WithTimeout(ctx, recordTimeout)
 	defer cancel()
 	if err != nil {
-		if notInSlack(err) {
+		if asking.Err() != nil {
+			s.deps.Logger.Warn("a Slack message failed after its command was interrupted", "session", id, "message", message.ID, "error", err)
+		}
+		code := refusal(err)
+		if code == "SLACK_COMPUTER_NOT_LINKED" && !s.deps.Offered() {
+			return "", apierr.Unavailable("SLACK_SEND_UNAVAILABLE", "Not sent: this computer is not linked to an AO account that has Slack.")
+		}
+		if (code == "SLACK_NO_BOT" || code == "SLACK_COMPUTER_NOT_LINKED") && s.deps.Offered() {
 			if err := s.deps.Needed(recording, id); err != nil {
 				s.deps.Logger.Error("offer Slack in the chat", "session", id, "error", err)
 			}
@@ -74,9 +90,10 @@ func (s *Service) Send(ctx context.Context, id domain.SessionID, to, text string
 	return message.To, nil
 }
 
-// notInSlack reports that a send failed because the user has not added the
-// orchestrator to Slack, or not linked its computer, which that needs.
-func notInSlack(err error) bool {
+func refusal(err error) string {
 	var refused *apierr.Error
-	return errors.As(err, &refused) && (refused.Code == "SLACK_NO_BOT" || refused.Code == "SLACK_COMPUTER_NOT_LINKED")
+	if !errors.As(err, &refused) {
+		return ""
+	}
+	return refused.Code
 }

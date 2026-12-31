@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -30,9 +31,39 @@ func slackUnconfirmed() error {
 	return apierr.Conflict("SLACK_UNCONFIRMED", "AO Cloud did not confirm the message, so it may be in Slack already. Have the user check before sending it again.", nil)
 }
 
+// slackOffer keeps in path the control plane that last said it offers Slack
+// bots, for prompts built before this computer hears from AO Cloud again.
+// changed runs when it says otherwise.
+type slackOffer struct {
+	path, controlPlaneURL string
+	changed               func()
+}
+
+func (o slackOffer) offered() bool {
+	saved, err := os.ReadFile(o.path)
+	return err == nil && o.controlPlaneURL != "" && string(saved) == o.controlPlaneURL
+}
+
+func (o slackOffer) note(offered bool) error {
+	if offered == o.offered() {
+		return nil
+	}
+	err := os.Remove(o.path)
+	if offered {
+		err = os.WriteFile(o.path, []byte(o.controlPlaneURL), 0o600)
+	}
+	if err == nil {
+		o.changed()
+	}
+	return err
+}
+
 // sendSlackMessage has AO Cloud post message with the project's Slack bot, and
 // returns where it went.
 func sendSlackMessage(ctx context.Context, client *http.Client, controlPlaneURL, hostID, statePath string, projectID domain.ProjectID, message domain.SlackSent) (string, error) {
+	if controlPlaneURL == "" {
+		return "", apierr.Unavailable("SLACK_SEND_UNAVAILABLE", "Not sent: this computer is set to work without AO Cloud, which posts in Slack.")
+	}
 	state, err := mobilebridge.Load(statePath)
 	if err != nil {
 		return "", err

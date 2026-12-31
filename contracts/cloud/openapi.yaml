@@ -11985,6 +11985,15 @@ paths:
       responses:
         "204":
           description: Published.
+          headers:
+            X-AO-Slack:
+              description: >-
+                "1" while this control plane offers Slack bots, so the
+                machine's orchestrators know they can be asked to send in
+                Slack. Absent otherwise, and on an older control plane.
+              schema:
+                type: string
+                enum: ["1"]
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":

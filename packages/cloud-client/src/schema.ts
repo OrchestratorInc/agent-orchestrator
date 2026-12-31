@@ -24641,6 +24641,8 @@ export interface operations {
             /** @description Published. */
             204: {
                 headers: {
+                    /** @description "1" while this control plane offers Slack bots, so the machine's orchestrators know they can be asked to send in Slack. Absent otherwise, and on an older control plane. */
+                    "X-AO-Slack"?: "1";
                     [name: string]: unknown;
                 };
                 content?: never;
