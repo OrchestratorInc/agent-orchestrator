@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -107,6 +107,25 @@ describe("MakerNSIS", () => {
 			expect(lastIncludedSources.some((source) => source.includes(`${fixtureDir}\\assets`))).toBe(true);
 		} finally {
 			rmSync(fixtureDir, { recursive: true, force: true });
+		}
+	});
+
+	it("resolves relative NSIS includes from build resources before the working directory", async () => {
+		const buildResources = path.resolve("build");
+		const includeName = `ao-relative-${process.pid}.nsh`;
+		const includePath = path.join(buildResources, includeName);
+		const cwdIncludePath = path.resolve(includeName);
+		mkdirSync(buildResources, { recursive: true });
+		writeFileSync(includePath, '!macro customInstall\n  StrCpy $0 "build resources"\n!macroend\n');
+		try {
+			const maker = new MakerNSIS({ nsis: { include: includeName } }, ["win32"]);
+			await maker.prepareConfig(makeOptions.targetArch);
+			await maker.make(makeOptions);
+
+			expect(lastIncludedSources.some((source) => source.includes('StrCpy $0 "build resources"'))).toBe(true);
+		} finally {
+			rmSync(includePath, { force: true });
+			rmSync(cwdIncludePath, { force: true });
 		}
 	});
 

@@ -160,7 +160,16 @@ export default class MakerNSIS extends MakerBase<MakerNSISConfig> {
 			let callerIncludePath: string | undefined;
 			let hasCallerCustomInstall = false;
 			if (typeof configuredInclude === "string" && configuredInclude.length > 0) {
-				callerIncludePath = path.resolve(configuredInclude);
+				const buildResourcesInclude = path.resolve("build", configuredInclude);
+				callerIncludePath = path.isAbsolute(configuredInclude)
+					? configuredInclude
+					: buildResourcesInclude;
+				try {
+					await readFile(callerIncludePath);
+				} catch (error) {
+					if (path.isAbsolute(configuredInclude) || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+					callerIncludePath = path.resolve(configuredInclude);
+				}
 				const callerSource = await readFile(callerIncludePath, "utf8");
 				hasCallerCustomInstall = /^[\t ]*!\s*macro\s+customInstall\b/m.test(callerSource);
 				const renamedCallerSource = callerSource.replace(
