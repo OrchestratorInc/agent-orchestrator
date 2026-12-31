@@ -104,7 +104,7 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 	const openInAppBrowser = useContext(AppBrowserLinkContext);
 	const toast = useCallback((title: string, body?: string) => useUiStore.getState().showGlobalToast(title, body, "error"), []);
 	// The editor outlives each render: what it calls is read when it is called.
-	const { change, settled } = edits;
+	const { change, registerHandover, settled } = edits;
 	const latest = useRef({ change, draw, onUnsaved, openInAppBrowser, t, toast });
 	latest.current = { change, draw, onUnsaved, openInAppBrowser, t, toast };
 	const [parts, setParts] = useState<ReadonlyMap<HTMLElement, DocPart>>(new Map());
@@ -132,6 +132,11 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 		},
 		onUnsaved: (unsaved) => latest.current.onUnsaved(unsaved),
 	}), []);
+
+	const handOver = useCallback(() => {
+		if (sessionRef.current) engine.handOver(sessionRef.current);
+	}, [engine]);
+	useEffect(() => registerHandover(handOver), [handOver, registerHandover]);
 
 	const first = useRef(content);
 	useLayoutEffect(() => {

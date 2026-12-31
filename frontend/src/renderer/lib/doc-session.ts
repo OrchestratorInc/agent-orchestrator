@@ -32,7 +32,10 @@ export type DocSession = {
 	/** Blocks the last save had to leave out, by key, and the whole document's keys then: no use trying the same again. */
 	left: ReadonlySet<string>;
 	leftOf: string | null;
-	saving: boolean;
+	/** Saves on their way: more than one only when the document is handed over. */
+	saving: number;
+	/** The document in the save on its way, once that has read it. */
+	sending: Node | null;
 	failures: number;
 	closed: boolean;
 	timer: ReturnType<typeof setTimeout> | undefined;
@@ -66,7 +69,7 @@ function remember(known: Map<string, string>, file: DocFile): void {
 export function openDocSession(base: DocFile, state: EditorState, view: DocSession["view"]): DocSession {
 	const known = new Map<string, string>();
 	remember(known, base);
-	return { base, origin: base, known, stands: new Map(), left: new Set(), leftOf: null, closed: false, saving: false, failures: 0, state, timer: undefined, unsavedSince: 0, view };
+	return { base, origin: base, known, stands: new Map(), left: new Set(), leftOf: null, closed: false, saving: 0, sending: null, failures: 0, state, timer: undefined, unsavedSince: 0, view };
 }
 
 /** The blocks as the file is to have them. */
@@ -157,25 +160,30 @@ export function docEngine(host: DocHost) {
 		for (const { at, line, type } of misplacedMarks(session.state.doc)) if (line !== typedIn) tr.removeMark(at, at + 1, type);
 		if (tr.docChanged) dispatch(session, tr.setMeta("addToHistory", false));
 	};
-	/** `leaving`: the person is no longer typing in the document. */
-	const save = (session: DocSession, leaving = false) => {
-		if (session.saving) return;
-		if (!session.closed && session.view.composing) return later(session, SAVE_PAUSE_MS);
-		tidy(session, leaving || session.closed);
+	/** `leaving`: the person is no longer typing in the document. `now`: asked for before this returns, whatever is on its way. */
+	const save = (session: DocSession, leaving = false, now = false) => {
+		if (session.saving && !now) return;
+		const composing = !session.closed && session.view.composing;
+		if (composing && !now) return later(session, SAVE_PAUSE_MS);
+		if (!composing) tidy(session, leaving || session.closed);
 		if (!isUnsaved(session)) return;
 		if (session.leftOf === keyOf(session)) {
 			if (session.closed) lose(session);
 			return;
 		}
 		clearTimeout(session.timer);
-		session.saving = true;
+		session.saving += 1;
 		session.unsavedSince = 0;
 		let written: WrittenDoc | null = null;
 		let trouble: DocTrouble = "part";
 		let tried = "";
 		let blocks: Node[] = [];
+		const done = () => {
+			session.saving -= 1;
+			session.sending = null;
+		};
 		const refused = () => {
-			session.saving = false;
+			done();
 			session.leftOf = tried;
 			if (session.closed) lose(session);
 			else host.onTrouble(trouble);
@@ -188,6 +196,7 @@ export function docEngine(host: DocHost) {
 					return null;
 				}
 				blocks = blocksOf(session);
+				session.sending = session.state.doc;
 				tried = keyOf(session, blocks);
 				written = writeWhatFits(session.base, blocks, session.origin, session.known);
 				if (!written) {
@@ -204,7 +213,7 @@ export function docEngine(host: DocHost) {
 			shown: () => true,
 			quiet: session.failures > 0,
 			onSaved: () => {
-				session.saving = false;
+				done();
 				session.failures = 0;
 				if (written) {
 					const already = childrenOf(session.state.doc).some((block) => isMarked(session, block));
@@ -222,7 +231,7 @@ export function docEngine(host: DocHost) {
 			},
 			onRefused: refused,
 			onFailed: () => {
-				session.saving = false;
+				done();
 				session.failures += 1;
 				if (session.closed && session.failures >= CLOSED_TRIES) lose(session);
 				else later(session, Math.min(RETRY_AT_MOST_MS, RETRY_MS * 2 ** (session.failures - 1)));
@@ -239,11 +248,16 @@ export function docEngine(host: DocHost) {
 		}
 		return !isUnsaved(session);
 	};
+	/** Sends what no save on its way has, at once: the page may be about to go away. */
+	const handOver = (session: DocSession) => {
+		if (session.saving && (!session.sending || session.sending === session.state.doc)) return;
+		save(session, true, true);
+	};
 	const close = (session: DocSession) => {
 		clearTimeout(session.timer);
 		session.closed = true;
 		// Saved from the state it leaves, or by the save under way once that is done.
 		save(session, true);
 	};
-	return { close, dispatch, save, settle, takeIn };
+	return { close, dispatch, handOver, save, settle, takeIn };
 }
