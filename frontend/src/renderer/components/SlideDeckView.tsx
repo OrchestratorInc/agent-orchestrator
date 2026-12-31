@@ -35,6 +35,7 @@ import { useArtifactPageEdits } from "../hooks/useArtifactPageEdits";
 import { usePostDragClickGuard, useReorderSensors } from "../hooks/useRowReorder";
 import type { ArtifactFrameOwner } from "../lib/artifact-frame-cache";
 import { DESIGN_PROPS, readPickedElement, type DesignStyle, type PickedElement } from "../lib/canvas-comments";
+import { holdWindowChatDraftRisk } from "../lib/chat-draft-boundary";
 import { colorBehind } from "../lib/color";
 import { removeSourceElement, setSourceAttributes, type SourceStyle } from "../lib/artifact-source-edits";
 import { type DesignEdit, mergeDesignEdits, pxNumber } from "../lib/canvas-design";
@@ -255,14 +256,14 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 		});
 	}, [change, refused, slides, withRaised]);
 
-	const saveNotes = useCallback(({ before, deck, html, index: at, onLost, onSaved }: SlideNotesSave) => {
+	const saveNotes = useCallback(({ before, deck, followed, html, index: at, onLost, onSaved }: SlideNotesSave) => {
 		const attempt = (retries: number) => {
 			let made: ReturnType<typeof changeSlideNotes> = null;
 			let empty = false;
 			change({
 				rebase: "reload",
 				apply: (source) => {
-					made = changeSlideNotes(source, deck, at, before, html);
+					made = changeSlideNotes(source, deck, at, before(), html);
 					empty = readSlideDeck(source) === null;
 					return made?.source ?? null;
 				},
@@ -270,8 +271,13 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 				onSaved: () => { if (made) onSaved(made.html, made.both); },
 				// A file an agent is writing can be without slides for a moment.
 				onRefused: () => {
-					if (empty && retries > 0) window.setTimeout(() => attempt(retries - 1), EMPTY_DECK_GRACE_MS / EMPTY_DECK_RETRIES);
-					else onLost(true);
+					if (!empty || retries === 0) return onLost(true);
+					const release = holdWindowChatDraftRisk("unsaved-artifact-edits");
+					window.setTimeout(() => {
+						if (followed()) onLost(true);
+						else attempt(retries - 1);
+						release();
+					}, EMPTY_DECK_GRACE_MS / EMPTY_DECK_RETRIES);
 				},
 				onFailed: () => onLost(false),
 			});
@@ -404,7 +410,7 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 				/>
 				{readOnly ? null : <InsertTools onInsert={insert} />}
 			</div>
-			<SlideNotes index={index} onPick={setPicked} onSave={readOnly ? undefined : saveNotes} slides={slides} />
+			<SlideNotes index={index} onPick={setPicked} onSave={readOnly ? undefined : saveNotes} registerHandover={edits.registerHandover} slides={slides} />
 			{toolbarHost ? createPortal(<DeckBar onAdd={add} onExport={exportPdf} onPresent={present} onPresentWithNotes={presentWithNotes} />, toolbarHost) : <DeckBar inline onAdd={add} onExport={exportPdf} onPresent={present} onPresentWithNotes={presentWithNotes} />}
 			{exporting ? <SlideExportDialog index={index} name={name} onClose={() => setExporting(false)} page={page} slides={slides} /> : null}
 			{show ? <SlidePresenter index={index} onClose={endShow} onPick={setPicked} page={page} revision={stageRevision} second={show.second} slides={slides} title={name} /> : null}

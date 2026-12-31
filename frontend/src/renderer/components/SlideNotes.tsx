@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Bold, ChevronDown, ChevronRight, Italic, List, ListOrdered } from "@/components/app-icons";
+import type { ArtifactPageEdits } from "../hooks/useArtifactPageEdits";
 import { escapeText } from "../lib/artifact-text-edits";
 import { aoBridge } from "../lib/bridge";
 import { placeOfSlide } from "../lib/slide-deck";
@@ -23,10 +24,12 @@ const FORMATS = [
 	{ command: "insertOrderedList", icon: ListOrdered, label: "artifacts.slides.notes.numbers" },
 ] as const;
 type Format = (typeof FORMATS)[number]["command"];
-/** Notes typed on the slide at `index` of `deck`, which were `before` until then. */
+/** Notes typed on the slide at `index` of `deck`, which were `before` until then: asked when they are written, as a save ahead of them may fail. */
 export type SlideNotesSave = {
-	before: string;
+	before: () => string;
 	deck: readonly string[];
+	/** Newer notes are on their way too, so these need no further try. */
+	followed: () => boolean;
 	html: string;
 	index: number;
 	/** They were not written; `refused` when the file no longer has a place for them. */
@@ -45,7 +48,7 @@ function readOpen(): boolean {
 }
 
 /** The shown slide's speaker notes, under the stage. Without `onSave` they are only read, and a slide with none shows nothing. */
-export function SlideNotes({ index, onPick, onSave, slides }: { index: number; onPick: (index: number) => void; onSave?: SaveSlideNotes; slides: readonly string[] }) {
+export function SlideNotes({ index, onPick, onSave, registerHandover, slides }: { index: number; onPick: (index: number) => void; onSave?: SaveSlideNotes; registerHandover: ArtifactPageEdits["registerHandover"]; slides: readonly string[] }) {
 	const { t } = useTranslation();
 	const bar = useArtifactBar();
 	const [open, setOpen] = useState(readOpen);
@@ -88,7 +91,7 @@ export function SlideNotes({ index, onPick, onSave, slides }: { index: number; o
 					</div>
 				) : null}
 			</div>
-			{open ? <NotesField html={html} index={index} key={field.key} onFollow={onFollow} onFormats={setFormats} onSave={onSave} slides={slides} /> : null}
+			{open ? <NotesField html={html} index={index} key={field.key} onFollow={onFollow} onFormats={setFormats} onSave={onSave} registerHandover={registerHandover} slides={slides} /> : null}
 		</section>
 	);
 	return bar?.below ? createPortal(panel, bar.below) : panel;
@@ -124,13 +127,22 @@ function showNotes(field: HTMLElement, html: string): void {
 	}
 }
 
-function NotesField({ html, index, onFollow, onFormats, onSave, slides }: {
+/** Notes on their way to the file. Those that `followed` them hold their text too. */
+interface Sending {
+	before: () => string;
+	followed: boolean;
+	html: string;
+	saved: boolean;
+}
+
+function NotesField({ html, index, onFollow, onFormats, onSave, registerHandover, slides }: {
 	html: string;
 	index: number;
 	/** The slide being written on is at another place now. */
 	onFollow: (index: number) => void;
 	onFormats: (formats: ReadonlySet<Format>) => void;
 	onSave?: SaveSlideNotes;
+	registerHandover: ArtifactPageEdits["registerHandover"];
 	slides: readonly string[];
 }) {
 	const { t } = useTranslation();
@@ -139,7 +151,7 @@ function NotesField({ html, index, onFollow, onFormats, onSave, slides }: {
 	const from = useRef({ deck: slides, index });
 	// The notes in the file that the field was last brought in line with, and those on their way there.
 	const base = useRef<string | null>(null);
-	const sent = useRef<string | null>(null);
+	const sent = useRef<Sending | null>(null);
 	const typed = useRef(false);
 	const mounted = useRef(false);
 	const timer = useRef<number | undefined>(undefined);
@@ -169,34 +181,46 @@ function NotesField({ html, index, onFollow, onFormats, onSave, slides }: {
 			waitingSince.current ??= Date.now();
 			timer.current = window.setTimeout(() => flush(field), Math.max(0, Math.min(SAVE_DELAY_MS, waitingSince.current + SAVE_MAX_WAIT_MS - Date.now())));
 		};
-		/** Saves what was typed. `leaving`: the field is about to show something else, so it cannot try again. */
-		const flush = (field: HTMLElement, leaving = false) => {
+		/**
+		 * Saves what was typed. `leaving`: the field is about to show something else, so it cannot try again.
+		 * `now`: a save still on its way is not waited for, but followed by this one.
+		 */
+		const flush = (field: HTMLElement, leaving = false, now = leaving) => {
 			window.clearTimeout(timer.current);
-			if (!typed.current || (sent.current !== null && !leaving)) return;
+			const last = sent.current;
+			if (!typed.current || (last && !now)) return;
 			const next = cleanNotes(field.innerHTML);
-			const before = sent.current ?? base.current ?? "";
+			const had = base.current ?? "";
+			const before = () => (last ? (last.saved ? last.html : last.before()) : had);
 			const { onSave: save } = latest.current;
 			if (!save && !leaving) return;
 			typed.current = false;
 			waitingSince.current = null;
-			if (next === before) return;
+			if (next === (last?.html ?? had)) return;
 			if (!save) return lose(next);
-			if (!leaving) sent.current = next;
+			const sending: Sending = { before, followed: false, html: next, saved: false };
+			if (last) last.followed = true;
+			sent.current = leaving ? null : sending;
 			save({
 				...from.current,
 				before,
+				followed: () => sending.followed,
 				html: next,
 				onSaved: (written, both) => {
+					sending.saved = true;
 					tell(both);
-					if (leaving) return;
+					if (leaving || sending.followed) return;
 					sent.current = null;
 					if (mounted.current) take(field, next, written);
 				},
 				onLost: (refused) => {
+					// The save that followed has this text too.
+					if (sending.followed) return;
 					if (leaving) return lose(next);
 					sent.current = null;
 					if (!mounted.current) return lose(next);
 					typed.current = true;
+					base.current = before();
 					catchUp(field);
 					// Still unsaved, so leaving the field or the slide tries again.
 					if (refused && typed.current) useUiStore.getState().showGlobalToast(latest.current.t("artifacts.slides.changed"), undefined, "error");
@@ -245,6 +269,12 @@ function NotesField({ html, index, onFollow, onFormats, onSave, slides }: {
 			if (field) work.flush(field, true);
 		};
 	}, [work]);
+
+	const handOver = useCallback(() => {
+		if (fieldRef.current) work.flush(fieldRef.current, false, true);
+	}, [work]);
+	const editable = onSave !== undefined;
+	useEffect(() => (editable ? registerHandover(handOver) : undefined), [editable, handOver, registerHandover]);
 
 	useEffect(() => {
 		const read = () => {
