@@ -182,6 +182,9 @@ func (s *Service) invalidateEndpointAuthentication(agentID string) {
 }
 
 func endpointError(err error) error {
+	if errors.Is(err, harnessendpoint.ErrProtectedStore) {
+		return apierr.Invalid("AGENT_ENDPOINT_PROTECTED_STORE", harnessendpoint.ProtectedStoreMessage, nil)
+	}
 	var validation *harnessendpoint.ValidationError
 	if errors.As(err, &validation) {
 		return apierr.Invalid("AGENT_ENDPOINT_INVALID", validation.Message, nil)

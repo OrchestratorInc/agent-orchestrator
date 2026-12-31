@@ -900,8 +900,9 @@ func TestEarlyAgentInvalidatesWhenCustomEndpointChanges(t *testing.T) {
 		}
 
 		if _, err := harnessendpoint.ForDataDir(m.dataDir).Save(string(domain.HarnessClaudeCode), harnessendpoint.Input{
-			BaseURL: "https://gateway.example.com",
-			APIKey:  "sk-endpoint",
+			KeyStorage: harnessendpoint.Memory,
+			BaseURL:    "https://gateway.example.com",
+			APIKey:     "sk-endpoint",
 		}, time.Now()); err != nil {
 			t.Fatal(err)
 		}
@@ -947,8 +948,9 @@ func TestEarlyAgentInvalidatesWhenCustomEndpointChanges(t *testing.T) {
 		}
 
 		if _, err := harnessendpoint.ForDataDir(m.dataDir).Save(string(domain.HarnessClaudeCode), harnessendpoint.Input{
-			BaseURL: "https://gateway.example.com",
-			APIKey:  "sk-endpoint",
+			KeyStorage: harnessendpoint.Memory,
+			BaseURL:    "https://gateway.example.com",
+			APIKey:     "sk-endpoint",
 		}, time.Now()); err != nil {
 			t.Fatal(err)
 		}

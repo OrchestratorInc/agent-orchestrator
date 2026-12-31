@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { clearAgentEndpoint, setAgentEndpoint, type AgentEndpointStatus, type SetAgentEndpointRequest } from "../../../hooks/useAgentEndpoint";
 import { Button } from "../../ui/button";
+import { Checkbox } from "../../ui/checkbox";
 import { Input } from "../../ui/input";
 import { Pressable } from "../../ui/pressable";
 import { KEY_FIELD_CLASS, KeyWarning } from "../providerKeyUi";
@@ -31,6 +32,13 @@ export function endpointOrigin(baseUrl: string | undefined): string {
 /** Whether agentId has a saved custom endpoint, usable or not. */
 export function endpointSaved(endpoint: AgentEndpointStatus | undefined): boolean {
 	return Boolean(endpoint && (endpoint.configured || endpoint.error));
+}
+
+export function endpointProblem(endpoint: AgentEndpointStatus) {
+	if (endpoint.keyStorage === "legacy") return "settings.harness.endpoint.migrate";
+	if (endpoint.keyStorage === "memory") return "settings.harness.endpoint.reenter";
+	if (endpoint.keyStorage === "protected" && endpoint.configured && !endpoint.hasApiKey) return "settings.harness.endpoint.unlock";
+	return "settings.harness.endpoint.unusableSummary";
 }
 
 /** One sign-in option beside the API keys: the harness sends its requests to
@@ -65,6 +73,7 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 	const rowRef = useRef<HTMLDivElement>(null);
 	const [pending, setPending] = useState<"save" | "remove" | null>(null);
 	const [baseUrl, setBaseUrl] = useState("");
+	const [memoryOnly, setMemoryOnly] = useState(endpoint.keyStorage === "memory");
 	const [apiKey, setApiKey] = useState("");
 	const [error, setError] = useState("");
 	const busy = pending !== null;
@@ -75,24 +84,25 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 	// Each opening starts from the saved, display-safe status. The key field
 	// always starts empty: the daemon never returns the stored key.
 	useEffect(() => {
+		setApiKey("");
 		if (!open) return;
 		setBaseUrl(endpoint.baseUrl ?? "");
-		setApiKey("");
+		setMemoryOnly(endpoint.keyStorage === "memory");
 		setError("");
 		rowRef.current?.querySelector("input")?.focus({ preventScroll: true });
-	}, [open, endpoint.baseUrl]);
+	}, [open, agentId, hostId, endpoint.baseUrl, endpoint.keyStorage]);
 
-	// An unusable endpoint has no key AO can keep, so it needs a new one. The
-	// saved key belongs to the saved host: moving to another scheme, host or
+	// The saved key belongs to the saved host: moving to another scheme, host or
 	// port needs the key entered again, so it is never sent anywhere else.
 	const newHost = Boolean(endpoint.baseUrl) && baseUrl.trim() !== "" && endpointOrigin(baseUrl) !== endpointOrigin(endpoint.baseUrl);
-	const keepsKey = endpoint.hasApiKey && !unusable && !newHost;
+	const keepsKey = endpoint.hasApiKey && (!unusable || endpoint.keyStorage === "legacy") && !newHost;
 	const canSave = baseUrl.trim() !== "" && (keepsKey || apiKey.trim() !== "" || (keyOptional && !endpoint.hasApiKey)) && !locked;
 
 	const save = async () => {
 		if (!canSave) return;
 		setError("");
 		const body: SetAgentEndpointRequest = { baseUrl: baseUrl.trim() };
+		if (!onSave) body.keyStorage = memoryOnly ? "memory" : "protected";
 		if (apiKey.trim()) body.apiKey = apiKey.trim();
 		setPending("save");
 		try {
@@ -148,7 +158,7 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 				: <ChevronDown className="size-icon-sm shrink-0 text-settings-muted transition-transform group-aria-expanded/method:rotate-180" aria-hidden="true" />}
 		</Pressable>
 		{open ? <div ref={rowRef} className="grid scroll-mb-4 grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 pt-0.5 pr-3 pb-3.5 pl-9" onKeyDown={onFieldKeyDown}>
-			{unusable ? <KeyWarning className="col-start-2">{t("settings.harness.endpoint.unusableSummary")}</KeyWarning> : null}
+			{unusable ? <KeyWarning className="col-start-2">{t(endpointProblem(endpoint))}</KeyWarning> : null}
 			<label htmlFor={id + "-url"} className={fieldLabelClass}>{t("settings.harness.endpoint.baseUrl")}</label>
 			<Input id={id + "-url"} className={`${KEY_FIELD_CLASS} placeholder:font-sans`} type="url" inputMode="url" value={baseUrl} disabled={locked} autoComplete="off" spellCheck={false} maxLength={2048} placeholder={t("settings.harness.endpoint.baseUrlPlaceholder")} onChange={(event) => { setBaseUrl(event.target.value); setError(""); }} />
 			<label htmlFor={id + "-key"} className={fieldLabelClass}>{t("settings.harness.endpoint.apiKey")}</label>
@@ -159,7 +169,15 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 				</Button>
 			</div>
 			{error ? <p role="alert" className="col-start-2 text-xs leading-4 text-error">{error}</p> : null}
-			<p className="col-start-2 text-xs leading-4 text-settings-muted">{storageNote ?? t("settings.harness.endpoint.storageNote")}</p>
+			{!onSave ? <div className="col-start-2 space-y-1">
+				<div className="flex items-center gap-2">
+					<Checkbox id={id + "-memory"} checked={memoryOnly} disabled={locked} aria-describedby={id + "-storage"} onCheckedChange={(checked) => { setMemoryOnly(checked === true); setError(""); }} />
+					<label htmlFor={id + "-memory"} className="text-xs leading-4 text-foreground">{t("settings.harness.endpoint.memoryOnly")}</label>
+				</div>
+				<p id={id + "-storage"} className="text-xs leading-4 text-muted-foreground">{memoryOnly
+					? t("settings.harness.endpoint.memoryNote")
+					: t("settings.harness.endpoint.protectedNote")}</p>
+			</div> : <p className="col-start-2 text-xs leading-4 text-settings-muted">{storageNote}</p>}
 			{saved ? <div className="col-start-2 flex justify-end">
 				<Button loading={pending === "remove"} loadingLabel={t("settings.agentAccounts.removing")} type="button" size="sm" variant="destructive-ghost" disabled={locked} onClick={() => void remove()}>
 					{t("settings.harness.endpoint.remove")}

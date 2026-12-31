@@ -99,8 +99,9 @@ Reads allowed outside `~/.ao`, only when the user starts them:
 - **Browser-profile import** reads validated, known source-profile files. It never writes to the source profile, keeps source paths out of the renderer, and puts every snapshot, staging file and result under `~/.ao`.
 - **Session import** may read Conductor's `~/Library/Application Support/com.conductor.app/conductor.db`, opened with SQLite `mode=ro` and never written or checkpointed.
 
-Writes allowed outside `~/.ao`. None of them holds AO state:
+Writes allowed outside `~/.ao`
 
+- **Custom endpoint keys** in protected mode live in the host OS credential store. Endpoint settings stay under `~/.ao`.
 - **Chrome native-messaging manifest** (`dev.ao.browser_bridge.json`): Chrome finds native hosts only in its own `NativeMessagingHosts` directory (the registry on Windows). Written only by `ao browser chrome setup`, deleted by `remove`, and points at a wrapper under `~/.ao`. The wrapper, endpoint file and unpacked extension stay under `~/.ao`.
 - **User service definition**: `ao service install` writes `~/Library/LaunchAgents/dev.agent-orchestrator.serve*.plist` (macOS) or `${XDG_CONFIG_HOME:-~/.config}/systemd/user/agent-orchestrator-serve*.service` (Linux). It holds only the command line and environment of `ao serve --foreground`; `uninstall` removes it.
 - **CLI launcher**: `scripts/install.sh` writes `~/.local/bin/ao` (or `$AO_INSTALL_BIN_DIR/ao`), a three-line script that runs `~/.ao/host/current/resources/daemon/ao`. It replaces only its own launcher or a symlink to that exact target (the one `setup-self-hosted.sh` makes), never another `ao`. Delete the file to remove it.

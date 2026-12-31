@@ -75,6 +75,7 @@ describe("CustomEndpointMethod", () => {
 		expect(endpointMocks.setAgentEndpoint).toHaveBeenCalledWith("claude-code", {
 			baseUrl: "https://gateway.example.com",
 			apiKey: "sk-test",
+			keyStorage: "protected",
 		}, "host-a");
 	});
 
@@ -99,7 +100,7 @@ describe("CustomEndpointMethod", () => {
 		expect(screen.getByLabelText("API key")).toHaveAttribute("placeholder", "Enter the API key for the new host");
 		fireEvent.change(screen.getByLabelText("API key"), { target: { value: "sk-other" } });
 		fireEvent.click(save);
-		await waitFor(() => expect(endpointMocks.setAgentEndpoint).toHaveBeenCalledWith("claude-code", { baseUrl: "https://other.example.com", apiKey: "sk-other" }, "host-a"));
+		await waitFor(() => expect(endpointMocks.setAgentEndpoint).toHaveBeenCalledWith("claude-code", { baseUrl: "https://other.example.com", apiKey: "sk-other", keyStorage: "protected" }, "host-a"));
 	});
 
 	it("shows the daemon's error and stays open when saving fails", async () => {
@@ -109,6 +110,21 @@ describe("CustomEndpointMethod", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("Use https for a remote endpoint.");
 		expect(onChanged).not.toHaveBeenCalled();
 		expect(screen.getByLabelText("Base URL")).toBeInTheDocument();
+	});
+
+	it("moves a legacy key to memory only by explicit choice and requires re-entry after restart", async () => {
+		endpointMocks.setAgentEndpoint.mockResolvedValue({ ...configured, keyStorage: "memory" });
+		const { onChanged } = renderMethod({ ...configured, keyStorage: "legacy", error: "Migration required" });
+		const choice = screen.getByRole("checkbox");
+		expect(choice).not.toBeChecked();
+		fireEvent.click(choice);
+		fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(onChanged).toHaveBeenCalled());
+		expect(endpointMocks.setAgentEndpoint).toHaveBeenCalledWith("claude-code", { baseUrl: configured.baseUrl, keyStorage: "memory" }, "host-a");
+		cleanup();
+		renderMethod({ ...configured, keyStorage: "memory", hasApiKey: false, error: "Missing key" });
+		expect(screen.getByRole("checkbox")).toBeChecked();
+		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 	});
 
 	it("removes a saved endpoint", async () => {

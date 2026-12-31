@@ -1,6 +1,7 @@
 package harnessendpoint
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zalando/go-keyring"
 )
 
 var testNow = time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
@@ -589,5 +592,109 @@ func TestProjectEnvDropsTheAddedModelsForAnotherPath(t *testing.T) {
 	}
 	if env, err = store.ProjectEnv("codex", map[string]string{CodexBaseURLEnv: "https://gateway.example.com/tenant-a/v1/"}, false); err != nil || env[CodexModelListEnv] != "tenant-a-only" {
 		t.Fatalf("ProjectEnv = %v, %v; want the added models on the saved base URL", env, err)
+	}
+}
+
+func TestMain(m *testing.M) {
+	keyring.MockInit()
+	os.Exit(m.Run())
+}
+
+func TestProtectedKeyLifecycle(t *testing.T) {
+	root := t.TempDir()
+	store := NewStore(root)
+	path, _ := store.path("codex")
+	in := Input{BaseURL: "https://gateway.example.com", APIKey: "fixture-first", Model: "chosen"}
+	check := func(want string) Config {
+		t.Helper()
+		cfg, found, err := NewStore(root).Load("codex")
+		if err != nil || !found || cfg.APIKey != want || cfg.Model != "chosen" {
+			t.Fatal("credential or settings did not survive a fresh store")
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || strings.Contains(string(data), "fixture-") || strings.Contains(string(data), "apiKey") {
+			t.Fatal("expected metadata only")
+		}
+		return cfg
+	}
+	status, err := store.Save("codex", in, testNow)
+	if err != nil || status.KeyStorage != Protected {
+		t.Fatal("new endpoints should use the credential store")
+	}
+	first := check(in.APIKey)
+	data, err := json.Marshal(status)
+	if err != nil || strings.Contains(string(data), first.KeyID) || strings.Contains(string(data), in.APIKey) {
+		t.Fatal("status disclosed credential data")
+	}
+	in.APIKey, in.Model = "fixture-second", ""
+	if _, err := store.Save("codex", in, testNow); err != nil {
+		t.Fatal(err)
+	}
+	second := check(in.APIKey)
+	if _, err := keyring.Get(service, first.account(path)); !errors.Is(err, keyring.ErrNotFound) {
+		t.Fatal("rotation left the old credential")
+	}
+	in.APIKey, in.KeyStorage = "", Memory
+	if _, err := store.Save("codex", in, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keyring.Get(service, second.account(path)); !errors.Is(err, keyring.ErrNotFound) {
+		t.Fatal("switch to memory left a protected copy")
+	}
+	in.KeyStorage = ""
+	if status, err := store.Save("codex", in, testNow); err != nil || status.KeyStorage != Memory {
+		t.Fatal("an edit changed the storage choice")
+	}
+	current := check("fixture-second")
+	memoryKeys.Delete(current.account(path))
+	status, _, err = store.Status("codex")
+	if err == nil || status.Error == "" || status.HasAPIKey || status.KeyStorage != Memory || status.Model != "chosen" {
+		t.Fatal("missing memory key must require re-entry and keep the settings")
+	}
+	if env, err := store.Env("codex"); err == nil || env != nil {
+		t.Fatal("launch must stop when the memory key expires")
+	}
+}
+
+func TestLegacyKeyMigrationWithUnavailableStore(t *testing.T) {
+	store := NewStore(t.TempDir())
+	path, _ := store.path("claude-code")
+	const original = `{"baseUrl":"https://gateway.example.com","apiKey":"fixture-old","authStyle":"api-key","model":"chosen","models":["added"]}`
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keyring.MockInitWithError(errors.New("private backend error"))
+	defer keyring.MockInit()
+	if env, err := store.Env("claude-code"); err == nil || env != nil {
+		t.Fatal("legacy keys may only be used to migrate")
+	}
+	in := Input{BaseURL: "https://gateway.example.com"}
+	if _, _, err := store.ProbeTarget("claude-code", in); err == nil {
+		t.Fatal("a legacy key needs a storage choice before probing")
+	}
+	in.KeyStorage = Protected
+	if _, err := store.Save("claude-code", in, testNow); !errors.Is(err, ErrProtectedStore) || strings.Contains(err.Error(), "private") {
+		t.Fatal("expected a safe storage error")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != original {
+		t.Fatal("failed migration must leave the original intact")
+	}
+	in.KeyStorage = Memory
+	status, err := store.Save("claude-code", in, testNow)
+	if err != nil || status.Model != "chosen" || !slices.Equal(status.Models, []string{"added"}) || status.AuthStyle != AuthAPIKey {
+		t.Fatal("migration lost settings")
+	}
+	if data, err := os.ReadFile(path); err != nil || strings.Contains(string(data), "fixture-old") {
+		t.Fatal("migration did not remove the old key")
+	}
+	in.KeyStorage = Protected
+	if _, err := store.Save("claude-code", in, testNow); !errors.Is(err, ErrProtectedStore) {
+		t.Fatal("failed switch to protected storage was not reported")
+	}
+	if env, err := store.Env("claude-code"); err != nil || env["ANTHROPIC_API_KEY"] != "fixture-old" {
+		t.Fatal("memory mode needs to work without the credential store")
 	}
 }

@@ -26859,6 +26859,12 @@ components:
           type: string
         hasApiKey:
           type: boolean
+        keyStorage:
+          enum:
+          - protected
+          - memory
+          - legacy
+          type: string
         model:
           type: string
         models:
@@ -41726,6 +41732,13 @@ components:
           type: string
         baseUrl:
           description: Absolute http(s) provider endpoint URL.
+          type: string
+        keyStorage:
+          description: New keys default to protected storage. Omit to keep the current
+            mode. Legacy keys require a choice. Memory lasts until daemon restart.
+          enum:
+          - protected
+          - memory
           type: string
         model:
           description: Default model. Omit it to keep the saved model or use the first

@@ -79,7 +79,7 @@ func TestLaunchAndRestoreCommandsCarryEndpointFromEnv(t *testing.T) {
 // A caller without a prepared launch environment reads the endpoint store.
 func TestLaunchCommandReadsEndpointFromStoreWithoutEnv(t *testing.T) {
 	dataDir := t.TempDir()
-	if _, err := harnessendpoint.ForDataDir(dataDir).Save("codex", harnessendpoint.Input{BaseURL: "https://gateway.example.com/v1", APIKey: "sk-stored"}, time.Now()); err != nil {
+	if _, err := harnessendpoint.ForDataDir(dataDir).Save("codex", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com/v1", APIKey: "sk-stored"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	plugin := &Plugin{resolvedBinary: "codex"}
@@ -131,7 +131,7 @@ func TestLaunchAndRestoreRejectUnreadableEndpointWithoutPreparedEnv(t *testing.T
 // what argv names when the process env carries the project's key.
 func TestRestoreCommandPrefersPreparedEnvOverSavedEndpoint(t *testing.T) {
 	dataDir := t.TempDir()
-	if _, err := harnessendpoint.ForDataDir(dataDir).Save("codex", harnessendpoint.Input{BaseURL: "https://saved.example.com/v1", APIKey: "sk-saved"}, time.Now()); err != nil {
+	if _, err := harnessendpoint.ForDataDir(dataDir).Save("codex", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://saved.example.com/v1", APIKey: "sk-saved"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	plugin := &Plugin{resolvedBinary: "codex"}
