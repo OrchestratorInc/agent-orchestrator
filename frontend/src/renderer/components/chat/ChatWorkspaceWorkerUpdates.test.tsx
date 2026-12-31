@@ -2316,7 +2316,7 @@ describe("Orchestrator V2 chat", () => {
 			expect(screen.getByText(/may not have received this message/)).toBeInTheDocument();
 		});
 
-		it("keeps room under the user's latest message, a joined one too, so it sits near the top", () => {
+		it("adds the user's latest message under the last one in bubbles, and keeps room under it in the full chat", () => {
 			const heights = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
 			const range = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(1000);
 			const scrolled = vi.spyOn(Element.prototype, "scrollTop", "get").mockReturnValue(0);
@@ -2328,13 +2328,16 @@ describe("Orchestrator V2 chat", () => {
 				summary: "What is the status?", createdAt: at(5), detail: { event: "steer", origin: "human", text: "What is the status?" },
 			};
 			const room = () => Number.parseFloat(screen.getByTestId("chat-prompt-spacer").style.height || "0");
-			const worker = show(running("t3", [human("t3", 3, "Check CI")]), { orchestratorV2: false });
-			expect(room()).toBe(0);
-			worker.unmount();
 			const sent = show(running("t3", [human("t3", 3, "Check CI")]));
-			expect(room()).toBe(800 - 160 - 300);
+			expect(room()).toBe(0);
 			sent.unmount();
-			show(running("t3", [wake, busy, joined]));
+			const joinedBubbles = show(running("t3", [wake, busy, joined]));
+			expect(room()).toBe(0);
+			joinedBubbles.unmount();
+			const full = show(running("t3", [human("t3", 3, "Check CI")]), {}, false);
+			expect(room()).toBe(800 - 160 - 300);
+			full.unmount();
+			show(running("t3", [wake, busy, joined]), {}, false);
 			expect(room()).toBe(800 - 160 - 100);
 			for (const spy of [heights, range, scrolled, tops]) spy.mockRestore();
 		});
@@ -2438,6 +2441,7 @@ describe("Orchestrator V2 chat", () => {
 			});
 
 			it.each([["bubbles", true], ["plain", false]])("changes nothing in a turn the answer did not make the user's (%s)", (_name, bubbles) => {
+				const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(at(59)));
 				const own = question("t3", 45, "accept");
 				let rendered = 0;
 				const told: ConversationActivity = { kind: "activity", id: "t3-told", turnId: "t3", sequence: 42, revision: 0, activityKind: "system", status: "completed", summary: "CI is green.", createdAt: at(4), detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "CI is green." } } };
@@ -2461,6 +2465,7 @@ describe("Orchestrator V2 chat", () => {
 					for (const state of ["completed", "interrupted", "running"] as const) expect(drawn([...before, answered(50), ...after], state, [...before, ...after])).toBe(drawn([...before, ...after], state));
 				}
 				for (const state of ["completed", "interrupted"] as const) expect(drawn([...chat, told, answered(50)], state, [...chat, told])).toBe(drawn([...chat, told], state));
+				clock.mockRestore();
 			});
 
 			it("keeps a wake that several answers joined in one piece, and says it is working after each", () => {

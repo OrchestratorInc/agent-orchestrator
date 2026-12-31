@@ -6832,12 +6832,11 @@ export function Timeline({
 		// scrollTop to the shorter content, and the view jumps up and never comes back.
 		// Wait for the DOM to catch up; the resize that follows re-runs this.
 		if (virtualized && renderedVirtualHeight.current !== virtualizer.getTotalSize()) return;
-		// A bubbles chat adds a message under the last one, as a messaging app does; only a V2
-		// orchestrator's lifts the newest prompt to the top of the view with room under it.
+		// A bubbles chat adds a message under the last one, as a messaging app does.
 		const padHeight = pad.offsetHeight;
 		const joinedId = hideWakeTurns ? groupsRef.current[lastPromptIndex]?.items.findLast(isHumanSteer)?.id : undefined;
 		const joined = joinedId ? scrollContent.current?.querySelector<HTMLElement>(`[data-chat-focus-id="${CSS.escape(joinedId)}"]`) : undefined;
-		const nextHeight = (!followsBubbles || hideWakeTurns) && (joined || virtualAnchor || anchor)
+		const nextHeight = !followsBubbles && (joined || virtualAnchor || anchor)
 			? promptSpacerHeight({
 					viewportHeight: node.clientHeight,
 					contentHeightWithoutSpacer: node.scrollHeight - padHeight,

@@ -1001,6 +1001,7 @@ func (m *Manager) sendFollowUps(ctx context.Context, id domain.SessionID, items 
 			followUp.At = now
 			m.react.followUps[item.key] = followUp
 		}
+		m.react.recordToldLocked(item.key, id)
 		prURLs[item.pr.URL] = true
 	}
 	errs := make([]error, 0, len(prURLs))

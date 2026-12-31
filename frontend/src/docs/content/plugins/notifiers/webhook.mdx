@@ -18,6 +18,7 @@ The daemon listens on `AO_PORT` (default `3001`); `port` in `~/.ao/running.json`
 - **Body**: one JSON object per event with `id`, `type`, `title`, `body`, `sessionId`, `projectId`, `prUrl`, `hostId`, and `createdAt`. `body`, `sessionId`, `projectId`, `prUrl`, and `hostId` are left out when empty.
 - **Types**: `needs_input`, `ready_to_merge`, `pr_merged`, `pr_closed_unmerged`, `review_completed`, `review_changes_requested`, `orchestrator_message`, `turn_finished`, `agent_finished`, `agent_failed`, and `agent_stopped`.
 - **Retries**: a network error, a 429, or a 5xx response is retried after 2, 10, and 30 seconds. Other responses are not retried.
+- **Local only**: while [Local only](/configuration/remote-access#local-only) is on, nothing is sent except the `test` event you ask for.
 
 The body is not in Slack or Discord message format, so point Slack or Discord at a relay that reformats it. The webhook is saved in `webhook.json` in the daemon data directory with mode `0600`.
 

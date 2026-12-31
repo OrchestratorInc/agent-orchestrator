@@ -150,6 +150,7 @@ func steerHarnessWithStore(
 	provider.emit(ports.ChatEvent{
 		Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1",
 	})
+	awaitActivityEvent(t, h.activity, "chat.turn.started", domain.ActivityActive)
 	return h, provider
 }
 
