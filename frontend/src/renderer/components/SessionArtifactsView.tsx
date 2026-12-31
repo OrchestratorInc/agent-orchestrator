@@ -17,6 +17,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { CloudArtifactAccessError, sessionArtifactFileQueryOptions, type ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
 import { cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
+import { isMarkdownFilePath } from "../lib/markdown-frontmatter";
 import { isSheetPath } from "../lib/sheet-file";
 import { isSlideDeckPath } from "../lib/slide-deck";
 import type { ArtifactMenuAction, ArtifactMenuActions } from "../lib/artifact-menu";
@@ -1220,6 +1221,8 @@ export function SessionArtifactsView({
 		const fullscreenLabel = t(onClose ? "common.close" : fullscreen ? "common.returnToPanel" : "common.maximize");
 		// A sheet's cells are drawn by the app: there is no page to pick from.
 		const localCommentButton = !showsSheet && commentsKind !== null && localCommentsPickable(selected.path) && !noFeedback && !editingFile && previewVersion === null && !showingHtmlSource;
+		// Its tools are in the bar, which stays for them.
+		const writesDocument = moreArtifacts && !cloud && !remote && isMarkdownFilePath(selected.path) && selected.size <= MAX_ARTIFACT_TEXT_BYTES && owner && !archived && !editingFile && previewVersion === null;
 		return (
 			<ArtifactBarContext.Provider value={bar}>
 			<ArtifactViewerFrame fullscreen={fullscreen} label={nameOf(selected.name)} notesKey={artifactCommentsKey(session.id, selected.path, hostId, selected.id)} onEngagedChange={onViewerEngagedChange} onExitFullscreen={exitFullscreen} onKeyDown={onViewerKeyDown}>
@@ -1366,7 +1369,7 @@ export function SessionArtifactsView({
 						</ListedArtifactPathsContext.Provider>
 						</ArtifactScrollMemoryContext.Provider>
 					)}
-					<ArtifactZoomControls controller={zoomController} endRef={setBarEnd} pinned={showsSlides} startRef={setBarStart} threads={barThreads} />
+					<ArtifactZoomControls controller={zoomController} endRef={setBarEnd} pinned={showsSlides || writesDocument} startRef={setBarStart} threads={barThreads} />
 					</ArtifactFindScope>
 					{/* A sheet has cells under them; its title menu still goes to the other artifacts. */}
 					{canStepArtifacts && !editingFile && !showsSheet ? ([[-1, "artifacts.previous", showsSlides ? "start-47" : "start-3", ChevronLeft], [1, "artifacts.next", "end-3", ChevronRight]] as const).map(([delta, label, edge, Icon]) => (

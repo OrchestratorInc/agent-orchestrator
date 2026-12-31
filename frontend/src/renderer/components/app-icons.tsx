@@ -162,6 +162,8 @@ import {
 	GalleryHorizontal as LucideGalleryHorizontal,
 	EllipsisVertical as LucideEllipsisVertical,
 	GripVertical as LucideGripVertical,
+	Lightbulb as LucideLightbulb,
+	Sigma as LucideSigma,
 	Pause as LucidePause,
 	type LucideIcon as LucideComponent,
 	MessageCircleQuestionMark as LucideMessageCircleQuestionMark,
@@ -346,6 +348,8 @@ export const GitPullRequestDraft = fromLucide(LucideGitPullRequestDraft, "git-pu
 export const Globe = fromEditorial(editorialIcons.Globe, "globe");
 export const GripVertical = fromLucide(LucideGripVertical, "grip-vertical");
 export const GripVerticalIcon = fromLucide(LucideGripVertical, "grip-vertical");
+export const Lightbulb = fromLucide(LucideLightbulb, "lightbulb");
+export const Sigma = fromLucide(LucideSigma, "sigma");
 export const Hand = fromEditorial(editorialIcons.Hand, "hand");
 export const Heading1 = fromMyna(MynaHeading1, "heading-1", "full");
 export const Heading2 = fromMyna(MynaHeading2, "heading-2");

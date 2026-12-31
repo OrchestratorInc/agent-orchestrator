@@ -31,6 +31,8 @@ const SheetThumbnail = lazy(() => import("./sheet/SheetThumbnail").then((module)
 const PAGE_WIDTH = 1000;
 const PAGE_HEIGHT = 625;
 const MARKDOWN_PAGE_WIDTH = 700;
+/** The width an opened document has (52rem), so its lines break in the same places. */
+const DOCUMENT_PAGE_WIDTH = 832;
 const VISIBILITY_MARGIN_PX = 200;
 /** Working out a larger file's own view would hold up the app, so only the snapshot window does: the rows it is given name no size. */
 const LIVE_VIEW_BYTES = 100 * 1024;
@@ -209,6 +211,7 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 	const content = file.data && !file.data.binary ? file.data.content.slice(0, MAX_ARTIFACT_TEXT_BYTES) : "";
 	const preview = isMarkdown ? stripMarkdownFrontmatter(content) : content;
 	const text = plainText && content.trim() ? content.slice(0, 4000) : "";
+	const markdownWidth = view === "document" ? DOCUMENT_PAGE_WIDTH : MARKDOWN_PAGE_WIDTH;
 	const Icon = artifactFileIcon(row);
 	const accessPending = cloud && cloudPreviewable && !access.data && access.fetchStatus === "fetching";
 	const imagePending = checkImage && imageStatus.isPending;
@@ -232,7 +235,8 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 			artifactOrigin={cloud ? access.data?.replace(/\/+$/, "") : contentUrl ? new URL(rawUrl ?? contentUrl).origin : undefined}
 			content={excerpt ? markdownExcerpt(preview) : content}
 			filePath={row.path}
-			presentation="thumbnail"
+			documentLook={view !== undefined}
+			presentation={view === "document" && !excerpt ? "card" : "thumbnail"}
 			sessionId={row.sessionId}
 			truncated={file.data?.contentTruncated ?? false}
 			version={file.dataUpdatedAt}
@@ -295,7 +299,7 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 			) : (
 				<span
 					className="absolute left-0 top-0 block origin-top-left"
-					style={{ width: MARKDOWN_PAGE_WIDTH, height: PAGE_HEIGHT, transform: `scale(${width / MARKDOWN_PAGE_WIDTH})` }}
+					style={{ width: markdownWidth, height: PAGE_HEIGHT, transform: `scale(${width / markdownWidth})` }}
 				>
 					{markdownPage}
 				</span>

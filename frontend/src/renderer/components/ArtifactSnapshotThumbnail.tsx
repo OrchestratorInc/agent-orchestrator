@@ -210,7 +210,7 @@ export function ArtifactTileThumbnail({ row, previewLive = true, chat }: { row: 
 	if (chat && previewLive && typeof aoBridge.artifactSnapshot?.paint === "function") return <WithArtifactView row={row}>{(view) => <ChatThumbnail row={row} view={view} />}</WithArtifactView>;
 	const local = !row.cloud && (!row.hostId || row.hostId === LOCAL_HOST);
 	if (row.kind === "html" && local) return <ArtifactSnapshotThumbnail previewLive={previewLive} row={row} size="5:4" />;
-	return <ArtifactThumbnail pageHeight={artifactSnapshotDimensions({ size: "5:4" }).pageHeight} previewLive={previewLive} row={row} />;
+	return <WithArtifactView row={row}>{(view) => <ArtifactThumbnail pageHeight={artifactSnapshotDimensions({ size: "5:4" }).pageHeight} previewLive={previewLive} row={row} view={view} />}</WithArtifactView>;
 }
 
 const tileSize = artifactSnapshotDimensions({ size: "5:4" });
