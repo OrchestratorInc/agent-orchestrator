@@ -9,6 +9,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
+const maxHistoryErrorBytes = 64 << 10
+
 type codexCall struct {
 	session *pooledSession
 	id      json.RawMessage
@@ -134,17 +136,23 @@ func (p *providerPool) dispatchCodex(data []byte) {
 		msg, _ := json.Marshal(f)
 		msg = append(msg, '\n')
 		switch call.method {
-		case "thread/read", "thread/turns/list", "thread/items/list":
-			// Keep a single history reply outside the notification budget, even near the limit.
-			remaining := maxDetachedBytes - call.session.queued
-			if !call.session.largeReadPending && (len(msg) > maxDetachedBytes/2 || len(msg) > remaining) {
-				call.session.enqueue(msg, true)
+		case "thread/resume", "thread/read", "thread/turns/list", "thread/items/list":
+			s := call.session
+			if s.historyBytes == 0 || s.historyBytes+len(msg) <= maxDetachedBytes {
+				s.enqueue(msg, &s.historyBytes)
 				return
 			}
-			if len(msg) > remaining {
+			remaining := maxHistoryErrorBytes - s.historyErrorBytes
+			if len(f.Error) == 0 || len(msg) > remaining {
 				msg, _ = json.Marshal(codexFrame{ID: call.id, Error: json.RawMessage(`{"code":-32000,"message":"another large history response is still queued"}`)})
 				msg = append(msg, '\n')
 			}
+			if len(msg) > remaining {
+				s.closeForBacklog("history_errors", len(msg), maxHistoryErrorBytes)
+				return
+			}
+			s.enqueue(msg, &s.historyErrorBytes)
+			return
 		}
 		call.session.send(msg)
 		return
