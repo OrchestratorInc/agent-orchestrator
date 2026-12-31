@@ -831,6 +831,26 @@ func TestAnAgentThatMovesWorkToTheBackgroundIsNotStoppedWhileItRunsThere(t *test
 	}
 }
 
+func TestACommandSentIntoABackgroundTurnSaysThatWorkMoved(t *testing.T) {
+	agent := &movingAgent{steerRecorder: newSteerRecorder()}
+	caps := productionCaps()
+	caps[ports.ChatCapabilitySteer] = true
+	caps[ports.ChatCapabilityMoveToBackground] = true
+	agent.setCapabilities(caps)
+	r := &userFirstRig{provider: agent.steerRecorder, harness: newHarnessWithConversation(t, agent)}
+	r.v2.Store(true)
+	r.send(t, wakeText, domain.MessageOriginAutomation)
+	r.started(t, 1)
+	r.awaitTool(t, 1, domain.ActivityStatusRunning)
+
+	r.send(t, "/goal clear", domain.MessageOriginHuman)
+
+	calls := agent.steers()
+	if len(calls) != 1 || !calls[0].msg.MoveWorkToBackground || !strings.HasPrefix(calls[0].msg.Text, "/goal clear") || !strings.Contains(calls[0].msg.Text, orchestratorv2.MovedWorkNote) {
+		t.Fatalf("steered %+v, want the command with the note", calls)
+	}
+}
+
 func TestAMessageDuringTheAgentsOwnWorkSaysThatItMoved(t *testing.T) {
 	agent := &movingAgent{steerRecorder: newSteerRecorder()}
 	caps := productionCaps()

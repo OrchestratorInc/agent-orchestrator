@@ -14,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // Steering: guidance delivered into a turn that is already running.
@@ -383,7 +384,11 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note s
 	providerMessage := c.withSharedSkillInstructions(ctx, msg)
 	providerMessage.MoveWorkToBackground = c.goesFirst(ctx, msg) && c.movesWork()
 	if providerMessage.MoveWorkToBackground {
-		note = strings.TrimSpace(note + "\n\n" + movedWorkNote(msg.Text))
+		moved := movedWorkNote(msg.Text)
+		if note != "" {
+			moved = orchestratorv2.MovedWorkNote // a slash command that already carries a note can carry this one too
+		}
+		note = strings.TrimSpace(note + "\n\n" + moved)
 	}
 	providerMessage.Text = reportsvc.AppendNoteToUserMessage(providerMessage.Text, note)
 	providerMessage = c.providerImages(excerptDeliveryMessage(providerMessage))
