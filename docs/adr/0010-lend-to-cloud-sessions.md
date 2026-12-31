@@ -215,7 +215,10 @@ Cloud sessions setting is **Ask first**:
   transcript under the organization's retention.
 - AO Cloud keeps a content-free audit row per call: session, user, device,
   capability, tool, decision, duration.
-- At most two calls per computer run at once (`LOCAL_BUSY` beyond that).
+- AO Cloud holds a result in memory only until about a minute after it was
+  read, and remembers the call for 15 minutes so it never runs twice.
+- At most two calls per computer run at once (`LOCAL_BUSY` beyond that). A call
+  its agent stopped waiting for is withdrawn.
 - Each call carries a call ID and its session. The computer refuses IDs it has
   seen, and picks the grant itself, by session: a call can't name one.
 

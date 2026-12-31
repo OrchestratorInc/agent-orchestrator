@@ -4631,7 +4631,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** @description Runs one step on the person's computer (`ao computer --on`). AO Cloud
-         *     checks, in order: the organization offers `local_hands`; the session
+         *     checks, in order: it offers `local_hands` (`501` otherwise); the session
          *     is attended (`LOCAL_REQUIRES_PERSON`); the turn is the session
          *     owner's (`LOCAL_OWNER_ONLY`); `why` is given (`LOCAL_WHY_REQUIRED`);
          *     the computer is the owner's and online (`LOCAL_OFFLINE`); its row for
@@ -4645,7 +4645,8 @@ export interface paths {
          *     `getWorkerLendCall` waits on. The same `requestId` again answers the
          *     same call and never runs it twice. A step the person interrupted
          *     answers `200` with `status: paused`; it is not an error.
-         *     Needs the `worker:lend` scope.
+         *     A call no request has waited for in about a minute is withdrawn, sooner
+         *     when it keeps the computer busy. Needs the `worker:lend` scope.
          *      */
         post: operations["createWorkerLendCall"];
         delete?: never;
@@ -4665,13 +4666,20 @@ export interface paths {
         };
         /** @description Waits up to about 25 seconds for a call `createWorkerLendCall`
          *     answered with `202`, then answers its result, or `202` again while it
-         *     still waits. A call is kept for 15 minutes after it finishes. Needs the
-         *     `worker:lend` scope.
+         *     still waits. A finished call is remembered for 15 minutes. Its result
+         *     can be read for about a minute after it was first read, and goes sooner
+         *     when the person has too many: it then answers `LOCAL_RESULT_GONE`, and
+         *     the step is not run again. Needs the `worker:lend` scope.
          *      */
         get: operations["getWorkerLendCall"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** @description Withdraws a call the agent stopped waiting for: its question closes and
+         *     it does not run later. `callId` may also be the `requestId` the call was
+         *     started with. A finished call is left as it is. Needs the `worker:lend`
+         *     scope.
+         *      */
+        delete: operations["cancelWorkerLendCall"];
         options?: never;
         head?: never;
         patch?: never;
@@ -6447,7 +6455,7 @@ export interface components {
             height?: number;
         };
         LendCallError: {
-            /** @description `LOCAL_GRANT_DENIED`, `LOCAL_OUT_OF_SCOPE`, `LOCAL_CONFIRMATION_DENIED`, `LOCAL_SECRET_FIELD`, `LOCAL_BUDGET_EXHAUSTED`, `LOCAL_STOPPED`, `LOCAL_OFFLINE`, or a tool error from the computer. */
+            /** @description `LOCAL_GRANT_DENIED`, `LOCAL_OUT_OF_SCOPE`, `LOCAL_CONFIRMATION_DENIED`, `LOCAL_SECRET_FIELD`, `LOCAL_BUDGET_EXHAUSTED`, `LOCAL_STOPPED`, `LOCAL_OFFLINE`, `LOCAL_RESULT_GONE`, or a tool error from the computer. */
             code: string;
             message: string;
         };
@@ -22320,9 +22328,9 @@ export interface operations {
                 };
             };
             401: components["responses"]["WorkerUnauthorized"];
-            /** @description `LOCAL_REQUIRES_PERSON`, `LOCAL_OWNER_ONLY`, `LOCAL_NOT_AVAILABLE`, or the token lacks `worker:lend` (`WORKER_SCOPE_REQUIRED`). */
+            /** @description `LOCAL_REQUIRES_PERSON`, `LOCAL_OWNER_ONLY`, or the token lacks `worker:lend` (`SCOPE_REQUIRED`). */
             403: components["responses"]["Error"];
-            /** @description `LOCAL_OFFLINE`, `LOCAL_ROW_OFF` or `LOCAL_BUSY`. */
+            /** @description `LOCAL_OFFLINE`, `LOCAL_ROW_OFF`, `LOCAL_BUSY`, or `LOCAL_AMBIGUOUS_DEVICE` when more than one computer has the name. */
             409: components["responses"]["Error"];
             /** @description `LOCAL_WHY_REQUIRED`, or an invalid tool, capability or arguments. */
             422: components["responses"]["ValidationError"];
@@ -22357,6 +22365,29 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["LendCallPending"];
                 };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelWorkerLendCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                callId: components["parameters"]["LendCallId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The call is withdrawn, or had already finished. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: components["responses"]["WorkerUnauthorized"];
             404: components["responses"]["Error"];

@@ -9410,7 +9410,7 @@ paths:
         - workerAuth: []
       description: |
         Runs one step on the person's computer (`ao computer --on`). AO Cloud
-        checks, in order: the organization offers `local_hands`; the session
+        checks, in order: it offers `local_hands` (`501` otherwise); the session
         is attended (`LOCAL_REQUIRES_PERSON`); the turn is the session
         owner's (`LOCAL_OWNER_ONLY`); `why` is given (`LOCAL_WHY_REQUIRED`);
         the computer is the owner's and online (`LOCAL_OFFLINE`); its row for
@@ -9424,7 +9424,8 @@ paths:
         `getWorkerLendCall` waits on. The same `requestId` again answers the
         same call and never runs it twice. A step the person interrupted
         answers `200` with `status: paused`; it is not an error.
-        Needs the `worker:lend` scope.
+        A call no request has waited for in about a minute is withdrawn, sooner
+        when it keeps the computer busy. Needs the `worker:lend` scope.
       requestBody:
         required: true
         content:
@@ -9448,11 +9449,13 @@ paths:
           $ref: "#/components/responses/WorkerUnauthorized"
         "403":
           description: >-
-            `LOCAL_REQUIRES_PERSON`, `LOCAL_OWNER_ONLY`, `LOCAL_NOT_AVAILABLE`,
-            or the token lacks `worker:lend` (`WORKER_SCOPE_REQUIRED`).
+            `LOCAL_REQUIRES_PERSON`, `LOCAL_OWNER_ONLY`, or the token lacks
+            `worker:lend` (`SCOPE_REQUIRED`).
           $ref: "#/components/responses/Error"
         "409":
-          description: "`LOCAL_OFFLINE`, `LOCAL_ROW_OFF` or `LOCAL_BUSY`."
+          description: >-
+            `LOCAL_OFFLINE`, `LOCAL_ROW_OFF`, `LOCAL_BUSY`, or
+            `LOCAL_AMBIGUOUS_DEVICE` when more than one computer has the name.
           $ref: "#/components/responses/Error"
         "422":
           description: "`LOCAL_WHY_REQUIRED`, or an invalid tool, capability or arguments."
@@ -9470,8 +9473,10 @@ paths:
       description: |
         Waits up to about 25 seconds for a call `createWorkerLendCall`
         answered with `202`, then answers its result, or `202` again while it
-        still waits. A call is kept for 15 minutes after it finishes. Needs the
-        `worker:lend` scope.
+        still waits. A finished call is remembered for 15 minutes. Its result
+        can be read for about a minute after it was first read, and goes sooner
+        when the person has too many: it then answers `LOCAL_RESULT_GONE`, and
+        the step is not run again. Needs the `worker:lend` scope.
       responses:
         "200":
           description: The call finished.
@@ -9485,6 +9490,25 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LendCallPending"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "404":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: cancelWorkerLendCall
+      tags: [Local Hands]
+      security:
+        - workerAuth: []
+      description: |
+        Withdraws a call the agent stopped waiting for: its question closes and
+        it does not run later. `callId` may also be the `requestId` the call was
+        started with. A finished call is left as it is. Needs the `worker:lend`
+        scope.
+      responses:
+        "204":
+          description: The call is withdrawn, or had already finished.
         "401":
           $ref: "#/components/responses/WorkerUnauthorized"
         "404":
@@ -13021,7 +13045,7 @@ components:
           description: >-
             `LOCAL_GRANT_DENIED`, `LOCAL_OUT_OF_SCOPE`, `LOCAL_CONFIRMATION_DENIED`,
             `LOCAL_SECRET_FIELD`, `LOCAL_BUDGET_EXHAUSTED`, `LOCAL_STOPPED`,
-            `LOCAL_OFFLINE`, or a tool error from the computer.
+            `LOCAL_OFFLINE`, `LOCAL_RESULT_GONE`, or a tool error from the computer.
         message:
           type: string
     LendCallResult:
