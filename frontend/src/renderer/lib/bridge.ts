@@ -511,6 +511,7 @@ export const aoBridge: AoBridge =
 		appState: {
 			firstRunLaunch: () => false,
 			sideBySide: () => false,
+			localOnly: () => false,
 			getMigration: async () => ({ status: "pending" }),
 			setMigration: async () => undefined,
 			getExperimentCohort: async () => null,
