@@ -266,7 +266,11 @@ function bootPage(fragment = "", globals: object = {}) {
 		scrollX: 0,
 		scrollY: 0,
 		scrollTo: vi.fn(),
-		addEventListener: (name: string, callback: (event: unknown) => void) => windowEvents.set(name, callback),
+		// Every listener for an event runs, in the order added, as in a browser: deck mode adds its own after the page's.
+		addEventListener: (name: string, callback: (event: unknown) => void) => {
+			const before = windowEvents.get(name);
+			windowEvents.set(name, before ? (event) => { before(event); callback(event); } : callback);
+		},
 		requestAnimationFrame: (callback: () => void) => frames.push(callback),
 		setTimeout: (callback: () => void) => timeouts.push(callback),
 		clearTimeout: vi.fn(),
