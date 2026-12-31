@@ -42,11 +42,13 @@ export function createArtifactSearchEngine(exceptions) {
     var needle = (yield* fold(query)).text.trim(), found = [], count = 0;
     if (!needle) return found;
     var folded = yield* fold(source);
+    var hangul = !folded.identity && /\p{Script=Hangul}/u.test(needle);
     for (var from = 0; from < folded.text.length;) {
       var start = folded.text.indexOf(needle, from);
       if (start < 0) break;
       var end = start + needle.length;
       if (/^\p{M}/u.test(folded.text.slice(end))) { from = end; continue; }
+      if (hangul && ((start > 0 && folded.starts[start - 1] === folded.starts[start]) || (end < folded.text.length && folded.ends[end - 1] === folded.ends[end]))) { from = start + 1; continue; }
       found.push({ start: folded.identity ? start : folded.starts[start], end: folded.identity ? end : folded.ends[end - 1] });
       from = end;
       while (!folded.identity && from < folded.text.length && folded.starts[from] < folded.ends[end - 1]) from++;
