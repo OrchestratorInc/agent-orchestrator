@@ -44,6 +44,8 @@ export interface UpdateStatus {
 	total?: number;
 	bytesPerSecond?: number;
 	message?: string;
+	/** Set when this install cannot update itself: where to download new versions. */
+	downloadUrl?: string;
 	/** Epoch ms when the updater most recently successfully checked the feed. */
 	checkedAt?: number;
 	/** Present for statuses owned by a renderer-requested updater operation. */

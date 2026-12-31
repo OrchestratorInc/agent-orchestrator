@@ -947,6 +947,27 @@ function readAppUpdateYml(): { owner: string; repo: string } | undefined {
   }
 }
 
+// electron-updater can only replace an AppImage on Linux, not a .deb or .rpm install.
+function cannotSelfUpdate(): boolean {
+  return app.isPackaged && process.platform === "linux" && !process.env.APPIMAGE;
+}
+
+function broadcastManualInstall(
+  settings: Pick<UpdateSettings, "channel" | "feature">,
+  requestId?: string,
+): void {
+  const { owner, repo } = readAppUpdateYml() ?? { owner: "OrchestratorInc", repo: "agent-orchestrator" };
+  const releases = `https://github.com/${owner}/${repo}/releases`;
+  const channel = effectiveChannel(settings);
+  const downloadUrl = channel === "latest" ? `${releases}/latest` : `${releases}?q=${channel}`;
+  broadcast({
+    state: "unsupported",
+    message: `This install doesn't update itself. Download new versions from ${downloadUrl}`,
+    downloadUrl,
+    ...(requestId === undefined ? {} : { requestId }),
+  });
+}
+
 interface GitHubReleaseSummary {
   tag_name: string;
   draft: boolean;
@@ -2940,6 +2961,7 @@ async function runStartupAutomaticCheck(stateDir: string): Promise<void> {
 
 export async function startAutoUpdates(stateDir: string): Promise<void> {
   escalationStateDir = stateDir;
+  if (cannotSelfUpdate()) return broadcastManualInstall(await readUpdateSettings(stateDir));
   restoreStagedBuild(stateDir);
   recordUpdateDiagnostic("automatic-updates-started", { stagedVersion, stagedAtMs });
   startRetirementPollTimer(stateDir);
@@ -2967,6 +2989,7 @@ async function persistUpdaterSettings(
   settings: UpdateSettings,
 ): Promise<void> {
   const next = await persistRendererUpdateSettings(stateDir, settings);
+  if (cannotSelfUpdate()) return broadcastManualInstall(next);
   applyUpdaterPolicy(next);
   configureFeed(next);
   withdrawIncompatibleOffer();
@@ -3018,6 +3041,13 @@ export async function checkForUpdatesNow(
       message: "Updates are only available in the installed app.",
       requestId: options.requestId,
     });
+    return;
+  }
+  if (cannotSelfUpdate()) {
+    const settings = options.settings
+      ? await persistRendererUpdateSettings(stateDir, options.settings)
+      : await readUpdateSettings(stateDir);
+    broadcastManualInstall(settings, options.requestId);
     return;
   }
   // Which phase a failure came from. The queue clears global operation state in
@@ -3130,6 +3160,11 @@ export async function returnToHome(
       message: "Updates are only available in the installed app.",
       requestId,
     });
+    return;
+  }
+  if (cannotSelfUpdate()) {
+    const settings = await updateUpdateSettings(stateDir, (current) => ({ ...current, feature: null }));
+    broadcastManualInstall(settings, requestId);
     return;
   }
   // See checkForUpdatesNow: boxed so the closure assignment is visible here.
@@ -3277,6 +3312,7 @@ export async function setMacDifferentialUpdates(
         ...current,
         macDifferentialUpdates: enabled,
       }));
+      if (cannotSelfUpdate()) return broadcastManualInstall(settings);
       developerModeHydrated = enabled && developerModeRequested;
       applyUpdaterPolicy(settings);
       configureFeed(settings);

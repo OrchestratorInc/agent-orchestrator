@@ -2794,6 +2794,8 @@
 	"settings.updates.featurePinned": "O PR #{{pr}} está fixado, mas ainda não foi instalado.",
 	"settings.updates.featureTracking": "As atualizações automáticas, se ativadas, continuam acompanhando o PR #{{pr}} até você voltar à versão principal ou o build ser retirado.",
 	"settings.updates.latest": "Você está na versão mais recente.",
+	"settings.updates.manualInstall": "Esta instalação não se atualiza sozinha.",
+	"settings.updates.manualInstallHelp": "Baixe as novas versões e instale-as por cima desta.",
 	"settings.updates.needInstalledApp": "As atualizações exigem o app instalado.",
 	"settings.updates.noFeatureReleases": "Nenhum release de feature ativo.",
 	"settings.updates.notChecked": "Nenhuma verificação de atualização ainda.",
