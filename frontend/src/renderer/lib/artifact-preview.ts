@@ -278,10 +278,9 @@ export function warmSessionArtifactPreviews(
 		if (artifact.kind === "html") {
 			warmArtifactSnapshot(row, "16:10");
 			warmArtifactSnapshot(row, "5:4");
-			warmArtifactSnapshot(row, "16:9");
 			continue;
 		}
-		warmArtifactSnapshot(row, "16:9");
+		warmArtifactSnapshot(row, "16:10");
 		const contentUrl = artifactContentUrl(session.id, artifact.path, artifact.rawUrl);
 		if (!contentUrl) continue;
 		if (isRasterImagePath(artifact.path)) {

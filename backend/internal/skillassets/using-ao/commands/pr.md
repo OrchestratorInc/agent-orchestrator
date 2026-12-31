@@ -139,6 +139,10 @@ Orchestrator wakes this session once, with the current PR state and your
 `note`. Prefer `ci_finished` over `ci_passed` when waiting on CI so you also
 wake on failures (even when auto-fix CI is off) and on repos with no checks
 configured. Subscribe again after a new push if you still need the result.
+When this session is sent the same event anyway (failing CI, a review, a
+comment, a conflict), the watch joins that message, which then ends with your
+note. A new watch on `approved`, `changes_requested` or `merge_conflict` skips
+what this session was already told and waits for the next one.
 
 In Chat sessions, call the `pr_watch` tool (`pr_watch_list` / `pr_watch_cancel`
 to inspect or cancel). Omit `pr` when this session owns one open PR. Supported
