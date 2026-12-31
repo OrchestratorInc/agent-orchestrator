@@ -66,8 +66,6 @@ const config = mergeConfig(loaded.config, {
 	build: {
 		outDir,
 		manifest: true,
-		minify: /min/.test(process.env.AO_VARIANT ?? ""),
-		cssMinify: /min/.test(process.env.AO_VARIANT ?? ""),
 		sourcemap: false,
 		rollupOptions: {
 			input: inputs,
@@ -109,7 +107,7 @@ const server = await preview({
 			name: "ao-smoke-dynamic-spec-imports",
 			configurePreviewServer(srv) {
 				srv.middlewares.use((req, res, next) => {
-					if (/plain/.test(process.env.AO_VARIANT ?? "")) delete req.headers["accept-encoding"];
+					delete req.headers["accept-encoding"];
 					const rawUrl = req.url ?? "";
 					const qIdx = rawUrl.indexOf("?");
 					let pathname;
@@ -135,8 +133,3 @@ const server = await preview({
 	preview: { host: "127.0.0.1", port: Number(process.env.AO_E2E_PORT ?? 5173), strictPort: true },
 });
 server.printUrls();
-if (!process.env.AO_VARIANT) {
-	const { spawn } = await import("node:child_process");
-	const kids = [["plain", 5191], ["min", 5192], ["minplain", 5193]].map(([v, port]) => spawn(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, AO_VARIANT: v, AO_E2E_PORT: String(port) }, stdio: "ignore" }));
-	process.on("exit", () => kids.forEach((k) => k.kill()));
-}
