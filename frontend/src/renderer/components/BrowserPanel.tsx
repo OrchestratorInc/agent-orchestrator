@@ -270,7 +270,7 @@ export function useBrowserAnnotationQueue({
 		const client = clientForSessionHost(hostIdRef.current);
 		const delivery = annotationDelivery(
 			deliveriesRef.current,
-			JSON.stringify([hostIdRef.current, sendSessionId, payload.tabId, payload.pageKey]),
+			JSON.stringify([hostIdRef.current, cloudTarget?.baseUrl, cloudTarget?.userId, cloudTarget?.orgId, sendSessionId, payload.tabId, payload.pageKey]),
 		);
 		const previousTurn = delivery.turn;
 		let endTurn = (): void => undefined;
@@ -296,7 +296,7 @@ export function useBrowserAnnotationQueue({
 								uploadCloudAttachment(cloudTarget.baseUrl, cloudTarget.orgId, sendSessionId, {
 									name: `annotation-${index + 1}.${mimeType === "image/jpeg" ? "jpg" : "png"}`,
 									data,
-								}),
+								}, { account: cloudTarget.userId }),
 							),
 						);
 						attachmentIds = uploaded.map(({ id }) => id);
@@ -396,7 +396,7 @@ export function useBrowserAnnotationQueue({
 		hostIdRef.current = hostId;
 		sourcePreviewUrlRef.current = sourcePreviewUrl;
 		resetQueue();
-	}, [hostId, resetQueue, sessionId, sourcePreviewUrl]);
+	}, [cloud?.baseUrl, cloud?.orgId, cloud?.userId, hostId, resetQueue, sessionId, sourcePreviewUrl]);
 
 	useEffect(() => {
 		if (navUrl) return;

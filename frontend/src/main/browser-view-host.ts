@@ -4324,7 +4324,7 @@ export function createBrowserViewHost(
   const discardAnnotationSession = (entry: BrowserEntry): void => {
     entry.annotationSessions.delete(annotationPageKey(entry));
     sendAnnotationMode(entry);
-    pushAnnotationState(options, entry);
+    if (entries.get(entry.state.viewId)?.activeTabId === entry.tabId) pushAnnotationState(options, entry);
   };
 
   const discardAnnotationFromPage = (event: IpcMainEvent, input?: { pageUrl?: unknown }): void => {
@@ -4334,7 +4334,7 @@ export function createBrowserViewHost(
     // Only the page discarded there: this tab may show another by now, or its viewer know none yet.
     if (input.pageUrl && onAnnotatedPage(entry, annotationPageKey(entry, input.pageUrl))) return discardAnnotationSession(entry);
     entry.annotationSessions.delete(annotationPageKey(entry, input.pageUrl));
-    pushAnnotationState(options, entry);
+    if (entries.get(entry.state.viewId)?.activeTabId === entry.tabId) pushAnnotationState(options, entry);
   };
 
   const completeAnnotation = (

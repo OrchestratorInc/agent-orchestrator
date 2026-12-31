@@ -1128,6 +1128,19 @@ describe("annotation on an agent tab's viewer", () => {
 		expect(overlayRoot().querySelector('[data-action="adjust"]')).toBeNull();
 	});
 
+	it("lets the viewer dismiss an alert without picking the element underneath", () => {
+		const alert = document.createElement("div");
+		alert.setAttribute("role", "alert");
+		const dismiss = document.createElement("button");
+		dismiss.onclick = () => alert.remove();
+		alert.append(dismiss);
+		document.body.append(alert);
+		dismiss.dispatchEvent(new MouseEvent("pointermove", { bubbles: true }));
+		dismiss.click();
+		expect(alert.isConnected).toBe(false);
+		expect(requests).toEqual([]);
+	});
+
 	it("keeps presses from reaching the agent's page while annotating", () => {
 		const canvas = document.getElementById("c")!;
 		const pressed = vi.fn();

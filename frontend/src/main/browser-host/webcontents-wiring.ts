@@ -309,8 +309,10 @@ export function wireNavEvents(
     if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
     const annotationSession = annotationSessionFor(entry);
     sendAnnotationMode(entry, annotationSession);
-    if (entry.annotationEnabled) contents.focus();
-    pushAnnotationState(options, entry, annotationSession);
+    if (isActive()) {
+      if (entry.annotationEnabled) contents.focus();
+      pushAnnotationState(options, entry, annotationSession);
+    }
     recordHistory(contents.getURL(), contents.getTitle(), false);
     update();
   });

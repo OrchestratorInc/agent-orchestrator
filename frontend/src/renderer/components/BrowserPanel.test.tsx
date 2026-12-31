@@ -2276,7 +2276,7 @@ describe("BrowserPanel", () => {
 	it("sends a Cloud session's annotations to the control plane, and only the rest again after a failure", async () => {
 		const sendSessionMessage = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("Cloud is away.")).mockResolvedValue({});
 		uploadCloudAttachment.mockReset().mockResolvedValue({ id: "file-1", fileName: "annotation-1.png" });
-		const cloud = { client: { sendSessionMessage }, baseUrl: "https://cloud.test", orgId: "org-1", attachments: true };
+		const cloud = { client: { sendSessionMessage }, baseUrl: "https://cloud.test", userId: "user-1", orgId: "org-1", attachments: true };
 		const { result } = renderHook(() => useBrowserAnnotationQueue({ sessionId: "sess-1", cloud, navUrl: "https://agent.example/" }));
 		const payload = { ...annotationPayload(`${"word ".repeat(1_200)}end`), snapshot: { mimeType: "image/png", data: "cG5n" } };
 
@@ -2287,6 +2287,7 @@ describe("BrowserPanel", () => {
 
 		expect(postMock).not.toHaveBeenCalled();
 		expect(uploadCloudAttachment).toHaveBeenCalledTimes(1);
+		expect(uploadCloudAttachment.mock.calls[0][4]).toEqual({ account: "user-1" });
 		const calls = sendSessionMessage.mock.calls;
 		expect(calls).toHaveLength(3);
 		expect(calls[0].slice(0, 2)).toEqual(["org-1", "sess-1"]);
@@ -2310,7 +2311,7 @@ describe("BrowserPanel", () => {
 
 	it("continues a Cloud batch that is submitted again after the panel lost its page", async () => {
 		const sendSessionMessage = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("Cloud is away.")).mockResolvedValue({});
-		const cloud = { client: { sendSessionMessage }, baseUrl: "https://cloud.test", orgId: "org-1", attachments: false };
+		const cloud = { client: { sendSessionMessage }, baseUrl: "https://cloud.test", userId: "user-1", orgId: "org-1", attachments: false };
 		const { result, rerender } = renderHook(({ navUrl }) => useBrowserAnnotationQueue({ sessionId: "sess-1", cloud, navUrl }), {
 			initialProps: { navUrl: "https://agent.example/" },
 		});
@@ -2328,7 +2329,7 @@ describe("BrowserPanel", () => {
 
 	it.each([false, true])("sends only what is new of a failed Cloud batch submitted again with another comment (queue reset: %s)", async (reset) => {
 		const sendSessionMessage = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("Cloud is away.")).mockResolvedValue({});
-		const cloud = { client: { sendSessionMessage }, baseUrl: "https://cloud.test", orgId: "org-1", attachments: false };
+		const cloud = { client: { sendSessionMessage }, baseUrl: "https://cloud.test", userId: "user-1", orgId: "org-1", attachments: false };
 		const { result, rerender } = renderHook(({ navUrl }) => useBrowserAnnotationQueue({ sessionId: "sess-1", cloud, navUrl }), {
 			initialProps: { navUrl: "https://agent.example/" },
 		});
@@ -2360,7 +2361,7 @@ describe("BrowserPanel", () => {
 	it("sends a Cloud session's annotations without the picture where the control plane takes no files", async () => {
 		const sendSessionMessage = vi.fn().mockResolvedValue({});
 		uploadCloudAttachment.mockReset();
-		const cloud = { client: { sendSessionMessage }, baseUrl: "https://cloud.test", orgId: "org-1", attachments: false };
+		const cloud = { client: { sendSessionMessage }, baseUrl: "https://cloud.test", userId: "user-1", orgId: "org-1", attachments: false };
 		const { result } = renderHook(() => useBrowserAnnotationQueue({ sessionId: "sess-1", cloud, navUrl: "https://agent.example/" }));
 		act(() => result.current.enqueue({ ...annotationPayload("Fix this."), snapshot: { mimeType: "image/png", data: "cG5n" } }));
 		await waitFor(() => expect(result.current.status).toBe("sent"));

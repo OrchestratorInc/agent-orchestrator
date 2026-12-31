@@ -6796,6 +6796,8 @@ describe("agent browser runtime", () => {
 			});
 			sendFromTab("browser:annotation:state", agent.id, batch("https://other.example/"));
 			sent.length = 0;
+			views[0]!.listeners.get("did-stop-loading")?.();
+			sendFromTab("browser:annotation:discard", views[0]!.webContents.id);
 			sendFromTab("browser:annotation:state", agent.id, batch("https://left.example/"));
 			expect(sent.filter(({ channel }) => channel === "browser:annotation:state")).toEqual([]);
 			agent.send.mockClear();

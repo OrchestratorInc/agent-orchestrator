@@ -8,12 +8,13 @@ import { useCloudOffering } from "./useCloudOffering";
 export type CloudAnnotationTarget = {
 	client: Pick<CloudCpClient, "sendSessionMessage">;
 	baseUrl: string;
+	userId: string;
 	orgId: string;
 	attachments: boolean;
 };
 
 export function useCloudAnnotationTarget(orgId: string | undefined): CloudAnnotationTarget | undefined {
-	const { client, baseUrl } = useCloudCp();
+	const { client, baseUrl, userId } = useCloudCp(Boolean(orgId), { bindAccount: true });
 	const attachments = useCloudOffering(Boolean(orgId), orgId).features.includes(ATTACHMENTS_FEATURE);
-	return useMemo(() => (orgId ? { client, baseUrl, orgId, attachments } : undefined), [attachments, baseUrl, client, orgId]);
+	return useMemo(() => (orgId ? { client, baseUrl, userId, orgId, attachments } : undefined), [attachments, baseUrl, client, orgId, userId]);
 }

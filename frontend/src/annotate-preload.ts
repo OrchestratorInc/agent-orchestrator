@@ -1973,7 +1973,10 @@ function overlayStyles(): string {
 }
 
 function cleanupOverlay(): void { dictation.halt(); host?.remove(); host = null; shadow = null; clearStandIns(); }
-function isOverlayEvent(event: Event): boolean { return Boolean(host && event.composedPath().includes(host)); }
+function isOverlayEvent(event: Event): boolean {
+	if (remote && event.target instanceof Element && event.target.closest('[role="alert"]')) return true;
+	return Boolean(host && event.composedPath().includes(host));
+}
 function waitForPaint(): Promise<void> { return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))); }
 function nextAnnotationNumber(): number { return session.annotations.reduce((max, item) => Math.max(max, item.number), 0) + 1; }
 function localId(prefix: string): string { nextLocalId += 1; return `${prefix}-${Date.now().toString(36)}-${nextLocalId.toString(36)}`; }
