@@ -5259,6 +5259,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/conversation/quick-replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Offer one-click replies under the message of the turn an orchestrator is running, without waiting for the user */
+        post: operations["suggestSessionConversationReplies"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/conversation/settings": {
         parameters: {
             query?: never;
@@ -11409,6 +11426,16 @@ export interface components {
             prompt: string;
             turnId: string;
         };
+        ConversationQuickRepliesResponse: {
+            replies: components["schemas"]["ConversationQuickReply"][];
+            /** Format: int64 */
+            sequence: number;
+        };
+        ConversationQuickReply: {
+            label: string;
+            recommended?: boolean;
+            text: string;
+        };
         ConversationRateLimitsPayload: {
             planLabel?: string;
             /** Format: int64 */
@@ -11518,6 +11545,7 @@ export interface components {
             model?: string;
             plan?: components["schemas"]["ConversationPlanResponse"];
             providerTurnId?: string;
+            quickReplies?: components["schemas"]["ConversationQuickRepliesResponse"];
             reasoningEffort?: string;
             requestedAt: string;
             resetContext?: boolean;
@@ -15428,6 +15456,9 @@ export interface components {
             runId: string;
             /** @description Review verdict: approved or changes_requested. */
             verdict: string;
+        };
+        SuggestConversationRepliesRequest: {
+            replies: components["schemas"]["ConversationQuickReply"][];
         };
         SuggestObjectiveRequest: {
             objective: string;
@@ -36092,6 +36123,76 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ReorderQueuedConversationTurnsRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    suggestSessionConversationReplies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestConversationRepliesRequest"];
             };
         };
         responses: {

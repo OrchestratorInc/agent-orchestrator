@@ -25,7 +25,7 @@ ao spawn [flags]
 
 | Flag | Meaning | Default / Required |
 |---|---|---|
-| `--branch string` | Branch for the session worktree | `orchestrator/<session-id>/root` |
+| `--branch string` | Branch for the session worktree. In a single-repository project, a branch not known on this computer is looked up on `origin`; if that lookup gets no answer, the start fails instead of creating the branch from the default. With `--base`, or in a workspace project, the branch is created without that check | `orchestrator/<session-id>/root` |
 | `--base string` | Start the session's branch from this branch, to stack on its PR; with `--branch`, that branch must be new. Single-repository projects only: a workspace or Scratch project refuses it | The project's default branch |
 | `--claim-pr string` | Claim an existing PR. For review-only work, add `--no-takeover --review` | - |
 | `--kind string` | Session role: `worker` or `orchestrator` | `worker` |

@@ -4815,6 +4815,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 			// Current state of the turn rather than history: the provider re-sends the
 			// whole plan on every revision and the daemon overwrites this, which is why
 			// the surface reads it here instead of walking the timeline for plan rows.
+			quickReplies: turn.quickReplies,
 			plan: turn.plan
 				? {
 						explanation: turn.plan.explanation || undefined,
