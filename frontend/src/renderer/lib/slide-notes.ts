@@ -59,12 +59,62 @@ export function cleanNotes(html: string): string {
 	return noteBlocks(html).join("");
 }
 
-function noteBlocks(html: string): string[] {
+/** An empty line. */
+export const BLANK_NOTE = "<p><br></p>";
+
+export function noteBlocks(html: string): string[] {
 	const blocks = blocksIn(new DOMParser().parseFromString(html, "text/html").body);
-	const blank = (block: string | undefined) => block === "<p><br></p>";
-	while (blank(blocks[0])) blocks.shift();
-	while (blank(blocks.at(-1))) blocks.pop();
+	while (blocks[0] === BLANK_NOTE) blocks.shift();
+	while (blocks.at(-1) === BLANK_NOTE) blocks.pop();
 	return blocks;
+}
+
+/** What one node of the notes field is written as. */
+export function noteBlockOf(node: Node): string {
+	const holder = document.createElement("div");
+	holder.append(node.cloneNode(true));
+	return blocksIn(holder).join("");
+}
+
+/** The notes as plain text, to copy. */
+export function notesText(html: string): string {
+	const lines = html.replace(/<br>|<\/p>|<\/li>|<[ou]l>/g, (tag) => `${tag}\n`);
+	return (new DOMParser().parseFromString(lines, "text/html").body.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** The one stretch of `base` that differs in `next`, and what is there instead. */
+function changedBlocks(base: readonly string[], next: readonly string[]): { from: number; to: number; blocks: string[] } {
+	let from = 0;
+	while (from < base.length && from < next.length && base[from] === next[from]) from += 1;
+	let kept = 0;
+	while (kept < base.length - from && kept < next.length - from && base[base.length - 1 - kept] === next[next.length - 1 - kept]) kept += 1;
+	return { from, to: base.length - kept, blocks: next.slice(from, next.length - kept) };
+}
+
+/**
+ * Notes changed on two sides since `base`, with both changes in them. `both`
+ * says the same paragraphs were changed, so both versions are there, theirs first.
+ */
+export function mergeNotes(base: string, mine: string, theirs: string): { html: string; both: boolean } {
+	if (mine === theirs || theirs === base) return { html: mine, both: false };
+	if (mine === base) return { html: theirs, both: false };
+	const was = noteBlocks(base);
+	const own = changedBlocks(was, noteBlocks(mine));
+	const other = changedBlocks(was, noteBlocks(theirs));
+	const put = (...changes: (typeof own)[]) => {
+		const merged = [...was];
+		for (const { from, to, blocks } of changes) merged.splice(from, to - from, ...blocks);
+		return cleanNotes(merged.join(""));
+	};
+	// The later one first, so it does not move the other's place.
+	if (other.to <= own.from) return { html: put(own, other), both: false };
+	if (own.to <= other.from) return { html: put(other, own), both: false };
+	const from = Math.min(own.from, other.from);
+	const to = Math.max(own.to, other.to);
+	const mineThere = [...was.slice(from, own.from), ...own.blocks, ...was.slice(own.to, to)];
+	const known = new Set([...was.slice(from, to), ...mineThere]);
+	const added = other.blocks.filter((block) => !known.has(block));
+	return { html: put({ from, to, blocks: [...added, ...mineThere] }), both: added.length > 0 && own.blocks.length > 0 };
 }
 
 const isList = (node: Node): node is HTMLElement => node instanceof HTMLElement && (node.localName === "ul" || node.localName === "ol");

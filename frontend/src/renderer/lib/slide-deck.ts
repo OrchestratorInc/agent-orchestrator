@@ -1,6 +1,6 @@
 import { escapeText, sourceTags } from "./artifact-text-edits";
 import { framePathOf } from "./canvas-frame-document";
-import { withoutNotes, writeSlideNotes } from "./slide-notes";
+import { mergeNotes, slideNotes, withoutNotes, writeSlideNotes } from "./slide-notes";
 
 /** The deck's page drawn by deck_mode.js as `deck` says. */
 export const deckPage = (page: string, deck: object) => `${page}#${new URLSearchParams({ "ao-deck": JSON.stringify(deck) }).toString()}`;
@@ -68,7 +68,7 @@ export function drawnDeck(source: string): string {
 }
 
 /** Where the slide seen at `index` as `slide` is now, or -1 when the file changed too much to tell. Notes saved since then do not matter. */
-function findSlide(deck: SlideDeck, index: number, slide: string): number {
+function findSlide(deck: Pick<SlideDeck, "slides">, index: number, slide: string): number {
 	const slides = deck.slides.map(drawn);
 	const wanted = drawn(slide);
 	if (slides[index] === wanted) return index;
@@ -94,12 +94,39 @@ export function slideAfter(before: string, after: string, shown: readonly string
 	return at < 0 ? null : { index: at, slide: changed.slides[at]! };
 }
 
+/** Where the slide at `index` of `before` is in `now`, or -1. One rewritten where it stood, in a deck of as many slides, is still that slide. */
+export function placeOfSlide(now: readonly string[], before: readonly string[], index: number): number {
+	const at = findSlide({ slides: [...now] }, index, before[index]!);
+	if (at >= 0 || now.length !== before.length) return at;
+	const there = drawn(now[index]!);
+	return before.some((slide) => drawn(slide) === there) ? -1 : index;
+}
+
+/**
+ * The source with the notes typed on the slide at `index` of `seen`, which were
+ * `before` until then. Notes the file has got since are kept as well: `both`
+ * says they were for the same paragraphs. Null when the slide is gone.
+ */
+export function changeSlideNotes(source: string, seen: readonly string[], index: number, before: string, html: string): { source: string; html: string; both: boolean } | null {
+	const deck = readSlideDeck(source);
+	const at = deck ? placeOfSlide(deck.slides, seen, index) : -1;
+	if (!deck || at < 0) return null;
+	const { gaps, slides } = deck;
+	const merged = mergeNotes(before, html, slideNotes(slides[at]!));
+	const written = writeSlideNotes(slides[at]!, merged.html, lineAt(gaps[at]!));
+	if (written === null) return null;
+	const next = sourceOf({ gaps, slides: slides.map((slide, i) => (i === at ? written : slide)) });
+	return readSlideDeck(next)?.slides.length === slides.length ? { source: next, html: slideNotes(written), both: merged.both } : null;
+}
+
+/** The break and indent a slide stands at, from the gap before it. */
+const lineAt = (gap: string) => /\r?\n[ \t]*$/.exec(gap)?.[0] ?? "\n";
+
 /** One change to the slide seen at `index`. */
 export type SlideChange =
 	| { kind: "add"; title: string; text: string }
 	| { kind: "duplicate" }
 	| { kind: "delete" }
-	| { kind: "notes"; html: string }
 	| { kind: "move"; by: number };
 
 /** The source with the change made and the slide to show after it, or null when it cannot be made. */
@@ -122,14 +149,7 @@ export function changeSlide(source: string, index: number, slide: string, change
 		gaps.splice(at, 0, before!.trimEnd() + after!);
 		return { source: sourceOf({ gaps, slides }), index: Math.min(at, slides.length - 1) };
 	}
-	const line = /\r?\n[ \t]*$/.exec(gaps[at]!)?.[0] ?? "\n";
-	if (change.kind === "notes") {
-		const written = writeSlideNotes(slides[at]!, change.html, line);
-		if (written === null) return null;
-		slides[at] = written;
-		const next = sourceOf({ gaps, slides });
-		return readSlideDeck(next)?.slides.length === slides.length ? { source: next, index: at } : null;
-	}
+	const line = lineAt(gaps[at]!);
 	gaps.splice(at + 1, 0, line);
 	slides.splice(at + 1, 0, change.kind === "duplicate" ? slides[at]! : blankSlide(slides[at]!, line, change));
 	return { source: sourceOf({ gaps, slides }), index: at + 1 };

@@ -40,7 +40,7 @@ import { removeSourceElement, setSourceAttributes, type SourceStyle } from "../l
 import { type DesignEdit, mergeDesignEdits, pxNumber } from "../lib/canvas-design";
 import { documentFonts } from "../lib/local-fonts";
 import { openPresenterWindow } from "../lib/presenter-window";
-import { changeSlide, deckPage, drawnDeck, insertOnSlide, readSlideDeck, slideAfter, type SlideChange, type SlideInsert } from "../lib/slide-deck";
+import { changeSlide, changeSlideNotes, deckPage, drawnDeck, insertOnSlide, readSlideDeck, slideAfter, type SlideChange, type SlideInsert } from "../lib/slide-deck";
 import { cn } from "../lib/utils";
 import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { useUiStore } from "../stores/ui-store";
@@ -56,7 +56,7 @@ import { IconChoice } from "./editor/IconChoice";
 import { SelectionBox, type Edge, type Handle } from "./editor/SelectionBox";
 import { NumberField } from "./editor/NumberField";
 import { SlideExportDialog } from "./SlideExportDialog";
-import { SlideNotes } from "./SlideNotes";
+import { SlideNotes, type SlideNotesSave } from "./SlideNotes";
 import { SlidePresenter } from "./SlidePresenter";
 import { SortableDropLine } from "./SortableDropLine";
 import { Button } from "./ui/button";
@@ -79,6 +79,7 @@ const RAIL_CLOSE_DELAY_MS = 60;
 const STAGE_SWAP_TIMEOUT_MS = 3000;
 // How long a deck stays on screen after its file has no slides, as while an agent empties it and writes it again.
 const EMPTY_DECK_GRACE_MS = 2000;
+const EMPTY_DECK_RETRIES = 4;
 // Each opening of a deck, so its stage never takes a parked frame of an earlier version than the source it edits.
 let openings = 0;
 /** How far apart the grip's marks move as the rail opens, against their spacing in the grip. */
@@ -254,15 +255,29 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 		});
 	}, [change, refused, slides, withRaised]);
 
-	const saveNotes = useCallback((at: number, slide: string, html: string, onLost: () => void) => change({
-		apply: (source) => changeSlide(source, at, slide, { kind: "notes", html })?.source ?? null,
-		shown: () => true,
-		onRefused: () => {
-			onLost();
-			refused();
-		},
-		onFailed: onLost,
-	}), [change, refused]);
+	const saveNotes = useCallback(({ before, deck, html, index: at, onLost, onSaved }: SlideNotesSave) => {
+		const attempt = (retries: number) => {
+			let made: ReturnType<typeof changeSlideNotes> = null;
+			let empty = false;
+			change({
+				rebase: "reload",
+				apply: (source) => {
+					made = changeSlideNotes(source, deck, at, before, html);
+					empty = readSlideDeck(source) === null;
+					return made?.source ?? null;
+				},
+				shown: () => true,
+				onSaved: () => { if (made) onSaved(made.html, made.both); },
+				// A file an agent is writing can be without slides for a moment.
+				onRefused: () => {
+					if (empty && retries > 0) window.setTimeout(() => attempt(retries - 1), EMPTY_DECK_GRACE_MS / EMPTY_DECK_RETRIES);
+					else onLost(true);
+				},
+				onFailed: () => onLost(false),
+			});
+		};
+		attempt(EMPTY_DECK_RETRIES);
+	}, [change]);
 
 	const insert = useCallback((kind: SlideInsert) => {
 		const shown = slides;
@@ -389,10 +404,10 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 				/>
 				{readOnly ? null : <InsertTools onInsert={insert} />}
 			</div>
-			<SlideNotes index={index} onSave={readOnly ? undefined : saveNotes} slide={slides[index]!} />
+			<SlideNotes index={index} onSave={readOnly ? undefined : saveNotes} slides={slides} />
 			{toolbarHost ? createPortal(<DeckBar onAdd={add} onExport={exportPdf} onPresent={present} onPresentWithNotes={presentWithNotes} />, toolbarHost) : <DeckBar inline onAdd={add} onExport={exportPdf} onPresent={present} onPresentWithNotes={presentWithNotes} />}
 			{exporting ? <SlideExportDialog index={index} name={name} onClose={() => setExporting(false)} page={page} slides={slides} /> : null}
-			{show ? <SlidePresenter index={index} onClose={endShow} onPick={setPicked} page={page} revision={edits.shown} second={show.second} slides={slides} title={name} /> : null}
+			{show ? <SlidePresenter index={index} onClose={endShow} onPick={setPicked} page={page} revision={stageRevision} second={show.second} slides={slides} title={name} /> : null}
 		</div>
 	);
 }, sameDeckProps);

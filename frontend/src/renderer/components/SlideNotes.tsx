@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Bold, ChevronDown, ChevronRight, Italic, List, ListOrdered } from "@/components/app-icons";
 import { escapeText } from "../lib/artifact-text-edits";
-import { cleanNotes, slideNotes } from "../lib/slide-notes";
+import { aoBridge } from "../lib/bridge";
+import { placeOfSlide } from "../lib/slide-deck";
+import { BLANK_NOTE, cleanNotes, mergeNotes, noteBlockOf, noteBlocks, notesText, slideNotes } from "../lib/slide-notes";
 import { cn } from "../lib/utils";
+import { useUiStore } from "../stores/ui-store";
 import { useArtifactBar } from "./artifact-comments/artifact-bar";
 import { EditorTool, EditorToolDivider } from "./editor/EditorTool";
 import { Pressable } from "./ui/pressable";
@@ -18,8 +21,18 @@ const FORMATS = [
 	{ command: "insertOrderedList", icon: ListOrdered, label: "artifacts.slides.notes.numbers" },
 ] as const;
 type Format = (typeof FORMATS)[number]["command"];
-/** Writes the notes typed on `slide`, seen at `index`; `onLost` runs when they were not written. */
-export type SaveSlideNotes = (index: number, slide: string, html: string, onLost: () => void) => void;
+/** Notes typed on the slide at `index` of `deck`, which were `before` until then. */
+export type SlideNotesSave = {
+	before: string;
+	deck: readonly string[];
+	html: string;
+	index: number;
+	/** They were not written; `refused` when the file no longer has a place for them. */
+	onLost: (refused: boolean) => void;
+	/** `written` is what the file has now, `both` whether it holds two versions of the same paragraphs. */
+	onSaved: (written: string, both: boolean) => void;
+};
+export type SaveSlideNotes = (save: SlideNotesSave) => void;
 
 function readOpen(): boolean {
 	try {
@@ -30,11 +43,12 @@ function readOpen(): boolean {
 }
 
 /** The shown slide's speaker notes, under the stage. Without `onSave` they are only read, and a slide with none shows nothing. */
-export function SlideNotes({ index, onSave, slide }: { index: number; onSave?: SaveSlideNotes; slide: string }) {
+export function SlideNotes({ index, onSave, slides }: { index: number; onSave?: SaveSlideNotes; slides: readonly string[] }) {
 	const { t } = useTranslation();
 	const bar = useArtifactBar();
 	const [open, setOpen] = useState(readOpen);
 	const [formats, setFormats] = useState<ReadonlySet<Format>>(new Set());
+	const slide = slides[index]!;
 	const html = useMemo(() => slideNotes(slide), [slide]);
 	if (!onSave && !html) return null;
 	const toggle = () => {
@@ -65,7 +79,7 @@ export function SlideNotes({ index, onSave, slide }: { index: number; onSave?: S
 					</div>
 				) : null}
 			</div>
-			{open ? <NotesField html={html} index={index} key={index} onFormats={setFormats} onSave={onSave} slide={slide} /> : null}
+			{open ? <NotesField html={html} index={index} key={index} onFormats={setFormats} onSave={onSave} slides={slides} /> : null}
 		</section>
 	);
 	return bar?.below ? createPortal(panel, bar.below) : panel;
@@ -74,52 +88,143 @@ export function SlideNotes({ index, onSave, slide }: { index: number; onSave?: S
 /** In an item with no text yet, the selection is in the item itself. */
 const inList = (node: Node | null | undefined) => Boolean((node instanceof Element ? node : node?.parentElement)?.closest("li"));
 
-function NotesField({ html, index, onFormats, onSave, slide }: {
+/** Puts `html` in the field and leaves the paragraphs it already has alone, so the caret stays where it is. */
+function showNotes(field: HTMLElement, html: string): void {
+	const selection = document.getSelection();
+	const caret = selection?.anchorNode && field !== selection.anchorNode && field.contains(selection.anchorNode) ? selection.anchorNode : null;
+	const had = [...field.childNodes].map((node) => ({ node, block: noteBlockOf(node) }));
+	const drop = (nodes: typeof had) => {
+		for (const { node, block } of nodes) if (block !== BLANK_NOTE || !node.contains(caret)) node.remove();
+	};
+	let at = 0;
+	for (const block of noteBlocks(html)) {
+		const found = had.findIndex((each, i) => i >= at && each.block === block);
+		if (found >= 0) {
+			drop(had.slice(at, found));
+			at = found + 1;
+			continue;
+		}
+		const made = document.createElement("template");
+		made.innerHTML = block;
+		field.insertBefore(made.content, had[at]?.node ?? null);
+	}
+	drop(had.slice(at));
+	if (caret && !field.contains(caret)) {
+		selection!.selectAllChildren(field);
+		selection!.collapseToEnd();
+	}
+}
+
+function NotesField({ html, index, onFormats, onSave, slides }: {
 	html: string;
 	index: number;
 	onFormats: (formats: ReadonlySet<Format>) => void;
 	onSave?: SaveSlideNotes;
-	slide: string;
+	slides: readonly string[];
 }) {
 	const { t } = useTranslation();
 	const fieldRef = useRef<HTMLDivElement>(null);
-	// What was typed and not saved yet belongs to the slide it was typed on, wherever that is by then.
-	const typedOn = useRef<{ index: number; slide: string; lost?: boolean } | null>(null);
+	// The deck the field's slide was last found in: what is typed belongs to that slide, wherever it is by then.
+	const from = useRef({ deck: slides, index });
+	// The notes in the file that the field was last brought in line with, and those on their way there.
+	const base = useRef<string | null>(null);
+	const sent = useRef<string | null>(null);
+	const typed = useRef(false);
+	const mounted = useRef(false);
 	const timer = useRef<number | undefined>(undefined);
-	const saved = useRef<string | null>(null);
 	const [empty, setEmpty] = useState(!html);
-	const save = useRef(onSave);
-	save.current = onSave;
+	const latest = useRef({ html, onSave, slides, t });
+	latest.current = { html, onSave, slides, t };
+
+	const work = useMemo(() => {
+		const tell = (both: boolean) => {
+			const { t: say } = latest.current;
+			if (both) useUiStore.getState().showGlobalToast(say("artifacts.slides.notes.bothKept"), say("artifacts.slides.notes.bothKeptDetail"));
+		};
+		const lose = (notes: string) => {
+			const { t: say } = latest.current;
+			const text = notesText(notes);
+			if (!text) return;
+			useUiStore.getState().showGlobalToast(say("artifacts.editText.failed"), say("artifacts.slides.notes.lostDetail"), {
+				action: { label: say("artifacts.slides.notes.copyText"), run: () => void aoBridge.clipboard.writeText(text) },
+				durationMs: 0,
+				tone: "error",
+			});
+		};
+		const later = (field: HTMLElement) => {
+			window.clearTimeout(timer.current);
+			timer.current = window.setTimeout(() => flush(field), SAVE_DELAY_MS);
+		};
+		/** Saves what was typed. `leaving`: the field is about to show something else, so it cannot try again. */
+		const flush = (field: HTMLElement, leaving = false) => {
+			window.clearTimeout(timer.current);
+			if (!typed.current || (sent.current !== null && !leaving)) return;
+			const next = cleanNotes(field.innerHTML);
+			const before = sent.current ?? base.current ?? "";
+			const { onSave: save } = latest.current;
+			if (!save && !leaving) return;
+			typed.current = false;
+			if (next === before) return;
+			if (!save) return lose(next);
+			if (!leaving) sent.current = next;
+			save({
+				...from.current,
+				before,
+				html: next,
+				onSaved: (written, both) => {
+					tell(both);
+					if (leaving) return;
+					sent.current = null;
+					if (mounted.current) take(field, next, written);
+				},
+				onLost: (refused) => {
+					if (leaving) return lose(next);
+					sent.current = null;
+					if (!mounted.current) return lose(next);
+					typed.current = true;
+					catchUp(field);
+					// Still unsaved, so leaving the field or the slide tries again.
+					if (refused && typed.current) useUiStore.getState().showGlobalToast(latest.current.t("artifacts.slides.changed"), undefined, "error");
+				},
+			});
+		};
+		/** Brings the field from `before` to what the file has now, and keeps what was typed since. */
+		const take = (field: HTMLElement, before: string, theirs: string) => {
+			window.clearTimeout(timer.current);
+			const shown = cleanNotes(field.innerHTML);
+			const merged = mergeNotes(before, typed.current ? shown : before, theirs);
+			base.current = theirs;
+			typed.current = merged.html !== theirs;
+			if (merged.html !== shown) {
+				showNotes(field, merged.html);
+				setEmpty(!merged.html);
+			}
+			if (typed.current) later(field);
+			tell(merged.both);
+		};
+		const catchUp = (field: HTMLElement) => {
+			if (sent.current !== null) return;
+			const { html: theirs, slides: deck } = latest.current;
+			const moved = deck !== from.current.deck && placeOfSlide(deck, from.current.deck, index) !== index;
+			if (moved) flush(field, true);
+			from.current = { deck, index };
+			if (moved || base.current === null) take(field, theirs, theirs);
+			else if (theirs !== base.current) take(field, base.current, theirs);
+		};
+		return { catchUp, flush, later };
+	}, [index]);
 
 	useLayoutEffect(() => {
-		const field = fieldRef.current;
-		if (!field || saved.current === html) return;
-		window.clearTimeout(timer.current);
-		typedOn.current = null;
-		saved.current = html;
-		field.innerHTML = html;
-		setEmpty(!html);
-	}, [html]);
-
-	const flush = useCallback((field: HTMLElement | null) => {
-		window.clearTimeout(timer.current);
-		const on = typedOn.current;
-		typedOn.current = null;
-		if (!on || !field) return;
-		const next = cleanNotes(field.innerHTML);
-		const before = saved.current;
-		if (next === before) return;
-		saved.current = next;
-		save.current?.(on.index, on.slide, next, () => {
-			if (saved.current === next) saved.current = before;
-			// Still unsaved, so leaving the field or the slide tries again.
-			typedOn.current ??= { ...on, lost: true };
-		});
-	}, []);
+		if (fieldRef.current) work.catchUp(fieldRef.current);
+	}, [html, slides, work]);
 	useLayoutEffect(() => {
 		const field = fieldRef.current;
-		return () => flush(field);
-	}, [flush]);
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+			if (field) work.flush(field, true);
+		};
+	}, [work]);
 
 	useEffect(() => {
 		const read = () => {
@@ -138,9 +243,8 @@ function NotesField({ html, index, onFormats, onSave, slide }: {
 		const field = fieldRef.current;
 		if (!field) return;
 		setEmpty(!field.textContent && !field.querySelector("li"));
-		if (!typedOn.current || typedOn.current.lost) typedOn.current = { index, slide };
-		window.clearTimeout(timer.current);
-		timer.current = window.setTimeout(() => flush(field), SAVE_DELAY_MS);
+		typed.current = true;
+		work.later(field);
 	};
 	const onKeyDown = (event: KeyboardEvent) => {
 		const command = event.metaKey || event.ctrlKey;
@@ -172,7 +276,7 @@ function NotesField({ html, index, onFormats, onSave, slide }: {
 				aria-multiline="true"
 				className={cn("slide-notes__text min-h-full outline-none", onSave && "cursor-text")}
 				contentEditable={onSave ? true : undefined}
-				onBlur={(event) => flush(event.currentTarget)}
+				onBlur={(event) => work.flush(event.currentTarget)}
 				onDrop={(event) => event.preventDefault()}
 				onFocus={() => document.execCommand("defaultParagraphSeparator", false, "p")}
 				onInput={onInput}

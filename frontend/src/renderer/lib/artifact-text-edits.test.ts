@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyArtifactTextChanges } from "./artifact-text-edits";
-import { changeSlide, drawnDeck, readSlideDeck } from "./slide-deck";
+import { changeSlide, changeSlideNotes, drawnDeck, readSlideDeck } from "./slide-deck";
 import { cleanNotes, slideNotes } from "./slide-notes";
 
 const page = `<!doctype html>
@@ -64,14 +64,28 @@ describe("changeSlide", () => {
 	});
 
 	it("keeps a slide's notes with it and finds the slide by what it draws", () => {
-		const noted = changeSlide(deck, 1, two, { kind: "notes", html: "<p>Say <b>hi</b></p>" })!.source;
+		const noted = changeSlideNotes(deck, [one, two, three], 1, "", "<p>Say <b>hi</b></p>")!.source;
 		const slide = readSlideDeck(noted)!.slides[1]!;
 		expect(slide).toBe("<section data-slide><h1>Two</h1>\n    <template data-notes>\n      <p>Say <b>hi</b></p>\n    </template>\n  </section>");
 		expect(drawnDeck(noted)).toBe(drawnDeck(deck));
 		const moved = changeSlide(noted, 1, two, { kind: "move", by: 1 })!.source;
 		expect(readSlideDeck(moved)!.slides.map(slideNotes)).toEqual(["", "", "<p>Say <b>hi</b></p>"]);
 		expect(readSlideDeck(changeSlide(moved, 2, two, { kind: "duplicate" })!.source)!.slides[3]).toBe(slide);
-		expect(slideNotes(readSlideDeck(changeSlide(moved, 2, two, { kind: "notes", html: "<p><br></p>" })!.source)!.slides[2]!)).toBe("");
+		expect(slideNotes(readSlideDeck(changeSlideNotes(moved, [one, three, two], 2, "<p>Say <b>hi</b></p>", "")!.source)!.slides[2]!)).toBe("");
+	});
+
+	it("keeps notes the file got while others were typed, on the slide they were typed on", () => {
+		const slides = [one, two, three];
+		const theirs = changeSlideNotes(deck, slides, 1, "", "<p>A</p><p>agent</p><p>C</p>")!.source;
+		const typed = (source: string, before: string, html: string) => {
+			const { both, html: notes } = changeSlideNotes(source, slides, 1, before, html)!;
+			return { both, notes };
+		};
+		expect(typed(theirs, "<p>A</p><p>B</p><p>C</p>", "<p>A</p><p>mine</p><p>C</p>")).toEqual({ both: true, notes: "<p>A</p><p>agent</p><p>mine</p><p>C</p>" });
+		expect(typed(theirs, "<p>A</p><p>B</p><p>C</p>", "<p>A</p><p>B</p><p>C</p><p>mine</p>")).toEqual({ both: false, notes: "<p>A</p><p>agent</p><p>C</p><p>mine</p>" });
+		expect(typed(deck, "<p>A</p>", "<p>A mine</p>")).toEqual({ both: false, notes: "<p>A mine</p>" });
+		expect(typed(theirs.replace("Two", "2"), "<p>A</p><p>agent</p><p>C</p>", "<p>mine</p>").notes).toBe("<p>mine</p>");
+		expect(changeSlideNotes(deckOf(one, three), slides, 1, "", "<p>mine</p>")).toBeNull();
 	});
 
 	it("lets only text, bold, italic and lists out of notes an agent wrote", () => {
