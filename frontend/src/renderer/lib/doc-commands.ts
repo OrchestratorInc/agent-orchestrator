@@ -419,7 +419,7 @@ export function moveCommand(by: -1 | 1): Command {
 	};
 }
 
-/** Keeps a document one Markdown can hold: a table's first row its head, each column in line, and lists that meet one list. */
+/** Keeps a document one Markdown can hold: a table's first row its head, each column in line, a checkbox only before text, and lists that meet one list. */
 const markdownShape = new Plugin({
 	appendTransaction: (transactions, before, { doc, tr }) => {
 		if (!transactions.some((each) => each.docChanged)) return null;
@@ -429,6 +429,10 @@ const markdownShape = new Plugin({
 			const at = start + offset;
 			if (index && joins(parent.child(index - 1), child)) meeting.push(at);
 			if (parent === doc && known.has(child)) return;
+			if (child.type === ITEM && child.attrs.checked !== null) {
+				const first = childrenOf(child).find((block) => block.type !== nodes.paragraph || block.childCount);
+				if (first && first.type !== nodes.paragraph && first.type !== nodes.kept && !isListNode(first)) tr.setNodeAttribute(at, "checked", null);
+			}
 			if (child.type !== nodes.table) {
 				if (!child.inlineContent) visit(child, at + 1);
 				return;
