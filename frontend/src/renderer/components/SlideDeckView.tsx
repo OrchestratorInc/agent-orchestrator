@@ -410,7 +410,7 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 				/>
 				{readOnly ? null : <InsertTools onInsert={insert} />}
 			</div>
-			<SlideNotes index={index} onPick={setPicked} onSave={readOnly ? undefined : saveNotes} registerHandover={edits.registerHandover} slides={slides} />
+			<SlideNotes edits={edits} index={index} onPick={setPicked} onSave={readOnly ? undefined : saveNotes} slides={slides} />
 			{toolbarHost ? createPortal(<DeckBar onAdd={add} onExport={exportPdf} onPresent={present} onPresentWithNotes={presentWithNotes} />, toolbarHost) : <DeckBar inline onAdd={add} onExport={exportPdf} onPresent={present} onPresentWithNotes={presentWithNotes} />}
 			{exporting ? <SlideExportDialog index={index} name={name} onClose={() => setExporting(false)} page={page} slides={slides} /> : null}
 			{show ? <SlidePresenter index={index} onClose={endShow} onPick={setPicked} page={page} revision={stageRevision} second={show.second} slides={slides} title={name} /> : null}

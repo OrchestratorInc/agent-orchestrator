@@ -48,7 +48,7 @@ function readOpen(): boolean {
 }
 
 /** The shown slide's speaker notes, under the stage. Without `onSave` they are only read, and a slide with none shows nothing. */
-export function SlideNotes({ index, onPick, onSave, registerHandover, slides }: { index: number; onPick: (index: number) => void; onSave?: SaveSlideNotes; registerHandover: ArtifactPageEdits["registerHandover"]; slides: readonly string[] }) {
+export function SlideNotes({ edits, index, onPick, onSave, slides }: { edits: Pick<ArtifactPageEdits, "discardUnsaved" | "registerHandover">; index: number; onPick: (index: number) => void; onSave?: SaveSlideNotes; slides: readonly string[] }) {
 	const { t } = useTranslation();
 	const bar = useArtifactBar();
 	const [open, setOpen] = useState(readOpen);
@@ -91,7 +91,7 @@ export function SlideNotes({ index, onPick, onSave, registerHandover, slides }: 
 					</div>
 				) : null}
 			</div>
-			{open ? <NotesField html={html} index={index} key={field.key} onFollow={onFollow} onFormats={setFormats} onSave={onSave} registerHandover={registerHandover} slides={slides} /> : null}
+			{open ? <NotesField edits={edits} html={html} index={index} key={field.key} onFollow={onFollow} onFormats={setFormats} onSave={onSave} slides={slides} /> : null}
 		</section>
 	);
 	return bar?.below ? createPortal(panel, bar.below) : panel;
@@ -135,14 +135,14 @@ interface Sending {
 	saved: boolean;
 }
 
-function NotesField({ html, index, onFollow, onFormats, onSave, registerHandover, slides }: {
+function NotesField({ edits: { discardUnsaved, registerHandover }, html, index, onFollow, onFormats, onSave, slides }: {
+	edits: Pick<ArtifactPageEdits, "discardUnsaved" | "registerHandover">;
 	html: string;
 	index: number;
 	/** The slide being written on is at another place now. */
 	onFollow: (index: number) => void;
 	onFormats: (formats: ReadonlySet<Format>) => void;
 	onSave?: SaveSlideNotes;
-	registerHandover: ArtifactPageEdits["registerHandover"];
 	slides: readonly string[];
 }) {
 	const { t } = useTranslation();
@@ -153,13 +153,15 @@ function NotesField({ html, index, onFollow, onFormats, onSave, registerHandover
 	const base = useRef<string | null>(null);
 	const sent = useRef<Sending | null>(null);
 	const typed = useRef(false);
+	// The last save did not reach the file: closing the window asks until the text is saved, copied or typed back.
+	const unsaved = useRef(false);
 	const mounted = useRef(false);
 	const timer = useRef<number | undefined>(undefined);
 	// When the text waiting to be saved began to wait.
 	const waitingSince = useRef<number | null>(null);
 	const [empty, setEmpty] = useState(!html);
-	const latest = useRef({ html, index, onFollow, onSave, slides, t });
-	latest.current = { html, index, onFollow, onSave, slides, t };
+	const latest = useRef({ discardUnsaved, html, index, onFollow, onSave, slides, t });
+	latest.current = { discardUnsaved, html, index, onFollow, onSave, slides, t };
 
 	const work = useMemo(() => {
 		const tell = (both: boolean) => {
@@ -171,7 +173,7 @@ function NotesField({ html, index, onFollow, onFormats, onSave, registerHandover
 			const text = notesText(notes);
 			if (!text) return;
 			useUiStore.getState().showGlobalToast(say("artifacts.editText.failed"), say("artifacts.slides.notes.lostDetail"), {
-				action: { label: say("artifacts.slides.notes.copyText"), run: () => void aoBridge.clipboard.writeText(text) },
+				action: { label: say("artifacts.slides.notes.copyText"), run: () => void aoBridge.clipboard.writeText(text).then(latest.current.discardUnsaved) },
 				durationMs: 0,
 				tone: "error",
 			});
@@ -196,7 +198,11 @@ function NotesField({ html, index, onFollow, onFormats, onSave, registerHandover
 			if (!save && !leaving) return;
 			typed.current = false;
 			waitingSince.current = null;
-			if (next === (last?.html ?? had)) return;
+			if (next === (last?.html ?? had)) {
+				if (!last && unsaved.current) latest.current.discardUnsaved();
+				if (!last) unsaved.current = false;
+				return;
+			}
 			if (!save) return lose(next);
 			const sending: Sending = { before, followed: false, html: next, saved: false };
 			if (last) last.followed = true;
@@ -208,6 +214,7 @@ function NotesField({ html, index, onFollow, onFormats, onSave, registerHandover
 				html: next,
 				onSaved: (written, both) => {
 					sending.saved = true;
+					unsaved.current = false;
 					tell(both);
 					if (leaving || sending.followed) return;
 					sent.current = null;
@@ -219,6 +226,7 @@ function NotesField({ html, index, onFollow, onFormats, onSave, registerHandover
 					if (leaving) return lose(next);
 					sent.current = null;
 					if (!mounted.current) return lose(next);
+					unsaved.current = true;
 					typed.current = true;
 					base.current = before();
 					catchUp(field);
@@ -248,7 +256,10 @@ function NotesField({ html, index, onFollow, onFormats, onSave, registerHandover
 			const place = deck === from.current.deck ? at : placeOfSlide(deck, from.current.deck, from.current.index);
 			const following = place !== at && place >= 0 && (typed.current || document.activeElement === field);
 			const left = place !== at && !following;
-			if (left) flush(field, true);
+			if (left) {
+				flush(field, true);
+				unsaved.current = false;
+			}
 			from.current = { deck, index: following ? place : at };
 			const theirs = following ? slideNotes(deck[place]!) : shown;
 			if (following) follow(place);
