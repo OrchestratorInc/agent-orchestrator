@@ -3713,7 +3713,7 @@ describe("a Linux install that cannot update itself", () => {
   it("never checks or claims to be current, and links to the channel's download", async () => {
     const restore = stubProcess("linux", "/usr/lib/agent-orchestrator/agent-orchestrator");
     try {
-      const { module, autoUpdater } = await importAutoUpdater({ enabled: true, channel: "nightly", nightlyAck: true, feature: null });
+      const { module, autoUpdater, updateUpdateSettings } = await importAutoUpdater({ enabled: true, channel: "nightly", nightlyAck: true, feature: null });
       vi.stubEnv("APPIMAGE", "");
       const releases = "https://github.com/OrchestratorInc/agent-orchestrator/releases";
       await module.startAutoUpdates(stateDir);
@@ -3721,6 +3721,11 @@ describe("a Linux install that cannot update itself", () => {
       expect(module.getUpdateStatus()).toMatchObject({ state: "unsupported", downloadUrl: `${releases}?q=nightly`, requestId: "manual" });
       await module.setUpdateSettings(stateDir, { enabled: true, channel: "latest", nightlyAck: false, feature: null });
       expect(module.getUpdateStatus()).toMatchObject({ state: "unsupported", downloadUrl: `${releases}/latest` });
+      await module.setUpdateSettings(stateDir, { enabled: true, channel: "rc", nightlyAck: false, feature: null });
+      // Turning Developer Mode off saves RC as Stable.
+      updateUpdateSettings.mockResolvedValueOnce({ enabled: true, channel: "latest", nightlyAck: false, feature: null });
+      await module.setMacDifferentialUpdates(stateDir, false);
+      expect(module.getUpdateStatus().downloadUrl).toBe(`${releases}/latest`);
       expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
     } finally {
       restore();

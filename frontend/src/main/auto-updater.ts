@@ -3312,6 +3312,7 @@ export async function setMacDifferentialUpdates(
         ...current,
         macDifferentialUpdates: enabled,
       }));
+      if (cannotSelfUpdate()) return broadcastManualInstall(settings);
       developerModeHydrated = enabled && developerModeRequested;
       applyUpdaterPolicy(settings);
       configureFeed(settings);
