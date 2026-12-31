@@ -1,7 +1,8 @@
-import { createContext, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
+import { createContext, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUp, Check } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
+import { reviewOffer } from "../../lib/review-offer";
 import type { ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
@@ -10,11 +11,12 @@ import { BubbleCopyMenu } from "./BubbleCopyMenu";
 import { MessageTimestamp } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
-import { answerText, enumOptions, HISTORY_ACTIONS_CLASS, otherAnswerFields, otherAnswerLabel, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
+import type { AskedQuestion } from "../../../../../packages/shared/chat/question";
+import { answerText, AskedText, DockText, enumOptions, HISTORY_ACTIONS_CLASS, otherAnswerFields, otherAnswerLabel, questionAsked, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
 
 type Resolve = (requestId: string, action: InputAction, content?: Record<string, unknown>) => Promise<unknown> | void;
 
-/** The open question a bot's chat draws as a timeline card instead of the dock. */
+/** The open question a chat draws as a timeline card instead of the dock. */
 export const BotQuestion = createContext<{
 	id: string;
 	harness?: string;
@@ -23,7 +25,9 @@ export const BotQuestion = createContext<{
 
 type CardQuestion = {
 	name: string;
+	/** Everything that was asked, which Copy takes. */
 	prompt: string;
+	asked: AskedQuestion;
 	options: ReturnType<typeof enumOptions>;
 	multi: boolean;
 	/** The field that takes a "Something else" answer, when the question has one. */
@@ -53,6 +57,7 @@ export function cardQuestions(activity: ConversationActivity, harness?: string, 
 		questions.push({
 			name: question[0],
 			prompt: questionFormPrompt(form, question, activity.detail?.message),
+			asked: questionAsked(form, question, activity.detail?.message),
 			options,
 			multi: question[1].type === "array",
 			other: other?.[0],
@@ -61,6 +66,11 @@ export function cardQuestions(activity: ConversationActivity, harness?: string, 
 		});
 	}
 	return questions;
+}
+
+/** Whether the chat draws an open question in its timeline: a review offer always, a form a card can draw only in a Bubbles chat. */
+export function asksInTimeline(activity: ConversationActivity, harness: string | undefined, bubbleChat: boolean): boolean {
+	return Boolean(reviewOffer(activity)) || (bubbleChat && Boolean(cardQuestions(activity, harness)));
 }
 
 const blank = (value: unknown) => value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
@@ -89,6 +99,7 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 		[activity.id, values, step, otherField, draft],
 	);
 	const disabled = sending || !requestId || !onResolve;
+	const contextId = useId();
 	const groupRef = useRef<HTMLDivElement>(null);
 	const shownStep = useRef(step);
 	// Changing question unmounts the focused row, dropping focus out of the card: put it on the new question.
@@ -207,8 +218,11 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 	return (
 		<div className="flex min-w-0 flex-col gap-1" data-bot-question="" data-chat-focus-id={activity.id}>
 			<CardRow copy={questionAsChecklist(question.prompt, question.options, cardPicks(question, values))} createdAt={activity.createdAt}>
-			<div ref={groupRef} role="group" aria-label={question.prompt} className="chat-question-card flex flex-col gap-1 p-1.5" data-testid="bot-question-card" onKeyDown={pickByNumber}>
-				<ChatMarkdown safeOrigin text={question.prompt} className="whitespace-pre-wrap break-words px-1.5 pb-1.5 pt-1 text-sm leading-body-md text-foreground" />
+			<div ref={groupRef} role="group" aria-label={question.asked.title} aria-describedby={question.asked.context ? contextId : undefined} className="chat-question-card flex flex-col gap-1 p-1.5" data-testid="bot-question-card" onKeyDown={pickByNumber}>
+				<div className="px-1.5 pb-1.5 pt-1">
+					<ChatMarkdown safeOrigin text={question.asked.title} className="whitespace-pre-wrap break-words text-sm leading-body-md text-foreground" />
+					{question.asked.context ? <div id={contextId} className="mt-1"><DockText text={question.asked.context} className="leading-4 text-muted-foreground" /></div> : null}
+				</div>
 				{question.options.map((option) => (
 					<OptionRow
 						key={option.value}
@@ -236,7 +250,7 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 								placeholder={otherLabel}
 								value={draft}
 							/>
-							<Button type="submit" variant="primary" size="icon-xs" className="rounded-sm" aria-label={t("bots.question.send")} disabled={disabled || !draft?.trim()}>
+							<Button type="submit" variant="primary" size="icon-sm" className="rounded-xs" aria-label={t("bots.question.send")} disabled={disabled || !draft?.trim()}>
 								<ArrowUp aria-hidden="true" className="size-icon-xs" />
 							</Button>
 						</form>
@@ -342,7 +356,7 @@ function OptionText({ label, description, tone }: { label: string; description?:
 }
 
 /** A question card with a reply bubble's hover actions: Copy and the time. */
-function CardRow({ copy, createdAt, children }: { copy: string; createdAt?: string; children: ReactElement }) {
+export function CardRow({ copy, createdAt, children }: { copy: string; createdAt?: string; children: ReactElement }) {
 	return (
 		<div className="group/part flex min-w-0 items-center gap-1" data-bubble-row="">
 			{/* Right-click gives the message's own menu (Copy), not the text selection or the annotation box, as on a bubble. */}
@@ -389,8 +403,9 @@ function cardPicks(question: CardQuestion, content: Record<string, unknown> | un
 }
 
 /** An answered or closed question: every option listed, the pick ticked, or how it ended. */
-export function AnsweredCard({ prompt, options, picks, ending, createdAt, multi = false, copy, footer }: {
+export function AnsweredCard({ prompt, asked, options, picks, ending, createdAt, multi = false, copy, footer }: {
 	prompt: string;
+	asked: AskedQuestion;
 	options: CardQuestion["options"];
 	picks: CardPicks;
 	ending?: string;
@@ -404,7 +419,7 @@ export function AnsweredCard({ prompt, options, picks, ending, createdAt, multi 
 	return (
 		<CardRow copy={copy ?? questionAsChecklist(prompt, options, picks, ending)} createdAt={createdAt}>
 		<div className="chat-question-card flex flex-col gap-1 p-1.5" data-history-question="" data-testid="bot-question-answered">
-			<ChatMarkdown safeOrigin text={prompt} className="whitespace-pre-wrap break-words px-1.5 pb-1.5 pt-1 text-sm leading-body-md text-foreground" />
+			<div className="px-1.5 pb-1 pt-1"><AskedText asked={asked} /></div>
 			{picks.picked.length === 0 && picks.written.length === 0 && ending ? <p className="px-1.5 pb-1 text-sm text-muted-foreground" data-history-ending="">{ending}</p> : (
 				<>
 					{/* An option is matched by its value; "(Recommended)" only helped while choosing. */}
@@ -426,13 +441,13 @@ function AnsweredRow({ label, picked, ticked }: { label: string; picked: boolean
 	return (
 		<div className="chat-question-option flex min-w-0 items-center gap-3 rounded-md px-3 py-2" data-history-answer={picked ? "" : undefined} data-checked={picked ? "" : undefined}>
 			{ticked ? <PickBox checked={picked} /> : null}
-			<span className={cn("min-w-0 flex-1 break-words text-sm", picked ? "text-foreground" : "text-passive")}>{label}</span>
+			<span className={cn("min-w-0 flex-1 whitespace-pre-wrap break-words text-sm", picked ? "text-foreground" : "text-passive")}>{label}</span>
 			{picked ? <span className="sr-only">{t("bots.question.picked")}</span> : null}
 		</div>
 	);
 }
 
-/** A bot chat's question history: one card that steps through the form's questions. */
+/** A chat's question history: one card that steps through the form's questions. */
 export function AnsweredQuestions({ activity, harness, content, ending }: {
 	activity: ConversationActivity;
 	harness?: string;
@@ -452,6 +467,7 @@ export function AnsweredQuestions({ activity, harness, content, ending }: {
 			<AnsweredCard
 				key={question.name}
 				prompt={question.prompt}
+				asked={question.asked}
 				options={question.options}
 				picks={cardPicks(question, content)}
 				ending={content ? t("bots.question.skipped") : ending}

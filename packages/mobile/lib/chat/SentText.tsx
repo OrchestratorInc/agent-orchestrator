@@ -12,9 +12,12 @@ export function SentText({ text, style, selectable }: { text: string; style: Sty
 	let from = 0;
 	for (const match of text.matchAll(LINK)) {
 		const [whole, title, session, pr] = match;
-		if (session ? !sessionLink(session) : !pr) continue;
+		// The desktop's `@` menu names a session on another machine this way; this chat cannot open it, so it reads as its title.
+		const elsewhere = session !== undefined && title !== undefined && /\?host=[^?#&/]+$/.test(session);
+		if (!elsewhere && (session ? !sessionLink(session) : !pr)) continue;
 		const href = session ?? whole;
-		parts.push(text.slice(from, match.index), <Text key={match.index} accessibilityRole="link" onPress={() => open(href)} style={{ textDecorationLine: "underline" }}>{title?.replace(/\\(.)/g, "$1") ?? `#${pr}`}</Text>);
+		if (elsewhere) parts.push(text.slice(from, match.index), title.replace(/\\(.)/g, "$1"));
+		else parts.push(text.slice(from, match.index), <Text key={match.index} accessibilityRole="link" onPress={() => open(href)} style={{ textDecorationLine: "underline" }}>{title?.replace(/\\(.)/g, "$1") ?? `#${pr}`}</Text>);
 		from = match.index + whole.length;
 	}
 	return <Text selectable={selectable} style={style}>{parts}{text.slice(from)}</Text>;

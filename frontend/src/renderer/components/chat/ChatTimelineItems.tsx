@@ -29,7 +29,8 @@ import { formatEffortLabel } from "../settings/EffortPicker";
 import { useChatArtifactFiles, useChatRemoteHost, useChatSessionId } from "./chat-image-source";
 import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
 import { splitTurnArtifacts, type TurnArtifact } from "../../lib/turn-artifacts";
-import type { ArtifactRow } from "../../lib/artifacts";
+import { artifactTitle, type ArtifactRow } from "../../lib/artifacts";
+import { artifactTypeLabel } from "../artifact-file-icon";
 import { useChatEntrance } from "./chat-entrance";
 import { pageHidden } from "../../lib/page-hidden";
 import { fetchActivityOutput } from "../../hooks/useConversation";
@@ -71,6 +72,7 @@ import {
 	GitCommitHorizontal,
 	GitPullRequest,
 	Globe,
+	Hand,
 	Hammer,
 	History,
 	Hourglass,
@@ -154,12 +156,16 @@ import { readArtifactRef, readMediaRef, readRenderRef } from "../../lib/render-f
 import { aoToolView, formatMcpToolDisplay, mcpToolArguments, mcpToolName, type AOToolView, type McpIconKind } from "../../lib/mcp-tool";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { useComposerTokenRenderer } from "./sentComposerTokens";
+import { isSessionLink } from "../../lib/session-links";
 import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, ReplyArtifactCards, SessionLabelLink, TurnArtifactPaths, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
+import { QuickReplies, QuickReplyStrip } from "./QuickReplyStrip";
 import { BotMessageAction, BotMessageActions, BotReactionMarker, BotReplyPreview, ChatBotIdentity, REPLY_PREFIX } from "./BotMessageActions";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
+import { BubbleReplies } from "./BubbleReplies";
+import { LINK_CHIP_CLASS, LinkSiteChipContent } from "./LinkSiteChip";
 import { FileDiffCard, FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
 import { ChatFileIcon } from "./ChatFileIcon";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
@@ -190,8 +196,8 @@ import {
 	isNonzeroCommandExit,
 } from "./activity-command";
 import { activityCommandStep, activityToolStep, describeCommandStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, summaryShellCommand, type CommandStep, type StepIcon } from "./activity-step";
-import { actionDetailLines, describeConversationActivity, isSpawnFailure } from "./activity-action";
-import { SpawnedAgentRow, spawnedWorker } from "./WorkerUpdates";
+import { actionDetails, describeConversationActivity, isSpawnFailure } from "./activity-action";
+import { ActionWorkerRow, SpawnedAgentRow, spawnedWorker } from "./WorkerUpdates";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
 import { formatTimeCompact } from "../../lib/format-time";
@@ -229,7 +235,7 @@ import { WorkspacePathSegments } from "../ChangedFilesList";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { namedPath } from "../../lib/workspace-file-path";
 import { artifactDragProps } from "../../lib/reference-drag";
-import { parseArtifactCommentMessage } from "../../../shared/artifact-comment-batch";
+import { parseArtifactCommentMessage, type ArtifactCommentBatch } from "../../../shared/artifact-comment-batch";
 import { ArtifactCommentsLine } from "./AutomationMessage";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
@@ -1634,11 +1640,7 @@ export const LiveWorkingMarkOverride = createContext<ReactNode>(undefined);
 /** On in a chat whose turns offer Copy only, with no Roll back or Fork (a bot's chat). */
 export const TurnActionsCopyOnly = createContext(false);
 
-/**
- * On in a chat drawn as bubbles (a bot's Bubbles style): the agent's replies sit
- * in bubbles and a settled turn shows no "Worked for". Everything else is the same chat.
- */
-export const BubbleReplies = createContext(false);
+export { BubbleReplies };
 
 /** AO Cloud: how a queued message is deleted while it is being steered. */
 export const PendingSteerDelete = createContext<{
@@ -1658,6 +1660,7 @@ export type QueuedPromptAction = {
 	error?: string;
 	busy: boolean;
 };
+export const ShowMessageAuthors = createContext(true);
 export const QueuedPromptActions = createContext<ReadonlyMap<string, QueuedPromptAction> | undefined>(undefined);
 
 /** On in a bot's chat: a turn shows no changed-files card, since what it writes is scratch, not code to review. */
@@ -1711,33 +1714,33 @@ function BubbleMenu({ text, children }: { text: string | undefined; children: Re
 export const TurnCommandRuns = createContext<readonly { command: string; failed: boolean }[]>([]);
 
 /**
- * A line of code the reply gives, as a card of its own in a bubbles chat. A command
+ * A line of code the reply gives, as a row of its bubble in a bubbles chat. A command
  * carries the terminal mark and how its last run in this turn ended; any other
  * line, such as a file path, is plain.
  */
-function ReplyCodeCard({ line: command, plain = false, action }: { line: string; plain?: boolean; action?: ReactNode }) {
+function ReplyCodeLine({ line: command, plain = false, action }: { line: string; plain?: boolean; action?: ReactNode }) {
 	const { t } = useTranslation();
 	const runs = useContext(TurnCommandRuns);
 	// The agent often runs it from another folder, as `cd app && npm run build`.
 	const run = plain ? undefined : runs.findLast((ran) => ran.command === command || ran.command.endsWith(`&& ${command}`));
 	return (
-		<div className="flex min-w-0 items-start gap-2 rounded-lg border border-border bg-surface px-3 py-2" data-reply-command={run ? (run.failed ? "failed" : "passed") : ""}>
-			{plain ? null : <SquareTerminal aria-hidden="true" className="mt-px size-icon-sm shrink-0 text-muted-foreground" />}
+		<div className="flex min-w-0 items-start gap-2 text-xs leading-body-md" data-reply-command={run ? (run.failed ? "failed" : "passed") : ""}>
+			{plain ? null : <span className="flex h-lh shrink-0 items-center"><SquareTerminal aria-hidden="true" className="size-icon-sm text-muted-foreground" /></span>}
 			{/* A code line keeps its indentation, which a YAML or Python line needs. */}
-			<code className="min-w-0 flex-1 whitespace-pre-wrap font-mono text-xs text-foreground wrap-anywhere">{command}</code>
+			<code className="min-w-0 flex-1 whitespace-pre-wrap font-mono text-foreground wrap-anywhere">{command}</code>
 			{run ? (
-				<span className={cn("flex shrink-0 items-center gap-1 text-xs", run.failed ? "text-destructive" : "text-success")}>
+				<span className={cn("flex shrink-0 items-center gap-1", run.failed ? "text-destructive" : "text-success")}>
 					{run.failed ? <X aria-hidden="true" className="size-icon-xs" /> : <Check aria-hidden="true" className="size-icon-xs" />}
 					{t(run.failed ? "pr.checks.status.failed" : "pr.checks.status.passed")}
 				</span>
 			) : null}
-			{action}
+			{action ? <span className="flex h-lh shrink-0 items-center">{action}</span> : null}
 		</div>
 	);
 }
 
-/** A block's lines as cards. Its commands run together: a later line can depend on an earlier one. */
-function ReplyCodeCards({ lines, block, plain, start, reserveRun = false }: { lines: readonly string[]; block: string; plain: boolean; start: number; reserveRun?: boolean }) {
+/** A block's lines, as rows of one bubble. Its commands run together: a later line can depend on an earlier one. */
+function ReplyCodeLines({ lines, block, plain, start, reserveRun = false }: { lines: readonly string[]; block: string; plain: boolean; start: number; reserveRun?: boolean }) {
 	const [fence = "", ...body] = block.split("\n");
 	const language = /^[`~]+\s*([\w+#-]+)/.exec(fence)?.[1];
 	const sourceId = useCommandSourceId(start, language);
@@ -1746,7 +1749,7 @@ function ReplyCodeCards({ lines, block, plain, start, reserveRun = false }: { li
 	const run = sourceId ? <RunCommandButton command={command} sourceId={sourceId} /> : null;
 	return (
 		<>
-			{lines.map((line, at) => <ReplyCodeCard key={at} line={line} plain={plain} action={lines.length === 1 ? run : undefined} />)}
+			{lines.map((line, at) => <ReplyCodeLine key={at} line={line} plain={plain} action={lines.length === 1 ? run : undefined} />)}
 			{lines.length > 1 && (run || (reserveRun && canRun)) ? (
 				<div className="flex justify-end empty:hidden">
 					{run ?? <div aria-hidden="true" className="h-control-sm" />}
@@ -1955,7 +1958,11 @@ function QueuedPromptButtons({ action }: { action: QueuedPromptAction }) {
 	);
 }
 
-function parseHumanMessageContent(message: ConversationMessage) {
+/** The first comment the user wrote in the batches a message carries, not one from the file's published link. */
+export const firstOwnComment = (batches: readonly ArtifactCommentBatch[] = []) =>
+	batches.flatMap((batch) => batch.comments).find((comment) => comment.feedback && !comment.shared)?.feedback;
+
+export function parseHumanMessageContent(message: ConversationMessage) {
 	const visibleText = humanVisibleText(splitCloudAttachmentReferences(message.text).text);
 	const outerComments = parseArtifactCommentMessage(visibleText);
 	const carried = outerComments && outerComments.batches.every((batch) => batch.path !== CANVAS_COMMENTS_PATH) ? outerComments : null;
@@ -1969,7 +1976,8 @@ function parseHumanMessageContent(message: ConversationMessage) {
 	const hasAttachments = excerptReferences.length > 0 || stripAttachments;
 	const hasLeadMedia = Boolean(carried) || hasAttachments;
 	const showBubble = Boolean(body) || !hasLeadMedia;
-	return { carried, canvasParts, visibleMessageText, excerptReferences, body, attachments, stagedNames, stripAttachments, hasAttachments, hasLeadMedia, showBubble };
+	const comment = excerptReferences.find((excerpt) => excerpt.comment)?.comment ?? firstOwnComment(outerComments?.batches);
+	return { comment, carried, canvasParts, visibleMessageText, excerptReferences, body, attachments, stagedNames, stripAttachments, hasAttachments, hasLeadMedia, showBubble };
 }
 
 export function humanMessageClusterShape(message: ConversationMessage): { showBubble: boolean; hasLeadMedia: boolean } {
@@ -2041,6 +2049,7 @@ export function HumanMessage({
 	compactGapAbove?: boolean;
 	joinedBelow?: boolean;
 }) {
+	const authorName = useContext(ShowMessageAuthors) ? message.authorName : undefined;
 	const { t } = useTranslation();
 	const {
 		carried,
@@ -2051,7 +2060,6 @@ export function HumanMessage({
 		attachments,
 		stagedNames,
 		stripAttachments,
-		hasLeadMedia,
 		showBubble,
 	} = parseHumanMessageContent(message);
 	const annotations = excerptReferences.map((excerpt): ChatAnnotationSummaryItem => ({
@@ -2112,9 +2120,7 @@ export function HumanMessage({
 	return (
 		<div
 			className={cn("group/message relative flex flex-col items-end gap-1", !bubbleChat && compactGapAbove && "-mt-1.5")}
-			// Messages in a row read as one group (styles.css); one under a day stamp starts its own.
 			data-bubble-user={besideBubble ? "" : undefined}
-			data-bubble-starts={besideBubble && !timeStamped && !carried && !message.authorName ? "" : undefined}
 			data-chat-message-id={!queued && !editing ? message.id : undefined}
 			data-chat-focus-id={message.id}
 			data-find-message-id={!queued && !editing && message.origin !== "automation" && message.origin !== "daemon" && !message.continuation ? message.id : undefined}
@@ -2123,9 +2129,9 @@ export function HumanMessage({
 		>
 			{timeStamped ? <MessageTimeStamp createdAt={message.createdAt} /> : null}
 						{carried ? carried.batches.map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={message.createdAt} key={`${index}:${batch.path}`} queued={queued} />) : null}
-			{waits || (message.authorName && !aside && (!joinedAbove || bubbleChat)) ? (
+			{waits || (authorName && !aside && (!joinedAbove || bubbleChat)) ? (
 				<span className="flex max-w-full min-w-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
-					{message.authorName && (!joinedAbove || bubbleChat) ? <span className="min-w-0 truncate" data-chat-message-author>{message.authorName}</span> : null}
+					{authorName && (!joinedAbove || bubbleChat) ? <span className="min-w-0 truncate" data-chat-message-author>{authorName}</span> : null}
 					{waits ? <span className="shrink-0 rounded-full bg-muted px-2 text-caption leading-4.5" data-after-this-turn>{t("chat.automation.afterThisTurn")}</span> : null}
 				</span>
 			) : null}
@@ -2198,7 +2204,7 @@ export function HumanMessage({
 							</div>
 						</div>
 					) : showBubble ? (
-						<div className={actionsBesideBubble ? "flex w-full min-w-0 items-center justify-end gap-1" : "contents"}>
+						<div className={actionsBesideBubble ? "flex w-full min-w-0 items-center justify-end gap-1 data-swiping:relative" : "contents"} data-swipe-reply={besideBubble ? "left" : undefined}>
 						{actionsBesideBubble ? (
 							<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none" data-bubble-actions="">
 								{messageActions}
@@ -2209,11 +2215,8 @@ export function HumanMessage({
 							/* Themes draw sent and queued differently; light theme needs to tell them
 							   apart in CSS because it paints an enclosure only around a sent one. */
 							data-queued={queued || waits ? "" : undefined}
-							className={cn(
-								humanBubbleClass(queued || waits),
-								!bubbleChat && joinedAbove && !hasLeadMedia && "rounded-tr-xs",
-								!bubbleChat && joinedBelow && "rounded-br-xs",
-							)}
+							data-bubble-side="user"
+							className={humanBubbleClass(queued || waits)}
 							ref={besideBubble ? tightBubbleRef : undefined}
 						>
 							<CollapsibleHumanBody stateKey={visibleMessageText}>
@@ -2512,16 +2515,11 @@ export const AssistantMessage = memo(function AssistantMessage({
 	const botAction = useContext(BotMessageAction);
 	const rowBotActions = botAction && !bubble && !live && !renderingStreaming && message.text.trim().length > 0;
 	const showActions = rowCopy || rowBotActions || rollbackReady || retryReady;
-	// Replies in a row read as one group: a reply that opens or closes on a text
-	// bubble joins the reply beside it (styles.css closes the gap and the corners).
-	const startsOnBubble = bubbleParts?.[0]?.kind === "text" && !firstNew && !timeStamped;
-	const endsOnBubble = bubbleParts?.at(-1)?.kind === "text" && artifactLinks.length === 0 && !beforeActions && !showActions;
+	const offersReplies = useContext(QuickReplies)?.messageId === message.id && !live && !renderingStreaming;
 	const selectable = !renderingStreaming && !message.streaming;
 	return (
 		<div
 			className="group/message relative"
-			data-bubble-starts={startsOnBubble ? "" : undefined}
-			data-bubble-ends={endsOnBubble ? "" : undefined}
 			data-chat-streaming-output={renderingStreaming ? "" : undefined}
 			// Opening a comment thread on the answer from the threads view lands here.
 			data-chat-focus-id={message.id}
@@ -2549,29 +2547,28 @@ export const AssistantMessage = memo(function AssistantMessage({
 					{bubbleParts.map((part, index) => {
 						const lines = part.kind === "command" ? commandLines(part.text) : part.kind === "code" ? shortCodeLines(part.text) : [];
 						const cards = lines.length > 0 ? lines : undefined;
-						// Bubbles that meet tighten the corners where they join (styles.css).
-						const inBubble = (at: number) => bubbleParts[at]?.kind === "text" || bubbleParts[at]?.kind === "table";
+						const isCode = part.kind === "command" || part.kind === "code";
 						return (
 						// Each part reads as a message of its own, so each carries its own Copy, shown on hover.
 						// Keyed by where it starts: text streaming into the last part never moves an earlier one.
 						// A part that appears while the reply is being written grows in; one read from history is just there.
-						<div key={part.start} className={cn("group/part flex min-w-0 items-center gap-1", bubble && bubblesEnter && "chat-reply-enter")} data-bubble-row="">
+						<div key={part.start} className={cn("group/part flex min-w-0 items-center gap-1 data-swiping:relative", bubble && bubblesEnter && "chat-reply-enter")} data-bubble-row="" data-swipe-reply="right">
 							{cards ? (
-								// The cards are not the markdown's own nodes, so a comment on one quotes the whole block.
-								<div data-bubble-part={part.kind} data-excerpt-start={part.start} data-excerpt-end={part.start + part.text.length} className="flex w-[min(78%,560px)] min-w-0 flex-col gap-1.5">
-									<ReplyCodeCards lines={cards} block={part.text} plain={part.kind !== "command"} start={part.start} reserveRun={settled} />
+								// The lines are not the markdown's own nodes, so a comment on one quotes the whole block.
+								<div data-bubble-part={part.kind} data-excerpt-start={part.start} data-excerpt-end={part.start + part.text.length} data-bubble-side="bot" className={cn(REPLY_BUBBLE_CLASS, "flex min-w-0 flex-col gap-0.5")}>
+									<ReplyCodeLines lines={cards} block={part.text} plain={part.kind !== "command"} start={part.start} reserveRun={settled} />
 								</div>
 							) : (
-							<BubbleMenu text={part.kind === "text" || part.kind === "table" ? part.text : undefined}>
+							<BubbleMenu text={isCode ? undefined : part.text}>
 							<div
 								data-bubble-part={part.kind}
 								// A reply keeps the width its text takes as it arrives, streaming or done, so it
 								// never changes shape when it finishes.
 								data-bubble-streaming={renderingStreaming && index === bubbleParts.length - 1 ? "" : undefined}
-								data-bubble-join-above={inBubble(index) && inBubble(index - 1) ? "" : undefined}
-								data-bubble-join-below={inBubble(index) && inBubble(index + 1) ? "" : undefined}
-								// A table sits in a bubble like any text, so it reads as something the bot said.
-								className={part.kind === "text" || part.kind === "table" ? REPLY_BUBBLE_CLASS : "max-w-[min(78%,560px)] min-w-0"}
+								data-bubble-code={isCode ? "" : undefined}
+								data-bubble-side="bot"
+								// A table or code sits in a bubble like any text, so it reads as something the bot said.
+								className={cn(REPLY_BUBBLE_CLASS, isCode && "min-w-0")}
 							>
 								<ChatMarkdown text={part.text} sourceOffset={part.start} streaming={renderingStreaming && index === bubbleParts.length - 1} />
 							</div>
@@ -2607,6 +2604,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 			</ArtifactLinkReport.Provider>
 			</CommandSourceContext.Provider>
 			</div>
+			{offersReplies ? <QuickReplyStrip /> : null}
 			{beforeActions ? <div className="mt-2.5">{beforeActions}</div> : null}
 			{showActions ? (
 				// One action row for the completed answer, not one after every prose
@@ -3196,73 +3194,65 @@ function SpawnedStepRow({ activity }: { activity: ConversationActivity }) {
 function AOActionRow({ activity }: { activity: ConversationActivity }) {
 	const { t } = useTranslation();
 	const descriptor = describeConversationActivity(activity);
-	const lines = actionDetailLines(activity);
-	const [override, setOverride] = useState<boolean | null>(null);
-	const reducedMotion = useReducedMotion();
+	const details = actionDetails(activity);
 	const label = descriptor?.label ?? activity.summary;
 	const href = descriptor?.href;
-	// "Terminated an agent" says all there is: its name, harness and status would only repeat it.
-	// Its session link stays on the row, so the ended agent can still be opened.
-	const bare = activity.detail?.action === "session.terminated" && activity.status === "completed";
-	const hasBody = !bare && (lines.length > 0 || Boolean(href));
-	const inlineLink = bare && href && descriptor?.linkLabelKey ? { href, label: t(descriptor.linkLabelKey) } : undefined;
-	const open = override ?? false;
+	const workerHref = href && isSessionLink(href) ? href : undefined;
+	const pullRequestHref = href && !workerHref ? href : undefined;
+	const pullRequest = details.pullRequest;
+	// "Terminated an agent" in that agent's own chat says all there is.
+	const bare = activity.detail?.action === "session.terminated" && activity.status === "completed" && !workerHref;
+	const namesWorker = Boolean(details.worker || workerHref);
+	const threaded = !bare && Boolean(namesWorker || pullRequest || details.notes.length > 0);
+	const running = descriptor?.state === "running";
+	const action = activity.detail?.action;
+	const ActionIcon = action === "session.restored" ? RotateCw : action === "pull_request.claimed" ? Hand : CircleDot;
 	return (
 		<div className="flex min-w-0 max-w-full flex-col">
-			<div className="flex min-w-0 items-center gap-2">
-				<Pressable
-					onClick={() => setOverride(!open)}
-					disabled={!hasBody}
-					aria-expanded={hasBody ? open : undefined}
-					data-step-open={open && hasBody ? "" : undefined}
-					aria-label={descriptor?.ariaLabel ?? label}
-					className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-row-toggle", !hasBody && "cursor-default", inlineLink && "w-auto min-w-0")}
-				>
-					<Bot aria-hidden="true" className="activity-row-icon size-icon-sm shrink-0 text-passive" />
-					<span className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground">{label}</span>
-					{descriptor?.state === "failed" ? (
-						<span className="activity-row-target shrink-0 text-xs text-muted-foreground">{t("chat.action.status.failed")}</span>
-					) : null}
-					{descriptor?.state === "cancelled" ? (
-						<span className="activity-row-target shrink-0 text-xs text-passive">{t("chat.action.status.cancelled")}</span>
-					) : null}
-					{descriptor?.state === "running" ? (
-						<SpinningIcon aria-hidden="true" className="size-icon-xs animate-spin text-passive" icon={Loader2} />
-					) : null}
-					{hasBody ? (
-						<ChevronRight
-							aria-hidden="true"
-							className={cn(
-								"size-icon-xs shrink-0 text-passive transition-transform group-hover/run:text-muted-foreground",
-								open && "rotate-90",
-							)}
-						/>
-					) : null}
-				</Pressable>
-				{inlineLink ? (
-					<SessionLabelLink href={inlineLink.href} className="shrink-0 text-xs">{inlineLink.label}</SessionLabelLink>
+			<div data-thread-parent={threaded ? "" : undefined} className="flex min-h-7 min-w-0 items-center gap-2 py-0.5 pr-1">
+				{running ? (
+					<>
+						<SpinningIcon aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-passive" icon={Loader2} />
+						<span className="sr-only">{t("chat.action.status.running")}</span>
+					</>
+				) : (
+					<ActionIcon aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
+				)}
+				<span className="min-w-0 truncate text-control font-normal text-muted-foreground">{label}</span>
+				{descriptor?.state === "failed" ? (
+					<span className="shrink-0 text-xs text-muted-foreground">{t("chat.action.status.failed")}</span>
+				) : null}
+				{descriptor?.state === "cancelled" ? (
+					<span className="shrink-0 text-xs text-passive">{t("chat.action.status.cancelled")}</span>
 				) : null}
 			</div>
-			<AnimatePresence initial={false}>
-				{open && hasBody ? (
-					<motion.div
-						initial={{ height: 0, opacity: 0 }}
-						animate={{ height: "auto", opacity: 1 }}
-						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
-						className="overflow-hidden"
-					>
-						<ActivityStepBody>
-							<div className="activity-action-lines flex flex-col gap-1 px-2 py-1 text-xs text-muted-foreground">
-								{lines.map((line, index) => <span key={index}>{line}</span>)}
-								{href && descriptor?.linkLabelKey ? (
-									<SessionLabelLink href={href}>{t(descriptor.linkLabelKey)}</SessionLabelLink>
-								) : null}
-							</div>
-						</ActivityStepBody>
-					</motion.div>
-				) : null}
-			</AnimatePresence>
+			{threaded ? (
+				<ActivityRail className="chat-tree activity-action-thread flex flex-col">
+					{namesWorker ? (
+						<ActionWorkerRow
+							sessionId={activity.detail?.targetSessionId}
+							name={details.worker}
+							harness={activity.detail?.harness}
+							href={workerHref}
+						/>
+					) : null}
+					{pullRequest ? (
+						<div className="flex min-h-7 min-w-0 items-center gap-2 text-control text-muted-foreground">
+							{pullRequestHref && pullRequest.number ? (
+								<SessionLabelLink href={pullRequestHref} labelText={`#${pullRequest.number}`}>#{pullRequest.number}</SessionLabelLink>
+							) : (
+								<>
+									{pullRequest.number ? <span className="shrink-0 font-medium text-foreground tabular-nums">#{pullRequest.number}</span> : null}
+									{pullRequest.title ? <span className="min-w-0 truncate">{pullRequest.title}</span> : null}
+								</>
+							)}
+						</div>
+					) : null}
+					{details.notes.map((note, index) => (
+						<div key={index} className="flex min-h-7 min-w-0 items-center py-1 text-xs text-muted-foreground"><span className="min-w-0 break-words">{note}</span></div>
+					))}
+				</ActivityRail>
+			) : null}
 		</div>
 	);
 }
@@ -4660,7 +4650,6 @@ function StoredToolOutput({ activity }: { activity: ConversationActivity }) {
 
 /** What a tool call opens onto: its error, arguments, result, content and progress. */
 function McpToolBody({ activity }: { activity: ConversationActivity }) {
-	const detail = activity.detail;
 	const args = mcpToolArguments(activity);
 	const read = toolFileRead(activity);
 	if (read) {
@@ -4670,6 +4659,16 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 			</StepBranch>
 		);
 	}
+	return <McpToolPayloads activity={activity} args={args} />;
+}
+
+/** A tool call's error, arguments, result, content and progress. An image it returned without its data is named in the arguments' header. */
+function McpToolPayloads({ activity, args }: { activity: ConversationActivity; args: unknown }) {
+	const { t } = useTranslation();
+	const detail = activity.detail;
+	const result = useMemo(() => splitToolImages(detail?.result), [detail?.result]);
+	const content = useMemo(() => splitToolImages(detail?.content), [detail?.content]);
+	const unshown = [...result.images, ...content.images].filter((image) => !image.src).map((image) => toolImageLabel(image, t));
 	return (
 		<div className="flex flex-col gap-2 pb-2.5">
 			{detail?.error ? (
@@ -4679,12 +4678,16 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 					</p>
 				</StepBranch>
 			) : null}
-			{present(args) ? <JsonPayload label="Arguments" value={args} /> : null}
-			{present(detail?.result) ? (
-				<ToolContent result value={detail?.result} />
+			{present(args) ? (
+				<JsonPayload
+					label="Arguments"
+					value={args}
+					aside={unshown.length ? unshown.join(", ") : undefined}
+				/>
 			) : null}
+			{present(detail?.result) ? <ToolContent result split={result} namedAbove={present(args)} /> : null}
 			{detail?.outputSource === "tool" ? <StoredToolOutput activity={activity} /> : null}
-			{present(detail?.content) ? <ToolContent value={detail?.content} /> : null}
+			{present(detail?.content) ? <ToolContent split={content} namedAbove={present(args)} /> : null}
 			{detail?.progress ? (
 				<StepBox data-tool-box="progress">
 					<ChatBoxHeader
@@ -4839,7 +4842,7 @@ function sameToolJson(left: unknown, right: unknown): boolean {
 }
 
 function splitToolImages(value: unknown) {
-	const images: { src?: string; mime?: string; bytes?: number }[] = [];
+	const images: ToolImage[] = [];
 
 	const sanitized = new WeakMap<object, unknown>();
 	const retained = (block: unknown) => block && typeof block === "object" && sanitized.has(block) ? sanitized.get(block) : block;
@@ -4940,16 +4943,23 @@ function splitToolImages(value: unknown) {
 	return { images, kept: retained(value) };
 }
 
-function ToolContent({ value, result = false }: { value: unknown; result?: boolean }) {
+type ToolImage = { src?: string; mime?: string; bytes?: number };
+
+function toolImageLabel({ mime, bytes }: ToolImage, t: TFunction): string {
+	return `${mime ?? t("chat.image.untitled")}${bytes === undefined ? "" : ` (${formatBytes(bytes)})`}`;
+}
+
+/** `namedAbove`: the arguments' header already names the images that have no picture to draw. */
+function ToolContent({ split, result = false, namedAbove = false }: { split: ReturnType<typeof splitToolImages>; result?: boolean; namedAbove?: boolean }) {
 	const { t } = useTranslation();
-	const { images, kept } = useMemo(() => splitToolImages(value), [value]);
+	const { images, kept } = split;
 	return (
 		<>
-			{images.map(({ src, mime, bytes }, index) => (
+			{images.map((image, index) => (namedAbove && !image.src ? null : (
 				<div key={index} className="min-w-0 text-xs text-muted-foreground">
-					<ChatImage src={src} alt={`${mime ?? t("chat.image.untitled")}${bytes === undefined ? "" : ` (${formatBytes(bytes)})`}`} />
+					<ChatImage src={image.src} alt={toolImageLabel(image, t)} />
 				</div>
-			))}
+			)))}
 			{!present(kept) ? null : result ? <JsonPayload label="Result" value={kept} /> : <ToolOutput value={kept} />}
 		</>
 	);
@@ -5067,7 +5077,7 @@ function toolContentText(value: unknown): string {
  * An object past the cap may keep its short fields: those are shown, under a
  * note that its long text was left out.
  */
-function JsonPayload({ label, value }: { label: string; value: unknown }) {
+function JsonPayload({ label, value, aside }: { label: string; value: unknown; aside?: string }) {
 	const { note, kept } = useMemo(() => payloadCap(value), [value]);
 	const text = useMemo(() => (kept === undefined ? "" : formatJson(kept)), [kept]);
 
@@ -5075,7 +5085,12 @@ function JsonPayload({ label, value }: { label: string; value: unknown }) {
 		<StepBox data-tool-box="json">
 			<ChatBoxHeader
 				icon={<ToolBoxJson aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
-				label={label}
+				label={aside ? (
+					<>
+						<span className="shrink-0">{label}</span>
+						<span className="ml-auto min-w-0 self-center truncate pl-2.5 text-xs">{aside}</span>
+					</>
+				) : label}
 				copyText={kept === undefined ? undefined : text}
 				copyLabel={`Copy ${label.toLowerCase()}`}
 			/>
@@ -5365,6 +5380,7 @@ const providerErrorWebUrlPattern = /\bhttps?:\/\/[^\s<>"'`]+/giu;
 const trailingProviderUrlPunctuation = /[),.;!?}\]]+$/u;
 
 function ProviderErrorLink({ href }: { href: string }) {
+	const bubbles = useContext(BubbleReplies);
 	return (
 		<AppLink
 			href={href}
@@ -5374,9 +5390,13 @@ function ProviderErrorLink({ href }: { href: string }) {
 				event.preventDefault();
 				void openLinkInSystemBrowser(href);
 			}}
-			className="text-markdown-link underline decoration-markdown-link/45 underline-offset-2 transition-colors hover:text-markdown-link-hover hover:decoration-markdown-link-hover/75"
+			// In a bot's chat a bare address reads as its site's chip, as it does in a reply; the whole
+			// address is its tooltip and name, so two pages on one site tell apart.
+			{...(bubbles
+				? { "data-link-chip": "", className: LINK_CHIP_CLASS, title: href, "aria-label": href }
+				: { className: "text-markdown-link underline decoration-markdown-link/45 underline-offset-2 transition-colors hover:text-markdown-link-hover hover:decoration-markdown-link-hover/75" })}
 		>
-			{href}
+			{bubbles ? <LinkSiteChipContent url={href} untrusted /> : href}
 		</AppLink>
 	);
 }
@@ -5631,7 +5651,7 @@ function SentQuote({ annotations, onSelect, className }: {
  * changed course without a new exchange starting.
  */
 
-function parseSteerContent(activity: ConversationActivity) {
+export function parseSteerContent(activity: ConversationActivity) {
 	const annotations = steerAnnotations(activity.detail?.content);
 	const rawText = withoutAnnotationPlaceholder(activity.detail?.text ?? activity.summary, annotations.length);
 	const carried = parseArtifactCommentMessage(rawText);
@@ -5649,7 +5669,8 @@ function parseSteerContent(activity: ConversationActivity) {
 	});
 	const hasLeadMedia = Boolean(carried) || annotations.length > 0 || attachments.length > 0 || cloudAttachments.length > 0 || remainingContent.length > 0;
 	const showBubble = Boolean(body) || !hasLeadMedia;
-	return { annotations, carried, senderSessionId, body, attachments, stagedNames, cloudAttachments, remainingContent, hasLeadMedia, showBubble };
+	const comment = annotations.find((annotation) => annotation.comment)?.comment ?? firstOwnComment(carried?.batches);
+	return { comment, annotations, carried, senderSessionId, body, attachments, stagedNames, cloudAttachments, remainingContent, hasLeadMedia, showBubble };
 }
 
 export function steerActivityClusterShape(activity: ConversationActivity): { showBubble: boolean; hasLeadMedia: boolean } {
@@ -5675,6 +5696,7 @@ export function SteerMessage({
 	hideFooter?: boolean;
 }) {
 	const { t } = useTranslation();
+	const authorName = useContext(ShowMessageAuthors) ? activity.detail?.authorName : undefined;
 	const steerDelete = useContext(PendingSteerDelete);
 	const [deleteError, setDeleteError] = useState<string>();
 	const queuedTurnId = activity.detail?.pending ? activity.detail.queuedTurnId : undefined;
@@ -5691,7 +5713,6 @@ export function SteerMessage({
 		stagedNames,
 		cloudAttachments,
 		remainingContent,
-		hasLeadMedia,
 		showBubble,
 	} = parseSteerContent(activity);
 	const senderProjectId = activity.detail?.senderProjectId?.trim();
@@ -5737,9 +5758,7 @@ export function SteerMessage({
 	return (
 		<div
 			className={cn("relative flex flex-col gap-1", automationSteer ? "items-stretch" : "items-end", !bubbleChat && compactGapAbove && "-mt-1.5")}
-			// Drawn as a user bubble, so it joins the user messages around it (styles.css).
 			data-bubble-user={steerBubble ? "" : undefined}
-			data-bubble-starts={steerBubble ? "" : undefined}
 			data-chat-focus-id={activity.id}
 		>
 			{carried ? carried.batches.map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={activity.createdAt} key={`${index}:${batch.path}`} />) : null}
@@ -5764,7 +5783,7 @@ export function SteerMessage({
 				</AutomationMessageFrame>
 			) : (
 				<>
-					{activity.detail?.authorName && (!joinedAbove || bubbleChat) ? <span className="max-w-full min-w-0 truncate px-1 text-xs text-muted-foreground" data-chat-message-author>{activity.detail.authorName}</span> : null}
+					{authorName && (!joinedAbove || bubbleChat) ? <span className="max-w-full min-w-0 truncate px-1 text-xs text-muted-foreground" data-chat-message-author>{authorName}</span> : null}
 					{/* As on a sent message: attachments above the text, outside its bubble. */}
 					<SentQuote annotations={annotations} onSelect={onSelectAnnotation} />
 					{attachments.length > 0 || cloudAttachments.length > 0 || remainingContent.length > 0 ? (
@@ -5801,7 +5820,7 @@ export function SteerMessage({
 						</div>
 					) : showBubble ? (
 						<BubbleMenu text={bubbleChat ? body : undefined}>
-						<div className={cn("w-fit max-w-[min(78%,560px)] break-words bg-raised text-foreground", CHAT_BUBBLE_SHAPE, !bubbleChat && joinedAbove && !hasLeadMedia && "rounded-tr-xs", !bubbleChat && suppressFooter && "rounded-br-xs")} data-chat-focus-bubble="" ref={bubbleChat ? tightBubbleRef : undefined}>
+						<div className={cn("w-fit max-w-[min(78%,560px)] break-words bg-raised text-foreground", CHAT_BUBBLE_SHAPE)} data-chat-focus-bubble="" data-bubble-side="user" ref={bubbleChat ? tightBubbleRef : undefined}>
 							{body ? (
 								<div className={USER_BODY_CLASS} onCopy={(event) => copyWholeMessageAsTyped(event, body)}>
 									<UserMarkdown text={body} renderText={renderText} />
@@ -5854,7 +5873,7 @@ export function stripSteerSenderPrefix(text: string, senderSessionId: string): s
 	// AO Cloud names a worker in the prefix by the first 8 hex digits of its session id.
 	const short = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(senderSessionId) ? senderSessionId.replaceAll("-", "").slice(0, 8) : undefined;
 	const ids = short ? `(?:${escape(senderSessionId)}|${escape(short)})` : escape(senderSessionId);
-	const prefix = new RegExp(`^\\[from (?:worker\\s+)?${ids}(?:\\s+"[^"]*")?\\]\\s*`);
+	const prefix = new RegExp(`^(?:\\[(?:from|via) (?:worker\\s+)?${ids}(?:\\s+"[^"]*")?\\]\\s*)+`);
 	return text.replace(prefix, "");
 }
 
@@ -6411,8 +6430,8 @@ export function TurnArtifacts({
 								<ArtifactTileThumbnail chat key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
 							</span>
 							<span className="flex min-w-0 flex-col">
-								<span className="truncate text-caption font-medium leading-4 text-foreground">{artifact.name}</span>
-								<span className="truncate text-caption leading-4 text-passive">{t(created ? "chat.turnArtifacts.created" : "chat.turnArtifacts.edited")}</span>
+								<span className="truncate text-caption font-medium leading-4 text-foreground">{artifactTitle(artifact.name)}</span>
+								<span className="truncate text-caption leading-4 text-passive">{artifactTypeLabel(t, artifact)} · {t(created ? "chat.turnArtifacts.created" : "chat.turnArtifacts.edited")}</span>
 							</span>
 						</>
 					);
@@ -6421,7 +6440,7 @@ export function TurnArtifacts({
 						<li key={artifact.path} className="min-w-0">
 							{onOpenArtifact ? (
 								<Pressable
-									aria-label={t(created ? "chat.turnArtifacts.openCreated" : "chat.turnArtifacts.openEdited", { name: artifact.name })}
+									aria-label={t(created ? "chat.turnArtifacts.openCreated" : "chat.turnArtifacts.openEdited", { name: artifactTitle(artifact.name) })}
 									className={tileClass}
 									onClick={(event) => onOpenArtifact(opensInMainView(event) ? { fullscreen: true, path: artifact.path } : { path: artifact.path })}
 									onKeyDown={(event) => {

@@ -1,8 +1,10 @@
-# Bots retirement
+# Standalone bots and Orchestrator V2
 
-Bots were an experimental feature behind the **Bots Experience** setting. They
-appeared only in nightly builds. Orchestrator V2 replaces them: it shows each
-project as a bot, with a name, a colour and an objective stored on the project.
+Bots continue in Orchestrator V2, which shows each project as a bot, with a
+name, a colour and an objective stored on the project. v0.16.3 removed only the
+older standalone bots, an experimental feature behind the **Bots Experience**
+setting, which v0.16.2 showed in Developer mode. They are not turned into
+Orchestrator V2 bots.
 
 ## What the upgrade removes
 
@@ -20,7 +22,7 @@ bot tables, but not their rows.
 
 ## Before you upgrade
 
-If you use bots, write down each bot's name, colour, objective, settings (such
+If you use standalone bots, write down each bot's name, colour, objective, settings (such
 as `autoReview`, reviewer settings, and worker agent overrides), repos, and each
 repo's setup (`env`, `symlinks`, `postCreate`, `preRemove`) and default branch.
 Use `GET /api/v1/bots` and `GET /api/v1/bots/{botId}` on the old build.

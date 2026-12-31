@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 // The durable conversation model for Chat-mode sessions.
@@ -672,6 +673,17 @@ type ConversationTurn struct {
 	// shell command. Nil for a turn AO did not watch from its start, or one that
 	// changed none. A pointer, as Diff is, so a turn stays comparable.
 	Artifacts *ConversationTurnArtifacts `json:"artifacts,omitempty"`
+	// QuickReplies are the one-click replies an orchestrator offered with this
+	// turn's message. Nil when it offered none.
+	QuickReplies *ConversationQuickReplies `json:"quickReplies,omitempty"`
+}
+
+// ConversationQuickReplies are the one-click replies offered with a turn's message.
+type ConversationQuickReplies struct {
+	Replies []quickreply.Reply `json:"replies"`
+	// Sequence is the conversation's latest sequence when they were offered: a
+	// message of the user's after it makes them stale.
+	Sequence int64 `json:"sequence"`
 }
 
 // ConversationTurnArtifacts is the set of session artifact files a turn changed.
@@ -796,6 +808,26 @@ var RelayHeader = regexp.MustCompile(`^\[via [^\]#\n]{1,60}?( #[^\]\n]*)?\]\s*`)
 // WithoutRelayHeader returns text without its RelayHeader.
 func WithoutRelayHeader(text string) string {
 	return text[len(RelayHeader.FindString(text)):]
+}
+
+// WithoutSenderHeader returns text without the "[from <sender>]" and
+// "[via <sender>]" headers it starts with, when they name one of senders. A
+// header that names anyone else stays, and so does a text that is only headers.
+func WithoutSenderHeader(text string, senders ...string) string {
+	var names []string
+	for _, sender := range senders {
+		if sender != "" {
+			names = append(names, regexp.QuoteMeta(sender))
+		}
+	}
+	if len(names) == 0 {
+		return text
+	}
+	header := regexp.MustCompile(`^(?:\s*\[(?:from|via) (?:worker )?(?:` + strings.Join(names, "|") + `)(?: "[^"\]\n]*")?\])+\s*`)
+	if rest := text[len(header.FindString(text)):]; rest != "" {
+		return rest
+	}
+	return text
 }
 
 // TurnStart is who started a turn, from the message that led it, and the last

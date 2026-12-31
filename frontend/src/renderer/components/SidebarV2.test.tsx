@@ -15,7 +15,7 @@ vi.mock("motion/react", async (importOriginal) => {
 import { act, cleanup, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { sessionUiKey } from "../lib/hosts";
 import { takeSessionSearchReveal } from "../lib/session-search-reveal";
 import type { components } from "../../api/schema";
@@ -24,6 +24,7 @@ import { orchestratorSidebarLayout, sidebarOrchestrators } from "./projectbots/P
 import { SettingsProvider } from "./SettingsDialog";
 import {
 	STANDALONE_PROJECT_KIND,
+	CLOUD_STANDALONE_WORKSPACE_ID,
 	STANDALONE_WORKSPACE_ID,
 	type WorkspaceSession,
 	type WorkspaceSummary,
@@ -39,6 +40,7 @@ import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
+import { publishSavedRemoteHosts } from "../lib/saved-remote-hosts";
 import { resetPRTabs } from "../lib/pr-tabs";
 import { resetSessionPreviewWarmth } from "../hooks/useSessionPreviewHover";
 import { FOLDER_HOME_DROP_ID } from "./SidebarProjectFolders";
@@ -147,6 +149,14 @@ vi.mock("../hooks/useSessionRename", async (importOriginal) => {
 	};
 });
 vi.mock("../lib/cloud-session", () => ({ useCloudSession: () => cloudSessionState }));
+const { needsYouInCloud } = vi.hoisted(() => ({ needsYouInCloud: vi.fn() }));
+vi.mock("../hooks/useCloudCp", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../hooks/useCloudCp")>();
+	return { ...actual, useCloudCp: (...args: Parameters<typeof actual.useCloudCp>) => {
+		const cloud = actual.useCloudCp(...args);
+		return { ...cloud, client: Object.assign(Object.create(cloud.client), { listNeedsYou: needsYouInCloud }) };
+	} };
+});
 vi.mock("../hooks/useCloudGate", () => ({ useCloudGate: () => cloudGateState }));
 // Moving a Cloud session here needs its creator and a Cloud that can push its branch.
 const cloudMove = vi.hoisted(() => ({ features: ["session.branch"] as string[] }));
@@ -420,7 +430,6 @@ function renderSidebar({
 
 beforeEach(() => {
 	window.localStorage.clear();
-	useUiStore.setState({ openOrchestratorOnProjectClick: true });
 	useSessionReadStore.setState({ baseline: Date.now(), readAt: {} });
 	useSidebarOrderStore.setState({ projectOrder: [], pendingCreatedProjectIds: [], pinnedProjectIds: [], sessionOrders: {} });
 	useSidebarViewStore.setState({ sessionsOpen: true, expandedBots: new Map<string, boolean>(), density: "compact", orchestratorDensity: "detailed", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [], pinnedOpen: true, sessionSort: "recent", sessionOrders: {}, folderOrders: {}, collapsedFolders: new Set() });
@@ -726,47 +735,6 @@ describe("Sessions and orchestrators", () => {
 		expect(flatTitles()).toEqual(["Open pin", "Open new", "Open baby", "Open busy"]);
 	});
 
-	it("opens a project's board from the collapsed rail's Projects menu", async () => {
-		const user = userEvent.setup();
-		// With "Open orchestrator on project click" off, a project opens its board.
-		useUiStore.setState({ openOrchestratorOnProjectClick: false });
-		renderSidebar({ workspaces: [project, adhoc], initialOpen: false });
-
-		await user.click(screen.getByRole("button", { name: "Orchestrators" }));
-		// The project's icon is part of the row, so match the name by its text.
-		await user.click(await screen.findByRole("menuitem", { name: /Project One/ }));
-		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
-		expect(spawnMock).not.toHaveBeenCalled();
-	});
-
-	it("follows the project-click preference in the Projects menu", async () => {
-		const user = userEvent.setup();
-		useUiStore.setState({ openOrchestratorOnProjectClick: true });
-		spawnMock.mockResolvedValue("orch-1");
-		renderSidebar({ workspaces: [project, adhoc], initialOpen: false });
-
-		await user.click(screen.getByRole("button", { name: "Orchestrators" }));
-		await user.click(await screen.findByRole("menuitem", { name: /Project One/ }));
-
-		// No orchestrator yet, so choosing the project starts one instead of opening the board.
-		await waitFor(() => expect(spawnMock).toHaveBeenCalledWith("proj-1", "sidebar", false, undefined));
-		expect(navigateMock).not.toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
-	});
-
-	it("opens bots and offers New orchestrator in the collapsed rail", async () => {
-		const user = userEvent.setup();
-		renderSidebar({ workspaces: [botProject("Nova"), adhoc], initialOpen: false });
-		// The rail's + opens New orchestrator too, so it must not offer a project.
-		expect(screen.queryByRole("button", { name: "New project" })).toBeNull();
-
-		await user.click(screen.getByRole("button", { name: "Orchestrators" }));
-		expect(await screen.findByRole("menuitem", { name: "New orchestrator" })).toBeInTheDocument();
-		expect(screen.queryByRole("menuitem", { name: "New project" })).toBeNull();
-		await user.click(screen.getByRole("menuitem", { name: /Nova/ }));
-		expect(navigateMock).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "proj-1" }, search: {} });
-		expect(spawnMock).not.toHaveBeenCalled();
-	});
-
 	it("changes density from the ⋯ menu without closing it", async () => {
 		const user = userEvent.setup();
 		renderSidebar({ workspaces: [project, adhoc] });
@@ -898,31 +866,45 @@ describe("Sessions and orchestrators", () => {
 		expect(detail?.querySelector("[data-session-where]")).toBeNull();
 	});
 
-	it("opens a new chat in the last project from the Sessions +", async () => {
+	it.each(["/", "/automations", "/orchestrators/proj-1", "/projects/proj-1/sessions/sess-1"])("opens a standalone chat from the Standalone sessions + at %s, whatever project was last used", async (pathname) => {
 		const user = userEvent.setup();
 		window.localStorage.setItem("ao.newTask.lastProject", "proj-1");
+		mockLocation.pathname = pathname;
+		if (pathname.startsWith("/projects/")) Object.assign(mockParams, { projectId: "proj-1", sessionId: "sess-1" });
 		renderSidebar({ workspaces: [project, adhoc] });
 
 		await user.click(screen.getByRole("button", { name: "New chat" }));
-		// No menu to choose from: the chat page's picker changes the project.
 		expect(screen.queryByRole("menu")).toBeNull();
-		expect(navigateMock).toHaveBeenCalledWith({
-			to: "/new",
-			search: { project: "proj-1", host: undefined, report: undefined },
-			replace: false,
-		});
-	});
-
-	it("opens a projectless new chat from the Sessions + when no project was last used", async () => {
-		const user = userEvent.setup();
-		renderSidebar({ workspaces: [project, adhoc] });
-
-		await user.click(screen.getByRole("button", { name: "New chat" }));
 		expect(navigateMock).toHaveBeenCalledWith({
 			to: "/new",
 			search: { project: undefined, host: undefined, report: undefined },
 			replace: false,
 		});
+	});
+
+	it.each([
+		{ open: "a connected computer's standalone session", params: { hostId: "box-b", sessionId: "s" }, status: "connected" as const, target: { projectId: STANDALONE_WORKSPACE_ID, hostId: "box-b" } },
+		{ open: "an offline computer's standalone session", params: { hostId: "box-b", sessionId: "s" }, status: "offline" as const, target: null },
+		{ open: "a connected computer's worker", params: { hostId: "box-b", projectId: "proj-1", sessionId: "s" }, status: "connected" as const, target: null },
+		{ open: "the user's own Cloud standalone session", params: { projectId: "cloud-agent", sessionId: "s" }, status: "connected" as const, target: { projectId: CLOUD_STANDALONE_WORKSPACE_ID } },
+		{ open: "a Cloud standalone session shared with the user", params: { projectId: "shared-agent", sessionId: "s" }, status: "connected" as const, target: null },
+	])("picks the computer of the Standalone sessions + from $open", async ({ params, status, target }) => {
+		const user = userEvent.setup();
+		const agent: WorkspaceSummary = { ...workspace, id: "cloud-agent", kind: "cloud", standaloneAgent: true, sessions: [] };
+		publishSavedRemoteHosts([{ hostId: "box-b", label: "Box B", status }]);
+		Object.assign(mockParams, params);
+		renderSidebar({ workspaces: [project, adhoc, agent, { ...agent, id: "shared-agent", shared: { source: "link" } as WorkspaceSummary["shared"] }] });
+		useUiStore.setState({ newTaskRequest: null });
+
+		await user.click(screen.getByRole("button", { name: "New chat" }));
+		publishSavedRemoteHosts([]);
+		if (target) {
+			expect(useUiStore.getState().newTaskRequest).toMatchObject(target);
+			expect(navigateMock).not.toHaveBeenCalled();
+			return;
+		}
+		expect(useUiStore.getState().newTaskRequest).toBeNull();
+		expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ to: "/new", search: { project: undefined, host: undefined, report: undefined } }));
 	});
 
 	it("lists every orchestrator in Orchestrator V2, opens the new bot dialog directly, and warns before deletion from the context menu", async () => {
@@ -1280,6 +1262,35 @@ describe("Sessions and orchestrators", () => {
 		await waitFor(() => expect(card()).toBeNull());
 	});
 
+	it("lists what a Cloud orchestrator's workers need, and opens its own repository request in its own chat", async () => {
+		const user = userEvent.setup();
+		const cloud = { orgId: "org-1" } as WorkspaceSession["cloud"];
+		const orchestrator: WorkspaceSession = { ...session, id: "cloud-orchestrator", title: "Project One", kind: "orchestrator", cloud };
+		const worker: WorkspaceSession = { ...session, id: "cloud-w0", title: "Region setup", cloud };
+		cloudMove.features = ["orchestrator.needs-you"];
+		onTestFinished(() => { cloudMove.features = ["session.branch"]; });
+		needsYouInCloud.mockResolvedValue({ items: [
+			{ id: "permission:p1", kind: "permission", title: "Add acme/widgets to the project", sessionId: orchestrator.id, sessionName: orchestrator.title },
+			{ id: "question:q1", kind: "question", title: "Which region?", sessionId: worker.id, sessionName: worker.title, requestId: "q1" },
+		] });
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
+		resetSessionPreviewWarmth();
+		renderSidebar({ workspaces: [{ ...botProject("Project One"), kind: "cloud", cloudOrgId: "org-1", sessions: [orchestrator, worker] }, adhoc] });
+		const open = document.querySelector<HTMLElement>('[data-orchestrator-row="proj-1"] [data-orchestrator-open]')!;
+		expect(needsYouInCloud).not.toHaveBeenCalled();
+		await user.hover(open);
+		await user.click(await screen.findByRole("button", { name: /Which region/ }));
+		expect(needsYouInCloud).toHaveBeenCalledWith("org-1", "proj-1", expect.anything());
+		expect(useUiStore.getState().inspectorSessions[orchestrator.id]?.view).toBe("session:cloud-w0");
+		expect(takeSessionSearchReveal(worker.id)).toMatchObject({ messageId: "cloud-input-q1", docked: true });
+
+		await user.unhover(open);
+		await user.hover(open);
+		await user.click(await screen.findByRole("button", { name: /Add acme\/widgets/ }));
+		expect(useUiStore.getState().inspectorSessions[orchestrator.id]?.view).toBe("session:cloud-w0");
+		expect(JSON.stringify(navigateMock.mock.lastCall)).toContain(orchestrator.id);
+	});
+
 	it("shows the question an orchestrator waits on in its row and hover card, and opens the chat at it", async () => {
 		const user = userEvent.setup();
 		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator", status: "needs_input" };
@@ -1438,8 +1449,36 @@ describe("Sessions and orchestrators", () => {
 		const topNav = document.querySelector<HTMLElement>("[data-sidebar-topnav]")!;
 		expect(topNav).toHaveTextContent("Automations");
 		expect(topNav).toHaveTextContent("Artifacts");
+		expect(topNav).toHaveTextContent("Pull requests");
 		expect(topNav.querySelector('[data-telemetry-id="sidebar.usage"]')).not.toBeNull();
 		expect(screen.getByTestId("rail-devices-menu").closest("[data-sidebar-rail-footer]")).not.toBeNull();
+	});
+
+	it("drops the toolbar row on the Settings page", async () => {
+		const user = userEvent.setup();
+		renderSidebar({ workspaces: [project], withSettingsProvider: true });
+		expect(document.querySelector('[data-slot="sidebar-header"] [data-sidebar-nav-strip]')).not.toBeNull();
+
+		await user.click(document.querySelector<HTMLElement>('[data-sidebar-footer-expanded] [data-telemetry-id="sidebar.settings"]')!);
+		await screen.findByRole("button", { name: "Back" });
+		expect(document.querySelector("[data-sidebar-nav-strip]")).toBeNull();
+		expect(document.querySelector('[data-telemetry-id="sidebar.search"]')).toBeNull();
+		expect(document.querySelector("[data-sidebar-settings-nav]")).not.toBeNull();
+	});
+
+	it("opens the Pull requests page from the toolbar and marks it while it is open", async () => {
+		const user = userEvent.setup();
+		renderSidebar({ workspaces: [project] });
+		const toolbar = () => document.querySelector<HTMLElement>('[data-slot="sidebar-header"] [data-sidebar-nav-strip]')!;
+		const button = within(toolbar()).getByRole("button", { name: "Pull requests" });
+		expect(within(toolbar()).getAllByRole("button")[2]).toBe(button);
+		expect(button).not.toHaveAttribute("aria-current");
+		await user.click(button);
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/pull-requests" });
+		cleanup();
+		mockLocation.pathname = "/pull-requests";
+		renderSidebar({ workspaces: [project] });
+		expect(within(toolbar()).getByRole("button", { name: "Pull requests" })).toHaveAttribute("aria-current", "page");
 	});
 
 	it("groups destinations with Search and keeps the account, Devices, bell and Settings in the footer", async () => {

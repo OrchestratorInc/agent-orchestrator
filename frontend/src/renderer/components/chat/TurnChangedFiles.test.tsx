@@ -766,10 +766,10 @@ describe("TurnResults", () => {
 	it("shows a created artifact as a card instead of a changed file", async () => {
 		const { onOpenArtifact, onOpenFile } = renderResults();
 		expect(screen.getByText("1 Artifact")).toBeInTheDocument();
-		expect(screen.getByText("Created")).toBeInTheDocument();
+		expect(screen.getByText("Document · Created")).toBeInTheDocument();
 		expect(screen.getByText("1 File Changed")).toBeInTheDocument();
 		expectCardPath("src/a.ts");
-		await userEvent.click(screen.getByRole("button", { name: "Open guide.md, created in this turn" }));
+		await userEvent.click(screen.getByRole("button", { name: "Open Guide, created in this turn" }));
 		// By artifact path, never through the workspace-file opener.
 		expect(onOpenArtifact).toHaveBeenCalledWith({ path: "guide.md" });
 		expect(onOpenFile).not.toHaveBeenCalled();
@@ -777,7 +777,7 @@ describe("TurnResults", () => {
 
 	it("asks for full screen on the platform's modifier with a click or Enter, and never on the other one", () => {
 		const { onOpenArtifact } = renderResults();
-		const card = screen.getByRole("button", { name: "Open guide.md, created in this turn" });
+		const card = screen.getByRole("button", { name: "Open Guide, created in this turn" });
 		const [primary, other] = isMacPlatform() ? [{ metaKey: true }, { ctrlKey: true }] : [{ ctrlKey: true }, { metaKey: true }];
 		fireEvent.click(card, primary);
 		expect(onOpenArtifact).toHaveBeenLastCalledWith({ fullscreen: true, path: "guide.md" });
@@ -800,8 +800,8 @@ describe("TurnResults", () => {
 			</QueryClientProvider>,
 		);
 		expect(screen.getByText("1 Artifact")).toBeInTheDocument();
-		expect(screen.getByText("guide.md")).toBeInTheDocument();
-		expect(screen.getByText("Created")).toBeInTheDocument();
+		expect(screen.getByText("Guide")).toBeInTheDocument();
+		expect(screen.getByText("Document · Created")).toBeInTheDocument();
 		expect(screen.queryByText(/Files? Changed/)).not.toBeInTheDocument();
 	});
 
@@ -813,7 +813,7 @@ describe("TurnResults", () => {
 				</ChatImageSourceProvider>
 			</QueryClientProvider>,
 		);
-		expect(screen.getByText("guide.md")).toBeInTheDocument();
+		expect(screen.getByText("Guide")).toBeInTheDocument();
 		expect(screen.queryByText(/Files? Changed/)).not.toBeInTheDocument();
 	});
 });

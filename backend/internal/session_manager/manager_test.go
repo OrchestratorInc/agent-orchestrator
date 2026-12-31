@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"os"
@@ -4794,6 +4795,123 @@ func TestKillMergedPreservesReplacementAndStartingWorkers(t *testing.T) {
 	}
 }
 
+type mergeFenceChat struct {
+	ChatLauncher
+	busy      bool
+	stops     int
+	released  int
+	onRelease func()
+}
+
+func (c *mergeFenceChat) BeginMergeArchive(ctx context.Context, _ domain.SessionID, check func(context.Context) (bool, error)) (func(), bool, error) {
+	if c.busy {
+		return func() {}, false, nil
+	}
+	if check != nil {
+		ok, err := check(ctx)
+		if err != nil || !ok {
+			return func() {}, false, err
+		}
+	}
+	return func() {
+		c.released++
+		if c.onRelease != nil {
+			c.onRelease()
+		}
+	}, true, nil
+}
+
+func (c *mergeFenceChat) StopChat(context.Context, domain.SessionID) error {
+	c.stops++
+	return nil
+}
+
+func TestKillMergedChecksUseHoldsAndFenceBeforeTeardown(t *testing.T) {
+	for _, scenario := range []string{"allow false", "allow flips false inside fence", "chat fence busy", "shell running", "awaits subagents"} {
+		t.Run(scenario, func(t *testing.T) {
+			m, st, rt, ws := newManager()
+			preview := &fakePreviewLifecycle{}
+			browser := &fakeBrowserLifecycle{}
+			m.preview = preview
+			m.browser = browser
+			chat := &mergeFenceChat{busy: scenario == "chat fence busy"}
+			m.chat = chat
+			rec := mkLive("mer-1")
+			rec.Mode = domain.SessionModeChat
+			rec.Metadata.ControllerGeneration = "original"
+			rec.Activity.State = domain.ActivityIdle
+			st.sessions[rec.ID] = rec
+			if scenario == "shell running" {
+				m.SetShellTerminalCloser(&fakeShellTerminalCloser{running: true})
+			}
+			if scenario == "awaits subagents" {
+				m.store = subagentStore{fakeStore: st, awaits: true}
+			}
+			checks := 0
+			allow := func(context.Context, domain.SessionRecord) (bool, error) {
+				checks++
+				if scenario == "allow false" {
+					return false, nil
+				}
+				if scenario == "allow flips false inside fence" {
+					return checks == 1, nil
+				}
+				return true, nil
+			}
+			terminated, err := m.KillMergedIf(ctx, rec.ID, rec.ControllerOwner(), allow)
+			if err != nil || terminated || chat.stops != 0 || len(preview.stopped) != 0 || len(browser.destroyed) != 0 || rt.destroyed != 0 || ws.destroyed != 0 || st.sessions[rec.ID].IsTerminated {
+				t.Fatalf("unexpected teardown: terminated=%v stops=%d preview=%d browser=%d runtime=%d workspace=%d err=%v",
+					terminated, chat.stops, len(preview.stopped), len(browser.destroyed), rt.destroyed, ws.destroyed, err)
+			}
+		})
+	}
+	t.Run("releases fence after termination", func(t *testing.T) {
+		m, st, ws, rec := newCleanupFixture(t, "cleanup-marker")
+		rec.Mode = domain.SessionModeChat
+		rec.Metadata.ControllerGeneration = "original"
+		rec.Activity.State = domain.ActivityIdle
+		st.sessions[rec.ID] = rec
+		terminatedAtRelease := false
+		releasedBeforePreRemove := false
+		releasedBeforeDestroy := false
+		preRemoveCalls := 0
+		chat := &mergeFenceChat{}
+		chat.onRelease = func() {
+			terminatedAtRelease = st.sessions[rec.ID].IsTerminated
+		}
+		origRunCleanupStep := runCleanupStep
+		runCleanupStep = func(context.Context, string, string, map[string]string, io.Writer) error {
+			preRemoveCalls++
+			releasedBeforePreRemove = chat.released == 1
+			return nil
+		}
+		t.Cleanup(func() { runCleanupStep = origRunCleanupStep })
+		ws.destroyHook = func() {
+			releasedBeforeDestroy = chat.released == 1
+		}
+		m.chat = chat
+		terminated, err := m.KillMergedIf(ctx, rec.ID, rec.ControllerOwner(), func(context.Context, domain.SessionRecord) (bool, error) {
+			return true, nil
+		})
+		if err != nil || !terminated || chat.stops != 1 || chat.released != 1 || !terminatedAtRelease || preRemoveCalls != 1 || !releasedBeforePreRemove || ws.destroyed != 1 || !releasedBeforeDestroy {
+			t.Fatalf("terminated=%v stops=%d released=%d terminatedAtRelease=%v preRemoveCalls=%d releasedBeforePreRemove=%v destroyed=%d releasedBeforeDestroy=%v err=%v",
+				terminated, chat.stops, chat.released, terminatedAtRelease, preRemoveCalls, releasedBeforePreRemove, ws.destroyed, releasedBeforeDestroy, err)
+		}
+	})
+	t.Run("missing session skips teardown", func(t *testing.T) {
+		m, _, rt, ws := newManager()
+		preview := &fakePreviewLifecycle{}
+		browser := &fakeBrowserLifecycle{}
+		m.preview = preview
+		m.browser = browser
+		freed, err := m.Kill(ctx, "missing")
+		if err != nil || freed || len(preview.stopped) != 0 || len(browser.destroyed) != 0 || rt.destroyed != 0 || ws.destroyed != 0 {
+			t.Fatalf("unexpected missing-session teardown: freed=%v preview=%d browser=%d runtime=%d workspace=%d err=%v",
+				freed, len(preview.stopped), len(browser.destroyed), rt.destroyed, ws.destroyed, err)
+		}
+	})
+}
+
 func TestKill_TearsDownRuntimeAndWorkspace(t *testing.T) {
 	m, st, rt, ws := newManager()
 	preview := &fakePreviewLifecycle{}
@@ -7088,6 +7206,38 @@ func TestSpawn_FetchesRequestedBranchBeforeCreatingWorktree(t *testing.T) {
 	}
 }
 
+func TestSpawn_RequestedBranchLookupFailure(t *testing.T) {
+	for name, tc := range map[string]struct {
+		fetchErr   error
+		requireNew bool
+		wantErr    error
+	}{
+		"unanswered lookup refuses the start":  {fetchErr: ports.ErrWorkspaceBranchNotFetched, wantErr: ports.ErrWorkspaceBranchNotFetched},
+		"a branch named as new still starts":   {fetchErr: ports.ErrWorkspaceBranchNotFetched, requireNew: true},
+		"any other fetch failure still starts": {fetchErr: errors.New("couldn't find remote ref")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, st, _, ws := newManager()
+			cfg := testRoleAgents()
+			cfg.DefaultBranch = "main"
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Config: cfg}
+			ws.fetchFunc = func(_ context.Context, _ string, target ports.WorkspaceDefaultBranch) error {
+				if target.Branch == "feat/x" {
+					return tc.fetchErr
+				}
+				return nil
+			}
+			_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Branch: "feat/x", RequireNewBranch: tc.requireNew})
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Spawn = %v, want %v", err, tc.wantErr)
+			}
+			if created := ws.createCount > 0; created != (tc.wantErr == nil) {
+				t.Fatalf("worktree created = %v with err %v", created, err)
+			}
+		})
+	}
+}
+
 func TestSpawn_FetchesWorkspaceChildDefaultBranchesBeforeCreatingProject(t *testing.T) {
 	m, st, _, ws := newManager()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
@@ -8352,7 +8502,7 @@ func TestSystemPrompt_OrchestratorGetsArtifactGuidance(t *testing.T) {
 			"Do not copy a worker's file into your own artifact directory",
 			"Only link a local artifact if a worker attached it to a report or `ao artifact ls <session> --json`",
 			"Link the worker's original deliverable when it exists locally",
-			"name the cloud session and file",
+			"link the cloud session and name the file",
 		} {
 			if !strings.Contains(sp, want) {
 				t.Fatalf("orchestrator prompt (chat=%v) missing %q:\n%s", chat, want, sp)
@@ -11888,7 +12038,7 @@ func TestRestoreAll_ConflictLogsAndContinues(t *testing.T) {
 func TestRestoreAll_WorkspaceProjectRestoresAndAppliesEachRepo(t *testing.T) {
 	m, st, rt, ws := newLifecycleManager()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
-	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api"}}
+	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api"}, {Name: "empty", RelativePath: "empty"}}
 	st.sessions["mer-1"] = domain.SessionRecord{
 		ID:           "mer-1",
 		ProjectID:    "mer",
@@ -11901,6 +12051,7 @@ func TestRestoreAll_WorkspaceProjectRestoresAndAppliesEachRepo(t *testing.T) {
 	st.worktrees["mer-1"] = []domain.SessionWorktreeRecord{
 		{SessionID: "mer-1", RepoName: domain.RootWorkspaceRepoName, Branch: "ao/mer-1", BaseRef: "refs/remotes/origin/main", WorktreePath: "/ws/mer-1", PreservedRef: "refs/ao/preserved/mer-1", State: "removed"},
 		{SessionID: "mer-1", RepoName: "api", Branch: "ao/mer-1", BaseRef: "refs/remotes/origin/dev", WorktreePath: "/ws/mer-1/api", PreservedRef: "refs/ao/preserved/mer-1", State: "removed"},
+		{SessionID: "mer-1", RepoName: "empty", Branch: "ao/mer-1", CreationSHA: ports.UnbornCreationSHA, RepoPath: "/repo/empty", WorktreePath: "/ws/mer-1/empty", State: "removed"},
 	}
 
 	if err := m.RestoreAll(ctx); err != nil {
@@ -11910,8 +12061,11 @@ func TestRestoreAll_WorkspaceProjectRestoresAndAppliesEachRepo(t *testing.T) {
 	if got := ws.calls[:2]; strings.Join(got, ",") != strings.Join(wantPrefix, ",") {
 		t.Fatalf("restore prefix = %v, want %v; all calls %v", got, wantPrefix, ws.calls)
 	}
-	if len(ws.restoreConfigs) != 2 || ws.restoreConfigs[0].BaseRef != "refs/remotes/origin/main" || ws.restoreConfigs[1].BaseRef != "refs/remotes/origin/dev" {
+	if len(ws.restoreConfigs) != 3 || ws.restoreConfigs[0].BaseRef != "refs/remotes/origin/main" || ws.restoreConfigs[1].BaseRef != "refs/remotes/origin/dev" {
 		t.Fatalf("restore base refs = %#v, want root main and api dev", ws.restoreConfigs)
+	}
+	if !ws.restoreConfigs[2].RestoreUnborn || ws.restoreConfigs[1].RestoreUnborn {
+		t.Fatalf("restore picked the wrong unborn checkout: %#v", ws.restoreConfigs)
 	}
 	applied := strings.Join(ws.calls, ",")
 	if !strings.Contains(applied, "ApplyPreserved:__root__:refs/ao/preserved/mer-1") ||
@@ -11925,8 +12079,8 @@ func TestRestoreAll_WorkspaceProjectRestoresAndAppliesEachRepo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 2 {
-		t.Fatalf("workspace project rows after RestoreAll = %v, want root and child inventory", rows)
+	if len(rows) != 3 {
+		t.Fatalf("workspace project rows after RestoreAll = %v, want root and two children", rows)
 	}
 	states := map[string]string{}
 	for _, row := range rows {
@@ -11969,6 +12123,9 @@ func TestRestoreAll_WorkspaceProjectRootOnlyMarkerRestoresRegisteredChildren(t *
 	if got := ws.calls[:2]; strings.Join(got, ",") != strings.Join(wantPrefix, ",") {
 		t.Fatalf("restore prefix = %v, want %v; all calls %v", got, wantPrefix, ws.calls)
 	}
+	if ws.restoreConfigs[1].RestoreUnborn {
+		t.Fatal("a missing child record is not proof of an unborn branch")
+	}
 	applied := strings.Join(ws.calls, ",")
 	if !strings.Contains(applied, "ApplyPreserved:__root__:refs/ao/preserved/root") {
 		t.Fatalf("root preserved ref was not applied; calls=%v", ws.calls)
@@ -11982,6 +12139,13 @@ func TestRestoreAll_WorkspaceProjectRootOnlyMarkerRestoresRegisteredChildren(t *
 	}
 	if len(rows) != 2 {
 		t.Fatalf("workspace project rows after RestoreAll = %v, want root and registered child", rows)
+	}
+	reloaded, err := m.workspaceProjectRestoreRows(ctx, st.projects["mer"], st.sessions["mer-1"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.restoreWorkspaceProjectRows(ctx, reloaded); err != nil || ws.restoreConfigs[len(ws.restoreConfigs)-1].RestoreUnborn {
+		t.Fatalf("backfilled child lost its unknown base: %v", err)
 	}
 	states := map[string]string{}
 	for _, row := range rows {

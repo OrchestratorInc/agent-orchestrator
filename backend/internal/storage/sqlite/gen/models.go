@@ -527,6 +527,7 @@ type ConversationTurn struct {
 	StopKeepsQueue                 int64
 	UsageLimitArmVersion           int64
 	UsageLimitRequiresVerification int64
+	QuickRepliesJson               string
 }
 
 type DeletedSessionAccountUsage struct {

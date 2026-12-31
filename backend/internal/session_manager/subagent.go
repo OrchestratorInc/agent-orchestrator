@@ -15,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 const maxSubagentNameLength = 60
@@ -341,7 +342,7 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 		Permissions:             in.cfg.AgentConfig.Permissions,
 		SystemPrompt:            in.systemPrompt,
 		AdditionalDirectories:   directories,
-		MCPServers:              m.sessionMCPServers(ctx, in.cfg.Harness, in.record.ProjectID, ws.Path, env),
+		MCPServers:              m.sessionMCPServers(ctx, in.cfg.Harness, domain.KindSubagent, in.record.ProjectID, ws.Path, env),
 		ExpectedControllerOwner: in.record.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(launchCtx, in.record, in.project.Config.Env, expected)
@@ -720,7 +721,11 @@ func (m *Manager) subagentSystemPrompt(ctx context.Context, project domain.Proje
 	if projectID != "" && m.orchestratorMode(ctx) == domain.OrchestratorModeV2 {
 		words = v2Wording
 	}
-	sections := []string{role, "## Git\n\n" + worktreeRule}
+	linkRule := orchestratorv2.SessionLinkRule(string(domain.StandaloneLinkProject))
+	if projectID != "" {
+		linkRule = words(orchestratorv2.SessionLinkRule("{project-id}"))
+	}
+	sections := []string{role, linkRule, "## Git\n\n" + worktreeRule}
 	rules, err := buildProjectRules(projectRulesConfig{
 		ProjectPath: project.Path, Rules: project.Config.AgentRules,
 		RulesFile: project.Config.AgentRulesFile, RulesFileField: "agentRulesFile",

@@ -192,6 +192,28 @@ func (q *Queries) CountStaleBinarySessions(ctx context.Context) ([]CountStaleBin
 	return items, nil
 }
 
+const enableProjectAutoReview = `-- name: EnableProjectAutoReview :exec
+UPDATE sessions SET auto_review_enabled = 1, reviewer_harness = '', reviewer_agent_config = '', updated_at = ?1
+WHERE project_id = ?2 AND kind = 'worker' AND is_terminated = 0
+  AND (auto_review_enabled = 0 OR reviewer_harness <> '' OR reviewer_agent_config <> '') AND (auto_inject_ci = 1 OR auto_inject_review = 1)
+  AND NOT EXISTS (
+      SELECT 1 FROM pr WHERE pr.session_id = sessions.id AND pr.pr_state NOT IN ('merged', 'closed')
+        AND pr.url NOT IN (SELECT CAST(value AS TEXT) FROM json_each(CAST(?3 AS TEXT)) WHERE value IS NOT NULL)
+  )
+`
+
+type EnableProjectAutoReviewParams struct {
+	UpdatedAt time.Time
+	ProjectID *domain.ProjectID
+	PRUrls    string
+}
+
+// Workers whose CI and review fixing are both off review someone else's PR, which Orchestrator never reviews itself.
+func (q *Queries) EnableProjectAutoReview(ctx context.Context, arg EnableProjectAutoReviewParams) error {
+	_, err := q.db.ExecContext(ctx, enableProjectAutoReview, arg.UpdatedAt, arg.ProjectID, arg.PRUrls)
+	return err
+}
+
 const endSessionMoveStarted = `-- name: EndSessionMoveStarted :execrows
 UPDATE sessions SET move_started = '', updated_at = ? WHERE id = ? AND moved_to = ''
 `
@@ -699,6 +721,31 @@ func (q *Queries) GetSessionNumFloor(ctx context.Context, idPrefix string) (int6
 	var max_num int64
 	err := row.Scan(&max_num)
 	return max_num, err
+}
+
+const hasWorkerReviewerPermissions = `-- name: HasWorkerReviewerPermissions :one
+SELECT EXISTS (
+    SELECT 1 FROM sessions
+    WHERE project_id = ?1 AND kind = 'worker' AND is_terminated = 0
+      AND (auto_inject_ci = 1 OR auto_inject_review = 1)
+      AND CASE WHEN json_valid(reviewer_agent_config) THEN ifnull(json_extract(reviewer_agent_config, '$.permissions'), '') <> '' ELSE 0 END
+      AND NOT EXISTS (
+          SELECT 1 FROM pr WHERE pr.session_id = sessions.id AND pr.pr_state NOT IN ('merged', 'closed')
+            AND pr.url NOT IN (SELECT CAST(value AS TEXT) FROM json_each(CAST(?2 AS TEXT)) WHERE value IS NOT NULL)
+      )
+)
+`
+
+type HasWorkerReviewerPermissionsParams struct {
+	ProjectID *domain.ProjectID
+	PRUrls    string
+}
+
+func (q *Queries) HasWorkerReviewerPermissions(ctx context.Context, arg HasWorkerReviewerPermissionsParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasWorkerReviewerPermissions, arg.ProjectID, arg.PRUrls)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const insertSession = `-- name: InsertSession :exec

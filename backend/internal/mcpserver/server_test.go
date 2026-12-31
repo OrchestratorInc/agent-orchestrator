@@ -4,14 +4,21 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 type mcpReply struct {
@@ -162,7 +169,11 @@ func TestMCPListsBothTools(t *testing.T) {
 			t.Errorf("%s description is %d chars, want 1..2048", tool.Name, len(tool.Description))
 		}
 	}
-	if ask := tools[0]; ask.Annotations["readOnlyHint"] != true || !slices.Equal(ask.InputSchema.Required, []string{"questions"}) {
+	items, _ := tools[0].InputSchema.Properties["questions"]["items"].(map[string]any)
+	fields, _ := items["properties"].(map[string]any)
+	reviewPR, _ := fields["reviewPr"].(map[string]any)
+	if ask := tools[0]; ask.Annotations["readOnlyHint"] != true || !slices.Equal(ask.InputSchema.Required, []string{"questions"}) ||
+		reviewPR["type"] != "string" || strings.Contains(fmt.Sprint(askuser.InputSchema()), "reviewPr") {
 		t.Errorf("ask_user = %+v", ask)
 	}
 	tools = tools[1:]
@@ -334,6 +345,40 @@ func TestMCPToolFailuresAreToolResults(t *testing.T) {
 	}
 }
 
+func TestMCPSendsALongQuestionBackOnceThenShowsIt(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-long-question")
+	cfg := setConfigEnv(t)
+	var asked, down atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/conversation/questions") {
+			asked.Store(true)
+			if down.Load() {
+				http.Error(w, "down", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		_, _ = w.Write([]byte(`{"status":"pending","requestId":"q1"}`))
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	ask := mcpCall("ask_user", map[string]any{"questions": []any{map[string]any{"question": strings.Repeat("why ", 100) + "?"}}})
+	for call, step := range []struct{ down, sent, shown bool }{
+		{},
+		{sent: true, shown: true},
+		{},
+		{down: true, sent: true},
+		{sent: true, shown: true},
+		{},
+	} {
+		asked.Store(false)
+		down.Store(step.down)
+		reply := runMCP(t, ask)[0]
+		if reply.Error != nil || reply.Result.IsError == step.shown || asked.Load() != step.sent {
+			t.Fatalf("call %d: sent = %v, reply = %+v, want %+v", call+1, asked.Load(), reply, step)
+		}
+	}
+}
+
 func TestMCPProtocolErrors(t *testing.T) {
 	replies := runMCP(t,
 		`{"jsonrpc":"2.0","id":1,"method":"rm/rf"}`,
@@ -374,5 +419,42 @@ func TestMCPBrowserNeedsSessionCapability(t *testing.T) {
 		if !reply.Result.IsError {
 			t.Fatalf("accepted non-page action %q", action)
 		}
+	}
+}
+
+func TestMCPOffersQuickRepliesOnlyToAnOrchestratorsOwnChat(t *testing.T) {
+	const path = "/api/v1/sessions/ao-1/conversation/quick-replies"
+	daemon := startFakeDaemon(t, map[string]func() (int, string){"POST " + path: fixed(http.StatusNoContent, "")})
+	list := func() []string {
+		var names []string
+		for _, tool := range withoutCatalog(runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools) {
+			if len(tool.Description) > 2048 {
+				t.Errorf("%s description is %d chars, want at most 2048", tool.Name, len(tool.Description))
+			}
+			names = append(names, tool.Name)
+		}
+		return names
+	}
+	t.Setenv(config.EnvQuickReplies, "")
+	if names := list(); slices.Contains(names, quickreply.ToolName) {
+		t.Fatalf("tools without quick replies = %v", names)
+	}
+	t.Setenv(config.EnvQuickReplies, "1")
+	if names := list(); !slices.Contains(names, quickreply.ToolName) || !slices.Contains(names, askuser.ToolName) {
+		t.Fatalf("tools with quick replies = %v, want suggest_replies beside ask_user", names)
+	}
+
+	call := func(replies string) mcpReply {
+		return runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"suggest_replies","arguments":{"replies":`+replies+`}}}`)[0]
+	}
+	if got := call(`[{"label":"Only one"}]`); !got.Result.IsError || len(daemon.seen()) != 0 {
+		t.Fatalf("one reply = %+v, daemon saw %+v; want it refused before the daemon", got.Result, daemon.seen())
+	}
+	if got := call(`[{"label":"Not now"},{"label":"Merge it","text":"Yes, merge it.","recommended":true}]`); got.Result.IsError || got.Result.Content[0].Text != quickreply.ResultText {
+		t.Fatalf("call = %+v", got.Result)
+	}
+	const want = `{"replies":[{"label":"Merge it","text":"Yes, merge it.","recommended":true},{"label":"Not now","text":"Not now"}]}`
+	if body := strings.TrimSpace(daemon.last(t, http.MethodPost, path).body); body != want {
+		t.Fatalf("daemon got %s, want %s", body, want)
 	}
 }

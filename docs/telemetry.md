@@ -14,8 +14,11 @@ Telemetry is not wholly anonymous.
 Share usage analytics and Share error events are on by default in production
 desktop releases for fresh installs and existing users, unless a user turned
 either choice off or an environment setting disables it. Both can be turned
-off at any time in Settings > General > Privacy. A packaged desktop release
-also enables telemetry for the daemon it starts.
+off at any time in Settings > General > Privacy. Local only, in the same place
+(`ao serve --local-only` or `AO_LOCAL_ONLY=1` for a daemon), turns off both and
+every other desktop and daemon request in this document, whatever the other
+settings say. A paired phone follows it once it next connects to that computer.
+A packaged desktop release also enables telemetry for the daemon it starts.
 Source checkouts, locally packaged builds, repo-built Docker images and forks
 have no default PostHog key and send no product telemetry by default. Sentry
 retains its separate policy below.
@@ -534,16 +537,10 @@ Orchestrator.inc sends structured events in a few broad categories:
   `v2`) on the daily `ao.app.active` heartbeat when the daemon can read the
   setting, or the value this app last read when the daemon has not answered
   yet, and `ao.orchestrators.mode_changed` (`from` and `to`, each `v1` or
-  `v2`, and `source`) when you change it. `source` is `settings` for the switch
-  in Settings, `intro_offer` for turning V2 on from the one-time offer, and
-  `intro_not_now` (`from` and `to` both `v1`) for closing that pop-up without
-  turning V2 on. `ao.orchestrators.v2_intro_action`, and on the phone
-  `mobile.app.orchestrator_v2_intro_action`, count what people do with the Try
-  Orchestrator V2 pop-up: `action` is `shown`, `turn_on` or `not_now` for a
-  click on that button, or `dismissed` for closing it any other way, and
-  `opened_from` is `offer` (the one-time offer) or `settings` (the switch).
-  `turn_on` is the click, sent even if saving then fails, so a retry sends it
-  again. Never a project, session, or path
+  `v2`, and `source`) when you change it in Settings. `source` is `settings`
+  for turning V2 off, `intro_got_it` or `intro_dismissed` for keeping V2 from
+  its pop-up, and `intro_not_now` (`from` and `to` both `v1`) for turning it
+  on and answering Not now. Never a project, session, or path
 - Coarse geographic location (country, and where available region and city),
   derived by PostHog from the connection's IP address when it receives each
   event. Orchestrator.inc does not resolve or send precise coordinates, and does not store
@@ -2477,7 +2474,11 @@ that waitlist as described in the [privacy policy](https://orchestrator.inc/priv
   `GET /api/v1/sessions/:id/conversation/models`,
   `GET /api/v1/sessions/:id/conversation/skills`, and
   `GET /api/v1/agents/:id/skills`; none of these 4xx responses go to Sentry,
-  so a remote host too old to scan skills for the new chat page stays quiet. Codex
+  so a remote host too old to scan skills for the new chat page stays quiet.
+  Sharing skills with a remote host has no event of its own. Its requests are
+  reported as `/api/v1/received-skills/:id/:id`, never with a skill's folder
+  name or a computer's id, and a host that is too old, view only, or refuses a
+  skill (`SKILL_*`) is an expected answer that is not sent. Codex
   account management being unwired, and an already-closed shell terminal, are
   not analytics events. A GitHub token rejected after refresh still reports
   `GITHUB_AUTH_INVALID` (with that `error_code`). A temporary refresh outage reports
@@ -2983,7 +2984,6 @@ renamed event. Events not listed keep their names.
 | (new) | `ao.projects.click_target_changed` |
 | (new) | `ao.sessions.archive_on_merge_changed` |
 | (new) | `ao.orchestrators.mode_changed` |
-| (new) | `ao.orchestrators.v2_intro_action`, `mobile.app.orchestrator_v2_intro_action` |
 
 
 ## Questions or corrections

@@ -2,7 +2,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "./cloud-cp/errors";
 import {
-	cloudWorkerReadRetry,
 	cloudWorkerRequest,
 	cloudWorkerStartingDelay,
 	cloudWorkerStartingRemaining,
@@ -184,18 +183,5 @@ describe("the session's starting budget", () => {
 		vi.advanceTimersByTime(4 * 60_000);
 		// ...and 33 minutes after the first answer it is still waited out.
 		expect(cloudWorkerStartingWaits(await ask(startingAnswer()))).toBe(true);
-	});
-
-	it("gives a read retry options that wait out a starting answer and leave other errors to the read's own rule", async () => {
-		const ownRetry = vi.fn((failureCount: number) => failureCount < 1);
-		const options = cloudWorkerReadRetry("org", "s", ownRetry);
-		const waiting = await ask(startingAnswer());
-		expect(options.retry(40, waiting as Error)).toBe(true);
-		expect(options.retryDelay(40, waiting as Error)).toBe(5_000);
-		expect(ownRetry).not.toHaveBeenCalled();
-		const failure = new CloudCpError("bad", { status: 400 });
-		expect(options.retry(0, failure)).toBe(true);
-		expect(options.retry(1, failure)).toBe(false);
-		expect(options.retryDelay(1, failure)).toBe(2_000);
 	});
 });

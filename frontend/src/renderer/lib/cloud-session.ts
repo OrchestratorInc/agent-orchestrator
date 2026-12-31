@@ -1,6 +1,8 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { aoBridge } from "./bridge";
+import { isLocalOnly } from "./local-only";
 import { noteCloudSession } from "./cloud-telemetry";
+import { forgetSidebarSnapshots, keepOnlySidebarSnapshot, resumeSidebarSnapshots } from "./sidebar-snapshot";
 import type { CloudAccount } from "../../shared/cloud-account";
 
 export type { CloudAccount };
@@ -23,7 +25,7 @@ const DEFAULT_WORKOS_CLIENT_ID = "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X";
 export function isCloudSignInConfigured(
   clientId = import.meta.env.VITE_WORKOS_CLIENT_ID ?? DEFAULT_WORKOS_CLIENT_ID,
 ): boolean {
-  return Boolean(clientId?.trim());
+  return Boolean(clientId?.trim()) && !isLocalOnly();
 }
 
 // One store for the whole renderer. Many components read the session at once
@@ -137,6 +139,8 @@ function subscribe(listener: () => void): () => void {
       // A change that brings a new signed-in user is a completed sign-in;
       // token refreshes re-send the same user and are not counted.
       noteCloudSession(s, false);
+      // Main signed the account out by itself, such as after a revoked sign-in.
+      if (!s && snapshot.session) keepOnlySidebarSnapshot(undefined);
       publishChange(s);
     });
   }
@@ -163,8 +167,14 @@ export function watchSignedInAccount(accountId: string): { signal: AbortSignal; 
 
 async function signOut(): Promise<void> {
   const startedAt = changes;
-  await aoBridge.cloud.signOut();
-  if (startedAt === changes) publishChange(null);
+  // A close right after main signed out would otherwise leave the account's sidebar on disk.
+  forgetSidebarSnapshots();
+  try {
+    await aoBridge.cloud.signOut();
+    if (startedAt === changes) publishChange(null);
+  } finally {
+    resumeSidebarSnapshots();
+  }
 }
 
 export function useCloudSession(): UseCloudSessionResult {
