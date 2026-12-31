@@ -2282,6 +2282,9 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, armVers
 		return domain.ConversationTurn{}, err
 	}
 
+	if prompt.ProviderInputText == reportsvc.AppendNoteToUserMessage(prompt.Text, movedWorkNote(prompt.Text)) {
+		prompt.ProviderInputText = "" // dispatch adds the note again if it still applies
+	}
 	relayed := prompt.AuthoredByUser && cmp.Or(prompt.ProviderInputText, prompt.Text) == prompt.Text
 	if limitedEvent && !relayed {
 		if prompt, err = c.usageLimitEventContinuation(ctx, source); err != nil {
@@ -2599,7 +2602,9 @@ func (c *Controller) dispatch(
 	msg = excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, msg))
 	msg.MoveWorkToBackground = c.movesWork() && (c.goesFirst(ctx, msg) || msg.MoveWorkToBackground && c.putsUserFirst(ctx))
 	if msg.MoveWorkToBackground && c.workingOnItsOwn() {
-		msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, movedWorkNote(msg.Text))
+		note := movedWorkNote(msg.Text)
+		msg.MoveWorkToBackground = note != "" // without the note, the moved work's result could stay hidden
+		msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, note)
 	}
 	deferred, hasDeferredStart := c.conv.(ports.ChatDeferredTurnStarter)
 	if err := c.store.RecordProviderInput(ctx, turnID, msg.Text); err != nil {

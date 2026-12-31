@@ -860,6 +860,49 @@ func TestAMessageDuringTheAgentsOwnWorkSaysThatItMoved(t *testing.T) {
 	if sent := r.awaitSent(t, 3); sent[2] != "/goal clear" {
 		t.Fatalf("provider got %q, want the command unchanged", sent[2])
 	}
+	if sent := agent.sentMessages(); !sent[1].MoveWorkToBackground || sent[2].MoveWorkToBackground {
+		t.Fatal("want work moved for the message only, since a command cannot carry the note")
+	}
+}
+
+func TestRetryResendsALimitedRelayedMessageThatMovedWork(t *testing.T) {
+	agent := &movingAgent{steerRecorder: newSteerRecorder()}
+	caps := productionCaps()
+	caps[ports.ChatCapabilityMoveToBackground] = true
+	agent.setCapabilities(caps)
+	r := &userFirstRig{provider: agent.steerRecorder, harness: newHarnessWithConversation(t, agent)}
+	r.v2.Store(true)
+	r.provider.emit(ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: domain.ThreadStatusActive}})
+	awaitActivityEvent(t, r.activity, "chat.provider.running", domain.ActivityActive)
+	turn, err := r.svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+		Text: questionText, ClientMessageID: "relayed", Origin: domain.MessageOriginAutomation, AuthoredByUser: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent := r.awaitSent(t, 1); !strings.Contains(sent[0], orchestratorv2.MovedWorkNote) {
+		t.Fatalf("provider got %q, want the note", sent[0])
+	}
+	r.provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID,
+		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
+	failedTurnSnapshot(t, r.harness, turn.ID)
+	r.provider.emit(ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: domain.ThreadStatusIdle}})
+
+	if _, err := r.svc.RetryTurn(context.Background(), testSession, turn.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	r.awaitSent(t, 2)
+	if sent := agent.sentMessages()[1]; !strings.HasPrefix(sent.Text, questionText) || sent.Continuation {
+		t.Fatalf("sent = %+v, want the user's own message again", sent)
+	}
+	snapshot, err := r.st.LoadConversationSnapshot(context.Background(), turn.ConversationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := snapshot.Messages[len(snapshot.Messages)-1]; last.Text != questionText || !last.AuthoredByUser {
+		t.Fatalf("retried message = %+v, want it unchanged and still credited to the user", last)
+	}
 }
 
 func TestWorkThatMessagesKeepStoppingIsHeldLongerEachTime(t *testing.T) {
