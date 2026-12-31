@@ -104,9 +104,9 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 	const openInAppBrowser = useContext(AppBrowserLinkContext);
 	const toast = useCallback((title: string, body?: string) => useUiStore.getState().showGlobalToast(title, body, "error"), []);
 	// The editor outlives each render: what it calls is read when it is called.
-	const { change, registerHandover, settled } = edits;
-	const latest = useRef({ change, draw, onUnsaved, openInAppBrowser, t, toast });
-	latest.current = { change, draw, onUnsaved, openInAppBrowser, t, toast };
+	const { change, discardUnsaved, registerHandover, settled } = edits;
+	const latest = useRef({ change, discardUnsaved, draw, onUnsaved, openInAppBrowser, t, toast });
+	latest.current = { change, discardUnsaved, draw, onUnsaved, openInAppBrowser, t, toast };
 	const [parts, setParts] = useState<ReadonlyMap<HTMLElement, DocPart>>(new Map());
 	// Drawn anew only for someone else's version, which may have come with new pictures: each save here would make them blink.
 	const [drawn, setDrawn] = useState({ draw, footnotes: [] as DocFile["footnotes"], addresses: "" });
@@ -130,7 +130,11 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 			else if (trouble === "part") tell(say("artifacts.docs.partNotSaved"), say("artifacts.docs.partNotSavedDetail"));
 			else tell(say("artifacts.editText.failed"), say(trouble === "tooBig" ? "artifacts.docs.tooBigDetail" : "artifacts.docs.notSavedDetail"));
 		},
-		onUnsaved: (unsaved) => latest.current.onUnsaved(unsaved),
+		onUnsaved: (unsaved) => {
+			// Typed back to what the file has: a save that failed before has nothing left to save.
+			if (!unsaved) latest.current.discardUnsaved();
+			latest.current.onUnsaved(unsaved);
+		},
 	}), []);
 
 	const handOver = useCallback(() => {
