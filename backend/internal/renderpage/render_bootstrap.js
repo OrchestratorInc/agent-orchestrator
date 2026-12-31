@@ -714,6 +714,7 @@
     if (p.parked !== undefined) setParked(p.parked === true);
     // The artifact viewer's comments (see commentMode below); only a framed page has them.
     if (p.comments && framed) commentMode.apply(p.comments);
+    if (p.textEdit && framed) textEditMode.apply(p.textEdit);
     var to = p.scrollTo;
     if (to && typeof to.x === "number" && typeof to.y === "number" && isFinite(to.x) && isFinite(to.y)) {
       window.clearTimeout(restoreTimer);
@@ -818,8 +819,8 @@
     zoomRequest({ action: action });
   }, true);
   document.addEventListener("click", function (event) {
-    // In comment mode a click picks an element (below), and no link opens.
-    if (!event.isTrusted || commentMode.picking()) return;
+    // In comment mode a click picks an element, and in text editing it edits text (both below): no link opens.
+    if (!event.isTrusted || commentMode.picking() || textEditMode.on()) return;
     for (var node of event.composedPath()) {
       if (!node || node.nodeType !== 1 || node.localName !== "a" || !node.hasAttribute("href")) continue;
       try {
@@ -855,7 +856,7 @@
       var full = selectionWithText;
       selectionPending = selectionWithText = false;
       var selection = document.getSelection();
-      var range = selection && selection.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+      var range = !textEditMode.on() && selection && selection.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
       var text = range && full ? selection.toString() : "";
       if (!range || (full && !text.trim())) {
         if (selectionShown) notify("ao/selection", { text: "" });
@@ -889,6 +890,7 @@
   // pkg/pagecomments/comment_mode.js). Created after the link handler above,
   // so in comment mode a click on a link picks it instead of opening it.
   var commentMode = createCommentMode(notify, function () { return zoom; });
+  var textEditMode = createTextEditMode(notify, commentMode.pathOf);
   function scheduleHeight() {
     if (scheduled) return;
     scheduled = true;

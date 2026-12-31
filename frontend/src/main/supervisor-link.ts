@@ -18,7 +18,7 @@ export interface SupervisorLinkHandle {
  * Hold one client connection to the daemon's supervisor socket for the
  * lifetime of the Electron process. When this process exits for any reason
  * (Cmd+Q, crash, SIGKILL), the OS closes the fd. The daemon detects EOF and
- * self-stops after its ~5s grace period, leaving tmux/ConPTY sessions alive
+ * self-stops after its ~5s grace period, leaving terminal sessions alive
  * for the next boot to adopt.
  *
  * Retry semantics: if the daemon has not created the socket yet (or restarts),

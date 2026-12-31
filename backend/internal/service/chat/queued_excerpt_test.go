@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -54,6 +55,23 @@ type changedExcerptStore struct {
 	chatsvc.Store
 	mode    string
 	changed atomic.Bool
+	// onSettleTurn runs inside the transaction that ends a main turn.
+	onSettleTurn   func(providerTurnID string)
+	onSetArtifacts func(providerTurnID string)
+}
+
+func (s *changedExcerptStore) SettleTurnWithFailureCode(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, message string, code domain.ConversationFailureCode, resetsAt, now time.Time) error {
+	if s.onSettleTurn != nil {
+		s.onSettleTurn(providerTurnID)
+	}
+	return s.Store.SettleTurnWithFailureCode(ctx, conversationID, providerTurnID, state, message, code, resetsAt, now)
+}
+
+func (s *changedExcerptStore) SetTurnArtifacts(ctx context.Context, conversationID, providerTurnID string, files []domain.ConversationTurnArtifact) (bool, error) {
+	if s.onSetArtifacts != nil {
+		s.onSetArtifacts(providerTurnID)
+	}
+	return s.Store.SetTurnArtifacts(ctx, conversationID, providerTurnID, files)
 }
 
 func (s *changedExcerptStore) ConversationMessages(ctx context.Context, id string) ([]domain.ConversationMessage, error) {

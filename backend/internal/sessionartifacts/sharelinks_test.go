@@ -130,7 +130,7 @@ func TestShareLinksWrites(t *testing.T) {
 	if err := links.Adopt(byID, path); err != nil {
 		t.Fatal(err)
 	}
-	if err := links.Set(byID, ShareRecord{ShareID: "a", Fingerprint: "1:2", URL: "https://share.test/a", Access: ShareAccessAnyone, PageFiles: map[string]string{"img.png": "img.png\n3:4"}}); err != nil {
+	if err := links.Set(byID, ShareRecord{ShareID: "a", Fingerprint: "1:2", URL: "https://share.test/a", Access: ShareAccessAnyone, PageFiles: map[string]string{"img.png": "img.png\n3:4"}, PageSHA256: "own", UploadedSHA256: "copy"}); err != nil {
 		t.Fatal(err)
 	}
 	files := []domain.SessionArtifactFile{{ID: "art-1", Path: "renamed.html"}}
@@ -158,7 +158,7 @@ func TestShareLinksWrites(t *testing.T) {
 	}
 
 	reread := NewShareLinks(dir, "https://cp.test")
-	if record, ok := recordAt(t, reread, byID); !ok || record.PageFiles["img.png"] != "img.png\n3:4" {
+	if record, ok := recordAt(t, reread, byID); !ok || record.PageFiles["img.png"] != "img.png\n3:4" || record.PageSHA256 != "own" || record.UploadedSHA256 != "copy" {
 		t.Fatalf("reread %+v %v", record, ok)
 	}
 	if err := links.Forget("a"); err != nil {
@@ -172,6 +172,24 @@ func TestShareLinksWrites(t *testing.T) {
 	}
 	if err := links.Set(path, ShareRecord{ShareID: "b", URL: "javascript:alert(1)"}); err == nil {
 		t.Fatal("a record with a script URL was accepted")
+	}
+}
+
+func TestShareLinksSessionRecordsLeaveOutOtherSessions(t *testing.T) {
+	links := NewShareLinks(t.TempDir(), "https://cp.test")
+	own := []string{ShareRecordKey("https://cp.test", "sess-1", "old.html"), ArtifactRecordKey("https://cp.test", "sess-1", "art-1")}
+	others := []string{ShareRecordKey("https://cp.test", "sess-10", "sess-1"), ShareRecordKey("https://cp.test", "host:h/sess-1", "a.html")}
+	for _, key := range append(own, others...) {
+		if err := links.Set(key, ShareRecord{ShareID: "a"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	records, _, err := links.SessionRecords("sess-1")
+	if err != nil || len(records) != 2 || records[own[0]].ShareID == "" || records[own[1]].ShareID == "" {
+		t.Fatalf("records = %v, %v, want only sess-1's", records, err)
+	}
+	if all, _, _ := links.Records(); len(all) != 4 {
+		t.Fatalf("reading one session's records changed the rest: %v", all)
 	}
 }
 

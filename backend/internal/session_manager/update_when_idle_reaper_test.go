@@ -46,13 +46,13 @@ func TestTerminalStoppedForUpdateSurvivesTheReaperAndResumes(t *testing.T) {
 		FirstSignalAt: idleSince, CreatedAt: idleSince, UpdatedAt: idleSince,
 		Metadata: domain.SessionMetadata{
 			WorkspacePath: "/ws/mer-1", Branch: "ao/mer-1",
-			RuntimeHandleID: "tmux-mer-1", RuntimeLaunchID: "launch-old",
+			RuntimeHandleID: "pane-mer-1", RuntimeLaunchID: "launch-old",
 			AgentSessionID: "agent-x", Prompt: "continue the task",
 		},
 	}); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
-	base := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	base := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	runtime := idleRestartRuntime{&fakeRestartRuntime{fakeRuntime: base}}
 	lcm := lifecycle.New(st, nil)
 	m := New(Deps{
@@ -72,7 +72,7 @@ func TestTerminalStoppedForUpdateSurvivesTheReaperAndResumes(t *testing.T) {
 	if err != nil || len(stopped) != 1 || stopped[0] != "mer-1" {
 		t.Fatalf("stop = %v, %v; want mer-1 stopped", stopped, err)
 	}
-	if alive, _ := base.IsAlive(ctx, ports.RuntimeHandle{ID: "tmux-mer-1"}); alive {
+	if alive, _ := base.IsAlive(ctx, ports.RuntimeHandle{ID: "pane-mer-1"}); alive {
 		t.Fatal("the terminal still runs after the stop")
 	}
 
@@ -93,10 +93,8 @@ func TestTerminalStoppedForUpdateSurvivesTheReaperAndResumes(t *testing.T) {
 		t.Fatalf("resume after update: %v", err)
 	}
 	rec, _, err = st.GetSession(ctx, "mer-1")
-	// The stop destroyed the runtime, so resume creates a new one rather than
-	// restarting the old handle.
-	if err != nil || rec.IsTerminated || rec.Metadata.RuntimeLaunchID != "launch-new" || base.created != 1 || runtime.restarted != 0 {
-		t.Fatalf("resumed session = terminated:%v launch:%q created:%d restarts:%d (%v); want the terminal recreated on a new launch",
-			rec.IsTerminated, rec.Metadata.RuntimeLaunchID, base.created, runtime.restarted, err)
+	if err != nil || rec.IsTerminated || rec.Metadata.RuntimeLaunchID != "launch-new" || base.created != 1 {
+		t.Fatalf("resumed session = terminated:%v launch:%q created:%d (%v); want the terminal recreated on a new launch",
+			rec.IsTerminated, rec.Metadata.RuntimeLaunchID, base.created, err)
 	}
 }

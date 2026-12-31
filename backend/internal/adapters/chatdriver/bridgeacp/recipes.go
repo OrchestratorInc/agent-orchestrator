@@ -2,6 +2,7 @@ package bridgeacp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/perplexity"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -21,6 +23,12 @@ type Turn struct {
 	Prompt string
 	// NativeID is the provider session/thread the previous turn reported, or empty on the first turn.
 	NativeID string
+	// NativeModel is the model NativeID was started with.
+	NativeModel string
+	// Effort is the reasoning effort for this turn, and NativeEffort the one the provider session was started with.
+	Effort, NativeEffort string
+	// Device is this computer's current id with the provider, and NativeDevice the one it had when NativeID was last seen on a working device. Empty is unknown.
+	Device, NativeDevice string
 	// Model is AO's durable model choice; empty keeps the provider default.
 	Model string
 	// Mode is AO's permission mode for this turn.
@@ -64,8 +72,19 @@ type Recipe struct {
 	Live bool
 	// MinVersion is the oldest `<provider> --version` the recipe works with; empty accepts any.
 	MinVersion string
-	// AutoApproves is true when Build passes the CLI's auto-approve flag in auto mode as well as bypass.
+	// AutoApproves is true when the CLI acts without asking in auto mode as well as bypass.
 	AutoApproves bool
+	// QuestionExitCode is the exit code of a turn that ended by asking the user something; 0 means none.
+	QuestionExitCode int
+	// Stop ends provider work that outlives the per-turn process, after a cancelled turn was interrupted.
+	Stop func(ctx context.Context, provider, nativeID, cwd string) error
+	// Models lists the models and efforts a running Chat can switch to, for recipes whose Build can move a conversation to them.
+	Models func(ctx context.Context, provider string) ([]ports.AgentModelInfo, error)
+	// Device returns this computer's id with a provider that sends commands to a registered device; "" is unknown,
+	// or leaves this turn's prompt alone.
+	Device func(ctx context.Context, provider string, turn Turn) string
+	// RestateError returns what to show for a provider error the user can fix; "" shows the error as it is.
+	RestateError func(providerError string) string
 }
 
 // Recipes lists every harness the bridge serves.
@@ -79,6 +98,7 @@ func Recipes() map[domain.AgentHarness]Recipe {
 		domain.HarnessCodewhale:  codewhaleRecipe,
 		domain.HarnessMastraCode: mastraRecipe,
 		domain.HarnessTau:        tauRecipe,
+		domain.HarnessPerplexity: perplexityRecipe,
 	}
 }
 
@@ -403,6 +423,76 @@ var tauRecipe = Recipe{
 		args = appendModel(args, t.Model)
 		return Invocation{Args: args, NativeID: id, Stdin: t.Prompt}, nil
 	},
+}
+
+// Perplexity: `computer exec --json` runs a turn on this device. `--resume` keeps the session's model, so another model continues in a fork.
+var perplexityRecipe = Recipe{
+	Harness:      domain.HarnessPerplexity,
+	Format:       FormatPerplexityEvents,
+	AutoApproves: true,
+	// `perplexity` documents 5 as interaction_required.
+	QuestionExitCode: 5,
+	Build: func(t Turn) (Invocation, error) {
+		args := []string{"computer", "exec", "--json", "--verbose=3", "--on-interaction", "deny"}
+		switch {
+		case t.NativeID == "":
+			args = append(args, "--device", "here", "--no-project", "--cwd", t.Cwd)
+			args = appendPerplexityModel(args, t)
+		case t.Model != "" && (t.Model != t.NativeModel || t.Effort != t.NativeEffort):
+			args = appendPerplexityModel(append(args, "--fork", t.NativeID), t)
+		default:
+			args = append(args, "--resume", t.NativeID)
+		}
+		return Invocation{
+			Args: append(args, "-"), Stdin: perplexityDeviceNote(t) + t.Prompt,
+			// PWD lets StopSession see a run in progress in the same folder.
+			Env: map[string]string{"PERPLEXITY_CLI_DISABLE": "update-check,opener", "PWD": t.Cwd},
+		}, nil
+	},
+	Stop:         perplexity.StopSession,
+	Models:       perplexity.ListModels,
+	Device:       perplexityDevice,
+	RestateError: restatePerplexityError,
+}
+
+// perplexityDevice skips the turn when the note is due but this message may answer a question, which can be a secret.
+func perplexityDevice(ctx context.Context, provider string, turn Turn) string {
+	device := perplexity.ConnectedDeviceID(ctx, provider)
+	if perplexityNoteDue(turn, device) && !perplexity.NothingPending(ctx, provider, turn.NativeID) {
+		return ""
+	}
+	return device
+}
+
+func perplexityNoteDue(t Turn, device string) bool {
+	return t.NativeID != "" && device != "" && device != t.NativeDevice
+}
+
+// perplexityDeviceNote moves a continued session off a retired device id. A session keeps sending commands to the id
+// it started on, which signing out retires; --resume refuses --device, and --fork --device here still used the old
+// id when tested on 2026.12.26. Only the agent's own device switch moves it.
+func perplexityDeviceNote(t Turn) string {
+	if !perplexityNoteDue(t, t.Device) {
+		return ""
+	}
+	return perplexity.DeviceNote(t.Device, t.Cwd)
+}
+
+// restatePerplexityError matches the text because this failure has no documented code of its own.
+func restatePerplexityError(providerError string) string {
+	if !strings.Contains(providerError, "no running connection for this account") {
+		return ""
+	}
+	return "Perplexity is not connected to the computer this session runs on. Signing in is not enough: run perplexity connect in a terminal on that computer, then send your message again."
+}
+
+// appendPerplexityModel never sends an effort alone: a fork without --model moves to another mode.
+func appendPerplexityModel(args []string, t Turn) []string {
+	args = appendModel(args, t.Model)
+	if t.Model != "" && t.Effort != "" {
+		args = append(args, "--effort", t.Effort)
+	}
+	return args
 }
 
 // tauSessionExists looks the id up in Tau's session indexes: `$TAU_HOME/sessions/index.jsonl` and one per project.

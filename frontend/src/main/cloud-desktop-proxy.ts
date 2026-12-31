@@ -206,6 +206,7 @@ export function createCloudDesktopProxy(
 					if (!STRIP_RESPONSE_HEADERS.has(name.toLowerCase())) out[name] = value;
 				}
 				out["access-control-allow-origin"] = allowOrigin;
+				out["access-control-expose-headers"] = "retry-after";
 				out.vary = "origin";
 				res.writeHead(status, out);
 				upstream.once("end", clearDeadline);

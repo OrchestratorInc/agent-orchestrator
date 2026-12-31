@@ -374,8 +374,7 @@ func assertNoDestructiveRegistrationCleanup(t *testing.T, op, calls string) {
 // exercised that path when the git registration was ALSO gone. The observed
 // #2775 case (session agent-orchestrator-78) had a registration and DB row
 // that survived a directory deletion, so Restore returned a handle to a
-// missing directory and the tmux launch command's `cd <path> || exit` guard
-// exited instantly with no diagnostic.
+// missing directory and the launch exited instantly with no diagnostic.
 func TestRestoreRecreatesMissingRegisteredWorktreeWithForce(t *testing.T) {
 	root := t.TempDir()
 	repo := t.TempDir()
@@ -999,7 +998,7 @@ func TestStashUncommittedClassifiesNotGitRepositoryAsStale(t *testing.T) {
 		switch {
 		case strings.Contains(joined, "worktree list --porcelain"):
 			return []byte("worktree " + path + "\nbranch refs/heads/feature/one\n"), nil
-		case strings.Contains(joined, "status --porcelain"):
+		case strings.Contains(joined, "rev-parse --absolute-git-dir"):
 			return nil, commandError{args: append([]string{binary}, args...), output: "fatal: not a git repository", err: errors.New("exit status 128")}
 		default:
 			return nil, nil

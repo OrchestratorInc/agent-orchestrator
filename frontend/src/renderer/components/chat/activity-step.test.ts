@@ -338,7 +338,9 @@ describe("Orchestrator CLI", () => {
 		expect(done("ao artifact add /data/artifacts/s-1/hello.html")).toBe("Saved deliverable hello.html");
 		expect(done('ao report --checkpoint --note "tests pass"')).toBe("Shared progress");
 		expect(done('ao report --done --note "shipped"')).toBe("Marked the task done");
-		expect(done("ao session claim-pr https://github.com/o/r/pull/12")).toBe("Took over PR #12");
+		expect(done("ao session claim-pr https://github.com/o/r/pull/12")).toBe("Claimed PR #12");
+		expect(done('ao session claim-pr "$AO_SESSION_ID" https://github.com/o/r/pull/12 --no-takeover')).toBe("Claimed PR #12");
+		expect(done("ao session claim-pr 12 -p demo")).toBe("Claimed PR #12");
 		expect(done("ao session kill market-place-7 2>&1 | tail -2; sleep 5; ao session get standalone-2")).toBe("Terminated market-place-7");
 		expect(live("ao session kill market-place-7")).toBe("Terminating market-place-7");
 		expect(done("/Users/me/app/daemon/ao frobnicate")).toBe("Used Orchestrator");

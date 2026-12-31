@@ -147,6 +147,30 @@ describe("shownChatMessages", () => {
 		expect(read(chat, false)).toEqual({ text: "These are the same two reports again, with nothing new.", unread: 1 });
 	});
 
+	it("leaves a reply marked for the digest out of the preview and the unread count, whoever opened its turn", () => {
+		const marked = [
+			...chat,
+			item(5, "review", "user", "automation", "AO review done: approved\nPR: https://github.com/o/r/pull/12688\nReviewed commit: 6e51cc1\nRun: run-1"),
+			item(6, "review", "assistant", "provider", "[digest] #12688 (density and collapse) passed review."),
+			item(7, "ask", "user", "human", "anything new?"),
+			item(8, "ask", "assistant", "provider", "**[Digest]** Nothing new."),
+			item(9, "bare", "assistant", "provider", "[digest]"),
+		];
+		expect(read(marked, true)).toEqual({ text: "anything new?", unread: 0 });
+		expect(read(marked, false).text).toBe("Nothing new.");
+	});
+
+	it("leaves out a reply or tell of only an ellipsis, except where the user wrote the turn", () => {
+		const unprompted = [...chat, tell(5, "wake", "…"), item(6, "ci", "user", "automation", "CI passed"), item(7, "ci", "assistant", "provider", "...")];
+		expect(read(unprompted, true)).toEqual({ text: "PR #12 is deployed.", unread: 0 });
+		const texts = shownChatMessages({ items: [...chat, item(5, "typed", "user", "human", "Reply with only an ellipsis."), item(6, "typed", "assistant", "provider", "…")], turns }, true);
+		expect(texts.at(-1)?.text).toBe("…");
+		const running = [{ ...turns[0]!, id: "typed", state: "running" as const }];
+		expect(shownChatMessages({ items: [item(5, "typed", "user", "human", "Which database?"), item(6, "typed", "assistant", "provider", "…")], turns: running }, true).map((message) => message.text)).toEqual(["Which database?"]);
+		const answered = [item(5, "typed", "user", "human", "Which database?"), item(6, "typed", "assistant", "provider", "…"), item(7, "typed", "assistant", "provider", "Use Postgres.")];
+		expect(shownChatMessages({ items: answered, turns }, true).map((message) => message.text)).toEqual(["Which database?", "Use Postgres."]);
+	});
+
 	it("reads the tell a hidden turn sends the user as the bot's reply", () => {
 		expect(read([...chat, tell(5, "wake", "PR #12 is merged.")], true)).toEqual({ text: "PR #12 is merged.", unread: 1 });
 	});
@@ -170,5 +194,30 @@ describe("shownChatMessages", () => {
 		expect(said(tell(5, "wake", replies[0]!, replies[1]))).toEqual(replies);
 		expect(said(tell(5, "wake", replies[0]!, `${replies[1]}\n\nThree PRs merged overnight.`))).toEqual([...replies, "Three PRs merged overnight."]);
 		expect(said(tell(5, "wake", "The build passed.", "Version 2.4 shipped."))).toEqual([...replies, "Version 2.4 shipped."]);
+	});
+
+	it("reads a mentioned bot's answer as a reply", () => {
+		const answer: ConversationItem = {
+			kind: "activity", id: "a5", sequence: 5, revision: 1, activityKind: "system", status: "completed", summary: "", createdAt: at(5),
+			detail: { event: "bot_reply", botReply: { name: "Ada", projectId: "api", sessionId: "api-1", status: "answered", text: "The API is ready." } },
+		};
+		expect(read([...chat, answer], true)).toEqual({ text: "The API is ready.", unread: 1 });
+		const failed: ConversationItem = { ...answer, id: "a6", sequence: 6, detail: { event: "bot_reply", botReply: { name: "Dee", projectId: "docs", sessionId: "docs-1", status: "failed", text: "Dee didn't answer." } } };
+		expect(read([...chat, answer, failed], true)).toEqual({ text: "The API is ready.", unread: 1 });
+	});
+
+	it("keeps what a running wake said before the user's answer joined it out, and shows what follows", () => {
+		const at = "2026-12-20T00:00:01Z";
+		const base = { turnId: "wake", revision: 0, createdAt: at };
+		const wake: ConversationItem[] = [
+			{ ...base, kind: "message", id: "lead", sequence: 1, role: "user", origin: "automation", text: "Why you woke: worker report", streaming: false },
+			{ ...base, kind: "message", id: "note", sequence: 2, role: "assistant", origin: "provider", text: "Noted privately.", streaming: false },
+			{ ...base, kind: "activity", id: "answer", sequence: 3, activityKind: "system", status: "completed", summary: "Postgres", detail: { event: "steer", origin: "human", text: "Postgres", clientMessageId: "input-answer:q1" } },
+		];
+		const reply: ConversationItem = { ...base, kind: "message", id: "reply", sequence: 4, role: "assistant", origin: "provider", text: "Postgres it is.", streaming: false };
+		const running: ConversationTurn[] = [{ id: "wake", state: "running", requestedAt: at }];
+		const said = (items: ConversationItem[]) => shownChatMessages({ items, turns: running }, true).filter((message) => message.role === "assistant").map((message) => message.text);
+		expect(said(wake)).toEqual([]);
+		expect(said([...wake, reply])).toEqual(["Postgres it is."]);
 	});
 });

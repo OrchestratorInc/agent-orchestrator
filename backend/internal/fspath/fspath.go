@@ -2,9 +2,16 @@
 package fspath
 
 import (
+	"errors"
+	"io/fs"
 	"path/filepath"
 	"strings"
 )
+
+// IsUnavailableDescendant identifies permission and disappearance errors below a walk root.
+func IsUnavailableDescendant(root, path string, err error) bool {
+	return path != root && (errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist))
+}
 
 // ResolveInOrder resolves an absolute path one component at a time,
 // following each symlink before applying the ".." after it. Cleaning first

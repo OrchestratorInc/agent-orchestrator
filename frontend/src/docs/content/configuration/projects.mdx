@@ -41,6 +41,7 @@ ao project rm <project-id>
 | --- | --- |
 | `canonicalRepoURL` | Trusted upstream for numeric PR claims. It does not change where Orchestrator checks out or pushes. |
 | `autoReview` | Default automatic-review setting copied to new worker sessions. |
+| `reviewQuestionOff` | When `true`, Orchestrator V2 does not ask whether to review a ready pull request. **Skip for now** on its review card sets this. It does not ask while `workersRequestReview` is on either. |
 | `workersRequestReview` | When `true`, new workers request an Orchestrator review of their own PR once it is ready, and again after each fix. When unset, workers ask the user or orchestrator before starting one. |
 | `defaultBranch` | Base branch for new Git worktrees. Defaults to `auto`. |
 | `sessionPrefix` | Prefix for generated session identifiers and the orchestrator's branch name. Defaults to the first 12 characters of the project ID. |
@@ -144,7 +145,7 @@ Files that the session branch does not ignore are skipped. Add those paths to th
 config/secrets.json
 ```
 
-Open **Project Settings → Scripts** to edit the **Setup** and **Cleanup** steps. Switching tabs keeps your edits. **Save changes** saves both lists. The scripts run automatically at their workspace lifecycle events.
+Open **Project Settings → Scripts** to edit the **Setup** and **Cleanup** steps. Each edit saves when you leave its field, and removing a step saves at once. The scripts run automatically at their workspace lifecycle events.
 
 Setup steps run in order in separate shells. Each step has its own time limit: 30 minutes unless you set one from 1 to 120 minutes for the step in **Project settings > Scripts**. There is no separate total setup timeout. Existing session-start and request deadlines can stop setup sooner. New Chat sessions have a total start budget of 10 minutes plus the setup steps' limits, including workspace creation, setup, and agent start. A failed or cancelled step stops launch. Cancellation stops the shell and its child processes before workspace rollback.
 
@@ -152,7 +153,7 @@ The same command list runs on every platform. Use `sh` syntax on macOS/Linux and
 
 Cleanup steps use `preRemove`. They run in order after processes stop and before permanent worktree removal. They have no execution time limit unless you set one for a step (1 to 120 minutes); a step that runs out of time fails like any other. Daemon shutdown cancels them. A failed step preserves the worktree. Save a fix, then use **Retry cleanup** for terminated sessions. Dirty worktrees remain intact. Replacing an orchestrator is the exception: its cleanup gets 90 seconds, and Orchestrator removes the old worktree even if a step fails or runs out of time. Cleanup does not run on ordinary agent exit or app quit, and it excludes scratch workspaces.
 
-For local projects, turn on **Developer mode → Project instructions** in Settings to open **Project Settings → Instructions** for editing inline worker and orchestrator rules, or configure `agentRules`, `agentRulesFile`, `orchestratorRules`, and `orchestratorRulesFile` in project config. If both inline text and a file are set for a role, Orchestrator combines them. Rules files are read when a session starts, so an edit applies to sessions started after it.
+Edit inline worker and orchestrator rules in **Project Settings → Instructions**, or configure `agentRules`, `agentRulesFile`, `orchestratorRules`, and `orchestratorRulesFile` in project config. If both inline text and a file are set for a role, Orchestrator combines them. Rules files are read when a session starts, so an edit applies to sessions started after it.
 
 For example, these fields link local setup files, install dependencies, and load worker rules. This is a configuration fragment; keep any other existing fields when applying it:
 

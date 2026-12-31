@@ -489,3 +489,167 @@ func TestSystemMemoryCoalescesConcurrentReads(t *testing.T) {
 		t.Fatalf("host read %d times for %d concurrent callers; want one shared read", got, callers)
 	}
 }
+
+func TestListMemoryAttachesGPUReadings(t *testing.T) {
+	recs := []domain.SessionRecord{
+		{ID: "s-a", Metadata: domain.SessionMetadata{RuntimeHandleID: "a"}},
+	}
+	var snapshots int
+	reader := NewMemoryReader(MemoryReaderDeps{
+		Store:   memStore{recs: recs},
+		Runtime: memRuntime{roots: map[string][]int{"a": {200}}},
+		Snapshot: func(context.Context) (*procmem.Table, error) {
+			snapshots++
+			return procmem.Parse(psTable)
+		},
+		Now:      func() time.Time { return time.Unix(1000, 0) },
+		CacheTTL: 2 * time.Second,
+		ReadGPU: func(context.Context) procmem.GPUSample {
+			return procmem.GPUSample{
+				Supported:           true,
+				PerProcessSupported: true,
+				UtilPercent:         61,
+				UsedBytes:           700 * 1024 * 1024,
+				TotalBytes:          8000 * 1024 * 1024,
+				PerProcess: map[int]procmem.ProcessGPU{
+					300: {UtilPercent: 40, UtilMeasured: true, MemoryBytes: 100 * 1024 * 1024},
+				},
+			}
+		},
+	})
+	items, err := reader.ListMemory(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("items = %+v, want s-a", items)
+	}
+	item := items[0]
+	if !item.GPUMeasured || item.GPUPercent != 40 || item.GPUMemoryBytes != 100*1024*1024 {
+		t.Fatalf("gpu = measured=%v percent=%v bytes=%d", item.GPUMeasured, item.GPUPercent, item.GPUMemoryBytes)
+	}
+	found := false
+	for _, p := range item.Processes {
+		if p.PID == 300 {
+			found = true
+			if !p.GPUMeasured || p.GPUPercent != 40 {
+				t.Fatalf("process gpu = %+v", p)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("process 300 missing from reading")
+	}
+	reader.ReadSystem = func() (procmem.System, error) {
+		return procmem.System{TotalBytes: 1000, AvailableBytes: 400, CPUCount: 4, PressureSource: "available_pct"}, nil
+	}
+	system, err := reader.SystemMemory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !system.GPUSupported || !system.GPUPerProcessSupported || system.GPUPercent != 61 || system.GPUUsedBytes != 700*1024*1024 || system.GPUTotalBytes != 8000*1024*1024 {
+		t.Fatalf("system gpu = %+v", system)
+	}
+}
+
+// TestPerProcessGPUCapabilityMarksEmptyAOReadingMeasured covers a GPU host
+// whose per-process probe works while no AO process is using the GPU: the
+// Orchestrator figure is a measured zero, not "not measured on this platform".
+func TestPerProcessGPUCapabilityMarksEmptyAOReadingMeasured(t *testing.T) {
+	newReader := func(t *testing.T, sample procmem.GPUSample) *MemoryReader {
+		t.Helper()
+		var snapshots int
+		reader := newTestMemoryReader(t, []domain.SessionRecord{
+			{ID: "s-a", Metadata: domain.SessionMetadata{RuntimeHandleID: "a"}},
+		}, &snapshots)
+		reader.deps.AppRootPIDs = func() []int { return []int{100} }
+		reader.deps.ReadGPU = func(context.Context) procmem.GPUSample { return sample }
+		reader.ReadSystem = func() (procmem.System, error) {
+			return procmem.System{TotalBytes: 1000, AvailableBytes: 400, CPUCount: 4, PressureSource: "available_pct"}, nil
+		}
+		return reader
+	}
+	empty := procmem.GPUSample{
+		Supported: true, PerProcessSupported: true, UtilPercent: 44,
+		UsedBytes: 700 << 20, TotalBytes: 8000 << 20, PerProcess: map[int]procmem.ProcessGPU{},
+	}
+	reader := newReader(t, empty)
+	items, err := reader.ListMemory(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || !items[0].GPUMeasured || items[0].GPUPercent != 0 || items[0].GPUMemoryBytes != 0 {
+		t.Fatalf("session gpu = %+v, want measured zero on a per-process-capable host", items)
+	}
+	app, err := reader.AppMemory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !app.GPUMeasured || app.GPUPercent != 0 || app.GPUMemoryBytes != 0 {
+		t.Fatalf("app gpu = %+v, want measured zero with no AO process on the GPU", app)
+	}
+	system, err := reader.SystemMemory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !system.GPUSupported || !system.GPUPerProcessSupported || system.GPUPercent != 44 {
+		t.Fatalf("system gpu = %+v, want machine reading with per-process capability", system)
+	}
+
+	// macOS ioreg reports the device only: with no readings the zero stays unknown.
+	deviceOnly := procmem.GPUSample{
+		Supported: true, PerProcessSupported: false, UtilPercent: 44,
+		UsedBytes: 700 << 20, TotalBytes: 8000 << 20, PerProcess: map[int]procmem.ProcessGPU{},
+	}
+	reader = newReader(t, deviceOnly)
+	items, err = reader.ListMemory(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].GPUMeasured || items[0].GPUPercent != 0 {
+		t.Fatalf("session gpu = %+v, want unmeasured on a device-only host", items)
+	}
+	app, err = reader.AppMemory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app.GPUMeasured {
+		t.Fatalf("app gpu = %+v, want unmeasured on a device-only host", app)
+	}
+	system, err = reader.SystemMemory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if system.GPUPerProcessSupported {
+		t.Fatalf("system gpu = %+v, want per-process unsupported on a device-only host", system)
+	}
+}
+
+func TestGPUFailureIsNotCachedAsFreshSample(t *testing.T) {
+	calls := 0
+	reader := NewMemoryReader(MemoryReaderDeps{
+		Store:    memStore{},
+		Runtime:  memRuntime{},
+		Now:      func() time.Time { return time.Unix(1000, 0) },
+		CacheTTL: 2 * time.Second,
+		ReadGPU: func(context.Context) procmem.GPUSample {
+			calls++
+			if calls == 1 {
+				return procmem.GPUSample{}
+			}
+			return procmem.GPUSample{Supported: true, UtilPercent: 17}
+		},
+	})
+	first := reader.gpuSample(context.Background())
+	if first.Supported {
+		t.Fatal("first sample supported")
+	}
+	second := reader.gpuSample(context.Background())
+	if !second.Supported || second.UtilPercent != 17 {
+		t.Fatalf("second sample = %+v, want collected after the failure", second)
+	}
+	third := reader.gpuSample(context.Background())
+	if !third.Supported || calls != 2 {
+		t.Fatalf("third sample = %+v calls=%d, want the cached success", third, calls)
+	}
+}

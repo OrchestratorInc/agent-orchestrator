@@ -7,7 +7,7 @@
  * surface; `StepIcon` names the mark and each surface picks its own glyph.
  */
 
-import { commandCategory } from "./activity-command";
+import { activityCommandCategory } from "./activity-command";
 export { isFailedCall } from "./activity-command";
 import { activityCommandStep, activityToolStep, isExploratoryTool, pastTenseHoldsOnFailure, type CommandStep, type StepIcon } from "./activity-step";
 import { aoToolView, formatMcpToolDisplay, isCanvasActivity, summarizeCanvasRun, type McpIconKind } from "./mcp-tool";
@@ -268,6 +268,11 @@ export function summarizeExploration(activities: readonly StepActivity[]): strin
 	}).join(" · ");
 }
 
+function isExploratoryCommand(activity: StepActivity): boolean {
+	const category = activityCommandCategory(activity);
+	return category === "read" || category === "search";
+}
+
 /** The one line a run of tool calls folds into. */
 export function summarizeRun<T extends StepActivity>(activities: T[], options: RunSummaryOptions<T> = {}): string {
 	const summarizeActions = options.summarizeActions ?? defaultActions;
@@ -290,13 +295,13 @@ export function summarizeRun<T extends StepActivity>(activities: T[], options: R
 			continue;
 		}
 		toolCalls += 1;
-		const category = commandCategory(activity.detail?.command ?? activity.summary);
 		if (activity.activityKind === "file_change") {
 			changedFiles += Math.max(1, stepFiles(activity).length);
 			exploratory = false;
 		} else if (
+			exploratory &&
 			!isExploratoryTool(activity) &&
-			(activity.activityKind !== "command" || (category !== "read" && category !== "search"))
+			(activity.activityKind !== "command" || !isExploratoryCommand(activity))
 		) {
 			exploratory = false;
 		}
@@ -340,8 +345,7 @@ export function summarizeSubgroup<T extends StepActivity>(activities: T[], optio
 	}
 	if (first.activityKind === "ao_action") return (options.summarizeActions ?? defaultActions)(activities);
 	if (first.activityKind === "plan") return "Updated plan";
-	const category = commandCategory(first.detail?.command ?? first.summary);
-	const verb = category === "read" || category === "search" ? "Explored" : "Ran";
+	const verb = isExploratoryCommand(first) ? "Explored" : "Ran";
 	return `${verb} ${activities.length} ${activities.length === 1 ? "tool call" : "tool calls"}`;
 }
 
@@ -349,7 +353,7 @@ export function summarizeSubgroup<T extends StepActivity>(activities: T[], optio
 export function activityGroupKey(activity: StepActivity): string {
 	const parentSuffix = activity.detail?.parentProviderItemId ? ":nested" : "";
 	if (activity.activityKind === "command") {
-		return `command:${commandCategory(activity.detail?.command ?? activity.summary)}${parentSuffix}`;
+		return `command:${activityCommandCategory(activity)}${parentSuffix}`;
 	}
 	if (activity.activityKind === "mcp_tool") {
 		if (isCanvasActivity(activity)) return `mcp_tool:canvas${parentSuffix}`;

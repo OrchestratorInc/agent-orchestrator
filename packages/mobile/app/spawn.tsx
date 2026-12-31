@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useIsFocused, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { usePreventRemove } from "expo-router/react-navigation";
 import { leaveThroughHold } from "../lib/navigationHold";
-import * as DocumentPicker from "expo-document-picker";
+import { pickDocuments } from "../lib/chat/pickedDocuments";
 import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
 import { attachmentsKey, clearStartedSpawnDraft, createSpawnDraftSaver, loadSpawnDraft, requestMatches, saveBeforeStart, startRefused, type SpawnDraft, type SpawnDraftRequest, type SpawnDraftSelections } from "../lib/spawnDraft";
@@ -11,7 +11,7 @@ import { AppState, Keyboard, Pressable, StyleSheet, Text, View } from "react-nat
 import Animated from "react-native-reanimated";
 import { agentErrorCopy } from "../lib/agentError";
 import { AppSymbol } from "../lib/AppSymbol";
-import { defaultAgent, rankAgents } from "../lib/agentPicker";
+import { defaultAgent, offeredAgentId, rankAgents } from "../lib/agentPicker";
 import { ApiError, getAgentModels, getAgents, getProject, getSettings, type AgentCatalog, type AgentModelCatalog, type AgentModelInfo, type ProjectDetail, type SessionMode } from "../lib/api";
 import type { ServerConfig } from "../lib/config";
 import { userFacingError } from "../lib/connectionError";
@@ -20,11 +20,14 @@ import { haptics } from "../lib/haptics";
 import { autoSpawnHostId, connectedSpawnHosts, selectSpawnHost, spawnHostNeedsRetry, spawnHostRequestIsCurrent } from "../lib/hostRoute";
 import { rememberLastProject, useLastProject } from "../lib/lastProject";
 import { ALL_PROJECTS, STANDALONE_PROJECT, resolveSpawnProject } from "../lib/projectFilter";
-import { availableSpawnModel, claudeAliasModel, defaultEffortModel, defaultRowModelToSend, menuModelName, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelLabel, spawnModelSourceChanged, variantEffortModel } from "../lib/spawnModel";
-import { appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
+import { availableSpawnModel, claudeAliasModel, defaultEffortModel, defaultRowModelToSend, menuModelName, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelLabel, spawnModelSourceChanged, variantEffortModel, wholeMenuModels } from "../lib/spawnModel";
+import { usePendingFiles } from "../lib/chat/usePendingFiles";
+import { pickWithPreviews } from "../lib/chat/pickedPhotos";
+import { trayFileKey, appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
 import { handOnShare, onShareHanded, takeHandedShare, type IncomingShare } from "../lib/incomingShare";
 import { holdNewTaskPage } from "../lib/shareLink";
 import { offerPushAfterTask } from "../lib/pushAfterTask";
+import { InlineBanner } from "../lib/InlineBanner";
 import { ComposerAttachmentTray } from "../lib/chat/ComposerAttachmentTray";
 import type { ComposerImageAsset, PasteOverflow } from "../lib/chat/composerImages";
 import { SpawnComposerControls } from "../lib/spawn-composer-controls";
@@ -40,7 +43,7 @@ import { fastModelName, fastPendingKey, useLearnedFastModels } from "../lib/chat
 import { offersUltracode, ultracodeKey, withUltracode } from "../lib/chat/ultracode";
 import { useCloud } from "../lib/cloud/CloudProvider";
 import { attachmentSizeLabel, cloudAttachmentLimit } from "../lib/cloud/attachments";
-import { connectedAgents } from "../lib/cloud/agents";
+import { cloudAgentOffered, connectedAgents } from "../lib/cloud/agents";
 import { keepCloudFileStart } from "../lib/cloud/fileStartDeps";
 import { CLOUD_HOST_ID, CLOUD_HOST_NAME, isCloudHost } from "../lib/cloud/mapping";
 import { canManageCredits, cloudPlanBlock, cloudSessionBilled, freeHourOffer, planBlocksCloudSetup } from "../lib/cloud/plan";
@@ -62,6 +65,7 @@ import { agentAccountOptions, useAgentAccounts } from "../lib/agentAccounts";
 import { AccountUsageAvatar } from "../lib/AccountUsageAvatar";
 import { chatSheetRoute, type AccountPickerState } from "../lib/chat/chatSheetRegistry";
 import { useValueFeed } from "../lib/useValueFeed";
+import { wheelAccounts } from "../lib/model-wheel-accounts";
 import { SpawnAccountButton } from "../lib/SpawnAccountButton";
 import { useComposerDockRise } from "../lib/chat/composerDock";
 import { FloatingComposerLayout } from "../lib/chat/FloatingComposerLayout";
@@ -69,6 +73,7 @@ import { useChatKeyboard } from "../lib/chat/useChatKeyboard";
 import { SYSTEM_GLASS_HEADER } from "../lib/stackScreenOptions";
 import { PillHeaderFrame } from "../lib/headerPill";
 import { useGlassBarInset } from "../lib/useHeaderOverlap";
+import { useOrchestratorNames } from "../lib/orchestrator/useOrchestratorPresentation";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../lib/RouteErrorBoundary";
 
@@ -224,6 +229,7 @@ function SpawnPage() {
 	}, [cloudSelected, liveConfig, refreshHost, selectedHost, selectedHostId]);
 
 	const [projectId, setProjectId] = useState<string | null>(null);
+	const nameOf = useOrchestratorNames();
 	// Only a session the plan pays for is the plan's to stop: Coder the
 	// organization runs free still starts on Free.
 	const cloudProjectProvider = cloudState.projects.find((item) => item.id === projectId)?.config.sandboxProvider;
@@ -265,7 +271,6 @@ function SpawnPage() {
 	const draftAccountRef = useRef(draftAccountId);
 	draftAccountRef.current = draftAccountId;
 	const draftOwner = useMemo(() => ({ hostId: selectedHostId, accountId: draftAccountId }), [draftAccountId, selectedHostId]);
-	const pickingAttachments = useRef(false);
 	// A paste that came in while a pick was loading, said again when it ends.
 	const missedPaste = useRef(false);
 	const [attachmentError, setAttachmentError] = useState<string>();
@@ -273,7 +278,8 @@ function SpawnPage() {
 	const [uploadProgress, setUploadProgress] = useState<{ uploaded: number; total: number }>();
 	// Keyed by place and name: picked files carry no id of their own, and the
 	// same file can be picked twice.
-	const trayItems = useMemo(() => attachments.map((item, index) => ({ key: `${index}-${item.name}`, name: item.name, previewUri: spawnAttachmentPreview(item) })), [attachments]);
+	const pendingFiles = usePendingFiles(draftAccountId);
+	const trayItems = useMemo(() => [...attachments.map((item) => ({ key: trayFileKey(item), name: item.name, previewUri: spawnAttachmentPreview(item) })), ...pendingFiles.items], [attachments, pendingFiles.items]);
 	const [savedModel, setModel] = useState("");
 	// An effort picked here; until then the model runs at its own default.
 	const [effort, setEffort] = useState<string>();
@@ -517,7 +523,7 @@ function SpawnPage() {
 	// Orchestrator Cloud's catalog: every cloud agent, the connected ones usable.
 	useEffect(() => {
 		if (!cloudSelected) return;
-		setCatalog(cloudAgentCatalog(cloudState.connections));
+		setCatalog(cloudAgentCatalog(cloudState.connections, cloudState.chatHarnesses));
 		setChatHarnesses([...cloudState.chatHarnesses]);
 		setCatalogError(cloudState.connectionsLoaded && !cloudAgentsKey ? "Connect a coding agent first: Settings → Orchestrator Cloud." : null);
 		setLoading(!cloudState.connectionsLoaded);
@@ -562,7 +568,7 @@ function SpawnPage() {
 	// copy of it — see app/sheets/agent.tsx.
 	const allAgents = useMemo(() => rankAgents(catalog), [catalog]);
 	const agents = useMemo(() => mode === "chat" ? allAgents.filter((agent) => chatHarnesses.includes(agent.id)) : allAgents, [allAgents, chatHarnesses, mode]);
-	const projectWorkerAgent = projectDetail?.config?.worker?.agent ?? projectDetail?.agent ?? "";
+	const projectWorkerAgent = offeredAgentId(projectDetail?.config?.worker?.agent ?? projectDetail?.agent ?? "", allAgents);
 	const projectWorkerModel = projectDetail?.config?.worker?.agentConfig?.model ?? projectDetail?.config?.agentConfig?.model ?? "";
 	const resolvedModel = availableSpawnModel(resolveSpawnModel({ selectedAgent: harness, projectWorkerAgent, projectWorkerModel }), currentModels);
 	// The mode the project pins for the agent (a mode-list agent such as Amp), which the daemon applies.
@@ -652,7 +658,7 @@ function SpawnPage() {
 	const agentMenuModels = useMemo(() => Object.fromEntries(agents.filter((agent) => agent.selectable).map((agent) => [
 		agent.id,
 		{
-			...menuModels(agent.id === harness ? currentModels : agentModelLists[agent.id] ?? [], agent.id === harness ? modelSelection : "__auto__", Number.POSITIVE_INFINITY, agent.id),
+			...wholeMenuModels(agent.id === harness ? currentModels : agentModelLists[agent.id] ?? [], agent.id === harness ? modelSelection : "__auto__", agent.id),
 			...(agent.id === harness && harnessTakesCustom ? { allowCustom: true } : {}),
 		},
 	])), [agentModelLists, agents, currentModels, harness, harnessTakesCustom, modelSelection]);
@@ -667,6 +673,8 @@ function SpawnPage() {
 	const cloudFileLimit = cloudSelected ? cloudAttachmentLimit(cloudState.org) : undefined;
 	const takesFiles = !cloudSelected || (cloudFileLimit !== undefined && mode === "chat");
 	const fileLimit = cloudFileLimit !== undefined ? Math.min(cloudFileLimit, MAX_FILE_BYTES) : MAX_FILE_BYTES;
+	const destination = useRef({ takesFiles, fileLimit });
+	destination.current = { takesFiles, fileLimit };
 	// Files picked for a machine, then Cloud chosen: one line says what holds Start.
 	const oversizeFile = cloudSelected ? attachments.find((item) => item.bytes > fileLimit) : undefined;
 	// Unsaid until the organization is read, so a restored draft's files don't flash a refusal.
@@ -737,12 +745,12 @@ function SpawnPage() {
 		if (agentTouched || loading || !catalog) return;
 		if (projectId && projectId !== STANDALONE_PROJECT && projectDetailLoadedFor !== projectId) return;
 		const nextHarness = resolveSpawnAgent({
-			projectWorkerAgent: projectDetail?.config?.worker?.agent,
-			projectAgent: projectDetail?.agent,
+			projectWorkerAgent: offeredAgentId(projectDetail?.config?.worker?.agent ?? "", allAgents),
+			projectAgent: offeredAgentId(projectDetail?.agent ?? "", allAgents),
 			availableAgents: agents.filter((agent) => agent.selectable).map((agent) => agent.id),
 		});
 		setHarness((current) => current === nextHarness ? current : nextHarness);
-	}, [agentTouched, agents, catalog, loading, projectDetail, projectDetailLoadedFor, projectId]);
+	}, [agentTouched, agents, allAgents, catalog, loading, projectDetail, projectDetailLoadedFor, projectId]);
 
 	// Each agent's machine-wide models, for the agent menu's lists. Failures
 	// leave that agent's list empty; the picked agent's own load reports errors.
@@ -915,6 +923,14 @@ function SpawnPage() {
 	// A cleared catalog is not loaded any more: picking the same agent or
 	// project again (A, B, then A) loads it again rather than leaving it empty.
 	const resetModelSource = () => { clearModelOverride(); loadedFor.current.models = undefined; setModelCatalog(undefined); setModelError(undefined); };
+	const agentWithdrawn = cloudSelected && cloudState.connectionsLoaded && !cloudAgentOffered(harness, cloudState.chatHarnesses);
+	useEffect(() => {
+		if (!agentWithdrawn) return;
+		resetModelSource();
+		setAgentTouched(false);
+		setHarness("");
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the picked agent stops being offered
+	}, [agentWithdrawn]);
 	// Clears what was chosen for the machine being left: a project id is never
 	// carried across machines. Shared by a pick by hand and the page's own choice.
 	const resetHostChoice = () => {
@@ -1021,14 +1037,15 @@ function SpawnPage() {
 		}));
 	};
 	/** Adds picks to the task; resolves to how many were added. `notice` says what a paste left out. */
-	const addAttachments = async (pick: () => Promise<PickedSpawnAttachment[] | null>, fallback: string, notice?: string, { anywhere = false }: { anywhere?: boolean } = {}): Promise<number> => {
-		if (pickingAttachments.current) return 0;
+	const addAttachments = async (pick: (preview: (assets: ComposerImageAsset[]) => void, keep: (source: object) => boolean) => Promise<PickedSpawnAttachment[] | null>, fallback: string, notice?: string | (() => string | undefined), { anywhere = false, queued = false }: { anywhere?: boolean; queued?: boolean } = {}): Promise<number> => {
+		if (pendingFiles.active.current) return 0;
 		// The attach button is off where these files can't go; a paste lands nowhere.
 		// Shared files are attached anyway: the tray shows them, and the notice
 		// holds Start until they are removed or the task can take them.
 		if (!takesFiles && !anywhere) return 0;
-		pickingAttachments.current = true;
-		setAttachmentError(undefined);
+		if (!queued) setAttachmentError(undefined);
+		// React can batch the prior result and this drain into the same render.
+		const report = (message?: string) => setAttachmentError((prior) => queued ? joinAttachmentErrors(prior, message) : message);
 		// The pick's own result would replace the paste-again notice, so it is
 		// added back to whatever the pick ends with.
 		const missed = () => {
@@ -1039,33 +1056,43 @@ function SpawnPage() {
 		// The account the pick was made under: another signed in while it loaded
 		// emptied the composer, and the files are not the next account's.
 		const pickedFor = draftAccountRef.current;
+		const batch = pendingFiles.begin();
 		try {
-			const picked = await pick();
-			if (draftAccountRef.current !== pickedFor) return 0;
-			if (!picked) { setAttachmentError(missed()); return 0; }
+			const picked = await pick(batch.preview, batch.keep);
+			if (draftAccountRef.current !== pickedFor || !batch.current()) return 0;
+			if (!picked) { report(missed()); return 0; }
+			if (!anywhere && !destination.current.takesFiles) {
+				report("This destination cannot take the selected files.");
+				return 0;
+			}
 			const before = attachmentsRef.current;
-			const next = await readSpawnAttachments(before, picked, fileLimit);
-			if (draftAccountRef.current !== pickedFor) return 0;
-			const merged = appendSpawnAttachments(attachmentsRef.current, next.attachments.slice(before.length), fileLimit);
+			const admissionLimit = destination.current.fileLimit;
+			const files = batch.files(picked, admissionLimit, before);
+			// Publish eligible local sources before the first potentially expensive read.
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			const next = await readSpawnAttachments(before, files, destination.current.fileLimit, batch.keep);
+			if (draftAccountRef.current !== pickedFor || !batch.current()) return 0;
+			if (!anywhere && !destination.current.takesFiles) {
+				report("This destination cannot take the selected files.");
+				return 0;
+			}
+			const merged = appendSpawnAttachments(attachmentsRef.current, next.attachments.slice(before.length).filter(batch.keep), destination.current.fileLimit);
 			const added = merged.attachments.length - attachmentsRef.current.length;
 			attachmentsRef.current = merged.attachments;
 			setAttachments(merged.attachments);
-			setAttachmentError(joinAttachmentErrors(next.error ?? merged.error, notice, missed()));
+			report(joinAttachmentErrors(next.error ?? merged.error, typeof notice === "function" ? notice() : notice, missed()));
 			return added;
 		} catch (cause) {
-			setAttachmentError(joinAttachmentErrors(userFacingError(cause, fallback), missed()));
+			if (!batch.current()) return 0;
+			report(joinAttachmentErrors(userFacingError(cause, fallback), missed()));
 			return 0;
 		} finally {
-			pickingAttachments.current = false;
+			batch.end();
 			setAttachmentsSettled((count) => count + 1);
 		}
 	};
-	const pickFiles = () => addAttachments(async () => {
-		const result = await DocumentPicker.getDocumentAsync({
-			multiple: true,
-			copyToCacheDirectory: true,
-			type: "*/*",
-		});
+	const pickFiles = () => addAttachments(async (preview) => {
+		const result = await pickDocuments(preview);
 		if (result.canceled) return null;
 		return result.assets.map((asset) => {
 			const file = new File(asset.uri);
@@ -1078,37 +1105,49 @@ function SpawnPage() {
 			};
 		});
 	}, "Couldn't read that file.");
-	const pickPhotos = () => addAttachments(async () => {
+	const pickPhotos = () => addAttachments(async (preview) => {
 		const remaining = MAX_SPAWN_ATTACHMENTS - attachmentsRef.current.length;
 		if (remaining <= 0) throw new Error(`You can attach up to ${MAX_SPAWN_ATTACHMENTS} files.`);
 		// "compatible" asks iOS for a JPEG rather than the library's HEIC
 		// original, which most agents can't open.
-		const result = await ImagePicker.launchImageLibraryAsync({
+		const { picked: result } = await pickWithPreviews({
 			mediaTypes: ["images"],
 			quality: 0.82,
 			allowsMultipleSelection: true,
 			selectionLimit: remaining,
 			preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
-		});
+		}, preview);
 		if (result.canceled) return null;
-		return result.assets.map((asset, index) => photoPickerAttachment(asset, index, new File(asset.uri)));
+		return result.assets.map((asset, index) => photoPickerAttachment(asset, index, asset.uri ? new File(asset.uri) : null));
 	}, "Couldn't open your photo library.");
 
 	// Pasting is a way to attach too, so it goes through the same gate as the
 	// menu. Native stops a paste at 8 images or 25 MB and says which.
-	const pasteImages = (assets: ComposerImageAsset[], overflow?: PasteOverflow) => {
-		// A paste can't wait for a pick still loading, and dropping it silently
-		// would look like paste doing nothing.
-		if (pickingAttachments.current) {
+	const pasteRef = useRef<typeof pasteImages | null>(null);
+	const pasteImages = (assets: ComposerImageAsset[], overflow?: PasteOverflow, queued = false): void => {
+		if (queued && !takesFiles) {
+			setAttachmentError((prior) => joinAttachmentErrors(prior, "This destination cannot take the pasted images."));
+			return;
+		}
+		if (pendingFiles.active.current) {
+			if (assets.some((asset) => asset.prepare) && pendingFiles.active.current?.queuePaste(() => pasteRef.current?.(assets, overflow, true))) return;
 			missedPaste.current = true;
 			setAttachmentError("Wait for attachments to finish loading, then paste again.");
 			return;
 		}
-		const { picks, error } = pastedSpawnAttachments(assets, attachmentsRef.current.length);
-		const skipped = overflow === "count" ? `You can attach up to ${MAX_SPAWN_ATTACHMENTS} files.` : overflow === "size" ? "Pasted images must total under 25 MB." : undefined;
-		void addAttachments(async () => picks, "Couldn't read the pasted image.", joinAttachmentErrors(error, skipped))
-			.then((added) => { if (added > 0) haptics.tap(); });
+		let notice: string | undefined;
+		void addAttachments(async (preview, keep) => {
+			if (assets.some((asset) => asset.prepare)) preview(assets);
+			const ready = await Promise.all(assets.map((asset) => asset.prepare?.() ?? asset));
+			const limit = ready[0]?.overflow ?? overflow;
+			const skipped = limit === "count" ? `You can attach up to ${MAX_SPAWN_ATTACHMENTS} files.` : limit === "size" ? "Pasted images must total under 25 MB." : undefined;
+			const result = pastedSpawnAttachments(ready, attachmentsRef.current.length, assets, keep);
+			notice = joinAttachmentErrors(result.error, skipped);
+			return result.picks;
+		}, "Couldn't read the pasted image.", () => notice, { queued }).then((added) => { if (added) haptics.tap(); });
 	};
+	// Recheck the current destination when a queued paste gets the tray.
+	pasteRef.current = pasteImages;
 
 	useEffect(() => {
 		// Shares arrive through the Share to sheet, which hands them here when New task is picked.
@@ -1132,14 +1171,14 @@ function SpawnPage() {
 		// Applied once the saved draft is in, and not while a Start runs (its
 		// request is already built) or another pick is reading (it would turn the
 		// files away): the share waits for either to end.
-		if (!incomingShare || !draftRestored || busy || pickingAttachments.current) return;
+		if (!incomingShare || !draftRestored || busy || pendingFiles.active.current) return;
 		const { text, files } = incomingShare;
 		if (text) setPrompt((old) => old.trim() ? `${old}\n\n${text}` : text);
 		setIncomingShare(undefined);
 		if (!files.length) return;
 		readingShare.current = files;
 		void addAttachments(async () => files, "Couldn't read what you shared.", undefined, { anywhere: true }).finally(() => {
-			if (readingShare.current === files) readingShare.current = [];
+			readingShare.current = [];
 		});
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [incomingShare, draftRestored, busy, attachmentsSettled]);
@@ -1149,7 +1188,7 @@ function SpawnPage() {
 			setError("Choose a connected machine before starting this task.");
 			return;
 		}
-		if (pickingAttachments.current) {
+		if (pendingFiles.active.current) {
 			setAttachmentError("Wait for attachments to finish loading.");
 			return;
 		}
@@ -1169,7 +1208,7 @@ function SpawnPage() {
 				// request a retry is matched by, so a retried draft sends the same text.
 				prompt: prompt.trim() ? (ultracodeToSend ? withUltracode(prompt.trim()) : prompt.trim()) : undefined,
 				harness: harness || undefined,
-				model: modelOverride(displayedModel, modelTouched, defaultRowModel),
+				model: modelOverride(displayedModel, modelTouched, defaultRowModel, cloudSelected ? harness : undefined),
 				// Only a level picked here; otherwise the model's default applies.
 				effort: chosenEffort,
 				// Only where the task can start in it, and only when on.
@@ -1199,7 +1238,8 @@ function SpawnPage() {
 			// restored draft's Start reuses it, and the daemon answers with that
 			// task. A save that fails does not hold the task back; the draft is
 			// deleted instead, so none without this id can be restored and sent again.
-			const saved = await saveBeforeStart(draftSaver, { prompt, attachments: attachmentsRef.current, owner: draftOwner, selections: draftSelections, request: sent });
+			const draft = { prompt, attachments: attachmentsRef.current, owner: draftOwner, selections: draftSelections, request: sent };
+			const saved = await saveBeforeStart(draftSaver, draft);
 			// Dropped while it waited: the account changed or this machine was
 			// forgotten, which emptied the draft, and the task it held does not
 			// start. It says so, rather than Start seeming to do nothing.
@@ -1212,9 +1252,10 @@ function SpawnPage() {
 			}
 			const session = await spawn({ ...request, model: sent.model, effort: sent.effort, fastMode: sent.fastMode, clientRequestId: sent.id, onUploadProgress: setUploadProgress });
 			// Started: the draft goes, so the next New task opens empty. Only this
-			// Start's: another open page's draft saved meanwhile stays.
+			// Start's: another open page's draft saved meanwhile stays, and so does
+			// an edit made here while it started.
 			startedDraft.current = { prompt, attachments: attachmentsRef.current };
-			void draftSaver.cancel().then(() => clearStartedSpawnDraft(sent.id)).catch(() => {});
+			void draftSaver.flush().then(() => clearStartedSpawnDraft(sent.id, draft)).catch(() => {});
 			if (projectId === STANDALONE_PROJECT) setActiveProject(ALL_PROJECTS);
 			else rememberLastProject(selectedHostId, projectId);
 			// The chat this task becomes keeps Ultracode on, as desktop's does:
@@ -1291,6 +1332,14 @@ function SpawnPage() {
 		}));
 	};
 	const openAccounts = useCallback(() => openAccountsRef.current(), []);
+	const reloadSpawnAccounts = spawnAccounts.reload;
+	const pickerAccounts = useMemo(() => wheelAccounts({
+		agent: harness,
+		accounts: spawnAccounts.accounts,
+		selected: shownAccountId,
+		onPick: (id) => { setError(errorAfterEdit); setAccountPick(id); },
+		onOpen: () => void reloadSpawnAccounts().catch(() => undefined),
+	}), [harness, reloadSpawnAccounts, shownAccountId, spawnAccounts.accounts]);
 	// Before the list lands the seed can name a project the picker doesn't list
 	// yet. It shows under its id, the name it was created with, so Start never
 	// sends a task somewhere the picker calls "Choose project".
@@ -1315,10 +1364,10 @@ function SpawnPage() {
 			<Animated.View style={[styles.dock, { paddingBottom: restingInset }, dockRise]}>
 				{hasComposerMessage ? <View style={styles.messages}>
 					{notices.map((notice) => <Text key={notice} style={styles.warn}>{notice}</Text>)}
-					{attachmentError ? <Text style={styles.warn}>{attachmentError}</Text> : null}
+					{attachmentError ? <InlineBanner inComposer tone="warning" icon="warning" title={attachmentError} /> : null}
 					{uploading ? <Text accessibilityLiveRegion="polite" style={styles.status}>{uploadProgress.total > 1 ? `Uploading ${uploadProgress.uploaded + 1} of ${uploadProgress.total}…` : "Uploading…"}</Text> : null}
-					{voice.error ? <Text accessibilityRole="alert" style={styles.warn}>{voice.error}</Text> : null}
-					{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+					{voice.error ? <InlineBanner inComposer tone="warning" icon="warning" title={voice.error} /> : null}
+					{error ? <InlineBanner inComposer tone="danger" icon="error" accessibilityRole="alert" title={error} /> : null}
 					{offerTUI ? <Button title="Create as Terminal UI instead" variant="secondary" icon="terminal" onPress={() => { selectMode("tui"); setOfferTUI(false); setError(null); }} /> : null}
 					{/* Side by side when both show: the dock rides the keyboard, and a
 					    second full-width row pushes the notice under the header. */}
@@ -1336,10 +1385,10 @@ function SpawnPage() {
 						// A cloud project is created from here; a standalone agent, where
 						// offered, needs none.
 						? cloudSpawnProjectOptions(
-							[...unlistedProject, ...projects.map((item) => ({ id: item.id, label: item.name, icon: "folder" as const }))],
+							[...unlistedProject, ...projects.map((item) => ({ id: item.id, label: nameOf({ ...item, hostId: selectedHostId ?? undefined }), icon: "folder" as const }))],
 							cloudStandaloneOffered,
 						)
-						: [...unlistedProject, ...projects.map((item) => ({ id: item.id, label: item.name, icon: "folder" as const })), { id: STANDALONE_PROJECT, label: "Standalone agent", icon: "message-square-plus" as const, sectionBreakBefore: true }]}
+						: [...unlistedProject, ...projects.map((item) => ({ id: item.id, label: nameOf({ ...item, hostId: selectedHostId ?? undefined }), icon: "folder" as const })), { id: STANDALONE_PROJECT, label: "Standalone agent", icon: "message-square-plus" as const, sectionBreakBefore: true }]}
 					projectId={projectId}
 					onSelectProject={edited(changeProject)}
 					agents={agents.filter((item) => item.selectable).map((item) => ({ id: item.id, label: item.label }))}
@@ -1360,12 +1409,13 @@ function SpawnPage() {
 					onSelectEffort={edited(selectEffort)}
 					fast={fastToggle}
 					settingsTemplate={settingsTemplate}
+					accounts={pickerAccounts}
 					focused={pageFocused}
 					ultracode={ultracodeToggle}
 					onChoosePhoto={edited(() => { void pickPhotos(); })}
 					onChooseFile={edited(() => { void pickFiles(); })}
 					onPasteImages={busy || !takesFiles ? null : edited(pasteImages)}
-					attachDisabled={!takesFiles}
+					attachDisabled={!takesFiles || pendingFiles.loading}
 					voice={{ state: voice.state, partial: voice.partial, subscribeLevel: voice.subscribeLevel, onToggleLatched: voice.toggleLatched }}
 					prompt={prompt}
 					onChangePrompt={edited(setPrompt)}
@@ -1374,7 +1424,11 @@ function SpawnPage() {
 					attachments={<ComposerAttachmentTray
 						items={trayItems}
 						onRemove={edited((key: string) => {
-							const item = attachments[trayItems.findIndex((candidate) => candidate.key === key)];
+							if (pendingFiles.active.current?.remove(key)) {
+								readingShare.current = readingShare.current.filter((file) => trayFileKey(file) !== key);
+								return;
+							}
+							const item = attachments.find((candidate) => trayFileKey(candidate) === key);
 							if (!item) return;
 							attachmentsRef.current = attachmentsRef.current.filter((candidate) => candidate !== item);
 							setAttachments(attachmentsRef.current);
@@ -1382,7 +1436,7 @@ function SpawnPage() {
 					/>}
 					onSpawn={(text) => { void onSpawn(text); }}
 					busy={busy}
-					disabled={!selectedHostId || (!config && !cloudSelected) || !projectId || !harness || busy || modelLoading || projectDetailsPending || loading || listening || voice.state === "transcribing" || Boolean(planBlock) || Boolean(cloudFileNotice)}
+					disabled={pendingFiles.loading || !selectedHostId || (!config && !cloudSelected) || !projectId || !harness || busy || modelLoading || projectDetailsPending || loading || listening || voice.state === "transcribing" || Boolean(planBlock) || Boolean(cloudFileNotice)}
 				/>
 			</Animated.View>
 			</SpawnSuggestionHost.Provider>}
@@ -1427,7 +1481,6 @@ const makeStyles = (t: Theme) =>
 		messages: { gap: space.xs, paddingHorizontal: space.xs },
 		planActions: { flexDirection: "row", gap: space.xs },
 		planAction: { flex: 1 },
-		status: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		status: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		warn: { fontFamily: "DMSans_400Regular", color: t.amber, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-		error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	});

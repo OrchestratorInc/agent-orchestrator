@@ -20,7 +20,7 @@ const outcome = (agentId: AgentId, status: HarnessUpdateOutcome["status"], seq: 
 describe("harnessUpdateStrip", () => {
 	it("is empty while no agent is updating", () => {
 		expect(harnessUpdateStrip(undefined, {}, installed)).toBeNull();
-		expect(harnessUpdateStrip([job("claude-code", "succeeded"), job("tmux", "installing")], {}, installed)).toBeNull();
+		expect(harnessUpdateStrip([job("claude-code", "succeeded"), job("gh", "installing")], {}, installed)).toBeNull();
 	});
 
 	it("follows the job doing work, not one waiting for idle sessions", () => {
