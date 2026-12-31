@@ -740,14 +740,13 @@ function SheetTabs({ focusGrid, names, onPick, onStep, picked }: { focusGrid: ()
 						onFocus={(event) => event.target.select()}
 						onKeyDown={(event) => {
 							if (event.nativeEvent.isComposing) return;
-							if (event.key === "Enter") rename(name, event.currentTarget.value);
-							else if (event.key === "Escape") {
-								setRenaming(null);
-								focusGrid();
-							}
-							else return;
+							if (event.key !== "Enter" && event.key !== "Escape") return;
 							event.preventDefault();
 							event.stopPropagation();
+							if (event.key === "Escape") event.currentTarget.value = name;
+							// Leaving the box is what renames, once.
+							event.currentTarget.blur();
+							focusGrid();
 						}}
 					/>
 				) : (
