@@ -839,6 +839,45 @@ func TestShutdownNeverSavesARenewedTokenAfterItReturns(t *testing.T) {
 	}
 }
 
+func TestNoRenewalSpendsAGrantOnceShutdownBegins(t *testing.T) {
+	svc, source := unsavedRotation(t)
+	source.token.Expiry, source.unsaved = time.Now().Add(-time.Minute), false
+	var calls atomic.Int32
+	svc.http.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return nil, errors.New("contacted")
+	})
+	rec := svc.records[0]
+	ctx, expire := context.WithCancel(t.Context())
+	closed := make(chan error, 1)
+	admitted := make(chan bool, 1)
+	svc.mu.Lock()
+	go func() {
+		_, renewal := svc.startCloudRenewal(t.Context(), rec, source, true)
+		if renewal != nil {
+			<-renewal
+		}
+		admitted <- renewal != nil
+	}()
+	time.Sleep(20 * time.Millisecond)
+	go func() { closed <- svc.CloseCloudRenewals(ctx) }()
+	time.Sleep(20 * time.Millisecond)
+	expire()
+	if err := <-closed; !errors.Is(err, context.Canceled) {
+		t.Errorf("shutdown past its deadline returned %v", err)
+	}
+	svc.mu.Unlock()
+	if <-admitted {
+		t.Error("a Cloud renewal started after shutdown returned")
+	}
+	if token, err := source.Token(); err == nil {
+		t.Errorf("a local renewal after shutdown returned %+v", token)
+	}
+	if calls.Load() != 0 {
+		t.Errorf("the provider was contacted %d times after shutdown", calls.Load())
+	}
+}
+
 func TestACallbackPageThatLoadsAgainStillKnowsItsSignIn(t *testing.T) {
 	fake := newFakeServer(t, true)
 	svc := New(t.TempDir(), testBaseURL)

@@ -342,6 +342,8 @@ func (s *Service) startCloudRenewal(ctx context.Context, rec record, source *sav
 	if source.unsaved {
 		source.unsaved = s.keepTokenLocked(source, &current) != nil
 	}
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
 	if current.RefreshToken == "" || s.closing || ctx.Err() != nil ||
 		(current.Valid() && (current.Expiry.IsZero() || !current.Expiry.Before(s.now().Add(cloudTokenFreshness)))) {
 		return &current, nil
@@ -401,12 +403,12 @@ func (s *Service) finishCloudRenewal(ctx context.Context, rec record, source *sa
 
 // CloseCloudRenewals saves every renewed sign-in, or reports it. The connectors file never changes after it returns.
 func (s *Service) CloseCloudRenewals(ctx context.Context) error {
+	s.closeMu.Lock()
+	s.closing = true
+	s.closeMu.Unlock()
 	defer s.closeFile()
 	saved := make(chan error, 1)
 	go func() {
-		s.mu.Lock()
-		s.closing = true
-		s.mu.Unlock()
 		s.renewals.Wait()
 		saved <- s.saveUnsavedTokens()
 	}()

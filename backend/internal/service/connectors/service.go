@@ -55,8 +55,8 @@ type Service struct {
 	swept    time.Time
 	sources  map[string]*savingSource
 	renewals sync.WaitGroup
+	closeMu  sync.Mutex // taken last and held briefly; guards closing and fileDone
 	closing  bool
-	fileMu   sync.Mutex // taken after mu, only to replace the file or to stop that
 	fileDone bool
 	lookupIP func(context.Context, string, string) ([]netip.Addr, error)
 
@@ -303,17 +303,23 @@ func (s *Service) save(records []record) error {
 }
 
 func (s *Service) replaceFile(from, to string) error {
-	s.fileMu.Lock()
-	defer s.fileMu.Unlock()
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
 	if s.fileDone {
-		return errors.New("the daemon has shut down")
+		return errShutDown
 	}
 	return os.Rename(from, to)
 }
 
+func (s *Service) isClosing() bool {
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
+	return s.closing
+}
+
 func (s *Service) closeFile() {
-	s.fileMu.Lock()
-	defer s.fileMu.Unlock()
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
 	s.fileDone = true
 }
 

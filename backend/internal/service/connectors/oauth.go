@@ -29,6 +29,8 @@ const (
 	initializeBody   = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"orchestrator","version":"1"}}}`
 )
 
+var errShutDown = errors.New("the daemon is shutting down")
+
 type signIn struct {
 	connectorID string
 	result      chan *auth.AuthorizationResult
@@ -487,6 +489,9 @@ func (t *savingSource) tokenWithContext(ctx context.Context) (*oauth2.Token, err
 			t.unsaved = t.service.keepToken(t, &current) != nil
 		}
 		return &current, nil
+	}
+	if t.service.isClosing() {
+		return nil, errShutDown
 	}
 	next, err := t.refresh(ctx, t.token.RefreshToken)
 	if err != nil {
