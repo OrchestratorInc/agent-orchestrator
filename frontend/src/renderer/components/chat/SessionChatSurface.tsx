@@ -29,7 +29,7 @@ import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, us
 import { createPortal } from "react-dom";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
-import { daemonTurnIds, isHumanSteer } from "./background-turns";
+import { isHumanSteer } from "./background-turns";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { useSettings } from "../../hooks/useSettings";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
@@ -96,17 +96,16 @@ import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-rem
 import { useTranscriptTiming } from "../../lib/performance-telemetry";
 import { ReportChatSetUp, STALLED_SETUP_MS } from "./ChatTimelineItems";
 import { CONTINUE_STOPPED_TURN_PROMPT, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, continuableTurnId, type ChatFindRequest } from "./ChatWorkspace";
-import { HiddenWorkerReportsContext, useWorkerUpdateIndex } from "./WorkerUpdates";
+import { HiddenWorkerReportsContext } from "./WorkerUpdates";
 import { ChatGoalBar } from "./ChatGoalBar";
 import { stagedAttachmentParts } from "./messageAttachments";
 import { useConversationGoal } from "../../hooks/useConversationGoal";
-import { chatSinceMove } from "../../lib/bot-chat";
+import { useShownConversation } from "../../hooks/useShownConversation";
 import { startingConversationSnapshot } from "./OrchestratorStartingChat";
 import { hasProviderPermissionMode, withUltracode } from "./TurnSettingsBar";
 import { useComposerReferences } from "./useComposerReferences";
 import { useComposerBots } from "./useComposerBots";
 import type { SubagentTabsHost } from "./SubagentPanel";
-import { withoutRemoteControlNotices } from "../../lib/remote-control-notice";
 import { isWindowsPlatform } from "../../lib/platform";
 import { isWindowsFileSystemPlatform, isWindowsWorkspacePath } from "../../lib/workspace-file-path";
 
@@ -904,18 +903,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		(renderShellFallback
 			? unavailableConversationSnapshot(session)
 			: undefined);
-	const renderItems = renderSnapshot?.items;
-	const sinceMove = useMemo(() => (movedAt && renderItems ? chatSinceMove(renderItems, movedAt) : undefined), [movedAt, renderItems]);
+	const { shownItems, sinceMove, wakeTurnIds, hiddenWorkerReports } = useShownConversation(renderSnapshot, { itemFilter, movedAt, orchestratorV2: orchestratorMode === "v2" });
 	const shownSnapshot = useMemo(() => {
-		if (!renderSnapshot) return renderSnapshot;
-		const visible = withoutRemoteControlNotices(sinceMove ?? renderSnapshot.items);
-		const items = itemFilter ? itemFilter(visible) : visible;
+		if (!renderSnapshot || !shownItems) return renderSnapshot;
 		const switchingTurnId = commands.switchingTurnId;
-		return items === renderSnapshot.items && !switchingTurnId ? renderSnapshot : { ...renderSnapshot, items, switchingTurnId };
-	}, [commands.switchingTurnId, itemFilter, renderSnapshot, sinceMove]);
-	// A filtered view can drop the messages that open AO's turns, so they are read before it.
-	const wakeTurnIds = useMemo(() => (itemFilter && renderSnapshot ? daemonTurnIds(renderSnapshot, orchestratorMode === "v2") : undefined), [itemFilter, orchestratorMode, renderSnapshot]);
-	const hiddenWorkerReports = useWorkerUpdateIndex(itemFilter ? renderSnapshot?.items : undefined);
+		return shownItems === renderSnapshot.items && !switchingTurnId ? renderSnapshot : { ...renderSnapshot, items: shownItems, switchingTurnId };
+	}, [commands.switchingTurnId, renderSnapshot, shownItems]);
 	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";
 	const sendWhenReady = async (input: Parameters<typeof commands.send>[0]) => {
 		const selection = queueSelection.current;
