@@ -143,6 +143,12 @@ func (m *Manager) releaseUnsentSubscriptions(ctx context.Context, id domain.Sess
 	for _, pr := range prs {
 		for _, n := range pr.nudges {
 			if n.clientID != "" && sent[n.key] != n.sig {
+				// A queued review comment counts as sent only once its turn starts. The next observation settles it.
+				if chat, ok := m.store.(reviewNoticeChatStore); ok {
+					if _, _, _, found, err := chat.ReviewNoticeChatDelivery(context.WithoutCancel(ctx), id, n.clientID); found || err != nil {
+						continue
+					}
+				}
 				if err := store.SettlePRSubscriptionDelivery(context.WithoutCancel(ctx), id, n.clientID, time.Time{}); err != nil {
 					slog.Default().WarnContext(ctx, "lifecycle: release unsent watch", "session", id, "err", err)
 				}
@@ -156,9 +162,59 @@ func failureWatch(n pendingNudge) bool {
 		(n.watches[0].FiredEvent == domain.PREventCIFailed || n.watches[0].FiredEvent == domain.PREventCIFinished)
 }
 
-// prepareSubscriptions reserves the watches of a flush and joins the owner's CI failure watches to a CI nudge that is
-// due. A watch it cannot reserve leaves the flush, so other feedback still goes out.
-func (m *Manager) prepareSubscriptions(ctx context.Context, id domain.SessionID, prs []prBatch, parked, conflict bool) {
+// normalUpdateKeys returns the nudge keys of the normal updates that report what a watch fired for.
+func normalUpdateKeys(n pendingNudge) []string {
+	switch {
+	case len(n.watches) != 1:
+		return nil
+	case failureWatch(n):
+		return []string{"ci:"}
+	}
+	switch n.watches[0].FiredEvent {
+	case domain.PREventChangesRequested:
+		return []string{"review:"}
+	case domain.PREventReviewComment:
+		return []string{"comment:", "review:"}
+	case domain.PREventMergeConflict:
+		return []string{"merge-conflict:"}
+	}
+	return nil
+}
+
+// joinableUpdate finds the normal update that this flush sends for what the watch fired for, or -1.
+func (m *Manager) joinableUpdate(ctx context.Context, rec domain.SessionRecord, pr prBatch, watch pendingNudge) int {
+	for _, prefix := range normalUpdateKeys(watch) {
+		for i, n := range pr.nudges {
+			if !strings.HasPrefix(n.key, prefix) || (isReviewFeedback(n.key) && !rec.AutoInjectReview) {
+				continue
+			}
+			due, attempts, err := m.nudgeDue(ctx, pr.url, n.key, n.sig, n.maxAttempts)
+			if err != nil || !due {
+				continue
+			}
+			if chat, ok := m.store.(reviewNoticeChatStore); ok && attempts > 0 && prefix == "comment:" {
+				if delivered, queued, err := chatReviewFeedbackState(ctx, chat, rec.ID, n.key, n.sig, attempts-1); err != nil || delivered || queued {
+					continue
+				}
+			}
+			return i
+		}
+	}
+	return -1
+}
+
+func (m *Manager) watchClientID(ctx context.Context, rec domain.SessionRecord, prURL string, n pendingNudge) (string, error) {
+	if !strings.HasPrefix(n.key, "comment:") || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
+		return sendOnceNudgeClientID(n.key, n.sig) + ".watch", nil
+	}
+	_, attempts, err := m.nudgeDue(ctx, prURL, n.key, n.sig, n.maxAttempts)
+	return reviewFeedbackClientID(n.key, n.sig, attempts) + ".watch", err
+}
+
+// prepareSubscriptions reserves the watches of a flush and joins each one to the normal update this flush sends for the
+// same event. A watch it cannot reserve leaves the flush, so other feedback still goes out.
+func (m *Manager) prepareSubscriptions(ctx context.Context, rec domain.SessionRecord, prs []prBatch, parked, conflict bool) {
+	id := rec.ID
 	store, ok := m.store.(prSubscriptionStore)
 	if !ok {
 		return
@@ -169,28 +225,28 @@ func (m *Manager) prepareSubscriptions(ctx context.Context, id domain.SessionID,
 		if !slices.ContainsFunc(pr.nudges, func(n pendingNudge) bool { return len(n.watches) > 0 }) {
 			continue
 		}
-		ci := slices.IndexFunc(pr.nudges, func(n pendingNudge) bool { return strings.HasPrefix(n.key, "ci:") })
-		if ci >= 0 {
-			n := &pr.nudges[ci]
-			if due, _, err := m.nudgeDue(ctx, pr.url, n.key, n.sig, 0); err == nil && due {
-				for _, watch := range pr.nudges {
-					if failureWatch(watch) {
-						n.watches = append(n.watches, watch.watches...)
-					}
-				}
-				pr.nudges = slices.DeleteFunc(pr.nudges, func(n pendingNudge) bool {
-					return strings.HasPrefix(n.key, "sub:") && failureWatch(n)
-				})
+		joined := map[string]bool{}
+		for _, watch := range pr.nudges {
+			if !strings.HasPrefix(watch.key, "sub:") {
+				continue
+			}
+			if at := m.joinableUpdate(ctx, rec, pr, watch); at >= 0 {
+				pr.nudges[at].watches = append(pr.nudges[at].watches, watch.watches...)
+				joined[watch.key] = true
 			}
 		}
+		pr.nudges = slices.DeleteFunc(pr.nudges, func(n pendingNudge) bool { return joined[n.key] })
 		out := make([]pendingNudge, 0, len(pr.nudges))
 		for _, n := range pr.nudges {
 			if len(n.watches) == 0 {
 				out = append(out, n)
 				continue
 			}
-			clientID := sendOnceNudgeClientID(n.key, n.sig) + ".watch"
-			reserved, err := m.reserveWatches(ctx, store, id, n.watches, clientID)
+			var reserved []domain.PRSubscription
+			clientID, err := m.watchClientID(ctx, rec, pr.url, n)
+			if err == nil {
+				reserved, err = m.reserveWatches(ctx, store, id, n.watches, clientID)
+			}
 			if err != nil {
 				failed = true
 				slog.Default().WarnContext(ctx, "lifecycle: reserve PR watch", "session", id, "pr", pr.url, "err", err)
@@ -203,7 +259,7 @@ func (m *Manager) prepareSubscriptions(ctx context.Context, id domain.SessionID,
 				}
 			}
 			n.watches = reserved
-			combined := strings.HasPrefix(n.key, "ci:")
+			combined := !strings.HasPrefix(n.key, "sub:")
 			if len(reserved) == 0 {
 				if combined {
 					out = append(out, n)
@@ -214,8 +270,8 @@ func (m *Manager) prepareSubscriptions(ctx context.Context, id domain.SessionID,
 			if combined {
 				for _, sub := range reserved {
 					n.msg += fmt.Sprintf("\nPR watch %s (%s)", sub.ID, sub.FiredEvent)
-					if sub.Note != "" {
-						n.msg += " — " + domain.SanitizeControlChars(sub.Note)
+					if note := strings.Join(strings.Fields(domain.SanitizeControlChars(sub.Note)), " "); note != "" {
+						n.msg += " — " + note
 					}
 				}
 			}

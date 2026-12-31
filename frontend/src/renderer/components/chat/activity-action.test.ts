@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity } from "../../types/conversation";
-import { actionDetailLines, describeConversationActivity, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isSpawnFailure, isStandaloneSessionRename, mergeFailedSpawns, summarizeAOActions } from "./activity-action";
+import { actionDetails, describeConversationActivity, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isSpawnFailure, isStandaloneSessionRename, mergeFailedSpawns, summarizeAOActions } from "./activity-action";
 import { activityCommandStep } from "./activity-step";
 
 function activity(overrides: Partial<ConversationActivity>): ConversationActivity {
@@ -86,15 +86,15 @@ describe("describeConversationActivity", () => {
 			status: "failed",
 			detail: { action: "session.agent_switched", error: "target_binary_missing" },
 		});
-		expect(actionDetailLines(switched)).toContain("Agent switch failed");
-		expect(actionDetailLines(activity({
+		expect(actionDetails(switched).notes).toContain("Agent switch failed");
+		expect(actionDetails(activity({
 			status: "failed",
 			detail: { action: "session.agent_switched", error: "future_switch_failure" },
-		}))).toContain("Agent switch failed");
-		expect(actionDetailLines(activity({
+		})).notes).toContain("Agent switch failed");
+		expect(actionDetails(activity({
 			status: "failed",
 			detail: { action: "pull_request.claimed", error: "Claim failed because the PR is closed" },
-		}))).toContain("Claim failed because the PR is closed");
+		})).notes).toContain("Claim failed because the PR is closed");
 	});
 
 	it("lists mixed actions instead of a generic performed count", () => {

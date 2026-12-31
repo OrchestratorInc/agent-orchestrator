@@ -144,7 +144,7 @@ describe("ArtifactSnapshotThumbnail", () => {
 		expect(mocks.request.mock.calls[0]?.[0]).toMatchObject({ path: "remote.html", hostId: "host-2", rawUrl });
 	});
 
-	it("asks for a 16:9 snapshot for a gallery card, with a URL that names no shape", async () => {
+	it("asks for a 16:9 snapshot when no shape is named, with a URL that names none", async () => {
 		const { container } = render(<ArtifactSnapshotThumbnail row={row({ path: "wide.md" })} />);
 		expect(new URL(container.querySelector("img")?.getAttribute("src") ?? "").searchParams.has("z")).toBe(false);
 		miss(container);

@@ -11,13 +11,14 @@ import { formatTimeCompact } from "../lib/format-time";
 import { MainViewVisibleContext, useMainViewVisible } from "../lib/main-view-visibility";
 import { getGitHubStatus } from "../lib/github-daemon";
 import { clientForSessionHost } from "../lib/host-clients";
-import { prCheckedOut, prDetailsStatus, prDetailsStatusMessage, prThreadDiffUrl } from "../lib/pr-display";
+import { prBrowserUrl, prCheckedOut, prCommentAnchor, prDetailsStatus, prDetailsStatusMessage, prThreadDiffUrl } from "../lib/pr-display";
 import { cn } from "../lib/utils";
 import { quoteForChat } from "../lib/worker-message";
 import type { WorkspaceSession } from "../types/workspace";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { PRCommentComposer } from "./PRCommentComposer";
 import { pauseVideos, PRMarkdown } from "./PRMarkdown";
+import { ProductExternalLink } from "./ProductExternalLink";
 import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Pressable } from "./ui/pressable";
@@ -31,6 +32,15 @@ export function prCommentCount(pr: SessionPRSummary): number {
 	return (pr.conversation?.length ?? 0)
 		+ (pr.review.reviews ?? []).filter((review) => review.body?.trim()).length
 		+ (pr.threads ?? []).filter((thread) => thread.comments.length > 0).length;
+}
+
+/** Whether the Comments section shows the comment with this anchor. */
+export function prShowsComment(pr: SessionPRSummary, anchor: string): boolean {
+	return [
+		...(pr.conversation ?? []).map((comment) => comment.url),
+		...(pr.review.reviews ?? []).filter((review) => review.body?.trim()).map((review) => review.reviewUrl),
+		...(pr.threads ?? []).flatMap((thread) => thread.comments.map((comment) => comment.url)),
+	].some((url) => prCommentAnchor(url) === anchor);
 }
 
 type Item =
@@ -122,8 +132,17 @@ const isLong = (body: string) => body.length > 360 || body.split("\n").length > 
 const clampClass = "line-clamp-6 max-h-[6lh] overflow-hidden";
 const roomyTextClass = "text-sm leading-[1.6]";
 
-function useCommentFold(body: string) {
+/** Opens a fold once for each new `reveal`, so the reader can close it again. */
+function useReveal(reveal: number | undefined, open: () => void) {
+	const [revealed, setRevealed] = useState<number>();
+	if (reveal === undefined || reveal === revealed) return;
+	setRevealed(reveal);
+	open();
+}
+
+function useCommentFold(body: string, reveal?: number) {
 	const [expanded, setExpanded] = useState<boolean>();
+	useReveal(reveal, () => setExpanded(true));
 	// Sections and media start open: six lines would cut a picture in half.
 	const open = expanded ?? /<details[\s>]|<img[\s>]|!\[|<video[\s>]|user-attachments\/assets\//i.test(body);
 	const long = isLong(body);
@@ -144,9 +163,9 @@ function useCommentFold(body: string) {
 	};
 }
 
-export function PRCommentBody({ body, roomy }: { body: string; roomy?: boolean }) {
+export function PRCommentBody({ body, reveal, roomy }: { body: string; reveal?: number; roomy?: boolean }) {
 	const { t } = useTranslation();
-	const { long, open, id, setOpen, contentProps } = useCommentFold(body);
+	const { long, open, id, setOpen, contentProps } = useCommentFold(body, reveal);
 	return (
 		<div className="flex min-w-0 flex-col gap-0.5">
 			<div {...contentProps}>
@@ -163,8 +182,9 @@ export function PRCommentBody({ body, roomy }: { body: string; roomy?: boolean }
 	);
 }
 
-function Fold({ children, count, defaultOpen, label, testId }: { children: ReactNode; count: number; defaultOpen: boolean; label: string; testId: string }) {
+function Fold({ children, count, defaultOpen, label, reveal, testId }: { children: ReactNode; count: number; defaultOpen: boolean; label: string; reveal?: number; testId: string }) {
 	const [open, setOpen] = useState(defaultOpen);
+	useReveal(reveal, () => setOpen(true));
 	const id = useId();
 	if (count === 0) return null;
 	return (
@@ -186,7 +206,9 @@ type FootAction = { label: string; icon?: ReactNode; onClick: () => void; disabl
  * Reply in plain sight, with Expand for long text across from it. Everything
  * else sits in its menu.
  */
-export function PRCommentCard({ author, at, body, bot, children, foot, label, location, menu, muted, note, reply, roomy, sent, status }: {
+export function PRCommentCard({ anchor, author, at, body, bot, children, foot, label, location, menu, muted, note, reply, reveal, roomy, sent, status }: {
+	/** Where a link to the comment lands. */
+	anchor?: string;
 	author: string;
 	at?: string | null;
 	body: string;
@@ -205,6 +227,8 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 	note?: ReactNode;
 	/** The reply box, open in place under the card's actions. */
 	reply?: ReactNode;
+	/** A new value opens the card's long text. */
+	reveal?: number;
 	/** Reading size, for the PR's tab; the sidebar stays compact. */
 	roomy?: boolean;
 	sent?: boolean;
@@ -212,10 +236,10 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 	status?: ReactNode;
 }) {
 	const { t } = useTranslation();
-	const { long, open, id, setOpen, contentProps } = useCommentFold(body);
+	const { long, open, id, setOpen, contentProps } = useCommentFold(body, reveal);
 	const menuItems = menu[0] === "separator" ? menu.slice(1) : menu;
 	return (
-		<article aria-label={label} className={cn("flex min-w-0 flex-col rounded-(--radius-control) border border-border", roomy ? "gap-3 px-4 pb-3 text-sm" : "gap-2.5 px-3 pb-2.5 text-control", muted ? "bg-(--color-bg-settings-input)" : "bg-background")}>
+		<article aria-label={label} data-pr-comment={anchor} className={cn("flex min-w-0 flex-col rounded-(--radius-control) border border-border", roomy ? "gap-3 px-4 pb-3 text-sm" : "gap-2.5 px-3 pb-2.5 text-control", muted ? "bg-(--color-bg-settings-input)" : "bg-background")}>
 			<div className={cn("flex min-w-0 items-center gap-2 rounded-t-(--radius-control) border-b border-border bg-card py-2", roomy ? "-mx-4 px-4" : "-mx-3 px-3")}>
 				<PRAvatar bot={bot} name={author} size={roomy ? "lg" : "md"} />
 				<span className="min-w-0 truncate font-medium text-foreground">{author}</span>
@@ -345,12 +369,14 @@ function useAttachmentConsent(location: string) {
 
 export type PRCommentFilter = "all" | "unresolved";
 
-export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewInDiff, pr, session, unresolvedRequest }: {
+export function PRComments({ detailsFailed, detailsUnsupported, hostId, linked, onViewInDiff, pr, session, unresolvedRequest }: {
 	/** The reads of a PR's missing details failed (see usePRDetailsLoad). */
 	detailsFailed?: boolean;
 	/** No details are read for this PR (an AO Cloud control plane without pull-request-actions). */
 	detailsUnsupported?: boolean;
 	hostId?: string;
+	/** The comment a link asked for; a new key asks again. */
+	linked?: { anchor: string; key: number };
 	/** Opens a review thread's file in the diff at its line. */
 	onViewInDiff?: (target: { line?: number; path: string; threadId?: string }) => void;
 	pr: SessionPRSummary;
@@ -364,6 +390,7 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 	const [filterState, setFilterState] = useState<{ url: string; value: PRCommentFilter }>({ url: pr.url, value: "all" });
 	const filter: PRCommentFilter = filterState.url === pr.url ? filterState.value : "all";
 	const setFilter = (value: PRCommentFilter) => setFilterState({ url: pr.url, value });
+	useReveal(linked?.key, () => setFilterState({ url: pr.url, value: "all" }));
 	const unresolvedButtonRef = useRef<HTMLButtonElement>(null);
 	const handledUnresolvedRequest = useRef<number | undefined>(undefined);
 	const focusFilter = useRef(false);
@@ -595,15 +622,19 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 		return quoteForChat(item.comment.author, item.comment.body, prWhere, item.comment.url);
 	};
 
+	const revealOf = (url?: string) => linked && prCommentAnchor(url) === linked.anchor ? linked.key : undefined;
+	const linkedMissing = linked && detailsStatus !== "pending" && !prShowsComment(pr, linked.anchor);
+	const revealResolved = resolved.some((item) => item.kind === "thread" && item.thread.comments.some((comment) => revealOf(comment.url))) ? linked?.key : undefined;
+
 	// A thread's replies as they are; a quote reply without the quote and the @mention of `answering`.
-	const replyList = (replies: { id: string; author: string; isBot: boolean; body: string; createdAt?: string | null }[], answering?: string) => replies.map((reply) => (
-		<div className="flex min-w-0 flex-col gap-1 border-l-2 border-border-strong pl-2.5" data-testid="pr-comment-reply" key={reply.id}>
+	const replyList = (replies: { id: string; author: string; isBot: boolean; body: string; createdAt?: string | null; url?: string }[], answering?: string) => replies.map((reply) => (
+		<div className="flex min-w-0 flex-col gap-1 border-l-2 border-border-strong pl-2.5" data-pr-comment={prCommentAnchor(reply.url)} data-testid="pr-comment-reply" key={reply.id}>
 			<span className="flex min-w-0 items-center gap-1.5 text-control">
 				<PRAvatar bot={reply.isBot} name={reply.author} size="sm" />
 				<span className="truncate font-semibold text-foreground">{reply.author}</span>
 				{reply.createdAt ? <span className="text-muted-foreground">{formatTimeCompact(reply.createdAt)}</span> : null}
 			</span>
-			<PRCommentBody body={answering ? ownWords(reply.body, answering) || reply.body : reply.body} roomy />
+			<PRCommentBody body={answering ? ownWords(reply.body, answering) || reply.body : reply.body} reveal={revealOf(reply.url)} roomy />
 		</div>
 	));
 	const card = (item: Item) => {
@@ -615,6 +646,8 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 			return (
 				<div data-kind="thread" key={item.key}>
 					<PRCommentCard
+						anchor={prCommentAnchor(first?.url)}
+						reveal={revealOf(first?.url)}
 						at={first?.createdAt}
 						author={first?.author ?? ""}
 						body={first?.body ?? ""}
@@ -649,6 +682,8 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 				<div data-kind="review" hidden={unresolvedOnly} key={item.key}>
 					<MainViewVisibleContext.Provider value={mainViewVisible && !unresolvedOnly}>
 						<PRCommentCard
+							anchor={prCommentAnchor(review.reviewUrl)}
+							reveal={revealOf(review.reviewUrl)}
 							at={review.submittedAt}
 							author={review.reviewerId}
 							body={review.body ?? ""}
@@ -682,6 +717,8 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 			<div data-kind="comment" hidden={unresolvedOnly} key={item.key}>
 				<MainViewVisibleContext.Provider value={mainViewVisible && !unresolvedOnly}>
 					<PRCommentCard
+						anchor={prCommentAnchor(comment.url)}
+						reveal={revealOf(comment.url)}
 						at={comment.createdAt}
 						author={comment.author}
 						body={comment.body}
@@ -721,6 +758,14 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 	return (
 		<div className="flex min-w-0 flex-col gap-3 text-sm" data-testid="pr-comments">
 			{consent.dialog}
+			{linkedMissing && !unresolvedOnly ? (
+				<div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-control text-muted-foreground" data-pr-comment={linked.anchor} data-testid="pr-comment-missing" role="status">
+					<span className="min-w-0">{t("pr.comments.linkedMissing")}</span>
+					<Button asChild size="xs" variant="secondary">
+						<ProductExternalLink href={`${prBrowserUrl(pr)}#${linked.anchor}`}>{t("pr.comments.openOnProvider")}</ProductExternalLink>
+					</Button>
+				</div>
+			) : null}
 			{items.length === 0 ? (
 				<p className="m-0 px-0.5 text-xs text-passive">{detailsStatus ? t(prDetailsStatusMessage[detailsStatus]) : t("pr.comments.none")}</p>
 			) : null}
@@ -745,7 +790,7 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 			{resolved.length > 0 ? (
 				<div className="min-w-0" hidden={unresolvedOnly}>
 					<MainViewVisibleContext.Provider value={mainViewVisible && !unresolvedOnly}>
-						<Fold count={resolved.length} defaultOpen={false} label={t("pr.comments.resolvedThreads")} testId="pr-comments-resolved">{resolved.map(card)}</Fold>
+						<Fold count={resolved.length} defaultOpen={false} label={t("pr.comments.resolvedThreads")} reveal={revealResolved} testId="pr-comments-resolved">{resolved.map(card)}</Fold>
 					</MainViewVisibleContext.Provider>
 				</div>
 			) : null}

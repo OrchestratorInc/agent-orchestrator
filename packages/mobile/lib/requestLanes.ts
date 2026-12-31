@@ -42,7 +42,7 @@ export function laneKey(url: string): string {
 	return (match?.[1] ?? url).toLowerCase();
 }
 
-export type RequestPriority = "action" | "background";
+export type RequestPriority = "action" | "background" | "prefetch";
 /**
  * How a request waits in its lane: a read or an action; "long", one that runs
  * for minutes; or "upload", the user's own long request, which never waits.
@@ -55,7 +55,20 @@ export function requestPriority(method: string | undefined): RequestPriority {
 	return verb === "GET" || verb === "HEAD" ? "background" : "action";
 }
 
-type Waiter = { priority: LanePlace; start: () => void };
+type Waiter = { priority: LanePlace; start: () => void; yielded?: boolean };
+
+function nextWaiting(queue: Waiter[]): Waiter {
+	const first = queue[0];
+	if (first.priority === "prefetch" && !first.yielded) {
+		const read = queue.findIndex((other) => other.priority === "background");
+		if (read !== -1) {
+			first.yielded = true;
+			return queue.splice(read, 1)[0];
+		}
+	}
+	return queue.shift()!;
+}
+
 // `long` counts the long requests running; `longQueue` holds those waiting, so
 // one that cannot start never holds up the reads and actions behind it.
 type Lane = { active: number; long: number; queue: Waiter[]; longQueue: Waiter[] };
@@ -81,8 +94,7 @@ export function createRequestLanes(limit = LANE_LIMIT) {
 	const idle = (lane: Lane) => lane.active === 0 && lane.long === 0 && lane.queue.length === 0 && lane.longQueue.length === 0;
 	const startWaiting = (key: string, lane: Lane) => {
 		while (lane.longQueue.length > 0 && lane.long < longLimit) lane.longQueue.shift()!.start();
-		// Actions wait ahead of every read, so the head is always the next to go.
-		while (lane.queue.length > 0 && lane.active < room(lane.queue[0].priority as RequestPriority, lane)) lane.queue.shift()!.start();
+		while (lane.queue.length > 0 && lane.active < room(lane.queue[0].priority as RequestPriority, lane)) nextWaiting(lane.queue).start();
 		if (idle(lane)) lanes.delete(key);
 	};
 	const releaser = (key: string, lane: Lane, place: LanePlace) => {
@@ -145,7 +157,7 @@ export function createRequestLanes(limit = LANE_LIMIT) {
 					reject(abortError());
 				};
 				signal?.addEventListener("abort", onAbort);
-				const firstRead = priority === "action" ? queue.findIndex((other) => other.priority === "background") : -1;
+				const firstRead = priority === "action" ? queue.findIndex((other) => other.priority !== "action") : -1;
 				if (firstRead < 0) queue.push(waiter);
 				else queue.splice(firstRead, 0, waiter);
 			});

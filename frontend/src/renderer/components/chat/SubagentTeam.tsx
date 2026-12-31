@@ -17,9 +17,11 @@ import { createContext, Fragment, useContext, useEffect, useMemo, useState, type
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ChevronRight, Square } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
+import { markSessionLinks } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
 import { SubagentSourceContext } from "../../hooks/subagent-source";
+import { useChatLinkWorkspaces } from "./ChatMarkdown";
 import { ActivityTransition, ChatHostId, ResponseSpinner } from "./ChatTimelineItems";
 import { STARTED_AGENT_MARK_CLASS, STARTED_AGENT_NAME_CLASS, StartedAgentsBubble } from "./StartedAgentsBubble";
 import { SubagentTranscript } from "./SubagentTranscript";
@@ -145,18 +147,18 @@ export function SubagentTeam({
 				// The chat draws no focus rings (styles.css), so keyboard focus is the rows' fill.
 				className="activity-summary-button group/run flex w-full min-w-0 select-none items-center gap-2 py-0.5 text-left outline-none focus-visible:rounded-md focus-visible:bg-interactive-hover [--thread-drop:12px] [--thread-x:9px]"
 			>
-				{/* Overlapping round chips, each bitten where the next sits, so marks with and
-				    without their own fill read alike. A mask, not a halo: the chat's canvas is
-				    clear over the window material, so no fill colour would match it. */}
+				{/* Overlapping bare marks, each bitten where the next sits, so two agents read as
+				    two marks. A mask, not a halo: the chat's canvas is clear over the window
+				    material, so no fill colour would match it. */}
 				<span aria-hidden="true" className="flex shrink-0 items-center -space-x-1">
 					{agents.slice(0, STACKED_AVATARS).map((agent, index, stacked) => (
-						<span
+						<AgentAvatar
 							key={agent.launch.id}
-							// The next chip's centre is 23px in (18px less the 4px overlap, plus 9px); 1px more is the gap.
-							className={cn("grid size-icon-lg shrink-0 place-items-center rounded-full bg-interactive-active", index < stacked.length - 1 && "[mask-image:radial-gradient(circle_at_23px_50%,transparent_10px,#000_10.5px)]")}
-						>
-							<AgentAvatar decorative provider={agent.harness ?? harness ?? "claude-code"} className="size-icon-xs" />
-						</span>
+							decorative
+							provider={agent.harness ?? harness ?? "claude-code"}
+							// The next mark's centre is 23px in (18px less the 4px overlap, plus 9px); 1px more is the gap.
+							className={index < stacked.length - 1 ? "[mask-image:radial-gradient(circle_at_23px_50%,transparent_10px,#000_10.5px)]" : undefined}
+						/>
 					))}
 				</span>
 				<span className="flex min-w-0 items-baseline gap-2">
@@ -489,6 +491,12 @@ function SessionLineText({ agent }: { agent: Subagent }) {
 /** The one line under the name: the report once it is in, otherwise the latest step. */
 function SubagentLineText({ agent }: { agent: Subagent }) {
 	const { t } = useTranslation();
+	const workspaces = useChatLinkWorkspaces();
+	const words = (markdown: string) => {
+		const marked = markSessionLinks(markdown, ({ projectId, sessionId }) =>
+			workspaces.find((workspace) => workspace.id === projectId)?.sessions.find((session) => session.id === sessionId)?.title);
+		return marked.restore(firstLine(plainText(marked.text)));
+	};
 	let text: ReactNode;
 	let value: string;
 	if (agent.state === "failed" && agent.error) {
@@ -496,7 +504,7 @@ function SubagentLineText({ agent }: { agent: Subagent }) {
 		text = <span className="text-destructive">{firstLine(agent.error)}</span>;
 	} else if (agent.state === "done" && agent.report) {
 		value = "report";
-		text = firstLine(plainText(agent.report));
+		text = words(agent.report);
 	} else {
 		const line = latestSubagentLine(agent.steps);
 		value = lineKey(line);
@@ -504,7 +512,7 @@ function SubagentLineText({ agent }: { agent: Subagent }) {
 			// Only a child still at work is starting; one that ended before any step says so.
 			if (!isUnfinished(agent)) value = "empty";
 			text = t(isUnfinished(agent) ? "chat.subagent.line.starting" : "chat.subagent.empty");
-		} else if (line.kind === "said") text = firstLine(plainText(line.text));
+		} else if (line.kind === "said") text = words(line.text);
 		else if (line.kind === "tool") text = line.name;
 		else {
 			const verb = line.kind === "command"

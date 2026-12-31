@@ -2,7 +2,7 @@ import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { CheckStateGlyph, type PRCheckState } from "@aoagents/product-ui";
 import { ArrowRight, ArrowUpRight, Circle, CircleAlert, FileDiff, FileText, MessageSquare, type AppIcon } from "./app-icons";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudPRAccess, useCloudPRDetails } from "../hooks/useCloudPRDetails";
 import { usePRDetailsLoad } from "../hooks/usePRDetailsLoad";
@@ -10,6 +10,7 @@ import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { prefetchPRReview } from "../hooks/usePRReview";
 import { usePRStack } from "../hooks/usePRStack";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
+import { flashChatMessage } from "../lib/chat-flash";
 import { formatTimeCompact } from "../lib/format-time";
 import { MainViewVisibleContext, useMainViewVisible } from "../lib/main-view-visibility";
 import { prBrowserUrl, prCanMerge, prChecksUrl, prCommitCount, prDetailsStatus, prDetailsStatusMessage, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prNounKeys, prReviewers, prSummaryBlockReason, samePRUrl, sessionPRDisplaySummaries, type PRDetailsStatus, type PRReviewer } from "../lib/pr-display";
@@ -26,7 +27,7 @@ import { AppLink } from "./AppLink";
 import { checkKeys, checkTone, listedChecks, PR_CHECKS_SHOWN, sortedChecks } from "./PRCardDetails";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
-import { PRAvatar, PRComments, prCommentCount } from "./PRComments";
+import { PRAvatar, PRComments, prCommentCount, prShowsComment } from "./PRComments";
 import { PRDescriptionBody } from "./PRDescriptionBody";
 import { PRFiles } from "./PRFiles";
 import type { FilesSource } from "../hooks/useSessionWorkspaceFiles";
@@ -357,6 +358,9 @@ function usePrefetchPRFiles({ enabled, hostId, pr, sessionId }: { enabled: boole
 const numberFormat = new Intl.NumberFormat();
 
 const consumedFocusRequests = new WeakSet<{ section: PRTabSection; key: number }>();
+// Outlives the pane, which remounts when the reader comes back to its tab.
+const settledCommentRequests = new WeakSet<{ section: PRTabSection; key: number }>();
+const COMMENT_JUMP_GAP = 12;
 
 /**
  * A PR in its own tab, beside the chat: its state (changed from the pill), title
@@ -374,8 +378,8 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	hostId?: string;
 	/** Opens a file's diff at a line, for a review thread's "View in diff". */
 	onViewInDiff?: (target: { line?: number; path: string; threadId?: string; source?: FilesSource }) => void;
-	/** The part the card asked to show; a new key asks again. */
-	request?: { section: PRTabSection; key: number };
+	/** The part the card asked to show, and the anchor of the comment a link names; a new key asks again. */
+	request?: { section: PRTabSection; key: number; comment?: string };
 	session: WorkspaceSession;
 	url: string;
 	/**
@@ -398,7 +402,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const detailsFailed = session.cloud ? cloudDetails.failed || access.failed : localDetailsFailed;
 	usePRNoChecksClock([pr]);
 	const [section, setSection] = useState<PRTabSection>(request?.section ?? "summary");
-	const [unresolvedRequest, setUnresolvedRequest] = useState<{ url: string; key: number }>();
+	const [unresolvedRequest, setUnresolvedRequest] = useState<{ url: string; key: number; afterLink?: number }>();
 	const scrollerRef = useRef<HTMLDivElement>(null);
 	const stripRef = useRef<HTMLDivElement>(null);
 	const bodyRef = useRef<HTMLDivElement>(null);
@@ -411,7 +415,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 		if (lastHandledRequestKeyRef.current === requestKey) return;
 		lastHandledRequestKeyRef.current = requestKey;
 		setSection(requestSection);
-		if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
+		if (scrollerRef.current && !request.comment) scrollerRef.current.scrollTop = 0;
 		if (!sidebar && !consumedFocusRequests.has(request)) {
 			consumedFocusRequests.add(request);
 			focusOpenRef.current = { from: document.activeElement };
@@ -457,7 +461,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 		if (!ready || !scroller || !strip || !body) return;
 		const clip = () => {
 			const under = strip.getBoundingClientRect().bottom - body.getBoundingClientRect().top;
-			body.style.clipPath = under > 0 ? `inset(${under}px 0 0 0)` : "";
+			body.style.clipPath = under > 0 ? `inset(${under}px -4px 0)` : "";
 			// The files scroll inside a box that fills the pane under the stuck tabs.
 			scroller.style.setProperty("--pr-files-height", `${Math.max(0, scroller.clientHeight - strip.offsetHeight)}px`);
 		};
@@ -483,6 +487,35 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 		if (!scroller || !body) return;
 		scroller.scrollTop = Math.min(scroller.scrollTop, stuckAt(scroller, body));
 	};
+	const linkedAnchor = request?.comment;
+	const linkedKey = linkedAnchor ? request?.key : undefined;
+	const linkedFound = Boolean(pr && linkedAnchor && prShowsComment(pr, linkedAnchor));
+	const linkedMissing = Boolean(pr && linkedAnchor && !linkedFound && prDetailsStatus(pr, { failed: detailsFailed, unsupported: detailsUnsupported }) !== "pending");
+	const waitsForComment = Boolean(request && linkedAnchor && onScreen && ready && shownSection === "comments");
+	useLayoutEffect(() => {
+		const scroller = scrollerRef.current;
+		if (!waitsForComment || !request || !scroller || settledCommentRequests.has(request)) return;
+		const settle = () => settledCommentRequests.add(request);
+		// Runs once the pane has a size, after the router restores its old scroll position.
+		const jump = new ResizeObserver(() => {
+			const target = scroller.querySelector<HTMLElement>(`[data-pr-comment="${linkedAnchor}"]`);
+			if (!target || scroller.clientHeight === 0) return;
+			jump.disconnect();
+			if (settledCommentRequests.has(request)) return;
+			scroller.scrollTop += target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - (stripRef.current?.offsetHeight ?? 0) - COMMENT_JUMP_GAP;
+			if (!linkedFound) return;
+			settle();
+			flashChatMessage(target);
+		});
+		if (linkedFound || linkedMissing) jump.observe(scroller);
+		// A comment that arrives later still gets its jump, unless the reader has moved on.
+		const moves = ["wheel", "pointerdown", "keydown"] as const;
+		for (const move of moves) scroller.addEventListener(move, settle, { passive: true });
+		return () => {
+			jump.disconnect();
+			for (const move of moves) scroller.removeEventListener(move, settle);
+		};
+	}, [linkedAnchor, linkedFound, linkedMissing, request, waitsForComment]);
 	// The files scroll in their own box, which would scroll before the pane
 	// does. Scrolling down tucks the header away first, as a page would, and
 	// only then reaches the diff; scrolling up at its top brings the header back.
@@ -515,7 +548,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const comments = prCommentCount(pr);
 	const showUnresolved = () => {
 		show("comments");
-		setUnresolvedRequest((current) => ({ url, key: (current?.key ?? 0) + 1 }));
+		setUnresolvedRequest((current) => ({ url, key: (current?.key ?? 0) + 1, afterLink: linkedKey }));
 	};
 	// The PR's own commits as the provider counts them, once its details are read.
 	const commitCount = prCommitCount(pr);
@@ -599,7 +632,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 						</TabsContent>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="comments">
 							<MainViewVisibleContext.Provider value={onScreen && shownSection === "comments"}>
-								<PRComments detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} onViewInDiff={viewInDiff} pr={pr} session={session} unresolvedRequest={unresolvedRequest?.url === url ? unresolvedRequest.key : undefined} />
+								<PRComments detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} linked={request && linkedAnchor ? { anchor: linkedAnchor, key: request.key } : undefined} onViewInDiff={viewInDiff} pr={pr} session={session} unresolvedRequest={unresolvedRequest?.url === url && (linkedKey === undefined || unresolvedRequest.afterLink === linkedKey) ? unresolvedRequest.key : undefined} />
 							</MainViewVisibleContext.Provider>
 						</TabsContent>
 						{hasFiles ? (

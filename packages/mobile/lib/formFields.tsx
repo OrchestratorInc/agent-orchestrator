@@ -13,6 +13,7 @@ import {
 	multilineTextAlignment,
 	onSubmit,
 	scrollContentBackground,
+	scrollIndicators,
 	scrollDismissesKeyboard,
 	submitLabel,
 	textContentType,
@@ -40,7 +41,7 @@ export type { FormPasswordFieldProps, FormTextFieldProps, FormTextFieldRowProps,
  * named theme carries into native settings pages. Actions take the accent.
  */
 export function formModifiers(t: Theme): ModifierConfig[] {
-	return [scrollContentBackground("hidden"), background(t.bgBase), tint(t.accent), scrollDismissesKeyboard("interactively"), keyboardClearance()];
+	return [scrollContentBackground("hidden"), scrollIndicators("hidden"), background(t.bgBase), tint(t.accent), scrollDismissesKeyboard("interactively"), keyboardClearance()];
 }
 
 
