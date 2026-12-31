@@ -26,7 +26,7 @@ vi.mock("./agent-viewer", async (importOriginal) => {
 	};
 });
 
-import { createCloudAgentProxy, retryAfterMs, type CloudAgentProxy } from "./cloud-agent-proxy";
+import { createCloudAgentProxy, retryAfterMs, stalledWriteMs, type CloudAgentProxy } from "./cloud-agent-proxy";
 
 type Seen = { method: string; url: string; auth?: string; cookie?: string; origin?: string; body: string };
 
@@ -88,7 +88,7 @@ function send(agent: URL, method: string, target: string, headers: Record<string
 }
 
 // The raw handshake, so a refused upgrade shows as the socket closing unanswered.
-function upgrade(agent: URL, origin?: string, host = agent.host): Promise<string> {
+function upgrade(agent: URL, origin?: string, host = agent.host, target = "/ws/cdp?token=null"): Promise<string> {
 	return new Promise((resolve) => {
 		const socket = tlsConnect({ host: "127.0.0.1", port: Number(agent.port), ...trust(agent) });
 		let data = "";
@@ -98,7 +98,7 @@ function upgrade(agent: URL, origin?: string, host = agent.host): Promise<string
 		});
 		socket.on("close", () => resolve(data));
 		socket.on("error", () => undefined);
-		socket.on("secureConnect", () => socket.write(`GET /ws/cdp?token=null HTTP/1.1\r\nHost: ${host}\r\n${origin ? `Origin: ${origin}\r\n` : ""}Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGVzdA==\r\nSec-WebSocket-Version: 13\r\n\r\n`));
+		socket.on("secureConnect", () => socket.write(`GET ${target} HTTP/1.1\r\nHost: ${host}\r\n${origin ? `Origin: ${origin}\r\n` : ""}Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGVzdA==\r\nSec-WebSocket-Version: 13\r\n\r\n`));
 	});
 }
 
@@ -239,6 +239,32 @@ describe("cloud agent proxy", () => {
 		expect(seen).toHaveLength(count);
 	});
 
+	it("serves DevTools for one page, never the browser's other debugging routes", async () => {
+		const { baseUrl, seen } = await startCp();
+		proxy = createCloudAgentProxy(() => dataDir);
+		const agent = new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1"));
+		const count = seen.length;
+		for (const target of ["/devtools/browser/0123456789ABCDEF0123456789ABCDEF", "/devtools/page/0123456789ABCDEF0123456789ABCDEF", "/devtools/page", "/devtools/", "/devtools/other", "/devtools/other/route", "/json/version", "/json/list"]) {
+			expect((await send(agent, "GET", target)).status, target).toBe(404);
+		}
+		const page = "/devtools/page/0123456789ABCDEF0123456789ABCDEF";
+		// Its socket: from the viewer's origin only, and never the browser's.
+		expect(await upgrade(agent, "https://evil.example", agent.host, page)).toBe("");
+		expect(await upgrade(agent, undefined, agent.host, page)).toBe("");
+		expect(await upgrade(agent, "devtools://devtools", agent.host, page)).toBe("");
+		expect(await upgrade(agent, "devtools://devtools", agent.host, "/devtools/browser/0123456789ABCDEF0123456789ABCDEF")).toBe("");
+		expect(await upgrade(agent, "devtools://devtools", agent.host, "/devtools/page/0123456789abcdef0123456789abcdef")).toBe("");
+		expect(await upgrade(agent, "devtools://devtools", agent.host, "/ws/cdp")).toBe("");
+		expect(seen).toHaveLength(count);
+		expect((await send(agent, "GET", "/devtools/inspector.html?wss=x")).status).toBe(200);
+		expect(seen.at(-1)?.url).toContain("/agent-browser/devtools/inspector.html?wss=x");
+		expect((await send(agent, "GET", "/devtools/core/i18n/locales/en-US.json")).status).toBe(200);
+		expect((await send(agent, "GET", "/devtools/third_party/codemirror.next/codemirror.next.js")).status).toBe(200);
+		for (const tail of ["a..b.js", "dir./file.js"]) {
+			expect((await send(agent, "GET", `/devtools/${tail}`)).status).toBe(404);
+		}
+	});
+
 	it("answers 502 when the control plane is unreachable", async () => {
 		const { baseUrl } = await startCp();
 		proxy = createCloudAgentProxy(() => dataDir);
@@ -249,7 +275,7 @@ describe("cloud agent proxy", () => {
 		expect((await send(agent, "GET", "/v/cdp")).status).toBe(502);
 	});
 
-	it("bridges the viewer's socket to the control plane with the bearer", async () => {
+	it.each(["ws/cdp?token=null", "devtools/page/0123456789ABCDEF0123456789ABCDEF"])("bridges the same-origin %s socket to the control plane with the bearer", async (tail) => {
 		const { baseUrl } = await startCp();
 		const wss = new WebSocketServer({ noServer: true });
 		let upgradeUrl = "";
@@ -263,14 +289,17 @@ describe("cloud agent proxy", () => {
 		});
 		proxy = createCloudAgentProxy(() => dataDir);
 		const agent = new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1"));
-		const viewer = new WebSocket(`wss://127.0.0.1:${agent.port}/ws/cdp?token=null`, { ...trust(agent), origin: agent.origin, headers: { Host: agent.host, Cookie: "session=viewer" } });
+		const disconnected = vi.fn();
+		proxy.onPageDisconnected(disconnected);
+		const devtools = tail.startsWith("devtools/");
+		const viewer = new WebSocket(`wss://127.0.0.1:${agent.port}/${tail}${devtools ? "?window=7" : ""}`, { ...trust(agent), origin: agent.origin, headers: { Host: agent.host, Cookie: "session=viewer" } });
 		const echoed = await new Promise<string>((resolve, reject) => {
 			viewer.once("error", reject);
 			viewer.once("open", () => viewer.send("hello"));
 			viewer.once("message", (data) => resolve(String(data)));
 		});
 		expect(echoed).toBe("echo hello");
-		expect(upgradeUrl).toBe(route("ws/cdp?token=null"));
+		expect(upgradeUrl).toBe(route(tail));
 		expect(upgradeAuth).toBe("Bearer cloud-token");
 		expect(upgradeCookie).toBeUndefined();
 		// Either side closing closes the other.
@@ -278,8 +307,156 @@ describe("cloud agent proxy", () => {
 		const closed = new Promise<void>((resolve) => viewer.once("close", () => resolve()));
 		upstream.close();
 		await closed;
+		if (devtools) expect(disconnected.mock.calls).toEqual([["7", true]]);
+		else expect(disconnected).not.toHaveBeenCalled();
 		wss.close();
 	});
+
+	it.each(["refused", "signed out"])("says a DevTools window never got its page when the connection is %s", async (reason) => {
+		const { baseUrl } = await startCp();
+		cp?.on("upgrade", (_req, socket) => socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"));
+		proxy = createCloudAgentProxy(() => dataDir);
+		const agent = new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1"));
+		const disconnected = vi.fn();
+		proxy.onPageDisconnected(disconnected);
+		if (reason === "signed out") token.value = null;
+		expect(await upgrade(agent, agent.origin, agent.host, "/devtools/page/0123456789ABCDEF0123456789ABCDEF?window=7")).toBe("");
+		expect(disconnected.mock.calls).toEqual([["7", false]]);
+	});
+
+	it("says a DevTools window lost its page when it sends more than the proxy takes", async () => {
+		const { baseUrl } = await startCp();
+		const wss = new WebSocketServer({ noServer: true });
+		cp?.on("upgrade", (req, socket, head) => wss.handleUpgrade(req, socket, head, () => undefined));
+		proxy = createCloudAgentProxy(() => dataDir);
+		const agent = new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1"));
+		const disconnected = vi.fn();
+		proxy.onPageDisconnected(disconnected);
+		const viewer = new WebSocket(`wss://127.0.0.1:${agent.port}/devtools/page/0123456789ABCDEF0123456789ABCDEF?window=7`, { ...trust(agent), origin: agent.origin, headers: { Host: agent.host } });
+		viewer.on("error", () => undefined);
+		await new Promise<void>((resolve) => viewer.once("open", resolve));
+		viewer.send(Buffer.alloc(64 * 1024 * 1024 + 1));
+		await vi.waitFor(() => expect(disconnected.mock.calls).toEqual([["7", true]]), { timeout: 5_000 });
+		viewer.terminate();
+		wss.close();
+	});
+
+	it("names only the window that lost its page, and all of them on proxy shutdown", async () => {
+		const { baseUrl } = await startCp();
+		const wss = new WebSocketServer({ noServer: true });
+		const upstreams: WebSocket[] = [];
+		cp?.on("upgrade", (req, socket, head) => wss.handleUpgrade(req, socket, head, (ws) => upstreams.push(ws)));
+		proxy = createCloudAgentProxy(() => dataDir);
+		const agent = new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1"));
+		const disconnected = vi.fn();
+		proxy.onPageDisconnected(disconnected);
+		const connectInspector = async (window: number) => {
+			const viewer = new WebSocket(`wss://127.0.0.1:${agent.port}/devtools/page/0123456789ABCDEF0123456789ABCDEF?window=${window}`, { ...trust(agent), origin: agent.origin, headers: { Host: agent.host } });
+			await new Promise<void>((resolve, reject) => viewer.once("open", resolve).once("error", reject));
+			return viewer;
+		};
+		const old = await connectInspector(1);
+		const left = await connectInspector(2);
+		await connectInspector(3);
+		// The same window after a reload, before its last connection is gone.
+		const replacement = await connectInspector(3);
+		const oldClosed = new Promise<void>((resolve) => old.once("close", () => resolve()));
+		upstreams[0]!.close();
+		await oldClosed;
+		// One that closes by itself needs no telling.
+		left.close();
+		upstreams[2]!.close();
+		await vi.waitFor(() => expect(wss.clients.size).toBe(1));
+		expect(disconnected.mock.calls).toEqual([["1", true]]);
+		expect(replacement.readyState).toBe(WebSocket.OPEN);
+		const replacementClosed = new Promise<void>((resolve) => replacement.once("close", () => resolve()));
+		await proxy.close();
+		await replacementClosed;
+		expect(disconnected.mock.calls).toEqual([["1", true], [undefined, true]]);
+		await vi.waitFor(() => expect(wss.clients.size).toBe(0));
+		wss.close();
+	});
+
+	it.each([
+		["to the viewer", "drain"],
+		["to the control plane", "drain"],
+		["to the viewer", "close"],
+		["to the control plane", "close"],
+	])("bounds a stalled sender %s during %s", async (direction, action) => {
+		const { baseUrl } = await startCp();
+		const wss = new WebSocketServer({ noServer: true });
+		const connected = new Promise<WebSocket>((resolve) => {
+			cp?.on("upgrade", (req, socket, head) => wss.handleUpgrade(req, socket, head, resolve));
+		});
+		proxy = createCloudAgentProxy(() => dataDir, undefined, action === "close" ? () => 1_000 : undefined);
+		const agent = new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1"));
+		const disconnected = vi.fn();
+		proxy.onPageDisconnected(disconnected);
+		const viewer = new WebSocket(`wss://127.0.0.1:${agent.port}/devtools/page/0123456789ABCDEF0123456789ABCDEF?window=7`, { ...trust(agent), origin: agent.origin, headers: { Host: agent.host } });
+		await new Promise<void>((resolve, reject) => viewer.once("open", resolve).once("error", reject));
+		const upstream = await connected;
+		const [sender, reader] = direction === "to the viewer" ? [upstream, viewer] : [viewer, upstream];
+		let received = 0;
+		reader.on("message", (data: Buffer) => (received += data.length));
+		reader.pause();
+		const chunk = Buffer.alloc(1024 * 1024);
+		const total = 64;
+		for (let sent = 0; sent < total; sent++) sender.send(chunk);
+		for (let last = -1; last !== sender.bufferedAmount; ) {
+			last = sender.bufferedAmount;
+			await new Promise((resolve) => setTimeout(resolve, 300));
+		}
+		expect(sender.bufferedAmount).toBeGreaterThan(total * chunk.length / 2);
+		if (action === "close") {
+			sender.close();
+			await vi.waitFor(() => expect(sender.readyState).toBe(WebSocket.CLOSED), { timeout: 5_000 });
+			expect(reader.isPaused).toBe(true);
+			expect(disconnected.mock.calls).toEqual([["7", true]]);
+		} else {
+			reader.resume();
+			await vi.waitFor(() => expect(received).toBe(total * chunk.length), { timeout: 10_000 });
+		}
+		viewer.terminate();
+		upstream.terminate();
+		wss.close();
+	}, 15_000);
+
+	it("lets one large message finish on a slow link, within a bound", async () => {
+		const { baseUrl } = await startCp();
+		const wss = new WebSocketServer({ noServer: true });
+		const connected = new Promise<WebSocket>((resolve) => {
+			cp?.on("upgrade", (req, socket, head) => wss.handleUpgrade(req, socket, head, resolve));
+		});
+		const base = 300;
+		proxy = createCloudAgentProxy(() => dataDir, undefined, (waiting) => base + waiting / 2_048);
+		const agent = new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1"));
+		const viewer = new WebSocket(`wss://127.0.0.1:${agent.port}/devtools/page/0123456789ABCDEF0123456789ABCDEF`, { ...trust(agent), origin: agent.origin, headers: { Host: agent.host } });
+		await new Promise<void>((resolve, reject) => viewer.once("open", resolve).once("error", reject));
+		const upstream = await connected;
+		const closed = vi.fn();
+		viewer.once("close", closed);
+		let received = 0;
+		upstream.on("message", (data: Buffer) => (received = data.length));
+		upstream.pause();
+		const message = Buffer.alloc(32 * 1024 * 1024);
+		viewer.send(message);
+		for (const until = Date.now() + base * 5; Date.now() < until; ) {
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			upstream.resume();
+			await new Promise((resolve) => setImmediate(resolve));
+			upstream.pause();
+		}
+		expect(received).toBe(0);
+		expect(closed).not.toHaveBeenCalled();
+		upstream.resume();
+		await vi.waitFor(() => expect(received).toBe(message.length), { timeout: 5_000 });
+		viewer.terminate();
+		wss.close();
+		const mib = 1024 * 1024;
+		expect(stalledWriteMs(mib)).toBeLessThan(130_000);
+		expect(stalledWriteMs(64 * mib)).toBeGreaterThan((64 * mib * 8) / 1_000);
+		expect(stalledWriteMs(512 * mib)).toBeLessThan(11 * 60_000);
+	}, 15_000);
 
 	it("refuses a socket from another origin or for an unknown host", async () => {
 		const { baseUrl } = await startCp();

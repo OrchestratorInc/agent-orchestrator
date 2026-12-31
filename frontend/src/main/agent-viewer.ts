@@ -5,6 +5,9 @@ import type { AddressInfo, Server } from "node:net";
 // alike. Their sockets differ: one tunnels to the host's daemon, the other
 // opens a WebSocket to the control plane with the person's bearer.
 
+/** One page's DevTools socket on an agent viewer's origin (Chromium's target ids). */
+export const DEVTOOLS_PAGE_TAIL = /^devtools\/page\/[A-F0-9]{32}$/;
+
 /** Connection-specific headers: meaningless past one hop, and an HTTP/2 response refuses them. */
 export const HOP_BY_HOP_HEADERS = ["connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "te", "http2-settings"];
 

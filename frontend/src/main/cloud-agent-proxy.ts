@@ -8,7 +8,7 @@ import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { WebSocket, WebSocketServer } from "ws";
-import { agentBrowserRunning, agentViewerUrl, HOP_BY_HOP_HEADERS, listenOnStablePort } from "./agent-viewer";
+import { agentBrowserRunning, agentViewerUrl, DEVTOOLS_PAGE_TAIL, HOP_BY_HOP_HEADERS, listenOnStablePort } from "./agent-viewer";
 import { getCloudAccessToken } from "./cloud-auth";
 import { sameControlPlaneUrl, type ControlPlaneUrlResolver } from "./cloud-control-plane-url";
 import { parseCloudBaseUrl } from "./cloud-cp-proxy";
@@ -29,8 +29,12 @@ export type CloudAgentProxy = {
 	agentBrowserUrl: (baseUrl: unknown, orgId: unknown, sessionId: unknown, startBrowser?: unknown) => Promise<string>;
 	/** Whether a URL is one of the agent-browser viewers this proxy serves now. */
 	isAgentBrowserUrl: (url: string) => boolean;
+	/** Calls listener with a DevTools window's id when its page connection is lost, or failed before it was up (connected: false), and with no id when the proxy closes under all of them. Not when the window left first. */
+	onPageDisconnected: (listener: PageDisconnected) => () => void;
 	close: () => Promise<void>;
 };
+
+export type PageDisconnected = (window: string | undefined, connected: boolean) => void;
 
 type Target = { base: URL; orgId: string; sessionId: string };
 type Running = { port: number; hosts: Map<string, Target>; stop: () => Promise<void> };
@@ -43,8 +47,15 @@ type ProxyResponse = Writable & { headersSent: boolean; writeHead(status: number
 // viewer keeps its storage, and cannot be guessed without this file.
 const SECRET_FILE = "cloud-agent-browser.key";
 const ID = /^[\w-]{1,128}$/;
-// The viewer's own routes, by method; its socket is ws/cdp.
-const GET_TAILS = /^(?:v\/cdp|stats|download\/[\w-]+)$/;
+// The viewer's own routes, by method; its socket is ws/cdp. DevTools for one
+// tab: the front end's files and that page's socket (never the browser's).
+const GET_TAILS = /^(?:v\/cdp|stats|download\/[\w-]+|devtools\/(?:\w[\w-]*(?:\.\w[\w-]*)*\/)*\w[\w-]*(?:\.\w[\w-]*)*\.(?:html|js|mjs|css|json|map|svg|png|avif|webp|gif|wasm|ttf|woff2?))$/;
+// DevTools sends large messages (heap snapshots, traces). The control plane
+// takes up to 64 MiB from the window; past 512 MiB no JavaScript string holds one.
+const DEVTOOLS_MAX_CLIENT_MESSAGE = 64 * 1024 * 1024;
+const DEVTOOLS_MAX_PAGE_MESSAGE = 512 * 1024 * 1024;
+// Past this much waiting for a slow reader, a socket's other side is paused.
+const MAX_SOCKET_BACKLOG = 1024 * 1024;
 const STRIP_REQUEST_HEADERS = new Set(["host", "origin", "cookie", "authorization", "proxy-authorization", ...HOP_BY_HOP_HEADERS]);
 // The CP's cookies are not the viewer's.
 const STRIP_RESPONSE_HEADERS = new Set([...HOP_BY_HOP_HEADERS, "set-cookie"]);
@@ -65,6 +76,42 @@ async function loadSecret(dataDir: string): Promise<Buffer> {
 	return secret;
 }
 
+// How long a paused side waits for a stuck write before both ends close. A write
+// reports nothing until all of it is out, so large ones get time for 1 Mbit/s.
+export function stalledWriteMs(waitingBytes: number): number {
+	return 120_000 + Math.min(waitingBytes, DEVTOOLS_MAX_CLIENT_MESSAGE) / 125;
+}
+
+function relay(from: WebSocket, to: WebSocket, stalledMs: typeof stalledWriteMs, onStalled: () => void): void {
+	let stalled: ReturnType<typeof setTimeout> | undefined;
+	const clearStall = () => {
+		clearTimeout(stalled);
+		stalled = undefined;
+	};
+	from.once("close", clearStall);
+	to.once("close", clearStall);
+	from.on("message", (data, isBinary) => {
+		if (to.readyState !== WebSocket.OPEN) return;
+		to.send(data, { binary: isBinary }, () => {
+			if (to.bufferedAmount <= MAX_SOCKET_BACKLOG) {
+				clearStall();
+				if (from.isPaused) from.resume();
+			}
+		});
+		if (to.bufferedAmount > MAX_SOCKET_BACKLOG) {
+			from.pause();
+			stalled ??= setTimeout(() => {
+				onStalled();
+				from.terminate();
+				to.terminate();
+			}, stalledMs(to.bufferedAmount));
+			stalled.unref();
+		}
+	});
+	// A paused socket would not finish its own close.
+	to.once("close", () => from.resume());
+}
+
 function cpUrl({ base, orgId, sessionId }: Target, tail: string, search = ""): URL {
 	const basePath = base.pathname.replace(/\/+$/, "");
 	return new URL(`${base.origin}${basePath}/api/cloud/v1/orgs/${encodeURIComponent(orgId)}/sessions/${encodeURIComponent(sessionId)}/agent-browser/${tail}${search}`);
@@ -82,7 +129,10 @@ export function retryAfterMs(header: string | null): number {
  * controlPlaneUrl, when given, is the configured control plane: the bearer
  * goes only there, and a session named on any other gets no agent browser.
  */
-export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?: ControlPlaneUrlResolver): CloudAgentProxy {
+export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?: ControlPlaneUrlResolver, stalledMs = stalledWriteMs): CloudAgentProxy {
+	const disconnected = new Set<PageDisconnected>();
+	// Each DevTools window's current connection: a reload can outrun the end of its last one.
+	const pageConnections = new Map<string, () => void>();
 	const bearer = async (): Promise<string | null> => (await getCloudAccessToken(getDataDir()).catch(() => null)) || null;
 	let secret: Promise<Buffer> | undefined;
 	const loadKey = (): Promise<Buffer> =>
@@ -100,6 +150,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 		const hosts = new Map<string, Target>();
 		const sockets = new Set<TLSSocket>();
 		const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
+		const devtoolsWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: DEVTOOLS_MAX_CLIENT_MESSAGE });
 		let port = 0;
 
 		// The registered session a request is for, the viewer's own origin, and
@@ -176,26 +227,51 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 
 		const handleUpgrade = async (req: IncomingMessage, socket: Socket, head: Buffer): Promise<void> => {
 			const found = route(req.headers.host, req.url);
-			if (!found || found.tail !== "ws/cdp" || req.headers.origin !== found.origin) return void socket.destroy();
-			const token = await bearer();
-			if (!token || socket.destroyed) return void socket.destroy();
-			const url = cpUrl(found.target, found.tail, found.search);
-			url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-			const upstream = new WebSocket(url, { headers: { authorization: `Bearer ${token}` }, perMessageDeflate: false, handshakeTimeout: 8_000 });
+			if (!found) return void socket.destroy();
+			const origin = req.headers.origin;
+			const devtools = DEVTOOLS_PAGE_TAIL.test(found.tail);
+			if (origin !== found.origin || !(devtools || found.tail === "ws/cdp")) return void socket.destroy();
 			let client: WebSocket | undefined;
+			const window = devtools ? new URLSearchParams(found.search).get("window") : null;
+			const pageLost = () => {
+				if (!window || pageConnections.get(window) !== pageLost) return;
+				pageConnections.delete(window);
+				for (const listener of disconnected) listener(window, client !== undefined);
+			};
+			if (window) pageConnections.set(window, pageLost);
+			// The window left by itself: nothing to tell it.
+			socket.once("close", () => {
+				if (window && pageConnections.get(window) === pageLost) pageConnections.delete(window);
+			});
+			const token = await bearer();
+			if (socket.destroyed) return;
+			if (!token) {
+				pageLost();
+				return void socket.destroy();
+			}
+			const url = cpUrl(found.target, found.tail, devtools ? "" : found.search);
+			url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+			const upstream = new WebSocket(url, {
+				headers: { authorization: `Bearer ${token}` }, perMessageDeflate: false, handshakeTimeout: 8_000,
+				...(devtools ? { maxPayload: DEVTOOLS_MAX_PAGE_MESSAGE } : {}),
+			});
 			// Unheard, a socket error would crash the main process; "close" follows it.
 			upstream.on("error", (error: Error) => warn(`control plane socket failed (${error.message})`));
 			const abandon = () => upstream.terminate();
 			socket.once("close", abandon);
-			upstream.once("close", () => (client ? client.close() : socket.destroy()));
+			upstream.once("close", () => {
+				if (!client || client.readyState === WebSocket.OPEN) pageLost();
+				if (client) client.close(); else socket.destroy();
+			});
 			upstream.once("open", () => {
 				socket.off("close", abandon);
 				if (socket.destroyed) return void upstream.terminate();
-				wss.handleUpgrade(req, socket, head, (accepted) => {
+				(devtools ? devtoolsWss : wss).handleUpgrade(req, socket, head, (accepted) => {
 					client = accepted;
-					accepted.on("error", () => undefined);
-					accepted.on("message", (data, isBinary) => upstream.send(data, { binary: isBinary }));
-					upstream.on("message", (data, isBinary) => accepted.send(data, { binary: isBinary }));
+					// A message it cannot take, such as one past maxPayload.
+					accepted.on("error", pageLost);
+					relay(accepted, upstream, stalledMs, pageLost);
+					relay(upstream, accepted, stalledMs, pageLost);
 					accepted.once("close", () => upstream.close());
 				});
 			});
@@ -247,6 +323,10 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 	};
 
 	return {
+		onPageDisconnected: (listener) => {
+			disconnected.add(listener);
+			return () => { disconnected.delete(listener); };
+		},
 		agentBrowserUrl: async (baseUrl, orgId, sessionId, startBrowser) => {
 			const base = parseCloudBaseUrl(baseUrl);
 			if (typeof orgId !== "string" || typeof sessionId !== "string" || !ID.test(orgId) || !ID.test(sessionId)) {
@@ -301,6 +381,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			const closing = current;
 			current = undefined;
 			live = undefined;
+			if (closing) for (const listener of disconnected) listener(undefined, true);
 			await (await closing?.catch(() => undefined))?.stop();
 		},
 	};

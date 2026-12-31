@@ -589,6 +589,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     // by itself, unless it failed to load while the host was away (an error
     // page, without the viewer's script): that one loads again.
     if (url && options.isAgentBrowserUrl?.(url)) {
+      session.cloudAgentViewer = Boolean(options.agentDevTools?.handles(url));
       const agentTabs = [...session.tabs.values()].filter((tab) => tab.agentTab !== undefined);
       if (input.show) {
         const entry = await openPersonAgentPage(session, url);

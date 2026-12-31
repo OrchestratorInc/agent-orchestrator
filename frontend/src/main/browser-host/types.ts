@@ -365,6 +365,20 @@ export type BrowserViewHostOptions = {
   // Whether a tab's URL is AO's own agent-browser viewer (a connected remote
   // host's): only those may report the remote page a tab shows.
   isAgentBrowserUrl?: (url: string) => boolean;
+  // DevTools for an agent tab's remote page, in a window of its own (the
+  // tab's own DevTools would inspect the viewer). open/toggle answer false
+  // for a tab that has none.
+  agentDevTools?: {
+    open: (viewerUrl: string, page: string | undefined, title?: string) => boolean;
+    toggle: (viewerUrl: string, page: string | undefined, title?: string) => boolean;
+    close: (viewerUrl: string, page: string | undefined) => boolean;
+    isOpen: (viewerUrl: string, page: string | undefined) => boolean;
+    /** Whether a tab with this viewer gets the page's DevTools window (never the viewer's own). */
+    handles: (viewerUrl: string) => boolean;
+    closeAll: () => void;
+    /** Called when one of its windows closes, however it closed. Returns how to stop. */
+    onClosed: (listener: () => void) => () => void;
+  };
   mainWindow: BrowserWindowLike;
   shellWebContents?: WebContents;
   emptyPageColor?: () => string;
@@ -665,6 +679,8 @@ export type BrowserSessionEntry = {
   // Agent tabs are numbered apart (a1, a2, ...) and kept from agent-browser:
   // it numbers the tabs it knows t1, t2, ... and AO relies on those matching.
   agentTabNumber?: number;
+  // Whether its agent tabs show a cloud viewer; kept when that viewer goes stale.
+  cloudAgentViewer?: boolean;
   // A Cloud session: the person's new tabs open in the sandbox's browser.
   newTabsInCloud?: boolean;
   // New sandbox pages the person asked for that no viewer has listed yet.

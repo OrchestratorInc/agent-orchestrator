@@ -238,6 +238,7 @@ import { registerCloudShareIpc } from "./main/cloud-share-ipc";
 import { DaemonShareLinkRecords } from "./main/cloud-share-links";
 import { registerSessionShareUrlsIpc, SessionShareUrls } from "./main/session-share-urls";
 import { createCloudAgentProxy } from "./main/cloud-agent-proxy";
+import { createAgentDevTools } from "./main/agent-devtools-window";
 import { createCloudDesktopProxy, rendererOriginOf } from "./main/cloud-desktop-proxy";
 import { installCloudCpProxy } from "./main/cloud-cp-proxy";
 import { clearFolderImports, isChosenFolder, registerCloudFolderPushIpc, rememberChosenFolder } from "./main/cloud-folder-push";
@@ -1745,6 +1746,15 @@ async function createWindowInternal(): Promise<void> {
 		// Agent tabs: only a connected host's or a cloud session's own
 		// agent-browser viewer may report the remote page a Browser tab shows.
 		isAgentBrowserUrl: (url) => remoteRegistry.isAgentBrowserUrl(url) || cloudAgentProxy.isAgentBrowserUrl(url),
+		// DevTools (toolbar button, Cmd+Option+I) on a cloud agent tab open the
+		// remote page's, in a window of their own.
+		agentDevTools: createAgentDevTools({
+			createWindow: (options) => new BrowserWindow(options),
+			session: () => session.fromPartition("ao-agent-devtools"),
+			isCloudAgentViewer: (url) => cloudAgentProxy.isAgentBrowserUrl(url),
+			onPageDisconnected: (listener) => cloudAgentProxy.onPageDisconnected(listener),
+			onLoadFailed: () => dialog.showErrorBox("DevTools did not open", "This Cloud browser did not serve its DevTools. It may be offline or not support them yet."),
+		}),
 		mainWindow,
 		shellWebContents,
 		emptyPageColor: () => (nativeTheme.shouldUseDarkColors ? NATIVE_WINDOW_BACKGROUND_DARK : NATIVE_WINDOW_BACKGROUND_LIGHT),
@@ -5495,7 +5505,7 @@ ipcMain.handle("cloudCp:desktopEndpoint", (_event, baseUrl: unknown, orgId: unkn
 	cloudDesktopProxy.desktopEndpoint(baseUrl, orgId, sessionId));
 
 function focusCloudWindow(): void {
-	const window = BaseWindow.getAllWindows()[0];
+	const window = mainWindow;
 	if (!window) return;
 	if (window.isMinimized()) window.restore();
 	showWindow(window);
@@ -5706,7 +5716,7 @@ app.on("second-instance", (_event, argv) => {
 			if (windowRequestedAt > 0) focusMainWindow();
 			return;
 		}
-		const window = BaseWindow.getAllWindows()[0];
+		const window = mainWindow;
 		if (window) {
 			if (window.isMinimized()) window.restore();
 			showWindow(window);
@@ -5725,7 +5735,7 @@ app.on("second-instance", (_event, argv) => {
 		if (windowRequestedAt > 0) focusMainWindow();
 		return;
 	}
-	const window = BaseWindow.getAllWindows()[0];
+	const window = mainWindow;
 	if (!window) return;
 	if (window.isMinimized()) window.restore();
 	showWindow(window);
