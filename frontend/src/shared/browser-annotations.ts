@@ -3,7 +3,7 @@ export const MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH = 4_096;
 const MAX_ANNOTATION_BODY_LENGTH = 1_400;
 const MAX_TEXT_FIELD_LENGTH = 700;
 const MAX_SELECTOR_DEPTH = 6;
-/** Joins a component's selector to one inside its shadow root. */
+/** Joins the selector of a component or frame to one inside it. */
 export const SHADOW_COMBINATOR = " >>> ";
 
 export type BrowserAnnotationSize = { width: number; height: number };
@@ -439,10 +439,16 @@ function quotedField(value: string): string {
 	}
 }
 
+/** The frame the element's page is in, when this page may look into it. */
+export function frameOf(element: Element): Element | null {
+	return element.ownerDocument.defaultView?.frameElement ?? null;
+}
+
 function selectorFor(element: Element): string {
 	const root = element.getRootNode() as ShadowRoot;
 	const within = selectorWithin(root, element);
-	return root.nodeType === Node.DOCUMENT_FRAGMENT_NODE && root.host ? `${selectorFor(root.host)}${SHADOW_COMBINATOR}${within}` : within;
+	const outer = root.nodeType === Node.DOCUMENT_FRAGMENT_NODE ? root.host : frameOf(element);
+	return outer ? `${selectorFor(outer)}${SHADOW_COMBINATOR}${within}` : within;
 }
 
 function selectorWithin(root: ParentNode, element: Element): string {

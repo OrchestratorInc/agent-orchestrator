@@ -7,8 +7,12 @@ const HIGHLIGHT = { r: 77, g: 141, b: 255, a: 0.35 };
 const HIGHLIGHT_CONFIG = { contentColor: HIGHLIGHT, paddingColor: HIGHLIGHT, borderColor: HIGHLIGHT };
 const AGENT_PAUSE_MS = 300;
 
+// Sent on the outermost frame for an element inside one, with the element as relatedTarget.
 const DISPATCH_PICK = `function (name) {
-  return !this.dispatchEvent(new MouseEvent(name, { composed: true, cancelable: true }));
+  let node = this;
+  for (let frame; (frame = node.ownerDocument.defaultView?.frameElement); ) node = frame;
+  const relatedTarget = node === this ? null : this;
+  return !node.dispatchEvent(new MouseEvent(name, { composed: true, cancelable: true, relatedTarget }));
 }`;
 
 export type ElementPicker = {

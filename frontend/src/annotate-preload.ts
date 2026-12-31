@@ -6,6 +6,7 @@ import {
 	annotationElementKind,
 	createBrowserAnnotationContext,
 	createBrowserAnnotationSession,
+	frameOf,
 	SHADOW_COMBINATOR,
 	type BrowserAnnotationContext,
 	type BrowserAnnotationDraft,
@@ -46,8 +47,11 @@ let editableTextTargets = new WeakMap<Element, Text>();
 let composerAnchorRect: AnnotationRectLike | null = null;
 const targetElements = new WeakMap<BrowserAnnotationTarget, Element>();
 const nextTargetLookup = new WeakMap<BrowserAnnotationTarget, number>();
-const TARGET_LOOKUP_MS = 500;
+const LOOKUP_MS = 500;
+let pageFrames: HTMLIFrameElement[] = [];
+let nextFrameLookup = 0;
 let followFrame = 0;
+let followTimer: ReturnType<typeof setTimeout> | undefined;
 let followedLayout = "";
 type AdjustmentLockName = "ratio" | "paddingHorizontal" | "paddingVertical" | "marginHorizontal" | "marginVertical";
 const emptyAdjustmentLocks = () => ({ ratio: false, paddingHorizontal: false, paddingVertical: false, marginHorizontal: false, marginVertical: false, ratioValue: 0 });
@@ -259,8 +263,10 @@ function setEnabled(next: boolean, reason: BrowserAnnotationCancelReason): void 
 	if (next) {
 		if (session.draft) {
 			selectedElement = resolveTarget(session.draft.target);
-			composerAnchorRect = selectedElement ? copyRect(selectedElement.getBoundingClientRect()) : null;
+			composerAnchorRect = selectedElement ? copyRect(tabRect(selectedElement)) : null;
 		}
+		// Escape is heard only here, not while the keyboard is in a frame.
+		if (document.activeElement?.matches("iframe, frame")) (document.activeElement as HTMLElement).blur();
 		ensureOverlay();
 		installListeners();
 		renderAll();
@@ -295,16 +301,16 @@ function removeListeners(): void {
 
 /** Chrome's element picker, which the app runs, reports what was clicked. */
 function handlePick(event: Event): void {
-	const picked = event.composedPath()[0];
-	if (!enabled || session.draft || !(picked instanceof Element) || picked === host) return;
+	const picked = ((event as MouseEvent).relatedTarget ?? event.composedPath()[0]) as Element;
+	if (!enabled || session.draft || picked === host) return;
 	const target = annotationTarget(picked);
 	if (!target) return;
 	event.preventDefault();
 	openComposer(target);
 }
 
-function handleMarkerPick(event: Event): void {
-	(event.target as Element).closest<HTMLElement>(".marker")?.click();
+function handleOverlayPick(event: Event): void {
+	(event.target as Element).closest<HTMLElement>(".marker, .frame-cover")?.click();
 	if (session.draft) event.preventDefault();
 }
 
@@ -353,7 +359,7 @@ function annotationTarget(picked: Element): Element | null {
 		? control
 		: (picked.closest("svg") ?? picked);
 	while (element && !(element.getBoundingClientRect().width && element.getBoundingClientRect().height)) element = parentAcrossShadow(element);
-	return element === document.documentElement || element === document.body ? null : element;
+	return element?.matches("html, body") ? frameOf(element) : element;
 }
 
 function parentAcrossShadow(element: Element): Element | null {
@@ -362,7 +368,7 @@ function parentAcrossShadow(element: Element): Element | null {
 
 function openComposer(element: Element, annotation?: BrowserSavedAnnotation): void {
 	selectedElement = element;
-	composerAnchorRect = copyRect(element.getBoundingClientRect());
+	composerAnchorRect = copyRect(tabRect(element));
 	adjustmentLocks = emptyAdjustmentLocks();
 	const target: BrowserAnnotationTarget = annotation?.target ?? { context: createBrowserAnnotationContext(element) };
 	targetElements.set(target, element);
@@ -595,6 +601,7 @@ function syncComposerAddButton(): void {
 function renderAll(): void {
 	if (!enabled) return;
 	ensureOverlay();
+	coverFrames(framesToCover());
 	renderSelected();
 	renderMarkers();
 	renderComposer();
@@ -604,18 +611,58 @@ function renderAll(): void {
 /** A page can move an element without any event, so look every frame while something is shown on one. */
 function follow(): void {
 	followFrame = 0;
+	clearTimeout(followTimer);
+	if (!enabled) return;
 	const targets = [...session.annotations, ...(session.draft ? [session.draft] : [])].map(({ target }) => targetRect(target));
-	if (!enabled || !targets.length) return;
-	followFrame = requestAnimationFrame(follow);
+	const frames = framesToCover();
+	if (targets.length || frames.length) followFrame = requestAnimationFrame(follow);
+	else followTimer = setTimeout(follow, LOOKUP_MS);
 	if (!host?.isConnected) {
 		// The page replaced its whole document, and the overlay with it.
 		renderAll();
 		shadow?.querySelector<HTMLTextAreaElement>(".composer-note")?.focus();
 	}
-	const layout = JSON.stringify([targets, hostOrigin(), viewportSize()]);
+	const layout = JSON.stringify([targets, frames.map(tabRect), hostOrigin(), viewportSize()]);
 	if (layout === followedLayout) return;
 	followedLayout = layout;
+	coverFrames(frames);
 	refreshPositions();
+}
+
+/**
+ * A frame from another site is out of the picker's reach, so a cover over it
+ * picks it whole. With the comment box open every frame is covered: its page
+ * must not get the press that closes the box.
+ */
+function framesToCover(): HTMLIFrameElement[] {
+	const view = viewportSize();
+	if (performance.now() >= nextFrameLookup) {
+		pageFrames = framesIn(document);
+		nextFrameLookup = performance.now() + LOOKUP_MS;
+	}
+	return pageFrames.filter((frame) => {
+		if (!session.draft && frame.contentDocument) return false;
+		const rect = frame.getBoundingClientRect();
+		const x = (Math.max(0, rect.left) + Math.min(view.width, rect.right)) / 2;
+		const y = (Math.max(0, rect.top) + Math.min(view.height, rect.bottom)) / 2;
+		return (frame.getRootNode() as Document).elementsFromPoint(x, y).find((element) => element !== host) === frame;
+	});
+}
+
+function framesIn(root: ParentNode): HTMLIFrameElement[] {
+	const inComponents = Array.from(root.querySelectorAll("*")).flatMap(({ shadowRoot }) => (shadowRoot ? framesIn(shadowRoot) : []));
+	return [...root.querySelectorAll<HTMLIFrameElement>("iframe, frame, embed, object"), ...inComponents];
+}
+
+function coverFrames(frames: HTMLIFrameElement[]): void {
+	const covers = ensureOverlay().querySelector<HTMLElement>(".frame-covers")!;
+	while (covers.childElementCount > frames.length) covers.lastElementChild!.remove();
+	frames.forEach((frame, index) => {
+		const cover = (covers.children[index] ?? covers.appendChild(document.createElement("div"))) as HTMLElement;
+		cover.className = "frame-cover";
+		cover.onclick = () => (session.draft ? closeComposer() : openComposer(frame));
+		positionBox(cover, frame.getBoundingClientRect());
+	});
 }
 
 function renderSelected(): void {
@@ -684,7 +731,7 @@ function renderComposer(): void {
 	const textarea = form.querySelector<HTMLTextAreaElement>(".composer-note")!;
 	const addButton = form.querySelector<HTMLButtonElement>('[data-action="add"]');
 	textarea.value = draft.body;
-	if (!composerAnchorRect && target) composerAnchorRect = copyRect(target.getBoundingClientRect());
+	if (!composerAnchorRect && target) composerAnchorRect = copyRect(tabRect(target));
 	const resize = () => composerAnchorRect && resizeAndPositionComposer(form, textarea, composerAnchorRect);
 	textarea.addEventListener("input", () => {
 		// Typing takes over from dictation, so the next transcript update cannot overwrite it.
@@ -1544,18 +1591,28 @@ function setOriginalPreview(next: boolean): void {
 
 function resolveTarget(target: BrowserAnnotationTarget): Element | null {
 	const known = targetElements.get(target);
-	if (known?.isConnected) return known;
+	if (known?.isConnected && known.ownerDocument.defaultView) return known;
 	if (performance.now() < (nextTargetLookup.get(target) ?? 0)) return null;
 	const element = findTarget(target.context);
 	if (element) targetElements.set(target, element);
-	else nextTargetLookup.set(target, performance.now() + TARGET_LOOKUP_MS);
+	else nextTargetLookup.set(target, performance.now() + LOOKUP_MS);
 	return element;
 }
 
 /** Null while the element is hidden or gone. */
 function targetRect(target: BrowserAnnotationTarget): DOMRect | null {
-	const rect = resolveTarget(target)?.getBoundingClientRect();
+	const element = resolveTarget(target);
+	const rect = element && tabRect(element);
 	return rect && (rect.width || rect.height) ? rect : null;
+}
+
+/** Where the element is in the tab, also when it is inside a frame. */
+function tabRect(element: Element): DOMRect {
+	const { x, y, width, height } = element.getBoundingClientRect();
+	const frame = frameOf(element);
+	if (!frame) return new DOMRect(x, y, width, height);
+	const outer = tabRect(frame);
+	return new DOMRect(outer.x + frame.clientLeft + x, outer.y + frame.clientTop + y, width, height);
 }
 
 function findTarget(context: BrowserAnnotationContext): Element | null {
@@ -1586,7 +1643,7 @@ function uniqueQuery(selector: string): Element | null {
 			const matches: NodeListOf<Element> | undefined = root?.querySelectorAll(part);
 			match = matches?.length === 1 ? matches[0] : null;
 		} catch { return null; }
-		root = match?.shadowRoot ?? null;
+		root = match?.shadowRoot ?? (match as HTMLIFrameElement | null)?.contentDocument ?? null;
 	}
 	return match;
 }
@@ -1693,9 +1750,9 @@ function ensureOverlay(): ShadowRoot {
 	// Closed, so the page's scripts cannot reach the composer and read what the
 	// user types or dictates into it.
 	shadow = host.attachShadow({ mode: "closed" });
-	shadow.addEventListener(pickEvent, handleMarkerPick, true);
+	shadow.addEventListener(pickEvent, handleOverlayPick, true);
 	registerFonts(shadow);
-	shadow.innerHTML = `<style>${overlayStyles()}</style><div class="selected" hidden></div><div class="markers"></div><div class="composer-mount"></div><div class="notice chrome" role="status" hidden></div>`;
+	shadow.innerHTML = `<style>${overlayStyles()}</style><div class="frame-covers"></div><div class="selected" hidden></div><div class="markers"></div><div class="composer-mount"></div><div class="notice chrome" role="status" hidden></div>`;
 	return shadow;
 }
 
@@ -1733,6 +1790,7 @@ function overlayStyles(): string {
 		font-family:"Geist Variable",system-ui,sans-serif;
 		color:var(--fg);
 	}
+		.frame-cover{position:fixed;pointer-events:auto}
 		.selected{
 			position:fixed;box-sizing:border-box;border:2px solid #4d8dff;border-radius:var(--radius);
 			background:rgba(77,141,255,.10);pointer-events:none;
