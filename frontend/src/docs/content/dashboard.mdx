@@ -158,7 +158,15 @@ Choose which kinds of alerts you get, and from which machines, in **Settings →
 
 ## Usage
 
-Open **Usage** from the sidebar footer to see cost, tokens, and subscription limits for a period, filtered by project and by where sessions ran (local or Cloud).
+Open **Usage** in the sidebar footer. Choose where the session ran, **Local** or **Cloud** (if shown).
+
+- **Spend** estimates token costs at API rates. Check your provider's invoice for actual charges.
+- **Limits** shows usage and reset times for supported provider subscriptions. API keys don't show subscription limits.
+- In the **Cloud** scope, the **Cloud** tab (if shown) tracks your organization's plan usage, such as session hours. For [Cloud billing](/guides/cloud#costs-and-limits), check **Settings → Upgrade** if available or ask your admin.
+
+**Spend looks low?** Check the period, clear any Local project filter and select **Refresh**. If you see **Unpriced events**, switch **Total cost** to **Tokens**. Models marked **Not priced** in **Breakdown** contribute tokens but no cost to the estimate.
+
+Cloud Spend counts tokens reported for your agent accounts, excluding Cursor sessions. Look below the report for **Responses without reported usage**.
 
 ## Connect Mobile
 
