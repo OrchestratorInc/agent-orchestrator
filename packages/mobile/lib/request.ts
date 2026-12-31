@@ -52,7 +52,8 @@ export type RequestOptions = RequestInit & {
 	 * Its place in its host's lane (requestLanes.ts). "action" (the default for
 	 * anything but a read) has a slot kept for it and goes ahead of waiting
 	 * reads; "background" (the default for a read; pass it for a POST the app
-	 * makes on its own) waits its turn; "immediate" (the reconnect's own probes)
+	 * makes on its own) can pass queued reads marked "prefetch", each of
+	 * which yields once. "immediate" (the reconnect's own probes)
 	 * goes out at once but is counted; "long" (a request that runs for minutes:
 	 * a Setup, a device boot, a clone) runs only while a read and an action
 	 * still have a connection beside it, and otherwise waits its turn; "upload"

@@ -1,5 +1,5 @@
 import type { RouterHistory } from "@tanstack/react-router";
-import { recentPlacesPanel, type RecentPlace, type RecentPlaces, type RecentPlacesPanel } from "../../shared/recent-places";
+import type { RecentPlace } from "../../shared/recent-places";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "./bridge";
 import { sessionUiKey } from "./hosts";
@@ -55,15 +55,8 @@ function hrefAt(at: number): string | undefined {
 	return places.find((place) => place.at === at)?.href;
 }
 
-function openPanel(): RecentPlacesPanel | undefined {
-	const key = sessionKeyOf(hrefAt(current) ?? "");
-	const inspector = key ? useUiStore.getState().inspectorSessions[key] : undefined;
-	return inspector?.isOpen ? recentPlacesPanel(inspector.view) : undefined;
-}
-
 function save(): void {
-	const panel = openPanel();
-	const value = { at: current, places, ...(panel ? { panel } : {}) };
+	const value = { at: current, places };
 	const key = JSON.stringify(value);
 	if (key === lastSaved) return;
 	lastSaved = key;
@@ -76,14 +69,6 @@ function visit(at: number, href: string): void {
 	places = [...places.filter((place) => place.at !== at), { at, href }].sort((a, b) => a.at - b.at);
 }
 
-function restorePanel({ panel }: RecentPlaces, href: string): void {
-	const key = sessionKeyOf(href);
-	if (!panel || !key) return;
-	useUiStore.setState((state) => ({
-		inspectorSessions: { ...state.inspectorSessions, [key]: { isOpen: true, view: panel, openTabs: [panel], restored: true } },
-	}));
-}
-
 /** Rebuilds the last run's Back/Forward list before the router reads the URL, so the first page painted is the saved one. */
 export async function restoreRecentPlaces(): Promise<void> {
 	if (useUiStore.getState().firstRunLaunch) return;
@@ -93,7 +78,6 @@ export async function restoreRecentPlaces(): Promise<void> {
 	if (native?.__TSR_key) {
 		places = saved.places;
 		restored = new Set(places.map((place) => place.at));
-		if (native.__TSR_index === saved.at) restorePanel(saved, hrefAt(saved.at) ?? "");
 		return;
 	}
 	if (window.location.hash.length > 2) return;
@@ -107,7 +91,6 @@ export async function restoreRecentPlaces(): Promise<void> {
 		if (at === 0) window.history.replaceState(state, "", `${base}#${href}`);
 		else window.history.pushState(state, "", `${base}#${href}`);
 	}
-	restorePanel(saved, places[open]!.href);
 	const ahead = places.length - 1 - open;
 	if (!ahead) return;
 	await new Promise<void>((resolve) => {
@@ -128,7 +111,7 @@ export function trackRecentPlaces(history: RouterHistory): () => void {
 	current = state.__TSR_index;
 	visit(current, href);
 	save();
-	const stopHistory = history.subscribe(({ location, action }) => {
+	const stop = history.subscribe(({ location, action }) => {
 		const next = location.state.__TSR_index;
 		const left = leaving;
 		leaving = undefined;
@@ -150,12 +133,8 @@ export function trackRecentPlaces(history: RouterHistory): () => void {
 		if (left && onRestoredPlace(left) && subjectOf(from) === subjectOf(location.href)) queueMicrotask(() => leaveMissingPlace(left));
 		for (const listener of placeListeners) listener();
 	});
-	const stopPanel = useUiStore.subscribe((now, before) => {
-		if (now.inspectorSessions !== before.inspectorSessions) save();
-	});
 	return () => {
-		stopHistory();
-		stopPanel();
+		stop();
 		tracked = undefined;
 		places = [];
 		restored = new Set();

@@ -3,12 +3,10 @@ export const RECENT_PLACES_SAVE_CHANNEL = "recentPlaces:save";
 
 const MAX_PLACES = 30;
 const KEPT_BEHIND = 25;
-const PANEL_VIEWS = ["summary", "reviews", "files", "artifacts"] as const;
 
 export type RecentPlace = { at: number; href: string };
-export type RecentPlacesPanel = (typeof PANEL_VIEWS)[number];
-/** `at` is the router's history index; `panel` is the open side panel tab of the current session. */
-export type RecentPlaces = { at: number; places: RecentPlace[]; panel?: RecentPlacesPanel };
+/** `at` is the router's history index. */
+export type RecentPlaces = { at: number; places: RecentPlace[] };
 
 const ID = "[^/?#\\s]{1,200}";
 const PLACE_PATH = new RegExp(
@@ -24,14 +22,10 @@ function placeHref(value: unknown): string | null {
 	return params.length ? `${path}?${params.join("&")}` : path;
 }
 
-export function recentPlacesPanel(value: unknown): RecentPlacesPanel | undefined {
-	return PANEL_VIEWS.find((view) => view === value);
-}
-
 /** Keeps ids of known pages only, near the current one; null when nothing can be reopened. */
 export function parseRecentPlaces(value: unknown): RecentPlaces | null {
 	if (!value || typeof value !== "object") return null;
-	const { at, places: saved, panel: savedPanel } = value as Record<string, unknown>;
+	const { at, places: saved } = value as Record<string, unknown>;
 	if (!Number.isSafeInteger(at) || !Array.isArray(saved)) return null;
 	const places: RecentPlace[] = [];
 	for (const entry of saved as ({ at?: unknown; href?: unknown } | null)[]) {
@@ -43,6 +37,5 @@ export function parseRecentPlaces(value: unknown): RecentPlaces | null {
 	if (!places.length) return null;
 	const current = Math.max(0, places.findLastIndex((place) => place.at <= (at as number)));
 	const start = Math.max(0, Math.min(current - KEPT_BEHIND, places.length - MAX_PLACES));
-	const panel = places[current]!.at === at ? recentPlacesPanel(savedPanel) : undefined;
-	return { at: places[current]!.at, places: places.slice(start, start + MAX_PLACES), ...(panel ? { panel } : {}) };
+	return { at: places[current]!.at, places: places.slice(start, start + MAX_PLACES) };
 }

@@ -21,7 +21,6 @@ async function relaunch() {
 	stop?.();
 	history?.destroy();
 	window.history.pushState(null, "", "/");
-	useUiStore.setState({ inspectorSessions: {} });
 	await restoreRecentPlaces();
 	history = createHashHistory();
 	stop = trackRecentPlaces(history);
@@ -62,16 +61,11 @@ it("reopens the open page with the same places behind and ahead of it", async ()
 	await visit(ONE, REMOTE, "/usage?view=spend", TWO);
 	await travel(() => history.back());
 	await travel(() => history.back());
-	useUiStore.getState().setInspectorView("remote:h1:three", "files");
-	useUiStore.getState().setInspectorOpen("remote:h1:three", true);
 
 	await relaunch();
 
 	expect(history.location.href).toBe(REMOTE);
 	expect(lastPlaceIndex()).toBe(4);
-	expect(useUiStore.getState().inspectorSessions["remote:h1:three"]).toMatchObject({ isOpen: true, view: "files" });
-	useUiStore.getState().initializeInspectorSession("remote:h1:three", false, true);
-	expect(readRecentPlaces(dir)?.panel).toBe("files");
 	expect(await travel(() => history.forward())).toBe("/usage?view=spend");
 	expect(await travel(() => history.forward())).toBe(TWO);
 	expect(await travel(() => history.go(-3))).toBe(ONE);
