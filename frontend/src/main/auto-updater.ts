@@ -1898,8 +1898,8 @@ function recordCheckConnectivity(err: unknown): void {
 }
 
 function setLastCheckOffline(offline: boolean): void {
-  lastCheckOffline = offline;
-  if (!offline) stopReconnectWatch();
+  lastCheckOffline = offline && !localOnly;
+  if (!lastCheckOffline) stopReconnectWatch();
   else if (reconnectTimer === undefined) startReconnectWatch();
 }
 

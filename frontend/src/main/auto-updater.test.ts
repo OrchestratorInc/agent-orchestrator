@@ -2446,6 +2446,26 @@ describe("startAutoUpdates", () => {
     expect(module.getUpdateStatus().checkError).toBeUndefined();
   });
 
+  it("does not check on reconnect while Local only is on", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.doMock("./local-only", () => ({ localOnly: true }));
+    try {
+      const { module, autoUpdater, net } = await importAutoUpdater();
+      await module.startAutoUpdates(stateDir);
+      net.isOnline.mockReturnValue(false);
+      autoUpdater.checkForUpdates.mockRejectedValue(new Error("net::ERR_INTERNET_DISCONNECTED"));
+      await module.checkForUpdatesNow(stateDir);
+      expect(module.getUpdateStatus()).toMatchObject({ state: "error", errorInfo: { kind: "unreachable" } });
+      expect(module.getUpdateStatus().offline).toBeUndefined();
+      net.isOnline.mockReturnValue(true);
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.doUnmock("./local-only");
+    }
+  });
+
   it("logs settings failures during automatic checks and retries on later ticks", async () => {
     vi.useFakeTimers();
     const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
