@@ -1222,8 +1222,8 @@ export function createBrowserViewHost(
     entry.picker = createElementPicker(entry, () =>
       cancelAnnotation(options, entry, "failed", session.activeTabId === entry.tabId));
     entry.agentDebugger = watchPersonInput(view.webContents, () => personActed(session, entry), (method) => {
-      if (method.startsWith("Input.")) entry.picker?.pauseForAgent();
       if (session.agentBrowserCommands > 0) (session.turnTabIds ??= new Set()).add(entry.tabId);
+      return entry.annotationEnabled && method.startsWith("Input.") ? entry.picker?.pauseForAgent() : undefined;
     });
     entry.releaseHeldDialogs = wireJavaScriptDialogs(
       view.webContents,
