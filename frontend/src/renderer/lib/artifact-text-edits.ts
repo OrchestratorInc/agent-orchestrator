@@ -144,14 +144,18 @@ const lastStep = (path: string) => path.slice(path.lastIndexOf(">") + 1).split("
  * The page's source with the changed texts written in, everything else kept as
  * it was. Null when a text is not in the source where the page has it, nor
  * once anywhere in the same kind of element: a script made or moved it.
+ * `strict`, for a newer file than the page's: only at the exact place, and only
+ * while no other text in that kind of element reads the same, so an element that
+ * moved into the place cannot be written instead.
  */
-export function applyArtifactTextChanges(source: string, changes: readonly ArtifactTextChange[]): string | null {
+export function applyArtifactTextChanges(source: string, changes: readonly ArtifactTextChange[], strict = false): string | null {
 	const texts = pageTexts(source);
 	const edits = new Map<PageText, ArtifactTextChange>();
 	for (const change of changes) {
 		let place = texts.find((text) => text.path === change.path && text.turn === change.turn && text.text === change.before);
+		const alike = texts.filter((text) => text.text === change.before && lastStep(text.path) === lastStep(change.path));
+		if (strict && (!place || alike.length !== 1)) return null;
 		if (!place) {
-			const alike = texts.filter((text) => text.text === change.before && lastStep(text.path) === lastStep(change.path));
 			if (alike.length !== 1) return null;
 			place = alike[0]!;
 		}

@@ -106,9 +106,11 @@ export function ArtifactPageTextEditing({ children, edits, enabled, managed = fa
 	const applyChanges = useCallback((page: HTMLIFrameElement, id: unknown, changes: ArtifactTextChange[], settled?: (saved: boolean) => void) => {
 		const revert = () => page.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { textEdit: { revert: id } } }, "*");
 		change({
-			apply: (source) => applyArtifactTextChanges(source, changes),
+			apply: (source, older) => applyArtifactTextChanges(source, changes, older !== undefined),
 			shown: () => frameRef.current === page,
 			onPage: true,
+			// A deck is typed in while its agent works on it: text goes into a newer file where it can only land on its own element.
+			rebase: managed ? "reload" : undefined,
 			onSaved: () => settled?.(true),
 			onRefused: () => {
 				settled?.(false);
@@ -120,12 +122,13 @@ export function ArtifactPageTextEditing({ children, edits, enabled, managed = fa
 				revert();
 			},
 		});
-	}, [change, t]);
+	}, [change, managed, t]);
 	const applyFill = useCallback((page: HTMLIFrameElement, fill: Fill, settled?: (saved: boolean) => void) => {
 		change({
-			apply: (source) => fillSourceElement(source, fill, fill.text),
+			apply: (source, older) => fillSourceElement(source, fill, fill.text, older),
 			shown: () => frameRef.current === page,
 			onPage: true,
+			rebase: managed ? "reload" : undefined,
 			onSaved: () => settled?.(true),
 			onRefused: () => {
 				settled?.(false);
@@ -133,7 +136,7 @@ export function ArtifactPageTextEditing({ children, edits, enabled, managed = fa
 			},
 			onFailed: () => settled?.(false),
 		});
-	}, [change, t]);
+	}, [change, managed, t]);
 
 	// Managed, what is typed in the open box and not reported yet (ao/textEditDraft), and edits handed over while open.
 	const draft = useRef<Typed & { id: number; page: HTMLIFrameElement } | null>(null);

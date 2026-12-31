@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { fillSourceElement } from "./artifact-source-edits";
 import { applyArtifactTextChanges } from "./artifact-text-edits";
 import { changeSlide, readSlideDeck } from "./slide-deck";
 
@@ -35,6 +36,44 @@ describe("applyArtifactTextChanges", () => {
 
 	it("refuses text the markup does not hold", () => {
 		expect(applyArtifactTextChanges(page, [{ path: "body>p:1", turn: 0, before: "Hi", after: "Bye" }])).toBeNull();
+	});
+});
+
+describe("a change made on a page older than the file", () => {
+	const deck = (...slides: string[]) => `<!doctype html><html><body>${slides.map((slide) => `<section>${slide}</section>`).join("")}</body></html>`;
+
+	it("goes into the newer file when the agent changed another slide", () => {
+		const newer = deck("<h1>Hello</h1>", "<h1>Title</h1>", "<h1>Plan</h1>");
+		expect(applyArtifactTextChanges(newer, [{ path: "body>section:3>h1:1", turn: 0, before: "Plan", after: "Plan B" }], true))
+			.toBe(newer.replace("Plan", "Plan B"));
+	});
+
+	it("is refused when a slide added before it puts another element with the same text in its place", () => {
+		// The person edits the second "Title"; the agent adds a slide in front, so that place now holds the first one.
+		const newer = deck("<h1>Title</h1>", "<h1>Title</h1>", "<h1>Title</h1>", "<h1>Plan</h1>");
+		const change = { path: "body>section:2>h1:1", turn: 0, before: "Title", after: "Menu" };
+		expect(applyArtifactTextChanges(newer, [change], true)).toBeNull();
+		// The same slide added before a text that only appears once: its place moved, so it is refused, never written elsewhere.
+		expect(applyArtifactTextChanges(deck("<h1>New</h1>", "<h1>Title</h1>", "<h1>Plan</h1>"), [{ path: "body>section:2>h1:1", turn: 0, before: "Plan", after: "Plan B" }], true)).toBeNull();
+	});
+
+	it("is refused when the agent rewrote the element and another one now reads as it did", () => {
+		// Without the strict match, the only other "Alpha" would be written.
+		const newer = deck("<h1>Gamma</h1>", "<h1>Alpha</h1>");
+		const change = { path: "body>section:1>h1:1", turn: 0, before: "Alpha", after: "Alpha!" };
+		expect(applyArtifactTextChanges(newer, [change])).toBe(newer.replace("<h1>Alpha</h1>", "<h1>Alpha!</h1>"));
+		expect(applyArtifactTextChanges(newer, [change], true)).toBeNull();
+	});
+
+	it("fills an empty box only while the file has as many of its elements as the page", () => {
+		const older = deck("<p></p>", "<p></p>");
+		const target = { path: "body>section:2>p:1", tag: "p" };
+		// A slide with an empty box added in front: the path now reaches the other box.
+		const shifted = deck("<p></p>", "<p></p>", "<p></p>");
+		expect(fillSourceElement(shifted, target, "Hi")).not.toBeNull();
+		expect(fillSourceElement(shifted, target, "Hi", older)).toBeNull();
+		const elsewhere = `${older}<!-- the agent wrote here -->`;
+		expect(fillSourceElement(elsewhere, target, "Hi", older)).toBe(elsewhere.replace("</section><section><p></p>", "</section><section><p>Hi</p>"));
 	});
 });
 

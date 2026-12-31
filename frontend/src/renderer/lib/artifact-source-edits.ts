@@ -184,8 +184,14 @@ export function removeSourceElement(source: string, target: SourceTarget): strin
 	return source.slice(0, start) + source.slice(end);
 }
 
-/** The source with text written into the target, which holds nothing but space. Null when it holds more, or cannot be found. */
-export function fillSourceElement(source: string, target: SourceTarget, text: string): string | null {
+/**
+ * The source with text written into the target, which holds nothing but space. Null when it holds more, or cannot be found.
+ * `older`, for a newer file than the page's: the page's source, which must have as many of these elements, so a shifted path
+ * cannot reach another.
+ */
+export function fillSourceElement(source: string, target: SourceTarget, text: string, older?: string): string | null {
+	const count = (of: string) => [...sourceTags(of)].filter((tag) => !tag.closing && tag.name === target.tag).length;
+	if (older !== undefined && count(older) !== count(source)) return null;
 	const found = findTag(source, target);
 	const extent = found && extentOf(source, found);
 	if (!found || !extent) return null;

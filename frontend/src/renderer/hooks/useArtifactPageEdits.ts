@@ -43,11 +43,15 @@ function isStale(error: unknown): boolean {
 }
 
 export interface ArtifactPageChange {
-	/** The source with the change in it, or null when it cannot be made there. */
-	apply: (source: string) => string | null;
+	/**
+	 * The source with the change in it, or null when it cannot be made there.
+	 * `older`, for a change made on the page with `rebase` "reload": the page's
+	 * content, given when `source` is a newer file than it.
+	 */
+	apply: (source: string, older?: string) => string | null;
 	/** The page already shows the change, so it is not reloaded for it. */
 	shown?: () => boolean;
-	/** Made on the page shown, so it is refused once that page has reloaded. */
+	/** Made on the page shown, so it is refused once that page has reloaded, unless `rebase` is "reload". */
 	onPage?: boolean;
 	/**
 	 * `apply` checks what it changes for itself, so it is given a newer file too
@@ -87,6 +91,8 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 	const seen = useRef<string | null>(null);
 	// The fingerprint the next shown page will have, while the page shown is out of date.
 	const nextSeen = useRef<string | null>(null);
+	// The content the page shows, while nextSeen is set.
+	const pageContent = useRef<string | null>(null);
 	// The fingerprint this view last wrote: the only file the page may stay behind for, because it already shows the change.
 	const written = useRef<string | null>(null);
 	const generation = useRef(0);
@@ -146,6 +152,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 				if (source.fingerprint !== written.current) setHeld(revision);
 				return;
 			}
+			if (nextSeen.current === null) pageContent.current = known.current;
 			nextSeen.current = source.fingerprint;
 			past.current = [];
 			future.current = [];
@@ -195,6 +202,8 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 
 	const change = useCallback(({ apply, shown: isShown, onPage, rebase, onSaved, onRefused, onFailed, quiet }: ArtifactPageChange) => {
 		const from = generation.current;
+		// What the page shows: a change made on it is made on this.
+		const older = (nextSeen.current === null ? known.current : pageContent.current) ?? "";
 		const handed = handingOver > 0;
 		let done = false;
 		const refuse = () => {
@@ -202,7 +211,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 			useUiStore.getState().showGlobalToast(t("artifacts.editText.failed"), t("artifacts.editText.changedDetail"), "error");
 		};
 		const attempt = async (retry: boolean): Promise<void> => {
-			const outdated = () => (onPage && from !== generation.current) || (nextSeen.current !== null && !rebase);
+			const outdated = () => (onPage && rebase !== "reload" && from !== generation.current) || (nextSeen.current !== null && !rebase);
 			if (outdated()) return refuse();
 			const source = await read();
 			if (outdated()) return refuse();
@@ -217,6 +226,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 					setContent(source.content);
 				}
 			} else if (source.fingerprint !== (nextSeen.current ?? seen.current)) {
+				if (nextSeen.current === null) pageContent.current = known.current;
 				nextSeen.current = source.fingerprint;
 				past.current = [];
 				future.current = [];
@@ -225,22 +235,24 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 				setReloads((count) => count + 1);
 				if (!rebase) return refuse();
 			}
-			const next = apply(source.content);
-			if (next === null) return onRefused();
+			// Made on a page older than the file: it goes into the newer file only where it cannot land on another element.
+			const moved = onPage && rebase === "reload" && (nextSeen.current !== null || from !== generation.current);
+			const next = apply(source.content, moved ? older : undefined);
+			if (next === null) return moved ? refuse() : onRefused();
 			try {
 				await write(source, next);
 			} catch (error) {
 				if (retry && isStale(error)) return attempt(false);
 				throw error;
 			}
-			saved(source, next);
+			saved(source, next, moved);
 		};
-		const saved = (source: ArtifactSource, next: string) => {
+		const saved = (source: ArtifactSource, next: string, moved = false) => {
 			past.current = [...past.current, source.content].slice(-MAX_UNDO);
 			future.current = [];
 			known.current = next;
 			setContent(next);
-			if (!isShown?.()) setReloads((count) => count + 1);
+			if (moved || !isShown?.()) setReloads((count) => count + 1);
 			done = true;
 			discardUnsaved();
 			onSaved?.();
