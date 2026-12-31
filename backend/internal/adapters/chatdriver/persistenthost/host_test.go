@@ -43,6 +43,10 @@ func TestProviderHelper(t *testing.T) {
 		runACPProviderHelper()
 		return
 	}
+	if os.Getenv("AO_CHAT_HOST_CLAUDE_HELPER") == "1" {
+		runClaudeProviderHelper()
+		return
+	}
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
 		var frame struct {
@@ -1585,5 +1589,226 @@ func TestSharedClaudeIsolatesApprovalsAndReconnect(t *testing.T) {
 	open("c")
 	if awaitDescriptor(t, dir, "c").PID == awaitDescriptor(t, dir, "a").PID {
 		t.Fatal("different accounts shared a host")
+	}
+}
+
+func TestNativeClaudePoolKeepsProcessesAndReplaySeparate(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	open := func(id string) *Transport {
+		t.Helper()
+		tr, err := ConnectOrStart(ctx, Config{SessionID: id, Workdir: dir, DataDir: dir, Protocol: ProtocolClaude, OwnershipFingerprint: "owner-" + id,
+			Prepare: func(context.Context) (PreparedProvider, error) {
+				return PreparedProvider{ShareClaude: true, Argv: []string{os.Args[0], "-test.run=TestProviderHelper"}, Env: append(os.Environ(), "AO_CHAT_HOST_PROVIDER_HELPER=1")}, nil
+			}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tr.Stdin.Close(); _ = Shutdown(context.Background(), dir, id) })
+		_ = tr.Stdin.(net.Conn).SetReadDeadline(time.Now().Add(5 * time.Second))
+		return tr
+	}
+	read := func(tr *Transport) int {
+		t.Helper()
+		var response struct{ Result struct{ PID int } }
+		data := readFrame(t, tr.Stdout.(*bufio.Reader))
+		if err := json.Unmarshal(data, &response); err != nil || response.Result.PID == 0 {
+			t.Fatalf("unexpected reply %s", data)
+		}
+		return response.Result.PID
+	}
+	a, b := open("first"), open("second")
+	if !a.SharedClaude || a.SharedCodex || !b.SharedClaude || b.SharedCodex {
+		t.Fatalf("native pool flags: a=(claude=%v codex=%v) b=(claude=%v codex=%v)", a.SharedClaude, a.SharedCodex, b.SharedClaude, b.SharedCodex)
+	}
+	if awaitDescriptor(t, dir, "first").PID != awaitDescriptor(t, dir, "second").PID {
+		t.Fatal("expected a shared host")
+	}
+	sendFrame(t, a, `{"type":"ao_prompt","turn":"one","data":{"id":1}}`)
+	sendFrame(t, b, `{"type":"ao_prompt","turn":"two","data":{"id":2}}`)
+	first, second := read(a), read(b)
+	if first == second {
+		t.Fatal("chats shared a provider")
+	}
+	_ = b.Stdin.Close()
+	if err := Shutdown(ctx, dir, "first"); err != nil {
+		t.Fatal(err)
+	}
+	b = open("second")
+	if !b.Reconnected || !b.SharedClaude || b.SharedCodex || b.Claude == nil || b.Claude.Turn != "two" || read(b) != second {
+		t.Fatal("wrong replay or provider after reconnect")
+	}
+	sendFrame(t, b, `{"type":"control_request","request_id":"check","request":{"subtype":"get_settings"}}`)
+	if read(b) != second {
+		t.Fatal("provider changed")
+	}
+}
+
+func runClaudeProviderHelper() {
+	logPath := os.Getenv("AO_CHAT_HOST_CLAUDE_LOG")
+	appendLog := func(line string) {
+		if logPath == "" {
+			return
+		}
+		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return
+		}
+		_, _ = fmt.Fprintln(f, line)
+		_ = f.Close()
+	}
+	scanner := bufio.NewScanner(os.Stdin)
+	for scanner.Scan() {
+		var frame struct {
+			Type     string
+			UUID     string
+			ID       string `json:"request_id"`
+			Message  struct{ Content string }
+			Request  struct{ Subtype string }
+			Response struct {
+				RequestID string `json:"request_id"`
+			}
+		}
+		if json.Unmarshal(scanner.Bytes(), &frame) != nil {
+			continue
+		}
+		switch frame.Type {
+		case "control_request":
+			switch frame.Request.Subtype {
+			case "pid":
+				_, _ = fmt.Fprintf(os.Stdout, `{"type":"control_response","response":{"request_id":%q,"subtype":"success","response":{"pid":%d}}}`+"\n", frame.ID, os.Getpid())
+			case "emit_idle_perm":
+				_, _ = fmt.Fprintln(os.Stdout, `{"type":"control_request","request_id":"idle-perm-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}`)
+				_, _ = fmt.Fprintf(os.Stdout, `{"type":"control_response","response":{"request_id":%q,"subtype":"success","response":{"ok":true}}}`+"\n", frame.ID)
+			case "emit_detached_idle_perm":
+				_, _ = fmt.Fprintf(os.Stdout, `{"type":"control_response","response":{"request_id":%q,"subtype":"success","response":{"ok":true}}}`+"\n", frame.ID)
+				go func() {
+					time.Sleep(60 * time.Millisecond)
+					_, _ = fmt.Fprintln(os.Stdout, `{"type":"control_request","request_id":"idle-perm-detached","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"pwd"}}}`)
+				}()
+			}
+		case "control_response":
+			appendLog("answer:" + frame.Response.RequestID)
+		case "user":
+			_, _ = fmt.Fprintf(os.Stdout, `{"type":"stream_event","uuid":"d-%s","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"pid=%d"}}}`+"\n", frame.UUID, os.Getpid())
+			switch frame.Message.Content {
+			case "subagent-turn":
+				_, _ = fmt.Fprintln(os.Stdout, `{"type":"control_request","request_id":"sub-perm-1","request":{"subtype":"can_use_tool","tool_name":"Read","agent_id":"ag-1"}}`)
+			case "detach-turn":
+				time.Sleep(60 * time.Millisecond)
+			}
+			_, _ = fmt.Fprintf(os.Stdout, `{"type":"result","subtype":"success","uuid":"res-%s","user_message_uuids":[%q],"queued_turn_count":0}`+"\n", frame.UUID, frame.UUID)
+		}
+	}
+}
+
+func TestNativeClaudeHostReconnectReplaysIdleAndPostAckPermissions(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "answers.log")
+	cfg := Config{
+		SessionID: "claude-reconnect-perms", DataDir: dir, Workdir: t.TempDir(),
+		Protocol: ProtocolClaude,
+		Env: append(os.Environ(),
+			"AO_CHAT_HOST_PROVIDER_HELPER=1",
+			"AO_CHAT_HOST_CLAUDE_HELPER=1",
+			"AO_CHAT_HOST_CLAUDE_LOG="+logPath,
+		),
+		Argv: []string{os.Args[0], "-test.run=TestProviderHelper"},
+	}
+	done := make(chan error, 1)
+	go func() { done <- Run(context.Background(), cfg) }()
+	d := awaitDescriptor(t, dir, cfg.SessionID)
+	t.Cleanup(func() {
+		_ = Shutdown(context.Background(), dir, cfg.SessionID)
+		<-done
+	})
+
+	attachWithDeadline := func() (*Transport, *bufio.Reader) {
+		t.Helper()
+		tr := awaitAttach(t, d)
+		_ = tr.Stdin.(net.Conn).SetReadDeadline(time.Now().Add(5 * time.Second))
+		return tr, tr.Stdout.(*bufio.Reader)
+	}
+
+	first, r1 := attachWithDeadline()
+	sendFrame(t, first, `{"type":"ao_session","data":{"ID":"sess-1"}}`)
+	sendFrame(t, first, `{"type":"control_request","request_id":"p1","request":{"subtype":"emit_idle_perm"}}`)
+	if line := readFrame(t, r1); !bytes.Contains(line, []byte("idle-perm-1")) {
+		t.Fatalf("expected idle-perm-1, got %s", line)
+	}
+	_ = readFrame(t, r1)
+	_ = first.Stdin.Close()
+
+	second, r2 := attachWithDeadline()
+	if second.Claude == nil || second.Claude.ReplayBytes == 0 {
+		t.Fatalf("missing ReplayBytes for idle permission: %+v", second.Claude)
+	}
+	if line := readFrame(t, r2); !bytes.Contains(line, []byte("idle-perm-1")) {
+		t.Fatalf("replayed idle permission = %s", line)
+	}
+	sendFrame(t, second, `{"type":"ao_answer","id":"idle-perm-1","data":{"type":"control_response","response":{"request_id":"idle-perm-1","subtype":"success"}}}`)
+	if line := readFrame(t, r2); !bytes.Contains(line, []byte(`"type":"ao_resolved"`)) {
+		t.Fatalf("expected ao_resolved, got %s", line)
+	}
+	sendFrame(t, second, `{"type":"control_request","request_id":"p2","request":{"subtype":"emit_detached_idle_perm"}}`)
+	_ = readFrame(t, r2)
+	_ = second.Stdin.Close()
+	time.Sleep(120 * time.Millisecond)
+
+	third, r3 := attachWithDeadline()
+	if third.Claude == nil || third.Claude.ReplayBytes == 0 {
+		t.Fatalf("missing ReplayBytes for detached idle permission: %+v", third.Claude)
+	}
+	if line := readFrame(t, r3); !bytes.Contains(line, []byte("idle-perm-detached")) {
+		t.Fatalf("replayed detached idle permission = %s", line)
+	}
+	sendFrame(t, third, `{"type":"ao_answer","id":"idle-perm-detached","data":{"type":"control_response","response":{"request_id":"idle-perm-detached","subtype":"success"}}}`)
+	_ = readFrame(t, r3)
+
+	sendFrame(t, third, `{"type":"ao_prompt","turn":"t1","data":{"type":"user","uuid":"t1","message":{"content":"subagent-turn"}}}`)
+	_ = readFrame(t, r3)
+	if line := readFrame(t, r3); !bytes.Contains(line, []byte("sub-perm-1")) {
+		t.Fatalf("expected sub-perm-1, got %s", line)
+	}
+	if line := readFrame(t, r3); !bytes.Contains(line, []byte("res-t1")) {
+		t.Fatalf("expected res-t1, got %s", line)
+	}
+	sendFrame(t, third, `{"type":"ao_ack","id":"res-t1"}`)
+	sendFrame(t, third, `{"type":"control_request","request_id":"sync","request":{"subtype":"pid"}}`)
+	_ = readFrame(t, r3)
+	_ = third.Stdin.Close()
+
+	fourth, r4 := attachWithDeadline()
+	if fourth.Claude == nil || fourth.Claude.Turn != "" || fourth.Claude.Result != "" || fourth.Claude.ReplayBytes == 0 {
+		t.Fatalf("post-ack state = %+v, want empty turn with open subagent ReplayBytes", fourth.Claude)
+	}
+	if line := readFrame(t, r4); !bytes.Contains(line, []byte("sub-perm-1")) {
+		t.Fatalf("replayed post-ack subagent permission = %s", line)
+	}
+	sendFrame(t, fourth, `{"type":"ao_answer","id":"sub-perm-1","data":{"type":"control_response","response":{"request_id":"sub-perm-1","subtype":"success"}}}`)
+	_ = readFrame(t, r4)
+	sendFrame(t, fourth, `{"type":"control_request","request_id":"sync2","request":{"subtype":"pid"}}`)
+	_ = readFrame(t, r4)
+	_ = fourth.Stdin.Close()
+
+	fifth, _ := attachWithDeadline()
+	if fifth.Claude == nil || fifth.Claude.ReplayBytes != 0 {
+		t.Fatalf("answered permissions left ReplayBytes=%+v", fifth.Claude)
+	}
+	_ = fifth.Stdin.Close()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		raw, err := os.ReadFile(logPath)
+		if err == nil && strings.Count(string(raw), "answer:idle-perm-1\n") == 1 &&
+			strings.Count(string(raw), "answer:idle-perm-detached\n") == 1 &&
+			strings.Count(string(raw), "answer:sub-perm-1\n") == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("answers log = %q, err=%v", raw, err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

@@ -376,13 +376,7 @@ func (c *conversation) startHistoryTurn(userID string) {
 		c.historyMu.Unlock()
 		return
 	}
-	namespace := c.providerScopeID
-	var turnID string
-	if namespace == "" {
-		turnID = legacyHistoryTurnID(c.history.sessionID, userID)
-	} else {
-		turnID = historyTurnID(namespace, userID)
-	}
+	turnID := HistoryTurnID(c.providerScopeID, c.history.sessionID, userID)
 	c.history.turnID = turnID
 	c.history.turnUserID = userID
 	c.history.turnHasProvider = false
@@ -644,4 +638,12 @@ func isInternalReplayResource(content *acpsdk.ContentBlockResource) bool {
 		return internal && blob.Uri == ports.ChatInternalReplayResourceURI
 	}
 	return false
+}
+
+// HistoryTurnID keeps replayed turn IDs stable across driver changes.
+func HistoryTurnID(scope, session, user string) string {
+	if scope == "" {
+		return legacyHistoryTurnID(session, user)
+	}
+	return historyTurnID(scope, user)
 }

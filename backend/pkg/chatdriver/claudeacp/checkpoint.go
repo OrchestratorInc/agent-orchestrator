@@ -636,3 +636,14 @@ func checkpointContent(raw json.RawMessage) (string, error) {
 	}
 	return strings.Join(texts, "\n"), nil
 }
+
+// WithCheckpoints adds Claude transcript verification and workspace forks.
+func WithCheckpoints(driver ports.ChatDriver, plugin claudePlugin) ports.ChatDriver {
+	return &checkpointDriver{ChatDriver: driver, plugin: plugin}
+}
+
+// TranscriptNotice identifies provider notices in user records.
+func TranscriptNotice(text string) bool { return claudeTranscriptNotice(text) }
+
+// AgentNotice identifies synthetic provider replies omitted from chat history.
+func AgentNotice(text string) bool { return claudeAgentNotice(text, nil) }

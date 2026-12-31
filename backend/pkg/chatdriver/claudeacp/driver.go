@@ -107,7 +107,7 @@ func NewHosted(plugin claudePlugin, host acpdriver.HostOptions, log *slog.Logger
 }
 
 func config(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) acpdriver.Config {
-	aliases := newClaudeAliasCatalog()
+	aliases := NewAliasCatalog()
 	return acpdriver.Config{
 		Harness:     domain.HarnessClaudeCode,
 		HideCommand: hiddenCommands,
@@ -116,7 +116,7 @@ func config(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) acpdri
 		// only auth correction that works for credential sources AO cannot
 		// read at all — the Bedrock and Vertex chains — because it needs no
 		// credential, no network call, and no provider knowledge.
-		OnAuthRejected:        claudeAuthRejected(onAuthRejected),
+		OnAuthRejected:        AuthRejected(onAuthRejected),
 		PromptResponseFailure: claudePromptResponseFailure,
 		CanHibernate:          claudeCanHibernate,
 		WatchBackgroundTasks:  claudeBackgroundTasks,
@@ -130,32 +130,13 @@ func config(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) acpdri
 		// claude-agent-acp keeps one TaskCreate/TaskUpdate list for the session
 		// and re-sends it at the start of every prompt while a task is unfinished.
 		PlansSpanTurns: true,
-		Capabilities: ports.ChatCapabilities{
-			ports.ChatCapabilityStreaming:    true,
-			ports.ChatCapabilityTools:        true,
-			ports.ChatCapabilityApprovals:    true,
-			ports.ChatCapabilityInterrupt:    true,
-			ports.ChatCapabilityResume:       true,
-			ports.ChatCapabilityPromptReplay: true,
-			ports.ChatCapabilityUsage:        true,
-			ports.ChatCapabilityDiffs:        true,
-			ports.ChatCapabilityPlans:        true,
-			ports.ChatCapabilityCompaction:   true,
-			ports.ChatCapabilityMCPSignIn:    true,
-			ports.ChatCapabilityMCPToggle:    true,
-		},
+		Capabilities:   BaseCapabilities(),
 		Probe: func(ctx context.Context) error {
 			if _, err := resolveRuntime(ctx); err != nil {
 				return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
-			claudeBinary, err := plugin.ResolveBinary(ctx)
-			if err != nil {
-				return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
-			}
-			if err := validateClaudeACPExecutable(claudeBinary, runtime.GOOS); err != nil {
-				return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
-			}
-			return requireClaudeChatVersion(ctx, claudeBinary)
+			_, err := NativeBinary(ctx, plugin)
+			return err
 		},
 		Launch: func(ctx context.Context, cfg acpdriver.LaunchConfig) (acpdriver.Launch, error) {
 			if ports.InRemovedCloudSandbox(cfg.WorkspacePath) {
@@ -165,14 +146,8 @@ func config(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) acpdri
 			if err != nil {
 				return acpdriver.Launch{}, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
-			claudeBinary, err := plugin.ResolveBinary(ctx)
+			claudeBinary, err := NativeBinary(ctx, plugin)
 			if err != nil {
-				return acpdriver.Launch{}, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
-			}
-			if err := validateClaudeACPExecutable(claudeBinary, runtime.GOOS); err != nil {
-				return acpdriver.Launch{}, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
-			}
-			if err := requireClaudeChatVersion(ctx, claudeBinary); err != nil {
 				return acpdriver.Launch{}, err
 			}
 			authStarted := time.Now()
@@ -180,34 +155,13 @@ func config(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) acpdri
 				return acpdriver.Launch{}, err
 			}
 			authDuration := time.Since(authStarted)
-			var models []ports.AgentModelInfo
-			configuredOnly := false
 			modelsStarted := time.Now()
-			if _, preserve := claudeACPModelConfig(cfg.Env); !preserve {
-				var modelErr error
-				modelCtx, cancel := context.WithTimeout(ctx, agentcreds.DefaultTimeout)
-				models, modelErr = claudecode.ProviderModels(modelCtx, claudeBinary, cfg.WorkspacePath, cfg.Env)
-				cancel()
-				if errors.Is(modelErr, ports.ErrAgentModelDiscoveryNoListing) {
-					models = claudeConfiguredModels(ctx, cfg.WorkspacePath, cfg.Env)
-					configuredOnly = len(models) > 0
-				}
-				if modelErr != nil && len(models) == 0 && log != nil {
-					log.Debug("Claude provider model discovery unavailable; using ACP defaults", "error", modelErr)
-				}
-			}
+			models, selected := discoverLaunchModels(ctx, claudeBinary, cfg.WorkspacePath, cfg.Env, cfg.Model, log)
 			if log != nil {
 				log.Debug("Claude launch prepared", "sessionID", cfg.SessionID,
 					"authDuration", authDuration, "modelsDuration", time.Since(modelsStarted))
 			}
-			aliases.record(cfg.SessionID, models)
-			selected := cfg.Model
-			if selected == "" && configuredOnly && models[0].IsDefault {
-				// The configured model of a gateway that lists none is the
-				// model the session runs; name it as such so Claude Code can
-				// select an ID outside its own catalog.
-				selected = models[0].ID
-			}
+			aliases.Record(cfg.SessionID, models)
 			env := claudeACPLaunchEnv(cfg.Env, claudeBinary, selected, models)
 			share := runtimeLaunch.sharedEntry != "" && sharesClaudeHost(cfg, env)
 			if share {
@@ -225,10 +179,10 @@ func config(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) acpdri
 		},
 		ServedModel:    aliases.servedModel,
 		SessionMeta:    claudeSessionMeta,
-		SessionMode:    claudeSessionMode,
+		SessionMode:    SessionMode,
 		SessionOptions: claudeSessionOptions,
 		ValidateModel: func(ctx context.Context, _ acpdriver.LaunchConfig, model string) error {
-			return claudeValidateModel(ctx, plugin, model)
+			return ValidateModel(ctx, plugin, model)
 		},
 		ReadOnly: claudeReadOnlySession,
 	}
@@ -341,7 +295,8 @@ func validateClaudeLaunchAuth(ctx context.Context, plugin claudePlugin, workingD
 	return nil
 }
 
-func claudeAuthRejected(notifyDaemon func()) func() {
+// AuthRejected invalidates cached sign-in before notifying the daemon.
+func AuthRejected(notifyDaemon func()) func() {
 	return func() {
 		claudecode.InvalidateAuthCache()
 		if notifyDaemon != nil {
@@ -378,6 +333,11 @@ func claudePromptResponseFailure(response acpsdk.PromptResponse, model string) e
 	return ports.NewChatProviderFailure(strings.TrimSpace(title), strings.TrimSpace(details), cause)
 }
 
+// VersionTooOldFailure converts a CLI-too-old rejection into an update prompt.
+func VersionTooOldFailure(title, details, model string) error {
+	return claudeVersionTooOldFailure(title, details, model)
+}
+
 // claudeVersionTooOldFailure recognizes the API rejecting a model the installed
 // Claude Code predates. It records the reported minimum for the model so the
 // catalog marks it unavailable from now on, and replaces the raw
@@ -410,10 +370,8 @@ func claudeVersionTooOldFailure(title, details, model string) error {
 		ports.ErrAgentVersionTooOld)
 }
 
-// claudeValidateModel refuses a model the installed Claude Code is known to be
-// too old for, so a running chat cannot switch to what its next turn would
-// fail on. An alias always passes: each CLI resolves it to a model it supports.
-func claudeValidateModel(ctx context.Context, plugin claudePlugin, model string) error {
+// ValidateModel rejects models that require a newer CLI.
+func ValidateModel(ctx context.Context, plugin claudePlugin, model string) error {
 	if isClaudeNativeModelAlias(model) {
 		return nil
 	}
@@ -603,13 +561,7 @@ func validateClaudeACPExecutable(binary, goos string) error {
 
 func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	meta := map[string]any{}
-	standing := strings.TrimSpace(cfg.SystemPrompt)
-	if !cfg.DisableTools && claudeTodoToolsEnabled(cfg.Env) {
-		if standing != "" {
-			standing += "\n\n"
-		}
-		standing += claudePlanGuidance
-	}
+	standing := standingPrompt(cfg.SystemPrompt, cfg.Env, cfg.DisableTools)
 	if standing != "" && cfg.DisableTools {
 		meta["systemPrompt"] = standing
 	} else if standing != "" {
@@ -677,7 +629,8 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 
 const claudeAutoCompactWindowEnv = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 
-func claudeSessionMode(permission ports.PermissionMode) string {
+// SessionMode maps an approval policy to a Claude mode override.
+func SessionMode(permission ports.PermissionMode) string {
 	switch ports.NormalizePermissionMode(permission) {
 	case ports.PermissionModeAcceptEdits:
 		return "acceptEdits"
@@ -693,6 +646,9 @@ func claudeSessionMode(permission ports.PermissionMode) string {
 // claudeModelFamily matches a full Claude model id such as "claude-haiku-5-5"
 // or "claude-opus-4-5-20251101", capturing its family and version.
 var claudeModelFamily = regexp.MustCompile(`^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$`)
+
+// ModelName formats a full Claude model ID as its display label.
+func ModelName(id string) string { return claudeModelName(id) }
 
 // claudeModelName is the name Claude Code shows a model under: "Opus 5.5".
 func claudeModelName(id string) string {
@@ -843,4 +799,93 @@ func claudeCompactionMessage(text string, _ map[string]any) (acpdriver.Compactio
 		return acpdriver.CompactionReport{Status: "failed", Reason: strings.TrimLeft(reason, ":. ")}, true
 	}
 	return acpdriver.CompactionReport{}, false
+}
+
+// NativeBinary resolves the installed CLI and checks its version.
+func NativeBinary(ctx context.Context, plugin claudePlugin) (string, error) {
+	binary, err := plugin.ResolveBinary(ctx)
+	if err != nil {
+		return "", errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+	}
+	if err := validateClaudeACPExecutable(binary, runtime.GOOS); err != nil {
+		return "", errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+	}
+	return binary, requireClaudeChatVersion(ctx, binary)
+}
+
+func discoverLaunchModels(ctx context.Context, binary, workspace string, env map[string]string, requested string, log *slog.Logger) ([]ports.AgentModelInfo, string) {
+	var models []ports.AgentModelInfo
+	configuredOnly := false
+	if _, preserve := claudeACPModelConfig(env); !preserve {
+		var modelErr error
+		modelCtx, cancel := context.WithTimeout(ctx, agentcreds.DefaultTimeout)
+		models, modelErr = claudecode.ProviderModels(modelCtx, binary, workspace, env)
+		cancel()
+		if errors.Is(modelErr, ports.ErrAgentModelDiscoveryNoListing) {
+			models = claudeConfiguredModels(ctx, workspace, env)
+			configuredOnly = len(models) > 0
+		}
+		if modelErr != nil && len(models) == 0 && log != nil {
+			log.Debug("Claude provider model discovery unavailable; using ACP defaults", "error", modelErr)
+		}
+	}
+	selected := requested
+	if selected == "" && configuredOnly && models[0].IsDefault {
+		selected = models[0].ID
+	}
+	return models, selected
+}
+
+// NativeLaunch holds the prepared environment and model catalog for a native CLI start.
+type NativeLaunch struct {
+	Env           map[string]string
+	Prompt        string
+	Models        []ports.AgentModelInfo
+	SelectedModel string
+}
+
+// NativeEnvironment checks sign-in and prepares the direct CLI launch.
+func NativeEnvironment(ctx context.Context, plugin claudePlugin, cfg ports.ChatStartConfig, binary string, log *slog.Logger) (NativeLaunch, error) {
+	if err := validateClaudeLaunchAuth(ctx, plugin, cfg.WorkspacePath, cfg.Env, log); err != nil {
+		return NativeLaunch{}, err
+	}
+	models, selected := discoverLaunchModels(ctx, binary, cfg.WorkspacePath, cfg.Env, cfg.Model, log)
+	env := claudeACPLaunchEnv(cfg.Env, binary, selected, models)
+	env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] = "1"
+	env["CLAUDE_CODE_STARTUP_FAILURE_RESULTS"] = "1"
+	return NativeLaunch{
+		Env:           env,
+		Prompt:        standingPrompt(cfg.SystemPrompt, cfg.Env, cfg.DisableTools),
+		Models:        models,
+		SelectedModel: selected,
+	}, nil
+}
+
+func standingPrompt(prompt string, env map[string]string, disableTools bool) string {
+	standing := strings.TrimSpace(prompt)
+	if !disableTools && claudeTodoToolsEnabled(env) {
+		if standing != "" {
+			standing += "\n\n"
+		}
+		standing += claudePlanGuidance
+	}
+	return standing
+}
+
+// BaseCapabilities lists features common to both Claude drivers.
+func BaseCapabilities() ports.ChatCapabilities {
+	return ports.ChatCapabilities{
+		ports.ChatCapabilityStreaming:    true,
+		ports.ChatCapabilityTools:        true,
+		ports.ChatCapabilityApprovals:    true,
+		ports.ChatCapabilityInterrupt:    true,
+		ports.ChatCapabilityResume:       true,
+		ports.ChatCapabilityPromptReplay: true,
+		ports.ChatCapabilityUsage:        true,
+		ports.ChatCapabilityDiffs:        true,
+		ports.ChatCapabilityPlans:        true,
+		ports.ChatCapabilityCompaction:   true,
+		ports.ChatCapabilityMCPSignIn:    true,
+		ports.ChatCapabilityMCPToggle:    true,
+	}
 }

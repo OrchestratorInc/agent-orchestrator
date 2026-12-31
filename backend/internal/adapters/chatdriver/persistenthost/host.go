@@ -59,6 +59,8 @@ const (
 	ProtocolRaw Protocol = ""
 	// ProtocolACP enables the host-owned ACP correlation and replay profile.
 	ProtocolACP Protocol = "acp"
+	// ProtocolClaude journals Claude Code messages until the daemon commits the result.
+	ProtocolClaude Protocol = "claude"
 	// ProtocolUnreal preserves Unreal Agent's AO-private JSONL stream while
 	// fencing ownership with the same stable launch identity used by ACP hosts.
 	ProtocolUnreal Protocol = "unreal"
@@ -191,6 +193,7 @@ type ACPState struct {
 
 // Transport is one authenticated attachment to a persistent provider host.
 type Transport struct {
+	Claude            *ClaudeState
 	SharedCodex       bool
 	SharedClaude      bool
 	Stdin             io.WriteCloser
@@ -214,16 +217,17 @@ type hello struct {
 }
 
 type helloResponse struct {
-	SharedClaude      bool      `json:"sharedClaude,omitempty"`
-	SharedCodex       bool      `json:"sharedCodex,omitempty"`
-	OK                bool      `json:"ok"`
-	Error             string    `json:"error,omitempty"`
-	NextRequestID     int64     `json:"nextRequestId,omitempty"`
-	AOMCPURL          string    `json:"aoMcpUrl,omitempty"`
-	ActiveTurn        bool      `json:"activeTurn,omitempty"`
-	ActiveTurnThreads []string  `json:"activeTurnThreads,omitempty"`
-	HasDetachedReplay bool      `json:"hasDetachedReplay,omitempty"`
-	ACPState          *ACPState `json:"acpState,omitempty"`
+	Claude            *ClaudeState `json:"claude,omitempty"`
+	SharedClaude      bool         `json:"sharedClaude,omitempty"`
+	SharedCodex       bool         `json:"sharedCodex,omitempty"`
+	OK                bool         `json:"ok"`
+	Error             string       `json:"error,omitempty"`
+	NextRequestID     int64        `json:"nextRequestId,omitempty"`
+	AOMCPURL          string       `json:"aoMcpUrl,omitempty"`
+	ActiveTurn        bool         `json:"activeTurn,omitempty"`
+	ActiveTurnThreads []string     `json:"activeTurnThreads,omitempty"`
+	HasDetachedReplay bool         `json:"hasDetachedReplay,omitempty"`
+	ACPState          *ACPState    `json:"acpState,omitempty"`
 }
 
 func hostDir(dataDir, sessionID string) (string, error) {
@@ -594,7 +598,7 @@ func attachSession(ctx context.Context, d Descriptor, reconnected bool, newSessi
 		NextRequestID: response.NextRequestID, AOMCPURL: response.AOMCPURL,
 		ActiveTurn: response.ActiveTurn, ActiveTurnThreads: response.ActiveTurnThreads,
 		HasDetachedReplay: response.HasDetachedReplay,
-		ACPState:          response.ACPState,
+		ACPState:          response.ACPState, Claude: response.Claude,
 	}, nil
 }
 
@@ -764,6 +768,43 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	defer func() { _ = listener.Close() }()
 
+	d := Descriptor{
+		Version: ProtocolVersion, SessionID: cfg.SessionID, Protocol: cfg.Protocol,
+		OwnershipFingerprint: cfg.OwnershipFingerprint,
+		Address:              listener.Addr().String(), Token: token, PID: os.Getpid(), StartedAt: time.Now().UTC(),
+	}
+	h := &host{ctx: ctx, listener: listener, token: token, pendingRequests: make(map[string]*pendingRequest), shutdown: make(chan struct{})}
+	h.cond = sync.NewCond(&h.mu)
+	if cfg.Protocol == protocolNativePool {
+		if err := writeDescriptor(cfg.DataDir, d); err != nil {
+			return err
+		}
+		defer removeDescriptor(cfg.DataDir, cfg.SessionID, token)
+		h.pool = newProviderPool(h, filepath.Dir(cfg.DataDir), d)
+		defer h.pool.close()
+		done := make(chan error, 1)
+		go func() { done <- h.accept() }()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-h.shutdown:
+			return nil
+		case err := <-done:
+			return err
+		}
+	}
+	return runProvider(h, cfg, d, nil)
+}
+
+func removeDescriptor(dir, id, token string) {
+	if current, err := readDescriptor(dir, id); err == nil && current.Token == token {
+		path, _ := descriptorPath(dir, id)
+		_ = os.Remove(path)
+	}
+}
+
+func runProvider(h *host, cfg Config, d Descriptor, ready chan<- struct{}) error {
+	ctx := h.ctx
 	child := aoprocess.Command(cfg.Argv[0], cfg.Argv[1:]...) //nolint:gosec // provider argv is constructed by AO's driver.
 	child.Dir = cfg.Workdir
 	child.Env = cfg.Env
@@ -798,26 +839,23 @@ func Run(ctx context.Context, cfg Config) error {
 	closeProviderTree = sync.OnceFunc(closeProviderTree)
 	defer closeProviderTree()
 
-	d := Descriptor{
-		Version: ProtocolVersion, SessionID: cfg.SessionID, Protocol: cfg.Protocol,
-		OwnershipFingerprint: cfg.OwnershipFingerprint,
-		Address:              listener.Addr().String(), Token: token, PID: os.Getpid(), StartedAt: time.Now().UTC(),
-	}
-	if err := writeDescriptor(cfg.DataDir, d); err != nil {
-		_ = killProviderProcess(context.WithoutCancel(ctx), child)
-		return errors.WithStack(err)
+	h.child, h.stdin = child, stdin
+	if h.listener != nil {
+		if err := writeDescriptor(cfg.DataDir, d); err != nil {
+			_ = killProviderProcess(context.WithoutCancel(ctx), child)
+			return errors.WithStack(err)
+		}
+		defer removeDescriptor(cfg.DataDir, cfg.SessionID, h.token)
 	}
 	path, _ := descriptorPath(cfg.DataDir, cfg.SessionID)
-	defer func() {
-		if current, err := readDescriptor(cfg.DataDir, cfg.SessionID); err == nil && current.Token == token {
-			_ = os.Remove(path)
+	if cfg.Protocol == ProtocolClaude {
+		journal, err := openACPPromptJournal(ctx, filepath.Join(filepath.Dir(path), "claude.journal"))
+		if err != nil {
+			_ = killProviderProcess(context.WithoutCancel(ctx), child)
+			return err
 		}
-	}()
-
-	h := &host{
-		ctx: ctx, listener: listener, child: child, stdin: stdin, token: token,
-		detached: make([][]byte, 0, 64), pendingRequests: make(map[string]*pendingRequest),
-		shutdown: make(chan struct{}),
+		defer func() { h.mu.Lock(); defer h.mu.Unlock(); _ = journal.close(context.WithoutCancel(ctx)) }()
+		h.claude = &claudeRelay{journal: journal}
 	}
 	if cfg.Protocol == ProtocolACP {
 		h.acp, err = newACPRelay(ctx, filepath.Join(filepath.Dir(path), "acp-prompt.journal"))
@@ -831,7 +869,6 @@ func Run(ctx context.Context, cfg Config) error {
 		h.pool = newProviderPool(h, filepath.Dir(cfg.DataDir), d)
 		defer h.pool.close()
 	}
-	h.cond = sync.NewCond(&h.mu)
 	providerDone := make(chan error, 1)
 	go func() { providerDone <- h.forwardProvider(stdout) }()
 	watchCtx, stopWatch := context.WithCancel(ctx)
@@ -842,8 +879,13 @@ func Run(ctx context.Context, cfg Config) error {
 	if h.acp != nil {
 		go h.watchPromptStall(watchCtx)
 	}
-	acceptDone := make(chan error, 1)
-	go func() { acceptDone <- h.accept() }()
+	var acceptDone chan error
+	if ready != nil {
+		close(ready)
+	} else {
+		acceptDone = make(chan error, 1)
+		go func() { acceptDone <- h.accept() }()
+	}
 
 	wait := sync.OnceValue(child.Wait)
 	// reapProvider waits up to a second for the provider to exit once its
@@ -912,7 +954,9 @@ func Run(ctx context.Context, cfg Config) error {
 			return errors.WithStack(err)
 		}
 	}
-	_ = listener.Close()
+	if h.listener != nil {
+		_ = h.listener.Close()
+	}
 	// A surviving descendant can keep child.Wait blocked on the stderr-copy
 	// goroutine after the provider exits. Reap the job before that final wait.
 	closeProviderTree()
@@ -935,6 +979,7 @@ type host struct {
 	stdin    io.WriteCloser
 	token    string
 	acp      *acpRelay
+	claude   *claudeRelay
 
 	mu               sync.Mutex
 	cond             *sync.Cond
@@ -1019,7 +1064,7 @@ func (h *host) handle(conn net.Conn) {
 	h.clientGeneration++
 	generation := h.clientGeneration
 	_, shared := h.stdin.(*pooledSession)
-	if shared {
+	if shared || h.listener == nil {
 		stop := context.AfterFunc(h.ctx, func() { _ = conn.Close() })
 		defer stop()
 	}
@@ -1036,12 +1081,21 @@ func (h *host) handle(conn net.Conn) {
 		AOMCPURL: h.aoMCPURL, ActiveTurn: len(activeTurnThreads) > 0,
 		ActiveTurnThreads: activeTurnThreads,
 		HasDetachedReplay: len(h.detached) > 0,
-		SharedCodex:       shared && h.acp == nil, SharedClaude: shared && h.acp != nil,
+		SharedCodex:       shared && h.acp == nil && h.claude == nil,
+		SharedClaude:      (shared && h.acp != nil) || (h.listener == nil && h.claude != nil),
 	}
 	if h.acp != nil {
 		response.ACPState = h.acp.snapshot()
+	} else if h.claude != nil {
+		response.Claude = &ClaudeState{
+			Session: h.claude.session, Inventory: h.claude.inventory, Turn: h.claude.turn, Result: h.claude.result,
+			ReplayBytes: h.claude.replayBytes() + int64(h.detachedBytes),
+		}
 	}
 	writeErr := json.NewEncoder(conn).Encode(response)
+	if writeErr == nil && h.claude != nil {
+		writeErr = h.claude.replay(h.ctx, conn)
+	}
 	if writeErr == nil && h.acp != nil {
 		writeErr = h.acp.replayTo(h.ctx, conn)
 	}
@@ -1072,7 +1126,15 @@ func (h *host) handle(conn net.Conn) {
 			providerFrame := frame
 			var clientFrame []byte
 			h.mu.Lock()
-			if h.acp != nil {
+			if h.claude != nil {
+				var err error
+				providerFrame, clientFrame, err = h.claude.clientFrame(h.ctx, frame)
+				if err != nil {
+					h.mu.Unlock()
+					h.detach(conn)
+					return
+				}
+			} else if h.acp != nil {
 				var relayErr error
 				var relayed acpClientFrames
 				relayed, relayErr = h.acp.clientFrame(h.ctx, frame, generation)
@@ -1093,7 +1155,11 @@ func (h *host) handle(conn net.Conn) {
 					h.observeClientFrame(providerFrame)
 				}
 			}
-			if readErr == nil && len(clientFrame) > 0 {
+			if readErr == nil && len(clientFrame) > 0 && h.claude != nil {
+				h.mu.Lock()
+				h.deliverProviderFrameLocked(clientFrame, true)
+				h.mu.Unlock()
+			} else if readErr == nil && len(clientFrame) > 0 {
 				if _, err := conn.Write(clientFrame); err != nil {
 					readErr = err
 				}
@@ -1332,7 +1398,16 @@ func (h *host) receive(frame []byte) error {
 	default:
 	}
 	retained := false
-	if h.acp != nil {
+	if h.claude != nil {
+		var err error
+		retained, err = h.claude.providerFrame(h.ctx, frame)
+		if retained && err == nil && h.claude.skipped {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	} else if h.acp != nil {
 		var err error
 		frame, retained, err = h.acp.providerFrame(h.ctx, frame, h.clientGeneration, h.client != nil)
 		if err != nil {

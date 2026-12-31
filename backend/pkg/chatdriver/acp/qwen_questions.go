@@ -225,3 +225,27 @@ func (c *conversation) handleQwenUserQuestion(
 		Outcome: acpsdk.NewRequestPermissionOutcomeSelected(acpsdk.PermissionOptionId(selectedOption)),
 	}, nil
 }
+
+// QuestionForm converts tool questions to a chat form.
+func QuestionForm(raw any) *ports.ChatInputRequest {
+	questions := parseQwenQuestionsSlice(raw)
+	if len(questions) == 0 {
+		return nil
+	}
+	title := "Answer the following questions."
+	form := qwenQuestionsToChatInputRequest(acpsdk.ToolCallUpdate{Title: &title}, questions)
+	return &form
+}
+
+// QuestionAnswers keys form answers by the original question text.
+func QuestionAnswers(raw any, content map[string]any) map[string]string {
+	questions := parseQwenQuestionsSlice(raw)
+	indexed := qwenFormatAnswers(questions, content)
+	answers := make(map[string]string, len(indexed))
+	for i, q := range questions {
+		if v, ok := indexed[strconv.Itoa(i)]; ok {
+			answers[q.Question] = v
+		}
+	}
+	return answers
+}
