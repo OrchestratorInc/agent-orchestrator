@@ -1082,8 +1082,9 @@ export function SessionArtifactsView({
 	const selected = listed && cloud ? { ...listed, rawUrl: pinned.url } : listed;
 	const moreArtifacts = useMoreArtifacts();
 	// Only while the deck is on screen as slides: its source, an earlier version, a deck too large to edit, or one whose slides can't be
-	// found shows as a plain page, with the usual zoom bar and Share.
+	// found shows as a plain page, with the usual zoom bar.
 	const showsSlides = moreArtifacts && !cloud && !remote && barSlides && Boolean(selected && isSlideDeckPath(selected.path));
+	const publishOff = moreArtifacts && Boolean(selected && isSlideDeckPath(selected.path));
 	const artifactRow = (artifact: SessionArtifact): ArtifactRow => {
 		const hostLink = hostId ? findHostShareLink(hostShareLinks, hostId, session.id, artifact) : undefined;
 		const shareUrl = artifact.shareUrl ?? hostLink?.url;
@@ -1237,7 +1238,7 @@ export function SessionArtifactsView({
 						<div className="flex shrink-0 items-center" ref={setToolbarHost} />
 						{/* The artifact's public link. Only the person who started a cloud
 						    session publishes its files. */}
-						{editingFile || showsSlides || session.cloud?.shared ? null : session.cloud ? (!cloudOwner ? null : (
+						{editingFile || publishOff || session.cloud?.shared ? null : session.cloud ? (!cloudOwner ? null : (
 							<ShareArtifactButton
 								file={publishedFile}
 								name={selected.name}
