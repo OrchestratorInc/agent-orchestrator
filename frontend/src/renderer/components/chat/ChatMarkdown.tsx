@@ -1558,7 +1558,7 @@ const USER_LITERAL_CONSTRUCTS = [
 	"gfmFootnoteDefinition", "gfmFootnoteCall", "gfmPotentialFootnoteCall",
 ];
 
-function remarkUserSubset(this: Processor) {
+export function remarkUserSubset(this: Processor) {
 	const data = this.data();
 	(data.micromarkExtensions ??= []).push({ disable: { null: USER_LITERAL_CONSTRUCTS } });
 }
