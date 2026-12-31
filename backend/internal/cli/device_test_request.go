@@ -248,7 +248,7 @@ func writeDeviceTestRequest(w io.Writer, r deviceTestRequestDTO) error {
 			return err
 		}
 	case "unknown":
-		if _, err := fmt.Fprintf(w, "  cancel: stop attempted, host unreachable\n"); err != nil {
+		if _, err := fmt.Fprintf(w, "  cancel: host stop unconfirmed\n"); err != nil {
 			return err
 		}
 	}

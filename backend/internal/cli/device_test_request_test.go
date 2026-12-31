@@ -418,7 +418,7 @@ func TestDeviceTestRequestCancelStateHostedGetList(t *testing.T) {
 	}{
 		{"confirmed", "confirmed", "confirmed by host", "awaiting"},
 		{"stopping", "stopping", "stop sent, awaiting host confirmation", "confirmed by host"},
-		{"unknown", "unknown", "stop attempted, host unreachable", "confirmed by host"},
+		{"unknown", "unknown", "host stop unconfirmed", "confirmed by host"},
 		{"absent", "", "", "cancel:"},
 	}
 
@@ -428,7 +428,7 @@ func TestDeviceTestRequestCancelStateHostedGetList(t *testing.T) {
 			cfg := setConfigEnv(t)
 
 			srv, _ := testRequestServer(t, func(method, path, _ string) (int, string) {
-				obj := testRequestObjWithCancel(testRequestID, "stopped", "android", tc.cancelState)
+				obj := testRequestObjWithCancel(testRequestID, "revoked", "android", tc.cancelState)
 				return http.StatusOK, `{"request":` + obj + `}`
 			})
 			if err := runfile.Write(cfg.runFile, runfile.Info{
@@ -443,6 +443,9 @@ func TestDeviceTestRequestCancelStateHostedGetList(t *testing.T) {
 			if err != nil {
 				t.Fatalf("get: %v", err)
 			}
+			if !strings.Contains(out, "revoked") {
+				t.Fatalf("get output missing status 'revoked':\n%s", out)
+			}
 			if tc.wantText != "" && !strings.Contains(out, tc.wantText) {
 				t.Fatalf("get output missing %q:\n%s", tc.wantText, out)
 			}
@@ -456,7 +459,7 @@ func TestDeviceTestRequestCancelStateHostedGetList(t *testing.T) {
 			cfg := setConfigEnv(t)
 
 			srv, _ := testRequestServer(t, func(method, path, _ string) (int, string) {
-				obj := testRequestObjWithCancel(testRequestID, "stopped", "android", tc.cancelState)
+				obj := testRequestObjWithCancel(testRequestID, "revoked", "android", tc.cancelState)
 				return http.StatusOK, `{"requests":[` + obj + `]}`
 			})
 			if err := runfile.Write(cfg.runFile, runfile.Info{
@@ -470,6 +473,9 @@ func TestDeviceTestRequestCancelStateHostedGetList(t *testing.T) {
 			)
 			if err != nil {
 				t.Fatalf("list: %v", err)
+			}
+			if !strings.Contains(out, "revoked") {
+				t.Fatalf("list output missing status 'revoked':\n%s", out)
 			}
 			if tc.wantText != "" && !strings.Contains(out, tc.wantText) {
 				t.Fatalf("list output missing %q:\n%s", tc.wantText, out)
@@ -486,7 +492,7 @@ func TestDeviceTestRequestCancelStateJSON(t *testing.T) {
 	cfg := setConfigEnv(t)
 
 	srv, _ := testRequestServer(t, func(method, path, _ string) (int, string) {
-		obj := testRequestObjWithCancel(testRequestID, "stopped", "android", "confirmed")
+		obj := testRequestObjWithCancel(testRequestID, "revoked", "android", "confirmed")
 		return http.StatusOK, `{"request":` + obj + `}`
 	})
 	if err := runfile.Write(cfg.runFile, runfile.Info{
@@ -503,11 +509,15 @@ func TestDeviceTestRequestCancelStateJSON(t *testing.T) {
 	}
 	var resp struct {
 		Request struct {
+			Status      string `json:"status"`
 			CancelState string `json:"cancelState"`
 		} `json:"request"`
 	}
 	if err := json.Unmarshal([]byte(out), &resp); err != nil {
 		t.Fatalf("json parse: %v\nraw: %s", err, out)
+	}
+	if resp.Request.Status != "revoked" {
+		t.Fatalf("status = %q, want %q", resp.Request.Status, "revoked")
 	}
 	if resp.Request.CancelState != "confirmed" {
 		t.Fatalf("cancelState = %q, want %q", resp.Request.CancelState, "confirmed")
