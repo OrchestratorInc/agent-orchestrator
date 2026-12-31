@@ -15,8 +15,14 @@ vi.mock("../lib/api-client", () => ({
 	apiErrorMessage: () => "request failed",
 }));
 
+vi.mock("../lib/host-clients", () => ({
+	clientForHost: () => ({ POST: postMock }),
+}));
+
+import { useRefreshAfterEndpointChange } from "./useAgentEndpoint";
 import {
 	agentReadinessQueryOptions,
+	agentReadinessQueryKeyForHost,
 	agentReadinessQueryKey,
 	cacheAgentReadiness,
 	loadProjectAgentDefaults,
@@ -82,6 +88,53 @@ describe("agent readiness query", () => {
 		expect(mergeAgentReadiness({ agents: [claude, staleCodex] }, { agents: [freshCodex] })).toEqual({
 			agents: [claude, freshCodex],
 		});
+	});
+
+	it.each([
+		{ agent: "codex", host: undefined, superseded: true },
+		{ agent: "claude-code", host: undefined, superseded: false },
+		{ agent: "codex", host: "remote", superseded: false },
+	])("orders overlapping endpoint refreshes by agent and host ($agent, $host)", async ({ agent, host, superseded }) => {
+		const client = new QueryClient();
+		const first = renderHook(() => useRefreshAfterEndpointChange(), { wrapper: wrapper(client) });
+		const second = renderHook(() => useRefreshAfterEndpointChange(host), { wrapper: wrapper(client) });
+		const delayed = Promise.withResolvers<{ data: unknown }>();
+		const previous = agentReadiness("codex", "codex", { authentication: "unauthorized" });
+		const latest = agentReadiness(agent);
+		postMock.mockReturnValueOnce(delayed.promise).mockResolvedValueOnce({ data: { agents: [latest] } });
+
+		const pending = first.result.current("codex");
+		await waitFor(() => expect(postMock).toHaveBeenCalledOnce());
+		await second.result.current(agent);
+		delayed.resolve({ data: { agents: [previous] } });
+		await pending;
+
+		expect(client.getQueryData(agentReadinessQueryKeyForHost(host))).toEqual({
+			agents: expect.arrayContaining([latest]),
+		});
+		if (!superseded) {
+			expect(client.getQueryData(agentReadinessQueryKey)).toEqual({ agents: expect.arrayContaining([previous]) });
+		}
+	});
+
+	it("drops the old response even while the next endpoint refresh is still invalidating queries", async () => {
+		const client = new QueryClient();
+		const { result } = renderHook(() => useRefreshAfterEndpointChange(), { wrapper: wrapper(client) });
+		const delayed = Promise.withResolvers<{ data: unknown }>();
+		postMock.mockReturnValueOnce(delayed.promise);
+		const first = result.current("codex");
+		await waitFor(() => expect(postMock).toHaveBeenCalledOnce());
+
+		const invalidation = Promise.withResolvers<void>();
+		vi.spyOn(client, "invalidateQueries").mockReturnValueOnce(invalidation.promise);
+		const second = result.current("codex");
+		delayed.resolve({ data: { agents: [agentReadiness("codex", "Codex", { freshness: "stale" })] } });
+		await first;
+		expect(client.getQueryData(agentReadinessQueryKey)).toBeUndefined();
+
+		invalidation.resolve();
+		await second;
+		expect(client.getQueryData(agentReadinessQueryKey)).toEqual({ agents: [agentReadiness("codex", "Codex")] });
 	});
 
 	it("does not let a previous enabled period complete a newer ensure", async () => {

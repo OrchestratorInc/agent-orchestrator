@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -31,21 +31,31 @@ export async function clearAgentEndpoint(agentId: string, hostId?: string): Prom
 	return data.endpoint;
 }
 
+const endpointRefreshes = new WeakMap<QueryClient, Map<string, symbol>>();
+
 /** Refreshes the auth plan, the model lists and a fresh readiness check after
  * an endpoint change: the endpoint decides which models the harness offers
  * and which one is the default. */
 export function useRefreshAfterEndpointChange(hostId?: string) {
 	const queryClient = useQueryClient();
 	return async (agentId: string) => {
-		await Promise.all([
-			queryClient.invalidateQueries({ queryKey: agentAuthPlansQueryKeyForHost(hostId) }),
-			invalidateAgentModelCatalogs(queryClient, agentId, hostId),
-		]);
+		const refreshes = endpointRefreshes.get(queryClient) ?? new Map<string, symbol>();
+		endpointRefreshes.set(queryClient, refreshes);
+		const key = JSON.stringify([hostId || "", agentId]);
+		const request = Symbol();
+		refreshes.set(key, request);
 		try {
-			cacheAgentReadiness(queryClient, await ensureAgentReadiness([agentId], "display", hostId), hostId);
-		} catch {
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: agentAuthPlansQueryKeyForHost(hostId) }),
+				invalidateAgentModelCatalogs(queryClient, agentId, hostId),
+			]);
+			if (refreshes.get(key) !== request) return;
 			// The readiness view refreshes on its own schedule; a failed check
 			// here must not undo a saved endpoint.
+			const next = await ensureAgentReadiness([agentId], "display", hostId).catch(() => undefined);
+			if (next && refreshes.get(key) === request) cacheAgentReadiness(queryClient, next, hostId);
+		} finally {
+			if (refreshes.get(key) === request) refreshes.delete(key);
 		}
 	};
 }
