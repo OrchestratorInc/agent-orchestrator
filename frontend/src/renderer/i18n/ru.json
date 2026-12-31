@@ -5483,6 +5483,7 @@
 	"remote.github.setUp": "Настроить GitHub на {{label}}",
 	"remote.github.title": "GitHub на {{label}}",
 	"remote.github.description": "Установите GitHub CLI на этом хосте, если его нет, затем войдите. Данные входа остаются на хосте.",
+	"remote.github.checkFailed": "Не удалось проверить GitHub на этом хосте.",
 	"remote.directoryPicker.newFolder": "Новая папка",
 	"remote.directoryPicker.folderName": "Имя папки",
 	"remote.directoryPicker.createFolder": "Создать",

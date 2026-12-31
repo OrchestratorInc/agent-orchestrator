@@ -5317,6 +5317,7 @@
 	"remote.github.setUp": "GitHub auf {{label}} einrichten",
 	"remote.github.title": "GitHub auf {{label}}",
 	"remote.github.description": "Installiere die GitHub CLI auf diesem Host, falls sie fehlt, und melde dich dann an. Die Anmeldung bleibt auf dem Host.",
+	"remote.github.checkFailed": "GitHub konnte auf diesem Host nicht geprüft werden.",
 	"remote.directoryPicker.newFolder": "Neuer Ordner",
 	"remote.directoryPicker.folderName": "Ordnername",
 	"remote.directoryPicker.createFolder": "Erstellen",

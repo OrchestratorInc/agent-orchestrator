@@ -5317,6 +5317,7 @@
 	"remote.github.setUp": "{{label}}에서 GitHub 설정",
 	"remote.github.title": "{{label}}의 GitHub",
 	"remote.github.description": "이 호스트에 GitHub CLI가 없으면 설치한 다음 로그인하세요. 로그인 정보는 호스트에 남습니다.",
+	"remote.github.checkFailed": "이 호스트의 GitHub를 확인할 수 없습니다.",
 	"remote.directoryPicker.newFolder": "새 폴더",
 	"remote.directoryPicker.folderName": "폴더 이름",
 	"remote.directoryPicker.createFolder": "만들기",

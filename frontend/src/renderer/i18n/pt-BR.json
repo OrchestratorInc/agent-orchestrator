@@ -5468,6 +5468,7 @@
 	"remote.github.setUp": "Configurar o GitHub em {{label}}",
 	"remote.github.title": "GitHub em {{label}}",
 	"remote.github.description": "Instale a CLI do GitHub neste host se ela não estiver lá e depois entre. O login fica no host.",
+	"remote.github.checkFailed": "Não foi possível verificar o GitHub neste host.",
 	"remote.directoryPicker.newFolder": "Nova pasta",
 	"remote.directoryPicker.folderName": "Nome da pasta",
 	"remote.directoryPicker.createFolder": "Criar",

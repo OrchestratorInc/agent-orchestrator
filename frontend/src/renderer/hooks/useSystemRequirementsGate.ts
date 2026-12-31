@@ -5,6 +5,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import { markTerminalHandleFresh } from "../lib/fresh-terminal-handles";
 import type { components } from "../../api/schema";
 import { getApiBaseUrl, subscribeApiBaseUrl } from "../lib/api-client";
+import { markExpectedTimeout } from "../lib/reported-errors";
 import { freshMachineSimActive } from "../lib/fresh-machine-sim";
 import { clientForSessionHost } from "../lib/host-clients";
 import type { HostId } from "../lib/hosts";
@@ -17,6 +18,7 @@ export const systemRequirementsQueryKey = ["system-requirements"] as const;
 export const githubAuthTerminalQueryKey = ["github-auth-terminal"] as const;
 export const githubAuthAutoLoginOfferedQueryKey = ["github-auth-auto-login-offered"] as const;
 const GITHUB_AUTH_POLL_INTERVAL_MS = 2_500;
+const HOST_GITHUB_AUTH_TIMEOUT_MS = 20_000;
 
 /** A key for one remote host's copy of a query, or the key itself for this computer. */
 const keyForHost = (key: readonly string[], hostId?: HostId): readonly string[] => (hostId ? [...key, "host", hostId] : key);
@@ -27,8 +29,8 @@ async function fetchSystemRequirements(hostId?: HostId): Promise<components["sch
 	return data;
 }
 
-async function fetchGitHubAuthRequirement(hostId?: HostId): Promise<components["schemas"]["SystemRequirement"]> {
-	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/system/github-auth");
+async function fetchGitHubAuthRequirement(hostId?: HostId, signal?: AbortSignal): Promise<components["schemas"]["SystemRequirement"]> {
+	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/system/github-auth", { signal });
 	if (error || !data) throw new Error("Could not check GitHub authentication.");
 	return data;
 }
@@ -44,6 +46,12 @@ export const systemRequirementsQueryOptions = {
 	enabled: () => !usesPreviewWorkspaceData || freshMachineSimActive(),
 };
 
+async function fetchHostGitHubAuth(hostId: HostId, signal: AbortSignal) {
+	const deadline = AbortSignal.timeout(HOST_GITHUB_AUTH_TIMEOUT_MS);
+	deadline.addEventListener("abort", () => markExpectedTimeout(deadline.reason), { once: true });
+	return fetchGitHubAuthRequirement(hostId, AbortSignal.any([signal, deadline]));
+}
+
 export const githubAuthRequirementQueryOptions = {
 	queryKey: ["github-auth-requirement"] as const,
 	queryFn: () => fetchGitHubAuthRequirement(),
@@ -57,7 +65,7 @@ export const githubAuthRequirementQueryOptions = {
 export function useGitHubAuthRequirement(loginActive = false, hostId?: HostId) {
 	return useQuery({
 		...githubAuthRequirementQueryOptions,
-		...(hostId ? { queryKey: keyForHost(githubAuthRequirementQueryOptions.queryKey, hostId), queryFn: () => fetchGitHubAuthRequirement(hostId), enabled: true } : {}),
+		...(hostId ? { queryKey: keyForHost(githubAuthRequirementQueryOptions.queryKey, hostId), queryFn: ({ signal }: { signal: AbortSignal }) => fetchHostGitHubAuth(hostId, signal), enabled: true, gcTime: 0 } : {}),
 		// The browser/device flow can finish before its PTY exit reaches the
 		// renderer. Probe only while AO owns an active login terminal so the card
 		// closes promptly after authorization without permanent background polling.
@@ -67,6 +75,16 @@ export function useGitHubAuthRequirement(loginActive = false, hostId?: HostId) {
 
 export function isConfirmedGitHubSignOut(auth: ReturnType<typeof useGitHubAuthRequirement>) {
 	return auth.isSuccess && auth.fetchStatus === "idle" && auth.data.id === "github-auth" && auth.data.satisfied === false;
+}
+
+export type HostGitHubStatus = "checking" | "failed" | "missing" | "signed-out" | "signed-in";
+
+/** What a host's latest GitHub check says. An older answer never stands in for one that is running or failed. */
+export function hostGitHubStatus(auth: ReturnType<typeof useGitHubAuthRequirement>): HostGitHubStatus {
+	if (auth.fetchStatus !== "idle" || auth.isPending) return "checking";
+	if (!auth.isSuccess) return "failed";
+	if (auth.data.id !== "github-auth") return "missing";
+	return auth.data.satisfied ? "signed-in" : "signed-out";
 }
 
 export function useStartGitHubAuthTerminal(hostId?: HostId) {
