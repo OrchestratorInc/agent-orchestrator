@@ -118,7 +118,7 @@ function useInChatView() {
 			if (next !== state.current.visible) setVisible(next);
 		});
 	}, [viewportHeight]);
-	useEffect(() => subscribeRenderViewport(measure), [measure]);
+	useEffect(() => focused ? subscribeRenderViewport(measure) : undefined, [focused, measure]);
 	useEffect(() => { measure(); }, [focused, measure]);
 	return { ref, visible: focused && visible };
 }

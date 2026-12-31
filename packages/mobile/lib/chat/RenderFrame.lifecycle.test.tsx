@@ -42,17 +42,19 @@ import { notifyRenderViewport } from "./renderFrameModel";
 const render = { id: "page", title: "Page", height: 300, path: "/api/v1/sessions/s/renders/page" };
 // Where the frame sits in the window; measureInWindow reads it.
 let frameTop = 100;
+let frameHeight = 300;
 let renderer: ReactTestRenderer | undefined;
 
 beforeEach(() => {
 	vi.useFakeTimers();
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	frameTop = 100;
+	frameHeight = 300;
 	navigation.focused = true;
 	act(() => {
 		renderer = create(<RenderFrame render={render} />, {
 			createNodeMock: () => ({
-				measureInWindow: (callback: (x: number, y: number, w: number, h: number) => void) => callback(0, frameTop, 350, 300),
+				measureInWindow: (callback: (x: number, y: number, w: number, h: number) => void) => callback(0, frameTop, 350, frameHeight),
 				injectJavaScript: () => {},
 			}),
 		});
@@ -133,12 +135,13 @@ it("lets a page go once it has really left range", () => {
 	expect(webView()).toBeUndefined();
 });
 
-it("lets its page go under a pushed screen and loads it again on return", () => {
+it.each([300, 0])("releases a covered page measuring %i high and loads it again on return", (height) => {
 	act(() => webView().props.onMessage({ nativeEvent: { data: JSON.stringify({ type: "height", height: 280 }) } }));
-	// Another screen is pushed over the session: the frame is still laid out "in view".
+	frameHeight = height;
 	setFocused(false);
 	act(() => { vi.advanceTimersByTime(500); });
 	expect(webView()).toBeUndefined();
+	frameHeight = 300;
 	setFocused(true);
 	expect(webView()).toBeDefined();
 });
