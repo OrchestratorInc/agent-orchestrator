@@ -40,7 +40,7 @@ export function SheetFileView({ name, owner, page, path, rawUrl, readOnly, revis
 	if (!editor.view) return null;
 	return (
 		<Suspense fallback={null}>
-			<SheetWorkbook content={content} editor={editor} onHistory={stepHistory} readOnly={readOnly} view={editor.view} />
+			<SheetWorkbook content={content} edits={edits} editor={editor} onHistory={stepHistory} readOnly={readOnly} view={editor.view} />
 		</Suspense>
 	);
 }

@@ -5,6 +5,7 @@ import { IronCalc, type IronCalcHandle } from "@ironcalc/workbook";
 export { init } from "@ironcalc/workbook";
 import { useTranslation } from "react-i18next";
 import { Bold, ChevronDown, DecimalsArrowLeft, DecimalsArrowRight, Italic, List, MoreHorizontal, Plus, Redo2, Strikethrough, TextAlignCenter, TextAlignEnd, TextAlignStart, Underline, Undo2 } from "@/components/app-icons";
+import type { ArtifactPageEdits } from "../../hooks/useArtifactPageEdits";
 import type { SheetView, TabWrite, useSheetEditor } from "../../hooks/useSheetEditor";
 import { subscribeToSnapshotTheme } from "../../lib/artifact-preview";
 import { wheelZoomFactor } from "../../lib/artifact-zoom";
@@ -73,9 +74,10 @@ function tidyLook(look: CellLook): CellLook | undefined {
 }
 
 /** A spreadsheet as a person edits it: IronCalc's grid and formula bar, with the app's own tools over it and its worksheets under it. */
-export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
+export function SheetWorkbook({ content, editor, edits, onHistory, readOnly, view }: {
 	content: string | null;
 	editor: ReturnType<typeof useSheetEditor>;
+	edits: Pick<ArtifactPageEdits, "change" | "discardUnsaved" | "registerHandover">;
 	onHistory: (redo: boolean) => void;
 	readOnly: boolean;
 	view: SheetView;
@@ -91,13 +93,14 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 	const [panel, setPanel] = useState(WIDE);
 	/** The colour of text that has none of its own. */
 	const [ink, setInk] = useState<string | null>(null);
-	/** The worksheets as they were when the cell was opened. */
-	const openedOn = useRef<readonly SheetTab[] | null>(null);
+	/** The cell open for typing, and the worksheets as they were when it was opened; `handed`, with what was saved from it since. */
+	const openedOn = useRef<{ tabs: readonly SheetTab[]; index: number; at: CellAt; field?: HTMLTextAreaElement; handed?: readonly SheetTab[] } | null>(null);
 	const refused = useRef(false);
 	const byKey = useRef(false);
 	const pressed = useRef(false);
 	const afterMenu = useRef<(() => void) | null>(null);
 	const { model, move, step, tryLook, write } = editor;
+	const { change, discardUnsaved, registerHandover } = edits;
 
 	const place = useSyncExternalStore(model.subscribe, model.getPlace);
 	const index = Math.min(place.index, view.tabs.length - 1);
@@ -136,8 +139,15 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 		field.dispatchEvent(new Event("input", { bubbles: true }));
 	};
 
+	/** What the open cell is compared with. What was handed over counts only while the sheet still has it: that save can fail. */
+	const comparedWith = ({ at, handed, index: sheet, tabs }: NonNullable<typeof openedOn.current>) => {
+		if (!handed) return tabs;
+		const key = cellKey(at.row, at.column);
+		const shown = view.tabs.find((each) => each.name === handed[sheet]?.name)?.cells.get(key)?.input ?? "";
+		return shown === (tabs[sheet]?.cells.get(key)?.input ?? "") ? tabs : handed;
+	};
 	const input = (sheet: number, at: CellAt, text: string) => {
-		const opened = openedOn.current ?? view.tabs;
+		const opened = openedOn.current ? comparedWith(openedOn.current) : view.tabs;
 		const again = refused.current;
 		openedOn.current = null;
 		refused.current = false;
@@ -145,7 +155,7 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 		if (!before) return;
 		const key = cellKey(at.row, at.column);
 		const typed = closeFormula(cleanInput(text));
-		if (typed === (before.cells.get(key)?.input ?? "")) return;
+		if (typed === (before.cells.get(key)?.input ?? "")) return discardUnsaved();
 		const on = view.tabs.findIndex((each) => each.name === before.name);
 		const now = view.tabs[on];
 		if (!now || (again && !byKey.current) || !samePlaces(before, now, [at])) {
@@ -156,15 +166,44 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 				setTimeout(() => {
 					go({ top: at.row, left: at.column, bottom: at.row, right: at.column }, on);
 					openCell(text);
-					openedOn.current = view.tabs;
+					openedOn.current = { tabs: view.tabs, index: on, at };
 					refused.current = true;
 				});
-			}
+			} else discardUnsaved();
 			return;
 		}
 		setClip(null);
 		write([{ tab: now.name, ...at, after: { ...now.cells.get(key), input: typed } }]);
 	};
+
+	/** Saves what is typed in the open cell as Enter does. The cell stays open: the page may not go away after all. */
+	const saveOpenCell = () => {
+		const opened = openedOn.current;
+		if (!opened?.field || (opened.field.isConnected && document.activeElement !== opened.field)) return;
+		const { at, field, index: sheet } = opened;
+		const tabs = comparedWith(opened);
+		const before = tabs[sheet];
+		if (!before) return;
+		const key = cellKey(at.row, at.column);
+		const typed = closeFormula(cleanInput(field.value));
+		if (typed === (before.cells.get(key)?.input ?? "")) return discardUnsaved();
+		const now = view.tabs.find((each) => each.name === before.name);
+		if (!now || refused.current || !samePlaces(before, now, [at])) {
+			// Refused by the save hook itself, so close and quit ask before what was typed is lost.
+			return change({
+				rebase: "adopt",
+				apply: () => null,
+				onRefused: () => useUiStore.getState().showGlobalToast(t("artifacts.sheets.changed"), undefined, "error"),
+			});
+		}
+		const after = { ...now.cells.get(key), input: typed };
+		if (!write([{ tab: now.name, ...at, after }])) return;
+		openedOn.current = { ...opened, handed: tabs.map((each) => each === before ? { ...now, cells: new Map(now.cells).set(key, after) } : each) };
+	};
+	const handOver = useRef(saveOpenCell);
+	useLayoutEffect(() => { handOver.current = saveOpenCell; });
+	// Undone before useSheetEditor lets go of the workbook, which an effect would not be.
+	useLayoutEffect(() => readOnly ? undefined : registerHandover(() => handOver.current()), [readOnly, registerHandover]);
 
 	const makeStep = (made: SheetStep) => {
 		setClip(null);
@@ -529,8 +568,12 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 								const { target } = event;
 								if (target.matches(".ic-workbook-container")) queueMicrotask(() => focusGrid());
 								const opened = target.matches(".ic-editor-container textarea");
-								if (opened) openedOn.current ??= view.tabs;
-								else openedOn.current = null;
+								if (opened) openedOn.current = { ...(openedOn.current ?? { tabs: view.tabs, index, at: active }), field: target as HTMLTextAreaElement };
+								else {
+									if (openedOn.current) discardUnsaved();
+									openedOn.current = null;
+									refused.current = false;
+								}
 								setEditing(opened);
 							}}
 							onKeyDownCapture={(event) => {
@@ -665,6 +708,7 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 			<SheetTabs
 				focusGrid={focusGrid}
 				names={view.tabs.map((each) => each.name)}
+				onHandover={registerHandover}
 				onPick={(name) => {
 					focusGrid();
 					openTab(view.tabs.findIndex((each) => each.name === name));
@@ -686,7 +730,7 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 }
 
 /** The worksheets, under the grid: a new one, a list of all, and a tab for each, which a double press renames. */
-function SheetTabs({ focusGrid, names, onPick, onStep, picked }: { focusGrid: () => void; names: readonly string[]; onPick: (name: string) => void; onStep?: (step: SheetStep) => void; picked: string }) {
+function SheetTabs({ focusGrid, names, onHandover, onPick, onStep, picked }: { focusGrid: () => void; names: readonly string[]; onHandover: ArtifactPageEdits["registerHandover"]; onPick: (name: string) => void; onStep?: (step: SheetStep) => void; picked: string }) {
 	const { t } = useTranslation();
 	const [renaming, setRenaming] = useState<string | null>(null);
 	const startRename = useRef<string | null>(null);
@@ -705,6 +749,14 @@ function SheetTabs({ focusGrid, names, onPick, onStep, picked }: { focusGrid: ()
 		if (!isTabName(name) || (taken(name) && name.toLowerCase() !== from.toLowerCase())) return useUiStore.getState().showGlobalToast(t("artifacts.sheets.badName"), undefined, "error");
 		onStep?.({ kind: "renameTab", tab: from, name });
 	};
+	const renameBox = useRef<HTMLInputElement>(null);
+	const saveName = () => {
+		if (renaming !== null && renameBox.current) rename(renaming, renameBox.current.value);
+	};
+	const handOver = useRef(saveName);
+	useLayoutEffect(() => { handOver.current = saveName; });
+	const editable = onStep !== undefined;
+	useLayoutEffect(() => editable ? onHandover(() => handOver.current()) : undefined, [editable, onHandover]);
 	const onMenuClosed = (event: Event) => {
 		event.preventDefault();
 		if (startRename.current === null) return focusGrid();
@@ -748,6 +800,7 @@ function SheetTabs({ focusGrid, names, onPick, onStep, picked }: { focusGrid: ()
 							event.currentTarget.blur();
 							focusGrid();
 						}}
+						ref={renameBox}
 					/>
 				) : (
 					<ContextMenu key={name}>
