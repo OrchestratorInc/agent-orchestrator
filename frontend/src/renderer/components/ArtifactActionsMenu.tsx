@@ -25,6 +25,8 @@ import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { captureRendererEvent } from "../lib/telemetry";
 import { deleteTargets, prepareUnpublish, publishedCheck, warnLinksStillLive } from "../lib/unpublish-artifacts";
 import { usePublishedLinkCount } from "../hooks/usePublishedLinkCount";
+import { useArtifactName, useMoreArtifacts } from "../hooks/useMoreArtifacts";
+import { isSlideDeckPath } from "../lib/slide-deck";
 import { cn } from "../lib/utils";
 import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
@@ -135,6 +137,7 @@ export function ArtifactActionsMenu({
 	className?: string;
 	children?: ReactNode;
 }) {
+	const nameOf = useArtifactName();
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const open = useOpenSessionArtifacts();
@@ -150,6 +153,9 @@ export function ArtifactActionsMenu({
 	const sharing = useRef(false);
 	const shareAvailable = useShareAvailable();
 	const canShare = Boolean(share) && iconOnly && shareAvailable && !isUnplayableShareVideo(artifact.path);
+	// Slides are not published yet; one already published can still be unpublished.
+	const moreArtifacts = useMoreArtifacts();
+	const canPublish = canShare && !(moreArtifacts && isSlideDeckPath(artifact.path));
 	const actionClassName = cn(className, (menuOpen || shareOpen) && "opacity-100 [@media(hover:hover)]:opacity-100");
 	// The artifact directory is on this machine only for a local session.
 	const local = !hostId && !session.cloud;
@@ -309,7 +315,7 @@ export function ArtifactActionsMenu({
 	const menuTrigger = (
 		<DropdownMenuTrigger asChild ref={filenameButton}>
 			<Button
-				aria-label={iconOnly ? `${t("files.moreFileActions")}: ${artifact.name}` : undefined}
+				aria-label={iconOnly ? `${t("files.moreFileActions")}: ${nameOf(artifact.name)}` : undefined}
 				className={cn(!iconOnly && "min-w-0 gap-1 px-1.5", actionClassName)}
 				size={iconOnly ? "icon-sm" : "sm"}
 				title={iconOnly ? undefined : artifact.path}
@@ -330,12 +336,12 @@ export function ArtifactActionsMenu({
 			{sidebar ? (
 				<>
 					{owner && onEdit && !fileMediaKind(artifact.path) ? (
-						<Button aria-label={`${t("files.editFile")}: ${artifact.name}`} className={actionClassName} onClick={onEdit} size="icon-sm" type="button" variant="quiet">
+						<Button aria-label={`${t("files.editFile")}: ${nameOf(artifact.name)}`} className={actionClassName} onClick={onEdit} size="icon-sm" type="button" variant="quiet">
 							<Pencil aria-hidden="true" className="size-icon-sm" />
 						</Button>
 					) : null}
 					{owner ? (
-						<Button aria-label={`${t("artifacts.delete")}: ${artifact.name}`} className={actionClassName} onClick={confirmDelete} size="icon-sm" type="button" variant="destructive-ghost">
+						<Button aria-label={`${t("artifacts.delete")}: ${nameOf(artifact.name)}`} className={actionClassName} onClick={confirmDelete} size="icon-sm" type="button" variant="destructive-ghost">
 							<Trash2 aria-hidden="true" className="size-icon-sm" />
 						</Button>
 					) : null}
@@ -345,7 +351,7 @@ export function ArtifactActionsMenu({
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button
-							aria-label={`${t(pinned ? "artifacts.unpin" : "artifacts.pin")}: ${artifact.name}`}
+							aria-label={`${t(pinned ? "artifacts.unpin" : "artifacts.pin")}: ${nameOf(artifact.name)}`}
 							aria-pressed={pinned}
 							className={actionClassName}
 							onClick={onTogglePin}
@@ -363,7 +369,7 @@ export function ArtifactActionsMenu({
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button
-							aria-label={`${openLabel}: ${artifact.name}`}
+							aria-label={`${openLabel}: ${nameOf(artifact.name)}`}
 							className={actionClassName}
 							onClick={onOpenInSession}
 							size="icon-sm"
@@ -399,7 +405,7 @@ export function ArtifactActionsMenu({
 					{children}
 					{onTogglePin || onOpenInSession || canShare || published || canAddToIssue ? (
 						<>
-							{canShare && !published ? (
+							{canPublish && !published ? (
 								<DropdownMenuItem onSelect={() => { sharing.current = true; setShareIntent("publish"); setShareOpen(true); }}>
 									<Share aria-hidden="true" />
 									{t("artifacts.share.publish")}
@@ -549,6 +555,7 @@ type ArtifactActionsMenuProps = Parameters<typeof ArtifactActionsMenu>[0];
  * session that starts first keeps them in place until its click lands.
  */
 export function DeferredArtifactActionsMenu(props: ArtifactActionsMenuProps) {
+	const nameOf = useArtifactName();
 	const { t } = useTranslation();
 	const { artifact, session, className, pinned = false, onTogglePin, pinInMenu = false, onOpenInSession, startsSession = false, verticalDots = false } = props;
 	const [active, setActive] = useState(false);
@@ -705,7 +712,7 @@ export function DeferredArtifactActionsMenu(props: ArtifactActionsMenuProps) {
 			{onTogglePin && !pinInMenu ? (
 				<Button
 					ref={pinRef}
-					aria-label={`${t(pinned ? "artifacts.unpin" : "artifacts.pin")}: ${artifact.name}`}
+					aria-label={`${t(pinned ? "artifacts.unpin" : "artifacts.pin")}: ${nameOf(artifact.name)}`}
 					aria-pressed={pinned}
 					className={actionClassName}
 					data-slot="tooltip-trigger"
@@ -720,7 +727,7 @@ export function DeferredArtifactActionsMenu(props: ArtifactActionsMenuProps) {
 			{onOpenInSession ? (
 				<Button
 					ref={openRef}
-					aria-label={`${t(startsSession ? "artifacts.startSession" : "artifacts.openInSession")}: ${artifact.name}`}
+					aria-label={`${t(startsSession ? "artifacts.startSession" : "artifacts.openInSession")}: ${nameOf(artifact.name)}`}
 					className={actionClassName}
 					data-slot="tooltip-trigger"
 					data-state="closed"
@@ -736,7 +743,7 @@ export function DeferredArtifactActionsMenu(props: ArtifactActionsMenuProps) {
 					ref={menuRef}
 					aria-expanded={false}
 					aria-haspopup="menu"
-					aria-label={`${t("files.moreFileActions")}: ${artifact.name}`}
+					aria-label={`${t("files.moreFileActions")}: ${nameOf(artifact.name)}`}
 					className={actionClassName}
 					data-state="closed"
 					size="icon-sm"

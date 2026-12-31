@@ -1153,6 +1153,7 @@ func (*fakeSessionLifecycle) SetAOMCP(func(string, string) (ports.ChatMCPServerC
 }
 func (*fakeSessionLifecycle) SetDevicesOffered(func() bool)                          {}
 func (*fakeSessionLifecycle) SetCommitAttributionEnabled(func(context.Context) bool) {}
+func (*fakeSessionLifecycle) SetMoreArtifactsEnabled(func(context.Context) bool)     {}
 func (*fakeSessionLifecycle) SetSkillSharingEnabled(func(context.Context) bool)      {}
 func (*fakeSessionLifecycle) SetBackgroundCIEnabled(func(context.Context) bool)      {}
 func (*fakeSessionLifecycle) SetClaudeInChrome(func(context.Context) domain.ClaudeInChromeMode, func(domain.ClaudeInChromeMode, map[string]string, string) bool) {

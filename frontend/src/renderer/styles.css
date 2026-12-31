@@ -11083,6 +11083,20 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .session-inspector__toolbar 
 	--canvas-tool-radius: max(5px, calc(var(--canvas-pane-radius) - var(--canvas-tool-inset)));
 }
 
+/* The slide toolbars hold the canvas's design controls (CanvasDesignBar). */
+.slide-deck__tools {
+	--canvas-tool-radius: var(--radius-control);
+}
+
+/* A slide deck's floating rail and toolbars. In a dark theme they sit well
+ * below the stage around them, near black, with a faint edge and their tools
+ * at full strength, so the slide stays the brightest thing on screen. */
+.editor-surface {
+	border-color: var(--color-border-overlay);
+	background-color: var(--color-overlay);
+	color: var(--color-foreground);
+}
+
 /* The design canvas fills the rail panel, whose top edge runs just under the
  * tab bar: inside its 1px edge on every side, with corners at the panel's
  * radius less that edge, so the two run parallel and the board clips to it. */
