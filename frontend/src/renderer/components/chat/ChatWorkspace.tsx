@@ -10,7 +10,7 @@ import { usePendingMove, useSessionMovedTo } from "../../hooks/useSessionMovedTo
 import { moveKey, useMoveStore } from "../../lib/move-runner";
 import type { ChatSelectionFrame } from "../../hooks/useChatSelectionPosition";
 import { FileAnnotationContext, type FileAnnotationContextValue } from "./FileAnnotationPreview";
-import { useChatFind } from "../../hooks/useChatFind";
+import { useChatFind, type CloudFindHistory } from "../../hooks/useChatFind";
 import { userSideWords } from "../../lib/chat-message-words";
 import { occurrenceKey, type FindOccurrence } from "../../lib/chat-find";
 import { clearChatFlash, flashChatMessage } from "../../lib/chat-flash";
@@ -635,6 +635,7 @@ export interface ChatWorkspaceProps {
 	/** Older durable history is available but not loaded into the DOM yet. */
 	hasOlder?: boolean;
 	loadingOlder?: boolean;
+	cloudFind?: CloudFindHistory;
 	onLoadOlder?: () => void;
 	/** The surface's onSend forwards transcript excerpts. Without it, "Add to
 	 * chat" is hidden so a selection cannot be cleared from the draft unsent. */
@@ -1164,6 +1165,7 @@ function ChatWorkspaceContent({
 	theme,
 	hasOlder,
 	loadingOlder,
+	cloudFind,
 	onLoadOlder,
 	excerptsEnabled = false,
 	canAskAgent = true,
@@ -3461,7 +3463,7 @@ function ChatWorkspaceContent({
 									controllerStopped={controllerStopped}
 									assetBaseUrl={assetBaseUrl}
 									remoteHost={Boolean(activeRemoteHostId)}
-									findUnavailable={Boolean(session?.cloud)}
+									cloudFind={cloudFind}
 									loginLines={chatLogin.lines}
 									retryableTurns={retryableTurns}
 									draftScope={draftScope}
@@ -4751,7 +4753,7 @@ export function Timeline({
 	snapshot: sourceSnapshot,
 	assetBaseUrl,
 	remoteHost,
-	findUnavailable = false,
+	cloudFind,
 	sideChat = false,
 	draftScope,
 	draftPersistenceAvailable = true,
@@ -4829,7 +4831,7 @@ export function Timeline({
 	snapshot: ConversationSnapshot;
 	assetBaseUrl?: string;
 	remoteHost?: boolean;
-	findUnavailable?: boolean;
+	cloudFind?: CloudFindHistory;
 	sideChat?: boolean;
 	draftScope: ChatDraftScope;
 	/** False when drafts can't be saved; persisted inline edits are then ignored. */
@@ -4903,7 +4905,7 @@ export function Timeline({
 	const findScrollWritten = useRef<(top: number) => void>(() => {});
 	const findPausedFollow = useRef(false);
 	const [findTarget, setFindTarget] = useState<FindOccurrence>();
-	const find = useChatFind({ source: sourceSnapshot, root: findSurface, viewport: scroller, hostId: useContext(ChatHostId), unavailable: findUnavailable, sideChat, pauseFollow: () => pauseFindFollow.current(), onScrollWritten: (top) => findScrollWritten.current(top), reveal: (hit) => setFindTarget({ ...hit }) });
+	const find = useChatFind({ source: sourceSnapshot, root: findSurface, viewport: scroller, hostId: useContext(ChatHostId), cloudFind, sideChat, pauseFollow: () => pauseFindFollow.current(), onScrollWritten: (top) => findScrollWritten.current(top), reveal: (hit) => setFindTarget({ ...hit }) });
 	// One open per request. openWith changes identity as find opens and closes,
 	// so it is read through a ref: only a new request may open find again. The
 	// owner is told, so it drops the request: this timeline remounts when its

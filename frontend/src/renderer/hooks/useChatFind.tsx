@@ -1,4 +1,6 @@
 import { useTranslation } from "react-i18next";
+import { useUiStore } from "../stores/ui-store";
+import { CloudChatFind, type CloudFindHistory } from "./cloud-chat-find";
 import { FindBar } from "../components/FindBar";
 import { artifactOwnsFind, nativeArtifactFindFocused } from "../lib/artifact-find-focus";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
@@ -12,8 +14,10 @@ import { findTextRanges, isEmptyFindQuery, occurrenceKey, renderedFindBlocks, fi
 import type { ConversationSnapshot } from "../types/conversation";
 import { Pressable } from "../components/ui/pressable";
 
+export type { CloudFindHistory } from "./cloud-chat-find";
+
 type FindPage = { conversationId: string; transcriptRevision: string; occurrences: FindOccurrence[]; total: number; nextCursor?: string; previousCursor?: string; lastCursor?: string; offset?: number; initialIndex?: number };
-type SearchState = { phase: "idle" | "searching" | "ready" | "error"; hits: FindOccurrence[]; total: number; error?: string; page?: FindPage; updating?: boolean };
+type SearchState = { phase: "idle" | "searching" | "ready" | "error"; hits: FindOccurrence[]; total: number; error?: string; page?: FindPage; partial?: boolean; updating?: boolean };
 const initial: SearchState = { phase: "idle", hits: [], total: 0 };
 const MODAL = "[role='dialog'], [role='alertdialog'], [role='menu'], [aria-modal='true'], [data-keybinding-recording]";
 /** A streaming reply changes the transcript constantly; re-search it at this pace. */
@@ -29,12 +33,12 @@ function isFindModalOpen(): boolean {
 		element.dataset.state !== "closed" && !element.closest("[aria-hidden='true']") && element.getClientRects().length > 0 && getComputedStyle(element).visibility !== "hidden");
 }
 
-export function useChatFind({ source, root, viewport, hostId, unavailable = false, sideChat = false, pauseFollow, onScrollWritten, reveal }: {
+export function useChatFind({ source, root, viewport, hostId, cloudFind, sideChat = false, pauseFollow, onScrollWritten, reveal }: {
 	source: ConversationSnapshot;
 	root: RefObject<HTMLDivElement | null>;
 	viewport: RefObject<HTMLDivElement | null>;
 	hostId?: string;
-	unavailable?: boolean;
+	cloudFind?: CloudFindHistory;
 	sideChat?: boolean;
 	pauseFollow: () => void;
 	onScrollWritten?: (top: number) => void;
@@ -108,6 +112,23 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 	}, []);
 	const identity = `${hostId ?? "local"}:${source.conversationId}`;
 	const branch = source.activeBranchId ?? "";
+	const renderMath = useUiStore((state) => Boolean(cloudFind && state.renderMath));
+	const historyRef = useRef(cloudFind);
+	historyRef.current = cloudFind;
+	const cloudScope = cloudFind && open && !isEmptyFindQuery(query) && Array.from(query).length <= 512 ? JSON.stringify([identity, branch, cloudFind.generation]) : undefined;
+	const cloud = useMemo(() => cloudScope ? new CloudChatFind() : undefined, [cloudScope]);
+	useEffect(() => {
+		const history = historyRef.current;
+		if (!cloud || !history || !engaged || composing) return;
+		dirty.current = true;
+		if (history.failed) return;
+		const controller = new AbortController();
+		void cloud.load(history, controller.signal, () => { dirty.current = true; });
+		return () => controller.abort();
+	}, [cloud, engaged, composing, retry, cloudFind?.failed, cloudFind?.pending]);
+	useEffect(() => {
+		if (retry && historyRef.current?.failed) historyRef.current.reload();
+	}, [retry]);
 	const previousIdentity = useRef(identity), lastQuery = useRef("");
 	const previousBranch = useRef(branch);
 	const close = useCallback((restore = true) => {
@@ -197,7 +218,9 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 		const priorPage = windowPageRef.current;
 		const windowItems = priorPage?.conversationId === snapshot.conversationId && priorPage.activeBranchId === snapshot.activeBranchId ? priorPage.items : [];
 		const loaded = [...snapshot.items, ...windowItems].some((item) => item.kind === "message" && item.id === hit.messageId && (item.revision === hit.revision || item.streaming));
-		if (!loaded || !scroll && Boolean(priorPage)) {
+		if (cloud) {
+			if (!loaded || (priorPage && !scroll)) setWindowPage(cloud.window(hit));
+		} else if (!loaded || !scroll && Boolean(priorPage)) {
 			try {
 				const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/conversations/{conversationId}/find-window", {
 					params: { path: { conversationId: snapshot.conversationId }, query: { sequence: hit.sequence } }, signal: controller.signal,
@@ -213,7 +236,7 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 			}
 		}
 		if (engagedRef.current && scroll && token === navigation.current) revealRef.current(hit);
-	}, [hostId, t]);
+	}, [cloud, hostId, t]);
 
 	// Load only the occurrence page around the reader or active hit. A common
 	// query can match millions of times; counts must not imply downloading them.
@@ -231,8 +254,8 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 			if (!engagedRef.current || stopped || running || paging.current || !dirty.current && !streamDue) return;
 			dirty.current = false; streamDirty.current = false; lastSearchAt.current = performance.now();
 			if (isEmptyFindQuery(query)) { commit(initial); setActive(undefined); finishRefresh(true); return; }
-			if (unavailable) { commit({ ...initial, phase: "error", error: t("chat.find.transportUnavailable") }); finishRefresh(false); return; }
-			if (!sourceRef.current.conversationId && !sourceRef.current.items.length) { commit({ ...initial, phase: "ready" }); setActive(undefined); finishRefresh(true); return; }
+			if (cloud?.failed || historyRef.current?.failed) { commit({ ...initial, phase: "error", error: t("chat.find.searchUnavailable") }); finishRefresh(false); return; }
+			if (!cloud && !sourceRef.current.conversationId && !sourceRef.current.items.length) { commit({ ...initial, phase: "ready" }); setActive(undefined); finishRefresh(true); return; }
 			if (Array.from(query).length > 512) { commit({ ...initial, phase: "error", error: t("chat.find.queryTooLong") }); finishRefresh(false); return; }
 			running = true;
 			const token = ++generation.current;
@@ -241,7 +264,7 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 			try {
 				const snapshot = sourceRef.current;
 				const changedQuery = lastQuery.current !== query;
-				const prior = changedQuery ? undefined : activeRef.current;
+				let prior = changedQuery ? undefined : activeRef.current;
 				let anchorMessageId = prior?.messageId, anchorBlock = prior?.block ?? 0, anchorOffset = prior?.start ?? 0;
 				if (!prior && pendingAnchor.current) {
 					anchorMessageId = pendingAnchor.current;
@@ -260,17 +283,29 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 						}
 					}
 				}
-				const result = await clientForSessionHost(hostId).GET("/api/v1/conversations/{conversationId}/find", {
-					params: { path: { conversationId: snapshot.conversationId }, query: { query, anchorMessageId, anchorBlock, anchorOffset, anchorSequence: prior?.sequence, fallbackToPrevious: Boolean(prior) } }, signal: controller.signal,
-				});
-				if (!engagedRef.current || controller.signal.aborted || stopped || token !== generation.current || queryRef.current !== query || hostRef.current !== hostId || sourceRef.current.conversationId !== snapshot.conversationId || sourceRef.current.activeBranchId !== snapshot.activeBranchId) return;
-				if (result.error || !result.data) throw result.error ?? new Error(t("chat.find.searchUnavailable"));
-				const page: FindPage = result.data;
+				let page: FindPage, partial = false;
+				if (cloud && historyRef.current) {
+					const result = await cloud.search(historyRef.current, snapshot, query, controller.signal, renderMath, windowPageRef.current);
+					if (stopped || token !== generation.current || !engagedRef.current) return;
+					partial = result.partial;
+					if (!changedQuery) prior = activeRef.current;
+					const sequence = result.snapshot.items.find((item) => item.id === anchorMessageId)?.sequence ?? 0;
+					const initialIndex = result.occurrences.findIndex((hit) => hit.sequence > sequence || hit.sequence === sequence &&
+						(hit.block > anchorBlock || hit.block === anchorBlock && hit.start >= anchorOffset));
+					page = { conversationId: snapshot.conversationId, transcriptRevision: "", occurrences: result.occurrences, total: result.occurrences.length, initialIndex };
+				} else {
+					const result = await clientForSessionHost(hostId).GET("/api/v1/conversations/{conversationId}/find", {
+						params: { path: { conversationId: snapshot.conversationId }, query: { query, anchorMessageId, anchorBlock, anchorOffset, anchorSequence: prior?.sequence, fallbackToPrevious: Boolean(prior) } }, signal: controller.signal,
+					});
+					if (!engagedRef.current || controller.signal.aborted || stopped || token !== generation.current || queryRef.current !== query || hostRef.current !== hostId || sourceRef.current.conversationId !== snapshot.conversationId || sourceRef.current.activeBranchId !== snapshot.activeBranchId) return;
+					if (result.error || !result.data) throw result.error ?? new Error(t("chat.find.searchUnavailable"));
+					page = result.data;
+				}
 				const hits = page.occurrences;
 				const next = prior && hits.find((hit) => occurrenceKey(hit) === occurrenceKey(prior)) || hits[(page.initialIndex ?? page.offset ?? 0) - (page.offset ?? 0)] || hits[0];
 				if (!changedQuery && prior && (!next || occurrenceKey(next) !== occurrenceKey(prior))) setAnnouncement(t("chat.find.activeChanged"));
 				lastQuery.current = query;
-				commit({ phase: "ready", hits, total: page.total, page });
+				commit({ phase: "ready", hits, total: page.total, page, partial });
 				if (windowPageRef.current && prior && !hits.some((hit) => hit.messageId === prior.messageId)) setWindowPage(undefined);
 				if (next && (changedQuery || !prior || occurrenceKey(next) !== occurrenceKey(prior))) await go(next);
 				else {
@@ -285,9 +320,10 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 			} finally { running = false; }
 		};
 		dirty.current = true;
+		if (cloud && !cloud.hasPages) void run();
 		const timer = window.setInterval(() => void run(), 150);
 		return () => { stopped = true; controller.abort(); window.clearInterval(timer); };
-	}, [open, engaged, composing, query, identity, branch, retry, hostId, go, root, viewport, unavailable, finishRefresh, t]);
+	}, [open, engaged, composing, query, identity, branch, retry, hostId, go, root, viewport, cloud, renderMath, finishRefresh, t]);
 
 	const move = (direction: number) => {
 		activate();
@@ -352,15 +388,20 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 		const registry = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights;
 		const HighlightClass = (globalThis as unknown as { Highlight?: new () => { add: (range: Range) => void } }).Highlight;
 		let timer = 0;
+		let expandedQuote: HTMLElement | null = null;
 		const matchedMessages = new Set([...source.items, ...(windowPage?.items ?? [])].filter((item) => item.kind === "message" && item.origin !== "automation" && item.origin !== "daemon" && !item.continuation).map((item) => item.id));
 		const paint = () => {
-			if (!engagedRef.current || dirty.current || stateRef.current.phase !== "ready" || stateRef.current.updating) return;
+			if (!engagedRef.current || stateRef.current.phase !== "ready" || (!stateRef.current.partial && (dirty.current || stateRef.current.updating))) return;
 			const ranges: Range[] = [], selected: Range[] = [];
 			for (const element of surface.querySelectorAll<HTMLElement>("[data-find-message-id]")) {
 				if (!matchedMessages.has(element.dataset.findMessageId ?? "")) continue;
 				const body = element.querySelector<HTMLElement>("[data-chat-message-body]");
 				if (!body) continue;
-				renderedFindBlocks(body).forEach((block, index) => {
+				const blocks = renderedFindBlocks(body);
+				if (active && active.messageId === element.dataset.findMessageId && active.block >= blocks.length && requestedScroll.current === occurrenceKey(active)) {
+					body.querySelector<HTMLButtonElement>('[data-from-comment-toggle][aria-expanded="false"]')?.click();
+				}
+				blocks.forEach((block, index) => {
 					for (const hit of findTextRanges(block.text, query)) {
 						const range = findRange(block.nodes, hit.start, hit.end);
 						if (!range) continue;
@@ -375,6 +416,11 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 				for (const range of selected) current.add(range);
 				ownedHighlights.current = { all, active: current };
 				registry.set("chat-find-matches", all); registry.set("chat-find-active", current);
+			}
+			const quote = selected[0]?.startContainer.parentElement?.closest<HTMLElement>("[data-from-comment-quote].line-clamp-3");
+			if (quote) {
+				expandedQuote = quote;
+				quote.classList.remove("line-clamp-3");
 			}
 			if (active && selected[0] && requestedScroll.current === occurrenceKey(active)) {
 				const code = selected[0].startContainer.parentElement?.closest("pre");
@@ -401,7 +447,7 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 			}
 		}, 3000);
 		// Pausing retains the existing browser ranges, without rescanning or copying text.
-		const disconnect = () => { observer.disconnect(); resize.disconnect(); window.clearTimeout(timer); window.clearTimeout(timeout); };
+		const disconnect = () => { expandedQuote?.classList.add("line-clamp-3"); observer.disconnect(); resize.disconnect(); window.clearTimeout(timer); window.clearTimeout(timeout); };
 		stopHighlights.current = disconnect;
 		return disconnect;
 	}, [open, engaged, query, active, state.page, windowPage, root, viewport, t]);
@@ -447,7 +493,7 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 		onBlurCapture={(event) => {
 			if (event.relatedTarget instanceof Node) { if (!event.currentTarget.contains(event.relatedTarget)) deactivate(); }
 			else queueMicrotask(() => { if (!barRef.current?.contains(document.activeElement)) deactivate(); });
-		}} aria-busy={engaged && (state.updating || state.phase === "searching")}
+		}} aria-busy={engaged && (state.updating || state.partial || state.phase === "searching")}
 		inputProps={{ value: query,
 			onChange: (event) => {
 				const value = event.target.value;
@@ -461,11 +507,11 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 				if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); move(event.shiftKey ? -1 : 1); }
 			},
 		}}
-		status={state.phase === "searching" && engaged ? <><Loader2 aria-hidden="true" className="size-icon-md shrink-0 animate-spin motion-reduce:animate-none" /><span className="sr-only">{t("command.searching")}</span></> : null}
-		matches={state.phase === "ready" && !isEmptyFindQuery(query) ? { active: activeIndex, total: state.total } : undefined}
+		status={(state.phase === "searching" || (state.partial && !state.total)) && engaged ? <><Loader2 aria-hidden="true" className="size-icon-md shrink-0 animate-spin motion-reduce:animate-none" /><span className="sr-only">{t("command.searching")}</span></> : null}
+		matches={state.phase === "ready" && !isEmptyFindQuery(query) && (!state.partial || state.total) ? { active: activeIndex, total: state.total, partial: state.partial } : undefined}
 		error={state.error && <>
 			{state.error}
-			{!unavailable && Array.from(query).length <= 512 ? <Pressable type="button" className="ml-2 underline decoration-muted-foreground/60 hover:decoration-foreground" onClick={() => { prepareRefresh(); setRetry((value) => value + 1); }}>{t("notify.retry")}</Pressable> : null}
+			{Array.from(query).length <= 512 ? <Pressable type="button" className="ml-2 underline decoration-muted-foreground/60 hover:decoration-foreground" onClick={() => { prepareRefresh(); setRetry((value) => value + 1); }}>{t("notify.retry")}</Pressable> : null}
 		</>}
 		disabled={state.phase !== "ready" || !state.total}
 		onPrevious={() => move(-1)} onNext={() => move(1)} onClose={() => close()}>

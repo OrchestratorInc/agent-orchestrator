@@ -2278,6 +2278,10 @@ export function HumanMessage({
 /** How many comments a "From a comment thread" card shows before "Show all". */
 export const FROM_THREAD_COMMENTS_SHOWN = 3;
 
+export function commentThreadQuote(thread: NonNullable<ConversationMessage["fromAside"]>) {
+	return thread.quote ? `“${thread.quote}”` : markdownPreviewLines(thread.anchorExcerpt ?? "").join(" ");
+}
+
 /**
  * A message "Also send to agent" sent, in the sender's bubble: what the agent
  * was asked to do first, then what the thread is about (the quoted passage,
@@ -2297,7 +2301,7 @@ export function FromCommentThreadCard({ thread, className }: { thread: NonNullab
 	const omittedAt = thread.omittedComments ? 1 : -1;
 	return (
 		<div className={cn(humanBubbleClass(), "flex min-w-0 flex-col gap-1.5", className)} data-chat-message-body="" data-from-comment-thread={thread.asideId}>
-			<div className="flex items-center gap-1.5 text-caption text-muted-foreground">
+			<div className="flex items-center gap-1.5 text-caption text-muted-foreground" data-chat-find-exclude="">
 				<MessageSquare aria-hidden="true" className="size-icon-xs" />
 				<span>{t("comment.fromThread")}</span>
 				<span className="tabular-nums">· {t("comment.count", { count: total })}</span>
@@ -2311,18 +2315,18 @@ export function FromCommentThreadCard({ thread, className }: { thread: NonNullab
 				// Under a request, the quote is context: a few lines of it (the message is in the conversation).
 				<div className={cn("border-l-2 border-(--color-comment-quote-edge) pl-2 text-control text-foreground", thread.framed && "line-clamp-3")} data-from-comment-quote="">
 					{/* The answer's markdown reads as it is drawn: **bold** without its asterisks. */}
-					{thread.quote ? `“${thread.quote}”` : markdownPreviewLines(thread.anchorExcerpt ?? "").join(" ")}
+					{commentThreadQuote(thread)}
 				</div>
 			) : null}
 			{thread.sinceSent ? (
-				<p className="text-caption text-muted-foreground" data-from-comment-since="">
+				<p className="text-caption text-muted-foreground" data-from-comment-since="" data-chat-find-exclude="">
 					{thread.previouslySentAt ? t("comment.card.earlierSentAt", { time: formatTimeCompact(thread.previouslySentAt) }) : t("comment.card.earlierSent")}
 				</p>
 			) : null}
 			{shown.map((comment, index) => (
 				<Fragment key={`${index}:${comment.authorName}`}>
 					{index === omittedAt ? (
-						<p className="text-caption text-muted-foreground" data-from-comment-omitted="">{t("comment.card.omitted", { count: thread.omittedComments ?? 0 })}</p>
+						<p className="text-caption text-muted-foreground" data-from-comment-omitted="" data-chat-find-exclude="">{t("comment.card.omitted", { count: thread.omittedComments ?? 0 })}</p>
 					) : null}
 					<p className={cn("whitespace-pre-wrap break-words leading-body", thread.framed ? "text-control text-foreground" : "text-sm")} data-from-comment-entry="">
 						<span className="mr-1.5 font-medium text-foreground">{comment.authorName}</span>

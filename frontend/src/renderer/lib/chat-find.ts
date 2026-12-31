@@ -1,4 +1,6 @@
 import { unified, type PluggableList } from "unified";
+import { splitByMentions, type TimelineMention } from "./cloud-mentions";
+import { remarkUserSubset } from "./remark-user-subset";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
@@ -14,26 +16,30 @@ export const isEmptyFindQuery = (query: string): boolean => /^[\p{White_Space}\u
 const inlineKinds = new Set(["text", "inlineCode", "html", "emphasis", "strong", "delete", "link", "linkReference", "break", "inlineMath"]);
 
 /** The daemon uses Goldmark; shared fixtures lock the displayed-text boundary. */
-export function findBlocks(source: string, isMarkdown: boolean, math = false, { plugins = [], joinCells = false }: { plugins?: PluggableList; joinCells?: boolean } = {}): string[] {
+const markdown = unified().use(remarkParse).use(remarkGfm);
+const mathMarkdown = markdown().use(remarkMath);
+const userMarkdown = markdown().use(remarkUserSubset);
+
+export function findBlocks(source: string, isMarkdown: boolean, math = false, { plugins = [], joinCells = false, user = false, mentions }: { plugins?: PluggableList; joinCells?: boolean; user?: boolean; mentions?: TimelineMention[] } = {}): string[] {
 	if (!isMarkdown) return [source];
-	const markdown = unified().use(remarkParse).use(remarkGfm);
-	if (math) markdown.use(remarkMath);
-	markdown.use(plugins);
 	const blocks: string[] = [];
-	const inline = (node: RootContent): string => {
+	const inline = (node: RootContent, prose = true): string => {
 		if (node.type === "image" || node.type === "imageReference" || node.type === "inlineMath") return "";
 		// An inline bare <br> renders as a line break (remark-html-breaks).
 		if (node.type === "break" || node.type === "html" && isBareBreakTag(node.value)) return "\n";
+		if (node.type === "text" && prose && user && mentions?.length) {
+			return splitByMentions(node.value, mentions).map((part) => typeof part === "string" ? part : part.name).join("");
+		}
 		if ("value" in node) return node.value;
-		return "children" in node ? node.children.map((child) => inline(child as RootContent)).join("") : "";
+		return "children" in node ? node.children.map((child) => inline(child as RootContent, node.type !== "link" && node.type !== "linkReference")).join("") : "";
 	};
 	const visit = (node: Root | RootContent) => {
 		if (joinCells && node.type === "tableRow") {
-			blocks.push(node.children.map((cell) => cell.children.map(inline).join("")).filter(Boolean).join(" · "));
+			blocks.push(node.children.map((cell) => cell.children.map((child) => inline(child)).join("")).filter(Boolean).join(" · "));
 			return;
 		}
 		if (node.type === "code") {
-			if (!["mermaid", "math"].includes((node.lang ?? "").toLowerCase())) blocks.push(`${node.value}\n`);
+			if (user || !["mermaid", "math"].includes((node.lang ?? "").toLowerCase())) blocks.push(`${node.value}\n`);
 		} else if ("children" in node) {
 			if (node.children.every((child) => inlineKinds.has(child.type) || child.type === "image" || child.type === "imageReference")) {
 				// An HTML block (an html child of a flow container) stays literal.
@@ -43,7 +49,8 @@ export function findBlocks(source: string, isMarkdown: boolean, math = false, { 
 			} else node.children.forEach((child) => visit(child as RootContent));
 		} else if (node.type === "html") blocks.push(node.value);
 	};
-	visit(markdown.parse(source) as Root);
+	const parser = user ? userMarkdown : math ? mathMarkdown : markdown;
+	visit((plugins.length ? parser().use(plugins) : parser).parse(source) as Root);
 	return blocks;
 }
 
@@ -100,7 +107,7 @@ export function occurrenceKey(hit: FindOccurrence): string {
 export function renderedFindBlocks(root: HTMLElement): Array<{ text: string; nodes: Text[] }> {
 	const blocks = new Map<Element, { text: string; nodes: Text[] }>();
 	// Inline file references are message text rendered as buttons, not toolbar controls.
-	const excluded = "button:not([data-chat-find-include]), svg, img, iframe, script, style, [aria-hidden='true'], .katex, [data-chat-find-exclude], [data-words-island-fallback][hidden], [data-markdown='code-header'], [data-markdown='code-block']:is([data-language='mermaid' i], [data-language='math' i])";
+	const excluded = "button:not([data-chat-find-include]), svg, img, iframe, script, style, [aria-hidden='true'], .katex, [data-math], [data-chat-find-exclude], [data-words-island-fallback][hidden], [data-markdown='code-header'], [data-markdown='code-block']:is([data-language='mermaid' i], [data-language='math' i])";
 	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
 	while (walker.nextNode()) {
 		const current = walker.currentNode;
@@ -113,13 +120,20 @@ export function renderedFindBlocks(root: HTMLElement): Array<{ text: string; nod
 		const node = current.nodeType === Node.TEXT_NODE ? current as Text : document.createTextNode("\n");
 		const parent = current.parentElement;
 		if (!node.data || parent?.closest(excluded)) continue;
-		const closest = parent?.closest("pre, p, h1, h2, h3, h4, h5, h6, td, th, li");
+		const command = parent?.closest("[data-reply-command]");
+		if (command && !parent?.closest("code")) continue;
+		const closest = command?.parentElement ?? parent?.closest("pre, p, h1, h2, h3, h4, h5, h6, td, th, li, [data-from-comment-quote]");
 		const element = closest && root.contains(closest) ? closest : root;
 		// Ignore layout whitespace between independent Markdown blocks. A loose list
 		// item holds "\n" beside its <p>; that must not count as a block of its own.
 		if ((element === root || element.tagName === "LI" && !blocks.has(element)) && !node.data.trim()) continue;
 		const block = blocks.get(element) ?? { text: "", nodes: [] };
-		block.text += node.data; block.nodes.push(node); blocks.set(element, block);
+		block.text += node.data; block.nodes.push(node);
+		if (command && !current.nextSibling) {
+			block.text += "\n";
+			block.nodes.push(document.createTextNode("\n"));
+		}
+		blocks.set(element, block);
 	}
 	return [...blocks.values()];
 }

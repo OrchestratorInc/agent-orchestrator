@@ -10,6 +10,25 @@ describe("chat find shared contract", () => {
 		expect(blocks.flatMap((block, index) => findTextOccurrences(block, fixture.query).map((range) => ({ block: index, ...range })))).toEqual(fixture.ranges);
 	});
 
+	it("keeps the Markdown viewer's math setting independent of user-message formatting", () => {
+		expect(findBlocks("# $x$ hello", true, true)).toEqual([" hello"]);
+		expect(findBlocks("# $x$ hello", true, false)).toEqual(["$x$ hello"]);
+	});
+
+	it("indexes a displayed mention name while preserving literal at signs", () => {
+		expect(findBlocks("@Jo [@Jo](https://example.com) hello @Max", true, false, { user: true, mentions: [{ kind: "person", id: "jo", name: "Jo" }] })).toEqual(["Jo @Jo hello @Max"]);
+	});
+
+	it("preserves shell fence offsets across command cards and ignores run badges", () => {
+		const root = document.createElement("div");
+		root.innerHTML = '<div data-bubble-part="command"><div data-reply-command><code>npm test</code><span>Passed</span></div><div data-reply-command><code>npm run build</code></div></div>';
+		const [block] = renderedFindBlocks(root);
+		const [source] = findBlocks("```sh\nnpm test\nnpm run build\n```", true);
+		expect(block.text).toBe(source);
+		const [hit] = findTextOccurrences(source, "build");
+		expect(findRange(block.nodes, hit.start, hit.end)?.toString()).toBe("build");
+	});
+
 	it("maps a match across formatted spans without including controls or hidden content", () => {
 		const root = document.createElement("div");
 		root.innerHTML = '<p>hello <strong>world</strong><button>Copy</button><span aria-hidden="true">secret</span></p><pre><code>a<span>.*</span></code><button>Copy</button></pre>';
