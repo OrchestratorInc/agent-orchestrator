@@ -255,6 +255,7 @@ const FOCUS_EVENTS = ["focus", "blur", "focusin", "focusout"];
 for (const type of PRESS_EVENTS) window.addEventListener(type, handlePress, true);
 for (const type of FOCUS_EVENTS) window.addEventListener(type, handleFocus, true);
 window.addEventListener("keydown", handleKeyDown, true);
+for (const type of ["toggle", "fullscreenchange"]) window.addEventListener(type, raiseOverlay, true);
 let pressStartedOnPage = false;
 
 function sanitizeSessionAdjustments(): void {
@@ -1789,8 +1790,9 @@ function ensureOverlay(): ShadowRoot {
 	if (shadow && host?.isConnected) return shadow;
 	host = document.createElement("div");
 	host.setAttribute("data-ao-annotation-root", "");
-	host.style.cssText = "position:fixed;inset:0;z-index:2147483647;pointer-events:none";
-	(document.documentElement ?? document.body).appendChild(host);
+	host.popover = "manual";
+	host.style.cssText = "all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none";
+	raiseOverlay();
 	// A press on the overlay is not a click outside the page's open menu.
 	for (const type of PRESS_EVENTS) host.addEventListener(type, (event) => event.stopPropagation());
 	// Closed, so the page's scripts cannot reach the composer and read what the
@@ -1800,6 +1802,16 @@ function ensureOverlay(): ShadowRoot {
 	registerFonts(shadow);
 	shadow.innerHTML = `<style>${overlayStyles()}</style><div class="frame-covers"></div><div class="hovered" hidden></div><div class="selected" hidden></div><div class="markers"></div><div class="composer-mount"></div><div class="notice chrome" role="status" hidden></div><div class="cursor-corner" hidden></div>`;
 	return shadow;
+}
+
+/** Above the page's dialogs and popovers. While a modal dialog is open, only what is inside it can be used. */
+function raiseOverlay(event?: Event): void {
+	if (!host || event?.target === host) return;
+	const parent = [...document.querySelectorAll("dialog")].filter((dialog) => dialog.matches(":modal")).at(-1) ?? document.documentElement;
+	if (host.parentElement !== parent) parent.appendChild(host);
+	else host.hidePopover?.();
+	host.showPopover?.();
+	if (session.draft) shadow?.querySelector<HTMLTextAreaElement>(".composer-note")?.focus();
 }
 
 function overlayStyles(): string {
