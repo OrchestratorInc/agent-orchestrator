@@ -46,14 +46,18 @@ function stopWatching(): void {
 	}
 }
 
+/** An editor redraws what gets an attribute inside it, and would drop the focused control. */
+const markedFrom = (element: Element): Element => element.closest('[contenteditable="true"]') ?? element;
+
 /** Brings the attributes in line with where keyboard focus is now. */
 export function syncFocusVisibleWithin(doc: Document = document): void {
 	const next = keyboardFocused(doc);
+	const from = next && markedFrom(next);
 	// Same element under the same parent: nothing to change.
-	if (next && next === focused && next.parentElement === marked[0]) return;
+	if (next && next === focused && from?.parentElement === marked[0]) return;
 	stopWatching();
 	const wanted: Element[] = [];
-	for (let element = next?.parentElement; element && element !== doc.body && element !== doc.documentElement; element = element.parentElement) wanted.push(element);
+	for (let element = from?.parentElement; element && element !== doc.body && element !== doc.documentElement; element = element.parentElement) wanted.push(element);
 	// Ancestors both foci share keep their mark: re-marking the app shell restyles the whole window.
 	const kept = new Set(wanted);
 	for (const element of marked) if (!kept.has(element)) element.removeAttribute(FOCUS_VISIBLE_WITHIN);
@@ -61,13 +65,14 @@ export function syncFocusVisibleWithin(doc: Document = document): void {
 	for (const element of wanted) if (!had.has(element)) element.setAttribute(FOCUS_VISIBLE_WITHIN, "");
 	marked = wanted;
 	focused = next;
-	if (!next) return;
+	if (!next || !from) return;
 	if (typeof MutationObserver !== "undefined") {
 		observer = new MutationObserver(() => {
-			if (!focused || !focused.isConnected || focused.parentElement !== marked[0]) syncFocusVisibleWithin(doc);
+			if (!focused || !focused.isConnected || markedFrom(focused).parentElement !== marked[0]) syncFocusVisibleWithin(doc);
 		});
 		for (const element of marked) observer.observe(element, { childList: true });
-		const rootParent = marked[marked.length - 1]?.parentElement ?? next.parentElement;
+		if (from !== next) observer.observe(from, { childList: true, subtree: true });
+		const rootParent = marked[marked.length - 1]?.parentElement ?? from.parentElement;
 		if (rootParent) observer.observe(rootParent, { childList: true });
 	}
 	watch = setTimeout(() => {

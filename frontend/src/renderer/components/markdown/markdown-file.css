@@ -79,7 +79,8 @@
 
 .markdown-body.ao-markdown :is(ul, ol) { padding-left: var(--space-6); }
 .markdown-body.ao-markdown :is(li, .task-list-item) + li { margin-top: var(--space-1_5); }
-.markdown-body.ao-markdown li > :is(ul, ol) { margin-top: var(--space-1_5); }
+.markdown-body.ao-markdown li > :is(ul, ol),
+.markdown-body.ao-markdown .doc-editor__check > div > :is(ul, ol) { margin-top: var(--space-1_5); }
 .markdown-body.ao-markdown li::marker { color: var(--color-text-muted); }
 
 .markdown-body.ao-markdown :is(li, td, th, blockquote, .markdown-alert, .markdown-alert > div) > :last-child {
@@ -97,7 +98,66 @@
 	font-size: var(--font-size-md);
 }
 
-.markdown-body.ao-markdown .task-list-item input { margin-inline: -1.4em var(--space-1); }
+/* The app's Checkbox (ui/checkbox.tsx), drawn on a real one, with a stronger edge as the page is darker or lighter than a card. It stands where a bullet does, so text lines up in a list with both. */
+.markdown-body.ao-markdown :is(.task-list-item, .doc-editor__check) {
+	--check-size: var(--space-4);
+	position: relative;
+	margin-left: calc(-1 * var(--space-6));
+	padding-left: var(--space-6);
+	list-style-type: none;
+}
+
+.markdown-body.ao-markdown li input[type="checkbox"] {
+	position: absolute;
+	left: 0;
+	width: var(--check-size);
+	height: var(--check-size);
+	margin: calc((1lh - var(--check-size)) / 2) 0 0;
+	border: 1px solid color-mix(in oklab, var(--color-text-passive) 75%, transparent);
+	border-radius: var(--radius-sm);
+	appearance: none;
+	background-color: color-mix(in oklab, var(--color-input) 90%, transparent);
+	color: var(--primary-foreground);
+	opacity: 1;
+	transition: background-color var(--duration-fast), border-color var(--duration-fast);
+}
+
+/* A larger area to click. */
+.markdown-body.ao-markdown li input[type="checkbox"]::before {
+	position: absolute;
+	inset: calc(-1 * var(--space-1_25));
+	content: "";
+}
+
+.markdown-body.ao-markdown li input[type="checkbox"]:checked {
+	border-color: var(--primary);
+	background-color: var(--primary);
+}
+
+.markdown-body.ao-markdown li input[type="checkbox"]:checked::after {
+	position: absolute;
+	inset: 0;
+	width: var(--size-icon-xs);
+	height: var(--size-icon-xs);
+	margin: auto;
+	background-color: currentColor;
+	content: "";
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='1.5 1.5 17 17' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.6 10.5L8.2 14.1L15.6 6.2'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.markdown-body.ao-markdown li input[type="checkbox"]:enabled:not([readonly], :checked):hover {
+	border-color: color-mix(in oklab, var(--primary) 70%, transparent);
+}
+
+.markdown-body.ao-markdown li input[type="checkbox"]:focus-visible { outline-offset: 2px; }
+
+.markdown-body.ao-markdown li:has(> input:checked, > p > input:checked) { color: var(--color-text-muted); }
+.markdown-body.ao-markdown li:has(> input:checked, > p > input:checked) :not(pre) > code { color: inherit; }
+.markdown-body.ao-markdown :is(.task-list-item, .doc-editor__check > div) > :is(ul, ol) { color: var(--color-text-primary); }
+
+@media (prefers-reduced-motion: reduce) {
+	.markdown-body.ao-markdown li input[type="checkbox"] { transition: none; }
+}
 
 /* The frame a table scrolls sideways in, whose corners clip it. */
 .markdown-body.ao-markdown .markdown-table {
@@ -150,8 +210,6 @@
 .markdown-body.ao-markdown :where(ol) { list-style-type: decimal; }
 .markdown-body.ao-markdown :where(ul, ol) :where(ol) { list-style-type: lower-roman; }
 .markdown-body.ao-markdown :where(ul, ol) :where(ul, ol) :where(ol) { list-style-type: lower-alpha; }
-
-.markdown-body.ao-markdown input:enabled { accent-color: var(--color-text-markdown-link); }
 
 .markdown-body.ao-markdown [data-card-link] { color: var(--color-text-markdown-link); }
 .markdown-body.ao-markdown a[href] {
