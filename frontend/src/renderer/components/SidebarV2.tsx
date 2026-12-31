@@ -141,6 +141,7 @@ import { isUrgentMarker } from "../hooks/useSidebarGroup";
 import { applyOrder, arrangeProjectSessions, coverGroupOrder, EMPTY_GROUP_ORDER, FLAT_ATTENTION_ORDER_KEY, FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects, pinnedFolderId, placeInGroupOrder, slotAmong, type GroupOrder, type PlaceSession, type SessionPlace } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { useConfirmedCloudSignOut } from "./useConfirmedCloudSignOut";
 import { useSettings } from "../hooks/useSettings";
 import { removeRemoteHost } from "../lib/remote-host-removal";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
@@ -159,8 +160,7 @@ import { NeedsYouSection } from "./SessionQuickDetails";
 import { isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
-import type { SidebarSourceNotice } from "../hooks/useSidebarLists";
-import { SidebarListsSkeleton, SidebarSourceNotices } from "./SidebarSourceNotices";
+import { SidebarListsSkeleton } from "./SidebarListsSkeleton";
 import { renameRemoteHost, type RemoteHost } from "../hooks/useRemoteHosts";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { isNewChatLocation, isNewChatPathname, openNewTask } from "../lib/open-new-task";
@@ -461,7 +461,6 @@ type SidebarProps = {
 	workspaceError?: string;
 	/** Nothing is known of the lists yet. */
 	loading?: boolean;
-	sourceNotices?: readonly SidebarSourceNotice[];
 	workspaces: WorkspaceSummary[];
 	remoteHosts?: RemoteHost[];
 	onCreateRemoteProject: (hostId: string, input: CreateProjectInput) => Promise<void>;
@@ -573,15 +572,12 @@ type SessionRowMutations = {
 
 const SessionRowMutationsContext = createContext<SessionRowMutations | null>(null);
 
-const NO_SOURCE_NOTICES: readonly SidebarSourceNotice[] = [];
-
 export const SidebarV2 = memo(function SidebarV2({
 	inlineSidebarToggle = false,
 	underTopbar = true,
 	topbarOffset = "toolbar",
 	workspaceError,
 	loading = false,
-	sourceNotices = NO_SOURCE_NOTICES,
 	workspaces,
 	remoteHosts = [],
 	onCreateRemoteProject,
@@ -748,11 +744,6 @@ export const SidebarV2 = memo(function SidebarV2({
 	);
 	const placeOrder = useSidebarViewStore((state) => state.placeOrder);
 	const orchestratorLayout = useMemo(() => orchestratorSidebarLayout(sortedBots, pinnedOrchestratorIds, remoteHosts, placeOrder), [sortedBots, pinnedOrchestratorIds, remoteHosts, placeOrder]);
-	// A machine's own heading says that it is away, not that its lists are missing.
-	const unshownNotices = useMemo(() => {
-		const headed = new Set(orchestratorPlacesLabelled(orchestratorLayout) ? orchestratorLayout.places.map((place) => place.hostId) : []);
-		return sourceNotices.filter((notice) => !notice.hostId || !headed.has(notice.hostId) || remoteHosts.some((host) => host.hostId === notice.hostId && host.status === "connected" && !host.missedCheck));
-	}, [orchestratorLayout, remoteHosts, sourceNotices]);
 	const rowsHidden = Boolean(workspaceError) && workspaces.length === 0 && remoteWorkspaces.length === 0;
 	const listedBots = useMemo(() => [...orchestratorLayout.pinned, ...orchestratorLayout.places.flatMap((place) => place.projects)], [orchestratorLayout]);
 	const localAvatars = useProjectAvatars(projectWorkspaces);
@@ -1119,34 +1110,30 @@ export const SidebarV2 = memo(function SidebarV2({
 			)}
 		>
 			<SidebarHeader className="gap-0 p-0 px-3 pt-2 group-data-[collapsible=icon]:px-1.5 group-data-[collapsible=icon]:pt-2">
-				{!isIconRail && !isCollapsedRail ? (
+				{!settingsPage && !isIconRail && !isCollapsedRail ? (
 					<div className="flex w-full shrink-0 items-center gap-0.5 pb-2" data-sidebar-nav-strip="">
-						{!settingsPage ? (
-							<>
-								<SidebarStripButton active={selection.isAutomations} label={t("automations.title")} onClick={selection.goAutomations}>
-									<CalendarClock aria-hidden="true" />
-								</SidebarStripButton>
-								<SidebarStripButton active={selection.isArtifacts} label={t("artifacts.title")} onClick={selection.goArtifacts}>
-									<Package aria-hidden="true" />
-								</SidebarStripButton>
-								<SidebarStripButton active={selection.isPullRequests} label={t("pullRequests.title")} onClick={selection.goPullRequests}>
-									<GitPullRequest aria-hidden="true" />
-								</SidebarStripButton>
-								{threads.supported ? (
-									<SidebarStripButton
-										active={selection.isThreads}
-										badge={threads.count > 0}
-										label={threads.count > 0 ? `${t("threads.title")}, ${t("threads.unreadCount", { count: threads.count })}` : t("threads.title")}
-										onClick={selection.goThreads}
-									>
-										<MessagesSquare aria-hidden="true" />
-									</SidebarStripButton>
-								) : null}
-								<SidebarStripButton active={selection.isUsage} data-telemetry-id="sidebar.usage" label={t("usage.title")} onClick={selection.goUsage}>
-									<Gauge aria-hidden="true" />
-								</SidebarStripButton>
-							</>
+						<SidebarStripButton active={selection.isAutomations} label={t("automations.title")} onClick={selection.goAutomations}>
+							<CalendarClock aria-hidden="true" />
+						</SidebarStripButton>
+						<SidebarStripButton active={selection.isArtifacts} label={t("artifacts.title")} onClick={selection.goArtifacts}>
+							<Package aria-hidden="true" />
+						</SidebarStripButton>
+						<SidebarStripButton active={selection.isPullRequests} label={t("pullRequests.title")} onClick={selection.goPullRequests}>
+							<GitPullRequest aria-hidden="true" />
+						</SidebarStripButton>
+						{threads.supported ? (
+							<SidebarStripButton
+								active={selection.isThreads}
+								badge={threads.count > 0}
+								label={threads.count > 0 ? `${t("threads.title")}, ${t("threads.unreadCount", { count: threads.count })}` : t("threads.title")}
+								onClick={selection.goThreads}
+							>
+								<MessagesSquare aria-hidden="true" />
+							</SidebarStripButton>
 						) : null}
+						<SidebarStripButton active={selection.isUsage} data-telemetry-id="sidebar.usage" label={t("usage.title")} onClick={selection.goUsage}>
+							<Gauge aria-hidden="true" />
+						</SidebarStripButton>
 						<span className="flex-1" />
 						<Tooltip>
 							<TooltipTrigger asChild>
@@ -1421,7 +1408,6 @@ export const SidebarV2 = memo(function SidebarV2({
 					</SidebarGroupContent>
 				</SidebarGroup>
 			</SidebarContent>
-			{isCollapsed ? null : <SidebarSourceNotices notices={unshownNotices} />}
 			</>
 			)}
 
@@ -2159,7 +2145,9 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, consumeDragCl
 	const [removing, setRemoving] = useState(false);
 	const [removeBusy, setRemoveBusy] = useState(false);
 	const [removeError, setRemoveError] = useState("");
-	const cloudBaseUrl = useSettings().settings?.cloudControlPlaneUrl ?? "";
+	const signedIn = useCloudSession().status === "authenticated";
+	const { settings } = useSettings();
+	const cloudBaseUrl = signedIn ? settings?.cloudControlPlaneUrl ?? "" : "";
 	const actions = labelled && remote && host ? host : undefined;
 	const placeId = placeSortableId(place.key);
 	const sortable = useSortable({ animateLayoutChanges: noLayoutAnimation, data: PLACE_SORTABLE_DATA, disabled: !labelled || editing || Boolean(fold), id: placeId });
@@ -4671,43 +4659,6 @@ function CloudAccountMenuContent({ side, onSignOut }: { side: "top" | "right"; o
 			</DropdownMenuItem>
 		</DropdownMenuContent>
 	);
-}
-
-/**
- * Sign out of Orchestrator Cloud after a confirmation, as logging out of an
- * agent asks first. The dialog sits in the account menu's root, not its
- * content: the content unmounts as soon as the menu closes.
- */
-function useConfirmedCloudSignOut() {
-	const { t } = useTranslation();
-	const { signOut } = useCloudSession();
-	const [open, setOpen] = useState(false);
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
-	const confirm = () => {
-		setBusy(true);
-		setError(null);
-		void signOut()
-			.then(() => setOpen(false), (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)))
-			.finally(() => setBusy(false));
-	};
-	const dialog = (
-		<ConfirmDialog
-			open={open}
-			title={t("shell.signOutConfirmTitle")}
-			description={t("shell.signOutConfirmDescription")}
-			confirmLabel={t("shell.signOut")}
-			destructive
-			busy={busy}
-			error={error}
-			onConfirm={confirm}
-			onOpenChange={(next) => {
-				setOpen(next);
-				if (!next) setError(null);
-			}}
-		/>
-	);
-	return { requestSignOut: () => setOpen(true), signOutDialog: dialog };
 }
 
 /** The signed-in person's name, falling back to their email. */

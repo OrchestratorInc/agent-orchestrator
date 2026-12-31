@@ -1,4 +1,3 @@
-import { chatSinceMove } from "../../lib/bot-chat";
 import type { ConversationActivity as CloudActivity, ConversationMessage as CloudMessage, ConversationContentSummary as CloudContent } from "../../../../../packages/shared/cloud/conversation-types";
 import { cloudConversationSnapshot as projectCloudConversation, cloudContinueTurnId, eventPayload, queuedSteerTurnID, queuedSteerStale, steerKey, showsConversation} from "../../../../../packages/shared/cloud/conversation";
 export { sessionEndedBy, turnStoppedBy, cloudInputActivity, showsConversation } from "../../../../../packages/shared/cloud/conversation";
@@ -44,7 +43,7 @@ import { cloudFileReferenceQueryKey, resolveCloudFileReference, useCloudFileRefe
 import { useComposerLease } from "../../hooks/useComposerLease";
 import { cloudSessionsQueryKey, refreshCloudSessionLifecycle, retryCloudArtifactFiles, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { inspectorIsOpen, useUiStore } from "../../stores/ui-store";
-import { parseArtifactLink, sessionArtifactPath } from "../../lib/session-links";
+import { CLOUD_LINK_HOST, parseArtifactLink, sessionArtifactPath } from "../../lib/session-links";
 import { readCloudRenderRef } from "../../lib/render-frame";
 import { appI18n } from "../../i18n";
 import { SendsDirectly } from "./chatBubble";
@@ -72,7 +71,6 @@ import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import type { ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationSnapshot, SystemEventDetail, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
 import { isOrchestratorSession, type SessionProvisionStep, type WorkspaceSession } from "../../types/workspace";
-import { daemonTurnIds } from "./background-turns";
 import { requestWorkspaceRetry, startupRetryErrorText } from "../CloudSessionStartupError";
 import { CLOUD_STARTUP_STEPS, cloudDelivery, cloudFailedStartupStep, cloudWorkerComingForMessages } from "../../../../../packages/shared/cloud/session-lifecycle";
 import { scriptRunStatusText, scriptRunTitle } from "../ScriptRunPanel";
@@ -88,7 +86,8 @@ import { useCloudAgentSwitch, type AgentSwitchTransition } from "../../hooks/use
 import { apiErrorMessage } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, type ChatRetryControl } from "./ChatWorkspace";
-import { HiddenWorkerReportsContext, useWorkerUpdateIndex } from "./WorkerUpdates";
+import { HiddenWorkerReportsContext } from "./WorkerUpdates";
+import { useShownConversation } from "../../hooks/useShownConversation";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { useSideChatSurface } from "./sideChatSelection";
 import type { SideChatSendRequest } from "./sideChatBackend";
@@ -120,6 +119,7 @@ import { cloudInboxQueryKey, mentionMetadata, probeCloudInbox } from "../../lib/
 import { clearMentionFocus, mentionFallbackEvents, mentionMessageId, useMentionFocus } from "../../lib/cloud-mention-open";
 import { useCloudInboxSupport } from "../../hooks/useCloudNotifications";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
+import { useStopTurn } from "../../hooks/useStopTurn";
 import { useWindowAttention } from "../../hooks/useWindowAttention";
 import type { CloudCpAside, CloudCpAsideListResponse, CloudCpMentionCandidates, CloudCpNotificationListResponse } from "../../lib/cloud-cp/types";
 import {
@@ -2587,15 +2587,12 @@ export function CloudSessionChatSurface({
 	const queuedSteerOffered = offering.features.includes(QUEUED_STEER_FEATURE) && !readOnly && session.isTerminated !== true;
 	// An orchestrator's chat shows only what its filter keeps (Orchestrator V2).
 	// A reply with quotes steers as a message steered in from the queue, which needs queued-steer.
-	const sinceMove = useMemo(() => (movedAt ? chatSinceMove(snapshot.items, movedAt) : undefined), [movedAt, snapshot.items]);
+	const { shownItems = snapshot.items, sinceMove, wakeTurnIds, hiddenWorkerReports } = useShownConversation(snapshot, { itemFilter, movedAt, orchestratorV2: cloud?.orchestratorV2 === true });
 	const shownSnapshot = useMemo(() => {
 		const steerable = queuedSteerOffered ? { ...snapshot, supportsSteerExcerpts: true } : snapshot;
 		if (arrival) return { ...steerable, items: [] };
-		return itemFilter ? { ...steerable, items: itemFilter(sinceMove ?? steerable.items) } : steerable;
-	}, [arrival, itemFilter, queuedSteerOffered, sinceMove, snapshot]);
-	// Read before the filter drops the prompts that mark them.
-	const wakeTurnIds = useMemo(() => (itemFilter ? daemonTurnIds(snapshot, cloud?.orchestratorV2 === true) : undefined), [cloud?.orchestratorV2, itemFilter, snapshot]);
-	const hiddenWorkerReports = useWorkerUpdateIndex(itemFilter ? snapshot.items : undefined);
+		return shownItems === snapshot.items ? steerable : { ...steerable, items: shownItems };
+	}, [arrival, queuedSteerOffered, shownItems, snapshot]);
 	const latestFailedTurn = latestLoginCandidate(snapshot)?.id;
 	const failedLogin = latestFailedTurn && ownLogin && ready
 		? JSON.stringify([baseUrl, userId, cloud?.orgId, session.id, session.provider, latestFailedTurn, agentAccounts]) : undefined;
@@ -2781,18 +2778,19 @@ export function CloudSessionChatSurface({
 	const promptSuggestion = useCloudPromptSuggestion(session, snapshot,
 		chatInFront && !send.isPending && !sendAwaitingTurn && !activeTurn && !startFailed && !readOnly && !lease.locked && !newWorkDisabled && !controllerTransitioning);
 	const queuedTurnCount = snapshot.turns.filter((turn) => turn.state === "queued").length;
-	const [stoppedTurnId, setStoppedTurnId] = useState<string>();
+	const { stopTurn, stoppingTurn } = useStopTurn(workerTurn && `${session.id}\u0000${workerTurn.id}`);
 	const openPullRequestLink = usePullRequestLinkOpen(session);
 	const interrupt = useMutation({
-		mutationFn: async () => {
-			if (!cloud || !workerTurn) return;
-			const held = heldSequence(session.id);
+		mutationFn: async ({ orgId, sessionId, turnId }: { orgId: string; sessionId: string; turnId: string }) => {
+			const held = heldSequence(sessionId);
 			try {
-				await client.cancelTurn(cloud.orgId, session.id, workerTurn.id);
+				await client.cancelTurn(orgId, sessionId, turnId);
+				return true;
 			} catch (error) {
 				// The turn ended before the Stop landed: that answers the Stop.
 				if (!cloudTurnEnded(error)) throw error;
-				markTurnEnded(session.id, workerTurn.id, held);
+				markTurnEnded(sessionId, turnId, held);
+				return false;
 			}
 		},
 		onSettled: () => void invalidate(),
@@ -3057,7 +3055,7 @@ export function CloudSessionChatSurface({
 	}, [cloud, onOpenArtifact, onOpenFile, openArtifactFromChat, session.id]);
 	const openChatSessionLink = useCallback((url: string, options?: SessionOpenOptions) => {
 		const target = parseArtifactLink(url);
-		if (onOpenArtifact && target?.sessionId === session.id && target.projectId === session.workspaceId) {
+		if (onOpenArtifact && target && (!target.hostId || target.hostId === CLOUD_LINK_HOST) && target.sessionId === session.id && target.projectId === session.workspaceId) {
 			openArtifactFromChat(target.path);
 			return;
 		}
@@ -3473,7 +3471,7 @@ export function CloudSessionChatSurface({
 	const failedCommand =
 		shareSettings.error instanceof Error
 			? shareSettings.error
-			: interrupt.error instanceof Error
+			: interrupt.error instanceof Error && interrupt.variables?.sessionId === session.id && interrupt.variables.turnId === workerTurn?.id
 			? interrupt.error
 			: decide.error instanceof Error
 				? decide.error
@@ -3702,10 +3700,9 @@ export function CloudSessionChatSurface({
 			fileAnnotationResolver={fileAnnotationResolver}
 			canInterrupt={!collaboration || directsTurn(activeTurn?.id)}
 			onInterrupt={workerTurn && lastRole !== "viewer" && (!collaboration || directsTurn(workerTurn.id)) ? () => {
-				setStoppedTurnId(workerTurn.id);
-				interrupt.mutate(undefined, { onError: () => setStoppedTurnId(undefined) });
+				if (cloud) stopTurn(() => interrupt.mutateAsync({ orgId: cloud.orgId, sessionId: session.id, turnId: workerTurn.id }));
 			} : undefined}
-			stoppingTurn={workerTurn !== undefined && stoppedTurnId === workerTurn.id}
+			stoppingTurn={stoppingTurn}
 			// A picked agent takes the next message, which a Continue to the running agent would leave pending.
 			onContinueTurn={continueOffered && !pendingSwitch && !botPlanHeld ? () => {
 				const turnId = `${session.id}:${snapshot.continueTurnId ?? ""}`;
