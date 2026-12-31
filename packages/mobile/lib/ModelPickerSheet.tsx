@@ -22,11 +22,10 @@ function normalizeModelSearch(text: string): string {
 	return text.trim().normalize("NFC").toLowerCase();
 }
 
-export function ModelPickerSheet({ catalog, selected, loading, refreshing, error, onClose, onSelect, onRefresh }: {
+export function ModelPickerSheet({ catalog, selected, loading, error, onClose, onSelect, onRefresh }: {
 	catalog?: AgentModelCatalog;
 	selected: string;
 	loading?: boolean;
-	refreshing?: boolean;
 	error?: string;
 	onClose(): void;
 	onSelect(value: string): void;
@@ -73,7 +72,6 @@ export function ModelPickerSheet({ catalog, selected, loading, refreshing, error
 			options={options}
 			selected={selected}
 			onSelect={choose}
-			refreshing={Boolean(refreshing)}
 			onRefresh={onRefresh}
 			footer={custom}
 		/>

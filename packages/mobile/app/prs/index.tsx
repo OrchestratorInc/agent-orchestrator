@@ -81,7 +81,7 @@ function PRList() {
 	const barInset = Platform.OS === "android" ? glassInset : 0;
 	const styles = useThemedStyles(makeStyles);
 	const { hostId: routeHostId, projectId: routeProjectId } = useLocalSearchParams<PRsParams>();
-	const { hostStates, allSessions, configForHost, refreshAll, activeProjectId, cloud } = useApp();
+	const { hostStates, allSessions, configForHost, refreshAll, pullAll, activeProjectId, cloud } = useApp();
 	const { sessionsLoaded: cloudSessionsLoaded } = useCloud();
 	const visibleHosts = useMemo(() => routeHostId ? hostStates.filter((host) => host.hostId === routeHostId) : hostStates, [hostStates, routeHostId]);
 	// Orchestrator Cloud is one more environment beside the paired machines: a
@@ -215,13 +215,14 @@ function PRList() {
 	// No haptic of its own: each platform's refresh control gives the feedback
 	// it gives everywhere, and the Retry buttons that run it too buzz once.
 	// Retry never drives the pull spinner: see useRefreshActions.
-	const { refreshing, onRefresh, retrying, retry } = useRefreshActions(async () => {
+	const reloadWith = (boards: () => Promise<void>) => () => {
 		lastSummaryRefresh.current = Date.now();
 		summaries.reload();
 		cloudSummaries.reload();
 		setRefreshToken((token) => token + 1);
-		await refreshAll();
-	});
+		return boards();
+	};
+	const { refreshing, onRefresh, retrying, retry } = useRefreshActions(reloadWith(refreshAll), { pull: reloadWith(pullAll) });
 
 	const renderSectionHeader = useCallback(({ section }: { section: (typeof sections)[number] }) => (
 		<PRSectionHeader label={section.label} count={section.data.length} />

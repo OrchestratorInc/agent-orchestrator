@@ -83,7 +83,13 @@ export function emptyHostSnapshot(host: Host): HostSnapshot {
 	};
 }
 
-type Runner = { config: ServerConfig | null; refresh: () => Promise<void>; stop: () => void };
+type Runner = {
+	config: ServerConfig | null;
+	refresh: () => Promise<void>;
+	/** A refresh settled once the board is in, without waiting for the unread count. */
+	pull: () => Promise<void>;
+	stop: () => void;
+};
 type Publish = (patch: Partial<HostSnapshot>) => void;
 type RunnerSeed = { config: ServerConfig; connected: true };
 
@@ -160,6 +166,9 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 	let lastProjects = previous?.projects ?? [];
 	let projectsKnown = previous?.projectsKnown ?? false;
 	let busy: Promise<void> | null = null;
+	// Settles once the refresh in flight has its board in; null when there is none to wait for.
+	let board: Promise<void> | null = null;
+	let settleBoard = () => {};
 	let tracker = previous?.linkTracker ?? EMPTY_LINK_TRACKER;
 	// When this machine stopped answering, or 0 while it answers. Tries are paced
 	// by how long it has been out (see recoveryDelayMs), so one that comes back
@@ -167,12 +176,28 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 	let outageSince = 0;
 	const runner: Runner = {
 		config: seed?.config ?? null,
-		refresh: () => {
-			if (busy) return busy;
-			busy = (runner.config ? poll() : connect()).finally(() => { busy = null; });
-			return busy;
+		refresh: () => start(false),
+		pull: async () => {
+			if (busy && !board) await busy.catch(() => {});
+			if (stopped) return;
+			if (!busy) void start(connected).catch(() => {});
+			await board;
 		},
 		stop: () => { stopped = true; if (timer) clearTimeout(timer); if (upgradeTimer) clearInterval(upgradeTimer); },
+	};
+	const start = (together: boolean): Promise<void> => {
+		if (busy) return busy;
+		board = new Promise<void>((resolve) => {
+			settleBoard = () => {
+				board = null;
+				resolve();
+			};
+		});
+		busy = (runner.config ? poll(together) : connect()).finally(() => {
+			busy = null;
+			settleBoard();
+		});
+		return busy;
 	};
 	const update = (patch: Partial<HostSnapshot>) => { if (!stopped) publish(patch); };
 	// Every change to what is known about the machine goes through here, so
@@ -291,12 +316,12 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 		}
 	};
 	upgradeTimer = setInterval(() => void checkUpgrade(), UPGRADE_RACE_CHECK_MS);
-	const poll = async () => {
+	const poll = async (together = false) => {
 		const c = runner.config;
 		if (!c || !isConfigured(c) || stopped) return;
 		try {
 			const startedAt = Date.now();
-			const answer = await getSessions(c, "all");
+			const answer = await (together ? getSessions(c, "all", undefined, { together }) : getSessions(c, "all"));
 			if (stopped || runner.config !== c) return;
 			record(Date.now() - startedAt > SLOW_POLL_MS ? "slow" : "ok");
 			outageSince = 0;
@@ -319,6 +344,7 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 				lastSyncAt: Date.now(),
 			});
 			connected = true;
+			settleBoard();
 			if (stopped || runner.config !== c) return;
 			try {
 				const page = await getNotifications(c, { status: "unread", limit: 1 });
@@ -523,6 +549,9 @@ export function useOtherHosts(hosts: Host[], selectedHostId: string | null, appA
 	const refreshHost = useCallback(async (hostId: string) => {
 		await runners.current.get(hostId)?.runner.refresh();
 	}, []);
+	const pullHost = useCallback(async (hostId: string) => {
+		await runners.current.get(hostId)?.runner.pull();
+	}, []);
 	/**
 	 * This machine's verified route, now or once its running attempt finds one.
 	 * With no attempt running (an offline machine between retries) one starts
@@ -561,5 +590,5 @@ export function useOtherHosts(hosts: Host[], selectedHostId: string | null, appA
 		if (!verified || !appActiveRef.current) return false;
 		return startSeededRunner(host, verified);
 	}, [commitSnapshots, startSeededRunner, stopRunner]);
-	return { snapshots, refreshHost, configForHost, claimPrimary, adoptPrimary, waitForConnection };
+	return { snapshots, refreshHost, pullHost, configForHost, claimPrimary, adoptPrimary, waitForConnection };
 }

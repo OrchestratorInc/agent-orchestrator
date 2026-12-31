@@ -125,7 +125,6 @@ function ReviewDetailContent() {
 	const [workerError, setWorkerError] = useState("");
 	const [reviewNotice, setReviewNotice] = useState("");
 	const [dismissedAutoFailureId, setDismissedAutoFailureId] = useState<string>();
-	const [refreshing, setRefreshing] = useState(false);
 	// Bumped by a pull to refresh, so what the page reads beside the review is read again too.
 	const [refreshCount, setRefreshCount] = useState(0);
 	const [pageMutation, setMutation] = useState<"review" | "restore" | string>();
@@ -223,7 +222,14 @@ function ReviewDetailContent() {
 		: fileRoute(sessionId, file, routeHostId, undefined, line)), [filesPRBranch, filesPRNumber, filesPRUrl, openPage, routeHostId, sessionId]);
 	const [section, setSection] = useState<PRSection>("overview");
 	const [detailsRead, retryDetails] = usePRDetails(observedPR, backend?.loadDetails, reload);
-	const reviewRetry = useRefreshActions(load, { scope: sessionId });
+	const reviewRetry = useRefreshActions(load, {
+		scope: sessionId,
+		pull: async () => {
+			if (!connection()) return;
+			setRefreshCount((count) => count + 1);
+			await load();
+		},
+	});
 	// What the PR's state was changed to here, shown at once until whoever reads the PR agrees.
 	const [shownState, setShownState] = useState<{ url: string; state: SessionPRSummary["state"] }>();
 	useEffect(() => {
@@ -274,14 +280,6 @@ function ReviewDetailContent() {
 		const timer = setInterval(() => { if (isAppActive()) void load(true); }, 2_000);
 		return () => clearInterval(timer);
 	}, [autoReviewEnabled, load, review?.status]);
-
-	const refresh = async () => {
-		if (!connection()) return;
-		setRefreshCount((count) => count + 1);
-		setRefreshing(true);
-		await load();
-		setRefreshing(false);
-	};
 
 	if (!hostMatches) return <View style={styles.center}><EmptyState icon="git-pull-request" title="Review belongs to another machine" message="Open it from that machine's session." /></View>;
 	if (signedOut) return <View style={styles.center}><EmptyState icon="git-pull-request" title="Signed out of Orchestrator Cloud" message="Sign in from Settings to see this pull request." /></View>;
@@ -490,7 +488,7 @@ function ReviewDetailContent() {
 	return (
 		<View style={styles.screen}>
 		{headerItems}
-		<ScrollView style={styles.scroll} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} {...refreshControlColors(t)} />}>
+		<ScrollView style={styles.scroll} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={reviewRetry.refreshing} onRefresh={reviewRetry.onRefresh} {...refreshControlColors(t)} />}>
 			{pr ? <PRHeader pr={pr} now={now} canChangeState={canChangeState} changing={stateChanging} onStateAction={changeState} /> : <>
 				{/* The PR's summary hasn't been read: what the review knows of it. */}
 				<ListSectionHeader label="Pull request" />

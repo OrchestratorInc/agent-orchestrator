@@ -29,7 +29,6 @@ export default function AccountSheetRoute() {
 				backOr(router);
 				if (id !== (state?.selected ?? entry.selected)) entry.onSelect(id);
 			}}
-			refreshing={false}
 			onRefresh={async () => {}}
 			empty="No accounts on this machine."
 		/>

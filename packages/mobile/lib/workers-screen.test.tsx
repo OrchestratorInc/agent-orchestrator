@@ -17,6 +17,8 @@ const fixtures = vi.hoisted(() => {
 		hostStates: [] as HostSnapshot[],
 		projects: [] as HostedProject[],
 		refreshAll: vi.fn(async () => {}),
+		pullAll: vi.fn(async () => {}),
+		pullHost: vi.fn(async (_hostId: string) => {}),
 		refreshHost: vi.fn(async (_hostId: string) => {}),
 		getArchivedSessions: vi.fn(async () => ({ sessions: [], nextCursor: null })),
 		select: vi.fn(),
@@ -99,7 +101,7 @@ vi.mock("./cloud/useSharedProjects", () => ({ useSharedProjects: () => ({ entrie
 vi.mock("./store", () => ({ useApp: () => ({
 	configured: fixtures.configured, configResolved: true, connection: fixtures.connection, loading: false, error: fixtures.error, cloud: fixtures.cloud,
 	config: { hostId: "mac" }, configForHost: (hostId: string) => ({ hostId }),
-	refreshAll: fixtures.refreshAll, refreshHost: fixtures.refreshHost,
+	refreshAll: fixtures.refreshAll, refreshHost: fixtures.refreshHost, pullAll: fixtures.pullAll, pullHost: fixtures.pullHost,
 	allSessions: fixtures.hostStates.flatMap((host) => host.sessions.map((session) => ({ ...session, hostId: host.hostId }))), allProjects: fixtures.projects,
 	hostStates: fixtures.hostStates, notificationsUnread: fixtures.notificationsUnread,
 	phoneNetwork: { connected: true, internet: true },
@@ -872,7 +874,7 @@ describe("Workers selected-machine reachability", () => {
 		vi.mocked(haptics.tap).mockClear();
 		act(() => { renderer = create(<FleetScreen />); });
 		await act(async () => renderer.root.findByType(WorkerBoardList).props.onRefresh());
-		expect(fixtures.refreshAll).toHaveBeenCalled();
+		expect(fixtures.pullAll).toHaveBeenCalled();
 		expect(haptics.tap).not.toHaveBeenCalled();
 	});
 	it("offers a retry for the selected machine only", async () => {
@@ -909,7 +911,7 @@ describe("Workers selected-machine reachability", () => {
 	});
 	it("shows the pull-to-refresh spinner for a pull until the refresh lands", async () => {
 		let answer!: () => void;
-		fixtures.refreshAll.mockImplementationOnce(() => new Promise<void>((resolve) => { answer = resolve; }));
+		fixtures.pullAll.mockImplementationOnce(() => new Promise<void>((resolve) => { answer = resolve; }));
 		act(() => { renderer = create(<FleetScreen />); });
 		await act(async () => { renderer.root.findByType(WorkerBoardList).props.onRefresh(); });
 		expect(renderer.root.findByType(WorkerBoardList).props.refreshing).toBe(true);

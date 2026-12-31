@@ -40,7 +40,6 @@ function FilesChangesSheet() {
 	const [error, setError] = useState<string>();
 	// Apart from the commits' error: a history read that works says nothing about the counts.
 	const [manifestError, setManifestError] = useState<string>();
-	const [refreshing, setRefreshing] = useState(false);
 	// Only the newest read lands: a slow first one must not undo a pull to refresh.
 	const latest = useRef(0);
 	useEffect(() => () => releaseSheetResult(resultKey), [resultKey]);
@@ -80,10 +79,7 @@ function FilesChangesSheet() {
 		void load(controller.signal);
 		return () => controller.abort();
 	}, [load]);
-	const refresh = async () => {
-		setRefreshing(true);
-		try { await load(undefined, true); } finally { setRefreshing(false); }
-	};
+	const refresh = () => load(undefined, true);
 
 	const selected = changesId(selection.changes);
 	const choose = (id: string) => {
@@ -107,7 +103,6 @@ function FilesChangesSheet() {
 			options={options}
 			selected={selected}
 			onSelect={choose}
-			refreshing={refreshing}
 			onRefresh={refresh}
 		/>
 	);

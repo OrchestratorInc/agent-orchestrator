@@ -7,6 +7,7 @@ import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { space, type } from "../tokens";
 import { Button, EmptyState } from "../ui";
+import { useRefreshActions } from "../useRefreshActions";
 import type { WorkspaceSearchResult, WorkspaceTreeEntry } from "./api";
 import type { FilesBackend } from "./backend";
 import type { FileRowAction } from "./FileRowMenu.types";
@@ -23,7 +24,6 @@ function sortEntries(entries: readonly WorkspaceTreeEntry[]): WorkspaceTreeEntry
 export function useFolderTree(backend: FilesBackend | null, sessionId: string, dir: string) {
 	const [tree, setTree] = useState<Tree | null>(null);
 	const [loading, setLoading] = useState(true);
-	const [refreshing, setRefreshing] = useState(false);
 	const [error, setError] = useState<string>();
 	const request = useRef(0);
 	// Another backend (Cloud chose another organization), session or folder
@@ -48,8 +48,7 @@ export function useFolderTree(backend: FilesBackend | null, sessionId: string, d
 		inFlight.current?.abort();
 		const controller = new AbortController();
 		inFlight.current = controller;
-		if (quiet) setRefreshing(true);
-		else setLoading(true);
+		if (!quiet) setLoading(true);
 		setError(undefined);
 		try {
 			const next = await backend.tree(sessionId, dir, controller.signal);
@@ -57,16 +56,13 @@ export function useFolderTree(backend: FilesBackend | null, sessionId: string, d
 		} catch (cause) {
 			if (ticket === request.current) setError(userFacingError(cause, "Couldn't read this folder."));
 		} finally {
-			if (ticket === request.current) {
-				setLoading(false);
-				setRefreshing(false);
-			}
+			if (ticket === request.current) setLoading(false);
 		}
 	}, [backend, dir, sessionId]);
 
 	useEffect(() => { void load(false); }, [load]);
 
-	return { tree, loading, refreshing, error, reload: load };
+	return { tree, loading, error, reload: load };
 }
 
 /** Paths across the whole worktree that match `query`, a beat after the typing stops. */
@@ -114,9 +110,9 @@ export const FolderList = memo(function FolderList({ backend, sessionId, dir, he
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const { tree, loading, refreshing, error, reload } = useFolderTree(backend, sessionId, dir);
+	const { tree, loading, error, reload } = useFolderTree(backend, sessionId, dir);
 	const contentContainerStyle = useMemo(() => ({ flexGrow: 1, paddingBottom: bottomInset }), [bottomInset]);
-	const handleRefresh = useCallback(() => { void reload(true); }, [reload]);
+	const { refreshing, onRefresh } = useRefreshActions(() => reload(true), { scope: dir });
 	const handleRetry = useCallback(() => { void reload(false); }, [reload]);
 	const renderFolderItem = useCallback(({ item }: { item: WorkspaceTreeEntry }) => item.type === "dir" ? (
 		<FolderRow path={item.path} name={item.name} hasChanges={item.hasChanges} onPress={onOpenFolder} />
@@ -131,7 +127,7 @@ export const FolderList = memo(function FolderList({ backend, sessionId, dir, he
 			ListHeaderComponent={header ?? undefined}
 			contentInsetAdjustmentBehavior="automatic"
 			contentContainerStyle={contentContainerStyle}
-			refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} {...refreshControlColors(t)} />}
+			refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} {...refreshControlColors(t)} />}
 			ItemSeparatorComponent={FileRowDivider}
 			renderItem={renderFolderItem}
 			ListFooterComponent={tree?.truncated ? <Text style={styles.footNote}>This folder has more entries than the daemon lists. Search for a file to reach the rest.</Text> : undefined}

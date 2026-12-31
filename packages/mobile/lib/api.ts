@@ -911,7 +911,7 @@ function boardOrchestrators(rawOrchestrators: WireSession[]) {
 	return [...bestByProject.values()];
 }
 
-export async function getSessions(cfg: ServerConfig, _projectId?: string, init?: Pick<RequestInit, "signal">): Promise<SessionsResponse> {
+export async function getSessions(cfg: ServerConfig, _projectId?: string, init?: Pick<RequestInit, "signal">, options?: { together?: boolean }): Promise<SessionsResponse> {
 	const board = startBoardPoll(cfg, init);
 	const { latest, poll, check, read } = board;
 	try {
@@ -924,11 +924,11 @@ export async function getSessions(cfg: ServerConfig, _projectId?: string, init?:
 		// plus the caller's own /projects) — enough to arm the lockout in one or two
 		// ticks and make the user's next action, typically scanning a fresh pairing
 		// code, fail with 429 before the new password was ever checked. Probing first
-		// caps a bad-credential tick at a single failed attempt.
-		const workers = await getWorkerPage(cfg, init, board);
-		check();
+		// caps a bad-credential tick at a single failed attempt. Only a pull on a
+		// connection that has answered asks for them `together`, a round trip sooner.
+		const workersRead = getWorkerPage(cfg, init, board);
 		// A missing or temporarily unavailable /projects leaves project names unknown.
-		const [orchestrators, projects] = await Promise.all([
+		const readRest = () => Promise.all([
 			read(`${API}/orchestrators`, poll.orchestrators, async (data) => {
 				const rows = data?.sessions;
 				return { value: boardOrchestrators(Array.isArray(rows) ? rows : []), cacheable: Array.isArray(rows) };
@@ -942,6 +942,11 @@ export async function getSessions(cfg: ServerConfig, _projectId?: string, init?:
 			}),
 			refreshOrchestratorMode(cfg),
 		]);
+		const early = options?.together ? readRest() : undefined;
+		early?.catch(() => {});
+		const workers = await workersRead;
+		check();
+		const [orchestrators, projects] = await (early ?? readRest());
 		check();
 		if (poll.latest === latest) {
 			poll.workers = workers.etag ? workers : undefined;

@@ -243,6 +243,14 @@ type AppState = {
 	refresh: () => Promise<void>;
 	refreshHost: (hostId: string) => Promise<void>;
 	refreshAll: () => Promise<void>;
+	/**
+	 * A pull to refresh: settles once the board is in. What the board does not
+	 * show (unread counts, Cloud's other lists) and machines that are not
+	 * connected finish behind it. After an action, or for a Retry, use refresh.
+	 */
+	pull: () => Promise<void>;
+	pullHost: (hostId: string) => Promise<void>;
+	pullAll: () => Promise<void>;
 	reloadHostMetadata: () => Promise<void>;
 	configForHost: (hostId: string) => ServerConfig | null;
 	setActiveProject: (id: string) => void;
@@ -394,6 +402,7 @@ export function HostScope({ hostId, children }: { hostId: string; children: Reac
 			linkHealth,
 			getLastSyncAt: () => host?.lastSyncAt ?? 0,
 			refresh: () => app.refreshHost(hostId),
+			pull: () => app.pullHost(hostId),
 			waitForConnection: () => app.waitForConnection(hostId),
 			spawn: (opts) => app.spawn({ ...opts, hostId }),
 			launchConductor: (projectId, clean, mode) => app.launchConductor(projectId, clean, mode, hostId),
@@ -442,6 +451,7 @@ function cloudScope(app: AppState): AppState {
 		linkHealth: "ok",
 		getLastSyncAt: () => Date.now(),
 		refresh: () => app.refreshHost(CLOUD_HOST_ID),
+		pull: () => app.pullHost(CLOUD_HOST_ID),
 		waitForConnection: () => Promise.reject(new AoError("MACHINE_RECONNECTING", RECONNECTING_ACTION_COPY)),
 		spawn: (opts) => app.spawn({ ...opts, hostId: CLOUD_HOST_ID }),
 		launchConductor: (projectId, clean, mode) => app.launchConductor(projectId, clean, mode, CLOUD_HOST_ID),
@@ -520,6 +530,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	};
 	const refreshCloudRef = useRef(cloudState.refresh);
 	refreshCloudRef.current = cloudState.refresh;
+	const pullCloudRef = useRef(cloudState.refreshBoard);
+	pullCloudRef.current = cloudState.refreshBoard;
 	const [pairedHosts, setPairedHosts] = useState<Host[]>([]);
 	const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
 	const [config, setConfig] = useState<ServerConfig | null>(null);
@@ -566,9 +578,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		config: ServerConfig;
 		controller: AbortController;
 		promise: Promise<boolean>;
+		/** Settles once this load's board is published, or the load ends without one. */
+		board: Promise<void>;
+		published: boolean;
 		queued?: Promise<boolean>;
 		/** Set by restartLoad: callers of this load get the replacement's result. */
 		replacedBy?: Promise<boolean>;
+		replacedBoard?: Promise<void>;
 	} | null>(null);
 	const promotedConfigRef = useRef<ServerConfig | null>(null);
 	const primarySnapshotRef = useRef<HostSnapshot | null>(null);
@@ -1267,14 +1283,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	// every few seconds and keep the daemon's brute-force lockout armed forever.
 	// Polling resumes when the config changes (the user fixes the password and
 	// reconnects), which re-runs the effect below.
-	const loadAll = useCallback(async (c: ServerConfig, controller: AbortController): Promise<boolean> => {
+	const loadAll = useCallback(async (c: ServerConfig, controller: AbortController, onBoard: () => void, together: boolean): Promise<boolean> => {
 		const isCurrent = () => mountedRef.current && !controller.signal.aborted && pollActiveRef.current && pollResultIsCurrent(c, cfgRef.current);
 		try {
 			// getSessions returns projects, so don't fetch /projects again alongside
 			// it — that duplicate doubled the auth attempts spent per failing tick.
 			const startedAt = Date.now();
 			// The launch's first read may already be on its way (see launchConnect).
-			const sess = await (launchConnect.takeSessions(c) ?? getSessions(c, "all", { signal: controller.signal }));
+			const sess = await (launchConnect.takeSessions(c) ?? (together
+				? getSessions(c, "all", { signal: controller.signal }, { together })
+				: getSessions(c, "all", { signal: controller.signal })));
 			// A poll that started against the previous pairing must not publish any
 			// of its board state after the user has moved to another machine.
 			if (!isCurrent()) return false;
@@ -1338,6 +1356,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				notificationsUnread: unreadRef.current,
 			} : null;
 			if (saved) boardSaver.schedule(saved);
+			onBoard();
 			try {
 				const page = await getNotifications(c, { status: "unread", limit: 1 }, { signal: controller.signal });
 				if (!isCurrent()) return false;
@@ -1416,7 +1435,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		return () => { active = false; };
 	}, [selectedHostId]);
 
-	const fetchAll = useCallback((afterCurrent = false): Promise<boolean> => {
+	const fetchAll = useCallback((afterCurrent = false, together = false): Promise<boolean> => {
 		const c = cfgRef.current;
 		if (!mountedRef.current || !c || !isConfigured(c) || !pollActiveRef.current) return Promise.resolve(false);
 		const existing = primaryLoadRef.current;
@@ -1431,11 +1450,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		}
 		existing?.controller.abort();
 		const controller = new AbortController();
-		const load: NonNullable<typeof primaryLoadRef.current> = { config: c, controller, promise: Promise.resolve(false) };
+		let settleBoard: (board?: Promise<void>) => void = () => {};
+		const board = new Promise<void>((resolve) => { settleBoard = (next) => resolve(next); });
+		const load: NonNullable<typeof primaryLoadRef.current> = { config: c, controller, promise: Promise.resolve(false), board, published: false };
 		primaryLoadRef.current = load;
-		load.promise = loadAll(c, controller)
+		load.promise = loadAll(c, controller, () => {
+			load.published = true;
+			settleBoard();
+		}, together)
 			.finally(() => {
 				if (primaryLoadRef.current === load) primaryLoadRef.current = null;
+				settleBoard(load.replacedBoard);
 			})
 			.then((keepGoing) => load.replacedBy ?? keepGoing);
 		return load.promise;
@@ -1446,15 +1471,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	// even after a race found a working endpoint. Whoever is still waiting on the
 	// old load (the poll loop) gets the replacement's result rather than the
 	// abort's false, which would otherwise stop the poll for good.
-	const restartLoad = useCallback((): Promise<boolean> => {
+	const restartLoad = useCallback((together = false): Promise<boolean> => {
 		const existing = primaryLoadRef.current;
-		if (!existing || existing.controller.signal.aborted) return fetchAll();
+		if (!existing || existing.controller.signal.aborted) return fetchAll(false, together);
 		existing.controller.abort();
 		primaryLoadRef.current = null;
-		const replacement = fetchAll();
+		const replacement = fetchAll(false, together);
 		existing.replacedBy = replacement;
+		existing.replacedBoard = (primaryLoadRef.current as typeof existing | null)?.board;
 		return replacement;
 	}, [fetchAll]);
+
+	const pullPrimary = useCallback(async (): Promise<void> => {
+		const existing = primaryLoadRef.current;
+		if (existing && !existing.published && !existing.controller.signal.aborted) {
+			// The board already on its way ends the pull; one asked for after the
+			// pull follows it, for what changed since that request was answered.
+			void fetchAll(true).catch(() => {});
+			await existing.board;
+			return;
+		}
+		void restartLoad(openRef.current).catch(() => {});
+		await primaryLoadRef.current?.board;
+	}, [fetchAll, restartLoad]);
 
 	// (Re)start the REST poll whenever the config changes. Stops polling on an
 	// auth failure so the phone can't lock itself out by hammering a bad password.
@@ -1687,6 +1726,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		]);
 	}, [hasCloud, hostStates, refreshHost]);
 
+	const { pullHost: pullOtherHost } = otherHosts;
+	const pullHost = useCallback(async (hostId: string) => {
+		if (!mountedRef.current) return;
+		if (isCloudHost(hostId)) await pullCloudRef.current();
+		else if (hostId !== selectedHostId) await pullOtherHost(hostId);
+		else if (cfgRef.current) await pullPrimary();
+		else await reloadConfig();
+	}, [selectedHostId, pullPrimary, reloadConfig, pullOtherHost]);
+	const pullAll = useCallback(async () => {
+		const answering = hostStates.filter((host) => host.connection === "open");
+		// With nothing connected, finding a machine is what the pull is for.
+		const awaited = answering.length || hasCloud ? answering : hostStates;
+		for (const host of hostStates) if (!awaited.includes(host)) void pullHost(host.hostId).catch(() => {});
+		await Promise.all([
+			...awaited.map((host) => pullHost(host.hostId)),
+			...(hasCloud ? [pullCloudRef.current()] : []),
+		]);
+	}, [hasCloud, hostStates, pullHost]);
+
 	// Pick a sensible project for actions that need one (spawn / conductor).
 	const targetProject = useCallback((): string | null => {
 		if (activeProjectId !== ALL_PROJECTS) return activeProjectId;
@@ -1826,6 +1884,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	const refresh = useCallback(async () => {
 		await fetchAll(true);
 	}, [fetchAll]);
+	const pull = useCallback(async () => {
+		if (selectedHostId) await pullHost(selectedHostId);
+	}, [pullHost, selectedHostId]);
 
 	// Memoized so the provider doesn't hand every useApp() consumer a brand-new
 	// object (causing re-renders) on each render. Re-renders now track real state changes.
@@ -1880,6 +1941,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			refresh,
 			refreshHost,
 			refreshAll,
+			pull,
+			pullHost,
+			pullAll,
 			reloadHostMetadata,
 			configForHost,
 			setActiveProject,
@@ -1932,6 +1996,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			refresh,
 			refreshHost,
 			refreshAll,
+			pull,
+			pullHost,
+			pullAll,
 			reloadHostMetadata,
 			configForHost,
 			setActiveProject,

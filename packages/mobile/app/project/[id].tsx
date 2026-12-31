@@ -121,7 +121,7 @@ function ProjectScreenContent() {
 	const glassInset = useGlassBarInset();
 	const fab = useFabExpanded();
 	const { id, hostId: routeHostId } = useLocalSearchParams<{ id: string; hostId?: string }>();
-	const { config, currentHostId, hostStates: machineStates, cloud, connection, loading, refresh, projects, sessions, orchestrators, archive, linkHealth } = useApp();
+	const { config, currentHostId, hostStates: machineStates, cloud, connection, loading, refresh, pull, projects, sessions, orchestrators, archive, linkHealth } = useApp();
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	const { busyProjects, openOrchestrator } = useOrchestratorLauncher();
 
@@ -156,7 +156,7 @@ function ProjectScreenContent() {
 	// No haptic of its own: each platform's refresh control gives the feedback
 	// it gives everywhere, and the Retry banner that runs it too buzzes once.
 	// Retry never drives the pull spinner: see useRefreshActions.
-	const { refreshing, onRefresh, retry, retrying } = useRefreshActions(refresh);
+	const { refreshing, onRefresh, retry, retrying } = useRefreshActions(refresh, { pull });
 
 	const startTask = useCallback(() => {
 		if (!hostMatches) return;

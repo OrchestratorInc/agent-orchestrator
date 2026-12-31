@@ -72,7 +72,7 @@ export default function FleetScreen() {
 	const router = useRouter();
 	const tabBar = useTabBarFrost();
 	const headerOverlap = useHeaderOverlap();
-	const { config, configured, configResolved, connection, loading, error, refreshAll, refreshHost, allSessions, allProjects, hostStates, cloud, notificationsUnread, phoneNetwork } = useApp();
+	const { config, configured, configResolved, connection, loading, error, refreshAll, refreshHost, pullAll, pullHost, allSessions, allProjects, hostStates, cloud, notificationsUnread, phoneNetwork } = useApp();
 	const { status: cloudStatus, notificationsUnread: cloudUnread, watch: watchCloud, sessionsLoaded: cloudSessionsLoaded, sessionsError: cloudSessionsError, refreshSessions: refreshCloudSessions } = useCloud();
 	// Cloud's own list answering is enough to draw the board: offline machines
 	// re-racing in the background must not hold it on a spinner.
@@ -287,7 +287,10 @@ export default function FleetScreen() {
 		if (selectedHost) await refreshHost(selectedHost.hostId);
 		else if (cloudSelected) await refreshHost(CLOUD_HOST_ID);
 		else await refreshAll();
-	}, { scope: boardIdentityKey });
+	}, {
+		scope: boardIdentityKey,
+		pull: () => selectedHost ? pullHost(selectedHost.hostId) : cloudSelected ? pullHost(CLOUD_HOST_ID) : pullAll(),
+	});
 	const cloudRetry = useRefreshActions(refreshCloudSessions, { scope: boardIdentityKey });
 
 	// Unpaired only once the stored config has been read: until then an empty

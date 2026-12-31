@@ -71,7 +71,6 @@ export default function AgentSheetRoute() {
 				agents={agents}
 				selected={selected ?? ""}
 				error={error}
-				refreshing={refreshing}
 				onRefresh={onRefresh}
 				onClose={() => backOr(router)}
 				onSelect={(id) => takeSheetResult<string>(resultKey)?.(id)}
