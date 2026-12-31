@@ -4506,7 +4506,7 @@ describe("agent browser runtime", () => {
 			return {};
 		});
 		await host.execute("sess-1", "scroll", { direction: "down" });
-		const press = debuggerCommands.findIndex(({ method }) => method === "Input.dispatchMouseEvent");
+		const press = debuggerCommands.findIndex(({ params }) => params?.type === "mousePressed");
 		expect(debuggerCommands.slice(0, press).filter(({ method }) => method === "Overlay.setInspectMode").at(-1)?.params?.mode).toBe("none");
 		await vi.waitFor(() => expect(picker()).toBe("searchForNode"));
 

@@ -31,7 +31,7 @@ import { cssEase, EASE_OUT, MOTION_MS, MOTION_S } from "./renderer/lib/motion";
 webFrame.setIsolatedWorldInfo(999, {
 	name: "Electron Isolated Context",
 	securityOrigin: window.location.origin,
-	csp: "default-src 'none'; style-src 'unsafe-inline'",
+	csp: "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
 });
 
 let enabled = false;
@@ -222,6 +222,15 @@ ipcRenderer.on("browser:annotation:pickEvent", (_event, name: string) => {
 ipcRenderer.on("browser:annotation:pointer", (_event, next: typeof pointer) => {
 	pointer = next;
 	if (!followFrame) follow();
+});
+
+ipcRenderer.on("browser:annotation:cursor", (_event, cursor: string) => {
+	if (!enabled) return;
+	const corner = ensureOverlay().querySelector<HTMLElement>(".cursor-corner")!;
+	corner.hidden = !cursor;
+	corner.style.cursor = cursor;
+	// Read here, the image loads under this world's policy and not the page's.
+	void getComputedStyle(corner).cursor;
 });
 
 ipcRenderer.on("browser:annotation:action", (_event, action: string) => {
@@ -1789,7 +1798,7 @@ function ensureOverlay(): ShadowRoot {
 	shadow = host.attachShadow({ mode: "closed" });
 	shadow.addEventListener(pickEvent, handleOverlayPick, true);
 	registerFonts(shadow);
-	shadow.innerHTML = `<style>${overlayStyles()}</style><div class="frame-covers"></div><div class="hovered" hidden></div><div class="selected" hidden></div><div class="markers"></div><div class="composer-mount"></div><div class="notice chrome" role="status" hidden></div>`;
+	shadow.innerHTML = `<style>${overlayStyles()}</style><div class="frame-covers"></div><div class="hovered" hidden></div><div class="selected" hidden></div><div class="markers"></div><div class="composer-mount"></div><div class="notice chrome" role="status" hidden></div><div class="cursor-corner" hidden></div>`;
 	return shadow;
 }
 
@@ -1827,7 +1836,8 @@ function overlayStyles(): string {
 		font-family:"Geist Variable",system-ui,sans-serif;
 		color:var(--fg);
 	}
-		.frame-cover{position:fixed;pointer-events:auto}
+		.frame-cover,.cursor-corner{position:fixed;pointer-events:auto}
+		.cursor-corner{top:0;left:0;width:1px;height:1px}
 		.hovered,.selected{
 			position:fixed;box-sizing:border-box;border:2px solid #4d8dff;border-radius:var(--radius);
 			background:rgba(77,141,255,.10);pointer-events:none;

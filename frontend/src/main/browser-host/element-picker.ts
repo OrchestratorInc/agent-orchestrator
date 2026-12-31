@@ -4,6 +4,11 @@ import { ensureDebugger } from "./network-capture";
 import type { BrowserEntry } from "./types";
 
 const AGENT_PAUSE_MS = 300;
+const CURSOR_WAIT_MS = 200;
+
+const CURSOR_TIP = { x: 4, y: 18 };
+const CURSOR_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M4 18V11a7 7 0 1 1 7 7Z" fill="#2f6be0" stroke="#fff" stroke-width="4" paint-order="stroke" style="filter:drop-shadow(0 1px 1.5px rgb(0 0 0/.35))"/></svg>`;
+const CURSOR = `url("data:image/svg+xml,${encodeURIComponent(CURSOR_SVG)}") ${CURSOR_TIP.x} ${CURSOR_TIP.y}, crosshair`;
 
 // Sent on the outermost frame for an element inside one, with the element as relatedTarget.
 const DISPATCH_PICK = `function (name) {
@@ -35,6 +40,7 @@ export function createElementPicker(entry: BrowserEntry, onFailed: () => void): 
   const pickEvent = `pick-${randomUUID()}`;
   let on: boolean | undefined;
   let pointer: { x: number; y: number } | undefined;
+  let starting = false;
   let agentPause: ReturnType<typeof setTimeout> | undefined;
 
   const send = <Result>(method: string, params?: Record<string, unknown>) =>
@@ -47,6 +53,16 @@ export function createElementPicker(entry: BrowserEntry, onFailed: () => void): 
 
   const sendPointer = (): void => contents.send("browser:annotation:pointer", (on && pointer) || null);
 
+  // With the picker on, the page keeps the cursor of the last spot where it saw
+  // the mouse. So that spot is a corner of the overlay that has our cursor.
+  const showCursor = async (): Promise<void> => {
+    contents.send("browser:annotation:cursor", CURSOR);
+    await Promise.race([
+      send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 }),
+      new Promise((resolve) => setTimeout(resolve, CURSOR_WAIT_MS)),
+    ]);
+  };
+
   const repoint = (): void => {
     if (on && pointer) contents.sendInputEvent({ type: "mouseMove", ...pointer });
   };
@@ -58,16 +74,23 @@ export function createElementPicker(entry: BrowserEntry, onFailed: () => void): 
     if (wanted === Boolean(on) && !(resend && on !== undefined)) return;
     on = wanted;
     sendPointer();
-    if (!wanted) return setMode("none").catch(() => undefined);
+    if (!wanted) {
+      contents.send("browser:annotation:cursor", "");
+      return setMode("none").catch(() => undefined);
+    }
     contents.send("browser:annotation:pickEvent", pickEvent);
     try {
       await ensureDebugger(entry);
+      starting = true;
+      await showCursor();
       if (!on) return;
       await Promise.all([send("Overlay.enable"), setMode("searchForNode")]);
-      repoint();
     } catch {
       if (on && entry.view.webContents) onFailed();
+    } finally {
+      starting = false;
     }
+    repoint();
   };
 
   const openComment = async (backendNodeId: unknown): Promise<boolean> => {
@@ -92,7 +115,11 @@ export function createElementPicker(entry: BrowserEntry, onFailed: () => void): 
     if (!(await openComment(backendNodeId).catch(() => false))) await sync();
   };
 
-  contents.on("before-mouse-event", (_event, mouse) => {
+  contents.on("before-mouse-event", (event, mouse) => {
+    if (starting && mouse.type === "mouseMove") {
+      if (mouse.x === 0 && mouse.y === 0) return;
+      event.preventDefault();
+    }
     if (mouse.type === "mouseMove") pointer = { x: mouse.x, y: mouse.y };
     else if (mouse.type === "mouseLeave") pointer = undefined;
     else return;
