@@ -26,12 +26,14 @@ import { useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import type { MessageKey } from "../../i18n";
+import { isLocalOnly } from "../../lib/local-only";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
 import { AOMascot } from "../AOMascot";
 import { LatticeLoader } from "../chat/LatticeLoader";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { compileScene } from "./showcase-timeline";
 
 const SCENE_SECONDS = 5.8;
@@ -47,12 +49,14 @@ const RAIL = ["claude-code", "codex", "opencode", "cursor", "gemini", "copilot"]
 const MACHINES = { laptop: "MacBook Pro", remote: "mac-mini" } as const;
 const PULL_REQUEST = 44;
 
-const SCENES: ReadonlyArray<{ id: string; icon: AppIcon; title: MessageKey; detail: MessageKey; Scene: () => ReactNode }> = [
-	{ id: "phone", icon: Smartphone, title: "firstRun.showcasePhone", detail: "firstRun.showcasePhoneDetail", Scene: PhoneScene },
+type SceneRow = { id: string; icon: AppIcon; title: MessageKey; detail: MessageKey; Scene: () => ReactNode; needsInternet?: boolean };
+const ALL_SCENES: readonly SceneRow[] = [
+	{ id: "phone", icon: Smartphone, title: "firstRun.showcasePhone", detail: "firstRun.showcasePhoneDetail", Scene: PhoneScene, needsInternet: true },
 	{ id: "accounts", icon: Users, title: "firstRun.showcaseAccounts", detail: "firstRun.showcaseAccountsDetail", Scene: AccountsScene },
 	{ id: "agents", icon: ArrowRightLeft, title: "firstRun.showcaseAgents", detail: "firstRun.showcaseAgentsDetail", Scene: AgentsScene },
-	{ id: "cloud", icon: Cloud, title: "firstRun.showcaseCloud", detail: "firstRun.showcaseCloudDetail", Scene: CloudScene },
+	{ id: "cloud", icon: Cloud, title: "firstRun.showcaseCloud", detail: "firstRun.showcaseCloudDetail", Scene: CloudScene, needsInternet: true },
 ];
+const SCENES = isLocalOnly() ? ALL_SCENES.filter((scene) => !scene.needsInternet) : ALL_SCENES;
 
 export type Showcase = {
 	index: number;
@@ -149,17 +153,21 @@ export function ShowcaseStage({ showcase }: { showcase: Showcase }) {
 				</div>
 			) : null}
 			{still ? null : (
-				<Button
-					type="button"
-					variant="quiet"
-					size="icon-sm"
-					className="absolute right-4 bottom-3.5 z-30"
-					aria-label={t(playing ? "firstRun.showcasePause" : "firstRun.showcasePlay")}
-					title={t(playing ? "firstRun.showcasePause" : "firstRun.showcasePlay")}
-					onClick={togglePlaying}
-				>
-					{playing ? <Pause aria-hidden="true" className="size-icon-sm" /> : <Play aria-hidden="true" className="size-icon-sm" />}
-				</Button>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button
+							type="button"
+							variant="quiet"
+							size="icon-sm"
+							className="absolute right-4 bottom-3.5 z-30"
+							aria-label={t(playing ? "firstRun.showcasePause" : "firstRun.showcasePlay")}
+							onClick={togglePlaying}
+						>
+							{playing ? <Pause aria-hidden="true" className="size-icon-sm" /> : <Play aria-hidden="true" className="size-icon-sm" />}
+						</Button>
+					</TooltipTrigger>
+					<TooltipContent>{t(playing ? "firstRun.showcasePause" : "firstRun.showcasePlay")}</TooltipContent>
+				</Tooltip>
 			)}
 		</div>
 	);
