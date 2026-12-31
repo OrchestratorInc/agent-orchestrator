@@ -58,9 +58,9 @@ const readOnlyPragmas = "?mode=ro" +
 	"&_pragma=busy_timeout(5000)" +
 	"&_pragma=foreign_keys(ON)"
 
-// maxReaders caps the reader pool. Each connection keeps its own parsed copy of
-// the schema, about 6 MB, which stays allocated while any connection is open.
-const maxReaders = 2
+// maxReaders caps the reader pool. Whole-history reads hold a connection for
+// seconds on a long chat; with too few, every other read waits behind them.
+const maxReaders = 8
 
 // databaseURI preserves filesystem characters instead of interpreting them as
 // SQLite URI parameters/fragments. Both pools and read-only opens must address
