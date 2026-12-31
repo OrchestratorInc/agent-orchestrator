@@ -96,6 +96,7 @@ func TestVerifiedAuthenticationTurnLookupSearchesOnlyTurnCompletedArchiveRows(t 
 		t.Fatalf("open raw sqlite: %v", err)
 	}
 	t.Cleanup(func() { _ = raw.Close() })
+<<<<<<< HEAD
 	for _, tc := range []struct{ name, generation, turn string }{
 		{"startup", "", ""},
 		{"projection", "gen-1", "provider-turn"},
@@ -197,5 +198,28 @@ func TestAuthenticationRecoveryAfterRestartWithLongHistory(t *testing.T) {
 		if account == nil || (account.ReauthRequiredAt == nil) != verified || (verified && (account.AuthVerifiedAt == nil || !account.AuthVerifiedAt.Equal(end))) {
 			t.Fatalf("verified=%t account=%+v", verified, account)
 		}
+=======
+	recorder := &planRecorder{DBTX: raw, t: t}
+	turn, err := gen.New(recorder).SelectVerifiedAuthenticationTurn(ctx, gen.SelectVerifiedAuthenticationTurnParams{
+		ConversationID: conversation.ID,
+		AfterAt:        sql.NullTime{Time: histClock, Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("select verified authentication turn: %v", err)
+	}
+	if turn.ProviderTurnID != "provider-turn" {
+		t.Fatalf("verified turn = %+v, want provider-turn", turn)
+	}
+
+	plan := strings.Join(recorder.plans, "\n")
+	if !strings.Contains(plan, "idx_conversation_turns_auth_completed") || strings.Contains(plan, "TEMP B-TREE FOR ORDER BY") {
+		t.Errorf("authentication recovery must visit newest eligible turns first:\n%s", plan)
+	}
+	if !strings.Contains(plan, "USING INDEX idx_conversation_provider_events_turn_completed (branch_id=?)") {
+		t.Errorf("archive lookup does not search the turn.completed index:\n%s", plan)
+	}
+	if strings.Contains(plan, "idx_conversation_provider_events_branch") || strings.Contains(plan, "SCAN e") {
+		t.Errorf("archive lookup walks the branch's whole provider-event archive:\n%s", plan)
+>>>>>>> 1851e83eef (fix: visit newest eligible turns first during authentication recovery)
 	}
 }
