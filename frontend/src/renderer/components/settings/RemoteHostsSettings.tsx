@@ -94,7 +94,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 	const setShareSkills = useUiStore((state) => state.setShareSkillsWithRemoteHosts);
 	const skillSharing = useShareSkillsWithHosts();
 	const leftOut = shareSkills ? leftOutSkills(skillSharing) : [];
-	const { status, signIn } = useCloudSession();
+	const { configured, status, signIn } = useCloudSession();
 	const { settings } = useSettings();
 	const signedIn = status === "authenticated";
 	const cloudBaseUrl = signedIn ? settings?.cloudControlPlaneUrl ?? "" : "";
@@ -244,7 +244,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 			<SettingsRow label={t("remote.enable")} description={t("remote.enableDescription")}>
 				<Switch aria-label={t("remote.enable")} checked={enabled} onCheckedChange={setEnabled} />
 			</SettingsRow>
-			{status === "unauthenticated" ? (
+			{configured && status === "unauthenticated" ? (
 				<SettingsRow label={t("remote.aoCloud")} description={t("remote.signInDescription")}>
 					<Button onClick={() => localAuthAvailable ? openLocalSignIn() : signIn()} size="sm" type="button" variant="quiet">
 						{t("shell.signIn")}

@@ -25,8 +25,10 @@ import { useReducedMotion } from "./useReducedMotion";
 import { fontScaleCap, iconSize, radius, space, stateOpacity, touchTarget, type } from "./tokens";
 import type { ConnStatus } from "./store";
 import type { Theme } from "./theme";
-import { useTheme, useThemedStyles } from "./ThemeProvider";
-// AO mascot glyph (transparent) shown beside each screen heading.
+import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
+import MASCOT_ON_DARK from "../assets/mascot-on-dark.png";
+import MASCOT_TIGHT_ON_DARK from "../assets/mascot-tight-on-dark.png";
+import MASCOT_TIGHT from "../assets/mascot-tight.png";
 import MASCOT from "../assets/mascot.png";
 
 /**
@@ -133,14 +135,22 @@ export const Dot = memo(function Dot({
 	);
 });
 
-// `mascot.png` is the flat Ruto from assets/brand/ruto.svg, the same artwork as
-// the desktop app's mascot, cropped by scripts/generate-brand-assets.swift. Its
-// dark pupils and edged baton keep it readable on light themes.
-// Its aspect ratio, as height / width.
+// The flat Ruto from assets/brand/ruto.svg, the same artwork as the desktop
+// app's mascot, from scripts/generate-brand-assets.swift. Only the baton
+// differs between a pair of files: Ink for light themes, white for dark.
+// A square with Ruto's body in the middle, to centre beside text or in a tile.
+export function useMascot() {
+	return useThemeState().scheme === "dark" ? MASCOT_ON_DARK : MASCOT;
+}
+// Cropped to Ruto, for a slot with text right under his feet.
+function useTightMascot() {
+	return useThemeState().scheme === "dark" ? MASCOT_TIGHT_ON_DARK : MASCOT_TIGHT;
+}
+// The tight crop's aspect ratio, as height / width.
 export const MASCOT_ASPECT = 200 / 256;
-// Where the wand tip sits in the artwork, as fractions of its width and height.
-const WAND_TIP_X = 0.942;
-const WAND_TIP_Y = 0.023;
+// Where the wand tip sits in the tight crop, as fractions of its width and height.
+const WAND_TIP_X = 0.941;
+const WAND_TIP_Y = 0.028;
 const LAMP_DOT = 7;
 const LAMP_HALO = 16;
 
@@ -149,6 +159,7 @@ const LAMP_HALO = 16;
 export function MascotLamp({ status, size = 40 }: { status?: ConnStatus; size?: number }) {
 	const t = useTheme();
 	const s = useThemedStyles(makeStyles);
+	const mascot = useTightMascot();
 	const color = status === "open" ? t.green : status === "connecting" ? t.amber : t.textFaint;
 	const lit = status === "open" || status === "connecting";
 	const label = status === "open" ? "Connected" : status === "connecting" ? "Connecting" : "Offline";
@@ -167,7 +178,7 @@ export function MascotLamp({ status, size = 40 }: { status?: ConnStatus; size?: 
 			accessibilityRole="image"
 			accessibilityLabel={status ? `Orchestrator mascot, ${label}` : "Orchestrator mascot"}
 		>
-			<Image source={MASCOT} style={{ width: size, height }} resizeMode="contain" />
+			<Image source={mascot} style={{ width: size, height }} resizeMode="contain" />
 			{status ? (
 				<>
 					{/* Halo first, dot on top: RN has no boxShadow, so the glow is a
