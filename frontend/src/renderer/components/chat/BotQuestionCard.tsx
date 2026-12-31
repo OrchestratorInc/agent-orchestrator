@@ -409,7 +409,7 @@ function writtenText(value: string) {
 	return value.includes("\n") ? value : value.trim();
 }
 
-function cardPicks(question: CardQuestion, content: Record<string, unknown> | undefined): CardPicks {
+export function cardPicks(question: Pick<CardQuestion, "name" | "options" | "multi" | "other">, content: Record<string, unknown> | undefined): CardPicks {
 	const value = content?.[question.name];
 	const values = Array.isArray(value) ? value : blank(value) ? [] : [value];
 	const property = { type: question.multi ? "array" : "string", oneOf: question.options.map((option) => ({ const: option.value, title: option.label })) };
@@ -443,18 +443,24 @@ export function AnsweredCard({ prompt, asked, options, picks, ending, createdAt,
 		<div className="chat-question-card flex flex-col gap-1 p-1.5" data-history-question="" data-testid="bot-question-answered">
 			<div className="px-1.5 pb-1 pt-1"><AskedText asked={asked} /></div>
 			{picks.picked.length === 0 && picks.written.length === 0 && ending ? <p className="px-1.5 pb-1 text-sm text-muted-foreground" data-history-ending="">{ending}</p> : (
-				<>
-					{/* An option is matched by its value; "(Recommended)" only helped while choosing. */}
-					{options.map((option) => (
-						<AnsweredRow key={option.value} label={plainOption(option.label)} picked={picks.picked.includes(option.value)} ticked={multi} />
-					))}
-					{/* A written answer is not one of the options: it gets a row of its own. */}
-					{picks.written.map((pick, index) => <AnsweredRow key={`written-${index}`} label={pick} picked ticked={multi} />)}
-				</>
+				<AnsweredRows options={options} picks={picks} multi={multi} />
 			)}
 			{footer}
 		</div>
 		</CardRow>
+	);
+}
+
+export function AnsweredRows({ options, picks, multi }: { options: CardQuestion["options"]; picks: CardPicks; multi: boolean }) {
+	return (
+		<>
+			{/* An option is matched by its value; "(Recommended)" only helped while choosing. */}
+			{options.map((option) => (
+				<AnsweredRow key={option.value} label={plainOption(option.label)} picked={picks.picked.includes(option.value)} ticked={multi} />
+			))}
+			{/* A written answer is not one of the options: it gets a row of its own. */}
+			{picks.written.map((pick, index) => <AnsweredRow key={`written-${index}`} label={pick} picked ticked={multi} />)}
+		</>
 	);
 }
 
@@ -463,7 +469,7 @@ function AnsweredRow({ label, picked, ticked }: { label: string; picked: boolean
 	return (
 		<div className="chat-question-option flex min-w-0 items-center gap-3 rounded-md px-3 py-2" data-history-answer={picked ? "" : undefined} data-checked={picked ? "" : undefined}>
 			{ticked ? <PickBox checked={picked} /> : null}
-			<span className={cn("min-w-0 flex-1 whitespace-pre-wrap break-words text-sm", picked ? "text-foreground" : "text-passive")}>{label}</span>
+			<span data-history-value={picked ? "" : undefined} className={cn("min-w-0 flex-1 whitespace-pre-wrap break-words text-sm", picked ? "text-foreground" : "text-passive")}>{label}</span>
 			{picked ? <span className="sr-only">{t("bots.question.picked")}</span> : null}
 		</div>
 	);

@@ -72,6 +72,21 @@ describe("BotQuestionCard", () => {
 		expect(onResolve).toHaveBeenCalledWith("req-1", "accept", { question_0: "alpha", question_1: "landing" });
 	});
 
+	it("keeps line breaks and waits for composition to finish before sending", () => {
+		const onResolve = vi.fn();
+		render(<BotQuestionCard activity={asked({ question_0: repo, question_0_custom: { type: "string", _meta: custom("question_0") } })} onResolve={onResolve} />);
+		fireEvent.click(screen.getByText("Something else"));
+		const field = screen.getByRole("textbox", { name: "Something else" });
+		expect(field).toHaveAttribute("rows", "1");
+		const text = "First line\nSecond line";
+		fireEvent.change(field, { target: { value: text } });
+		fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+		fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+		expect(onResolve).not.toHaveBeenCalled();
+		fireEvent.keyDown(field, { key: "Enter" });
+		expect(onResolve).toHaveBeenCalledExactlyOnceWith("req-1", "accept", { question_0_custom: text });
+	});
+
 	it("sends a written answer in the question's Other field", () => {
 		const onResolve = vi.fn();
 		render(<BotQuestionCard activity={asked({ question_0: repo, question_0_custom: { type: "string", title: "Other", _meta: custom("question_0") } })} onResolve={onResolve} />);

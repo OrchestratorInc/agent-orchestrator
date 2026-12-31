@@ -15,7 +15,7 @@ import { askedQuestion, type AskedQuestion } from "../../../../../packages/share
 import { ChatMarkdown } from "./ChatMarkdown";
 import { CommentTarget } from "./AsideMarker";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
-import { AnsweredQuestions, cardQuestions, PickBox } from "./BotQuestionCard";
+import { AnsweredQuestions, AnsweredRows, cardPicks, cardQuestions, CardRow, PickBox } from "./BotQuestionCard";
 import { BubbleReplies, humanBubbleClass, HumanMessage, humanMessageSource, MessageTimestamp, ShowMessageAuthors, SteerMessage } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
@@ -166,7 +166,7 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 	harness?: string;
 	sessionId?: string;
 	apiBaseUrl?: string | null;
-	renderHuman?: (message: ConversationMessage, answer: ComponentPropsWithoutRef<typeof HumanMessage>["answer"]) => ReactNode;
+	renderHuman?: (message: ConversationMessage, answer: ReactNode) => ReactNode;
 }) {
 	const { t } = useTranslation();
 	const bubbles = useContext(BubbleReplies);
@@ -201,9 +201,9 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 			</AnswerTarget>
 		) : card;
 	}
-	// In a bubbles chat (a bot's) the question reads as the bot's bubble and the
-	// answer as the user's, as if both had been said in the conversation.
-	if (bubbles && cardQuestions(activity, harness, "show")) {
+	// A bot keeps its own answer bubble beside the card. In normal chat the
+	// card itself carries a linked delivery, including its status and actions.
+	if ((bubbles || (!location && !response?.withdrawn)) && cardQuestions(activity, harness, "show")) {
 		const card = <AnsweredQuestions activity={activity} harness={harness} content={content} ending={outcome === "Question closed" ? t("bots.question.unanswered") : outcome} answeredFrom={answeredFrom} />;
 		if (!delivered || !sessionId) return card;
 		return (
@@ -300,84 +300,120 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 		);
 	}
 
-	const showReplies = (!location || delivered || (location.kind === "cancelled" && (location.item.answerEdited ?? location.item.revision > 0))) && givenAnswers(properties, content).length > 0;
-	const authorName = delivered?.kind === "message" ? delivered.authorName : delivered?.detail?.authorName;
-	const ending = (
-		<p data-history-ending="" className="text-caption text-muted-foreground">
-			{showReplies && asked.length > 1 ? t("bots.question.skipped")
-				: outcome === "Question closed" || showsAnswers ? t("bots.question.unanswered") : outcome}
+	// Keep every part of a linked delivery mounted so Find and saved excerpts can reach any answer.
+	const linked = delivered?.kind === "message";
+	const elsewhere = location?.kind === "message";
+	const cancelled = location?.kind === "cancelled" ? location.item : undefined;
+	const ending = elsewhere || showsAnswers || cancelled || response?.withdrawn ? null : (
+		<p className="px-1.5 pb-1 text-muted-foreground" data-history-ending="">
+			{outcome === "Question closed" ? t("bots.question.unanswered") : outcome}
 		</p>
 	);
-	return (
-		<HistorySection source={grouped} className="min-w-0 space-y-5 wrap-anywhere">
-			{asked.map(({ key, prompt, fields }, index) => {
-				const answers = givenAnswers(fields, content);
-				const target = key === firstAnswer?.key ? delivered : undefined;
-				const bubble = (focusId?: string) => (
-					<div data-history-answer="" data-chat-focus-id={focusId} data-chat-message-body="" className={cn(humanBubbleClass(), "ml-auto space-y-1 whitespace-pre-wrap")}>
-						{form || (!schema && fields.length === 1) ? answers.map(([name, property]) => (
-							<GivenAnswer key={name} text={answerText(property, content?.[name])} linked={delivered?.kind === "message"} />
-						)) : (
-							<dl className="space-y-2">
-								{answers.map(([name, property]) => (
-									<div key={name}>
-										<dt className="text-caption text-muted-foreground">{propertyLabel([name, property])}</dt>
-										<dd><GivenAnswer text={answerText(property, content?.[name])} linked={delivered?.kind === "message"} /></dd>
-									</div>
-								))}
-							</dl>
-						)}
-					</div>
-				);
-				const showEnding = showReplies ? !answers.length : !location && index === asked.length - 1;
-				const interactive = target?.kind === "message" ? renderHuman?.(target, { body: bubble(), grouped: Boolean(grouped) }) : null;
+	const card = (
+		<div className="chat-question-card flex min-w-0 flex-col gap-2 p-1.5 text-sm">
+			{form && groups ? groups.map((group, index) => {
+				const question = group[0];
+				if (!question) return null;
 				return (
-					<div key={key} data-history-question="" className={showEnding ? "space-y-1" : "space-y-3"}>
-						<div data-history-prompt="">
-							{grouped ? renderPrompt(prompt, index) : (
-								<AskedText asked={askedQuestion(prompt, fields[0]?.[1]._meta)} message />
-							)}
+					<div key={question[0]} data-history-question="" className="flex min-w-0 flex-col gap-1">
+						<div className="px-1.5 pt-1">
+							{grouped ? <div data-history-prompt="" className="text-xs text-muted-foreground">{renderPrompt(questionFormPrompt(form, question, activity.detail?.message), index)}</div>
+								: <AskedText asked={questionAsked(form, question, activity.detail?.message)} />}
 						</div>
-						{!form && schema?.description ? <ChatMarkdown safeOrigin text={schema.description} className="whitespace-pre-wrap" /> : null}
-						{!form && activity.detail?.inputMode === "url" && activity.detail.url ? (
-							<p className="break-all text-muted-foreground">{activity.detail.url}</p>
-						) : null}
-						{showReplies && answers.length > 0 ? interactive ?? (
-							<AnswerTarget item={target}>
-								{showAuthors && authorName ? <div data-chat-message-author="" className="text-right text-caption text-muted-foreground">{authorName}</div> : null}
-								{!grouped && target?.kind === "message" ? <div {...humanMessageSource(target)}>{bubble(target.id)}</div> : bubble(target?.id)}
-							</AnswerTarget>
-						) : showEnding ? ending : null}
+						{showsAnswers && !elsewhere ? <HistoryAnswers properties={group} content={content} linked={linked} blank={groups.length > 1 && content ? t("bots.question.skipped") : undefined} /> : index === groups.length - 1 ? ending : null}
 					</div>
 				);
-			})}
-			{location?.kind === "cancelled" || response?.withdrawn ? (
-				<div className="space-y-1">
-					{location?.kind === "cancelled" ? (
-						<div data-history-answer="" className={cn(humanBubbleClass(true), "ml-auto whitespace-pre-wrap")}>{location.item.text}</div>
-					) : null}
-					<p className="text-right text-caption text-muted-foreground">{t("chat.action.status.cancelled")}</p>
+			}) : (
+				<div data-history-question="" className="flex min-w-0 flex-col gap-1">
+					<div className="px-1.5 pt-1">
+						<AskedText asked={{ title: message }} />
+						{schema?.description ? <DockText text={schema.description} className="text-muted-foreground" /> : null}
+						{activity.detail?.inputMode === "url" && activity.detail.url ? (
+							<p className="break-all text-xs text-muted-foreground">{activity.detail.url}</p>
+						) : null}
+					</div>
+					{showsAnswers && !elsewhere ? <HistoryAnswers properties={properties} content={content} linked={linked} labelled={Boolean(schema)} /> : ending}
 				</div>
+			)}
+			{cancelled && ((cancelled.answerEdited ?? cancelled.revision > 0) || !givenAnswers(properties, content).length) ? (
+				<div className={ANSWER_ROW} data-history-answer="" data-checked=""><GivenAnswer text={cancelled.text} /></div>
+			) : null}
+			{cancelled || response?.withdrawn ? (
+				<p className="px-1.5 pb-1 text-muted-foreground" data-history-ending="">{t("chat.action.status.cancelled")}</p>
 			) : null}
 			{answeredFrom ? <p className="px-1.5 pb-1 text-muted-foreground">{answeredFrom}</p> : null}
-		</HistorySection>
+		</div>
+	);
+	return (
+		<section aria-label="Agent question history" className="min-w-0">
+			{linked && renderHuman ? renderHuman(delivered, card) : delivered ? (
+				<AnswerTarget item={delivered}>
+					<div data-chat-focus-id={delivered.id}>
+						{showAuthors && delivered.kind === "activity" && delivered.detail?.authorName ? (
+							<p data-chat-message-author="" className="text-caption text-muted-foreground">{delivered.detail.authorName}</p>
+						) : null}
+						<CardRow copy={delivered.kind === "message" ? delivered.text : delivered.detail?.text ?? ""} createdAt={delivered.createdAt}>{card}</CardRow>
+					</div>
+				</AnswerTarget>
+			) : card}
+		</section>
 	);
 }
 
-/** A pick or a short reply stands out by weight; a written paragraph reads better without it. */
-const BRIEF_ANSWER = 120;
+/**
+ * A Claude question already reads as the answer's label, so its answers
+ * drop the field name. Generic forms keep it to tell their
+ * fields apart. Option descriptions and the "(Recommended)" tag only help while
+ * choosing, so neither is repeated here.
+ */
+function HistoryAnswers({ properties, content, labelled = false, blank, linked }: {
+	linked: boolean;
+	properties: PropertyEntry[];
+	content?: Record<string, unknown>;
+	labelled?: boolean;
+	/** What an unanswered question says, when others in its card were answered. */
+	blank?: string;
+}) {
+	const answers = givenAnswers(properties, content);
+	if (answers.length === 0) {
+		return <p className="px-1.5 pb-1 text-muted-foreground" data-history-ending="">{blank ?? (content ? "No answer provided" : "Answer unavailable")}</p>;
+	}
+	function optionsFor([name, property]: PropertyEntry, other?: string) {
+		const options = enumOptions(property);
+		if (!options.length) return null;
+		const multi = property.type === "array";
+		const picks = cardPicks({ name, other, options, multi }, content);
+		return <AnsweredRows options={options} picks={picks} multi={multi} />;
+	}
+	if (!labelled && properties[0] && (!properties[1] || properties[1][1].type === "string")) {
+		const rows = optionsFor(properties[0], properties[1]?.[0]);
+		if (rows) return rows;
+	}
+	const rows = answers.map(([name, property]) => {
+		const value = <GivenAnswer linked={linked} text={answerText(property, content?.[name])} />;
+		if (!labelled) return <div key={name} className={ANSWER_ROW} data-history-answer="" data-checked="">{value}</div>;
+		const options = optionsFor([name, property]);
+		return (
+			<div key={name} className={options ? "flex min-w-0 flex-col gap-1" : ANSWER_ROW} data-history-answer={options ? undefined : ""} data-checked={options ? undefined : ""}>
+				<dt className="text-xs leading-relaxed text-muted-foreground">{propertyLabel([name, property])}</dt>
+				<dd className="flex flex-col gap-1">{options ?? value}</dd>
+			</div>
+		);
+	});
+	return labelled ? <dl className="flex flex-col gap-1">{rows}</dl> : rows;
+}
+
+/** The person's answer reads as the pick on a bot's answered card (AnsweredRow): an option row in the accent wash. */
+const ANSWER_ROW = "chat-question-option min-w-0 rounded-md px-3 py-2";
 
 /** What the person answered: the text to find when scanning back, so it wears the chat's own size. */
-function GivenAnswer({ text, linked }: { text: string; linked: boolean }) {
-	const brief = text.length <= BRIEF_ANSWER && !text.includes("\n");
-	const value = <p data-history-value="" className={brief ? "font-medium" : undefined}>{text}</p>;
-	return linked
-		? <CollapsibleHumanBody stateKey={text}>{value}</CollapsibleHumanBody>
-		: <Folded watch={text}>{value}</Folded>;
+function GivenAnswer({ text, linked }: { text: string; linked?: boolean }) {
+	if (linked) return <CollapsibleHumanBody stateKey={text}><p data-history-value="" className="whitespace-pre-wrap break-words">{text}</p></CollapsibleHumanBody>;
+	return <Folded watch={text}><DockText text={text} size={CHAT_TEXT_SIZE} className="whitespace-normal text-sm text-foreground [&_p]:whitespace-pre-wrap" /></Folded>;
 }
 
 /** A settled question: a quiet line above its answer, cut to two lines with the rest and any background one click away. */
-export function AskedText({ asked, message = false }: { asked: AskedQuestion; message?: boolean }) {
+export function AskedText({ asked }: { asked: AskedQuestion }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const title = useRef<HTMLDivElement>(null);
@@ -385,9 +421,7 @@ export function AskedText({ asked, message = false }: { asked: AskedQuestion; me
 	return (
 		<div className="min-w-0 text-muted-foreground" data-asked-text="">
 			<div className="flex min-w-0 items-start gap-1">
-				<div ref={title} className={cn("min-w-0", !open && "line-clamp-2")}>
-					<DockText text={asked.title} size={message ? CHAT_TEXT_SIZE : undefined} className={message ? "text-foreground" : "text-muted-foreground"} />
-				</div>
+				<div ref={title} className={cn("min-w-0", !open && "line-clamp-2")}><DockText text={asked.title} className="text-muted-foreground" /></div>
 				{clipped || asked.context ? (
 					<Pressable
 						aria-expanded={open}

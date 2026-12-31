@@ -6143,7 +6143,7 @@ export function Timeline({
 		const reports = workerUpdateIndex?.latest;
 		const items = withLaunchHarness(reports ? withSpawnedSessions(carried, reports, subagentSessions) : carried, find.gapBeforeSequence);
 		const pendingTurns = new Set(snapshot.turns.filter((turn) => turn.agentPending).map((turn) => turn.id));
-		const visible = withResponseSwitches(withoutRepeatedRecords(groupByTurn({ ...snapshot, items }, { controllerStopped, movedReports: batchedReports.moved, undrawnTurns: new Set([...hiddenTurns, ...(daemonTurns ?? wakeTurnIds ?? [])]) })
+		const visible = withResponseSwitches(withoutRepeatedRecords(groupByTurn({ ...snapshot, items }, { controllerStopped, movedReports: batchedReports.moved, locations, undrawnTurns: new Set([...hiddenTurns, ...(daemonTurns ?? wakeTurnIds ?? [])]) })
 			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId)), !drawsBubbles), snapshot);
 		// The user's own queued prompts sit in the dock, so feedback queued around one still merges.
 		// After the live labels are set, since a label takes the live row a compaction would show on.
@@ -6251,7 +6251,7 @@ export function Timeline({
 		const folded = foldBackground(cleaned, workerUpdateIndex, endedSpawns, new Set(snapshot.turns.map((turn) => turn.id)), runKeys.current, batchedReports.under, find.gapBeforeSequence, queued);
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
 		return { listed: folded, every };
-	}, [batchedReports, collapseEmptyTurns, draws, drawsBubbles, controllerStopped, editingQueuedTurnId, endedSpawns, find.gapBeforeSequence, hideWakeTurns, joinedReactions, offersUndo, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, queuedInline, queuedWaits, snapshot, wakeTurnIds, subagentSessions, tailIsBot, timelineItems, workerUpdateIndex, workerUpdates]);
+	}, [batchedReports, collapseEmptyTurns, draws, drawsBubbles, controllerStopped, editingQueuedTurnId, endedSpawns, find.gapBeforeSequence, hideWakeTurns, joinedReactions, locations, offersUndo, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, queuedInline, queuedWaits, snapshot, wakeTurnIds, subagentSessions, tailIsBot, timelineItems, workerUpdateIndex, workerUpdates]);
 	const { visibleGroups, tailBot } = useMemo(() => {
 		const collapsed = collapseEmptyModeSwitches(grouped.listed);
 		const sharing = drawsBubbles ? collapsed.visibleGroups : withOneLiveRow(collapsed.visibleGroups, hideWakeTurns);
@@ -9451,25 +9451,39 @@ const TimelineItem = memo(function TimelineItem({
 	const bubbleChat = useContext(BubbleReplies);
 	const hasCommentMarkers = Boolean(useContext(CommentMarkersContext));
 	const wrapCompactGap = !bubbleChat && Boolean(userCompactGapAbove) && hasCommentMarkers && item.sequence !== undefined;
-	// An edit opened before the chat turned to bubbles waits, draft kept, until it turns back.
-	const editingMessage = (message: ConversationMessage) => !bubbleChat && Boolean(message.turnId && messageEdit?.turnId === message.turnId);
-	function renderHuman(item: ConversationMessage, answer?: ComponentProps<typeof HumanMessage>["answer"]) {
-		const editAvailable = Boolean(
-			!bubbleChat && item.editAvailable && item.turnId && editableTurns.has(item.turnId) && onEditHumanMessage,
-		);
-		const editing = editingMessage(item);
-		const branchPoint = item.turnId ? branchPoints.get(item.turnId) : undefined;
-		if (answer && !editAvailable && !editing && !branchPoint) return null;
-		return (
-			<CommentTarget
-				asideId={item.asideId}
-				authorName={item.authorName}
-				className={wrapCompactGap ? "-mt-1.5" : undefined}
-				finished={!queued && !editing && (item.delivery === undefined || item.delivery === "accepted")}
-				kind="user_message"
-				sequence={item.sequence}
-				text={item.text}
-			>
+	if (item.kind === "message" || item.activityKind === "user_input") {
+		if (item.kind === "message" && item.role === "assistant") {
+			return (
+				<CommentTarget finished={!item.streaming && !live} kind="agent_message" sequence={item.sequence} text={item.text}>
+					<AssistantMessage
+						message={item}
+						showCopy={showCopy}
+						live={live}
+						settled={settled}
+						onRollback={onRollback}
+						rollbackDisabled={rollbackDisabled}
+						beforeActions={beforeActions}
+						retry={retry}
+					/>
+				</CommentTarget>
+			);
+		}
+		function renderHuman(item: ConversationMessage, answer?: ReactNode) {
+			const editAvailable = Boolean(
+				!bubbleChat && item.editAvailable && item.turnId && editableTurns.has(item.turnId) && onEditHumanMessage,
+			);
+			// An edit opened before the chat turned to bubbles waits, draft kept, until it turns back.
+			const editing = !bubbleChat && Boolean(item.turnId && messageEdit?.turnId === item.turnId);
+			const human = (
+				<CommentTarget
+					asideId={item.asideId}
+					authorName={item.authorName}
+					className={wrapCompactGap ? "-mt-1.5" : undefined}
+					finished={!queued && !editing && (item.delivery === undefined || item.delivery === "accepted")}
+					kind="user_message"
+					sequence={item.sequence}
+					text={item.text}
+				>
 				<HumanMessage
 					message={item}
 					answer={answer}
@@ -9488,7 +9502,7 @@ const TimelineItem = memo(function TimelineItem({
 					editRecoveryLabel={editRecoveryLabel}
 					editBusy={editBusy}
 					editError={editError}
-					branchPoint={branchPoint}
+					branchPoint={item.turnId ? branchPoints.get(item.turnId) : undefined}
 					onActivateBranch={onActivateBranch}
 					activateBranchPending={activateBranchPending}
 					activateBranchDisabled={activateBranchDisabled}
@@ -9500,34 +9514,9 @@ const TimelineItem = memo(function TimelineItem({
 					compactGapAbove={wrapCompactGap ? false : userCompactGapAbove}
 					joinedBelow={userJoinedBelow}
 				/>
-			</CommentTarget>
-		);
-	}
-	if (item.kind === "message") {
-		if (item.role === "assistant") {
-			return (
-				<CommentTarget finished={!item.streaming && !live} kind="agent_message" sequence={item.sequence} text={item.text}>
-					<AssistantMessage
-						message={item}
-						showCopy={showCopy}
-						live={live}
-						settled={settled}
-						onRollback={onRollback}
-						rollbackDisabled={rollbackDisabled}
-						beforeActions={beforeActions}
-						retry={retry}
-					/>
 				</CommentTarget>
 			);
-		}
-		// A continue after a stop reaches the agent as a message, but the user did
-		// not write it: mark where the turn picked back up instead of a bubble.
-		if (item.continuation) return <ContinuedMarker />;
-		// A user-role message that did not come from this human is an automation or
-		// worker relay, and is attributed differently. So is one an outside tool
-		// sent through the API, which AO can store as the human's.
-		if (item.origin === "human" && !relayedVia(item)) {
-			if (!isOpeningBrief(item) || editingMessage(item)) return renderHuman(item);
+			if (answer || !isOpeningBrief(item) || editing) return human;
 			return (
 				<OpeningBrief
 					message={item}
@@ -9538,6 +9527,16 @@ const TimelineItem = memo(function TimelineItem({
 				/>
 			);
 		}
+		if (item.kind === "activity") {
+			return item.status === "pending" ? <PendingBotQuestion activity={item} /> : <ElicitationHistory activity={item} harness={harness} sessionId={sessionId} apiBaseUrl={apiBaseUrl} renderHuman={renderHuman} />;
+		}
+		// A continue after a stop reaches the agent as a message, but the user did
+		// not write it: mark where the turn picked back up instead of a bubble.
+		if (item.continuation) return <ContinuedMarker />;
+		// A user-role message that did not come from this human is an automation or
+		// worker relay, and is attributed differently. So is one an outside tool
+		// sent through the API, which AO can store as the human's.
+		if (item.origin === "human" && !relayedVia(item)) return renderHuman(item);
 		// The note that asks a new orchestrator to open its chat is for the agent only.
 		if (isOrchestratorGreetingNote(item)) return null;
 		// An earlier message of its PR feedback burst draws this one.
@@ -9557,9 +9556,6 @@ const TimelineItem = memo(function TimelineItem({
 		// marks the live turn as blocked, while omitting the timeline card itself.
 		if (item.status === "pending") return null;
 		return <ApprovalCard activity={item} onDecide={onDecide} busy={busy} />;
-	}
-	if (item.activityKind === "user_input") {
-		return item.status === "pending" ? <PendingBotQuestion activity={item} /> : <ElicitationHistory activity={item} harness={harness} sessionId={sessionId} apiBaseUrl={apiBaseUrl} renderHuman={renderHuman} />;
 	}
 	if (isCompaction(item)) {
 		return <CompactionMarker activity={item} />;
@@ -10859,7 +10855,12 @@ const sentEcho = (item: ConversationItem) =>
  * daemon refuses to roll back a turn it still holds open; the stopped banner's
  * Resume and Open shell are the way on.
  */
-function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false, movedReports, undrawnTurns }: { controllerStopped?: boolean; movedReports?: ReadonlySet<string>; undrawnTurns?: ReadonlySet<string> } = {}): TimelineGroup[] {
+function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false, movedReports, undrawnTurns, locations }: {
+	controllerStopped?: boolean;
+	movedReports?: ReadonlySet<string>;
+	undrawnTurns?: ReadonlySet<string>;
+	locations?: ReadonlyMap<string, AnswerLocation>;
+} = {}): TimelineGroup[] {
 	const byTurn = new Map(snapshot.turns.map((turn) => [turn.id, turn]));
 	const groups: TimelineGroup[] = [];
 	const groupForTurn = new Map<string, TimelineGroup>();
@@ -11043,7 +11044,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 	const { placed, hosts, waiting } = reportsWhereTheyArrived(groups, byTurn, movedReports);
 	const beside = turnsBeside(placed, byTurn);
 	for (const [host, reports] of hosts) beside.set(host, [...(beside.get(host) ?? []), ...reports].sort((a, b) => a.anchor - b.anchor));
-	const split = [...placed.flatMap((group) => splitTurn(group, beside.get(group) ?? [], conversation?.stepIds)), ...waiting];
+	const split = [...placed.flatMap((group) => splitTurn(group, beside.get(group) ?? [], conversation?.stepIds, locations)), ...waiting];
 	if (!conversation) return inDrawOrder(split, placed, byTurn);
 	const segments = split.map((segment) => withSubagentSteps(segment, conversation));
 	const childChanges = childTurnChanges(segments, conversation);
@@ -11422,6 +11423,7 @@ function splitTurn(
 	group: TimelineGroup,
 	beside: readonly TimelineGroup[],
 	hiddenStepIds?: ReadonlySet<string>,
+	locations?: ReadonlyMap<string, AnswerLocation>,
 ): TimelineGroup[] {
 	const startedBetween = (from: number, to: number) => beside.findLast((turn) => turn.anchor > from && turn.anchor < to);
 	const cutAt = (index: number, turn: TimelineGroup) =>
@@ -11431,7 +11433,10 @@ function splitTurn(
 	for (let index = 0; index < group.items.length; index += 1) {
 		const item = group.items[index]!;
 		if (index > 0) {
-			if (item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId && segmentHasWork) {
+			// A question showing a steer in this turn takes its place as a break in the work.
+			const answer = deliveredAnswer(item, locations);
+			const replacesSteer = answer?.kind === "activity" && answer.turnId && answer.turnId === group.turnId;
+			if (segmentHasWork && (replacesSteer || (item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId))) {
 				cuts.push({ index, key: `steer:${item.id}`, startedAt: item.createdAt, anchor: item.sequence });
 				segmentHasWork = false;
 				continue;

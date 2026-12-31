@@ -5199,8 +5199,8 @@ describe("ChatWorkspace timeline", () => {
 		if (!field) throw new Error("missing answered Direction field");
 		const answer = within(field).getByRole("definition");
 		expect(answer).toBeVisible();
-		expect(answer.textContent).toBe("Native");
-		expect(history.queryByText("Bridge", { exact: false })).not.toBeInTheDocument();
+		expect(within(answer).getByText("Native").closest("[data-checked]")).toBeVisible();
+		expect(within(answer).getByText("Bridge")).toHaveClass("text-passive");
 		expect(history.queryByText("Use the native protocol", { exact: false })).not.toBeInTheDocument();
 		expect(history.queryByText("Keep the bridge", { exact: false })).not.toBeInTheDocument();
 		expect(onResolveInput).toHaveBeenCalledExactlyOnceWith("input-1", "accept", { first_value: "Native" });
@@ -5235,8 +5235,9 @@ describe("ChatWorkspace timeline", () => {
 		);
 		const { rerender } = render(<ChatWorkspace snapshot={snapshot} focusMessage={{ messageId: "steer", key: "answer" }} />);
 		const log = screen.getByRole("log", { name: "Conversation" });
-		expect(log.querySelector("[data-history-answer]")).toHaveAttribute("data-chat-flash");
-		expect([...log.querySelectorAll("[data-history-answer]")].map((row) => row.textContent)).toEqual([text, "ACP"]);
+		expect(log.querySelector('[data-chat-focus-id="steer"] .chat-question-card')).toHaveAttribute("data-chat-flash");
+		expect([...log.querySelectorAll(".chat-question-card [data-checked] [data-history-value]")].map((row) => row.textContent)).toEqual([text, "ACP"]);
+		expect(log.querySelector('[data-chat-focus-id="steer"] .cursor-chat-human-message')).toBeNull();
 
 		const markers = {
 			canComment: true,
@@ -5245,14 +5246,14 @@ describe("ChatWorkspace timeline", () => {
 		};
 		const shared = render(<CommentMarkersContext.Provider value={markers}><ChatWorkspace snapshot={snapshot} /></CommentMarkersContext.Provider>);
 		const anchor = shared.container.querySelector('[data-comment-anchor="102"][data-comment-kind="steer"]');
-		expect(anchor?.querySelector("[data-history-answer]")?.textContent).toBe(text);
+		expect(anchor?.querySelector("[data-history-value]")?.textContent).toBe(text);
 		expect(anchor?.querySelector('[data-comment-marker="unread"]')).toBeVisible();
 		const posted = { ...humanMessage(text), id: "posted", turnId: "posted", sequence: 102, revision: 0, authorName: "Robin", clientMessageId: "input-answer:input-1" };
 		const message = { ...snapshot, turns: [...snapshot.turns, { id: "posted", state: "completed" as const, requestedAt: ask.createdAt }],
 			items: [...snapshot.items.filter((item) => item.id !== "steer"), posted] };
 		shared.rerender(<CommentMarkersContext.Provider value={markers}><ChatWorkspace snapshot={message} /></CommentMarkersContext.Provider>);
 		const target = shared.container.querySelector('[data-comment-anchor="102"][data-comment-kind="user_message"]');
-		expect(target?.querySelector("[data-history-answer]")?.textContent).toBe(text);
+		expect(target?.querySelector("[data-history-value]")?.textContent).toBe(text);
 		expect(target?.querySelector("[data-chat-message-author]")).toHaveTextContent("Robin");
 		expect(target?.querySelector('[data-comment-marker="unread"]')).toBeVisible();
 		const source = target?.querySelector('[data-find-message-id="posted"][data-chat-message-id="posted"]');
@@ -5283,7 +5284,7 @@ describe("ChatWorkspace timeline", () => {
 		const changed = edited.items.find((item) => item.id === "steer");
 		if (changed?.kind === "activity") changed.detail = { ...changed.detail, answerEdited: true, text: "Start at the bridge instead." };
 		rerender(<ChatWorkspace snapshot={edited} />);
-		expect(log.querySelector("[data-history-answer]")?.textContent).toBe(text);
+		expect(log.querySelector("[data-history-value]")?.textContent).toBe(text);
 		expect(log.textContent?.split(text)).toHaveLength(2);
 		expect(within(log).getByText("Start at the bridge instead.")).toBeVisible();
 
@@ -5337,8 +5338,9 @@ describe("ChatWorkspace timeline", () => {
 		rerender(<ChatWorkspace snapshot={{ ...snapshot, turns: [...snapshot.turns, cancelled],
 			items: [...snapshot.items, { ...original, revision: 1, text: "Use the native protocol instead." }] }} />);
 		expect(log.querySelector("[data-history-answer]")).toHaveTextContent("ACP");
-		expect(within(log).getByText("Use the native protocol instead.")).toBeVisible();
-		expect(within(log).getByText("Cancelled")).toBeVisible();
+		const card = within(log).getByText("Cancelled").closest(".chat-question-card");
+		expect(card).toContainElement(within(log).getByText("ACP"));
+		expect(card).toContainElement(within(log).getByText("Use the native protocol instead."));
 
 		const deleted = { ...ask, inputResponse: { ...ask.inputResponse, withdrawn: true } };
 		rerender(<ChatWorkspace snapshot={{ ...snapshot, items: snapshot.items.map((row) => row === ask ? deleted : row) }} />);
@@ -5416,7 +5418,9 @@ describe("ChatWorkspace timeline", () => {
 		render(<ChatWorkspace snapshot={snapshot} onEditMessage={onEditMessage} focusMessage={{ messageId: "posted", key: "jump" }} />);
 		const history = screen.getByRole("region", { name: "Agent question history" });
 		expect(history.querySelector("[data-chat-flash]")).toHaveTextContent("ACP");
-		expect(within(history).getByText("ACP")).toBeVisible();
+		expect(within(history).getByText("ACP").closest(".chat-question-card [data-checked]")).toBeVisible();
+		await userEvent.click(within(history).getByRole("button", { name: "Copy user message" }));
+		expect(writeText).toHaveBeenCalledWith("Which harness?: ACP");
 		fireEvent.click(within(history).getByRole("button", { name: "Edit user message" }));
 		const editor = screen.getByRole("textbox", { name: "Edit message" });
 		expect(history).toContainElement(editor);
