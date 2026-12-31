@@ -591,6 +591,7 @@ export function SheetWorkbook({ content, editor, onHistory, readOnly, view }: {
 								readOnly={readOnly}
 								ref={keys}
 								spellCheck={false}
+								// oxlint-disable-next-line shadcn/no-inline-styles -- the box typed text composes in lies on the active cell, measured on the grid
 								style={composing ?? { left: 0, top: 0, width: 1, height: 1 }}
 							/>
 							{readOnly ? null : (
