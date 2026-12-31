@@ -428,12 +428,14 @@ function ArtifactFilmstrip({ backend, sessionId, artifacts, index, versionOf, on
 	// The first placement happens at once; later ones glide.
 	const placed = useRef<number | null>(null);
 	const [scrubbing, setScrubbing] = useState(false);
+	const [width, setWidth] = useState(0);
 	useEffect(() => {
-		if (index < 0) return;
+		if (index < 0 || width <= 0) return;
 		if (placed.current !== null && Math.abs(index - placed.current) > 1) setScrubbing(true);
-		list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: placed.current !== null });
+		const center = space.md + index * (STRIP_TILE + STRIP_GAP) + STRIP_TILE / 2;
+		list.current?.scrollToOffset({ offset: Math.max(0, center - width / 2), animated: placed.current !== null && placed.current !== index });
 		placed.current = index;
-	}, [index]);
+	}, [index, width]);
 	return (
 		<View style={[styles.strip, { paddingBottom: insets.bottom }]}>
 			<FlatList
@@ -444,6 +446,7 @@ function ArtifactFilmstrip({ backend, sessionId, artifacts, index, versionOf, on
 				horizontal
 				windowSize={scrubbing ? undefined : 4}
 				onScrollBeginDrag={() => setScrubbing(true)}
+				onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
 				showsHorizontalScrollIndicator={false}
 				onViewableItemsChanged={onViewableItemsChanged}
 				viewabilityConfig={viewabilityConfig}
