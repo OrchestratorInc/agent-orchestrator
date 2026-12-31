@@ -460,14 +460,14 @@ const codeHighlight = createHighlightPlugin({
 	}),
 });
 
-/** Chrome loses what is typed on an empty last line of code, so it is put in here. */
-const codeTyping = new Plugin({
+/** Chrome loses what is typed on an empty last line of code, or put in at once over several blocks, so that is done here. */
+const textPutIn = new Plugin({
 	props: {
 		handleDOMEvents: {
 			beforeinput: (view, event) => {
 				if (event.inputType !== "insertText" || !event.data || view.composing || !view.editable) return false;
-				const { $from, $to } = view.state.selection;
-				if ($from.parent.type !== nodes.code_block || !$from.sameParent($to)) return false;
+				const { selection } = view.state;
+				if (selection instanceof TextSelection && selection.$from.sameParent(selection.$to) && selection.$from.parent.type !== nodes.code_block) return false;
 				event.preventDefault();
 				view.dispatch(view.state.tr.insertText(event.data).scrollIntoView());
 				return true;
@@ -510,7 +510,7 @@ export function docPlugins(math: () => boolean): Plugin[] {
 		keymap(baseKeymap),
 		markdownShape,
 		codeHighlight,
-		codeTyping,
+		textPutIn,
 		tableEditing(),
 		history(),
 	];
