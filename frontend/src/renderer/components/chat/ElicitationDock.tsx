@@ -131,11 +131,11 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 
 	const offer = reviewOffer(activity);
 	if (offer) return <AnsweredReview activity={activity} offer={offer} content={content} ending={outcome} />;
-	// In a bubbles chat (a bot's) the question reads as the bot's bubble and the
-	// answer as the user's, as if both had been said in the conversation.
-	if (bubbles && cardQuestions(activity, harness, "show")) {
+	if (cardQuestions(activity, harness, "show")) {
 		return <AnsweredQuestions activity={activity} harness={harness} content={content} ending={outcome === "Question closed" ? t("bots.question.unanswered") : outcome} />;
 	}
+	// In a bubbles chat (a bot's) the question reads as the bot's bubble and the
+	// answer as the user's, as if both had been said in the conversation.
 	if (bubbles) {
 		const asked: { key: string; prompt: string; fields: PropertyEntry[]; labelled: boolean }[] = form && groups
 			? groups.flatMap((group) => (group[0] ? [{ key: group[0][0], prompt: questionFormPrompt(form, group[0], activity.detail?.message), fields: group, labelled: false }] : []))

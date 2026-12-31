@@ -447,7 +447,7 @@ function AnsweredRow({ label, picked, ticked }: { label: string; picked: boolean
 	);
 }
 
-/** A bot chat's question history: one card that steps through the form's questions. */
+/** A chat's question history: one card that steps through the form's questions. */
 export function AnsweredQuestions({ activity, harness, content, ending }: {
 	activity: ConversationActivity;
 	harness?: string;
