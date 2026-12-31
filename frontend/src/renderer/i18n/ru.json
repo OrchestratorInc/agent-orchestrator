@@ -2803,6 +2803,7 @@
 	"settings.harness.endpoint.memoryNote": "Копия не сохраняется. После перезапуска демона хоста введите ключ заново.",
 	"settings.harness.endpoint.migrate": "Ключ всё ещё в старом файле. Выберите способ хранения и сохраните настройки, чтобы возобновить сеансы.",
 	"settings.harness.endpoint.reenter": "Введите ключ заново, чтобы возобновить сеансы. Настройки конечной точки сохранены.",
+	"settings.harness.endpoint.cleanup": "Разблокируйте хранилище учётных данных хоста, чтобы завершить предыдущее изменение.",
 	"settings.harness.endpoint.unlock": "Хост не может прочитать ключ. Разблокируйте хранилище учётных данных или замените ключ.",
 	"settings.harness.endpoint.save": "Сохранить",
 	"settings.harness.endpoint.remove": "Удалить",

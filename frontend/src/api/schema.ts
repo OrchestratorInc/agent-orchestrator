@@ -8746,6 +8746,8 @@ export interface components {
             /** @enum {string} */
             defaultAuthStyle: "bearer" | "api-key";
             error?: string;
+            /** @enum {string} */
+            errorReason?: "memory-key-missing" | "protected-cleanup" | "protected-store" | "migration-required" | "unusable";
             hasApiKey: boolean;
             /** @enum {string} */
             keyStorage?: "protected" | "memory" | "legacy";

@@ -2718,6 +2718,7 @@
 	"settings.harness.endpoint.memoryNote": "Kopya kaydedilmez. Ana makine arka plan hizmeti yeniden başladığında anahtarı tekrar girin.",
 	"settings.harness.endpoint.migrate": "Anahtar hâlâ eski dosyada. Oturumlara devam etmek için depolama yöntemini seçip kaydedin.",
 	"settings.harness.endpoint.reenter": "Oturumlara devam etmek için anahtarı tekrar girin. Uç nokta ayarları korundu.",
+	"settings.harness.endpoint.cleanup": "Önceki değişikliği tamamlamak için ana makinenin kimlik bilgileri deposunun kilidini açın.",
 	"settings.harness.endpoint.unlock": "Ana makine anahtarı okuyamıyor. Kimlik bilgisi deposunun kilidini açın veya anahtarı değiştirin.",
 	"settings.harness.endpoint.save": "Kaydet",
 	"settings.harness.endpoint.remove": "Kaldır",

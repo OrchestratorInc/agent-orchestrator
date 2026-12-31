@@ -7,6 +7,7 @@
 package harnessendpoint
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"net"
@@ -297,6 +298,7 @@ type Status struct {
 	AuthStyles       []AuthStyle `json:"authStyles"`
 	DefaultAuthStyle AuthStyle   `json:"defaultAuthStyle" enum:"bearer,api-key"`
 	Error            string      `json:"error,omitempty"`
+	ErrorReason      string      `json:"errorReason,omitempty" enum:"memory-key-missing,protected-cleanup,protected-store,migration-required,unusable"`
 	SupportsModel    bool        `json:"supportsModel"`
 }
 
@@ -342,7 +344,7 @@ func (s *Store) path(agentID string) (string, error) {
 }
 
 // Load returns the stored config for agentID.
-func (s *Store) Load(agentID string) (Config, bool, error) {
+func (s *Store) Load(ctx context.Context, agentID string) (Config, bool, error) {
 	if s == nil || s.root == "" {
 		return Config{}, false, nil
 	}
@@ -353,12 +355,16 @@ func (s *Store) Load(agentID string) (Config, bool, error) {
 	if err != nil {
 		return Config{}, false, err
 	}
-	defer lockPath(path)()
-	cfg, found, err := readConfig(path)
+	unlock, err := lockPath(ctx, path)
+	if err != nil {
+		return Config{}, false, err
+	}
+	defer unlock()
+	cfg, found, err := readConfig(ctx, path)
 	if err != nil || !found {
 		return cfg, found, err
 	}
-	if err := cfg.resolve(path); err != nil {
+	if err := cfg.resolve(ctx, path); err != nil {
 		cfg.APIKey = ""
 		return cfg, true, err
 	}
@@ -383,31 +389,38 @@ func statusFor(spec Spec, cfg Config, found bool, err error) Status {
 	}
 	switch {
 	case errors.Is(err, errLegacy):
+		status.ErrorReason = "migration-required"
 		status.Error = legacyMessage
 	case errors.Is(err, errMemoryKey):
+		status.ErrorReason = "memory-key-missing"
 		status.Error = "Enter the API key again after the host daemon restarts."
+	case errors.Is(err, errCleanup):
+		status.ErrorReason = "protected-cleanup"
+		status.Error = "Unlock the host credential store to finish the previous change."
 	case errors.Is(err, ErrProtectedStore):
+		status.ErrorReason = "protected-store"
 		status.Error = ProtectedStoreMessage
 	case err != nil || (found && !secureEndpoint(cfg.BaseURL)):
+		status.ErrorReason = "unusable"
 		status.Error = UnusableMessage
 	}
 	return status
 }
 
 // Status returns the display-safe view for agentID. ok is false when the harness has no spec.
-func (s *Store) Status(agentID string) (Status, bool, error) {
+func (s *Store) Status(ctx context.Context, agentID string) (Status, bool, error) {
 	spec, ok := specs[agentID]
 	if !ok {
 		return Status{}, false, nil
 	}
-	cfg, found, err := s.Load(agentID)
+	cfg, found, err := s.Load(ctx, agentID)
 	return statusFor(spec, cfg, found, err), true, err
 }
 
 // ProbeTarget validates in for agentID and returns the base URL and key a save
 // would store: the key from in, or the saved one when in leaves it empty. ok
 // is false when there is no key to probe with.
-func (s *Store) ProbeTarget(agentID string, in Input) (ProbeTarget, bool, error) {
+func (s *Store) ProbeTarget(ctx context.Context, agentID string, in Input) (ProbeTarget, bool, error) {
 	spec, supported := specs[agentID]
 	if !supported {
 		return ProbeTarget{}, false, ErrUnsupported
@@ -420,8 +433,12 @@ func (s *Store) ProbeTarget(agentID string, in Input) (ProbeTarget, bool, error)
 	if err != nil {
 		return ProbeTarget{}, false, err
 	}
-	defer lockPath(path)()
-	existing, saved, err := readForUpdate(path, cfg)
+	unlock, err := lockPath(ctx, path)
+	if err != nil {
+		return ProbeTarget{}, false, err
+	}
+	defer unlock()
+	existing, saved, err := readForUpdate(ctx, path, cfg)
 	if err != nil {
 		return ProbeTarget{}, false, err
 	}
@@ -446,22 +463,29 @@ func (s *Store) ProbeTarget(agentID string, in Input) (ProbeTarget, bool, error)
 
 // pathLocks serializes writes to one endpoint file. Callers build a new Store
 // per request, so the lock is keyed by file path, not held on the Store.
-var pathLocks sync.Map // map[string]*sync.Mutex
+var pathLocks sync.Map
 
-// lockPath locks path for a whole read-modify-write and returns its unlock.
-func lockPath(path string) func() {
-	mu, _ := pathLocks.LoadOrStore(path, &sync.Mutex{})
-	m, ok := mu.(*sync.Mutex)
+func lockPath(ctx context.Context, path string) (func(), error) {
+	value, _ := pathLocks.LoadOrStore(path, make(chan struct{}, 1))
+	lock, ok := value.(chan struct{})
 	if !ok {
-		panic("harnessendpoint: path lock is not a *sync.Mutex")
+		panic("harnessendpoint: invalid path lock")
 	}
-	m.Lock()
-	return m.Unlock
+	select {
+	case lock <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-lock
+			return nil, err
+		}
+		return func() { <-lock }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // Save validates in and stores it for agentID, keeping the stored key when
 // in.APIKey is empty.
-func (s *Store) Save(agentID string, in Input, now time.Time) (Status, error) {
+func (s *Store) Save(ctx context.Context, agentID string, in Input, now time.Time) (Status, error) {
 	spec, ok := specs[agentID]
 	if !ok {
 		return Status{}, ErrUnsupported
@@ -472,12 +496,16 @@ func (s *Store) Save(agentID string, in Input, now time.Time) (Status, error) {
 	}
 	// Hold the lock from reading the stored key to writing, so an update that
 	// keeps the key cannot write back one a concurrent save just rotated.
-	defer lockPath(path)()
+	unlock, err := lockPath(ctx, path)
+	if err != nil {
+		return Status{}, err
+	}
+	defer unlock()
 	cfg, err := normalize(spec, in)
 	if err != nil {
 		return Status{}, err
 	}
-	existing, found, err := readForUpdate(path, cfg)
+	existing, found, err := readForUpdate(ctx, path, cfg)
 	if err != nil {
 		return Status{}, err
 	}
@@ -507,7 +535,7 @@ func (s *Store) Save(agentID string, in Input, now time.Time) (Status, error) {
 		}
 	}
 	cfg.UpdatedAt = now.UTC()
-	if err := cfg.commit(path, existing); err != nil {
+	if err := cfg.commit(ctx, path, existing); err != nil {
 		return Status{}, err
 	}
 	return statusFor(spec, cfg, true, nil), nil
@@ -515,14 +543,21 @@ func (s *Store) Save(agentID string, in Input, now time.Time) (Status, error) {
 
 // Delete removes agentID's stored endpoint. Deleting a missing config is not
 // an error.
-func (s *Store) Delete(agentID string) error {
+func (s *Store) Delete(ctx context.Context, agentID string) error {
 	path, err := s.path(agentID)
 	if err != nil {
 		return err
 	}
-	defer lockPath(path)()
-	cfg, _, err := readConfig(path)
+	unlock, err := lockPath(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	cfg, _, err := readConfig(ctx, path)
 	if err != nil && !errors.Is(err, errInvalidConfig) {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := beginChange(path, cfg, Config{}); err != nil {
@@ -531,7 +566,10 @@ func (s *Store) Delete(agentID string) error {
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return errors.Join(err, finishChange(path))
 	}
-	if err := cfg.forget(path); err != nil {
+	if err := cfg.forget(ctx, path); err != nil {
+		if errors.Is(err, errCleanup) {
+			return err
+		}
 		if rollback := cfg.writeMetadata(path); rollback != nil {
 			return errors.Join(err, rollback)
 		}
@@ -542,7 +580,7 @@ func (s *Store) Delete(agentID string) error {
 
 // Configured reports whether agentID has a usable stored endpoint.
 func (s *Store) Configured(agentID string) (bool, error) {
-	_, found, err := s.Load(agentID)
+	_, found, err := s.Load(context.Background(), agentID)
 	return found && err == nil, err
 }
 
@@ -553,11 +591,16 @@ func (s *Store) Configured(agentID string) (bool, error) {
 // sent alongside, the configured one. WithProjectEnv applies project overrides
 // while preserving the ClearEnv blanks.
 func (s *Store) Env(agentID string) (map[string]string, error) {
+	return s.EnvContext(context.Background(), agentID)
+}
+
+// EnvContext returns the endpoint environment for a cancellable request.
+func (s *Store) EnvContext(ctx context.Context, agentID string) (map[string]string, error) {
 	spec, ok := specs[agentID]
 	if !ok {
 		return nil, nil
 	}
-	cfg, found, err := s.Load(agentID)
+	cfg, found, err := s.Load(ctx, agentID)
 	if err != nil || !found {
 		return nil, err
 	}

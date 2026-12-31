@@ -144,25 +144,25 @@ func TestListModels(t *testing.T) {
 
 func TestProbeTargetKeepsTheSavedStyleForTheSameEndpoint(t *testing.T) {
 	store := ForDataDir(t.TempDir())
-	if _, err := store.Save("claude-code", Input{BaseURL: "https://gateway.example.com", APIKey: "sk-saved", AuthStyle: AuthAPIKey, Model: "glm-5"}, time.Now()); err != nil {
+	if _, err := store.Save(t.Context(), "claude-code", Input{BaseURL: "https://gateway.example.com", APIKey: "sk-saved", AuthStyle: AuthAPIKey, Model: "glm-5"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	target, ok, err := store.ProbeTarget("claude-code", Input{BaseURL: "https://gateway.example.com/"})
+	target, ok, err := store.ProbeTarget(t.Context(), "claude-code", Input{BaseURL: "https://gateway.example.com/"})
 	if err != nil || !ok || target.Key != "sk-saved" || target.SavedStyle != AuthAPIKey || target.SavedModel != "glm-5" {
 		t.Fatalf("same endpoint: target = %+v, ok = %v, err = %v; want the saved key and style", target.SavedStyle, ok, err)
 	}
-	target, ok, err = store.ProbeTarget("claude-code", Input{BaseURL: "https://gateway.example.com/anthropic"})
+	target, ok, err = store.ProbeTarget(t.Context(), "claude-code", Input{BaseURL: "https://gateway.example.com/anthropic"})
 	if err != nil || !ok || target.Key != "sk-saved" || target.SavedStyle != "" || target.SavedModel != "" {
 		t.Fatalf("new path: style = %q, ok = %v, err = %v; want the saved key probed again", target.SavedStyle, ok, err)
 	}
-	if _, _, err := store.ProbeTarget("claude-code", Input{BaseURL: "https://other.example.com"}); err == nil {
+	if _, _, err := store.ProbeTarget(t.Context(), "claude-code", Input{BaseURL: "https://other.example.com"}); err == nil {
 		t.Fatal("another host must not be probed with the saved key")
 	}
-	target, ok, err = store.ProbeTarget("claude-code", Input{BaseURL: "https://gateway.example.com", APIKey: "sk-new"})
+	target, ok, err = store.ProbeTarget(t.Context(), "claude-code", Input{BaseURL: "https://gateway.example.com", APIKey: "sk-new"})
 	if err != nil || !ok || target.Key != "sk-new" || target.SavedStyle != "" || target.SavedModel != "glm-5" {
 		t.Fatalf("new key: target = %+v, ok = %v, err = %v; want the new key probed and the model kept", target.SavedStyle, ok, err)
 	}
-	if _, _, err := store.ProbeTarget("claude-code", Input{BaseURL: "http://remote.example.com", APIKey: "k"}); err == nil {
+	if _, _, err := store.ProbeTarget(t.Context(), "claude-code", Input{BaseURL: "http://remote.example.com", APIKey: "k"}); err == nil {
 		t.Fatal("a cleartext remote URL must be rejected before any probe")
 	}
 }

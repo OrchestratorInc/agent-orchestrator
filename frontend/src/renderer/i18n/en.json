@@ -2793,6 +2793,7 @@
 	"settings.harness.endpoint.memoryNote": "No saved copy. Enter the key again after the host daemon restarts.",
 	"settings.harness.endpoint.migrate": "Your existing key is still in the old file. Choose storage and save to resume sessions.",
 	"settings.harness.endpoint.reenter": "Enter the key again to resume sessions. Your endpoint settings are saved.",
+	"settings.harness.endpoint.cleanup": "Unlock the host credential store to finish the previous change.",
 	"settings.harness.endpoint.unlock": "The host can’t read the key. Unlock the credential store or replace the key.",
 	"settings.harness.endpoint.save": "Save",
 	"settings.harness.endpoint.remove": "Remove",

@@ -122,9 +122,17 @@ describe("CustomEndpointMethod", () => {
 		await waitFor(() => expect(onChanged).toHaveBeenCalled());
 		expect(endpointMocks.setAgentEndpoint).toHaveBeenCalledWith("claude-code", { baseUrl: configured.baseUrl, keyStorage: "memory" }, "host-a");
 		cleanup();
-		renderMethod({ ...configured, keyStorage: "memory", hasApiKey: false, error: "Missing key" });
+		renderMethod({ ...configured, keyStorage: "memory", hasApiKey: false, error: "Missing key", errorReason: "memory-key-missing" });
+		expect(screen.getByText(/Enter the key again to resume sessions/)).toBeInTheDocument();
 		expect(screen.getByRole("checkbox")).toBeChecked();
 		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+	});
+
+	it("asks to unlock protected storage before re-entering a memory key during recovery", () => {
+		renderMethod({ ...configured, keyStorage: "memory", hasApiKey: false, error: "Unavailable", errorReason: "protected-cleanup" });
+		expect(screen.getByText(/Unlock the host credential store/)).toBeInTheDocument();
+		expect(screen.queryByText(/Enter the key again to resume sessions/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/No saved copy/)).not.toBeInTheDocument();
 	});
 
 	it("removes a saved endpoint", async () => {

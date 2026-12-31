@@ -18,7 +18,7 @@ import (
 // endpoint's key and base URL.
 func TestLauncherSpawnClearsCompetingClaudeCredentialsForCustomEndpoint(t *testing.T) {
 	dataDir := t.TempDir()
-	if _, err := harnessendpoint.ForDataDir(dataDir).Save("claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint"}, time.Now()); err != nil {
+	if _, err := harnessendpoint.ForDataDir(dataDir).Save(t.Context(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	reviewer := &fakeReviewer{env: map[string]string{
@@ -45,7 +45,7 @@ func TestLauncherSpawnClearsCompetingClaudeCredentialsForCustomEndpoint(t *testi
 // endpoint: the stored one, with the project's values for any variable it sets.
 func TestLauncherEndpointEnvAppliesProjectValues(t *testing.T) {
 	dataDir := t.TempDir()
-	if _, err := harnessendpoint.ForDataDir(dataDir).Save("codex", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://stored.example.com", APIKey: "sk-stored", Model: "stored-model"}, time.Now()); err != nil {
+	if _, err := harnessendpoint.ForDataDir(dataDir).Save(t.Context(), "codex", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://stored.example.com", APIKey: "sk-stored", Model: "stored-model"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	l := &agentLauncher{dataDir: dataDir}
@@ -140,7 +140,7 @@ type endpointChangingRuntime struct {
 }
 
 func (r *endpointChangingRuntime) Destroy(ctx context.Context, handle ports.RuntimeHandle) error {
-	if _, err := r.store.Save("codex", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://new.example.com", APIKey: "sk-new"}, time.Now()); err != nil {
+	if _, err := r.store.Save(ctx, "codex", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://new.example.com", APIKey: "sk-new"}, time.Now()); err != nil {
 		return err
 	}
 	return r.fakeRuntime.Destroy(ctx, handle)
@@ -154,7 +154,7 @@ func TestReviewerUsesOneEndpointSnapshotForCommandAndProcess(t *testing.T) {
 			wantURL, wantKey := "", ""
 			if name == "configured" {
 				wantURL, wantKey = "https://old.example.com", "sk-old"
-				if _, err := store.Save("codex", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: wantURL, APIKey: wantKey}, time.Now()); err != nil {
+				if _, err := store.Save(t.Context(), "codex", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: wantURL, APIKey: wantKey}, time.Now()); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -207,7 +207,7 @@ func TestReviewerRejectsBrokenEndpointBeforeStartingOrReplacingProcess(t *testin
 // credential goes in its place. Nothing is started or replaced.
 func TestLauncherStopsOnIncompleteProjectGatewayOverride(t *testing.T) {
 	dataDir := t.TempDir()
-	if _, err := harnessendpoint.ForDataDir(dataDir).Save("claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint"}, time.Now()); err != nil {
+	if _, err := harnessendpoint.ForDataDir(dataDir).Save(t.Context(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	rt := &fakeRuntime{}
@@ -230,7 +230,7 @@ func TestLauncherStopsOnIncompleteProjectGatewayOverride(t *testing.T) {
 // an inherited credential rides along.
 func TestLauncherUsesCompleteProjectGatewayOverride(t *testing.T) {
 	dataDir := t.TempDir()
-	if _, err := harnessendpoint.ForDataDir(dataDir).Save("claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint"}, time.Now()); err != nil {
+	if _, err := harnessendpoint.ForDataDir(dataDir).Save(t.Context(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	reviewer := &fakeReviewer{env: map[string]string{"ANTHROPIC_API_KEY": "sk-inherited", "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat-inherited"}}
@@ -261,7 +261,7 @@ func TestLauncherUsesCompleteProjectGatewayOverride(t *testing.T) {
 // project sets them, like a worker session.
 func TestLauncherKeepsClearedVariablesBlankOverProjectEnv(t *testing.T) {
 	dataDir := t.TempDir()
-	if _, err := harnessendpoint.ForDataDir(dataDir).Save("claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint"}, time.Now()); err != nil {
+	if _, err := harnessendpoint.ForDataDir(dataDir).Save(t.Context(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	rt := &fakeRuntime{}

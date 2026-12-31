@@ -4134,6 +4134,7 @@
 	"settings.harness.endpoint.memoryNote": "Aucune copie enregistrée. Saisissez de nouveau la clé après le redémarrage du démon de l’hôte.",
 	"settings.harness.endpoint.migrate": "La clé est encore dans l’ancien fichier. Choisissez le stockage et enregistrez pour reprendre les sessions.",
 	"settings.harness.endpoint.reenter": "Saisissez de nouveau la clé pour reprendre les sessions. Les paramètres du point de terminaison sont conservés.",
+	"settings.harness.endpoint.cleanup": "Déverrouillez le gestionnaire d’identifiants de l’hôte pour terminer la modification précédente.",
 	"settings.harness.endpoint.unlock": "L’hôte ne peut pas lire la clé. Déverrouillez le coffre d’identifiants ou remplacez la clé.",
 	"settings.harness.endpoint.save": "Enregistrer",
 	"settings.harness.endpoint.remove": "Supprimer",

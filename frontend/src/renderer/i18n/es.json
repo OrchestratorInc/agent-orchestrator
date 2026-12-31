@@ -4134,6 +4134,7 @@
 	"settings.harness.endpoint.memoryNote": "No se guarda ninguna copia. Vuelve a introducir la clave cuando se reinicie el daemon del host.",
 	"settings.harness.endpoint.migrate": "La clave sigue en el archivo anterior. Elige dónde guardarla y guarda los cambios para reanudar las sesiones.",
 	"settings.harness.endpoint.reenter": "Vuelve a introducir la clave para reanudar las sesiones. Se conserva la configuración del endpoint.",
+	"settings.harness.endpoint.cleanup": "Desbloquea el almacén de credenciales del host para completar el cambio anterior.",
 	"settings.harness.endpoint.unlock": "El host no puede leer la clave. Desbloquea el almacén de credenciales o reemplaza la clave.",
 	"settings.harness.endpoint.save": "Guardar",
 	"settings.harness.endpoint.remove": "Quitar",

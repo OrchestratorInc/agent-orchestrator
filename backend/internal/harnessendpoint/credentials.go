@@ -1,6 +1,7 @@
 package harnessendpoint
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -29,15 +30,16 @@ var (
 	memoryKeys sync.Map
 	// ErrProtectedStore hides platform-specific failures from callers.
 	ErrProtectedStore = errors.New("protected credential store unavailable")
+	errCleanup        = errors.New("protected credential cleanup pending")
 	errMemoryKey      = errors.New("memory-only key unavailable")
 	errLegacy         = errors.New("credential migration required")
 	errInvalidConfig  = errors.New("invalid custom endpoint settings")
 )
 
-func readConfig(path string) (Config, bool, error) {
+func readConfig(ctx context.Context, path string) (Config, bool, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return Config{}, false, recoverChange(path, Config{})
+		return Config{}, false, recoverChange(ctx, path, Config{})
 	}
 	if err != nil {
 		return Config{}, false, errors.New("could not read custom endpoint settings")
@@ -63,15 +65,15 @@ func readConfig(path string) (Config, bool, error) {
 	default:
 		return Config{}, false, errInvalidConfig
 	}
-	if err := recoverChange(path, cfg); err != nil {
+	if err := recoverChange(ctx, path, cfg); err != nil {
 		cfg.APIKey = ""
 		return cfg, true, err
 	}
 	return cfg, true, nil
 }
 
-func readForUpdate(path string, next Config) (Config, bool, error) {
-	old, found, err := readConfig(path)
+func readForUpdate(ctx context.Context, path string, next Config) (Config, bool, error) {
+	old, found, err := readConfig(ctx, path)
 	if err != nil {
 		if next.APIKey != "" && errors.Is(err, errInvalidConfig) {
 			return Config{}, false, nil
@@ -88,7 +90,7 @@ func readForUpdate(path string, next Config) (Config, bool, error) {
 		return Config{}, false, errKeyForNewOrigin()
 	}
 	if old.KeyStorage != legacy {
-		if err := old.resolve(path); err != nil {
+		if err := old.resolve(ctx, path); err != nil {
 			return Config{}, false, err
 		}
 	}
@@ -99,7 +101,7 @@ func (cfg Config) account(path string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(path+"\x00"+cfg.BaseURL+"\x00"+cfg.KeyID)))
 }
 
-func (cfg *Config) resolve(path string) error {
+func (cfg *Config) resolve(ctx context.Context, path string) error {
 	switch cfg.KeyStorage {
 	case Memory:
 		value, _ := memoryKeys.Load(cfg.account(path))
@@ -109,9 +111,9 @@ func (cfg *Config) resolve(path string) error {
 		}
 		cfg.APIKey = key
 	case Protected:
-		key, err := keyring.Get(service, cfg.account(path))
+		key, err := runKeyring(ctx, "get", cfg.account(path), "")
 		if err != nil || strings.TrimSpace(key) == "" {
-			return ErrProtectedStore
+			return errors.Join(ErrProtectedStore, ctx.Err())
 		}
 		cfg.APIKey = key
 	default:
@@ -120,12 +122,22 @@ func (cfg *Config) resolve(path string) error {
 	return nil
 }
 
-func (cfg Config) forget(path string) error {
+func (cfg Config) forget(ctx context.Context, path string) error {
 	switch cfg.KeyStorage {
 	case Memory:
 		memoryKeys.Delete(cfg.account(path))
 	case Protected:
-		if err := keyring.Delete(service, cfg.account(path)); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		account := cfg.account(path)
+		if _, err := runKeyring(ctx, "delete", account, ""); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+			if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+				return errors.Join(ErrProtectedStore, errCleanup, ctx.Err())
+			}
+			return ErrProtectedStore
+		}
+		if _, err := runKeyring(ctx, "get", account, ""); !errors.Is(err, keyring.ErrNotFound) {
+			if err != nil {
+				return errors.Join(ErrProtectedStore, errCleanup, ctx.Err())
+			}
 			return ErrProtectedStore
 		}
 	}
@@ -170,7 +182,7 @@ func finishChange(path string) error {
 }
 
 // The atomic settings rename decides which key survives a daemon restart.
-func recoverChange(path string, current Config) error {
+func recoverChange(ctx context.Context, path string, current Config) error {
 	data, err := os.ReadFile(path + ".pending")
 	if os.IsNotExist(err) {
 		return nil
@@ -187,21 +199,27 @@ func recoverChange(path string, current Config) error {
 			continue
 		}
 		stale := Config{KeyStorage: Protected, BaseURL: ref.BaseURL, KeyID: ref.KeyID}
-		if err := stale.forget(path); err != nil {
-			return err
+		if err := stale.forget(ctx, path); err != nil {
+			return errors.Join(errCleanup, err)
 		}
 	}
 	return finishChange(path)
 }
 
-func (cfg Config) discard(path string) error {
-	if err := cfg.forget(path); err != nil {
+func (cfg Config) discard(ctx context.Context, path string) error {
+	if cfg.KeyStorage == Protected && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err := cfg.forget(ctx, path); err != nil {
 		return err
 	}
 	return finishChange(path)
 }
 
-func (cfg Config) commit(path string, old Config) error {
+func (cfg Config) commit(ctx context.Context, path string, old Config) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -210,27 +228,44 @@ func (cfg Config) commit(path string, old Config) error {
 		return cfg.writeMetadata(path)
 	}
 	cfg.KeyID = uuid.NewString()
+	if cfg.KeyStorage == Protected {
+		if _, err := runKeyring(ctx, "get", cfg.account(path), ""); !errors.Is(err, keyring.ErrNotFound) {
+			return errors.Join(ErrProtectedStore, ctx.Err())
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := beginChange(path, old, cfg); err != nil {
 		return err
 	}
 	if cfg.KeyStorage == Memory {
 		memoryKeys.Store(cfg.account(path), cfg.APIKey)
 	} else {
-		if err := keyring.Set(service, cfg.account(path), cfg.APIKey); err != nil {
-			return errors.Join(ErrProtectedStore, finishChange(path))
+		if _, err := runKeyring(ctx, "set", cfg.account(path), cfg.APIKey); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return errors.Join(ErrProtectedStore, context.DeadlineExceeded)
+			}
+			return errors.Join(ErrProtectedStore, ctx.Err(), cfg.discard(ctx, path))
 		}
-		if key, err := keyring.Get(service, cfg.account(path)); err != nil || key != cfg.APIKey {
-			return errors.Join(ErrProtectedStore, cfg.discard(path))
+		if key, err := runKeyring(ctx, "get", cfg.account(path), ""); err != nil || key != cfg.APIKey {
+			return errors.Join(ErrProtectedStore, ctx.Err(), cfg.discard(ctx, path))
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return errors.Join(err, cfg.discard(ctx, path))
 	}
 	if err := cfg.writeMetadata(path); err != nil {
-		return errors.Join(err, cfg.discard(path))
+		return errors.Join(err, cfg.discard(ctx, path))
 	}
-	if err := old.forget(path); err != nil {
+	if err := old.forget(ctx, path); err != nil {
+		if errors.Is(err, errCleanup) {
+			return err
+		}
 		if rollback := old.writeMetadata(path); rollback != nil {
 			return errors.Join(err, rollback)
 		}
-		return errors.Join(err, cfg.discard(path))
+		return errors.Join(err, cfg.discard(ctx, path))
 	}
 	return finishChange(path)
 }

@@ -4134,6 +4134,7 @@
 	"settings.harness.endpoint.memoryNote": "Nenhuma cópia salva. Insira a chave novamente após o daemon do host reiniciar.",
 	"settings.harness.endpoint.migrate": "A chave ainda está no arquivo antigo. Escolha onde armazená-la e salve para retomar as sessões.",
 	"settings.harness.endpoint.reenter": "Insira a chave novamente para retomar as sessões. As configurações do endpoint foram mantidas.",
+	"settings.harness.endpoint.cleanup": "Desbloqueie o armazenamento de credenciais do host para concluir a alteração anterior.",
 	"settings.harness.endpoint.unlock": "O host não consegue ler a chave. Desbloqueie o cofre de credenciais ou substitua a chave.",
 	"settings.harness.endpoint.save": "Salvar",
 	"settings.harness.endpoint.remove": "Remover",

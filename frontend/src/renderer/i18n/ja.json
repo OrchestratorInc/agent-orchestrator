@@ -4034,6 +4034,7 @@
 	"settings.harness.endpoint.memoryNote": "コピーは保存されません。ホストのデーモンの再起動後にキーを再入力してください。",
 	"settings.harness.endpoint.migrate": "既存のキーは以前のファイルに残っています。保存方法を選んで保存すると、セッションを再開できます。",
 	"settings.harness.endpoint.reenter": "キーを再入力してセッションを再開してください。エンドポイント設定は保持されています。",
+	"settings.harness.endpoint.cleanup": "前回の変更を完了するには、ホストの資格情報ストアのロックを解除してください。",
 	"settings.harness.endpoint.unlock": "ホストがキーを読み取れません。資格情報ストアのロックを解除するか、キーを変更してください。",
 	"settings.harness.endpoint.save": "保存",
 	"settings.harness.endpoint.remove": "削除",

@@ -26857,6 +26857,14 @@ components:
           type: string
         error:
           type: string
+        errorReason:
+          enum:
+          - memory-key-missing
+          - protected-cleanup
+          - protected-store
+          - migration-required
+          - unusable
+          type: string
         hasApiKey:
           type: boolean
         keyStorage:

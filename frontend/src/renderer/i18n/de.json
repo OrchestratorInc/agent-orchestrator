@@ -4034,6 +4034,7 @@
 	"settings.harness.endpoint.memoryNote": "Keine gespeicherte Kopie. Nach einem Neustart des Host-Daemons den Schlüssel erneut eingeben.",
 	"settings.harness.endpoint.migrate": "Der bisherige Schlüssel steht noch in der alten Datei. Speicherort wählen und speichern, um Sitzungen fortzusetzen.",
 	"settings.harness.endpoint.reenter": "Schlüssel erneut eingeben, um Sitzungen fortzusetzen. Die Endpunkteinstellungen bleiben erhalten.",
+	"settings.harness.endpoint.cleanup": "Entsperre den Anmeldedatenspeicher auf dem Host, um die vorherige Änderung abzuschließen.",
 	"settings.harness.endpoint.unlock": "Der Host kann den Schlüssel nicht lesen. Anmeldedatenspeicher entsperren oder Schlüssel ersetzen.",
 	"settings.harness.endpoint.save": "Speichern",
 	"settings.harness.endpoint.remove": "Entfernen",

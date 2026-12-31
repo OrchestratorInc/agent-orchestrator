@@ -35,6 +35,11 @@ export function endpointSaved(endpoint: AgentEndpointStatus | undefined): boolea
 }
 
 export function endpointProblem(endpoint: AgentEndpointStatus) {
+	if (endpoint.errorReason === "protected-cleanup") return "settings.harness.endpoint.cleanup";
+	if (endpoint.errorReason === "memory-key-missing") return "settings.harness.endpoint.reenter";
+	if (endpoint.errorReason === "protected-store") return "settings.harness.endpoint.unlock";
+	if (endpoint.errorReason === "migration-required") return "settings.harness.endpoint.migrate";
+	if (endpoint.errorReason) return "settings.harness.endpoint.unusableSummary";
 	if (endpoint.keyStorage === "legacy") return "settings.harness.endpoint.migrate";
 	if (endpoint.keyStorage === "memory") return "settings.harness.endpoint.reenter";
 	if (endpoint.keyStorage === "protected" && endpoint.configured && !endpoint.hasApiKey) return "settings.harness.endpoint.unlock";
@@ -95,6 +100,7 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 	// The saved key belongs to the saved host: moving to another scheme, host or
 	// port needs the key entered again, so it is never sent anywhere else.
 	const newHost = Boolean(endpoint.baseUrl) && baseUrl.trim() !== "" && endpointOrigin(baseUrl) !== endpointOrigin(endpoint.baseUrl);
+	const pendingCleanup = endpoint.errorReason === "protected-cleanup";
 	const keepsKey = endpoint.hasApiKey && (!unusable || endpoint.keyStorage === "legacy") && !newHost;
 	const canSave = baseUrl.trim() !== "" && (keepsKey || apiKey.trim() !== "" || (keyOptional && !endpoint.hasApiKey)) && !locked;
 
@@ -171,12 +177,12 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 			{error ? <p role="alert" className="col-start-2 text-xs leading-4 text-error">{error}</p> : null}
 			{!onSave ? <div className="col-start-2 space-y-1">
 				<div className="flex items-center gap-2">
-					<Checkbox id={id + "-memory"} checked={memoryOnly} disabled={locked} aria-describedby={id + "-storage"} onCheckedChange={(checked) => { setMemoryOnly(checked === true); setError(""); }} />
+					<Checkbox id={id + "-memory"} checked={memoryOnly} disabled={locked} aria-describedby={pendingCleanup ? undefined : id + "-storage"} onCheckedChange={(checked) => { setMemoryOnly(checked === true); setError(""); }} />
 					<label htmlFor={id + "-memory"} className="text-xs leading-4 text-foreground">{t("settings.harness.endpoint.memoryOnly")}</label>
 				</div>
-				<p id={id + "-storage"} className="text-xs leading-4 text-muted-foreground">{memoryOnly
+				{!pendingCleanup ? <p id={id + "-storage"} className="text-xs leading-4 text-muted-foreground">{memoryOnly
 					? t("settings.harness.endpoint.memoryNote")
-					: t("settings.harness.endpoint.protectedNote")}</p>
+					: t("settings.harness.endpoint.protectedNote")}</p> : null}
 			</div> : <p className="col-start-2 text-xs leading-4 text-settings-muted">{storageNote}</p>}
 			{saved ? <div className="col-start-2 flex justify-end">
 				<Button loading={pending === "remove"} loadingLabel={t("settings.agentAccounts.removing")} type="button" size="sm" variant="destructive-ghost" disabled={locked} onClick={() => void remove()}>
