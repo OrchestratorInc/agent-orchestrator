@@ -21,6 +21,28 @@ ao doctor --json
 
 `ao doctor` checks the config, the data directory and database, and the daemon; Git and which `ao` is on your `PATH`; each installed agent harness (`--verbose` lists the ones that are not installed too); and your GitHub and GitLab tokens. Fix `FAIL` lines; a `WARN` for an agent you don't use needs no action. It exits non-zero when a check fails. It is not required for a normal desktop-only install. The `ao` command ships inside the app; see [where the `ao` command is](/installation#where-ao-is).
 
+## Failed to create workspace parent initial commit
+
+**New orchestrator** commits to a separate Git repository (the workspace parent), even with **Add later**. You can see `WORKSPACE_PARENT_COMMIT_FAILED` after a successful clone. An empty child repo is a different issue. Don’t commit or push to the clone to fix this.
+
+**Check Git identity** outside any repository, on the same machine and OS account as Orchestrator. These Bash commands show only the exit status for each role.
+
+```text title="Bash"
+git var GIT_AUTHOR_IDENT \
+  >/dev/null 2>&1
+echo "Author status: $?"
+git var GIT_COMMITTER_IDENT \
+  >/dev/null 2>&1
+echo "Committer status: $?"
+```
+
+Zero means Git found that identity in this shell. A nonzero code alone doesn’t identify the cause. The app’s environment can differ. Check Git’s error privately if available.
+
+- **Missing identity** (`Author identity unknown` or `unable to auto-detect email address`). Follow your team’s approved `user.name` and `user.email` setup for that OS account. Settings in the clone alone won’t apply. Avoid changing global defaults just for this.
+- **Hook or signing error**. Keep the checks enabled. If unsure, [get help](#still-stuck) with only the status codes and a redacted error.
+
+After resolving the cause, retry **New orchestrator**. Use **Add a local folder** to reuse any clone already on disk.
+
 ## Desktop and daemon
 
 <Accordions>
