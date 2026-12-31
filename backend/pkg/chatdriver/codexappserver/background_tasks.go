@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -588,12 +589,21 @@ func (c *conversation) deferBackgroundHistory() {
 	c.mu.Unlock()
 }
 
+func shouldDeferBackgroundHistory(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	var rpcErr *rpcError
+	return errors.Is(err, context.DeadlineExceeded) ||
+		errors.As(err, &rpcErr) && rpcErr.Code == -32000 && rpcErr.Message == persistenthost.CodexHistoryBusyMessage
+}
+
 func (c *conversation) readBackgroundBoundary(ctx context.Context) (backgroundBoundary, error) {
 	headers, cancel := context.WithTimeout(ctx, backgroundHistoryTimeout)
 	defer cancel()
 	var response codexproto.ThreadReadResponse
 	if err := c.conn.request(headers, codexproto.MethodThreadRead, codexproto.ThreadReadParams{ThreadID: c.threadID}, &response); err != nil {
-		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		if shouldDeferBackgroundHistory(ctx, err) {
 			c.deferBackgroundHistory()
 			return backgroundBoundary{}, nil
 		}
@@ -621,7 +631,7 @@ func (c *conversation) readBackgroundBoundary(ctx context.Context) (backgroundBo
 				c.mu.Unlock()
 				return backgroundBoundary{}, nil
 			}
-			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			if shouldDeferBackgroundHistory(ctx, err) {
 				c.deferBackgroundHistory()
 				return boundary, nil
 			}
@@ -672,7 +682,7 @@ func (c *conversation) recoverRecentLaunches(ctx context.Context, turns []codexp
 	items, cancel := context.WithTimeout(ctx, backgroundHistoryTimeout)
 	defer cancel()
 	if err := c.conn.request(items, "thread/items/list", params, &page); err != nil {
-		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		if shouldDeferBackgroundHistory(ctx, err) {
 			c.deferBackgroundHistory()
 			return nil
 		}

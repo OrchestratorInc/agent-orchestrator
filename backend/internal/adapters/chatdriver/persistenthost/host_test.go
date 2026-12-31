@@ -1709,7 +1709,11 @@ func TestCodexHistoryReplyExceedsRemainingQueueBudget(t *testing.T) {
 		t.Fatal("read closed the session when the notification queue was nearly full")
 	default:
 	}
-	if len(s.queue) != 2 || !bytes.Contains(s.queue[1].data, []byte(`"id":5`)) {
+	if len(s.queue) != 2 {
 		t.Fatal("history response lost")
+	}
+	var reply codexFrame
+	if err := json.Unmarshal(s.queue[1].data, &reply); err != nil || string(reply.ID) != "5" || len(reply.Error) != 0 || string(reply.Result) != `{"data":[]}` {
+		t.Fatalf("expected successful history reply, got %s (decode error %v)", s.queue[1].data, err)
 	}
 }

@@ -1142,8 +1142,8 @@ func TestBackgroundTasksIncompleteLegacyHeaders(t *testing.T) {
 	}
 }
 
-func TestBackgroundTasksSlowLaunchHistoryKeepsConfirmedJobs(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
+func TestBackgroundTasksDeferredHistoryKeepsConfirmedJobs(t *testing.T) {
+	check := func(t *testing.T, busyMethod string) {
 		d, srv := newTestDriver(t)
 		defer srv.fromClient.Close()
 		opened, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
@@ -1158,16 +1158,19 @@ func TestBackgroundTasksSlowLaunchHistoryKeepsConfirmedJobs(t *testing.T) {
 		srv.reply("thread/turns/list", `{"data":[{"id":"current","status":"inProgress"},{"id":"past","status":"completed"}]}`)
 		srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"p","itemId":"server"},{"processId":"q","itemId":"build"}]}`)
 		srv.reply("thread/backgroundTerminals/terminate", `{"terminated":true}`)
+		if busyMethod != "timeout" {
+			srv.replyErrorOnce(busyMethod, -32000, "another large history response is still queued")
+		}
 		for poll := range 2 {
 			tasks, err := c.BackgroundTasks(t.Context())
 			if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 1 || tasks[0].ID != "p" || !tasks[0].Stoppable {
 				t.Fatalf("poll %d: tasks=%+v err=%v", poll, tasks, err)
 			}
-			if poll == 0 {
+			if poll == 0 && busyMethod == "timeout" {
 				request := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/items/list" })
 				srv.push(`{"id":` + string(*request.ID) + `,"result":{"data":[{"turnId":"past","item":{"id":"build","type":"commandExecution"}}]}}`)
-				srv.replyError("thread/items/list", -32000, "retried stalled launch history immediately")
 			}
+			srv.replyError("thread/items/list", -32000, "retried deferred history immediately")
 		}
 		if err := c.StopBackgroundTask(t.Context(), "q"); !errors.Is(err, ports.ErrBackgroundTaskNotStoppable) {
 			t.Fatalf("foreground build: %v", err)
@@ -1181,7 +1184,12 @@ func TestBackgroundTasksSlowLaunchHistoryKeepsConfirmedJobs(t *testing.T) {
 		if err := c.StopBackgroundTask(t.Context(), "p"); err != nil {
 			t.Fatalf("confirmed server: %v", err)
 		}
-	})
+	}
+	for _, method := range []string{"timeout", "thread/read", "thread/turns/list", "thread/items/list"} {
+		t.Run(method, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { check(t, method) })
+		})
+	}
 }
 
 func TestBackgroundTasksCompletionBeforeLaunchRecovery(t *testing.T) {

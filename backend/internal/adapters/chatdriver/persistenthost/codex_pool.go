@@ -11,6 +11,9 @@ import (
 
 const maxHistoryErrorBytes = 64 << 10
 
+// CodexHistoryBusyMessage distinguishes host queue pressure from other -32000 errors.
+const CodexHistoryBusyMessage = "another large history response is still queued"
+
 type codexCall struct {
 	session *pooledSession
 	id      json.RawMessage
@@ -144,7 +147,7 @@ func (p *providerPool) dispatchCodex(data []byte) {
 			}
 			remaining := maxHistoryErrorBytes - s.historyErrorBytes
 			if len(f.Error) == 0 || len(msg) > remaining {
-				msg, _ = json.Marshal(codexFrame{ID: call.id, Error: json.RawMessage(`{"code":-32000,"message":"another large history response is still queued"}`)})
+				msg, _ = json.Marshal(map[string]any{"id": call.id, "error": map[string]any{"code": -32000, "message": CodexHistoryBusyMessage}})
 				msg = append(msg, '\n')
 			}
 			if len(msg) > remaining {
