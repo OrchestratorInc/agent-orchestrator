@@ -441,13 +441,13 @@ function AnsweredRow({ label, picked, ticked }: { label: string; picked: boolean
 	return (
 		<div className="chat-question-option flex min-w-0 items-center gap-3 rounded-md px-3 py-2" data-history-answer={picked ? "" : undefined} data-checked={picked ? "" : undefined}>
 			{ticked ? <PickBox checked={picked} /> : null}
-			<span className={cn("min-w-0 flex-1 break-words text-sm", picked ? "text-foreground" : "text-passive")}>{label}</span>
+			<span className={cn("min-w-0 flex-1 whitespace-pre-wrap break-words text-sm", picked ? "text-foreground" : "text-passive")}>{label}</span>
 			{picked ? <span className="sr-only">{t("bots.question.picked")}</span> : null}
 		</div>
 	);
 }
 
-/** A bot chat's question history: one card that steps through the form's questions. */
+/** A chat's question history: one card that steps through the form's questions. */
 export function AnsweredQuestions({ activity, harness, content, ending }: {
 	activity: ConversationActivity;
 	harness?: string;

@@ -418,7 +418,7 @@ const MarkdownTable = memo(function MarkdownTable({ headers, align, rows, growin
 	const row = (cells: string[], header: boolean) => headers.map((_, column) => <View key={column} style={[styles.tableCell, column === 0 && styles.tableFirstCell, { width: widths[column], flexGrow: widths[column] }]}>
 		<SelectableInlineText value={cells[column] ?? ""} growing={growing} selectionColor={selectionColor} style={[header ? styles.tableHeaderText : styles.tableText, align[column] && { textAlign: align[column] }]} styles={styles} codeStyle={styles.tableCode} />
 	</View>);
-	return <ScrollView horizontal nestedScrollEnabled={nestedScroll} showsHorizontalScrollIndicator contentContainerStyle={styles.tableScroll}>
+	return <ScrollView horizontal nestedScrollEnabled={nestedScroll} contentContainerStyle={styles.tableScroll}>
 		<View style={styles.table}>
 			<View style={[styles.tableRow, styles.tableHeader]}>{row(headers, true)}</View>
 			{rows.map((cells, index) => <View key={index} style={styles.tableRow}>{row(cells, false)}</View>)}
@@ -472,7 +472,7 @@ const CodeBlock = memo(function CodeBlock({ text, language, streaming, nestedScr
 					<AppSymbol name={copied ? "checkmark" : "copy"} size={iconSize.md} color={copied ? t.green : t.textTertiary} />
 				</Pressable>
 			</View>
-			<ScrollView horizontal={!wrap} nestedScrollEnabled={nestedScroll && !wrap} showsHorizontalScrollIndicator={!wrap} contentContainerStyle={wrap ? styles.codeWrap : undefined}>
+			<ScrollView horizontal={!wrap} nestedScrollEnabled={nestedScroll && !wrap} contentContainerStyle={wrap ? styles.codeWrap : undefined}>
 				<HighlightedCodeText code={text} language={language} streaming={streaming} style={[styles.codeText, wrap && styles.codeTextWrap]} onAddSelection={onAddSelection} />
 			</ScrollView>
 		</View>

@@ -69,7 +69,7 @@ export function useWorkerScrollbar(list: RefObject<FlatList<BoardRow> | null>, c
 			</Animated.View>
 		</View>
 	);
-	return { indicator, props: { showsVerticalScrollIndicator: false, onContentSizeChange, onScrollBeginDrag: show, onMomentumScrollBegin: show }, hide };
+	return { indicator, props: { showsVerticalScrollIndicator: false, onContentSizeChange, onMomentumScrollBegin: show }, show, hide };
 }
 
 const styles = StyleSheet.create({

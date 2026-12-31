@@ -1,11 +1,13 @@
-import { ChevronDown, Globe, LoaderCircle } from "@/components/app-icons";
+import { Globe } from "@/components/app-icons";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { clearAgentEndpoint, setAgentEndpoint, type AgentEndpointStatus, type SetAgentEndpointRequest } from "../../../hooks/useAgentEndpoint";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
-import { Pressable } from "../../ui/pressable";
 import { KEY_FIELD_CLASS, KeyWarning } from "../providerKeyUi";
+import { closeLoginMethodOnEscape, LoginMethodRow } from "./harness-ui";
+
+export const LOGIN_METHOD_FORM_CLASS = "grid scroll-mb-4 grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 pt-0.5 pr-3 pb-3.5 pl-9";
 
 /** Hostname for compact summaries; falls back to the raw value. */
 export function endpointHost(baseUrl: string | undefined): string {
@@ -124,10 +126,8 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 	// The row sits inside the sign-in panel's form: Enter saves this endpoint,
 	// never the panel's selected method, and Escape collapses the row.
 	const onFieldKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-		if (event.key === "Escape") {
-			event.stopPropagation();
-			onToggle();
-		} else if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
+		closeLoginMethodOnEscape(event, onToggle);
+		if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
 			event.preventDefault();
 			void save();
 		}
@@ -140,14 +140,8 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 	const fieldLabelClass = "block text-xs leading-4 text-settings-muted";
 
 	return <div data-custom-endpoint-method="">
-		<Pressable aria-label={label} aria-expanded={open} aria-describedby={id + "-status"} data-login-method="" disabled={locked} onClick={onToggle} className="group/method relative flex min-h-9 w-full items-center gap-2.5 px-3 py-2 transition-colors hover:bg-(--color-interactive-hover) aria-expanded:hover:bg-transparent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60">
-			<Globe className="size-icon-sm shrink-0 text-settings-muted group-aria-expanded/method:text-settings-label" aria-hidden="true" />
-			<span className="min-w-0 flex-1 truncate text-control leading-5 text-settings-label">{label}</span>
-			<span id={id + "-status"} className={unusable ? "shrink-0 truncate text-xs leading-4 text-error" : "shrink-0 truncate text-xs leading-4 text-settings-muted"}>{trailing}</span>
-			{busy ? <LoaderCircle className="size-icon-sm shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
-				: <ChevronDown className="size-icon-sm shrink-0 text-settings-muted transition-transform group-aria-expanded/method:rotate-180" aria-hidden="true" />}
-		</Pressable>
-		{open ? <div ref={rowRef} className="grid scroll-mb-4 grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 pt-0.5 pr-3 pb-3.5 pl-9" onKeyDown={onFieldKeyDown}>
+		<LoginMethodRow icon={Globe} label={label} open={open} trailing={trailing} error={unusable} busy={busy} disabled={locked} onClick={onToggle} />
+		{open ? <div ref={rowRef} className={LOGIN_METHOD_FORM_CLASS} onKeyDown={onFieldKeyDown}>
 			{unusable ? <KeyWarning className="col-start-2">{t("settings.harness.endpoint.unusableSummary")}</KeyWarning> : null}
 			<label htmlFor={id + "-url"} className={fieldLabelClass}>{t("settings.harness.endpoint.baseUrl")}</label>
 			<Input id={id + "-url"} className={`${KEY_FIELD_CLASS} placeholder:font-sans`} type="url" inputMode="url" value={baseUrl} disabled={locked} autoComplete="off" spellCheck={false} maxLength={2048} placeholder={t("settings.harness.endpoint.baseUrlPlaceholder")} onChange={(event) => { setBaseUrl(event.target.value); setError(""); }} />

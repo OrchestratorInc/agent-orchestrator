@@ -30,6 +30,7 @@ import (
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	subagentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/subagent"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/secretrequest"
 )
 
@@ -178,6 +179,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/conversation/inputs/{requestId}/resolve", c.resolveInput)
 	r.Post("/sessions/{sessionId}/conversation/questions", c.askQuestions)
 	r.Post("/sessions/{sessionId}/conversation/secrets", c.requestSecret)
+	r.Post("/sessions/{sessionId}/conversation/quick-replies", c.suggestReplies)
 	r.Post("/sessions/{sessionId}/conversation/objective-suggestion", c.suggestObjective)
 	r.Post("/sessions/{sessionId}/conversation/interrupt", c.interrupt)
 	r.Post("/sessions/{sessionId}/stop-turn", c.stopTurn)
@@ -1683,6 +1685,39 @@ func (c *ConversationsController) requestSecret(w http.ResponseWriter, r *http.R
 	envelope.WriteJSON(w, http.StatusOK, RequestConversationSecretResponse{Status: answer.Status, RequestID: answer.RequestID, Files: files})
 }
 
+func (c *ConversationsController) suggestReplies(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(interface {
+		SuggestReplies(context.Context, domain.SessionID, []quickreply.Reply) error
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/quick-replies")
+		return
+	}
+	var req SuggestConversationRepliesRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	replies := make([]quickreply.Reply, 0, len(req.Replies))
+	for _, reply := range req.Replies {
+		replies = append(replies, quickreply.Reply(reply))
+	}
+	replies, err := quickreply.Validate(replies)
+	if err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_QUICK_REPLIES_INVALID", err.Error(), nil)
+		return
+	}
+	err = svc.SuggestReplies(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), replies)
+	if errors.Is(err, chatsvc.ErrQuickRepliesOrchestratorOnly) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "NOT_ORCHESTRATOR", err.Error(), nil)
+		return
+	}
+	if err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (c *ConversationsController) suggestObjective(w http.ResponseWriter, r *http.Request) {
 	svc, ok := c.Svc.(interface {
 		SuggestObjective(ctx context.Context, id domain.SessionID, objective string, prWatch bool) error
@@ -2173,6 +2208,7 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 			Diff:            turnDiffPayload(turn.Diff),
 			Artifacts:       turnArtifactsPayload(turn.Artifacts),
 			Plan:            turnPlanPayload(turn.Plan),
+			QuickReplies:    quickRepliesPayload(turn.QuickReplies),
 			RolledBack:      turn.RolledBackAt != nil,
 			SwitchTo:        queuedSwitchTarget(turn),
 			ResetContext:    turn.State == domain.TurnStateQueued && chatsvc.QueuedSwitchResetsContext(turn.ProviderSwitchJSON),
@@ -2406,6 +2442,17 @@ func turnPlanPayload(plan *domain.ConversationPlan) *ConversationPlanResponse {
 			Status: string(step.Status),
 			Worked: step.Worked,
 		})
+	}
+	return out
+}
+
+func quickRepliesPayload(quick *domain.ConversationQuickReplies) *ConversationQuickRepliesResponse {
+	if quick == nil {
+		return nil
+	}
+	out := &ConversationQuickRepliesResponse{Replies: make([]ConversationQuickReply, 0, len(quick.Replies)), Sequence: quick.Sequence}
+	for _, reply := range quick.Replies {
+		out.Replies = append(out.Replies, ConversationQuickReply(reply))
 	}
 	return out
 }

@@ -222,6 +222,19 @@ export interface ConversationTurn {
 	artifacts?: TurnArtifactChange[];
 	/** The agent's plan for this turn, or absent when it made none. */
 	plan?: ConversationPlan;
+	/** The replies the orchestrator offered with this turn's message; stale once the user wrote after `sequence`. */
+	quickReplies?: TurnQuickReplies;
+}
+
+export interface QuickReply {
+	label: string;
+	text: string;
+	recommended?: boolean;
+}
+
+export interface TurnQuickReplies {
+	replies: QuickReply[];
+	sequence: number;
 }
 
 /** How a file changed. The daemon's neutral names, not a provider's. */
@@ -1348,7 +1361,7 @@ export function isUserQueuePrompt(item: ConversationItem): item is ConversationM
  * beside it. One that ran a tool or changed a file first stays, so that work
  * stays in the chat.
  */
-export function hiddenTimelineTurnIds(snapshot: ConversationSnapshot): Set<string> {
+export function hiddenTimelineTurnIds(snapshot: Pick<ConversationSnapshot, "items" | "turns">): Set<string> {
 	const humanPromptTurnIds = new Set<string>();
 	for (const item of snapshot.items) {
 		if (isUserQueuePrompt(item) && item.turnId) {
@@ -1374,7 +1387,7 @@ export function hiddenTimelineTurnIds(snapshot: ConversationSnapshot): Set<strin
 const TURN_WORK_ACTIVITY_KINDS: ReadonlySet<ActivityKind> = new Set(["command", "file_change", "mcp_tool", "ao_action"]);
 
 /** The turns that ran a tool or changed a file, so sending one again could repeat that. */
-export function turnsThatDidWork(snapshot: ConversationSnapshot): Set<string> {
+export function turnsThatDidWork(snapshot: Pick<ConversationSnapshot, "items" | "turns">): Set<string> {
 	const turnIds = new Set<string>();
 	for (const turn of snapshot.turns) if (turn.diff?.files.length || turn.artifacts?.length) turnIds.add(turn.id);
 	for (const item of snapshot.items) {

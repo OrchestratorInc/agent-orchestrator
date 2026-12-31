@@ -16,8 +16,8 @@ export type PRTabsState = {
 	active: string | null;
 	/** What the last open asked to show, and a count so asking twice scrolls again. */
 	request?: { url: string; section: PRTabSection; key: number };
-	/** The PR last asked for in the right sidebar (the modular sidebar's home for PRs, one tab each), and what it was asked to show. */
-	sidebar?: { url: string; section: PRTabSection; key: number };
+	/** The PR last asked for in the right sidebar (the modular sidebar's home for PRs, one tab each), and what it was asked to show: `comment` is the anchor of the one a link names. */
+	sidebar?: { url: string; section: PRTabSection; key: number; comment?: string };
 };
 
 const EMPTY: PRTabsState = { open: [], active: null };
@@ -69,16 +69,16 @@ export function openPRTab(sessionKey: string, url: string, section: PRTabSection
 }
 
 /** Shows a PR in the right sidebar's PR tab, on the part asked for. */
-export function showPRInSidebar(sessionKey: string, url: string, section: PRTabSection = "summary"): void {
+export function showPRInSidebar(sessionKey: string, url: string, section: PRTabSection = "summary", comment?: string): void {
 	const current = bySession.get(sessionKey) ?? EMPTY;
-	update(sessionKey, { ...current, sidebar: { url, section, key: ++requestKey } });
+	update(sessionKey, { ...current, sidebar: { url, section, key: ++requestKey, comment } });
 }
 
-export function openPR(sessionKey: string, url: string, section: PRTabSection = "summary"): void {
+export function openPR(sessionKey: string, url: string, section: PRTabSection = "summary", comment?: string): void {
 	const ui = useUiStore.getState();
 	// The same PR already open under another spelling of its URL keeps its tab.
 	const view = ui.inspectorSessions[sessionKey]?.openTabs?.find((tab) => samePRUrl(prSidebarUrl(tab), url)) ?? prSidebarView(url);
-	showPRInSidebar(sessionKey, prSidebarUrl(view)!, section);
+	showPRInSidebar(sessionKey, prSidebarUrl(view)!, section, comment);
 	ui.openInspectorTab(sessionKey, view);
 	ui.setInspectorOpen(sessionKey, true);
 }

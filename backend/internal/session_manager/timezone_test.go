@@ -5,9 +5,39 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 )
+
+func TestNamedLocation(t *testing.T) {
+	kolkata, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newYork, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unnamed := time.FixedZone("Local", 5*60*60)
+	for _, test := range []struct {
+		name  string
+		zone  string
+		local *time.Location
+		want  string
+	}{
+		{"a resolved name", "Asia/Kolkata", kolkata, "Asia/Kolkata"},
+		{"a server in UTC", "", time.UTC, "UTC"},
+		{"an empty TZ runs in UTC whatever /etc/localtime names", "Asia/Kolkata", time.UTC, "UTC"},
+		{"a stale name for another clock", "Europe/Paris", kolkata, "Asia/Kolkata"},
+		{"a zone with clock changes", "America/New_York", newYork, "America/New_York"},
+		{"an unknown zone keeps the machine's", "", unnamed, "Local"},
+	} {
+		if got := namedLocation(test.zone, test.local); got.String() != test.want {
+			t.Errorf("%s: %q, want %q", test.name, got, test.want)
+		}
+	}
+}
 
 func TestResolveTimeZone(t *testing.T) {
 	link := func(target string) func(string) (string, error) {
