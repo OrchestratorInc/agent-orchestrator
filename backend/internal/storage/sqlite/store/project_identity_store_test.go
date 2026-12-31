@@ -376,3 +376,53 @@ func TestReadOnlySourceFromBeforeDefaultColorsListsItsProjects(t *testing.T) {
 		t.Fatalf("projects from an older source = %+v, %v; want web with no default color", projects, err)
 	}
 }
+
+// A question an app restart cut off is asked again, once per lost turn, and never once the user saw it or went on.
+func TestOpeningQuestionIsSentAgainOnlyWhenLost(t *testing.T) {
+	ctx := context.Background()
+	s, session, conversation := seededChatConversation(t)
+	const id = "orchestrator-greeting:web:focus"
+	send := func(turn, messageID string, origin domain.MessageOrigin) {
+		t.Helper()
+		if _, err := s.AppendUserMessage(ctx, conversation.ID, session.ID, "generation-root",
+			domain.ConversationMessage{ID: "m-" + turn, Origin: origin, Text: turn, ClientMessageID: messageID}, turn, testNow); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.BindTurnToProvider(ctx, turn, "p-"+turn, testNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fail := func(turn string) {
+		t.Helper()
+		if err := s.SettleTurn(ctx, conversation.ID, "p-"+turn, domain.TurnStateFailed, "controller ended", testNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(when string, want domain.OpeningQuestion) {
+		t.Helper()
+		if got, err := s.OpeningQuestion(ctx, conversation.ID, id); err != nil || got != want {
+			t.Fatalf("%s: %+v, %v; want %+v", when, got, err, want)
+		}
+	}
+	expect("never sent", domain.OpeningQuestion{MessageID: id})
+	send("one", id, domain.MessageOriginAutomation)
+	expect("introducing itself", domain.OpeningQuestion{MessageID: id, Sent: true, Running: true})
+	fail("one")
+	expect("cut off", domain.OpeningQuestion{MessageID: id + ":one", Lost: true})
+	send("two", id+":one", domain.MessageOriginAutomation)
+	fail("two")
+	expect("cut off again", domain.OpeningQuestion{MessageID: id + ":two", Lost: true})
+	send("three", id+":two", domain.MessageOriginAutomation)
+	if err := s.UpsertActivity(ctx, conversation.ID, "p-three", domain.ConversationActivity{
+		ID: "card", Kind: domain.ActivityKindUserInput, Status: domain.ActivityStatusPending, RequestID: "ask", ProviderItemID: "ask"}, testNow); err != nil {
+		t.Fatal(err)
+	}
+	fail("three")
+	expect("cut off with the question open", domain.OpeningQuestion{MessageID: id + ":two", Sent: true, Lost: true})
+
+	s, session, conversation = seededChatConversation(t)
+	send("one", id, domain.MessageOriginAutomation)
+	fail("one")
+	send("own", "typed", domain.MessageOriginHuman)
+	expect("the user went on without it", domain.OpeningQuestion{MessageID: id, Sent: true})
+}

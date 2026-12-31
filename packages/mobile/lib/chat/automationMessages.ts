@@ -81,12 +81,16 @@ export const sharedFrom = cachedBy((item): { name: string; body: string } | null
 	if (raw === undefined || !sender?.trim()) return null;
 	const text = humanVisibleText(raw);
 	const via = VIA_PREFIX.exec(text);
-	return via ? { name: sender.trim(), body: text.slice(via[0].length) } : null;
+	if (!via) return null;
+	const body = text.slice(via[0].length);
+	// The agent may have typed its own header after the one `ao send` wrote.
+	const host = item.kind === "message" ? item.senderHost : item.detail?.senderHost;
+	return { name: sender.trim(), body: host?.sessionId ? stripSenderPrefix(body, host.sessionId) : body };
 });
 
 export function stripSenderPrefix(text: string, senderSessionId: string): string {
 	const escaped = senderSessionId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	return text.replace(new RegExp(`^\\[from (?:worker\\s+)?${escaped}(?:\\s+"[^"]*")?\\]\\s*`), "");
+	return text.replace(new RegExp(`^(?:\\[(?:from|via) (?:worker\\s+)?${escaped}(?:\\s+"[^"]*")?\\]\\s*)+`), "");
 }
 
 /** Items never change in place, so each is parsed once however often the timeline renders. */
@@ -96,6 +100,11 @@ function cachedBy<T>(read: (item: ConversationItem) => T): (item: ConversationIt
 		if (!cache.has(item)) cache.set(item, read(item));
 		return cache.get(item)!;
 	};
+}
+
+/** AO Cloud's copy of a message that mentioned this orchestrator in another chat. Someone waits for its answer, so it and the reply show. */
+export function isRelayedMention(item: ConversationItem): boolean {
+	return item.kind === "message" && item.role === "user" && item.origin === "automation" && Boolean(item.clientMessageId?.startsWith("orchestrator-mention:"));
 }
 
 /** What a worker sent, when this message is one: a direct `ao send` or a batch of reports. */
@@ -113,7 +122,8 @@ export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
 			createdAt: item.createdAt,
 		}];
 	}
-	if (item.role !== "user" || item.origin === "human") return [];
+	// A relayed mention names the chat it came from, but a person wrote it, not that chat's agent.
+	if (item.role !== "user" || item.origin === "human" || isRelayedMention(item)) return [];
 	const prefix = SENDER_PREFIX.exec(item.text);
 	const sender = item.senderSessionId?.trim() || prefix?.[1];
 	if (sender) {
@@ -448,6 +458,14 @@ export const automationOf = cachedBy((item): Automation | null =>
 	item.kind !== "message" || item.role !== "user" || item.origin === "human" || item.senderSessionId ? null
 		: item.pullRequestEvent ?? (/^\s*\[from /.test(item.text) ? null : readAutomation(item.text)),
 );
+
+/** What an automation steer is, read as `automationOf` reads a message: null for a person's or an agent's steer. */
+export const steeredAutomationOf = cachedBy((item): Automation | null => {
+	const detail = item.kind === "activity" ? item.detail : undefined;
+	if (detail?.origin !== "automation" || detail.senderSessionId) return null;
+	const text = detail.text ?? "";
+	return detail.pullRequestEvent ?? (/^\s*\[from /.test(text) ? null : readAutomation(text));
+});
 
 /* -------------------------------------------------------------------------- */
 /* pull request feedback                                                       */

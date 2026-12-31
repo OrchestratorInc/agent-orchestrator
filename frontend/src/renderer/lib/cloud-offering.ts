@@ -62,6 +62,7 @@ export const AUTOMATION_CALLS_FEATURE = "automations.call";
 export const SERVICE_KEYS_FEATURE = "service-keys";
 /** The control plane keeps write-only secrets for Cloud sessions (AO_CLOUD_SECRETS). */
 export const SECRETS_FEATURE = "secrets";
+export const COMMAND_RUNS_FEATURE = "session.commandRuns";
 /**
  * Offering feature of a control plane that takes createSession's nameFromPrompt
  * and titles such a session from its prompt once it starts. Only then may a
@@ -87,6 +88,10 @@ export const ORCHESTRATOR_OBJECTIVES_FEATURE = "orchestrator.objectives";
  * up (listProjectFollowUps, cancelProjectFollowUp). Without it a client shows none of them.
  */
 export const ORCHESTRATOR_FOLLOW_UPS_FEATURE = "orchestrator.follow-ups";
+/** Offering feature of a control plane that passes a message on to the other Cloud orchestrators it mentions. */
+export const ORCHESTRATOR_MENTIONS_FEATURE = "mentions.orchestrators";
+/** Offering feature of a control plane that lists what waits for the user in an orchestrator's project (listNeedsYou). */
+export const ORCHESTRATOR_NEEDS_YOU_FEATURE = "orchestrator.needs-you";
 /**
  * Offering feature the control plane sends while @mentions and comment threads
  * are on for its deployment: the @ menu's people and teams, comments
@@ -100,6 +105,7 @@ export const MENTIONS_FEATURE = "mentions";
  * Without it the Desktop tab doesn't show and nothing polls the desktop.
  */
 export const CLOUD_DESKTOP_FEATURE = "cloud-desktop";
+export const REPOSITORY_REQUESTS_FEATURE = "repository-requests";
 /**
  * Offering feature the control plane sends when the org may run sessions on
  * its own compute accounts (bring-your-own compute): Settings > Compute, the

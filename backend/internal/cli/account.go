@@ -49,6 +49,7 @@ type sessionAgentAccounts struct {
 type switchSessionAccountRequest struct {
 	AccountID string `json:"accountId"`
 	StopTurn  bool   `json:"stopTurn,omitempty"`
+	Resume    bool   `json:"resumeUsageLimit,omitempty"`
 }
 
 type accountTransition struct {
@@ -69,6 +70,10 @@ func (m *accountTransition) matches(sessionID, accountID string) bool {
 type switchSessionAccountResponse struct {
 	SessionID  string            `json:"sessionId"`
 	Transition accountTransition `json:"transition"`
+	// ResumeTurnID is the request --resume runs again.
+	ResumeTurnID  string `json:"resumeTurnId,omitempty"`
+	ResumeHarness string `json:"resumeHarness,omitempty"`
+	Resumed       bool   `json:"resumed,omitempty"`
 }
 
 type sessionTransitionStatus struct {
@@ -80,7 +85,7 @@ var accountSwitchPoll = time.Second
 func newAccountCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "account",
-		Short: "List Claude Code, Codex, Antigravity (agy) and OpenCode subscription accounts, set the default, and move a session to another account",
+		Short: "List Claude Code, Codex, Antigravity (agy), OpenCode and Grok subscription accounts, set the default, and move a session to another account",
 	}
 	cmd.AddCommand(newAccountListCommand(ctx), newAccountDefaultCommand(ctx), newAccountShowCommand(ctx), newAccountSwitchCommand(ctx))
 	return cmd
@@ -99,8 +104,10 @@ func accountProvider(agent string) (string, error) {
 	case "opencode", "opencode-v2":
 		// Both OpenCode harnesses use the same OpenCode account provider.
 		return "opencode", nil
+	case "grok":
+		return "grok", nil
 	}
-	return "", usageError{fmt.Errorf("--agent must be claude-code, codex, agy, or opencode, got %q", agent)}
+	return "", usageError{fmt.Errorf("--agent must be claude-code, codex, agy, opencode, or grok, got %q", agent)}
 }
 
 func newAccountListCommand(ctx *commandContext) *cobra.Command {
@@ -136,7 +143,7 @@ func newAccountListCommand(ctx *commandContext) *cobra.Command {
 			return writeAccountList(cmd, accounts)
 		},
 	}
-	cmd.Flags().StringVar(&agent, "agent", "", "Only this agent's accounts: claude-code, codex, agy, or opencode")
+	cmd.Flags().StringVar(&agent, "agent", "", "Only this agent's accounts: claude-code, codex, agy, opencode, or grok")
 	cmd.Flags().BoolVar(&refresh, "refresh", false, "Read each account's sign-in and limits again instead of using cached values")
 	ctx.bindJSON(cmd, &asJSON)
 	return cmd
@@ -300,14 +307,17 @@ func accountSessionID(args []string) (string, error) {
 }
 
 func newAccountSwitchCommand(ctx *commandContext) *cobra.Command {
-	var stopTurn, wait bool
+	var stopTurn, wait, resume bool
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "switch <session-id> <account-id>",
 		Short: "Move a session to another account; the agent continues the same conversation there",
 		Long: "Move a session to another account. The agent restarts in the same conversation on the new account.\n" +
 			"A working agent finishes its turn first, unless --stop-turn stops it now.\n" +
-			"An agent that moves its own session without --stop-turn moves after its turn ends, so do not pass --wait then.",
+			"An agent that moves its own session without --stop-turn moves after its turn ends, so do not pass --wait then.\n" +
+			"--resume waits for the move, then runs the request the old account's usage limit stopped again, ahead of the messages\n" +
+			"queued behind it. If the session is already on the account, it only resumes. It keeps the queue, so it does not go with --stop-turn.\n" +
+			"An Orchestrator V2 orchestrator moves only itself and its own workers; others are refused with NOT_YOUR_WORKER.",
 		Args: exactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sessionID, err := normalizeSessionID(args[0])
@@ -318,26 +328,50 @@ func newAccountSwitchCommand(ctx *commandContext) *cobra.Command {
 			switch {
 			case accountID == "":
 				return usageError{fmt.Errorf("account id is required; run `ao account ls`")}
-			case !wait && cmd.Flags().Changed("timeout"):
-				return usageError{fmt.Errorf("--timeout needs --wait")}
+			case resume && stopTurn:
+				return usageError{fmt.Errorf("--resume keeps the session's queued messages, so it does not go with --stop-turn")}
+			case resume && sessionID == ctx.fromSession:
+				return usageError{fmt.Errorf("this session moves after its turn ends; omit --resume")}
+			case !wait && !resume && cmd.Flags().Changed("timeout"):
+				return usageError{fmt.Errorf("--timeout needs --wait or --resume")}
 			case timeout <= 0:
 				return usageError{fmt.Errorf("--timeout must be positive")}
 			case wait && !stopTurn && sessionID == ctx.fromSession:
 				return usageError{fmt.Errorf("this session moves after its turn ends; omit --wait")}
 			}
 			var res switchSessionAccountResponse
-			if err := ctx.putJSON(cmd.Context(), "agents/accounts/sessions/"+url.PathEscape(sessionID), switchSessionAccountRequest{AccountID: accountID, StopTurn: stopTurn}, &res); err != nil {
+			err = ctx.putJSON(cmd.Context(), "agents/accounts/sessions/"+url.PathEscape(sessionID), switchSessionAccountRequest{AccountID: accountID, StopTurn: stopTurn, Resume: resume}, &res)
+			alreadyThere := resume && refusedWithCode(err, "AGENT_ACCOUNT_UNCHANGED")
+			if alreadyThere {
+				res, err = switchSessionAccountResponse{SessionID: sessionID}, nil
+			}
+			if err != nil {
 				return err
 			}
-			if res.SessionID != sessionID || !res.Transition.matches(sessionID, accountID) {
+			if !alreadyThere && (res.SessionID != sessionID || !res.Transition.matches(sessionID, accountID)) {
 				return fmt.Errorf("could not confirm the move of %s to %s; check `ao account show %s` before retrying", sessionID, accountID, sessionID)
 			}
-			if wait {
+			if (wait || resume) && !alreadyThere {
 				res.Transition, err = ctx.awaitAccountSwitch(cmd.Context(), sessionID, accountID, res.Transition, timeout)
 			}
 			move := res.Transition
 			if err == nil && move.Phase.Terminal() && move.Phase != domain.SessionInterfaceTransitionCompleted {
 				err = fmt.Errorf("move of %s to %s ended %s: %s; check `ao account show %s`", sessionID, accountID, move.Phase, dash(cmp.Or(move.ErrorDetail, move.ErrorCode)), sessionID)
+			}
+			line := fmt.Sprintf("moving %s to %s (transition %s, %s)", sessionID, accountID, move.ID, move.Phase)
+			switch {
+			case alreadyThere:
+				line = fmt.Sprintf("%s is already on %s", sessionID, accountID)
+			case move.Phase == domain.SessionInterfaceTransitionCompleted:
+				line = fmt.Sprintf("moved %s to %s", sessionID, accountID)
+			}
+			if resume && err == nil {
+				if err = ctx.resumeUsageLimit(cmd.Context(), sessionID, usageLimitResume{TurnID: res.ResumeTurnID, AccountID: accountID, Harness: res.ResumeHarness}); err != nil {
+					err = fmt.Errorf("%s, but %w", line, err)
+				} else {
+					res.Resumed = true
+					line += "\nresumed the usage-limited request of " + sessionID
+				}
 			}
 			out := cmd.OutOrStdout()
 			if ctx.json {
@@ -348,18 +382,15 @@ func newAccountSwitchCommand(ctx *commandContext) *cobra.Command {
 			if err != nil || ctx.json {
 				return err
 			}
-			if move.Phase == domain.SessionInterfaceTransitionCompleted {
-				_, err = fmt.Fprintf(out, "moved %s to %s\n", sessionID, accountID)
-			} else {
-				_, err = fmt.Fprintf(out, "moving %s to %s (transition %s, %s)\n", sessionID, accountID, move.ID, move.Phase)
-			}
+			_, err = fmt.Fprintln(out, line)
 			return err
 		},
 	}
 	markJSON(cmd)
 	cmd.Flags().BoolVar(&stopTurn, "stop-turn", false, "Stop a turn in progress now instead of waiting for it to finish")
 	cmd.Flags().BoolVar(&wait, "wait", false, "Wait until the move completes or fails")
-	cmd.Flags().DurationVar(&timeout, "timeout", 3*time.Minute, "How long --wait waits")
+	cmd.Flags().BoolVar(&resume, "resume", false, "Wait for the move, then run the request a usage limit stopped again, keeping the queue")
+	cmd.Flags().DurationVar(&timeout, "timeout", 3*time.Minute, "How long --wait and --resume wait")
 	return cmd
 }
 

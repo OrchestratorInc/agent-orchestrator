@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/forgecli"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -106,9 +107,6 @@ const defaultGHTokenCacheTTL = 5 * time.Minute
 // rotated token is picked up on the next call. Tests inject GH so the gh
 // binary is never required.
 type GHTokenSource struct {
-	// GH is the shell-out hook. Production leaves this nil and falls back
-	// to `exec.CommandContext("gh", "auth", "token")`; tests inject a
-	// fake to avoid touching the real binary.
 	GH func(ctx context.Context) (string, error)
 	// TokenTTL is how long a successful read is memoized. Zero means use
 	// defaultGHTokenCacheTTL.
@@ -170,7 +168,11 @@ func (s *GHTokenSource) ttl() time.Duration {
 }
 
 func ghAuthToken(ctx context.Context) (string, error) {
-	out, err := aoprocess.CommandContext(ctx, "gh", "auth", "token").Output()
+	path, err := forgecli.LookPath(ctx, "gh")
+	if err != nil {
+		return "", err
+	}
+	out, err := aoprocess.CommandContext(ctx, path, "auth", "token").Output()
 	if err != nil {
 		return "", err
 	}

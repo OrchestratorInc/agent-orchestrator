@@ -1,4 +1,5 @@
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import { appI18n } from "../i18n";
 import { aoBridge } from "./bridge";
 import { apiClient, getApiBaseUrl } from "./api-client";
 import type { DictationEvent } from "../../shared/dictation";
@@ -10,6 +11,7 @@ import {
 	dictationStopAfterSilenceMs,
 	migrateDictationLanguage,
 } from "./dictation-preferences";
+import { dictationSoundsEnabled } from "./dictation-sound";
 import workletURL from "./dictation-worklet.js?url&no-inline";
 
 const listeners = new Set<(event: DictationEvent) => void>();
@@ -19,6 +21,12 @@ let finishRequested = false;
 const emit = (event: DictationEvent) => {
 	for (const listener of listeners) listener(event);
 };
+
+function captureFailure(error: unknown): string {
+	if (error instanceof Error && error.name === "OverconstrainedError")
+		return appI18n.t("dictation.microphoneNotConnected", { settings: appI18n.t("settings.title"), dictation: appI18n.t("settings.dictation") });
+	return (error instanceof Error && error.message) || appI18n.t("dictation.microphoneFailed");
+}
 
 /** Native macOS dictation runs in the desktop app's helper; a plain browser has no bridge to it. */
 export function nativeDictationAvailable(): boolean {
@@ -105,6 +113,8 @@ export const dictationClient = {
 		let engineReady = false;
 		let stopAfterFlush = false;
 		let stopSent = false;
+		let loadingAnnounced = false;
+		let detectSpeechAfter = 0;
 		let queued: ArrayBuffer[] = [];
 		let queuedBytes = 0;
 		let capturedBytes = 0;
@@ -211,6 +221,7 @@ export const dictationClient = {
 				if (event.type === "listening") {
 					engineReady = true;
 					pump();
+					if (loadingAnnounced) emit({ type: "engine", ready: true });
 					return;
 				}
 				if (event.type === "end" || event.type === "error") cleanup();
@@ -260,7 +271,7 @@ export const dictationClient = {
 				pump();
 				const rms = Math.sqrt(block.reduce((sum, sample) => sum + sample * sample, 0) / block.length);
 				emit({ type: "levels", values: [Math.min(1, Math.max(0, (20 * Math.log10(Math.max(rms, 1e-6)) + 60) / 50))] });
-				if (rms > 0.012) {
+				if (rms > 0.012 && performance.now() >= detectSpeechAfter) {
 					spoke = true;
 					silentMs = 0;
 				} else if (spoke && silenceMs > 0 && !autoStopped) {
@@ -284,13 +295,16 @@ export const dictationClient = {
 			// so the system's first-use microphone prompt, which takes focus, cannot end it.
 			onBlur = stopAutomatically;
 			window.addEventListener("blur", onBlur);
+			if (dictationSoundsEnabled()) detectSpeechAfter = performance.now() + 250;
 			emit({ type: "listening" });
+			if (!engineReady) {
+				loadingAnnounced = true;
+				emit({ type: "engine", ready: false });
+			}
 		};
 		if (finishRequested) void session.stop().catch((error) => fail(error.message));
 		else
-			void capture().catch((error: unknown) =>
-				fail(error instanceof Error ? error.message : "Could not start the microphone."),
-			);
+			void capture().catch((error: unknown) => fail(captureFailure(error)));
 	},
 	async stop() {
 		finishRequested = true;

@@ -51,6 +51,13 @@ var (
 // refused the link because its Developer Mode is off.
 var ErrAgentAccountNeedsDeveloperMode = errors.New("the account's links need Windows Developer Mode")
 
+// Errors a limits read reports by problem kind.
+var (
+	ErrAgentAccountSignInExpired = errors.New("the saved sign-in has expired")
+	ErrAgentAccountNoAccess      = errors.New("the account does not report plan limits")
+	ErrAgentAccountCLIOutdated   = errors.New("the installed CLI is too old to report plan limits")
+)
+
 // AgentAccountProviderCLI reads and prepares one provider's CLI config
 // folders. home is empty for the computer's own folder. Implementations ask the
 // CLI itself; none of them reads a token.

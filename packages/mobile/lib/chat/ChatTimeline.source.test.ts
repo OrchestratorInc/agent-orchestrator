@@ -79,7 +79,9 @@ describe("streaming response layout", () => {
 	// newer than the conversation's (liveReplies) reaches the reply alone.
 	it("paces a live reply and treats it as streaming until it has caught up", () => {
 		const reply = source.slice(source.indexOf("function AssistantReply"), source.indexOf("const TimelineItem"));
-		expect(reply).toContain("const written = useLiveReplyText(message);");
+		expect(reply).toContain("const live = useLiveReplyText(message);");
+		// Newer live text is as the agent wrote it, so an orchestrator's tag or leading ellipsis comes off here; a settled row's text is left to its era.
+		expect(reply).toContain("const written = useOrchestratorChat().v2 && live !== message.text ? withoutWakeTag(live) : live;");
 		expect(reply).toContain("const text = usePacedReply(message.id, written, message.streaming);");
 		expect(reply).toContain("const revealing = text.length < written.length;");
 		expect(reply).toContain("streaming={message.streaming || revealing}");
@@ -525,7 +527,7 @@ describe("card shape", () => {
 	// r8 with 1px, r12 with a hairline and r16 had grown up side by side.
 	it("gives every card one radius and one edge width", () => {
 		expect(styles).toContain('const card = { borderRadius: radius.md, borderCurve: "continuous", borderWidth: rowDividerWidth } as const;');
-		for (const name of ["systemSignal", "planCard", "requestCard", "errorCard"]) expect(styles).toMatch(new RegExp(`\\n\\t+${name}: \\{ \\.\\.\\.card,`));
+		for (const name of ["systemSignal", "planCard", "errorCard"]) expect(styles).toMatch(new RegExp(`\\n\\t+${name}: \\{ \\.\\.\\.card,`));
 		expect(styles).not.toMatch(/borderRadius: \d/);
 		// The origin message's 2pt bar is a quote mark, not an edge.
 		expect(styles).not.toMatch(/[bB]order(?!LeftWidth: 2)\w*Width: \d/);

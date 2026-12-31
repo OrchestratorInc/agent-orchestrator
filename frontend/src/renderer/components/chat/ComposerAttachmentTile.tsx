@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } fr
 import { useTranslation } from "react-i18next";
 import { MessageSquarePlus, Play, X } from "@/components/app-icons";
 import { isSupportedImageAttachment } from "../../hooks/useFileAttachments";
-import type { ArtifactRow } from "../../lib/artifacts";
+import { artifactTitle, type ArtifactRow } from "../../lib/artifacts";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { cn } from "../../lib/utils";
 import { artifactFileIcon } from "../artifact-file-icon";
@@ -288,7 +288,7 @@ function OpenCardButton({ name, onOpen }: { name: string; onOpen: () => void }) 
  * nothing changes shape when it lands. `status` names it while it is not
  * attached yet.
  */
-export function ComposerArtifactTile({ row, name = row.name, bytes, status, onOpen, children }: {
+export function ComposerArtifactTile({ row, name = artifactTitle(row.name), bytes, status, onOpen, children }: {
 	row: ArtifactRow;
 	name?: string;
 	bytes?: number;

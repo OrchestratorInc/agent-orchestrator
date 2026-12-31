@@ -48,11 +48,13 @@ describe("findActiveTrigger", () => {
 		expect(findActiveTrigger("mail dhruv@corethink.ai", 23)).toBeUndefined();
 	});
 
-	// Once there is a space the user has moved on to prose; holding the menu open
-	// would keep Enter hijacked.
-	it("closes the trigger at whitespace", () => {
-		expect(findActiveTrigger("@src/app more words", 19)).toBeUndefined();
+	it("keeps single spaces in an at-sign query and ends a slash query at one", () => {
+		expect(findActiveTrigger("ask @run slides", 15)).toEqual({ kind: "file", start: 4, query: "run slides" });
 		expect(findActiveTrigger("/review now", 11)).toBeUndefined();
+		expect(findActiveTrigger("@run /review now", 16)).toBeUndefined();
+		for (const text of ["meet @ 5pm", "@run  slides", "@run\nslides", `@run ${"a".repeat(80)}`]) {
+			expect(findActiveTrigger(text, text.length)).toBeUndefined();
+		}
 	});
 
 	it("reads the query up to the caret, not to the end of the text", () => {
@@ -311,6 +313,19 @@ describe("withReferences", () => {
 		]);
 		expect(rows[1]?.reference).toEqual({ kind: "session", href: "ao://sessions/p/s1", title: "Top bar fix", provider: "codex" });
 		expect(rows[2]?.reference).toEqual({ kind: "link", href: "https://github.com/o/r/pull/7" });
+	});
+
+	it("matches a session by several words and closes on prose, so Enter sends", () => {
+		const sessions = [{ href: "ao://sessions/p/s2", title: "Run slides build on this Mac", provider: "codex" }];
+		const labels = (query: string) => withReferences(rankFiles(["run.ts", "slides/index.ts"], query), { sessions, pullRequests: [] }, query, sections).map((row) => row.label);
+		for (const query of ["run ", "run sl", "Run slides build", "slides build", "run build"]) expect(labels(query)).toEqual(["Run slides build on this Mac"]);
+		for (const query of ["run it", "run slides please", "build run", "this mac "]) expect(labels(query)).toEqual([]);
+	});
+
+	it("puts a session above files that match the query less well", () => {
+		const sessions = [{ href: "ao://sessions/p/s2", title: "Run slides build", provider: "codex" }];
+		const rows = withReferences(rankFiles(["slides/index.ts"], "slides"), { sessions, pullRequests: [] }, "slides", sections);
+		expect(rows.map((row) => row.label)).toEqual(["Run slides build", "index.ts"]);
 	});
 
 	it("returns the files as they came when no session or pull request matches", () => {

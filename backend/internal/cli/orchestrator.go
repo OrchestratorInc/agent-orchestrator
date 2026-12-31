@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,6 +40,7 @@ func newOrchestratorCommand(ctx *commandContext) *cobra.Command {
 			"Same flags as `ao project set-config`.\n\n"+setConfigFlagsHelp("orchestrator")))
 	cmd.AddCommand(newOrchestratorPauseCommand(ctx, true), newOrchestratorPauseCommand(ctx, false))
 	cmd.AddCommand(newOrchestratorObjectiveRulesCommand(ctx))
+	cmd.AddCommand(newOrchestratorSuggestObjectiveCommand(ctx))
 	cmd.AddCommand(newRoutineCommandFor(ctx, "ao orchestrator routine", "orchestrator", "Wake an orchestrator on a schedule",
 		"A routine wakes the orchestrator on a 5-field cron schedule in its --timezone (default: this machine's),\n"+
 			"at most once every 15 minutes. Every run happens unless --only-if-changed skips runs when nothing changed."))
@@ -140,6 +142,45 @@ func newOrchestratorObjectiveRulesCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&morningBrief, "morning-brief", "", "on adds a daily 9 am brief, off removes the objective brief")
 	cmd.Flags().StringVar(&prWatch, "pr-watch", "", "on attaches the PR watch tool, off removes it")
 	cmd.Flags().StringVar(&prWatchLimit, "pr-watch-limit", "", fmt.Sprintf("How many PRs it may watch at once, 1 to %d, or all for %d", domain.MaxWatchedPRs, domain.MaxWatchedPRs))
+	ctx.bindJSON(cmd, &asJSON)
+	return cmd
+}
+
+// suggestObjectiveRequest mirrors the daemon's SuggestObjectiveRequest.
+type suggestObjectiveRequest struct {
+	Objective string `json:"objective"`
+	PRWatch   bool   `json:"prWatch,omitempty"`
+}
+
+func newOrchestratorSuggestObjectiveCommand(ctx *commandContext) *cobra.Command {
+	var asJSON bool
+	var req suggestObjectiveRequest
+	cmd := &cobra.Command{
+		Use:   "suggest-objective --objective <text> [--pr-watch]",
+		Short: "Ask the user whether to make this your objective",
+		Long: "Ask the user, in a card in your chat, whether to make this your objective. It is saved, with a daily check,\n" +
+			"only if they say yes or write their own there. For an orchestrator whose project moved to V2 without an objective, once.",
+		Args: noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+			if sessionID == "" {
+				return usageError{errors.New("usage: ao orchestrator suggest-objective must run inside the orchestrator's session (AO_SESSION_ID is not set)")}
+			}
+			if req.Objective = strings.TrimSpace(req.Objective); req.Objective == "" {
+				return usageError{errors.New("usage: --objective is required")}
+			}
+			if err := ctx.postJSON(cmd.Context(), "sessions/"+url.PathEscape(sessionID)+"/conversation/objective-suggestion", req, nil); err != nil {
+				return err
+			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), map[string]string{"status": "asked", "objective": req.Objective})
+			}
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), "The user sees the question in your chat. Carry on with your work; do not ask it again. Their answer comes as their message.")
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&req.Objective, "objective", "", "The objective, one short sentence in the user's terms")
+	cmd.Flags().BoolVar(&req.PRWatch, "pr-watch", false, "Offer to watch pull requests for it")
 	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }

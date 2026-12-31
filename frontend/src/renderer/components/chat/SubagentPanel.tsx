@@ -24,24 +24,24 @@ import {
 	SubagentTypeLabel,
 	useNow,
 } from "./SubagentTeam";
+import { ProviderMark } from "./ProviderMark";
 import { SubagentComposer } from "./SubagentComposer";
 import { SubagentTranscript } from "./SubagentTranscript";
-import { TurnSettingsBar } from "./TurnSettingsBar";
 import { isSubagentSpawn, isUnfinished, launchedSession, nestedSubagents, readSubagent, sessionChildTranscript, type Subagent, type SubagentEntry, type SubagentRef, type SubagentSession } from "./subagent-team";
 import { SubagentSourceContext } from "../../hooks/subagent-source";
+import { agentModelDisplayLabel } from "../../lib/agent-model-choices";
+import { readableModelLabel } from "../../lib/model-variants";
 import { BubbleReplies, ChatHostId, LiveWorkingMarkOverride } from "./ChatTimelineItems";
 import { ChatLinkSessionScope, ChatSubagentLinks } from "./ChatMarkdown";
 import { useWorkerUpdateIndex } from "./WorkerUpdates";
 import { ChatImageSessionScope } from "./chat-image-source";
-import { activeTurn, hiddenTimelineTurnIds, type ChatModel, type TurnSettings } from "../../types/conversation";
+import { activeTurn, hiddenTimelineTurnIds, type ChatModel } from "../../types/conversation";
 
 const NO_MODELS: ChatModel[] = [];
 const NO_SESSIONS: ReadonlyMap<string, SubagentSession> = new Map();
 
 /** A section lists this many children, newest first; the rest fold behind Show more. */
 const ROWS_COLLAPSED = 10;
-const NO_SETTINGS: TurnSettings = {};
-const IGNORE_SETTINGS = () => {};
 
 /**
  * What a chat host gives the timeline so it can show subagents in the inspector.
@@ -138,6 +138,7 @@ export function SubagentPanel({
 					session={sessions?.get(launchedSession(open.launch) ?? "")}
 					harness={harness}
 					models={models}
+					modelsHarness={harness}
 					now={now}
 					onBack={inTab ? undefined : back}
 					autoFocusBack={focusBackFor === open.launch.id}
@@ -263,7 +264,7 @@ function SubagentListRow({
 			<SubagentAvatar harness={agent.harness ?? harness} state={agent.state} centered />
 			<span className="min-w-0 truncate text-foreground">{agent.title}</span>
 			<SubagentTypeLabel agent={agent} />
-			<span className="flex flex-1 items-center justify-end gap-2">
+			<span className="ml-auto flex shrink-0 items-center gap-2">
 				<StateGlyph state={agent.state} />
 				{elapsed ? <span className="shrink-0 text-caption tabular-nums text-passive">{elapsed}</span> : null}
 				<ChevronRight
@@ -282,6 +283,7 @@ function SubagentConversation({
 	parentTitle,
 	harness,
 	models,
+	modelsHarness,
 	now,
 	onBack,
 	autoFocusBack,
@@ -294,6 +296,8 @@ function SubagentConversation({
 	parentTitle?: string;
 	harness?: string;
 	models: ChatModel[];
+	/** The agent whose list `models` is; a nested child's `harness` is its parent's instead. */
+	modelsHarness?: string;
 	now: number;
 	/** Unset in the child's own tab, which already names it and closes it. */
 	onBack?: () => void;
@@ -344,10 +348,27 @@ function SubagentConversation({
 		[nested],
 	);
 	const elapsed = elapsedLabel(agent, now);
+	const childHarness = session?.harness ?? agent.harness ?? harness;
+	const ranModel = session?.model || childSnapshot?.turns.findLast((turn) => turn.model)?.model || agent.model;
+	const ranModelLabel = useMemo(() => {
+		if (!ranModel) return undefined;
+		const catalog = childHarness === modelsHarness ? models : NO_MODELS;
+		if (ranModel === "default") {
+			const listed = catalog.find((model) => model.default)?.displayName;
+			return listed ? agentModelDisplayLabel(childHarness, listed) : t("agentSwitch.defaultModel");
+		}
+		// A family alias such as "haiku" can run an older model than today's list names, so it gets no version.
+		const alias = !/\d/.test(ranModel.replace(/\[.*$/, ""));
+		const listed = alias ? undefined : catalog.find((model) => model.id === ranModel)?.displayName;
+		return agentModelDisplayLabel(childHarness, listed ?? readableModelLabel(ranModel));
+	}, [childHarness, modelsHarness, models, ranModel, t]);
 	const backLabel = parentTitle ?? t("chat.subagent.panel.back");
 	const backButton = useRef<HTMLButtonElement>(null);
+	const quietFocus = useRef(false);
 	useEffect(() => {
-		if (autoFocusBack) backButton.current?.focus();
+		if (!autoFocusBack) return;
+		quietFocus.current = true;
+		backButton.current?.focus();
 	}, [autoFocusBack]);
 	const nestedLaunch = nested?.launches.find((entry) => entry.id === openNested);
 	if (nested && nestedLaunch) {
@@ -359,6 +380,7 @@ function SubagentConversation({
 				parentTitle={agent.title}
 				harness={agent.harness}
 				models={models}
+				modelsHarness={modelsHarness}
 				now={now}
 				onBack={() => setOpenNested(undefined)}
 				autoFocusBack
@@ -376,7 +398,12 @@ function SubagentConversation({
 				{onBack ? (
 					<>
 						<Tooltip>
-							<TooltipTrigger asChild>
+							<TooltipTrigger
+								asChild
+								onFocus={(event) => { if (quietFocus.current) event.preventDefault(); }}
+								// Still the active element when only the window lost focus: coming back stays quiet.
+								onBlur={(event) => { quietFocus.current = document.activeElement === event.currentTarget; }}
+							>
 								<Button ref={backButton} type="button" variant="ghost" size="icon-sm" aria-label={backLabel} onClick={onBack}>
 									<ArrowLeft aria-hidden="true" className="size-icon-sm" />
 								</Button>
@@ -435,7 +462,7 @@ function SubagentConversation({
 			{subagentKind && childSession && childSnapshot && !session?.isTerminated && !source.viewOnly ? (
 				<SubagentComposer sessionId={childSession} hostId={hostId} snapshot={childSnapshot} />
 			) : (
-				<ReadOnlyComposer models={models} viewOnly={source.viewOnly} />
+				<ReadOnlyComposer model={ranModelLabel} harness={childHarness} viewOnly={source.viewOnly} />
 			)}
 		</>
 	);
@@ -444,16 +471,10 @@ function SubagentConversation({
 /**
  * Where a chat has its composer, a provider's own subagent shows the side chat's composer
  * switched off: why it takes no message, in place of "Message the agent…", over the same
- * tools, each disabled.
+ * tools, each disabled. The model is the one the child ran, as text: nothing here changes it.
  */
-function ReadOnlyComposer({ models, viewOnly }: { models: ChatModel[]; viewOnly?: boolean }) {
+function ReadOnlyComposer({ model, harness, viewOnly }: { model?: string; harness?: string; viewOnly?: boolean }) {
 	const { t } = useTranslation();
-	// The control reads "Choose a model", never the catalog's default: which model the
-	// child ran is not recorded, and naming the parent's would claim it was that one.
-	const composerModels = useMemo(
-		() => (models.some((model) => model.default) ? models.map((model) => ({ ...model, default: false })) : models),
-		[models],
-	);
 	return (
 		<div className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
 			<div
@@ -476,13 +497,13 @@ function ReadOnlyComposer({ models, viewOnly }: { models: ChatModel[]; viewOnly?
 						>
 							<Plus aria-hidden="true" className="size-icon-sm" />
 						</Button>
-						<TurnSettingsBar
-							models={composerModels}
-							settings={NO_SETTINGS}
-							onChange={IGNORE_SETTINGS}
-							showApprovalMode={false}
-							disabled
-						/>
+						{model ? (
+							<span data-testid="subagent-read-only-model" className="flex min-w-0 items-center gap-1 px-3 text-control text-passive">
+								{harness ? <ProviderMark provider={harness} className="size-icon-sm" /> : null}
+								<span className="sr-only">{t("agentSwitch.model")} </span>
+								<span className="min-w-0 truncate">{model}</span>
+							</span>
+						) : null}
 					</div>
 					<Button type="button" variant="primary" size="icon-sm" shape="pill" disabled aria-label={t("sideChat.sendMessage")}>
 						<ArrowUp aria-hidden="true" className="size-icon-sm" />

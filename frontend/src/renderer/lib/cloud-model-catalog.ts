@@ -10,6 +10,8 @@ import { CloudCpError, type CloudCpChatModelsResponse } from "./cloud-cp";
  */
 export type CloudModelCatalog = CloudCpChatModelsResponse;
 
+export { namesCloudModel } from "./agent-model-choices";
+
 /** Why the control plane gave a cloud task no model list. */
 export type CloudModelCatalogGap = "legacy" | "unavailable" | "failed";
 
