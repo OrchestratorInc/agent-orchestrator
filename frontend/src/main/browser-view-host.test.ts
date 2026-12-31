@@ -4512,6 +4512,7 @@ describe("agent browser runtime", () => {
 		await expect(agentPresses()).rejects.toThrow("writing a comment");
 		expect(debuggerCommands.some(({ params }) => params?.type === "mousePressed")).toBe(false);
 		sendFromTab("browser:annotation:state", tab.webContents.id, closed);
+		await vi.waitFor(() => expect(picker()).toBe("searchForNode"));
 
 		await agentPresses();
 		const press = debuggerCommands.findIndex(({ params }) => params?.type === "mousePressed");
