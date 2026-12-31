@@ -1301,6 +1301,8 @@ export function useBrowserView({
 	const cloudSession = Boolean(cloudAgentBrowser || isCloudSession) && !sessionEnded;
 	const cloudSessionRef = useRef(cloudSession);
 	cloudSessionRef.current = cloudSession;
+	const currentSessionIdRef = useRef(sessionId);
+	currentSessionIdRef.current = sessionId;
 	useEffect(() => {
 		if (hasNativeBrowser && viewId) window.ao!.browser.setNewTabsInCloud?.(viewId, cloudSession);
 	}, [cloudSession, hasNativeBrowser, viewId]);
@@ -1360,6 +1362,7 @@ export function useBrowserView({
 					window.ao?.browser.destroy(ensured.viewId);
 					return;
 				}
+				if (currentSessionIdRef.current !== sessionId) return;
 				id = ensured.viewId;
 				viewIdRef.current = id;
 				setViewId(id);
@@ -1380,7 +1383,8 @@ export function useBrowserView({
 				// Keep the last known tabs as a fallback if the native host is briefly
 				// unavailable; opening the link remains better than dropping the click.
 			}
-			if (transientClosedRef.current) return;
+			// openTab uses the view on screen, which is another session's once the user moves on.
+			if (transientClosedRef.current || currentSessionIdRef.current !== sessionId) return;
 			// A link is the person's: it never selects or loads into an agent tab.
 			const existingTab = tabs.find(
 				(tab) =>

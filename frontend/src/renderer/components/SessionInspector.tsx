@@ -874,6 +874,13 @@ export const SessionInspector = memo(function SessionInspector({
 		return result;
 	})();
 	const openTabSet = new Set(openTabIds);
+	const lastSessionView = useRef<InspectorView | undefined>(undefined);
+	if (activeSessionTab) lastSessionView.current = view;
+	// A link in a session's tab opens the Browser over it: its chat stays mounted, so going back finds the same place.
+	const coveredSessionTab = isBrowserInspectorView(view) && lastSessionView.current && !dockedSet.has(lastSessionView.current) && openTabSet.has(lastSessionView.current)
+		? sessionTabFor(lastSessionView.current)
+		: undefined;
+	const mountedSessionTab = activeSessionTab ?? coveredSessionTab;
 	const lastBrowserActiveTabRef = useRef<{ key: string; tabId: string }>({ key: uiKey, tabId: realActiveBrowserTabId ?? "" });
 	useEffect(() => {
 		if (!modularBrowserTabs) {
@@ -1487,7 +1494,7 @@ export const SessionInspector = memo(function SessionInspector({
 					) : undefined
 				}
 				reviewsView={dockedSet.has("reviews") ? undefined : panelNodes.reviews}
-				sessionView={activeSessionTab ? <Activity mode={isInspectorVisible ? "visible" : "hidden"}>{renderSessionTab(activeSessionTab)}</Activity> : undefined}
+				sessionView={mountedSessionTab ? <Activity mode={isInspectorVisible && activeSessionTab ? "visible" : "hidden"}>{renderSessionTab(mountedSessionTab)}</Activity> : undefined}
 				summaryView={dockedSet.has("summary") ? undefined : panelNodes.summary}
 				tabStripRef={modularTabScrollRef}
 				tabs={tabs}

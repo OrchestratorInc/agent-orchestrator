@@ -3317,6 +3317,22 @@ describe("useBrowserView scroll geometry while hidden", () => {
 		expect(bridge.openTab).toHaveBeenCalledWith({ viewId: "42:sess-1", url: "https://other.example.test/" });
 	});
 
+	it("does not open a session's link in the next session's Browser when the user switches meanwhile", async () => {
+		const bridge = setupBridge();
+		const { result, rerender } = renderHook(({ sessionId }) => useBrowserView({ sessionId, active: true, poppedOut: false }), { initialProps: { sessionId: "sess-1" } });
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
+		let finish!: (state: BrowserTabsState) => void;
+		bridge.getTabs.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+		const opening = result.current.openLink("https://example.com/");
+		rerender({ sessionId: "sess-2" });
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-2"));
+		await act(async () => {
+			finish({ viewId: "42:sess-1", activeTabId: "t1", tabs: [{ id: "t1", url: "https://other.example.test/", title: "", active: true, isLoading: false }] });
+			await opening;
+		});
+		expect(bridge.openTab).not.toHaveBeenCalled();
+	});
+
 	it("keeps a newer active tab's URL and controls intact when an earlier blank-tab openLink resolves last", async () => {
 		const bridge = setupBridge();
 		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));

@@ -14,6 +14,7 @@ import type { WorkspaceSession } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import { useContentExpiredSessionsStore } from "../stores/content-expired-sessions-store";
+import { ViewedSessionBrowserContext, type ViewedSessionBrowser } from "../hooks/useSessionBrowserLink";
 import { CloudCpError } from "../lib/cloud-cp";
 import {
 	cloudTerminalKind,
@@ -443,8 +444,10 @@ function renderCachedPane({
 	focusRequested = false,
 	createMux,
 	onLinkOpen,
+	viewedBrowser,
 }: {
 	session?: WorkspaceSession;
+	viewedBrowser?: ViewedSessionBrowser;
 	sessions: WorkspaceSession[];
 	shellTerminals?: ShellTerminal[];
 	terminalTarget?: TerminalTarget;
@@ -458,22 +461,25 @@ function renderCachedPane({
 	queryClient.setQueryData(shellTerminalsQueryKey, shellTerminals);
 	const previousAO = window.ao;
 	window.ao = {} as typeof window.ao;
+	const viewedBrowserRef = { current: viewedBrowser };
 
 	const tree = (nextSession?: WorkspaceSession, nextTarget?: TerminalTarget, showPane = true) => (
 		<QueryClientProvider client={queryClient}>
 			<TooltipProvider>
 				<TerminalCacheProvider daemonReady theme="dark">
 					{showPane ? (
-						<TerminalPane
-							daemonReady
-							fontSize={12}
-							session={nextSession}
-							terminalTarget={nextTarget}
-							theme="dark"
-							focusRequested={focusRequested}
-							createMux={createMux}
-							onLinkOpen={onLinkOpen}
-						/>
+						<ViewedSessionBrowserContext.Provider value={viewedBrowserRef}>
+							<TerminalPane
+								daemonReady
+								fontSize={12}
+								session={nextSession}
+								terminalTarget={nextTarget}
+								theme="dark"
+								focusRequested={focusRequested}
+								createMux={createMux}
+								onLinkOpen={onLinkOpen}
+							/>
+						</ViewedSessionBrowserContext.Provider>
 					) : (
 						<div data-testid="away" />
 					)}
@@ -1136,6 +1142,19 @@ describe("TerminalPane replay cover", () => {
 describe("TerminalCacheProvider", () => {
 	const sessionA = { ...worker, id: "sess-a", title: "session A", terminalHandleId: "handle-a" };
 	const sessionB = { ...worker, id: "sess-b", title: "session B", terminalHandleId: "handle-b" };
+	it("opens a cached terminal's link in the Browser of the session it is shown beside", async () => {
+		const openLink = vi.fn(async () => undefined);
+		const view = renderCachedPane({ session: sessionA, sessions: [sessionA, sessionB], viewedBrowser: { session: sessionB, openLink } });
+		try {
+			await waitFor(() => expect(activeXterm()).toBeInTheDocument(), { timeout: 10_000 });
+			act(() => terminalLinkHandler?.("https://example.com/docs"));
+			expect(openLink).toHaveBeenCalledExactlyOnceWith("https://example.com/docs");
+			expect(postMock).not.toHaveBeenCalled();
+		} finally {
+			view.restore();
+		}
+	});
+
 	it("opens a standalone Cline link from the cached terminal", async () => {
 		const shell = { handleId: "cline-login", title: "Cline login", workingDir: "/repo", createdAt: "2026-11-22T00:00:00Z" } satisfies ShellTerminal;
 		const onLinkOpen = vi.fn();
