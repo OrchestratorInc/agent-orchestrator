@@ -34,7 +34,7 @@ type linkFixture struct {
 	noDaemon                                                                   bool
 	enabled, loopbackOnly, noPublicTunnel, tunnel, fixed, linked, useTailscale bool
 	accountOwner, appAccount                                                   string
-	unlinkFails, optedOut                                                      bool
+	unlinkFails                                                                bool
 	// AO Cloud.
 	listed           string // JSON for the account's hosts
 	fixedAddresses   bool
@@ -127,7 +127,11 @@ func (f *linkFixture) daemon(w http.ResponseWriter, r *http.Request, cloudURL st
 	case "POST /api/v1/mobile/disable":
 		f.enabled, f.tunnel = false, false
 	case "GET /api/v1/telemetry/identity":
-		_ = json.NewEncoder(w).Encode(map[string]any{"cloudUserId": f.appAccount, "optedOut": f.optedOut})
+		app := map[string]any{"cloudUserId": f.appAccount}
+		if f.appAccount != "" {
+			app["isSignedIn"] = true
+		}
+		_ = json.NewEncoder(w).Encode(app)
 		return
 	case "DELETE /api/v1/mobile/devices/account":
 		if f.unlinkFails {
@@ -940,12 +944,11 @@ func TestLogoutUnlinksTheMachine(t *testing.T) {
 		linked, fail bool
 		want         string
 	}{
-		{name: "linked to this account", fixture: &linkFixture{accountOwner: "user_1"}, want: "can no longer open this machine"},
+		{name: "app account unknown", fixture: &linkFixture{accountOwner: "user_1"}, want: "sign out there too"},
 		{name: "linked before owners were saved", fixture: &linkFixture{}, want: "can no longer open this machine"},
 		{name: "linked to another account", fixture: &linkFixture{accountOwner: "user_2"}, linked: true, want: "Signed out."},
 		{name: "app signed in to this account", fixture: &linkFixture{accountOwner: "user_1", appAccount: "user_1"}, linked: true, want: "app on it is still signed in"},
 		{name: "app signed in to another account", fixture: &linkFixture{accountOwner: "user_1", appAccount: "user_2"}, want: "can no longer open this machine"},
-		{name: "app account hidden by the analytics opt-out", fixture: &linkFixture{accountOwner: "user_1", optedOut: true}, want: "sign out there too"},
 		{name: "daemon stopped", fixture: &linkFixture{noDaemon: true}, linked: true, want: "was not unlinked"},
 		{name: "unlinking fails", fixture: &linkFixture{unlinkFails: true}, linked: true, fail: true},
 	} {

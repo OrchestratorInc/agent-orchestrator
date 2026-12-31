@@ -176,9 +176,9 @@ func (c *commandContext) unlinkForLogout(ctx context.Context, accountID string) 
 	}
 	var app struct {
 		CloudUserID string `json:"cloudUserId"`
-		OptedOut    bool   `json:"optedOut"`
+		IsSignedIn  *bool  `json:"isSignedIn"`
 	}
-	appKnown := c.doJSON(ctx, http.MethodGet, "telemetry/identity", nil, &app) == nil && !app.OptedOut
+	appKnown := c.doJSON(ctx, http.MethodGet, "telemetry/identity", nil, &app) == nil && app.IsSignedIn != nil
 	if appKnown && app.CloudUserID == accountID {
 		return logoutAppKeepsIt, nil
 	}
