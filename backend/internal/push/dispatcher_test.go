@@ -867,19 +867,24 @@ func TestDispatchSkipsWhatThePhoneMuted(t *testing.T) {
 	}
 }
 
-func TestOnlyWhatTakesAWrittenAnswerOffersReply(t *testing.T) {
+func TestNotificationsOfferOnlyTheAnswersTheyTake(t *testing.T) {
 	for name, tc := range map[string]struct {
-		rec  domain.NotificationRecord
-		want string
+		rec     domain.NotificationRecord
+		android string
+		ios     string
 	}{
-		"finished reply":       {domain.NotificationRecord{Type: domain.NotificationTurnFinished}, "reply"},
-		"orchestrator message": {domain.NotificationRecord{Type: domain.NotificationOrchestratorMessage}, "reply"},
-		"question":             {domain.NotificationRecord{Type: domain.NotificationNeedsInput, QuestionID: "q1"}, "reply"},
-		"approval":             {domain.NotificationRecord{Type: domain.NotificationNeedsInput}, ""},
-		"pull request":         {domain.NotificationRecord{Type: domain.NotificationReadyToMerge}, ""},
+		"finished reply":       {domain.NotificationRecord{Type: domain.NotificationTurnFinished}, "reply", "reply"},
+		"orchestrator message": {domain.NotificationRecord{Type: domain.NotificationOrchestratorMessage}, "reply", "reply"},
+		"question":             {domain.NotificationRecord{Type: domain.NotificationNeedsInput, Ask: domain.NotificationAsk{Answer: domain.NotificationAnswerReply}}, "reply", "reply"},
+		"approval":             {domain.NotificationRecord{Type: domain.NotificationNeedsInput, Ask: domain.NotificationAsk{Answer: domain.NotificationAnswerApproval, OneLine: true}}, "approval", "approval"},
+		"approval of lines":    {domain.NotificationRecord{Type: domain.NotificationNeedsInput, Ask: domain.NotificationAsk{Answer: domain.NotificationAnswerApproval}}, "", "approval"},
+		"approval cut short":   {domain.NotificationRecord{Type: domain.NotificationNeedsInput}, "", ""},
+		"pull request":         {domain.NotificationRecord{Type: domain.NotificationReadyToMerge}, "", ""},
 	} {
-		if got := messageFor(tc.rec, wording{}, mobilebridge.PushDevice{}, "host").CategoryID; got != tc.want {
-			t.Errorf("%s: category %q, want %q", name, got, tc.want)
+		for platform, want := range map[string]string{"android": tc.android, "ios": tc.ios} {
+			if got := messageFor(tc.rec, wording{}, mobilebridge.PushDevice{Platform: platform}, "host").CategoryID; got != want {
+				t.Errorf("%s on %s: category %q, want %q", name, platform, got, want)
+			}
 		}
 	}
 }

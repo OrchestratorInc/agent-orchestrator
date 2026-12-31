@@ -38,17 +38,30 @@ func wordingFor(ctx context.Context, prs PullRequests, rec domain.NotificationRe
 	own := from != nil && from.sessionID == rec.SessionID
 	switch rec.Type {
 	case domain.NotificationNeedsInput:
-		name, question := clip(strings.TrimSuffix(rec.Title, needsYourInput), maxSessionNameRunes), rec.Body
+		name, question := clip(strings.TrimSuffix(rec.Title, needsYourInput), maxSessionNameRunes), cmp.Or(rec.Ask.Text, rec.Body)
 		if question == domain.NeedsInputBody {
 			question = ""
 		}
+		title := cmp.Or(rec.Ask.Title, "Needs your input")
+		if rec.Ask.OneLine {
+			if own {
+				return wording{from.Name, joinLines(question, title)}
+			}
+			if from != nil {
+				return wording{from.Name, joinLines(question, title, name)}
+			}
+			return wording{title, joinLines(question, name)}
+		}
 		if own {
-			return wording{from.Name, joinLines("Needs your input", question)}
+			return wording{from.Name, joinLines(title, question)}
+		}
+		if from != nil && rec.Ask.Title != "" {
+			return wording{from.Name, joinLines(name, title, question)}
 		}
 		if from != nil {
 			return wording{from.Name, joinLines(name+needsYourInput, question)}
 		}
-		return wording{"Needs your input", joinLines(name, question)}
+		return wording{title, joinLines(name, question)}
 	case domain.NotificationTurnFinished:
 		name := clip(strings.TrimSuffix(rec.Title, replied), maxSessionNameRunes)
 		if own {

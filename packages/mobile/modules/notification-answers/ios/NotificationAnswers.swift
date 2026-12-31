@@ -20,14 +20,15 @@ public final class NotificationAnswersSubscriber: ExpoAppDelegateSubscriber {
   }
 }
 
-/// expo-notifications tells iOS a reply is handled as soon as it arrives, so iOS could suspend the app before it is sent.
+/// expo-notifications tells iOS an answer is handled as soon as it arrives, so iOS could suspend the app before it is sent.
 final class NotificationAnswers: NotificationDelegate {
   static let shared = NotificationAnswers()
   private var held: [String: UIBackgroundTaskIdentifier] = [:]
 
   func didReceive(_ response: UNNotificationResponse, completionHandler: @escaping () -> Void) -> Bool {
-    if let reply = response as? UNTextInputNotificationResponse {
-      hold(reply)
+    let taps = [UNNotificationDefaultActionIdentifier, UNNotificationDismissActionIdentifier]
+    if !taps.contains(response.actionIdentifier) {
+      hold(response)
     }
     return false
   }
@@ -38,13 +39,14 @@ final class NotificationAnswers: NotificationDelegate {
     }
   }
 
-  private func hold(_ response: UNTextInputNotificationResponse) {
+  private func hold(_ response: UNNotificationResponse) {
     let request = response.notification.request
     settled(request.identifier)
-    held[request.identifier] = UIApplication.shared.beginBackgroundTask(withName: "Notification reply") { [weak self] in
+    held[request.identifier] = UIApplication.shared.beginBackgroundTask(withName: "Notification answer") { [weak self] in
       let content = UNMutableNotificationContent()
-      content.title = "Reply may not have been sent"
-      content.body = "Check the chat.\n“\(response.userText)”"
+      let text = (response as? UNTextInputNotificationResponse)?.userText
+      content.title = text == nil ? "Your answer may not have been sent" : "Reply may not have been sent"
+      content.body = ["Check the chat.", text.map { "“\($0)”" }].compactMap { $0 }.joined(separator: "\n")
       content.userInfo = request.content.userInfo
       UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: request.identifier, content: content, trigger: nil)) { _ in
         DispatchQueue.main.async { self?.settled(request.identifier) }

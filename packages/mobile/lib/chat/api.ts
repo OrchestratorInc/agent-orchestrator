@@ -329,11 +329,12 @@ export async function resolveApproval(
 	sessionId: string,
 	requestId: string,
 	decisionId: string,
+	sendBy?: number,
 ): Promise<void> {
 	await apiRequest(cfg, conversationPath(sessionId, `/approvals/${encodeURIComponent(requestId)}/resolve`), {
 		method: "POST",
 		body: JSON.stringify({ decisionId }),
-	});
+	}, undefined, { sendBy });
 }
 
 export async function resolveReviewerApproval(

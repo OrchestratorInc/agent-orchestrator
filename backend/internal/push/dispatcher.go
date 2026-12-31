@@ -43,10 +43,6 @@ type Attention interface {
 // needs-input notifications actually buzz.
 const androidChannelID = "default"
 
-// replyCategoryID is the category the client registers with a Reply action. A
-// client without it shows the notification with no action.
-const replyCategoryID = "reply"
-
 const (
 	// receiptDelay is how long after send we wait before a ticket's receipt is
 	// worth fetching (Expo needs time to attempt delivery).
@@ -341,16 +337,18 @@ func (d *Dispatcher) sweepReceipts(ctx context.Context) {
 	}
 }
 
-func categoryFor(rec domain.NotificationRecord) string {
+// categoryFor names the actions the client registers under it. A client without them shows none.
+func categoryFor(rec domain.NotificationRecord, platform string) string {
+	// Android puts the buttons under a closed notification, which shows one line.
+	if platform != "ios" && rec.Ask.Answer == domain.NotificationAnswerApproval && !rec.Ask.OneLine {
+		return ""
+	}
 	switch rec.Type {
 	case domain.NotificationTurnFinished, domain.NotificationOrchestratorMessage:
-		return replyCategoryID
-	case domain.NotificationNeedsInput:
-		if rec.QuestionID != "" {
-			return replyCategoryID
-		}
+		return string(domain.NotificationAnswerReply)
+	default:
+		return string(rec.Ask.Answer)
 	}
-	return ""
 }
 
 // messageFor builds the Expo message for one device from a notification record.
@@ -364,7 +362,7 @@ func messageFor(rec domain.NotificationRecord, says wording, dev mobilebridge.Pu
 		Sound:      "default",
 		Priority:   "high",
 		ChannelID:  androidChannelID,
-		CategoryID: categoryFor(rec),
+		CategoryID: categoryFor(rec, dev.Platform),
 		Data: map[string]any{
 			"type":           string(rec.Type),
 			"hostId":         hostID,
@@ -372,7 +370,8 @@ func messageFor(rec domain.NotificationRecord, says wording, dev mobilebridge.Pu
 			"projectId":      string(rec.ProjectID),
 			"prUrl":          rec.PRURL,
 			"notificationId": rec.ID,
-			"questionId":     rec.QuestionID,
+			"questionId":     rec.Ask.ID,
+			"askSessionId":   string(rec.Ask.SessionID),
 		},
 	}
 }

@@ -12,6 +12,8 @@ import (
 )
 
 type questionField struct {
+	Type        any              `json:"type"`
+	Enum        []any            `json:"enum"`
 	Title       string           `json:"title"`
 	Description string           `json:"description"`
 	OneOf       []questionChoice `json:"oneOf"`
@@ -154,6 +156,31 @@ func QuestionLine(schema json.RawMessage, summary string) string {
 		return fmt.Sprintf("%s +%d more", title, more)
 	}
 	return title
+}
+
+// QuestionChoices is a question card as a phone's notification shows it: the first question, and when it is the only one its
+// numbered choices. replies says that a written reply can answer it: a choice's number or name, or the user's own words.
+func QuestionChoices(schema json.RawMessage, summary string, plain func(string) string) (text string, replies bool) {
+	fields := questionFields(schema, summary)
+	if len(fields) == 0 {
+		return plain(summary), false
+	}
+	text = plain(cmp.Or(fields[0].Description, summary))
+	if len(fields) > 1 {
+		return fmt.Sprintf("%s +%d more", text, len(fields)-1), false
+	}
+	choices := slices.Concat(fields[0].OneOf, fields[0].Items.AnyOf)
+	numeric := slices.ContainsFunc(choices, func(choice questionChoice) bool {
+		return strings.Trim(choice.Title, "0123456789 ") == ""
+	})
+	for i, choice := range choices {
+		mark := fmt.Sprintf("%d.", i+1)
+		if numeric {
+			mark = "•"
+		}
+		text += "\n" + mark + " " + strings.Join(strings.Fields(choice.Title), " ")
+	}
+	return text, len(fields[0].Enum) == 0 && (len(choices) > 0 || fields[0].Type == "string")
 }
 
 // QuestionText is a question card's questions without their choices.

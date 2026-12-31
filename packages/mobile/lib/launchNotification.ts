@@ -13,10 +13,12 @@ import * as Notifications from "expo-notifications";
 export const HANDLED_NOTIFICATION_KEY = "ao.notification.handled.v1";
 
 export const REPLY_ACTION = "reply";
+export const APPROVE_ACTION = "approve";
+export const DENY_ACTION = "deny";
 
-/** A reply typed in the notification: notificationReplyTask sends it, and it opens nothing. */
+/** An answer given in the notification: notificationReplyTask sends it, and it opens nothing. */
 export function isNotificationReply(response: Notifications.NotificationResponse): boolean {
-	return response.actionIdentifier === REPLY_ACTION;
+	return [REPLY_ACTION, APPROVE_ACTION, DENY_ACTION].includes(response.actionIdentifier);
 }
 
 export function notificationResponseKey(response: Notifications.NotificationResponse): string {

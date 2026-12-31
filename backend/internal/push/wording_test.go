@@ -55,6 +55,10 @@ func TestWordingSaysWhatHappenedFirst(t *testing.T) {
 			wording{"Needs your input", "Look into this pull request Look into th…\nWhich?"},
 			"Look into this pull request Look into th… needs your input\nWhich?",
 		},
+		"a command to approve": {
+			domain.NotificationRecord{Type: domain.NotificationNeedsInput, Title: "Fix login needs your input", Ask: domain.NotificationAsk{Title: "Allow this command?", Text: "npm test", OneLine: true}},
+			wording{"Allow this command?", "npm test\nFix login"}, "npm test\nAllow this command?\nFix login",
+		},
 		"an unknown question": {
 			domain.NotificationRecord{Type: domain.NotificationNeedsInput, Title: "Fix login needs your input", Body: domain.NeedsInputBody},
 			wording{"Needs your input", "Fix login"}, "Fix login needs your input",

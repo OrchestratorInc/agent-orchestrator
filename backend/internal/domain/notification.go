@@ -120,11 +120,30 @@ type NotificationRecord struct {
 	// notification. It is internal dedupe metadata and is not exposed over HTTP.
 	SourceKey string
 
-	ChatRequestID        string    `json:"-"`
-	ChatRequestSessionID SessionID `json:"-"`
-	// QuestionID is the question a needs-input notification shows, when a written answer can go to it, unlike an approval.
-	QuestionID string `json:"-"`
+	ChatRequestID        string          `json:"-"`
+	ChatRequestSessionID SessionID       `json:"-"`
+	Ask                  NotificationAsk `json:"-"`
 }
+
+// NotificationAsk is the open request behind a needs-input notification, as a phone shows and answers it.
+type NotificationAsk struct {
+	ID        string
+	SessionID SessionID
+	Title     string
+	Text      string
+	// OneLine reports that the first line of Text says all that Answer decides.
+	OneLine bool
+	Answer  NotificationAnswer
+}
+
+// NotificationAnswer is how a notification can be answered without opening the app. Empty means it cannot.
+type NotificationAnswer string
+
+// The answers a phone's notification can take.
+const (
+	NotificationAnswerReply    NotificationAnswer = "reply"
+	NotificationAnswerApproval NotificationAnswer = "approval"
+)
 
 // Resolved reports whether the issue behind this notification is closed.
 func (r NotificationRecord) Resolved() bool { return !r.ResolvedAt.IsZero() }
