@@ -6935,6 +6935,8 @@
 	"chat.botYou": "Вы",
 	"chat.cancelReply": "Отменить ответ",
 	"chat.botReply": "Ответить",
+	"chat.quickReplies.label": "Варианты ответа",
+	"chat.quickReplies.recommended": "Рекомендуется",
 	"chat.removeReaction": "Удалить реакцию {{emoji}}",
 	"chat.botReact": "Добавить реакцию",
 	"chat.newMessages": "Новые сообщения",
