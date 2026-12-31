@@ -77,6 +77,7 @@ import { activeTurn, can, pendingApproval, pendingUserInput } from "../../types/
 import type { ChatSkill, ConversationItem, ConversationSnapshot, McpServer, TurnSettings } from "../../types/conversation";
 
 const NO_MCP_SERVERS: readonly McpServer[] = [];
+type WorkspaceSend = NonNullable<ChatWorkspaceProps["onSend"]>;
 const BTW_SKILL: ChatSkill = { name: "btw", displayName: "btw", description: "Open a new side chat", source: "AO" };
 import type { TerminalTarget } from "../../types/terminal";
 import { isOrchestratorSession, STANDALONE_WORKSPACE_ID, sessionIsActive, workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
@@ -95,7 +96,7 @@ import { useUiStore } from "../../stores/ui-store";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { useTranscriptTiming } from "../../lib/performance-telemetry";
 import { ReportChatSetUp, STALLED_SETUP_MS } from "./ChatTimelineItems";
-import { CONTINUE_STOPPED_TURN_PROMPT, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, continuableTurnId, type ChatFindRequest } from "./ChatWorkspace";
+import { CONTINUE_STOPPED_TURN_PROMPT, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, continuableTurnId, type ChatFindRequest, type ChatWorkspaceProps } from "./ChatWorkspace";
 import { HiddenWorkerReportsContext } from "./WorkerUpdates";
 import { ChatGoalBar } from "./ChatGoalBar";
 import { pendingAttachmentPath, stagedAttachmentParts, withAttachmentReferences } from "./messageAttachments";
@@ -913,22 +914,26 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}, [commands.switchingTurnId, renderSnapshot, shownItems]);
 	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";
 	const previewedSends = useRef(new Set<string>());
+	const dropPreviewOnFailure = (send: WorkspaceSend): WorkspaceSend => async (...args) => {
+		const clientMessageId = args[2];
+		try {
+			return await send(...args);
+		} catch (error) {
+			if (clientMessageId && previewedSends.current.has(clientMessageId)) commands.dropEcho(clientMessageId);
+			throw error;
+		} finally {
+			if (clientMessageId) previewedSends.current.delete(clientMessageId);
+		}
+	};
 	const sendWhenReady = async (input: Parameters<typeof commands.send>[0]) => {
 		const selection = queueSelection.current;
-		const id = typeof input === "string" ? undefined : input.clientMessageId;
-		const previewed = id !== undefined && previewedSends.current.delete(id) ? id : undefined;
-		try {
-			const sent = await (arrival
-				? commands.send(input, arrival())
-				: startupHold
-				? commands.send(input, whenSessionRecovered(queryClient, session, hostId))
-				: commands.send(input));
-			if (sent?.state === "queued" && selection !== queueSelection.current) queueSelection.current?.();
-			return sent;
-		} catch (error) {
-			if (previewed) commands.dropEcho(previewed);
-			throw error;
-		}
+		const sent = await (arrival
+			? commands.send(input, arrival())
+			: startupHold
+			? commands.send(input, whenSessionRecovered(queryClient, session, hostId))
+			: commands.send(input));
+		if (sent?.state === "queued" && selection !== queueSelection.current) queueSelection.current?.();
+		return sent;
 	};
 	// Sends a message on the agent picked in the composer: the daemon switches the chat and
 	// sends in one request. Without a pick it is an ordinary send. `resumeTurnId` names the
@@ -1536,7 +1541,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				excerptsEnabled
 				fileReferencesEnabled={Boolean(renderSnapshot.supportsFileReferences)}
 				freshSessionEnabled
-				onSend={async (text, attachments, clientMessageId, excerpts, fileReferences, _displayText, mentions, resetContext) => {
+				onSend={dropPreviewOnFailure(async (text, attachments, clientMessageId, excerpts, fileReferences, _displayText, mentions, resetContext) => {
 					const botMentions = (mentions ?? []).filter((mention) => mention.kind === "bot").map((mention) => ({ projectId: mention.id, name: mention.name, ...(mention.hostId ? { host: mention.host || mention.hostId } : {}) }));
 					const remoteBots = (mentions ?? []).flatMap((mention): RemoteBotTarget[] => {
 						if (mention.kind !== "bot" || !mention.hostId) return [];
@@ -1600,7 +1605,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						});
 					}
 					return sent;
-				}}
+				})}
 				commandError={commands.error}
 				agentSwitch={agentSwitchWithActive}
 				composerNotice={composerNotice}

@@ -3653,8 +3653,10 @@ export const ChatComposer = memo(function ChatComposer({
 		let mutationFinished = false;
 		setSubmitting(true);
 		try {
-			if (needsRestoreNativePayloads && !await restoreNativePayloads()) return;
-			if (!isChatComposerMutationCurrent(draftScope, mutationToken)) return;
+			if ((needsRestoreNativePayloads && !await restoreNativePayloads()) || !isChatComposerMutationCurrent(draftScope, mutationToken)) {
+				dropPreview?.();
+				return;
+			}
 			if (delivery.kind === "steer") {
 				if (!onSteer) throw new Error("Steering is unavailable");
 				const steerAttachments = prepared.recovered || nativePayloads.length === 0 ? undefined : nativePayloads;
