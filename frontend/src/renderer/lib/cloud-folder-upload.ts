@@ -7,9 +7,10 @@
 
 import type { TFunction } from "i18next";
 import type { PushFolderPreview, PushFolderResult } from "../../preload";
+import { apiErrorMessage } from "./api-client";
 import { aoBridge } from "./bridge";
-import type { CloudCpClient, CloudCpGitHubAppRepository } from "./cloud-cp";
-import { canonicalGitHubUrl } from "./cloud-project-repos";
+import { type CloudCpClient, CloudCpError, type CloudCpGitHubAppRepository } from "./cloud-cp";
+import { canonicalGitHubUrl, gitHubRepositoryNameFromFolder } from "./cloud-project-repos";
 
 /** A repository the control plane made for a folder, and where to push it. */
 export type CreatedFolderRepository = {
@@ -83,6 +84,20 @@ export async function describeLocalFolder(path: string): Promise<LocalFolderInfo
 		...(preview?.source === "head" ? { committed: { branch: preview.branch } } : {}),
 		...(preview?.leftOut.length ? { leftOut: preview.leftOut } : {}),
 	};
+}
+
+export type FolderToUpload = Pick<LocalFolderInfo, "committed" | "leftOut"> & { path: string; name: string };
+
+export async function resolveLocalFolder(path: string, granted: readonly CloudCpGitHubAppRepository[]): Promise<
+	| { existing: CloudCpGitHubAppRepository }
+	| { refusal: FolderPushError }
+	| { upload: FolderToUpload }
+> {
+	const { remote, refusal, ...contents } = await describeLocalFolder(path);
+	const existing = grantedRepositoryForRemote(remote, granted);
+	if (existing) return { existing };
+	if (refusal) return { refusal };
+	return { upload: { path, name: gitHubRepositoryNameFromFolder(folderLabel(path)), ...contents } };
 }
 
 /**
@@ -210,4 +225,16 @@ export function folderPushErrorText(t: TFunction, error: FolderPushError, folder
 	const message = text(t, folderLabel(folder));
 	const detail = error.message.trim();
 	return SELF_EXPLAINED_CODES.has(error.code) || detail === "" || detail === message ? { message } : { message, detail };
+}
+
+export function folderUploadErrorText(t: TFunction, error: unknown, folder: string, fallback: string): { message: string; detail?: string } {
+	return error instanceof FolderPushError ? folderPushErrorText(t, error, folder) : { message: apiErrorMessage(error, fallback) };
+}
+
+export function needsCloudSignIn(error: unknown): boolean {
+	return (error instanceof CloudCpError && error.status === 401) || (error instanceof FolderPushError && error.code === "signed_out");
+}
+
+export function needsGitHubInstallation(error: unknown): boolean {
+	return error instanceof CloudCpError && (error.code === "github_installation_required" || error.code === "github_installation_ineligible");
 }
