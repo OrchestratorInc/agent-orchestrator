@@ -3659,8 +3659,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 			|| Boolean(inspector?.isOpen && (view === "files" || (isBrowserInspectorView(view) && hasBrowserContent)));
 		const newest = added.reduce((latest, file) => ((Date.parse(file.updatedAt) || 0) > (Date.parse(latest.updatedAt) || 0) ? file : latest));
 		// The panel keeps its view while closed, so one closed on anything but Summary stays closed.
+		const keptView = inspector?.isOpen ? view : inspector?.view ?? "summary";
 		const panelInUse = openPath !== undefined
-			|| (view === "artifacts" ? !inspector?.isOpen : isBrowserInspectorView(view) ? hasBrowserContent : view !== "summary");
+			|| (keptView === "artifacts" ? !inspector?.isOpen : isBrowserInspectorView(keptView) ? hasBrowserContent : keptView !== "summary");
 		if (busy || panelInUse) {
 			setArtifactsUnseen(uiSessionId, true);
 			// The badge sits on the rail, which a maximized Browser covers and a
