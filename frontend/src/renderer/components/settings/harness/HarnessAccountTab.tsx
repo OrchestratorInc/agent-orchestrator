@@ -170,6 +170,7 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 				{accountAction}
 				{isInstalled && authPlan?.logoutCommand && authPlan.available && (details.authStatus === "authorized" || details.authStatus === "configured") ? <Button type="button" size="sm" variant="secondary" disabled={details.busy || authWorkflowActive} onClick={onLogout}><LogOut aria-hidden="true" />{t("settings.harness.logout")}</Button> : null}
 			</HarnessDetailRow>}
+			{details.accountUsage && !loginPanel && !authBusy ? <HarnessDetailRow label={t("settings.harness.usage")} description={details.accountUsage} /> : null}
 			{loginPanel}
 			{isInstalled && details.agentId === "grok" ? <GrokPlanLimits hostId={hostId} /> : null}
 		</HarnessDetailGroup> : null}

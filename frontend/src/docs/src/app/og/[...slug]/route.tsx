@@ -47,8 +47,8 @@ export function generateStaticParams() {
 }
 
 const fonts = join(process.cwd(), "node_modules/geist/dist/fonts/geist-sans");
-// The same logo the repository uses everywhere else.
-const logo = join(process.cwd(), "../../assets/ao-logo.svg");
+// The same logo the repository uses everywhere else, with the baton for this dark card.
+const logo = join(process.cwd(), "../../assets/ao-logo-on-dark.svg");
 
 export async function GET(_request: Request, props: Props) {
   const { slug } = await props.params;

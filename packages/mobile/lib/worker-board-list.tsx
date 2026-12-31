@@ -37,7 +37,6 @@ import { useOrchestratorNames } from "./orchestrator/useOrchestratorPresentation
 import { useWorkerOwners } from "./orchestrator/useWorkerOwners";
 import { filterWorkerSessions } from "./worker-search";
 import { archivedSessionHref, rememberArchivedRow } from "./session/sessionRoute";
-import { beginRestore, endRestore, useRestoreInFlight } from "./archive/restoreGate";
 import { iconSize, radius, space, touchTarget, type } from "./tokens";
 import { userFacingError } from "./connectionError";
 
@@ -73,7 +72,7 @@ export type BoardRow =
 	| { kind: "header"; key: string; label: string; open: boolean; collapsible: boolean }
 	| { kind: "archive"; key: string }
 	| { kind: "session"; key: string; session: DashboardSession }
-	// Read-only with Restore, as on desktop. See ArchivedWorkerRow.
+	// Opens read-only; Restore is on the screen it opens. See ArchivedWorkerRow.
 	| { kind: "archived"; key: string; session: DashboardSession }
 	// Loading, failed, or more to come, below an archive that pages.
 	| { kind: "archive-status"; key: string };
@@ -234,7 +233,7 @@ function WorkerBoard({
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const router = useRouter();
-	const { projects, allProjects, currentHostId, connection, hostStates, kill, renameWorker, setWorkerPinned, setWorkerRead, restore, resumeAgent } = useApp();
+	const { projects, allProjects, currentHostId, kill, renameWorker, setWorkerPinned, setWorkerRead, restore, resumeAgent } = useApp();
 	// Each machine's dot beside its name on the rows; only drawn where rows name their machine.
 	const freshness = useMachineFreshness();
 	const [renamingWorkerId, setRenamingWorkerId] = useState<string>();
@@ -453,10 +452,6 @@ function WorkerBoard({
 		const top = restingTop.current;
 		list.current?.scrollToOffset({ offset: top ? -top : 0, animated: false });
 	}, [identityKey, list]);
-	// Leaving the board drops a restore's pending navigation: tabs keep visited
-	// screens mounted, so unmounting alone does not say the user moved on.
-	const focusEpoch = useRef(0);
-	useFocusEffect(useCallback(() => () => { focusEpoch.current += 1; }, []));
 	// Pulling to refresh reads the archive again too.
 	const refreshBoard = useCallback(async () => {
 		setArchiveRefresh((value) => value + 1);
@@ -594,67 +589,6 @@ function WorkerBoard({
 		);
 	}, [kill]);
 
-	// Desktop's archive: one restore at a time, the error under the card it
-	// belongs to, and a successful restore opens the session. A restore that
-	// finishes after the user has moved to another board must not navigate, nor
-	// one that finishes after they left this one for another tab or session:
-	// the board stays mounted then, so only the focus epoch says they went.
-	const [restoringKey, setRestoringKey] = useState<string>();
-	const [restoreErrors, setRestoreErrors] = useState<Record<string, string>>({});
-	const restoringRef = useRef<string | undefined>(undefined);
-	const restoreGeneration = useRef(0);
-	useEffect(() => {
-		restoreGeneration.current += 1;
-		restoringRef.current = undefined;
-		setRestoringKey(undefined);
-		setRestoreErrors({});
-	}, [identityKey]);
-	useEffect(() => () => { restoreGeneration.current += 1; }, []);
-	// Restore is a request to the session's own machine, so like desktop it is
-	// unavailable while that machine is unreachable. Keyed by the offline ids
-	// rather than hostStates, which is a new array on every poll.
-	const offlineKey = hostStates.filter((host) => host.connection !== "open").map((host) => host.hostId).join("\n");
-	const offlineHosts = useMemo(() => new Set(offlineKey ? offlineKey.split("\n") : []), [offlineKey]);
-	const machineOffline = useCallback((session: DashboardSession) => {
-		const hostId = sessionHostId(session);
-		// A row without a host id belongs to this board's own connection (HostScope
-		// already scopes that to the right machine).
-		return hostId ? offlineHosts.has(hostId) : connection !== "open";
-	}, [offlineHosts, connection]);
-	const restoreArchived = useCallback(async (session: DashboardSession) => {
-		if (restoringRef.current || machineOffline(session)) return;
-		const key = hostedSessionKey(session);
-		if (!beginRestore(key)) return;
-		const generation = restoreGeneration.current;
-		const current = () => generation === restoreGeneration.current;
-		const focus = focusEpoch.current;
-		restoringRef.current = key;
-		setRestoringKey(key);
-		setRestoreErrors(({ [key]: _cleared, ...rest }) => rest);
-		try {
-			await restore(session.id, sessionHostId(session));
-			if (!current()) return;
-			haptics.success();
-			// The busy state below still clears; only the navigation is dropped.
-			if (focus !== focusEpoch.current) return;
-			router.push({
-				pathname: "/session/[id]",
-				params: { id: session.id, projectId: session.projectId, hostId: sessionHostId(session) ?? currentHostId },
-			});
-		} catch (cause) {
-			if (!current()) return;
-			haptics.error();
-			setRestoreErrors((errors) => ({ ...errors, [key]: userFacingError(cause, "Couldn't restore this session.") }));
-		} finally {
-			endRestore(key);
-			if (current()) {
-				restoringRef.current = undefined;
-				setRestoringKey(undefined);
-			}
-		}
-	}, [restore, router, currentHostId, machineOffline]);
-	// Also held by an archived conversation's own Restore.
-	const restoreInFlight = useRestoreInFlight();
 	// An archived row opens its conversation read-only, with Restore (ArchivedChatScreen).
 	const openArchived = useCallback((session: DashboardSession) => {
 		const href = archivedSessionHref(session, currentHostId);
@@ -684,8 +618,7 @@ function WorkerBoard({
 			onToggle={item.collapsible ? () => toggleSection(item.key.replace("header:", "")) : undefined} />;
 		if (item.kind === "archived") return <ArchivedWorkerRow session={item.session} nowBucket={nowBucket}
 			projectName={showProject ? projectNameFor(item.session) : item.session.harness || "Agent"}
-			restoring={restoringKey === item.key} restoreDisabled={restoringKey !== undefined || restoreInFlight}
-			offline={machineOffline(item.session)} restoreError={restoreErrors[item.key]} onRestore={restoreArchived} onOpen={openArchived} showMachine={showMachine} />;
+			onOpen={openArchived} showMachine={showMachine} />;
 		// A worker a V2 orchestrator started names it, with its face.
 		const owner = ownerOf(item.session);
 		return <BoundWorkerRow session={item.session} hostId={currentHostId} updated={relativeTime(boardOrderAt(item.session))}
@@ -695,7 +628,7 @@ function WorkerBoard({
 			onSwipeOpen={openExclusiveSwipe} onSwipeClose={closeExclusiveSwipe} actions={actions} showMachine={showMachine}
 			freshness={freshness.get(sessionHostId(item.session) ?? currentHostId ?? "")} />;
 	}, [archiveHeaderCount, archiveShown, pagedArchive.loading, pagedArchive.error, pagedArchive.hasMore, pagedArchive.retry, pagedArchive.loadMore, toggleArchive, toggleSection, currentHostId, nowBucket, showProject, showMachine, projectNameFor,
-		renamingWorkerId, openExclusiveSwipe, closeExclusiveSwipe, actions, restoringKey, restoreInFlight, restoreErrors, restoreArchived, openArchived, machineOffline, freshness, ownerOf]);
+		renamingWorkerId, openExclusiveSwipe, closeExclusiveSwipe, actions, openArchived, freshness, ownerOf]);
 
 	// An empty board's message is centred in what the bars leave of the page.
 	// Grown to the list's frame, as `flexGrow` grows it, an iOS list inset for

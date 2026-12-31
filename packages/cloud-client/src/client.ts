@@ -38,6 +38,7 @@ import type {
   DeleteProjectResponse,
   DeleteSessionResponse,
   SessionPinResponse,
+  SessionReadResponse,
   SessionAgentUsageLimitResponse,
   UpdateSessionInput,
   ErrorEnvelope,
@@ -994,6 +995,19 @@ export class CloudClient {
     return this.request(
       this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/pin`),
       { method: pinned ? "POST" : "DELETE", signal: options.signal },
+    );
+  }
+
+  /** Records how far the caller has read a session's chat, for all their devices. */
+  markSessionRead(
+    orgId: string,
+    sessionId: string,
+    upTo: string,
+    options: RequestOptions = {},
+  ): Promise<SessionReadResponse> {
+    return this.request(
+      this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/read`),
+      { method: "POST", body: { upTo }, signal: options.signal },
     );
   }
 

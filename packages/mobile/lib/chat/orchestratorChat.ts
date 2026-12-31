@@ -9,6 +9,7 @@
 // it held back). The chat shows the user's own turns whole, and of each wake turn only
 // that message. A reply marked for the digest never shows.
 import { automationOf, isRelayedMention } from "./automationMessages";
+import { isPullRequestWatch } from "../../../shared/chat/pull-request-automation";
 import { digestLines, isEmptyTell, isPlaceholderText, openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../shared/chat/wake-tags";
 import { botReplyOf } from "./botMentions";
 import { activityStepLabel } from "../../../shared/chat/activity-summary";
@@ -136,7 +137,7 @@ function withoutTag(item: ConversationItem): ConversationItem {
 
 /** A pull request event, or another action AO sends as itself: it reads as what it is, never as a wake. */
 function isSentAutomation(item: ConversationItem): boolean {
-	return item.kind === "message" && item.origin === "automation" && automationOf(item) !== null;
+	return item.kind === "message" && item.origin === "automation" && automationOf(item) !== null && !isPullRequestWatch(automationOf(item));
 }
 
 /** A prompt AO wrote to open a turn: a wake, a batch of worker reports, a worker's message. */

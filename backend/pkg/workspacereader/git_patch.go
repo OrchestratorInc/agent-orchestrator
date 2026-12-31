@@ -39,7 +39,7 @@ func GitPatchArgs(input GitPatchOptions) []string {
 	} else {
 		switch input.Scope {
 		case "staged":
-			args = append(args, "--cached")
+			args = append(args, "--cached", "--ignore-submodules=none")
 		case "unstaged":
 		case "committed":
 			if input.Commit != "" {

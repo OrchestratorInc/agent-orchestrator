@@ -1664,6 +1664,7 @@ function NeedsYouRow({ item, onOpen, onOpenPR, tooltipSide }: {
 	const { prUrl } = item;
 	const shownTitle = item.kind === "review" || item.kind === "merge" ? prDisplayTitle(title) : title;
 	const wait = item.since ? formatTimeCompact(item.since) : "";
+	const prNumber = prUrl ? /\/(?:pull|merge_requests)\/(\d+)/.exec(prUrl)?.[1] : undefined;
 	return (
 		<div className="relative hover:bg-interactive-hover" data-kind={item.kind} data-testid="quick-details-needs-you-row">
 			<Tooltip>
@@ -1679,6 +1680,7 @@ function NeedsYouRow({ item, onOpen, onOpenPR, tooltipSide }: {
 								{item.more ? <span className="shrink-0 text-muted-foreground">{t("needsYou.more", { more: item.more })}</span> : null}
 							</span>
 							<span className="flex min-w-0 text-xs text-muted-foreground">
+								{prNumber ? <span className="shrink-0 whitespace-pre tabular-nums">{t("pr.others.short", { number: prNumber })}<span className="text-passive">{" · "}</span></span> : null}
 								<span className="truncate">{item.sessionName}</span>
 								{wait ? <span className="shrink-0 whitespace-pre text-passive">{item.sessionName ? ` · ${wait}` : wait}</span> : null}
 								<span aria-hidden={prUrl ? true : undefined} className={cn("ml-auto shrink-0 pl-2", prUrl ? "invisible" : look.tone)}>{action}</span>
