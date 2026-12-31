@@ -3,10 +3,12 @@ import {
 	sessionDeliverables,
 	STANDALONE_WORKSPACE_ID,
 	type ArtifactKind,
+	type SessionArtifact,
 	type WorkspaceSummary,
 	type WorkspaceSession,
 } from "../types/workspace";
 import { deliverableArtifacts, type ArtifactBundle } from "../../../../packages/shared/artifacts/deliverables";
+export { artifactTitle } from "../../../../packages/shared/artifacts/artifact-names";
 import type { KeptArtifactSet } from "../hooks/useKeptArtifacts";
 import type { TFunction } from "i18next";
 import type { CloudShareAccess, HostShareLink } from "../../shared/cloud-share";
@@ -17,8 +19,10 @@ import { isSvgPath } from "./image-files";
 import { sessionUiKey } from "./hosts";
 import { isArchivedSession } from "./standalone-archive";
 
-/** The largest artifact read as text, so also the largest one that can be edited. */
+/** The largest text artifact that can be edited in the viewer. */
 export const MAX_ARTIFACT_TEXT_BYTES = 256 * 1024;
+/** The largest page whose text can be edited in place. */
+export const MAX_ARTIFACT_SOURCE_BYTES = 8 * 1024 * 1024;
 
 /** One artifact file in the Artifacts list, with the session that wrote it. */
 export type ArtifactRow = {
@@ -73,6 +77,11 @@ export type ArtifactRow = {
 	 */
 	shared?: { linkId: string; viewerUrl?: string; access: CloudShareAccess; contentType?: string };
 };
+
+/** A session's artifact as a row, for drawing its preview. `hostId` names the machine when the session itself does not. */
+export function sessionArtifactRow(session: WorkspaceSession, artifact: SessionArtifact, hostId?: string): ArtifactRow {
+	return { ...artifact, sessionId: session.id, sessionTitle: session.title, cloud: session.cloud, hostId: session.hostId ?? hostId };
+}
 
 /** The group ID of the links shared with this person. */
 export const SHARED_WITH_ME_GROUP_ID = "shared-with-me";
@@ -353,13 +362,14 @@ function keptArtifactRows(set: KeptArtifactSet, projectId: string | undefined): 
 /**
  * What a card says after its name: the machine it is on, whose it is, and why
  * it is view only. An archived session's files stay listed, and so do those
- * of a deleted session or removed project that were kept.
+ * of a deleted session or removed project that were kept. Without a place or
+ * owner, that part is left out.
  */
-export function artifactContext(t: TFunction, row: Pick<ArtifactRow, "archived" | "kept">, placeName: string, owner: ArtifactOwner): string {
+export function artifactContext(t: TFunction, row: Pick<ArtifactRow, "archived" | "kept">, placeName: string, owner?: ArtifactOwner): string {
 	const reason = row.kept === "session-deleted"
 		? t("artifacts.deletedSession")
 		: row.kept === "project-removed" ? t("artifacts.removedProject") : row.archived ? t("artifacts.archivedSession") : "";
-	return [placeName, t(`artifacts.owner.${owner}`), reason].filter(Boolean).join(" · ");
+	return [placeName, owner ? t(`artifacts.owner.${owner}`) : "", reason].filter(Boolean).join(" · ");
 }
 
 /** Total artifacts across groups, for the sidebar badge. */

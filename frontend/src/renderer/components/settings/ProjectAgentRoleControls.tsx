@@ -323,6 +323,11 @@ export function ProjectAutoReviewToggle({ checked, onCheckedChange, description 
 	return <ProjectToggleRow id="project-auto-review" label={t("settings.project.autoReviewToggle")} description={description ?? t("settings.project.autoReviewDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
 }
 
+export function ProjectReviewQuestionToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+	const { t } = useTranslation();
+	return <ProjectToggleRow id="project-review-question" label={t("settings.project.reviewQuestionToggle")} description={t("settings.project.reviewQuestionDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
+}
+
 export function ProjectWorkersRequestReviewToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
 	const { t } = useTranslation();
 	return <ProjectToggleRow id="project-workers-request-review" label={t("settings.project.workersRequestReviewToggle")} description={t("settings.project.workersRequestReviewDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
@@ -359,12 +364,14 @@ export function ProjectCoAuthorCommitsToggle({ checked, onCheckedChange }: { che
 }
 
 /** The Orchestrator attribution beta's per-project switches. Both are on by default. */
-export function ProjectAttributionToggles({ commitTrailer, prFooter, onChange }: { commitTrailer: boolean; prFooter: boolean; onChange: (values: { attributionCommitTrailer?: boolean; attributionPRFooter?: boolean }) => void }) {
+export function ProjectAttributionCommitTrailerToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
 	const { t } = useTranslation();
-	return <>
-		<ProjectToggleRow id="project-attribution-commit-trailer" label={t("settings.project.attributionCommitTrailer")} description={t("settings.project.attributionCommitTrailerDescription")} checked={commitTrailer} onCheckedChange={(attributionCommitTrailer) => onChange({ attributionCommitTrailer })} />
-		<ProjectToggleRow id="project-attribution-pr-footer" label={t("settings.project.attributionPRFooter")} description={t("settings.project.attributionPRFooterDescription")} checked={prFooter} onCheckedChange={(attributionPRFooter) => onChange({ attributionPRFooter })} />
-	</>;
+	return <ProjectToggleRow id="project-attribution-commit-trailer" label={t("settings.project.attributionCommitTrailer")} description={t("settings.project.attributionCommitTrailerDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
+}
+
+export function ProjectAttributionPRFooterToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+	const { t } = useTranslation();
+	return <ProjectToggleRow id="project-attribution-pr-footer" label={t("settings.project.attributionPRFooter")} description={t("settings.project.attributionPRFooterDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
 }
 
 function ProjectToggleRow({ id, label, description, checked, onCheckedChange }: { id: string; label: string; description: string; checked: boolean; onCheckedChange: (checked: boolean) => void }) {

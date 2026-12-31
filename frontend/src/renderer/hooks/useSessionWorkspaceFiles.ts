@@ -1,4 +1,5 @@
-import { MAX_ARTIFACT_TEXT_BYTES } from "../lib/artifacts";
+import { MAX_ARTIFACT_SOURCE_BYTES, MAX_ARTIFACT_TEXT_BYTES } from "../lib/artifacts";
+import { MAX_TEXT_PREVIEW_BYTES } from "../../../../packages/shared/files/file-formats";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -419,7 +420,7 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 			? { binary: true, bytes: new Uint8Array(), content: "", size: headSize, truncated: false }
 			: await readArtifactTextResponse(response));
 	// Only a complete text file can be edited: the save sends it back whole.
-	const editable = !binary && !truncated;
+	const editable = !binary && !truncated && size <= MAX_ARTIFACT_TEXT_BYTES;
 	return {
 		additions: 0,
 		binary,
@@ -455,7 +456,7 @@ async function probeLocalMedia(url: string): Promise<Response> {
  * kept as text when they are UTF-8; undefined leaves it binary.
  */
 async function cloudArtifactText(url: string, size: number): Promise<{ binary: boolean; bytes: Uint8Array; content: string; size: number; truncated: boolean } | undefined> {
-	if (size <= 0 || size > MAX_ARTIFACT_TEXT_BYTES) return undefined;
+	if (size <= 0 || size > MAX_TEXT_PREVIEW_BYTES) return undefined;
 	let bytes: Uint8Array;
 	try {
 		bytes = await aoBridge.cloudArtifact.fetch(url);
@@ -467,13 +468,24 @@ async function cloudArtifactText(url: string, size: number): Promise<{ binary: b
 }
 
 async function readArtifactTextResponse(response: Response): Promise<{ binary: boolean; bytes: Uint8Array; content: string; size: number; truncated: boolean }> {
-	const headerSize = Number.parseInt(response.headers.get("content-length") ?? "", 10);
-	if (!response.body && Number.isFinite(headerSize) && headerSize > MAX_ARTIFACT_TEXT_BYTES) {
-		return { binary: false, bytes: new Uint8Array(), content: "", size: headerSize, truncated: true };
-	}
-	const { bytes, size, truncated } = await readBoundedResponseBytes(response, MAX_ARTIFACT_TEXT_BYTES);
+	const { bytes, size, truncated } = await readBoundedResponseBytes(response, MAX_TEXT_PREVIEW_BYTES);
 	const decoded = decodeArtifactText(bytes, truncated);
-	return { ...decoded, bytes, size, truncated };
+	// A cut read stops before the end, so only the server knows the whole size; 0 when it does not say.
+	const headerSize = Number(response.headers.get("content-length")) || 0;
+	return { ...decoded, bytes, size: !truncated ? size : headerSize > MAX_TEXT_PREVIEW_BYTES ? headerSize : 0, truncated };
+}
+
+export type ArtifactSource = { content: string; fingerprint: string };
+
+/** A local text artifact's whole content as it is now, past what the file view shows, with the fingerprint a save must name. */
+export async function fetchArtifactSource(sessionId: string, path: string, rawUrl: string | undefined, errorMessage: string): Promise<ArtifactSource> {
+	const url = artifactContentUrl(sessionId, path, rawUrl);
+	const response = url ? await fetch(url, { cache: "no-store" }) : undefined;
+	if (!response?.ok) throw new Error(errorMessage);
+	const { bytes, truncated } = await readBoundedResponseBytes(response, MAX_ARTIFACT_SOURCE_BYTES);
+	const { binary, content } = decodeArtifactText(bytes, truncated);
+	if (binary || truncated) throw new Error(errorMessage);
+	return { content, fingerprint: await artifactFingerprint(bytes) };
 }
 
 /** The hex SHA-256 of an artifact's bytes, the fingerprint its write endpoint checks. */
@@ -865,7 +877,12 @@ export function sessionSourceFileRevisionQueryOptions({
 	hostId?: string;
 }): UseQueryOptions<WorkspaceFileRevision> {
  if(source.kind === "snapshot") return sessionWorkspaceFileRevisionQueryOptions({path,scope:"committed",sessionId,side,view:source.view,commitShas:source.commitShas,hostId});
-	if (source.kind === "workspace") return sessionWorkspaceFileRevisionQueryOptions({ path, scope, sessionId, side, workspaceVersion, commitSha, hostId });
+	if (source.kind === "workspace") {
+		if (commitSha || !workspaceVersion) return sessionWorkspaceFileRevisionQueryOptions({ path, scope, sessionId, side, workspaceVersion, commitSha, hostId });
+		// A live file's own version is not the workspace version this read is checked against: it only keeps each version's text apart.
+		const live = sessionWorkspaceFileRevisionQueryOptions({ path, scope, sessionId, side, hostId });
+		return { ...live, queryKey: [...live.queryKey, workspaceVersion] };
+	}
 	if (source.kind === "pull_request") {
 		return {
 			queryKey: hostId ? ["session-source-file-revision", hostId, sessionId, "pull_request", source.url, source.snapshot ?? "", commitSha ?? "", side, path] as const

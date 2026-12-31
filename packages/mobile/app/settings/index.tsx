@@ -1,3 +1,4 @@
+import { LoadingState } from "../../lib/LoadingState";
 import * as Application from "expo-application";
 import * as Clipboard from "expo-clipboard";
 import * as Device from "expo-device";
@@ -46,7 +47,6 @@ import {
 	type SettingsOption,
 	type SettingsTone,
 } from "../../lib/SettingsForm";
-import { Spinner } from "../../lib/Spinner";
 import { StackRootBack } from "../../lib/StackRootBack";
 import { tunnelMayHaveRotated } from "../../lib/staleTunnel";
 import { useApp } from "../../lib/store";
@@ -200,7 +200,7 @@ export default function SettingsScreen() {
 		return (
 			<View style={[styles.center, { backgroundColor: t.bgBase }]}>
 				<StackRootBack />
-				<Spinner size="large" accessibilityLabel="Loading settings" />
+				<LoadingState label="Loading settings" />
 			</View>
 		);
 	}

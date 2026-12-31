@@ -13,13 +13,14 @@ export function BotReplyRow({ reply, createdAt }: { reply: BotReplyDetail; creat
 	const { t } = useTranslation();
 	const workspace = useChatLinkWorkspaces().find((candidate) => candidate.id === reply.projectId);
 	const look = workspace?.identity?.color ?? "";
-	const href = workspace ? `ao://sessions/${encodeURIComponent(reply.projectId)}/${encodeURIComponent(reply.sessionId)}` : undefined;
-	if (reply.status === "failed") {
-		const line = reply.reason === "not_delivered" ? "chat.botReply.notDelivered"
+	const href = workspace && reply.sessionId ? `ao://sessions/${encodeURIComponent(reply.projectId)}/${encodeURIComponent(reply.sessionId)}` : undefined;
+	if (reply.status === "failed" || reply.private) {
+		const line = reply.private ? "chat.botReply.private"
+			: reply.reason === "not_delivered" ? "chat.botReply.notDelivered"
 			: reply.reason === "unconfirmed" ? "chat.botReply.unconfirmed"
 			: "chat.botReply.noAnswer";
 		return (
-			<div data-bot-reply="failed" className="flex min-w-0 items-center gap-3 py-2 text-caption text-muted-foreground">
+			<div data-bot-reply={reply.private ? "private" : "failed"} className="flex min-w-0 items-center gap-3 py-2 text-caption text-muted-foreground">
 				<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
 				<div className="flex min-w-0 items-center gap-1.5">
 					<BotMascot color={look} size="xs" />

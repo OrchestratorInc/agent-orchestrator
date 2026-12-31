@@ -1,37 +1,44 @@
-import { useQueries, useQuery, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { skipToken, useQueries, useQuery, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { appI18n } from "../i18n";
 import { apiErrorMessage, hasTrustedApiBaseUrl } from "../lib/api-client";
+import { createRendererCloudCpClient } from "../lib/cloud-cp/renderer-client";
+import { beginCloudFolderChange, endCloudFolderChange, sessionFoldersQueryKey, sessionFoldersQueryRoot, type HostFolders, type SessionFolder } from "../lib/cloud-session-folders";
 import { clientForSessionHost } from "../lib/host-clients";
-import { LOCAL_HOST, sessionUiKey, type HostId } from "../lib/hosts";
+import { cloudHostId, cloudHostOrg, LOCAL_HOST, sessionUiKey, type HostId } from "../lib/hosts";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
+import { queryClient as appQueryClient } from "../lib/query-client";
 import { applyOrder } from "../lib/sidebar-order";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useUiStore } from "../stores/ui-store";
 import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
+import { settingsQueryKey, type Settings } from "./useSettings";
+import { cloudSessionsQueryKey } from "./useWorkspaceQuery";
 
-export const sessionFoldersQueryRoot = ["session-folders"] as const;
-export const sessionFoldersQueryKey = (hostId?: HostId) => [...sessionFoldersQueryRoot, hostId ?? LOCAL_HOST] as const;
+export { sessionFoldersQueryKey, sessionFoldersQueryRoot, type SessionFolder };
 
-export type SessionFolder = { id: string; name: string; sessionKeys: readonly string[] };
 export type ListedFolder = SessionFolder & { collapsed: boolean };
 
-/** The project that owns a list of folders, on the computer whose daemon keeps them. */
+/** The project that owns a list of folders, on the computer or in the Cloud organization that keeps them. */
 export type FolderScope = { key: string; projectId: string; hostId?: HostId };
 
-/** One computer's folders by {@link FolderScope} key; null when its daemon is too old to keep them. */
-type HostFolders = Readonly<Record<string, readonly SessionFolder[]>> | null;
+type FolderProject = Pick<WorkspaceSummary, "id" | "hostId" | "kind" | "cloudOrgId" | "shared" | "standaloneAgent">;
 
-/** Null for a Cloud project: Orchestrator Cloud keeps no folders. */
-export function folderScope(project: Pick<WorkspaceSummary, "id" | "hostId" | "kind">): FolderScope | null {
-	if (project.kind === CLOUD_PROJECT_KIND) return null;
+/** Null for a Cloud project another organization shared, and for a Cloud agent of its own. */
+export function folderScope(project: FolderProject): FolderScope | null {
+	if (project.kind === CLOUD_PROJECT_KIND) {
+		if (!project.cloudOrgId || project.shared || project.standaloneAgent) return null;
+		return { key: sessionUiKey(project.id), projectId: project.id, hostId: cloudHostId(project.cloudOrgId) };
+	}
 	return { key: sessionUiKey(project.id, project.hostId), projectId: project.id, hostId: project.hostId };
 }
 
+/** A Cloud organization's folders come with its session list (cloudFoldersRead), so they are never read on their own. */
 function hostFoldersQuery(hostId?: HostId) {
+	const inCloud = cloudHostOrg(hostId) !== undefined;
 	return {
 		queryKey: sessionFoldersQueryKey(hostId),
-		queryFn: async (): Promise<HostFolders> => {
+		queryFn: (inCloud ? skipToken : async (): Promise<HostFolders> => {
 			const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/session-folders");
 			if (response?.status === 404) return null;
 			if (error) throw error;
@@ -45,8 +52,8 @@ function hostFoldersQuery(hostId?: HostId) {
 				}]);
 			}
 			return Object.fromEntries(byProject);
-		},
-		enabled: !usesPreviewWorkspaceData && (Boolean(hostId) || hasTrustedApiBaseUrl()),
+		}) as typeof skipToken | (() => Promise<HostFolders>),
+		enabled: !inCloud && !usesPreviewWorkspaceData && (Boolean(hostId) || hasTrustedApiBaseUrl()),
 		initialData: usesPreviewWorkspaceData ? {} : undefined,
 		retry: false,
 	};
@@ -85,9 +92,37 @@ function mergeHosts(results: UseQueryResult<HostFolders>[]): Record<string, read
 export function useListedFolders(projects: readonly WorkspaceSummary[]): Readonly<Record<string, readonly ListedFolder[]>> {
 	const collapsed = useSidebarViewStore((state) => state.collapsedFolders);
 	const orders = useSidebarViewStore((state) => state.folderOrders);
-	const hosts = [...new Set(projects.filter((project) => folderScope(project)).map((project) => project.hostId))];
+	const hosts = [...new Set(projects.flatMap((project) => folderScope(project) ?? []).map((scope) => scope.hostId))];
 	const folders = useQueries({ queries: hosts.map(hostFoldersQuery), combine: mergeHosts });
 	return useMemo(() => Object.fromEntries(Object.entries(folders).map(([key, listed]) => [key, listFolders(listed, collapsed, foldersOf(orders, key))])), [collapsed, folders, orders]);
+}
+
+/** Folders as last read, by computer or Cloud organization, kept with the saved sidebar. */
+export type SavedFolders = Record<HostId, NonNullable<HostFolders>>;
+
+/** The folders of this computer, the computers named and the listed projects' Cloud organizations, never another account's. */
+export function foldersToSave(hostIds: readonly HostId[], projects: readonly WorkspaceSummary[]): SavedFolders {
+	const listed = projects.flatMap((project) => folderScope(project)?.hostId ?? []);
+	return Object.fromEntries([...new Set([LOCAL_HOST, ...hostIds, ...listed])].flatMap((hostId) => {
+		const hosted = appQueryClient.getQueryData<HostFolders>(sessionFoldersQueryKey(hostId));
+		return hosted ? [[hostId, hosted]] : [];
+	}));
+}
+
+/** Shows the saved folders until each computer's are read. */
+export function showSavedFolders(saved: SavedFolders): void {
+	for (const [hostId, hosted] of Object.entries(saved)) {
+		const queryKey = sessionFoldersQueryKey(hostId);
+		if (appQueryClient.getQueryData(queryKey) === undefined) appQueryClient.setQueryData<HostFolders>(queryKey, hosted, { updatedAt: 0 });
+	}
+}
+
+/** Whether the folders of this computer or one of these are still being read. */
+export function useFoldersPending(hostIds: readonly HostId[]): boolean {
+	return useQueries({
+		queries: [undefined, ...hostIds].map(hostFoldersQuery),
+		combine: (results) => results.some((result) => result.isFetching && !result.dataUpdatedAt),
+	}, appQueryClient);
 }
 
 /** The daemon's id of a session row in this scope. */
@@ -98,6 +133,16 @@ function sessionIds(scope: FolderScope, sessionKeys: readonly string[]) {
 
 function writeFolders(queryClient: QueryClient, scope: FolderScope, update: (folders: readonly SessionFolder[]) => readonly SessionFolder[]) {
 	queryClient.setQueryData<HostFolders>(sessionFoldersQueryKey(scope.hostId), (hosted) => (hosted ? { ...hosted, [scope.key]: update(foldersOf(hosted, scope.key) ?? []) } : hosted));
+}
+
+function cloudClient(queryClient: QueryClient) {
+	const baseUrl = queryClient.getQueryData<Settings>(settingsQueryKey)?.cloudControlPlaneUrl ?? "";
+	if (baseUrl === "") throw new Error("The cloud control plane is not configured.");
+	return createRendererCloudCpClient(baseUrl);
+}
+
+function refreshFolders(queryClient: QueryClient, hostId?: HostId) {
+	return queryClient.invalidateQueries({ queryKey: cloudHostOrg(hostId) ? cloudSessionsQueryKey : sessionFoldersQueryKey(hostId) });
 }
 
 function reportFailure(error: unknown) {
@@ -111,6 +156,7 @@ async function change(queryClient: QueryClient, scope: FolderScope, update: (fol
 	const queryKey = sessionFoldersQueryKey(scope.hostId);
 	const host = scope.hostId ?? LOCAL_HOST;
 	pendingChanges.set(host, (pendingChanges.get(host) ?? 0) + 1);
+	beginCloudFolderChange(scope.hostId);
 	try {
 		await queryClient.cancelQueries({ queryKey });
 		writeFolders(queryClient, scope, update);
@@ -124,7 +170,8 @@ async function change(queryClient: QueryClient, scope: FolderScope, update: (fol
 	} finally {
 		const left = (pendingChanges.get(host) ?? 1) - 1;
 		pendingChanges.set(host, left);
-		if (left === 0 && !usesPreviewWorkspaceData) void queryClient.invalidateQueries({ queryKey });
+		endCloudFolderChange(scope.hostId);
+		if (left === 0 && !usesPreviewWorkspaceData) void refreshFolders(queryClient, scope.hostId);
 	}
 }
 
@@ -144,7 +191,14 @@ export async function createFolder(queryClient: QueryClient, scope: FolderScope,
 		add(id, name);
 		return id;
 	}
+	const orgId = cloudHostOrg(scope.hostId);
+	beginCloudFolderChange(scope.hostId);
 	try {
+		if (orgId) {
+			const { folder } = await cloudClient(queryClient).createSessionFolder(orgId, scope.projectId, name, sessionIds(scope, sessionKeys));
+			add(folder.id, folder.name);
+			return folder.id;
+		}
 		const { data, error } = await clientForSessionHost(scope.hostId).POST("/api/v1/projects/{id}/session-folders", {
 			params: { path: { id: scope.projectId } },
 			body: { name, sessionIds: sessionIds(scope, sessionKeys) },
@@ -157,18 +211,31 @@ export async function createFolder(queryClient: QueryClient, scope: FolderScope,
 		reportFailure(error);
 		return undefined;
 	} finally {
-		void queryClient.invalidateQueries({ queryKey: sessionFoldersQueryKey(scope.hostId) });
+		endCloudFolderChange(scope.hostId);
+		void refreshFolders(queryClient, scope.hostId);
 	}
 }
 
 export function renameFolder(queryClient: QueryClient, scope: FolderScope, folderId: string, name: string) {
-	return change(queryClient, scope, (folders) => folders.map((folder) => (folder.id === folderId ? { ...folder, name } : folder)), () =>
-		clientForSessionHost(scope.hostId).PATCH("/api/v1/projects/{id}/session-folders/{folderId}", { params: { path: { id: scope.projectId, folderId } }, body: { name } }));
+	return change(queryClient, scope, (folders) => folders.map((folder) => (folder.id === folderId ? { ...folder, name } : folder)), async () => {
+		const orgId = cloudHostOrg(scope.hostId);
+		if (orgId) {
+			await cloudClient(queryClient).renameSessionFolder(orgId, scope.projectId, folderId, name);
+			return {};
+		}
+		return clientForSessionHost(scope.hostId).PATCH("/api/v1/projects/{id}/session-folders/{folderId}", { params: { path: { id: scope.projectId, folderId } }, body: { name } });
+	});
 }
 
 export function deleteFolder(queryClient: QueryClient, scope: FolderScope, folderId: string) {
-	return change(queryClient, scope, (folders) => folders.filter((folder) => folder.id !== folderId), () =>
-		clientForSessionHost(scope.hostId).DELETE("/api/v1/projects/{id}/session-folders/{folderId}", { params: { path: { id: scope.projectId, folderId } } }));
+	return change(queryClient, scope, (folders) => folders.filter((folder) => folder.id !== folderId), async () => {
+		const orgId = cloudHostOrg(scope.hostId);
+		if (orgId) {
+			await cloudClient(queryClient).deleteSessionFolder(orgId, scope.projectId, folderId);
+			return {};
+		}
+		return clientForSessionHost(scope.hostId).DELETE("/api/v1/projects/{id}/session-folders/{folderId}", { params: { path: { id: scope.projectId, folderId } } });
+	});
 }
 
 /** The folder a session is filed in now, as last saved or shown; null for none. */
@@ -181,6 +248,11 @@ export function folderOfSession(queryClient: QueryClient, scope: FolderScope, se
 export function moveSessionToFolder(queryClient: QueryClient, scope: FolderScope, sessionKey: string, folderId: string | null, after?: Promise<unknown>) {
 	return change(queryClient, scope, (folders) => filed(folders, [sessionKey], folderId), async () => {
 		await after;
+		const orgId = cloudHostOrg(scope.hostId);
+		if (orgId) {
+			await cloudClient(queryClient).assignSessionFolder(orgId, scope.projectId, folderId, sessionIds(scope, [sessionKey]));
+			return {};
+		}
 		return clientForSessionHost(scope.hostId).POST("/api/v1/projects/{id}/session-folders/assign", {
 			params: { path: { id: scope.projectId } },
 			body: { ...(folderId ? { folderId } : {}), sessionIds: sessionIds(scope, [sessionKey]) },

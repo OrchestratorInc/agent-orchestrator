@@ -167,16 +167,17 @@
 	--agent-tone-lightness: 0.65;
 	--agent-tone-chroma: 0.15;
 
-	/* Account badge palette: the agent-tone lightness and chroma with a fixed hue, so each
-	   color holds >= 4.5:1 against the fixed dark badge foreground in both themes. */
-	--account-color-red: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 25);
-	--account-color-orange: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 55);
-	--account-color-amber: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 85);
-	--account-color-green: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 145);
-	--account-color-teal: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 185);
-	--account-color-blue: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 250);
-	--account-color-violet: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 295);
-	--account-color-pink: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 350);
+	/* Account badge and bot palette: each hue near its own gamut peak. Every color holds >= 4.5:1
+	   under the dark badge foreground, and under white once mixed 82% with black (the bot chat bubble). */
+	--account-color-red: oklch(0.69 0.18 25);
+	--account-color-orange: oklch(0.7 0.17 50);
+	--account-color-amber: oklch(0.69 0.14 76);
+	--account-color-lime: oklch(0.67 0.165 124);
+	--account-color-green: oklch(0.66 0.18 148);
+	--account-color-teal: oklch(0.67 0.11 188);
+	--account-color-blue: oklch(0.68 0.16 252);
+	--account-color-violet: oklch(0.69 0.17 295);
+	--account-color-pink: oklch(0.7 0.19 352);
 	--account-badge-foreground: oklch(0.12 0.02 270);
 
 	/* Interactive overlays */
@@ -353,7 +354,7 @@
 	/* Top offset for the Win/Linux browser and files pop-outs.
 	   Distinct from --size-toolbar (36px). */
 	--size-shell-topbar: 56px;
-	/* Windows custom title bar (.window-titlebar). */
+	/* Windows and Linux app row (.window-titlebar). */
 	--size-window-titlebar: 36px;
 	--size-inspector-tabs: var(--size-topbar-secondary);
 	--size-topbar-context-max: 32rem;
@@ -368,13 +369,6 @@
 	--size-sidebar-default: 240px;
 	--size-sidebar-mobile: 288px;
 	--size-titlebar-cluster-left: calc(84px / var(--ao-window-zoom, 1));
-	/* Linux has no traffic lights: with the sidebar open the cluster sits at the
-	 * sidebar's own left inset (TitlebarNav `left-titlebar-cluster-left-linux`). */
-	--size-titlebar-cluster-left-linux: 6px;
-	/* Sidebar off-canvas: the framed centre panel is flush-left, so the cluster
-	 * must clear its border (--size-center-panel-inline-inset) instead of
-	 * straddling it. */
-	--size-titlebar-cluster-left-linux-panel: calc(var(--size-center-panel-inline-inset) + 10px);
 	/* TitlebarNav cluster: 3 × --size-control-md buttons + 2 × 4px flex gaps. */
 	--size-titlebar-cluster-width: calc(3 * var(--size-control-md) + 2 * 4px);
 	/* Breathing room between the last arrow and the adjacent in-panel title. */
@@ -382,11 +376,6 @@
 	/* Clears fixed TitlebarNav (cluster-left + toggle/arrows) when the sidebar is off-canvas. */
 	--size-titlebar-content-offset: calc(
 		var(--size-titlebar-cluster-left) + var(--size-titlebar-cluster-width) + var(--size-titlebar-content-gap)
-	);
-	/* Same clearance measured from the off-canvas Linux cluster inset. */
-	--size-titlebar-content-offset-linux: calc(
-		var(--size-titlebar-cluster-left-linux-panel) + var(--size-titlebar-cluster-width) +
-			var(--size-titlebar-content-gap)
 	);
 
 	/* macOS traffic-light row: the route topbar plus the framed panel's top
@@ -843,16 +832,17 @@
 	--agent-tone-lightness: 0.6;
 	--agent-tone-chroma: 0.15;
 
-	/* Account badge palette: the agent-tone lightness and chroma with a fixed hue, so each
-	   color holds >= 4.5:1 against the fixed dark badge foreground in both themes. */
-	--account-color-red: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 25);
-	--account-color-orange: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 55);
-	--account-color-amber: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 85);
-	--account-color-green: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 145);
-	--account-color-teal: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 185);
-	--account-color-blue: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 250);
-	--account-color-violet: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 295);
-	--account-color-pink: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 350);
+	/* Account badge and bot palette: each hue near its own gamut peak. Every color holds >= 4.5:1
+	   under the dark badge foreground, and under white once mixed 82% with black (the bot chat bubble). */
+	--account-color-red: oklch(0.65 0.18 25);
+	--account-color-orange: oklch(0.66 0.17 50);
+	--account-color-amber: oklch(0.65 0.135 76);
+	--account-color-lime: oklch(0.64 0.155 124);
+	--account-color-green: oklch(0.62 0.175 148);
+	--account-color-teal: oklch(0.63 0.105 188);
+	--account-color-blue: oklch(0.64 0.16 252);
+	--account-color-violet: oklch(0.65 0.17 295);
+	--account-color-pink: oklch(0.66 0.19 352);
 	--account-badge-foreground: oklch(0.12 0.02 270);
 	--color-status-idle: var(--muted-foreground);
 	--color-status-exited: var(--destructive);

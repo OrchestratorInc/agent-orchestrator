@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLOUD_BROWSER_SIGN_IN } from "../../../shared/cloud/agents";
+import { CLOUD_BROWSER_SIGN_IN, offeredCloudAgents } from "../../../shared/cloud/agents";
 import { CLOUD_AGENTS, CLOUD_CREDENTIAL_METHODS, cloudAgentLabel, cloudCredentialMethods, credentialTypeLabel, defaultCloudAgent } from "./agents";
 import type { CloudProviderConnection } from "./types";
 
@@ -35,5 +35,13 @@ describe("Cloud coding agents on the phone", () => {
 	it("starts a task on AGY when it is the only agent connected", () => {
 		expect(defaultCloudAgent([connection("agy")])).toBe("agy");
 		expect(defaultCloudAgent([connection("agy"), connection("claude-code")])).toBe("claude-code");
+	});
+
+	it("offers Grok only where the control plane runs it, by a Grok Build API key", () => {
+		expect(offeredCloudAgents(["claude-code", "codex"])).toEqual(["claude-code", "codex", "cursor", "opencode", "agy"]);
+		expect(offeredCloudAgents(undefined)).not.toContain("grok");
+		expect(offeredCloudAgents(["claude-code", "grok"])).toContain("grok");
+		expect(cloudAgentLabel("grok")).toBe("Grok");
+		expect(cloudCredentialMethods("grok").map((method) => [method.kind, method.credentialType])).toEqual([["paste", "api_key"]]);
 	});
 });

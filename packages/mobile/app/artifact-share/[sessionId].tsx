@@ -1,8 +1,9 @@
+import { LoadingState } from "../../lib/LoadingState";
 import * as Clipboard from "expo-clipboard";
 import * as Crypto from "expo-crypto";
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Platform, Share, StyleSheet, View } from "react-native";
+import { Alert, Platform, Share, StyleSheet, View } from "react-native";
 import {
 	ApiError,
 	artifactSnapshotPartHashes,
@@ -16,7 +17,7 @@ import {
 import { cloudPageFiles, cloudPageFilesNow, cloudPageFingerprints, cloudPageText, committedShare, isSharePage, linkOutdated, pageFileHashes, publishMachineSnapshot, shareDocument, shareLinkUrl, shareVersionRows, snapshotEditedAt, verifiedShareLink, type PublishMachine } from "../../lib/artifactPublish";
 import { forgetShare, invalidateShareList, loadSharePageFiles, loadShareRecords, readShareList, recordedShareId, recordShare, shareRecordsGeneration } from "../../lib/artifactShareLinks";
 import { AgentLogo } from "../../lib/AgentLogo";
-import { artifactViewKind, canShowArtifactHistory, type SessionArtifact } from "../../lib/artifacts";
+import { artifactTitle, artifactViewKind, canShowArtifactHistory, type SessionArtifact } from "../../lib/artifacts";
 import { artifactVersionHistory } from "../../lib/artifactsBackend";
 import { artifactRestores, currentVersionOf, formatVersionTime, publishedVersionOf, shareVersionList, versionAuthor, type ArtifactVersionSummary } from "../../lib/artifactVersions";
 import { agentName } from "../../lib/chat/useChatModelWheel";
@@ -369,7 +370,7 @@ function ArtifactShareContent() {
 	}, [url]);
 	const shareLink = useCallback(() => {
 		if (!url || !loaded) return;
-		void Share.share(Platform.OS === "ios" ? { url } : { message: url, title: loaded.artifact.name }).catch(() => undefined);
+		void Share.share(Platform.OS === "ios" ? { url } : { message: url, title: artifactTitle(loaded.artifact.name) }).catch(() => undefined);
 	}, [loaded, url]);
 
 	const screen = (body: React.ReactNode) => (
@@ -391,7 +392,7 @@ function ArtifactShareContent() {
 			<EmptyState icon="warning" title="Can't share this file" message={loadError} action={<Button title="Try again" onPress={refresh} />} />,
 		);
 	}
-	if (!loaded) return screen(<View style={styles.center}><ActivityIndicator color={t.textSecondary} /></View>);
+	if (!loaded) return screen(<View style={styles.center}><LoadingState label="Loading sharing settings" /></View>);
 
 	const { artifact, snapshot } = loaded;
 	const publishing = phase.kind === "publishing" ? phase : null;
@@ -421,7 +422,7 @@ function ArtifactShareContent() {
 
 	return screen(
 		<SettingsForm testID="artifact-share">
-			<SettingsSection title={artifact.name}>
+			<SettingsSection title={artifactTitle(artifact.name)}>
 				<SettingsValueRow icon={!link ? "notPublished" : changed ? "outdated" : "status"} label="Status" value={statusValue} tone={!link ? "default" : changed ? "warning" : "good"} testID="artifact-share-status" />
 				{version.published ? <SettingsValueRow icon="publishedVersion" label="Published version" value={version.published} testID="artifact-share-published-version" /> : null}
 				{version.current ? <SettingsValueRow icon="currentVersion" label="Current file" value={version.current} testID="artifact-share-current-version" /> : null}

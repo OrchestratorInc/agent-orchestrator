@@ -114,6 +114,9 @@ describe("spawn model resolution", () => {
 		expect(modelOverride("", true)).toBeUndefined();
 		expect(modelOverride("__auto__", true)).toBeUndefined();
 		expect(modelOverride("", false, "default")).toBeUndefined();
+		expect(modelOverride("", false, "default", "codex")).toBeUndefined();
+		// Cloud Grok's Auto is a model of its own.
+		expect(modelOverride("", false, "default", "grok")).toBe("default");
 		expect(modelOverride("", false, "  ")).toBeUndefined();
 	});
 
@@ -175,6 +178,8 @@ describe("menuModels", () => {
 		];
 		expect(menuModels(alphabetical, "__auto__").models.map((model) => model.label)).toEqual(["Fable 5.1", "Fable 5", "Opus 4.8", "Sonnet 5.5", "Haiku 4.5"]);
 		expect(menuModels(alphabetical, "__auto__").older).toEqual([]);
+		const grok = [{ id: "default", label: "Auto" }, { id: "grok-4.7", label: "Grok 4.7", isDefault: true }, { id: "claude-opus-5-6", label: "Claude Opus 5.6" }];
+		expect(menuModels(grok, "__auto__", undefined, "grok").models.map((model) => model.id)).toEqual(["default", "claude-opus-5-6"]);
 		expect(menuModelName("Claude Opus 5.5")).toBe("Opus 5.5");
 		expect(menuModelName("Claude Code")).toBe("Claude Code");
 	});

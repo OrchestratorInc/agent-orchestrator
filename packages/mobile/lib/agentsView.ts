@@ -188,6 +188,8 @@ export function workerUnread(session: Pick<DashboardSession, "unread">): boolean
 }
 
 export type WorkerRowPresentation = {
+	/** No project: `project` only says so. */
+	standalone: boolean;
 	title: string;
 	project: string;
 	branch: string | null;
@@ -222,12 +224,14 @@ export function workerRowPresentation(
 	// The time the board is ordered by, so a row says why it sits where it does.
 	const elapsed = relativeTime(boardOrderAt(session), now);
 	const useElapsed = elapsedStatuses.has(session.status ?? "") && Boolean(elapsed);
+	const project = projectName?.trim() || (session.projectId ? compactProjectLabel(session.projectId) : "Standalone");
 
 	return {
 		title,
 		// A standalone agent session has no project at all, so there is nothing to
 		// abbreviate — say what it is rather than showing an empty slot.
-		project: projectName?.trim() || (session.projectId ? compactProjectLabel(session.projectId) : "Standalone"),
+		project,
+		standalone: !session.projectId && project === "Standalone",
 		branch: showBranch(session.branch, title) ? session.branch : null,
 		trailing: useElapsed ? elapsed : visual.label,
 		trailingKind: useElapsed ? "time" : "status",
