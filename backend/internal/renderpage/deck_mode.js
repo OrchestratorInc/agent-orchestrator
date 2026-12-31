@@ -165,6 +165,12 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
     });
     reportPicked();
   }
+  // Screen pixels to the slide's own: the deck's fit, and the page's zoom while it is pinched.
+  function screenScale(el) {
+    var slide = el && el.closest ? el.closest("[data-ao-slide-shown]") : null;
+    var width = slide ? slide.getBoundingClientRect().width : 0;
+    return width > 0 ? width / WIDTH : scale;
+  }
   // A corner or edge dragged by the host, by dx and dy of the host's pixels since the press: the opposite side stays put.
   // An edge changes only its own way; a picture keeps its proportions either way.
   function resize(change) {
@@ -173,9 +179,9 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
     if (!sizing || sizing.el !== el) {
       var from = pixels(css.translate);
       if (!from) return;
-      var r = el.getBoundingClientRect(), inner = css.boxSizing === "border-box" ? 0 : 1;
+      var r = el.getBoundingClientRect(), inner = css.boxSizing === "border-box" ? 0 : 1, k = screenScale(el);
       sizing = {
-        el: el, from: from, rect: r, w: r.width / scale, h: r.height / scale, kind: kindOf(el), em: parseFloat(css.fontSize) || 8,
+        el: el, from: from, rect: r, k: k, w: r.width / k, h: r.height / k, kind: kindOf(el), em: parseFloat(css.fontSize) || 8, auto: false,
         wrap: css.whiteSpace === "nowrap" ? "normal" : css.whiteSpace === "pre" ? "pre-wrap" : "",
         padX: inner * (parseFloat(css.paddingLeft) + parseFloat(css.paddingRight) + parseFloat(css.borderLeftWidth) + parseFloat(css.borderRightWidth)),
         padY: inner * (parseFloat(css.paddingTop) + parseFloat(css.paddingBottom) + parseFloat(css.borderTopWidth) + parseFloat(css.borderBottomWidth)),
@@ -183,8 +189,8 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
     }
     var handle = String(change.handle || ""), across = /[ew]/.test(handle), down = /[ns]/.test(handle);
     var s = sizing, west = /w/.test(handle), north = /^n/.test(handle);
-    var w = across ? Math.max(s.kind === "text" ? s.em + s.padX : 8, s.w + (west ? -1 : 1) * change.dx / scale) : s.w;
-    var h = down ? Math.max(8, s.h + (north ? -1 : 1) * change.dy / scale) : s.h;
+    var w = across ? Math.max(s.kind === "text" ? s.em + s.padX : 8, s.w + (west ? -1 : 1) * change.dx / s.k) : s.w;
+    var h = down ? Math.max(8, s.h + (north ? -1 : 1) * change.dy / s.k) : s.h;
     if (s.kind === "image") {
       if (across) h = w * s.h / s.w;
       else w = h * s.w / s.h;
@@ -197,15 +203,17 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
       if (s.wrap) values["white-space"] = s.wrap;
     }
     Object.keys(values).forEach(function (prop) { el.style.setProperty(prop, values[prop]); });
-    if (s.kind === "text" && el.scrollHeight > el.clientHeight + 1) {
+    // Once the text outgrew its box during the gesture, the height it fits stays part of what is saved.
+    if (s.kind === "text" && (s.auto || el.scrollHeight > el.clientHeight + 1)) {
+      s.auto = true;
       values.height = "auto";
       el.style.setProperty("height", "auto");
     }
     el.style.setProperty("translate", s.from[0] + "px " + s.from[1] + "px");
     var now = el.getBoundingClientRect();
-    var tx = s.from[0] + ((west ? s.rect.right - now.right : s.rect.left - now.left) / scale);
+    var tx = s.from[0] + ((west ? s.rect.right - now.right : s.rect.left - now.left) / s.k);
     // Text keeps its place in the page's own layout as it grows; moving it down would run it into what follows.
-    var ty = s.kind === "text" ? s.from[1] : s.from[1] + ((north ? s.rect.bottom - now.bottom : s.rect.top - now.top) / scale);
+    var ty = s.kind === "text" ? s.from[1] : s.from[1] + ((north ? s.rect.bottom - now.bottom : s.rect.top - now.top) / s.k);
     values.translate = round(tx) + "px " + round(ty) + "px";
     el.style.setProperty("translate", values.translate);
     reportPicked();
@@ -315,7 +323,7 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
     var el = boxAt(e.target), again = !!el && el === picked;
     hover(null);
     pick(el);
-    press = el ? { el: el, target: e.target, id: e.pointerId, x: e.clientX, y: e.clientY, again: again, moved: false, from: pixels(window.getComputedStyle(el).translate) } : null;
+    press = el ? { el: el, target: e.target, id: e.pointerId, x: e.clientX, y: e.clientY, again: again, moved: false, k: screenScale(el), from: pixels(window.getComputedStyle(el).translate) } : null;
     if (press) try { document.documentElement.setPointerCapture(e.pointerId); } catch (err) { /* a pointer the page has already let go of */ }
   }
   function up(e) {
@@ -353,7 +361,7 @@ function createDeckMode(notify, textEdit, picking, pathOf) {
     var dx = e.clientX - press.x, dy = e.clientY - press.y;
     if (!press.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
     press.moved = true;
-    press.el.style.setProperty("translate", round(press.from[0] + dx / scale) + "px " + round(press.from[1] + dy / scale) + "px");
+    press.el.style.setProperty("translate", round(press.from[0] + dx / press.k) + "px " + round(press.from[1] + dy / press.k) + "px");
     reportPicked();
   }, true);
   window.addEventListener("pointercancel", function () { press = null; }, true);
