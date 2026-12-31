@@ -21,9 +21,16 @@ const (
 	// FailureVerifyFailed: the installed executable was found but did not run
 	// or report the expected version.
 	FailureVerifyFailed FailureCause = "verify_failed"
-	FailureNodeMissing  FailureCause = "node_missing"
-	FailureNPMMissing   FailureCause = "npm_missing"
-	FailureBrewMissing  FailureCause = "brew_missing"
+	// FailureVersionUnreadable: an update finished, but what now runs did not
+	// report a version of this harness.
+	FailureVersionUnreadable FailureCause = "version_unreadable"
+	// FailureVersionUnsupported: the installed version is one the adapter refuses to run.
+	FailureVersionUnsupported FailureCause = "version_unsupported"
+	// FailureLoginRejected: the vendor's update service rejected the CLI's saved login.
+	FailureLoginRejected FailureCause = "login_rejected"
+	FailureNodeMissing   FailureCause = "node_missing"
+	FailureNPMMissing    FailureCause = "npm_missing"
+	FailureBrewMissing   FailureCause = "brew_missing"
 	// FailureToolMissing: another program the installer runs (curl, bash,
 	// winget, apt-get...) is not installed.
 	FailureToolMissing FailureCause = "tool_missing"
@@ -41,6 +48,12 @@ const (
 	// above explains.
 	FailureExitNonzero FailureCause = "exit_nonzero"
 	FailureOther       FailureCause = "other"
+)
+
+const (
+	versionUnreadableText  = "the update finished, but orchestrator could not read the new version"
+	versionUnsupportedText = "release line orchestrator has qualified"
+	loginRejectedText      = "update service rejected the cli's saved login"
 )
 
 var (
@@ -161,6 +174,12 @@ func classifyFailure(status Status, message, output string) FailureCause {
 	}
 	lowerMessage := strings.ToLower(message)
 	switch {
+	case strings.HasPrefix(lowerMessage, versionUnreadableText):
+		return FailureVersionUnreadable
+	case strings.Contains(lowerMessage, versionUnsupportedText):
+		return FailureVersionUnsupported
+	case strings.Contains(lowerMessage, loginRejectedText):
+		return FailureLoginRejected
 	case strings.Contains(lowerMessage, "timed out after"):
 		return FailureTimeout
 	case containsAny(lowerMessage, verifyNotFoundText):

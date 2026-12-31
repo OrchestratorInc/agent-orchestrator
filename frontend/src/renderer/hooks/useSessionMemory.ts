@@ -41,7 +41,10 @@ export async function fetchSessionMemory(projectId?: string): Promise<SessionMem
 	if (error) throw error;
 	const reading = { sessions: data?.sessions ?? [], system: data?.system, app: data?.app, fetchedAt: new Date().toISOString() };
 	// Machine and AO figures are the same for every project; record them once.
-	if (!projectId) recordCPU(reading);
+	if (!projectId) {
+		recordCPU(reading);
+		recordGPU(reading);
+	}
 	return reading;
 }
 
@@ -88,10 +91,6 @@ function selectSessionReadings(data: SessionMemoryResponse) {
 	return new Map(data.sessions.map((item) => [item.sessionId, item] as const));
 }
 
-function selectSystemReading(data: SessionMemoryResponse) {
-	return data.system;
-}
-
 function selectAppReading(data: SessionMemoryResponse) {
 	return {
 		app: data.app,
@@ -110,17 +109,6 @@ export function useSessionMemory(projectId?: string, local = true) {
 		enabled,
 		...sessionMemoryQueryOptions(projectId),
 		select: selectSessionReadings,
-	});
-}
-
-/** Host RAM and pressure. Shares the session-memory query, so mounting both
- * hooks costs one fetch, not two. Absent where unsupported. */
-export function useSystemMemory(projectId?: string) {
-	const enabled = useDiagnosticsEnabled();
-	return useQuery({
-		enabled,
-		...sessionMemoryQueryOptions(projectId),
-		select: selectSystemReading,
 	});
 }
 
@@ -214,6 +202,37 @@ function subscribeCPUHistory(listener: () => void) {
 
 export function useCPUHistory(): CPUSample[] {
 	return useSyncExternalStore(subscribeCPUHistory, () => cpuHistory.samples);
+}
+
+/** One point of the GPU graph: the device's busy share and AO's measured share of it. */
+export type GPUSample = { host: number; ao?: number };
+
+export function gpuSampleOf(system?: SystemMemoryReading, app?: AppMemoryReading): GPUSample | undefined {
+	if (!system?.gpuSupported) return undefined;
+	// Where per-process utilization is measurable, no reading for AO's tree
+	// means it used none of the GPU: a measured zero, not an unknown.
+	const measured = app?.gpuMeasured === true || (app !== undefined && system.gpuPerProcessSupported);
+	return { host: system.gpuPercent, ao: measured && app ? app.gpuPercent : undefined };
+}
+
+const gpuHistory = { samples: [] as GPUSample[], listeners: new Set<() => void>() };
+
+function recordGPU(reading: SessionMemoryResponse) {
+	const sample = gpuSampleOf(reading.system, reading.app);
+	if (!sample) return;
+	gpuHistory.samples = [...gpuHistory.samples, sample].slice(-sampleHistoryLength);
+	for (const listener of gpuHistory.listeners) listener();
+}
+
+function subscribeGPUHistory(listener: () => void) {
+	gpuHistory.listeners.add(listener);
+	return () => {
+		gpuHistory.listeners.delete(listener);
+	};
+}
+
+export function useGPUHistory(): GPUSample[] {
+	return useSyncExternalStore(subscribeGPUHistory, () => gpuHistory.samples);
 }
 
 /** Bytes as the monitor shows them everywhere: 10 MB steps, GB above a thousand. */

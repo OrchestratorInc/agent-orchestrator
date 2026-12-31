@@ -196,7 +196,7 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 	return (
 		<div
 			className={cn(
-				"group/seek relative flex h-5 items-center rounded-sm hover:[--slider-thumb:1] data-[scrubbing]:[--slider-thumb:1] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring has-focus-visible:[--slider-thumb:1]",
+				"group/seek relative flex h-6 items-center rounded-sm hover:[--slider-thumb:1] data-[scrubbing]:[--slider-thumb:1] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring has-focus-visible:[--slider-thumb:1]",
 				!usable && "opacity-50",
 				className,
 			)}
@@ -215,7 +215,7 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 			style={{ "--seek-hover": "0%" } as CSSProperties}
 		>
 			<div
-				className="pointer-events-none absolute inset-x-1.5 h-1 rounded-full bg-interactive-active transition-[height] duration-(--duration-fast) group-hover/seek:h-1.5 group-data-[scrubbing]/seek:h-1.5 motion-reduce:transition-none"
+				className="pointer-events-none absolute inset-x-1.5 h-1 rounded-full bg-interactive-active transition-[height] duration-(--duration-fast) group-hover/seek:h-2 group-data-[scrubbing]/seek:h-2 group-data-[focus-visible-within]/seek:h-2 motion-reduce:transition-none"
 				ref={trackRef}
 				style={{ "--slider-value": trackPercent(value, duration) } as CSSProperties}
 			>
@@ -225,8 +225,8 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 				{/* Up to the pointer: lighter than what has played, so both read at once. */}
 				<div className="absolute inset-y-0 left-0 w-(--seek-hover) rounded-full bg-foreground/25 opacity-0 group-data-[hovering]/seek:opacity-100" />
 				<div className="absolute inset-y-0 left-0 w-(--slider-value) rounded-full bg-foreground" />
-				<div className="absolute top-1/2 left-(--seek-hover) h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground opacity-0 group-data-[hovering]/seek:opacity-100" />
-				<div className="absolute top-1/2 left-(--slider-value) size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground opacity-[var(--slider-thumb,0)] shadow-sm transition-opacity duration-(--duration-fast) motion-reduce:transition-none" />
+				<div className="absolute top-1/2 left-(--seek-hover) h-4 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground opacity-0 group-data-[hovering]/seek:opacity-100" />
+				<div className="absolute top-1/2 left-(--slider-value) size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground opacity-[var(--slider-thumb,0)] shadow-sm transition-opacity duration-(--duration-fast) motion-reduce:transition-none" />
 			</div>
 			<input
 				aria-label={label}

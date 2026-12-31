@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -22,20 +23,28 @@ const (
 	NotificationReviewCompleted NotificationType = "review_completed"
 	// NotificationReviewChangesRequested means an AO reviewer found changes to make.
 	NotificationReviewChangesRequested NotificationType = "review_changes_requested"
-	// NotificationBrowserApproval means an agent's browser action is waiting for
-	// the user's approval. It is resolved when the approval ends.
-	NotificationBrowserApproval NotificationType = "browser_approval"
+	// NotificationOrchestratorMessage is a V2 orchestrator's message to the user: a tell or a digest.
+	NotificationOrchestratorMessage NotificationType = "orchestrator_message"
+	// NotificationTurnFinished means a session finished answering a message the
+	// user sent it. Turns started by AO (PR or review feedback), by another
+	// session, or by an automation do not raise it.
+	NotificationTurnFinished NotificationType = "turn_finished"
 )
+
+// notificationTypes is every type the daemon stores and sends. A type added
+// here also needs a kind the apps agree on; the kind test checks each one.
+var notificationTypes = []NotificationType{
+	NotificationNeedsInput, NotificationReadyToMerge, NotificationPRMerged, NotificationPRClosedUnmerged,
+	NotificationReviewCompleted, NotificationReviewChangesRequested, NotificationOrchestratorMessage,
+	NotificationTurnFinished,
+}
+
+// NeedsInputBody is a needs_input notification's body when the question is not known.
+const NeedsInputBody = "Your agent is waiting on you to continue."
 
 // Valid reports whether t is one of the v1 notification kinds.
 func (t NotificationType) Valid() bool {
-	switch t {
-	case NotificationNeedsInput, NotificationReadyToMerge, NotificationPRMerged, NotificationPRClosedUnmerged,
-		NotificationReviewCompleted, NotificationReviewChangesRequested, NotificationBrowserApproval:
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(notificationTypes, t)
 }
 
 // NeedsResolution reports whether t describes an issue that stays open until
@@ -43,12 +52,13 @@ func (t NotificationType) Valid() bool {
 // Terminal facts — a PR that merged or closed — describe something that already
 // happened, so they are surfaced once as unseen and never held as unresolved.
 func (t NotificationType) NeedsResolution() bool {
-	return t == NotificationNeedsInput || t == NotificationReadyToMerge || t == NotificationBrowserApproval
+	return t == NotificationNeedsInput || t == NotificationReadyToMerge
 }
 
 // NotificationStatus is the seen state for a stored notification. The stored
 // values remain "unread"/"read" for wire and schema compatibility; "unread"
-// means the user has not opened the notification panel since it arrived.
+// means the user has not seen it yet. Opening the notification panel, viewing
+// the session it belongs to, or AO resolving it all read it.
 type NotificationStatus string
 
 const (
@@ -109,6 +119,9 @@ type NotificationRecord struct {
 	// SourceKey identifies the durable transition that produced a terminal
 	// notification. It is internal dedupe metadata and is not exposed over HTTP.
 	SourceKey string
+
+	ChatRequestID        string    `json:"-"`
+	ChatRequestSessionID SessionID `json:"-"`
 }
 
 // Resolved reports whether the issue behind this notification is closed.

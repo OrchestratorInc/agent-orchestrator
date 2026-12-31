@@ -5,7 +5,7 @@ import (
 	"runtime"
 )
 
-// The pty-host answers Primary Device Attributes (DA1) queries itself.
+// Answer mode 2026 before a following DA1, which ends startup probing in Perplexity.
 //
 // Shells ask DA1 at startup and wait for the reply: fish 4.1+ sends ESC [ c and
 // stalls for 2 s, then warns, when none arrives. The desktop pane deliberately
@@ -25,64 +25,33 @@ var answersDeviceAttributes = runtime.GOOS != "windows"
 // da1Reply is what xterm.js answers: a VT100 with Advanced Video Option.
 var da1Reply = []byte("\x1b[?1;2c")
 
-// da1Replies matches a client input payload made only of DA1 replies.
-var da1Replies = regexp.MustCompile(`^(?:\x1b\[\?[0-9;]*c)+$`)
-
-// da1Scanner finds DA1 queries (ESC [ c and ESC [ 0 c) in PTY output, including
-// a query split across reads. DA2 (ESC [ > c) and DA3 (ESC [ = c) do not match.
-type da1Scanner struct{ state uint8 }
-
 const (
-	da1Ground uint8 = iota
-	da1Esc          // saw ESC
-	da1CSI          // saw ESC [
-	da1Zero         // saw ESC [ 0 (or more zeros)
+	modeReplyLimit = 64
+	da1Reserve     = 4
 )
 
-// scan reports how many DA1 queries end in b.
-func (s *da1Scanner) scan(b []byte) int {
-	n := 0
-	for _, c := range b {
-		switch {
-		case c == 0x1b:
-			s.state = da1Esc
-		case s.state == da1Esc && c == '[':
-			s.state = da1CSI
-		case (s.state == da1CSI || s.state == da1Zero) && c == '0':
-			s.state = da1Zero
-		case (s.state == da1CSI || s.state == da1Zero) && c == 'c':
-			n++
-			s.state = da1Ground
-		default:
-			s.state = da1Ground
-		}
-	}
-	return n
-}
+var (
+	syncSetReply   = []byte("\x1b[?2026;1$y")
+	syncResetReply = []byte("\x1b[?2026;2$y")
+)
 
-// queueDA1Replies hands n replies to the reply writer. It never blocks the PTY
-// read loop: a program flooding queries without reading its input would
-// otherwise deadlock the pump against its own full input buffer. Extra replies
-// past the queue are dropped.
-func (h *host) queueDA1Replies(n int) {
-	for range n {
-		select {
-		case h.da1C <- struct{}{}:
-		default:
-			return
-		}
+var deviceReplies = regexp.MustCompile(`^(?:\x1b\[\?(?:[0-9;]*c|2026;[0-4]\$y))+$`)
+
+func (m *modeTracker) queueReply(reply []byte) {
+	select {
+	case m.replies <- reply:
+	default:
 	}
 }
 
-// writeDA1Replies writes queued replies to the PTY until shutdown.
-func (h *host) writeDA1Replies() {
+func (h *host) writeDeviceReplies() {
 	for {
 		select {
 		case <-h.shutdownC:
 			return
-		case <-h.da1C:
+		case reply := <-h.deviceReplyC:
 			if _, exited := h.cfg.PTY.ExitCode(); !exited {
-				_, _ = h.cfg.PTY.Write(da1Reply)
+				_, _ = h.cfg.PTY.Write(reply)
 			}
 		}
 	}

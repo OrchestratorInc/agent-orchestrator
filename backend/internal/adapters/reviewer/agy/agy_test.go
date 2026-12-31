@@ -6,9 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -74,33 +78,37 @@ func TestReviewCommandSignInProbe(t *testing.T) {
 }
 
 func TestReviewCommandSignInProbeReportsLocalCredentialOverride(t *testing.T) {
-	dataDir := t.TempDir()
-	configRoot := filepath.Join(dataDir, "reviewer-runtime", "review-worker-1", "config")
-	localToken := filepath.Join(configRoot, oauthTokenRelPath)
-	if err := os.MkdirAll(filepath.Dir(localToken), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(localToken, []byte("stale-local-token"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	for _, rel := range []string{oauthTokenRelPath, unifiedOAuthTokenRelPath, unifiedOAuthSessionRelPath} {
+		t.Run(filepath.Base(rel), func(t *testing.T) {
+			dataDir := t.TempDir()
+			configRoot := filepath.Join(dataDir, "reviewer-runtime", "review-worker-1", "config")
+			localToken := filepath.Join(configRoot, rel)
+			if err := os.MkdirAll(filepath.Dir(localToken), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(localToken, []byte("stale-local-token"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 
-	inv := ports.ReviewInvocation{
-		DataDir:        dataDir,
-		ReviewerID:     "review-worker-1",
-		TaskPromptRoot: "/ao/prompts",
-		WorkspacePath:  "/worker",
-		Prompt:         "p",
-	}
-	_, err := signInReviewer("Error: Please sign in to view available models.", nil).ReviewCommand(context.Background(), inv)
-	var authErr *ports.ReviewerAuthRequiredError
-	if !errors.As(err, &authErr) {
-		t.Fatalf("err = %#v, want ReviewerAuthRequiredError", err)
-	}
-	if !strings.Contains(authErr.Guidance, "rm "+shellQuote(localToken)) {
-		t.Fatalf("guidance = %q, want rm command naming %s", authErr.Guidance, localToken)
-	}
-	if !strings.Contains(authErr.Guidance, "HOME="+shellQuote(configRoot)+" XDG_CONFIG_HOME="+shellQuote(configRoot)+" '/opt/agy/bin/agy'") {
-		t.Fatalf("guidance = %q, want reviewer-home sign-in fallback", authErr.Guidance)
+			inv := ports.ReviewInvocation{
+				DataDir:        dataDir,
+				ReviewerID:     "review-worker-1",
+				TaskPromptRoot: "/ao/prompts",
+				WorkspacePath:  "/worker",
+				Prompt:         "p",
+			}
+			_, err := signInReviewer("Error: Please sign in to view available models.", nil).ReviewCommand(context.Background(), inv)
+			var authErr *ports.ReviewerAuthRequiredError
+			if !errors.As(err, &authErr) {
+				t.Fatalf("err = %#v, want ReviewerAuthRequiredError", err)
+			}
+			if !strings.Contains(authErr.Guidance, "rm "+shellQuote(localToken)) {
+				t.Fatalf("guidance = %q, want rm command naming %s", authErr.Guidance, localToken)
+			}
+			if !strings.Contains(authErr.Guidance, "HOME="+shellQuote(configRoot)+" XDG_CONFIG_HOME="+shellQuote(configRoot)+" '/opt/agy/bin/agy'") {
+				t.Fatalf("guidance = %q, want reviewer-home sign-in fallback", authErr.Guidance)
+			}
+		})
 	}
 }
 
@@ -202,6 +210,47 @@ func TestSeedHostAuthLinksOAuthTokenAndPreservesExisting(t *testing.T) {
 	seedHostAuthFrom(configRoot3, hostHome)
 	if target, err := os.Readlink(dst3); err != nil || target != src {
 		t.Fatalf("replaced symlink = %q (err=%v), want %q", target, err, src)
+	}
+
+	// Unified token files and unified-session marker are also linked when present.
+	unifiedSrc := filepath.Join(hostHome, unifiedOAuthTokenRelPath)
+	unifiedSessionSrc := filepath.Join(hostHome, unifiedOAuthSessionRelPath)
+	markerSrc := filepath.Join(hostHome, unifiedSessionMarkerPath)
+	for _, p := range []string{unifiedSrc, unifiedSessionSrc, markerSrc} {
+		if err := os.WriteFile(p, []byte("host"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configRoot4 := t.TempDir()
+	seedHostAuthFrom(configRoot4, hostHome)
+	for rel, want := range map[string]string{
+		unifiedOAuthTokenRelPath:   unifiedSrc,
+		unifiedOAuthSessionRelPath: unifiedSessionSrc,
+		unifiedSessionMarkerPath:   markerSrc,
+	} {
+		if target, err := os.Readlink(filepath.Join(configRoot4, rel)); err != nil || target != want {
+			t.Fatalf("%s symlink = %q (err=%v), want %q", rel, target, err, want)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(configRoot4, oauthTokenRelPath)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy token should not be linked alongside unified set, got err=%v", err)
+	}
+
+	// An existing reviewer-local legacy token is not mixed with host unified files.
+	seedHostAuthFrom(configRoot2, hostHome)
+	for _, rel := range []string{unifiedOAuthTokenRelPath, unifiedOAuthSessionRelPath, unifiedSessionMarkerPath} {
+		if _, err := os.Lstat(filepath.Join(configRoot2, rel)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s should not be linked beside reviewer-local token, got err=%v", rel, err)
+		}
+	}
+
+	// Restoring a home whose legacy symlink came from the host switches cleanly to unified.
+	seedHostAuthFrom(configRoot, hostHome)
+	if target, err := os.Readlink(filepath.Join(configRoot, unifiedOAuthTokenRelPath)); err != nil || target != unifiedSrc {
+		t.Fatalf("migrated unified token symlink = %q (err=%v), want %q", target, err, unifiedSrc)
+	}
+	if _, err := os.Lstat(filepath.Join(configRoot, oauthTokenRelPath)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale legacy symlink should be removed when host moves to unified, got err=%v", err)
 	}
 }
 
@@ -317,6 +366,7 @@ func TestReviewCommandLaunchesHostTrustedInteractiveTUI(t *testing.T) {
 	spec, err := testReviewer(strings.Join(requiredFlags, "\n"), "1.5.18").ReviewCommand(context.Background(), ports.ReviewInvocation{
 		DataDir:          dataDir,
 		ReviewerID:       "review-worker-1",
+		WorkerSessionID:  "worker-1",
 		TaskPromptRoot:   "/ao/prompts/worker/reviewer",
 		WorkspacePath:    "/worker",
 		SystemPromptFile: "/ao/prompts/worker/reviewer/system.md",
@@ -325,8 +375,12 @@ func TestReviewCommandLaunchesHostTrustedInteractiveTUI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantSettings, err := reviewerSettingsJSON("worker-1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	wantPrompt := "Read and follow the reviewer system instructions at `/ao/prompts/worker/reviewer/system.md`, then Read and follow `/ao/task.md`."
-	want := []string{"/opt/agy/bin/agy", "--sandbox", "--mode", "auto", "--add-dir", "/worker", "--add-dir", "/ao/prompts/worker/reviewer", "--prompt-interactive", wantPrompt}
+	want := []string{"/opt/agy/bin/agy", "--sandbox", "--mode", "auto", "--settings", wantSettings, "--add-dir", "/worker", "--add-dir", "/ao/prompts/worker/reviewer", "--prompt-interactive", wantPrompt}
 	if !slices.Equal(spec.Argv, want) || spec.WorkingDirectory != "/worker" {
 		t.Fatalf("spec = %+v, want argv %#v", spec, want)
 	}
@@ -341,11 +395,12 @@ func TestReviewCommandLaunchesHostTrustedInteractiveTUI(t *testing.T) {
 
 func TestReviewCommandPassesConfiguredModel(t *testing.T) {
 	inv := ports.ReviewInvocation{
-		DataDir:        t.TempDir(),
-		ReviewerID:     "review-worker-1",
-		TaskPromptRoot: "/ao/prompts/worker/reviewer",
-		WorkspacePath:  "/worker",
-		Prompt:         "Read and follow `/ao/task.md`.",
+		DataDir:         t.TempDir(),
+		ReviewerID:      "review-worker-1",
+		WorkerSessionID: "worker-1",
+		TaskPromptRoot:  "/ao/prompts/worker/reviewer",
+		WorkspacePath:   "/worker",
+		Prompt:          "Read and follow `/ao/task.md`.",
 	}
 	inv.Config.Model = "  gemini-3-pro  "
 	inv.Config.Permissions = domain.PermissionModeBypassPermissions
@@ -353,7 +408,11 @@ func TestReviewCommandPassesConfiguredModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"/opt/agy/bin/agy", "--sandbox", "--mode", "auto", "--model", "gemini-3-pro", "--add-dir", "/worker", "--add-dir", "/ao/prompts/worker/reviewer", "--prompt-interactive", "Read and follow `/ao/task.md`."}
+	wantSettings, err := reviewerSettingsJSON("worker-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"/opt/agy/bin/agy", "--sandbox", "--mode", "auto", "--settings", wantSettings, "--model", "gemini-3-pro", "--add-dir", "/worker", "--add-dir", "/ao/prompts/worker/reviewer", "--prompt-interactive", "Read and follow `/ao/task.md`."}
 	if !slices.Equal(spec.Argv, want) {
 		t.Fatalf("argv = %#v, want %#v", spec.Argv, want)
 	}
@@ -368,7 +427,7 @@ func TestInteractiveArgvModelFlag(t *testing.T) {
 		{"   ", []string{"agy", "--sandbox", "--mode", "auto", "--prompt-interactive", "p"}},
 		{"gemini-3-flash", []string{"agy", "--sandbox", "--mode", "auto", "--model", "gemini-3-flash", "--prompt-interactive", "p"}},
 	} {
-		if got := interactiveArgv("agy", "", "", tc.model, "p"); !slices.Equal(got, tc.want) {
+		if got := interactiveArgv("agy", "", "", tc.model, "", "p"); !slices.Equal(got, tc.want) {
 			t.Errorf("interactiveArgv(model=%q) = %#v, want %#v", tc.model, got, tc.want)
 		}
 	}
@@ -562,8 +621,8 @@ func assertOnboardingComplete(t *testing.T, path string) map[string]json.RawMess
 }
 
 func TestInteractiveArgvIsPermanentTUIOnly(t *testing.T) {
-	argv := interactiveArgv("agy", "/worker", "/ao/prompts", "", "Read and follow `/ao/task.md`.")
-	want := []string{"agy", "--sandbox", "--mode", "auto", "--add-dir", "/worker", "--add-dir", "/ao/prompts", "--prompt-interactive", "Read and follow `/ao/task.md`."}
+	argv := interactiveArgv("agy", "/worker", "/ao/prompts", "", `{"permissions":{"deny":["write_file(*)"]}}`, "Read and follow `/ao/task.md`.")
+	want := []string{"agy", "--sandbox", "--mode", "auto", "--settings", `{"permissions":{"deny":["write_file(*)"]}}`, "--add-dir", "/worker", "--add-dir", "/ao/prompts", "--prompt-interactive", "Read and follow `/ao/task.md`."}
 	if !slices.Equal(argv, want) {
 		t.Fatalf("argv = %#v, want %#v", argv, want)
 	}
@@ -581,9 +640,11 @@ func TestCompatibilityProbeRequiresCurrentInteractiveSurface(t *testing.T) {
 		t.Fatalf("verifyCompatibility: %v", err)
 	}
 
-	missing := testReviewer(strings.Replace(help, "--prompt-interactive", "", 1), "1.5.18")
-	if err := missing.verifyCompatibility(context.Background(), "/opt/agy/bin/agy", nil); err == nil || !strings.Contains(err.Error(), "--prompt-interactive") {
-		t.Fatalf("missing flag err = %v", err)
+	for _, flag := range []string{"--prompt-interactive", "--settings"} {
+		missing := testReviewer(strings.Replace(help, flag, "", 1), "1.5.18")
+		if err := missing.verifyCompatibility(context.Background(), "/opt/agy/bin/agy", nil); err == nil || !strings.Contains(err.Error(), flag) {
+			t.Fatalf("missing %s err = %v", flag, err)
+		}
 	}
 	old := testReviewer(help, "1.3.4")
 	if err := old.verifyCompatibility(context.Background(), "/opt/agy/bin/agy", nil); err == nil || !strings.Contains(err.Error(), minimumVersion) {
@@ -632,6 +693,240 @@ func TestVersionAtLeast(t *testing.T) {
 	}{{"1.1.6", true}, {"v1.1.9", true}, {"1.2.0", true}, {"2.0.0", true}, {"1.1.5", false}, {"invalid", false}} {
 		if got := versionAtLeast(tc.got, "1.1.6"); got != tc.want {
 			t.Errorf("versionAtLeast(%q) = %v, want %v", tc.got, got, tc.want)
+		}
+	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := testReviewer("", "").verifyCompatibility(context.Background(), "/opt/agy/bin/agy", nil)
+	errorstest.RequireOriginStack(t, err, "adapters/reviewer/agy")
+}
+
+func TestReviewCommandPassesScopedSubmissionPermissions(t *testing.T) {
+	dataDir := t.TempDir()
+	spec, err := testReviewer(strings.Join(requiredFlags, "\n"), "1.6.0").ReviewCommand(context.Background(), ports.ReviewInvocation{
+		DataDir:         dataDir,
+		ReviewerID:      "review-acme.dev-2",
+		WorkerSessionID: "acme.dev-2",
+		TaskPromptRoot:  "/ao/prompts/worker/reviewer",
+		WorkspacePath:   "/worker",
+		Prompt:          "Read and follow `/ao/task.md`.",
+	})
+	if err != nil {
+		t.Fatalf("ReviewCommand: %v", err)
+	}
+	if slices.Contains(spec.Argv, "--dangerously-skip-permissions") {
+		t.Fatalf("argv must not skip all permissions: %#v", spec.Argv)
+	}
+	idx := slices.Index(spec.Argv, "--settings")
+	if idx < 0 || idx+1 >= len(spec.Argv) {
+		t.Fatalf("argv missing --settings flag: %#v", spec.Argv)
+	}
+	var cfg struct {
+		Permissions struct {
+			Allow []string `json:"allow"`
+			Deny  []string `json:"deny"`
+		} `json:"permissions"`
+	}
+	if err := json.Unmarshal([]byte(spec.Argv[idx+1]), &cfg); err != nil {
+		t.Fatalf("decode --settings JSON %q: %v", spec.Argv[idx+1], err)
+	}
+	wantAllowCount := 3
+	if runtime.GOOS == "windows" {
+		wantAllowCount = 2
+	}
+	if len(cfg.Permissions.Allow) != wantAllowCount {
+		t.Fatalf("allow rules = %#v, want %d scoped submission rules", cfg.Permissions.Allow, wantAllowCount)
+	}
+	joinedAllow := strings.Join(cfg.Permissions.Allow, "\n")
+	for _, forbidden := range []string{"gh api", "command(*)", "write_file", "( .*)?"} {
+		if strings.Contains(joinedAllow, forbidden) {
+			t.Fatalf("allow rules must not contain %q: %#v", forbidden, cfg.Permissions.Allow)
+		}
+	}
+	for _, want := range []string{"ao review post-github --session ", "ao review submit --session "} {
+		if !strings.Contains(joinedAllow, want) {
+			t.Fatalf("allow rules missing %q: %#v", want, cfg.Permissions.Allow)
+		}
+	}
+	for _, want := range []string{"write_file(*)", "mcp(*)"} {
+		if !slices.Contains(cfg.Permissions.Deny, want) {
+			t.Fatalf("deny rules missing %q: %#v", want, cfg.Permissions.Deny)
+		}
+	}
+}
+
+func TestReviewerSettingsForPlatform(t *testing.T) {
+	decode := func(t *testing.T, raw string) agySessionSettings {
+		t.Helper()
+		var got agySessionSettings
+		if err := json.Unmarshal([]byte(raw), &got); err != nil {
+			t.Fatalf("decode settings %q: %v", raw, err)
+		}
+		return got
+	}
+	compileCommandRegex := func(t *testing.T, rule string) *regexp.Regexp {
+		t.Helper()
+		const prefix = "command(regex:"
+		if !strings.HasPrefix(rule, prefix) || !strings.HasSuffix(rule, ")") {
+			t.Fatalf("rule %q is not a command(regex:...) rule", rule)
+		}
+		pattern := strings.TrimSuffix(strings.TrimPrefix(rule, prefix), ")")
+		if !strings.HasPrefix(pattern, "^") || !strings.HasSuffix(pattern, "$") {
+			t.Fatalf("regex rule %q must anchor the complete command with ^...$", rule)
+		}
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			t.Fatalf("compile regex rule %q: %v", rule, err)
+		}
+		return re
+	}
+
+	// POSIX: prefix rules pinned to the worker session.
+	posixRaw, err := reviewerSettingsJSONFor("acme.dev-2", "darwin")
+	if err != nil {
+		t.Fatalf("reviewerSettingsJSONFor(darwin): %v", err)
+	}
+	posix := decode(t, posixRaw)
+	wantPosixAllow := []string{
+		"command(printf)",
+		"command(ao review post-github --session acme.dev-2)",
+		"command(ao review submit --session acme.dev-2)",
+	}
+	if !slices.Equal(posix.Permissions.Allow, wantPosixAllow) {
+		t.Fatalf("posix allow = %#v, want %#v", posix.Permissions.Allow, wantPosixAllow)
+	}
+	wantPosixDeny := []string{
+		"write_file(*)",
+		"mcp(*)",
+		"command(git push)",
+		"command(git commit)",
+		"command(gh pr merge)",
+	}
+	if !slices.Equal(posix.Permissions.Deny, wantPosixDeny) {
+		t.Fatalf("posix deny = %#v, want %#v", posix.Permissions.Deny, wantPosixDeny)
+	}
+
+	// Windows: full-line regex rules constraining the entire submission pipeline
+	// with no unrestricted suffix or standalone printf grant.
+	winRaw, err := reviewerSettingsJSONFor("acme.dev-2", "windows")
+	if err != nil {
+		t.Fatalf("reviewerSettingsJSONFor(windows): %v", err)
+	}
+	win := decode(t, winRaw)
+	if len(win.Permissions.Allow) != 2 {
+		t.Fatalf("windows allow = %#v, want 2 full-line submission regex rules", win.Permissions.Allow)
+	}
+	winAllowREs := []*regexp.Regexp{
+		compileCommandRegex(t, win.Permissions.Allow[0]),
+		compileCommandRegex(t, win.Permissions.Allow[1]),
+	}
+	matchesAny := func(res []*regexp.Regexp, cmd string) bool {
+		for _, re := range res {
+			if re.MatchString(cmd) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, allowed := range []string{
+		`printf '%s' '{"runId":"run-1","endpoint":"repos/o/r/pulls/1/reviews","review":{"event":"COMMENT","commit_id":"abc123","body":"LGTM"}}' | ao review post-github --session acme.dev-2`,
+		`'{"runId":"run-1","endpoint":"repos/o/r/pulls/1/reviews","review":{"event":"COMMENT","commit_id":"abc123","body":"LGTM"}}' | ao review post-github --session acme.dev-2`,
+		`printf '%s' '"Looks good\u003b no issues."' | ao review submit --session acme.dev-2 --run run-1 --verdict approved --review-id 42 --body-json -`,
+		`'"Looks good."' | ao review submit --session acme.dev-2 --run run-1 --verdict changes_requested --body-json -`,
+	} {
+		if !matchesAny(winAllowREs, allowed) {
+			t.Errorf("windows allow rules rejected valid submission command:\n%s", allowed)
+		}
+	}
+	for _, blocked := range []string{
+		`printf ok`,
+		`printf ok; git push`,
+		`printf '%s' '{"a":"b"}' | ao review post-github --session acme.dev-2 & git push`,
+		`printf '%s' '{"a":"b"}' | ao review post-github --session acme.dev-2; calc`,
+		`Remove-Item -Recurse X; 'x' | ao review post-github --session acme.dev-2`,
+		`printf '%s' '{"a":"b"}' | ao review post-github --session acme.dev-2 > out.txt`,
+		`printf '%s' '{"a":"$(whoami)"}' | ao review post-github --session acme.dev-2`,
+		`printf '%s' '{"a":"%COMSPEC%"}' | ao review post-github --session acme.dev-2`,
+		`printf '%s' '{"a":"b;c"}' | ao review post-github --session acme.dev-2`,
+		`printf '%s' '{"a":"b"}' | ao review post-github --session acmeXdev-2`,
+		`printf '%s' '"ok"' | ao review submit --session acme.dev-2 other-worker --run run-1 --verdict approved --body-json -`,
+		`printf '%s' '"ok"' | ao review submit --session acme.dev-2 --session other-worker --run run-1 --verdict approved --body-json -`,
+		`printf '%s' '"ok"' | ao review submit --session acme.dev-2 --run run-1 --verdict approved --body-json - & git push`,
+		`printf '%s' '"ok"' | ao review submit --session acme.dev-2 --run run-1 --verdict approved --body C:\secret.txt`,
+		"printf '%s' '\"line1\nline2\"' | ao review submit --session acme.dev-2 --run run-1 --verdict approved --body-json -",
+	} {
+		if matchesAny(winAllowREs, blocked) {
+			t.Errorf("windows allow rules must reject unsafe command:\n%s", blocked)
+		}
+	}
+
+	if !slices.Contains(win.Permissions.Deny, "write_file(*)") || !slices.Contains(win.Permissions.Deny, "mcp(*)") {
+		t.Fatalf("windows deny missing write_file/mcp: %#v", win.Permissions.Deny)
+	}
+	var winDenyCmdREs []*regexp.Regexp
+	for _, rule := range win.Permissions.Deny {
+		if strings.HasPrefix(rule, "command(") {
+			winDenyCmdREs = append(winDenyCmdREs, compileCommandRegex(t, rule))
+		}
+	}
+	if len(winDenyCmdREs) != 3 {
+		t.Fatalf("windows command deny rules = %#v, want 3", win.Permissions.Deny)
+	}
+	for _, denied := range []string{
+		"git push",
+		"git push origin main",
+		"git.exe -C C:\\repo push --force",
+		`git.exe -C "C:\review workspace" push`,
+		`git.exe -C 'C:\review workspace' commit`,
+		"echo ok; git commit -m x",
+		"echo ok & gh.exe pr merge 1",
+		"cd C:\\repo\ngit commit -m x",
+		"git commit -m x\necho done",
+		"(git commit -m x)",
+		"& { git commit -m x }",
+		`C:\Program Files\Git\cmd\git.exe commit -m x`,
+		"/usr/bin/git commit -m x",
+		`& 'C:\Program Files\Git\cmd\git.exe' commit -m x`,
+		`git commit>$null`,
+		`C:\Program Files\GitHub CLI\gh.exe pr merge 1`,
+		`echo ok; & 'C:\Program Files\Git\cmd\git.exe' push`,
+		`$(git commit -m x)`,
+		"`git commit -m x`",
+	} {
+		if !matchesAny(winDenyCmdREs, denied) {
+			t.Errorf("windows deny rules missed mutating command: %q", denied)
+		}
+		if !matchesAny(winDenyCmdREs, " \t"+denied) {
+			t.Errorf("windows deny rules changed with leading whitespace: %q", denied)
+		}
+	}
+	for _, benign := range []string{
+		"git status",
+		"git diff -- push.go",
+		"git log --grep push",
+		"legit commit",
+		"echo digit commit",
+		`'{"runId":"run-1","endpoint":"repos/o/r/pulls/1/reviews","review":{"event":"COMMENT","commit_id":"abc123","body":"Avoid running git push, git commit, or gh pr merge in hooks."}}' | ao review post-github --session acme.dev-2`,
+		`'"Avoid git push and git commit in CI."' | ao review submit --session acme.dev-2 --run run-1 --verdict changes_requested --body-json -`,
+	} {
+		if matchesAny(winDenyCmdREs, benign) {
+			t.Errorf("windows deny rules false-positived on read-only command: %q", benign)
+		}
+	}
+
+	// Missing or invalid worker session IDs fail closed: no submission allows, all denies kept.
+	for _, invalid := range []domain.SessionID{"", "   ", "worker 1", "w-1)", "acme."} {
+		raw, err := reviewerSettingsJSONFor(invalid, "darwin")
+		if err != nil {
+			t.Fatalf("reviewerSettingsJSONFor(%q): %v", invalid, err)
+		}
+		got := decode(t, raw)
+		if len(got.Permissions.Allow) != 0 {
+			t.Fatalf("worker %q should emit no allow rules, got %#v", invalid, got.Permissions.Allow)
+		}
+		if !slices.Equal(got.Permissions.Deny, wantPosixDeny) {
+			t.Fatalf("worker %q deny = %#v, want %#v", invalid, got.Permissions.Deny, wantPosixDeny)
 		}
 	}
 }

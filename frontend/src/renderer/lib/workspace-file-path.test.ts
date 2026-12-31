@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	explicitWorkspaceFilePath,
+	escapesCurrency,
 	createWorkspaceFileLookup,
 	findWorkspaceFilePath,
 	isAbsoluteFileReference,
@@ -11,6 +12,8 @@ import {
 	workspaceFileReferenceLine,
 	createWorkspaceDirLookup,
 	namedPath,
+	isWindowsWorkspacePath,
+	isWindowsFileSystemPlatform,
 } from "./workspace-file-path";
 
 describe("workspace file lookup for a catalog", () => {
@@ -112,6 +115,66 @@ describe("workspace file lookup for a catalog", () => {
 	});
 });
 
+describe("workspace file lookup for a case-insensitive host", () => {
+	const paths = ["packages/server/src/cloud/http.ts", "docs/Readme.md"];
+	const caseInsensitive = { caseInsensitive: true };
+	const lookups = [
+		(reference: string, catalog: readonly string[], options?: { caseInsensitive?: boolean }) => findWorkspaceFilePath(reference, catalog, options),
+		(reference: string, catalog: readonly string[], options?: { caseInsensitive?: boolean }) => createWorkspaceFileLookup(catalog, options)(reference),
+	];
+
+	it.each(lookups)("resolves a unique case-only match without changing the catalog's spelling", (find) => {
+		expect(find("Cloud/HTTP.ts", paths, caseInsensitive)).toBe("packages/server/src/cloud/http.ts");
+		expect(find("cloud/HTTP.ts#L12", paths, caseInsensitive)).toBe("packages/server/src/cloud/http.ts");
+		expect(find("PACKAGES/SERVER/SRC/CLOUD/HTTP.TS", paths, caseInsensitive)).toBe("packages/server/src/cloud/http.ts");
+		expect(find("SRC/INDEX.TS", ["src/index.ts", "lib/index.ts"], caseInsensitive)).toBe("src/index.ts");
+		expect(find("README.MD", paths, caseInsensitive)).toBe("docs/Readme.md");
+		expect(find("docs/readme.md", paths, caseInsensitive)).toBe("docs/Readme.md");
+	});
+
+	it.each(lookups)("keeps exact matches first and leaves case-sensitive hosts unchanged", (find) => {
+		expect(find("src/index.ts", ["src/Index.ts", "src/index.ts"], caseInsensitive)).toBe("src/index.ts");
+		expect(find("Cloud/HTTP.ts", paths)).toBeUndefined();
+		expect(find("Cloud/HTTP.ts", paths, { caseInsensitive: false })).toBeUndefined();
+	});
+
+	it.each(lookups)("prefers a case-insensitive whole path to a same-named root file", (find) => {
+		expect(find("Docs/README.md", ["README.md", "docs/README.md"], caseInsensitive)).toBe("docs/README.md");
+		expect(find("SRC/Index.ts", ["index.ts", "src/index.ts"], caseInsensitive)).toBe("src/index.ts");
+		expect(find("Docs/README.md", ["README.md", "docs/README.md", "DOCS/README.md"], caseInsensitive)).toBeUndefined();
+		expect(find("Docs/README.md", ["README.md", "docs/README.md"])).toBe("README.md");
+	});
+
+	it.each(lookups)("preserves ambiguity instead of choosing a case variant", (find) => {
+		expect(find("A.TS", ["src/A.ts", "lib/A.ts"], caseInsensitive)).toBeUndefined();
+		expect(find("SRC/A.TS", ["x/Src/A.ts", "y/src/a.ts"], caseInsensitive)).toBeUndefined();
+		expect(find("SRC/a.ts", ["x/src/a.ts", "y/src/A.ts"], caseInsensitive)).toBeUndefined();
+		expect(find("Index.TS", ["src/index.ts", "SRC/INDEX.TS"], caseInsensitive)).toBeUndefined();
+		expect(find("SRC/a.ts", ["src/A.ts", "lib/b.ts"], caseInsensitive)).toBe("src/A.ts");
+	});
+
+	it.each(lookups)("still refuses shell commands and keeps the reference's line", (find) => {
+		expect(find("vitest run SRC/A.TS", ["src/a.ts"], caseInsensitive)).toBeUndefined();
+		const reference = "Cloud/HTTP.ts:12:3";
+		expect(find(reference, paths, caseInsensitive)).toBe("packages/server/src/cloud/http.ts");
+		expect(workspaceFileReferenceLine(reference)).toBe(12);
+	});
+
+	it("recognizes Windows workspace roots for local and remote hosts", () => {
+		expect(isWindowsWorkspacePath("C:\\Users\\me\\repo")).toBe(true);
+		expect(isWindowsWorkspacePath("D:/work/repo")).toBe(true);
+		expect(isWindowsWorkspacePath("\\\\server\\share\\repo")).toBe(true);
+		expect(isWindowsWorkspacePath("/Users/me/repo")).toBe(false);
+		expect(isWindowsWorkspacePath("")).toBe(false);
+		expect(isWindowsWorkspacePath(undefined)).toBe(false);
+	});
+
+	it.each([["windows", true], ["win32", true], ["Windows", true], ["linux", false], ["darwin", false], [undefined, false]] as const)(
+		"detects Windows file system platform %s as %s",
+		(platform, expected) => expect(isWindowsFileSystemPlatform(platform)).toBe(expected),
+	);
+});
+
 describe("matchWorkspaceFilePath", () => {
 	const files = [
 		{ path: "src/a.ts", status: "modified" as const, additions: 1, deletions: 0, binary: false, size: 12 },
@@ -149,6 +212,7 @@ describe("matchWorkspaceFilePath", () => {
 		expect(workspaceFileOpenTarget("/other-repo/src/a.ts:12", "src/a.ts")).toBe("/other-repo/src/a.ts");
 		expect(workspaceFileOpenTarget("file:///other-repo/src/a.ts", "src/a.ts")).toBe("/other-repo/src/a.ts");
 		expect(workspaceFileOpenTarget("C:\\repo\\src\\a.ts", "src/a.ts")).toBe("C:/repo/src/a.ts");
+		expect(workspaceFileOpenTarget("C:%5Crepo%5Csrc%5Ca.ts#L7", "src/a.ts")).toBe("C:/repo/src/a.ts");
 		expect(workspaceFileOpenTarget("a.ts:12", "src/a.ts")).toBe("src/a.ts");
 		expect(workspaceFileOpenTarget("./src/a.ts", "src/a.ts")).toBe("src/a.ts");
 	});
@@ -182,9 +246,30 @@ describe("matchWorkspaceFilePath", () => {
 	it("recognizes explicit local links without mistaking urls for files", () => {
 		expect(explicitWorkspaceFilePath("/repo/src/new.ts:12")).toBe("/repo/src/new.ts");
 		expect(explicitWorkspaceFilePath("docs/new.ts#L4")).toBe("docs/new.ts");
+		expect(explicitWorkspaceFilePath("NEW.md:5")).toBe("NEW.md");
+		expect(explicitWorkspaceFilePath("NEW.md")).toBeUndefined();
+		expect(explicitWorkspaceFilePath("127.0.0.1:8080")).toBeUndefined();
+		expect(explicitWorkspaceFilePath("localhost.dev:3000")).toBeUndefined();
 		expect(explicitWorkspaceFilePath("https://example.com/docs/new.ts")).toBeUndefined();
 		expect(explicitWorkspaceFilePath("//example.com/docs/new.ts")).toBeUndefined();
 		expect(explicitWorkspaceFilePath("mailto:dev@example.com")).toBeUndefined();
+	});
+
+	it.each([
+		["~\\$235/mo", true],
+		["\\$235", true],
+		["\\$.50/hr", true],
+		["~/$235/mo", false],
+		["src/routes/$id.tsx", false],
+		["src\\$lib\\a.ts", false],
+		["docs\\$2024\\report.md", false],
+		["C:/build\\$2\\out.txt", false],
+		["~\\$1\\notes.txt", false],
+		["~\\$12.5\\notes.txt", false],
+		["C:\\$Recycle.Bin\\S-1\\notes.txt", false],
+		["\\\\server\\share\\$1\\a.txt", false],
+	])("reads a Markdown-escaped amount apart from a path: %s", (text, escaped) => {
+		expect(escapesCurrency(text)).toBe(escaped);
 	});
 
 	it("does not match a web url by its path suffix", () => {

@@ -46,7 +46,7 @@ func newSessionHistoryCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.Flags().IntVar(&offset, "offset", 0, "Number of newest turns to skip")
 	cmd.Flags().IntVar(&limit, "limit", 10, "Turns to print (at most 50)")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 

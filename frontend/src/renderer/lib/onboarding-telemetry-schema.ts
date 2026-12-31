@@ -32,7 +32,7 @@ export const ONBOARDING_ACTION_OUTCOMES = ["succeeded", "failed", "cancelled", "
 export type OnboardingActionOutcome = (typeof ONBOARDING_ACTION_OUTCOMES)[number];
 
 /** What a page found missing: tools, and whether any agent is installed or signed in. */
-export const ONBOARDING_MISSING = ["git", "tmux", "gh", "gh_auth", "agent", "agent_auth"] as const;
+export const ONBOARDING_MISSING = ["git", "gh", "gh_auth", "agent", "agent_auth"] as const;
 export type OnboardingMissing = (typeof ONBOARDING_MISSING)[number];
 
 /** How the tour's project step was met: a clone, a local folder, a project that was already there, or anything else (a cloud project). */
@@ -41,18 +41,10 @@ export type OnboardingProjectSource = (typeof ONBOARDING_PROJECT_SOURCES)[number
 
 export const ONBOARDING_ACTIVATION_MILESTONES = ["first_message"] as const;
 
-/** Where the first project came from: the chat's buttons, the chat's agent, the Add Project dialog, or anything else. */
-export const ONBOARDING_PROJECT_ENTRIES = ["chat", "chat_agent", "dialog", "other"] as const;
+/** Where the first project came from: the Add Project dialog onboarding opened, or anything else. */
+export const ONBOARDING_PROJECT_ENTRIES = ["dialog", "other"] as const;
 export type OnboardingProjectEntry = (typeof ONBOARDING_PROJECT_ENTRIES)[number];
 
-/** Typed text is never sent: only how long it was. */
-export function typedLengthBucket(length: number): string {
-	if (length <= 20) return "1_20";
-	if (length <= 80) return "21_80";
-	if (length <= 200) return "81_200";
-	return "201_plus";
-}
-const TYPED_LENGTH_BUCKETS = ["1_20", "21_80", "81_200", "201_plus"] as const;
 
 export const ONBOARDING_EVENTS = new Set([
 	"ao.onboarding.started",
@@ -67,10 +59,6 @@ export const ONBOARDING_EVENTS = new Set([
 	"ao.onboarding.action_started",
 	"ao.onboarding.action_finished",
 	"ao.onboarding.activated",
-	"ao.onboarding.experiment_exposed",
-	"ao.onboarding.chat_problem_picked",
-	"ao.onboarding.chat_message_sent",
-	"ao.onboarding.chat_reply_failed",
 ]);
 
 const MINUTE = 60_000;
@@ -107,7 +95,7 @@ export function countBucket(count: number): string {
 	return "21_plus";
 }
 
-/** Registry agent ids and install targets (claude-code, codex, gh, tmux). */
+/** Registry agent ids and install targets (claude-code, codex, gh). */
 const TARGET_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
 /** An API error code, never its message. */
 const ERROR_CODE_PATTERN = /^[A-Za-z0-9_]{1,64}$/;
@@ -161,24 +149,6 @@ export function sanitizeOnboardingProperties(event: string, properties?: Propert
 			set(safe, "funnel_variant", oneOf(p?.funnel_variant, ONBOARDING_FUNNEL_VARIANTS));
 			return safe;
 		}
-		// The chat-first test's events: closed values, counts and buckets only.
-		case "ao.onboarding.experiment_exposed":
-			if (p?.experiment === "chat_first") safe.experiment = "chat_first";
-			set(safe, "variant", oneOf(p?.variant, ["chat", "control"] as const));
-			set(safe, "assigned_by", oneOf(p?.assigned_by, ["cohort", "kill_switch"] as const));
-			return safe;
-		case "ao.onboarding.chat_problem_picked":
-			set(safe, "typed_length_bucket", oneOf(p?.typed_length_bucket, TYPED_LENGTH_BUCKETS));
-			return safe;
-		case "ao.onboarding.chat_message_sent":
-			set(safe, "message_index", boundedInt(p?.message_index, 1, 1000));
-			set(safe, "typed_length_bucket", oneOf(p?.typed_length_bucket, TYPED_LENGTH_BUCKETS));
-			return safe;
-		case "ao.onboarding.chat_reply_failed":
-			if (typeof p?.error_code === "string" && ERROR_CODE_PATTERN.test(p.error_code)) safe.error_code = p.error_code;
-			if (typeof p?.harness === "string" && TARGET_PATTERN.test(p.harness)) safe.harness = p.harness;
-			set(safe, "duration_ms", duration(p?.duration_ms));
-			return safe;
 	}
 	stepFields(safe, p);
 	set(safe, "run_kind", oneOf(p?.run_kind, ONBOARDING_RUN_KINDS));
@@ -200,7 +170,7 @@ export function sanitizeOnboardingProperties(event: string, properties?: Propert
 			for (const key of ["archive_on_merge", "auto_review", "assigned_issues", "fix_checks", "fix_review_comments"] as const) {
 				if (typeof p?.[key] === "boolean") safe[key] = p[key];
 			}
-			// The agent picked on work_defaults: registry ids, nothing else.
+			// The default agent picked on tools: registry ids, nothing else.
 			for (const key of ["orchestrator_agent", "worker_agent"] as const) {
 				if (typeof p?.[key] === "string" && TARGET_PATTERN.test(p[key])) safe[key] = p[key];
 			}

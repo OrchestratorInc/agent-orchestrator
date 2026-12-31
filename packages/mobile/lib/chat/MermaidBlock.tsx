@@ -1,5 +1,6 @@
+import { LoadingState } from "../LoadingState";
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { isRenderableDiagram } from "../../../shared/files/file-formats";
 import { rowDividerWidth } from "../divider";
@@ -146,7 +147,7 @@ export const MermaidBlock = memo(function MermaidBlock({ code, streaming = false
 								style={[styles.web, height === undefined && styles.hidden]}
 							/>
 						) : null}
-						{height === undefined ? <View style={styles.loading}><ActivityIndicator color={t.accent} /></View> : null}
+						{height === undefined ? <View style={styles.loading}><LoadingState label="Rendering diagram" /></View> : null}
 					</View>
 				</View>
 			)}

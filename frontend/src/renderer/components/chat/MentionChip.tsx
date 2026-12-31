@@ -1,6 +1,8 @@
 import { createContext, Fragment, useContext, type ComponentProps, type ReactNode } from "react";
 import { splitByMentions } from "../../lib/cloud-mentions";
 import { cn } from "../../lib/utils";
+import { BotMascot } from "../bots/BotMascot";
+import { useChatLinkWorkspaces } from "./ChatMarkdown";
 import { PersonAvatar, TeamTile } from "../teams/TeamVisuals";
 
 /**
@@ -20,11 +22,11 @@ export const MentionTintContext = createContext<MentionTint>({});
  * the same way, so a mention reads the same before and after sending. A chip
  * naming the reader (or a team that reached them) is tinted.
  */
-export function MentionChip({ kind, name, tinted, className, ...props }: { kind: "person" | "team"; name: string; tinted?: boolean } & ComponentProps<"span">) {
+export function MentionChip({ kind, name, look, tinted, className, ...props }: { kind: "person" | "team" | "bot"; name: string; look?: string; tinted?: boolean } & ComponentProps<"span">) {
 	return (
 		<span
 			className={cn(
-				"mx-0.5 inline-flex h-5 max-w-full items-baseline gap-1 rounded pr-1.5 pl-0.5 text-control font-medium leading-5 whitespace-nowrap text-foreground",
+				"inline-flex h-5 max-w-full items-baseline gap-1 rounded pr-1.5 pl-0.5 text-control font-medium leading-5 whitespace-nowrap text-foreground",
 				tinted ? "bg-accent-weak" : "bg-interactive-active",
 				className,
 			)}
@@ -32,22 +34,30 @@ export function MentionChip({ kind, name, tinted, className, ...props }: { kind:
 			data-mention-self={tinted ? "" : undefined}
 			{...props}
 		>
-			{kind === "person" ? <PersonAvatar name={name} size="xs" className="self-center" /> : <TeamTile name={name} size="xs" className="self-center" />}
+			{kind === "bot" ? <BotMascot color={look ?? ""} size="xs" className="self-center" />
+				: kind === "person" ? <PersonAvatar name={name} size="xs" className="self-center" />
+				: <TeamTile name={name} size="xs" className="self-center" />}
 			<span className="min-w-0 overflow-clip text-ellipsis">{name}</span>
 		</span>
 	);
 }
 
-/** Text with the people and teams it names drawn as chips; the rest as `renderText` draws it. */
+/** A sent orchestrator mention. Its look comes from the workspace list, which only these chips ask for. */
+function OrchestratorMentionChip({ projectId, name }: { projectId: string; name: string }) {
+	const workspaces = useChatLinkWorkspaces();
+	return <MentionChip kind="bot" name={name} look={workspaces.find((workspace) => workspace.id === projectId)?.identity?.color} />;
+}
+
+/** Text with the people, teams and orchestrators it names drawn as chips; the rest as `renderText` draws it. */
 export function MentionedText({ text, mentions, renderText }: {
 	text: string;
-	mentions: readonly { kind: "person" | "team"; id: string; name: string }[];
+	mentions: readonly { kind: "person" | "team" | "orchestrator"; id: string; name: string }[];
 	renderText?: (text: string) => ReactNode;
 }) {
 	const tint = useContext(MentionTintContext);
 	return splitByMentions(text, mentions).map((part, index) => typeof part === "string"
 		? <Fragment key={index}>{renderText ? renderText(part) : part}</Fragment>
-		: (
+		: part.kind === "orchestrator" ? <OrchestratorMentionChip key={index} projectId={part.id} name={part.name} /> : (
 			<MentionChip
 				key={index}
 				kind={part.kind}

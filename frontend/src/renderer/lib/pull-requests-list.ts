@@ -8,11 +8,10 @@ export type PullRequestListRow = {
 	pr: PullRequestFacts;
 	repository?: string;
 	title: string;
-	sessionId: string;
-	projectId: string;
-	projectName: string;
+	sessionId?: string;
+	projectId?: string;
+	projectName?: string;
 	hostId?: string;
-	otherSessions: number;
 };
 
 export const PULL_REQUEST_STATES: readonly PRState[] = ["open", "draft", "merged", "closed"];
@@ -21,28 +20,20 @@ export function collectPullRequests(workspaces: readonly WorkspaceSummary[] | un
 	const byKey = new Map<string, PullRequestListRow>();
 	for (const workspace of workspaces ?? []) {
 		for (const session of workspace.sessions) {
-			if (session.botHome) continue;
 			for (const pr of session.prs) {
 				const key = pullRequestIdentity(pr);
-				const row: PullRequestListRow = {
+				const seen = byKey.get(key);
+				if (seen && activity(seen.pr) >= activity(pr)) continue;
+				byKey.set(key, {
 					key,
 					pr,
 					repository: prRepositoryFromUrl(pr.url),
-					title: session.title,
+					title: pr.title || session.title,
 					sessionId: session.id,
 					projectId: workspace.id,
 					projectName: workspace.name,
 					hostId: session.hostId ?? workspace.hostId,
-					otherSessions: 0,
-				};
-				const seen = byKey.get(key);
-				if (!seen) {
-					byKey.set(key, row);
-				} else if (activity(pr) > activity(seen.pr)) {
-					byKey.set(key, { ...row, otherSessions: seen.otherSessions + 1 });
-				} else {
-					seen.otherSessions += 1;
-				}
+				});
 			}
 		}
 	}
@@ -66,11 +57,6 @@ export function sessionPullRequestRows(session: WorkspaceSession, prs: readonly 
 			pr,
 			repository: prRepositoryFromUrl(pr.url),
 			title: summary.title || session.title,
-			sessionId: session.id,
-			projectId: session.workspaceId,
-			projectName: session.workspaceName,
-			hostId: session.hostId,
-			otherSessions: 0,
 		};
 	}));
 }

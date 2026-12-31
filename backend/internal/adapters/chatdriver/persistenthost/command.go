@@ -39,7 +39,7 @@ func commandConfig(args []string) (Config, error) {
 	protocol := ProtocolRaw
 	fingerprint := ""
 	separator := 3
-	if len(args) > 3 && (args[3] == string(ProtocolACP) || args[3] == string(ProtocolUnreal)) {
+	if len(args) > 3 && (args[3] == string(ProtocolACP) || args[3] == string(ProtocolUnreal) || args[3] == string(protocolCodexPool) || args[3] == string(protocolClaudePool)) {
 		protocol = Protocol(args[3])
 		if len(args) > 4 {
 			fingerprint = strings.TrimSpace(args[4])

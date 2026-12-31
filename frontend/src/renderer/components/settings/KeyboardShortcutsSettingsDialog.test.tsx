@@ -6,6 +6,8 @@ import { useKeybindingsStore } from "../../stores/keybindings-store";
 import { TooltipProvider } from "../ui/tooltip";
 import { KeyboardShortcutsSettingsDialog } from "./KeyboardShortcutsSettingsDialog";
 
+vi.mock("../../lib/left-sidebar-v2", () => ({ useLeftSidebarV2Enabled: () => false }));
+
 const persistBindings = vi.fn(async (overrides: KeybindingOverrides) => overrides);
 const setRecording = vi.fn(async () => undefined);
 

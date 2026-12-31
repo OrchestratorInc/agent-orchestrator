@@ -52,9 +52,10 @@ it("keeps the existing board usable while choosing a project prepares its replac
 		return <Suspense fallback={<p>Loading replacement</p>}>
 			{workerFilterMenu({
 				selectedEnvironmentId: "mac",
-				projects: [{ id: "test", name: "Test project", hostId: "mac" }],
+				projects: [{ id: "test", name: "Test project", hostId: "mac" }, { id: "other", name: "Other", hostId: "mac" }],
 				selectedProjectId: "all",
 				onSelectProject: setSelected,
+				onSearch: () => {},
 				badgeColor: "#accent",
 			})}
 			<Board selected={selected} />
