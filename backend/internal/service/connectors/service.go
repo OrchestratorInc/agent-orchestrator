@@ -182,7 +182,6 @@ func (s *Service) update(ref string, in Input) (updated Connector, retargeted st
 		rec.Tools, rec.CheckedAt, rec.OAuth = old.Tools, old.CheckedAt, old.OAuth
 	} else {
 		rec.Status = StatusUnchecked
-		delete(s.sources, old.ID)
 		retargeted = old.ID
 	}
 	next := slices.Clone(s.records)
@@ -190,6 +189,7 @@ func (s *Service) update(ref string, in Input) (updated Connector, retargeted st
 	if err := s.save(next); err != nil {
 		return Connector{}, "", err
 	}
+	delete(s.sources, retargeted)
 	return rec.public(), retargeted, nil
 }
 
@@ -295,6 +295,9 @@ func (s *Service) load() error {
 }
 
 func (s *Service) save(records []record) error {
+	if s.isFileDone() {
+		return errShutDown
+	}
 	if err := writeFile(s.path, records, s.replaceFile); err != nil {
 		return err
 	}
@@ -315,6 +318,12 @@ func (s *Service) isClosing() bool {
 	s.closeMu.Lock()
 	defer s.closeMu.Unlock()
 	return s.closing
+}
+
+func (s *Service) isFileDone() bool {
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
+	return s.fileDone
 }
 
 func (s *Service) closeFile() {

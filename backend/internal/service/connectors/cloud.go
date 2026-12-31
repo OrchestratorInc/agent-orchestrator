@@ -408,10 +408,7 @@ func (s *Service) CloseCloudRenewals(ctx context.Context) error {
 	s.closeMu.Unlock()
 	defer s.closeFile()
 	saved := make(chan error, 1)
-	go func() {
-		s.renewals.Wait()
-		saved <- s.saveUnsavedTokens()
-	}()
+	go func() { saved <- s.saveUnsavedTokens() }()
 	select {
 	case err := <-saved:
 		return err
@@ -424,11 +421,34 @@ func (s *Service) saveUnsavedTokens() error {
 	s.mu.Lock()
 	sources := slices.Collect(maps.Values(s.sources))
 	s.mu.Unlock()
-	failed := make([]error, 0, len(sources))
-	for _, source := range sources {
-		failed = append(failed, source.saveUnsaved())
+	drained := make(chan struct{})
+	go func() {
+		s.renewals.Wait()
+		for _, source := range sources {
+			_ = source.saveUnsaved() // also waits for a local renewal, which holds source.mu
+		}
+		close(drained)
+	}()
+	failed := make([]error, len(sources))
+	var saves sync.WaitGroup
+	for i, source := range sources {
+		saves.Go(func() { failed[i] = source.saveUntil(drained) })
 	}
+	saves.Wait()
+	<-drained
 	return errors.Join(failed...)
+}
+
+// saveUntil keeps retrying a failed save while renewals of other connectors hold shutdown open.
+func (t *savingSource) saveUntil(drained <-chan struct{}) error {
+	for {
+		_ = t.saveUnsaved()
+		select {
+		case <-drained:
+			return t.saveUnsaved()
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 func (t *savingSource) saveUnsaved() error {

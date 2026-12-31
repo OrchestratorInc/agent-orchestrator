@@ -414,8 +414,11 @@ func (s *Service) saveToken(started *record, cfg *oauth2.Config, token *oauth2.T
 		TokenURL: cfg.Endpoint.TokenURL, AuthStyle: int(cfg.Endpoint.AuthStyle),
 		AccessToken: token.AccessToken, TokenType: token.TokenType, RefreshToken: token.RefreshToken, Expiry: token.Expiry,
 	}
+	if err := s.save(next); err != nil {
+		return err
+	}
 	delete(s.sources, id)
-	return s.save(next)
+	return nil
 }
 
 func (s *Service) tokenSource(id string) *savingSource {

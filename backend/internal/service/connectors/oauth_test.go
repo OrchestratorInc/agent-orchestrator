@@ -878,6 +878,128 @@ func TestNoRenewalSpendsAGrantOnceShutdownBegins(t *testing.T) {
 	}
 }
 
+func rotatingRecord(svc *Service, id string) record {
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	i := svc.index(id)
+	svc.records[i].OAuth = &oauthToken{ClientID: "c", TokenURL: "https://provider.example.test/token", AuthStyle: int(oauth2.AuthStyleInParams),
+		AccessToken: "old", RefreshToken: "single-use", Expiry: time.Now().Add(-time.Minute)}
+	return svc.records[i]
+}
+
+func setFilePath(svc *Service, path string) {
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	svc.path = path
+}
+
+func savedGrant(t *testing.T, dir, id string) string {
+	t.Helper()
+	rec, err := New(dir, testBaseURL).snapshot(id)
+	if err != nil || rec.OAuth == nil {
+		t.Fatalf("no saved sign-in: %v", err)
+	}
+	return rec.OAuth.RefreshToken
+}
+
+func TestARotatedGrantSurvivesAReplacementThatCouldNotBeSaved(t *testing.T) {
+	for _, change := range []string{"retarget", "sign in again"} {
+		t.Run(change, func(t *testing.T) {
+			dir := t.TempDir()
+			svc := New(dir, testBaseURL)
+			created, err := svc.Create(t.Context(), httpInput("docs"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := rotatingRecord(svc, created.ID)
+			var grant atomic.Value
+			grant.Store("single-use")
+			arrived, answer := make(chan struct{}), make(chan struct{})
+			provider := rotatingProvider(&grant, nil, 0)
+			svc.http.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+				close(arrived)
+				<-answer
+				return provider(req)
+			})
+			_, renewal := svc.startCloudRenewal(t.Context(), rec, svc.tokenSource(created.ID), true)
+			<-arrived
+			good := svc.path
+			setFilePath(svc, filepath.Join(good, "connectors.json"))
+			if change == "retarget" {
+				moved := httpInput("docs")
+				moved.URL = "https://moved.example.test/mcp"
+				_, err = svc.Update(t.Context(), created.ID, moved)
+			} else {
+				err = svc.saveToken(&rec, &oauth2.Config{}, &oauth2.Token{AccessToken: "replacement", RefreshToken: "new-grant"})
+			}
+			if err == nil {
+				t.Fatal("the edit was saved")
+			}
+			setFilePath(svc, good)
+			close(answer)
+			<-renewal
+			if err := svc.CloseCloudRenewals(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got := savedGrant(t, dir, created.ID); got != "rotated" {
+				t.Errorf("saved grant = %q", got)
+			}
+		})
+	}
+}
+
+func TestShutdownSavesARotatedGrantWhileAnotherProviderStalls(t *testing.T) {
+	for _, stalled := range []string{"cloud", "local"} {
+		t.Run(stalled, func(t *testing.T) {
+			svc, source := unsavedRotation(t)
+			dir, good := filepath.Dir(svc.path), svc.path
+			created, err := svc.Create(t.Context(), httpInput("stalled"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := rotatingRecord(svc, created.ID)
+			arrived, answer := make(chan struct{}), make(chan struct{})
+			svc.http.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
+				close(arrived)
+				<-answer
+				return nil, errors.New("stalled")
+			})
+			finished := make(chan struct{})
+			go func() {
+				defer close(finished)
+				other := svc.tokenSource(created.ID)
+				if stalled == "local" {
+					_, _ = other.Token()
+				} else if _, renewal := svc.startCloudRenewal(t.Context(), rec, other, true); renewal != nil {
+					<-renewal
+				}
+			}()
+			<-arrived
+			setFilePath(svc, filepath.Join(good, "connectors.json"))
+			ctx, expire := context.WithCancel(t.Context())
+			closed := make(chan error, 1)
+			go func() { closed <- svc.CloseCloudRenewals(ctx) }()
+			time.Sleep(20 * time.Millisecond)
+			setFilePath(svc, good)
+			for range 500 {
+				if savedGrant(t, dir, source.id) == "rotated" {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			expire()
+			if err := <-closed; !errors.Is(err, context.Canceled) {
+				t.Errorf("shutdown past its deadline returned %v", err)
+			}
+			if got := savedGrant(t, dir, source.id); got != "rotated" {
+				t.Errorf("saved grant = %q", got)
+			}
+			close(answer)
+			<-finished
+		})
+	}
+}
+
 func TestACallbackPageThatLoadsAgainStillKnowsItsSignIn(t *testing.T) {
 	fake := newFakeServer(t, true)
 	svc := New(t.TempDir(), testBaseURL)
