@@ -18,9 +18,6 @@ const SAVE_DELAY_MS = 1_000;
 const NO_WORKSPACES: WorkspaceSummary[] = [];
 const NO_HOST_IDS: readonly string[] = [];
 
-/** A source whose rows are missing or saved ones: still being read, or not answering. */
-export type SidebarSourceNotice = { hostId?: string; label?: string; error?: unknown; state: "pending" | "failed" };
-
 type SidebarInput = {
 	/** This computer's and the Cloud's projects; undefined until this computer's are read. */
 	workspaces: WorkspaceSummary[] | undefined;
@@ -181,21 +178,7 @@ export function useSidebarLists(input: SidebarInput) {
 		return () => window.removeEventListener("pagehide", save);
 	}, []);
 
-	const cloudError = cloudSources?.error;
-	const notices = useMemo(() => {
-		if (!shown) return [];
-		const found: SidebarSourceNotice[] = [];
-		const cloud = [states.get("cloud"), states.get("shared")];
-		if (cloud.includes("failed")) found.push({ error: cloudError, state: "failed" });
-		else if (cloud.includes("pending")) found.push({ state: "pending" });
-		for (const host of hosts) {
-			const state = states.get(`host:${host.hostId}`);
-			if (state === "failed" || state === "pending") found.push({ hostId: host.hostId, label: host.label, state });
-		}
-		return found;
-	}, [cloudError, hosts, shown, states]);
-
-	return { ...lists, remoteHosts: hosts, loading: !shown && !saved, saved: saved !== undefined, notices };
+	return { ...lists, remoteHosts: hosts, loading: !shown && !saved, saved: saved !== undefined };
 }
 
 const ShownWorkspacesContext = createContext<WorkspaceSummary[] | undefined>(undefined);

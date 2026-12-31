@@ -3,6 +3,7 @@ import {
 	sessionDeliverables,
 	STANDALONE_WORKSPACE_ID,
 	type ArtifactKind,
+	type SessionArtifact,
 	type WorkspaceSummary,
 	type WorkspaceSession,
 } from "../types/workspace";
@@ -76,6 +77,11 @@ export type ArtifactRow = {
 	 */
 	shared?: { linkId: string; viewerUrl?: string; access: CloudShareAccess; contentType?: string };
 };
+
+/** A session's artifact as a row, for drawing its preview. `hostId` names the machine when the session itself does not. */
+export function sessionArtifactRow(session: WorkspaceSession, artifact: SessionArtifact, hostId?: string): ArtifactRow {
+	return { ...artifact, sessionId: session.id, sessionTitle: session.title, cloud: session.cloud, hostId: session.hostId ?? hostId };
+}
 
 /** The group ID of the links shared with this person. */
 export const SHARED_WITH_ME_GROUP_ID = "shared-with-me";

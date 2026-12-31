@@ -17,10 +17,10 @@ import { AgentAvatar } from "../AgentAvatar";
 import { CloudMark } from "../CloudMark";
 import { LinkPreviewCardLoading, LinkPreviewHoverCard } from "../LinkPreviewCard";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "../NavRowHighlight";
+import { PreviewCard, PreviewCardContent } from "../PreviewCard";
 import { prStateIcon } from "../PRPills";
 import { SessionStatusDot } from "../SessionRowStatus";
 import { Badge } from "../ui/badge";
-import { HoverCardContent } from "../ui/hover-card";
 import { Pressable } from "../ui/pressable";
 
 /** The github.com pull request a link points into: its plain URL, owner/name and number. */
@@ -120,8 +120,8 @@ function PullRequestClaimants({ url, claimantsOf }: { url: string; claimantsOf: 
 	);
 	if (sessions.length === 0) return null;
 	return (
-		<div className="mt-1 flex min-w-0 flex-col border-t border-border pt-2" data-pr-preview-sessions="">
-			<span className="pb-1 text-caption leading-4 text-passive">{t("shell.sessions")}</span>
+		<div className="-mt-0.5 -mb-1.75 flex min-w-0 flex-col gap-1.25 border-t border-border pt-3" data-pr-preview-sessions="">
+			<span className="ink-trim text-caption text-passive">{t("shell.sessions")}</span>
 			<div className="-mx-1.5 flex max-h-52 min-w-0 flex-col overflow-y-auto px-1.5">
 				{sessions.map((session) => {
 					const cloud = Boolean(session.cloud);
@@ -169,55 +169,45 @@ function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview
 		if (onBrowserOpen && !event.ctrlKey && !event.metaKey && !event.altKey) onBrowserOpen(url);
 		else void openLinkInSystemBrowser(url);
 	};
+	const hasBranches = Boolean(preview.sourceBranch && preview.targetBranch);
 	const showDiff = preview.additions > 0 || preview.deletions > 0 || preview.changedFiles > 0;
 	return (
-		<div data-testid="pr-preview-card" className="flex flex-col gap-1.5 px-3 py-2.5">
-			<div className="flex items-center gap-1.5 text-caption leading-4 text-muted-foreground">
-				<GitHubMark className="size-icon-sm shrink-0 text-foreground" />
-				<a href={url} onClick={open} className="min-w-0 truncate hover:underline focus-visible:underline">{preview.repo}</a>
-			</div>
-			{preview.title ? (
-				<a href={url} onClick={open} className="line-clamp-2 text-sm font-medium leading-5 text-popover-foreground hover:underline focus-visible:underline">
-					{preview.title}
-				</a>
-			) : null}
-			<div className="flex min-w-0 items-center gap-1.5 text-caption leading-4 text-muted-foreground tabular-nums">
-				<StateIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", state.className)} />
-				<span className={state.className}>{t(`prLink.state.${preview.state}`)}</span>
-				<span aria-hidden="true">·</span>
-				<span>#{preview.number}</span>
-				{when ? (
-					<>
-						<span aria-hidden="true">·</span>
-						<span className="truncate">{when}</span>
-					</>
-				) : null}
-			</div>
-			{preview.sourceBranch && preview.targetBranch ? (
-				<div className="truncate font-mono text-caption leading-4 text-muted-foreground">
-					{preview.sourceBranch} → {preview.targetBranch}
-				</div>
-			) : null}
-			{checks || showDiff ? (
-				<div className="mt-1 flex items-center justify-between gap-3 border-t border-border pt-2 text-caption leading-4 text-muted-foreground tabular-nums">
-					{checks && ChecksIcon ? (
-						<span className="flex min-w-0 items-center gap-1.5">
-							<ChecksIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", checks.className)} />
-							<span className="truncate">{t(checks.labelKey)}</span>
-						</span>
-					) : <span />}
-					{showDiff ? (
-						<span className="shrink-0">
-							<span className="text-success">+{preview.additions}</span>{" "}
-							<span className="text-error">−{preview.deletions}</span>
-							{" · "}
-							{t("prLink.files", { count: preview.changedFiles })}
-						</span>
+		<PreviewCard
+			data-testid="pr-preview-card"
+			icon={<StateIcon aria-hidden="true" className={state.className} />}
+			title={<a href={url} onClick={open} className="hover:underline focus-visible:underline">{preview.title || `#${preview.number}`}</a>}
+			meta={
+				<>
+					<span>{preview.repo}</span> #{preview.number} · <span>{t(`prLink.state.${preview.state}`)}</span>
+					{when ? <> · <span>{when}</span></> : null}
+				</>
+			}
+		>
+			{hasBranches || checks || showDiff ? (
+				<div className="flex min-w-0 flex-col gap-2.5 text-xs text-muted-foreground tabular-nums">
+					{hasBranches ? <p className="ink-trim truncate font-mono text-caption">{preview.sourceBranch} → {preview.targetBranch}</p> : null}
+					{checks || showDiff ? (
+						<div className="flex items-center justify-between gap-3">
+							{checks && ChecksIcon ? (
+								<span className="flex min-w-0 items-center gap-1.5">
+									<ChecksIcon aria-hidden="true" className={cn("-my-1 -ml-px size-icon-xs shrink-0", checks.className)} />
+									<span className="ink-trim truncate">{t(checks.labelKey)}</span>
+								</span>
+							) : <span />}
+							{showDiff ? (
+								<span className="ink-trim shrink-0">
+									<span className="text-success">+{preview.additions}</span>{" "}
+									<span className="text-error">−{preview.deletions}</span>
+									{" · "}
+									{t("prLink.files", { count: preview.changedFiles })}
+								</span>
+							) : null}
+						</div>
 					) : null}
 				</div>
 			) : null}
 			{owners ? <PullRequestClaimants url={url} claimantsOf={owners.claimantsOf} /> : null}
-		</div>
+		</PreviewCard>
 	);
 }
 
@@ -232,12 +222,12 @@ export function PullRequestHoverCard({ url, onBrowserOpen }: { url: string; onBr
 	const pageQuery = useLinkPreview(url, unreadable);
 	if (unreadable) return <LinkPreviewHoverCard url={url} query={pageQuery} onBrowserOpen={onBrowserOpen} />;
 	return (
-		<HoverCardContent collisionPadding={8} className="max-h-(--radix-hover-card-content-available-height) w-80 overflow-y-auto overscroll-contain">
+		<PreviewCardContent>
 			{query.data ? (
 				<PullRequestCard url={url} preview={query.data} onBrowserOpen={onBrowserOpen} />
 			) : (
 				<LinkPreviewCardLoading url={url} />
 			)}
-		</HoverCardContent>
+		</PreviewCardContent>
 	);
 }

@@ -207,7 +207,7 @@ func (c *commandContext) runRemoteOn(cmd *cobra.Command, opts remoteOnOptions) e
 	}
 	path := "mobile/enable-tunnel-only"
 	switch {
-	case opts.lan && !status.Enabled:
+	case opts.lan && (!status.Enabled || status.UseTailscale):
 		if err := c.doJSON(ctx, http.MethodPost, "mobile/enable-lan-only", nil, &status); err != nil {
 			return remoteHostDaemonError(err)
 		}

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { EventEmitter } from "node:events";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
@@ -990,6 +990,19 @@ describe("native WorkOS authentication", () => {
       await expect(auth.getCloudAccessToken(dataDir)).resolves.toBeNull();
       expect(auth.isSavedSignInHidden(dataDir)).toBe(true);
       expect(mocks.notifyRenderers).not.toHaveBeenCalledWith(null);
+    });
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("keeps the sign-in hidden, not signed out, when its folder cannot be searched", async () => {
+      await signIn(await restart());
+      mocks.encryptionAvailable = false;
+      const auth = await restart();
+      await expect(auth.getCloudSession(dataDir)).resolves.toBeNull();
+      await chmod(dataDir, 0o000);
+      try {
+        expect(auth.isSavedSignInHidden(dataDir)).toBe(true);
+      } finally {
+        await chmod(dataDir, 0o700);
+      }
     });
 
     it("shows the saved sign-in again when the app is focused once storage is back", async () => {
