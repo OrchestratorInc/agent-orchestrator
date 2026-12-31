@@ -2023,6 +2023,7 @@
 	"pr.comments.copyLink": "Bağlantıyı kopyala",
 	"pr.comments.bot": "bot",
 	"pr.comments.none": "Henüz yorum yok.",
+	"pr.comments.linkedMissing": "Bağlantıdaki yorum burada gösterilmiyor.",
 	"pr.comments.openOnProvider": "GitHub üzerinde aç",
 	"pr.comments.reply": "Yanıtla",
 	"pr.comments.cancel": "İptal",

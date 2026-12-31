@@ -2083,6 +2083,7 @@
 	"pr.comments.copyLink": "复制链接",
 	"pr.comments.bot": "机器人",
 	"pr.comments.none": "暂无评论。",
+	"pr.comments.linkedMissing": "链接指向的评论未在此处显示。",
 	"pr.comments.openOnProvider": "在 GitHub 上打开",
 	"pr.comments.reply": "回复",
 	"pr.comments.cancel": "取消",
