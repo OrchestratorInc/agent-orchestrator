@@ -124,6 +124,7 @@ var harnessProbeSpecs = map[string]harnessProbeSpec{
 	"memcode":      {BinaryName: "memcode", VersionArg: "--version"},
 	"mastra-code":  {BinaryName: "mastracode"},
 	"freebuff":     {BinaryName: "freebuff", VersionArg: "--version"},
+	"openjarvis":   {BinaryName: "jarvis", VersionArg: "--version", ExpectedVersionPrefix: "jarvis, version 1.0.4"},
 	"command-code": {BinaryName: "command-code", VersionArg: "--version"},
 	"hermes":       {BinaryName: "hermes", VersionArg: "--version"},
 	"stakpak":      {BinaryName: "stakpak", VersionArg: "--version"},

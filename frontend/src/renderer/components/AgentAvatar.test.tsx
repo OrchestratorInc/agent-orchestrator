@@ -17,6 +17,15 @@ function themeSources(name: string) {
 }
 
 describe("AgentAvatar", () => {
+	it("renders the openjarvis brand asset", () => {
+		render(<AgentAvatar provider="openjarvis" />);
+
+		expect(screen.getByRole("img", { name: "openjarvis" })).toHaveAttribute(
+			"src",
+			expect.stringContaining("openjarvis.png"),
+		);
+	});
+
 	it("renders the mastra-code brand asset", () => {
 		render(<AgentAvatar provider="mastra-code" />);
 		expect(screen.getByRole("img", { name: "mastra-code" })).toHaveAttribute("src", mastraCodeLogo);

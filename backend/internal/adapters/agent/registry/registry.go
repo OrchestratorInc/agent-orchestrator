@@ -43,6 +43,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openhands"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openjarvis"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/perplexity"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/pi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/primeagent"
@@ -104,6 +105,7 @@ func Constructors() []adapters.Adapter {
 		minimaxcode.New(),
 		memcode.New(),
 		freebuff.New(),
+		openjarvis.New(),
 		deepseekharness.New(),
 		dockeragent.New(),
 		stakpak.New(),
