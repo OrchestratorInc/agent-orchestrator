@@ -1713,33 +1713,33 @@ function BubbleMenu({ text, children }: { text: string | undefined; children: Re
 export const TurnCommandRuns = createContext<readonly { command: string; failed: boolean }[]>([]);
 
 /**
- * A line of code the reply gives, as a card of its own in a bubbles chat. A command
+ * A line of code the reply gives, as a row of its bubble in a bubbles chat. A command
  * carries the terminal mark and how its last run in this turn ended; any other
  * line, such as a file path, is plain.
  */
-function ReplyCodeCard({ line: command, plain = false, action }: { line: string; plain?: boolean; action?: ReactNode }) {
+function ReplyCodeLine({ line: command, plain = false, action }: { line: string; plain?: boolean; action?: ReactNode }) {
 	const { t } = useTranslation();
 	const runs = useContext(TurnCommandRuns);
 	// The agent often runs it from another folder, as `cd app && npm run build`.
 	const run = plain ? undefined : runs.findLast((ran) => ran.command === command || ran.command.endsWith(`&& ${command}`));
 	return (
-		<div className="flex min-w-0 items-start gap-2 rounded-lg border border-border bg-surface px-3 py-2" data-reply-command={run ? (run.failed ? "failed" : "passed") : ""}>
-			{plain ? null : <SquareTerminal aria-hidden="true" className="mt-px size-icon-sm shrink-0 text-muted-foreground" />}
+		<div className="flex min-w-0 items-start gap-2 text-xs leading-body-md" data-reply-command={run ? (run.failed ? "failed" : "passed") : ""}>
+			{plain ? null : <span className="flex h-lh shrink-0 items-center"><SquareTerminal aria-hidden="true" className="size-icon-sm text-muted-foreground" /></span>}
 			{/* A code line keeps its indentation, which a YAML or Python line needs. */}
-			<code className="min-w-0 flex-1 whitespace-pre-wrap font-mono text-xs text-foreground wrap-anywhere">{command}</code>
+			<code className="min-w-0 flex-1 whitespace-pre-wrap font-mono text-foreground wrap-anywhere">{command}</code>
 			{run ? (
-				<span className={cn("flex shrink-0 items-center gap-1 text-xs", run.failed ? "text-destructive" : "text-success")}>
+				<span className={cn("flex shrink-0 items-center gap-1", run.failed ? "text-destructive" : "text-success")}>
 					{run.failed ? <X aria-hidden="true" className="size-icon-xs" /> : <Check aria-hidden="true" className="size-icon-xs" />}
 					{t(run.failed ? "pr.checks.status.failed" : "pr.checks.status.passed")}
 				</span>
 			) : null}
-			{action}
+			{action ? <span className="flex h-lh shrink-0 items-center">{action}</span> : null}
 		</div>
 	);
 }
 
-/** A block's lines as cards. Its commands run together: a later line can depend on an earlier one. */
-function ReplyCodeCards({ lines, block, plain, start, reserveRun = false }: { lines: readonly string[]; block: string; plain: boolean; start: number; reserveRun?: boolean }) {
+/** A block's lines, as rows of one bubble. Its commands run together: a later line can depend on an earlier one. */
+function ReplyCodeLines({ lines, block, plain, start, reserveRun = false }: { lines: readonly string[]; block: string; plain: boolean; start: number; reserveRun?: boolean }) {
 	const [fence = "", ...body] = block.split("\n");
 	const language = /^[`~]+\s*([\w+#-]+)/.exec(fence)?.[1];
 	const sourceId = useCommandSourceId(start, language);
@@ -1748,7 +1748,7 @@ function ReplyCodeCards({ lines, block, plain, start, reserveRun = false }: { li
 	const run = sourceId ? <RunCommandButton command={command} sourceId={sourceId} /> : null;
 	return (
 		<>
-			{lines.map((line, at) => <ReplyCodeCard key={at} line={line} plain={plain} action={lines.length === 1 ? run : undefined} />)}
+			{lines.map((line, at) => <ReplyCodeLine key={at} line={line} plain={plain} action={lines.length === 1 ? run : undefined} />)}
 			{lines.length > 1 && (run || (reserveRun && canRun)) ? (
 				<div className="flex justify-end empty:hidden">
 					{run ?? <div aria-hidden="true" className="h-control-sm" />}
@@ -2540,27 +2540,28 @@ export const AssistantMessage = memo(function AssistantMessage({
 					{bubbleParts.map((part, index) => {
 						const lines = part.kind === "command" ? commandLines(part.text) : part.kind === "code" ? shortCodeLines(part.text) : [];
 						const cards = lines.length > 0 ? lines : undefined;
-						const inBubble = part.kind === "text" || part.kind === "table";
+						const isCode = part.kind === "command" || part.kind === "code";
 						return (
 						// Each part reads as a message of its own, so each carries its own Copy, shown on hover.
 						// Keyed by where it starts: text streaming into the last part never moves an earlier one.
 						// A part that appears while the reply is being written grows in; one read from history is just there.
 						<div key={part.start} className={cn("group/part flex min-w-0 items-center gap-1 data-swiping:relative", bubble && bubblesEnter && "chat-reply-enter")} data-bubble-row="" data-swipe-reply="right">
 							{cards ? (
-								// The cards are not the markdown's own nodes, so a comment on one quotes the whole block.
-								<div data-bubble-part={part.kind} data-excerpt-start={part.start} data-excerpt-end={part.start + part.text.length} className="flex w-[min(78%,560px)] min-w-0 flex-col gap-1.5">
-									<ReplyCodeCards lines={cards} block={part.text} plain={part.kind !== "command"} start={part.start} reserveRun={settled} />
+								// The lines are not the markdown's own nodes, so a comment on one quotes the whole block.
+								<div data-bubble-part={part.kind} data-excerpt-start={part.start} data-excerpt-end={part.start + part.text.length} data-bubble-side="bot" className={cn(REPLY_BUBBLE_CLASS, "flex min-w-0 flex-col gap-0.5")}>
+									<ReplyCodeLines lines={cards} block={part.text} plain={part.kind !== "command"} start={part.start} reserveRun={settled} />
 								</div>
 							) : (
-							<BubbleMenu text={part.kind === "text" || part.kind === "table" ? part.text : undefined}>
+							<BubbleMenu text={isCode ? undefined : part.text}>
 							<div
 								data-bubble-part={part.kind}
 								// A reply keeps the width its text takes as it arrives, streaming or done, so it
 								// never changes shape when it finishes.
 								data-bubble-streaming={renderingStreaming && index === bubbleParts.length - 1 ? "" : undefined}
-								data-bubble-side={inBubble ? "bot" : undefined}
-								// A table sits in a bubble like any text, so it reads as something the bot said.
-								className={inBubble ? REPLY_BUBBLE_CLASS : "max-w-[min(78%,560px)] min-w-0"}
+								data-bubble-code={isCode ? "" : undefined}
+								data-bubble-side="bot"
+								// A table or code sits in a bubble like any text, so it reads as something the bot said.
+								className={cn(REPLY_BUBBLE_CLASS, isCode && "min-w-0")}
 							>
 								<ChatMarkdown text={part.text} sourceOffset={part.start} streaming={renderingStreaming && index === bubbleParts.length - 1} />
 							</div>

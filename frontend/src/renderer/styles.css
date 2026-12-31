@@ -5479,6 +5479,15 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 		color: inherit;
 	}
 
+	/* Highlight colours are made for the page, not for the bot's colour. */
+	& .chat-code {
+		border-color: color-mix(in srgb, currentColor 30%, transparent);
+	}
+
+	& .chat-code :is(span, code, button) {
+		color: inherit;
+	}
+
 	& .chat-human-fold + button {
 		--bridge-interactive-hover: color-mix(in oklch, var(--bot-bubble) 72%, black);
 		--bridge-interactive-active: color-mix(in oklch, var(--bot-bubble) 64%, black);
@@ -5547,6 +5556,33 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 [data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-part="table"] .chat-md table tr:last-child td {
 	border-bottom: 0;
 	padding-bottom: 2px;
+}
+
+/* Code has no fill of its own inside a bubble either, on both sides: its header and
+   lines sit on the bubble's fill, whether the block is a piece of its own, still
+   being written, or part of a longer message. */
+[data-bubble-turn] :is(.cursor-chat-human-message, [data-chat-focus-bubble]) .chat-code,
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble :is(.chat-code, [data-markdown="code-block"]) {
+	background: transparent;
+}
+
+html [data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-code] {
+	padding: 0;
+}
+
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble:is([data-bubble-part="code"], [data-bubble-part="command"]) :is(.chat-code, [data-markdown="code-block"]) {
+	margin-block: 0;
+	border: 0;
+	border-radius: 0;
+}
+
+/* What a command printed goes under it in the same bubble, past a line across it. */
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble:is([data-bubble-part="code"], [data-bubble-part="command"]) .chat-code[data-excerpt-exclude] {
+	border-top: 1px solid var(--color-border);
+}
+
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble:not([data-bubble-code]) > .chat-code[data-excerpt-exclude] {
+	margin: 4px -11px -5px;
 }
 
 /* A worker the bot started, as a card in the reply column: the reply bubble's fill, every corner round. */
