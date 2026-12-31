@@ -200,7 +200,7 @@ export function docEngine(host: DocHost) {
 				trouble = "tooBig";
 				return null;
 			},
-			rebase: true,
+			rebase: "adopt",
 			shown: () => true,
 			quiet: session.failures > 0,
 			onSaved: () => {
