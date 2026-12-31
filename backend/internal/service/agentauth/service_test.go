@@ -36,6 +36,18 @@ func TestStartPrimeAgentLoginUsesTheSessionProfile(t *testing.T) {
 	}
 }
 
+func TestStartNeovateSetupKeepsThePinnedRelease(t *testing.T) {
+	t.Parallel()
+
+	opener := &recordingTerminalOpener{}
+	if _, err := New(foundExecutable("neovate"), opener).Start(context.Background(), "neovate"); err != nil {
+		t.Fatalf("Start(neovate): %v", err)
+	}
+	if got := opener.input.Env["NEOVATE_SELF_UPDATE"]; got != "none" {
+		t.Fatalf("NEOVATE_SELF_UPDATE = %q; the setup terminal could upgrade Neovate", got)
+	}
+}
+
 func TestStartRejectsUnstartablePlans(t *testing.T) {
 	t.Parallel()
 

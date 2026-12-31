@@ -140,6 +140,21 @@ func TestDoctorRejectsUnrelatedMuseBinary(t *testing.T) {
 	}
 }
 
+func TestDoctorWarnsOnNeovateReleaseSharingThePinPrefix(t *testing.T) {
+	setConfigEnv(t)
+	c := doctorContext(t, map[string]string{"git": "/bin/git", "neovate": "/bin/neovate"}, func(_ context.Context, name string, _ ...string) ([]byte, error) {
+		if name == "/bin/git" {
+			return []byte("git version 2.43.0\n"), nil
+		}
+		return []byte("0.28.50\n"), nil
+	})
+
+	check := findDoctorCheck(t, c.runDoctor(context.Background()), "neovate")
+	if check.Level != doctorWarn || !strings.Contains(check.Message, "0.28.5 only") {
+		t.Fatalf("neovate check = %+v, want WARN", check)
+	}
+}
+
 func TestDoctorWarnsWhenHarnessMissing(t *testing.T) {
 	setConfigEnv(t)
 	c := doctorContext(t, map[string]string{"git": "/bin/git"}, func(context.Context, string, ...string) ([]byte, error) {

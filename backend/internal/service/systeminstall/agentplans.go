@@ -57,6 +57,7 @@ var agentDocumentationURLs = map[Target]string{
 	TargetDeepSeek:        "https://github.com/deepseek-ai/deepseek-harness",
 	TargetOpenHands:       "https://docs.openhands.dev/openhands/usage/cli/installation",
 	TargetCommandCode:     "https://commandcode.ai/docs/quickstart",
+	TargetNeovate:         "https://github.com/neovateai/neovate-code",
 	TargetMastraCode:      "https://github.com/mastra-ai/mastra/tree/8a0fd46222d8737e4c369291a3efa59e632aadbd/mastracode",
 	TargetDockerAgent:     "https://docs.docker.com/ai/docker-agent/getting-started/installation/",
 	TargetHermes:          "https://github.com/NousResearch/hermes-agent",
@@ -66,6 +67,14 @@ var agentDocumentationURLs = map[Target]string{
 	TargetTau:             "https://github.com/huggingface/tau",
 	TargetFreebuff:        "https://www.npmjs.com/package/freebuff",
 }
+
+func (s requestPlanner) planNeovate() Plan {
+	plan := s.planNPM(TargetNeovate, neovatePackage+"@0.28.5")
+	plan.Package = neovatePackage
+	return plan
+}
+
+const neovatePackage = "@neovate/code"
 
 func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation) []Plan {
 	var plans []Plan
@@ -272,6 +281,8 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 			reason = "Unreal Agent is available only in Orchestrator for macOS and Linux."
 		}
 		plans = []Plan{{Target: target, Unsupported: true, Method: "manual", Reason: reason}}
+	case TargetNeovate:
+		plans = []Plan{s.planNeovate()}
 	case TargetMiniMaxCode:
 		// The official installers install npm latest into ~/.minimax-code
 		// (%USERPROFILE%\.minimax-code on Windows) with a private Node runtime
@@ -424,6 +435,11 @@ func (s requestPlanner) planKiroInstall() Plan {
 }
 
 func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Plan {
+	if operation == AgentOperationUpdate && plan.Target == TargetNeovate {
+		plan.Unsupported, plan.Command = true, nil
+		plan.Reason = "Orchestrator supports Neovate Code 0.28.5 only. To get that version back, run: npm install -g @neovate/code@0.28.5"
+		return plan
+	}
 	if operation == AgentOperationUpdate && plan.Method == "npm" && (plan.daemonRuntimeRejected || plan.daemonPrefixRejected) {
 		// The installed copy may live under another prefix (nvm, fnm, ~/.local)
 		// with its own Node. The update validates that installation once the

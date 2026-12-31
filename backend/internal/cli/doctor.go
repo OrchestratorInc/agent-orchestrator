@@ -100,6 +100,15 @@ type harnessProbeSpec struct {
 	ExpectedVersionPrefix string
 }
 
+func exactVersion(want string) func(string) error {
+	return func(version string) error {
+		if version != want {
+			return fmt.Errorf("the supported release is %s only", want)
+		}
+		return nil
+	}
+}
+
 // harnessProbeSpecs overrides per-harness probe settings for agent harnesses whose
 // binary name or version flags differ from the default convention (where BinaryName
 // defaults to the harness ID and VersionArg is empty for PATH-only probing).
@@ -125,6 +134,7 @@ var harnessProbeSpecs = map[string]harnessProbeSpec{
 	"mastra-code":  {BinaryName: "mastracode"},
 	"freebuff":     {BinaryName: "freebuff", VersionArg: "--version"},
 	"command-code": {BinaryName: "command-code", VersionArg: "--version"},
+	"neovate":      {BinaryName: "neovate", VersionArg: "--version", VersionCheck: exactVersion("0.28.5")},
 	"hermes":       {BinaryName: "hermes", VersionArg: "--version"},
 	"stakpak":      {BinaryName: "stakpak", VersionArg: "--version"},
 	// MiniMax Code's CLI is `mcode`, not its harness ID.

@@ -105,6 +105,9 @@ func (s requestPlanner) derivedOwnerPlan(target Target, owner derivedOwner) (Pla
 		}
 		return s.planBrew(target, owner.pkg), true
 	case "npm":
+		if target == TargetNeovate && owner.pkg == neovatePackage {
+			return s.planNeovate(), true
+		}
 		return s.planNPM(target, owner.pkg), true
 	case "uv":
 		return s.planUV(target, owner.pkg), true

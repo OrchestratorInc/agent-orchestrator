@@ -53,6 +53,8 @@ import kimchiLogo from "../assets/agents/kimchi.svg";
 import kiroLogo from "../assets/agents/kiro.svg";
 import museLogo from "../assets/agents/muse.svg";
 import mastraCodeLogo from "../assets/agents/mastra-code.svg";
+import neovateDarkLogo from "../assets/agents/neovate-dark.svg";
+import neovateLightLogo from "../assets/agents/neovate-light.svg";
 import mimoCodeLogo from "../assets/agents/mimo-code.svg";
 import minimaxCodeLogo from "../assets/agents/minimax-code.svg";
 import freebuffLogo from "../assets/agents/freebuff.png";
@@ -108,6 +110,7 @@ const LOGOS: AgentLogoSources = {
 	"docker-agent": { light: dockerAgentLightLogo, dark: dockerAgentDarkLogo },
 	kimi: { light: kimiLightLogo, dark: kimiDarkLogo },
 	muse: museLogo,
+	neovate: { light: neovateLightLogo, dark: neovateDarkLogo },
 	memcode: memcodeLogo,
 	stakpak: stakpakLogo,
 	perplexity: perplexityLogo,

@@ -34089,6 +34089,7 @@ components:
           - deepseek-harness
           - openhands
           - command-code
+          - neovate
           - mastra-code
           - docker-agent
           - memcode
@@ -35661,6 +35662,7 @@ components:
           - deepseek-harness
           - openhands
           - command-code
+          - neovate
           - mastra-code
           - docker-agent
           - memcode
@@ -42933,6 +42935,7 @@ components:
           - deepseek-harness
           - openhands
           - command-code
+          - neovate
           - mastra-code
           - docker-agent
           - memcode

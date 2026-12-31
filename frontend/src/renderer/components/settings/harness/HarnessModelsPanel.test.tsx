@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
 		allowCustom?: boolean;
 		customModelEntry?: "direct" | "configured" | "none";
 		source?: string;
+		refreshState?: "idle" | "queued" | "refreshing" | "error";
 	} | undefined,
 	fail: undefined as string | undefined,
 }));
@@ -29,6 +30,7 @@ vi.mock("../../../hooks/useAgentEndpoint", () => ({
 	useRefreshAfterEndpointChange: () => endpoint.refresh,
 }));
 vi.mock("../../../hooks/useAgentModelsQuery", () => ({
+	isRefreshingCatalog: (catalog?: { refreshState?: string }) => catalog?.refreshState === "refreshing",
 	agentModelsQueryOptions: () => ({
 		queryKey: ["agent-models", "cursor"],
 		queryFn: async () => {
@@ -78,6 +80,17 @@ describe("HarnessModelsPanel", () => {
 		await userEvent.type(filter, "model-1");
 		fireEvent.keyDown(filter, { key: "Escape", isComposing: true });
 		expect(filter).toHaveValue("model-1");
+	});
+
+	it("shows discovery in progress, not an empty result, while the first catalog loads", async () => {
+		h.catalog = { models: [], refreshState: "refreshing" };
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<HarnessModelsPanel agentId="neovate" installed needsLogin={false} onOpenAccount={() => {}} />
+			</QueryClientProvider>,
+		);
+		expect(await screen.findByRole("status")).toHaveTextContent("Refreshing");
+		expect(screen.queryByText("This harness reported no models.")).not.toBeInTheDocument();
 	});
 
 	it("explains Mastra Code model-ID entry when its native catalog is freeform", async () => {
@@ -152,6 +165,12 @@ describe("HarnessModelsPanel", () => {
 			<HarnessModelsPanel agentId="claude-code" hostId="host-a" installed needsLogin={false} onOpenAccount={() => {}} customEndpoint={customEndpoint} />
 		</QueryClientProvider>,
 	);
+
+	it("keeps saved endpoint models listed while discovery is still running", async () => {
+		h.catalog = { source: "configured", models: [], refreshState: "refreshing" };
+		renderUnlisted(unlistedEndpoint("gateway-large", ["gateway-large"]));
+		expect(await screen.findByRole("switch", { name: /gateway-large/ })).toBeInTheDocument();
+	});
 
 	it("adds a model ID to an endpoint that lists none, saving the whole list", async () => {
 		h.catalog = { source: "configured", models: [{ id: "gateway-large", label: "gateway-large", isDefault: true }, { id: "gateway-small", label: "gateway-small" }] };

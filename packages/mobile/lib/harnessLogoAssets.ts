@@ -42,6 +42,7 @@ const LOGOS: Record<string, { light: number; dark?: number }> = {
 	"mimo-code": { light: require("../assets/agents/mimo-code.png") },
 	"minimax-code": { light: require("../assets/agents/minimax-code.png") },
 	muse: { light: require("../assets/agents/muse.png") },
+	neovate: { light: require("../assets/agents/neovate-light.png"), dark: require("../assets/agents/neovate-dark.png") },
 	omp: { light: require("../assets/agents/omp.png") },
 	"open-interpreter": { light: require("../assets/agents/open-interpreter.png"), dark: require("../assets/agents/open-interpreter-dark.png") },
 	opencode: { light: require("../assets/agents/opencode-light.png"), dark: require("../assets/agents/opencode-dark.png") },

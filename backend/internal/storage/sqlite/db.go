@@ -2326,6 +2326,11 @@ BEGIN
 	// this column, so repair field databases that recorded 0132 without adding it.
 	{version: 132, table: "conversations", column: "opencode_mode",
 		addDDL: `ALTER TABLE conversations ADD COLUMN opencode_mode TEXT NOT NULL DEFAULT ''`},
+	// Pre-merge Neovate builds used 0195 for their harness constraint. Main
+	// owns 0195 for requested_output; recover its column when that number was
+	// recorded by those builds without changing existing output values.
+	{version: 195, table: "sessions", column: "requested_output",
+		addDDL: `ALTER TABLE sessions ADD COLUMN requested_output TEXT NOT NULL DEFAULT ''`},
 	// The Mastra development branch previously used 0213 for its harness
 	// constraint. Preserve that ledger while restoring main's physical 0213
 	// effects before later migrations and generated session reads execute.
@@ -2467,6 +2472,7 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 	needsOpenCodeV2 := !strings.Contains(schema, "'opencode-v2'")
 	needsMemcode := !strings.Contains(schema, "'memcode'")
 	needsCommandCode := !strings.Contains(schema, "'command-code'")
+	needsNeovate := !strings.Contains(schema, "'neovate'")
 	needsStakpak := !strings.Contains(schema, "'stakpak'")
 	needsMiniMaxCode := !strings.Contains(schema, "'minimax-code'")
 	needsOpenInterpreter := !strings.Contains(schema, "'open-interpreter'")
@@ -2474,7 +2480,7 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 	needsMastraCode := !strings.Contains(schema, "'mastra-code'")
 	needsFreebuff := !strings.Contains(schema, "'freebuff'")
 	needsPerplexity := !strings.Contains(schema, "'perplexity'")
-	if !needsFreebuff && !needsPerplexity && !needsMastraCode && !needsNativeAssistant && !needsMemcode && !needsStakpak && !needsMuse && !needsKimchi && !needsPrimeAgent && !needsOMP && !needsGemini && !needsUnreal && !needsCodewhale && !needsMiMo && !needsDeepSeek && !needsOpenHands && !needsCommandCode && !needsDockerAgent && !needsFX && !needsOpenCodeV2 && !needsMiniMaxCode && !needsOpenInterpreter && !needsTau {
+	if !needsNeovate && !needsFreebuff && !needsPerplexity && !needsMastraCode && !needsNativeAssistant && !needsMemcode && !needsStakpak && !needsMuse && !needsKimchi && !needsPrimeAgent && !needsOMP && !needsGemini && !needsUnreal && !needsCodewhale && !needsMiMo && !needsDeepSeek && !needsOpenHands && !needsCommandCode && !needsDockerAgent && !needsFX && !needsOpenCodeV2 && !needsMiniMaxCode && !needsOpenInterpreter && !needsTau {
 		return nil
 	}
 	if _, err := db.Exec(`PRAGMA writable_schema = ON`); err != nil {
@@ -2488,6 +2494,14 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 			return errors.Errorf("schema repair: normalize Hermes constraint: %w", err)
 		}
 		needsNativeAssistant = true
+	}
+	if !needsNeovate {
+		// Neovate is also added after the exact historical repairs, so normalize
+		// it the same way as Hermes and append it again below.
+		if _, err := db.Exec(`UPDATE sqlite_master SET sql = replace(sql, '''neovate'', ', '') WHERE type = 'table' AND name = 'sessions'`); err != nil {
+			return errors.Errorf("schema repair: normalize Neovate constraint: %w", err)
+		}
+		needsNeovate = true
 	}
 	if !needsStakpak {
 		// Stakpak's migration also inserts it before 'fake', so remove it the
@@ -2707,6 +2721,9 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 	if needsFreebuff {
 		repairs = append(repairs, replacement{"'fake'))", "'freebuff', 'fake'))"})
 	}
+	if needsNeovate {
+		repairs = append(repairs, replacement{"'fake'))", "'neovate', 'fake'))"})
+	}
 	for _, r := range repairs {
 		if _, err := db.Exec(
 			`UPDATE sqlite_master
@@ -2788,6 +2805,9 @@ WHERE type = 'table' AND name = 'sessions'`,
 	}
 	if !strings.Contains(schema, "'freebuff'") {
 		return errors.Errorf("schema repair: sessions harness constraint is missing Freebuff")
+	}
+	if !strings.Contains(schema, "'neovate'") {
+		return errors.Errorf("schema repair: sessions harness constraint is missing Neovate Code")
 	}
 	return nil
 }

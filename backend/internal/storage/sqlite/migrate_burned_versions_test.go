@@ -206,6 +206,7 @@ var shippedMigrations = map[int64]string{
 	202: "0202_allow_memcode_harness.sql",
 	// 0203 was an unmerged Hermes candidate; retain its reservation.
 	206: "0206_awake.sql",
+	// 0209 was an unmerged Neovate candidate; retain its reservation.
 	210: "0210_agent_accounts.sql",
 	211: "0211_account_transitions.sql",
 	212: "0212_session_runtime_released.sql",
@@ -400,6 +401,7 @@ var shippedMigrations = map[int64]string{
 	20261228171300595: "20261228171300595_account_move_resume.sql",
 	20261228190505137: "20261228190505137_review_run_focus.sql",
 	20261229090644238: "20261229090644238_session_artifacts_saved_at.sql",
+	20261229120000006: "20261229120000006_allow_neovate_harness.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
@@ -419,7 +421,9 @@ func burnedVersion(v int64) bool {
 	// 20261021083138547 and 20261114173247220 were used by unmerged Docker Agent
 	// builds before the migration moved above main's latest version. 216 and
 	// 20261114174124485 were Open Interpreter draft numbers for the same reason.
-	return v == 22 || v == 203 || v == 20261021083138547 || v == 20261114173247220 ||
+	// 209 and 20261114173957269 were Neovate draft numbers.
+	return v == 209 || v == 20261114173957269 ||
+		v == 22 || v == 203 || v == 20261021083138547 || v == 20261114173247220 ||
 		v == 216 || v == 20261114174124485 ||
 		// 0207, 20261023182047274 and 20261114174310512 were Mastra Code draft
 		// numbers before its migration moved above main's latest version.
