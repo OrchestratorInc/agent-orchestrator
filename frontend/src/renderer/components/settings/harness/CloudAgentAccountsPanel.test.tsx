@@ -29,9 +29,9 @@ const account = (overrides: Partial<CloudCpAgentAccount>): CloudCpAgentAccount =
 	createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z", ...overrides,
 });
 
-function renderPanel(addFirst = false) {
-	render(
-		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+function renderPanel(addFirst = false, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+	return render(
+		<QueryClientProvider client={client}>
 			<TooltipProvider><CloudAgentAccountsPanel agent="codex" addFirst={addFirst} /></TooltipProvider>
 		</QueryClientProvider>,
 	);
@@ -74,6 +74,20 @@ describe("CloudAgentAccountsPanel", () => {
 		await user.click(screen.getByRole("button", { name: "Refresh" }));
 		await waitFor(() => expect(cloud.listAgentAccountLimits).toHaveBeenCalledWith({ refresh: true }, expect.objectContaining({ signal: expect.any(AbortSignal) })));
 		await waitFor(() => expect(cloud.listAgentAccounts.mock.calls.length).toBeGreaterThanOrEqual(2));
+	});
+
+	it("does not ask for another account when a first login's reload unmounts the page", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const adding = () => screen.getByRole("button", { name: "Add account" });
+		cloud.listAgentAccounts.mockResolvedValueOnce({ agentAccounts: [] }).mockReturnValueOnce(new Promise(() => {}));
+		const page = renderPanel(true, client);
+		await waitFor(() => expect(adding()).toBeDisabled());
+		void client.invalidateQueries();
+		await waitFor(() => expect(cloud.listAgentAccounts).toHaveBeenCalledTimes(2));
+		page.unmount();
+		renderPanel(true, client);
+		await screen.findByText("work@example.com");
+		expect(adding()).toBeEnabled();
 	});
 
 	it("shows no plan usage on a signed-out login, whatever its last reading", async () => {

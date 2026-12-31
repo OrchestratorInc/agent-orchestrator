@@ -25,10 +25,10 @@ vi.mock("./harness/harness-ui", async (importOriginal) => {
 vi.mock("../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: true, localEnabled: true, client: "", loading: false }) }));
 vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1" }, isLoading: false, error: null, ready: true }) }));
 // The signed-in person's saved credentials (GET /me/providers), as the hook would return them.
-const providerConnections = vi.hoisted(() => ({ value: [] as Array<{ id: string; provider: string; label: string; validationState: string; config?: Record<string, unknown> }> }));
+const providerConnections = vi.hoisted(() => ({ pending: false, value: [] as Array<{ id: string; provider: string; label: string; validationState: string; config?: Record<string, unknown> }> }));
 vi.mock("../../hooks/useProviderConnections", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../hooks/useProviderConnections")>();
-	return { ...actual, useProviderConnections: () => ({ data: providerConnections.value, isSuccess: true }) };
+	return { ...actual, useProviderConnections: () => providerConnections.pending ? { isPending: true } : { data: providerConnections.value, isSuccess: true } };
 });
 const deleteGitHubPAT = vi.hoisted(() => vi.fn(async (): Promise<void> => undefined));
 // The agents Cloud lists for the org; its own hook is covered in useCloudAgents.test.tsx.
@@ -155,6 +155,7 @@ describe("Cloud harness tab", () => {
 		await appI18n.changeLanguage("en");
 		cloud.value = cloudHarnessVersions({ editable: true, agents: [] });
 		providerConnections.value = [];
+		providerConnections.pending = false;
 		deleteGitHubPAT.mockClear();
 		listUserAgentModels.mockReset();
 		listUserAgentModels.mockResolvedValue({ models: [] });
@@ -264,6 +265,33 @@ describe("Cloud harness tab", () => {
 		expect(screen.queryByText(/doesn't offer Grok/)).toBeNull();
 		await act(async () => answer({ user: { id: "u-1" }, organizations: [{ id: "org-1" }], chatHarnesses: ["grok"], agentAccounts: false }));
 		await waitFor(() => expect(document.querySelector('div[data-agent="grok"]')).not.toBeNull());
+	});
+
+	it.each([true, false])("keeps the last harness opened when a login reloads the page (side by side: %s)", async (wide) => {
+		layout.wide = wide;
+		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
+		const client = new QueryClient();
+		const content = (focusAgentId: string) => <QueryClientProvider client={client}><TooltipProvider><CloudHarnessContent search="" focusAgentId={focusAgentId} /></TooltipProvider></QueryClientProvider>;
+		const openPage = () => document.querySelector<HTMLElement>("div[data-agent]")?.dataset.agent;
+		const view = render(content("codex"));
+		const reload = (focusAgentId: string) => {
+			providerConnections.pending = true;
+			view.rerender(content(focusAgentId));
+			expect(openPage()).toBeUndefined();
+			providerConnections.pending = false;
+			view.rerender(content(focusAgentId));
+		};
+		expect(openPage()).toBe("codex");
+		reload("codex");
+		expect(openPage()).toBe("codex");
+		if (!wide) fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
+		await openHarness("cursor");
+		reload("codex");
+		expect(openPage()).toBe("cursor");
+		view.rerender(content("opencode"));
+		expect(openPage()).toBe("opencode");
+		reload("opencode");
+		expect(openPage()).toBe("opencode");
 	});
 
 	it("uses up a focus request for a harness Cloud does not list, so a later list cannot close a login", async () => {

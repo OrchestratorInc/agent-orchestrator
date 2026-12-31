@@ -61,10 +61,11 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = f
 	const addFirstHandled = useRef(false);
 	const empty = accounts.isSuccess && rows.length === 0;
 	useEffect(() => {
-		if (!addFirst || addFirstHandled.current || !accounts.isSuccess) return;
+		// The list kept from before a login still reads as empty while it reloads.
+		if (!addFirst || addFirstHandled.current || !accounts.isSuccess || accounts.isFetching) return;
 		addFirstHandled.current = true;
 		if (empty) setLogin("new");
-	}, [accounts.isSuccess, addFirst, empty]);
+	}, [accounts.isFetching, accounts.isSuccess, addFirst, empty]);
 
 	const run = async (key: string, action: () => Promise<unknown>) => {
 		setBusy(key);
