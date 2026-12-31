@@ -3624,7 +3624,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 	// read can then open an existing artifact, which is harmless.
 	const registeredArtifactsBaselineRef = useRef<{ sessionId: string; keys: Set<string>; settled: boolean } | null>(null);
 	const artifactFiles = session?.artifactFiles;
-	const artifactListUnsettled = (Boolean(hostId) && remoteSessionQuery.isStale) || Boolean(session?.artifactFilesPending);
+	const artifactListUnsettled = (Boolean(hostId) && remoteSessionQuery.isStale) || Boolean(session?.artifactFilesPending) || Boolean(session?.artifactFilesError);
 	useEffect(() => {
 		if (!hasInspector) return;
 		const registered = (artifactFiles ?? []).filter((file) => file.registered);

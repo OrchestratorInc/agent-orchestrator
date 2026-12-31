@@ -6966,14 +6966,25 @@ describe("SessionView", () => {
 
 	it("takes the baseline from a cloud session's artifact list once it loads", () => {
 		const worker = workerSession("sess-1");
+		const toastFor = (key: string) => useUiStore.getState().globalToasts.find((entry) => entry.dedupeKey === key);
 		// The session arrives before its artifact list.
 		worker.artifactFilesPending = true;
 		try {
 			const view = render(<SessionView sessionId="sess-1" />);
 			delete worker.artifactFilesPending;
+			worker.artifactFilesError = true;
+			view.rerender(<SessionView sessionId="sess-1" />);
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).not.toBe("artifacts");
+			expect(toastFor("artifact-registered:sess-1")).toBeUndefined();
+
+			delete worker.artifactFilesError;
+			worker.artifactFilesPending = true;
+			view.rerender(<SessionView sessionId="sess-1" />);
+			delete worker.artifactFilesPending;
 			worker.artifactFiles = [{ id: "a1", kind: "markdown", name: "old.md", path: "old.md", size: 10, updatedAt: "2026-06-10T00:00:00Z", registered: true }];
 			view.rerender(<SessionView sessionId="sess-1" />);
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).not.toBe("artifacts");
+			expect(toastFor("artifact-registered:sess-1")).toBeUndefined();
 
 			worker.artifactFiles = [
 				...worker.artifactFiles,
@@ -6983,6 +6994,7 @@ describe("SessionView", () => {
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("artifacts");
 		} finally {
 			delete worker.artifactFilesPending;
+			delete worker.artifactFilesError;
 			delete worker.artifactFiles;
 		}
 	});
