@@ -184,6 +184,7 @@ import {
 } from "../lib/session-reviews";
 import { cloudWorkerStartingDelay, isCloudWorkerNotReady } from "../lib/cloud-worker-starting";
 import type { CloudCpAOReviewRun, CloudCpProjectRepo, CloudCpSession, CloudCpSessionReviewState, CloudCpPullRequestSummary } from "../lib/cloud-cp";
+import { CloudCpError } from "../lib/cloud-cp/errors";
 import { pullRequestDragProps } from "../lib/reference-drag";
 
 const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
@@ -2971,6 +2972,16 @@ type ReviewRequestTarget = { prUrl?: string; focus?: string };
 type ReviewRequest = ReturnType<typeof useReviewRequest>;
 
 const MAX_REVIEW_FOCUS = 4000;
+const SAVED_REVIEWER_READ_LIMIT_MS = 10_000;
+
+/** The commits a request covers. A re-review is confirmed for these, so it is asked again once one changes. */
+function reviewHeads(states: PRReviewState[], request: ReviewRequestTarget): string {
+	return states
+		.filter((review) => !request.prUrl || review.prUrl === request.prUrl)
+		.map((review) => `${review.prUrl}@${review.targetSha}`)
+		.sort()
+		.join("\n");
+}
 
 /** What the next pass covers: one pull request or all of them, and what to focus on. Neither is saved. */
 function useReviewRequest(session: WorkspaceSession, ownerKey: string, unstarted?: ReviewRequestTarget) {
@@ -2994,7 +3005,6 @@ function useReviewRequest(session: WorkspaceSession, ownerKey: string, unstarted
 		openPRs,
 		prUrl: current.prUrl,
 		focus: current.focus,
-		target,
 		closed: current.prUrl !== "" && !openPRs.some((pr) => pr.url === current.prUrl),
 		setPR: (next: string) => edit({ prUrl: next }),
 		setFocus: (next: string) => edit({ focus: next }),
@@ -3003,11 +3013,14 @@ function useReviewRequest(session: WorkspaceSession, ownerKey: string, unstarted
 		/** A focus lasts for the pass it started; it comes back if that pass never starts. */
 		spend: (request: ReviewRequestTarget) =>
 			setState((latest) => (latest.ownerKey === ownerKey && latest.focus.trim() === (request.focus ?? "") ? { ...latest, focus: "", spent: request } : latest)),
-		scope: (states: PRReviewState[]) => {
-			const scoped = prUrl ? states.filter((review) => review.prUrl === prUrl) : states;
+		/** What the button asks for. Beside a reviewed pull request, Retry asks only for the newest one that failed. */
+		scope: (states: PRReviewState[], autoReviewEnabled: boolean) => {
+			const isReviewed = (review: PRReviewState) => review.latestRun?.targetSha === review.targetSha && review.latestRun.status === "completed";
+			const chosen = prUrl ? states.filter((review) => review.prUrl === prUrl) : states;
+			const failed = chosen.some(isReviewed) ? failedReviewRuns(chosen, autoReviewEnabled)[0] : undefined;
 			return {
-				heads: scoped.map((review) => `${review.prUrl}@${review.targetSha}`).sort().join("\n"),
-				reviewed: scoped.some((review) => review.latestRun?.targetSha === review.targetSha && review.latestRun.status === "completed"),
+				reviewed: failed === undefined && chosen.some(isReviewed),
+				target: failed ? { ...target, prUrl: failed.prUrl } : target,
 			};
 		},
 	};
@@ -3034,7 +3047,7 @@ function LocalReviewsSection({
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const reviewsKey = sessionReviewsQueryKey(session.id, hostId);
 	const reviewsEnabled = hasPr || session.autoReviewEnabled === true;
-	const [rerunConfirmation, setRerunConfirmation] = useState<{ ownerKey: string; heads: string } | null>(null);
+	const [rerunConfirmation, setRerunConfirmation] = useState<{ ownerKey: string; heads: string; request: ReviewRequestTarget } | null>(null);
 	const reviewsQuery = useQuery(
 		sessionReviewsQueryOptions(session, reviewsEnabled, undefined, hostId),
 	);
@@ -3054,10 +3067,13 @@ function LocalReviewsSection({
 	const reviewerOwnerKey = sessionUiKey(session.id, hostId);
 	const openReviewStates = openReviewStatesFor(session, reviewsQuery.data?.reviews ?? []);
 	const reviewRequest = useReviewRequest(session, reviewerOwnerKey);
-	const { heads: reviewHeads, reviewed: currentHeadReviewed } = reviewRequest.scope(openReviewStates);
+	const { reviewed: currentHeadReviewed, target: reviewTarget } = reviewRequest.scope(openReviewStates, session.autoReviewEnabled === true);
+	const confirmRerun = (ownerKey: string, request: ReviewRequestTarget) =>
+		setRerunConfirmation({ ownerKey, request, heads: reviewHeads(openReviewStates, request) });
+	const rerunIsCurrent = rerunConfirmation?.ownerKey === reviewerOwnerKey && rerunConfirmation.heads === reviewHeads(openReviewStates, rerunConfirmation.request);
 	useEffect(() => {
-		setRerunConfirmation((current) => current && (current.ownerKey !== reviewerOwnerKey || current.heads !== reviewHeads) ? null : current);
-	}, [reviewerOwnerKey, reviewHeads]);
+		if (!rerunIsCurrent) setRerunConfirmation(null);
+	}, [rerunIsCurrent]);
 	useEnsureAgentReadiness({
 		agentIds: reviewerOverride ? [reviewerOverride] : [],
 		enabled: reviewerOverride !== "",
@@ -3135,11 +3151,11 @@ function LocalReviewsSection({
 			void queryClient.invalidateQueries({ queryKey: requestWorkspaceKey });
 			if (ownerKey !== reviewerOwnerKey) return;
 			const started = data?.reviews?.some((review) => review.status === "running" && review.latestRun);
-			if (!started && reused && !rerun) setRerunConfirmation({ ownerKey, heads: reviewHeads });
+			if (!started && reused && !rerun) confirmRerun(ownerKey, request);
 			else if (started) reviewRequest.spend(request);
 		},
-		onError: (error, { ownerKey, rerun }, context) => {
-			if (!rerun && ownerKey === reviewerOwnerKey && apiErrorCode(error) === "REVIEW_HEAD_ALREADY_REVIEWED") setRerunConfirmation({ ownerKey, heads: reviewHeads });
+		onError: (error, { ownerKey, rerun, request }, context) => {
+			if (!rerun && ownerKey === reviewerOwnerKey && apiErrorCode(error) === "REVIEW_HEAD_ALREADY_REVIEWED") confirmRerun(ownerKey, request);
 			void queryClient.invalidateQueries({ queryKey: context?.reviewsKey ?? reviewsKey });
 		},
 	});
@@ -3317,8 +3333,8 @@ function LocalReviewsSection({
 	// Review now, from the controls or a PR's reviewer list: a commit already
 	// reviewed asks before it is reviewed again.
 	const reviewNow = () => {
-		if (currentHeadReviewed) setRerunConfirmation({ ownerKey: reviewerOwnerKey, heads: reviewHeads });
-		else triggerReview.mutate({ ownerKey: reviewerOwnerKey, request: reviewRequest.target });
+		if (currentHeadReviewed) confirmRerun(reviewerOwnerKey, reviewTarget);
+		else triggerReview.mutate({ ownerKey: reviewerOwnerKey, request: reviewTarget });
 	};
 	return (
 		<>
@@ -3373,15 +3389,15 @@ function LocalReviewsSection({
 				session={session}
 			/>
 			<ConfirmDialog
-				open={rerunConfirmation?.ownerKey === reviewerOwnerKey && rerunConfirmation.heads === reviewHeads}
+				open={rerunIsCurrent}
 				title={t("inspector.rerunReviewTitle")}
 				description={t("inspector.rerunReviewWarning")}
 				confirmLabel={t("inspector.rerunReviewConfirm")}
 				onOpenChange={(open) => { if (!open) setRerunConfirmation(null); }}
 				onConfirm={() => {
-					if (rerunConfirmation?.ownerKey !== reviewerOwnerKey || rerunConfirmation.heads !== reviewHeads) return;
+					if (!rerunConfirmation || !rerunIsCurrent) return;
 					setRerunConfirmation(null);
-					triggerReview.mutate({ ownerKey: reviewerOwnerKey, rerun: true, request: reviewRequest.target });
+					triggerReview.mutate({ ownerKey: reviewerOwnerKey, rerun: true, request: rerunConfirmation.request });
 				}}
 			/>
 
@@ -3430,11 +3446,14 @@ function CloudReviewsSection({
 		lastPrFactsKey.current = prFactsKey;
 		if (ready) void refetchPullRequests();
 	}, [prFactsKey, ready, refetchPullRequests]);
-	const reviewsQuery = useQuery({
+	const reviewsQueryOptions = {
 		queryKey: ["cloud-session-reviews", baseUrl, orgId, session.id],
-		enabled: ready,
 		queryFn: (): Promise<CloudReviewState> => client.getSessionReviewState(orgId, session.id),
 		retry: 1,
+	};
+	const reviewsQuery = useQuery({
+		...reviewsQueryOptions,
+		enabled: ready,
 		refetchInterval: (query) =>
 			query.state.data?.reviewerUnread || query.state.data?.reviews.some((review) => review.status === "running") ? 2500 : false,
 	});
@@ -3462,7 +3481,7 @@ function CloudReviewsSection({
 		[session.autoReviewEnabled, session.id],
 	);
 	const scopedReviews = reviewsQuery.data?.scopedReviews === true;
-	const [rerunHeads, setRerunHeads] = useState<string>();
+	const [rerunConfirmation, setRerunConfirmation] = useState<{ heads: string; request: ReviewRequestTarget }>();
 	// A read started before the click would bring back the state from before it, so it is cancelled first.
 	const applyReviewState = async (data: CloudCpSessionReviewState) => {
 		const reviewsKey = ["cloud-session-reviews", baseUrl, orgId, session.id];
@@ -3492,7 +3511,10 @@ function CloudReviewsSection({
 			}
 		},
 		// The review can be recorded as failed, or even be running, when the answer is an error.
-		onError: () => queryClient.invalidateQueries({ queryKey: ["cloud-session-reviews", baseUrl, orgId, session.id] }),
+		onError: (error, { request, rerun }) => {
+			if (!rerun && error instanceof CloudCpError && error.code === "REVIEW_HEAD_ALREADY_REVIEWED") confirmRerun(request);
+			return queryClient.invalidateQueries({ queryKey: ["cloud-session-reviews", baseUrl, orgId, session.id] });
+		},
 	});
 	const cancelReview = useMutation({
 		mutationFn: () => client.cancelSessionReviews(orgId, session.id),
@@ -3541,15 +3563,29 @@ function CloudReviewsSection({
 	});
 	const savingConfig = updateReviewer.isPending ? updateReviewer.variables.config : undefined;
 	const installReviewerHarness = useMutation({
-		mutationFn: (harness: string) => client.installSessionReviewerHarness(orgId, session.id, harness),
-		onSuccess: (status, harness) => {
+		mutationFn: async (harness: string) => {
+			const reviewer = (state?: CloudReviewState) => [state?.reviewerHarness, state?.reviewerModel, state?.reviewerEffort].map((value) => value ?? "").join("\n");
+			const shown = reviewer(reviewsQuery.data);
+			const status = await client.installSessionReviewerHarness(orgId, session.id, harness);
+			// Another window may have saved a reviewer this one has not read yet.
+			await queryClient.cancelQueries({ queryKey: reviewsQueryOptions.queryKey });
+			const saved = await queryClient
+				.fetchQuery({
+					...reviewsQueryOptions,
+					queryFn: (): Promise<CloudReviewState> => client.getSessionReviewState(orgId, session.id, { signal: AbortSignal.timeout(SAVED_REVIEWER_READ_LIMIT_MS) }),
+					staleTime: 0,
+				})
+				.catch(() => undefined);
+			return { status, unchanged: saved !== undefined && reviewer(saved) === shown };
+		},
+		onSuccess: ({ status, unchanged }, harness) => {
 			queryClient.setQueryData<Awaited<ReturnType<typeof client.inspectSessionReviewerHarnesses>>>(harnessesKey, (current) =>
 				current ? { ...current, harnesses: current.harnesses.map((entry) => (entry.harness === harness ? status : entry)) } : current,
 			);
 			void queryClient.invalidateQueries({ queryKey: harnessesKey });
-			const saved = queryClient.getQueryData<CloudReviewState>(["cloud-session-reviews", baseUrl, orgId, session.id])?.reviewerHarness;
-			// The pick is dropped if the VM goes off, or replaced once this panel is closed.
-			if (harness === selectedReviewerHarness && saved === reviewsQuery.data?.reviewerHarness) updateReviewer.mutate({ harness: harness === defaultReviewer ? "" : harness });
+			// The pick is dropped if the VM goes off meanwhile.
+			if (unchanged && harness === selectedReviewerHarness) updateReviewer.mutate({ harness: harness === defaultReviewer ? "" : harness });
+			else setSelectedReviewerHarness(effectiveReviewerHarness);
 		},
 	});
 	const updateAutoReview = useMutation({
@@ -3613,7 +3649,8 @@ function CloudReviewsSection({
 	const reviewState = cloudReviewsToLocal(reviewsQuery.data, effectiveReviewerHarness);
 	const openReviewStates = openReviewStatesFor(cloudSession, reviewState.reviews);
 	const reviewRequest = useReviewRequest(cloudSession, session.id, scopedReviews ? unstartedCloudReview(openReviewStates, reviewsQuery.data?.runs ?? [], autoReviewEnabled) : undefined);
-	const reviewScope = reviewRequest.scope(openReviewStates);
+	const reviewScope = reviewRequest.scope(openReviewStates, autoReviewEnabled);
+	const confirmRerun = (request: ReviewRequestTarget) => setRerunConfirmation({ request, heads: reviewHeads(openReviewStates, request) });
 	const startState = cloudReviewStartState(reviewsQuery.data);
 	const reviewWaits = Boolean(startState);
 	const reviewWaited = useRef(false);
@@ -3686,8 +3723,8 @@ function CloudReviewsSection({
 					if (named || status === undefined || status.status === "ready") updateReviewer.mutate({ harness, ...(named ? { config } : {}) });
 				}}
 				onTrigger={() => {
-					if (scopedReviews && reviewScope.reviewed) setRerunHeads(reviewScope.heads);
-					else triggerReview.mutate({ request: scopedReviews ? reviewRequest.target : {} });
+					if (scopedReviews && reviewScope.reviewed) confirmRerun(reviewScope.target);
+					else triggerReview.mutate({ request: scopedReviews ? reviewScope.target : {} });
 				}}
 				request={scopedReviews ? reviewRequest : undefined}
 				reviewerHandleId={reviewsQuery.data?.reviewerHandleId ?? ""}
@@ -3699,14 +3736,15 @@ function CloudReviewsSection({
 				session={cloudSession}
 			/>
 			<ConfirmDialog
-				open={rerunHeads !== undefined && rerunHeads === reviewScope.heads}
+				open={rerunConfirmation !== undefined && rerunConfirmation.heads === reviewHeads(openReviewStates, rerunConfirmation.request)}
 				title={t("inspector.rerunReviewTitle")}
 				description={t("inspector.rerunReviewWarning")}
 				confirmLabel={t("inspector.rerunReviewConfirm")}
-				onOpenChange={(open) => { if (!open) setRerunHeads(undefined); }}
+				onOpenChange={(open) => { if (!open) setRerunConfirmation(undefined); }}
 				onConfirm={() => {
-					setRerunHeads(undefined);
-					triggerReview.mutate({ request: reviewRequest.target, rerun: true });
+					if (!rerunConfirmation) return;
+					setRerunConfirmation(undefined);
+					triggerReview.mutate({ request: rerunConfirmation.request, rerun: true });
 				}}
 			/>
 			<MergedReviewsSection
