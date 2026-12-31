@@ -5,6 +5,7 @@ import { Loader2, Network, type AppIcon } from "@/components/app-icons";
 import { apiClient } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { aoBridge } from "../../lib/bridge";
+import { isLocalOnly } from "../../lib/local-only";
 import { mobileStatusQueryKey } from "../../lib/mobile-status-key";
 import { CopyButton } from "../chat/CopyButton";
 import { Button } from "../ui/button";
@@ -58,6 +59,7 @@ export function UseTailscaleRow({ icon }: { icon?: AppIcon }) {
 
 	if (!status) return null;
 
+	const localOnly = isLocalOnly();
 	const checking = change.isPending && change.variables;
 	const failure = change.data ?? null;
 	const on = change.isPending ? change.variables : status.useTailscale === true;
@@ -114,7 +116,7 @@ export function UseTailscaleRow({ icon }: { icon?: AppIcon }) {
 			<Switch
 				aria-label={t("mobile.useTailscale.label", "Use Tailscale")}
 				checked={on}
-				disabled={change.isPending}
+				disabled={change.isPending || (localOnly && on)}
 				onCheckedChange={(next) => change.mutate(next)}
 			/>
 		</SettingsRow>

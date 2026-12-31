@@ -44,7 +44,7 @@ curl -fsSL https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/
 
 This installs the latest stable Orchestrator; for the newest nightly, end the command with `bash -s -- --nightly`. On arm64, if the installer stops with `No verified release asset: ao-host-linux-arm64.tar.gz`, that release predates arm64 support: end the command with `bash -s -- --source-ref main` to build from the main branch instead.
 
-It installs Orchestrator as a service that keeps running after you log out, then prints a sign-in link and a QR code. Open the link on any device, or scan the code with your phone, check that the page shows the same code as the terminal, and sign in to your Orchestrator account. The VM joins your account the same way as a desktop, at a fixed address, and keeps your sign-in so `ao hosts` and `--host` work there; `ao logout` removes it. Your desktops and phones signed in to that account list it within about 30 seconds; the desktop looks for new machines only while its window is open.
+It installs Orchestrator as a service that keeps running after you log out, then prints a sign-in link and a QR code. Open the link on any device, or scan the code with your phone, check that the page shows the same code as the terminal, and sign in to your Orchestrator account. The VM joins your account the same way as a desktop, at a fixed address, and keeps your sign-in so `ao hosts` and `--host` work there; `ao logout` removes it and stops your account's devices from opening the VM until you run `ao remote on` again. Your desktops and phones signed in to that account list it within about 30 seconds; the desktop looks for new machines only while its window is open.
 
 If the link expired, or Orchestrator was already installed on the machine with remote access off, run `ao remote on` there: it prints a new link and turns on remote access, so your other devices can reach the VM. See [Self-hosted remote hosts](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/docs/self-hosted-remote.md) for other install options, agent setup over SSH, and troubleshooting.
 
@@ -85,6 +85,24 @@ If a check fails, the switch stays off and names what to fix. Orchestrator never
 A direct plaintext LAN or `100.x` Tailscale address remains suitable only for a trusted network, and iOS blocks cleartext requests to `100.64.0.0/10`. The phone races only the endpoints in the offer, and uses TLS only when an endpoint is marked `secure: true`.
 
 Do not point `tailscale serve`, a public proxy, or port forwarding at the unauthenticated primary daemon. Orchestrator's secure endpoint setup targets the separate authenticated mobile listener.
+
+## Local only
+
+Turn on **Settings → General → Privacy → Local only** to limit where Orchestrator connects. On its own, it then contacts only your AI providers, your Git host and your own devices over Tailscale. The app asks first, then restarts. On a computer without the app, run `ao serve --local-only`; the choice is saved for that data directory until you run `ao serve --local-only=false`. If a daemon is already running with the other setting, either command saves the choice and says to run `ao stop`, then `ao serve`. A daemon that starts with `AO_LOCAL_ONLY=1` also saves the choice, and the app cannot turn it off while that variable is set. If the app started without Local only, it works as before until that daemon is ready, then restarts once to follow it.
+
+While it is on:
+
+| Stops | Still works |
+| --- | --- |
+| Usage analytics, error reports and feature flags; a paired phone follows when it next connects | Agents, and their connection to the AI provider |
+| Orchestrator Cloud, sign-in and this computer's account link | Pull requests, checks and issues on your Git host |
+| The internet tunnel and the local network port | Your own devices, over Tailscale |
+| Automatic checks for app and agent updates | **Check for updates** when you choose it |
+| Price and spell-check downloads, phone notifications, the [notification webhook](/plugins/notifiers/webhook) and link previews | Things you start, such as installing an agent or adding a connector |
+
+No other setting or environment variable turns one of these back on. Usage costs keep the prices already on this computer, and show no cost where there are none. Turning Local only on removes the account link and turns **Use Tailscale** on. Turning it off leaves **Use Tailscale** on. If you are still signed in and your account still lists this computer, it is linked again, as when you sign out and back in; to prevent that, remove it from your account. A saved remote host stays in the list but connects only at a Tailscale address (`*.ts.net`, `100.x` or its IPv6 address). `ao doctor` shows when it is on.
+
+Local only covers Orchestrator itself. Agents, and the commands, connectors and MCP servers they use, make their own connections, and some agents check for updates or send usage data on their own. Pages you open in the Browser panel, and pictures and pages an agent shows in chat, also load as usual. To control those, use each tool's own settings or a firewall.
 
 ## Security model
 
