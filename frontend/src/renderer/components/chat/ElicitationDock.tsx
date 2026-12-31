@@ -344,18 +344,18 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 			{answeredFrom ? <p className="px-1.5 pb-1 text-muted-foreground">{answeredFrom}</p> : null}
 		</div>
 	);
+	const steer = delivered?.kind === "activity" ? delivered : undefined;
+	const copy = steer?.detail?.text ?? givenAnswers(properties, content).map(([name, property]) => answerText(property, content?.[name])).join("\n");
 	return (
-		<section aria-label="Agent question history" className="min-w-0">
-			{linked && renderHuman ? renderHuman(delivered, card) : delivered ? (
-				<AnswerTarget item={delivered}>
-					<div data-chat-focus-id={delivered.id}>
-						{showAuthors && delivered.kind === "activity" && delivered.detail?.authorName ? (
-							<p data-chat-message-author="" className="text-caption text-muted-foreground">{delivered.detail.authorName}</p>
-						) : null}
-						<CardRow copy={delivered.kind === "message" ? delivered.text : delivered.detail?.text ?? ""} createdAt={delivered.createdAt}>{card}</CardRow>
-					</div>
+		<section aria-label="Agent question history" className="min-w-0" data-chat-focus-id={steer?.id}>
+			{linked && renderHuman ? renderHuman(delivered, card) : (
+				<AnswerTarget item={steer}>
+					{showAuthors && steer?.detail?.authorName ? (
+						<p data-chat-message-author="" className="text-caption text-muted-foreground">{steer.detail.authorName}</p>
+					) : null}
+					{copy && !elsewhere ? <CardRow copy={copy} createdAt={activity.createdAt}>{card}</CardRow> : card}
 				</AnswerTarget>
-			) : card}
+			)}
 		</section>
 	);
 }

@@ -11433,8 +11433,8 @@ function splitTurn(
 	for (let index = 0; index < group.items.length; index += 1) {
 		const item = group.items[index]!;
 		if (index > 0) {
-			// A question showing a steer in this turn takes its place as a break in the work.
-			const answer = deliveredAnswer(item, locations);
+			// Only a turnless question needs to replace the break left by its folded steer.
+			const answer = item.turnId ? undefined : deliveredAnswer(item, locations);
 			const replacesSteer = answer?.kind === "activity" && answer.turnId && answer.turnId === group.turnId;
 			if (segmentHasWork && (replacesSteer || (item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId))) {
 				cuts.push({ index, key: `steer:${item.id}`, startedAt: item.createdAt, anchor: item.sequence });

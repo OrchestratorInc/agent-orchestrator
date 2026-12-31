@@ -2640,7 +2640,7 @@ describe("Orchestrator V2 chat", () => {
 					const value = { ...(state === "running" ? running("t3", list) : snapshot(list)), items, sessionId: `joined-${rendered += 1}` };
 					const view = show({ ...value, turns: value.turns.map((turn) => ({ ...turn, providerTurnId: `p-${turn.id}`, ...(turn.id === "t3" ? { state } : {}) })) }, { onRollback: vi.fn() }, bubbles);
 					if (items.some((item) => item.id === "answer-50")) {
-						const answer = view.container.querySelector("[data-history-answer]");
+						const answer = view.container.querySelector("[data-history-answer]")?.closest("[data-chat-focus-id]");
 						expect(answer).toHaveAttribute("data-chat-focus-id", "answer-50");
 						answer?.removeAttribute("data-chat-focus-id");
 					}
