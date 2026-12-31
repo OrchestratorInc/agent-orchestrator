@@ -231,6 +231,21 @@ describe("AgentModelPicker", () => {
 		expect(screen.getByRole("menuitemradio", { name: /^Model 109/ })).toHaveAttribute("aria-checked", "true");
 	});
 
+	it("offers no Persistent on a switch that cannot run it, such as a Cloud terminal's", async () => {
+		const user = userEvent.setup();
+		cloudModels.mockResolvedValue({ source: "worker", models: [{ id: "gpt-x", displayName: "GPT X", default: true, efforts: ["low", "high", "persistent"], defaultEffort: "high" }] });
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<AgentModelPicker currentHarness="claude-code" terminal current={{ models: [], modelLabel: "Claude Code", efforts: [] }}
+					agentSwitch={{ projectId: "p", cloudOrgId: "org", withoutPersistent: true, agents: [{ id: "codex", label: "Codex" }], pending: { harness: "codex", model: "gpt-x" }, onPendingChange: vi.fn() }} />
+			</QueryClientProvider>,
+		);
+		await user.click(screen.getByRole("button", { name: "Agent running in this terminal" }));
+		await user.click(await screen.findByRole("menuitem", { name: /Effort.*High/ }));
+		expect(await screen.findByRole("menuitemradio", { name: "Low" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: "Persistent" })).not.toBeInTheDocument();
+	});
+
 	it("keeps a terminal's menu open after a model is picked for the switch, for its Switch button", async () => {
 		const user = userEvent.setup();
 		const { onPendingChange } = open({ harness: "codex" }, true);

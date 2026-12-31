@@ -151,7 +151,7 @@ export interface AgentSwitchProps {
 	agents?: Array<{ id: string; label: string; unavailable?: string }>;
 	/** A side chat's picks are its own: they are not remembered for later agent switches. */
 	sideChat?: boolean;
-	/** What this picks for, such as an automation or a review, never runs Codex's Persistent effort. */
+	/** What this picks for, such as an automation, a review or a Cloud terminal, never runs Codex's Persistent effort. */
 	withoutPersistent?: boolean;
 	/** Names a picker outside the composer, which leaves the composer's shortcut, usage counts and remembered picks alone. */
 	label?: string;
