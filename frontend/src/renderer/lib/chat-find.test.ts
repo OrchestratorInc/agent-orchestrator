@@ -42,4 +42,12 @@ describe("chat find shared contract", () => {
 		renderer.dispose();
 		expect(renderedFindBlocks(root).map((block) => block.text)).toEqual(findBlocks(source, true));
 	});
+
+	it("matches only whole Hangul syllables across composed and decomposed text", () => {
+		const decomposed = "한 하".normalize("NFD");
+		expect(findTextOccurrences("한 하", "하")).toEqual([{ start: 2, end: 3 }]);
+		expect(findTextOccurrences(decomposed, "하")).toEqual([{ start: 4, end: 6 }]);
+		expect(findTextOccurrences("한", "\u1161")).toEqual([]);
+		expect(findTextOccurrences("한".normalize("NFD"), "\u1161")).toEqual([]);
+	});
 });
