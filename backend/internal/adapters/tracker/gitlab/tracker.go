@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +16,7 @@ import (
 	scmgitlab "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/gitlab"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/tracker/httpkit"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -69,6 +69,8 @@ type Options struct {
 	UserAgent    string
 	AllowedHosts []string
 	HostTokens   map[string]scmgitlab.TokenSource
+
+	SkipTokenPreflight bool
 }
 
 // hostEntry holds the per-host base URL and token source. The default
@@ -82,7 +84,7 @@ type hostEntry struct {
 
 // Tracker implements ports.Tracker against the GitLab REST API v4.
 //
-// Construction performs a fail-fast token presence check (no network call).
+// Construction defaults to a fail-fast token presence check (no network call).
 // The first Preflight call validates the token against GitLab itself; a
 // successful preflight is cached for the lifetime of the Tracker so repeat
 // calls are free, while failures are intentionally NOT cached so a
@@ -108,15 +110,16 @@ type Tracker struct {
 	preflight httpkit.PreflightCache
 }
 
-// New returns a Tracker. It fails fast when no token can be obtained so
-// daemons crash at startup rather than at first issue lookup.
+// New checks for a token unless SkipTokenPreflight defers lookup to the request.
 func New(opts Options) (*Tracker, error) {
 	src := opts.Token
 	if src == nil {
 		return nil, ErrNoToken
 	}
-	if _, err := src.Token(context.Background()); err != nil {
-		return nil, err
+	if !opts.SkipTokenPreflight {
+		if _, err := src.Token(context.Background()); err != nil {
+			return nil, err
+		}
 	}
 	baseURL := opts.BaseURL
 	if baseURL == "" {
@@ -168,7 +171,7 @@ func (t *Tracker) configForHost(host string) (hostEntry, error) {
 	if he, ok := t.hosts[host]; ok {
 		return he, nil
 	}
-	return hostEntry{}, fmt.Errorf("gitlab tracker: host %q not in allowlist: %w", host, ErrHostNotAllowed)
+	return hostEntry{}, errors.Errorf("gitlab tracker: host %q not in allowlist: %w", host, ErrHostNotAllowed)
 }
 
 // ConfigForHost returns nil if the given host is allowed by the tracker
@@ -221,7 +224,7 @@ func (t *Tracker) Get(ctx context.Context, id domain.TrackerID) (domain.Issue, e
 	}
 	var raw glIssue
 	if err := json.Unmarshal(resp, &raw); err != nil {
-		return domain.Issue{}, fmt.Errorf("gitlab tracker: decode issue: %w", err)
+		return domain.Issue{}, errors.Errorf("gitlab tracker: decode issue: %w", err)
 	}
 	issue := issueFromGitLab(projectPath, raw)
 	issue.ID.Host = id.Host // preserve host for round-trip
@@ -278,7 +281,7 @@ func mapStateFromGitLab(state string) domain.NormalizedIssueState {
 // issue count.
 func (t *Tracker) List(ctx context.Context, repo domain.TrackerRepo, filter domain.ListFilter) ([]domain.Issue, error) {
 	if repo.Provider != domain.TrackerProviderGitLab {
-		return nil, fmt.Errorf("%w: provider=%q", ErrWrongProvider, repo.Provider)
+		return nil, errors.Errorf("%w: provider=%q", ErrWrongProvider, repo.Provider)
 	}
 	projectPath, err := parseGitLabRepo(repo.Native)
 	if err != nil {
@@ -317,7 +320,7 @@ func (t *Tracker) List(ctx context.Context, repo domain.TrackerRepo, filter doma
 	}
 	for page := 0; path != ""; page++ {
 		if page >= maxListPages {
-			return nil, fmt.Errorf("gitlab tracker: list pagination exceeded %d pages", maxListPages)
+			return nil, errors.Errorf("gitlab tracker: list pagination exceeded %d pages", maxListPages)
 		}
 		respBody, nextPath, err := t.roundTrip(ctx, he, http.MethodGet, path, nil)
 		if err != nil {
@@ -325,7 +328,7 @@ func (t *Tracker) List(ctx context.Context, repo domain.TrackerRepo, filter doma
 		}
 		var raw []glIssue
 		if err := json.Unmarshal(respBody, &raw); err != nil {
-			return nil, fmt.Errorf("gitlab tracker: decode list: %w", err)
+			return nil, errors.Errorf("gitlab tracker: decode list: %w", err)
 		}
 		pageIssues := make([]domain.Issue, 0, len(raw))
 		for _, r := range raw {
@@ -398,13 +401,13 @@ func (t *Tracker) roundTrip(ctx context.Context, he hostEntry, method, path stri
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return nil, "", fmt.Errorf("gitlab tracker: encode body: %w", err)
+			return nil, "", errors.Errorf("gitlab tracker: encode body: %w", err)
 		}
 		rdr = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, he.baseURL+path, rdr)
 	if err != nil {
-		return nil, "", fmt.Errorf("gitlab tracker: build request: %w", err)
+		return nil, "", errors.Errorf("gitlab tracker: build request: %w", err)
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -419,13 +422,13 @@ func (t *Tracker) roundTrip(ctx context.Context, he hostEntry, method, path stri
 
 	resp, err := t.http.Do(req)
 	if err != nil {
-		return nil, "", fmt.Errorf("gitlab tracker: %s %s: %w", method, path, err)
+		return nil, "", errors.Errorf("gitlab tracker: %s %s: %w", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	nextPath := httpkit.ParseLinkNext(resp.Header.Get("Link"), he.baseURL)
 	respBody, readErr := io.ReadAll(resp.Body)
 	if readErr != nil {
-		return nil, "", fmt.Errorf("gitlab tracker: read response body: %w", readErr)
+		return nil, "", errors.Errorf("gitlab tracker: read response body: %w", readErr)
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return respBody, nextPath, nil
@@ -437,13 +440,13 @@ func classifyError(resp *http.Response, body []byte) error {
 	msg := httpkit.Message(body)
 	switch resp.StatusCode {
 	case http.StatusNotFound:
-		return fmt.Errorf("%w: %s", ErrNotFound, msg)
+		return errors.Errorf("%w: %s", ErrNotFound, msg)
 	case http.StatusTooManyRequests:
 		return httpkit.BuildRateLimitError(resp, msg, ErrRateLimited)
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return fmt.Errorf("%w: %s", ErrAuthFailed, msg)
+		return errors.Errorf("%w: %s", ErrAuthFailed, msg)
 	}
-	return fmt.Errorf("gitlab tracker: %d %s", resp.StatusCode, msg)
+	return errors.Errorf("gitlab tracker: %d %s", resp.StatusCode, msg)
 }
 
 // ---------------------------------------------------------------------------
@@ -452,7 +455,7 @@ func classifyError(resp *http.Response, body []byte) error {
 
 func (t *Tracker) parseID(id domain.TrackerID) (projectPath string, iid int, err error) {
 	if id.Provider != domain.TrackerProviderGitLab {
-		return "", 0, fmt.Errorf("%w: provider=%q", ErrWrongProvider, id.Provider)
+		return "", 0, errors.Errorf("%w: provider=%q", ErrWrongProvider, id.Provider)
 	}
 	return parseGitLabID(id.Native)
 }
@@ -463,7 +466,7 @@ func (t *Tracker) parseID(id domain.TrackerID) (projectPath string, iid int, err
 func parseGitLabID(native string) (projectPath string, iid int, err error) {
 	hash := strings.IndexByte(native, '#')
 	if hash < 0 {
-		return "", 0, fmt.Errorf("%w: missing #iid", ErrBadID)
+		return "", 0, errors.Errorf("%w: missing #iid", ErrBadID)
 	}
 	projectPath = native[:hash]
 	iidStr := native[hash+1:]
@@ -472,7 +475,7 @@ func parseGitLabID(native string) (projectPath string, iid int, err error) {
 	}
 	n, parseErr := strconv.Atoi(iidStr)
 	if parseErr != nil || n <= 0 {
-		return "", 0, fmt.Errorf("%w: bad iid %q", ErrBadID, iidStr)
+		return "", 0, errors.Errorf("%w: bad iid %q", ErrBadID, iidStr)
 	}
 	return projectPath, n, nil
 }
@@ -481,7 +484,7 @@ func parseGitLabID(native string) (projectPath string, iid int, err error) {
 // paths without a slash, and paths containing whitespace or "#".
 func parseGitLabRepo(native string) (string, error) {
 	if native == "" {
-		return "", fmt.Errorf("%w: empty repo", ErrBadID)
+		return "", errors.Errorf("%w: empty repo", ErrBadID)
 	}
 	if err := validateProjectPath(native); err != nil {
 		return "", err
@@ -494,13 +497,13 @@ func parseGitLabRepo(native string) (string, error) {
 // accepts paths with multiple segments (nested groups).
 func validateProjectPath(path string) error {
 	if path == "" {
-		return fmt.Errorf("%w: empty project path", ErrBadID)
+		return errors.Errorf("%w: empty project path", ErrBadID)
 	}
 	if !strings.Contains(path, "/") {
-		return fmt.Errorf("%w: missing project path separator", ErrBadID)
+		return errors.Errorf("%w: missing project path separator", ErrBadID)
 	}
 	if strings.ContainsAny(path, " \t\n\r#") {
-		return fmt.Errorf("%w: invalid project path %q", ErrBadID, path)
+		return errors.Errorf("%w: invalid project path %q", ErrBadID, path)
 	}
 	return nil
 }

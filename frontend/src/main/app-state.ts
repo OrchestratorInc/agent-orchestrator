@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { type InstallSource, resolveInstallSource } from "../shared/install-environment";
@@ -185,6 +185,30 @@ export async function readMigrationState(stateDir: string): Promise<MigrationSta
 export async function readFirstRunProjectPrompt(stateDir: string): Promise<"pending" | "seen"> {
 	const existing = await readExisting(path.join(stateDir, APP_STATE_FILE_NAME));
 	return existing?.firstRunProjectPrompt === "pending" ? "pending" : "seen";
+}
+
+/**
+ * Whether this launch opens straight onto first-run onboarding, read before
+ * the launch rewrites the marker or the daemon creates its database. With no
+ * marker the app has never run, and only a machine with no daemon data (no
+ * ao.db, which `ao` used from a terminal would have made) counts. A pending
+ * marker means an earlier launch saw no projects, or it would have been
+ * marked seen. Anything unreadable is not a first run: the startup screen
+ * shows and onboarding opens once the project list is known, as before.
+ */
+export function readFirstRunLaunchSync(stateDir: string, dataDir: string): boolean {
+	let raw: string;
+	try {
+		raw = readFileSync(path.join(stateDir, APP_STATE_FILE_NAME), "utf8");
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code !== "ENOENT") return false;
+		return !existsSync(path.join(dataDir, "ao.db"));
+	}
+	try {
+		return (JSON.parse(raw) as Partial<AppStateMarker> | null)?.firstRunProjectPrompt === "pending";
+	} catch {
+		return false;
+	}
 }
 
 /** Atomic install reservation, independent of renderer remounts and telemetry consent. */

@@ -15,7 +15,11 @@ import type { ChatDraftExcerptReference } from "./chat-drafts";
 const render: typeof rtlRender = ((ui: Parameters<typeof rtlRender>[0], options?: Parameters<typeof rtlRender>[1]) =>
 	rtlRender(ui, { wrapper: TooltipProvider, ...options })) as typeof rtlRender;
 
-vi.mock("./mermaid-diagram", () => ({ isRenderableDiagram: () => true, renderMermaidDiagram: vi.fn(async () => "<svg><text>Start</text></svg>") }));
+vi.mock("./mermaid-diagram", () => ({
+	getCachedMermaidDiagram: () => undefined,
+	isRenderableDiagram: () => true,
+	renderMermaidDiagram: vi.fn(async () => "<svg><text>Start</text></svg>"),
+}));
 afterEach(cleanup);
 
 function select(body: HTMLElement, first: string, last: string = first) {
@@ -351,6 +355,9 @@ describe("captured chat excerpts", () => {
 			expect(() => fitExcerptContext(refs, question, limit, files)).not.toThrow();
 			expect(() => fitExcerptContext(refs, question + "x", limit, files)).toThrow("chat.draft.excerptMessageLimit");
 		}
+	});
+	it("has no annotation count cap", () => {
+		expect(excerptSizeError(Array.from({ length: 40 }, (_, index) => ({ text: `quote ${index}` })))).toBeUndefined();
 	});
 	it("enforces UTF-8 limits, drops only optional context, and upgrades legacy quotes", () => {
 		expect(excerptSizeError([{ text: "é".repeat(13000) }])).toBe("chat.draft.excerptTextLimit");

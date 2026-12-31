@@ -70,6 +70,11 @@ describe("cloudAgentInfos", () => {
 		expect(cloudAgentInfos([]).map((agent) => agent.id)).toEqual(["claude-code", "codex", "cursor", "opencode", "agy"]);
 	});
 
+	it("offers Grok only when the control plane lists it in chatHarnesses", () => {
+		expect(cloudAgentInfos([], undefined, ["claude-code", "codex"]).map((agent) => agent.id)).not.toContain("grok");
+		expect(cloudAgentInfos([], undefined, ["claude-code", "grok"]).map((agent) => agent.id)).toContain("grok");
+	});
+
 	it("marks an agent ready only when its connection is valid", () => {
 		const agents = cloudAgentInfos([
 			connection("claude-code"),
@@ -107,5 +112,15 @@ describe("isCloudHarnessConnected", () => {
 
 	it("is false without connections", () => {
 		expect(isCloudHarnessConnected(undefined, "codex")).toBe(false);
+	});
+});
+
+describe("cloudAgentInfos with custom model endpoints", () => {
+	it("counts a harness with a usable endpoint as ready without its own login", () => {
+		const ready = (infos: ReturnType<typeof cloudAgentInfos>, id: string) => infos.find((info) => info.id === id)?.effectiveReadiness;
+		expect(ready(cloudAgentInfos([]), "claude-code")).toBe("not_ready");
+		expect(ready(cloudAgentInfos([], new Set(["claude-code"])), "claude-code")).toBe("ready");
+		expect(ready(cloudAgentInfos([], new Set(["claude-code"])), "codex")).toBe("not_ready");
+		expect(ready(cloudAgentInfos([connection("codex")], new Set(["claude-code"])), "codex")).toBe("ready");
 	});
 });

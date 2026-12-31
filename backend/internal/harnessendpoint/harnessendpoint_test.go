@@ -2,9 +2,11 @@ package harnessendpoint
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -480,5 +482,112 @@ func TestProjectEnvKeepsClearedVariablesBlank(t *testing.T) {
 	}
 	if env["CLAUDE_CODE_USE_BEDROCK"] != "" || env["CLAUDE_CODE_OAUTH_TOKEN"] != "" || env["ANTHROPIC_MODEL"] != "project-model" || env["ANTHROPIC_AUTH_TOKEN"] != "sk-endpoint" {
 		t.Fatalf("env = %v, want cleared variables blank and the project model kept", env)
+	}
+}
+
+// Model IDs added for an endpoint that lists none are saved trimmed, in order
+// and without duplicates, reach discovery and launches in their own variable,
+// survive saves that leave them out while the base URL stays, and are cleared
+// by an empty list or a new base URL.
+func TestSaveKeepsTheAddedModelsOfAnEndpoint(t *testing.T) {
+	store := NewStore(t.TempDir())
+	status, err := store.Save("claude-code", Input{BaseURL: "https://gateway.example.com", APIKey: "sk-test", Model: "m-1", Models: []string{" m-2 ", "m-3", "m-2", ""}}, testNow)
+	if err != nil || !slices.Equal(status.Models, []string{"m-2", "m-3"}) {
+		t.Fatalf("Save = %+v, %v; want the added models trimmed and de-duplicated", status, err)
+	}
+	env, err := store.Env("claude-code")
+	if err != nil || env[ClaudeModelListEnv] != "m-2,m-3" {
+		t.Fatalf("Env = %v, %v; want the added models in %s", env, err, ClaudeModelListEnv)
+	}
+	spec, _ := Lookup("claude-code")
+	if got := spec.ModelList(env); !slices.Equal(got, []string{"m-1", "m-2", "m-3"}) {
+		t.Fatalf("ModelList = %v, want the default first, then the added models", got)
+	}
+
+	// A new default that leaves the list out keeps it.
+	if status, err = store.Save("claude-code", Input{BaseURL: "https://gateway.example.com", Model: "m-3"}, testNow); err != nil || !slices.Equal(status.Models, []string{"m-2", "m-3"}) {
+		t.Fatalf("default change = %+v, %v; want the list kept", status, err)
+	}
+	if got := spec.ModelList(map[string]string{"ANTHROPIC_MODEL": "m-3", ClaudeModelListEnv: "m-2,m-3"}); !slices.Equal(got, []string{"m-3", "m-2"}) {
+		t.Fatalf("ModelList = %v, want the default once, first", got)
+	}
+
+	// An empty list clears it.
+	if status, err = store.Save("claude-code", Input{BaseURL: "https://gateway.example.com", Models: []string{}}, testNow); err != nil || len(status.Models) != 0 {
+		t.Fatalf("empty list = %+v, %v; want the list cleared", status, err)
+	}
+	if env, _ := store.Env("claude-code"); env[ClaudeModelListEnv] != "" {
+		t.Fatalf("Env = %v, want no added models", env)
+	}
+
+	// A new base URL names another endpoint, whose models these are not.
+	if _, err := store.Save("claude-code", Input{BaseURL: "https://gateway.example.com", Models: []string{"m-2"}}, testNow); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if status, err = store.Save("claude-code", Input{BaseURL: "https://gateway.example.com/other", Model: "x"}, testNow); err != nil || len(status.Models) != 0 {
+		t.Fatalf("new base URL = %+v, %v; want the list dropped", status, err)
+	}
+}
+
+func TestSaveValidatesTheAddedModels(t *testing.T) {
+	store := NewStore(t.TempDir())
+	tooMany := make([]string, MaxModels+1)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("m-%d", i)
+	}
+	for _, models := range [][]string{{"two words"}, {"a,b"}, {"line\nbreak"}, {"vertical\vtab"}, {strings.Repeat("m", 257)}, tooMany, {"gateway-model", "opus"}, {"Sonnet"}} {
+		_, err := store.Save("claude-code", Input{BaseURL: "https://gateway.example.com", APIKey: "sk-test", Models: models}, testNow)
+		var validation *ValidationError
+		if !errors.As(err, &validation) {
+			t.Fatalf("models %q: err = %v, want a validation error", models, err)
+		}
+	}
+}
+
+// A project gateway on another origin gets neither the saved default nor the
+// added models: they name models of the saved endpoint.
+func TestProjectEnvDropsTheAddedModelsForAnotherOrigin(t *testing.T) {
+	store := NewStore(t.TempDir())
+	if _, err := store.Save("codex", Input{BaseURL: "https://gateway.example.com/v1", APIKey: "sk-test", Model: "m-1", Models: []string{"m-2"}}, testNow); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	env, err := store.ProjectEnv("codex", map[string]string{CodexBaseURLEnv: "https://other.example.com/v1", CodexAPIKeyEnv: "sk-other"}, false)
+	if err != nil {
+		t.Fatalf("ProjectEnv: %v", err)
+	}
+	if _, ok := env[CodexModelListEnv]; ok {
+		t.Fatalf("env = %v, want no added models for another origin", env)
+	}
+	if env, err = store.ProjectEnv("codex", nil, false); err != nil || env[CodexModelListEnv] != "m-2" {
+		t.Fatalf("ProjectEnv = %v, %v; want the added models on the saved endpoint", env, err)
+	}
+}
+
+// A Claude alias names Claude Code's own model, never the endpoint's, so the
+// endpoint's list leaves it out even when it is the saved default.
+func TestModelListLeavesOutTheHarnessAliases(t *testing.T) {
+	spec, _ := Lookup("claude-code")
+	got := spec.ModelList(map[string]string{spec.ModelEnv: "opus", spec.ModelListEnv: "gateway-model,HAIKU,other"})
+	if want := []string{"gateway-model", "other"}; !slices.Equal(got, want) {
+		t.Fatalf("ModelList = %v, want %v", got, want)
+	}
+}
+
+// Another path on the saved host keeps the key but not the added models,
+// which name models of the saved base URL.
+func TestProjectEnvDropsTheAddedModelsForAnotherPath(t *testing.T) {
+	store := NewStore(t.TempDir())
+	if _, err := store.Save("codex", Input{BaseURL: "https://gateway.example.com/tenant-a/v1", APIKey: "sk-test", Models: []string{"tenant-a-only"}}, testNow); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	env, err := store.ProjectEnv("codex", map[string]string{CodexBaseURLEnv: "https://gateway.example.com/tenant-b/v1"}, false)
+	if err != nil {
+		t.Fatalf("ProjectEnv: %v", err)
+	}
+	if _, ok := env[CodexModelListEnv]; ok || env[CodexAPIKeyEnv] != "sk-test" {
+		t.Fatalf("env = %v, want the saved key and no added models for another path", env)
+	}
+	if env, err = store.ProjectEnv("codex", map[string]string{CodexBaseURLEnv: "https://gateway.example.com/tenant-a/v1/"}, false); err != nil || env[CodexModelListEnv] != "tenant-a-only" {
+		t.Fatalf("ProjectEnv = %v, %v; want the added models on the saved base URL", env, err)
 	}
 }

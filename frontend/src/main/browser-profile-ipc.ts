@@ -47,6 +47,7 @@ export type BrowserProfileIpcOptions = {
 	store: BrowserProfileStore;
 	host: BrowserProfileIpcHost;
 	importer: BrowserProfileImportService;
+	profileHasSiteData?: (profileId: string) => Promise<boolean>;
 	buildMenu: (items: BrowserProfileMenuItem[]) => BrowserProfileMenu;
 };
 
@@ -233,6 +234,13 @@ export function registerBrowserProfileIpc(options: BrowserProfileIpcOptions): Br
 		const profileId = input.id === null ? null : profileIdFromInput(input.id);
 		await options.store.setDefaultProfileId(profileId);
 		return undefined;
+	});
+	handle("browserProfiles:hasSiteData", async (event, input: unknown): Promise<boolean> => {
+		if (!trustedShellSender(event, options.shellWebContents) || !options.profileHasSiteData) return true;
+		const profileId = profileIdFromInput(isRecord(input) ? input.id : undefined);
+		await options.store.load();
+		if (!options.store.getProfile(profileId)) return true;
+		return options.profileHasSiteData(profileId).catch(() => true);
 	});
 	handle("browserProfiles:import:discover", async (event, input: unknown) => {
 		if (!trustedShellSender(event, options.shellWebContents)) return { sources: [] };

@@ -1237,7 +1237,6 @@ function NewChatPage({
 }) {
 	const { t } = useTranslation();
 	const reduceMotion = useReducedMotion();
-	const chips = [t("chat.welcome.chip.review"), t("chat.welcome.chip.tests"), t("chat.welcome.chip.trace"), t("chat.welcome.chip.simplify")];
 	const menuHeight = 44 + agents.length * 30 + 36;
 	return (
 		<>
@@ -1278,13 +1277,6 @@ function NewChatPage({
 				<div className={cn("mt-4 flex items-center gap-2 text-caption", PASSIVE)}>
 					<Folder className="size-icon-xs" {...ICON} />
 					{project}
-				</div>
-				<div className="mt-6 flex flex-wrap justify-center gap-2">
-					{chips.map((chip) => (
-						<span key={chip} className={cn("rounded-full border px-3 py-1 text-caption", LINE, MUTED)}>
-							{chip}
-						</span>
-					))}
 				</div>
 			</div>
 		</>

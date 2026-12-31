@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -833,5 +835,16 @@ func TestList_RejectsBadRepo(t *testing.T) {
 				t.Fatalf("native=%q: err = %v, want ErrBadID", native, err)
 			}
 		})
+	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, _, _, err := parseGitHubID("")
+	errorstest.RequireOriginStack(t, err, "adapters/tracker/github")
+	if !errors.Is(err, ErrBadID) {
+		t.Fatalf("err = %v, want ErrBadID", err)
+	}
+	for _, sentinel := range []error{ErrNotFound, ErrRateLimited, ErrAuthFailed, ErrWrongProvider, ErrBadID, ErrNoToken} {
+		errorstest.RequireStackless(t, sentinel)
 	}
 }

@@ -11,7 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 )
 
-func newSkillsCommand() *cobra.Command {
+func newSkillsCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "skills",
 		Short: "Give an agent started outside the app the guide to the ao commands",
@@ -44,19 +44,29 @@ that this command did not write is never replaced.`,
 			} else if dir == "" {
 				return usageError{errors.New("usage: --dir needs a folder")}
 			}
+			installed := []string{}
 			for _, d := range dirs {
 				path, err := skillassets.InstallManaged(d)
 				if err != nil {
 					return err
 				}
+				installed = append(installed, path)
+				if jsonFlag(cmd) {
+					continue
+				}
 				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Installed "+path); err != nil {
 					return err
 				}
 			}
+			if jsonFlag(cmd) {
+				return writeJSON(cmd.OutOrStdout(), map[string][]string{"installed": installed})
+			}
 			return nil
 		},
 	}
+	markJSON(install)
 	install.Flags().StringVar(&dir, "dir", "", "Install into this skills folder only")
 	cmd.AddCommand(install)
+	addPersonalSkillCommands(ctx, cmd)
 	return cmd
 }

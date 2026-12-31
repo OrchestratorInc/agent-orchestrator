@@ -3,6 +3,7 @@ package chat
 import (
 	"bytes"
 	"html"
+	"regexp"
 	"strings"
 	"sync"
 	"unicode"
@@ -21,6 +22,21 @@ import (
 
 var findMarkdownPool = sync.Pool{New: func() any { return goldmark.New(goldmark.WithExtensions(extension.GFM)) }}
 var findUserMarkdownPool = sync.Pool{New: func() any { return newUserFindMarkdown() }}
+
+// bareBreakTag matches the inline `<br>` the desktop renderer turns into a line
+// break (isBareBreakTag in frontend/src/renderer/lib/remark-html-breaks.ts).
+// Every other inline HTML stays escaped text. Change both together.
+var bareBreakTag = regexp.MustCompile(`(?i)^<br\s*/?>$`)
+
+// rawHTMLValue joins an inline HTML node's source segments.
+func rawHTMLValue(n *ast.RawHTML, input []byte) []byte {
+	var raw []byte
+	for i := 0; i < n.Segments.Len(); i++ {
+		segment := n.Segments.At(i)
+		raw = append(raw, segment.Value(input)...)
+	}
+	return raw
+}
 
 // newUserFindMarkdown parses the markdown the chat renders in a person's own
 // message (UserMarkdown in ChatMarkdown.tsx): lists, task boxes, block quotes,
@@ -166,10 +182,14 @@ func findMarkdownBlocks(md goldmark.Markdown, input []byte, user bool) []string 
 		case *ast.String:
 			body.Write(n.Value)
 		case *ast.RawHTML:
-			// React escapes raw HTML rather than interpreting it.
-			for i := 0; i < n.Segments.Len(); i++ {
-				segment := n.Segments.At(i)
-				body.Write(segment.Value(input))
+			// React escapes raw HTML rather than interpreting it, except an agent's
+			// bare <br>, which renders as a line break. A person's bubble parses no
+			// HTML, so the tag stays literal there.
+			raw := rawHTMLValue(n, input)
+			if !user && bareBreakTag.Match(raw) {
+				body.WriteByte('\n')
+			} else {
+				body.Write(raw)
 			}
 		case *ast.HTMLBlock:
 			flush()

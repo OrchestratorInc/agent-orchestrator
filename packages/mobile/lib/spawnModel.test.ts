@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claudeAliasModel, defaultEffortModel, defaultRowModelToSend, listedModels, MENU_MODEL_LIMIT, menuModelName, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnModelSourceChanged, variantEffortModel } from "./spawnModel";
+import { claudeAliasModel, defaultEffortModel, defaultRowModelToSend, listedModels, MENU_MODEL_LIMIT, menuModelName, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelSourceChanged, variantEffortModel } from "./spawnModel";
 
 describe("spawn agent resolution", () => {
 	it("prefers the project's worker agent when it is available", () => {
@@ -114,6 +114,9 @@ describe("spawn model resolution", () => {
 		expect(modelOverride("", true)).toBeUndefined();
 		expect(modelOverride("__auto__", true)).toBeUndefined();
 		expect(modelOverride("", false, "default")).toBeUndefined();
+		expect(modelOverride("", false, "default", "codex")).toBeUndefined();
+		// Cloud Grok's Auto is a model of its own.
+		expect(modelOverride("", false, "default", "grok")).toBe("default");
 		expect(modelOverride("", false, "  ")).toBeUndefined();
 	});
 
@@ -175,6 +178,8 @@ describe("menuModels", () => {
 		];
 		expect(menuModels(alphabetical, "__auto__").models.map((model) => model.label)).toEqual(["Fable 5.1", "Fable 5", "Opus 4.8", "Sonnet 5.5", "Haiku 4.5"]);
 		expect(menuModels(alphabetical, "__auto__").older).toEqual([]);
+		const grok = [{ id: "default", label: "Auto" }, { id: "grok-4.7", label: "Grok 4.7", isDefault: true }, { id: "claude-opus-5-6", label: "Claude Opus 5.6" }];
+		expect(menuModels(grok, "__auto__", undefined, "grok").models.map((model) => model.id)).toEqual(["default", "claude-opus-5-6"]);
 		expect(menuModelName("Claude Opus 5.5")).toBe("Opus 5.5");
 		expect(menuModelName("Claude Code")).toBe("Claude Code");
 	});
@@ -241,6 +246,33 @@ describe("claude alias model", () => {
 	it("resolves nothing for a concrete model or an unknown family", () => {
 		expect(claudeAliasModel(models, "claude-sonnet-4-5-20250929")).toBeUndefined();
 		expect(claudeAliasModel(models, "fable")).toBeUndefined();
+	});
+});
+
+// Desktop's New chat keeps Fast mode on a model that also has a faster tier
+// (TurnSettingsBar's onPickModel), and drops it on any other.
+describe("spawnKeepsFast", () => {
+	const codex = [
+		{ id: "gpt-5.5", label: "GPT-5.5", isDefault: true, supportsFast: true },
+		{ id: "gpt-5.5-codex", label: "GPT-5.5 Codex", supportsFast: true },
+		{ id: "gpt-5.1-mini", label: "GPT-5.1 mini" },
+	];
+
+	it("keeps Fast mode on a model that has it, the one already running included", () => {
+		expect(spawnKeepsFast(codex, "gpt-5.5-codex")).toBe(true);
+		expect(spawnKeepsFast(codex, "gpt-5.5")).toBe(true);
+	});
+
+	it("drops it on a model without it, or one the catalog does not list", () => {
+		expect(spawnKeepsFast(codex, "gpt-5.1-mini")).toBe(false);
+		expect(spawnKeepsFast(codex, "gpt-9")).toBe(false);
+	});
+
+	// The default row runs the project's pin, else the catalog's default.
+	it("judges the default row by the model it runs", () => {
+		expect(spawnKeepsFast(codex, "__auto__")).toBe(true);
+		expect(spawnKeepsFast(codex, "__auto__", "gpt-5.1-mini")).toBe(false);
+		expect(spawnKeepsFast(codex.map((model) => ({ ...model, isDefault: false })), "__auto__")).toBe(false);
 	});
 });
 

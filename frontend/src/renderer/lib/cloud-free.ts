@@ -24,6 +24,7 @@ import { useCloudGate } from "../hooks/useCloudGate";
 import type { CloudCpClient } from "./cloud-cp/client";
 import type { CloudCpBillingSummary, CloudCpPlanOffer } from "./cloud-cp/types";
 import { useCloudSession } from "./cloud-session";
+import { markApiError } from "./reported-errors";
 
 export type FreeCloudState = {
 	enabled: boolean;
@@ -173,7 +174,9 @@ export async function fetchPublicFreeCloud(
 	const controller = new AbortController();
 	const abort = () => controller.abort(options.signal?.reason);
 	options.signal?.addEventListener("abort", abort, { once: true });
-	const timer = setTimeout(() => controller.abort(new AoError("FREE_CLOUD_READ_TIMEOUT", "The free hour read timed out.")), options.timeoutMs ?? PUBLIC_FREE_CLOUD_TIMEOUT_MS);
+	const timeout = new AoError("FREE_CLOUD_READ_TIMEOUT", "The free hour read timed out.");
+	markApiError(timeout);
+	const timer = setTimeout(() => controller.abort(timeout), options.timeoutMs ?? PUBLIC_FREE_CLOUD_TIMEOUT_MS);
 	try {
 		const offer = publicFreeCloudFromBody(await client.getPublicFreeCloud({ signal: controller.signal }));
 		if (!offer) throw new TypeError("The free hour read answered something else.");

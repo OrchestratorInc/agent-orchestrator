@@ -49,7 +49,7 @@ describe("project page", () => {
 	// The native header carries the project's name, and so does the back-history
 	// menu of a session opened from here.
 	it("titles the native header with the project's name", () => {
-		expect(page).toContain('const title = row?.project.name ?? "Project";');
+		expect(page).toContain('const title = row ? nameOf({ ...row.project, hostId: currentHostId ?? undefined }) : "Project";');
 		expect(page).toContain("navigation.setOptions({ title })");
 	});
 

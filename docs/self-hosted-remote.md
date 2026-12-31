@@ -1,7 +1,7 @@
 # Self-hosted remote hosts (experimental)
 
 Sessions stay on the machine that started them. Desktop and mobile are clients.
-AO account sign-in is required for desktop remote hosts; Cloud sandbox execution is separate.
+Desktop remote hosts work without an account; signing in lists them on every device. Cloud sandbox execution is separate.
 
 ## Set up a VM
 
@@ -160,7 +160,7 @@ session.
 
 Then make the VM ready for work, as in [Use the VM](#use-the-vm). Over SSH,
 `~/.local/bin/ao agent ls --refresh` must show the user's coding agent installed
-and signed in (they do that in **Settings → Agents** with the VM selected), and
+(or `built in`, for an agent that ships with Orchestrator) and signed in (they do that in **Settings → Agents** with the VM selected), and
 `gh auth status` must show GitHub signed in (they run `gh auth login` and
 `gh auth setup-git` themselves). Then clone the project on the VM and add it
 with `~/.local/bin/ao project add`.
@@ -202,9 +202,9 @@ gh auth status
 
 Pairing does not copy GitHub credentials from your laptop.
 
-1. Link the VM with `ao remote on` as above. To pair by hand instead,
-   sign in to AO on one laptop and in **Settings → Remote hosts → Add host**
-   enter the VM's name, exact `Address:` and the code from
+1. Link the VM with `ao remote on` as above. To pair by hand instead, on one
+   laptop choose **Settings → Remote hosts → Add host → Enter address and code
+   instead** and enter the VM's name, exact `Address:` and the code from
    `ao remote pair`; or sign in on mobile
    under **Settings → Account** and pair it once under **Settings → Machines**.
 2. Sign in to the same AO account on your other laptops and phones. Hosts,

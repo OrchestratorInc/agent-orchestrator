@@ -63,6 +63,7 @@ var providerEnvironment = map[string][]LoginMethod{
 	// saved under GOOGLE_API_KEY: AO injects it over an inherited value, and
 	// the saved key is the one Mastra uses.
 	"mastra-code": {{"env_OPENAI_API_KEY", "OpenAI API key", true}, {"env_ANTHROPIC_API_KEY", "Anthropic API key", true}, {"env_GOOGLE_API_KEY", "Google API key", true}, {"env_OPENROUTER_API_KEY", "OpenRouter API key", true}, {"env_DEEPSEEK_API_KEY", "DeepSeek API key", true}, {"env_MINIMAX_API_KEY", "MiniMax API key", true}, {"env_ZHIPU_API_KEY", "Z.AI API key", true}},
+	"freebuff":    {{"env_CODEBUFF_API_KEY", "Codebuff API key", true}},
 }
 
 func environmentMethod(agentID, method string) (string, bool) {

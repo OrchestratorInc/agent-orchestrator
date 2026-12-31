@@ -5,11 +5,12 @@ import { AOMascot } from "./AOMascot";
 import { useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import { InstallDependencyDialog } from "./InstallDependencyDialog";
 import { aoBridge } from "../lib/bridge";
+import { cn } from "../lib/utils";
 import { useOnboardingStep } from "../lib/onboarding-telemetry";
 import type { OnboardingMissing } from "../lib/onboarding-telemetry-schema";
 
 /** Which blocking requirements are missing, as the funnel's closed names. */
-const DEPENDENCY_MISSING: Record<string, OnboardingMissing> = { git: "git", tmux: "tmux", harness: "agent" };
+const DEPENDENCY_MISSING: Record<string, OnboardingMissing> = { git: "git", harness: "agent" };
 
 /**
  * Whether first-run onboarding has not been seen yet. The dependency dialog
@@ -30,7 +31,8 @@ function useOnboardingPending(): boolean {
 	return pending;
 }
 
-export function DaemonStartupLoader() {
+/** `besideSidebar`: the saved sidebar shows with it, so it paints nothing over the shell and does not hide it. */
+export function DaemonStartupLoader({ besideSidebar = false }: { besideSidebar?: boolean }) {
 	const { t } = useTranslation();
 	const {
 		query: requirementsQuery,
@@ -49,19 +51,20 @@ export function DaemonStartupLoader() {
 		.filter(Boolean)
 		.join(",");
 	useOnboardingStep("dependencies", requirementsBlocked && onboardingPending, { autoComplete: false, viewed: { missing } });
-	useAncestorFlag(screenRef, ".app-shell-root", "data-startup-screen", true);
+	useAncestorFlag(screenRef, ".app-shell-root", "data-startup-screen", !besideSidebar);
 
 	return (
 		<div
 			aria-busy="true"
 			aria-label={t("startup.aria", { brand: "Orchestrator" })}
 			ref={screenRef}
-			className="ao-startup-screen flex h-full w-full items-center justify-center bg-sidebar text-foreground"
+			className={cn("ao-startup-screen flex h-full w-full items-center justify-center text-foreground", besideSidebar ? "pointer-events-none" : "bg-sidebar")}
+			data-beside-sidebar={besideSidebar || undefined}
 			data-testid="daemon-startup-loader"
 			role="status"
 		>
 			<div className="grid h-28 w-32 -translate-y-[3vh] place-items-center" aria-hidden="true">
-				<AOMascot className="ao-startup-logo size-24" />
+				<AOMascot className="size-24" />
 			</div>
 			{requirementsBlocked ? (
 				<InstallDependencyDialog

@@ -2,11 +2,15 @@ import { render as rtlRender, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { ActivityRow, OriginMessage, SteerMessage } from "./ChatTimelineItems";
+import { ActivityRow, BubbleReplies, OriginMessage, SteerMessage } from "./ChatTimelineItems";
+import { ChatImageSourceProvider } from "./chat-image-source";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import type { ConversationActivity, ConversationMessage } from "../../types/conversation";
 import { aoBridge } from "../../lib/bridge";
 import { TooltipProvider } from "../ui/tooltip";
+
+const fetchOutput = vi.hoisted(() => vi.fn());
+vi.mock("../../hooks/useConversation", async (original) => ({ ...(await original<object>()), fetchActivityOutput: fetchOutput }));
 
 function render(ui: ReactElement) {
 	return rtlRender(
@@ -143,6 +147,29 @@ describe("MCP tool call", () => {
 		);
 		await userEvent.click(screen.getByRole("button"));
 		expect(screen.getByText("connection refused")).toBeInTheDocument();
+	});
+
+	it("shows a long failed browser result and reads the whole of it on request", async () => {
+		const whole = `first line\n${"x".repeat(13_232)}\nBrowserEngineError: ref is stale`;
+		fetchOutput.mockResolvedValueOnce(whole);
+		render(
+			<ChatImageSourceProvider sessionId="s1">
+				<ActivityRow
+					activity={activity({
+						activityKind: "mcp_tool",
+						status: "failed",
+						sequence: 7,
+						detail: { server: "ao", toolName: "browser_run", output: "first line\n…\nref is stale", outputBytes: whole.length, outputSource: "tool" },
+					})}
+				/>
+			</ChatImageSourceProvider>,
+		);
+		expect(screen.getByText("failed")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button"));
+		expect(screen.queryByText(/larger than Orchestrator stores/i)).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Show the whole output (13 KB)" }));
+		expect(await screen.findByText((_, node) => node?.tagName === "PRE" && node.textContent === whole)).toBeInTheDocument();
+		expect(fetchOutput).toHaveBeenCalledWith("s1", undefined, 7, "act-1");
 	});
 
 	// A payload the daemon could not store arrives as a stand-in. Printing it as the
@@ -375,7 +402,8 @@ describe("steer message", () => {
 		expect(screen.getByText("“Split across two pastes”")).toBeInTheDocument();
 	});
 
-	it("keeps an automation steer's annotation and comment", () => {
+	it("keeps an automation steer's annotation and comment", async () => {
+		const user = userEvent.setup();
 		render(
 			<SteerMessage
 				sessionId="target-1"
@@ -395,12 +423,14 @@ describe("steer message", () => {
 				})}
 			/>,
 		);
+		await user.click(screen.getByRole("button"));
 		expect(screen.getByText("look at this")).toBeInTheDocument();
 		expect(screen.getByText("“Split across two pastes”")).toBeInTheDocument();
 		expect(screen.getByText("Why twice?")).toBeInTheDocument();
 	});
 
-	it("renders a CLI steer as an attributed automation block with a session link", () => {
+	it("renders a CLI steer as an attributed automation disclosure with a session link", async () => {
+		const user = userEvent.setup();
 		render(
 			<SteerMessage
 				sessionId="target-1"
@@ -418,15 +448,17 @@ describe("steer message", () => {
 				})}
 			/>,
 		);
-		expect(screen.getByText("Backend worker")).toBeInTheDocument();
-		expect(screen.getByText("focus on the API")).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "Backend worker" })).toHaveAttribute(
 			"href",
 			"ao://sessions/project-1/worker-1",
 		);
+		expect(screen.queryByText("focus on the API")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button"));
+		expect(screen.getByText("focus on the API")).toBeInTheDocument();
 	});
 
-	it("renders an idle automation message with the same sender header and link", () => {
+	it("renders an idle automation message with the same sender disclosure and link", async () => {
+		const user = userEvent.setup();
 		const message: ConversationMessage = {
 			kind: "message",
 			id: "message-1",
@@ -447,6 +479,8 @@ describe("steer message", () => {
 			"href",
 			"ao://sessions/project-1/worker-1",
 		);
+		expect(screen.queryByText("use the simpler approach")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button"));
 		expect(screen.getByText("use the simpler approach")).toBeInTheDocument();
 		expect(screen.queryByText("[from worker-1] use the simpler approach")).not.toBeInTheDocument();
 	});
@@ -474,16 +508,17 @@ describe("steer message", () => {
 
 		const label = screen.getByText(/A very long backend worker/);
 		expect(label.closest(".cursor-chat-origin-message")).toContainElement(label);
-		expect(screen.getByRole("button", { name: "Show full report" })).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Show full report" }));
-		expect(screen.getByRole("button", { name: "Hide report" })).toBeInTheDocument();
+		const toggle = screen.getByRole("button");
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		await user.click(toggle);
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
 		expect(screen.getByRole("link", { name: "ao://sessions/project-2/worker-2" })).toHaveAttribute(
 			"href",
 			"ao://sessions/project-2/worker-2",
 		);
 	});
 
-	it("loads an automation steer's image only once its report is opened", async () => {
+	it("loads an automation steer's image only once its disclosure is opened", async () => {
 		const user = userEvent.setup();
 		const steer = (body: string) => (
 			<SteerMessage
@@ -498,12 +533,11 @@ describe("steer message", () => {
 		const pixel = 'img[src="https://example.org/pixel.png"]';
 		const short = render(steer("![status](https://example.org/pixel.png) all green"));
 		expect(document.querySelector(pixel)).toBeNull();
-		expect(screen.getByText("status")).toBeInTheDocument();
 		short.unmount();
 
 		render(steer(`![status](https://example.org/pixel.png) ${"A long steering report. ".repeat(30)}`));
 		expect(document.querySelector(pixel)).toBeNull();
-		await user.click(screen.getByRole("button", { name: "Show full report" }));
+		await user.click(screen.getByRole("button"));
 		expect(document.querySelector(pixel)).not.toBeNull();
 	});
 });
@@ -570,11 +604,11 @@ describe("provider error", () => {
 		expect(screen.queryByText(/codexErrorInfo/i)).not.toBeInTheDocument();
 	});
 
-	it("renders an arbitrary provider web URL literally and opens it externally", async () => {
+	it.each([false, true])("renders an arbitrary provider web URL literally, or as its site's chip in a bot's chat, and opens it externally (bubbles: %s)", async (bubbles) => {
 		const user = userEvent.setup();
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		render(
-			<ActivityRow
+			<BubbleReplies.Provider value={bubbles}><ActivityRow
 				activity={activity({
 					activityKind: "error",
 					status: "failed",
@@ -584,10 +618,13 @@ describe("provider error", () => {
 						error: "Review the provider account at http://billing.example.test/renew.",
 					},
 				})}
-			/>,
+			/></BubbleReplies.Provider>,
 		);
 
 		const link = screen.getByRole("link", { name: "http://billing.example.test/renew" });
+		// The chip shows the site; the whole address is its tooltip, so two pages on one site tell apart.
+		expect(link.textContent).toBe(bubbles ? "billing.example.test" : "http://billing.example.test/renew");
+		expect(link.getAttribute("title")).toBe(bubbles ? "http://billing.example.test/renew" : null);
 		expect(link).toHaveAttribute("href", "http://billing.example.test/renew");
 		await user.click(link);
 		expect(openExternal).toHaveBeenCalledWith("http://billing.example.test/renew");

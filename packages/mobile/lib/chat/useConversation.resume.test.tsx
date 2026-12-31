@@ -124,6 +124,56 @@ it("waits for the connection while reconnecting, then sends", async () => {
 	]);
 });
 
+it.each(["send", "steer"] as const)("restores both actions after reconnect until each is acknowledged (%s first)", async (first) => {
+	const sendRoute = deferred<ServerConfig>();
+	const steerRoute = deferred<ServerConfig>();
+	const waitForConnection = vi.fn().mockReturnValueOnce(sendRoute.promise).mockReturnValueOnce(steerRoute.promise);
+	await act(async () => { renderer = create(<Harness cfg={null} machine="host.a" waitForConnection={waitForConnection} />); });
+	let sent!: Promise<string>;
+	let steered!: Promise<string>;
+	await act(async () => {
+		sent = conversation.send("Message");
+		steered = conversation.steer("Guidance");
+	});
+	const deliveries = { send: sent, steer: steered };
+	const routes = { send: sendRoute, steer: steerRoute };
+	const second = first === "send" ? "steer" : "send";
+	for (const kind of [first, second] as const) {
+		await act(async () => { routes[kind].resolve(tunnel); await deliveries[kind]; });
+	}
+	const originalKey = "ao.chat.pending." + encodeURIComponent(JSON.stringify(["host.a", "resume"]));
+	expect(JSON.parse(fixture.stored.get(originalKey)!)).toMatchObject({ id: await deliveries[first], kind: first });
+	const reopen = async () => {
+		await act(async () => renderer!.unmount());
+		await act(async () => { renderer = create(<Harness cfg={tunnel} machine="host.a" />); });
+		return conversation.pendingSends.map((item) => item.id);
+	};
+	expect(await reopen()).toEqual([await deliveries[first], await deliveries[second]]);
+	await act(async () => { await conversation.acknowledgeSend(await deliveries[first]); });
+	expect(await reopen()).toEqual([await deliveries[second]]);
+	await act(async () => { await conversation.acknowledgeSend(await deliveries[second]); });
+	expect(await reopen()).toEqual([]);
+	expect(posted("/messages")).toHaveLength(1);
+	expect(posted("/steer")).toHaveLength(1);
+});
+
+it("keeps a second retry from replacing a delivered message before draft cleanup", async () => {
+	const key = "ao.chat.pending." + encodeURIComponent(JSON.stringify(["host.a", "resume"]));
+	const message = { id: "one", draftText: "Message", text: "Message", hasAttachments: false };
+	fixture.stored.set(key, JSON.stringify(message));
+	fixture.stored.set(key + ".concurrent", JSON.stringify({ ...message, id: "two", kind: "steer" }));
+	await act(async () => { renderer = create(<Harness cfg={tunnel} machine="host.a" />); });
+	const retry = conversation.retrySend;
+	await act(async () => { await retry("one"); });
+	await act(async () => { await expect(retry("two")).rejects.toThrow("draft"); });
+	expect(conversation.completedRetry?.id).toBe("one");
+	expect(posted("/steer")).toHaveLength(0);
+	await act(async () => { await conversation.acknowledgeSend("one"); });
+	await act(async () => { await conversation.retrySend("two"); });
+	expect(conversation.completedRetry?.id).toBe("two");
+	expect(posted("/steer")).toHaveLength(1);
+});
+
 // A machine whose check settles without an answer fails the waiting send, and
 // leaves nothing reserved: the composer puts the text back, and a reserved
 // record would block the next send with "Resolve the previous message".

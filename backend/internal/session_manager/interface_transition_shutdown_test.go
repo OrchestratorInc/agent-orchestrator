@@ -391,7 +391,7 @@ func TestInterfaceTransitionChatToTUIRetainsShutdownFenceAcrossRestart(t *testin
 	}
 }
 
-func (c *shutdownGuardTransitionChat) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string) (string, error) {
+func (c *shutdownGuardTransitionChat) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string, _ ports.PromptSender) (string, error) {
 	return "", nil
 }
 
