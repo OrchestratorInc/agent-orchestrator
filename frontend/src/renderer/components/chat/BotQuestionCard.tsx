@@ -456,20 +456,21 @@ export function AnsweredRows({ options, picks, multi }: { options: CardQuestion[
 		<>
 			{/* An option is matched by its value; "(Recommended)" only helped while choosing. */}
 			{options.map((option) => (
-				<AnsweredRow key={option.value} label={plainOption(option.label)} picked={picks.picked.includes(option.value)} ticked={multi} />
+				<AnsweredRow key={option.value} label={plainOption(option.label)} pickIndex={picks.picked.indexOf(option.value)} ticked={multi} />
 			))}
 			{/* A written answer is not one of the options: it gets a row of its own. */}
-			{picks.written.map((pick, index) => <AnsweredRow key={`written-${index}`} label={pick} picked ticked={multi} />)}
+			{picks.written.map((pick, index) => <AnsweredRow key={`written-${index}`} label={pick} pickIndex={picks.picked.length + index} ticked={multi} />)}
 		</>
 	);
 }
 
-function AnsweredRow({ label, picked, ticked }: { label: string; picked: boolean; /** Only a question that takes several picks draws a box on every row. */ ticked: boolean }) {
+function AnsweredRow({ label, pickIndex, ticked }: { label: string; pickIndex: number; /** Only a question that takes several picks draws a box on every row. */ ticked: boolean }) {
 	const { t } = useTranslation();
+	const picked = pickIndex >= 0;
 	return (
 		<div className="chat-question-option flex min-w-0 items-center gap-3 rounded-md px-3 py-2" data-history-answer={picked ? "" : undefined} data-checked={picked ? "" : undefined}>
 			{ticked ? <PickBox checked={picked} /> : null}
-			<span data-history-value={picked ? "" : undefined} className={cn("min-w-0 flex-1 whitespace-pre-wrap break-words text-sm", picked ? "text-foreground" : "text-passive")}>{label}</span>
+			<span data-history-value={picked ? pickIndex : undefined} className={cn("min-w-0 flex-1 whitespace-pre-wrap break-words text-sm", picked ? "text-foreground" : "text-passive")}>{label}</span>
 			{picked ? <span className="sr-only">{t("bots.question.picked")}</span> : null}
 		</div>
 	);

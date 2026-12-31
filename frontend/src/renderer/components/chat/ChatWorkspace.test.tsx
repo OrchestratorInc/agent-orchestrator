@@ -5361,6 +5361,34 @@ describe("ChatWorkspace timeline", () => {
 		expect(within(log).getAllByText("ACP")).toHaveLength(1);
 	});
 
+	it.each([["Pond loop", "Hill loop"], ["Hill loop", "Pond loop"]])("finds and quotes multi-select answers delivered as %s then %s", (first, second) => {
+		const snapshot = idleSnapshot(withUserInput("resolved"));
+		const ask = snapshot.items.find((item) => item.id === "input-1");
+		if (!ask || ask.kind !== "activity") throw new AoError("CHAT_QUESTION_FIXTURE_MISSING", "missing question");
+		const options = ["Pond loop", "Hill loop"];
+		ask.detail = { schema: { properties: {
+			question_0: { type: "array", description: "Which walks?", items: { anyOf: options.map((value) => ({ const: value, title: value })) } },
+		} } };
+		ask.inputResponse = { action: "accept", content: { question_0: [first, second] } };
+		const text = `${first}; ${second}`;
+		snapshot.items.push({ ...humanMessage(text), id: "route", turnId: "posted", sequence: 101, revision: 0, clientMessageId: "input-answer:input-1" });
+		snapshot.turns.push({ id: "posted", state: "completed", requestedAt: ask.createdAt });
+		const { container } = render(<ChatWorkspace snapshot={snapshot} />);
+		const body = container.querySelector<HTMLElement>('[data-find-message-id="route"] [data-chat-message-body]')!;
+		expect([...body.querySelectorAll("[data-history-value]")].map((row) => row.textContent)).toEqual(options);
+		const [block] = renderedFindBlocks(body);
+		expect(block.text).toBe(text);
+		for (const pick of options) {
+			const start = text.indexOf(pick);
+			const match = findRange(block.nodes, start, start + pick.length)!;
+			expect(match.toString()).toBe(pick);
+			const quote = captureExcerptSnapshot(body, match, text);
+			expect(quote.snapshot.sourceRange).toMatchObject({ start, end: start + pick.length });
+			expect(quote.snapshot.rawText).toBe(pick);
+			expect(renderedExcerptRange(body, pick, quote.snapshot)?.toString()).toBe(pick);
+		}
+	});
+
 	it("keeps Find and excerpt offsets for the second answer in a delivered form", () => {
 		const snapshot = idleSnapshot(withUserInput("resolved"));
 		const ask = snapshot.items.find((item) => item.id === "input-1");
