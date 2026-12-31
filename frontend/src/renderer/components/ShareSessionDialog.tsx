@@ -320,6 +320,7 @@ function useShareController({ active: open, orgId, projectId, sessionId, teams, 
 
 	const settle = () => {
 		if (queryClient.isMutating({ mutationKey: ACCESS_CHANGE }) <= 1) invalidateTeamsAndShares(queryClient);
+		void queryClient.invalidateQueries({ queryKey: ["session-access-inbox"] });
 	};
 	const share = useMutation({
 		mutationKey: ACCESS_CHANGE,

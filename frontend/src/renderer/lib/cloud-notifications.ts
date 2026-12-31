@@ -234,6 +234,12 @@ export function cloudAlertKey(row: Pick<CloudCpNotification, "id" | "eventId" | 
 	return `${row.id}:${row.eventId ?? row.updatedAt}`;
 }
 
+/** Someone asks the session's owner for access. */
+export const SESSION_ACCESS_REQUESTED = "session_access_requested";
+/** The owner's answers to the person who asked. A refusal opens nothing: they still can't see the session. */
+export const SESSION_ACCESS_GRANTED = "session_access_granted";
+export const SESSION_ACCESS_DECLINED = "session_access_declined";
+
 type LiveEventListener = (event: CloudCpNotificationEvent) => void;
 const liveEventListeners = new Set<LiveEventListener>();
 

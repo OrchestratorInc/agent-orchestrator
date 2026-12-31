@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { CloudCpError, type CloudCpSessionAccessState } from "../lib/cloud-cp";
+import { SESSION_ACCESS_DECLINED, SESSION_ACCESS_GRANTED, subscribeLiveCloudNotificationEvents } from "../lib/cloud-notifications";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
@@ -18,6 +19,8 @@ import {
 	settingsDialogHeaderClass,
 } from "./ui/dialog";
 
+const PENDING_FALLBACK_MS = 30_000;
+
 /** A project or session link this person can't open: not shared with them, or they aren't signed in. */
 export type LinkNoAccess = { kind: "session" | "project"; signedOut: boolean; email?: string; projectId?: string; sessionId?: string; rawUrl?: string };
 
@@ -30,12 +33,13 @@ export function LinkNoAccessDialog({ noAccess, onOpenChange, onSignIn, onGranted
 	noAccess: LinkNoAccess | null;
 	onOpenChange: (open: boolean) => void;
 	onSignIn: () => void;
-	onGranted?: (url: string) => void;
+	/** orgId: the session's organization, which may not be the one the app shows. */
+	onGranted?: (url: string, orgId?: string) => void;
 }) {
 	const { t } = useTranslation();
 	if (noAccess?.projectId && noAccess.sessionId && noAccess.rawUrl && onGranted && !noAccess.signedOut) {
 		const { rawUrl } = noAccess;
-		return <RequestDialog key={noAccess.rawUrl} projectId={noAccess.projectId} sessionId={noAccess.sessionId} onGranted={() => onGranted(rawUrl)} onOpenChange={onOpenChange} email={noAccess.email} />;
+		return <RequestDialog key={noAccess.rawUrl} projectId={noAccess.projectId} sessionId={noAccess.sessionId} onGranted={(orgId) => onGranted(rawUrl, orgId)} onOpenChange={onOpenChange} email={noAccess.email} />;
 	}
 	const project = noAccess?.kind === "project";
 	const signedOut = noAccess?.signedOut ?? false;
@@ -82,7 +86,7 @@ function RequestDialog({ projectId, sessionId, onGranted, onOpenChange, email }:
 	projectId: string;
 	sessionId: string;
 	email?: string;
-	onGranted: () => void;
+	onGranted: (orgId?: string) => void;
 	onOpenChange: (open: boolean) => void;
 }) {
 	const { t } = useTranslation();
@@ -94,7 +98,8 @@ function RequestDialog({ projectId, sessionId, onGranted, onOpenChange, email }:
 		enabled: ready,
 		retry: false,
 		gcTime: 0,
-		refetchInterval: (query) => query.state.data?.state === "pending" ? 3000 : false,
+		// The answer arrives as an event; this only covers a stream that is down.
+		refetchInterval: (query) => query.state.data?.state === "pending" ? PENDING_FALLBACK_MS : false,
 		queryFn: async ({ signal }) => {
 			try {
 				return await client.getSessionAccessRequest(projectId, sessionId, { signal });
@@ -109,28 +114,36 @@ function RequestDialog({ projectId, sessionId, onGranted, onOpenChange, email }:
 		onSuccess: (data) => { queryClient.setQueryData(queryKey, data); },
 		onError: () => void status.refetch(),
 	});
+	const { refetch } = status;
+	useEffect(() => subscribeLiveCloudNotificationEvents(({ notification }) => {
+		if (notification.sessionId === sessionId && (notification.type === SESSION_ACCESS_GRANTED || notification.type === SESSION_ACCESS_DECLINED)) void refetch();
+	}), [refetch, sessionId]);
 	const state = status.data?.state;
+	const orgId = status.data?.orgId;
 	useEffect(() => {
-		if (state === "granted" && !status.isFetching && !status.isError) onGranted();
-	}, [state, onGranted, status.isFetching, status.isError]);
-	const failed = status.isError || (ask.isError && state === "available");
-	const message = failed ? t("sessionAccess.failed")
+		if (state === "granted" && !status.isFetching && !status.isError) onGranted(orgId);
+	}, [state, orgId, onGranted, status.isFetching, status.isError]);
+	const limit = state === "available" && ask.error instanceof CloudCpError && ask.error.status === 429 ? ask.error : undefined;
+	const failed = !limit && (status.isError || (ask.isError && state === "available"));
+	const message = limit ? t("sessionAccess.limit", { minutes: Math.max(1, Math.ceil((limit.retryAfterMs ?? 3_600_000) / 60_000)) })
+		: failed ? t("sessionAccess.failed")
 		: state === "available" ? t("sessionAccess.ask", { email })
 		: state === "pending" ? t("sessionAccess.wait")
 		: state === "rejected" ? t("sessionAccess.rejected")
+		: state === "ended" ? t("sessionAccess.endedHelp")
 		: state === "unavailable" ? t("deepLink.noAccess.askSession")
 		: t("sessionAccess.loading");
 	return (
 		<Dialog open onOpenChange={onOpenChange}>
 			<DialogContent data-dialog-layout="confirm" data-link-no-access="session" showCloseButton={false} className="max-w-md">
 				<DialogHeader>
-					<DialogTitle>{t(state === "pending" ? "sessionAccess.pending" : "deepLink.noAccess.sessionTitle")}</DialogTitle>
+					<DialogTitle>{t(state === "pending" ? "sessionAccess.pending" : state === "ended" ? "sessionAccess.ended" : "deepLink.noAccess.sessionTitle")}</DialogTitle>
 					<DialogDescription role="status">{message}</DialogDescription>
 				</DialogHeader>
 				<DialogFooter>
 					<DialogClose asChild><Button variant="secondary">{t("common.close")}</Button></DialogClose>
 					{failed ? <Button variant="primary" onClick={() => { ask.reset(); void status.refetch(); }}>{t("settings.project.retry")}</Button>
-						: state === "available" && <Button variant="primary" disabled={ask.isPending} onClick={() => ask.mutate()}>{t("sessionAccess.request")}</Button>}
+						: state === "available" && !limit && <Button variant="primary" disabled={ask.isPending} onClick={() => ask.mutate()}>{t("sessionAccess.request")}</Button>}
 				</DialogFooter>
 			</DialogContent>
 		</Dialog>

@@ -7284,8 +7284,16 @@ paths:
     post:
       operationId: requestSessionAccess
       tags: [Sessions]
-      description: Ask the session owner once. Requires a verified account.
+      description: >-
+        Ask the session owner once. Requires a verified account. The answer
+        arrives as a session_access_granted or session_access_declined
+        notification.
       responses:
+        "429":
+          description: >-
+            `access_request_limit`: too many requests in the last hour.
+            `Retry-After` says when to ask again.
+          $ref: "#/components/responses/Error"
         "200":
           description: Current access request state.
           content:
@@ -7301,7 +7309,10 @@ paths:
     get:
       operationId: listSessionAccessRequests
       tags: [Sessions]
-      description: List pending requests as the session owner.
+      description: >-
+        List pending requests as the session owner. A request closes by itself
+        when the session ends, the project stops adding session links, or the
+        person gets access another way.
       responses:
         "200":
           description: Current access request state.
@@ -24101,7 +24112,13 @@ components:
       properties:
         state:
           type: string
-          enum: [available, pending, rejected, granted, unavailable]
+          enum: [available, pending, rejected, granted, ended, unavailable]
+          description: >-
+            `ended`: the session is over, so access can no longer be requested.
+        orgId:
+          type: string
+          format: uuid
+          description: The session's organization, sent only with `granted`.
     SessionAccessInbox:
       type: object
       required: [requests, maxMode]

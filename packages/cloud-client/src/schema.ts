@@ -3562,7 +3562,7 @@ export interface paths {
         /** @description Read only your access state. This never requests access. */
         get: operations["getSessionAccessRequest"];
         put?: never;
-        /** @description Ask the session owner once. Requires a verified account. */
+        /** @description Ask the session owner once. Requires a verified account. The answer arrives as a session_access_granted or session_access_declined notification. */
         post: operations["requestSessionAccess"];
         delete?: never;
         options?: never;
@@ -3580,7 +3580,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description List pending requests as the session owner. */
+        /** @description List pending requests as the session owner. A request closes by itself when the session ends, the project stops adding session links, or the person gets access another way. */
         get: operations["listSessionAccessRequests"];
         put?: never;
         /** @description Reject or grant access to this session alone. Write requires explicit consent and a mode. */
@@ -11479,8 +11479,16 @@ export interface components {
             hidden: boolean;
         };
         SessionAccessState: {
-            /** @enum {string} */
-            state: "available" | "pending" | "rejected" | "granted" | "unavailable";
+            /**
+             * @description `ended`: the session is over, so access can no longer be requested.
+             * @enum {string}
+             */
+            state: "available" | "pending" | "rejected" | "granted" | "ended" | "unavailable";
+            /**
+             * Format: uuid
+             * @description The session's organization, sent only with `granted`.
+             */
+            orgId?: string;
         };
         SessionAccessInbox: {
             /** @enum {string} */
@@ -19972,6 +19980,8 @@ export interface operations {
                     "application/json": components["schemas"]["SessionAccessState"];
                 };
             };
+            /** @description `access_request_limit`: too many requests in the last hour. `Retry-After` says when to ask again. */
+            429: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

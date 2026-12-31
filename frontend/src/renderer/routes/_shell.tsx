@@ -77,7 +77,7 @@ import { useOpenShellTerminal } from "../hooks/useShellTerminals";
 import { useDocumentFlag } from "../hooks/useElementFlag";
 import { useIsMobile } from "../hooks/use-mobile";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
-import { retainLinkedCloudProject, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
+import { retainLinkedCloudProject, retainLinkedCloudSession, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { ShownWorkspacesProvider, useSidebarLists } from "../hooks/useSidebarLists";
@@ -1775,6 +1775,14 @@ function ShellLayout() {
 	const chatLink = useRef<LinkDelivery | null>(null);
 	const chatSequence = useRef(0);
 	const signInLink = useRef<string | null>(null);
+	const signInStartedAt = useRef<number | undefined>(undefined);
+	// The link opens after the sign-in it started, never after a later one.
+	useEffect(() => aoBridge.cloud?.onSignInState?.((state) => {
+		if (state.phase === "failed") signInLink.current = null;
+		if (state.phase !== "waiting" || !signInLink.current) return;
+		if (signInStartedAt.current === undefined) signInStartedAt.current = state.startedAt;
+		else if (signInStartedAt.current !== state.startedAt) signInLink.current = null;
+	}), []);
 	const [linkNoAccess, setLinkNoAccess] = useState<LinkNoAccess | null>(null);
 	// Another account's lookup must not answer for this one.
 	useEffect(() => {
@@ -2175,20 +2183,25 @@ function ShellLayout() {
 					}}
 					onSignIn={() => {
 						signInLink.current = linkNoAccess?.rawUrl ?? null;
+						signInStartedAt.current = undefined;
 						setLinkNoAccess(null);
 						if (!signInLink.current || !cloudBaseUrl) {
 							void aoBridge.cloud.signIn();
 							return;
 						}
 						void aoBridge.cloud.localAuthAvailable(cloudBaseUrl).then(async (local) => {
-							if (local) useLocalSignInDialogStore.getState().openDialog();
+							if (local) useLocalSignInDialogStore.getState().openDialog(() => { signInLink.current = null; });
 							else await aoBridge.cloud.signIn();
 						}).catch(() => {
 							signInLink.current = null;
 							useUiStore.getState().showGlobalToast(t("deepLink.sessionHostUnavailable"));
 						});
 					}}
-					onGranted={(url) => {
+					onGranted={(url, orgId) => {
+						const { projectId, sessionId } = linkNoAccess ?? {};
+						if (orgId && projectId && sessionId && orgId !== cloudOrg?.id) {
+							retainLinkedCloudSession(cloudBaseUrl, cloudUserId, { orgId, projectId, sessionId });
+						}
 						setLinkNoAccess(null);
 						deliverSessionDeepLink(url, "external", "cloud", true);
 					}}

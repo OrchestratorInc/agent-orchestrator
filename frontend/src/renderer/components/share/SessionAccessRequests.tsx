@@ -1,30 +1,29 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Users } from "@/components/app-icons";
-import { useCloudCp } from "../../hooks/useCloudCp";
+import { isInboxClosed, useSessionAccessInbox } from "../../hooks/useSessionAccessInbox";
 import { invalidateTeamsAndShares } from "../../hooks/useTeams";
 import { CloudCpError, type CloudCpSessionAccessDecision } from "../../lib/cloud-cp";
+import { useAccessRequestStore } from "../../stores/access-request-store";
 import { PersonAvatar } from "../teams/TeamVisuals";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogHeader, DialogTrigger } from "../ui/dialog";
 
 export function SessionAccessRequests({ orgId, sessionId }: { orgId: string; sessionId: string }) {
 	const { t } = useTranslation();
-	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const queryClient = useQueryClient();
 	const [open, setOpen] = useState(false);
 	const [selected, select] = useState("");
 	const [level, setLevel] = useState<"read" | "write">("read");
 	const [mode, setMode] = useState<"standard" | "trusted">();
-	const queryKey = ["session-access-inbox", baseUrl, userId, orgId, sessionId];
-	const inbox = useQuery({
-		queryKey,
-		enabled: ready && !!client.listSessionAccessRequests,
-		queryFn: ({ signal }) => client.listSessionAccessRequests(orgId, sessionId, { signal }),
-		retry: false,
-		refetchInterval: (query) => query.state.error instanceof CloudCpError && [403, 404].includes(query.state.error.status) ? false : 4000,
-	});
+	const { inbox, queryKey, client, active } = useSessionAccessInbox(orgId, sessionId);
+	const asked = useAccessRequestStore((state) => state.sessionId === sessionId);
+	useEffect(() => {
+		if (!asked || !active) return;
+		setOpen(true);
+		useAccessRequestStore.getState().clear();
+	}, [active, asked]);
 	const decide = useMutation({
 		mutationFn: (decision: CloudCpSessionAccessDecision) => client.decideSessionAccessRequest(orgId, sessionId, decision),
 		onSuccess: async (data) => {
@@ -35,8 +34,10 @@ export function SessionAccessRequests({ orgId, sessionId }: { orgId: string; ses
 		},
 		onSettled: () => queryClient.invalidateQueries({ queryKey }),
 	});
-	if (!ready || !client.listSessionAccessRequests || (!open && inbox.error instanceof CloudCpError && [403, 404].includes(inbox.error.status))) return null;
-	const rows = inbox.data?.requests ?? [];
+	const closed = isInboxClosed(inbox.error);
+	if (!active || (!open && closed)) return null;
+	const rows = closed ? [] : inbox.data?.requests ?? [];
+	const answered = decide.error instanceof CloudCpError && decide.error.status === 409;
 	const count = rows.length;
 	const title = t("sessionAccess.requests");
 	const max = inbox.data?.maxMode;
@@ -59,7 +60,9 @@ export function SessionAccessRequests({ orgId, sessionId }: { orgId: string; ses
 					<DialogDescription>{t("sessionAccess.scope")}</DialogDescription>
 				</DialogHeader>
 				<div className="max-h-80 overflow-y-auto">
-					{(inbox.isError || decide.isError) && <div role="alert" className="flex items-center justify-between gap-2 py-2 text-control text-warning">
+					{closed ? <p role="status" className="py-6 text-center text-control text-muted-foreground">{t("sessionAccess.closed")}</p>
+						: answered ? <p role="alert" className="py-2 text-control text-warning">{t("sessionAccess.answered")}</p>
+						: (inbox.isError || decide.isError) && <div role="alert" className="flex items-center justify-between gap-2 py-2 text-control text-warning">
 						{t("sessionAccess.failed")}
 						<Button variant="secondary" size="sm" onClick={() => { decide.reset(); void inbox.refetch(); }}>{t("settings.project.retry")}</Button>
 					</div>}

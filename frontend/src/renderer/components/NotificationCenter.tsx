@@ -65,6 +65,7 @@ import {
 	type RemovedNotification,
 	unreadNotificationsQueryKey,
 } from "../lib/notifications";
+import { useAccessRequestStore } from "../stores/access-request-store";
 import { useUiStore } from "../stores/ui-store";
 import { notificationsRevampEnabled } from "../lib/notifications-revamp";
 import { useNotificationBellRing } from "../lib/notification-bell-anchor";
@@ -96,7 +97,8 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { clearRemoteNotification, clearRemoteNotifications, connectRemoteNotificationStreams, fetchRemoteNotificationsPage, markRemoteNotificationsRead, remoteNotificationsQueryKey, useRemoteNotificationHosts } from "../hooks/useRemoteNotifications";
 import type { CloudCpNotification, CloudCpSession } from "../lib/cloud-cp/types";
-import { ASIDE_REPLY, MENTIONED, sessionRowMetadata } from "../lib/cloud-notifications";
+import { useTeamsEnabled } from "../hooks/useTeamsEnabled";
+import { ASIDE_REPLY, MENTIONED, SESSION_ACCESS_DECLINED, SESSION_ACCESS_GRANTED, SESSION_ACCESS_REQUESTED, sessionRowMetadata } from "../lib/cloud-notifications";
 import { mentionOpenTarget } from "../lib/cloud-mention-open";
 import { EmptyState } from "./EmptyState";
 import { CloudMentionRuntime, useOpenMention } from "./CloudMentionRuntime";
@@ -210,6 +212,16 @@ function oldestNotificationBoundary(notifications: NotificationDTO[]): Notificat
 		}
 	}
 	return oldest;
+}
+
+/** Someone refused access to a session still can't see it, so its notification has nothing to open. */
+function opensSession(notification: Pick<CloudCpNotification, "type" | "sessionId">): boolean {
+	return Boolean(notification.sessionId) && notification.type !== SESSION_ACCESS_DECLINED;
+}
+
+/** Opens Share at the requests once the session a request is about is on screen. */
+function showAccessRequest(notification: Pick<CloudCpNotification, "type" | "sessionId">): void {
+	if (notification.type === SESSION_ACCESS_REQUESTED && notification.sessionId) useAccessRequestStore.getState().show(notification.sessionId);
 }
 
 type NotificationOpenChannel = "in_app" | "desktop_os";
@@ -564,6 +576,9 @@ export function NotificationRuntime() {
 	// They have no timer, so signing out or switching account or organization
 	// takes them down, without reading them for the next account.
 	const cloudIdentity = `${cloudUserId ?? ""}:${cloudOrg?.id ?? ""}`;
+	const teams = useTeamsEnabled();
+	const teamsRef = useRef(teams);
+	teamsRef.current = teams;
 	const cloudIdentityRef = useRef(cloudIdentity);
 	useEffect(() => {
 		if (cloudIdentityRef.current === cloudIdentity) return;
@@ -591,6 +606,8 @@ export function NotificationRuntime() {
 			// CloudMentionRuntime alerts mentions and aside replies, as the person's
 			// settings allow, and opens them at the message; one alert each.
 			if (notification.type === MENTIONED || notification.type === ASIDE_REPLY) continue;
+			// SharedWithYouNotifier says who let them in, with a way to open the session.
+			if (notification.type === SESSION_ACCESS_GRANTED && teamsRef.current) continue;
 			if (!shouldAlert(notification.type, "cloud")) continue;
 			const id = `${CLOUD_NOTIFICATION_PREFIX}${notification.id}`;
 			shownCloudNotifications.current.set(id, notification);
@@ -607,7 +624,8 @@ export function NotificationRuntime() {
 			const showPopup = () => {
 				if (cloudIdentityRef.current !== identity || !shouldAlert(notification.type, "cloud") ||
 					!cloudItemsRef.current.some((item) => item.id === cloudNotificationId)) return;
-				showNotificationToast({ ...notification, id, provider }, cloudSessionId && cloudProjectId ? () => {
+				showNotificationToast({ ...notification, id, provider }, opensSession(notification) && cloudSessionId && cloudProjectId ? () => {
+					showAccessRequest(notification);
 					recordManualWorkerOpen(cloudSessionId);
 					void captureRendererEvent("ao.notifications.opened", { target: "session" });
 					navigateToSessionRef.current(cloudProjectId, cloudSessionId);
@@ -634,7 +652,8 @@ export function NotificationRuntime() {
 				const notificationId = id.slice(CLOUD_NOTIFICATION_PREFIX.length);
 				const notification = shownCloudNotifications.current.get(id) ??
 					cloudItemsRef.current.find((item) => item.id === notificationId);
-				if (notification?.sessionId && notification.projectId) {
+				if (notification?.sessionId && notification.projectId && opensSession(notification)) {
+					showAccessRequest(notification);
 					recordManualWorkerOpen(notification.sessionId);
 					void captureRendererEvent("ao.notifications.opened", { target: "session" });
 					navigateToSession(notification.projectId, notification.sessionId);
@@ -991,6 +1010,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	const openMention = useOpenMention();
 	const openCloudSessionAndDismiss = useCallback((projectId: string, sessionId: string, notification: CloudCpNotification) => {
 		markNotificationPick();
+		showAccessRequest(notification);
 		const mention = mentionOpenTarget(notification);
 		if (!mention || !openMention(mention, projectId)) openCloudSession(projectId, sessionId);
 		setPanelOpen(false);
@@ -1802,7 +1822,7 @@ const CloudNotificationItem = memo(function CloudNotificationItem({
 	const { t } = useTranslation();
 	const Icon = notificationIcon(notification.type);
 	const sessionId = notification.sessionId ?? "";
-	const canOpenSession = Boolean(sessionId && projectId) && sessionsReady && (!terminated || !offerRestore);
+	const canOpenSession = opensSession(notification) && Boolean(projectId) && sessionsReady && (!terminated || !offerRestore);
 	const showSessionMeta = Boolean(sessionName) && !notificationMentions(notification, sessionName ?? "");
 	const openRow = () => {
 		if (canOpenSession && projectId) onOpenSession(projectId, sessionId, notification);
@@ -2093,7 +2113,7 @@ const LegacyCloudNotificationItem = memo(function LegacyCloudNotificationItem({
 	const { t } = useTranslation();
 	const Icon = notificationIcon(notification.type);
 	const sessionId = notification.sessionId ?? "";
-	const canOpenSession = Boolean(sessionId && projectId) && sessionsReady && (!terminated || !offerRestore);
+	const canOpenSession = opensSession(notification) && Boolean(projectId) && sessionsReady && (!terminated || !offerRestore);
 	const showSessionMeta = Boolean(sessionName) && !notificationMentions(notification, sessionName ?? "");
 	const openRow = () => {
 		if (canOpenSession && projectId) onOpenSession(projectId, sessionId, notification);
@@ -2336,6 +2356,8 @@ function notificationIcon(type: string) {
 			return LogOut;
 		case "share_reinvited":
 		case "session_access_requested":
+		case "session_access_granted":
+		case "session_access_declined":
 		case "write_access_requested":
 		case "write_access_approved":
 		case "write_access_declined":

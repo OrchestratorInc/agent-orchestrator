@@ -5,14 +5,20 @@ import { create } from "zustand";
 // button) drive the single mounted dialog through this store.
 type LocalSignInDialogState = {
 	open: boolean;
-	openDialog: () => void;
+	/** Called when the person closes the dialog without signing in. */
+	onCancel?: () => void;
+	openDialog: (onCancel?: () => void) => void;
 	closeDialog: () => void;
 	setOpen: (open: boolean) => void;
 };
 
-export const useLocalSignInDialogStore = create<LocalSignInDialogState>((set) => ({
+export const useLocalSignInDialogStore = create<LocalSignInDialogState>((set, get) => ({
 	open: false,
-	openDialog: () => set({ open: true }),
-	closeDialog: () => set({ open: false }),
-	setOpen: (open) => set({ open }),
+	openDialog: (onCancel) => set({ open: true, onCancel }),
+	closeDialog: () => set({ open: false, onCancel: undefined }),
+	setOpen: (open) => {
+		const { onCancel } = get();
+		set({ open, onCancel: undefined });
+		if (!open) onCancel?.();
+	},
 }));

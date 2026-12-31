@@ -1,11 +1,13 @@
 import { Share2 } from "@/components/app-icons";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudSessionLive } from "../hooks/useCloudSessionLive";
+import { useSessionAccessInbox } from "../hooks/useSessionAccessInbox";
 import { useTeamsEnabled } from "../hooks/useTeamsEnabled";
 import { orderSessionPeople, personInitials, SESSION_PEOPLE_SHOWN, sessionPeopleFromLive, type SessionPerson } from "../lib/session-people";
 import { cn } from "../lib/utils";
+import { useAccessRequestStore } from "../stores/access-request-store";
 import { ShareSessionDialog } from "./ShareSessionDialog";
 import { PersonPhoto } from "./teams/TeamVisuals";
 import { Button } from "./ui/button";
@@ -125,17 +127,32 @@ export function SessionPeopleControl({ orgId, projectId, sessionId, canShare, se
 	const me = live?.you || userId;
 	const present = live ? sessionPeopleFromLive(live) : [];
 	const others = present.filter((person) => person.userId !== me);
+	const takesRequests = canShare && !shareProject && !viewOnly;
+	const { inbox } = useSessionAccessInbox(orgId, sessionId, takesRequests);
+	const waiting = inbox.isError ? 0 : inbox.data?.requests.length ?? 0;
+	const asked = useAccessRequestStore((state) => state.sessionId === sessionId);
+	useEffect(() => {
+		if (asked && takesRequests) setOpen(true);
+	}, [asked, takesRequests]);
 	if (others.length === 0 && !canShare) return null;
+	const badge = waiting > 0 ? (
+		<span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-primary px-1 text-center text-caption font-medium leading-4 text-primary-foreground" data-access-requests={waiting}>
+			<span aria-hidden="true">{waiting}</span>
+			<span className="sr-only">{t("sessionAccess.count", { total: waiting })}</span>
+		</span>
+	) : null;
 	return (
 		<>
 			{others.length > 0 ? (
-				<span className="inline-flex px-1.5">
+				<span className="relative inline-flex px-1.5">
 					<SessionPeopleStack people={others} list={present} me={me} onActivate={canShare ? () => setOpen(true) : undefined} ringClassName="ring-background" />
+					{badge}
 				</span>
 			) : (
-				<Button type="button" size="sm" variant="secondary" onClick={() => setOpen(true)} data-share-session-button>
+				<Button type="button" size="sm" variant="secondary" className="relative" onClick={() => setOpen(true)} data-share-session-button>
 					<Share2 className="size-icon-sm" aria-hidden="true" />
 					<span data-compact-label>{t("share.button")}</span>
+					{badge}
 				</Button>
 			)}
 			{canShare ? (

@@ -1,10 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
 import { CloudCpError, type CloudCpShareLink } from "../lib/cloud-cp";
+import type { CloudCpNotificationEvent } from "../lib/cloud-cp/types";
+import { publishLiveCloudNotificationEvent } from "../lib/cloud-notifications";
 import { createdShareLinkUrl } from "../lib/share-links";
+import { useAccessRequestStore } from "../stores/access-request-store";
 import { broadestLink, forgetUrlsMadeHere, isPersonalWorkspace, remainingHours, shareLinkRequest, urlForBroadest } from "./share/linkAccess";
 import { LinkNoAccessDialog } from "./LinkNoAccessDialog";
 import { ShareSessionDialog } from "./ShareSessionDialog";
@@ -158,6 +161,55 @@ describe("general access", () => {
 		expect(await screen.findByText(/hasn't been shared/)).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Request access" })).toBeNull();
 		expect(onGranted).not.toHaveBeenCalled();
+	});
+
+	function renderLink(onGranted = vi.fn()) {
+		render(<QueryClientProvider client={new QueryClient()}>
+			<LinkNoAccessDialog noAccess={{ kind: "session", signedOut: false, projectId: "project", sessionId: "s1", rawUrl: "ao-app://sessions/project/s1", email: "bo@example.test" }}
+				onSignIn={vi.fn()} onOpenChange={vi.fn()} onGranted={onGranted} />
+		</QueryClientProvider>);
+		return onGranted;
+	}
+	const answer = (type: string, sessionId = "s1") => act(() => publishLiveCloudNotificationEvent({
+		kind: "notification_created", notification: { type, sessionId },
+	} as unknown as CloudCpNotificationEvent));
+
+	it("enters with the session's organization as soon as the grant arrives", async () => {
+		mocks.client.getSessionAccessRequest.mockResolvedValueOnce({ state: "pending" }).mockResolvedValue({ state: "granted", orgId: ORG });
+		const onGranted = renderLink();
+		expect(await screen.findByText("Request pending")).toBeInTheDocument();
+		answer("session_access_granted", "another");
+		expect(mocks.client.getSessionAccessRequest).toHaveBeenCalledTimes(1);
+		answer("session_access_granted");
+		await waitFor(() => expect(onGranted).toHaveBeenCalledWith("ao-app://sessions/project/s1", ORG));
+	});
+
+	it("says a session has ended and when the hourly limit lifts, without a retry that can't work", async () => {
+		mocks.client.getSessionAccessRequest.mockResolvedValue({ state: "available" });
+		mocks.client.requestSessionAccess.mockRejectedValue(new CloudCpError("limited", { status: 429, code: "access_request_limit", retryAfterMs: 1_150_000 }));
+		renderLink();
+		await userEvent.click(await screen.findByRole("button", { name: "Request access" }));
+		expect(await screen.findByText(/Try again in 20 min/)).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+		cleanup();
+		mocks.client.getSessionAccessRequest.mockResolvedValue({ state: "ended" });
+		renderLink();
+		expect(await screen.findByText("This session has ended")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Request access" })).toBeNull();
+	});
+
+	it("opens at the requests from a notification and reads them again when another arrives", async () => {
+		mocks.client.listSessionAccessRequests.mockResolvedValue({ maxMode: "trusted", requests: [{ id: LINK_A, name: "Alex", email: "alex@example.test" }] });
+		useAccessRequestStore.getState().show("s1");
+		renderDialog();
+		expect(await screen.findByRole("group", { name: "alex@example.test" })).toBeInTheDocument();
+		expect(useAccessRequestStore.getState().sessionId).toBeNull();
+		mocks.client.listSessionAccessRequests.mockResolvedValue({ maxMode: "trusted", requests: [{ id: LINK_B, name: "Bo", email: "bo@example.test" }] });
+		answer("session_access_requested");
+		expect(await screen.findByRole("group", { name: "bo@example.test" })).toBeInTheDocument();
+		mocks.client.decideSessionAccessRequest.mockRejectedValue(new CloudCpError("conflict", { status: 409 }));
+		await userEvent.click(screen.getByRole("button", { name: "Reject" }));
+		expect(await screen.findByText(/already answered/)).toBeInTheDocument();
 	});
 
 	it("names the session and its project, and starts at Only people with access, copying the session's plain link", async () => {
