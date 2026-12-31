@@ -444,7 +444,7 @@ function ArtifactFilmstrip({ backend, sessionId, artifacts, index, versionOf, on
 				contentContainerStyle={styles.stripContent}
 				data={artifacts}
 				horizontal
-				windowSize={scrubbing ? undefined : 4}
+				windowSize={scrubbing ? undefined : 7}
 				onScrollBeginDrag={() => setScrubbing(true)}
 				onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
 				showsHorizontalScrollIndicator={false}
