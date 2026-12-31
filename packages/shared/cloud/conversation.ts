@@ -149,6 +149,13 @@ export function eventText(event: CloudClientEvent): string | undefined {
 	const text = eventPayload(event).text;
 	return typeof text === "string" && text.trim() !== "" ? text : undefined;
 }
+export function assistantDeltaText(payload: Payload, harness: string): string | undefined {
+	const text = payload.text;
+	if (typeof text !== "string" || !text) return;
+	// Older Cloud workers persisted this Codex CLI status as assistant text.
+	if (harness === "codex" && text.trim() === "Reading additional input from stdin...") return;
+	return text;
+}
 /** chat.turn_steer_requested, chat.turn_steered, chat.turn_steer_failed: the queued turn whose message the steer carries. */
 export function queuedSteerTurnID(event: CloudClientEvent): string | undefined {
 	if (event.type !== "chat.turn_steer_requested" && event.type !== "chat.turn_steered" && event.type !== "chat.turn_steer_failed") return undefined;
@@ -855,10 +862,8 @@ export function cloudConversationSnapshot(
 			if (epoch !== undefined) agentEpochs.add(epoch);
 		}
 		if (event.type === "chat.assistant_delta") {
-			const text = typeof payload.text === "string" && payload.text !== "" ? payload.text : undefined;
+			const text = assistantDeltaText(payload, session.harness);
 			if (!text) continue;
-			// Older Cloud workers persisted this Codex CLI status as assistant text.
-			if (session.harness === "codex" && text.trim() === "Reading additional input from stdin...") continue;
 			const { itemId: itemID, attempt } = payload;
 			const steered = turnID ? (steers.get(turnID) ?? 0) : 0;
 			const replyScope = turnID ?? `event-${event.sequence}`;
