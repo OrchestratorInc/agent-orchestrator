@@ -33,6 +33,8 @@ type linkFixture struct {
 	// Daemon.
 	noDaemon                                                                   bool
 	enabled, loopbackOnly, noPublicTunnel, tunnel, fixed, linked, useTailscale bool
+	accountOwner, appAccount                                                   string
+	unlinkFails, optedOut                                                      bool
 	// AO Cloud.
 	listed           string // JSON for the account's hosts
 	fixedAddresses   bool
@@ -124,6 +126,17 @@ func (f *linkFixture) daemon(w http.ResponseWriter, r *http.Request, cloudURL st
 		}
 	case "POST /api/v1/mobile/disable":
 		f.enabled, f.tunnel = false, false
+	case "GET /api/v1/telemetry/identity":
+		_ = json.NewEncoder(w).Encode(map[string]any{"cloudUserId": f.appAccount, "optedOut": f.optedOut})
+		return
+	case "DELETE /api/v1/mobile/devices/account":
+		if f.unlinkFails {
+			http.Error(w, `{"error":"internal","message":"Could not remove device"}`, http.StatusInternalServerError)
+			return
+		}
+		f.linked = false
+		w.WriteHeader(http.StatusNoContent)
+		return
 	case "POST /api/v1/mobile/regenerate":
 		f.linked = false
 	case "POST /api/v1/mobile/pairing-code":
@@ -153,7 +166,7 @@ func (f *linkFixture) daemon(w http.ResponseWriter, r *http.Request, cloudURL st
 		endpoints = append(endpoints, map[string]any{"kind": "tailscale", "host": linkTailnetHost, "port": 443, "secure": true})
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"enabled": f.enabled, "loopbackOnly": f.loopbackOnly, "noPublicTunnel": f.noPublicTunnel, "useTailscale": f.useTailscale, "accountLinked": f.linked, "hostId": "h_vm", "password": "pairing-secret",
+		"enabled": f.enabled, "loopbackOnly": f.loopbackOnly, "noPublicTunnel": f.noPublicTunnel, "useTailscale": f.useTailscale, "accountLinked": f.linked, "accountOwner": f.accountOwner, "hostId": "h_vm", "password": "pairing-secret",
 		"tunnel":    map[string]bool{"supported": true, "running": f.tunnel, "fixed": f.fixed},
 		"endpoints": endpoints,
 	})
@@ -905,5 +918,38 @@ func TestLogoutForgetsTheSignIn(t *testing.T) {
 	}
 	if login, err := readCLILogin(); err != nil || login != nil {
 		t.Fatalf("sign-in still saved: %+v %v", login, err)
+	}
+}
+
+func TestLogoutUnlinksTheMachine(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		fixture      *linkFixture
+		linked, fail bool
+		want         string
+	}{
+		{name: "linked to this account", fixture: &linkFixture{accountOwner: "user_1"}, want: "can no longer open this machine"},
+		{name: "linked before owners were saved", fixture: &linkFixture{}, want: "can no longer open this machine"},
+		{name: "linked to another account", fixture: &linkFixture{accountOwner: "user_2"}, linked: true, want: "Signed out."},
+		{name: "app signed in to this account", fixture: &linkFixture{accountOwner: "user_1", appAccount: "user_1"}, linked: true, want: "app on it is still signed in"},
+		{name: "app signed in to another account", fixture: &linkFixture{accountOwner: "user_1", appAccount: "user_2"}, want: "can no longer open this machine"},
+		{name: "app account hidden by the analytics opt-out", fixture: &linkFixture{accountOwner: "user_1", optedOut: true}, want: "sign out there too"},
+		{name: "daemon stopped", fixture: &linkFixture{noDaemon: true}, linked: true, want: "was not unlinked"},
+		{name: "unlinking fails", fixture: &linkFixture{unlinkFails: true}, linked: true, fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := tc.fixture
+			f.linked = true
+			f.start(t)
+			f.signIn(t)
+			out, err := f.exec(t, "logout")
+			login, readErr := readCLILogin()
+			if readErr != nil || (err != nil) != tc.fail || (login != nil) != tc.fail || f.linked != tc.linked {
+				t.Fatalf("out = %q, err = %v, sign-in = %+v (%v), linked = %v; want fail %v, linked %v", out, err, login, readErr, f.linked, tc.fail, tc.linked)
+			}
+			if !tc.fail {
+				wantOutput(t, out, tc.want)
+			}
+		})
 	}
 }
