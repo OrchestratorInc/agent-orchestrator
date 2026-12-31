@@ -1071,6 +1071,7 @@ export const ChatComposer = memo(function ChatComposer({
 	// Reads of picked artifacts a send waits for, and the draft they were picked for.
 	// Each resolves true once its files are attached, false when one could not be read.
 	const pendingArtifactReads = useRef(new Set<Promise<boolean>>());
+	const wantedArtifactIds = useRef(new Set<string>());
 	const cancelledDuringSend = useRef(new Set<string>());
 	// Dropped artifacts waiting for their reader, each with what hands its read to a send waiting on it.
 	const queuedArtifactDrops = useRef(new Map<ArtifactRow, (landed: Promise<boolean>) => void>());
@@ -4109,13 +4110,17 @@ export const ChatComposer = memo(function ChatComposer({
 				if (files.length > 0 || error) deferredArtifactFiles.current.push({ owner, files, ids, ...(error ? { error } : {}) });
 				return false;
 			}
-			// The composer's current attach, not this render's: its hook may have been replaced meanwhile.
-			const attaching = files.length > 0 ? attachFilesRef.current(files, ids) : undefined;
-			// After the attach, which clears earlier errors, so this batch's own failure stays shown.
-			if (error) setArtifactReadError(error);
-			const added = await attaching;
-			return failed < 0 && [...ids.values()].every((id) =>
-				added?.some((file) => file.id === id) || cancelledDuringSend.current.has(id));
+			const batch = [...ids.values()];
+			for (const id of batch) wantedArtifactIds.current.add(id);
+			try {
+				const attaching = files.length > 0 ? attachFilesRef.current(files, ids) : undefined;
+				if (error) setArtifactReadError(error);
+				const added = await attaching;
+				return failed < 0 && batch.every((id) =>
+					!wantedArtifactIds.current.has(id) || added?.some((file) => file.id === id));
+			} finally {
+				for (const id of batch) wantedArtifactIds.current.delete(id);
+			}
 		});
 		pendingArtifactReads.current.add(landed);
 		void landed.finally(() => pendingArtifactReads.current.delete(landed));
@@ -4607,6 +4612,7 @@ export const ChatComposer = memo(function ChatComposer({
 											const upload = textPasteUploads.current.get(file.id);
 											if (upload) upload.cancelled = true;
 											if (submitInFlight.current && !sendAwaitsDictation.current && !takesNextFiles) cancelledDuringSend.current.add(file.id);
+											wantedArtifactIds.current.delete(file.id);
 											fileAttachments.cancelPending(file.id);
 											artifactAttachmentRows.delete(file.id);
 											editor.current?.focus();
