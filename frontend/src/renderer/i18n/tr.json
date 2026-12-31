@@ -5207,6 +5207,7 @@
 	"remote.hostOffline": "Bu makineye ulaşılamıyor. Açık olduğunu ve adresinin doğru olduğunu kontrol edin.",
 	"remote.offlineCopy": "Makine bağlanana kadar son kaydedilen kopya gösteriliyor.",
 	"remote.sendWhenConnected": "Makineye bağlı değil. Mesajınız burada kalır; makine yeniden bağlandığında gönderin.",
+	"chat.sendWhenLoaded": "Sohbet yüklendikten sonra gönderebilirsiniz.",
 	"remote.hostIncompatible": "Orchestrator sürümleri uyumsuz. Bu bilgisayarda ve uzak makinede Orchestrator uygulamasını güncelleyin.",
 	"remote.updateAO": "Orchestrator uygulamasını güncelle",
 	"remote.autoUpdateHostsDescription": "Kayıtlı makineler, bu bilgisayardan daha eski bir sürüm çalıştırdığında kendilerini günceller.",

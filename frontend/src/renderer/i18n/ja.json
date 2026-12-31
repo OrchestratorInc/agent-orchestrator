@@ -5267,6 +5267,7 @@
 	"remote.hostOffline": "このホストに接続できません。電源が入っていて、アドレスが正しいか確認してください。",
 	"remote.offlineCopy": "ホストに接続するまで、最後に保存したコピーを表示しています。",
 	"remote.sendWhenConnected": "ホストに接続していません。メッセージはここに残ります。再接続したら送信してください。",
+	"chat.sendWhenLoaded": "会話の読み込みが終わると送信できます。",
 	"remote.hostIncompatible": "Orchestrator のバージョンに互換性がありません。このコンピューターとリモートホストの Orchestrator を更新してください。",
 	"remote.updateAO": "Orchestrator を更新",
 	"remote.autoUpdateHosts": "リモートホストを自動更新",

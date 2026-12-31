@@ -23,7 +23,6 @@ import {
 	clearConversationProviderCatalogs,
 	conversationConfigOptionsQueryKey,
 	conversationQueryKey,
-	conversationQueryOptions,
 	conversationSkillsQueryKey,
 	isLocalConversationRefreshing,
 	refreshLocalConversationOnce,
@@ -1569,21 +1568,6 @@ describe("answering a request", () => {
 		await waitFor(() => expect(request()).toMatchObject({ status: "resolved" }));
 		expect(request("stale")).toMatchObject({ status: "pending" });
 		expect(request("successor")).toMatchObject({ status: "pending" });
-	});
-
-	it("reads a loading chat again when a request on its saved copy was answered during the read", async () => {
-		postMock.mockResolvedValue({ error: undefined });
-		const { result, request, queryClient, key } = renderPending("user_input");
-		queryClient.removeQueries({ queryKey: key });
-		const read = deferred<{ data: unknown; error: undefined }>();
-		const wire = (status: string) => ({ data: { ...WIRE, latestSequence: 4, activities: [{ ...REQUEST, activityKind: "user_input", status }] }, error: undefined });
-		getMock.mockReturnValueOnce(read.promise).mockResolvedValueOnce(wire("resolved"));
-		const load = queryClient.prefetchInfiniteQuery(conversationQueryOptions("ao-1"));
-
-		await act(() => result.current.resolveInput("acp:1", "accept", { choice: "A" }));
-		await act(async () => { read.resolve(wire("pending")); await load; });
-
-		expect(request()).toMatchObject({ status: "resolved" });
 	});
 
 	it("drops the read of a reopened chat that started before the answer was accepted", async () => {

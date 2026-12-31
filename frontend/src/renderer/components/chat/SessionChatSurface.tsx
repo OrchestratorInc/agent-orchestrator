@@ -1452,7 +1452,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				timelineEnd={hostId ? null : <CloudSuggestionChatCard sessionId={session.id} />}
 				newWorkDisabled={newWorkDisabled || savedCopy}
 				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : restoreInFlight ? t("shell.restoringSession") : undefined}
-				sendBlockedReason={newWorkDisabled ? undefined : hostSilent ? t("remote.sendWhenConnected") : showingSavedPage || loadingQuietly ? "You can send once the conversation loads" : undefined}
+				sendBlockedReason={newWorkDisabled ? undefined : hostSilent ? t("remote.sendWhenConnected") : showingSavedPage || loadingQuietly ? t("chat.sendWhenLoaded") : undefined}
 				savedCopy={savedCopy}
 				hostAway={hostMissedCheck !== undefined}
 				importBlock={importBlock}
@@ -1581,9 +1581,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				commandError={commands.error}
 				agentSwitch={agentSwitchWithActive}
 				composerNotice={composerNotice}
-				// Request ids can repeat after an agent restart: a decision on a stale copy could approve another command.
+				// Request ids can repeat after an agent restart: an answer on a stale copy could reach another request.
 				onDecide={showingSavedPage ? undefined : commands.resolve}
-				onResolveInput={commands.resolveInput}
+				onResolveInput={showingSavedPage ? undefined : commands.resolveInput}
 				onInterrupt={commands.interrupt}
 				stoppingTurn={commands.stoppingTurn}
 				onContinueTurn={hostSilent ? undefined : () => {

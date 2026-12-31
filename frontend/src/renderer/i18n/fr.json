@@ -5417,6 +5417,7 @@
 	"remote.hostOffline": "Impossible de joindre cet hôte. Vérifiez qu’il est allumé et que son adresse est correcte.",
 	"remote.offlineCopy": "Affichage de la dernière copie enregistrée jusqu’à la connexion de l’hôte.",
 	"remote.sendWhenConnected": "Non connecté à l’hôte. Votre message reste ici ; envoyez-le dès que l’hôte est reconnecté.",
+	"chat.sendWhenLoaded": "Vous pourrez envoyer une fois la conversation chargée.",
 	"remote.hostIncompatible": "Les versions d’Orchestrator sont incompatibles. Mettez à jour Orchestrator sur cet ordinateur et sur l’hôte distant.",
 	"remote.updateAO": "Mettre Orchestrator à jour",
 	"remote.autoUpdateHosts": "Mettre à jour automatiquement les hôtes distants",

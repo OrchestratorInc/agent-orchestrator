@@ -5326,6 +5326,7 @@
 	"remote.hostOffline": "Can't reach this host. Check that it is on and that its address is right.",
 	"remote.offlineCopy": "Showing the last saved copy until the host connects.",
 	"remote.sendWhenConnected": "Not connected to the host. Your message stays here; send it once the host reconnects.",
+	"chat.sendWhenLoaded": "You can send once the conversation loads.",
 	"remote.hostIncompatible": "Orchestrator versions are incompatible. Update Orchestrator on this computer and the remote host.",
 	"remote.updateAO": "Update Orchestrator",
 	"remote.autoUpdateHosts": "Auto update remote hosts",

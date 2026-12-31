@@ -5267,6 +5267,7 @@
 	"remote.hostOffline": "Der Host ist nicht erreichbar. Prüfen Sie, ob er eingeschaltet ist und die Adresse stimmt.",
 	"remote.offlineCopy": "Die zuletzt gespeicherte Kopie wird angezeigt, bis der Host verbunden ist.",
 	"remote.sendWhenConnected": "Keine Verbindung zum Host. Ihre Nachricht bleibt hier; senden Sie sie, sobald der Host wieder verbunden ist.",
+	"chat.sendWhenLoaded": "Sie können senden, sobald die Unterhaltung geladen ist.",
 	"remote.hostIncompatible": "Die Orchestrator-Versionen sind nicht kompatibel. Aktualisieren Sie Orchestrator auf diesem Computer und dem Remote-Host.",
 	"remote.updateAO": "Orchestrator aktualisieren",
 	"remote.autoUpdateHosts": "Remote-Hosts automatisch aktualisieren",
