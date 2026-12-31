@@ -1208,14 +1208,16 @@ describe("annotation on an agent tab's viewer", () => {
 		expect(asked("inspect")).toMatchObject([{ x: 130, y: 215 }, { x: 130, y: 215 }]);
 	});
 
-	it("annotates a page whose address is longer than the main process keeps", () => {
+	it("distinguishes hash routes beyond the displayed address", () => {
 		setRemoteMode(false);
 		const url = `https://agent.example/#${"s".repeat(9_000)}`;
 		fromViewer({ aoAnnotatePage: { url, title: "Editor" } });
 		electronMocks.send.mockClear();
-		electronMocks.listeners.get("browser:annotation:setMode")!({}, { enabled: true, remote: true, pageUrl: url.slice(0, 8_192) });
+		electronMocks.listeners.get("browser:annotation:setMode")!({}, { enabled: true, remote: true, pageUrl: url });
 		expect(electronMocks.send).not.toHaveBeenCalledWith("browser:annotation:cancel", expect.anything());
 		expect(document.querySelector("[data-ao-annotation-root]")).not.toBeNull();
+		fromViewer({ aoAnnotatePage: { url: url + "/orders", title: "Orders" } });
+		expect(electronMocks.send).toHaveBeenCalledWith("browser:annotation:cancel", { reason: "navigation" });
 	});
 
 	it.each(["https://agent.example/b", "https://agent.example/a#/billing", "about:blank"])("ends annotating when the agent's page moves to %s", (url) => {
@@ -1332,6 +1334,7 @@ describe("annotation on an agent tab's viewer", () => {
 		electronMocks.invoke.mockClear();
 		const action = electronMocks.listeners.get("browser:annotation:action")!;
 		action({}, "submit");
+		action({}, "discard-all");
 		action({}, "discard-all");
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		expect(electronMocks.invoke).not.toHaveBeenCalledWith("browser:annotation:submit", expect.anything());

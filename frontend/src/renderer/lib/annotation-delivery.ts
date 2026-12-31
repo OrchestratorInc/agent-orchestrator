@@ -1,10 +1,11 @@
+import type { CloudCpClient } from "./cloud-cp/client";
 import {
 	annotationVersion,
 	type BrowserAnnotationMessage,
 	type BrowserAnnotationSubmitPayload,
 } from "../../shared/browser-annotations";
 
-type PendingAnnotationMessage = BrowserAnnotationMessage & { key: string; attachmentIds: string[]; imageKeys: string[]; attempted?: true };
+type PendingAnnotationMessage = BrowserAnnotationMessage & { key: string; attachmentIds: string[]; imageKeys: string[]; attempted?: true; uncertain?: boolean };
 
 /** How far a page's annotations have come, across retries and submitting the batch again with more in it. */
 export type AnnotationDelivery = {
@@ -34,7 +35,7 @@ export function annotationDelivery(deliveries: Map<string, AnnotationDelivery>, 
 const versionsOf = (payload: BrowserAnnotationSubmitPayload): string[] => payload.session.annotations.map(annotationVersion);
 
 export function annotationBatch(payload: BrowserAnnotationSubmitPayload): string {
-	return JSON.stringify([versionsOf(payload), payload.session.screenshots.length]);
+	return JSON.stringify([versionsOf(payload), payload.session.screenshots.map(({ id }) => id)]);
 }
 
 function retainedMessages(delivery: AnnotationDelivery, versions: Set<string>): PendingAnnotationMessage[] {
@@ -42,11 +43,35 @@ function retainedMessages(delivery: AnnotationDelivery, versions: Set<string>): 
 	return delivery.pending.every(holds) ? delivery.pending : delivery.pending.filter((message) => message.attempted && holds(message));
 }
 
+// A lost response can hide an accepted mixed message. Check its key before
+// replacing it, so neither the surviving nor the deleted comments are replayed.
+export async function reconcileAnnotationDelivery(
+	delivery: AnnotationDelivery,
+	payload: BrowserAnnotationSubmitPayload,
+	read: CloudCpClient["listChatEvents"],
+	orgId: string,
+	sessionId: string,
+): Promise<string[]> {
+	const head = delivery.pending[0];
+	if (!head?.uncertain || retainedMessages(delivery, new Set(versionsOf(payload))).includes(head)) return [];
+	let before = Number.MAX_SAFE_INTEGER;
+	for (;;) {
+		const page = await read(orgId, sessionId, { types: ["chat.user_message"], before, limit: 500 });
+		if (page.events.some(({ type, payload }) => type === "chat.user_message" &&
+			(payload as { clientMessageId?: unknown } | null)?.clientMessageId === head.key)) {
+			noteAnnotationArrival(delivery);
+			return head.imageKeys;
+		}
+		if (!page.hasOlder || !page.nextBefore || page.nextBefore >= before) return [];
+		before = page.nextBefore;
+	}
+}
+
 // A retained part must retry with its exact text, files and key. Its automatic
 // snapshot covers this batch, while new manual screenshots have their own IDs.
-export function annotationImages(delivery: AnnotationDelivery, payload: BrowserAnnotationSubmitPayload) {
+export function annotationImages(delivery: AnnotationDelivery, payload: BrowserAnnotationSubmitPayload, accepted: string[] = []) {
 	const kept = retainedMessages(delivery, new Set(versionsOf(payload)));
-	const included = new Set(kept.flatMap((message) => message.imageKeys));
+	const included = new Set([...accepted, ...kept.flatMap((message) => message.imageKeys)]);
 	return [
 		...payload.session.screenshots.map(({ id, mimeType, data }) => ({ key: `screenshot:${id}`, image: { mimeType, data } })),
 		...(payload.snapshot ? [{ key: "snapshot", image: payload.snapshot }] : []),

@@ -340,7 +340,7 @@ export function formatBrowserAnnotationMessages(
 	annotationBlocks = session.annotations.flatMap((annotation) =>
 		annotationParts(annotation, options?.arrived?.get(annotationVersion(annotation)) ?? 0, (lines) => fits([{ lines, version: "", end: 0 }], withPictures)),
 	);
-	if (annotationBlocks.length === 0 && session.annotations.length > 0) return [];
+	if (annotationBlocks.length === 0 && session.annotations.length > 0 && screenshotPaths.length === 0) return [];
 	const parts: AnnotationBlock[][] = [[]];
 	for (const block of annotationBlocks) {
 		const current = parts.at(-1)!;

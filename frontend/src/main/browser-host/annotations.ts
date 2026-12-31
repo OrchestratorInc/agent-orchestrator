@@ -89,7 +89,7 @@ export function sendAnnotationMode(entry: BrowserEntry, session?: BrowserAnnotat
   entry.view.webContents.send("browser:annotation:setMode", {
     enabled,
     ...(enabled ? { run: entry.annotationRun } : {}),
-    ...(entry.agentTab !== undefined ? { remote: true, pageUrl: entry.remote?.url } : {}),
+    ...(entry.agentTab !== undefined ? { remote: true, pageUrl: entry.remote?.annotationUrl ?? entry.remote?.url } : {}),
     ...(session ? { session } : {}),
     ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
     ...(entry.annotationDictation ? { dictation: true } : {}),
@@ -112,7 +112,7 @@ export function annotationPageKey(entry: BrowserEntry, url = annotationPageUrl(e
 // The page a tab's annotations are on: an agent tab's is the agent's page its
 // viewer reports, not the viewer's own address.
 export function annotationPageUrl(entry: BrowserEntry): string {
-  if (entry.agentTab !== undefined && entry.remote?.url) return entry.remote.url;
+  if (entry.agentTab !== undefined && entry.remote?.url) return entry.remote.annotationUrl ?? entry.remote.url;
   return entry.view.webContents.getURL();
 }
 

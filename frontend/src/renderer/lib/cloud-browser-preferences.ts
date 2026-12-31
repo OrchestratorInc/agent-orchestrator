@@ -46,18 +46,28 @@ export function withBrowserPreferences(
 	local: () => CloudCpBrowserPreferences = localBrowserPreferences,
 	onOutdated: () => void = () => {},
 ): CloudCpClient {
+	// Keep the same request body if a create lost its response. Scope keys to
+	// this client, organization and endpoint, and bound completed history.
+	const recent = new Map<string, CloudCpBrowserPreferences | undefined>();
 	const send = async <Body extends { browserPreferences?: CloudCpBrowserPreferences }, Result>(
 		orgId: string,
 		body: Body,
+		key: string | undefined,
 		request: (body: Body) => Promise<Result>,
 	): Promise<Result> => {
 		const plain = { ...body };
 		delete plain.browserPreferences;
-		if (!offered(orgId)) return request(plain);
+		const preferences = key && recent.has(key) ? recent.get(key) : offered(orgId) ? body.browserPreferences ?? local() : undefined;
+		if (key) {
+			recent.set(key, preferences);
+			if (recent.size > 256) recent.delete(recent.keys().next().value!);
+		}
+		if (!preferences) return request(plain);
 		try {
-			return await request({ ...plain, browserPreferences: body.browserPreferences ?? local() });
+			return await request({ ...plain, browserPreferences: preferences });
 		} catch (error) {
 			if (!isUnknownInterfaceFieldRefusal(error)) throw error;
+			if (key) recent.set(key, undefined);
 			const result = await request(plain);
 			onOutdated();
 			return result;
@@ -65,10 +75,10 @@ export function withBrowserPreferences(
 	};
 	return {
 		...client,
-		createSession: (orgId, body, options) => send(orgId, body, (sent) => client.createSession(orgId, sent, options)),
+		createSession: (orgId, body, options) => send(orgId, body, options?.idempotencyKey && JSON.stringify([orgId, "session", options.idempotencyKey]), (sent) => client.createSession(orgId, sent, options)),
 		createStandaloneAgent: (orgId, body, options) =>
-			send(orgId, body, (sent) => client.createStandaloneAgent(orgId, sent, options)),
+			send(orgId, body, options?.idempotencyKey && JSON.stringify([orgId, "standalone", options.idempotencyKey]), (sent) => client.createStandaloneAgent(orgId, sent, options)),
 		ensureChatOrchestrator: (orgId, projectId, body, options) =>
-			send(orgId, body ?? {}, (sent) => client.ensureChatOrchestrator(orgId, projectId, sent, options)),
+			send(orgId, body ?? {}, undefined, (sent) => client.ensureChatOrchestrator(orgId, projectId, sent, options)),
 	};
 }

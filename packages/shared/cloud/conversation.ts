@@ -159,7 +159,7 @@ export function queuedSteerTurnID(event: CloudClientEvent): string | undefined {
 // generated handoff gets the feedback card and the non-editable queue row.
 function browserFeedback(text: string | undefined): boolean {
 	return !!text && text.startsWith("<browser_annotations>\nBrowser feedback\n") &&
-		text.endsWith("\n</browser_annotations>") && /^Annotation \d+ \((comment|adjustment)\):$/m.test(text);
+		text.endsWith("\n</browser_annotations>") && /^(?:Annotation \d+ \((comment|adjustment)\):|Reference screenshots:)$/m.test(text);
 }
 
 /** Who a steer is from: the orchestrator's reads as its message did, anyone else's as the person's. */

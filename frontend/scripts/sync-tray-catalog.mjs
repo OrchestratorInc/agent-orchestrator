@@ -22,6 +22,8 @@ const KEYS = [
 	"settings.title",
 	// Not tray text: the main process names the first-run browser profile.
 	"browser.profile.defaultName",
+	"browser.devToolsFailed",
+	"browser.devToolsUnavailable",
 ];
 
 const catalogs = {};

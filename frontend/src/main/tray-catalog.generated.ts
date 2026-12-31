@@ -10,7 +10,9 @@ export const TRAY_MESSAGE_KEYS = [
 	"tray.quit",
 	"awake.title",
 	"settings.title",
-	"browser.profile.defaultName"
+	"browser.profile.defaultName",
+	"browser.devToolsFailed",
+	"browser.devToolsUnavailable"
 ] as const;
 
 export type TrayMessageKey = (typeof TRAY_MESSAGE_KEYS)[number];
@@ -25,7 +27,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.quit": "Quit Orchestrator Completely",
 		"awake.title": "Stay Awake",
 		"settings.title": "Settings",
-		"browser.profile.defaultName": "Personal"
+		"browser.profile.defaultName": "Personal",
+		"browser.devToolsFailed": "DevTools did not open",
+		"browser.devToolsUnavailable": "This Cloud browser may be offline or may not support DevTools yet."
 	},
 	"zh-CN": {
 		"tray.awakeActive": "保持唤醒：正在使此 Mac 保持唤醒",
@@ -36,7 +40,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.quit": "完全退出 Orchestrator",
 		"awake.title": "保持唤醒",
 		"settings.title": "设置",
-		"browser.profile.defaultName": "个人"
+		"browser.profile.defaultName": "个人",
+		"browser.devToolsFailed": "无法打开 DevTools",
+		"browser.devToolsUnavailable": "此云浏览器可能已离线或尚不支持 DevTools。"
 	},
 	"ja": {
 		"tray.awakeActive": "スリープ防止：この Mac を起動状態に維持しています",
@@ -47,7 +53,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.quit": "Orchestrator を完全に終了",
 		"awake.title": "スリープ防止",
 		"settings.title": "設定",
-		"browser.profile.defaultName": "個人"
+		"browser.profile.defaultName": "個人",
+		"browser.devToolsFailed": "DevTools を開けませんでした",
+		"browser.devToolsUnavailable": "このクラウドブラウザはオフラインか、まだ DevTools に対応していない可能性があります。"
 	},
 	"ko": {
 		"tray.awakeActive": "잠자기 방지: 이 Mac을 깨어 있게 유지하는 중",
@@ -58,7 +66,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.quit": "Orchestrator 완전히 종료",
 		"awake.title": "깨어 있기",
 		"settings.title": "설정",
-		"browser.profile.defaultName": "개인"
+		"browser.profile.defaultName": "개인",
+		"browser.devToolsFailed": "DevTools를 열 수 없습니다",
+		"browser.devToolsUnavailable": "이 클라우드 브라우저가 오프라인이거나 아직 DevTools를 지원하지 않을 수 있습니다."
 	},
 	"es": {
 		"tray.awakeActive": "Mantener despierto: este Mac se mantiene activo",
@@ -70,6 +80,8 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"awake.title": "Mantener activo",
 		"settings.title": "Ajustes",
 		"browser.profile.defaultName": "Personal",
+		"browser.devToolsFailed": "No se pudo abrir DevTools",
+		"browser.devToolsUnavailable": "Puede que este navegador en la nube esté desconectado o aún no admita DevTools.",
 		"tray.attentionTooltip_many": "{{count}} sesiones requieren atención"
 	},
 	"fr": {
@@ -82,6 +94,8 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"awake.title": "Rester éveillé",
 		"settings.title": "Paramètres",
 		"browser.profile.defaultName": "Personnel",
+		"browser.devToolsFailed": "Impossible d’ouvrir DevTools",
+		"browser.devToolsUnavailable": "Ce navigateur Cloud est peut-être hors ligne ou ne prend pas encore en charge DevTools.",
 		"tray.attentionTooltip_many": "{{count}} sessions nécessitent votre attention"
 	},
 	"de": {
@@ -93,7 +107,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.quit": "Orchestrator vollständig beenden",
 		"awake.title": "Wach bleiben",
 		"settings.title": "Einstellungen",
-		"browser.profile.defaultName": "Persönlich"
+		"browser.profile.defaultName": "Persönlich",
+		"browser.devToolsFailed": "DevTools konnten nicht geöffnet werden",
+		"browser.devToolsUnavailable": "Dieser Cloud-Browser ist möglicherweise offline oder unterstützt DevTools noch nicht."
 	},
 	"pt-BR": {
 		"tray.awakeActive": "Manter acordado: este Mac está sendo mantido acordado",
@@ -105,6 +121,8 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"awake.title": "Manter acordado",
 		"settings.title": "Configurações",
 		"browser.profile.defaultName": "Pessoal",
+		"browser.devToolsFailed": "Não foi possível abrir o DevTools",
+		"browser.devToolsUnavailable": "Este navegador na nuvem pode estar offline ou ainda não oferecer suporte ao DevTools.",
 		"tray.attentionTooltip_many": "{{count}} sessões precisam de atenção"
 	},
 	"ru": {
@@ -117,6 +135,8 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"awake.title": "Не засыпать",
 		"settings.title": "Настройки",
 		"browser.profile.defaultName": "Личный",
+		"browser.devToolsFailed": "Не удалось открыть DevTools",
+		"browser.devToolsUnavailable": "Возможно, облачный браузер отключён от сети или пока не поддерживает DevTools.",
 		"tray.attentionTooltip_few": "{{count}} сессии требуют внимания",
 		"tray.attentionTooltip_many": "{{count}} сессий требуют внимания"
 	},
@@ -129,6 +149,8 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.quit": "Orchestrator'dan tamamen çıkın",
 		"awake.title": "Uyanık Tut",
 		"settings.title": "Ayarlar",
-		"browser.profile.defaultName": "Kişisel"
+		"browser.profile.defaultName": "Kişisel",
+		"browser.devToolsFailed": "DevTools açılamadı",
+		"browser.devToolsUnavailable": "Bu bulut tarayıcısı çevrimdışı olabilir veya henüz DevTools desteği sunmuyor olabilir."
 	}
 };

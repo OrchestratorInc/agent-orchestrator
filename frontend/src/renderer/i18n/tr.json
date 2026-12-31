@@ -980,6 +980,8 @@
 	"browser.downloads.clearAll": "Tümünü temizle",
 	"browser.openNewTab": "Yeni sekme aç",
 	"browser.pickElement": "Öğe seç",
+	"browser.devToolsFailed": "DevTools açılamadı",
+	"browser.devToolsUnavailable": "Bu bulut tarayıcısı çevrimdışı olabilir veya henüz DevTools desteği sunmuyor olabilir.",
 	"browser.profile.defaultName": "Kişisel",
 	"browser.profile.temporary": "Geçici",
 	"browser.profile.label": "Profil",

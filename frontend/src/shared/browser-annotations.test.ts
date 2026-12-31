@@ -2,6 +2,7 @@ import { cloudConversationSnapshot } from "../../../packages/shared/cloud/conver
 import { describe, expect, it, vi } from "vitest";
 import {
 	MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH,
+	annotationVersion,
 	createBrowserAnnotationContext,
 	createBrowserAnnotationSession,
 	formatBrowserAnnotationMessages,
@@ -86,6 +87,20 @@ describe("formatBrowserAnnotationMessages", () => {
 		expect(parseBrowserAnnotationMessage(text)?.pageTitle).toBe("Settings");
 		expect(snapshot.turns[0]?.state).toBe("queued");
 		expect(snapshot.items[1]).toMatchObject({ origin: "human" });
+	});
+
+	it("sends an outstanding screenshot when the only surviving comment already arrived", () => {
+		const session = createBrowserAnnotationSession("https://example.test/", "Settings");
+		session.annotations.push({
+			id: "note", number: 1, kind: "comment", body: "Move this", adjustments: [], target: { context: context() },
+			createdAt: "2026-09-10T12:00:00.000Z", updatedAt: "2026-09-10T12:00:00.000Z",
+		});
+		const arrived = new Map([[annotationVersion(session.annotations[0]!), Infinity]]);
+		const payload = submitPayload(session);
+		expect(formatBrowserAnnotationMessages(payload, { arrived })).toEqual([]);
+		const messages = formatBrowserAnnotationMessages(payload, { arrived, screenshotPaths: ["shot.png"] });
+		expect(messages).toHaveLength(1);
+		expect(parseBrowserAnnotationMessage(messages[0]!.text)).toMatchObject({ items: [], screenshotCount: 1 });
 	});
 
 	it("builds a compact, structured handoff with precise visual changes", () => {

@@ -205,6 +205,7 @@ import {
 	resolveWindowsShellProbe,
 	type ShellRunner,
 } from "./shared/shell-env";
+import { trayCatalogs } from "./main/tray-catalog.generated";
 import { DEFAULT_TERMINAL_SHELL, type TerminalShellPreference } from "./shared/ui-locale";
 import {
 	completeCloudSignInFromPaste,
@@ -1755,7 +1756,10 @@ async function createWindowInternal(): Promise<void> {
 			session: () => session.fromPartition("ao-agent-devtools"),
 			isCloudAgentViewer: (url) => cloudAgentProxy.isAgentBrowserUrl(url),
 			onPageDisconnected: (listener) => cloudAgentProxy.onPageDisconnected(listener),
-			onLoadFailed: () => dialog.showErrorBox("DevTools did not open", "This Cloud browser did not serve its DevTools. It may be offline or not support them yet."),
+			onLoadFailed: () => {
+				const messages = trayCatalogs[cachedUiLocale] ?? trayCatalogs.en;
+				dialog.showErrorBox(messages["browser.devToolsFailed"], messages["browser.devToolsUnavailable"]);
+			},
 		}),
 		mainWindow,
 		shellWebContents,

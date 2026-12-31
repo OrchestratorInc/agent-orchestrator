@@ -23,6 +23,19 @@ function fakeClient() {
 }
 
 describe("withBrowserPreferences", () => {
+	it("pins the preferences of a create whose response was lost", async () => {
+		const { client, createSession } = fakeClient();
+		createSession.mockRejectedValueOnce(new Error("offline"));
+		const local = vi.fn().mockReturnValueOnce(prefs).mockReturnValue({ colorScheme: "light" });
+		const wrapped = withBrowserPreferences(client, () => true, local);
+		const options = { idempotencyKey: "create" };
+		await expect(wrapped.createSession("org", base, options)).rejects.toThrow("offline");
+		await wrapped.createSession("org", base, options);
+		expect(createSession.mock.calls[1]).toEqual(createSession.mock.calls[0]);
+		await wrapped.createSession("org", base, { idempotencyKey: "other" });
+		expect(local).toHaveBeenCalledTimes(2);
+	});
+
 	it("adds the person's preferences to creates when the control plane takes them", async () => {
 		const { client, createSession, createStandaloneAgent } = fakeClient();
 		const wrapped = withBrowserPreferences(client, () => true, () => prefs);

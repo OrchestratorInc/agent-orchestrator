@@ -6,7 +6,7 @@ import { useCloudOffering } from "./useCloudOffering";
 
 /** Where a Cloud session's browser annotations go: the local daemon does not know the session. */
 export type CloudAnnotationTarget = {
-	client: Pick<CloudCpClient, "sendSessionMessage">;
+	client: Pick<CloudCpClient, "sendSessionMessage"> & Partial<Pick<CloudCpClient, "listChatEvents">>;
 	baseUrl: string;
 	userId: string;
 	orgId: string;

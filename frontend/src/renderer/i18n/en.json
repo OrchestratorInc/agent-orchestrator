@@ -1055,6 +1055,8 @@
 	"browser.downloads.clearAll": "Clear all",
 	"browser.openNewTab": "Open new tab",
 	"browser.pickElement": "Pick element",
+	"browser.devToolsFailed": "DevTools did not open",
+	"browser.devToolsUnavailable": "This Cloud browser may be offline or may not support DevTools yet.",
 	"browser.profile.defaultName": "Personal",
 	"browser.profile.temporary": "Temporary",
 	"browser.profile.label": "Profile",

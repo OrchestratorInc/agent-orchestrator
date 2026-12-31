@@ -6824,11 +6824,11 @@ describe("agent browser runtime", () => {
 			expect(capturePage).not.toHaveBeenCalled();
 		});
 
-		const annotateAgentPage = async () => {
+		const annotateAgentPage = async (initialPage = pageA) => {
 			const host = await openAgent();
 			await host.invoke("browser:selectTab", { viewId: host.viewId, tabId: "a1" });
 			const showPage = (url: string) => host.agent.emitConsoleMessage(0, report({ annotate: true, url }));
-			showPage(pageA);
+			showPage(initialPage);
 			await settle();
 			await host.invoke("browser:annotation:setMode", { viewId: host.viewId, enabled: true });
 			const last = (channel: string) => host.sent.filter((message) => message.channel === channel).at(-1)?.payload as Record<string, unknown> | undefined;
@@ -6838,6 +6838,15 @@ describe("agent browser runtime", () => {
 		};
 		const pageA = "https://a.example/";
 		const pageB = "https://b.example/";
+
+		it("keeps the annotation route beyond the end of a long displayed URL", async () => {
+			const prefix = pageA + "#" + "x".repeat(9000);
+			const url = prefix + "/orders";
+			const { agent, showPage, last } = await annotateAgentPage(url);
+			expect(agent.send).toHaveBeenCalledWith("browser:annotation:setMode", expect.objectContaining({ pageUrl: url }));
+			showPage(prefix + "/billing");
+			expect(last("browser:annotation:state")).toMatchObject({ pageKey: prefix + "/billing", stale: true });
+		});
 
 		it.each(["submit", "discard-all"])("only lets the toolbar %s the batch it shows, once every side is on that page", async (action) => {
 			const { showPage, last, act, actions } = await annotateAgentPage();

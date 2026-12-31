@@ -87,6 +87,7 @@ import {
 	isSameAnnotationBatch,
 	noteAnnotationArrival,
 	planAnnotationDelivery,
+	reconcileAnnotationDelivery,
 	type AnnotationDelivery,
 } from "../lib/annotation-delivery";
 import { uploadCloudAttachment } from "../lib/cloud-attachments";
@@ -285,7 +286,10 @@ export function useBrowserAnnotationQueue({
 				// A send from before the queue was reset may still be running.
 				if (previousTurn) await previousTurn;
 				if (delivery.batch !== annotationBatch(payload)) {
-					const pendingImages = annotationImages(delivery, payload);
+					const accepted = cloudTarget?.client.listChatEvents
+						? await reconcileAnnotationDelivery(delivery, payload, cloudTarget.client.listChatEvents, cloudTarget.orgId, sendSessionId)
+						: [];
+					const pendingImages = annotationImages(delivery, payload, accepted);
 					const images: BrowserAnnotationSnapshot[] = pendingImages.map(({ image }) => image);
 					let screenshotPaths: string[] = [];
 					let attachmentIds: string[] = [];
@@ -329,12 +333,18 @@ export function useBrowserAnnotationQueue({
 					message.attempted = true;
 					if (cloudTarget) {
 						const { attachmentIds, key, text } = message;
-						await cloudTarget.client.sendSessionMessage(
-							cloudTarget.orgId,
-							sendSessionId,
-							{ text, ...(attachmentIds.length > 0 ? { attachmentIds } : {}) },
-							{ idempotencyKey: key },
-						);
+						try {
+							await cloudTarget.client.sendSessionMessage(
+								cloudTarget.orgId,
+								sendSessionId,
+								{ text, ...(attachmentIds.length > 0 ? { attachmentIds } : {}) },
+								{ idempotencyKey: key },
+							);
+						} catch (error) {
+							const status = (error as { status?: number } | null)?.status;
+							message.uncertain ||= !status || status === 408 || status >= 500;
+							throw error;
+						}
 					} else {
 						const { error } = await client.POST("/api/v1/sessions/{sessionId}/send", {
 							params: { path: { sessionId: sendSessionId } },

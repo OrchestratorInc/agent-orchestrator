@@ -1052,6 +1052,8 @@
 	"browser.downloads.clearAll": "모두 지우기",
 	"browser.openNewTab": "새 탭 열기",
 	"browser.pickElement": "요소 선택",
+	"browser.devToolsFailed": "DevTools를 열 수 없습니다",
+	"browser.devToolsUnavailable": "이 클라우드 브라우저가 오프라인이거나 아직 DevTools를 지원하지 않을 수 있습니다.",
 	"browser.profile.defaultName": "개인",
 	"browser.profile.temporary": "임시",
 	"browser.profile.label": "프로필",

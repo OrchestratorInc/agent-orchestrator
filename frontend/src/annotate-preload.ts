@@ -22,7 +22,7 @@ import { promptPositionForRect, type AnnotationRectLike } from "./shared/browser
 import { createDictationController } from "./shared/dictation-controller";
 import { dictationIpc } from "./shared/dictation-ipc";
 import { DICTATION_METER_BARS, dictationMeterSteps, drawDictationBars, runDictationMeter } from "./shared/dictation-meter";
-import { webURL } from "./shared/remote-tab";
+import { annotationURL } from "./shared/remote-tab";
 import { isTrustedUserEvent } from "./shared/trusted-event";
 import { cssEase, EASE_IN_OUT, EASE_OUT, MOTION_MS, MOTION_S } from "./renderer/lib/motion";
 
@@ -436,7 +436,7 @@ async function submitBatch(): Promise<void> {
 	const mode = modeRun;
 	root.querySelectorAll<HTMLElement>(".chrome").forEach((item) => { item.hidden = true; });
 	await waitForPaint();
-	if (batch === discardedSession) return;
+	if (discardedSessions.has(batch)) return;
 	await ipcRenderer.invoke("browser:annotation:submit", { session: batch, run: mode });
 	if (run === remoteRun && mode === modeRun) setEnabled(false, "disabled");
 }
@@ -471,7 +471,7 @@ function discardAll(): void {
 	}
 	if (selectedElement && session.draft) restoreAdjustments(selectedElement, session.draft.adjustments);
 	const discardedUrl = heldSession?.page.url ?? session.page.url;
-	discardedSession = session;
+	discardedSessions.add(session);
 	session = createBrowserAnnotationSession(pageUrl(), pageTitle());
 	heldSession = null;
 	if (remote) dropRemoteWork();
@@ -2024,8 +2024,8 @@ let relocateAsked = 0;
 const relocateUsed = new Map<string, number>();
 /** The stored session after a viewer reload, until the viewer reports its page. */
 let heldSession: BrowserAnnotationSession | null = null;
-/** The batch last discarded, so a send still waiting for paint drops it. */
-let discardedSession: BrowserAnnotationSession | null = null;
+/** Discarded batches, so a send still waiting for paint drops it. */
+const discardedSessions = new WeakSet<BrowserAnnotationSession>();
 /** The page main took the held session from. */
 let heldPageUrl: string | null = null;
 let standInRoot: HTMLDivElement | null = null;
@@ -2081,7 +2081,7 @@ function notePage(value: unknown): void {
 	const page = value as { url?: unknown; title?: unknown } | null;
 	if (!page || typeof page !== "object" || typeof page.url !== "string" || page.url === "") return;
 	const known = remotePage.url !== "";
-	const url = webURL(page.url);
+	const url = annotationURL(page.url);
 	const moved = known && !samePage(remotePage.url, url);
 	remotePage = { url, title: url && typeof page.title === "string" ? page.title : "" };
 	if (!remote) return;

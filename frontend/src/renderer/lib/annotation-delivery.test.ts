@@ -1,6 +1,7 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { BrowserAnnotationSubmitPayload } from "../../shared/browser-annotations";
-import { annotationDelivery, annotationImages, noteAnnotationArrival, planAnnotationDelivery, type AnnotationDelivery } from "./annotation-delivery";
+import { annotationDelivery, annotationImages, noteAnnotationArrival, planAnnotationDelivery, reconcileAnnotationDelivery, type AnnotationDelivery } from "./annotation-delivery";
 
 const batch = (...versions: string[]) =>
 	({
@@ -16,6 +17,22 @@ const plan = (delivery: AnnotationDelivery, payload: BrowserAnnotationSubmitPayl
 	);
 
 describe("annotation delivery", () => {
+	it.each([true, false])("checks a mixed part before replacing it after a lost response (accepted: %s)", async (accepted) => {
+		const delivery = annotationDelivery(new Map(), "page");
+		planAnnotationDelivery(delivery, batch("a@1", "b@1"), [], () => [
+			{ text: "both", delivers: { "a@1": Infinity, "b@1": Infinity } },
+		]);
+		const head = delivery.pending[0]!;
+		head.attempted = head.uncertain = true;
+		const changed = batch("a@1", "b@2");
+		await reconcileAnnotationDelivery(delivery, changed, async () => ({
+			events: accepted ? [{ type: "chat.user_message", sequence: 1, createdAt: "", sessionId: "s", payload: { clientMessageId: head.key } }] : [],
+			hasMore: false, nextAfter: 1,
+		}), "org", "s");
+		plan(delivery, changed);
+		expect(delivery.pending.map(({ text }) => text)).toEqual(accepted ? ["b@2"] : ["a@1", "b@2"]);
+	});
+
 	it("keeps the failed last part's files and only stages new screenshots when a comment is added", () => {
 		const delivery = annotationDelivery(new Map(), "page");
 		const original = batch("a@1");

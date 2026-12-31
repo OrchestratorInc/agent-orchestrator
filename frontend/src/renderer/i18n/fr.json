@@ -1076,6 +1076,8 @@
 	"browser.downloads.clearAll": "Tout effacer",
 	"browser.openNewTab": "Ouvrir un nouvel onglet",
 	"browser.pickElement": "Sélectionner un élément",
+	"browser.devToolsFailed": "Impossible d’ouvrir DevTools",
+	"browser.devToolsUnavailable": "Ce navigateur Cloud est peut-être hors ligne ou ne prend pas encore en charge DevTools.",
 	"browser.profile.defaultName": "Personnel",
 	"browser.profile.temporary": "Temporaire",
 	"browser.profile.label": "Profil",
