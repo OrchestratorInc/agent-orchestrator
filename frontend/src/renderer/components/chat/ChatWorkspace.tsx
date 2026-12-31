@@ -2070,6 +2070,7 @@ function ChatWorkspaceContent({
 	const stableInterrupt = useStableCallback(onInterrupt);
 	const stableContinueTurn = useStableCallback(onContinueTurn);
 	const stableSteer = useStableCallback(onSteer);
+	const stablePrepareSend = useStableCallback(onPrepareSend);
 	const onSteerRef = useRef(onSteer);
 	onSteerRef.current = onSteer;
 	const beginQueuedEdit = useCallback(
@@ -3625,7 +3626,7 @@ function ChatWorkspaceContent({
 										parkUnsentSends={parkUnsentSends}
 										steerOutcomes={steerOutcomes}
 										steerHistoryRead={steerHistoryRead}
-										onPrepareSend={newWorkDisabled ? undefined : onPrepareSend}
+										onPrepareSend={newWorkDisabled || !onPrepareSend ? undefined : stablePrepareSend}
 									/>}
 								</div>
 								{conversationEmpty && composerTray ? <div className="chat-composer-tray flex items-center">{composerTray}</div> : null}

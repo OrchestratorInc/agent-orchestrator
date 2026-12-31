@@ -131,7 +131,7 @@ export type CloudSteerOutcomes = ReadonlyMap<string, { state: "pending" | "steer
 
 export interface PreparedSend {
 	text: string;
-	files: { id: string; name: string; mimeType: string; bytes?: number; file?: Blob; data?: string }[];
+	files: { id: string; name: string; mimeType: string; bytes?: number; file?: Blob; data?: string; stagedPath?: string }[];
 	mentions?: ComposerMention[];
 	steer: boolean;
 }
