@@ -219,6 +219,18 @@ export function senderHostOf(item: ConversationItem): SenderHost | undefined {
 	return host?.hostId && host.sessionId ? host : undefined;
 }
 
+/** The session and machine a relayed message's label names; null for an agent the user ran outside AO (`codex on <machine>`). */
+function remoteSenderIn(name: string): RegExpExecArray | null {
+	return Object.hasOwn(AGENT_LABELS, name.split(" ")[0]!) ? null : REMOTE_SENDER.exec(name);
+}
+
+/** Whether a session on another machine sent this. One from before senders carried their machine shows only in its label, by a session's numbered id. */
+export function sentFromAnotherMachine(item: ConversationItem): boolean {
+	if (senderHostOf(item)) return true;
+	const via = relayedVia(item);
+	return Boolean(via && !via.automation && /-\d+$/.test(remoteSenderIn(via.name)?.[1] ?? ""));
+}
+
 /** Reads the lists of every connected machine a chat's relayed senders ran on, so their cards draw resolved. */
 export function usePreloadSenderHosts(items: readonly ConversationItem[] | undefined): void {
 	const queryClient = useContext(QueryClientContext);
@@ -902,7 +914,7 @@ export function FromAgent({ item, queued, status, children }: { item: Conversati
 			</SenderBubble>
 		);
 		const senderHost = senderHostOf(item);
-		const remote = senderHost || terminal || grokBot || harness ? null : REMOTE_SENDER.exec(via.name);
+		const remote = senderHost ? null : remoteSenderIn(via.name);
 		return (
 			<>
 				{senderHost ? (
