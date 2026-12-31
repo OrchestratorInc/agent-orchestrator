@@ -72,6 +72,7 @@ const config = mergeConfig(loaded.config, {
 		rollupOptions: {
 			input: inputs,
 			preserveEntrySignatures: "exports-only",
+			output: { codeSplitting: { groups: [{ name: "shared", minShareCount: 2 }] } },
 		},
 	},
 });
