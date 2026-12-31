@@ -86,6 +86,24 @@ A direct plaintext LAN or `100.x` Tailscale address remains suitable only for a 
 
 Do not point `tailscale serve`, a public proxy, or port forwarding at the unauthenticated primary daemon. Orchestrator's secure endpoint setup targets the separate authenticated mobile listener.
 
+## Local only
+
+Turn on **Settings → General → Privacy → Local only** to limit where Orchestrator connects. On its own, it then contacts only your AI providers, your Git host and your own devices over Tailscale. The app asks first, then restarts. On a computer without the app, run `ao serve --local-only`; the choice is saved for that data directory until you run `ao serve --local-only=false`. If a daemon is already running with the other setting, either command saves the choice and says to run `ao stop`, then `ao serve`. A daemon that starts with `AO_LOCAL_ONLY=1` also saves the choice, and the app cannot turn it off while that variable is set. If the app started without Local only, it works as before until that daemon is ready, then restarts once to follow it.
+
+While it is on:
+
+| Stops | Still works |
+| --- | --- |
+| Usage analytics, error reports and feature flags; a paired phone follows when it next connects | Agents, and their connection to the AI provider |
+| Orchestrator Cloud, sign-in and this computer's account link | Pull requests, checks and issues on your Git host |
+| The internet tunnel and the local network port | Your own devices, over Tailscale |
+| Automatic checks for app and agent updates | **Check for updates** when you choose it |
+| Price and spell-check downloads, phone notifications, the [notification webhook](/plugins/notifiers/webhook) and link previews | Things you start, such as installing an agent or adding a connector |
+
+No other setting or environment variable turns one of these back on. Usage costs keep the prices already on this computer, and show no cost where there are none. Turning Local only on removes the account link and turns **Use Tailscale** on. Turning it off leaves **Use Tailscale** on. If you are still signed in and your account still lists this computer, it is linked again, as when you sign out and back in; to prevent that, remove it from your account. A saved remote host stays in the list but connects only at a Tailscale address (`*.ts.net`, `100.x` or its IPv6 address). `ao doctor` shows when it is on.
+
+Local only covers Orchestrator itself. Agents, and the commands, connectors and MCP servers they use, make their own connections, and some agents check for updates or send usage data on their own. Pages you open in the Browser panel, and pictures and pages an agent shows in chat, also load as usual. To control those, use each tool's own settings or a firewall.
+
 ## Security model
 
 - The primary API stays on `127.0.0.1`, with no network-facing bind or added authentication. Its host cannot be changed; do not expose it with `HOST=0.0.0.0`, a public reverse proxy, or port forwarding.
