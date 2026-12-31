@@ -5888,12 +5888,17 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 .chat-scroll-viewport {
 	scrollbar-width: none;
-	/* The timeline anchors rows itself; the browser's scroll anchoring would fight it. */
+	/* Spacer-driven prompt pinning fights the browser's own scroll anchoring. */
 	overflow-anchor: none;
 }
 
 .chat-scroll-viewport::-webkit-scrollbar {
 	display: none;
+}
+
+.chat-prompt-spacer {
+	flex-shrink: 0;
+	pointer-events: none;
 }
 
 .chat-scroll-track {

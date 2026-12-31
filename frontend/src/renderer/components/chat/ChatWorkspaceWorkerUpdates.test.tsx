@@ -2315,6 +2315,32 @@ describe("Orchestrator V2 chat", () => {
 			expect(screen.getByText(/may not have received this message/)).toBeInTheDocument();
 		});
 
+		it("adds the user's latest message under the last one in bubbles, and keeps room under it in the full chat", () => {
+			const heights = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
+			const range = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(1000);
+			const scrolled = vi.spyOn(Element.prototype, "scrollTop", "get").mockReturnValue(0);
+			const tops = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+				return new DOMRect(0, this.dataset.chatFocusId === "steer-1" ? 900 : this.hasAttribute("data-chat-scroll-anchor") ? 700 : 0, 480, 40);
+			});
+			const joined: ConversationActivity = {
+				kind: "activity", id: "steer-1", turnId: "t3", sequence: 50, revision: 0, activityKind: "system", status: "completed",
+				summary: "What is the status?", createdAt: at(5), detail: { event: "steer", origin: "human", text: "What is the status?" },
+			};
+			const room = () => Number.parseFloat(screen.getByTestId("chat-prompt-spacer").style.height || "0");
+			const sent = show(running("t3", [human("t3", 3, "Check CI")]));
+			expect(room()).toBe(0);
+			sent.unmount();
+			const joinedBubbles = show(running("t3", [wake, busy, joined]));
+			expect(room()).toBe(0);
+			joinedBubbles.unmount();
+			const full = show(running("t3", [human("t3", 3, "Check CI")]), {}, false);
+			expect(room()).toBe(800 - 160 - 300);
+			full.unmount();
+			show(running("t3", [wake, busy, joined]), {}, false);
+			expect(room()).toBe(800 - 160 - 100);
+			for (const spy of [heights, range, scrolled, tops]) spy.mockRestore();
+		});
+
 		it("shows a message sent during background work in the chat, not the queue, and its answer once it joins", () => {
 			const ask = { ...human("t4", 4, "What is the status?"), clientMessageId: "ask-1", delivery: "queued" as const };
 			const waiting = show(running("t3", [wake, busy, ask], ["t4"]));
