@@ -47,6 +47,7 @@ import { aoBridge } from "../../../lib/bridge";
 import { clientForSessionHost, labelForHost } from "../../../lib/host-clients";
 import { LOCAL_HOST } from "../../../lib/hosts";
 import { useUiStore, type HarnessDiagnosticsRequest } from "../../../stores/ui-store";
+import { Button } from "../../ui/button";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { describeHarness, reportsAuthDiagnostic, supportsUpdate, type AgentAuthState, type AgentOperation, type HarnessDetails, type OperationAttempt } from "./describe-harness";
 import { HarnessAccountTab } from "./HarnessAccountTab";
@@ -367,6 +368,25 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		void refresh();
 		return () => { active = false; clearTimeout(retryTimer); };
 	}, [authPlansKey, client, hostId, installerKey, jobsKey, queryClient, readinessKey]);
+
+	const cliLoginOnOwnRow = useCallback((agentId: AgentId) => agentAccountProviderFor(agentId) !== null
+		&& followsSavedAccount(queryClient.getQueryData<AgentReadiness>(readinessKey)?.agents.find((agent) => agent.id === agentId)), [queryClient, readinessKey]);
+
+	// A "Log in" shortcut elsewhere (the task composer's model error) lands here
+	// and starts the same login flow the row's own button would, exactly once.
+	const startAuthRef = useRef<(agentId: AgentId) => Promise<boolean>>(async () => false);
+	useEffect(() => {
+		if (!startLogin || autoLoginHandledRef.current || !targetAgentId) return;
+		if (agents.isPending || !authPlans.isSuccess) return;
+		autoLoginHandledRef.current = true;
+		const plan = agentAuthPlans.get(targetAgentId);
+		if (!plan || !plan.available || plan.action === "instructions") return;
+		// New tasks start on a saved account: the CLI's own login would not fix
+		// them, so the page opens on the accounts list instead.
+		if (cliLoginOnOwnRow(targetAgentId)) return;
+		void startAuthRef.current(targetAgentId);
+	}, [agentAuthPlans, agents.isPending, authPlans.isSuccess, cliLoginOnOwnRow, startLogin, targetAgentId]);
+
 	useEffect(() => {
 		if (focusHandledRef.current || !targetAgentId) return;
 		if (agents.isPending || installers.isPending || jobs.isPending || authPlans.isPending) return;
@@ -381,7 +401,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		if (jobMatches || showDiagnostics?.error) {
 			focusDiagnosticsRef.current = true;
 			setExpandedDiagnostics((current) => ({ ...current, [targetAgentId]: true }));
-		} else {
+		} else if (uiLoginAgentRef.current !== targetAgentId) {
 			focusPrimaryAction(targetAgentId);
 		}
 		openDetail(targetAgentId);
@@ -414,24 +434,6 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		if (!split || selectedAgentRef.current !== null || rows.length === 0) return;
 		openDetail(rows[0]);
 	});
-
-	const cliLoginOnOwnRow = useCallback((agentId: AgentId) => agentAccountProviderFor(agentId) !== null
-		&& followsSavedAccount(queryClient.getQueryData<AgentReadiness>(readinessKey)?.agents.find((agent) => agent.id === agentId)), [queryClient, readinessKey]);
-
-	// A "Log in" shortcut elsewhere (the task composer's model error) lands here
-	// and starts the same login flow the row's own button would, exactly once.
-	const startAuthRef = useRef<(agentId: AgentId) => Promise<boolean>>(async () => false);
-	useEffect(() => {
-		if (!startLogin || autoLoginHandledRef.current || !targetAgentId) return;
-		if (agents.isPending || !authPlans.isSuccess) return;
-		autoLoginHandledRef.current = true;
-		const plan = agentAuthPlans.get(targetAgentId);
-		if (!plan || !plan.available || plan.action === "instructions") return;
-		// New tasks start on a saved account: the CLI's own login would not fix
-		// them, so the page opens on the accounts list instead.
-		if (cliLoginOnOwnRow(targetAgentId)) return;
-		void startAuthRef.current(targetAgentId);
-	}, [agentAuthPlans, agents.isPending, authPlans.isSuccess, cliLoginOnOwnRow, startLogin, targetAgentId]);
 
 	useEffect(() => {
 		for (const job of jobs.data ?? []) {
