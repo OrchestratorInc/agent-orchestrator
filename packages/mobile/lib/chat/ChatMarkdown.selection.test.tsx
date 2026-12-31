@@ -28,7 +28,7 @@ vi.mock("../ThemeProvider", () => ({
 	useThemedStyles: (factory: (theme: Record<string, string>) => unknown) => factory(theme),
 }));
 
-import { ChatLinkProvider, ChatMarkdown, SelectableResponseText } from "./ChatMarkdown";
+import { ThumbnailImages, ChatLinkProvider, ChatMarkdown, SelectableResponseText } from "./ChatMarkdown";
 import { FilesNavigationContext } from "../files/navigation";
 import { parseBlocks } from "./markdownBlocks";
 import * as androidSelection from "./useAndroidResponseSelection";
@@ -599,4 +599,33 @@ describe("one line height per native paragraph", () => {
 		expect(textOf(root as never)).toBe("Title\n\nFirst paragraph.\n\nSecond paragraph.");
 		act(() => renderer.unmount());
 	});
+});
+
+it("waits for a replacement sibling URI and renders the text when that image is unavailable", () => {
+	let renderer!: ReactTestRenderer;
+	const paint = vi.fn();
+	const tracker = { pending: 0, ready() { if (!this.pending) paint(); } };
+	const card = (version: number) => (
+		<ThumbnailImages.Provider value={tracker}>
+			<ChatMarkdown text={"Report\n\n![First](a.png)\n\n![Second](b.png)"} resolveImage={(url) => ({ uri: url === "a.png" ? url : url + version })} />
+		</ThumbnailImages.Provider>
+	);
+	const images = () => renderer.root.findAll((node) => typeof node.props.onDisplay === "function");
+	act(() => { renderer = create(card(1)); });
+	try {
+		expect(tracker.pending).toBe(2);
+		act(() => images()[1].props.onDisplay());
+		act(() => {
+			images()[0].props.onDisplay();
+			renderer.update(card(2));
+		});
+		expect(tracker.pending).toBe(1);
+		expect(paint).not.toHaveBeenCalled();
+		act(() => images()[1].props.onError());
+		expect(paint).toHaveBeenCalledTimes(1);
+		expect(textOf(renderer.root)).toContain("Report");
+		expect(textOf(renderer.root)).toContain("Image unavailable");
+	} finally {
+		act(() => renderer.unmount());
+	}
 });

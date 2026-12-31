@@ -71,6 +71,19 @@ func TestSpawnRecordsOneParentActionAndDedupsReplay(t *testing.T) {
 	}
 }
 
+func TestChatOpenedInATabLeavesNothingInItsParentsChat(t *testing.T) {
+	svc, st, fc := actionFixture(t)
+	st.sessions["parent"] = domain.SessionRecord{ID: "parent", ProjectID: "mer"}
+	fc.spawnRecord = domain.SessionRecord{ID: "child", ProjectID: "mer", Kind: domain.KindSubagent, StartedByUser: true}
+	cfg := ports.SpawnConfig{Kind: domain.KindSubagent, Harness: "codex", ParentSessionID: "parent"}
+	if _, _, _, err := svc.Spawn(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.activities) != 0 {
+		t.Fatalf("activities = %+v, want none", st.activities)
+	}
+}
+
 func TestSpawnFailureAndCancellationStayOneAction(t *testing.T) {
 	svc, st, fc := actionFixture(t)
 	fc.spawnErr = context.Canceled
@@ -437,5 +450,26 @@ func TestActionJoinsTheCallersRunningTurn(t *testing.T) {
 	}
 	if got := spawn(t, caller.With(context.Background(), "parent"), nil).TurnID; got != "" {
 		t.Fatalf("idle: turn = %q", got)
+	}
+}
+
+// A routine's hidden worker is marked on its spawn, so the chat hides it by that flag, never by its name.
+func TestSpawnMarksARoutineWorker(t *testing.T) {
+	for _, tc := range []struct {
+		output domain.RequestedOutput
+		want   bool
+	}{{domain.RequestedOutputRoutine, true}, {"", false}} {
+		svc, st, fc := actionFixture(t)
+		fc.spawnRecord = domain.SessionRecord{ID: "child", ProjectID: "mer", DisplayName: "Routine: dependency bump", Harness: "codex"}
+		cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: "codex", ParentSessionID: "parent", ClientRequestID: "req", RequestedOutput: tc.output}
+		if _, _, _, err := svc.Spawn(context.Background(), cfg); err != nil {
+			t.Fatal(err)
+		}
+		if len(st.activities) != 1 {
+			t.Fatalf("output %q: activities = %d", tc.output, len(st.activities))
+		}
+		if got := decodeAction(t, st.activities[0]).Routine; got != tc.want {
+			t.Fatalf("output %q: routine = %v, want %v", tc.output, got, tc.want)
+		}
 	}
 }

@@ -96,4 +96,32 @@ func TestAgyScanUsesEligibleCWDAndNativeIdentity(t *testing.T) {
 	if len(store.sessions) != 1 || store.sessions[0].Mode != domain.SessionModeChat || store.sessions[0].Metadata.AgentSessionID != id || store.sessions[0].Metadata.ImportSource.Fingerprint == "" {
 		t.Fatalf("sessions = %+v", store.sessions)
 	}
+
+	summaries := filepath.Join(root, agy.CLIStorageDir, "conversation_summaries.db")
+	sdb, err := sql.Open("sqlite", summaries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY,title TEXT NOT NULL DEFAULT '')", "INSERT INTO conversation_summaries VALUES('" + id + "','Renamed in Agy')"} {
+		if _, err := sdb.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := sdb.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readAgyTranscript(context.Background(), root, path); err != nil || got.title != "Renamed in Agy" {
+		t.Fatalf("renamed title = %q,%v", got.title, err)
+	}
+	for _, sidecar := range []string{"-wal", "-shm", "-journal"} {
+		if _, err := os.Stat(summaries + sidecar); !os.IsNotExist(err) {
+			t.Fatalf("title read wrote %s: %v", sidecar, err)
+		}
+	}
+	if err := os.WriteFile(summaries+"-journal", []byte("hot"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readAgyTranscript(context.Background(), root, path); err != nil || got.title != "continue my Agy chat" {
+		t.Fatalf("title with an active summary journal = %q,%v", got.title, err)
+	}
 }

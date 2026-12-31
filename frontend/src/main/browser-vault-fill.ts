@@ -3,7 +3,7 @@
 // the session's redactor scrubs the value from every later result.
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { randomBytes } from "node:crypto";
-import { MIN_REDACT_LENGTH, SECRET_MASK, createRedactor, normalizeVaultOrigin, secureCredentialOrigin, type Redactor } from "./browser-vault";
+import { MIN_REDACT_LENGTH, SECRET_MASK, createRedactor, loopbackCredentialOrigin, normalizeVaultOrigin, secureCredentialOrigin, type Redactor } from "./browser-vault";
 import type { VaultField, VaultItemSummary, VaultStore } from "./browser-vault-store";
 
 export type CdpLike = {
@@ -286,8 +286,11 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
     if (origin !== target.approvedOrigin) {
       throw new FillRefused(`The page is on ${origin}, not the approved ${target.approvedOrigin}`, "origin changed");
     }
+    if (loopbackCredentialOrigin(origin) || loopbackCredentialOrigin(originOf(frame.url))) {
+      throw new FillRefused(`Saved credentials cannot be filled automatically on loopback origin ${origin}`, "loopback origin");
+    }
     if (field !== "username" && (!secureTransport(origin) || !secureTransport(originOf(frame.url)))) {
-      throw new FillRefused(`Saved secrets are only filled over HTTPS (or on this computer); ${origin} is not`, "insecure transport");
+      throw new FillRefused(`Saved secrets are only filled over HTTPS; ${origin} is not`, "insecure transport");
     }
     const ensureLive = () => {
       if (target.signal?.aborted) throw new FillRefused("The command was cancelled before the fill", "cancelled");
@@ -384,10 +387,13 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
       throw new FillRefused(`"${item.label}" has no 2FA key for the code field on this page`, "no 2FA key");
     }
     const origin = originOf(target.pageURL());
+    if (loopbackCredentialOrigin(origin)) {
+      throw new FillRefused(`Saved credentials cannot be filled automatically on loopback origin ${origin}`, "loopback origin");
+    }
     for (const role of planned) {
       if (role === "username") continue;
       if (!secureTransport(origin)) {
-        throw new FillRefused(`Saved secrets are only filled over HTTPS (or on this computer); ${origin} is not`, "insecure transport");
+        throw new FillRefused(`Saved secrets are only filled over HTTPS; ${origin} is not`, "insecure transport");
       }
       if (role === "password") {
         const secret = await options.store.resolveSecret({ itemId: item.id, field: role, pageURL: target.pageURL(), projectId: target.projectId });
@@ -424,6 +430,9 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
       const pageURL = target.pageURL();
       const origin = originOf(pageURL);
       const base = { origin, pageUrl: pageURL, pageTitle: target.pageTitle?.() ?? "" };
+      if (loopbackCredentialOrigin(origin) || loopbackCredentialOrigin(pageURL)) {
+        return base;
+      }
       let item: VaultItemSummary;
       if (request.itemId) {
         item = await itemFor(request.itemId);

@@ -21,8 +21,13 @@ export function createArtifactSearchEngine(exceptions) {
       if (!/ {2}/.test(ascii)) return { text: ascii, starts: [], ends: [], identity: true };
     }
     var text = "", starts = [], ends = [], count = 0;
+    function narrow(c) {
+      var code = c.charCodeAt(0);
+      return (code >= 0xFF10 && code <= 0xFF19) || (code >= 0xFF21 && code <= 0xFF3A) || (code >= 0xFF41 && code <= 0xFF5A)
+        ? String.fromCharCode(code - 0xFEE0) : c;
+    }
     for (var item of new Intl.Segmenter("und", { granularity: "grapheme" }).segment(source)) {
-      var value = Array.from(item.segment.normalize("NFD"), function (c) { return exceptions[c] || c.toLowerCase(); }).join("");
+      var value = Array.from(item.segment.normalize("NFD"), function (c) { var folded = narrow(c); return exceptions[folded] || folded.toLowerCase(); }).join("");
       for (var c of value) {
         var next = /[\p{White_Space}\uFEFF]/u.test(c) ? " " : c;
         if (next === " " && text.endsWith(" ")) { ends[ends.length - 1] = item.index + item.segment.length; continue; }

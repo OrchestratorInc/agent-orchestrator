@@ -1,10 +1,11 @@
-import { Host, Picker, Text } from "@expo/ui/swift-ui";
+import { Picker, Text } from "@expo/ui/swift-ui";
 import { pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
 import { StyleSheet, View } from "react-native";
 import { haptics } from "./haptics";
 import { reviewCommentViewLabel, reviewCommentViews, type ReviewCommentFilterProps, type ReviewCommentView } from "./review-comment-filter.types";
 import { useThemeState } from "./ThemeProvider";
 import { gutter, space } from "./tokens";
+import { InlineHost } from "./native-host";
 
 export type { ReviewCommentFilterProps } from "./review-comment-filter.types";
 
@@ -17,7 +18,7 @@ export function ReviewCommentFilter({ view, counts, onChange }: ReviewCommentFil
 	const { scheme } = useThemeState();
 	return (
 		<View style={styles.slot}>
-			<Host matchContents={{ vertical: true }} colorScheme={scheme}>
+			<InlineHost matchContents={{ vertical: true }} colorScheme={scheme}>
 				<Picker<ReviewCommentView>
 					label="Review comments"
 					selection={view}
@@ -35,7 +36,7 @@ export function ReviewCommentFilter({ view, counts, onChange }: ReviewCommentFil
 						</Text>
 					))}
 				</Picker>
-			</Host>
+			</InlineHost>
 		</View>
 	);
 }

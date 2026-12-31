@@ -1,6 +1,5 @@
-import { Host } from "@expo/ui";
 import { Button, Form, HStack, Image, Label, ProgressView, Section, Spacer, Text, Toggle, VStack } from "@expo/ui/swift-ui";
-import { accessibilityHint, disabled, foregroundStyle, listRowBackground, scrollContentBackground, tint } from "@expo/ui/swift-ui/modifiers";
+import { accessibilityHint, disabled, foregroundStyle, listRowBackground, scrollContentBackground, scrollIndicators, tint } from "@expo/ui/swift-ui/modifiers";
 import { StyleSheet, View } from "react-native";
 import type { ReviewActionsSheetProps, ReviewPolicyRow } from "./review-actions-sheet.types";
 import { ReviewerPicker } from "./reviewer-picker.ios";
@@ -13,6 +12,7 @@ import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
 import { sheetInset, space } from "./tokens";
 import { SheetHeader } from "./ui";
 import { useAnnounceAlerts } from "./useAnnounceAlerts";
+import { ScreenHost } from "./native-host";
 
 /**
  * The review actions sheet as a SwiftUI Form: switches, menu pickers and
@@ -29,8 +29,8 @@ export function ReviewActionsSheet({ subtitle, alerts, policies, locked, onPolic
 	return (
 		<View style={styles.screen}>
 			<View style={styles.header}><SheetHeader title="Review actions" subtitle={subtitle} /></View>
-			<Host style={styles.form} colorScheme={scheme}>
-				<Form modifiers={[scrollContentBackground("hidden")]}>
+			<ScreenHost style={styles.form} colorScheme={scheme}>
+				<Form modifiers={[scrollContentBackground("hidden"), scrollIndicators("hidden")]}>
 					{alerts.length ? (
 						<Section>
 							{alerts.map((alert) => <Label key={alert} title={alert} systemImage={symbols.warning.ios} modifiers={[appFont("subheadline"), foregroundStyle(t.red), row]} />)}
@@ -66,7 +66,7 @@ export function ReviewActionsSheet({ subtitle, alerts, policies, locked, onPolic
 						</Section>
 					) : null}
 				</Form>
-			</Host>
+			</ScreenHost>
 		</View>
 	);
 }
