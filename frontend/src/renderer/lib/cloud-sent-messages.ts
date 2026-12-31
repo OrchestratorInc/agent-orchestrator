@@ -17,6 +17,8 @@ export interface CloudSentMessage {
 	turnId?: string;
 	steerInto?: string;
 	wakes?: boolean;
+	/** The start failure already known when it was sent. */
+	startFailedAt?: string;
 	/** Refused, or no answer came: not shown, but its event is still known if it arrives. */
 	unanswered?: boolean;
 }
@@ -66,13 +68,14 @@ export interface CloudChatLog {
 	events: CloudCpClientEvent[];
 	/** By turn. */
 	sentIds: ReadonlyMap<string, string>;
-	wakingTurnIds: ReadonlySet<string>;
+	/** The turns sent here to wake the session, each with the start failure already known then. */
+	wakingTurnIds: ReadonlyMap<string, string | undefined>;
 }
 
 /** A person's chat.user_message does not carry the id it was sent under, so an unanswered send is matched by author, text and place. */
 export function withCloudSends(events: CloudCpClientEvent[], sends: readonly CloudSentMessage[], viewerUserId: string | undefined): CloudChatLog {
 	const sentIds = new Map<string, string>();
-	const wakingTurnIds = new Set<string>();
+	const wakingTurnIds = new Map<string, string | undefined>();
 	if (sends.length === 0) return { events, sentIds, wakingTurnIds };
 	const own = new Map<string, CloudCpClientEvent>();
 	const steers = new Set<unknown>();
@@ -114,7 +117,7 @@ export function withCloudSends(events: CloudCpClientEvent[], sends: readonly Clo
 			continue;
 		}
 		const turnId = turnOf.get(sent) ?? `${LOCAL_TURN_PREFIX}${sent.clientMessageId}`;
-		if (sent.wakes) wakingTurnIds.add(turnId);
+		if (sent.wakes) wakingTurnIds.set(turnId, sent.startFailedAt);
 		if (sent.unanswered) continue;
 		if (!own.has(turnId) && !read) {
 			sentIds.set(turnId, sent.clientMessageId);
@@ -131,7 +134,7 @@ export type CloudSteerOutcomes = ReadonlyMap<string, { state: "pending" | "steer
 
 export interface PreparedSend {
 	text: string;
-	files: { id: string; name: string; mimeType: string; bytes?: number; file?: Blob; data?: string }[];
+	files: { id: string; name: string; mimeType: string; bytes?: number; file?: Blob; data?: string; stagedPath?: string }[];
 	mentions?: ComposerMention[];
 	steer: boolean;
 }

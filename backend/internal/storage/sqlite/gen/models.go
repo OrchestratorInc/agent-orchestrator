@@ -533,6 +533,7 @@ type ConversationTurn struct {
 	ReasoningEffort                string
 	UsageLimitArmVersion           int64
 	UsageLimitRequiresVerification int64
+	QuickRepliesJson               string
 }
 
 type DeletedSessionAccountUsage struct {

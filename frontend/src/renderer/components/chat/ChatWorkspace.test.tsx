@@ -3163,7 +3163,7 @@ describe("ChatWorkspace timeline", () => {
 			</BubbleReplies.Provider>,
 		);
 		const row = screen.getByText("Second ask").closest("[data-chat-turn]");
-		expect(row).not.toHaveAttribute("data-bubble-joined");
+		expect(row).toHaveStyle({ paddingTop: "12px" });
 	});
 
 	it("does not stop a bubbles chat's turn on Escape: it has no Stop", () => {
@@ -3494,6 +3494,151 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("Search issues")).toBeInTheDocument();
 		expect(screen.getAllByTestId("reported-artifact-row")).toHaveLength(2);
 		expect(screen.getByText("Claimed a pull request")).toBeInTheDocument();
+	});
+
+	it.each([
+		["a Codex question asked without waiting", "codex-async-1", { inputAsync: true }],
+		["an ask_user question stored with no turn", "ao-ask-1", {}],
+	])("keeps %s where it was asked in the running turn, above the work after it", (_name, requestId, extra) => {
+		const turnId = "live-turn-question";
+		const at = (second: number) => `2026-08-11T10:01:${String(second).padStart(2, "0")}Z`;
+		const activity = (id: string, sequence: number, fields: Pick<ConversationActivity, "activityKind" | "status" | "summary" | "detail">) => ({
+			kind: "activity" as const, id, turnId, sequence, revision: 0, createdAt: at(sequence), ...fields,
+		});
+		const say = (id: string, sequence: number, text: string) => ({
+			kind: "message" as const, id, turnId, sequence, revision: 0, role: "assistant" as const, origin: "provider" as const, text, streaming: false, createdAt: at(sequence),
+		});
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			controller: { state: "busy" },
+			latestSequence: 6,
+			turns: [{ id: turnId, state: "running", requestedAt: at(0), startedAt: at(0) }],
+			items: [
+				{ kind: "message", id: "prompt", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Profile the Android build", streaming: false, createdAt: at(1) },
+				say("before", 2, "I need the phone connected."),
+				{
+					...activity("question", 3, {
+						activityKind: "user_input", status: "resolved", summary: "Is the Pixel connected?",
+						detail: { ...extra, inputMode: "form", message: "Is the Pixel connected?", schema: { type: "object", properties: { answer: { type: "string", title: "Answer" } } } },
+					}),
+					turnId: undefined, requestId, inputResponse: { action: "accept" as const, content: { answer: "Pixel selected and unlocked" } },
+				},
+				say("after", 4, "The Pixel is connected, recording a trace."),
+				say("later", 5, "Both traces are in."),
+				activity("trace", 6, { activityKind: "command", status: "completed", summary: "adb shell perfetto", detail: { command: "adb shell perfetto" } }),
+			],
+		};
+
+		render(<ChatWorkspace snapshot={snapshot} />);
+
+		const before = (first: Element, second: Element) => expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		const question = screen.getByText("Pixel selected and unlocked");
+		before(screen.getByText("I need the phone connected."), question);
+		before(question, screen.getByText("The Pixel is connected, recording a trace."));
+		before(question, screen.getByText("Both traces are in."));
+		before(screen.getByText("Both traces are in."), screen.getByTestId("live-working-label"));
+	});
+
+	it("keeps a question asked mid-turn above that turn's reply once it settles, past a follow-up queued before it, and one asked after the turn below it", () => {
+		const at = (second: number) => `2026-08-11T10:01:${String(second).padStart(2, "0")}Z`;
+		const question = (id: string, sequence: number, created: number, answer: string): ConversationActivity => ({
+			kind: "activity" as const, id, sequence, revision: 0, createdAt: at(created),
+			activityKind: "user_input" as const, status: "resolved" as const, summary: id, requestId: `codex-${id}`,
+			detail: { inputAsync: true, inputMode: "form", message: id, schema: { type: "object", properties: { answer: { type: "string", title: "Answer" } } } },
+			inputResponse: { action: "accept" as const, content: { answer } },
+		});
+		const message = (id: string, turnId: string, sequence: number, role: "user" | "assistant", text: string) => ({
+			kind: "message" as const, id, turnId, sequence, revision: 0, role, origin: role === "user" ? "human" as const : "provider" as const, text, streaming: false, createdAt: at(sequence),
+		});
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			latestSequence: 7,
+			turns: [
+				{ id: "asked", state: "completed", requestedAt: at(0), startedAt: at(0), completedAt: at(20) },
+				{ id: "follow-up", state: "queued", requestedAt: at(3) },
+			],
+			items: [
+				message("prompt", "asked", 1, "user", "Profile the Android build"),
+				message("before", "asked", 2, "assistant", "I need the phone connected."),
+				message("queued", "follow-up", 3, "user", "Then do iOS"),
+				question("Is the Pixel connected?", 4, 4, "Pixel selected and unlocked"),
+				message("after", "asked", 5, "assistant", "Recording a trace."),
+				message("reply", "asked", 6, "assistant", "The long frame starts when a code block is measured."),
+				question("Anything else to profile?", 7, 30, "Not today"),
+			],
+		};
+
+		render(<ChatWorkspace snapshot={snapshot} />);
+
+		const before = (first: Element, second: Element) => expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		const reply = screen.getByText("The long frame starts when a code block is measured.");
+		before(screen.getByRole("button", { name: /Worked for/ }), screen.getByText("Pixel selected and unlocked"));
+		before(screen.getByText("Pixel selected and unlocked"), reply);
+		before(reply, screen.getByText("Not today"));
+	});
+
+	it("keeps a mid-turn question in its turn when the turn's prompt is on an older page", () => {
+		const at = (second: number) => `2026-08-11T10:01:${String(second).padStart(2, "0")}Z`;
+		const say = (id: string, sequence: number, text: string): ConversationMessage => ({
+			kind: "message", id, turnId: "asked", sequence, revision: 0, role: "assistant", origin: "provider", text, streaming: false, createdAt: at(sequence),
+		});
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			hasMoreBefore: true,
+			oldestSequence: 4,
+			latestSequence: 6,
+			turns: [{ id: "asked", state: "completed", requestedAt: at(0), startedAt: at(0), completedAt: at(20) }],
+			items: [
+				{
+					kind: "activity", id: "question", sequence: 4, revision: 0, createdAt: at(4),
+					activityKind: "user_input", status: "resolved", summary: "Is the Pixel connected?", requestId: "codex-paged",
+					detail: { inputAsync: true, inputMode: "form", message: "Is the Pixel connected?", schema: { type: "object", properties: { answer: { type: "string", title: "Answer" } } } },
+					inputResponse: { action: "accept", content: { answer: "Pixel selected and unlocked" } },
+				},
+				say("after", 5, "Recording a trace."),
+				say("reply", 6, "The long frame starts when a code block is measured."),
+			],
+		};
+
+		render(<ChatWorkspace snapshot={snapshot} />);
+
+		const log = within(screen.getByRole("log", { name: "Conversation" }));
+		const answer = log.getByText("Pixel selected and unlocked");
+		const reply = log.getAllByText("The long frame starts when a code block is measured.").find((node) => node.hasAttribute("data-excerpt-kind"));
+		if (!reply) throw new Error("missing rendered reply");
+		expect(log.getByRole("button", { name: /Worked for/ }).compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(answer.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it("keeps a question asked after the turn's reply below that reply when the turn settles", () => {
+		const at = (second: number) => `2026-08-11T10:01:${String(second).padStart(2, "0")}Z`;
+		const snapshot = (state: "running" | "completed"): ConversationSnapshot => ({
+			...chatFixtureEmpty,
+			...(state === "running" ? { controller: { state: "busy" as const } } : {}),
+			latestSequence: 3,
+			turns: [{ id: "asked", state, requestedAt: at(0), startedAt: at(0), ...(state === "completed" ? { completedAt: at(20) } : {}) }],
+			items: [
+				{ kind: "message", id: "prompt", turnId: "asked", sequence: 1, revision: 0, role: "user", origin: "human", text: "Profile the Android build", streaming: false, createdAt: at(1) },
+				{ kind: "message", id: "reply", turnId: "asked", sequence: 2, revision: 0, role: "assistant", origin: "provider", text: "The trace is ready.", streaming: false, createdAt: at(2) },
+				{
+					kind: "activity", id: "question", sequence: 3, revision: 0, createdAt: at(3),
+					activityKind: "user_input", status: "resolved", summary: "Profile iOS too?", requestId: "codex-last",
+					detail: { inputAsync: true, inputMode: "form", message: "Profile iOS too?", schema: { type: "object", properties: { answer: { type: "string", title: "Answer" } } } },
+					inputResponse: { action: "accept", content: { answer: "Yes, iOS next" } },
+				},
+			],
+		});
+
+		const { rerender } = render(<ChatWorkspace snapshot={snapshot("running")} />);
+		const below = () => {
+			const log = within(screen.getByRole("log", { name: "Conversation" }));
+			const reply = log.getAllByText("The trace is ready.").find((node) => node.hasAttribute("data-excerpt-kind"));
+			if (!reply) throw new Error("missing rendered reply");
+			expect(reply.compareDocumentPosition(log.getByText("Yes, iOS next")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		};
+		below();
+		rerender(<ChatWorkspace snapshot={snapshot("completed")} />);
+		below();
 	});
 
 	it("keeps a failed call in view when the settled turn gave no reply", () => {
@@ -4961,7 +5106,8 @@ describe("ChatWorkspace timeline", () => {
 		await waitFor(() => expect(history.getByText("Choose a direction")).toBeVisible());
 		expect(history.getByText("ACP")).toBeVisible();
 		expect(history.getByText("Please tell me the worktree names first.")).toBeVisible();
-		expect(history.queryByRole("button")).not.toBeInTheDocument();
+		expect(history.queryByRole("radio")).not.toBeInTheDocument();
+		expect(history.queryByRole("textbox")).not.toBeInTheDocument();
 	});
 
 	it("retains the earlier reply when the agent asks another question in the same turn", () => {
