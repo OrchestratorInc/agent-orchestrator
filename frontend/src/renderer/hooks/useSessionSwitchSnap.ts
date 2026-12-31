@@ -1,9 +1,10 @@
 import { useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { isDialogOrMenuOpen } from "../lib/dom-selectors";
+import { sessionUiKey } from "../lib/hosts";
 
 // Local, scratchpad, and remote session routes.
-const SESSION_PATH = /\/sessions?\/[^/]+\/?$/;
+const SESSION_PATH = /(?:\/host\/([^/]+)(?:\/project\/[^/]+)?)?\/sessions?\/([^/]+)\/?$/;
 export const SESSION_SWITCHING_ATTR = "data-session-switching";
 // Upper bound when a navigation never reports rendered (blocked or superseded).
 const SNAP_TIMEOUT_MS = 1000;
@@ -94,7 +95,8 @@ export function useSessionSwitchSnap() {
 		const offBeforeNavigate = router.subscribe("onBeforeNavigate", (event) => {
 			if (!event.pathChanged) return;
 			// A newer navigation away from sessions supersedes a pending switch.
-			if (!SESSION_PATH.test(event.toLocation.pathname)) {
+			const session = SESSION_PATH.exec(event.toLocation.pathname);
+			if (!session) {
 				if (target !== undefined) clear();
 				return;
 			}
@@ -103,7 +105,7 @@ export function useSessionSwitchSnap() {
 			// keystrokes typed in between would still reach the old composer.
 			blurSessionWorkspace();
 			target = event.toLocation.href;
-			early = { sessionId: decodeURIComponent(event.toLocation.pathname.replace(/\/$/, "").split("/").pop()!), text: "", rendered: false };
+			early = { sessionId: sessionUiKey(decodeURIComponent(session[2]), session[1] && decodeURIComponent(session[1])), text: "", rendered: false };
 			root.setAttribute(SESSION_SWITCHING_ATTR, "");
 			timer = window.setTimeout(clear, SNAP_TIMEOUT_MS);
 		});

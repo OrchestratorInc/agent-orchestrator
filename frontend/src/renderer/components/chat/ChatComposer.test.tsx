@@ -8,7 +8,7 @@ import type { DictationEvent } from "../../../shared/dictation";
 import { appI18n } from "../../i18n/instance";
 import { purgeFileAttachmentsForSession } from "../../hooks/useFileAttachments";
 import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { Activity, Profiler, createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -553,6 +553,17 @@ describe("send keys", () => {
 		const { field } = renderComposer({ autoFocusKey: "session-1", draftSessionId: "session-1" });
 		expect(document.activeElement).toBe(field);
 		expect(composerWireText(field)).toBe("draft hel");
+	});
+
+	it("keeps what was typed while its session was opening when an approval stands in the editor's place", () => {
+		writeChatComposerText("session-1", "draft ");
+		vi.spyOn(sessionSwitch, "takeEarlyTyping").mockImplementationOnce(() => "hel");
+		const composer = (approval?: ReactNode) => <ChatComposer onSend={vi.fn()} autoFocusKey="session-1" draftSessionId="session-1" approval={approval} />;
+		const { rerender, unmount } = render(composer(<button>Approve</button>));
+		rerender(composer());
+		expect(composerWireText(screen.getByLabelText("Message the agent"))).toBe("draft hel");
+		unmount();
+		expect(readChatSessionDraft("session-1").composer.text).toBe("draft hel");
 	});
 
 	it("focuses the message field when the chat composer opens", () => {

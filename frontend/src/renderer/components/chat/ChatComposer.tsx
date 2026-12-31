@@ -2448,8 +2448,11 @@ export const ChatComposer = memo(function ChatComposer({
 	useEffect(() => {
 		if (!autoFocusKey || !autoFocus || !takesFocus || disabled) return;
 		const typed = takeEarlyTyping(autoFocusKey);
-		if (typed) editor.current?.appendText(typed);
-	}, [autoFocus, autoFocusKey, disabled, takesFocus]);
+		if (!typed) return;
+		if (editor.current) editor.current.appendText(typed);
+		// An approval stands in the editor's place; the editor takes this text when it returns.
+		else scheduleDraftPersist(textRef.current += typed, readSavedMentions());
+	}, [autoFocus, autoFocusKey, disabled, readSavedMentions, scheduleDraftPersist, takesFocus]);
 
 	useEffect(() => {
 		if (!durableDelivery || !draftScope) return;

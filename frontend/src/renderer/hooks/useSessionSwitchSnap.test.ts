@@ -1,5 +1,6 @@
 import { fireEvent, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { sessionUiKey } from "../lib/hosts";
 import { SESSION_SWITCHING_ATTR, SESSION_WORKSPACE_ID, setSessionSwitchHeld, takeEarlyTyping, useSessionSwitchSnap } from "./useSessionSwitchSnap";
 
 const listeners = new Map<string, (event: unknown) => void>();
@@ -150,5 +151,12 @@ describe("useSessionSwitchSnap", () => {
 		workspace.remove();
 		navigate("/projects/p1/sessions/s3");
 		expect(takeEarlyTyping("s1") + takeEarlyTyping("s3")).toBe("");
+
+		for (const path of ["/host/h_air/session/s1", "/host/h_air/project/p1/session/s1"]) {
+			navigate(path);
+			type("r");
+			expect(takeEarlyTyping("s1")).toBe("");
+			expect(takeEarlyTyping(sessionUiKey("s1", "h_air"))).toBe("r");
+		}
 	});
 });
