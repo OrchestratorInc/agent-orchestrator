@@ -170,11 +170,17 @@ describe("a message sent to a Cloud V2 orchestrator", () => {
 		expect(places).toEqual(["dock"]);
 	});
 
-	it("goes back to the dock when the start it woke fails", async () => {
-		const { places, accept, deliver, show } = await sendTo(away({ desiredState: "paused", observedState: "stopped" }));
+	it.each([
+		["a first", {}],
+		["another", neverStarted],
+	])("goes back to the dock when the start it woke fails, as %s failure and before its event arrives", async (_name, earlier) => {
+		const { places, accept, deliver, show } = await sendTo(away({ desiredState: "paused", observedState: "terminated", ...earlier }));
+		await show(home(away({ desiredState: "running", observedState: "terminated", ...earlier })));
+		expect(places).toEqual(["sent in chat"]);
+		await show(home(away({ desiredState: "running", observedState: "terminated", startupError: { ...neverStarted.startupError, at: later } })));
+		expect(places).toEqual(["sent in chat", "dock"]);
 		await deliver(sent);
 		await accept();
-		await show(home(away({ desiredState: "running", observedState: "terminated", startupError: { ...neverStarted.startupError, at: "2026-12-30T10:09:00Z" } })));
 		expect(places).toEqual(["sent in chat", "dock"]);
 	});
 });

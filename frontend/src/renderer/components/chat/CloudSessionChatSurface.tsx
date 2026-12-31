@@ -1154,7 +1154,7 @@ export function toSnapshot(
 		sentIds,
 		wakingTurnIds,
 		now,
-	}: { partial?: boolean; branches?: CloudChatBranchView; editable?: boolean; sentIds?: ReadonlyMap<string, string>; wakingTurnIds?: ReadonlySet<string>; now?: number } = {},
+	}: { partial?: boolean; branches?: CloudChatBranchView; editable?: boolean; sentIds?: ReadonlyMap<string, string>; wakingTurnIds?: ReadonlyMap<string, string | undefined>; now?: number } = {},
 ): ConversationSnapshot {
 	const snapshot = projectCloudConversation(
 		{
@@ -1278,7 +1278,7 @@ export function toSnapshot(
 	const wakes = queued.length > 1 && session.cloud?.orchestratorV2 ? daemonTurnIds({ items, turns: snapshot.turns }) : undefined;
 	const next = queued.find((turn) => !wakes?.has(turn.id)) ?? queued[0];
 	const failedSinceSent = next && delivery?.state === "held" && delivery.reason === "start_failed" &&
-		Date.parse(session.cloud?.startupError?.at ?? "") > Date.parse(next.requestedAt);
+		session.cloud?.startupError?.at !== wakingTurnIds?.get(next.id);
 	if (next && !heldLimit && !snapshot.turns.some((turn) => turn.state === "running") && !cloudSetupStartupSteps(session, events) && !workspaceStartupFailure(session)) {
 		if (workerComing || (wakingTurnIds?.has(next.id) && !failedSinceSent)) {
 			next.state = "running";
@@ -2241,7 +2241,7 @@ export function CloudSessionChatSurface({
 			...sent,
 			createdAt: new Date().toISOString(),
 			...(eventsQuery.data ? { after: eventsQuery.data.at(-1)?.sequence ?? 0 } : {}),
-			...(sent.kind === "message" && wakes ? { wakes } : {}),
+			...(sent.kind === "message" && wakes ? { wakes, startFailedAt: session.cloud?.startupError?.at } : {}),
 		});
 	};
 	// The live state never came: messages go without waiting until it does.
