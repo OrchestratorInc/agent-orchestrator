@@ -63,6 +63,7 @@ type conversation struct {
 	shared            bool
 	workspace         string
 	shellEnv          map[string]string
+	launchEnv         []string
 	browserCapability string
 	threadID          string
 	historyParentID   string
