@@ -439,6 +439,9 @@ func (s *Store) ProbeTarget(ctx context.Context, agentID string, in Input) (Prob
 	}
 	defer unlock()
 	existing, saved, err := readForUpdate(ctx, path, cfg)
+	if cfg.APIKey != "" && errors.Is(err, errInvalidConfig) {
+		return ProbeTarget{BaseURL: cfg.BaseURL, Key: cfg.APIKey}, true, nil
+	}
 	if err != nil {
 		return ProbeTarget{}, false, err
 	}
@@ -506,6 +509,9 @@ func (s *Store) Save(ctx context.Context, agentID string, in Input, now time.Tim
 		return Status{}, err
 	}
 	existing, found, err := readForUpdate(ctx, path, cfg)
+	if cfg.APIKey != "" && errors.Is(err, errInvalidConfig) {
+		err = recoverChange(ctx, path, Config{})
+	}
 	if err != nil {
 		return Status{}, err
 	}
@@ -554,7 +560,10 @@ func (s *Store) Delete(ctx context.Context, agentID string) error {
 	}
 	defer unlock()
 	cfg, _, err := readConfig(ctx, path)
-	if err != nil && !errors.Is(err, errInvalidConfig) {
+	if errors.Is(err, errInvalidConfig) {
+		err = recoverChange(ctx, path, Config{})
+	}
+	if err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -568,14 +577,14 @@ func (s *Store) Delete(ctx context.Context, agentID string) error {
 	}
 	if err := cfg.forget(ctx, path); err != nil {
 		if errors.Is(err, errCleanup) {
-			return err
+			return errors.Join(ErrChangeCommitted, err)
 		}
 		if rollback := cfg.writeMetadata(path); rollback != nil {
-			return errors.Join(err, rollback)
+			return errors.Join(ErrChangeCommitted, err, rollback)
 		}
 		return errors.Join(err, finishChange(path))
 	}
-	return finishChange(path)
+	return finishCommittedChange(path)
 }
 
 // Configured reports whether agentID has a usable stored endpoint.

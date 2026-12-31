@@ -1,5 +1,5 @@
 import { ChevronDown, Globe, LoaderCircle } from "@/components/app-icons";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { clearAgentEndpoint, setAgentEndpoint, type AgentEndpointStatus, type SetAgentEndpointRequest } from "../../../hooks/useAgentEndpoint";
 import { Button } from "../../ui/button";
@@ -55,7 +55,7 @@ export function endpointProblem(endpoint: AgentEndpointStatus) {
  * made the default; until then the first model the endpoint lists is used.
  * AO Cloud passes onSave and onRemove to keep the endpoint in the control
  * plane instead of the daemon; the row is otherwise the same. */
-export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled, onToggle, onChanged, onSave, onRemove, storageNote, keyOptional = false }: {
+export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled, onToggle, onChanged, onRefresh, onSave, onRemove, storageNote, keyOptional = false }: {
 	agentId: string;
 	endpoint: AgentEndpointStatus;
 	hostId?: string;
@@ -63,6 +63,7 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 	disabled?: boolean;
 	onToggle: () => void;
 	onChanged: () => void | Promise<void>;
+	onRefresh?: () => Promise<void>;
 	/** Saves somewhere other than the daemon (AO Cloud). An omitted apiKey keeps the saved key. */
 	onSave?: (body: SetAgentEndpointRequest) => Promise<unknown>;
 	onRemove?: () => Promise<unknown>;
@@ -76,7 +77,7 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 	const { t } = useTranslation();
 	const id = useId();
 	const rowRef = useRef<HTMLDivElement>(null);
-	const [pending, setPending] = useState<"save" | "remove" | null>(null);
+	const [pending, setPending] = useState<"save" | "remove" | "refresh" | null>(null);
 	const [baseUrl, setBaseUrl] = useState("");
 	const [memoryOnly, setMemoryOnly] = useState(endpoint.keyStorage === "memory");
 	const [apiKey, setApiKey] = useState("");
@@ -88,14 +89,16 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 
 	// Each opening starts from the saved, display-safe status. The key field
 	// always starts empty: the daemon never returns the stored key.
-	useEffect(() => {
-		setApiKey("");
-		if (!open) return;
+	const startEditing = useEffectEvent(() => {
 		setBaseUrl(endpoint.baseUrl ?? "");
 		setMemoryOnly(endpoint.keyStorage === "memory");
 		setError("");
 		rowRef.current?.querySelector("input")?.focus({ preventScroll: true });
-	}, [open, agentId, hostId, endpoint.baseUrl, endpoint.keyStorage]);
+	});
+	useEffect(() => {
+		setApiKey("");
+		if (open) startEditing();
+	}, [open, agentId, hostId]);
 
 	// The saved key belongs to the saved host: moving to another scheme, host or
 	// port needs the key entered again, so it is never sent anywhere else.
@@ -103,6 +106,17 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 	const pendingCleanup = endpoint.errorReason === "protected-cleanup";
 	const keepsKey = endpoint.hasApiKey && (!unusable || endpoint.keyStorage === "legacy") && !newHost;
 	const canSave = baseUrl.trim() !== "" && (keepsKey || apiKey.trim() !== "" || (keyOptional && !endpoint.hasApiKey)) && !locked;
+
+	const refresh = async () => {
+		setPending("refresh");
+		try {
+			await onRefresh?.();
+		} catch {
+			setError((current) => current || t("settings.harness.health.checkFailed"));
+		} finally {
+			setPending(null);
+		}
+	};
 
 	const save = async () => {
 		if (!canSave) return;
@@ -115,7 +129,7 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 			await (onSave ? onSave(body) : setAgentEndpoint(agentId, body, hostId));
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : t("settings.harness.endpoint.saveFailed"));
-			setPending(null);
+			await refresh();
 			return;
 		}
 		setPending(null);
@@ -130,7 +144,7 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 			await (onRemove ? onRemove() : clearAgentEndpoint(agentId, hostId));
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : t("settings.harness.endpoint.removeFailed"));
-			setPending(null);
+			await refresh();
 			return;
 		}
 		setPending(null);
@@ -164,7 +178,12 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 				: <ChevronDown className="size-icon-sm shrink-0 text-settings-muted transition-transform group-aria-expanded/method:rotate-180" aria-hidden="true" />}
 		</Pressable>
 		{open ? <div ref={rowRef} className="grid scroll-mb-4 grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 pt-0.5 pr-3 pb-3.5 pl-9" onKeyDown={onFieldKeyDown}>
-			{unusable ? <KeyWarning className="col-start-2">{t(endpointProblem(endpoint))}</KeyWarning> : null}
+			{unusable ? <div className="col-start-2 flex items-center justify-between gap-2">
+				<KeyWarning>{t(endpointProblem(endpoint))}</KeyWarning>
+				{onRefresh && (pendingCleanup || endpoint.errorReason === "protected-store") ? <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={() => void refresh()}>
+					{t("settings.harness.retry")}
+				</Button> : null}
+			</div> : null}
 			<label htmlFor={id + "-url"} className={fieldLabelClass}>{t("settings.harness.endpoint.baseUrl")}</label>
 			<Input id={id + "-url"} className={`${KEY_FIELD_CLASS} placeholder:font-sans`} type="url" inputMode="url" value={baseUrl} disabled={locked} autoComplete="off" spellCheck={false} maxLength={2048} placeholder={t("settings.harness.endpoint.baseUrlPlaceholder")} onChange={(event) => { setBaseUrl(event.target.value); setError(""); }} />
 			<label htmlFor={id + "-key"} className={fieldLabelClass}>{t("settings.harness.endpoint.apiKey")}</label>

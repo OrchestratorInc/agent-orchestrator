@@ -874,10 +874,10 @@ func TestUnconfirmedProtectedDeletion(t *testing.T) {
 		return mock(ctx, op, account, value)
 	}
 	in.KeyStorage = Memory
-	if _, err := store.Save(ctx, "codex", in, testNow); !errors.Is(err, ErrProtectedStore) {
+	if _, err := store.Save(ctx, "codex", in, testNow); !errors.Is(err, ErrProtectedStore) || errors.Is(err, ErrChangeCommitted) {
 		t.Fatal("switch succeeded with protected copy still present")
 	}
-	if err := store.Delete(ctx, "codex"); !errors.Is(err, ErrProtectedStore) {
+	if err := store.Delete(ctx, "codex"); !errors.Is(err, ErrProtectedStore) || errors.Is(err, ErrChangeCommitted) {
 		t.Fatal("removal succeeded with protected copy still present")
 	}
 	if cfg, _, err := store.Load(ctx, "codex"); err != nil || cfg.KeyStorage != Protected || cfg.APIKey != in.APIKey {
@@ -893,11 +893,93 @@ func TestUnconfirmedProtectedDeletion(t *testing.T) {
 		}
 		return mock(ctx, op, account, value)
 	}
-	if _, err := store.Save(ctx, "codex", in, testNow); !errors.Is(err, ErrProtectedStore) {
-		t.Fatal("switch reported success before verification")
+	if _, err := store.Save(ctx, "codex", in, testNow); !errors.Is(err, ErrProtectedStore) || !errors.Is(err, ErrChangeCommitted) {
+		t.Fatal("switch did not report a committed change awaiting verification")
 	}
 	runKeyring = mock
 	if cfg, _, err := store.Load(ctx, "codex"); err != nil || cfg.KeyStorage != Memory || cfg.APIKey != in.APIKey {
 		t.Fatal("inconclusive verification lost the surviving key")
+	}
+	in.KeyStorage = Protected
+	if _, err := store.Save(ctx, "codex", in, testNow); err != nil {
+		t.Fatal(err)
+	}
+	runKeyring = func(ctx context.Context, op, account, value string) (string, error) {
+		if op == "get" {
+			return "", ErrProtectedStore
+		}
+		return mock(ctx, op, account, value)
+	}
+	if err := store.Delete(ctx, "codex"); !errors.Is(err, ErrProtectedStore) || !errors.Is(err, ErrChangeCommitted) {
+		t.Fatal("deletion did not report a committed change awaiting verification")
+	}
+	runKeyring = mock
+	if _, found, err := store.Load(ctx, "codex"); err != nil || found {
+		t.Fatal("cleanup restored a deleted endpoint")
+	}
+}
+
+func TestInvalidSettingsRetainPendingCredentialsUntilExplicitCleanup(t *testing.T) {
+	for _, action := range []string{Memory, Protected, "delete"} {
+		t.Run(action, func(t *testing.T) {
+			ctx := t.Context()
+			store := NewStore(t.TempDir())
+			path, _ := store.path("codex")
+			in := Input{KeyStorage: Protected, BaseURL: "https://gateway.example.com", APIKey: "fixture-original"}
+			if _, err := store.Save(ctx, "codex", in, testNow); err != nil {
+				t.Fatal(err)
+			}
+			old, _, err := store.Load(ctx, "codex")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := beginChange(path, old, Config{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := store.Status(ctx, "codex"); !errors.Is(err, errInvalidConfig) {
+				t.Fatal("expected invalid settings")
+			}
+			in.APIKey = "fixture-replacement"
+			if _, ok, err := store.ProbeTarget(ctx, "codex", in); err != nil || !ok {
+				t.Fatal("explicit replacement could not be probed")
+			}
+			if _, err := keyring.Get(service, old.account(path)); err != nil {
+				t.Fatal("read removed an unidentifiable credential")
+			}
+			change := func() error {
+				if action == "delete" {
+					return store.Delete(ctx, "codex")
+				}
+				in.KeyStorage = action
+				_, err := store.Save(ctx, "codex", in, testNow)
+				return err
+			}
+			mock := runKeyring
+			defer func() { runKeyring = mock }()
+			runKeyring = func(context.Context, string, string, string) (string, error) { return "", ErrProtectedStore }
+			if err := change(); !errors.Is(err, ErrProtectedStore) || errors.Is(err, ErrChangeCommitted) {
+				t.Fatal("change bypassed pending cleanup")
+			}
+			if data, err := os.ReadFile(path + ".pending"); err != nil || !strings.Contains(string(data), old.KeyID) {
+				t.Fatal("lost the pending credential reference")
+			}
+			runKeyring = mock
+			if err := change(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := keyring.Get(service, old.account(path)); !errors.Is(err, keyring.ErrNotFound) {
+				t.Fatal("orphaned pending credential")
+			}
+			if _, err := os.Stat(path + ".pending"); !os.IsNotExist(err) {
+				t.Fatal("cleanup did not finish")
+			}
+			cfg, found, err := store.Load(ctx, "codex")
+			if err != nil || found != (action != "delete") || (found && (cfg.APIKey != in.APIKey || cfg.KeyStorage != action)) {
+				t.Fatal("unexpected settings after repair")
+			}
+		})
 	}
 }

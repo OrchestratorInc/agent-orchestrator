@@ -50,11 +50,7 @@ func (s *Service) SetEndpoint(ctx context.Context, agentID string, in harnessend
 		return harnessendpoint.Status{}, err
 	}
 	status, err := s.endpoints().Save(ctx, agentID, in, time.Now())
-	if err != nil {
-		return harnessendpoint.Status{}, endpointError(err)
-	}
-	s.invalidateEndpointAuthentication(agentID)
-	return status, nil
+	return status, s.finishEndpointChange(agentID, err)
 }
 
 // ClearEndpoint removes agentID's custom endpoint, returning the harness to
@@ -66,10 +62,9 @@ func (s *Service) ClearEndpoint(ctx context.Context, agentID string) (harnessend
 	if err := s.requireEndpointTarget(agentID); err != nil {
 		return harnessendpoint.Status{}, err
 	}
-	if err := s.endpoints().Delete(ctx, agentID); err != nil {
-		return harnessendpoint.Status{}, endpointError(err)
+	if err := s.finishEndpointChange(agentID, s.endpoints().Delete(ctx, agentID)); err != nil {
+		return harnessendpoint.Status{}, err
 	}
-	s.invalidateEndpointAuthentication(agentID)
 	status, _, err := s.endpoints().Status(ctx, agentID)
 	if err != nil {
 		return harnessendpoint.Status{}, endpointError(err)
@@ -167,6 +162,16 @@ func (s *Service) SetEndpointChanged(changed func(agentID string)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.onEndpointChanged = changed
+}
+
+func (s *Service) finishEndpointChange(agentID string, err error) error {
+	if err == nil || errors.Is(err, harnessendpoint.ErrChangeCommitted) {
+		s.invalidateEndpointAuthentication(agentID)
+	}
+	if err != nil {
+		return endpointError(err)
+	}
+	return nil
 }
 
 func (s *Service) invalidateEndpointAuthentication(agentID string) {

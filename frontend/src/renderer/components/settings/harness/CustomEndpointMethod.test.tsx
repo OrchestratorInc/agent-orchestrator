@@ -32,13 +32,15 @@ const configured: AgentEndpointStatus = {
 function renderMethod(endpoint: AgentEndpointStatus, open = true) {
 	const onToggle = vi.fn();
 	const onChanged = vi.fn();
-	render(<CustomEndpointMethod agentId="claude-code" endpoint={endpoint} hostId="host-a" open={open} onToggle={onToggle} onChanged={onChanged} />);
-	return { onToggle, onChanged };
+	const onRefresh = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+	const form = (status: AgentEndpointStatus) => <CustomEndpointMethod agentId="claude-code" endpoint={status} hostId="host-a" open={open} onToggle={onToggle} onChanged={onChanged} onRefresh={onRefresh} />;
+	const view = render(form(endpoint));
+	return { onToggle, onChanged, onRefresh, update: (status: AgentEndpointStatus) => view.rerender(form(status)) };
 }
 
 afterEach(() => {
 	cleanup();
-	vi.clearAllMocks();
+	vi.resetAllMocks();
 });
 
 describe("CustomEndpointMethod", () => {
@@ -110,6 +112,40 @@ describe("CustomEndpointMethod", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("Use https for a remote endpoint.");
 		expect(onChanged).not.toHaveBeenCalled();
 		expect(screen.getByLabelText("Base URL")).toBeInTheDocument();
+	});
+
+	it("rechecks an unlocked store without resetting the draft or requiring the stored key", async () => {
+		endpointMocks.setAgentEndpoint.mockResolvedValue({ ...configured, keyStorage: "memory" });
+		const { onChanged, onRefresh, update } = renderMethod({ ...configured, keyStorage: "protected", errorReason: "protected-store", error: "Locked", hasApiKey: false });
+		const draft = "https://gateway.example.com/new";
+		fireEvent.change(screen.getByLabelText("Base URL"), { target: { value: draft } });
+		fireEvent.click(screen.getByRole("checkbox"));
+		const save = screen.getByRole("button", { name: "Save" });
+		expect(save).toBeDisabled();
+		onRefresh.mockImplementation(async () => update({ ...configured, keyStorage: "protected" }));
+		fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+		await waitFor(() => expect(save).toBeEnabled());
+		expect(onChanged).not.toHaveBeenCalled();
+		fireEvent.click(save);
+		await waitFor(() => expect(onChanged).toHaveBeenCalled());
+		expect(endpointMocks.setAgentEndpoint).toHaveBeenCalledWith("claude-code", { baseUrl: draft, keyStorage: "memory" }, "host-a");
+	});
+
+	it.each(["Save", "Remove"])("refreshes a partial %s while keeping the entered key and error visible", async (action) => {
+		const { onChanged, onRefresh, update } = renderMethod({ ...configured, keyStorage: "protected" });
+		const operation = action === "Save" ? endpointMocks.setAgentEndpoint : endpointMocks.clearAgentEndpoint;
+		operation.mockRejectedValueOnce(new Error("Operation needs cleanup"));
+		onRefresh.mockImplementation(async () => update({
+			...(action === "Save" ? configured : unconfigured),
+			keyStorage: "memory", hasApiKey: false, error: "Locked", errorReason: "protected-cleanup",
+		}));
+		fireEvent.change(screen.getByLabelText("API key"), { target: { value: "fixture-draft" } });
+		if (action === "Save") fireEvent.click(screen.getByRole("checkbox"));
+		fireEvent.click(screen.getByRole("button", { name: action }));
+		expect(await screen.findByText(/Unlock the host credential store/)).toBeInTheDocument();
+		expect(screen.getByRole("alert")).toHaveTextContent("Operation needs cleanup");
+		expect(screen.getByLabelText("API key")).toHaveValue("fixture-draft");
+		expect(onChanged).not.toHaveBeenCalled();
 	});
 
 	it("moves a legacy key to memory only by explicit choice and requires re-entry after restart", async () => {

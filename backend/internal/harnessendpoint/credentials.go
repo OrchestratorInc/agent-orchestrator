@@ -30,10 +30,12 @@ var (
 	memoryKeys sync.Map
 	// ErrProtectedStore hides platform-specific failures from callers.
 	ErrProtectedStore = errors.New("protected credential store unavailable")
-	errCleanup        = errors.New("protected credential cleanup pending")
-	errMemoryKey      = errors.New("memory-only key unavailable")
-	errLegacy         = errors.New("credential migration required")
-	errInvalidConfig  = errors.New("invalid custom endpoint settings")
+	// ErrChangeCommitted marks errors returned after the settings change took effect.
+	ErrChangeCommitted = errors.New("endpoint settings changed")
+	errCleanup         = errors.New("protected credential cleanup pending")
+	errMemoryKey       = errors.New("memory-only key unavailable")
+	errLegacy          = errors.New("credential migration required")
+	errInvalidConfig   = errors.New("invalid custom endpoint settings")
 )
 
 func readConfig(ctx context.Context, path string) (Config, bool, error) {
@@ -75,9 +77,6 @@ func readConfig(ctx context.Context, path string) (Config, bool, error) {
 func readForUpdate(ctx context.Context, path string, next Config) (Config, bool, error) {
 	old, found, err := readConfig(ctx, path)
 	if err != nil {
-		if next.APIKey != "" && errors.Is(err, errInvalidConfig) {
-			return Config{}, false, nil
-		}
 		return Config{}, false, err
 	}
 	if old.KeyStorage == legacy && next.KeyStorage == "" {
@@ -181,6 +180,13 @@ func finishChange(path string) error {
 	return nil
 }
 
+func finishCommittedChange(path string) error {
+	if err := finishChange(path); err != nil {
+		return errors.Join(ErrChangeCommitted, err)
+	}
+	return nil
+}
+
 // The atomic settings rename decides which key survives a daemon restart.
 func recoverChange(ctx context.Context, path string, current Config) error {
 	data, err := os.ReadFile(path + ".pending")
@@ -260,12 +266,12 @@ func (cfg Config) commit(ctx context.Context, path string, old Config) error {
 	}
 	if err := old.forget(ctx, path); err != nil {
 		if errors.Is(err, errCleanup) {
-			return err
+			return errors.Join(ErrChangeCommitted, err)
 		}
 		if rollback := old.writeMetadata(path); rollback != nil {
-			return errors.Join(err, rollback)
+			return errors.Join(ErrChangeCommitted, err, rollback)
 		}
 		return errors.Join(err, cfg.discard(ctx, path))
 	}
-	return finishChange(path)
+	return finishCommittedChange(path)
 }

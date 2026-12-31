@@ -319,3 +319,23 @@ func TestSetEndpointDefaultsToTheFirstAddedModelWhenTheEndpointListsNone(t *test
 		t.Fatalf("status = %+v, want the first non-blank added model as the default", status)
 	}
 }
+
+func TestEndpointCleanupNotifiesOnlyAfterCommit(t *testing.T) {
+	t.Parallel()
+	svc, resolver := newEndpointService(t)
+	var changed []string
+	svc.SetEndpointChanged(func(id string) { changed = append(changed, id) })
+	for _, err := range []error{harnessendpoint.ErrProtectedStore, errors.Join(harnessendpoint.ErrChangeCommitted, harnessendpoint.ErrProtectedStore)} {
+		var apiErr *apierr.Error
+		if !errors.As(svc.finishEndpointChange("claude-code", err), &apiErr) || apiErr.Code != "AGENT_ENDPOINT_PROTECTED_STORE" {
+			t.Fatal("cleanup failure was hidden")
+		}
+		want := ""
+		if errors.Is(err, harnessendpoint.ErrChangeCommitted) {
+			want = "claude-code"
+		}
+		if strings.Join(resolver.invalidated, ",") != want || strings.Join(changed, ",") != want {
+			t.Fatal("notification did not match the committed endpoint state")
+		}
+	}
+}

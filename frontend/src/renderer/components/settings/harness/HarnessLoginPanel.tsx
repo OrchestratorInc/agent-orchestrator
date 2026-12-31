@@ -48,6 +48,7 @@ export type AccountLoginMode = {
 /** The harness's custom base URL, offered as one more option beside its API keys. */
 export type EndpointLoginOption = {
 	status: AgentEndpointStatus;
+	onRefresh: () => Promise<void>;
 	/** Opens with the base URL row expanded, as Edit on a saved endpoint does. */
 	initiallyOpen?: boolean;
 	/** Runs after the endpoint was saved or removed. */
@@ -684,7 +685,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 					</div>}
 					</div>;
 				})}
-				{group.id === "keys" && endpoint ? <CustomEndpointMethod agentId={agentId} endpoint={endpoint.status} hostId={hostId} open={endpointOpen} disabled={locked} onToggle={toggleEndpoint} onChanged={endpoint.onChanged} /> : null}
+				{group.id === "keys" && endpoint ? <CustomEndpointMethod agentId={agentId} endpoint={endpoint.status} hostId={hostId} open={endpointOpen} disabled={locked} onToggle={toggleEndpoint} onChanged={endpoint.onChanged} onRefresh={endpoint.onRefresh} /> : null}
 				</div>
 				{group.note && <p className="text-xs leading-4 text-settings-muted">{group.note}</p>}
 				</div>)}

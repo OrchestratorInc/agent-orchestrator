@@ -354,6 +354,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLo
 		endpoint={customEndpoint && !signInTarget ? {
 			status: customEndpoint,
 			initiallyOpen: signIn.endpoint,
+			onRefresh: () => refreshEndpoint(harness),
 			onChanged: async () => {
 				closeSignIn();
 				await refreshEndpoint(harness);
