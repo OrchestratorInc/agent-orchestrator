@@ -33,11 +33,11 @@ To change wording on your own HTML page, choose **Edit text on the page** in the
 
 ### Slides (preview)
 
-With Developer mode on, **More Artifacts** in Settings > General makes decks editable. Ask an agent in a new session for slides, and it writes one `.slides.html` file. The viewer shows its slides small down the left side: click one to show it, drag to reorder, and use its menu to duplicate, move or delete it. **New slide** adds one after the slide you are on, and **Edit text on the page** works on every slide. Ctrl+Z (Cmd+Z on macOS) undoes the last change. Decks from cloud sessions and other machines still show as one long page. A deck cannot be published while **More Artifacts** is on.
+With Developer mode on, **More Artifacts** in Settings > General makes decks editable. Ask an agent in a new session for slides, and it writes one `.slides.html` file. The viewer shows its slides small down the left side: click one to show it, drag to reorder, and use its menu to duplicate, move or delete it. **New slide** adds one after the slide you are on, and **Edit text on the page** works on every slide. Ctrl+Z (Cmd+Z on macOS) undoes the last change. Decks from cloud sessions and other machines still show as one long page.
 
 ### Sheets (preview)
 
-**More Artifacts** also makes spreadsheets editable. Ask an agent in a new session for a spreadsheet, and it writes one `.sheet.html` file. The viewer shows it as a grid: type a value or a formula such as `=SUM(B2:B9)`, drag the corner of a selection to fill, and copy and paste cells, also to and from other spreadsheet apps. Right-click to insert or delete rows and columns, and use the tabs at the bottom to add, rename or delete sheets. Each change is saved as you make it, and Ctrl+Z (Cmd+Z on macOS) undoes the last one. If the agent changes the file at the same time, both changes are kept unless they are to the same cells. Sheets from cloud sessions and other machines show as an ordinary page. A sheet cannot be published while **More Artifacts** is on.
+**More Artifacts** also makes spreadsheets editable. Ask an agent in a new session for a spreadsheet, and it writes one `.sheet.html` file. The viewer shows it as a grid: type a value or a formula such as `=SUM(B2:B9)`, drag the corner of a selection to fill, and copy and paste cells, also to and from other spreadsheet apps. Right-click to insert or delete rows and columns, and use the tabs at the bottom to add, rename or delete sheets. Each change is saved as you make it, and Ctrl+Z (Cmd+Z on macOS) undoes the last one. If the agent changes the file at the same time, both changes are kept unless they are to the same cells. Sheets from cloud sessions and other machines show as an ordinary page.
 
 **Open in session** jumps to the session that made it. The artifact's menu offers **Publish**, **Show in** your file manager, **Open in browser**, **Copy contents** (or **Copy as Markdown**), **Download**, and **Delete artifact**. For your own Markdown and HTML files it also offers **Add to GitHub issue**. **Comments** lets you comment on part of a file and **Send to agent** delivers the thread to the agent that made it.
 
@@ -54,7 +54,7 @@ Publishing needs you to be signed in to Orchestrator, and only the person who st
 
 A published HTML page takes the images and other files it uses from its own folder; the share popover lists any it left out. Free plans limit how many links can be active at once. See [Cloud sessions: artifacts](/guides/cloud#artifacts) for what a shared page can include.
 
-While **More Artifacts** is on, slides and sheets cannot be published, because a link has no viewer for them yet. That goes for you and for agents. You can still unpublish one that already has a link.
+While **More Artifacts** is on, slides and sheets cannot be published from the desktop app or by an agent, because a link has no viewer for them yet. You can still unpublish one that already has a link.
 
 An agent can publish a private link with `ao artifact share <path>` only when you ask for one. Only you can make it public or share it with people.
 
