@@ -38,18 +38,28 @@ export function createArtifactSearchEngine(exceptions) {
     }
     return { text: text, starts: starts, ends: ends };
   }
+  function splitsHangulGrapheme(folded, start, end) {
+    var isHangul = /\p{Script=Hangul}/u;
+    function spanHasHangul(map, pos, target) {
+      var a = pos, b = pos;
+      while (a > 0 && map[a - 1] === target) a--;
+      while (b < folded.text.length && map[b] === target) b++;
+      return isHangul.test(folded.text.slice(a, b));
+    }
+    return (start > 0 && folded.starts[start - 1] === folded.starts[start] && spanHasHangul(folded.starts, start, folded.starts[start])) ||
+      (end < folded.text.length && folded.ends[end - 1] === folded.ends[end] && spanHasHangul(folded.ends, end, folded.ends[end]));
+  }
   function* occurrenceSteps(source, query) {
     var needle = (yield* fold(query)).text.trim(), found = [], count = 0;
     if (!needle) return found;
     var folded = yield* fold(source);
     var hangul = !folded.identity && /\p{Script=Hangul}/u.test(needle);
-    var isHangul = /\p{Script=Hangul}/u;
     for (var from = 0; from < folded.text.length;) {
       var start = folded.text.indexOf(needle, from);
       if (start < 0) break;
       var end = start + needle.length;
       if (/^\p{M}/u.test(folded.text.slice(end))) { from = end; if (++count % 128 === 0) yield; continue; }
-      if (hangul && ((start > 0 && folded.starts[start - 1] === folded.starts[start] && isHangul.test(folded.text[start])) || (end < folded.text.length && folded.ends[end - 1] === folded.ends[end] && isHangul.test(folded.text[end - 1])))) { from = start + 1; if (++count % 128 === 0) yield; continue; }
+      if (hangul && splitsHangulGrapheme(folded, start, end)) { from = start + 1; if (++count % 128 === 0) yield; continue; }
       found.push({ start: folded.identity ? start : folded.starts[start], end: folded.identity ? end : folded.ends[end - 1] });
       from = end;
       while (!folded.identity && from < folded.text.length && folded.starts[from] < folded.ends[end - 1]) from++;

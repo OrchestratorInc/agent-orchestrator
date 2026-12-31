@@ -270,17 +270,27 @@ func findMessagesLimit(ctx context.Context, conversation domain.ConversationReco
 }
 
 func splitsHangulGrapheme(folded findText, start, end int) bool {
-	if start > 0 && folded.startAt(start-1) == folded.startAt(start) {
-		r, _ := utf8.DecodeRuneInString(folded.text[start:])
-		if unicode.Is(unicode.Hangul, r) {
-			return true
+	spanHasHangul := func(pos int, at func(int) int) bool {
+		target := at(pos)
+		a, b := pos, pos
+		for a > 0 && at(a-1) == target {
+			a--
 		}
+		for b < len(folded.text) && at(b) == target {
+			b++
+		}
+		for _, r := range folded.text[a:b] {
+			if unicode.Is(unicode.Hangul, r) {
+				return true
+			}
+		}
+		return false
 	}
-	if end < len(folded.text) && folded.endAt(end-1) == folded.endAt(end) {
-		r, _ := utf8.DecodeLastRuneInString(folded.text[:end])
-		if unicode.Is(unicode.Hangul, r) {
-			return true
-		}
+	if start > 0 && folded.startAt(start-1) == folded.startAt(start) && spanHasHangul(start, folded.startAt) {
+		return true
+	}
+	if end < len(folded.text) && folded.endAt(end-1) == folded.endAt(end) && spanHasHangul(end, folded.endAt) {
+		return true
 	}
 	return false
 }
