@@ -201,6 +201,15 @@ func TestDetectAndUpdateServiceInstallHost(t *testing.T) {
 	if err := os.WriteFile(cli, []byte(unit), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(cli, []byte(unit+"Environment=\"AO_DATA_DIR="+home+"/.ao/data\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if running.Status(t.Context()).Supported {
+		t.Fatal("an update would drop the service's own data dir")
+	}
+	if err := os.WriteFile(cli, []byte(unit), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if !running.Status(t.Context()).Supported {
 		t.Fatal("a service installed after the daemon started is not found")
 	}
@@ -252,10 +261,19 @@ func TestServiceInstallUpdateReplacesTheRunningDaemon(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	oldDaemon := exec.CommandContext(t.Context(), "sleep", "60")
+	if err := oldDaemon.Start(); err != nil {
+		t.Fatal(err)
+	}
+	stopped := make(chan error, 1)
+	go func() { stopped <- oldDaemon.Wait() }()
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	out, err := exec.CommandContext(t.Context(), "bash", "-c", (&Updater{cliFile: "service"}).script(), "ao-host-update", cliInstallerURL, "--nightly").CombinedOutput()
-	if want := "installer --nightly\nao service install\nao stop\nao service install\n"; err != nil || string(out) != want {
+	out, err := exec.CommandContext(t.Context(), "bash", "-c", (&Updater{cliFile: "service"}).script(oldDaemon.Process.Pid), "ao-host-update", cliInstallerURL, "--nightly").CombinedOutput()
+	if want := "installer --nightly\nao service install\nao service install\n"; err != nil || string(out) != want {
 		t.Fatalf("output = %q, %v, want %q", out, err, want)
+	}
+	if err := <-stopped; err == nil {
+		t.Fatal("the old daemon was not stopped")
 	}
 }

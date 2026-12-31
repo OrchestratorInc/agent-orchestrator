@@ -42,8 +42,12 @@ bash "$installer" "$@"`
 	cliRun = installerRun + `
 "$HOME/.ao/host/current/resources/daemon/ao" service install`
 	replaceDaemon = `
-if kill -0 %d 2>/dev/null; then
-"$HOME/.ao/host/current/resources/daemon/ao" stop
+if kill %[1]d 2>/dev/null; then
+tries=0
+while kill -0 %[1]d 2>/dev/null; do
+if [[ $((tries += 1)) -gt 120 ]]; then echo "The old daemon did not stop." >&2; exit 1; fi
+sleep 0.5
+done
 "$HOME/.ao/host/current/resources/daemon/ao" service install
 fi`
 	launchdLimit = `( sleep 1800; echo "The update took longer than 30 minutes." >&2; kill $$ ) &
@@ -53,7 +57,7 @@ fi`
 )
 
 var (
-	savedEnv        = regexp.MustCompile(`Environment="(PATH|AO_PORT|AO_LOCAL_ONLY|DO_NOT_TRACK|AO_TELEMETRY_\w+)=((?:[^"\\]|\\.)*)"|<key>(PATH|AO_PORT|AO_LOCAL_ONLY|DO_NOT_TRACK|AO_TELEMETRY_\w+)</key>\s*<string>([^<]*)</string>`)
+	savedEnv        = regexp.MustCompile(`Environment="(PATH|AO_PORT|AO_DATA_DIR|AO_RUN_FILE|AO_LOCAL_ONLY|DO_NOT_TRACK|AO_TELEMETRY_\w+)=((?:[^"\\]|\\.)*)"|<key>(PATH|AO_PORT|AO_DATA_DIR|AO_RUN_FILE|AO_LOCAL_ONLY|DO_NOT_TRACK|AO_TELEMETRY_\w+)</key>\s*<string>([^<]*)</string>`)
 	systemdUnescape = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `%%`, "%", `\n`, "\n", `\r`, "\r")
 )
 
@@ -170,7 +174,10 @@ func (u *Updater) detect(manager kind, selfHosted, cli string) {
 	case exists(selfHosted):
 		u.kind = manager
 	case exists(cli) && u.defaultRoot() && u.getenv("AO_DATA_DIR") == "" && u.getenv("AO_RUN_FILE") == "":
-		u.kind, u.cliFile = manager, cli
+		saved := savedServiceEnv(cli)
+		if saved["AO_DATA_DIR"] == "" && saved["AO_RUN_FILE"] == "" {
+			u.kind, u.cliFile = manager, cli
+		}
 	}
 }
 
@@ -350,7 +357,7 @@ func (u *Updater) launchdPlist() []byte {
 <plist version="1.0"><dict>
 <key>Label</key><string>` + updateLabel + `</string>
 <key>ProgramArguments</key><array>`)
-	for _, arg := range append([]string{"/bin/bash", "-c", launchdLimit + u.script()}, u.installerArgs()...) {
+	for _, arg := range append([]string{"/bin/bash", "-c", launchdLimit + u.script(os.Getpid())}, u.installerArgs()...) {
 		b.WriteString("<string>" + text(arg) + "</string>")
 	}
 	b.WriteString("</array>\n<key>EnvironmentVariables</key><dict>")
@@ -376,12 +383,12 @@ func (u *Updater) defaultRoot() bool {
 	return want == u.root
 }
 
-func (u *Updater) serviceEnv() map[string]string {
+func savedServiceEnv(file string) map[string]string {
 	env := map[string]string{}
-	if u.cliFile == "" {
+	if file == "" {
 		return env
 	}
-	data, _ := os.ReadFile(u.cliFile)
+	data, _ := os.ReadFile(file)
 	for _, match := range savedEnv.FindAllStringSubmatch(string(data), -1) {
 		if match[1] != "" {
 			env[match[1]] = systemdUnescape.Replace(match[2])
@@ -394,7 +401,7 @@ func (u *Updater) serviceEnv() map[string]string {
 }
 
 func (u *Updater) installerEnv() []string {
-	saved := u.serviceEnv()
+	saved := savedServiceEnv(u.cliFile)
 	for _, name := range []string{"PATH", "HOME", "AO_DATA_DIR", "AO_RUN_FILE", "AO_PORT"} {
 		if value := u.getenv(name); value != "" && saved[name] == "" {
 			saved[name] = value
@@ -410,9 +417,9 @@ func (u *Updater) installerEnv() []string {
 	return env
 }
 
-func (u *Updater) script() string {
+func (u *Updater) script(daemonPID int) string {
 	if u.cliFile != "" {
-		return cliRun + fmt.Sprintf(replaceDaemon, os.Getpid())
+		return cliRun + fmt.Sprintf(replaceDaemon, daemonPID)
 	}
 	return installerRun
 }
@@ -435,5 +442,5 @@ func (u *Updater) startArgs() []string {
 	for _, pair := range env {
 		args = append(args, "--setenv="+pair)
 	}
-	return slices.Concat(args, []string{"/bin/bash", "-c", u.script()}, u.installerArgs())
+	return slices.Concat(args, []string{"/bin/bash", "-c", u.script(os.Getpid())}, u.installerArgs())
 }
