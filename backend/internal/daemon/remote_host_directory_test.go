@@ -159,7 +159,7 @@ func TestAccountListingAddressIsTheTailnetWhileUseTailscaleIsOn(t *testing.T) {
 		want         string
 	}{
 		{false, "https://quick.trycloudflare.com:443"},
-		{true, "https://mac.tail1234.ts.net:443"},
+		{true, "https://mac.tail1234.ts.net"},
 	} {
 		state := mobilebridge.State{Enabled: true, Password: "secret12", AccountTokenHash: hash, SecurePairing: true, UseTailscale: tc.useTailscale, NoPublicTunnel: tc.useTailscale}
 		if err := mobilebridge.Save(path, state); err != nil {

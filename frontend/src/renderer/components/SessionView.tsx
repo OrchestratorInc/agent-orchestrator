@@ -1,6 +1,7 @@
 import { ChatPROwners, useChatPROwners } from "../hooks/usePullRequestPreview";
 import { WorkerLabelContext } from "./WorkerLabelContext";
 import type { CloudErrorCopy } from "../lib/cloud-error-copy";
+import { artifactTitle } from "../lib/artifacts";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clearQuickDetailsEntry, quickDetailsEntryPending } from "../lib/quick-details-entry";
 import { beginTerminalTypeAhead, cancelUnboundTerminalTypeAhead } from "../lib/terminal-type-ahead";
@@ -124,6 +125,7 @@ import { inspectorPanelDef, InspectorPanelVisibleContext, SessionInspector } fro
 import { sessionTabId, sessionTabView } from "../lib/session-panel";
 import { openArtifactPath } from "../lib/open-artifact";
 import { CenterNewTabMenu, CHAT_ONLY_AGENTS } from "./CenterNewTabMenu";
+import { ComputerUsePreview } from "./ComputerUsePreview";
 import {
 	QUICK_DETAILS_DOCK_MIN_WIDTH_PX,
 	QUICK_DETAILS_INSET_PX,
@@ -381,6 +383,7 @@ function SessionInspectorRailHost({
 	onPanelVisibleChange,
 	onRestoreSessionLayout,
 	renderQuickDetails,
+	floatingPreview,
 	sizing,
 	splitRef,
 	stopTerminalLiveResize,
@@ -393,6 +396,7 @@ function SessionInspectorRailHost({
 	onRestoreSessionLayout: () => void;
 	/** The floating Quick Details card, rendered under the rail, given whether the full inspector is open. */
 	renderQuickDetails?: (inspectorOpen: boolean) => ReactNode;
+	floatingPreview?: ReactNode;
 	sizing: InspectorSizing;
 	splitRef: RefObject<HTMLDivElement | null>;
 	stopTerminalLiveResize: () => void;
@@ -402,6 +406,12 @@ function SessionInspectorRailHost({
 	// Clear settledClosed during render on open so SessionInspector un-hides in
 	// the same commit instead of triggering a second render inside useEffect.
 	if (isOpen && settledClosed) setSettledClosed(false);
+	// A closed sidebar must not count as visible because the last session's was open.
+	const [settledKey, setSettledKey] = useState(uiSessionId);
+	if (settledKey !== uiSessionId) {
+		setSettledKey(uiSessionId);
+		setSettledClosed(!isOpen);
+	}
 	const panelVisible = isOpen || !settledClosed;
 	const [deferredReadyKey, setDeferredReadyKey] = useState<string | null>(null);
 	const [wasClosedKey, setWasClosedKey] = useState<string | null>(() => (isOpen ? null : uiSessionId));
@@ -470,6 +480,7 @@ function SessionInspectorRailHost({
 			isOpen={isOpen}
 			onCloseAnimationComplete={handleCloseAnimationComplete}
 			quickDetails={renderQuickDetails?.(isOpen)}
+			floatingPreview={floatingPreview}
 			sizing={sizing}
 			settledClosed={!isOpen && settledClosed}
 			splitRef={splitRef}
@@ -2151,7 +2162,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 	// shell becomes active while a session is on screen, switch the pane to it —
 	// that is what makes the shortcut feel like it opened a terminal *here*.
 	useEffect(() => {
-		if (!activeShellTerminalHandleId) return;
+		// A chat that comes forward as it mounts has already put the shell away.
+		if (!activeShellTerminalHandleId || useUiStore.getState().activeShellTerminalHandleId !== activeShellTerminalHandleId) return;
 		const shell = shellTerminals.find((s) => s.handleId === activeShellTerminalHandleId);
 		if (!shell) return;
 		if (terminalTarget.kind === "shell" && terminalTarget.handleId === shell.handleId &&
@@ -2615,6 +2627,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		session !== undefined &&
 		(renderedSessionMode === "chat" || session.needsResume || (session.cloud && session.isTerminated)) &&
 		(chatTargetKind === "worker" || chatTargetKind === "reviewer" || chatTargetKind === "shell");
+	// In Chat, a failed checkout or Setup shows in the conversation, as a failed local start does.
+	const coveringFailure = startupFailure && session?.cloud && !(showChatSurface && isWorkspaceFailure(startupFailure)) ? startupFailure : undefined;
 	const chatViewActive =
 		session?.mode === "chat" &&
 		!session.cloud &&
@@ -3651,7 +3665,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 			// screen reader does not announce; the toast stays above overlays and
 			// is a polite status. One per session, so a burst of screenshots
 			// replaces it rather than stacking.
-			showGlobalToast(t("artifacts.newArtifact", { name: newest.name }), undefined, {
+			showGlobalToast(t("artifacts.newArtifact", { name: artifactTitle(newest.name) }), undefined, {
 				tone: "info",
 				dedupeKey: `artifact-registered:${uiSessionId}`,
 				action: { label: t("artifacts.openNew"), run: () => handleOpenArtifact({ path: newest.path }) },
@@ -4251,18 +4265,24 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 
 	// Computer use: each run of calls that starts while this session is on
 	// screen (its first step, or one after COMPUTER_USE_RUN_GAP_MS of quiet)
-	// opens the inspector on its tab. Later steps of the same run only badge it
-	// while it is not visible, so a user who closed it mid-run stays closed.
+	// shows a live preview under Quick Details, until the run ends or the user
+	// dismisses it; it opens the tab. Every step badges the tab while it is not visible.
+	// quiet: the run had no step for COMPUTER_USE_RUN_GAP_MS; a late step of the same run clears it.
+	const [computerUsePreview, setComputerUsePreview] = useState<{ sessionId: string; dismissed: boolean; quiet: boolean } | null>(null);
 	const computerUseSessionId = localComputerUseSessionId(session, hostId);
+	const computerUsePreviewShown = hasInspector && computerUseSessionId !== undefined && mainViewVisible && !terminated &&
+		!computerUseInspectorOpen && panelTabView(activePRUrl) !== "computerUse" &&
+		computerUsePreview?.sessionId === uiSessionId && !computerUsePreview.dismissed && !computerUsePreview.quiet;
 	const { settings: computerUseSettings } = useSettings(undefined, computerUseSessionId !== undefined);
 	// Calls also come while computer use runs on another computer, even with it
 	// off here or no Cua Driver on this one.
 	const computerUseRunsElsewhere = useComputerUseRunsElsewhere(computerUseSessionId !== undefined);
 	const computerUseTimeline = useComputerUseTimeline(computerUseSessionId, {
 		live: pollsComputerUseTimeline(session, computerUseSettings?.computerUse === true || computerUseRunsElsewhere),
-		open: computerUseInspectorOpen,
+		open: computerUseInspectorOpen || computerUsePreviewShown,
 	});
 	const latestComputerUseStep = computerUseTimeline.data?.at(-1)?.id ?? null;
+	const latestComputerUseAt = computerUseTimeline.data?.at(-1)?.at;
 	// One visit to this session: steps made before it came on screen are
 	// history; steps made after are news, even when they land in the visit's
 	// first read. Reset on every session switch, before any read is checked.
@@ -4273,6 +4293,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 	);
 	useEffect(() => {
 		computerUseVisitRef.current = { sessionId: uiSessionId, enteredAt: Date.now(), seen: null, lastAt: null };
+		setComputerUsePreview(null);
 	}, [uiSessionId]);
 	useEffect(() => {
 		if (!hasInspector || !computerUseTimeline.isSuccess) return;
@@ -4297,15 +4318,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 			const beforeAt = index > 0 ? Date.parse(entries[index - 1].at) : previousAt;
 			return beforeAt === null || Date.parse(entry.at) - beforeAt >= COMPUTER_USE_RUN_GAP_MS;
 		});
-		if (runStarted) {
-			setComputerUseUnseen(uiSessionId, false);
-			// A maximized Browser or Files would hide the tab it opens.
-			setBrowserPopOutState({ sessionId, phase: "docked" });
-			setFilesPoppedOut(false);
-			transitionInspectorView("computerUse");
-			setInspectorOpenForSession(uiSessionId, true);
-			return;
-		}
+		setComputerUsePreview((current) =>
+			runStarted ? { sessionId: uiSessionId, dismissed: false, quiet: false } : current?.quiet ? { ...current, quiet: false } : current,
+		);
 		const inspector = useUiStore.getState().inspectorSessions;
 		if (!(inspectorIsOpen(inspector, uiSessionId) && inspector[uiSessionId]?.view === "computerUse")) {
 			setComputerUseUnseen(uiSessionId, true);
@@ -4315,13 +4330,29 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		computerUseTimeline.isSuccess,
 		hasInspector,
 		latestComputerUseStep,
-		sessionId,
 		setComputerUseUnseen,
-		setInspectorOpenForSession,
 		terminated,
-		transitionInspectorView,
 		uiSessionId,
 	]);
+	// The run ends after COMPUTER_USE_RUN_GAP_MS with no new step.
+	useEffect(() => {
+		if (!computerUsePreview || computerUsePreview.quiet || !latestComputerUseAt) return;
+		const timer = window.setTimeout(
+			() => setComputerUsePreview((current) => current && { ...current, quiet: true }),
+			Math.max(0, Date.parse(latestComputerUseAt) + COMPUTER_USE_RUN_GAP_MS - Date.now()),
+		);
+		return () => window.clearTimeout(timer);
+	}, [computerUsePreview, latestComputerUseAt]);
+	const handleOpenComputerUsePreview = useCallback(() => {
+		// A maximized Browser or Files would hide the tab it opens.
+		setBrowserPopOutState({ sessionId, phase: "docked" });
+		setFilesPoppedOut(false);
+		transitionInspectorView("computerUse");
+		setInspectorOpenForSession(uiSessionId, true);
+	}, [sessionId, setInspectorOpenForSession, transitionInspectorView, uiSessionId]);
+	const handleDismissComputerUsePreview = useCallback(() => {
+		setComputerUsePreview((current) => current && { ...current, dismissed: true });
+	}, []);
 	// Reopening the inspector while parked on Computer Use also clears its badge.
 	useEffect(() => {
 		if (hasInspector && computerUseInspectorOpen) setComputerUseUnseen(uiSessionId, false);
@@ -4578,9 +4609,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 								style={shownLayout?.vars as CSSProperties | undefined}
 							>
 							{freeCloudReason ? null : isCloudPausedStage(cloudStage) ? <CloudPausedStatus stage={cloudStage} /> : chatStartingInPlace && waitingOnProvider ? <CloudPausedStatus stage="waiting_on_provider" /> : chatWaking ? <CloudPausedStatus stage="paused" /> : null}
-							{/* In Chat, a failed checkout or Setup shows in the conversation, as a failed local start does. */}
-							{startupFailure && session?.cloud && !(showChatSurface && isWorkspaceFailure(startupFailure)) ? (
-								<CloudSessionStartupError coderWorkspaceUrl={session.cloud.coderWorkspaceUrl} compute={session.cloud.compute} startupError={session.cloud.startupError} ended={terminated} orgId={session.cloud.orgId} problem={startupFailure} sessionId={session.id} />
+							{coveringFailure && session?.cloud ? (
+								<CloudSessionStartupError coderWorkspaceUrl={session.cloud.coderWorkspaceUrl} compute={session.cloud.compute} startupError={session.cloud.startupError} ended={terminated} orgId={session.cloud.orgId} problem={coveringFailure} sessionId={session.id} />
 							) : null}
 							{/* The committed mode owns the agent surface. Auxiliary shell and
 							    reviewer targets remain terminal surfaces in either mode. */}
@@ -4600,6 +4630,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 							{showChatSurface && session?.cloud ? (
 								<ChatPROwners.Provider value={chatPROwners}>
 								<CloudSessionChatSurface
+									reportsRead={session.kind === "orchestrator" && !(sessionPaneHidden || activePRUrl || interfaceUi.cloudLoader || showLifecycleLoader || showCompletedLoader || coveringFailure)}
 									sideChatContainer={sideChatContainer}
 									onSideChatsChange={onSideChatsChange}
 									onSideChatTabsChange={onSideChatTabsChange}
@@ -4994,6 +5025,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 								</SessionQuickDetailsFloatingPanel>
 							) : undefined
 						}
+						floatingPreview={computerUsePreviewShown && computerUseSessionId ? (
+							<ComputerUsePreview
+								avoidQuickDetails={isQuickDetailsVisible}
+								entries={computerUseTimeline.data ?? []}
+								onDismiss={handleDismissComputerUsePreview}
+								onOpen={handleOpenComputerUsePreview}
+								sessionId={computerUseSessionId}
+							/>
+						) : undefined}
 						sizing={sizing}
 						splitRef={sessionSplitRef}
 						stopTerminalLiveResize={stopTerminalLiveResize}

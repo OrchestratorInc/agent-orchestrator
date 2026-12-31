@@ -457,6 +457,7 @@ export default function FleetScreen() {
 				identityKey={boardIdentityKey}
 				showMachine={!boardMachine}
 				listRef={listRef}
+				keepWarmOnBlur
 				// iOS insets the list by the tab bar already. Android pads it clear
 				// of the floating New button, and of the clear tab bar it runs
 				// on under.

@@ -30,6 +30,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/artifactsnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
@@ -49,6 +50,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workspacewatch"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 const (
@@ -3630,7 +3632,7 @@ func parseSessionListFilter(r *http.Request) (sessionsvc.ListFilter, error) {
 	// Bots are retired. Refuse their filter rather than ignore it, so an old
 	// client asking for one bot's sessions never gets every session.
 	if q.Has("botId") {
-		return sessionsvc.ListFilter{}, errors.New("botId is no longer supported: bots were retired; filter by project instead")
+		return sessionsvc.ListFilter{}, errors.New("botId is no longer supported: Orchestrator V2 replaced standalone bots; filter by project instead")
 	}
 	filter := sessionsvc.ListFilter{
 		ProjectID:       domain.ProjectID(q.Get("project")),
@@ -3945,7 +3947,7 @@ func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 			}
 			return &at
 		}(),
-		LatestMessage:                 metadataLatestMessage(s.Metadata),
+		LatestMessage:                 metadataLatestMessage(s.Metadata, nil),
 		LastEventAt:                   s.LastEventAt(),
 		PRs:                           sessionPRFacts(s.PRs),
 		ArtifactFiles:                 sessionArtifactFiles(r, s),
@@ -3958,6 +3960,27 @@ func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 // transcript's newest text. Best-effort: a failed read keeps what the session's
 // own metadata gave, since the line is a glance and not worth failing a list.
 func (c *SessionsController) withLatestMessages(r *http.Request, views []SessionView) []SessionView {
+	titles := make(map[string]string, len(views))
+	for _, v := range views {
+		titles[string(v.ID)] = cmp.Or(v.TerminalTitle, v.DisplayName)
+	}
+	title := func(id string) string {
+		if known, ok := titles[id]; ok || c.Svc == nil {
+			return known
+		}
+		rec, err := c.Svc.GetRecord(r.Context(), domain.SessionID(id))
+		if err == nil && access.SeesProject(r.Context(), string(rec.ProjectID)) {
+			titles[id] = rec.DisplayName
+		} else {
+			titles[id] = ""
+		}
+		return titles[id]
+	}
+	for i, v := range views {
+		if v.Mode != domain.SessionModeChat && strings.Contains(v.Metadata.LatestAssistantUpdate+v.Metadata.LatestUserPrompt, "ao://sessions/") {
+			views[i].LatestMessage = metadataLatestMessage(v.Metadata, title)
+		}
+	}
 	if c.LatestMessages == nil || len(views) == 0 {
 		return views
 	}
@@ -3979,7 +4002,7 @@ func (c *SessionsController) withLatestMessages(r *http.Request, views []Session
 			continue
 		}
 		if text, ok := texts[views[i].ID]; ok {
-			if line := latestMessageLine(text); line != "" || text == "" {
+			if line := latestMessageLine(text, title); line != "" || text == "" {
 				views[i].LatestMessage = line
 			}
 		}
@@ -4014,11 +4037,11 @@ func (c *SessionsController) withReadStates(r *http.Request, views []SessionView
 
 // metadataLatestMessage is a terminal session's newest turn text as its agent's
 // hooks reported it: the reply, or the prompt before one arrives.
-func metadataLatestMessage(md domain.SessionMetadata) string {
-	if line := latestMessageLine(md.LatestAssistantUpdate); line != "" {
+func metadataLatestMessage(md domain.SessionMetadata, title func(string) string) string {
+	if line := latestMessageLine(md.LatestAssistantUpdate, title); line != "" {
 		return line
 	}
-	return latestMessageLine(md.LatestUserPrompt)
+	return latestMessageLine(md.LatestUserPrompt, title)
 }
 
 // latestMessageMaxRunes bounds the sidebar's one line; the row truncates further.
@@ -4026,16 +4049,18 @@ const latestMessageMaxRunes = 160
 
 // latestMessageLine reduces transcript text to its first readable line, with
 // markdown's leading markers and inline emphasis removed, so a row can show it
-// as plain text.
-func latestMessageLine(text string) string {
+// as plain text. title names the sessions it links to.
+func latestMessageLine(text string, title func(string) string) string {
 	for _, line := range strings.Split(domain.SanitizeControlChars(text), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "```") {
 			continue
 		}
-		line = strings.TrimLeft(line, "#>*-+ \t")
-		line = strings.NewReplacer("**", "", "__", "", "`", "").Replace(line)
-		line = strings.Join(strings.Fields(line), " ")
+		line = orchestratorv2.CleanAndNameSessionLinks(line, title, func(line string) string {
+			line = strings.TrimLeft(line, "#>*-+ \t")
+			line = strings.NewReplacer("**", "", "__", "", "`", "").Replace(line)
+			return strings.Join(strings.Fields(line), " ")
+		})
 		if line == "" {
 			continue
 		}

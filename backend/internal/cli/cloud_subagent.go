@@ -84,9 +84,6 @@ func (c *commandContext) cloudStartSubagent(ctx context.Context, payload []byte)
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return nil, err
 	}
-	if req.Kind != "subagent" {
-		return nil, cloudRefusal("this command is not available on Orchestrator Cloud yet (POST sessions)")
-	}
 	mode, ok := cloudSubagentModes[req.ApprovalMode]
 	if !ok {
 		return nil, usageError{fmt.Errorf("--permission %s is not available on Orchestrator Cloud: use default, accept-edits, auto or bypass-permissions", req.ApprovalMode)}

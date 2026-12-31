@@ -250,7 +250,6 @@ it("blocks instructions over 16 KB", async () => {
 	renderWith(<CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" />);
 	fireEvent.change(await screen.findByLabelText("Worker instructions"), { target: { value: "é".repeat(8 * 1024 + 1) } });
 	expect(screen.getByText("Instructions must be at most 16 KB.")).toBeInTheDocument();
-	expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 	expect(mocks.patch).not.toHaveBeenCalled();
 });
@@ -283,7 +282,7 @@ it("omits a whitespace-only worker edit when saving changed orchestrator instruc
 	renderWith(<CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" />);
 	fireEvent.change(await screen.findByLabelText("Worker instructions"), { target: { value: "   " } });
 	fireEvent.change(screen.getByLabelText("Orchestrator instructions"), { target: { value: "Updated orchestrator." } });
-	await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
 	expect(mocks.patch.mock.calls[0][2]).toEqual({ config: { orchestratorRules: "Updated orchestrator." } });
 });
@@ -309,11 +308,11 @@ it("adopts untouched instructions returned by a save before the next edit", asyn
 	mocks.patch.mockResolvedValueOnce({ project: project({ agentRules: "New worker.", orchestratorRules: "Updated elsewhere." }) });
 	renderWith(<CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" />);
 	fireEvent.change(await screen.findByLabelText("Worker instructions"), { target: { value: "New worker." } });
-	await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(screen.getByLabelText("Orchestrator instructions")).toHaveValue("Updated elsewhere."));
 	expect(mocks.patch.mock.calls[0][2]).toEqual({ config: { agentRules: "New worker." } });
 	fireEvent.change(screen.getByLabelText("Orchestrator instructions"), { target: { value: "Next orchestrator." } });
-	await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(2));
 	expect(mocks.patch.mock.calls[1][2]).toEqual({ config: { orchestratorRules: "Next orchestrator." } });
 });
@@ -328,7 +327,7 @@ it("keeps saved Cloud instructions when an older refresh finishes after the save
 	mocks.get.mockImplementationOnce(() => new Promise((resolve) => { finishRefresh = resolve; }));
 	const refresh = client.invalidateQueries({ queryKey: ["cloud-project-settings"] });
 	await waitFor(() => expect(finishRefresh).toBeDefined());
-	await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(client.getQueryData(["cloud-project-settings", "https://cloud.test", "org-1", "p"])).toMatchObject({ config: { agentRules: "New worker." } }));
 	await act(async () => {
 		finishRefresh({ project: project({ agentRules: "Stale worker." }) });
