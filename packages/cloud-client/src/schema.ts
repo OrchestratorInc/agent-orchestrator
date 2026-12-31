@@ -4766,7 +4766,11 @@ export interface paths {
          *     same call and never runs it twice. A step the person interrupted
          *     answers `200` with `status: paused`; it is not an error.
          *     A call no request has waited for in about a minute is withdrawn, sooner
-         *     when it keeps the computer busy. Needs the `worker:lend` scope.
+         *     when it keeps the computer busy.
+         *
+         *     A call the person allowed, or a live grant covers, still runs only after
+         *     `confirmWorkerLendCall`, so an answer given after its agent is gone
+         *     runs nothing. Needs the `worker:lend` scope.
          *      */
         post: operations["createWorkerLendCall"];
         delete?: never;
@@ -4786,7 +4790,7 @@ export interface paths {
         };
         /** @description Waits up to about 25 seconds for a call `createWorkerLendCall`
          *     answered with `202`, then answers its result, or `202` again while it
-         *     still waits. A finished call is remembered for 15 minutes. Its result
+         *     still waits. It answers `202` at once when the call is `approved`. A finished call is remembered for 15 minutes. Its result
          *     can be read for about a minute after it was first read, and goes sooner
          *     when the person has too many: it then answers `LOCAL_RESULT_GONE`, and
          *     the step is not run again. Needs the `worker:lend` scope.
@@ -4800,6 +4804,32 @@ export interface paths {
          *     scope.
          *      */
         delete: operations["cancelWorkerLendCall"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/lend/calls/{callId}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                callId: components["parameters"]["LendCallId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Confirms that the agent still waits for an `approved` call, with the
+         *     `proof` that came with it. The code works once, for that call, within
+         *     10 seconds. AO Cloud then checks again that the call's turn still runs,
+         *     is the owner's, and that the computer is still registered, and only
+         *     then tells the computer to act. A call that fails a check or isn't
+         *     confirmed in time is withdrawn and never runs. Answers like
+         *     `getWorkerLendCall`. Needs the `worker:lend` scope.
+         *      */
+        post: operations["confirmWorkerLendCall"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6398,6 +6428,11 @@ export interface components {
             grantId: string;
             /** Format: uuid */
             sessionId: string;
+            /**
+             * Format: uuid
+             * @description The one turn the grant covers. A step of any other turn needs a new grant.
+             */
+            turnId: string;
             capability: components["schemas"]["LendCapability"];
             /**
              * @description `paused` after a tripwire or the step budget, until the person continues or stops it.
@@ -6556,8 +6591,13 @@ export interface components {
         LendCallPending: {
             /** Format: uuid */
             callId: string;
-            /** @enum {string} */
-            state: "waiting_for_person" | "running";
+            /**
+             * @description `approved` until the agent confirms with `proof` that it still waits (`confirmWorkerLendCall`).
+             * @enum {string}
+             */
+            state: "waiting_for_person" | "approved" | "running";
+            /** @description The computer's one-time code for this call. Only with `approved`. */
+            proof?: string;
         };
         LendRanOn: {
             /** Format: uuid */
@@ -6603,8 +6643,11 @@ export interface components {
         LendClientMessage: {
             /** @constant */
             type: "hello";
-            /** @constant */
-            version: 1;
+            /**
+             * @description Any other version is answered with `hello-rejected`.
+             * @constant
+             */
+            version: 2;
             /** Format: uuid */
             deviceId: string;
             name: string;
@@ -6632,6 +6675,12 @@ export interface components {
             state: "waiting_for_person" | "running";
         } | {
             /** @constant */
+            type: "ready";
+            /** Format: uuid */
+            callId: string;
+            proof: string;
+        } | {
+            /** @constant */
             type: "pong";
         };
         /** @description A line AO Cloud sends on the lend socket. */
@@ -6647,6 +6696,11 @@ export interface components {
             type: "call";
             /** Format: uuid */
             callId: string;
+            /**
+             * Format: uuid
+             * @description The turn that asks. A call of a new turn ends the session's earlier grants and steps; one without it is refused.
+             */
+            turnId: string;
             session: {
                 /** Format: uuid */
                 id: string;
@@ -6667,9 +6721,17 @@ export interface components {
             callId: string;
         } | {
             /** @constant */
+            type: "go";
+            /** Format: uuid */
+            callId: string;
+            proof: string;
+        } | {
+            /** @constant */
             type: "turn-ended";
             /** Format: uuid */
             sessionId: string;
+            /** Format: uuid */
+            turnId?: string;
         } | {
             /** @constant */
             type: "ping";
@@ -22718,7 +22780,7 @@ export interface operations {
                     "application/json": components["schemas"]["LendCallResult"];
                 };
             };
-            /** @description The call is waiting for the person or still running. */
+            /** @description The call is waiting for the person or for `confirmWorkerLendCall`, or still running. */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -22757,7 +22819,7 @@ export interface operations {
                     "application/json": components["schemas"]["LendCallResult"];
                 };
             };
-            /** @description Still waiting for the person or running. */
+            /** @description Still waiting for the person or for `confirmWorkerLendCall`, or running. */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -22791,6 +22853,48 @@ export interface operations {
             };
             401: components["responses"]["WorkerUnauthorized"];
             404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    confirmWorkerLendCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                callId: components["parameters"]["LendCallId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    proof: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The call finished, or was withdrawn. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LendCallResult"];
+                };
+            };
+            /** @description The call is running. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LendCallPending"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            404: components["responses"]["Error"];
+            /** @description `LOCAL_NOT_CONFIRMED`: the code is wrong, used or too late, or the call has nothing to confirm. */
+            409: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

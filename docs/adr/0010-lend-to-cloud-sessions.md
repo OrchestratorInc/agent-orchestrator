@@ -41,7 +41,7 @@ adds no new party.
   refused on the socket.
 - Messages are newline-delimited JSON, the browser runtime link protocol 0009
   uses (`hello`, `rows`, `command`/`result`, `cancel`, `ping`/`pong`),
-  plus `call` metadata and `grant` messages described below.
+  plus the `call`, `ready`/`go` and `grant` messages described below.
 
 ### Calls from the sandbox
 
@@ -51,6 +51,24 @@ adds no new party.
   checks the session and the computer, then forwards the call down that
   computer's socket. A call that waits for the person answers `202` with a
   `callId`, and `GET /api/cloud/v1/worker/lend/calls/{callId}` waits again.
+- **An answer alone runs nothing.** Once the person allowed a step, or a live
+  grant covers it, the computer makes a one-time code and sends it with `ready`.
+  The agent's waiting command gets the code and must send it back
+  (`POST …/calls/{callId}/confirm`). AO Cloud takes it once, checks in its
+  database that the call's turn still runs, is the owner's, and that the
+  computer is still registered, and then sends `go`. The computer acts only on
+  `go` with its own code within 10 seconds, sleep included. So an answer given
+  after the agent was killed, or its sandbox was lost or cut off, runs nothing.
+  A batch is confirmed once, before its first step.
+- **After `go`, a step may already have happened.** `go` is the last check. A
+  click or key press sent to an app can't be taken back, so an agent that dies,
+  or a turn that ends, in the moment after its confirmation doesn't undo it.
+  Stop, a cancel, or the turn's end then only keeps the rest of a batch from
+  running. An agent that loses the answer after confirming is told that the step
+  may have run and should look before it repeats it; the same request ID never
+  runs twice.
+- Both sides must speak version 2 of the socket for this. An older app or an
+  older AO Cloud is refused at `hello`, and an older `ao computer` never confirms.
 - `GET /api/cloud/v1/worker/lend/hosts` lists the computers this session may
   use: name, online state, rows and any active grant. `ao local hosts` prints it.
 - Every result names where it ran (`ranOn`), for example
@@ -95,8 +113,12 @@ adds no new party.
   shows the session, the task (from the person's message), the agent's
   `--why`, and the first step. The choices are **Allow once · For 15
   minutes · For this task · Deny**.
-  - A grant is bound to the task. It ends when the person's turn ends
-    or the connection to AO Cloud closes, even if time is left.
+  - A grant is bound to one turn, by the turn ID AO Cloud's database gives with
+    every call. It ends when that turn ends or the connection to AO Cloud
+    closes, even if time is left. The computer never uses it for another turn,
+    so this holds when AO Cloud couldn't say that the turn ended, for example
+    because another of its API servers ended it. A call without a turn ID is
+    refused.
   - A grant has a **step budget of 30 actions** by default, which the card can
     raise. Reaching it pauses the grant.
   - A grant covers **named apps** (screen tier, by bundle ID). Later it will
@@ -219,8 +241,9 @@ Cloud sessions setting is **Ask first**:
   read, and remembers the call for 15 minutes so it never runs twice.
 - At most two calls per computer run at once (`LOCAL_BUSY` beyond that). A call
   its agent stopped waiting for is withdrawn.
-- Each call carries a call ID and its session. The computer refuses IDs it has
-  seen, and picks the grant itself, by session: a call can't name one.
+- Each call carries a call ID, its session and its turn. The computer refuses
+  IDs it has seen, and picks the grant itself, by session and turn: a call can't
+  name one.
 
 ## Rejected
 

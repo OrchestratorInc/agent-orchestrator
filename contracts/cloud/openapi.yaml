@@ -9588,7 +9588,11 @@ paths:
         same call and never runs it twice. A step the person interrupted
         answers `200` with `status: paused`; it is not an error.
         A call no request has waited for in about a minute is withdrawn, sooner
-        when it keeps the computer busy. Needs the `worker:lend` scope.
+        when it keeps the computer busy.
+
+        A call the person allowed, or a live grant covers, still runs only after
+        `confirmWorkerLendCall`, so an answer given after its agent is gone
+        runs nothing. Needs the `worker:lend` scope.
       requestBody:
         required: true
         content:
@@ -9603,7 +9607,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/LendCallResult"
         "202":
-          description: The call is waiting for the person or still running.
+          description: The call is waiting for the person or for `confirmWorkerLendCall`, or still running.
           content:
             application/json:
               schema:
@@ -9636,7 +9640,7 @@ paths:
       description: |
         Waits up to about 25 seconds for a call `createWorkerLendCall`
         answered with `202`, then answers its result, or `202` again while it
-        still waits. A finished call is remembered for 15 minutes. Its result
+        still waits. It answers `202` at once when the call is `approved`. A finished call is remembered for 15 minutes. Its result
         can be read for about a minute after it was first read, and goes sooner
         when the person has too many: it then answers `LOCAL_RESULT_GONE`, and
         the step is not run again. Needs the `worker:lend` scope.
@@ -9648,7 +9652,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/LendCallResult"
         "202":
-          description: Still waiting for the person or running.
+          description: Still waiting for the person or for `confirmWorkerLendCall`, or running.
           content:
             application/json:
               schema:
@@ -9675,6 +9679,57 @@ paths:
         "401":
           $ref: "#/components/responses/WorkerUnauthorized"
         "404":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/lend/calls/{callId}/confirm:
+    parameters:
+      - $ref: "#/components/parameters/LendCallId"
+    post:
+      operationId: confirmWorkerLendCall
+      tags: [Local Hands]
+      security:
+        - workerAuth: []
+      description: |
+        Confirms that the agent still waits for an `approved` call, with the
+        `proof` that came with it. The code works once, for that call, within
+        10 seconds. AO Cloud then checks again that the call's turn still runs,
+        is the owner's, and that the computer is still registered, and only
+        then tells the computer to act. A call that fails a check or isn't
+        confirmed in time is withdrawn and never runs. Answers like
+        `getWorkerLendCall`. Needs the `worker:lend` scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [proof]
+              properties:
+                proof:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+      responses:
+        "200":
+          description: The call finished, or was withdrawn.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendCallResult"
+        "202":
+          description: The call is running.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendCallPending"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          description: "`LOCAL_NOT_CONFIRMED`: the code is wrong, used or too late, or the call has nothing to confirm."
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
@@ -12884,7 +12939,7 @@ components:
     LendGrant:
       type: object
       additionalProperties: false
-      required: [grantId, sessionId, capability, state, scope, endsWithTurn, stepBudget, stepsUsed, task]
+      required: [grantId, sessionId, turnId, capability, state, scope, endsWithTurn, stepBudget, stepsUsed, task]
       description: |
         A grant the person gave on the lending computer. Grants live on the
         computer, which alone decides whether a step runs; it reports them
@@ -12897,6 +12952,10 @@ components:
         sessionId:
           type: string
           format: uuid
+        turnId:
+          type: string
+          format: uuid
+          description: The one turn the grant covers. A step of any other turn needs a new grant.
         capability:
           $ref: "#/components/schemas/LendCapability"
         state:
@@ -13168,7 +13227,12 @@ components:
           format: uuid
         state:
           type: string
-          enum: [waiting_for_person, running]
+          enum: [waiting_for_person, approved, running]
+          description: "`approved` until the agent confirms with `proof` that it still waits (`confirmWorkerLendCall`)."
+        proof:
+          type: string
+          maxLength: 128
+          description: The computer's one-time code for this call. Only with `approved`.
     LendRanOn:
       type: object
       additionalProperties: false
@@ -13250,7 +13314,8 @@ components:
               const: hello
             version:
               type: integer
-              const: 1
+              const: 2
+              description: Any other version is answered with `hello-rejected`.
             deviceId:
               type: string
               format: uuid
@@ -13302,6 +13367,23 @@ components:
               enum: [waiting_for_person, running]
         - type: object
           additionalProperties: false
+          required: [type, callId, proof]
+          description: |
+            The person allowed the step, or a live grant covers it. The computer
+            makes `proof` now, and acts only on a `go` with the same code
+            within 10 seconds.
+          properties:
+            type:
+              const: ready
+            callId:
+              type: string
+              format: uuid
+            proof:
+              type: string
+              minLength: 1
+              maxLength: 128
+        - type: object
+          additionalProperties: false
           required: [type]
           properties:
             type:
@@ -13325,13 +13407,17 @@ components:
               $ref: "#/components/schemas/LendCallError"
         - type: object
           additionalProperties: false
-          required: [type, callId, session, task, capability, tool, arguments, why]
+          required: [type, callId, turnId, session, task, capability, tool, arguments, why]
           properties:
             type:
               const: call
             callId:
               type: string
               format: uuid
+            turnId:
+              type: string
+              format: uuid
+              description: The turn that asks. A call of a new turn ends the session's earlier grants and steps; one without it is refused.
             session:
               type: object
               additionalProperties: false
@@ -13366,12 +13452,27 @@ components:
               format: uuid
         - type: object
           additionalProperties: false
+          required: [type, callId, proof]
+          description: The agent confirmed that it still waits, so the step may run.
+          properties:
+            type:
+              const: go
+            callId:
+              type: string
+              format: uuid
+            proof:
+              type: string
+        - type: object
+          additionalProperties: false
           required: [type, sessionId]
-          description: The session owner's turn ended; grants with endsWithTurn end now.
+          description: The session owner's turn ended; its grants and steps end now. Without `turnId`, all of the session's end.
           properties:
             type:
               const: turn-ended
             sessionId:
+              type: string
+              format: uuid
+            turnId:
               type: string
               format: uuid
         - type: object

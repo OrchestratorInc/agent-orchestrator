@@ -38,6 +38,8 @@ export type SessionRef = { id: string; title: string };
 export type LendGrant = {
 	grantId: string;
 	sessionId: string;
+	/** The one turn the person allowed it for. */
+	turnId: string;
 	capability: "screen";
 	state: "active" | "paused" | "ended";
 	scope: { apps: string[] };
@@ -91,7 +93,10 @@ export const SIGN_IN_TOOL = {
 	description: "Pause everything Cloud sessions see and do on this computer while the person signs in to an app, site or tool themselves. Never ask for, type or read a password or code.",
 	inputSchema: { type: "object", properties: { app: { type: "string", description: "What to sign in to, as the person knows it." } }, required: ["app"] },
 };
-const PROTOCOL_VERSION = 1;
+/** Version 2: a step runs only on AO Cloud's `go`, and every call names its turn. An older AO Cloud refuses it. */
+const PROTOCOL_VERSION = 2;
+/** How long AO Cloud has to show that the agent still waits, once the person allowed its step. */
+const GO_WAIT_MS = 10_000;
 const CLOSE_REPLACED = 4001;
 const CLOSE_REVOKED = 4003;
 const MAX_RESULT_BYTES = 1 << 20;
@@ -144,6 +149,8 @@ export class LendRefusal extends Error {
 type Call = {
 	type: "call";
 	callId: string;
+	/** The turn that asks, as AO Cloud's database has it. */
+	turnId: string;
 	session: SessionRef;
 	task?: string;
 	capability: string;
@@ -152,7 +159,7 @@ type Call = {
 	why: string;
 };
 
-type Running = { controller: AbortController; sessionId: string };
+type Running = { controller: AbortController; sessionId: string; turnId: string };
 
 export function isSensitiveApp(app: string): boolean {
 	return SENSITIVE_APPS.includes(app.trim().toLowerCase());
@@ -315,7 +322,9 @@ export function startCloudLend(deps: CloudLendDeps) {
 	const running = new Map<string, Running>();
 	const sessions = new Map<string, SessionRef>();
 	/** Sessions the person allowed one step in this turn: they may ask for a sign-in too. */
-	const allowedOnce = new Set<string>();
+	const allowedOnce = new Map<string, string>();
+	/** Steps ready to run that wait for AO Cloud's go. */
+	const goes = new Map<string, (proof: unknown) => void>();
 	// One card at a time per session: a second step waits for the first answer.
 	const asking = new Map<string, Promise<unknown>>();
 	/** The step whose sign-in the person is doing now. While set, no other step runs. */
@@ -364,8 +373,48 @@ export function startCloudLend(deps: CloudLendDeps) {
 		reportGrant(grant);
 	};
 
-	const sessionGrant = (sessionId: string) =>
-		[...grants.values()].find((grant) => grant.sessionId === sessionId && live(grant));
+	const sessionGrant = (call: Call) =>
+		[...grants.values()].find((grant) => grant.sessionId === call.session.id && grant.turnId === call.turnId && live(grant));
+
+	/** Ends a session's steps and grants: those of one turn, of every turn but one, or all. */
+	const endTurns = (sessionId: string, ended: (turnId: string) => boolean) => {
+		const refusal = new LendRefusal("failed", "LOCAL_STOPPED", "The turn that asked for this step ended.");
+		for (const run of running.values()) if (run.sessionId === sessionId && ended(run.turnId)) run.controller.abort(refusal);
+		const once = allowedOnce.get(sessionId);
+		if (once !== undefined && ended(once)) allowedOnce.delete(sessionId);
+		for (const grant of [...grants.values()]) if (grant.sessionId === sessionId && ended(grant.turnId)) endGrant(grant);
+	};
+
+	/**
+	 * Waits for proof that the agent still waits for this step. The code is made
+	 * after the person's answer and only the waiting agent can return it, so an
+	 * answer given after the agent was killed or cut off runs nothing.
+	 */
+	const waitForGo = async (call: Call, signal: AbortSignal): Promise<void> => {
+		if (signal.aborted) throw signal.reason;
+		const proof = crypto.randomUUID();
+		const askedAt = now();
+		const gone = new LendRefusal("failed", "LOCAL_STOPPED", "The agent no longer waits for this step, so it didn't run.");
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			await new Promise<void>((resolve, reject) => {
+				signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+				timer = setTimeout(() => reject(gone), GO_WAIT_MS);
+				goes.set(call.callId, (given) => {
+					if (given !== proof) return;
+					// The timer stands still while the computer sleeps; the clock doesn't.
+					const waited = now() - askedAt;
+					if (waited >= 0 && waited < GO_WAIT_MS) resolve();
+					else reject(gone);
+				});
+				send({ type: "ready", callId: call.callId, proof });
+			});
+		} finally {
+			clearTimeout(timer);
+			goes.delete(call.callId);
+		}
+		if (signal.aborted) throw signal.reason;
+	};
 
 	const abortSteps = (refusal: LendRefusal, except?: string) => {
 		for (const [callId, run] of running) if (callId !== except) run.controller.abort(refusal);
@@ -554,7 +603,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 		const { app, names, button, unseen, commits, steps = 1 } = resolved;
 		if (steps > STEP_BUDGET) throw new LendRefusal("denied", "LOCAL_BUDGET_EXHAUSTED", `One call takes at most ${STEP_BUDGET} steps.`);
 		const step = describeStep(call.tool, args, button, unseen);
-		let grant = sessionGrant(call.session.id);
+		let grant = sessionGrant(call);
 		if (!grant) {
 			if (!app && call.tool !== "list_windows") {
 				throw new LendRefusal("denied", "LOCAL_OUT_OF_SCOPE", "Name the window's app (pid) or open one with launch_app first, so the person can allow that app.");
@@ -565,7 +614,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 			}, signal));
 			if (choice === "deny") throw new LendRefusal("denied", "LOCAL_GRANT_DENIED", "The person didn't allow this step on their computer.");
 			grant = {
-				grantId: newId(), sessionId: call.session.id, capability: "screen", state: "active",
+				grantId: newId(), sessionId: call.session.id, turnId: call.turnId, capability: "screen", state: "active",
 				scope: { apps: app ? [app] : [] }, endsWithTurn: true,
 				stepBudget: choice === "once" ? steps : STEP_BUDGET, stepsUsed: 0, task: call.task ?? "",
 				...(choice === "once" ? { once: true } : {}),
@@ -604,7 +653,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 		grant.stepsUsed += steps;
 		if (grant.once) {
 			grant.state = "ended";
-			allowedOnce.add(call.session.id);
+			allowedOnce.set(call.session.id, call.turnId);
 		}
 		reportGrant(grant);
 		return grant;
@@ -618,8 +667,8 @@ export function startCloudLend(deps: CloudLendDeps) {
 	const signIn = async (call: Call, args: Record<string, unknown>, signal: AbortSignal) => {
 		const app = typeof args.app === "string" ? args.app.replace(/[\p{C}\s]+/gu, " ").trim().slice(0, 80) : "";
 		if (!app) throw new LendRefusal("denied", "LOCAL_OUT_OF_SCOPE", "Name what the person signs in to with app.");
-		const grant = sessionGrant(call.session.id);
-		if (!grant && !allowedOnce.has(call.session.id)) throw new LendRefusal("denied", "LOCAL_OUT_OF_SCOPE", "Look at the app's window first, so the person can allow this session to use it.");
+		const grant = sessionGrant(call);
+		if (!grant && allowedOnce.get(call.session.id) !== call.turnId) throw new LendRefusal("denied", "LOCAL_OUT_OF_SCOPE", "Look at the app's window first, so the person can allow this session to use it.");
 		signingIn = call.callId;
 		abortSteps(new LendRefusal("paused", "LOCAL_SIGN_IN", "The person is signing in on this computer. Try again when they're done."), call.callId);
 		snapshots.clear();
@@ -672,8 +721,10 @@ export function startCloudLend(deps: CloudLendDeps) {
 
 	const runCall = async (call: Call) => {
 		const controller = new AbortController();
-		running.set(call.callId, { controller, sessionId: call.session.id });
+		running.set(call.callId, { controller, sessionId: call.session.id, turnId: call.turnId });
 		sessions.set(call.session.id, call.session);
+		// A session has one turn at a time, so a new one ends what the last one was allowed.
+		endTurns(call.session.id, (turnId) => turnId !== call.turnId);
 		publishInUse();
 		const signal = controller.signal;
 		const aborted = new Promise<never>((_resolve, reject) => {
@@ -684,6 +735,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 		delete args.session;
 		let app: string | undefined;
 		try {
+			if (typeof call.turnId !== "string" || !call.turnId) throw new LendRefusal("failed", "LOCAL_STOPPED", "AO Cloud didn't say which turn asked for this step, so it didn't run.");
 			if (call.capability !== "screen") throw new LendRefusal("failed", "LOCAL_ROW_OFF", `${deps.name()} lends only its screen.`);
 			if (!deps.rows().screen) throw new LendRefusal("failed", "LOCAL_ROW_OFF", `${deps.name()} isn't lending its screen to Cloud sessions.`);
 			if (call.tool === "tools") {
@@ -699,6 +751,8 @@ export function startCloudLend(deps: CloudLendDeps) {
 			const resolved = await Promise.race([resolveCall(call, args, signal), aborted]);
 			app = resolved.app;
 			const grant = await Promise.race([oneAtATime(call.session.id, () => admit(call, args, resolved, signal)), aborted]);
+			await Promise.race([waitForGo(call, signal), aborted]);
+			if (!grant.once && !live(grant)) throw new LendRefusal("failed", "LOCAL_STOPPED", "The grant ended before this step could run.");
 			if (resolved.reads?.some(({ window, read }) => lastRead(snapshotsOf(call.session.id), window) !== read)) {
 				throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", "That window was read again before this step ran. Check the latest read and send the step again.");
 			}
@@ -744,16 +798,13 @@ export function startCloudLend(deps: CloudLendDeps) {
 				run?.controller.abort(new LendRefusal("failed", "LOCAL_STOPPED", "AO Cloud cancelled the step."));
 				return;
 			}
-			case "turn-ended": {
-				const sessionId = String(message.sessionId ?? "");
-				const ended = new LendRefusal("failed", "LOCAL_STOPPED", "The turn that asked for this step ended.");
-				for (const run of running.values()) if (run.sessionId === sessionId) run.controller.abort(ended);
-				allowedOnce.delete(sessionId);
-				for (const grant of [...grants.values()]) {
-					if (grant.sessionId === sessionId && grant.endsWithTurn) endGrant(grant);
-				}
+			case "go":
+				goes.get(String(message.callId))?.(message.proof);
 				return;
-			}
+			case "turn-ended":
+				// Without a turn, as when the session ended, everything of the session ends.
+				endTurns(String(message.sessionId ?? ""), (turnId) => !message.turnId || turnId === message.turnId);
+				return;
 			case "hello-rejected":
 				deps.log?.("[cloud-lend] AO Cloud rejected the hello", message.error);
 				return;

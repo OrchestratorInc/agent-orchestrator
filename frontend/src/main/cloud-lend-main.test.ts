@@ -90,7 +90,7 @@ describe("cloud lend in the app", () => {
 		await vi.waitFor(() => expect(sockets).toHaveLength(1));
 		sockets[0].emit("open");
 		sockets[0].emit("message", Buffer.from(`${JSON.stringify({
-			type: "call", callId: "c1", session: { id: "s1", title: "s1" }, task: "t", capability: "screen", tool: "scroll", arguments: { pid: 7, window_id: 1 }, why: "w",
+			type: "call", callId: "c1", turnId: "t1", session: { id: "s1", title: "s1" }, task: "t", capability: "screen", tool: "scroll", arguments: { pid: 7, window_id: 1 }, why: "w",
 		})}\n`));
 		await vi.waitFor(() => expect(showMessageBox).toHaveBeenCalled());
 		const saving = invoke("cloudLend:setScreen", false);

@@ -11,11 +11,18 @@ type Listener = (...args: never[]) => void;
 
 class FakeSocket implements LendSocket {
 	sent: Array<Record<string, unknown>> = [];
+	/** Answers each ready step at once, as AO Cloud does for an agent that waits. */
+	confirms = true;
 	closed?: { code?: number; reason?: string };
 	private listeners = new Map<string, Listener[]>();
 	constructor(readonly url: string, readonly headers: Record<string, string>) {}
 	send(data: string) {
-		for (const line of data.split("\n")) if (line.trim()) this.sent.push(JSON.parse(line) as Record<string, unknown>);
+		for (const line of data.split("\n")) {
+			if (!line.trim()) continue;
+			const message = JSON.parse(line) as Record<string, unknown>;
+			this.sent.push(message);
+			if (this.confirms && message.type === "ready") this.receive({ type: "go", callId: message.callId, proof: message.proof });
+		}
 	}
 	close(code?: number, reason?: string) {
 		this.closed = { code, reason };
@@ -83,9 +90,9 @@ function setup(options: { rows?: LendRows; answer?: GrantChoice; confirm?: boole
 		socket.emit("open");
 		return socket;
 	};
-	const step = async (socket: FakeSocket, callId: string, tool: string, args: Record<string, unknown> = {}, session = "s1") => {
+	const step = async (socket: FakeSocket, callId: string, tool: string, args: Record<string, unknown> = {}, session = "s1", turnId = "t1") => {
 		socket.receive({
-			type: "call", callId, session: { id: session, title: "Cloud session s1" }, task: "fix the iOS build",
+			type: "call", callId, turnId, session: { id: session, title: "Cloud session s1" }, task: "fix the iOS build",
 			capability: "screen", tool, arguments: args, why: "The simulator only runs on the Mac.",
 		});
 		await vi.waitFor(() => expect(socket.ofType("result").some((m) => (m.result as { callId: string }).callId === callId)).toBe(true));
@@ -104,7 +111,7 @@ describe("cloud lend", () => {
 		const socket = await open();
 		expect(socket.url).toBe("wss://cloud.example/api/cloud/v1/me/lend");
 		expect(socket.headers.authorization).toBe("Bearer aold_token");
-		expect(socket.ofType("hello")[0]).toMatchObject({ version: 1, deviceId: "d1", name: "Work MacBook", rows: { screen: true }, grants: [] });
+		expect(socket.ofType("hello")[0]).toMatchObject({ version: 2, deviceId: "d1", name: "Work MacBook", rows: { screen: true }, grants: [] });
 		socket.receive({ type: "ping" });
 		expect(socket.ofType("pong")).toHaveLength(1);
 	});
@@ -277,7 +284,7 @@ describe("cloud lend", () => {
 		const harness = setup();
 		const socket = await harness.open();
 		await harness.step(socket, "c1", "scroll", { pid: 7 });
-		socket.receive({ type: "call", callId: "c1", session: { id: "s1", title: "" }, capability: "screen", tool: "scroll", arguments: { pid: 7 }, why: "x" });
+		socket.receive({ type: "call", callId: "c1", turnId: "t1", session: { id: "s1", title: "" }, capability: "screen", tool: "scroll", arguments: { pid: 7 }, why: "x" });
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		expect(socket.ofType("result")).toHaveLength(1);
 
@@ -295,7 +302,7 @@ describe("cloud lend", () => {
 			return { result: {} };
 		});
 		const socket = await harness.open();
-		socket.receive({ type: "call", callId: "c1", session: { id: "s1", title: "" }, capability: "screen", tool: "scroll", arguments: { pid: 7 }, why: "x" });
+		socket.receive({ type: "call", callId: "c1", turnId: "t1", session: { id: "s1", title: "" }, capability: "screen", tool: "scroll", arguments: { pid: 7 }, why: "x" });
 		await vi.waitFor(() => expect(harness.deps.computerUse).toHaveBeenCalledWith("call", "cloud", expect.objectContaining({ tool: "scroll" }), expect.anything()));
 		harness.lend.stopUse();
 		await vi.waitFor(() => expect(socket.ofType("result")).toHaveLength(1));
@@ -309,7 +316,7 @@ describe("cloud lend", () => {
 		let answer: (choice: GrantChoice) => void = () => undefined;
 		harness.deps.ask = vi.fn(() => new Promise<GrantChoice>((resolve) => { answer = resolve; }));
 		const socket = await harness.open();
-		socket.receive({ type: "call", callId: "c1", session: { id: "s1", title: "" }, capability: "screen", tool: "scroll", arguments: { pid: 7 }, why: "x" });
+		socket.receive({ type: "call", callId: "c1", turnId: "t1", session: { id: "s1", title: "" }, capability: "screen", tool: "scroll", arguments: { pid: 7 }, why: "x" });
 		await vi.waitFor(() => expect(harness.deps.ask).toHaveBeenCalled());
 		harness.lend.stopUse();
 		answer("task");
@@ -930,6 +937,167 @@ describe("what the person is asked", () => {
 		expect(cards.map((card) => card.kind)).toEqual(["grant", "sign-in"]);
 		socket.receive({ type: "turn-ended", sessionId: "s1" });
 		expect((await step(socket, "again", "request_sign_in", { app: "Shop" })).status).toBe("denied");
+	});
+});
+
+describe("proof that the agent still waits", () => {
+	afterEach(() => vi.useRealTimers());
+	const acted = (calls: Array<{ body: unknown }>) => calls.filter((call) => (call.body as { tool: string }).tool === "scroll").length;
+	const ask = (socket: FakeSocket, callId: string, turnId = "t1") => socket.receive({
+		type: "call", callId, turnId, session: { id: "s1", title: "" }, capability: "screen", tool: "scroll", arguments: { pid: 7, window_id: 1 }, why: "x",
+	});
+	const ready = async (socket: FakeSocket, callId: string) => {
+		await vi.waitFor(() => expect(socket.ofType("ready").some((m) => m.callId === callId)).toBe(true));
+		return socket.ofType("ready").find((m) => m.callId === callId)?.proof as string;
+	};
+	const result = async (socket: FakeSocket, callId: string) => {
+		const find = () => socket.ofType("result").map((m) => m.result as Record<string, unknown>).find((r) => r.callId === callId);
+		await vi.waitFor(() => expect(find()).toBeDefined());
+		return find();
+	};
+
+	it("runs an allowed step only on a go with its own code, and once", async () => {
+		const { open, calls } = setup();
+		const socket = await open();
+		socket.confirms = false;
+		ask(socket, "c1");
+		const first = await ready(socket, "c1");
+		ask(socket, "c2");
+		const second = await ready(socket, "c2");
+		expect(second).not.toBe(first);
+		socket.receive({ type: "go", callId: "c2", proof: first });
+		socket.receive({ type: "go", callId: "c2" });
+		socket.receive({ type: "go", callId: "c9", proof: second });
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(acted(calls)).toBe(0);
+		socket.receive({ type: "go", callId: "c2", proof: second });
+		expect(await result(socket, "c2")).toMatchObject({ status: "ok" });
+		socket.receive({ type: "go", callId: "c2", proof: second });
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(acted(calls)).toBe(1);
+	});
+
+	it("runs nothing when nobody confirms, or the go comes late or after sleep", async () => {
+		vi.useFakeTimers();
+		const { open, calls, advance } = setup();
+		const socket = await open();
+		socket.confirms = false;
+		ask(socket, "c1");
+		const first = await ready(socket, "c1");
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(await result(socket, "c1")).toMatchObject({ status: "failed", error: { code: "LOCAL_STOPPED" } });
+		socket.receive({ type: "go", callId: "c1", proof: first });
+
+		ask(socket, "c2");
+		const second = await ready(socket, "c2");
+		advance(10_000);
+		socket.receive({ type: "go", callId: "c2", proof: second });
+		expect(await result(socket, "c2")).toMatchObject({ status: "failed", error: { code: "LOCAL_STOPPED" } });
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect(acted(calls)).toBe(0);
+	});
+
+	it("runs nothing from before a lost connection once it is back", async () => {
+		vi.useFakeTimers();
+		const { open, calls, cards } = setup();
+		const socket = await open();
+		socket.confirms = false;
+		ask(socket, "c1");
+		const proof = await ready(socket, "c1");
+		socket.emit("close", 1006);
+		await vi.advanceTimersByTimeAsync(2_000);
+		const again = await open();
+		expect(again).not.toBe(socket);
+		again.receive({ type: "go", callId: "c1", proof });
+		ask(again, "c1");
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect(acted(calls)).toBe(0);
+		ask(again, "c2");
+		expect(await result(again, "c2")).toMatchObject({ status: "ok" });
+		expect(cards.filter((card) => card.kind === "grant")).toHaveLength(2);
+	});
+
+	it("runs nothing when Stop, a cancel or the turn's end comes before the go", async () => {
+		const { open, calls, lend } = setup();
+		const socket = await open();
+		socket.confirms = false;
+		const ends = [
+			() => lend.stopUse(),
+			(callId: string) => socket.receive({ type: "cancel", callId }),
+			() => socket.receive({ type: "turn-ended", sessionId: "s1", turnId: "t1" }),
+		];
+		for (const [i, end] of ends.entries()) {
+			const callId = `c${i}`;
+			ask(socket, callId);
+			const proof = await ready(socket, callId);
+			end(callId);
+			socket.receive({ type: "go", callId, proof });
+			expect(await result(socket, callId)).toMatchObject({ status: "failed", error: { code: "LOCAL_STOPPED" } });
+		}
+		expect(acted(calls)).toBe(0);
+	});
+});
+
+describe("a grant and its turn", () => {
+	const batch = { pid: 7, window_id: 1, steps: [{ scroll: { x: 1, y: 1 } }] };
+
+	it("asks again in the next turn when nothing said that the last one ended", async () => {
+		const { open, step, cards, lend } = setup();
+		const socket = await open();
+		const granted = () => cards.filter((card) => card.kind === "grant").length;
+		await step(socket, "c1", "scroll", { pid: 7, window_id: 1 });
+		await step(socket, "c2", "scroll", { pid: 7, window_id: 1 });
+		await step(socket, "c3", "run_steps", batch);
+		expect(granted()).toBe(1);
+		await step(socket, "c4", "scroll", { pid: 7, window_id: 1 }, "s1", "t2");
+		expect(granted()).toBe(2);
+		expect(socket.ofType("grant").map((m) => m.grant).filter((g) => (g as { turnId: string; state: string }).turnId === "t1").at(-1)).toMatchObject({ state: "ended" });
+		await step(socket, "c5", "run_steps", batch, "s1", "t3");
+		expect(granted()).toBe(3);
+		expect(lend.grants().map((grant) => grant.turnId)).toEqual(["t3"]);
+	});
+
+	it("keeps the new turn's grant when the last turn's end comes late", async () => {
+		const { open, step, cards } = setup();
+		const socket = await open();
+		await step(socket, "c1", "scroll", { pid: 7, window_id: 1 }, "s1", "t2");
+		socket.receive({ type: "turn-ended", sessionId: "s1", turnId: "t1" });
+		await step(socket, "c2", "scroll", { pid: 7, window_id: 1 }, "s1", "t2");
+		expect(cards.filter((card) => card.kind === "grant")).toHaveLength(1);
+	});
+
+	it("drops an answer to the last turn's question once a new turn asks", async () => {
+		const harness = setup();
+		const answers: Array<(choice: GrantChoice) => void> = [];
+		harness.deps.ask = vi.fn(() => new Promise<GrantChoice>((resolve) => { answers.push(resolve); }));
+		const socket = await harness.open();
+		const old = harness.step(socket, "c1", "scroll", { pid: 7, window_id: 1 });
+		await vi.waitFor(() => expect(answers).toHaveLength(1));
+		const next = harness.step(socket, "c2", "scroll", { pid: 7, window_id: 1 }, "s1", "t2");
+		expect(await old).toMatchObject({ status: "failed", error: { code: "LOCAL_STOPPED" } });
+		answers[0]("task");
+		await vi.waitFor(() => expect(answers).toHaveLength(2));
+		expect(harness.lend.grants()).toEqual([]);
+		answers[1]("deny");
+		expect(await next).toMatchObject({ status: "denied" });
+		expect(harness.calls.filter((call) => (call.body as { tool: string }).tool === "scroll")).toHaveLength(0);
+	});
+
+	it("refuses a call that names no turn, and ends what the session was allowed", async () => {
+		const { open, step, calls, lend } = setup();
+		const socket = await open();
+		await step(socket, "c1", "scroll", { pid: 7, window_id: 1 });
+		const before = calls.length;
+		expect(await step(socket, "c2", "scroll", { pid: 7, window_id: 1 }, "s1", "")).toMatchObject({ status: "failed" });
+		expect(calls).toHaveLength(before);
+		expect(lend.grants()).toEqual([]);
+	});
+
+	it("takes Allow once for a sign-in in that turn only", async () => {
+		const { open, step } = setup({ answer: "once" });
+		const socket = await open();
+		await step(socket, "look", "get_window_state", { pid: 7, window_id: 1 });
+		expect((await step(socket, "sign", "request_sign_in", { app: "Shop" }, "s1", "t2")).status).toBe("denied");
 	});
 });
 
