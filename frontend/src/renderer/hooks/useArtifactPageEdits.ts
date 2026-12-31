@@ -53,6 +53,8 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 	const seen = useRef<string | null>(null);
 	// The fingerprint the next shown page will have, while the page shown is out of date.
 	const nextSeen = useRef<string | null>(null);
+	// The fingerprint this view last wrote: the only file the page may stay behind for, because it already shows the change.
+	const written = useRef<string | null>(null);
 	const generation = useRef(0);
 	useLayoutEffect(() => {
 		generation.current += 1;
@@ -71,6 +73,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 	const read = useCallback(() => fetchArtifactSource(sessionId, path, rawUrl, t("files.error.loadArtifact")), [path, rawUrl, sessionId, t]);
 	const write = useCallback(async (source: ArtifactSource, next: string) => {
 		const saved = await updateSessionArtifactFile({ content: next, expectedFileFingerprint: source.fingerprint, path, sessionId });
+		written.current = saved.fileFingerprint;
 		// The artifact folder's watch (artifact-file-events.ts) refreshes the file and the list for this write.
 		// While the page shown is out of date, the one it reloads to is this write's.
 		if (nextSeen.current === null) seen.current = saved.fileFingerprint;
@@ -97,7 +100,13 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 		let current = true;
 		enqueue(async () => {
 			const source = await read();
-			if (!current || source.fingerprint === (nextSeen.current ?? seen.current)) return;
+			if (!current) return;
+			if (source.fingerprint === (nextSeen.current ?? seen.current)) {
+				// A read can already have the newer file the page has not loaded yet (opened again just as an agent rewrote it):
+				// the page moves on to it, so it never shows another version than the one its edits go to.
+				if (source.fingerprint !== written.current) setHeld(revision);
+				return;
+			}
 			nextSeen.current = source.fingerprint;
 			past.current = [];
 			future.current = [];

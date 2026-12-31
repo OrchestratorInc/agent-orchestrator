@@ -72,6 +72,8 @@ const RAIL_CLOSE_DELAY_MS = 60;
 const STAGE_SWAP_TIMEOUT_MS = 3000;
 // How long a deck stays on screen after its file has no slides, as while an agent empties it and writes it again.
 const EMPTY_DECK_GRACE_MS = 2000;
+// Each opening of a deck, so its stage never takes a parked frame of an earlier version than the source it edits.
+let openings = 0;
 /** How far apart the grip's marks move as the rail opens, against their spacing in the grip. */
 const RAIL_SPREAD = 2.5;
 /** The rail's size against its own as it starts to open from the grip, and as it finishes closing into it. */
@@ -187,7 +189,8 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 	const kept = gap && !gapOver ? good : null;
 	const content = kept ? kept.content : edits.content;
 	const slides = kept ? kept.slides : readSlides;
-	const stageRevision = kept ? kept.shown : edits.shown;
+	const [opening] = useState(() => (openings += 1));
+	const stageRevision = `${kept ? kept.shown : edits.shown}@${opening}`;
 	const [picked, setPicked] = useState(0);
 	const [selecting, setSelecting] = useState<Selecting | null>(null);
 	const count = slides?.length ?? 0;
