@@ -1623,16 +1623,18 @@ export function useTaskLaunch({ projectId, hostId }: {
 		}
 		// A level the user picked, as the task sends it; one the task does not
 		// send as picked (its model lacks it, or it is the default) is not kept.
-		const effortChosen = effortTouched
+		// Persistent is for this task alone, so what was remembered before it stays.
+		const effortPicked = effortTouched && requestedEffort !== PERSISTENT_EFFORT;
+		const effortChosen = effortPicked
 			? requestedEffort !== undefined && requestedEffort === (effort ?? "")
 			: rememberedEffortIsExplicit;
-		const keptEffort = effortTouched ? requestedEffort : rememberedConfigForSelectedAgent?.effort;
+		const keptEffort = effortPicked ? requestedEffort : rememberedConfigForSelectedAgent?.effort;
 		return {
 			model: selectedModel && modelChosen ? requestedModel ?? "" : "",
 			mode: selectedMode && modelChosen ? requestedModel ?? "" : "",
 			...(effortChosen && keptEffort !== undefined
 				? { effort: keptEffort, effortChosen: true as const }
-				: !effortTouched && unmarkedRememberedEffort !== "" ? { effort: unmarkedRememberedEffort } : {}),
+				: !effortPicked && unmarkedRememberedEffort !== "" ? { effort: unmarkedRememberedEffort } : {}),
 		};
 	};
 
@@ -2237,6 +2239,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		switchAgent,
 		renderAgentControl: (control: TaskComposerAgentControl) => <DesktopAgentControl {...control} hostId={hostId} manageView={isCloudProject ? "cloud" : "local"} />,
 		renderEffortControl: (control: TaskComposerEffortControl) => <TaskEffortPicker {...control} value={control.value || cloudDefaultEffort} defaultEffort={cursorChoice ? undefined : inheritedEffort || effortModel?.defaultEffort} availability={cursorChoice ? "supported" : effortAvailability}
+			persistentHint={isCloudProject ? t("agentSwitch.persistentHint") : undefined}
 			footer={cursorChoice?.family.hasThinkingChoice ? <ToggleRow label={t("agentSwitch.thinking")} checked={cursorChoice.variant.thinking} onChange={(thinking) => pickCursorVariant({ thinking })} /> : undefined} />,
 		renderModelControl: (control: TaskComposerModelControl) => <TaskModelPicker {...control}
 			hostId={hostId}

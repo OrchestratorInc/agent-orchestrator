@@ -664,7 +664,8 @@ export function AgentModelPicker({
 							onSelect={() => {
 								markModelPick();
 								// Remembered in every chat, so a switch to this agent starts at it next time.
-								if (source.onPickEffort && !agentSwitch.sideChat && !agentSwitch.label) rememberLastEffort(shownHarness, choice.value);
+								// Not Cloud's Persistent: chats on this computer read the same picks.
+								if (source.onPickEffort && !agentSwitch.sideChat && !agentSwitch.label && !(agentSwitch.cloudOrgId && choice.value === PERSISTENT_EFFORT)) rememberLastEffort(shownHarness, choice.value);
 								if (choice.value !== source.effort) source.onPickEffort?.(choice.value);
 							}}
 							className="text-xs text-foreground"

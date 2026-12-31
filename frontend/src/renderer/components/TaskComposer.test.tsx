@@ -4653,8 +4653,12 @@ describe("TaskComposer Cloud orchestrator model", () => {
 		const effort = await screen.findByRole("button", { name: "Effort" });
 		await waitFor(() => expect(effort).toHaveTextContent("Medium"));
 		await userEvent.click(effort);
-		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Persistent" }));
+		const persistent = await screen.findByRole("menuitemradio", { name: "Persistent" });
+		expect(persistent).toHaveAccessibleDescription(/using your plan's session hours/);
+		await userEvent.click(persistent);
 		expect(await startWithDefaults()).toMatchObject({ reasoningEffort: "persistent" });
+		// Nor is it saved, where an older app would read it.
+		expect(savedPreference()).toEqual({ model: "", mode: "" });
 		unmount();
 
 		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);

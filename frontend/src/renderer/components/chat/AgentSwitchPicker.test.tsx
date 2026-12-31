@@ -557,6 +557,34 @@ describe("AgentModelPicker", () => {
 		expect(JSON.parse(window.localStorage.getItem("ao.chat.lastEfforts") ?? "{}")).toEqual({ "claude-code": "max" });
 	});
 
+	it("keeps Persistent picked in a Cloud chat out of a later switch on this computer", async () => {
+		const user = userEvent.setup();
+		rememberLastEffort("codex", "low");
+		catalogOverrides.set("codex", () => ({ models: [{ id: "gpt-x", label: "GPT X", isDefault: true, efforts: ["low", "high", "persistent"], defaultEffort: "high" }] }));
+		const onPickEffort = vi.fn();
+		const cloud = render(
+			<QueryClientProvider client={new QueryClient()}>
+				<AgentModelPicker currentHarness="codex"
+					current={{ models: [{ id: "gpt-x", label: "GPT X" }], modelId: "gpt-x", modelLabel: "GPT X", efforts: [{ value: "high", label: "High" }, { value: "persistent", label: "Persistent" }], effort: "high", onPickEffort }}
+					agentSwitch={{ projectId: "p", cloudOrgId: "org", agents: [{ id: "codex", label: "Codex" }], onPendingChange: vi.fn() }} />
+			</QueryClientProvider>,
+		);
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		await user.click(screen.getByRole("menuitem", { name: /Effort.*High/ }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: "Persistent" }));
+		expect(onPickEffort).toHaveBeenCalledExactlyOnceWith("persistent");
+		cloud.unmount();
+
+		const { onPendingChange } = open();
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const search = screen.getByPlaceholderText("Search agents and models");
+		await user.type(search, "gpt");
+		await screen.findByRole("menuitemradio", { name: /GPT X.*Codex/ });
+		await user.clear(search);
+		await user.click(screen.getByRole("radio", { name: "Codex" }));
+		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex", effort: "low" }));
+	});
+
 	it("starts a switch to another agent on the model and effort last picked for it", async () => {
 		const user = userEvent.setup();
 		rememberLastModel("codex", "gpt-y");
