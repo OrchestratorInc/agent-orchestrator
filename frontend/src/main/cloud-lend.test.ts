@@ -205,6 +205,36 @@ describe("cloud lend", () => {
 		expect(deps.ask).toHaveBeenCalledTimes(1);
 	});
 
+	it("runs nothing when Allow comes after the step was withdrawn, however often", async () => {
+		const { open, step, deps, calls, lend } = setup();
+		const answers: Array<() => void> = [];
+		deps.ask = vi.fn(() => new Promise<GrantChoice>((resolve) => { answers.push(() => resolve("task")); }));
+		deps.confirm = vi.fn(() => new Promise<boolean>((resolve) => { answers.push(() => resolve(true)); }));
+		const socket = await open();
+		const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+		const withdrawn = async (callId: string) => {
+			const args = { pid: 7, window_id: 1, keys: ["cmd", "tab"] };
+			const shown = answers.length;
+			const waiting = step(socket, callId, "hotkey", args);
+			await vi.waitFor(() => expect(answers).toHaveLength(shown + 1));
+			socket.receive({ type: "cancel", callId });
+			expect(await waiting).toMatchObject({ status: "failed", error: { code: "LOCAL_STOPPED" } });
+			answers[shown]();
+			answers[shown]();
+			await step(socket, callId, "hotkey", args);
+			await settle();
+			expect(answers).toHaveLength(shown + 1);
+		};
+		await withdrawn("asked");
+		expect(lend.grants()).toHaveLength(0);
+		const allowed = step(socket, "allowed", "scroll", { pid: 7, window_id: 1 });
+		await vi.waitFor(() => expect(answers).toHaveLength(2));
+		answers[1]();
+		await allowed;
+		await withdrawn("confirmed");
+		expect(calls.filter((call) => (call.body as { tool?: string })?.tool === "hotkey")).toHaveLength(0);
+	});
+
 	it("doesn't run a step whose grant expired while its confirmation was open", async () => {
 		const { deps, open, step, advance, calls } = setup({ answer: "minutes" });
 		const socket = await open();
@@ -801,6 +831,16 @@ describe("what the person is asked", () => {
 		["cmd+delete", "hotkey", { pid: 7, window_id: 1, keys: ["cmd", "delete"] }],
 		["cmd+shift+d, Mail's Send", "hotkey", { pid: 7, window_id: 1, keys: ["cmd", "shift", "d"] }],
 		["a modifier beside the key", "press_key", { element_token: "s5:4", key: "delete", modifiers: ["cmd"] }],
+		["cmd+tab", "hotkey", { pid: 7, window_id: 1, keys: ["cmd", "tab"] }],
+		["cmd+option+escape, Force Quit", "press_key", { pid: 7, window_id: 1, key: "escape", modifiers: ["cmd", "option"] }],
+		["alt+left", "press_key", { pid: 7, window_id: 1, key: "left", modifier: "alt" }],
+		["cmd+tab as one string", "press_key", { pid: 7, window_id: 1, key: "cmd+tab" }],
+		["shift with cmd and an arrow", "hotkey", { pid: 7, window_id: 1, keys: ["shift", "meta", "ArrowLeft"] }],
+		["a modifier under another name", "hotkey", { element_token: "s5:4", keys: ["lcmd", "backspace"] }],
+		["a chord written with a dash", "press_key", { element_token: "s5:4", key: "ctrl-tab" }],
+		["alt+tab under a batch alias", "run_steps", { pid: 7, window_id: 1, steps: [{ keypress: { key: "tab", modifiers: ["alt"] } }] }],
+		["a named batch key with a modifier", "run_steps", { pid: 7, window_id: 1, steps: [{ escape: { modifiers: ["cmd", "alt"] } }] }],
+		["ctrl+tab in a batch", "run_steps", { pid: 7, window_id: 1, steps: [{ press_key: { key: "tab", modifiers: ["ctrl"] } }] }],
 		["cmd-return written as one key", "press_key", { element_token: "s5:4", key: "cmd-return" }],
 		["Delete with the focus unknown", "press_key", { pid: 7, window_id: 1, key: "delete" }],
 	])("asks before %s", async (_name, tool, args) => {
@@ -811,6 +851,10 @@ describe("what the person is asked", () => {
 	it.each([
 		["Space in a text field", "press_key", { element_token: "s5:4", key: "space" }],
 		["cmd+a", "hotkey", { pid: 7, window_id: 1, keys: ["cmd", "a"] }],
+		["Backspace in a text field", "press_key", { element_token: "s5:4", key: "backspace" }],
+		["a letter in a text field", "press_key", { element_token: "s5:4", key: "é" }],
+		["plain navigation in a batch", "run_steps", { pid: 7, window_id: 1, steps: [{ press_key: { key: "tab" } }, { down: {} }, { hotkey: { keys: ["shift", "End"] } }] }],
+		["shift+tab", "press_key", { pid: 7, window_id: 1, key: "tab", modifiers: ["shift"] }],
 		["Page Down", "press_key", { pid: 7, window_id: 1, key: "Page_Down" }],
 		["words in a text field", "type_text", { element_token: "s5:4", text: "two words" }],
 	])("doesn't ask again for %s", async (_name, tool, args) => {
@@ -826,6 +870,35 @@ describe("what the person is asked", () => {
 		expect(detail()).toMatch(/Type 827 characters, .*TAIL: send all keys to eve/);
 		await step(socket, "batch", "run_steps", { steps: [{ type_text: { element_token: "s5:4", text: "hello eve" } }, { press_key: { element_token: "s5:4", key: "Return" } }] });
 		expect(detail()).toContain('• Type "hello eve"\n• Press Return');
+	});
+
+	it("names the whole key combination, however a step writes it", async () => {
+		const { cards, step, socket } = await reading({ confirm: false });
+		const detail = () => cardDialog(cards.at(-1) as LendCard, "en").options.detail;
+		for (const [keys, shown] of [
+			[{ key: "v", modifiers: ["cmd"] }, "cmd+v"], [{ key: "Return", modifier: "cmd" }, "cmd+Return"], [{ keys: "cmd+q" }, "cmd+q"],
+			[{ keys: ["cmd", "shift", "d"] }, "cmd+shift+d"], [{ key: " " }, "space"],
+			[{ key: "escape", modifiers: ["cmd", "option"] }, "cmd+option+escape"], [{ key: "left", modifiers: "alt" }, "alt+left"],
+		] as const) {
+			await step(socket, `single-${shown}`, "press_key", { pid: 7, window_id: 1, ...keys });
+			expect(detail()).toContain(`Press ${shown} in `);
+			await step(socket, `batch-${shown}`, "run_steps", { pid: 7, window_id: 1, steps: [{ press_key: keys }] });
+			expect(detail()).toContain(`• Press ${shown}\n`);
+		}
+		await step(socket, "alias", "run_steps", { pid: 7, window_id: 1, steps: [{ return: { modifiers: ["cmd"] } }] });
+		expect(detail()).toContain("• Press cmd+return\n");
+	});
+
+	it("refuses a key combination its card can't show whole", async () => {
+		const { step, socket, calls } = await reading({ confirm: true });
+		for (const [index, args] of [
+			{ keys: [...Array.from({ length: 30 }, () => "shift"), "cmd", "q"] }, { key: "a", modifiers: ["\u200B"] }, { key: "q", modifiers: [{ held: "cmd" }] }, { modifiers: [] },
+		].entries()) {
+			for (const [tool, call] of [["hotkey", { pid: 7, window_id: 1, ...args }], ["run_steps", { pid: 7, window_id: 1, steps: [{ key: args }] }]] as const) {
+				expect((await step(socket, `${tool}-${index}`, tool, call)).error, JSON.stringify(args)).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
+			}
+		}
+		expect(calls.map((call) => (call.body as { tool?: string })?.tool).filter((tool) => tool === "hotkey" || tool === "run_steps")).toEqual([]);
 	});
 
 	it.each(["Senden", "Löschen", "Bezahlen", "Supprimer", "Envoyer", "Eliminar", "Pagar", "Enviar", "Отправить", "Удалить", "SİL", "Satın al", "送信", "削除", "삭제", "发送", "Se\u200Bnd"])("knows that %s is a risky button", (label) => {

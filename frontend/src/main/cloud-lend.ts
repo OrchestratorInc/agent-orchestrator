@@ -124,7 +124,10 @@ const MODIFIERS = new Set(["cmd", "command", "meta", "super", "win", "windows", 
 const MOVE_KEYS = new Set(["tab", "escape", "esc", "up", "down", "left", "right", "arrowup", "arrowdown", "arrowleft", "arrowright", "uparrow", "downarrow", "leftarrow", "rightarrow", "home", "end", "pageup", "pagedown"]);
 /** Select all, copy, find, undo and zoom, with Command or Control alone. */
 const SAFE_CHORD_KEYS = new Set(["a", "c", "f", "z", "0", "=", "-"]);
-const COMMIT_KEY = /return|enter|linefeed/;
+/** Keys written as the character they type, which a card would show as nothing. */
+const BLANK_KEYS: Record<string, string | undefined> = { " ": "space", "\n": "return", "\r": "return", "\t": "tab" };
+/** Keys that edit the text field they are pressed in, besides single characters. */
+const EDIT_KEYS = new Set(["space", "backspace", "delete", "del", "forwarddelete"]);
 /** Pings come every 25 seconds; after three missed ones the connection is dead. */
 const SILENCE_MS = 80_000;
 const ALIVE_CHECK_MS = 20_000;
@@ -207,22 +210,35 @@ type Resolved = {
 	steps?: number;
 };
 
+/** Everything a key step presses, modifiers first, however it names them. */
+function chord(args: Record<string, unknown>): unknown[] {
+	return [args.modifier, args.modifiers, args.keys, args.key].flat().filter((key) => key !== undefined && key !== null);
+}
+
+/** A key step's combination as its card shows it, or undefined when a card can't show all of it. */
+function chordName(args: Record<string, unknown>): string | undefined {
+	const names = chord(args).map((key) => (typeof key === "string" ? BLANK_KEYS[key] ?? key : ""));
+	const name = names.join("+");
+	return names.length && name.length <= 80 && names.every((part) => /^[^\p{C}\p{Z}]+( [^\p{C}\p{Z}]+)*$/u.test(part)) ? name : undefined;
+}
+
 /**
  * Whether a key press may send, confirm or delete. Only keys known to do no
  * such thing pass: moving around, the safe chords, and editing in a text field.
  */
 function keyCommits(args: Record<string, unknown>, element?: ElementInfo): boolean {
-	const given = [args.key, args.keys, args.modifier, args.modifiers].flat().filter((key) => key !== undefined && key !== null);
-	const names = given.flatMap((key) => (typeof key === "string" ? key.toLowerCase().split("+") : [""]))
+	const names = chord(args).flatMap((key) => (typeof key === "string" ? key.toLowerCase().split("+") : [""]))
 		.map((name) => (name.trim().length > 1 ? name.replace(/[\s_-]/g, "") : name.trim()));
 	const keys = names.filter((name) => !MODIFIERS.has(name));
 	const modifiers = names.filter((name) => MODIFIERS.has(name));
-	if (!keys.length || keys.includes("")) return true;
-	if (keys.every((key) => MOVE_KEYS.has(key))) return false;
+	// More than one other key is a modifier under a name not known here.
+	const [key] = keys;
+	if (keys.length !== 1 || !key) return true;
 	if (modifiers.some((name) => name !== "shift")) {
-		return !(modifiers.length === 1 && /^(cmd|command|meta|super|ctrl|control)$/.test(modifiers[0]) && keys.every((key) => SAFE_CHORD_KEYS.has(key)));
+		return !(modifiers.length === 1 && /^(cmd|command|meta|super|ctrl|control)$/.test(modifiers[0]) && SAFE_CHORD_KEYS.has(key));
 	}
-	return !element || !isTextField(element) || keys.some((key) => COMMIT_KEY.test(key));
+	if (MOVE_KEYS.has(key)) return false;
+	return !element || !isTextField(element) || !(Array.from(key).length === 1 || EDIT_KEYS.has(key));
 }
 
 /** Keys and text that may commit something (send, submit, delete): always confirmed. */
@@ -271,10 +287,7 @@ function describeStep(tool: string, args: Record<string, unknown>, button?: stri
 				start: JSON.stringify(chars.slice(0, half).join("")), end: JSON.stringify(chars.slice(-half).join("")), count: chars.length,
 			} };
 		}
-		case "press_key": case "hotkey": {
-			const keys = [args.key, ...(Array.isArray(args.keys) ? args.keys : [])].filter((key) => typeof key === "string").join("+");
-			return { key: "cloudLend.stepPress", vars: { key: keys.replace(/[\p{C}\s]+/gu, " ").slice(0, 40) } };
-		}
+		case "press_key": case "hotkey": return { key: "cloudLend.stepPress", vars: { key: chordName(args) ?? "" } };
 		case "click": return button ? { key: point ? "cloudLend.stepClickPoint" : "cloudLend.stepClickButton", vars: { label: button } } : { key: "cloudLend.stepClick" };
 		case "double_click": return { key: "cloudLend.stepDoubleClick" };
 		case "right_click": return { key: "cloudLend.stepRightClick" };
@@ -486,6 +499,9 @@ export function startCloudLend(deps: CloudLendDeps) {
 		for (const action of plan.actions) {
 			const other = otherSelector(action);
 			if (other) throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${action.tool}: point at the element once, with its element_token, not also with ${other}.`);
+			if (KEY_TOOLS.has(action.tool) && !chordName(action.args)) {
+				throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `${action.tool}: name the keys as short text the person can read, such as key "v" with modifiers ["cmd"].`);
+			}
 			if (TEXT_TOOLS.has(action.tool)) {
 				const texts = [action.args.text, action.args.value].filter((value) => value !== undefined && value !== null);
 				if (texts.length !== 1 || typeof texts[0] !== "string") {
