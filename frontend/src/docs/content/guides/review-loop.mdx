@@ -36,7 +36,9 @@ If feedback does not arrive, confirm the PR is claimed by this worker, the repos
 <span id="ao-reviewer-agents" />
 ## Orchestrator reviewer agents
 
-Select reviewers independently in project settings; the [agent catalog](/plugins/agents) distinguishes reviewer support from worker and Chat support. Without an explicit reviewer, Orchestrator reviews with the project's default worker agent and its model when that agent is Claude Code, Codex, OpenCode, Muse, or Kimchi; otherwise it inherits one of those from the worker, or falls back to Claude Code. Other reviewer harnesses must be selected explicitly.
+You can choose a reviewer independently of the worker in project settings. Check the [agent catalog](/plugins/agents) for reviewer support.
+
+Without `--agent`, `ao review trigger` uses the session's reviewer, then the project's first configured reviewer. If neither is set, Orchestrator uses the project's default worker agent and model when the agent is Claude Code, Codex, OpenCode, Muse or Kimchi. Otherwise it inherits one of those agents from the worker or falls back to Claude Code.
 
 ### Review one PR
 
@@ -68,13 +70,13 @@ An Orchestrator verdict on a worker's PR doesn't count as provider approval or a
 
 ### Reviews requested by agents
 
-Even when `ao review trigger` is available, agents need permission to use it. On **stable v0.16.3**, workers ask you or their orchestrator first unless you enabled worker requests.
+`ao review trigger` sends the request without asking for confirmation. Agents still need permission to run it. On **stable v0.16.3**, workers ask you or their orchestrator first unless you enabled worker requests.
 
-**Orchestrator V2 on main** needs your consent for the specific PR and reviewer. That covers one pass. A different PR, a different agent or another pass after fixes requires fresh consent unless your instructions or settings already cover it. Your directions for a particular PR take priority.
+**Orchestrator V2 on main** adds a desktop chat card and a rule for agents. Neither is in v0.16.3. V2 agents need your consent for one pass on a specific PR with the reviewer you choose. A different PR, a different reviewer or another pass after fixes requires fresh consent unless your instructions or settings already cover it. Your directions for a particular PR take priority.
 
-If you request a review without naming the agent, V2 asks you to choose one. Only you can answer the desktop card. **Review** starts the selected reviews, so there's no need to run the command again.
+If you ask for a review in V2 desktop chat without naming a reviewer, the card asks you to choose one. Only you can answer it. **Review** starts the selected reviews, so there's no need to run the command again.
 
-When an agent runs the command for you, it must specify `--pr` and `--agent`, add `--model` and `--effort` only if you named them, and report a refusal without changing your choices.
+When a V2 agent runs the command for you, it must specify `--pr` and `--agent`, add `--model` and `--effort` only if you named them, and report a refusal without changing your choices.
 
 ### Automatic reviews and worker requests
 
