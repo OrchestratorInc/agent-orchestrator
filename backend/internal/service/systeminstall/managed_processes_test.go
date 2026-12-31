@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +36,7 @@ func TestManagedCleanupRetainsDetachedNativeProcessRelease(t *testing.T) {
 				if name == "mutable launcher" {
 					command = "node " + filepath.Join(f.root, "bin", "codex")
 				}
-				_, err := io.WriteString(out, "123 "+command+"\n")
+				_, err := io.WriteString(out, "123 1 01:00 "+command+"\n")
 				return err
 			})
 			f.s.RemoveUnusedManagedReleases(context.Background())
@@ -42,7 +44,7 @@ func TestManagedCleanupRetainsDetachedNativeProcessRelease(t *testing.T) {
 				t.Fatalf("deleted a release without proving its detached process exited: %v", err)
 			}
 			f.s.commands = commandRunnerFunc(func(_ context.Context, _ []string, out, _ io.Writer) error {
-				_, err := io.WriteString(out, "1 /usr/local/bin/ao\n")
+				_, err := io.WriteString(out, "1 0 01:00 ao /usr/local/bin/ao\n")
 				return err
 			})
 			f.s.RemoveUnusedManagedReleases(context.Background())
@@ -59,7 +61,7 @@ func TestBrewCleanupRetainsDetachedProviderHub(t *testing.T) {
 	s.deferredCleanups = map[Target]string{TargetKimi: "kimi-code"}
 	alive := true
 	s.commands = commandRunnerFunc(func(_ context.Context, argv []string, out, _ io.Writer) error {
-		text := "1 /usr/local/bin/ao\n"
+		text := "1 0 01:00 ao /usr/local/bin/ao\n"
 		if argv[0] == "ps" && alive {
 			text = "/opt/homebrew/Cellar/kimi-code/1.2.0/bin/kimi --provider-hub\n"
 		}
@@ -67,7 +69,7 @@ func TestBrewCleanupRetainsDetachedProviderHub(t *testing.T) {
 			text = "/opt/homebrew/Cellar/kimi-code\n"
 		}
 		if len(argv) > 0 && argv[0] == "ps" && !strings.HasPrefix(text, "1 ") {
-			text = "123 " + text
+			text = "123 1 01:00 " + text
 		}
 		_, err := io.WriteString(out, text)
 		return err
@@ -83,25 +85,113 @@ func TestBrewCleanupRetainsDetachedProviderHub(t *testing.T) {
 	}
 }
 
-func TestManagedProcessReferencesRespectReleaseBoundaries(t *testing.T) {
-	s := newTestService("darwin")
-	s.managedRoot = filepath.Join(t.TempDir(), "with spaces")
-	record := managedRecord{CLI: "codex", Method: "npm"}
+func TestManagedReleasesRunningIdentifiesTheRealRelease(t *testing.T) {
+	const (
+		beforeSwitch = "2-00:00:00"
+		afterSwitch  = "10:00"
+	)
+	switched := time.Now().Add(-24 * time.Hour)
+	root := filepath.Join(t.TempDir(), "with spaces")
+	launcher := filepath.Join(root, "bin", "codex")
+	release := func(name string) string { return filepath.Join(root, "codex", "versions", name, "bin", "codex") }
 	for _, tt := range []struct {
-		name, command string
-		want          bool
+		name, ps, lsof string
+		want           []string
+		unknown        bool
 	}{
-		{"old native process", filepath.Join(s.managedRoot, "codex", "versions", "v1", "bin", "codex"), true},
-		{"different release", filepath.Join(s.managedRoot, "codex", "versions", "v10", "bin", "codex"), false},
-		{"different root", s.managedRoot + "-other/codex/versions/v1/bin/codex", false},
-		{"mutable launcher", "node " + filepath.Join(s.managedRoot, "bin", "codex"), true},
+		{name: "explicit release path", ps: "9 1 " + beforeSwitch + " codex " + release("v1"), want: []string{"v1"}},
+		{name: "longer release name", ps: "9 1 " + beforeSwitch + " codex " + release("v10"), want: []string{"v10"}},
+		{name: "another root", ps: "9 1 " + beforeSwitch + " codex " + root + "-other/codex/versions/v1/bin/codex", lsof: "p9\nn" + root + "-other/codex/versions/v1/bin/codex"},
+		{name: "launcher started after the switch", ps: "9 1 " + afterSwitch + " codex " + launcher},
+		{name: "launcher started before the switch", ps: "9 1 " + beforeSwitch + " codex " + launcher, lsof: "p9\nftxt\nn" + release("v2"), want: []string{"v2"}},
+		{name: "script launcher known by its native child", ps: "9 1 " + beforeSwitch + " node node " + launcher + "\n10 9 " + beforeSwitch + " codex codex", lsof: "p9\nn/usr/bin/node\np10\nn" + release("v2"), want: []string{"v2"}},
+		{name: "a child started after the switch proves nothing", ps: "9 1 " + beforeSwitch + " node node " + launcher + "\n10 9 " + afterSwitch + " codex codex", lsof: "p9\nn/usr/bin/node\np10\nn" + release("v2"), unknown: true},
+		{name: "unreadable parent of a known child", ps: "9 1 " + beforeSwitch + " codex " + launcher + "\n10 9 " + beforeSwitch + " codex codex", lsof: "p10\nn" + release("v2"), unknown: true},
+		{name: "renamed agent", ps: "9 1 " + beforeSwitch + " codex codex", lsof: "p9\nn" + release("v1"), want: []string{"v1"}},
+		{name: "terminal host whose agent exited", ps: "9 1 " + beforeSwitch + " ao /app/ao pty-host " + launcher, lsof: "p9\nn/app/ao\nn/usr/lib/dyld"},
+		{name: "terminal host with an unidentified child", ps: "9 1 " + beforeSwitch + " ao /app/ao pty-host " + launcher + "\n10 9 " + beforeSwitch + " node node", lsof: "p9\nn/app/ao\np10\nn/usr/bin/node", unknown: true},
+		{name: "agent whose prompt names a host", ps: "9 1 " + beforeSwitch + " node node " + launcher + " ao pty-host", lsof: "p9\nn/usr/bin/node", unknown: true},
+		{name: "unreadable renamed agent", ps: "9 1 " + beforeSwitch + " codex codex", unknown: true},
+		{name: "unreadable launcher process", ps: "9 1 " + beforeSwitch + " codex " + launcher, unknown: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := s.managedReleaseHasProcess(managedProcessSnapshot{commands: []string{tt.command}}, TargetCodex, record, "v1")
-			if got != tt.want {
-				t.Fatalf("release referenced=%v want %v", got, tt.want)
+			s := newTestService("darwin")
+			s.managedRoot = root
+			s.commands = commandRunnerFunc(func(_ context.Context, argv []string, out, _ io.Writer) error {
+				text := tt.ps
+				if argv[0] == "lsof" {
+					text = tt.lsof
+				}
+				_, err := io.WriteString(out, text+"\n")
+				return err
+			})
+			snapshot, err := s.snapshotManagedProcesses(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			running, known := s.managedReleasesRunning(t.Context(), snapshot, TargetCodex, managedRecord{CLI: "codex"}, switched, []string{"v1", "v10", "v2", "v3"})
+			if known == tt.unknown {
+				t.Fatalf("known=%v want %v", known, !tt.unknown)
+			}
+			if got := slices.Sorted(maps.Keys(running)); !tt.unknown && !slices.Equal(got, tt.want) {
+				t.Fatalf("running=%v want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestSleepUntilKilled(t *testing.T) {
+	if os.Getenv("SLEEP_UNTIL_KILLED") == "" {
+		t.Skip("helper process")
+	}
+	time.Sleep(time.Minute)
+}
+
+func TestManagedReleasesRunningReadsARealProcess(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("the shared launcher is a symlink on Unix")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	launcher, current := filepath.Join(root, "bin", "codex"), filepath.Join(root, "codex", "current")
+	for _, step := range []func() error{
+		func() error { return os.MkdirAll(filepath.Join(root, "codex", "versions", "v1", "bin"), 0o755) },
+		func() error { return os.Mkdir(filepath.Dir(launcher), 0o755) },
+		func() error {
+			return os.WriteFile(filepath.Join(root, "codex", "versions", "v1", "bin", "codex"), program, 0o755)
+		},
+		func() error { return os.Symlink(filepath.Join("versions", "v1"), current) },
+		func() error { return os.Symlink(filepath.Join(current, "bin", "codex"), launcher) },
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agent := exec.Command(launcher, "-test.run=^TestSleepUntilKilled$") //nolint:gosec // a copy of this test binary
+	agent.Env = append(os.Environ(), "SLEEP_UNTIL_KILLED=1")
+	if err := agent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = agent.Process.Kill()
+		_ = agent.Wait()
+	})
+	s := newTestService(runtime.GOOS)
+	s.managedRoot = root
+	snapshot, err := s.snapshotManagedProcesses(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	running, known := s.managedReleasesRunning(t.Context(), snapshot, TargetCodex, managedRecord{CLI: "codex"}, time.Now(), []string{"v1", "v2"})
+	if !known || !running["v1"] || running["v2"] {
+		t.Fatalf("running=%v known=%v; want only v1", running, known)
 	}
 }
 
@@ -134,7 +224,8 @@ func TestWindowsManagedProcessReferencesKeepOpaqueScriptRuntimes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := s.managedReleaseHasProcess(snapshot, TargetCodex, managedRecord{CLI: "codex", Method: "npm"}, "v1"); got != tt.want {
+			running, known := s.managedReleasesRunning(t.Context(), snapshot, TargetCodex, managedRecord{CLI: "codex", Method: "npm"}, time.Now(), []string{"v1", "v2"})
+			if got := !known || running["v1"]; got != tt.want {
 				t.Fatalf("referenced=%v want %v", got, tt.want)
 			}
 		})
@@ -155,8 +246,8 @@ func TestWindowsManagedProcessReferencesKeepOpaqueNativeChildren(t *testing.T) {
 	} {
 		t.Run(tt.process, func(t *testing.T) {
 			snapshot := managedProcessSnapshot{opaque: []string{tt.process}}
-			if got := s.managedReleaseHasProcess(snapshot, TargetCopilot, record, "v1"); got != tt.want {
-				t.Fatalf("referenced=%v want %v", got, tt.want)
+			if _, known := s.managedReleasesRunning(t.Context(), snapshot, TargetCopilot, record, time.Now(), []string{"v1", "v2"}); known == tt.want {
+				t.Fatalf("known=%v want %v", known, !tt.want)
 			}
 		})
 	}
@@ -221,12 +312,12 @@ func TestBrewCleanupRetainsMutableScriptLauncher(t *testing.T) {
 		return VerifyResult{ResolvedPath: "/opt/homebrew/bin/kimi"}, nil
 	})
 	s.commands = commandRunnerFunc(func(_ context.Context, argv []string, out, _ io.Writer) error {
-		text := "node /opt/homebrew/bin/kimi\n"
+		text := "node node /opt/homebrew/bin/kimi\n"
 		if len(argv) > 1 && argv[1] == "--cellar" {
 			text = "/opt/homebrew/Cellar/kimi-code\n"
 		}
 		if len(argv) > 0 && argv[0] == "ps" && !strings.HasPrefix(text, "1 ") {
-			text = "123 " + text
+			text = "123 1 01:00 " + text
 		}
 		_, err := io.WriteString(out, text)
 		return err
