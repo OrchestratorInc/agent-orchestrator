@@ -126,9 +126,13 @@ function placeCorners(column: HTMLElement) {
 	});
 }
 
+function holdsBubble(node: Node): boolean {
+	return node instanceof Element && (node.matches("[data-bubble-side]") || node.querySelector("[data-bubble-side]") !== null);
+}
+
 /**
  * Ref for a column of messages: tightens its bubbles' corners from the space really
- * left between them, before the frame paints, whenever a row comes, goes or changes size.
+ * left between them, before the frame paints, whenever a row or bubble comes, goes or changes size.
  */
 export function bubbleColumnRef(column: HTMLElement | null) {
 	if (!column) return;
@@ -138,8 +142,12 @@ export function bubbleColumnRef(column: HTMLElement | null) {
 		for (const row of column.children) sizes.observe(row, { box: "border-box" });
 	};
 	watchRows();
-	const rows = new MutationObserver(watchRows);
-	rows.observe(column, { childList: true });
+	const rows = new MutationObserver((records) => {
+		if (records.some((record) => record.target === column)) watchRows();
+		// A reply can take the working row's place at the same height, which resizes nothing.
+		else if (records.some((record) => [...record.addedNodes, ...record.removedNodes].some(holdsBubble))) placeCorners(column);
+	});
+	rows.observe(column, { childList: true, subtree: true });
 	return () => {
 		sizes.disconnect();
 		rows.disconnect();
