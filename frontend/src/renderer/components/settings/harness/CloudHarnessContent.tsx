@@ -37,7 +37,10 @@ export function CloudHarnessContent({ focusAgentId, search, onDetailChange }: { 
 	const cloudAgents = useCloudAgents(org?.id);
 	// Kept here, outside the page keyed by organization, so a focus request that was
 	// handled is not replayed when the organization changes.
-	const focusHandledRef = useRef(false);
+	const handledFocusRef = useRef<string>(undefined);
+	// Kept here too: a login reloads the connections, which unmounts the page.
+	const [open, setOpen] = useState<{ orgId?: string; agentId: CloudHarness | null }>({ orgId: org?.id, agentId: null });
+	if (org?.id && open.orgId !== org.id) setOpen({ orgId: org.id, agentId: null });
 	if (!org?.id) return <p className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.cloudAgents.signIn")}</p>;
 	if (connections.error && !connections.data) return <p className="px-3 py-6 text-sm text-error" role="alert">{String(connections.error)}</p>;
 	// Pages mount only once both answers are in, so rows keep their order and the layout measures its width on mount.
@@ -45,20 +48,22 @@ export function CloudHarnessContent({ focusAgentId, search, onDetailChange }: { 
 	return <>
 		{/* Mounted once connections and agents are known, so the layout measures its width on mount. */}
 		{cloudAgents.error ? <p className="shrink-0 px-3 pb-3 text-sm text-error" role="alert">{t("settings.harness.cloud.listFailed")}</p> : null}
-		<CloudHarnessPages key={org.id} agents={cloudAgents.agents} notReady={cloudAgents.notReady} connections={connections.data} focusAgentId={focusAgentId} focusHandledRef={focusHandledRef} onDetailChange={onDetailChange} orgId={org.id} search={search} />
+		<CloudHarnessPages key={org.id} agents={cloudAgents.agents} notReady={cloudAgents.notReady} connections={connections.data} focusAgentId={focusAgentId} handledFocusRef={handledFocusRef} onDetailChange={onDetailChange} onSelect={(agentId) => setOpen({ orgId: org.id, agentId })} orgId={org.id} search={search} selectedAgentId={open.agentId} />
 		{hasSavedGitHubToken(connections.data) ? <div className="mt-3 shrink-0 border-t border-border px-3 pt-3"><SavedGitHubTokenRow /></div> : null}
 	</>;
 }
 
-function CloudHarnessPages({ agents, notReady, connections, focusAgentId, focusHandledRef, onDetailChange, orgId, search }: {
+function CloudHarnessPages({ agents, notReady, connections, focusAgentId, handledFocusRef, onDetailChange, onSelect, orgId, search, selectedAgentId }: {
 	agents: readonly CloudHarness[];
 	notReady: CloudAgentList["notReady"];
 	connections: CloudCpProviderConnection[] | undefined;
 	focusAgentId?: string;
-	focusHandledRef: { current: boolean };
+	handledFocusRef: { current: string | undefined };
 	onDetailChange?: (open: boolean) => void;
+	onSelect: (agentId: CloudHarness | null) => void;
 	orgId: string;
 	search: string;
+	selectedAgentId: CloudHarness | null;
 }) {
 	const { t } = useTranslation();
 	const versions = useCloudHarnessVersions();
@@ -89,7 +94,6 @@ function CloudHarnessPages({ agents, notReady, connections, focusAgentId, focusH
 	// The login opens on the custom base URL when its row's Edit asked for it.
 	const [editEndpoint, setEditEndpoint] = useState(false);
 	// Like the local list: one harness open at a time, its page has Account and Models tabs.
-	const [selectedAgentId, setSelectedAgentId] = useState<CloudHarness | null>(null);
 	const [detailTab, setDetailTab] = useState<CloudDetailTab>("account");
 	// A browser login waiting in a harness's accounts list, which keeps its own login state.
 	const [pendingLoginAgent, setPendingLoginAgent] = useState<CloudHarness | null>(null);
@@ -117,12 +121,12 @@ function CloudHarnessPages({ agents, notReady, connections, focusAgentId, focusH
 	const selected = listed.find((agentId) => agentId === selectedAgentId) ?? null;
 	const openDetail = (agentId: CloudHarness, tab: CloudDetailTab = "account") => {
 		if (loginAgent !== agentId) setLoginAgent(null);
-		setSelectedAgentId(agentId);
+		onSelect(agentId);
 		setDetailTab(tab);
 	};
 	const closeDetail = () => {
 		setLoginAgent(null);
-		setSelectedAgentId(null);
+		onSelect(null);
 	};
 
 	const pages = useHarnessPages(selected, onDetailChange);
@@ -137,13 +141,15 @@ function CloudHarnessPages({ agents, notReady, connections, focusAgentId, focusH
 		else if (selectedAgentId !== null) closeDetail();
 	});
 	useEffect(() => {
-		if (focusHandledRef.current || !focusAgentId || focusPending) return;
-		focusHandledRef.current = true;
+		if (handledFocusRef.current === focusAgentId || focusPending) return;
+		handledFocusRef.current = focusAgentId;
+		if (!focusAgentId) return;
 		if (!targetAgentId) {
 			// Used up here: opening it once a later list has it could cancel a login started meanwhile.
 			setFocusMissing(!focusUnknown && isCloudAgent(focusAgentId));
 			return;
 		}
+		setFocusMissing(false);
 		focusPrimaryAction(targetAgentId);
 		openDetail(targetAgentId);
 		highlight(targetAgentId);
@@ -222,7 +228,7 @@ function CloudHarnessPages({ agents, notReady, connections, focusAgentId, focusH
 				};
 			}}
 			selectedAgentId={selected}
-			onOpen={(agentId) => { focusHandledRef.current = true; setFocusMissing(false); openDetail(agentId); }}
+			onOpen={(agentId) => { handledFocusRef.current = focusAgentId; setFocusMissing(false); openDetail(agentId); }}
 			onBack={closeDetail}
 			notice={selected && selectedNotReady && (selectedNotReady.signedOut ? selectedNotReady.reason && !selectedOnEndpoint : true) ? <p className="settings-thin-scrollbar max-h-20 shrink-0 overflow-y-auto wrap-anywhere whitespace-pre-line text-sm text-settings-muted">
 				{selectedNotReady.signedOut ? null : `${t("settings.harness.cloud.unavailableDetail", { agent: agentLabel(selected) })} `}{selectedNotReady.reason}
