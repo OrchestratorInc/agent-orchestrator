@@ -839,10 +839,11 @@ func (s *Store) setProjectOrchestratorV2Marked(ctx context.Context, id string, m
 	})
 }
 
-// SetProjectOrchestratorAgent saves only a project's orchestrator agent,
-// clearing its agent-specific settings, against the config stored at the time
-// of the write.
-func (s *Store) SetProjectOrchestratorAgent(ctx context.Context, id string, harness domain.AgentHarness) (bool, error) {
+// SetProjectOrchestratorAgent changes only a project's orchestrator agent from
+// one agent to another, clearing its agent-specific settings, against the
+// config stored at the time of the write. It reports false, and changes
+// nothing, when the project no longer names from.
+func (s *Store) SetProjectOrchestratorAgent(ctx context.Context, id string, from, to domain.AgentHarness) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var updated bool
@@ -858,8 +859,10 @@ func (s *Store) SetProjectOrchestratorAgent(ctx context.Context, id string, harn
 		if err != nil {
 			return errors.Errorf("%w: %v", domain.ErrProjectConfigUnreadable, err)
 		}
-		config.Orchestrator.Harness = harness
-		config.Orchestrator.AgentConfig = domain.AgentConfig{}
+		if config.Orchestrator.Harness != from {
+			return nil
+		}
+		config.Orchestrator = domain.RoleOverride{Harness: to, AgentConfig: config.Orchestrator.AgentConfig.ForAnotherAgent()}
 		encoded, err := encodeConfigOver(row.Config, config)
 		if err != nil {
 			return err

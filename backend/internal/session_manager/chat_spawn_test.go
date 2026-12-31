@@ -1328,7 +1328,11 @@ func TestChatSpawnValidatesProjectEnvironmentBeforeDurableState(t *testing.T) {
 				project.Config.Env["NATIVE_CONFIG"] = "/project/native.yaml"
 			}
 			store.projects[string(chatTestProject)] = project
-			_, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+			canStart, err := mgr.CanStartOrchestratorInChat(context.Background(), domain.HarnessCodex, project.Config)
+			if canStart != configured || errors.Is(err, sentinel) == configured {
+				t.Fatalf("can start = %v, %v; it must agree with the spawn", canStart, err)
+			}
+			_, _, _, err = mgr.Spawn(context.Background(), ports.SpawnConfig{
 				ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex,
 				RequestedMode: domain.SessionModeChat,
 			})
@@ -2540,6 +2544,42 @@ func TestDockerAgentRejectsOnlyExplicitEffortBeforeSessionAllocation(t *testing.
 		if len(st.sessions) != 0 || runtime.created != 0 {
 			t.Fatal("unsupported effort allocated session or terminal runtime")
 		}
+	}
+}
+
+type openCodeReadiness struct {
+	ports.AgentReadinessProvider
+	v1, v2 bool
+}
+
+func (r openCodeReadiness) EnsureAgentReadiness(_ context.Context, id string, _ domain.AgentReadinessPurpose) (domain.AgentReadinessSnapshot, error) {
+	if id == "opencode" && !r.v1 && r.v2 {
+		id = "opencode-v2"
+	} else if id == "opencode-v2" && !r.v2 && r.v1 {
+		id = "opencode"
+	}
+	return domain.AgentReadinessSnapshot{ID: id, Installation: domain.AgentInstallationObservation{State: domain.AgentInstallationInstalled}}, nil
+}
+
+func TestCanStartOrchestratorChecksTheInstalledOpenCode(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		saved, want domain.AgentHarness
+		readiness   openCodeReadiness
+	}{
+		{"saved 1 with only 2", domain.HarnessOpenCode, domain.HarnessOpenCodeV2, openCodeReadiness{v2: true}},
+		{"saved 2 with only 1", domain.HarnessOpenCodeV2, domain.HarnessOpenCode, openCodeReadiness{v1: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			launcher := &recordingLauncher{}
+			mgr, _, _ := newChatManager(t, launcher)
+			mgr.agentReadiness = tc.readiness
+			config := domain.ProjectConfig{Orchestrator: domain.RoleOverride{Harness: tc.saved}}
+			canStart, err := mgr.CanStartOrchestratorInChat(context.Background(), tc.saved, config)
+			if err != nil || !canStart || !slices.Equal(launcher.preflighted, []domain.AgentHarness{tc.want}) {
+				t.Fatalf("can start = %v, %v, checked %v; want only %s checked", canStart, err, launcher.preflighted, tc.want)
+			}
+		})
 	}
 }
 

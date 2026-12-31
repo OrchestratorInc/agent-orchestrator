@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -285,8 +286,10 @@ func (m *Manager) CanRunInChat(ctx context.Context, harness domain.AgentHarness)
 }
 
 // CanStartOrchestratorInChat is CanRunInChat for a new orchestrator, which
-// must also be able to chat in the permission mode Spawn would give it.
+// must also be able to chat as Spawn would start it: on the installed version of
+// the agent, in the permission mode it would get and with the project's environment.
 func (m *Manager) CanStartOrchestratorInChat(ctx context.Context, harness domain.AgentHarness, project domain.ProjectConfig) (bool, error) {
+	harness = m.installedAgent(ctx, harness)
 	canRun, err := m.CanRunInChat(ctx, harness)
 	if err != nil || !canRun {
 		return canRun, err
@@ -303,9 +306,28 @@ func (m *Manager) CanStartOrchestratorInChat(ctx context.Context, harness domain
 			mode = ports.PermissionModeDefault
 		}
 	}
-	err = m.chat.PreflightChat(ctx, harness, mode)
+	env, err := m.chatPreflightEnv(ports.SpawnConfig{Harness: harness}, project.Env)
+	if err != nil {
+		err = errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+	} else {
+		err = m.preflightChat(ctx, harness, mode, env)
+	}
+	err = agentlaunch.RedactError(err, project.Env)
 	if errors.Is(err, ports.ErrChatUnsupported) || errors.Is(err, ports.ErrChatPermissionModeUnsupported) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// installedAgent is the agent a saved choice starts here, as the session service resolves it before a spawn.
+func (m *Manager) installedAgent(ctx context.Context, saved domain.AgentHarness) domain.AgentHarness {
+	if m.agentReadiness == nil {
+		return saved
+	}
+	harness := ports.SavedOpenCode(ctx, m.agentReadiness, saved)
+	snapshot, err := m.agentReadiness.EnsureAgentReadiness(ctx, string(harness), domain.AgentReadinessPurposeLaunch)
+	if installed := domain.AgentHarness(snapshot.ID); err == nil && domain.SameAgent(harness, installed) {
+		return installed
+	}
+	return harness
 }

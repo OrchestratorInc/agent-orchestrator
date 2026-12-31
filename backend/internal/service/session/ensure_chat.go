@@ -115,9 +115,10 @@ type idleRetirer interface {
 	RetireIdleForReplacement(ctx context.Context, id domain.SessionID) error
 }
 
-// projectOrchestratorAgentSetter saves only a project's orchestrator agent.
+// projectOrchestratorAgentSetter changes only a project's orchestrator agent,
+// and only while the project still names from.
 type projectOrchestratorAgentSetter interface {
-	SetProjectOrchestratorAgent(ctx context.Context, id string, harness domain.AgentHarness) (bool, error)
+	SetProjectOrchestratorAgent(ctx context.Context, id string, from, to domain.AgentHarness) (bool, error)
 }
 
 // busyReasonCodes are switches that wait for the orchestrator to go idle.
@@ -596,7 +597,7 @@ func (s *Service) startChatOrchestratorWith(ctx context.Context, project domain.
 	if current != "" {
 		canRun, err := s.canStartInChat(ctx, current, project.Config)
 		if chatUnavailable(err) {
-			s.invalidateAgentReadinessAfterLaunchFailure(current, err)
+			s.invalidateAgentReadinessAfterLaunchFailure(ports.SavedOpenCode(ctx, s.agentReadiness, current), err)
 			return EnsureChatResult{}, toAPIError(err)
 		}
 		if err != nil {
@@ -762,16 +763,15 @@ func unfinishedRequest(old *domain.Session, work sessionmanager.TerminalWork) st
 // returns the project as saved, and whether the save happened. The old
 // orchestrator may already be gone, so a failed save never stops the
 // replacement: it starts on harness anyway, and only the saved setting stays
-// as it was.
+// as it was. An agent the user picked meanwhile is kept and started instead.
 func (s *Service) saveOrchestratorAgent(ctx context.Context, project domain.ProjectRecord, harness domain.AgentHarness) (domain.ProjectRecord, bool) {
 	unsaved := project
-	unsaved.Config.Orchestrator.Harness = harness
-	unsaved.Config.Orchestrator.AgentConfig = domain.AgentConfig{}
+	unsaved.Config.Orchestrator = domain.RoleOverride{Harness: harness, AgentConfig: project.Config.Orchestrator.AgentConfig.ForAnotherAgent()}
 	setter, ok := s.store.(projectOrchestratorAgentSetter)
 	if !ok {
 		return unsaved, false
 	}
-	if _, err := setter.SetProjectOrchestratorAgent(ctx, project.ID, harness); err != nil {
+	if _, err := setter.SetProjectOrchestratorAgent(ctx, project.ID, project.Config.Orchestrator.Harness, harness); err != nil {
 		if s.logger != nil {
 			s.logger.Warn("ensure-chat: save the project's orchestrator agent", "project", project.ID, "harness", harness, "err", err)
 		}
@@ -821,14 +821,14 @@ func (s *Service) canStartInChat(ctx context.Context, harness domain.AgentHarnes
 
 // chatHarnessFor picks the agent a Chat orchestrator runs on: the project's
 // worker agent when it can start in Chat here, else the first agent AO prefers
-// that can. The agent that failed is left out, and its settings do not carry over.
+// that can. The agent that failed is left out; the role's permissions carry over.
 func (s *Service) chatHarnessFor(ctx context.Context, project domain.ProjectRecord, failed domain.AgentHarness) domain.AgentHarness {
 	for _, candidate := range append([]domain.AgentHarness{project.Config.Worker.Harness}, domain.DefaultAgentPriority...) {
 		if candidate == "" || candidate == failed {
 			continue
 		}
 		config := project.Config
-		config.Orchestrator = domain.RoleOverride{Harness: candidate}
+		config.Orchestrator = domain.RoleOverride{Harness: candidate, AgentConfig: config.Orchestrator.AgentConfig.ForAnotherAgent()}
 		if canStart, err := s.canStartInChat(ctx, candidate, config); err == nil && canStart {
 			return candidate
 		}

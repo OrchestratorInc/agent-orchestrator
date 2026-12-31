@@ -55,6 +55,12 @@ type AgentConfig struct {
 	Launch AgentLaunchOptions `json:"-"`
 }
 
+// ForAnotherAgent keeps the settings that outlive a change of agent. The
+// model, effort and mode belong to the agent they were chosen for.
+func (c AgentConfig) ForAnotherAgent() AgentConfig {
+	return AgentConfig{Permissions: c.Permissions, TerminateOnPRMerge: c.TerminateOnPRMerge}
+}
+
 // MarshalJSON preserves the difference between an inherited model (omitted)
 // and a deliberate provider default ("model":"").
 func (c AgentConfig) MarshalJSON() ([]byte, error) {
