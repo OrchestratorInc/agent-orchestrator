@@ -37,7 +37,7 @@ var (
 func readConfig(path string) (Config, bool, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return Config{}, false, nil
+		return Config{}, false, recoverChange(path, Config{})
 	}
 	if err != nil {
 		return Config{}, false, errors.New("could not read custom endpoint settings")
@@ -62,6 +62,10 @@ func readConfig(path string) (Config, bool, error) {
 		}
 	default:
 		return Config{}, false, errInvalidConfig
+	}
+	if err := recoverChange(path, cfg); err != nil {
+		cfg.APIKey = ""
+		return cfg, true, err
 	}
 	return cfg, true, nil
 }
@@ -136,6 +140,67 @@ func (cfg Config) writeMetadata(path string) error {
 	return WriteFileAtomic(path, data)
 }
 
+type protectedRef struct {
+	BaseURL string
+	KeyID   string
+}
+
+func beginChange(path string, old, next Config) error {
+	var refs []protectedRef
+	for _, cfg := range []Config{old, next} {
+		if cfg.KeyStorage == Protected {
+			refs = append(refs, protectedRef{BaseURL: cfg.BaseURL, KeyID: cfg.KeyID})
+		}
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(refs)
+	if err != nil {
+		return err
+	}
+	return WriteFileAtomic(path+".pending", data)
+}
+
+func finishChange(path string) error {
+	if err := os.Remove(path + ".pending"); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// The atomic settings rename decides which key survives a daemon restart.
+func recoverChange(path string, current Config) error {
+	data, err := os.ReadFile(path + ".pending")
+	if os.IsNotExist(err) {
+		return nil
+	}
+	var refs []protectedRef
+	if err != nil || json.Unmarshal(data, &refs) != nil || len(refs) == 0 || len(refs) > 2 {
+		return errors.New("could not read pending endpoint change")
+	}
+	for _, ref := range refs {
+		if uuid.Validate(ref.KeyID) != nil || ref.BaseURL == "" {
+			return errors.New("invalid pending endpoint change")
+		}
+		if ref.KeyID == current.KeyID {
+			continue
+		}
+		stale := Config{KeyStorage: Protected, BaseURL: ref.BaseURL, KeyID: ref.KeyID}
+		if err := stale.forget(path); err != nil {
+			return err
+		}
+	}
+	return finishChange(path)
+}
+
+func (cfg Config) discard(path string) error {
+	if err := cfg.forget(path); err != nil {
+		return err
+	}
+	return finishChange(path)
+}
+
 func (cfg Config) commit(path string, old Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -145,24 +210,27 @@ func (cfg Config) commit(path string, old Config) error {
 		return cfg.writeMetadata(path)
 	}
 	cfg.KeyID = uuid.NewString()
+	if err := beginChange(path, old, cfg); err != nil {
+		return err
+	}
 	if cfg.KeyStorage == Memory {
 		memoryKeys.Store(cfg.account(path), cfg.APIKey)
 	} else {
 		if err := keyring.Set(service, cfg.account(path), cfg.APIKey); err != nil {
-			return ErrProtectedStore
+			return errors.Join(ErrProtectedStore, finishChange(path))
 		}
 		if key, err := keyring.Get(service, cfg.account(path)); err != nil || key != cfg.APIKey {
-			return errors.Join(ErrProtectedStore, cfg.forget(path))
+			return errors.Join(ErrProtectedStore, cfg.discard(path))
 		}
 	}
 	if err := cfg.writeMetadata(path); err != nil {
-		return errors.Join(err, cfg.forget(path))
+		return errors.Join(err, cfg.discard(path))
 	}
 	if err := old.forget(path); err != nil {
 		if rollback := old.writeMetadata(path); rollback != nil {
 			return errors.Join(err, rollback)
 		}
-		return errors.Join(err, cfg.forget(path))
+		return errors.Join(err, cfg.discard(path))
 	}
-	return nil
+	return finishChange(path)
 }

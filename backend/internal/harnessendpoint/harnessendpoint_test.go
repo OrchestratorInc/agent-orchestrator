@@ -698,3 +698,44 @@ func TestLegacyKeyMigrationWithUnavailableStore(t *testing.T) {
 		t.Fatal("memory mode needs to work without the credential store")
 	}
 }
+
+func TestInterruptedCredentialChangeKeepsCommittedKey(t *testing.T) {
+	root := t.TempDir()
+	store := NewStore(root)
+	path, _ := store.path("codex")
+	if _, err := store.Save("codex", Input{BaseURL: "https://gateway.example.com", APIKey: "fixture-old"}, testNow); err != nil {
+		t.Fatal(err)
+	}
+	old, _, err := store.Load("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := old
+	next.KeyID = "7e691746-4137-4a46-937b-6e16b1804426"
+	next.APIKey = "fixture-next"
+	for _, committed := range []bool{false, true} {
+		if err := beginChange(path, old, next); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := os.ReadFile(path + ".pending"); err != nil || strings.Contains(string(data), "fixture-") {
+			t.Fatal("expected only credential references during a change")
+		}
+		if err := keyring.Set(service, next.account(path), next.APIKey); err != nil {
+			t.Fatal(err)
+		}
+		keep, discard := old, next
+		if committed {
+			if err := next.writeMetadata(path); err != nil {
+				t.Fatal(err)
+			}
+			keep, discard = next, old
+		}
+		got, found, err := NewStore(root).Load("codex")
+		if err != nil || !found || got.APIKey != keep.APIKey {
+			t.Fatal("interrupted rotation lost the committed key")
+		}
+		if _, err := keyring.Get(service, discard.account(path)); !errors.Is(err, keyring.ErrNotFound) {
+			t.Fatal("interrupted rotation left a stale credential")
+		}
+	}
+}

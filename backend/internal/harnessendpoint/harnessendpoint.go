@@ -354,8 +354,8 @@ func (s *Store) Load(agentID string) (Config, bool, error) {
 	}
 	defer lockPath(path)()
 	cfg, found, err := readConfig(path)
-	if !found {
-		return Config{}, false, err
+	if err != nil || !found {
+		return cfg, found, err
 	}
 	if err := cfg.resolve(path); err != nil {
 		cfg.APIKey = ""
@@ -524,13 +524,19 @@ func (s *Store) Delete(agentID string) error {
 	if err != nil && !errors.Is(err, errInvalidConfig) {
 		return err
 	}
+	if err := beginChange(path, cfg, Config{}); err != nil {
+		return err
+	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return errors.Errorf("delete %s endpoint: %w", agentID, err)
+		return errors.Join(err, finishChange(path))
 	}
 	if err := cfg.forget(path); err != nil {
-		return errors.Join(err, cfg.writeMetadata(path))
+		if rollback := cfg.writeMetadata(path); rollback != nil {
+			return errors.Join(err, rollback)
+		}
+		return errors.Join(err, finishChange(path))
 	}
-	return nil
+	return finishChange(path)
 }
 
 // Configured reports whether agentID has a usable stored endpoint.
