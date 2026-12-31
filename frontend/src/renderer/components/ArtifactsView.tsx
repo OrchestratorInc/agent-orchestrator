@@ -415,7 +415,7 @@ export function ArtifactsView() {
 		return {
 			selected: selectedIds.has(id),
 			disabledReason: deleteBlockedReason(row),
-			label: t("artifacts.selectArtifact", { name: artifactTitle(row.name) }),
+			label: t("artifacts.selectArtifact", { name: row.name }),
 			description: `${projectName} · ${row.sessionTitle} · ${row.path}`,
 			onToggle: () => toggleSelected(id),
 		};

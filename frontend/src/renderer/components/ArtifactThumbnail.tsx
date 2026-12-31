@@ -7,7 +7,7 @@ import { cloudArtifactFileUrl, useCloudArtifactAccess, usePinnedArtifactUrl } fr
 import { CLOUD_TEXT_ARTIFACT, CloudArtifactAccessError, sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { artifactContentUrl } from "../lib/artifact-content-url";
 import { fileMediaKind, mediaCrossOrigin } from "../lib/file-media";
-import { artifactTitle, MAX_ARTIFACT_TEXT_BYTES, type ArtifactRow } from "../lib/artifacts";
+import { MAX_ARTIFACT_TEXT_BYTES, type ArtifactRow } from "../lib/artifacts";
 import { isArtifactPlainTextPath } from "../lib/artifact-preview";
 import { isMermaidPath, isRasterImagePath, isSvgPath } from "../lib/image-files";
 import { isDelimitedTextPath } from "../lib/delimited-text";
@@ -244,13 +244,13 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 						onThumbnailState={onFrameState}
 						source={cloud ? "cloud" : "host"}
 						thumbnail={{ width, height: pageHeight, fallback: placeholder }}
-						title={artifactTitle(row.name)}
+						title={row.name}
 						url={page}
 					/>
 				) : pageAvailable ? (
 					<iframe
 						src={page}
-						title={artifactTitle(row.name)}
+						title={row.name}
 						sandbox="allow-scripts allow-same-origin"
 						loading="eager"
 						tabIndex={-1}

@@ -635,7 +635,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<span className="inline-flex" tabIndex={0}>
-						<Button aria-label={`${label}: ${artifactTitle(name)}`} className={className} disabled size={iconOnly ? "icon-sm" : "sm"} type="button" variant="quiet">
+						<Button aria-label={`${label}: ${name}`} className={className} disabled size={iconOnly ? "icon-sm" : "sm"} type="button" variant="quiet">
 							{icon}
 							{iconOnly ? null : label}
 						</Button>
@@ -647,7 +647,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	}
 	const button = (
 		<Button
-			aria-label={`${label}: ${artifactTitle(name)}`}
+			aria-label={`${label}: ${name}`}
 			// Muted like the header's other actions, bright while hovered, and pressed while open.
 			className={cn(outdated && "relative", className)}
 			size={iconOnly ? "icon-sm" : "sm"}

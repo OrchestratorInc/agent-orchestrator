@@ -314,7 +314,7 @@ export function ArtifactActionsMenu({
 	const menuTrigger = (
 		<DropdownMenuTrigger asChild ref={filenameButton}>
 			<Button
-				aria-label={iconOnly ? `${t("files.moreFileActions")}: ${artifactTitle(artifact.name)}` : undefined}
+				aria-label={iconOnly ? `${t("files.moreFileActions")}: ${artifact.name}` : undefined}
 				className={cn(!iconOnly && "min-w-0 gap-1 px-1.5", actionClassName)}
 				size={iconOnly ? "icon-sm" : "sm"}
 				title={iconOnly ? undefined : artifact.path}
@@ -335,12 +335,12 @@ export function ArtifactActionsMenu({
 			{sidebar ? (
 				<>
 					{owner && onEdit && !fileMediaKind(artifact.path) ? (
-						<Button aria-label={`${t("files.editFile")}: ${artifactTitle(artifact.name)}`} className={actionClassName} onClick={onEdit} size="icon-sm" type="button" variant="quiet">
+						<Button aria-label={`${t("files.editFile")}: ${artifact.name}`} className={actionClassName} onClick={onEdit} size="icon-sm" type="button" variant="quiet">
 							<Pencil aria-hidden="true" className="size-icon-sm" />
 						</Button>
 					) : null}
 					{owner ? (
-						<Button aria-label={`${t("artifacts.delete")}: ${artifactTitle(artifact.name)}`} className={actionClassName} onClick={confirmDelete} size="icon-sm" type="button" variant="destructive-ghost">
+						<Button aria-label={`${t("artifacts.delete")}: ${artifact.name}`} className={actionClassName} onClick={confirmDelete} size="icon-sm" type="button" variant="destructive-ghost">
 							<Trash2 aria-hidden="true" className="size-icon-sm" />
 						</Button>
 					) : null}
@@ -350,7 +350,7 @@ export function ArtifactActionsMenu({
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button
-							aria-label={`${t(pinned ? "artifacts.unpin" : "artifacts.pin")}: ${artifactTitle(artifact.name)}`}
+							aria-label={`${t(pinned ? "artifacts.unpin" : "artifacts.pin")}: ${artifact.name}`}
 							aria-pressed={pinned}
 							className={actionClassName}
 							onClick={onTogglePin}
@@ -368,7 +368,7 @@ export function ArtifactActionsMenu({
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button
-							aria-label={`${openLabel}: ${artifactTitle(artifact.name)}`}
+							aria-label={`${openLabel}: ${artifact.name}`}
 							className={actionClassName}
 							onClick={onOpenInSession}
 							size="icon-sm"
@@ -710,7 +710,7 @@ export function DeferredArtifactActionsMenu(props: ArtifactActionsMenuProps) {
 			{onTogglePin && !pinInMenu ? (
 				<Button
 					ref={pinRef}
-					aria-label={`${t(pinned ? "artifacts.unpin" : "artifacts.pin")}: ${artifactTitle(artifact.name)}`}
+					aria-label={`${t(pinned ? "artifacts.unpin" : "artifacts.pin")}: ${artifact.name}`}
 					aria-pressed={pinned}
 					className={actionClassName}
 					data-slot="tooltip-trigger"
@@ -725,7 +725,7 @@ export function DeferredArtifactActionsMenu(props: ArtifactActionsMenuProps) {
 			{onOpenInSession ? (
 				<Button
 					ref={openRef}
-					aria-label={`${t(startsSession ? "artifacts.startSession" : "artifacts.openInSession")}: ${artifactTitle(artifact.name)}`}
+					aria-label={`${t(startsSession ? "artifacts.startSession" : "artifacts.openInSession")}: ${artifact.name}`}
 					className={actionClassName}
 					data-slot="tooltip-trigger"
 					data-state="closed"
@@ -741,7 +741,7 @@ export function DeferredArtifactActionsMenu(props: ArtifactActionsMenuProps) {
 					ref={menuRef}
 					aria-expanded={false}
 					aria-haspopup="menu"
-					aria-label={`${t("files.moreFileActions")}: ${artifactTitle(artifact.name)}`}
+					aria-label={`${t("files.moreFileActions")}: ${artifact.name}`}
 					className={actionClassName}
 					data-state="closed"
 					size="icon-sm"
