@@ -5320,7 +5320,7 @@
 	"remote.directoryPicker.newFolder": "Neuer Ordner",
 	"remote.directoryPicker.folderName": "Ordnername",
 	"remote.directoryPicker.createFolder": "Erstellen",
-	"remote.directoryPicker.creatingFolder": "Wird erstellt…",
+	"remote.directoryPicker.creatingFolder": "Wird erstellt",
 	"remote.directoryPicker.createFailed": "Der Ordner konnte auf diesem Host nicht erstellt werden.",
 	"remoteHosts.loadFailed": "Sitzungen konnten nicht geladen werden. Erneut versuchen",
 	"standalone.archive.heading_zero": "Archivierte Sitzungen",

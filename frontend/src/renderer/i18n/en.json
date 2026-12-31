@@ -5379,7 +5379,7 @@
 	"remote.directoryPicker.newFolder": "New folder",
 	"remote.directoryPicker.folderName": "Folder name",
 	"remote.directoryPicker.createFolder": "Create",
-	"remote.directoryPicker.creatingFolder": "Creating…",
+	"remote.directoryPicker.creatingFolder": "Creating",
 	"remote.directoryPicker.createFailed": "Could not create the folder on this host.",
 	"remoteHosts.loadFailed": "Could not load sessions. Retry",
 	"standalone.archive.heading_zero": "Archived sessions",

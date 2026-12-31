@@ -5320,7 +5320,7 @@
 	"remote.directoryPicker.newFolder": "새 폴더",
 	"remote.directoryPicker.folderName": "폴더 이름",
 	"remote.directoryPicker.createFolder": "만들기",
-	"remote.directoryPicker.creatingFolder": "만드는 중…",
+	"remote.directoryPicker.creatingFolder": "만드는 중",
 	"remote.directoryPicker.createFailed": "이 호스트에 폴더를 만들 수 없습니다.",
 	"remoteHosts.loadFailed": "세션을 불러올 수 없습니다. 다시 시도",
 	"standalone.archive.heading_zero": "보관된 세션",

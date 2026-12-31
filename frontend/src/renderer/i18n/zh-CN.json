@@ -5302,7 +5302,7 @@
 	"remote.directoryPicker.newFolder": "新建文件夹",
 	"remote.directoryPicker.folderName": "文件夹名称",
 	"remote.directoryPicker.createFolder": "创建",
-	"remote.directoryPicker.creatingFolder": "正在创建…",
+	"remote.directoryPicker.creatingFolder": "正在创建",
 	"remote.directoryPicker.createFailed": "无法在此主机上创建文件夹。",
 	"remoteHosts.loadFailed": "无法加载会话。重试",
 	"standalone.archive.heading_zero": "已归档会话",

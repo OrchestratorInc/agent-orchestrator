@@ -5486,7 +5486,7 @@
 	"remote.directoryPicker.newFolder": "Новая папка",
 	"remote.directoryPicker.folderName": "Имя папки",
 	"remote.directoryPicker.createFolder": "Создать",
-	"remote.directoryPicker.creatingFolder": "Создание…",
+	"remote.directoryPicker.creatingFolder": "Создание",
 	"remote.directoryPicker.createFailed": "Не удалось создать папку на этом хосте.",
 	"remoteHosts.loadFailed": "Не удалось загрузить сессии. Повторить",
 	"standalone.archive.heading_zero": "Архивные сессии",

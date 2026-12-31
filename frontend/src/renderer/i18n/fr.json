@@ -5471,7 +5471,7 @@
 	"remote.directoryPicker.newFolder": "Nouveau dossier",
 	"remote.directoryPicker.folderName": "Nom du dossier",
 	"remote.directoryPicker.createFolder": "Créer",
-	"remote.directoryPicker.creatingFolder": "Création…",
+	"remote.directoryPicker.creatingFolder": "Création",
 	"remote.directoryPicker.createFailed": "Impossible de créer le dossier sur cet hôte.",
 	"remoteHosts.loadFailed": "Impossible de charger les sessions. Réessayer",
 	"standalone.archive.heading_zero": "Sessions archivées",

@@ -5471,7 +5471,7 @@
 	"remote.directoryPicker.newFolder": "Nova pasta",
 	"remote.directoryPicker.folderName": "Nome da pasta",
 	"remote.directoryPicker.createFolder": "Criar",
-	"remote.directoryPicker.creatingFolder": "Criando…",
+	"remote.directoryPicker.creatingFolder": "Criando",
 	"remote.directoryPicker.createFailed": "Não foi possível criar a pasta neste host.",
 	"remoteHosts.loadFailed": "Não foi possível carregar as sessões. Tentar novamente",
 	"standalone.archive.heading_zero": "Sessões arquivadas",

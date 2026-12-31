@@ -5471,7 +5471,7 @@
 	"remote.directoryPicker.newFolder": "Nueva carpeta",
 	"remote.directoryPicker.folderName": "Nombre de la carpeta",
 	"remote.directoryPicker.createFolder": "Crear",
-	"remote.directoryPicker.creatingFolder": "Creando…",
+	"remote.directoryPicker.creatingFolder": "Creando",
 	"remote.directoryPicker.createFailed": "No se pudo crear la carpeta en este host.",
 	"remoteHosts.loadFailed": "No se pudieron cargar las sesiones. Reintentar",
 	"standalone.archive.heading_zero": "Sesiones archivadas",

@@ -5260,7 +5260,7 @@
 	"remote.directoryPicker.newFolder": "Yeni klasör",
 	"remote.directoryPicker.folderName": "Klasör adı",
 	"remote.directoryPicker.createFolder": "Oluştur",
-	"remote.directoryPicker.creatingFolder": "Oluşturuluyor…",
+	"remote.directoryPicker.creatingFolder": "Oluşturuluyor",
 	"remote.directoryPicker.createFailed": "Bu ana makinede klasör oluşturulamadı.",
 	"remoteHosts.loadFailed": "Oturumlar yüklenemedi. Yeniden deneyin",
 	"standalone.archive.heading_zero": "Arşivlenen oturumlar",
