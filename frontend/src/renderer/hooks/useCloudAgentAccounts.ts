@@ -130,6 +130,11 @@ export async function refreshCloudAgentAccounts(queryClient: QueryClient, baseUr
 	]);
 }
 
+/** The control plane no longer has the credential (its DELETE answered 404 not_found). */
+export function isAlreadyGone(error: unknown): boolean {
+	return error instanceof CloudCpError && error.status === 404 && error.code === "not_found";
+}
+
 export function useCloudAgentAccountActions() {
 	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const queryClient = useQueryClient();
@@ -159,7 +164,7 @@ export function useCloudAgentAccountActions() {
 			await refresh();
 		},
 		remove: async (accountId: string) => {
-			await client.removeAgentAccount(accountId);
+			await client.removeAgentAccount(accountId).catch((error: unknown) => { if (!isAlreadyGone(error)) throw error; });
 			await refresh();
 		},
 		/**

@@ -354,16 +354,25 @@ describe("Cloud harness tab", () => {
 		offering.me = { chatHarnesses: ["claude-code"], agentAccounts };
 		cp.ready = true;
 		providerConnections.value = [{ id: "g-1", provider: "grok", label: "default", validationState: "valid" }];
-		listAgentAccounts.mockResolvedValue({ agentAccounts: [{ id: "g-1", agent: "grok", name: "Work", credentialType: "api_key", isDefault: true, validationState: "invalid", createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z" }] });
+		listAgentAccounts.mockResolvedValue({ agentAccounts: ["Work", "Personal"].map((name, index) => ({ id: `g-${index + 1}`, agent: "grok", name, credentialType: "api_key", isDefault: index === 0, validationState: "valid", createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z" })) });
 		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const content = () => <QueryClientProvider client={client}><TooltipProvider><CloudHarnessContent search="" focusAgentId="grok" /></TooltipProvider></QueryClientProvider>;
 		const view = render(content());
 
-		const remove = await screen.findByRole("button", { name: "Remove account" });
+		const [remove] = await screen.findAllByRole("button", { name: "Remove account" });
 		expect(screen.getByText(/no longer offers Grok/)).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: /log ?in|sign in|add account/i })).toBeNull();
-		if (agentAccounts) return;
+		const page = document.querySelector<HTMLElement>('div[data-agent="grok"]')!;
+		const actions = within(page).getAllByRole("button").filter((button) => button.textContent !== "All harnesses");
+		expect(actions.map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual(Array(agentAccounts ? 2 : 1).fill("Remove account"));
+		if (agentAccounts) {
+			for (const [id, name] of [["g-1", "Work"], ["g-2", "Personal"]]) {
+				const row = page.querySelector<HTMLElement>(`[data-agent-account="${id}"]`)!;
+				expect(within(row).getByText(name)).toBeInTheDocument();
+				expect(within(row).getByRole("button", { name: "Remove account" })).toBeEnabled();
+			}
+			return;
+		}
 		deleteUserAgentConnection.mockRejectedValueOnce(new CloudCpError("Cloud is unavailable.", { status: 503 }));
 		await userEvent.click(remove);
 		expect(await screen.findByRole("alert")).toHaveTextContent("Cloud is unavailable.");

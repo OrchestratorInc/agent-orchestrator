@@ -5,13 +5,13 @@ import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../../hooks/useCloudCp";
 import { CLOUD_VERSIONED_HARNESSES, cloudHarnessVersion, useCloudHarnessVersions } from "../../../hooks/useCloudHarnessVersions";
 import { versionLabel } from "../../../hooks/useHarnessUpdates";
-import { useCloudAgentAccounts } from "../../../hooks/useCloudAgentAccounts";
+import { isAlreadyGone, useCloudAgentAccounts } from "../../../hooks/useCloudAgentAccounts";
 import { useCloudAgents, type CloudAgentList } from "../../../hooks/useCloudAgents";
 import { useCloudOffering } from "../../../hooks/useCloudOffering";
 import { CLOUD_ENDPOINT_PROTOCOLS, CUSTOM_MODEL_ENDPOINTS_FEATURE, CUSTOM_MODEL_SESSIONS_FEATURE, endpointReadyHarnesses, useCloudCustomModels } from "../../../hooks/useCloudCustomModels";
 import { useCloudOrg } from "../../../hooks/useCloudOrg";
 import { providerConnectionsQueryKey, useProviderConnections } from "../../../hooks/useProviderConnections";
-import { CloudCpError, type CloudCpProviderConnection } from "../../../lib/cloud-cp";
+import type { CloudCpProviderConnection } from "../../../lib/cloud-cp";
 import { agentLabel } from "../../../lib/agent-options";
 import { CLOUD_AGENT_PROVIDERS, cloudAgentOffered, connectedCredentialType, isCloudHarnessConnected } from "../../../lib/cloud-agents";
 import { cloudMeQueryKey } from "../../../lib/cloud-offering";
@@ -96,7 +96,7 @@ function CloudHarnessPages({ agents, notReady, connections, focusAgentId, focusH
 	const offered = (agentId: CloudHarness) => agents.includes(agentId) && cloudAgentOffered(agentId, chatHarnesses);
 	// An agent whose login is open stays listed even if a refreshed list drops it,
 	// so the page never unmounts a login (which cancels it) under the person.
-	const loginOpen = (agentId: CloudHarness) => agentId === loginAgent || agentId === pendingLoginAgent;
+	const loginOpen = (agentId: CloudHarness) => agentId === (agentAccounts ? pendingLoginAgent : loginAgent);
 	// An agent Cloud stopped offering stays listed while it has a saved login, so the login can still be removed.
 	const listed = [...agents, ...CLOUD_AGENT_PROVIDERS.filter((agentId) => !agents.includes(agentId))].filter((agentId) =>
 		offered(agentId) || loginOpen(agentId) || connections?.some((connection) => connection.provider === agentId));
@@ -172,7 +172,7 @@ function CloudHarnessPages({ agents, notReady, connections, focusAgentId, focusH
 			</HarnessDetailRow>
 		</HarnessDetailGroup> : null}
 		{/* With accounts the list logs in: it opens on adding one while there is none. */}
-		{agentAccounts ? <CloudAgentAccountsPanel key={agentId} agent={agentId} addFirst withdrawn={withdrawn(agentId)} endpoint={takesEndpoint(agentId)}
+		{agentAccounts ? <CloudAgentAccountsPanel key={withdrawn(agentId) ? `${agentId}-withdrawn` : agentId} agent={agentId} addFirst withdrawn={withdrawn(agentId)} endpoint={takesEndpoint(agentId)}
 			onLoginPendingChange={(pending) => setPendingLoginAgent((current) => pending ? agentId : current === agentId ? null : current)} />
 			: unresolved(agentId) ? <UnresolvedLogin connected={selectedConnected} failed={offeringFailed} />
 			: withdrawn(agentId) ? <WithdrawnLogin key={agentId} agentId={agentId} connected={selectedConnected} />
@@ -282,11 +282,6 @@ function WithdrawnLogin({ agentId, connected }: { agentId: CloudHarness; connect
 /** A GitHub token saved for Cloud before it reached GitHub through the GitHub App, whatever its last check said. */
 function hasSavedGitHubToken(connections: CloudCpProviderConnection[] | undefined): boolean {
 	return (connections ?? []).some((connection) => connection.provider === "github" && connection.label === "default");
-}
-
-/** The control plane no longer has the credential (its DELETE answered 404 not_found). */
-function isAlreadyGone(error: unknown): boolean {
-	return error instanceof CloudCpError && error.status === 404 && error.code === "not_found";
 }
 
 /**

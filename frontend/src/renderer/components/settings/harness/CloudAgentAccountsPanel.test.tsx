@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../../i18n";
-import type { CloudCpAgentAccount } from "../../../lib/cloud-cp";
+import { CloudCpError, type CloudCpAgentAccount } from "../../../lib/cloud-cp";
 import { TooltipProvider } from "../../ui/tooltip";
 import { CloudAgentAccountsPanel } from "./CloudAgentAccountsPanel";
 
@@ -146,6 +146,12 @@ describe("CloudAgentAccountsPanel", () => {
 		await user.click(within(dialog).getByRole("button", { name: "Remove account" }));
 		expect(cloud.removeAgentAccount).toHaveBeenCalledWith("a-3");
 		expect(await within(dialog).findByText("A live session runs on this account.")).toBeInTheDocument();
+
+		cloud.removeAgentAccount.mockRejectedValueOnce(new CloudCpError("Account not found.", { status: 404, code: "not_found" }));
+		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [account({ id: "a-1", email: "work@example.com", isDefault: true })] });
+		await user.click(within(dialog).getByRole("button", { name: "Remove account" }));
+		await waitFor(() => expect(row("a-3")).toBeNull());
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
 	it("edits an account's name and color, sends its color only when it changed, and only its name on a control plane without colors", async () => {
