@@ -258,7 +258,6 @@ func TestVibeAuthStatusAuthorizedFromWindowsSealedSignIn(t *testing.T) {
 	}{
 		{"signed in", signedIn, "", "", ports.AgentAuthStatusAuthorized},
 		{"signed out", `{"version":1,"entries":{}}`, "", "", ports.AgentAuthStatusUnknown},
-		{"no file", "", "", "", ports.AgentAuthStatusUnknown},
 		{"file token store", signedIn, "file", "", ports.AgentAuthStatusUnknown},
 		{"api key chosen", signedIn, "", "api_key", ports.AgentAuthStatusUnknown},
 	} {

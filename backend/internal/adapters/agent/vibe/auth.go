@@ -109,7 +109,7 @@ func vibeLocalAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, erro
 	return ports.AgentAuthStatusUnknown, false, nil
 }
 
-// Probes the Secret Service by attributes only: never reads a secret or unlocks.
+// Never reads a secret or unlocks a keyring: only checks that a saved login exists.
 func vibeKeyringCredentialMethod(ctx context.Context, envVars []string, envFile string) (domain.AgentAccountMethod, bool) {
 	if vibeGOOS == "windows" {
 		if vibeOIDCKeyringSelected(envFile) && vibeSealedSessionSaved(filepath.Dir(envFile)) {
@@ -152,8 +152,7 @@ func vibeOIDCKeyringSelected(envFile string) bool {
 	return false
 }
 
-// Windows Vibe seals its browser sign-in into this file and keeps only the key
-// in Credential Manager; sign-out deletes the entry.
+// Windows Vibe seals its sign-in here, keeping only the key in Credential Manager.
 func vibeSealedSessionSaved(vibeHome string) bool {
 	data, err := os.ReadFile(filepath.Join(vibeHome, "oidc_tokens.sealed.json"))
 	if err != nil {
